@@ -648,7 +648,7 @@ When you do:
   `GameData/Track/racer/work/<track><0|1>.lsp` (`Nfs5AiRacingLine`), from nfs-web's port of the AI and traffic
   (`decomp/nfs5/port-work/ai-traffic/`). Every byte is a named field (`padding_*` / `unused_*`: read by no code); the few values with no
   reader whose meaning is unknown stay `is_unknown` (`unk_*`). `nfs5.trk`, `nfs5-1.hud` / `nfs5-2.hud`,
-  `tuning.bin` and `SPREAD.BIN` are not parsed (what they are: the NFS5 doc). All write back byte-exact.
+  `tuning.bin`, `SPREAD.BIN` and the track scenes `GameData/Track/<track>*.scn` (text) are not parsed (what they are: the NFS5 doc). All write back byte-exact.
 - Conversion: the car data blocks use `CompleteJsonSerializer` (`serializers/complete_json.py`): `<file>.json` with
   every field (unknown ones too), reversible: the JSON imports back and writes the file byte-exact
   (`test/resources/eac/test_nfs5_car_data.py`, samples `test/samples/nfs5/`). nfs-web reads the raw files, not the
