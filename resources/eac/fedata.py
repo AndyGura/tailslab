@@ -397,9 +397,13 @@ class Nfs4CarFeData(DeclarativeCompoundBlock):
         serial_number = (
             s32(),
             {
-                'description': "The car's number in the game (record +0x31c; carp.txt's `serial_number`, 0..49): the "
-                'car list index of each number (0x68a15c, 0x473410 / 0x473450) through which the race, the physics and '
-                "the network find the car's record"
+                'description': "The car's id in the game (file +0x31e, record +0x31c; carp.txt's `serial_number`, "
+                '0..49; e.g. Ff50 1, Mcf1 2, BZ3r 3, Bmw5 6, Knoc 33, Elni 39, Bcam 41, B911 42): FeCars_Load 0x473d20 '
+                'builds the car list index of each id (0x68a15c), through which 0x473410 / 0x473450 find the '
+                "car's record for the race, the physics and the network. The front end's 0x4c6f40 (the end of the "
+                "race setup) writes it into each race car's game setup entry (+0x10; -1 for traffic models), which "
+                'the physics compares with 2, the McLaren F1, for its own drive force caps (0x4ffa20: 14 in gear 2 '
+                'and 10 in the higher gears instead of 10 and 8)'
             },
         )
         runtime_0x320 = (

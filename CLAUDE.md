@@ -1327,7 +1327,9 @@ When you do:
   alike). Cars are not scaled. Terrain is the highest level of detail (chunks 4 + 5) plus the block objects (chunks
   7..10, mesh `block_<i>_objects`), as nfs4.exe draws a block (0x437770); the lanes (chunk 6) are left out. UVs come
   from nfs4.exe's UV table (`nfs4_polygon_uvs`: `tex_flags` rotation / mirror / flip / tiling, corners passed as 1, 0,
-  3, 2). Type 2 extra objects (trees) are billboards in the game: dummy property `billboard`.
+  3, 2). Type 2 extra objects (trees) are billboards in the game: dummy property `billboard`. Type 3 objects move
+  along their keyframes (`Nfs4AnimExtra`, nfs4.exe 0x41ec50: sim ticks, 64 per second; key (t / per) % (n - 1) blended
+  with the next), those of `global_objects_0` as the moving props (type 5 at run time, 0x432bc0 / 0x4391b0).
 - Vertex shading (`vertex_shading` of the blocks and the extra objects, alpha 0xFF everywhere): nfs4.exe draws texel
   x colour (Render_TrackBlocks 0x437770, Render_XobjChunk 0x436a20; d3da.dll stage 0 MODULATE of TEXTURE and DIFFUSE),
   each channel tinted at load (0x4323f0 -> 0x432230) by the ini's `[light]` `AmbientRed` / `AmbientGreen` /

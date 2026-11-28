@@ -746,7 +746,8 @@ def _merge_meshes_by_texture(meshes: List[SubMesh], name_prefix: str) -> List[Su
     return list(merged.values())
 
 
-# Animation delay units per second of NFS2-NFS4 animated props (assumed, not confirmed)
+# Animation delay units per second of NFS2-NFS4 animated props: NFS4's are sim ticks, 64 per second (nfs4.exe
+# 0x4391b0 passes the sim tick to the keyframes 0x41ec50); assumed for NFS2 and NFS3
 ANIMATION_DELAY_UNITS_PER_SECOND = 64
 
 

@@ -240,8 +240,18 @@ class Fce4Geometry(DeclarativeCompoundBlock):
                 'z up)'
             },
         )
-        num_dummies = Fce3Geometry.Fields.num_dummies
-        dummy_positions = Fce3Geometry.Fields.dummy_positions
+        num_dummies = (
+            Fce3Geometry.Fields.num_dummies[0],
+            {'description': 'Number of used dummies, 0..16 (header +0x58; the light code nfs4.exe 0x44e620 reads it)'},
+        )
+        dummy_positions = (
+            Fce3Geometry.Fields.dummy_positions[0],
+            {
+                'description': 'Positions of dummies (header +0x5c, 16 x 3 floats: x right, y up, z forward, meters). '
+                'Only first `num_dummies` are used. nfs4.exe 0x44e620 puts a light with x < 0 on the left side of the '
+                'car, x >= 0 on the right one'
+            },
+        )
         num_parts = Fce3Geometry.Fields.num_parts
         part_positions = (
             Fce3Geometry.Fields.part_positions[0],
@@ -284,14 +294,23 @@ class Fce4Geometry(DeclarativeCompoundBlock):
         dummy_names = (
             ArrayBlock(child=UTF8Block(length=64), length=16),
             {
-                'description': 'Names of dummies. The name defines what the dummy is. Special names: ":LICENSE", '
-                '":LICMED", ":LICLOW" (license plate in high/medium/low LOD), ":LICENSE_EURO" (long license plate), '
-                '":SMOKE" (smoke when shifting gears), ":WATER" (water generator). Other dummies are lights, where '
-                'every letter is a property: 1st is kind ("H": headlight, "T": taillight, "B": brake light, "R": '
-                'reverse light, "P": direction indicator, "S": siren), 2nd is color ("W": white, "R": red, "B": blue, '
-                '"O": orange, "Y": yellow), 3rd is "Y"/"N" for breakable or not, 4th is flashing mode ("O"/"E" for '
-                'odd/even flashing, "N" for no flashing), 5th is intensity 0..9, 6th and 7th are flashing time and '
-                'delay 0..9'
+                'description': 'Names of dummies (header +0xa28, 16 x 64 bytes; bytes after the terminating zero are '
+                'leftovers). The name defines what the dummy is. Special names: ":LICENSE", ":LICMED", ":LICLOW" '
+                '(license plate in high/medium/low LOD), ":LICENSE_EURO" (long license plate), ":SMOKE" (smoke when '
+                'shifting gears), ":WATER" (water generator). Other dummies are lights, where every letter is a '
+                'property: 1st (name[0]) is kind ("H": headlight, "T": taillight, "B": brake light, "R": reverse '
+                'light, "P": direction indicator, "S": siren; nfs4.exe 0x44e620 takes the lights of these 6 kinds and '
+                'of them only "H": with the lights on in a night race the head light glows, left or right by the '
+                'dummy\'s x), 2nd is color ("W": white, "R": red, "B": blue, "O": orange, "Y": yellow), 3rd is "Y"/"N" '
+                'for breakable or not, 4th (name[3]) is the blink pattern ("O": shining in the first half of each '
+                'period, "E": in the second, "N" or no letter: always), 5th is intensity 0..9, 6th (name[5]) a digit '
+                'd: the blink period, 2^d sim ticks (5 when not a digit: 32 ticks, half a second), 7th (name[6]) a '
+                'digit: the phase, x 3 ticks (0 when not a digit). The light shines while (tick + 3 x phase) % '
+                'period / period <= 0.5 for "O", above it for "E". nfs4.exe 0x44e620 blinks the head lights of police '
+                'cars (car kind 0x20) by them while car+0x6ec is not 0, e.g. "HWYO450" on the left and '
+                '"HWYE450" on the right of the police BMW (PBmw); a head light broken off (car+0xa74 + dummy index) '
+                'does not shine. Letters and digits are classes of the C library table 0x5c4180 (letter: either '
+                'case; a name ending before name[5] or name[6] has a zero there, no digit)'
             },
         )
         part_names = (
