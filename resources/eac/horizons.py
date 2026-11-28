@@ -272,7 +272,10 @@ class Nfs3HorizonInfo(_HrzText):
         'of `TR<nn>0.QFS`), base y (relative to the eye), Gouraud height, Gouraud middle, pixmap top and bottom '
         '(offsets from base), colours (r, g, b): EARTH top, EARTH base, SKY top, SKY base at the sun and opposite '
         'to it, 8 weather values (type, start slice, end slice, fade, stay time on, fade time off, stay time off, '
-        'fade time on, in ticks) and the ambient light (R, G, B %: tints the vertex shading of the track at load, '
+        'fade time on, in ticks; the type decides how wet the road is: the race load sets the rain amount to '
+        'type % 3 (0 none; 1, 2 rain; nfs3.exe 0x4dcdf0, from the byte 0x8ca1e8 written at 0x47890d), which the '
+        "car physics reads as the road condition with the race's weather option on (car+0x160 via 0x4dcdd0, 0 "
+        'under a covered road) to pick the wet grip tables 1 or 2 instead of the dry ones) and the ambient light (R, G, B %: tints the vertex shading of the track at load, '
         'nfs3.exe 0x419750 -> 0x419660, per channel c * p / 100; 100 in every day file). The sun sprite is set by the '
         'text of the '
         '`SUN*` images of `SKY.FSH` (`A<azimuth degrees> B<degrees> R<size / 10>` and the words `ROTATE`, '
