@@ -250,21 +250,31 @@ class AnimatedPropPosition(DeclarativeCompoundBlock):
         anim_delay = (
             IntegerBlock(length=2),
             {
-                'description': 'Delay between frames (animation speed). Unit is not confirmed, the converter '
-                'assumes 1/64 of a second',
-                'is_unknown': True,
+                'description': 'Delay between frames (animation speed). NFS2 SE: sim ticks (64 per second) per '
+                'keyframe, 6 when 0 or above 400 (nfs2sen.exe 0x42f700, which the prop drawing 0x435d10 calls with '
+                'the record itself as a CAN script, looped at the sim tick); not confirmed for NFS3, the converter '
+                'assumes 1/64 of a second there too',
             },
         )
         frames = (
             ArrayBlock(length='num_frames', child=AnimatedPropPositionFrame()),
-            {'description': 'Animation frames, played in a loop'},
+            {
+                'description': 'Animation frames, played in a loop. NFS2 SE plays keyframe k to k + 1 for k = (sim '
+                'tick / `anim_delay`) % (`num_frames` - 1), position and quaternion components lerped (not '
+                'normalised): the last keyframe ends the last interval, then the animation jumps to the first'
+            },
         )
 
 
 class SpecialPropPosition(DeclarativeCompoundBlock):
     block_description = (
         'Positioning of a special prop: a static prop which is also a track object the car '
-        'collides with (NFS2, NFS2 SE TRK blocks)'
+        'collides with (NFS2, NFS2 SE TRK blocks). NFS2 SE (nfs2sen.exe 0x435d10) draws its model unrotated at '
+        '`position` while the object stands; knocked away, the model flies along the CAN script the knock started '
+        '(TR<nn>02.CAN / TR<nn>03.CAN, see Nfs3CanAnimation: drawn at `position` + the script position with the '
+        "matrix RotY(-(H (1 - P) + S P)) Q RotY(H), H the heading of the car's velocity, S the model's rest angle "
+        'atan2(x1 - x0, z1 - z0) - 90 degrees of its first two vertices, P the keyframe / (num_keyframes - 1), Q '
+        'the script quaternion), then lies at `position` with RotY(-S) RotX(90 degrees) RotY(H) (row vectors)'
     )
 
     class Fields(DeclarativeCompoundBlock.Fields):
@@ -276,8 +286,9 @@ class SpecialPropPosition(DeclarativeCompoundBlock):
             IntegerBlock(length=4, is_signed=False),
             {
                 'description': 'Index of a record in the track_objects extrablock (type 11) of the same TRK block: '
-                'the object the car collides with, at the same position. In the NFS2 and NFS2 SE tracks every '
-                "track_objects record is referenced by exactly one special_prop of the block's props_7"
+                'the object the car collides with, at the same position (nfs2sen.exe 0x435d10 reads only the low '
+                'byte). In the NFS2 and NFS2 SE tracks every track_objects record is referenced by exactly one '
+                "special_prop of the block's props_7, and no other prop list has special_props"
             },
         )
 
