@@ -162,6 +162,20 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
         points, closed = blackbox_route(data)
         self.assertEqual((len(points), closed), (6, False))
 
+    def test_race_direction_instances_should_be_apart_from_the_world(self):
+        (_, _, data) = require_file(BUNDLE)
+        world = Nfs6Ps2World()
+        world.collect(data)
+        _, infos, instances = world.sceneries[0]
+        # the second instance drawn in forward races only (SetupSceneryCullInfo 0x10f858: flag 0x4)
+        instances = [instances[0], {**instances[1], 'flags': instances[1]['flags'] | 0x4}]
+        count = lambda parts: sum(len(p[2]) for p in parts.values())
+        whole = count(world.scenery_parts(infos, [instances[0], {**instances[1], 'flags': 0}]))
+        world_part = count(world.scenery_parts(infos, instances))
+        forward = count(world.scenery_parts(infos, instances, race_direction=0x4))
+        self.assertEqual((world_part, forward), (whole // 2, whole // 2))
+        self.assertEqual(world.scenery_parts(infos, instances, race_direction=0x8), {})
+
     def test_scenery_parts_should_have_vertex_colors(self):
         (_, _, data) = require_file(BUNDLE)
         world = Nfs6Ps2World()

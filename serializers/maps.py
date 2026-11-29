@@ -2294,6 +2294,9 @@ class NfsuWorld:
     # exported as 1.0 (`NfsuTrackBundleSerializer`: the chunks' vertex colours, `rgba_floats`)
     default_vertex_color = 0xFFFFFFFF
     vertex_color_one = (255, 255, 255, 255)
+    # instance flags of the objects drawn in races of one direction only (`race_instances`), left out of the world
+    # geometry (`scenery_parts`); 0: none
+    race_direction_flags = 0
 
     def __init__(self):
         self.meshes = {}
@@ -2339,17 +2342,22 @@ class NfsuWorld:
         more_skipped_prefixes: Tuple[str, ...] = (),
         kept_prefixes: Optional[Tuple[str, ...]] = None,
         with_colors: bool = False,
+        race_direction: Optional[int] = None,
     ) -> Dict[Optional[int], tuple]:
         """World geometry of scenery: texture id (with `road_part_prefixes`: (texture id, whether the mesh is of the road
         surface)) -> (vertices, uvs, triangles), with `with_colors` also the vertex
         colours (RGBA ints 0xRRGGBBAA; meshes without colours give `default_vertex_color`). Meshes named with
         `skipped_mesh_prefixes` (or `more_skipped_prefixes`) are skipped, so are all but those named with
-        `kept_prefixes` if given"""
+        `kept_prefixes` if given. The instances drawn in races of one direction only (`race_direction_flags`) are left
+        out, or with `race_direction` (one of those flags) only that direction's are taken"""
         import numpy as np
 
         parts = {}
         for instance in instances:
             if instance['info_index'] >= len(infos):
+                continue
+            direction = instance.get('flags', 0) & self.race_direction_flags
+            if direction != (race_direction or 0):
                 continue
             mesh = self.meshes.get(infos[instance['info_index']]['mesh_ids'][0])
             skipped = self.skipped_mesh_prefixes + more_skipped_prefixes
@@ -2734,12 +2742,19 @@ class NfsuTrackBundleSerializer(BaseFileSerializer):
                 scenes.append(terrain_chunk_scene(f'terrain_chunk_{len(chunk_positions) - 1}', sub_meshes))
             else:
                 map_scene.sub_meshes.extend(sub_meshes)
+        race_scenes, race_files = self.race_object_scenes(world, exporter, path) if chunked else ([], [])
+        scenes += race_scenes
         map_scene.mtl_texture_names = [x for x in exporter.names.values() if x != 'untextured']
         map_scene.mtl_texture_alpha_modes = exporter.alpha_modes
         exported = export_scenes(scenes, path, self.settings)
         if chunked:
             exported.append(write_terrain_chunks_json(path, chunk_positions))
-        return exported + self.serialize_extras(data, world, path)
+        return exported + race_files + self.serialize_extras(data, world, path)
+
+    def race_object_scenes(self, world: NfsuWorld, exporter, path: str) -> Tuple[list, List[str]]:
+        """Scenes of the objects drawn in races of one direction only (`NfsuWorld.race_direction_flags`) and the files
+        describing them; none here"""
+        return [], []
 
     def serialize_extras(self, data: dict, world: NfsuWorld, path: str) -> List[str]:
         """More files of the world, written after the chunks"""
@@ -2857,6 +2872,10 @@ def nfs6_ps2_roads(data: dict) -> List[BlackBoxRoad]:
     return roads
 
 
+# race directions of NFS Hot Pursuit 2 (PS2) and the scenery instance flag of the objects drawn only in races of it
+NFS6_PS2_RACE_DIRECTIONS = (('forward', 0x4), ('backward', 0x8))
+
+
 class Nfs6Ps2World(NfsuWorld):
     """Meshes, textures (by name hash: texture info, data chunk bytes) and sceneries of an NFS Hot Pursuit 2 (PS2)
     track. The sky domes are not part of the world geometry: `sky_instances` (mesh, instance) of SKYDOME"""
@@ -2872,6 +2891,12 @@ class Nfs6Ps2World(NfsuWorld):
     # roads), TRN_DRV_SECTION<n> (drivable terrain: Mediterranean town squares), LI_RD_BRIDGE<n> (bridge decks); the
     # terrain is TRN_..., shadows SHD_... (nfs-web snaps its routes onto the road surface)
     road_part_prefixes = ('RD_', 'RDDRT_', 'TRN_DRV', 'LI_RD_')
+    # instance flags 0x4 / 0x8: drawn in forward / backward races only (SLUS_203.62 SetupSceneryCullInfo 0x10f858 sets
+    # the cull mask's 0x8 when the race goes forward, DAT_0031a8a4 0, its 0x4 when backward, 1; DrawAScenery 0x14fe18
+    # skips an instance whose flags meet the mask): the track's barriers closing the roads the race does not drive
+    # (XS_TRACK_BARRIER*), its start and finish lines (TRACK<nn>_STARTLINE_FORW / _BACK). The region maps' free roam
+    # (nfs-web) drives every road: they go to "race_objects_<direction>.glb" (`NFS6_PS2_RACE_DIRECTIONS`)
+    race_direction_flags = 0x0C
 
     def collect(self, bundle_data: dict):
         import numpy as np
@@ -2936,6 +2961,64 @@ class Nfs6Ps2TrackBundleSerializer(NfsuTrackBundleSerializer):
         from serializers.bitmaps import nfs6_ps2_texture_to_image
 
         return nfs6_ps2_texture_to_image(*texture, indexed=True)
+
+    def race_object_scenes(self, world: NfsuWorld, exporter, path: str) -> Tuple[list, List[str]]:
+        """The objects the game draws in races of one direction only (`Nfs6Ps2World.race_direction_flags`), left out of
+        the terrain chunks: "race_objects_forward.glb" / "race_objects_backward.glb", every such instance of the
+        track's sceneries in one chunk-like scene (mesh parts by texture, pivoted at the centre of their bounding box,
+        vertex colours as the chunks'), and "race_objects.json": the pivot of each (game coordinates, Y up, as
+        terrain_chunks.json; null: none) and its instances (`objects`: mesh name, scenery section, position in game
+        coordinates, Z up)"""
+        import numpy as np
+
+        scenes, layout = [], {}
+        for direction, flag in NFS6_PS2_RACE_DIRECTIONS:
+            parts = {}
+            objects = []
+            for section_number, infos, instances in world.sceneries:
+                for key, part in world.scenery_parts(infos, instances, with_colors=True, race_direction=flag).items():
+                    parts.setdefault(key, []).append(part)
+                for instance in instances:
+                    if instance['info_index'] < len(infos) and instance['flags'] & world.race_direction_flags == flag:
+                        mesh = world.meshes.get(infos[instance['info_index']]['mesh_ids'][0])
+                        objects.append(
+                            {
+                                'mesh': mesh.name if mesh else None,
+                                'section': section_number,
+                                'position': [round(float(instance['position'][k]), 3) for k in 'xyz'],
+                            }
+                        )
+            if not parts:
+                layout[direction] = None
+                continue
+            all_vertices = np.concatenate([p[0] for ps in parts.values() for p in ps])
+            pivot = (all_vertices.min(axis=0) + all_vertices.max(axis=0)) / 2
+            sub_meshes = []
+            for k, (key, ps) in enumerate(parts.items()):
+                texture_id, road = key if world.road_part_prefixes else (key, False)
+                vertices, uvs, polygons, colors = [], [], [], []
+                offset = 0
+                for v, uv, poly, *c in ps:
+                    vertices.append(v)
+                    uvs.append(uv)
+                    polygons.append(poly + offset)
+                    colors += c
+                    offset += len(v)
+                sm = SubMesh()
+                sm.texture_id = exporter.name(texture_id)
+                sm.name = f'race_objects_{direction}_{k}_{sm.texture_id}'
+                sm.vertices = (np.concatenate(vertices) - pivot).round(3)
+                sm.vertex_uvs = np.concatenate(uvs).round(5)
+                sm.polygons = np.concatenate(polygons)
+                if colors:
+                    sm.vertex_colors = rgba_floats(np.concatenate(colors), world.vertex_color_one)
+                sub_meshes.append(sm)
+            scenes.append(terrain_chunk_scene(f'race_objects_{direction}', sub_meshes))
+            layout[direction] = {'x': pivot[0], 'y': pivot[2], 'z': pivot[1], 'objects': objects}
+        layout_path = path_join(path, 'race_objects.json')
+        with open(layout_path, 'w') as f:
+            json.dump({'format_version': 1, **layout}, f, default=float)
+        return scenes, [layout_path]
 
     def serialize_extras(self, data: dict, world: NfsuWorld, path: str) -> List[str]:
         return (

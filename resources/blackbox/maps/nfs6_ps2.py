@@ -88,7 +88,18 @@ class Nfs6Ps2SceneryInstance(DeclarativeCompoundBlock):
             {'description': 'Maximum corner of the bounding box in world coordinates'},
         )
         info_index = (IntegerBlock(length=2), {'description': 'Index of the object definition in this scenery'})
-        flags = (IntegerBlock(length=2), {'is_unknown': True})
+        flags = (
+            IntegerBlock(length=2),
+            {
+                'description': 'Drawing flags. ScenerySectionHeader::DrawAScenery (SLUS_203.62 0x14fe18) skips an '
+                'instance whose low byte meets the view\'s cull mask (SetupSceneryCullInfo 0x10f858): 0x4 drawn only '
+                'in forward races, 0x8 only in backward races (the tracks\' barriers XS_TRACK_BARRIER* closing the '
+                'roads the race does not drive, the start lines TRACK<nn>_STARTLINE_FORW / _BACK), 0x10 never, 0x1 '
+                'not in view modes 3 and 4, 0x2 not in views 4..9; 0x100 placed 2 m higher in some views; 0x200 drawn '
+                'without a matrix of its own; 0x400 turned 180 degrees about z on a backward track '
+                '(FlipObjectsOnBackwardsTrack 0x150690, none in the files)'
+            },
+        )
         position = (Point3D(child=DecimalBlock(length=4)), {'description': 'Position in world coordinates'})
         rotation = (
             ArrayBlock(child=FixedPointBlock(length=2, fraction_bits=14, is_signed=True), length=9),
