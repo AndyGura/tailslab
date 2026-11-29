@@ -148,7 +148,14 @@ class UnkPart4(DeclarativeCompoundBlock):
             ),
             {
                 'description': 'Identifier. `tqnA` ("Anqt", 0x416e7174): the article goes to the animated bundle '
-                '(Porsche.exe 0x4777f0)'
+                '(Porsche.exe 0x4777f0); its data are quaternion frames of 0x34 bytes (QuatParams_Pose 0x470f70): '
+                'rotation quaternion x y z w (floats, not normalised: blended linearly, 0x48a150 / 0x48a1e0), '
+                'position x y z, 1.0, row scale x y z, 0, 4 unused bytes; the count field = the frame count. '
+                '`minA` ("Anim", 0x416e696d): two u32, the `tqnA` frame count (0: no quaternion animation) and the '
+                'vertex animation\'s frame count (its `vt` parts, animation index 0..n - 1, blended by the clock / '
+                'animdefs.txt ticksPerVertFrame, 0x450380; not 0: the animation loops and starts with the track, '
+                '0x4772f0). Played at frame time 0.1 / the piece\'s playbackrate s (0x476380), 64 clock steps per '
+                'second (the sim tick)'
             },
         )
         unk0 = _PART_UNK0
@@ -796,8 +803,11 @@ class CrpBasePartData(DeclarativeCompoundBlock):
             IntegerBlock(length=4),
             {
                 'description': 'Article flags: 0x40 = no collision (Porsche.exe 0x4750b0); 0x2000 / 0x4000 = the '
-                'mid-ground bundle, no collision (0x47cce0); 0x8000 on an article with a `rt` part 0: a scene '
-                'instance, no collision (0x4781a0, 0x482970). The other bits are not known (tracks: 0x601, 0x610, '
+                'mid-ground bundle, no collision (0x47cce0); 0x8000 on an article with a `rt` part 0: a template '
+                'of the instance bundle, no collision, drawn only as a scene instance or as a piece of a knocked '
+                'object (animdefs.txt BaseGroup / QuatGroup by its tag, Porsche.exe 0x4781a0, 0x482970, 0x476380: '
+                'the exploding crate BBOX draws the templates BX01..BX15 at their animation x the crate\'s '
+                'transformation, ignoring their own `rt`, which places them in the crate\'s frame). The other bits are not known (tracks: 0x601, 0x610, '
                 '0x611, 0x701, 0x711, 0x10610...; cars 0, 1, 0x600)'
             },
         )
@@ -1244,8 +1254,9 @@ class CrpGeometry(DeclarativeCompoundBlock):
             {
                 'usage': 'io,doc',
                 'description': 'Array of parts, ordered by article, for each article it is also ordered by type (identifier):<br/>'
-                '- "minA" - animations? tracks only<br/>'
-                '- "tqnA" - the article is animated (animated bundle), tracks only<br/>'
+                '- "minA" ("Anim") - the frame counts of the article\'s quaternion and vertex animations, tracks only<br/>'
+                '- "tqnA" ("Anqt") - the quaternion animation\'s frames (0x34 bytes each, see [UnkPart4](#unkpart4)); '
+                'the article goes to the animated bundle unless it has a `rt` part, tracks only<br/>'
                 '- [CullingPart](#cullingpart) - ?, cars only<br/>'
                 '- [CrpBasePart](#crpbasepart) "esaB" - flags, bounds, object tag, levels of detail<br/>'
                 '- [TextPart4](#textpart4) "emaN" - name of the mesh<br/>'
