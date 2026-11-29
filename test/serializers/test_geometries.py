@@ -11,6 +11,7 @@ from configparser import ConfigParser
 from PIL import Image
 
 from serializers.geometries import (
+    track_templates,
     compose_texture_page,
     crp_car_texture_page_sources,
     crp_image_atlas_position,
@@ -2137,3 +2138,34 @@ class TestNfs6CarSerializer(unittest.TestCase):
         self.assertLess(x, 0)
         self.assertGreater(y, 0)
         self.assertLess(dummies['LIGHT_TAIL_LEFT1'][1], 0)
+
+
+class TestNfs5TrackTemplates(unittest.TestCase):
+    @staticmethod
+    def _article(flags, tag, translation=None, lod=0):
+        parts = [{'data': {'identifier': 'esaB', 'data': {'flags': flags, 'tag': tag}}}]
+        if translation is not None:
+            matrix = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, *translation, 1.0]
+            parts.append({'data': {'identifier': 'rt', 'part_info': {'lod': lod}, 'data': matrix}})
+        return {'parts': parts}
+
+    def test_templates_are_base_flag_0x8000_articles_with_an_rt_part_0(self):
+        data = {
+            'articles': [
+                self._article(0x601, b'TREE', (5, 0, 5)),
+                self._article(0x8000, b'BX01', (0.5, 0.75, -0.5)),
+                self._article(0x8000, b'BUS\x00', (1, 2, 3)),
+                self._article(0x8000, b'SIGN', (0, 0, 0)),
+                self._article(0x8000, b'SIGN', (1, 0, 0)),
+                self._article(0x8000, b'NORT'),
+                self._article(0x8000, b'LOD1', (0, 0, 0), lod=1),
+            ]
+        }
+        templates = track_templates(data)
+        self.assertEqual(sorted(templates), [1, 2, 3, 4])
+        self.assertEqual(templates[1]['name'], 'template_BX01')
+        self.assertEqual(templates[1]['position'], [0.5, 0.75, -0.5])
+        self.assertEqual(templates[1]['rows'], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
+        self.assertEqual(templates[2]['tag'], 'BUS')
+        # a tag that repeats gets the article index
+        self.assertEqual([templates[3]['name'], templates[4]['name']], ['template_SIGN_a3', 'template_SIGN_a4'])

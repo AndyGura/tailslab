@@ -1864,13 +1864,18 @@ class CrpGeometrySerializer(BaseFileSerializer):
         maps__save_all_lods, mesh names "terrain_chunk_<i>_<j>_lod<level>_<texture>") are exported. Articles of the main
         section go to the chunk of their road piece number, all other articles to the chunk with the nearest center.
         With the track's file (`file_id`) the game's collision world goes along, `terrain_chunk_<i>.collision.json` per
-        chunk (`nfs5_chunk_collision_files`)"""
+        chunk (`nfs5_chunk_collision_files`). The instance bundle's template articles (`track_templates`: drawn by the
+        game only as scene instances or knocked objects' pieces, never where their `rt` puts them) are left out of the
+        chunks: each is a `template_<tag>` scene of its own, pivoted at its `rt` position (`template_<tag>.meta`:
+        `template` with its tag, article index, `rt` position and rows in CRP coordinates)"""
         import bisect
         import json
         import math
 
         all_lods = self.settings.maps__save_all_lods
+        templates = track_templates(data)
         articles = defaultdict(list)
+        template_meshes = defaultdict(list)
         names = {}
         # sub-mesh -> its level of detail
         mesh_lods = {}
@@ -1879,7 +1884,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 continue
             if part_info['lod'] != 0 and not all_lods:
                 continue
-            articles[article_index].append(sub_mesh)
+            (template_meshes if article_index in templates else articles)[article_index].append(sub_mesh)
             names[article_index] = name
             mesh_lods[id(sub_mesh)] = part_info['lod']
 
@@ -1936,7 +1941,19 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 lod = f'lod{mesh_lods[id(sub_mesh)]}_' if all_lods else ''
                 sub_mesh.name = f'terrain_chunk_{k}_{j}_{lod}{sub_mesh.texture_id}'
             scenes.append(terrain_chunk_scene(f'terrain_chunk_{k}', meshes, mtl_name=None, skip_mtl_export=False))
+        template_metas = []
+        for i, meshes in sorted(template_meshes.items()):
+            template = templates[i]
+            pivot = template['position']
+            for j, sub_mesh in enumerate(meshes):
+                sub_mesh.change_axes(new_y='z', new_z='y')
+                sub_mesh.pivot_offset = (pivot[0], pivot[2], pivot[1])
+                lod = f'lod{mesh_lods[id(sub_mesh)]}_' if all_lods else ''
+                sub_mesh.name = f'{template["name"]}_{j}_{lod}{sub_mesh.texture_id}'
+            scenes.append(terrain_chunk_scene(template['name'], meshes, mtl_name=None, skip_mtl_export=False))
+            template_metas.append(template)
         exported = export_scenes(scenes, path, self.settings)
+        exported += _write_template_metas(path, template_metas)
         # the race route and the other roads, from the road spline
         spline_parts = {
             x['data']['identifier']: x['data']['data']
@@ -1999,6 +2016,55 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 json.dump(content, f, separators=(',', ':'))
             files.append(file_path)
         return files
+
+
+def track_templates(data: dict) -> Dict[int, dict]:
+    """The template articles of an NFS5 track CRP by article index: Base flags 0x8000 on an article with a `rt` part 0
+    (Porsche.exe 0x4781a0: the instance bundle's templates, drawn only as scene instances or as pieces of a knocked
+    object, e.g. the exploding crate's planks BX01..BX15). Each: `name` (`template_<tag>`, `_a<index>` added for a tag
+    that repeats), `tag`, `article`, `position` (the `rt` translation) and `rows` (its 3x3 part, rows: v' = v M) in CRP
+    coordinates (Y up)"""
+    found = {}
+    for i, article in enumerate(data['articles']):
+        parts = [x['data'] for x in article['parts'] if isinstance(x['data'], dict)]
+        base = next((p['data'] for p in parts if p.get('identifier') == 'esaB'), None)
+        rt = next((p['data'] for p in parts if p.get('identifier') == 'rt' and p['part_info']['lod'] == 0), None)
+        if not base or not (base['flags'] & 0x8000) or rt is None:
+            continue
+        tag = base['tag']
+        tag = (tag.decode('latin-1') if isinstance(tag, bytes) else str(tag)).rstrip('\x00')
+        found[i] = {
+            'tag': tag,
+            'article': i,
+            'position': [rt[12], rt[13], rt[14]],
+            'rows': [rt[0], rt[1], rt[2], rt[4], rt[5], rt[6], rt[8], rt[9], rt[10]],
+        }
+    tag_counts = defaultdict(int)
+    for t in found.values():
+        tag_counts[t['tag']] += 1
+    for t in found.values():
+        safe = re.sub(r'[^0-9A-Za-z-]', '-', t['tag']) or 'none'
+        t['name'] = f'template_{safe}' + (f'_a{t["article"]}' if tag_counts[t['tag']] > 1 else '')
+    return found
+
+
+def _write_template_metas(path: str, templates: List[dict]) -> List[str]:
+    """Adds `template` (the template's tag, article, `rt` position and rows in CRP coordinates) to each exported
+    template scene's `.meta`"""
+    import json
+
+    files = []
+    for t in templates:
+        meta_path = path_join(path, t['name'] + '.meta')
+        if not os.path.isfile(meta_path):
+            continue
+        with open(meta_path) as f:
+            meta = json.load(f)
+        meta['template'] = {k: t[k] for k in ('tag', 'article', 'position', 'rows')}
+        with open(meta_path, 'w') as f:
+            json.dump(meta, f)
+        files.append(meta_path)
+    return files
 
 
 def find_nfsu_car_textures(geometry_path: str) -> dict:
