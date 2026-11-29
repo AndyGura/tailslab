@@ -376,7 +376,8 @@ class Nfs4PolygonVroadData(DeclarativeCompoundBlock):
             {
                 'description': 'Lowest z cell of the polygon: the x / z box of the block (`bounds_min` .. '
                 '`bounds_max` of its header) is split into 256 cells per axis, cell = trunc((p - min) x 255 / (max - '
-                'min)) (nfs4.exe 0x439fe0)'
+                'min)) (nfs4.exe 0x439fe0). The ranges do not always hold every corner of the polygon (30..105 '
+                'corners per NFS4 track lie in a cell outside them): the search misses a point there'
             },
         )
         cell_z_max = (IntegerBlock(length=1, is_signed=False), {'description': 'Highest z cell of the polygon'})
@@ -910,7 +911,12 @@ class Nfs4TrkBlock(DeclarativeCompoundBlock):
         )
         polygons_high_res_track = (
             ArrayBlock(child=Nfs4Polygon(), length=_block_header_field('polygon_chunk_sizes/4')),
-            {'description': 'Chunk 4: high-res track polygons (the road surface: `polygon_vroad_data`)'},
+            {
+                'description': 'Chunk 4: high-res track polygons (the road surface: `polygon_vroad_data`). The track '
+                'position search (nfs4.exe 0x439fe0) finds a point in a polygon inside all its edges 0 -> 1 .. 3 -> 0 '
+                'with the corners counter-clockwise seen from above (x right, z forward): the road polygons are; the '
+                'few wound the other way (walls standing on their edge, mostly not drivable) are never found'
+            },
         )
         polygons_high_res_misc = (
             ArrayBlock(child=Nfs4Polygon(), length=_block_header_field('polygon_chunk_sizes/5')),

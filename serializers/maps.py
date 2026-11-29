@@ -1964,7 +1964,30 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
         with open(vroad_file, 'w') as f:
             json.dump(vroad, f)
         exported.append(vroad_file)
+        # what the game's road physics reads (polygon records, walls, objects, ceilings, AI line), for other engines
+        from serializers.nfs4_collision import nfs4_collision_json
+
+        collision_file = path_join(path, 'collision.json')
+        with open(collision_file, 'w') as f:
+            json.dump(nfs4_collision_json(data, scale, *_nfs4_collision_siblings(id)), f, separators=(',', ':'))
+        exported.append(collision_file)
         return exported
+
+
+def _nfs4_collision_siblings(id) -> Tuple[Optional[dict], Optional[dict]]:
+    """The parsed heights.sim and spdFA.bin next to the NFS4 track file `id` (any letter case), None for one missing
+    or unreadable"""
+
+    def sibling(name):
+        if not id:
+            return None
+        try:
+            (_, _, sibling_data), _ = _require_track_sibling(id, name)
+            return sibling_data
+        except Exception:
+            return None
+
+    return sibling('heights.sim'), sibling('spdFA.bin')
 
 
 def nfs4_extra_object_prop(

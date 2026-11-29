@@ -712,7 +712,7 @@ EXPORT_RESOURCES = {
 
 **\\*.FFN** bitmap font. {render_type(eac.fonts.FfnFont())}
 
-**\\*.FRD** main track file. {render_type(eac.maps.Nfs4FrdMap())}
+**\\*.FRD** main track file. {render_type(eac.maps.Nfs4FrdMap())}. The converter also writes `collision.json` next to the track: what nfs4.exe's road physics reads (the road polygon records, edge walls, surfaces, track objects, the ceilings of heights.sim and the AI line of spdFA.bin) in the export's metres, for other physics engines (format: `serializers/nfs4_collision.py`)
 
 **Data/Tracks/\\<track\\>/heights.sim** ceiling heights of the track slices. {render_type(eac.maps.Nfs4HeightsSim())}
 
