@@ -621,8 +621,24 @@ class ExtraObjectBlock(DeclarativeCompoundBlock):
 
     class Fields(DeclarativeCompoundBlock.Fields):
         cross_type = (IntegerBlock(length=4), {'description': 'Object type: 4 - static object, 3 - animated object'})
-        cross_no = (IntegerBlock(length=4), {'description': 'Object number', 'is_unknown': True})
-        unk0 = (IntegerBlock(length=4), {'is_unknown': True})
+        cross_no = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Static objects: the index of their xobj reference in the block whose chunk holds '
+                'them (block 0 for the last chunk), whose global number is the object state the drawing reads '
+                '(nfs3.exe 0x41ca40: standing, knocked away along a CAN path, lying)',
+            },
+        )
+        unk0 = (
+            IntegerBlock(length=4),
+            {
+                'description': "Low byte (signed): the object's facing in 1/256 turns (its vertices are stored "
+                'turned; multiples of 1/8 turn for most cones and signs). Read only by the drawing of a knocked '
+                "object (0x41ca40 -> 0x41d510 / 0x41d5a0): its turn goes from the car's heading to this facing "
+                'while the CAN path plays, then it lies turned by RotY(-facing) RotX(1/4) RotY(heading)',
+                'is_unknown': True,
+            },
+        )
         data = (
             DelegateBlock(
                 possible_blocks=[ExtraObjectDataCrossType4(), ExtraObjectDataCrossType3()],
