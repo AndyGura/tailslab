@@ -1461,7 +1461,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 # no "_" in the name: the track viewer takes the material from the last "_"-separated part of mesh name
                 return re.sub(r'[^0-9A-Za-z-]', '-', _crp_texture_tag(material['tex_page_index']).strip()) or None
 
-            return self._serialize_track_chunks(data, path, block, material_texture)
+            return self._serialize_track_chunks(data, path, block, material_texture, file_id=id)
 
         if data['resource_id'] == 'karT':
             textures, alpha_modes = self._load_track_textures(
@@ -1856,13 +1856,15 @@ class CrpGeometrySerializer(BaseFileSerializer):
     # track article name: <RD|CNK|OBJ><4-digit road piece number><L|C|R> (<section> <description>)
     _TRACK_ARTICLE_NAME_REGEX = re.compile(r'^(RD|CNK|OBJ)(\d{4})[LCR]\s*\((\d+)\s')
 
-    def _serialize_track_chunks(self, data, path, block, material_texture) -> List[str]:
+    def _serialize_track_chunks(self, data, path, block, material_texture, file_id=None) -> List[str]:
         """Track viewer output: one `terrain_chunk_<i>.obj` per road piece of the main road section, pivoted at the
         road piece center, plus `track_layout.json` with chunk positions (in CRP coordinates, Y up) and road headings,
         the race route (`route`, slices of the road spline), whether it is a circuit (`closed`) and the other roads
         (`roads`), see `nfs5_track_roads`. Only not animated, not damaged meshes of LOD 0 (every LOD with the setting
         maps__save_all_lods, mesh names "terrain_chunk_<i>_<j>_lod<level>_<texture>") are exported. Articles of the main
-        section go to the chunk of their road piece number, all other articles to the chunk with the nearest center"""
+        section go to the chunk of their road piece number, all other articles to the chunk with the nearest center.
+        With the track's file (`file_id`) the game's collision world goes along, `terrain_chunk_<i>.collision.json` per
+        chunk (`nfs5_chunk_collision_files`)"""
         import bisect
         import json
         import math
@@ -1956,7 +1958,47 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 },
                 f,
             )
-        return exported + [layout_path]
+        return exported + [layout_path] + self._serialize_track_collision(file_id, path, chunk_positions)
+
+    @staticmethod
+    def _serialize_track_collision(file_id, path, chunk_positions) -> List[str]:
+        """The track's collision world as Porsche.exe builds it (`build_collision_world`: the decompressed CRP, its
+        `.edg`, the folder's `animdefs.txt` and scene files of a forward race), one `terrain_chunk_<i>.collision.json`
+        per chunk"""
+        import io
+        import json
+        from library.loader import id_to_path
+        from resources.eac.compressions.ref_pack import RefPackCompression
+        from serializers.misc.nfs5_track_collision import build_collision_world, nfs5_chunk_collision_files
+
+        crp_path = id_to_path(file_id) if file_id else None
+        if not crp_path or not chunk_positions or not os.path.isfile(crp_path):
+            return []
+        folder = os.path.dirname(crp_path) or '.'
+        track = os.path.splitext(os.path.basename(crp_path))[0]
+
+        def read(name):
+            found = _find_sibling_file(crp_path, name)
+            if not found:
+                return None
+            with open(found, 'rb') as f:
+                return f.read()
+
+        with open(crp_path, 'rb') as f:
+            raw = f.read()
+        crp = bytes(RefPackCompression().uncompress(io.BytesIO(raw), len(raw))) if raw[1:2] == b'\xfb' else raw
+        animdefs = read('animdefs.txt')
+        if animdefs is None:
+            return []
+        scn = [(n, read(n)) for n in sorted(os.listdir(folder)) if n.lower().endswith('.scn')]
+        world = build_collision_world(crp, read(track + '.edg'), animdefs, track, scn)
+        files = []
+        for k, content in enumerate(nfs5_chunk_collision_files(world, chunk_positions)):
+            file_path = path_join(path, f'terrain_chunk_{k}.collision.json')
+            with open(file_path, 'w') as f:
+                json.dump(content, f, separators=(',', ':'))
+            files.append(file_path)
+        return files
 
 
 def find_nfsu_car_textures(geometry_path: str) -> dict:
