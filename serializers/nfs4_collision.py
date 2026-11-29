@@ -27,6 +27,11 @@ File, format_version 1. Positions and distances in metres as the rest of the NFS
   - `objects`: x, y, z, radius, object number (the object state index), collision type (1 solid, 2 knockable, 3 crash
     only) of every `xobj` reference with a collision type; the radius as 0x439520 reads it (type 1 halved, 2
     doubled)
+- `special_objects`: the special objects (header type 6 of `global_objects_1`: cones, boards, barrels; nfs4.exe makes
+  rigid bodies of them, 0x432e40 / 0x431550), per object: x, y, z (`special_data.location` = the header's `pt`, where
+  the map export places the object's prop), mass, the collision box's half extents x, y, z (in the object's own axes,
+  turned by `special_data.transform` as its vertices), shape (2: flat topped, 0x4f5320, else 0), material (0..3: the
+  elasticity 0.87, 0.67, 0.75, 0.8, others 0.87; 0x431550)
 - `ceilings`: per slice, the ceiling height above the road of heights.sim (10.0 in the file's units without the
   file, as 0x439c10)
 - `ai`: the AI line of spdFA.bin (0x41c360; null without a valid file): `speeds` (m/s, one per two slices, slice s
@@ -121,6 +126,24 @@ def nfs4_collision_json(data: dict, scale: float, heights: Optional[dict] = None
                 'objects': objects,
             }
         )
+    special_objects = []
+    chunk = data.get('global_objects_1') or {}
+    for header, xobj in zip(chunk.get('object_headers') or [], chunk.get('objects') or []):
+        special = xobj.get('special_data')
+        if header['type'] != 6 or not special:
+            continue
+        location, half = special['location'], special['collision_dimensions']
+        special_objects += [
+            _rounded(location['x'] * scale),
+            _rounded(location['y'] * scale),
+            _rounded(location['z'] * scale),
+            _rounded(special['mass']),
+            _rounded(half['x'] * scale),
+            _rounded(half['y'] * scale),
+            _rounded(half['z'] * scale),
+            2 if special['shape'] == 2 else 0,
+            special['material'],
+        ]
     raw_heights = (heights or {}).get('heights') or []
     ceilings = [
         _rounded((raw_heights[i] if i < len(raw_heights) else DEFAULT_CEILING) * scale) for i in range(num_slices)
@@ -136,6 +159,7 @@ def nfs4_collision_json(data: dict, scale: float, heights: Optional[dict] = None
         'format_version': FORMAT_VERSION,
         'scale': scale,
         'blocks': blocks,
+        'special_objects': special_objects,
         'ceilings': ceilings,
         'ai': ai,
     }

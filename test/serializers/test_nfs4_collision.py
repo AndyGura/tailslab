@@ -22,6 +22,22 @@ class TestNfs4Collision(unittest.TestCase):
         self.assertEqual(result['ceilings'], [13] * len(data['vroad']))
         self.assertIsNone(result['ai'])
         self.assertEqual(sum(b['num_slices'] for b in result['blocks']), len(data['vroad']))
+        # the special objects of global chunk 1 (GT1: boards and barrels), at their headers' points, in metres
+        specials = [
+            (h, o) for h, o in zip(data['global_objects_1']['object_headers'], data['global_objects_1']['objects'])
+            if h['type'] == 6
+        ]
+        so = result['special_objects']
+        self.assertEqual(len(so), 9 * len(specials))
+        self.assertGreater(len(specials), 0)
+        for k, (header, xobj) in enumerate(specials):
+            special = xobj['special_data']
+            self.assertAlmostEqual(so[9 * k], header['pt']['x'] * NFS4_TRACK_SCALE, places=3)
+            self.assertAlmostEqual(so[9 * k + 3], special['mass'], places=3)
+            self.assertAlmostEqual(
+                so[9 * k + 5], special['collision_dimensions']['y'] * NFS4_TRACK_SCALE, places=3
+            )
+            self.assertEqual(so[9 * k + 8], special['material'])
         for header, block, b in zip(data['blocks_headers'], data['blocks'], result['blocks']):
             records = block['polygon_vroad_data']
             self.assertEqual(len(b['polygons']), 4 * len(records))
