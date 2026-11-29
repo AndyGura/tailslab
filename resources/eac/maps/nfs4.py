@@ -528,8 +528,24 @@ class Nfs4XObjHeader(DeclarativeCompoundBlock):
                 'makes rigid bodies of them (0x432e40, 0x431550; 306 in the NFS4 tracks, all in `global_objects_1`)'
             },
         )
-        index = (IntegerBlock(length=4, is_signed=False), {'is_unknown': True})
-        unk0 = (IntegerBlock(length=4), {'is_unknown': True})
+        index = (
+            IntegerBlock(length=4, is_signed=False),
+            {
+                'description': 'Type 4: the index of its [Nfs4RefExtraObject](#nfs4refextraobject) in the xobj '
+                'references of the block whose chunk holds it (block 0 for the global chunks), whose global number '
+                'is the state the drawing reads (0x436a20: standing, knocked away, lying)'
+            },
+        )
+        unk0 = (
+            IntegerBlock(length=4),
+            {
+                'description': "Low byte (signed): the object's facing in 1/256 turns (its vertices are stored "
+                'turned). Read only by the drawing of a knocked object (0x436a20 -> 0x4380e0 / 0x4381a0): its turn '
+                "goes from the car's heading to this facing while the CAN path plays, then it lies turned by "
+                'RotY(-facing) RotX(1/4) RotY(heading)',
+                'is_unknown': True,
+            },
+        )
         pt = (Point3D(child=DecimalBlock(length=4)), {'description': 'Object position'})
         size = (
             IntegerBlock(length=4, is_signed=False),

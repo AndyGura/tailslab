@@ -852,8 +852,13 @@ class Nfs3CanAnimation(DeclarativeCompoundBlock):
         'case) has the same files: nfs4.exe 0x41e760 loads `Tr00a.can` as path 0 and `Tr01.can` .. `Tr06.can` '
         'as paths 1..6 (`Tr00.can` is not loaded) and multiplies their positions by 1 / 1.3 (rounded to 16.16 '
         'again); a knocked object (`collision.type` 2 of [Nfs4RefExtraObject](#nfs4refextraobject)) plays path 2 '
-        'below 25 m/s, else path 3 (0x437ed0). The `.CAN` files of NFS2 and NFS2 SE (GAMEDATA/TRACKS/DATA) have '
-        'the same layout (their use there is not verified)'
+        'below 25 m/s, else path 3 (0x437ed0). The `.CAN` files of NFS2 and NFS2 SE (GAMEDATA/TRACKS/DATA/PC) have '
+        'the same layout: nfs2sen.exe 0x42f980 loads `Tr<nn>00.can` .. `Tr<nn>06.can` as paths 0..6 (stopping at '
+        'the first missing file; `TR<nn>00A.CAN` is not loaded) into 32 animation slots played from a sim tick (64 '
+        'Hz); a knocked-away track object plays path 2 below 25 m/s, else path 3 (0x435160), once, keyframe k to '
+        'k + 1 for k = (ticks / ticks_per_frame) % (num_keyframes - 1), position and quaternion components lerped '
+        "(not normalised, 0x42f700, 0x459cf0), its position relative to the object's place; the cameras play paths "
+        '0, 1 and 6 (0x43b0f4). Paths 2 and 3 are the same bytes on every track'
     )
     serializer = 'JsonSerializer'
 
@@ -877,7 +882,10 @@ class Nfs3CanAnimation(DeclarativeCompoundBlock):
         )
         ticks_per_frame = (
             IntegerBlock(length=2, is_signed=False),
-            {'description': 'Game ticks per keyframe; the game uses 6 when it is 0 or above 400. 6 in every file'},
+            {
+                'description': 'Game ticks per keyframe; the game uses 6 when it is 0 or above 400 (nfs3.exe; '
+                'nfs2sen.exe 0x42f700: sim ticks, 64 per second). 6 in every file'
+            },
         )
         keyframes = (
             ArrayBlock(child=Nfs3CanKeyframe(), length='num_keyframes'),
