@@ -21,7 +21,7 @@
 
 **\*.FFN** bitmap font. [FfnFont](#ffnfont)
 
-**\*.FRD** main track file. [Nfs4FrdMap](#nfs4frdmap). The converter also writes `collision.json` next to the track: what nfs4.exe's road physics reads (the road polygon records, edge walls, surfaces, track objects, the ceilings of heights.sim and the AI line of spdFA.bin) in the export's metres, for other physics engines (format: `serializers/nfs4_collision.py`)
+**\*.FRD** main track file. [Nfs4FrdMap](#nfs4frdmap). The converter also writes `collision.json` next to the track: what nfs4.exe's road physics reads (the road polygon records, edge walls, surfaces, track objects, the special objects' rigid bodies, the ceilings of heights.sim and the AI line of spdFA.bin) in the export's metres, for other physics engines (format: `serializers/nfs4_collision.py`)
 
 **Data/Tracks/\<track\>/heights.sim** ceiling heights of the track slices. [Nfs4HeightsSim](#nfs4heightssim)
 
