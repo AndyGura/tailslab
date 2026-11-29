@@ -408,7 +408,10 @@ class Nfs6Ps2TopologyTreePolygon(DeclarativeCompoundBlock):
 
 class Nfs6Ps2TopologyTreePolygons(ChunkBlock):
     block_description = (
-        'Polygons of the ground and the walls for the physics (TopologyTree::Loader SLUS_203.62 0x152c10)'
+        'Polygons of the ground and the walls for the physics (TopologyTree::Loader SLUS_203.62 0x152c10). A '
+        "track's polygons cover only the ground around its own roads, walled in: the side walls are quads from -508 "
+        'to 508 m (z_base 0, heights -127 and 127 m times 4), standing over every height; obstacles (trees, posts) '
+        'are rings of such walls. A few hundred polygons per track are exact copies of another one'
     )
 
     CHUNK_ID = 0x00034132

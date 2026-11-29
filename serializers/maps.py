@@ -2938,7 +2938,31 @@ class Nfs6Ps2TrackBundleSerializer(NfsuTrackBundleSerializer):
         return nfs6_ps2_texture_to_image(*texture, indexed=True)
 
     def serialize_extras(self, data: dict, world: NfsuWorld, path: str) -> List[str]:
-        return super().serialize_extras(data, world, path) + self._serialize_sky(world, path)
+        return (
+            super().serialize_extras(data, world, path)
+            + self._serialize_sky(world, path)
+            + self._serialize_collision(data, world, path)
+        )
+
+    def _serialize_collision(self, data: dict, world: NfsuWorld, path: str) -> List[str]:
+        """The track's topology polygons for other physics engines (`serializers/nfs6_ps2_collision.py`): with
+        `maps__save_as_chunked` "terrain_chunk_<n>.collision.json" per terrain chunk (the polygons under its drawn
+        geometry), else one "collision.json"
+        """
+        import numpy as np
+        from serializers.nfs6_ps2_collision import write_nfs6_ps2_collision
+
+        chunk_triangles = None
+        if self.settings.maps__save_as_chunked:
+            # the drawn triangles of the chunks, numbered as `serialize` numbers them (sceneries with geometry)
+            chunk_triangles = []
+            for _, infos, instances in world.sceneries:
+                parts = world.scenery_parts(infos, instances)
+                if parts:
+                    chunk_triangles.append(
+                        np.concatenate([vertices[polygons] for vertices, _, polygons, *_ in parts.values()])
+                    )
+        return write_nfs6_ps2_collision(nfs6_ps2_bundle_chunks(data), path, chunk_triangles)
 
     def track_paths(
         self, data: dict, bundle_path: Optional[str] = None
