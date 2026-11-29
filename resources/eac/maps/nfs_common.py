@@ -713,12 +713,16 @@ class Nfs3CollisionExtraDataRecord(DeclarativeCompoundBlock):
             Point3D(child=FixedPointBlock(length=4, fraction_bits=16, is_signed=True)),
             {'description': 'Global position of the slice centre in meters (16.16)'},
         )
-        unk0 = (
+        open_lanes = (
             IntegerBlock(length=2, is_signed=False),
             {
-                'description': 'One run of set bits in every record of the NFS3 tracks (0x03c0, 0x07c0, 0x03e0 '
-                'most often; TR00 starts with 0x0ff8)',
-                'is_unknown': True,
+                'description': 'Open lanes of the slice, one bit per lane: lane l (0..13, the numbering of `lanes`: '
+                '0..6 left of the slice centre, 6 the nearest, 7..13 right of it, 7 the nearest) is bit '
+                '`1 << (14 - l)` (nfs3.exe 0x40e220 / 0x40e270: bit 15 - clamp(l + 1, 0, 15) of the u16 at +0xc). '
+                "A clear bit closes the lane for the AI (0x40d1f0: a lane closed at the car's slice scores -1000, "
+                'closed ahead -65) and for placing a car (0x428ad0). In the NFS3 tracks the set bits are a run '
+                'covering the marked lanes (`lanes`) and lanes beside them (0x03c0 = lanes 5..8, TR00 starts with '
+                '0x0ff8 = lanes 3..11); on a few slices of most tracks a marked lane is closed',
             },
         )
         walls = (

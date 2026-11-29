@@ -1657,6 +1657,77 @@ def nfs3_track_route(data: dict, col_data: Optional[dict]) -> dict:
     return {'closed': True, 'chunks': chunks, 'points': points, 'roads': roads}
 
 
+NFS3_COLLISION_FORMAT_VERSION = 1
+
+
+def nfs3_collision_json(data: dict) -> dict:
+    """The data of a NFS3 FRD that the game's road physics reads (nfs3.exe: polygon search 0x41e990, road frame
+    0x420230, walls 0x4304b0, track objects 0x430da0), written as "collision.json" next to the track export. One entry
+    per block, in block order (block i holds the slices 8 i .. 8 i + 7: nfs3.exe finds a slice's block as slice >> 3):
+    - `first_slice`: the block's first slice (`num_start_pos`)
+    - `vertices`: x, y, z of the vertices the block's high-res track polygons use (chunk 4, the road the physics
+      searches), in the world in meters on the game's axes (x right, y up, z forward), in the order of the block's
+      vertex table (the others left out)
+    - `polygons`: the 4 indexes into `vertices` of every chunk 4 polygon in their stored order (nfs3.exe takes the
+      corners A, B, C, D as the stored vertices 1, 0, 3, 2, 0x41e6a0)
+    - `surfaces`, `vectors`: the `polygons` (polygon data) record of every chunk 4 polygon: the whole surface byte
+      (0x80 barriers, 0x40 objects, low 6 bits the surface type; low 4 bits 0xe never found) and the `vroad` index
+    - `road_vectors`: normal x, y, z, forward x, y, z of every `vroad` record (raw / 32768)
+    - `rows`: first polygon, polygon count, alt_slice_1, alt_slice_2 of every `positions` record (one per slice of the
+      block, from `first_slice` on): the slice's row of chunk 4 polygons across the road and its shortcuts
+    - `objects`: x, y, z (world, meters), radius (meters, as nfs3.exe takes it: halved for type 1, doubled for type 2,
+      0x41ff20), global number (the object state index), type (1 solid, 2 knockable, 3 no collision) of every `xobj`
+      reference
+    Lists are flat. Floats are rounded to 4 decimals (whole numbers written as ints), within 0.00005 of the file's
+    values"""
+    from resources.eac.maps.nfs3 import FrdBlockPolygonData, FrdXobjRef
+
+    flags_block = FrdBlockPolygonData().field_blocks_map['flags']
+    object_type_block = FrdXobjRef().field_blocks_map['type']
+    result = []
+    for block_i, block in enumerate(data['blocks']):
+        chunk = data['polygon_blocks'][block_i]['polygons'][4]
+        polygons = chunk['data']['data'] if chunk['sz'] else []
+        used = sorted({i for p in polygons for i in p['vertices']})
+        index = {v: i for i, v in enumerate(used)}
+        objects = []
+        for r in block['xobj']:
+            kind = object_type_block.to_raw(r['type'])
+            # the s16 radius in 1 / 256 m, shifted as nfs3.exe does
+            raw = round(r['radius'] * 256)
+            radius = (raw >> 1 if kind & 0xF == 1 else raw * 2 if kind & 0xF == 2 else raw) / 256
+            objects += [
+                _rounded(r['position']['x']),
+                _rounded(r['position']['y']),
+                _rounded(r['position']['z']),
+                _rounded(radius),
+                r['global_no'],
+                kind,
+            ]
+        result.append(
+            {
+                'first_slice': block['num_start_pos'],
+                'vertices': [_rounded(block['vertices'][i][axis]) for i in used for axis in 'xyz'],
+                'polygons': [index[i] for p in polygons for i in p['vertices']],
+                'surfaces': [flags_block.to_raw(r['flags']) for r in block['polygons']],
+                'vectors': [r['vroad_idx'] for r in block['polygons']],
+                'road_vectors': [
+                    _rounded(r[vector][axis])
+                    for r in block['vroad']
+                    for vector in ('normal', 'forward')
+                    for axis in 'xyz'
+                ],
+                'rows': [
+                    x
+                    for r in block['positions']
+                    for x in (r['polygon'], r['num_polygons'], r['alt_slice_1'], r['alt_slice_2'])
+                ],
+                'objects': objects,
+            }
+        )
+    return {'format_version': NFS3_COLLISION_FORMAT_VERSION, 'blocks': result}
+
+
 def nfs3_ambient_percent(id: str) -> Tuple[int, int, int]:
     """The ambient light percentages (R, G, B) of the NFS3 track `id` (`TR<nn>.FRD`): of its day `3TR<nn>.HRZ`, 100
     without one"""
@@ -1789,7 +1860,10 @@ class FrdMapSerializer(EacTrackSerializer):
         route_path = path_join(path, 'track_route.json')
         with open(route_path, 'w') as f:
             json.dump(nfs3_track_route(data, col_data), f)
-        return files + [route_path]
+        collision_path = path_join(path, 'collision.json')
+        with open(collision_path, 'w') as f:
+            json.dump(nfs3_collision_json(data), f, separators=(',', ':'))
+        return files + [route_path, collision_path]
 
 
 # NFS4 tracks are 1 / 1.3 of their real size in the files (the nine tracks NFS4 shares with NFS3 are exactly the NFS3

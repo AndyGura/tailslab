@@ -263,6 +263,44 @@ class TestEacTrackSerializers(unittest.TestCase):
         self.assertEqual([o[4] for o in objects], list(range(len(objects))))
         self.assertTrue({o[5] for o in objects} <= {1, 2})
 
+    def test_frd_collision_json_should_hold_what_the_road_physics_reads(self):
+        from library import require_file
+        from serializers.maps import nfs3_collision_json
+
+        _, _, data = require_file('test/golden_corpus/TR00.FRD')
+        _, _, col = require_file('test/samples/NFS3_TR00.COL')
+        slices = next(eb['data_records']['data'] for eb in col['extrablocks'] if eb['type'] == 'collision_data')
+        blocks = nfs3_collision_json(data)['blocks']
+        self.assertEqual(len(blocks), len(data['blocks']))
+        for i, (b, raw) in enumerate(zip(blocks, data['blocks'])):
+            # one polygon data record per chunk 4 polygon, its vroad in the block
+            num_polygons = len(b['surfaces'])
+            self.assertEqual(num_polygons, raw['num_polygons'], i)
+            self.assertEqual(len(b['polygons']), 4 * num_polygons, i)
+            self.assertTrue(all(v < len(b['vertices']) // 3 for v in b['polygons']), i)
+            self.assertTrue(all(v < len(b['road_vectors']) // 6 for v in b['vectors']), i)
+            # 8 slices a block (nfs3.exe: slice >> 3), each a run of chunk 4 polygons
+            self.assertEqual(b['first_slice'], 8 * i)
+            for first, count in zip(b['rows'][0::4], b['rows'][1::4]):
+                self.assertLessEqual(first + count, num_polygons, i)
+            self.assertEqual(len(b['objects']) % 6, 0, i)
+        self.assertEqual(sum(len(b['rows']) // 4 for b in blocks), len(slices))
+        # the stored corner order and the vertices in the world
+        raw = data['blocks'][0]
+        polygon = data['polygon_blocks'][0]['polygons'][4]['data']['data'][0]
+        b = blocks[0]
+        for k in range(4):
+            vertex = raw['vertices'][polygon['vertices'][k]]
+            for axis_i, a in enumerate('xyz'):
+                self.assertAlmostEqual(b['vertices'][b['polygons'][k] * 3 + axis_i], vertex[a], places=4)
+        # the whole surface byte
+        flags = raw['polygons'][0]['flags']
+        self.assertEqual(b['surfaces'][0], flags['barriers'] << 7 | flags['objects'] << 6 | flags['surface'])
+        # object radii as nfs3.exe takes them: halved for solid objects, doubled for knockable ones
+        xobj = raw['xobj'][0]
+        scale = {'solid': 0.5, 'knockable': 2}.get(xobj['type'], 1)
+        self.assertAlmostEqual(b['objects'][3], xobj['radius'] * scale, delta=1 / 256)
+
     def _obj_faces_by_mesh(self, path):
         faces, name = {}, None
         with open(path) as f:
