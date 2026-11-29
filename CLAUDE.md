@@ -1304,6 +1304,11 @@ When you do:
   none (white when baked into the chunks: every mesh of a GLB has COLOR_0). Prop models of the same geometry are one
   model only with the same colours too (`_deduplicate_models`). The GUI track viewer draws them (`terrainVertexShading`
   of the adapter: texel x pow(colour, 2.2), as nfs-web).
+- Texture corners (`texture_blocks` `corners`: UV k on the k-th drawn vertex, quad drawing 0x433bb0): nfs3.exe draws
+  a block's terrain, lane and POLYOBJ polygons with their vertices in file order (0x41b300), XOBJ polygons in the
+  order 1, 0, 3, 2 (0x41b640): texture mirrored, front side turned. `FrdMapSerializer` writes XOBJ quads in that
+  order (`NFS3_XOBJ_VERTEX_ORDER`, `_add_quads`' `vertex_order`): Hometown's XOBJ trees have the trunk in the middle
+  as its POLYOBJ trees (`test_frd_trees_should_have_the_trunk_in_the_middle`).
 - `FrdMapSerializer` writes `track_route.json` (`nfs3_track_route`, game axes, Y up): `chunks` the block positions
   (chunk pivots), `points` the slice centres with headings, `roads` one straight line per shortcut (middle pair of
   its run); the block positions without a fitting COL (golden corpus `TR00.COL` is NFS2's: NFS3's is

@@ -386,7 +386,10 @@ class FrdPolygonRecord(DeclarativeCompoundBlock):
             ArrayBlock(child=IntegerBlock(length=2), length=4),
             {
                 'description': 'Indexes of the 4 vertices in the vertex table of the enclosing track block '
-                '(terrain polygons) or extra object (object polygons)'
+                '(terrain polygons) or extra object (object polygons). nfs3.exe draws a track block polygon (terrain, '
+                'lanes, POLYOBJ: 0x41b300) with its vertices in this order, an extra object polygon (0x41b640) in the '
+                'order 1, 0, 3, 2: its texture corners and its front side go by that order (`texture_blocks` '
+                '`corners`)'
             },
         )
         tex_id = (
@@ -399,15 +402,30 @@ class FrdPolygonRecord(DeclarativeCompoundBlock):
         tex_flags = (
             IntegerBlock(length=2),
             {
-                'description': 'Texture flags. Zero for terrain polygons, non-zero only in the lanes chunk',
+                'description': 'Texture flags. Zero for terrain polygons, non-zero only in the lanes chunk. With '
+                "`flags` 0x04 the `texture_blocks` item of the animation's first frame (nfs3.exe 0x41b300), equal to "
+                '`tex_id` in every NFS3 track',
                 'is_unknown': True,
             },
         )
         flags = (
             IntegerBlock(length=1),
-            {'description': 'Usually 0, observed values 0x20, 0x30, 0x40', 'is_unknown': True},
+            {
+                'description': 'Bits, as nfs3.exe draws the polygon (0x41b300, 0x41b640): 0x10 seen from both sides '
+                '(no back face test), 0x04 animated texture (`unk`), 0x01 not fogged (the quad drawing 0x433bb0 turns '
+                'fog off for it). 0x20 and 0x40 are seen too (trees, signs)',
+                'is_unknown': True,
+            },
         )
-        unk = (IntegerBlock(length=1), {'description': 'Always 0xF9?', 'is_unknown': True})
+        unk = (
+            IntegerBlock(length=1),
+            {
+                'description': 'The animation of a polygon with `flags` 0x04: the low 3 bits the number of frames, '
+                'the others the sim ticks per frame; nfs3.exe (0x41b300, 0x41b640) draws the `texture_blocks` item '
+                '`tex_flags` + (sim tick / ticks per frame) % frames. 0xF9 on other polygons',
+                'is_unknown': True,
+            },
+        )
 
 
 class FrdPolygonsBlock(DeclarativeCompoundBlock):
@@ -633,7 +651,10 @@ class ExtraObjectBlock(DeclarativeCompoundBlock):
         )
         polygons = (
             LengthPrefixedArrayBlock(length_block=IntegerBlock(length=4), child=FrdPolygonRecord()),
-            {'description': 'Polygons of the object. Vertex indexes point to `vertices` of this object'},
+            {
+                'description': 'Polygons of the object. Vertex indexes point to `vertices` of this object. nfs3.exe '
+                '(0x41b640) draws them with their vertices in the order 1, 0, 3, 2, see FrdPolygonRecord `vertices`'
+            },
         )
 
 
@@ -655,7 +676,10 @@ class TextureBlock(DeclarativeCompoundBlock):
             ArrayBlock(child=DecimalBlock(length=4), length=8),
             {
                 'description': 'UV coordinates of the 4 polygon corners (u0, v0, u1, v1, u2, v2, u3, v3), '
-                'in the same order as polygon vertices'
+                "in the order nfs3.exe draws the polygon's vertices (the quad drawing 0x433bb0, 0x4332b0 gives the "
+                "k-th drawn vertex corner k): a track block polygon's vertices 0, 1, 2, 3 (terrain, lanes, POLYOBJ: "
+                "0x41b300), an extra object polygon's 1, 0, 3, 2 (XOBJ: 0x41b640). Hometown's trees are quads around "
+                'the trunk, each a half tree picture as it is or mirrored, drawn with u = 1 at the trunk by both orders'
             },
         )
         unk1 = (IntegerBlock(length=4), {'is_unknown': True})

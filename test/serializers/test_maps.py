@@ -713,6 +713,64 @@ class TestEacTrackSerializers(unittest.TestCase):
             for v in self._obj_colored_vertices(os.path.join(out, 'props', 'col_0', 'geometry.obj')):
                 self.assertEqual(len(v), 3)
 
+    def _obj_face_corners(self, path):
+        """Faces of an OBJ as lists of ((x, y, z), (u, v)) corners"""
+        positions, uvs, faces = [], [], []
+        with open(path) as f:
+            for line in f:
+                parts = line.split()
+                if not parts:
+                    continue
+                if parts[0] == 'v':
+                    positions.append(tuple(round(float(x), 3) for x in parts[1:4]))
+                elif parts[0] == 'vt':
+                    uvs.append(tuple(float(x) for x in parts[1:3]))
+                elif parts[0] == 'f':
+                    faces.append(
+                        [(positions[int(c.split('/')[0]) - 1], uvs[int(c.split('/')[1]) - 1]) for c in parts[1:]]
+                    )
+        return faces
+
+    def test_frd_trees_should_have_the_trunk_in_the_middle(self):
+        import os
+        import tempfile
+
+        # Hometown's trees: quads around the trunk, each a half tree picture with the trunk at u = 1. nfs3.exe draws a
+        # XOBJ polygon's vertices in the order 1, 0, 3, 2 (0x41b640) and a POLYOBJ's in their order (0x41b300)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, 'tr00')
+            self._serialize(
+                'test/golden_corpus/TR00.FRD', out, maps__save_as_chunked=True, maps__add_props_to_obj=False
+            )
+            for path in (
+                os.path.join(out, 'props', 'xobj_154_0', 'geometry.obj'),  # 3 quads of texture 167, a XOBJ
+                os.path.join(out, 'terrain_chunk_0.obj'),  # POLYOBJ trees of block 0
+            ):
+                faces = [f for f in self._obj_face_corners(path) if len(f) == 4]
+                if path.endswith('terrain_chunk_0.obj'):
+                    # the trees of block 0: vertical quads whose corners share their u in pairs (0 or 1 by the edge)
+                    faces = [f for f in faces if len({c[0][0] for c in f}) == 2 and len({c[0][2] for c in f}) == 2]
+                trunk_edges = {}
+                for face in faces:
+                    for position, uv in face:
+                        trunk_edges.setdefault(position, []).append(uv[0])
+                # the corners on the trunk belong to more than one quad of the tree
+                shared = [us for us in trunk_edges.values() if len(us) > 1]
+                self.assertGreater(len(shared), 0, path)
+                self.assertTrue(all(u > 0.9 for us in shared for u in us), path)
+
+    def test_frd_xobj_polygons_should_be_in_the_exe_drawing_order(self):
+        from serializers.maps import NFS3_XOBJ_VERTEX_ORDER, Mesh, _add_quads
+
+        model = Mesh()
+        uvs = [[0, 0], [1, 0], [1, 1], [0, 1]]
+        vertices = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        _add_quads(model, [{'vertices': [0, 1, 2, 3]}], vertices, lambda p: ('t', uvs), None, NFS3_XOBJ_VERTEX_ORDER)
+        # corner k of the quad is the polygon's vertex 1, 0, 3, 2 and gets the texture corner k
+        self.assertEqual(model.vertices, [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]])
+        self.assertEqual(model.vertex_uvs, uvs)
+        self.assertEqual(model.polygons, [[0, 1, 2, 3]])
+
     def test_frd_baked_col_props_should_get_white_vertex_colors(self):
         import os
         import tempfile

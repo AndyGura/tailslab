@@ -4,7 +4,7 @@ import os
 import traceback
 from copy import deepcopy
 from types import SimpleNamespace
-from typing import List, Dict, NamedTuple, Optional, Tuple
+from typing import List, Dict, NamedTuple, Optional, Sequence, Tuple
 
 import config
 from library.utils import path_join
@@ -979,14 +979,22 @@ def nfs3_col_alignment_uvs(alignment) -> List[List[float]]:
     return [list(uv) for uv in uvs]
 
 
-def _add_quads(model: Mesh, polygons: list, vertices: list, get_texture, colors: Optional[list] = None):
+def _add_quads(
+    model: Mesh,
+    polygons: list,
+    vertices: list,
+    get_texture,
+    colors: Optional[list] = None,
+    vertex_order: Sequence[int] = (0, 1, 2, 3),
+):
     """Adds quad polygons ({'vertices': [4 indexes], ...}) to the model. get_texture(polygon) returns
-    (texture name, UVs of the 4 polygon vertices). `colors`: the vertex colours of `vertices` (`track_shading_colors`),
-    given to the corners (the model's `vertex_colors`)"""
+    (texture name, UVs of the 4 corners of the quad). `colors`: the vertex colours of `vertices`
+    (`track_shading_colors`), given to the corners (the model's `vertex_colors`). `vertex_order`: the polygon's
+    vertices that make the quad's corners 0..3 (its winding; corner k gets UV k), as the game draws them"""
     for p in polygons:
         texture_name, uvs = get_texture(p)
         base_idx = len(model.vertices)
-        for i, v_index in enumerate(p['vertices']):
+        for i, v_index in enumerate(p['vertices'][k] for k in vertex_order):
             model.vertices.append(list(vertices[v_index]))
             model.vertex_uvs.append(list(uvs[i]))
             if colors is not None:
@@ -1592,6 +1600,14 @@ def _export_nfs2_line_textures(id: str, path: str, names: List[str]) -> List[str
 # and misc polygons of high, medium and low resolution (chunk 6 holds lane markings)
 FRD_LOD_POLYGON_CHUNKS = [[4, 5], [2, 3], [0, 1]]
 
+# The vertices of a NFS3 extra object (XOBJ) polygon in the order nfs3.exe draws them: 0x41b640 (the XOBJ polygons of
+# 0x41ca40) fills the draw record's corner slots with vertices 1, 0, 3, 2, while 0x41b300 (the block's terrain, lane
+# and POLYOBJ chunks) keeps 0, 1, 2, 3. The quad drawing (0x433bb0, 0x4332b0, set up by 0x434870) gives slot k the
+# texture corner k of `texture_blocks` (u_k, v_k), and the back face test of both uses the slots' winding: a XOBJ
+# polygon's texture is mirrored and its front side turned compared to the file's order (Hometown's trees: quads around
+# the trunk, each a half tree picture; in file order u = 1 at the trunk for POLYOBJ trees, u = 0 for XOBJ ones)
+NFS3_XOBJ_VERTEX_ORDER = (1, 0, 3, 2)
+
 
 def nfs3_track_route(data: dict, col_data: Optional[dict]) -> dict:
     """The layout of a NFS3 track for the GUI's track viewer ("track_route.json", game coordinates, Y up): `chunks` the
@@ -1714,7 +1730,8 @@ class FrdMapSerializer(EacTrackSerializer):
                 meshes += objects.sub_meshes()
             chunks.append((meshes, _point(block['position'])))
 
-        # extra objects (XOBJ): 4 chunks per block, then one with objects not attached to any block
+        # extra objects (XOBJ): 4 chunks per block, then one with objects not attached to any block. Their polygons
+        # are drawn with the vertices in another order than the block's (`NFS3_XOBJ_VERTEX_ORDER`)
         props = []
         prop_models = {}
         for xobj_chunk_i, xobj_chunk in enumerate(data['extraobject_blocks']):
@@ -1728,6 +1745,7 @@ class FrdMapSerializer(EacTrackSerializer):
                     [_point(v) for v in xobj['vertices']],
                     polygon_texture,
                     shading_colors(xobj['vertex_shading']),
+                    NFS3_XOBJ_VERTEX_ORDER,
                 )
                 prop_models[model_id] = model
                 xobj_data = xobj['data']['data']
