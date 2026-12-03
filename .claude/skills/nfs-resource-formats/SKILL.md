@@ -577,7 +577,8 @@ positions, road headings, loop flag), and the viewer reads it after serializing.
 shared by cars and tracks, so `CrpGeometryBlockUiComponent` embeds `app-track-map-block-ui` for
 "karT" data instead of being re-registered. NFS5 chunking (`CrpGeometrySerializer._serialize_track_chunks`)
 relies on article names `<RD|CNK|OBJ><road piece number><L|C|R> (<section> ...)`: one chunk per "RD"
-piece of the section with the most of them, other sections and unnamed articles go to the nearest chunk.
+piece of the section with the most of them, other sections and unnamed articles go to the nearest chunk;
+`terrain_chunk_<i>.articles.json` maps each chunk mesh name to its article (index and name).
 
 The texture picker lists every file matching the adapter's `textureArchivePatterns`, found by the
 backend's `find_files` endpoint (`find_files_case_insensitive` in `library/utils/file_utils.py`:

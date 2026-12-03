@@ -717,7 +717,10 @@ When you do:
   viewer's chunked export (`_serialize_track_chunks`) writes it to `track_layout.json`: `route` (the route's slices,
   heading of `forward`: the minimap spline and "Spline item"), `closed`, `roads` (every other section between its
   junction centres, as the game's HUD map 0x432230 links them); the chunks (`chunks`, RD road pieces of one article
-  section, an open chain) stay the terrain streaming.
+  section, an open chain) stay the terrain streaming. Next to each chunk's files, `terrain_chunk_<i>.articles.json`
+  (`format_version` 1, `meshes`: mesh name -> `article` index and `name`) names the CRP article of every mesh: nfs-web
+  tells a track's closures (`GUARDRAIL1B03`, `SAWHORSE_RIGID14`, `R_ARROW38`...) from the rest by it. Keep it in step
+  with the mesh names.
 
 ## TNFS PlayStation (`games/tnfs_psx`, SLUS-00204, doc `resources/TNFS_PSX.md`)
 

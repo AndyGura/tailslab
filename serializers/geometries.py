@@ -1867,7 +1867,10 @@ class CrpGeometrySerializer(BaseFileSerializer):
         chunk (`nfs5_chunk_collision_files`). The instance bundle's template articles (`track_templates`: drawn by the
         game only as scene instances or knocked objects' pieces, never where their `rt` puts them) are left out of the
         chunks: each is a `template_<tag>` scene of its own, pivoted at its `rt` position (`template_<tag>.meta`:
-        `template` with its tag, article index, `rt` position and rows in CRP coordinates)"""
+        `template` with its tag, article index, `rt` position and rows in CRP coordinates). Each chunk's
+        `terrain_chunk_<i>.articles.json` names the CRP article of every mesh of the chunk: `{"format_version": 1,
+        "meshes": {<mesh name>: {"article": <article index>, "name": <article name>}}}` (a track's closures, barriers
+        and signs are articles of their own: `GUARDRAIL1B03`, `SAWHORSE_RIGID14`, `R_ARROW38`...)"""
         import bisect
         import json
         import math
@@ -1877,8 +1880,9 @@ class CrpGeometrySerializer(BaseFileSerializer):
         articles = defaultdict(list)
         template_meshes = defaultdict(list)
         names = {}
-        # sub-mesh -> its level of detail
+        # sub-mesh -> its level of detail, its article index
         mesh_lods = {}
+        mesh_articles = {}
         for article_index, name, part_info, sub_mesh, _ in self._build_article_meshes(data, block, material_texture):
             if part_info['animation_index'] != 0 or part_info['damage'] != 0:
                 continue
@@ -1887,6 +1891,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
             (template_meshes if article_index in templates else articles)[article_index].append(sub_mesh)
             names[article_index] = name
             mesh_lods[id(sub_mesh)] = part_info['lod']
+            mesh_articles[id(sub_mesh)] = article_index
 
         def center(meshes):
             # of LOD 0, so that chunks are where they are without the lower levels
@@ -1933,13 +1938,19 @@ class CrpGeometrySerializer(BaseFileSerializer):
         is_closed = bool(steps) and math.dist(chunk_positions[0], chunk_positions[-1]) < 2 * max(steps)
 
         scenes = []
+        # per chunk: mesh name -> the article it came from
+        chunk_articles = []
         for k, meshes in enumerate(chunks):
             position = chunk_positions[k]
+            mesh_article_names = {}
             for j, sub_mesh in enumerate(meshes):
                 sub_mesh.change_axes(new_y='z', new_z='y')
                 sub_mesh.pivot_offset = (position[0], position[2], position[1])
                 lod = f'lod{mesh_lods[id(sub_mesh)]}_' if all_lods else ''
                 sub_mesh.name = f'terrain_chunk_{k}_{j}_{lod}{sub_mesh.texture_id}'
+                article_index = mesh_articles[id(sub_mesh)]
+                mesh_article_names[sub_mesh.name] = {'article': article_index, 'name': names[article_index]}
+            chunk_articles.append(mesh_article_names)
             scenes.append(terrain_chunk_scene(f'terrain_chunk_{k}', meshes, mtl_name=None, skip_mtl_export=False))
         template_metas = []
         for i, meshes in sorted(template_meshes.items()):
@@ -1954,6 +1965,11 @@ class CrpGeometrySerializer(BaseFileSerializer):
             template_metas.append(template)
         exported = export_scenes(scenes, path, self.settings)
         exported += _write_template_metas(path, template_metas)
+        for k, mesh_article_names in enumerate(chunk_articles):
+            articles_path = path_join(path, f'terrain_chunk_{k}.articles.json')
+            with open(articles_path, 'w') as f:
+                json.dump({'format_version': 1, 'meshes': mesh_article_names}, f)
+            exported.append(articles_path)
         # the race route and the other roads, from the road spline
         spline_parts = {
             x['data']['identifier']: x['data']['data']
