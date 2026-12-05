@@ -563,6 +563,19 @@ def nfs6_ps2_texture_indexes(info: dict, data: bytes) -> Tuple[bytes, List[int]]
     return indexes, stored
 
 
+def nfs6_ps2_texture_settings(info: dict) -> dict:
+    """How SLUS_203.62 draws an NFS Hot Pursuit 2 (PS2) texture (`Nfs6Ps2TextureInfo`), as the exports write it (the
+    cars' car.json `textures`, the tracks' textures.json): `alpha_blend` (GS ALPHA: 0x0a opaque, 0x44 alpha blended,
+    0x48 added by alpha), `vertex_lit_env`, `alpha_test` (texels with texture alpha * vertex alpha / 0x80 below 0x30
+    not drawn: not `vertex_lit_env` and not `no_alpha_test`), `repeat` ([in u, in v], else clamped)"""
+    return {
+        'alpha_blend': info['alpha_blend'],
+        'vertex_lit_env': bool(info['vertex_lit_env']),
+        'alpha_test': not info['vertex_lit_env'] and not info['no_alpha_test'],
+        'repeat': [bool(info['repeat'] & 1), bool(info['repeat'] & 2)],
+    }
+
+
 def nfs6_ps2_texture_to_image(info: dict, data: bytes, indexed: bool = False) -> Image.Image:
     """Full-size image of NFS Hot Pursuit 2 (PS2) texture, RGBA, or with `indexed` an indexed image of the same RGBA
     (`ImageSerializer.indexed_image`), to save it to PNG"""

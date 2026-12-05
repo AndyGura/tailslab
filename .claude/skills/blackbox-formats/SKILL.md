@@ -1,0 +1,188 @@
+---
+name: blackbox-formats
+description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the car types table, jukebox music, physics and AI data)."
+---
+
+# Black Box games: NFSU, NFSU2, NFSMW roads, NFS Hot Pursuit 2 PlayStation 2
+
+> Keep this file in sync with the codebase: if something here is wrong, stale, or missing, fix it
+> as part of your change. Describe only the current state, dry and reference-like — never
+> change-log prose ("used to be X", "was migrated", "no longer exists"). If something's gone,
+> remove its mention instead of noting its removal.
+
+Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-export` (the minimap, vertex colours),
+`nfs6-pc-formats` (the PC Hot Pursuit 2).
+
+## NFS Underground race paths (`TRACKS/TRACKBnnnn.lzc`, `resources/blackbox/maps/nfsu.py`)
+
+- Race ids: 10xx circuits, 11xx sprints, 12xx drag, 13xx drift; 1099 is a test track (`STREAML1RX`, no roads).
+  Every race bundle has the track paths chunk 0x80034147 (`NfsuTrackPath`: NFS HP2 PS2's 0x34148 records / 0x34149
+  points, one path, the race route, 2D; 0x3414a not decoded) and the roads chunk 0x34121 (`NfsuRoads`: roads of
+  0x27c-byte headers and 136-byte nodes with heights, `road_id` >= 100 = side streets; 0x34122 / 0x34124 not
+  decoded). `matches_chunk` (record sizes) leaves other layouts of the two ids raw. All 31 race bundles write back byte-exact.
+- `NfsuTrackBundleSerializer.track_paths` (the hook for other Black Box games: route + `BlackBoxRoad`s, a height None
+  = from the world, `blackbox_road_heights`) gives path 0 (`blackbox_route`) with heights of the nearest road segment
+  (`nfsu_heights_from_roads`, the least distance + height difference to the previous point: bridges) and every road
+  (`nfsu_roads`); `_serialize_route` writes them to `track_route.json`, read by `NFSU_TRACK_ADAPTER`
+  (`loadTrackRouteLayout`, no route: chunk centres as dots). NFSU2 and NFSMW: their own sections below.
+- Heights the data lacks (`nfsu_ground_heights`): floor triangles of the world in a grid (`NfsuFloorGrid`, made once
+  per world). `NfsuWorld` takes them from the terrain and road meshes `TRN_*` only, facing up (down = tunnel and bridge
+  ceilings), road meshes (`*_ROAD*`) over the terrain under the same point; trees, lamps, roofs and the panorama
+  `PAN_*` (NFSU2's distant hills and sea, under and over the city) never. Where several floors lie under the points
+  (bridges, tunnels), the heights with the least total climb (Viterbi; climb beyond a 15 % slope counted 11 times).
+  `Nfs6Ps2World` keeps every mesh, both facings.
+
+## NFS Underground 2 roads (`TRACKS/ROUTESLxRx/`, `resources/blackbox/maps/nfsu2.py`)
+
+- A location bundle `LxRy.BUN` hosts many races; its folder `ROUTESLxRy/` holds `RoutesAll.bin` (every road of the
+  location, L4RA: 971), `RoutesFreeRoam.bin`, `Routes<race>F.bin` / `B.bin` (the roads of a race, forward /
+  backward), `Paths<race>.bin` (0x80034147 with sub-chunks 0x34148 = 24-byte points of up to 40 path pieces with
+  distances, 0x34149 variable records with race ids and names, 0x3414a / 0x3414c / 0x3414d; not decoded, a graph, not one path),
+  `TrackPosMarkers*.bin` (0x34146). The road files are chunks 0x34121 / 0x34122 / 0x34123; 0x34121 is
+  `Nfsu2Roads` (140-byte headers, 56-byte nodes: x, y, route distance of the race file, direction x 32767; no
+  heights; a name with leftover bytes after its null, `name_padding`), the other two stay raw. All 226 `Routes*.bin`
+  write back byte-exact.
+- `nfsu2_track_paths` (branch of `NfsuTrackBundleSerializer.track_paths`, which gets the bundle path from
+  `NfsuWorld.bundle_path`): no route (chunk centres as dots), every road of `ROUTES<bundle>/RoutesAll.bin` as `roads`,
+  heights from the world (`nfsu_ground_heights`, about 2 s for L4RA).
+
+## NFS Most Wanted road network (`TRACKS/L2RA.BUN` chunk 0x3b800, `resources/blackbox/maps/nfsmw.py`)
+
+- `NfsmwRoadNetwork`: a "CARP" pack (table of 16-byte entries: tag stored last character first, kind, size, count,
+  offset from the entry; then the data blocks, 0xAA-padded to 16 bytes): grid cells `CGcn` (raw), grid `CGrd`, header
+  `RNhd`, 4385 nodes `RNnd` (32 bytes: position, profile, up to 7 segments), 710 lane profiles `RNpf`, 1308 roads
+  `RNrd` (not decoded), 6538 segments `RNsg` (22 bytes: cubic Bezier between two nodes, length in m * 65.536, handle
+  lengths in m * 131.072, directions as signed bytes * 127; units fitted to the stored lengths, 0.03 % median error).
+  Positions are simulation axes (Y up): world / scenery axes are (z, -x, y) (checked against the ground under the
+  nodes). `matches_chunk` wants this exact 12-tag table; L2RA.BUN writes back byte-exact. Other CARP packs (0x3b811,
+  NIS bundles) stay raw.
+- `track_paths` of an NFSMW location (`nfsmw_track_paths`, `serializers/misc/nfsmw_road_network.py`): no route (chunk
+  centres as dots), every road as `roads`: segments chained through nodes with two segments, sampled every 10 m / 15
+  degrees of turn, heights from the nodes, rounded to 1 cm (`track_route.json` about 1.8 MB, 4772 roads). Races keep
+  no route: `GLOBAL/gameplay.bin` lists their checkpoints and `BARRIER_SPLINE_*` barriers, the game routes them over
+  the network.
+
+## NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`, SLUS-20362, doc `resources/NFS6_PS2.md`)
+
+- The disc keeps its files in `NFSHP2/ZZDATA.BIN`, listed by `NFSHP2/ZDIR.BIN` (12-byte entries: `bin_hash` of the path
+  as the executable writes it, e.g. `TRACKS\TRACKB11.LZC`, 2048-byte sector, size). `games/nfs6_ps2/ZZDATA/` has them
+  unpacked under the paths found in the executable's strings and the car types table (136 entries without a known path:
+  `UNKNOWN/<hash>.BIN`).
+  The converter does not read `ZZDATA.BIN` itself. Track = location * 10 + variant (locations 1, 2, 3, 4, 6).
+- `*.LZC` = `COMP` (`resources/eac/compressions/comp.py`, `Nfs6Ps2CompressedBlock`): byte-exact port of the game's
+  `lzcompress.cpp` (SLUS_203.62 0x1b3dd0 / 0x1b41c8); all 81 `COMP` files of the disc compress back to the same bytes.
+- Files are Black Box chunk bundles with NFSU's chunk ids but other layouts (`resources/blackbox/{geometries,bitmaps,maps}/
+  nfs6_ps2.py`): the loader picks `Nfs6Ps2ChunkBundle` for a bundle with a mesh pack 0x80034000 or a texture pack
+  0xB0300001 (`is_nfs6_ps2_bundle`; NFSU's are 0x80134000 / 0xB3300000), `Nfs6Ps2TrackBundle` with sceneries too. Every
+  track and global bundle writes back byte-exact. The bundle blocks subclass `Nfs6Ps2ChunkBundle`: `Nfs6Ps2CompressedBlock`
+  takes the loader's class itself (`AutoDetectBlock(exact_class=True)`), so a plain `.LZC` bundle (GLOBALB, INGAMEB, FRONTB) is no track.
+- Meshes (`nfs6_ps2_mesh`): VIF packets for the game's VU1 microprogram (layout in its docstring, strips:
+  `nfs6_ps2_strip_skips`, the R register LFSR of the VU). Vertices are local: a scenery instance places them
+  (`v @ rotation + position`, rotation 2.14 fixed point); the mesh header's matrix is the modelling one, not used.
+- Textures (`nfs6_ps2_texture_to_image`, `library/utils/ps2.py`): 4 / 8-bit indexes, GS-swizzled when the level's
+  `swizzled` flag is set (whole GS pages), 256-colour palettes in CSM1 order, alpha 0x80 = opaque (doubled).
+- `Nfs6Ps2TrackBundleSerializer` (an `NfsuTrackBundleSerializer`): one chunk per scenery (game axes, Z up), the meshes'
+  vertex colours as COLOR_0 (`vertex_colors`: RGB / 255, alpha / 128 as the cars'; the game draws texel x colour / 128,
+  the textures are stored at half brightness: drawn without the colours a track looks twice too dark; nfs-web reads
+  them), the road surface's parts apart (`road_part_prefixes`: meshes RD_ / RDDRT_ / TRN_DRV / LI_RD_, chunk meshes
+  `scenery<section>_<n>_road_<texture>`; nfs-web snaps its routes onto them), textures of
+  `TEX<track>TRACK.BIN`, `TEX<track>LOCATION.BIN`, `GLOBAL/INGAMEB`, `GLOBAL/DRIVTEX.BIN` (`nfs6_ps2_texture_pack_paths`).
+  `textures.json` (`serialize_texture_settings`, the hook of `NfsuTrackBundleSerializer.serialize` after the export):
+  the GS settings of every texture written to `textures/`, keyed by its file name without `.png` (`<name_hash:08x>`):
+  `name`, `alpha_blend`, `alpha_fix`, `alpha_test`, `vertex_lit_env`, `repeat`, as car.json's
+  (`nfs6_ps2_texture_settings` in `serializers/bitmaps.py`, shared with the cars).
+  Race objects: scenery instances with flags 0x4 / 0x8 are drawn in forward / backward races only (DrawAScenery
+  0x14fe18: the tracks' barriers `XS_TRACK_BARRIER*`, start lines `TRACK<nn>_STARTLINE_FORW` / `_BACK`). They are in
+  neither the map nor the chunks (`NfsuWorld.race_direction_flags`, `scenery_parts`' `race_direction`) but in the
+  scenes `race_objects_forward` / `race_objects_backward` (`race_object_scenes`; pivoted at their centre in a
+  chunked export, in the world in a whole one) with `race_objects.json` (`format_version` 1, per direction the pivot
+  `x`, `y`, `z` as terrain_chunks.json and `objects`: `mesh`, `section`, `position`; null: none), written for
+  nfs-web, whose free roam drives every road: keep the names.
+  Collision (`serializers/nfs6_ps2_collision.py`): the topology polygons 0x34132 (exact copies once) as
+  `terrain_chunk_<n>.collision.json` per chunk, or one `collision.json` for a whole export (`format_version` 1:
+  `vertices`, `polygons`, `terrain`, `flags`). A polygon goes with the chunk drawn over or under its centre
+  (`assign_polygons_to_chunks`), a wall with the terrain at its foot (`polygon_height_ranges`: the side walls stand
+  from -508 to 508 m), else with the nearest drawn triangle.
+  The sky dome `SKYDOME` (placed by its scenery instance, 0x11c5f8) is not in the chunks: `spherical.png`
+  (`library/utils/nfs6_ps2_sky_to_spherical.py`). `track_route.json`: path 0 of the track paths chunk 0x80034147 (the
+  race route, 2D) with heights from the world's floor triangles (`nfsu_ground_heights`), and the other paths as
+  `roads` (`nfs6_ps2_roads`: branches, their open ends joined to the nearest of their `near_points` on another path);
+  `Nfs6Ps2TrackBundleSerializer.track_paths`, written by NFSU's `_serialize_route`. GUI:
+  `NFS6_PS2_TRACK_ADAPTER` (NFSU's `loadTrackRouteLayout`; a bundled-textures adapter with `hasSkybox` takes `spherical.png` from the
+  chunk export, `loadBundledSky`). The viewer shows the race objects of one direction (skill
+  `track-viewer-and-3d-export`).
+- Cars: `CARS/<car>/GEOMETRY.LZC` (`Nfs6Ps2CarGeometry`, a bundle starting with chunk 0x34013:
+  `is_nfs6_ps2_car_bundle`; 44 models, folder names from the car types table) holds the meshes only. The car types
+  table is chunk 0x34600 of `GLOBAL/GLOBALB.LZC` (`Nfs6Ps2CarTypeInfos`, 0x560 bytes per car type, wheels at +0x120:
+  X forward, Y left, Z up), the textures are in `CARS/TEXTURES.BIN` (`<car>_SKIN<n>`, lights...) and GLOBALB (windows,
+  tyres, brakes, license plates). `Nfs6Ps2CarSerializer`: parts by mesh id (`bin_hash` of the game's part names,
+  `nfs6_ps2_car_parts`; stored names are cut to 23 characters), tyres / brakes / blur discs drawn at each wheel (left
+  ones turned around), texture slots of the game (`nfs6_ps2_car_texture_slots`: materials `skin`, `skin_b`, `window`,
+  `headlight`, `brakelight`), `skins.json` (labels `nfs6_ps2_paint_label`; the game's paint name and lighting material
+  of the car skins chunk 0x34601 of GLOBALB, `Nfs6Ps2CarSkins`) and `car.json` (wheels, light textures, GS settings of
+  the textures, lighting of every object, lighting materials). Textures are written as stored (half brightness), with
+  the vertex colours (OBJ `v` colours, GLB COLOR_0, / 0xFF) and the game normals (/ 127: OBJ `vn`, GLB `_GAME_NORMAL`).
+  An object is one part, texture slot, lighting material and VU1 flag set (`__2`, `__3`.. for more on one texture).
+- Car shading (VU1 microprogram, `.vutext`, `vu_flags` of the draw groups; `Nfs6Ps2MeshDrawGroup` has the bits): the
+  vertex colours are kept for flag-less groups; 0x80 lights the vertex (0x333: ambient + 3 directional lights, diffuse
+  and a specular by the float bit pattern power, times the vertex colours) with the material of the draw group
+  (`material_index` in the mesh chunk 0x3401D, materials chunk 0x3401E of GLOBALB: `Nfs6Ps2LightingMaterials`, front end
+  and race sets, `nfs6_ps2_lighting_vectors` = SLUS_203.62 0x116828; "CARSKIN" = the paint's); 0x100 draws an
+  environment map pass (0x42b: sphere map of the reflection, alpha from the material by the reflection's angle, added,
+  GS ALPHA 0x48; paints, texture `vertex_lit_env`: tinted by the lit colour, in a race added by the destination
+  alpha the lighting wrote). GS: texture * colour >> 7 (TFX modulate), alpha test 0x30 but for blended textures and
+  paints, ALPHA from the texture info (`alpha_blend`). Front end lights: 0x1157c0 (camera space, PS2 camera axes
+  assumed x right, y down, z forward). GUI: `Nfs6Ps2CarBlockUiComponent` with `Nfs6Ps2CarMeshController`
+  (`nfs-three-lib`: this shading in the shaders of the materials, one per object, from car.json; the scene's sky as
+  the environment map; `sceneLighting`: the scene's sky as the ambient, its sun as light 0, a GUI radio; paint,
+  lights, wheels). Textures are looked up by `bin_hash` of the full name (`nfs6_ps2_texture_by_name`): stored names
+  are cut to 23 characters (`MURCIELAGO_BRAKELIGHT_O`). nfs-web reads these names and files: keep them stable.
+- Music: `SOUND/JUKEBOXM.JBC` (`resources/blackbox/audios/nfs6_ps2.py`, `Nfs6Ps2Jukebox`, an `ArchiveBlock` of
+  `Nfs6Ps2JukeboxTrack`s named by the track table): the 23 songs of the PC game's `audio/music`, stereo PS-ADPCM
+  ("VAGp" + "VAGx" header), the channels in blocks of `interleave` (16) sectors, decoded by
+  `library/utils/audio_ps_adpcm_codec.py` up to the end flag: 21 of them have the PC files' sample count and correlate
+  at 0.999 with them; "Fever for the Flava (Rmx)" is another mix than the PC's instrumental. The 84-byte name fields
+  hold leftovers after the name (`name_paddings`, kept for byte-exact writes). `Nfs6Ps2JukeboxSerializer` writes
+  `<track name>.wav` + `.meta.json` per track (names stripped: two end with a space); nfs-web loads the race music
+  from these files: keep the names stable.
+- Physics data (field meanings from nfs-web's port of the physics, `src/nfs6/nfs6-physics/notes/*-formats.md`; exe
+  addresses in the descriptions): the car types' wheels, tyres, mass and inertia, suspensions, drive train, engine,
+  aerodynamics and controls (`Nfs6Ps2CarTypeInfo`, its sub-blocks `Nfs6Ps2Car*`); in the track bundles the ground and wall polygons of the physics, a quad tree (0x34130 nodes and
+  0x34131 squares, 16-byte aligned; 0x34132 polygons, 0x34133 polygon indexes, not aligned: `Nfs6Ps2TopologyTree*`), the
+  start grid and race boundary markers 0x34146, the routes 0x34121 (the AI racers' routes 1..49 with the 21 driving
+  lines of the car tiers, the traffic's 50..69; back to back, 0x428 bytes + 0x70 per point: the lines' offsets and
+  speeds) and signposts 0x34122 (kinds and direction bits as the AI racers and the traffic read them), the track's
+  settings 0x34200 (a copy of its GLOBALB record); the collision volumes 0x80034020 (`Nfs6Ps2CollisionVolumes`: V-Clip polyhedra as memory images,
+  five sub-chunks each, 16-byte aligned; a car's GEOMETRY has its hull `<model>_CV`, the tracks and INGAMEB the props').
+  Records the game uses in place keep their run time fields (list pointers, slots) as read.
+- Car types table (`Nfs6Ps2CarTypeInfo`, every byte named): readers found by a register taint scan of the whole
+  disassembly (nfs-web `decomp/nfs6_ps2/port-work/car-specs/fieldscan.py`: from the table pointer 0x330868, Car+0xc,
+  CarState, PhysicsCar+0x4c, CarRenderInfo+8); a field without a reader is `unused*`, described "not read". Besides the
+  physics: dashboard model paths, manufacturer, paints (`num_skins`, `skins`, `default_skin`), `car_class` (performance
+  class 0..4: front end, racing line, records), `open_top`, `driver_position`, the engine sound (`Nfs6Ps2CarEngineSound`,
+  0x330: region, 12 samples lelo..cxhi, pitches in cents), the camera views (`Nfs6Ps2CarCamera`, 0x3c0: POVs bumper /
+  in car / chase, split screen), the HUD gauges (`Nfs6Ps2CarGauges`, 0x4d0), random car weights by location,
+  `usage_type` (0 racer, 1 police, 2 traffic), the car selector's statuses until unlocked (eCarStatus), `language_info`
+  (run time pointer). The PC game's `Cars/<car>/car.ini` is another physics model: its keys are named in the
+  descriptions where a value matches (SpeedGovernor m/s = speed limiter mph / 2.237, NumberOfGears = num_gears + 2).
+  Paints (`Nfs6Ps2CarSkin`): `color_bit` is the colour group of the cops' speech and of unique grid colours.
+- Car spec JSON: `Nfs6Ps2ChunkBundleSerializer` (`serializers/nfs6_ps2_car_specs.py`, the serializer of a plain bundle)
+  writes `car_types.json` (`{"car_types": [...]}`, every field of the 64 car types, bytes as `{"$bytes": [...]}`) and
+  `car_skins.json` (`{"skins": [...]}`) into GLOBALB's output folder, nothing for a bundle without these chunks; its
+  import (`apply_json`, the GUI's reversible import) puts their values back, unchanged files write byte-exact.
+  `Nfs6Ps2CarSerializer` adds `car_types.json` next to `car.json`: the car types of the model (CORVETTE, CORVETTEHP,
+  CORVETTECOP), the same entries.
+- GUI: `Nfs6Ps2CarTypesBlockUiComponent` (`frontend/.../editor/blackbox/nfs6-ps2-car-types.block-ui/`, on
+  `CarSpecEditorBase`, registered for `Nfs6Ps2CarTypeInfos`, the chunk in GLOBALB's chunk list): car type list, key
+  figures and tabs per subsystem (engine, gearbox with the automatic's shift points, chassis and tyres with a top view of
+  the wheels, aero, steering lock by speed, engine sound, camera views, HUD gauges, front end, all fields). The
+  executable's formulas are `nfs6-ps2-car-specs.ts` (CalculateShiftPoints, the speed limiter, the steering tables, the
+  grid order...): keep them and the field descriptions in sync.
+- GLOBALB's AI and race data (field meanings from nfs-web's port of the AI and traffic, `src/nfs6/nfs6-physics`,
+  `decomp/nfs6_ps2/port-work/ai-traffic/`): the track settings 0x34201 (`Nfs6Ps2TrackInfos`, record track - 1),
+  the driver characters 0x34300 and their body types 0x34301, the AI's difficulty settings 0x34b00
+  (`Nfs6Ps2DifficultyInfo`: catch-up boosts, the skill levels, the AI racers' skill chances).
+- Ghidra: nfs-web `decomp/nfs6_ps2/SLUS_203.62.gzf` (R5900 language of the extension `ghidra-emotionengine-reloaded`),
+  VU1 microcode: nfs-web `decomp/vu1dis.py`. Not read yet: the engine sound banks, speech, NIS (NisInfo 0x37010), the
+  language files `LANGUAGES/FE_<language>.BIN` (one chunk 0x39000: string hash and id tables, LanguageManager::Loader
+  0x21e3d0), the 136 unnamed files.

@@ -148,7 +148,14 @@ class UnkPart4(DeclarativeCompoundBlock):
             ),
             {
                 'description': 'Identifier. `tqnA` ("Anqt", 0x416e7174): the article goes to the animated bundle '
-                '(Porsche.exe 0x4777f0)'
+                '(Porsche.exe 0x4777f0); its data are quaternion frames of 0x34 bytes (QuatParams_Pose 0x470f70): '
+                'rotation quaternion x y z w (floats, not normalised: blended linearly, 0x48a150 / 0x48a1e0), '
+                'position x y z, 1.0, row scale x y z, 0, 4 unused bytes; the count field = the frame count. '
+                '`minA` ("Anim", 0x416e696d): two u32, the `tqnA` frame count (0: no quaternion animation) and the '
+                "vertex animation's frame count (its `vt` parts, animation index 0..n - 1, blended by the clock / "
+                'animdefs.txt ticksPerVertFrame, 0x450380; not 0: the animation loops and starts with the track, '
+                "0x4772f0). Played at frame time 0.1 / the piece's playbackrate s (0x476380), 64 clock steps per "
+                'second (the sim tick)'
             },
         )
         unk0 = _PART_UNK0
@@ -774,12 +781,14 @@ class CrpBaseLodRecord(DeclarativeCompoundBlock):
             IntegerBlock(length=2),
             {'description': 'Index of the `vt` / `fd` part of the level (`part_info` index)'},
         )
-        unk2 = (
+        draw_distance = (
             IntegerBlock(length=2),
             {
-                'is_unknown': True,
-                'description': 'Track levels: 30..10000 (150, 250, 1000, 10000 the most common), 0xffff on cars: '
-                'probably the distance the level is drawn to',
+                'description': 'The distance the level is drawn up to, meters, from the camera to the surface of '
+                "the article's sphere (`centre`, `radius`): Porsche.exe (0x450de0 for the static and mid-ground "
+                'articles, 0x450010 for the instances) takes the first level with distance < this one, and draws '
+                'nothing past the last level. Track levels: 30..10000 (most articles have one level of 10000; three '
+                'levels change at 90..150 m), 0xffff on cars',
             },
         )
 
@@ -796,8 +805,11 @@ class CrpBasePartData(DeclarativeCompoundBlock):
             IntegerBlock(length=4),
             {
                 'description': 'Article flags: 0x40 = no collision (Porsche.exe 0x4750b0); 0x2000 / 0x4000 = the '
-                'mid-ground bundle, no collision (0x47cce0); 0x8000 on an article with a `rt` part 0: a scene '
-                'instance, no collision (0x4781a0, 0x482970). The other bits are not known (tracks: 0x601, 0x610, '
+                'mid-ground bundle, no collision (0x47cce0); 0x8000 on an article with a `rt` part 0: a template '
+                'of the instance bundle, no collision, drawn only as a scene instance or as a piece of a knocked '
+                'object (animdefs.txt BaseGroup / QuatGroup by its tag, Porsche.exe 0x4781a0, 0x482970, 0x476380: '
+                "the exploding crate BBOX draws the templates BX01..BX15 at their animation x the crate's "
+                "transformation, ignoring their own `rt`, which places them in the crate's frame). The other bits are not known (tracks: 0x601, 0x610, "
                 '0x611, 0x701, 0x711, 0x10610...; cars 0, 1, 0x600)'
             },
         )
@@ -818,12 +830,17 @@ class CrpBasePartData(DeclarativeCompoundBlock):
         )
         centre = (
             Point3D(child=DecimalBlock(length=4)),
-            {'is_unknown': True, 'description': 'A point inside the box (bounding sphere centre?)'},
+            {
+                'description': "Centre of the article's bounding sphere: Porsche.exe draws a track article by it "
+                '(0x47f890: inside the view, not hidden behind an occluder line of the " siV" part, and nearer than '
+                "the far distance of the camera's road slice, 600 m at most; the mid-ground articles within 600 / "
+                '700 m)'
+            },
         )
         unk3 = (DecimalBlock(length=4), {'is_unknown': True, 'description': '1.0 (0.0 on most car articles)'})
         radius = (
             ArrayBlock(child=DecimalBlock(length=4), length=2),
-            {'is_unknown': True, 'description': 'Two equal values: a radius around `centre`?'},
+            {'description': "Two equal values: the radius of the article's bounding sphere around `centre`"},
         )
         tag = (
             BytesBlock(length=4),
@@ -1230,7 +1247,9 @@ class CrpGeometry(DeclarativeCompoundBlock):
                 '- "odnW" - ?, cars only<br/>'
                 '- [CrpSimDPart](#crpsimdpart) "DmiS" - the road spline, tracks only<br/>'
                 '- [CrpSimTPart](#crpsimtpart) "TmiS" - the sections of the road spline, tracks only<br/>'
-                '- " siV" - ?, tracks only<br/>'
+                '- " siV" ("Vis ") - occluder lines (records of 0x18 bytes: two points x y z, used in x / z; '
+                'Porsche.exe 0x488a60): an article whose centre is behind one, seen from the camera, is not drawn '
+                '(0x488b50), tracks only<br/>'
                 '- [MaterialPart](#materialpart)<br/>'
                 '- [FSHPart](#fshpart)<br/>'
                 '- [TextPart2](#textpart2) "ns" - a path to fsh file with textures, tracks only'
@@ -1244,8 +1263,9 @@ class CrpGeometry(DeclarativeCompoundBlock):
             {
                 'usage': 'io,doc',
                 'description': 'Array of parts, ordered by article, for each article it is also ordered by type (identifier):<br/>'
-                '- "minA" - animations? tracks only<br/>'
-                '- "tqnA" - the article is animated (animated bundle), tracks only<br/>'
+                '- "minA" ("Anim") - the frame counts of the article\'s quaternion and vertex animations, tracks only<br/>'
+                '- "tqnA" ("Anqt") - the quaternion animation\'s frames (0x34 bytes each, see [UnkPart4](#unkpart4)); '
+                'the article goes to the animated bundle unless it has a `rt` part, tracks only<br/>'
                 '- [CullingPart](#cullingpart) - ?, cars only<br/>'
                 '- [CrpBasePart](#crpbasepart) "esaB" - flags, bounds, object tag, levels of detail<br/>'
                 '- [TextPart4](#textpart4) "emaN" - name of the mesh<br/>'

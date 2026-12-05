@@ -162,6 +162,20 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
         points, closed = blackbox_route(data)
         self.assertEqual((len(points), closed), (6, False))
 
+    def test_race_direction_instances_should_be_apart_from_the_world(self):
+        (_, _, data) = require_file(BUNDLE)
+        world = Nfs6Ps2World()
+        world.collect(data)
+        _, infos, instances = world.sceneries[0]
+        # the second instance drawn in forward races only (SetupSceneryCullInfo 0x10f858: flag 0x4)
+        instances = [instances[0], {**instances[1], 'flags': instances[1]['flags'] | 0x4}]
+        count = lambda parts: sum(len(p[2]) for p in parts.values())
+        whole = count(world.scenery_parts(infos, [instances[0], {**instances[1], 'flags': 0}]))
+        world_part = count(world.scenery_parts(infos, instances))
+        forward = count(world.scenery_parts(infos, instances, race_direction=0x4))
+        self.assertEqual((world_part, forward), (whole // 2, whole // 2))
+        self.assertEqual(world.scenery_parts(infos, instances, race_direction=0x8), {})
+
     def test_scenery_parts_should_have_vertex_colors(self):
         (_, _, data) = require_file(BUNDLE)
         world = Nfs6Ps2World()
@@ -200,11 +214,130 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
                 len(obj.splitlines()[next(i for i, x in enumerate(obj.splitlines()) if x.startswith('v '))].split()), 7
             )
             self.assertEqual(len(os.listdir(os.path.join(path, 'textures'))), 3)
+            # the render settings of every texture written, keyed as its PNG (`<name_hash:08x>`)
+            self.assertIn('textures.json', files)
+            with open(os.path.join(path, 'textures.json')) as f:
+                settings = json.load(f)
+            self.assertEqual(set(settings), {x[:-4] for x in os.listdir(os.path.join(path, 'textures'))})
+            self.assertEqual(
+                settings['d1cb9bb2'],
+                {
+                    'name': 'ST_BACKLARGESIGN',
+                    'alpha_blend': 0x0A,
+                    'alpha_fix': 0,
+                    'alpha_test': True,
+                    'vertex_lit_env': False,
+                    'repeat': [True, True],
+                },
+            )
+            infos = {
+                f'{info["name_hash"]:08x}': info for info, _ in nfs6_ps2_texture_pack_textures(_chunk(data, 0xB0300001))
+            }
+            for key, value in settings.items():
+                info = infos[key]
+                self.assertEqual(
+                    value,
+                    {
+                        'name': info['name'],
+                        'alpha_blend': info['alpha_blend'],
+                        'alpha_fix': info['alpha_fix'],
+                        'alpha_test': not info['vertex_lit_env'] and not info['no_alpha_test'],
+                        'vertex_lit_env': bool(info['vertex_lit_env']),
+                        'repeat': [bool(info['repeat'] & 1), bool(info['repeat'] & 2)],
+                    },
+                )
             with open(os.path.join(path, 'track_route.json')) as f:
                 route = json.load(f)
             self.assertEqual(len(route['points']), 6)
             self.assertFalse(route['closed'])
             self.assertEqual(route['roads'], [])
+
+    def _serialize_race_objects(self, path, chunked):
+        """Exports the sample with its second instance drawn in forward races only and a ground polygon under the
+        scenery; returns the files' names"""
+
+        class Serializer(Nfs6Ps2TrackBundleSerializer):
+            def load_world(self, data, id):
+                world = super().load_world(data, id)
+                section, infos, instances = world.sceneries[0]
+                # SetupSceneryCullInfo 0x10f858: flag 0x4
+                world.sceneries[0] = (
+                    section,
+                    infos,
+                    [instances[0], {**instances[1], 'flags': instances[1]['flags'] | 4}],
+                )
+                return world
+
+        (name, block, data) = require_file(BUNDLE)
+        world = Nfs6Ps2World()
+        world.collect(data)
+        vertices = next(iter(world.scenery_parts(*world.sceneries[0][1:]).values()))[0]
+        (x0, y0, z0), (x1, y1, _) = vertices.min(axis=0), vertices.max(axis=0)
+        ground = {
+            'terrain': 'ROAD',
+            'flags': {'quad': True, 'wall': False, 'heights_x4': False, 'ceiling': False, 'not_last_ground': False},
+            'z_base': float(z0),
+            'x': [float(x0), float(x1), float(x1), float(x0)],
+            'y': [float(y0), float(y0), float(y1), float(y1)],
+            'z': [0, 0, 0, 0],
+        }
+        data = {**data, 'chunks': data['chunks'] + [{'data': {'chunk_id': 0x34132, 'polygons': [ground]}}]}
+        serializer = Serializer()
+        serializer.patch_settings(
+            {
+                'geometry__save_obj': True,
+                'geometry__save_blend': False,
+                'geometry__export_to_gg_web_engine': False,
+                'maps__save_as_chunked': chunked,
+                'maps__save_spherical_skybox_texture': False,
+                'maps__add_props_to_obj': False,
+            }
+        )
+        return [os.path.relpath(x, path) for x in serializer.serialize(data, path, id=name, block=block)]
+
+    @staticmethod
+    def _obj_vertices(path):
+        with open(path) as f:
+            return [[float(x) for x in line.split()[1:4]] for line in f if line.startswith('v ')]
+
+    def test_serializer_should_export_race_objects_apart_from_the_chunks(self):
+        with tempfile.TemporaryDirectory() as path:
+            files = self._serialize_race_objects(path, chunked=True)
+            self.assertIn('race_objects_forward.obj', files)
+            self.assertNotIn('race_objects_backward.obj', files)
+            with open(os.path.join(path, 'race_objects.json')) as f:
+                layout = json.load(f)
+            self.assertEqual(layout['format_version'], 1)
+            self.assertIsNone(layout['backward'])
+            self.assertEqual(len(layout['forward']['objects']), 1)
+            self.assertEqual(set(layout['forward']['objects'][0]), {'mesh', 'section', 'position'})
+            # one of the two instances in the chunk, the other in the race objects, each around its pivot
+            chunk = self._obj_vertices(os.path.join(path, 'terrain_chunk_0.obj'))
+            race = self._obj_vertices(os.path.join(path, 'race_objects_forward.obj'))
+            self.assertEqual(len(chunk), len(race))
+            self.assertLess(max(abs(x) for v in race for x in v), 100)
+            # the topology polygons with the chunk drawn over them
+            self.assertIn('terrain_chunk_0.collision.json', files)
+            with open(os.path.join(path, 'terrain_chunk_0.collision.json')) as f:
+                collision = json.load(f)
+            self.assertEqual((len(collision['polygons']), collision['terrain'], collision['flags']), (4, [1], [0x10]))
+
+    def test_whole_map_export_should_have_the_race_objects_too(self):
+        with tempfile.TemporaryDirectory() as path:
+            files = self._serialize_race_objects(path, chunked=False)
+            self.assertIn('map.obj', files)
+            self.assertIn('race_objects_forward.obj', files)
+            self.assertIn('collision.json', files)
+            with open(os.path.join(path, 'race_objects.json')) as f:
+                layout = json.load(f)
+            # in the world as the map: no pivot
+            self.assertEqual([layout['forward'][k] for k in 'xyz'], [0, 0, 0])
+            whole = self._obj_vertices(os.path.join(path, 'map.obj'))
+            race = self._obj_vertices(os.path.join(path, 'race_objects_forward.obj'))
+            self.assertEqual(len(whole), len(race))
+            position = layout['forward']['objects'][0]['position']
+            centre = [sum(v[k] for v in race) / len(race) for k in range(3)]
+            self.assertLess(max(abs(centre[k] - position[k]) for k in range(3)), 100)
 
     def test_roads_should_join_branches_to_near_points(self):
         def point(x, y, near=(-1, -1, -1)):

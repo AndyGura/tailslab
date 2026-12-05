@@ -376,7 +376,8 @@ class Nfs4PolygonVroadData(DeclarativeCompoundBlock):
             {
                 'description': 'Lowest z cell of the polygon: the x / z box of the block (`bounds_min` .. '
                 '`bounds_max` of its header) is split into 256 cells per axis, cell = trunc((p - min) x 255 / (max - '
-                'min)) (nfs4.exe 0x439fe0)'
+                'min)) (nfs4.exe 0x439fe0). The ranges do not always hold every corner of the polygon (30..105 '
+                'corners per NFS4 track lie in a cell outside them): the search misses a point there'
             },
         )
         cell_z_max = (IntegerBlock(length=1, is_signed=False), {'description': 'Highest z cell of the polygon'})
@@ -515,15 +516,35 @@ class Nfs4XObjHeader(DeclarativeCompoundBlock):
             {
                 'description': 'Object type, as nfs4.exe draws the objects (0x436a20): 1 the vertices are where '
                 'they are drawn (`pt` is 0 in every NFS4 track); 2 a billboard (trees): drawn at `pt`, turned '
-                'around the vertical axis to face the camera; 3 animated along the keyframes of `anim_data` (5 at '
-                'run time when it moves along a CAN path); 4 drawn at `pt` unless knocked away (the object state of '
-                'its `xobj` reference); 6 special/physics prop, has `special_data`: drawn at its rigid body. '
+                'around the vertical axis to face the camera; 3 animated: drawn where the keyframes of `anim_data` '
+                'put it at the sim tick (0x41ec50, looping; `pt` holds leftover values in many of them). The type 3 '
+                'objects with vertices of `global_objects_0` are the moving props: the track loader 0x432bc0 turns '
+                'their type into 5 and keeps a 0x60-byte record for every object of that chunk (the keyframes, half '
+                'the bounds of the vertices as half extents; colliding only on track 3 of the game setup), which the '
+                'props task 0x4391b0 moves along the keyframes every tick; 4 drawn at `pt` unless knocked away (the '
+                'object state of its `xobj` reference); 6 special/physics prop, has `special_data`: drawn at its '
+                'rigid body. '
                 'Objects of type 6 are placed in global chunks of the track file, not in track blocks: nfs4.exe '
                 'makes rigid bodies of them (0x432e40, 0x431550; 306 in the NFS4 tracks, all in `global_objects_1`)'
             },
         )
-        index = (IntegerBlock(length=4, is_signed=False), {'is_unknown': True})
-        unk0 = (IntegerBlock(length=4), {'is_unknown': True})
+        index = (
+            IntegerBlock(length=4, is_signed=False),
+            {
+                'description': 'Type 4: the index of its [Nfs4RefExtraObject](#nfs4refextraobject) in the xobj '
+                'references of the block whose chunk holds it (block 0 for the global chunks), whose global number '
+                'is the state the drawing reads (0x436a20: standing, knocked away, lying)'
+            },
+        )
+        facing = (
+            IntegerBlock(length=4, is_signed=True),
+            {
+                'description': "The object's facing in 1/256 turns, -128..127 (the game reads the low byte as a "
+                'signed one; its vertices are stored turned). Read only by the drawing of a knocked object (0x436a20 '
+                "-> 0x4380e0 / 0x4381a0): its turn goes from the car's heading to this facing while the CAN path "
+                'plays, then it lies turned by RotY(-facing) RotX(1/4) RotY(heading)',
+            },
+        )
         pt = (Point3D(child=DecimalBlock(length=4)), {'description': 'Object position'})
         size = (
             IntegerBlock(length=4, is_signed=False),
@@ -537,7 +558,8 @@ class Nfs4XObjHeader(DeclarativeCompoundBlock):
             IntegerBlock(length=4),
             {
                 'description': 'Run-time pointer slot of the type data (0 when `size` is 0), written by the loader '
-                '(nfs4.exe 0x4325f0); leftovers in the files'
+                '(nfs4.exe 0x4325f0); leftovers in the files. A moving prop (type 5 at run time, see `type`) has its '
+                'prop record there (0x432bc0), the record +0x5c the type data'
             },
         )
         num_vertices = (
@@ -565,37 +587,70 @@ class Nfs4XObjHeader(DeclarativeCompoundBlock):
 
 
 class Nfs4AnimKeyframe(DeclarativeCompoundBlock):
-    block_description = 'Animation keyframe of an extra object'
+    block_description = 'Animation keyframe of an extra object, 0x14 bytes (nfs4.exe 0x41ec50)'
 
     class Fields(DeclarativeCompoundBlock.Fields):
         pt = (
             Point3D(child=FixedPointBlock(length=4, fraction_bits=16, is_signed=True)),
-            {'description': 'Object position at this keyframe'},
+            {
+                'description': 'Object position at this keyframe, file units (+0 x, +4 y, +8 z: int32 x 2^-16 in '
+                'nfs4.exe 0x41ec50)'
+            },
         )
         orientation = (
             Quaternion(child=FixedPointBlock(length=2, fraction_bits=14, is_signed=True)),
             {
-                'description': 'Object orientation at this keyframe. Presumably the same as in NFS3: object vertices '
-                "are rotated by it (v' = q v q^-1), then moved to `pt`"
+                'description': 'Object orientation at this keyframe (+0xc, int16 x, y, z, w: nfs4.exe 0x41ec50 takes '
+                'each value << 2, x 2^-16, i.e. value / 16384), turned into the rotation matrix by 0x5072d0. '
+                "Presumably the same as in NFS3: object vertices are rotated by it (v' = q v q^-1), then moved to `pt`"
             },
         )
 
 
 class Nfs4AnimExtra(DeclarativeCompoundBlock):
-    block_description = 'Animation of an extra object: a sequence of keyframes'
+    block_description = (
+        'Keyframe animation of an extra object of type 3, read by nfs4.exe 0x41ec50 with the sim tick t as time: '
+        'from the moving props task 0x4391b0 (every tick, the objects of `global_objects_0`) and from the object '
+        'drawing 0x436a20 (the others), mode 1 (looping) in both. With per = `delay` and n = `num_keyframes`, the '
+        'object is between key k = (t / per) % (n - 1) and key k + 1, its position and quaternion blended linearly '
+        'by (t % per) / per (0x506ca0): it goes from key 0 to key n - 1, then starts again at key 0 (the last key '
+        'differs from the first in nearly every NFS4 track)'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
-        unk0 = (IntegerBlock(length=2), {'is_unknown': True})
-        anim_type = (IntegerBlock(length=1, is_signed=False), {'is_unknown': True})
-        anim_id = (IntegerBlock(length=1, is_signed=False), {'is_unknown': True})
+        unk0 = (
+            IntegerBlock(length=2),
+            {
+                'is_unknown': True,
+                'description': 'Not read by 0x41ec50. 4 in the NFS4 tracks (3 in a few block objects)',
+            },
+        )
+        anim_type = (
+            IntegerBlock(length=1, is_signed=False),
+            {'is_unknown': True, 'description': 'Not read by 0x41ec50. 3 in every NFS4 track'},
+        )
+        anim_id = (
+            IntegerBlock(length=1, is_signed=False),
+            {
+                'is_unknown': True,
+                'description': "Not read by 0x41ec50. The object's index in the chunk in `global_objects_0`, other "
+                'numbers in the block chunks',
+            },
+        )
         num_keyframes = (
             IntegerBlock(length=2, is_signed=False, programmatic_value=CountOf('keyframes')),
-            {'usage': 'io,doc', 'description': 'Amount of keyframes'},
+            {'usage': 'io,doc', 'description': 'Amount of keyframes (+4)'},
         )
-        delay = (IntegerBlock(length=2, is_signed=False), {'description': 'Animation delay/period'})
+        delay = (
+            IntegerBlock(length=2, is_signed=False),
+            {
+                'description': 'Sim ticks per key (+6; 64 ticks per second): values outside 1..400 are taken as 6 '
+                '(nfs4.exe 0x41ec50). 6, 12, 19, 25, 32, 38 or 64 in the NFS4 tracks'
+            },
+        )
         keyframes = (
             ArrayBlock(child=Nfs4AnimKeyframe(), length='num_keyframes'),
-            {'description': 'Animation keyframes'},
+            {'description': 'Animation keyframes, from +8'},
         )
 
 
@@ -871,7 +926,12 @@ class Nfs4TrkBlock(DeclarativeCompoundBlock):
         )
         polygons_high_res_track = (
             ArrayBlock(child=Nfs4Polygon(), length=_block_header_field('polygon_chunk_sizes/4')),
-            {'description': 'Chunk 4: high-res track polygons (the road surface: `polygon_vroad_data`)'},
+            {
+                'description': 'Chunk 4: high-res track polygons (the road surface: `polygon_vroad_data`). The track '
+                'position search (nfs4.exe 0x439fe0) finds a point in a polygon inside all its edges 0 -> 1 .. 3 -> 0 '
+                'with the corners counter-clockwise seen from above (x right, z forward): the road polygons are; the '
+                'few wound the other way (walls standing on their edge, mostly not drivable) are never found'
+            },
         )
         polygons_high_res_misc = (
             ArrayBlock(child=Nfs4Polygon(), length=_block_header_field('polygon_chunk_sizes/5')),

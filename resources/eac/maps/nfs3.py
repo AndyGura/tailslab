@@ -386,7 +386,10 @@ class FrdPolygonRecord(DeclarativeCompoundBlock):
             ArrayBlock(child=IntegerBlock(length=2), length=4),
             {
                 'description': 'Indexes of the 4 vertices in the vertex table of the enclosing track block '
-                '(terrain polygons) or extra object (object polygons)'
+                '(terrain polygons) or extra object (object polygons). nfs3.exe draws a track block polygon (terrain, '
+                'lanes, POLYOBJ: 0x41b300) with its vertices in this order, an extra object polygon (0x41b640) in the '
+                'order 1, 0, 3, 2: its texture corners and its front side go by that order (`texture_blocks` '
+                '`corners`)'
             },
         )
         tex_id = (
@@ -399,15 +402,30 @@ class FrdPolygonRecord(DeclarativeCompoundBlock):
         tex_flags = (
             IntegerBlock(length=2),
             {
-                'description': 'Texture flags. Zero for terrain polygons, non-zero only in the lanes chunk',
+                'description': 'Texture flags. Zero for terrain polygons, non-zero only in the lanes chunk. With '
+                "`flags` 0x04 the `texture_blocks` item of the animation's first frame (nfs3.exe 0x41b300), equal to "
+                '`tex_id` in every NFS3 track',
                 'is_unknown': True,
             },
         )
         flags = (
             IntegerBlock(length=1),
-            {'description': 'Usually 0, observed values 0x20, 0x30, 0x40', 'is_unknown': True},
+            {
+                'description': 'Bits, as nfs3.exe draws the polygon (0x41b300, 0x41b640): 0x10 seen from both sides '
+                '(no back face test), 0x04 animated texture (`animation`), 0x01 not fogged (the quad drawing 0x433bb0 turns '
+                'fog off for it). 0x20 and 0x40 are seen too (trees, signs)',
+                'is_unknown': True,
+            },
         )
-        unk = (IntegerBlock(length=1), {'description': 'Always 0xF9?', 'is_unknown': True})
+        animation = (
+            IntegerBlock(length=1),
+            {
+                'description': 'The animation of a polygon with `flags` 0x04: the low 3 bits the number of frames, '
+                'the others the sim ticks per frame; nfs3.exe (0x41b300, 0x41b640) draws the `texture_blocks` item '
+                '`tex_flags` + (sim tick / ticks per frame) % frames (2..4 frames of 10..15 ticks in the NFS3 '
+                'tracks). 0xF9 on other polygons',
+            },
+        )
 
 
 class FrdPolygonsBlock(DeclarativeCompoundBlock):
@@ -603,8 +621,24 @@ class ExtraObjectBlock(DeclarativeCompoundBlock):
 
     class Fields(DeclarativeCompoundBlock.Fields):
         cross_type = (IntegerBlock(length=4), {'description': 'Object type: 4 - static object, 3 - animated object'})
-        cross_no = (IntegerBlock(length=4), {'description': 'Object number', 'is_unknown': True})
-        unk0 = (IntegerBlock(length=4), {'is_unknown': True})
+        cross_no = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Static objects: the index of their xobj reference in the block whose chunk holds '
+                'them (block 0 for the last chunk), whose global number is the object state the drawing reads '
+                '(nfs3.exe 0x41ca40: standing, knocked away along a CAN path, lying)',
+            },
+        )
+        facing = (
+            IntegerBlock(length=4, is_signed=True),
+            {
+                'description': "The object's facing in 1/256 turns, -128..127 (the game reads the low byte as a "
+                'signed one; its vertices are stored turned; multiples of 1/8 turn for most cones and signs). Read '
+                'only by the drawing of a knocked object (0x41ca40 -> 0x41d510 / 0x41d5a0): its turn goes from the '
+                "car's heading to this facing while the CAN path plays, then it lies turned by RotY(-facing) "
+                'RotX(1/4) RotY(heading)',
+            },
+        )
         data = (
             DelegateBlock(
                 possible_blocks=[ExtraObjectDataCrossType4(), ExtraObjectDataCrossType3()],
@@ -633,7 +667,10 @@ class ExtraObjectBlock(DeclarativeCompoundBlock):
         )
         polygons = (
             LengthPrefixedArrayBlock(length_block=IntegerBlock(length=4), child=FrdPolygonRecord()),
-            {'description': 'Polygons of the object. Vertex indexes point to `vertices` of this object'},
+            {
+                'description': 'Polygons of the object. Vertex indexes point to `vertices` of this object. nfs3.exe '
+                '(0x41b640) draws them with their vertices in the order 1, 0, 3, 2, see FrdPolygonRecord `vertices`'
+            },
         )
 
 
@@ -655,7 +692,10 @@ class TextureBlock(DeclarativeCompoundBlock):
             ArrayBlock(child=DecimalBlock(length=4), length=8),
             {
                 'description': 'UV coordinates of the 4 polygon corners (u0, v0, u1, v1, u2, v2, u3, v3), '
-                'in the same order as polygon vertices'
+                "in the order nfs3.exe draws the polygon's vertices (the quad drawing 0x433bb0, 0x4332b0 gives the "
+                "k-th drawn vertex corner k): a track block polygon's vertices 0, 1, 2, 3 (terrain, lanes, POLYOBJ: "
+                "0x41b300), an extra object polygon's 1, 0, 3, 2 (XOBJ: 0x41b640). Hometown's trees are quads around "
+                'the trunk, each a half tree picture as it is or mirrored, drawn with u = 1 at the trunk by both orders'
             },
         )
         unk1 = (IntegerBlock(length=4), {'is_unknown': True})
@@ -828,8 +868,13 @@ class Nfs3CanAnimation(DeclarativeCompoundBlock):
         'case) has the same files: nfs4.exe 0x41e760 loads `Tr00a.can` as path 0 and `Tr01.can` .. `Tr06.can` '
         'as paths 1..6 (`Tr00.can` is not loaded) and multiplies their positions by 1 / 1.3 (rounded to 16.16 '
         'again); a knocked object (`collision.type` 2 of [Nfs4RefExtraObject](#nfs4refextraobject)) plays path 2 '
-        'below 25 m/s, else path 3 (0x437ed0). The `.CAN` files of NFS2 and NFS2 SE (GAMEDATA/TRACKS/DATA) have '
-        'the same layout (their use there is not verified)'
+        'below 25 m/s, else path 3 (0x437ed0). The `.CAN` files of NFS2 and NFS2 SE (GAMEDATA/TRACKS/DATA/PC) have '
+        'the same layout: nfs2sen.exe 0x42f980 loads `Tr<nn>00.can` .. `Tr<nn>06.can` as paths 0..6 (stopping at '
+        'the first missing file; `TR<nn>00A.CAN` is not loaded) into 32 animation slots played from a sim tick (64 '
+        'Hz); a knocked-away track object plays path 2 below 25 m/s, else path 3 (0x435160), once, keyframe k to '
+        'k + 1 for k = (ticks / ticks_per_frame) % (num_keyframes - 1), position and quaternion components lerped '
+        "(not normalised, 0x42f700, 0x459cf0), its position relative to the object's place; the cameras play paths "
+        '0, 1 and 6 (0x43b0f4). Paths 2 and 3 are the same bytes on every track'
     )
     serializer = 'JsonSerializer'
 
@@ -853,7 +898,10 @@ class Nfs3CanAnimation(DeclarativeCompoundBlock):
         )
         ticks_per_frame = (
             IntegerBlock(length=2, is_signed=False),
-            {'description': 'Game ticks per keyframe; the game uses 6 when it is 0 or above 400. 6 in every file'},
+            {
+                'description': 'Game ticks per keyframe; the game uses 6 when it is 0 or above 400 (nfs3.exe; '
+                'nfs2sen.exe 0x42f700: sim ticks, 64 per second). 6 in every file'
+            },
         )
         keyframes = (
             ArrayBlock(child=Nfs3CanKeyframe(), length='num_keyframes'),

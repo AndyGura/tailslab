@@ -6,6 +6,7 @@ import {
   MapGraph,
   MapGraph3dEntity,
   MapGraphNodeType,
+  Point3,
   Qtrn,
 } from '@gg-web-engine/core';
 import { BehaviorSubject, distinctUntilChanged, Subject, takeUntil } from 'rxjs';
@@ -46,6 +47,26 @@ interface BuiltChunk {
   lodMeshes: Mesh[];
   props: TrackProp[];
   version: string;
+}
+
+// The objects a game draws in races of one direction only (NFS Hot Pursuit 2 PS2: barriers, start lines), a scene of
+// the track export next to the chunks: "<path>.obj" at `position` (viewer coordinates)
+export interface TrackRaceObjects {
+  direction: string;
+  path: string;
+  position: Point3;
+}
+
+// The race object scenes of "race_objects.json" written by the track serializer: `{<direction>: {x, y, z} | null}`
+// (the pivot in game coordinates, Y up) for the scenes "<location>race_objects_<direction>.obj"
+export function raceObjectScenes(layout: any, location: string): TrackRaceObjects[] {
+  return Object.entries(layout || {})
+    .filter(([, scene]: [string, any]) => scene && typeof scene === 'object' && typeof scene.x === 'number')
+    .map(([direction, scene]: [string, any]) => ({
+      direction,
+      path: `${location}race_objects_${direction}`,
+      position: { x: scene.x, y: scene.z, z: scene.y },
+    }));
 }
 
 // Level of detail of a terrain mesh exported with `maps__save_all_lods`: "block_3_lod1__TEX" (NFS2-NFS4),
@@ -118,6 +139,8 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
   private readonly props = new Map<MapGraphNodeType, TrackProp[]>();
   private readonly versions = new Map<MapGraphNodeType, string>();
   private readonly reloads = new Map<MapGraphNodeType, number>();
+  // The race object scenes by direction, once loaded
+  private readonly raceObjectEntities = new Map<string, TrackEntity>();
   // A chunk was loaded, reloaded or unloaded
   readonly chunksChanged$ = new Subject<MapGraphNodeType>();
 
@@ -136,6 +159,9 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
     // Files of a chunk, written on demand (the partial export of serializers/common/chunk_export.py). Default: the
     // chunk files are among `serializedFiles`
     private readonly chunkSource: ((node: MapGraphNodeType) => Promise<TrackChunkFiles>) | null = null,
+    // The objects of each race direction, loaded with the map; those of `raceDirection$` are shown
+    private readonly raceObjects: TrackRaceObjects[] = [],
+    private readonly raceDirection$: BehaviorSubject<string> | null = null,
   ) {
     super(mapGraph, { loadDepth: adapter.loadDepth ?? 40, inertia: 2 });
     this.propsController = adapter.propsController ? adapter.propsController(this) : null;
@@ -160,6 +186,33 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
         }
       }
     });
+    this.raceDirection$?.pipe(distinctUntilChanged(), takeUntil(this._onRemoved$)).subscribe(direction => {
+      for (const [entityDirection, entity] of this.raceObjectEntities) {
+        entity.visible = entityDirection === direction;
+      }
+    });
+    for (const scene of this.raceObjects) {
+      this.loadRaceObjects(scene).catch(err => console.warn(`Could not load ${scene.path}`, err));
+    }
+  }
+
+  // A race direction's objects: one scene for the whole track, textured as the chunks
+  private async loadRaceObjects(scene: TrackRaceObjects) {
+    const object = await this.objLoader.loadAsync(`${scene.path}.obj`);
+    if (!this.world) {
+      // the map was removed meanwhile
+      return;
+    }
+    object.position.set(scene.position.x, scene.position.y, scene.position.z);
+    object.traverse((child: any) => {
+      if (child instanceof Mesh) {
+        child.material = this.getTerrainMaterial(meshTextureName(child), this.drawsVertexShading(child));
+      }
+    });
+    const entity: TrackEntity = new Entity3d({ object3D: new ThreeDisplayObjectComponent(object) });
+    this.raceObjectEntities.set(scene.direction, entity);
+    this.addChildren(entity);
+    entity.visible = !this.raceDirection$ || this.raceDirection$.value === scene.direction;
   }
 
   // Marks an entity as "unknown" (e.g. a prop whose model/texture couldn't be loaded): it follows the

@@ -55,3 +55,9 @@ def serialize_exceptions(data):
         return [serialize_exceptions(item) for item in data]
     else:
         return data
+
+
+def compact_number(value: float):
+    """`value` rounded to 4 decimals, an int when whole (compact JSON), never -0"""
+    value = round(value, 4) or 0
+    return int(value) if value == int(value) else value

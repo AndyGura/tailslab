@@ -519,7 +519,7 @@ class TestNfs3MapColFile(unittest.TestCase):
         self.assertEqual(slice_['normal'], {'x': 0.0, 'y': 126 / 128, 'z': -1 / 128})
         self.assertAlmostEqual(slice_['left_border'], 23.339, places=3)
         self.assertAlmostEqual(slice_['right_border'], 27.802, places=3)
-        self.assertEqual(slice_['unk0'], 0x0FF8)
+        self.assertEqual(slice_['open_lanes'], 0x0FF8)
 
     def test_nfs3_slice_should_round_trip_unnormalized_vectors(self):
         from resources.eac.maps import Nfs3CollisionExtraDataRecord

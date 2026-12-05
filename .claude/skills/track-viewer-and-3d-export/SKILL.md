@@ -1,0 +1,97 @@
+---
+name: track-viewer-and-3d-export
+description: "Use when working on the GUI's 3D track viewer (spatial editing, selection, camera, minimap, LOD and view modes), on `frontend/src/nfs-three-lib/` (the three.js code shared with nfs-web: car mesh controllers) or on track / model export rules shared by several games: levels of detail, vertex colours, track texture names and UVs."
+---
+
+# Track viewer, nfs-three-lib and cross-game 3D export rules
+
+> Keep this file in sync with the codebase: if something here is wrong, stale, or missing, fix it
+> as part of your change. Describe only the current state, dry and reference-like — never
+> change-log prose ("used to be X", "was migrated", "no longer exists"). If something's gone,
+> remove its mention instead of noting its removal.
+
+Related skills: `read-block-framework` (spatial edits and the partial chunk export), `nfs-resource-formats` (a track
+viewer adapter for a new format), the game skills for what each export writes.
+
+## nfs-three-lib (`frontend/src/nfs-three-lib/`)
+
+- `frontend/src/nfs-three-lib/` (README there) is copied into the nfs-web game as it is: its files import only each
+  other and `three`, `@gg-web-engine/core`, `rxjs`, nothing else of the frontend (a part they need is brought into it),
+  and hold no specs (they are tested next to the GUI components using them). It has `TnfsCarMeshController` (and
+  `TnfsSkylineMemorialCarMeshController`, the Japanese PSX cars' Gouraud colours; `createTnfsCarMeshController` picks one),
+  `Nfs2CarMeshController`, `FceCarMeshController` (NFS3 / NFS4 paint in the fragment shader, by the paint mask's
+  alpha; NFS3 / NFS4 chrome), `Nfs5CarMeshController` (NFS5 CRP cars as Porsche.exe draws them, its specular pass
+  included, its rules in `nfs5-car-parts.ts`; skill `nfs5-formats`), `Nfs6Ps2CarMeshController` (NFS HP2 PS2 cars), `Nfs6CarMeshController` (NFS HP2 PC
+  cars), `scene-sky.ts` (a scene's sky cube and the sun of a gg-web-engine procedural sky, for car shaders lit by the
+  scene; the `scene.userData` keys of NFS4's sky top colour and track light, `SCENE_SKY_TOP_COLOR` and
+  `SCENE_TRACK_LIGHT`) and `setupNfs1Texture`; the other car mesh controllers (`*-car-mesh-controller.ts`) and the
+  track props controllers (`*track-props-controller.ts`) in `frontend/.../editor/eac/` are copied into nfs-web too,
+  with their import paths changed: keep them free of GUI services, depending on three.js, gg-web-engine and rxjs only.
+  Meshes of the GUI's OBJ models share a material per MTL material, nfs-web's GLB ones don't: code changing a
+  material's shader must change each material once. nfs-web loads the converter's gg-web-engine export with "Add props
+  to obj" off, so a track's props must reach it as dummies.
+
+## Track viewer (`TrackMapBlockUiComponent`)
+
+- Track viewer editing (`TrackMapBlockUiComponent` + `common/spatial-edit/`): the viewport's edit panel offers the
+  `spatial_edit` kinds of the block (View, then e.g. Props / Terrain / Road for TNFS); left click selects, a left drag
+  on empty space selects the visible handles in a box (Shift adds, Ctrl / Cmd removes, for clicks too); the gizmo
+  (only the declared axes) sits at the centre of the selection and moves / turns all of it, committed as one change
+  (`spatial_move` takes the moves of every selected handle). "To centre" (M) moves every selected handle to the
+  centre of the selection, one change, nothing merged. G / R / F / Esc = move / rotate / frame / deselect. Camera:
+  while something is selected, `SelectionOrbit` as in Blender (right drag, middle drag, Alt + left drag or a two
+  finger touchpad swipe turns around the selection from where the camera is; the mouse wheel or a pinch for the
+  distance; `isTouchpadScroll` tells a swipe from a wheel notch; held still while the gizmo or the box takes the
+  pointer), else the free camera (right mouse button held looks around,
+  WASD flies); the field of view is fixed. Adapters with `chunkExport` (TNFS) get chunk files from `serialize_chunks`
+  (`serializers/common/chunk_export.py`): only the chunks the viewer loads are written, and after a change only the
+  loaded chunks whose data fingerprint changed are written and reloaded.
+  Viewer overlays (the gizmo, the selection marker, the sky sphere) are marked `userData.viewModeIgnore`
+  (`VIEW_MODE_IGNORE`): the shading modes (`ViewModeController`) leave them alone; an edge line on a gizmo picking mesh
+  would take the gizmo's hits.
+- Race objects: a track export with `race_objects.json` (NFS Hot Pursuit 2 PS2: the objects drawn in races of one
+  direction only) gets its `race_objects_<direction>.obj` scenes loaded with the map (`raceObjectScenes`,
+  `TrackMapWorldEntity.loadRaceObjects`: whole-track scenes at their pivots, textured as the chunks); the viewport's
+  "Race objects" radio group next to the LOD one picks the direction shown (`raceDirection$`).
+- Track viewer minimap (`common/minimap`): the adapter's road spline (the race route: "Spline item" fly-to, track
+  length) and its other roads (`TrackLayout.roads` / `TrackMapAdapter.roads`: alternative routes, shortcuts, branches,
+  roads of junctions; `TrackRoad`, game coordinates, Y up), drawn thinner; Shift drags the pointer along any of them.
+  Serializer-written layouts carry them as `roads` (`[{closed, points: [{x, y, z}]}]`, e.g. `track_route.json`).
+  NFS6 (`aipaths.dat`, `nfs6-route.ts`): the race route is chained from road paths, every road path it leaves out
+  (any `path_type` = shortcut difficulty) is an other road; helicopter paths are not drawn.
+
+## Track and model exports
+
+- Track levels of detail (NFS2 TRK, NFS3 / NFS4 FRD, NFS5 CRP tracks): only the highest one is exported, all of them
+  with the setting `maps__save_all_lods`, the mesh names then carrying `_lod<n>_` (`block_<i>_lod<n>__<texture>`,
+  NFS5 `terrain_chunk_<i>_<j>_lod<n>_<texture>`; meshes drawn at every level have none). The GUI's track viewer
+  exports with it and shows one level at a time (LOD radio group in its viewport, `meshLod` in
+  `track-map-world.entity.ts`). An NFS2 TRK block's level is its main set and its extra set (rails, trusses, fences),
+  as nfs2sen.exe draws it (0x4361a0): `high_polygons` + `high_extra_polygons`, then `medium_*`, `low_*` (`TRK_LODS`).
+  The highest level also carries the road lines of the block's `road_lines` extrablock (type 9), ported from
+  0x436d70 / 0x44a510 and its five shape handlers (`nfs2_road_lines`, `nfs2_road_line_quads`): meshes
+  `block_<i>__lin<n>`, lifted `NFS2_ROAD_LINE_LIFT` (2 cm) along the slice normals; the `lin<n>` images come from the
+  game's `RENDER/PC/DTEXTURE.FSH` (two folders up from the track) into the track's `textures/`. The GUI's track viewer
+  falls back to that folder for a texture its QFS archive lacks.
+- Sides of the faces: an exported face's front (counter-clockwise, right-hand normal) is the side the game draws; a
+  polygon the game draws from both sides has a back face on vertices of its own (Blender drops a face on the
+  vertices of another), as the cars' two-sided polygons. A serializer whose export mirrors the game's axes writes
+  the polygons the other way round than the game draws them (NFS3 / NFS4 FRD: `_add_quads`' `mirrored`,
+  `two_sided`; skill `nfs3-nfs4-formats`). The GUI's track viewer draws both sides of every face.
+- Vertex colours (`vertex_colors`) of the models: NFS3 / NFS4 FRD vertex shading, NFS5 CRP track corner colours
+  (`fd`), NFS6 PC EAGL models other than cars (track compartments, props, sky, actors) and car glass, NFS HP2 PS2 tracks
+  and cars, NFSU / NFSU2 / NFSMW worlds and cars (RGBA / 255; PS2 alpha / 128). The Skyline Memorial PSX Gouraud
+  colours (128 = 1.0) are the GLB attribute `_PSX_GOURAUD` and `geometry_extra.json` `psx_gouraud` instead. Not
+  exported: NFS6 PC car parts but glass (its shaders compute the vertex colour). None in TNFS ORIP / TRI / Saturn ORIX,
+  NFS2 GEO / TRK, FCE3 / FCE4. The GUI's model and track viewers show them in the view mode `vertex_colors`
+  (`ViewModeController`: the colours alone, unlit, meshes without the geometry attribute `color` grey; offered only while
+  a mesh has them); in the `material` mode only the NFS3 / NFS4 track viewer draws them (`terrainVertexShading`, texel x
+  colour; the model viewer's MTL materials draw none): how the other games blend them is not traced.
+- Track textures (NFS2 TRK, NFS3 / NFS4 FRD): polygons pick the image of the track QFS by SHPI index, and the names
+  repeat (NFS2 SE TR060.QFS has 16 `CLIF` images): mesh names `<block>__<texture>` carry the file name the image gets
+  in `textures/` (`shpi_texture_names` = `ShpiArchiveSerializer.export_file_names`: `CLIF`, `CLIF0` .. `CLIF14`),
+  never the raw alias; an index past the archive gets `<index:04>`. NFS4's indexes skip the `<mirrored>` copies.
+  NFS2 UVs come from the COL textures_map `alignment` bit field as nfs2sen.exe computes them (`nfs2_texture_uvs`:
+  mirror, then turn, Tex_OrientCorners 0x475164); NFS3 COL props keep the enum reading (`nfs3_col_alignment_uvs`,
+  not verified in nfs3.exe). Animated textures (`flags.animated`, `animation_frames` / `animation_delay`) are exported
+  with their first frame only.

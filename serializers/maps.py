@@ -4,7 +4,7 @@ import os
 import traceback
 from copy import deepcopy
 from types import SimpleNamespace
-from typing import List, Dict, NamedTuple, Optional, Tuple
+from typing import List, Dict, NamedTuple, Optional, Sequence, Tuple
 
 import config
 from library.utils import path_join
@@ -25,6 +25,7 @@ from serializers.common.three_d import (
     write_terrain_chunks_json,
 )
 from serializers.geometries import NFS6_PS2_VERTEX_COLOR_ONE
+from serializers.misc.json_utils import compact_number
 
 general_config = config.general_config()
 
@@ -34,11 +35,32 @@ _GUI_CHUNK_EXPORT_SETTINGS = SimpleNamespace(
 )
 
 
+def _add_back_faces(mesh: SubMesh):
+    """Gives every polygon of the mesh a back face: the same corners the other way round, on vertices of their own
+    (Blender drops a face on the vertices of another). For polygons a game draws from both sides"""
+    count = len(mesh.vertices)
+    mesh.vertices = mesh.vertices + [list(v) for v in mesh.vertices]
+    mesh.vertex_uvs = mesh.vertex_uvs + [list(uv) for uv in mesh.vertex_uvs]
+    mesh.polygons = mesh.polygons + [[i + count for i in reversed(polygon)] for polygon in mesh.polygons]
+
+
 class TriMapSerializer(BaseFileSerializer):
     def __init__(self):
         super().__init__(is_dir=True)
 
     class TerrainChunk:
+        # The ceiling of a tunnel by the item mode of the road node: (the strip it takes the place of, the columns of
+        # the terrain matrix its two edges run along). Columns: A10 A9 A8 A7 A6 A0 A1 A2 A3 A4 A5 = 0..10, strip i lies
+        # between the columns i and i + 1. The game's geometry records (SE 0x4c49d4) put the ceiling of a left tunnel
+        # in the place of the leftmost strip (A10-A9, texture column 9) and that of the right tunnel in the place of
+        # the rightmost one (A4-A5, texture column 4), their edges named the other way round than a strip's: the
+        # ceiling faces down
+        TUNNEL_CEILINGS = {
+            'left_tunnel_A4_A7': (0, 9, 3),
+            'left_tunnel_A4_A8': (0, 9, 2),
+            'left_tunnel_A5_A8': (0, 10, 2),
+            'right_tunnel_A9_A2': (9, 7, 1),
+        }
         # Fence heights of the original game (16.16 fixed point 0x20000 and 0xe666, chunk fence bit 0x20 = low)
         FENCE_HEIGHT = 2.0
         LOW_FENCE_HEIGHT = 0xE666 / 0x10000
@@ -151,38 +173,20 @@ class TriMapSerializer(BaseFileSerializer):
                 inverted_matrix = [list(x) for x in zip(*matrix)]
                 model = SubMesh()
                 model.vertices = [[v['x'], v['y'], v['z']] for v in sum(inverted_matrix[i : i + 2], [])]
-                # in some cases, first polygon is placed differently (tunnels in Vertigo Ridge and Coastal #2)
-                if i == 0:
-                    for j in range(5):
-                        vertices_matrix_indices = 0, 1
-                        # we have 4 points, but 5 items in matrix. last should obey mode of 4th point
-                        mode = self.reference_points[min(j, 3)]['item_mode']
-                        # matrix_indices mapped as follows:
-                        # A10   A9  A8  A7  A6  A0  A1  A2  A3  A4  A5
-                        # 0     1   2   3   4   5   6   7   8   9   10
-                        if mode == 'left_tunnel_A4_A7':
-                            vertices_matrix_indices = 9, 3
-                        if mode == 'left_tunnel_A4_A8':
-                            vertices_matrix_indices = 9, 2
-                        elif mode == 'left_tunnel_A5_A8':
-                            vertices_matrix_indices = 10, 2
-                        elif mode == 'right_tunnel_A9_A2':
-                            vertices_matrix_indices = 1, 7
-                        if vertices_matrix_indices != (0, 1):
-                            model.vertices[j] = [
-                                inverted_matrix[vertices_matrix_indices[0]][j]['x'],
-                                inverted_matrix[vertices_matrix_indices[0]][j]['y'],
-                                inverted_matrix[vertices_matrix_indices[0]][j]['z'],
-                            ]
-                            model.vertices[j + 5] = [
-                                inverted_matrix[vertices_matrix_indices[1]][j]['x'],
-                                inverted_matrix[vertices_matrix_indices[1]][j]['y'],
-                                inverted_matrix[vertices_matrix_indices[1]][j]['z'],
-                            ]
+                # the ceiling of a tunnel takes the place of a strip (tunnels in Vertigo Ridge and Coastal #2)
+                for j in range(5):
+                    # we have 4 points, but 5 items in matrix. last should obey mode of 4th point
+                    ceiling = self.TUNNEL_CEILINGS.get(self.reference_points[min(j, 3)]['item_mode'])
+                    if ceiling and ceiling[0] == i:
+                        for half, column in enumerate(ceiling[1:]):
+                            point = inverted_matrix[column][j]
+                            model.vertices[j + 5 * half] = [point['x'], point['y'], point['z']]
+                # the game (SE 0x44b510 / 0x44ad5c, back face tests 0x449f90 / 0x44a0d0) draws a strip's quads seen
+                # from above only, a ceiling's from below: counter-clockwise from there in the export's axes
                 polygons = [
                     [
-                        [i, int(len(model.vertices) / 2) + i, 1 + i],
-                        [int(len(model.vertices) / 2) + i, int(len(model.vertices) / 2) + 1 + i, 1 + i],
+                        [i, 1 + i, int(len(model.vertices) / 2) + i],
+                        [int(len(model.vertices) / 2) + i, 1 + i, int(len(model.vertices) / 2) + 1 + i],
                     ]
                     for i in range(int(len(model.vertices) / 2) - 1)
                 ]
@@ -275,6 +279,8 @@ class TriMapSerializer(BaseFileSerializer):
             # the game maps the fence with the road polygon descriptor of its row, like the terrain polygons: half a
             # texture width per node, the full texture height from bottom (v = 1) to top (v = 0)
             model.vertex_uvs = [[(x // 2) / 2, 0 if x % 2 == 1 else 1] for x in range(len(model.vertices))]
+            # the game draws a fence quad from both sides (no back face test in 0x44a2b4)
+            _add_back_faces(model)
             model.texture_id = self.fence_texture_name
             model.name = f'terrain_chunk_{counter}_{"left" if is_left else "right"}fence_{self.fence_texture_name}'
             return model
@@ -418,6 +424,8 @@ class TriMapSerializer(BaseFileSerializer):
                 ]
                 mesh.vertex_uvs = [[0, 0], [1, 0], [1, 1], [0, 1]]
                 mesh.polygons = [[0, 2, 3], [0, 1, 2]]
+                # the game draws the bitmaps from both sides (SE 0x44a4b0 has no back face test)
+                _add_back_faces(mesh)
                 position_mesh(mesh)
                 mesh.texture_id = (
                     'foreground/' + self._texture_ids(descr['data']['data']['resource_id'], 1, is_opened_track)[0]
@@ -435,6 +443,7 @@ class TriMapSerializer(BaseFileSerializer):
                     ]
                     mesh.vertex_uvs = [[0, 0], [1, 0], [1, 1], [0, 1]]
                     mesh.polygons = [[0, 2, 3], [0, 1, 2]]
+                    _add_back_faces(mesh)
                     position_mesh(mesh)
                     mesh.texture_id = (
                         'foreground/' + self._texture_ids(descr['data']['data']['resource_id_2'], 1, is_opened_track)[0]
@@ -746,7 +755,8 @@ def _merge_meshes_by_texture(meshes: List[SubMesh], name_prefix: str) -> List[Su
     return list(merged.values())
 
 
-# Animation delay units per second of NFS2-NFS4 animated props (assumed, not confirmed)
+# Animation delay units per second of NFS2-NFS4 animated props: NFS4's are sim ticks, 64 per second (nfs4.exe
+# 0x4391b0 passes the sim tick to the keyframes 0x41ec50), NFS2 SE's too (nfs2sen.exe 0x42f700); assumed for NFS3
 ANIMATION_DELAY_UNITS_PER_SECOND = 64
 
 
@@ -978,20 +988,38 @@ def nfs3_col_alignment_uvs(alignment) -> List[List[float]]:
     return [list(uv) for uv in uvs]
 
 
-def _add_quads(model: Mesh, polygons: list, vertices: list, get_texture, colors: Optional[list] = None):
+def _add_quads(
+    model: Mesh,
+    polygons: list,
+    vertices: list,
+    get_texture,
+    colors: Optional[list] = None,
+    vertex_order: Sequence[int] = (0, 1, 2, 3),
+    mirrored: bool = False,
+    two_sided=None,
+):
     """Adds quad polygons ({'vertices': [4 indexes], ...}) to the model. get_texture(polygon) returns
-    (texture name, UVs of the 4 polygon vertices). `colors`: the vertex colours of `vertices` (`track_shading_colors`),
-    given to the corners (the model's `vertex_colors`)"""
+    (texture name, UVs of the 4 corners of the quad). `colors`: the vertex colours of `vertices`
+    (`track_shading_colors`), given to the corners (the model's `vertex_colors`). `vertex_order`: the polygon's
+    vertices that make the quad's corners 0..3 (its winding; corner k gets UV k), as the game draws them.
+    `mirrored`: the corners are wound as the game draws them in its own axes (x right, y up, z forward), which the
+    export mirrors (y and z swapped): the quad is written the other way round, so that the side the game draws is
+    its front (counter-clockwise) in the export. `two_sided(polygon)`: the game draws the polygon from both sides (no
+    back face test): it gets a back face with vertices of its own (Blender drops a face on the vertices of another)"""
     for p in polygons:
         texture_name, uvs = get_texture(p)
-        base_idx = len(model.vertices)
-        for i, v_index in enumerate(p['vertices']):
-            model.vertices.append(list(vertices[v_index]))
-            model.vertex_uvs.append(list(uvs[i]))
-            if colors is not None:
-                model.vertex_colors.append(list(colors[v_index]))
-        model.polygons.append([base_idx, base_idx + 1, base_idx + 2, base_idx + 3])
-        model.texture_ids.append(texture_name)
+        for back_face in (False, True) if two_sided is not None and two_sided(p) else (False,):
+            base_idx = len(model.vertices)
+            for i, v_index in enumerate(p['vertices'][k] for k in vertex_order):
+                model.vertices.append(list(vertices[v_index]))
+                model.vertex_uvs.append(list(uvs[i]))
+                if colors is not None:
+                    model.vertex_colors.append(list(colors[v_index]))
+            if mirrored != back_face:
+                model.polygons.append([base_idx, base_idx + 3, base_idx + 2, base_idx + 1])
+            else:
+                model.polygons.append([base_idx, base_idx + 1, base_idx + 2, base_idx + 3])
+            model.texture_ids.append(texture_name)
 
 
 def nfs3_shading_tint(c: int, percent: int) -> int:
@@ -1173,10 +1201,12 @@ class EacTrackSerializer(BaseFileSerializer):
         get_texture,
         pivot_offset=(0, 0, 0),
         colors: Optional[list] = None,
+        **quad_options,
     ):
         """Terrain sub-meshes of a track block from its polygon lists by level of detail, the highest first: only the
         highest one, or every level with the setting maps__save_all_lods, then named "<name>_lod<level>" (the GUI's
-        track viewer shows one level at a time). Polygons are quads, see `_add_quads` (`colors`: of `vertices`)"""
+        track viewer shows one level at a time). Polygons are quads, see `_add_quads` (`colors`: of `vertices`,
+        `quad_options`: its `mirrored` and `two_sided`)"""
         all_lods = self.settings.maps__save_all_lods
         meshes = []
         for lod, polygon_lists in enumerate(lods if all_lods else lods[:1]):
@@ -1184,7 +1214,7 @@ class EacTrackSerializer(BaseFileSerializer):
             model.name = f'{name}_lod{lod}' if all_lods else name
             model.pivot_offset = pivot_offset
             for polygons in polygon_lists:
-                _add_quads(model, polygons, vertices, get_texture, colors)
+                _add_quads(model, polygons, vertices, get_texture, colors, **quad_options)
             if model.polygons:
                 meshes += model.sub_meshes()
         return meshes
@@ -1360,12 +1390,6 @@ TRK_LODS = ['high', 'medium', 'low']
 NFS2_COLLISION_FORMAT_VERSION = 1
 
 
-def _rounded(value: float):
-    """`value` rounded to 4 decimals, an int when whole (compact JSON), never -0"""
-    value = round(value, 4) or 0
-    return int(value) if value == int(value) else value
-
-
 def nfs2_collision_json(data: dict) -> dict:
     """The data of a NFS2 / NFS2 SE TRK that the game's road physics reads (nfs2sen.exe: polygon search 0x4384c0,
     barriers 0x44e8e0, track objects 0x441ec0), written as "collision.json" next to the track export. One entry per
@@ -1401,7 +1425,11 @@ def nfs2_collision_json(data: dict) -> dict:
         vertices = []
         for i, v in enumerate(block['vertices']):
             base = next_pivot if i < block['nv8'] else pivot
-            vertices += [_rounded(base['x'] + v['x']), _rounded(base['y'] + v['y']), _rounded(base['z'] + v['z'])]
+            vertices += [
+                compact_number(base['x'] + v['x']),
+                compact_number(base['y'] + v['y']),
+                compact_number(base['z'] + v['z']),
+            ]
 
         def records(kind):
             return [r for eb in block['extrablocks'] if eb['type'] == kind for r in eb['data_records']['data']]
@@ -1415,7 +1443,7 @@ def nfs2_collision_json(data: dict) -> dict:
                 'surfaces': [surface_block.to_raw(r['surface']) for r in polygon_map],
                 'vectors': [r['vectors_idx'] for r in polygon_map],
                 'road_vectors': [
-                    _rounded(r[vector][axis])
+                    compact_number(r[vector][axis])
                     for r in records('road_vectors')
                     for vector in ('normal', 'forward')
                     for axis in 'xyz'
@@ -1429,10 +1457,10 @@ def nfs2_collision_json(data: dict) -> dict:
                     x
                     for r in records('track_objects')
                     for x in (
-                        _rounded(r['position']['x']),
-                        _rounded(r['position']['y']),
-                        _rounded(r['position']['z']),
-                        _rounded(r['radius']),
+                        compact_number(r['position']['x']),
+                        compact_number(r['position']['y']),
+                        compact_number(r['position']['z']),
+                        compact_number(r['radius']),
                         r['object_idx'],
                         object_type_block.to_raw(r['type']),
                     )
@@ -1591,6 +1619,19 @@ def _export_nfs2_line_textures(id: str, path: str, names: List[str]) -> List[str
 # and misc polygons of high, medium and low resolution (chunk 6 holds lane markings)
 FRD_LOD_POLYGON_CHUNKS = [[4, 5], [2, 3], [0, 1]]
 
+# The vertices of a NFS3 extra object (XOBJ) polygon in the order nfs3.exe draws them: 0x41b640 (the XOBJ polygons of
+# 0x41ca40) fills the draw record's corner slots with vertices 1, 0, 3, 2, while 0x41b300 (the block's terrain, lane
+# and POLYOBJ chunks) keeps 0, 1, 2, 3. The quad drawing (0x433bb0, 0x4332b0, set up by 0x434870) gives slot k the
+# texture corner k of `texture_blocks` (u_k, v_k), and the back face test of both uses the slots' winding: a XOBJ
+# polygon's texture is mirrored and its front side turned compared to the file's order (Hometown's trees: quads around
+# the trunk, each a half tree picture; in file order u = 1 at the trunk for POLYOBJ trees, u = 0 for XOBJ ones)
+NFS3_XOBJ_VERTEX_ORDER = (1, 0, 3, 2)
+
+# How nfs3.exe's polygon drawing (0x41b300, 0x41b640) shows the sides of a FRD polygon, for `_add_quads`: its back face
+# test takes the side the drawn corners wind around in the game's axes (the road polygons in their stored order: from
+# above), and a polygon with `flags` 0x10 skips the test
+NFS3_QUAD_SIDES = {'mirrored': True, 'two_sided': lambda polygon: bool(polygon['flags'] & 0x10)}
+
 
 def nfs3_track_route(data: dict, col_data: Optional[dict]) -> dict:
     """The layout of a NFS3 track for the GUI's track viewer ("track_route.json", game coordinates, Y up): `chunks` the
@@ -1638,6 +1679,77 @@ def nfs3_track_route(data: dict, col_data: Optional[dict]) -> dict:
         if a < len(centres):
             roads.append({'closed': False, 'points': [centres[s], centres[a]]})
     return {'closed': True, 'chunks': chunks, 'points': points, 'roads': roads}
+
+
+NFS3_COLLISION_FORMAT_VERSION = 1
+
+
+def nfs3_collision_json(data: dict) -> dict:
+    """The data of a NFS3 FRD that the game's road physics reads (nfs3.exe: polygon search 0x41e990, road frame
+    0x420230, walls 0x4304b0, track objects 0x430da0), written as "collision.json" next to the track export. One entry
+    per block, in block order (block i holds the slices 8 i .. 8 i + 7: nfs3.exe finds a slice's block as slice >> 3):
+    - `first_slice`: the block's first slice (`num_start_pos`)
+    - `vertices`: x, y, z of the vertices the block's high-res track polygons use (chunk 4, the road the physics
+      searches), in the world in meters on the game's axes (x right, y up, z forward), in the order of the block's
+      vertex table (the others left out)
+    - `polygons`: the 4 indexes into `vertices` of every chunk 4 polygon in their stored order (nfs3.exe takes the
+      corners A, B, C, D as the stored vertices 1, 0, 3, 2, 0x41e6a0)
+    - `surfaces`, `vectors`: the `polygons` (polygon data) record of every chunk 4 polygon: the whole surface byte
+      (0x80 barriers, 0x40 objects, low 6 bits the surface type; low 4 bits 0xe never found) and the `vroad` index
+    - `road_vectors`: normal x, y, z, forward x, y, z of every `vroad` record (raw / 32768)
+    - `rows`: first polygon, polygon count, alt_slice_1, alt_slice_2 of every `positions` record (one per slice of the
+      block, from `first_slice` on): the slice's row of chunk 4 polygons across the road and its shortcuts
+    - `objects`: x, y, z (world, meters), radius (meters, as nfs3.exe takes it: halved for type 1, doubled for type 2,
+      0x41ff20), global number (the object state index), type (1 solid, 2 knockable, 3 no collision) of every `xobj`
+      reference
+    Lists are flat. Floats are rounded to 4 decimals (whole numbers written as ints), within 0.00005 of the file's
+    values"""
+    from resources.eac.maps.nfs3 import FrdBlockPolygonData, FrdXobjRef
+
+    flags_block = FrdBlockPolygonData().field_blocks_map['flags']
+    object_type_block = FrdXobjRef().field_blocks_map['type']
+    result = []
+    for block_i, block in enumerate(data['blocks']):
+        chunk = data['polygon_blocks'][block_i]['polygons'][4]
+        polygons = chunk['data']['data'] if chunk['sz'] else []
+        used = sorted({i for p in polygons for i in p['vertices']})
+        index = {v: i for i, v in enumerate(used)}
+        objects = []
+        for r in block['xobj']:
+            kind = object_type_block.to_raw(r['type'])
+            # the s16 radius in 1 / 256 m, shifted as nfs3.exe does
+            raw = round(r['radius'] * 256)
+            radius = (raw >> 1 if kind & 0xF == 1 else raw * 2 if kind & 0xF == 2 else raw) / 256
+            objects += [
+                compact_number(r['position']['x']),
+                compact_number(r['position']['y']),
+                compact_number(r['position']['z']),
+                compact_number(radius),
+                r['global_no'],
+                kind,
+            ]
+        result.append(
+            {
+                'first_slice': block['num_start_pos'],
+                'vertices': [compact_number(block['vertices'][i][axis]) for i in used for axis in 'xyz'],
+                'polygons': [index[i] for p in polygons for i in p['vertices']],
+                'surfaces': [flags_block.to_raw(r['flags']) for r in block['polygons']],
+                'vectors': [r['vroad_idx'] for r in block['polygons']],
+                'road_vectors': [
+                    compact_number(r[vector][axis])
+                    for r in block['vroad']
+                    for vector in ('normal', 'forward')
+                    for axis in 'xyz'
+                ],
+                'rows': [
+                    x
+                    for r in block['positions']
+                    for x in (r['polygon'], r['num_polygons'], r['alt_slice_1'], r['alt_slice_2'])
+                ],
+                'objects': objects,
+            }
+        )
+    return {'format_version': NFS3_COLLISION_FORMAT_VERSION, 'blocks': result}
 
 
 def nfs3_ambient_percent(id: str) -> Tuple[int, int, int]:
@@ -1700,7 +1812,9 @@ class FrdMapSerializer(EacTrackSerializer):
                 ]
                 for lod_chunks in FRD_LOD_POLYGON_CHUNKS
             ]
-            meshes = self._terrain_meshes(f'block_{block_i}', lods, vertices, polygon_texture, colors=colors)
+            meshes = self._terrain_meshes(
+                f'block_{block_i}', lods, vertices, polygon_texture, colors=colors, **NFS3_QUAD_SIDES
+            )
             # static objects of the block (POLYOBJ), their vertices are in the block's vertex table
             objects = Mesh()
             objects.name = f'block_{block_i}_objects'
@@ -1708,12 +1822,15 @@ class FrdMapSerializer(EacTrackSerializer):
                 if chunk['sz'] > 0:
                     for obj in chunk['data']['data']:
                         if obj['type'] == 1:
-                            _add_quads(objects, obj['data']['data'], vertices, polygon_texture, colors)
+                            _add_quads(
+                                objects, obj['data']['data'], vertices, polygon_texture, colors, **NFS3_QUAD_SIDES
+                            )
             if objects.polygons:
                 meshes += objects.sub_meshes()
             chunks.append((meshes, _point(block['position'])))
 
-        # extra objects (XOBJ): 4 chunks per block, then one with objects not attached to any block
+        # extra objects (XOBJ): 4 chunks per block, then one with objects not attached to any block. Their polygons
+        # are drawn with the vertices in another order than the block's (`NFS3_XOBJ_VERTEX_ORDER`)
         props = []
         prop_models = {}
         for xobj_chunk_i, xobj_chunk in enumerate(data['extraobject_blocks']):
@@ -1727,6 +1844,8 @@ class FrdMapSerializer(EacTrackSerializer):
                     [_point(v) for v in xobj['vertices']],
                     polygon_texture,
                     shading_colors(xobj['vertex_shading']),
+                    NFS3_XOBJ_VERTEX_ORDER,
+                    **NFS3_QUAD_SIDES,
                 )
                 prop_models[model_id] = model
                 xobj_data = xobj['data']['data']
@@ -1770,7 +1889,10 @@ class FrdMapSerializer(EacTrackSerializer):
         route_path = path_join(path, 'track_route.json')
         with open(route_path, 'w') as f:
             json.dump(nfs3_track_route(data, col_data), f)
-        return files + [route_path]
+        collision_path = path_join(path, 'collision.json')
+        with open(collision_path, 'w') as f:
+            json.dump(nfs3_collision_json(data), f, separators=(',', ':'))
+        return files + [route_path, collision_path]
 
 
 # NFS4 tracks are 1 / 1.3 of their real size in the files (the nine tracks NFS4 shares with NFS3 are exactly the NFS3
@@ -1788,6 +1910,12 @@ NFS4_LOD_POLYGON_CHUNKS = [
 # Polygon chunks 7..10 of a NFS4 track block: the block objects, drawn at every level of detail. The lanes (chunk 6)
 # are not exported: their texture numbers point past nfs4.exe's texture table
 NFS4_OBJECT_POLYGON_CHUNKS = ['polygons_objects_0', 'polygons_objects_1', 'polygons_objects_2', 'polygons_objects_3']
+
+# How nfs4.exe's polygon drawing (0x434690, 0x434c20) shows the sides of a FRD polygon, for `_add_quads`: it draws the
+# corners in the order 1, 0, 3, 2 (the road polygons that way round: from above) and tests the back face by them, so
+# the stored order is the front in the export's mirrored axes already (`nfs4_polygon_uvs` gives the stored vertices
+# their texture corners); a polygon with `tex_flags.two_sided` skips the test
+NFS4_QUAD_SIDES = {'two_sided': lambda polygon: bool(polygon['tex_flags']['two_sided'])}
 
 # u, v repeats of the texture by NFS4 polygon `tex_flags.uv_tiling` (bits 6..8 of nfs4.exe's UV table index)
 NFS4_UV_TILING = {
@@ -1908,6 +2036,7 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
                     [_scaled(_point(v), scale) for v in xobj['vertices']],
                     polygon_texture,
                     shading_colors(xobj['vertex_shading']),
+                    **NFS4_QUAD_SIDES,
                 )
                 prop = nfs4_extra_object_prop(model_id, header, xobj, chunk_index, scale)
                 if prop and model.polygons:
@@ -1918,12 +2047,14 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
             vertices = [_scaled(_point(v), scale) for v in trk_block['vertices']]
             colors = shading_colors(trk_block['vertex_shading'])
             lods = [[trk_block[name] for name in lod_chunks] for lod_chunks in NFS4_LOD_POLYGON_CHUNKS]
-            meshes = self._terrain_meshes(f'block_{block_i}', lods, vertices, polygon_texture, colors=colors)
+            meshes = self._terrain_meshes(
+                f'block_{block_i}', lods, vertices, polygon_texture, colors=colors, **NFS4_QUAD_SIDES
+            )
             # the block objects, drawn at every level of detail
             objects = Mesh()
             objects.name = f'block_{block_i}_objects'
             for name in NFS4_OBJECT_POLYGON_CHUNKS:
-                _add_quads(objects, trk_block[name], vertices, polygon_texture, colors)
+                _add_quads(objects, trk_block[name], vertices, polygon_texture, colors, **NFS4_QUAD_SIDES)
             if objects.polygons:
                 meshes += objects.sub_meshes()
             chunks.append((meshes, position))
@@ -1945,7 +2076,33 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
         with open(vroad_file, 'w') as f:
             json.dump(vroad, f)
         exported.append(vroad_file)
+        # what the game's road physics reads (polygon records, walls, objects, ceilings, AI line), for other engines
+        from serializers.nfs4_collision import nfs4_collision_json
+
+        collision_file = path_join(path, 'collision.json')
+        with open(collision_file, 'w') as f:
+            json.dump(nfs4_collision_json(data, scale, *_nfs4_collision_siblings(id)), f, separators=(',', ':'))
+        exported.append(collision_file)
         return exported
+
+
+def _nfs4_collision_siblings(id) -> Tuple[Optional[dict], Optional[dict]]:
+    """The parsed heights.sim and spdFA.bin next to the NFS4 track file `id` (any letter case), None for one missing
+    or unreadable (its error is printed)"""
+    from library.loader import id_to_path
+    from library.utils.file_utils import find_file_case_insensitive
+
+    def sibling(name):
+        if not id or not find_file_case_insensitive(path_join(os.path.dirname(id_to_path(id)) or '.', name)):
+            return None
+        try:
+            (_, _, sibling_data), _ = _require_track_sibling(id, name)
+            return sibling_data
+        except Exception:
+            traceback.print_exc()
+            return None
+
+    return sibling('heights.sim'), sibling('spdFA.bin')
 
 
 def nfs4_extra_object_prop(
@@ -2178,6 +2335,9 @@ class NfsuWorld:
     # exported as 1.0 (`NfsuTrackBundleSerializer`: the chunks' vertex colours, `rgba_floats`)
     default_vertex_color = 0xFFFFFFFF
     vertex_color_one = (255, 255, 255, 255)
+    # instance flags of the objects drawn in races of one direction only (`race_object_scenes`), left out of the world
+    # geometry (`scenery_parts`); 0: none
+    race_direction_flags = 0
 
     def __init__(self):
         self.meshes = {}
@@ -2223,17 +2383,22 @@ class NfsuWorld:
         more_skipped_prefixes: Tuple[str, ...] = (),
         kept_prefixes: Optional[Tuple[str, ...]] = None,
         with_colors: bool = False,
+        race_direction: Optional[int] = None,
     ) -> Dict[Optional[int], tuple]:
         """World geometry of scenery: texture id (with `road_part_prefixes`: (texture id, whether the mesh is of the road
         surface)) -> (vertices, uvs, triangles), with `with_colors` also the vertex
         colours (RGBA ints 0xRRGGBBAA; meshes without colours give `default_vertex_color`). Meshes named with
         `skipped_mesh_prefixes` (or `more_skipped_prefixes`) are skipped, so are all but those named with
-        `kept_prefixes` if given"""
+        `kept_prefixes` if given. The instances drawn in races of one direction only (`race_direction_flags`) are left
+        out, or with `race_direction` (one of those flags) only that direction's are taken"""
         import numpy as np
 
         parts = {}
         for instance in instances:
             if instance['info_index'] >= len(infos):
+                continue
+            direction = instance.get('flags', 0) & self.race_direction_flags
+            if direction != (race_direction or 0):
                 continue
             mesh = self.meshes.get(infos[instance['info_index']]['mesh_ids'][0])
             skipped = self.skipped_mesh_prefixes + more_skipped_prefixes
@@ -2618,12 +2783,28 @@ class NfsuTrackBundleSerializer(BaseFileSerializer):
                 scenes.append(terrain_chunk_scene(f'terrain_chunk_{len(chunk_positions) - 1}', sub_meshes))
             else:
                 map_scene.sub_meshes.extend(sub_meshes)
+        race_scenes, race_files = self.race_object_scenes(world, exporter, path, chunked)
+        scenes += race_scenes
         map_scene.mtl_texture_names = [x for x in exporter.names.values() if x != 'untextured']
         map_scene.mtl_texture_alpha_modes = exporter.alpha_modes
         exported = export_scenes(scenes, path, self.settings)
         if chunked:
             exported.append(write_terrain_chunks_json(path, chunk_positions))
-        return exported + self.serialize_extras(data, world, path)
+        return (
+            exported
+            + race_files
+            + self.serialize_extras(data, world, path)
+            + self.serialize_texture_settings(world, exporter, path)
+        )
+
+    def serialize_texture_settings(self, world: NfsuWorld, exporter, path: str) -> List[str]:
+        """Files describing how the game draws the textures written to "textures/" (`exporter.names`); none here"""
+        return []
+
+    def race_object_scenes(self, world: NfsuWorld, exporter, path: str, chunked: bool) -> Tuple[list, List[str]]:
+        """Scenes of the objects drawn in races of one direction only (`NfsuWorld.race_direction_flags`, left out of
+        the map and its chunks) and the files describing them; none here"""
+        return [], []
 
     def serialize_extras(self, data: dict, world: NfsuWorld, path: str) -> List[str]:
         """More files of the world, written after the chunks"""
@@ -2741,6 +2922,10 @@ def nfs6_ps2_roads(data: dict) -> List[BlackBoxRoad]:
     return roads
 
 
+# race directions of NFS Hot Pursuit 2 (PS2) and the scenery instance flag of the objects drawn only in races of it
+NFS6_PS2_RACE_DIRECTIONS = (('forward', 0x4), ('backward', 0x8))
+
+
 class Nfs6Ps2World(NfsuWorld):
     """Meshes, textures (by name hash: texture info, data chunk bytes) and sceneries of an NFS Hot Pursuit 2 (PS2)
     track. The sky domes are not part of the world geometry: `sky_instances` (mesh, instance) of SKYDOME"""
@@ -2756,6 +2941,12 @@ class Nfs6Ps2World(NfsuWorld):
     # roads), TRN_DRV_SECTION<n> (drivable terrain: Mediterranean town squares), LI_RD_BRIDGE<n> (bridge decks); the
     # terrain is TRN_..., shadows SHD_... (nfs-web snaps its routes onto the road surface)
     road_part_prefixes = ('RD_', 'RDDRT_', 'TRN_DRV', 'LI_RD_')
+    # instance flags 0x4 / 0x8: drawn in forward / backward races only (SLUS_203.62 SetupSceneryCullInfo 0x10f858 sets
+    # the cull mask's 0x8 when the race goes forward, DAT_0031a8a4 0, its 0x4 when backward, 1; DrawAScenery 0x14fe18
+    # skips an instance whose flags meet the mask): the track's barriers closing the roads the race does not drive
+    # (XS_TRACK_BARRIER*), its start and finish lines (TRACK<nn>_STARTLINE_FORW / _BACK). The region maps' free roam
+    # (nfs-web) drives every road: they go to "race_objects_<direction>.glb" (`NFS6_PS2_RACE_DIRECTIONS`)
+    race_direction_flags = 0x0C
 
     def collect(self, bundle_data: dict):
         import numpy as np
@@ -2798,7 +2989,8 @@ class Nfs6Ps2World(NfsuWorld):
 class Nfs6Ps2TrackBundleSerializer(NfsuTrackBundleSerializer):
     """NFS Hot Pursuit 2 (PS2) track world: one terrain chunk per scenery of TRACKS/TRACKB<track>.LZC (game coordinates,
     Z up), textures from the texture packs of the track (`nfs6_ps2_texture_pack_paths`) saved to
-    "textures/<texture id>.png", chunk positions (centers of bounding boxes, Y up) to "terrain_chunks.json". With
+    "textures/<texture id>.png" with their render settings in "textures.json" (`serialize_texture_settings`), chunk
+    positions (centers of bounding boxes, Y up) to "terrain_chunks.json". With
     `maps__save_spherical_skybox_texture`, the sky dome SKYDOME on "spherical.png" (`nfs6_ps2_sky_to_spherical.py`).
     The chunks have the meshes' vertex colours as the cars (`NFS6_PS2_VERTEX_COLOR_ONE`)"""
 
@@ -2821,8 +3013,109 @@ class Nfs6Ps2TrackBundleSerializer(NfsuTrackBundleSerializer):
 
         return nfs6_ps2_texture_to_image(*texture, indexed=True)
 
+    def serialize_texture_settings(self, world: NfsuWorld, exporter, path: str) -> List[str]:
+        """ "textures.json": the render settings of every texture written to "textures/", keyed by its file name there
+        without ".png" (`<name_hash:08x>`): `name`, `alpha_fix` and the cars' car.json `textures` settings
+        (`nfs6_ps2_texture_settings`: `alpha_blend`, `alpha_test`, `vertex_lit_env`, `repeat`)"""
+        from serializers.bitmaps import nfs6_ps2_texture_settings
+
+        settings = {}
+        for texture_id, name in exporter.names.items():
+            if name == 'untextured' or texture_id not in world.textures:
+                continue
+            info = world.textures[texture_id][0]
+            settings[name] = {'name': info['name'], 'alpha_fix': info['alpha_fix'], **nfs6_ps2_texture_settings(info)}
+        if not settings:
+            return []
+        out_path = path_join(path, 'textures.json')
+        with open(out_path, 'w') as f:
+            json.dump(dict(sorted(settings.items())), f, separators=(',', ':'))
+        return [out_path]
+
+    def race_object_scenes(self, world: NfsuWorld, exporter, path: str, chunked: bool) -> Tuple[list, List[str]]:
+        """The objects the game draws in races of one direction only (`Nfs6Ps2World.race_direction_flags`), left out of
+        the map and the terrain chunks: the scenes "race_objects_forward" / "race_objects_backward" (.obj, .glb as the
+        chunks), every such instance of the track's sceneries in one chunk-like scene (mesh parts by texture, vertex
+        colours as the chunks'; `chunked`: pivoted at the centre of their bounding box, else in the world as the map),
+        and "race_objects.json": the pivot of each (game coordinates, Y up, as terrain_chunks.json; null: none) and
+        its instances (`objects`: mesh name, scenery section, position in game coordinates, Z up)"""
+        import numpy as np
+
+        scenes, layout = [], {}
+        for direction, flag in NFS6_PS2_RACE_DIRECTIONS:
+            parts = {}
+            objects = []
+            for section_number, infos, instances in world.sceneries:
+                for key, part in world.scenery_parts(infos, instances, with_colors=True, race_direction=flag).items():
+                    parts.setdefault(key, []).append(part)
+                for instance in instances:
+                    if instance['info_index'] < len(infos) and instance['flags'] & world.race_direction_flags == flag:
+                        mesh = world.meshes.get(infos[instance['info_index']]['mesh_ids'][0])
+                        objects.append(
+                            {
+                                'mesh': mesh.name if mesh else None,
+                                'section': section_number,
+                                'position': [round(float(instance['position'][k]), 3) for k in 'xyz'],
+                            }
+                        )
+            if not parts:
+                layout[direction] = None
+                continue
+            all_vertices = np.concatenate([p[0] for ps in parts.values() for p in ps])
+            pivot = (all_vertices.min(axis=0) + all_vertices.max(axis=0)) / 2 if chunked else np.zeros(3)
+            sub_meshes = []
+            for k, (key, ps) in enumerate(parts.items()):
+                texture_id, road = key if world.road_part_prefixes else (key, False)
+                vertices, uvs, polygons, colors = [], [], [], []
+                offset = 0
+                for v, uv, poly, *c in ps:
+                    vertices.append(v)
+                    uvs.append(uv)
+                    polygons.append(poly + offset)
+                    colors += c
+                    offset += len(v)
+                sm = SubMesh()
+                sm.texture_id = exporter.name(texture_id)
+                sm.name = f'race_objects_{direction}_{k}_{sm.texture_id}'
+                sm.vertices = (np.concatenate(vertices) - pivot).round(3)
+                sm.vertex_uvs = np.concatenate(uvs).round(5)
+                sm.polygons = np.concatenate(polygons)
+                if colors:
+                    sm.vertex_colors = rgba_floats(np.concatenate(colors), world.vertex_color_one)
+                sub_meshes.append(sm)
+            scenes.append(terrain_chunk_scene(f'race_objects_{direction}', sub_meshes))
+            layout[direction] = {'x': pivot[0], 'y': pivot[2], 'z': pivot[1], 'objects': objects}
+        layout_path = path_join(path, 'race_objects.json')
+        with open(layout_path, 'w') as f:
+            json.dump({'format_version': 1, **layout}, f, default=float)
+        return scenes, [layout_path]
+
     def serialize_extras(self, data: dict, world: NfsuWorld, path: str) -> List[str]:
-        return super().serialize_extras(data, world, path) + self._serialize_sky(world, path)
+        return (
+            super().serialize_extras(data, world, path)
+            + self._serialize_sky(world, path)
+            + self._serialize_collision(data, world, path)
+        )
+
+    def _serialize_collision(self, data: dict, world: NfsuWorld, path: str) -> List[str]:
+        """The track's topology polygons for other physics engines (`serializers/nfs6_ps2_collision.py`): with
+        `maps__save_as_chunked` "terrain_chunk_<n>.collision.json" per terrain chunk (the polygons under its drawn
+        geometry), else one "collision.json"
+        """
+        import numpy as np
+        from serializers.nfs6_ps2_collision import write_nfs6_ps2_collision
+
+        chunk_triangles = None
+        if self.settings.maps__save_as_chunked:
+            # the drawn triangles of the chunks, numbered as `serialize` numbers them (sceneries with geometry)
+            chunk_triangles = []
+            for _, infos, instances in world.sceneries:
+                parts = world.scenery_parts(infos, instances)
+                if parts:
+                    chunk_triangles.append(
+                        np.concatenate([vertices[polygons] for vertices, _, polygons, *_ in parts.values()])
+                    )
+        return write_nfs6_ps2_collision(nfs6_ps2_bundle_chunks(data), path, chunk_triangles)
 
     def track_paths(
         self, data: dict, bundle_path: Optional[str] = None

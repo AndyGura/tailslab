@@ -263,6 +263,44 @@ class TestEacTrackSerializers(unittest.TestCase):
         self.assertEqual([o[4] for o in objects], list(range(len(objects))))
         self.assertTrue({o[5] for o in objects} <= {1, 2})
 
+    def test_frd_collision_json_should_hold_what_the_road_physics_reads(self):
+        from library import require_file
+        from serializers.maps import nfs3_collision_json
+
+        _, _, data = require_file('test/golden_corpus/TR00.FRD')
+        _, _, col = require_file('test/samples/NFS3_TR00.COL')
+        slices = next(eb['data_records']['data'] for eb in col['extrablocks'] if eb['type'] == 'collision_data')
+        blocks = nfs3_collision_json(data)['blocks']
+        self.assertEqual(len(blocks), len(data['blocks']))
+        for i, (b, raw) in enumerate(zip(blocks, data['blocks'])):
+            # one polygon data record per chunk 4 polygon, its vroad in the block
+            num_polygons = len(b['surfaces'])
+            self.assertEqual(num_polygons, raw['num_polygons'], i)
+            self.assertEqual(len(b['polygons']), 4 * num_polygons, i)
+            self.assertTrue(all(v < len(b['vertices']) // 3 for v in b['polygons']), i)
+            self.assertTrue(all(v < len(b['road_vectors']) // 6 for v in b['vectors']), i)
+            # 8 slices a block (nfs3.exe: slice >> 3), each a run of chunk 4 polygons
+            self.assertEqual(b['first_slice'], 8 * i)
+            for first, count in zip(b['rows'][0::4], b['rows'][1::4]):
+                self.assertLessEqual(first + count, num_polygons, i)
+            self.assertEqual(len(b['objects']) % 6, 0, i)
+        self.assertEqual(sum(len(b['rows']) // 4 for b in blocks), len(slices))
+        # the stored corner order and the vertices in the world
+        raw = data['blocks'][0]
+        polygon = data['polygon_blocks'][0]['polygons'][4]['data']['data'][0]
+        b = blocks[0]
+        for k in range(4):
+            vertex = raw['vertices'][polygon['vertices'][k]]
+            for axis_i, a in enumerate('xyz'):
+                self.assertAlmostEqual(b['vertices'][b['polygons'][k] * 3 + axis_i], vertex[a], places=4)
+        # the whole surface byte
+        flags = raw['polygons'][0]['flags']
+        self.assertEqual(b['surfaces'][0], flags['barriers'] << 7 | flags['objects'] << 6 | flags['surface'])
+        # object radii as nfs3.exe takes them: halved for solid objects, doubled for knockable ones
+        xobj = raw['xobj'][0]
+        scale = {'solid': 0.5, 'knockable': 2}.get(xobj['type'], 1)
+        self.assertAlmostEqual(b['objects'][3], xobj['radius'] * scale, delta=1 / 256)
+
     def _obj_faces_by_mesh(self, path):
         faces, name = {}, None
         with open(path) as f:
@@ -712,6 +750,146 @@ class TestEacTrackSerializers(unittest.TestCase):
             # COL props have no shading
             for v in self._obj_colored_vertices(os.path.join(out, 'props', 'col_0', 'geometry.obj')):
                 self.assertEqual(len(v), 3)
+
+    def _obj_face_corners(self, path):
+        """Faces of an OBJ as lists of ((x, y, z), (u, v)) corners"""
+        positions, uvs, faces = [], [], []
+        with open(path) as f:
+            for line in f:
+                parts = line.split()
+                if not parts:
+                    continue
+                if parts[0] == 'v':
+                    positions.append(tuple(round(float(x), 3) for x in parts[1:4]))
+                elif parts[0] == 'vt':
+                    uvs.append(tuple(float(x) for x in parts[1:3]))
+                elif parts[0] == 'f':
+                    faces.append(
+                        [(positions[int(c.split('/')[0]) - 1], uvs[int(c.split('/')[1]) - 1]) for c in parts[1:]]
+                    )
+        return faces
+
+    def test_frd_trees_should_have_the_trunk_in_the_middle(self):
+        import os
+        import tempfile
+
+        # Hometown's trees: quads around the trunk, each a half tree picture with the trunk at u = 1. nfs3.exe draws a
+        # XOBJ polygon's vertices in the order 1, 0, 3, 2 (0x41b640) and a POLYOBJ's in their order (0x41b300)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, 'tr00')
+            self._serialize(
+                'test/golden_corpus/TR00.FRD', out, maps__save_as_chunked=True, maps__add_props_to_obj=False
+            )
+            for path in (
+                os.path.join(out, 'props', 'xobj_154_0', 'geometry.obj'),  # 3 quads of texture 167, a XOBJ
+                os.path.join(out, 'terrain_chunk_0.obj'),  # POLYOBJ trees of block 0
+            ):
+                faces = [f for f in self._obj_face_corners(path) if len(f) == 4]
+                # a quad drawn from both sides (`flags` 0x10) has a back face too: each quad once
+                faces = list({frozenset(position for position, _ in f): f for f in faces}.values())
+                if path.endswith('terrain_chunk_0.obj'):
+                    # the trees of block 0: vertical quads whose corners share their u in pairs (0 or 1 by the edge)
+                    faces = [f for f in faces if len({c[0][0] for c in f}) == 2 and len({c[0][2] for c in f}) == 2]
+                trunk_edges = {}
+                for face in faces:
+                    for position, uv in face:
+                        trunk_edges.setdefault(position, []).append(uv[0])
+                # the corners on the trunk belong to more than one quad of the tree
+                shared = [us for us in trunk_edges.values() if len(us) > 1]
+                self.assertGreater(len(shared), 0, path)
+                self.assertTrue(all(u > 0.9 for us in shared for u in us), path)
+
+    @staticmethod
+    def _face_normal_up(obj_path):
+        """(faces wound counter-clockwise seen from above, from below) among the nearly flat faces of an OBJ (Z up)"""
+        positions, up, down = [], 0, 0
+        with open(obj_path) as f:
+            for line in f:
+                parts = line.split()
+                if parts[:1] == ['v']:
+                    positions.append([float(x) for x in parts[1:4]])
+                elif parts[:1] == ['f']:
+                    a, b, c = (positions[int(corner.split('/')[0]) - 1] for corner in parts[1:4])
+                    u, v = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
+                    normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+                    length = sum(x * x for x in normal) ** 0.5
+                    if length and abs(normal[2]) / length > 0.95:
+                        up += normal[2] > 0
+                        down += normal[2] < 0
+        return up, down
+
+    def test_tri_ground_should_face_up_and_fences_both_ways(self):
+        import os
+        import tempfile
+
+        from serializers.maps import SubMesh, _add_back_faces
+
+        # the game draws the terrain strips seen from above only (SE 0x44b510), the fences from both sides (0x44a2b4)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, 'al1')
+            self._serialize('test/samples/AL1.TRI', out, maps__save_as_chunked=True, maps__add_props_to_obj=False)
+            up = down = 0
+            for name in sorted(os.listdir(out)):
+                if name.startswith('terrain_chunk_') and name.endswith('.obj'):
+                    chunk_up, chunk_down = self._face_normal_up(os.path.join(out, name))
+                    up, down = up + chunk_up, down + chunk_down
+            # the faces seen from below are the ceilings of the tunnels
+            self.assertGreater(up, 3000)
+            self.assertLess(down, up * 0.05)
+        mesh = SubMesh()
+        mesh.vertices = [[0, 0, 0], [1, 0, 0], [1, 0, 1]]
+        mesh.vertex_uvs = [[0, 0], [1, 0], [1, 1]]
+        mesh.polygons = [[0, 1, 2]]
+        _add_back_faces(mesh)
+        self.assertEqual(mesh.polygons, [[0, 1, 2], [5, 4, 3]])
+        self.assertEqual((mesh.vertices[3:], mesh.vertex_uvs[3:]), (mesh.vertices[:3], mesh.vertex_uvs[:3]))
+
+    def test_frd_ground_should_face_up_as_the_games_draw_it(self):
+        import os
+        import tempfile
+
+        # nfs3.exe draws a block polygon's corners in their stored order, nfs4.exe in the order 1, 0, 3, 2, both the
+        # road from above; the export's axes are the games' mirrored (y and z swapped)
+        for sample in ('test/golden_corpus/TR00.FRD', 'test/golden_corpus/NFS4_GT1.FRD'):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = os.path.join(tmp, 'track')
+                self._serialize(sample, out, maps__save_as_chunked=True, maps__add_props_to_obj=False)
+                up = down = 0
+                for k in range(10):
+                    chunk_up, chunk_down = self._face_normal_up(os.path.join(out, f'terrain_chunk_{k}.obj'))
+                    up, down = up + chunk_up, down + chunk_down
+                self.assertGreater(up, 100, sample)
+                self.assertLess(down, up * 0.1, sample)
+
+    def test_quads_should_keep_the_games_front_side_and_back_faces(self):
+        from serializers.maps import Mesh, _add_quads
+
+        uvs = [[0, 0], [1, 0], [1, 1], [0, 1]]
+        vertices = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        polygons = [{'vertices': [0, 1, 2, 3], 'flags': 0}, {'vertices': [0, 1, 2, 3], 'flags': 0x10}]
+        two_sided = lambda p: bool(p['flags'] & 0x10)
+        model = Mesh()
+        _add_quads(model, polygons, vertices, lambda p: ('t', uvs), mirrored=True, two_sided=two_sided)
+        # the corners in the game's order with their texture corners, the quad written the other way round; the
+        # polygon drawn from both sides once more, on vertices of its own, the first way round
+        self.assertEqual(model.vertices, [list(v) for v in vertices] * 3)
+        self.assertEqual(model.vertex_uvs, uvs * 3)
+        self.assertEqual(model.polygons, [[0, 3, 2, 1], [4, 7, 6, 5], [8, 9, 10, 11]])
+        model = Mesh()
+        _add_quads(model, polygons, vertices, lambda p: ('t', uvs), two_sided=two_sided)
+        self.assertEqual(model.polygons, [[0, 1, 2, 3], [4, 5, 6, 7], [8, 11, 10, 9]])
+
+    def test_frd_xobj_polygons_should_be_in_the_exe_drawing_order(self):
+        from serializers.maps import NFS3_XOBJ_VERTEX_ORDER, Mesh, _add_quads
+
+        model = Mesh()
+        uvs = [[0, 0], [1, 0], [1, 1], [0, 1]]
+        vertices = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        _add_quads(model, [{'vertices': [0, 1, 2, 3]}], vertices, lambda p: ('t', uvs), None, NFS3_XOBJ_VERTEX_ORDER)
+        # corner k of the quad is the polygon's vertex 1, 0, 3, 2 and gets the texture corner k
+        self.assertEqual(model.vertices, [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]])
+        self.assertEqual(model.vertex_uvs, uvs)
+        self.assertEqual(model.polygons, [[0, 1, 2, 3]])
 
     def test_frd_baked_col_props_should_get_white_vertex_colors(self):
         import os

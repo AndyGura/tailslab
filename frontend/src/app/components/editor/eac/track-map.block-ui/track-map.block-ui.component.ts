@@ -56,7 +56,13 @@ import {
   TrackSplineDetailPanel,
   TrackSplinePoint,
 } from './track-map-adapters';
-import { TrackChunkFiles, TrackEntity, TrackMapWorldEntity } from './track-map-world.entity';
+import {
+  raceObjectScenes,
+  TrackChunkFiles,
+  TrackEntity,
+  TrackMapWorldEntity,
+  TrackRaceObjects,
+} from './track-map-world.entity';
 import { TrackProp } from './track-props-controller';
 import { SpatialEditController, SpatialEditHost, SpatialMove } from '../../common/spatial-edit/spatial-edit.controller';
 import { SpatialEditKind, SpatialHandle, spatialEditKinds } from '../../common/spatial-edit/spatial-edit.types';
@@ -133,6 +139,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // Terrain level of detail shown (0 = highest) and the levels the track has (found in the loaded chunks)
   lod$: BehaviorSubject<number> = new BehaviorSubject<number>(0);
   lodLevels$: BehaviorSubject<number[]> = new BehaviorSubject<number[]>([]);
+  // The objects drawn in races of one direction only ("race_objects.json" of the track serializer) and the direction
+  // shown
+  raceObjects: TrackRaceObjects[] = [];
+  raceDirection$: BehaviorSubject<string> = new BehaviorSubject<string>('forward');
 
   selectedSplineIndex$: BehaviorSubject<number> = new BehaviorSubject<number>(0);
   selectedSplineDetails$: BehaviorSubject<{ title: string; resource: Resource }[]> = new BehaviorSubject<
@@ -512,6 +522,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       this.serializedFiles = paths;
       let anyObjPath = paths.find(x => x.endsWith('.obj') && x.includes('terrain_chunk_')) || '';
       this.terrainChunksObjLocation = anyObjPath.substring(0, anyObjPath.indexOf('terrain_chunk_'));
+      this.raceObjects = await this.loadRaceObjects(paths.find(x => x.endsWith('race_objects.json')));
       if (this.adapter?.loadLayout) {
         const hadSpline = this.splinePoints.length > 0;
         this.applyLayout(await this.adapter.loadLayout(paths));
@@ -530,10 +541,31 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     } else {
       this.terrainChunksObjLocation = undefined;
       this.serializedFiles = [];
+      this.raceObjects = [];
       if (this.adapter?.loadLayout) {
         this.applyLayout(null);
       }
     }
+  }
+
+  private async loadRaceObjects(path: string | undefined): Promise<TrackRaceObjects[]> {
+    if (!path || !this.terrainChunksObjLocation) {
+      return [];
+    }
+    try {
+      const scenes = raceObjectScenes(await (await fetch(path)).json(), this.terrainChunksObjLocation);
+      if (scenes.length && !scenes.some(x => x.direction === this.raceDirection$.value)) {
+        this.raceDirection$.next(scenes[0].direction);
+      }
+      return scenes;
+    } catch (err) {
+      console.warn('Could not load the race objects', err);
+      return [];
+    }
+  }
+
+  raceDirectionLabel(direction: string): string {
+    return direction.charAt(0).toUpperCase() + direction.slice(1);
   }
 
   private async loadChunkPositionsFile(path: string | undefined): Promise<Point3[] | null> {
@@ -629,6 +661,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       this.terrainChunksObjLocation,
       this.serializedFiles,
       this.adapter.chunkExport ? node => this.requestChunkFiles(node) : null,
+      this.raceObjects,
+      this.raceDirection$,
     );
     this.map = map;
     map.chunksChanged$.pipe(takeUntil(this.destroyed$)).subscribe(node => {
