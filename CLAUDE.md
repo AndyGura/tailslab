@@ -549,6 +549,9 @@ When you do:
   them), the road surface's parts apart (`road_part_prefixes`: meshes RD_ / RDDRT_ / TRN_DRV / LI_RD_, chunk meshes
   `scenery<section>_<n>_road_<texture>`; nfs-web snaps its routes onto them), textures of
   `TEX<track>TRACK.BIN`, `TEX<track>LOCATION.BIN`, `GLOBAL/INGAMEB`, `GLOBAL/DRIVTEX.BIN` (`nfs6_ps2_texture_pack_paths`).
+  `textures.json` (`serialize_texture_settings`, the hook of `NfsuTrackBundleSerializer.serialize` after the export):
+  the GS settings of every texture written to `textures/`, keyed by its file name without `.png` (`<name_hash:08x>`):
+  `name`, `alpha_blend`, `alpha_fix`, `alpha_test`, `vertex_lit_env`, `repeat`, as car.json's (`Nfs6Ps2TextureInfo`).
   The sky dome `SKYDOME` (placed by its scenery instance, 0x11c5f8) is not in the chunks: `spherical.png`
   (`library/utils/nfs6_ps2_sky_to_spherical.py`). `track_route.json`: path 0 of the track paths chunk 0x80034147 (the
   race route, 2D) with heights from the world's floor triangles (`nfsu_ground_heights`), and the other paths as

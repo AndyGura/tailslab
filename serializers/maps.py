@@ -2749,7 +2749,16 @@ class NfsuTrackBundleSerializer(BaseFileSerializer):
         exported = export_scenes(scenes, path, self.settings)
         if chunked:
             exported.append(write_terrain_chunks_json(path, chunk_positions))
-        return exported + race_files + self.serialize_extras(data, world, path)
+        return (
+            exported
+            + race_files
+            + self.serialize_extras(data, world, path)
+            + self.serialize_texture_settings(world, exporter, path)
+        )
+
+    def serialize_texture_settings(self, world: NfsuWorld, exporter, path: str) -> List[str]:
+        """Files describing how the game draws the textures written to "textures/" (`exporter.names`); none here"""
+        return []
 
     def race_object_scenes(self, world: NfsuWorld, exporter, path: str) -> Tuple[list, List[str]]:
         """Scenes of the objects drawn in races of one direction only (`NfsuWorld.race_direction_flags`) and the files
@@ -2939,7 +2948,8 @@ class Nfs6Ps2World(NfsuWorld):
 class Nfs6Ps2TrackBundleSerializer(NfsuTrackBundleSerializer):
     """NFS Hot Pursuit 2 (PS2) track world: one terrain chunk per scenery of TRACKS/TRACKB<track>.LZC (game coordinates,
     Z up), textures from the texture packs of the track (`nfs6_ps2_texture_pack_paths`) saved to
-    "textures/<texture id>.png", chunk positions (centers of bounding boxes, Y up) to "terrain_chunks.json". With
+    "textures/<texture id>.png" with their render settings in "textures.json" (`serialize_texture_settings`), chunk
+    positions (centers of bounding boxes, Y up) to "terrain_chunks.json". With
     `maps__save_spherical_skybox_texture`, the sky dome SKYDOME on "spherical.png" (`nfs6_ps2_sky_to_spherical.py`).
     The chunks have the meshes' vertex colours as the cars (`NFS6_PS2_VERTEX_COLOR_ONE`)"""
 
@@ -2961,6 +2971,32 @@ class Nfs6Ps2TrackBundleSerializer(NfsuTrackBundleSerializer):
         from serializers.bitmaps import nfs6_ps2_texture_to_image
 
         return nfs6_ps2_texture_to_image(*texture, indexed=True)
+
+    def serialize_texture_settings(self, world: NfsuWorld, exporter, path: str) -> List[str]:
+        """ "textures.json": the render settings of every texture written to "textures/", keyed by its file name there
+        without ".png" (`<name_hash:08x>`), as the cars' car.json `textures` (`Nfs6Ps2TextureInfo`): `name`,
+        `alpha_blend` (GS ALPHA: 0x0a opaque, 0x44 alpha blended, 0x48 added by alpha), `alpha_fix`, `alpha_test`
+        (texels with texture alpha * vertex alpha / 0x80 below 0x30 not drawn: not `vertex_lit_env` and not
+        `no_alpha_test`), `vertex_lit_env`, `repeat` ([in u, in v], else clamped)"""
+        settings = {}
+        for texture_id, name in exporter.names.items():
+            if name == 'untextured' or texture_id not in world.textures:
+                continue
+            info = world.textures[texture_id][0]
+            settings[name] = {
+                'name': info['name'],
+                'alpha_blend': info['alpha_blend'],
+                'alpha_fix': info['alpha_fix'],
+                'alpha_test': not info['vertex_lit_env'] and not info['no_alpha_test'],
+                'vertex_lit_env': bool(info['vertex_lit_env']),
+                'repeat': [bool(info['repeat'] & 1), bool(info['repeat'] & 2)],
+            }
+        if not settings:
+            return []
+        out_path = path_join(path, 'textures.json')
+        with open(out_path, 'w') as f:
+            json.dump(dict(sorted(settings.items())), f, separators=(',', ':'))
+        return [out_path]
 
     def race_object_scenes(self, world: NfsuWorld, exporter, path: str) -> Tuple[list, List[str]]:
         """The objects the game draws in races of one direction only (`Nfs6Ps2World.race_direction_flags`), left out of

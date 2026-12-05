@@ -214,6 +214,38 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
                 len(obj.splitlines()[next(i for i, x in enumerate(obj.splitlines()) if x.startswith('v '))].split()), 7
             )
             self.assertEqual(len(os.listdir(os.path.join(path, 'textures'))), 3)
+            # the render settings of every texture written, keyed as its PNG (`<name_hash:08x>`)
+            self.assertIn('textures.json', files)
+            with open(os.path.join(path, 'textures.json')) as f:
+                settings = json.load(f)
+            self.assertEqual(set(settings), {x[:-4] for x in os.listdir(os.path.join(path, 'textures'))})
+            self.assertEqual(
+                settings['d1cb9bb2'],
+                {
+                    'name': 'ST_BACKLARGESIGN',
+                    'alpha_blend': 0x0A,
+                    'alpha_fix': 0,
+                    'alpha_test': True,
+                    'vertex_lit_env': False,
+                    'repeat': [True, True],
+                },
+            )
+            infos = {
+                f'{info["name_hash"]:08x}': info for info, _ in nfs6_ps2_texture_pack_textures(_chunk(data, 0xB0300001))
+            }
+            for key, value in settings.items():
+                info = infos[key]
+                self.assertEqual(
+                    value,
+                    {
+                        'name': info['name'],
+                        'alpha_blend': info['alpha_blend'],
+                        'alpha_fix': info['alpha_fix'],
+                        'alpha_test': not info['vertex_lit_env'] and not info['no_alpha_test'],
+                        'vertex_lit_env': bool(info['vertex_lit_env']),
+                        'repeat': [bool(info['repeat'] & 1), bool(info['repeat'] & 2)],
+                    },
+                )
             with open(os.path.join(path, 'track_route.json')) as f:
                 route = json.load(f)
             self.assertEqual(len(route['points']), 6)
