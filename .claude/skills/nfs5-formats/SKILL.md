@@ -113,8 +113,34 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   (the game's race length / progress), a circuit when it comes back to junction 0 (Monaco, skidpad). The track
   viewer's chunked export (`_serialize_track_chunks`) writes it to `track_layout.json`: `route` (the route's slices,
   heading of `forward`: the minimap spline and "Spline item"), `closed`, `roads` (every other section between its
-  junction centres, as the game's HUD map 0x432230 links them); the chunks (`chunks`, RD road pieces of one article
-  section, an open chain) stay the terrain streaming. Next to each chunk's files, `terrain_chunk_<i>.articles.json`
+  junction centres, as the game's HUD map 0x432230 links them); the chunks (`chunks`) are the terrain streaming: the
+  RD road pieces of the race route in driving order (`nfs5_chunk_road_pieces`: articles `RD<number> (<section> ...)`
+  whose centre is within 16 m of a route slice, whatever their section: a race drives through several; a chain along
+  the route, closed on a circuit, starting with the first piece of the section with the most pieces there). An
+  article goes with the road piece of its section it is numbered in when that is a chunk, else with the nearest
+  chunk. The game has no such unit: Porsche.exe keeps the whole track and draws each article by its own sphere (Base
+  `centre` / `radius`) each frame (0x47f890: a quadtree over the articles, the view, the occluder lines of the CRP
+  part " siV", the far distance of the camera's slice from `<track>_forward.key` / `_backwards.key`, 600 m at most;
+  each level of detail up to its `draw_distance`), never reading the article names. Next to each chunk's files, `terrain_chunk_<i>.articles.json`
   (`format_version` 1, `meshes`: mesh name -> `article` index and `name`) names the CRP article of every mesh: nfs-web
   tells a track's closures (`GUARDRAIL1B03`, `SAWHORSE_RIGID14`, `R_ARROW38`...) from the rest by it. Keep it in step
   with the mesh names.
+- Templates and scene objects of the chunked export: the instance bundle's template articles (`track_templates`: Base
+  flags 0x8000 with the `rt` part 0, i.e. level of detail, animation index and damage 0, as the collision builder
+  looks it up) are not in the chunks. Each is a scene `template_<tag>` (`_a<article>` added for a repeated tag)
+  pivoted at its `rt` position, listed in `track_layout.json` `templates` (`name`, `tag`, `article`, `position`,
+  `rows`; the same as `template` in the scene's `.meta`, a `Scene.meta_extras` key). `track_layout.json`
+  `scene_objects` (`forward` / `backward`) lists the GEOM_ELEMENTs of the race's scene files (`*.scn`, the start file
+  `<track>_fstart.scn` / `_bstart.scn`): `template`, `article`, `tag`, `position`, `rows` (CRP coordinates, the scale
+  in the rows; the game draws the template's stored vertices through them). In the game's files they are the finish
+  banners `FNSH` only, 2..5 a race, none with a collision type.
+- Collision of the chunked export (`serializers/misc/nfs5_track_collision.py`, a function by function port of
+  Porsche.exe's loader 0x4876e0 / 0x488090 walking the CRP bytes itself, compared with nfs-web's C port
+  `world_build.c`): `terrain_chunk_<i>.collision.json` (`format_version` 1, nfs-web axes), each element in the chunk
+  nearest to it: `vertices`, `faces`, `surfaces`, `edges`, `edge_flags`, `cylinders`, `cylinder_kinds`,
+  `cylinder_articles`, `boxes`, `box_kinds`, `box_articles` (the object's article index, as in `articles.json`). Built
+  from the files on disk (CRP, `<track>.edg`, `animdefs.txt`, the track's `*.scn`) for a forward race: a reversed
+  one differs by scene objects only, which do not collide. Without `<track>.edg` there are no walls (a warning is
+  logged; the game's edges from faces, 0x488590, are not ported); without `animdefs.txt`, or when the builder fails
+  (the error is printed), the track is exported without collision files. Tests: `test/samples/nfs5_track/` (the skid
+  pad's CRP and `.edg`, the game's `animdefs.txt`).

@@ -49,6 +49,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   Viewer overlays (the gizmo, the selection marker, the sky sphere) are marked `userData.viewModeIgnore`
   (`VIEW_MODE_IGNORE`): the shading modes (`ViewModeController`) leave them alone; an edge line on a gizmo picking mesh
   would take the gizmo's hits.
+- Race objects: a track export with `race_objects.json` (NFS Hot Pursuit 2 PS2: the objects drawn in races of one
+  direction only) gets its `race_objects_<direction>.obj` scenes loaded with the map (`raceObjectScenes`,
+  `TrackMapWorldEntity.loadRaceObjects`: whole-track scenes at their pivots, textured as the chunks); the viewport's
+  "Race objects" radio group next to the LOD one picks the direction shown (`raceDirection$`).
 - Track viewer minimap (`common/minimap`): the adapter's road spline (the race route: "Spline item" fly-to, track
   length) and its other roads (`TrackLayout.roads` / `TrackMapAdapter.roads`: alternative routes, shortcuts, branches,
   roads of junctions; `TrackRoad`, game coordinates, Y up), drawn thinner; Shift drags the pointer along any of them.
@@ -69,6 +73,11 @@ viewer adapter for a new format), the game skills for what each export writes.
   `block_<i>__lin<n>`, lifted `NFS2_ROAD_LINE_LIFT` (2 cm) along the slice normals; the `lin<n>` images come from the
   game's `RENDER/PC/DTEXTURE.FSH` (two folders up from the track) into the track's `textures/`. The GUI's track viewer
   falls back to that folder for a texture its QFS archive lacks.
+- Sides of the faces: an exported face's front (counter-clockwise, right-hand normal) is the side the game draws; a
+  polygon the game draws from both sides has a back face on vertices of its own (Blender drops a face on the
+  vertices of another), as the cars' two-sided polygons. A serializer whose export mirrors the game's axes writes
+  the polygons the other way round than the game draws them (NFS3 / NFS4 FRD: `_add_quads`' `mirrored`,
+  `two_sided`; skill `nfs3-nfs4-formats`). The GUI's track viewer draws both sides of every face.
 - Vertex colours (`vertex_colors`) of the models: NFS3 / NFS4 FRD vertex shading, NFS5 CRP track corner colours
   (`fd`), NFS6 PC EAGL models other than cars (track compartments, props, sky, actors) and car glass, NFS HP2 PS2 tracks
   and cars, NFSU / NFSU2 / NFSMW worlds and cars (RGBA / 255; PS2 alpha / 128). The Skyline Memorial PSX Gouraud

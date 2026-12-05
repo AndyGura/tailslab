@@ -89,14 +89,28 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `TEX<track>TRACK.BIN`, `TEX<track>LOCATION.BIN`, `GLOBAL/INGAMEB`, `GLOBAL/DRIVTEX.BIN` (`nfs6_ps2_texture_pack_paths`).
   `textures.json` (`serialize_texture_settings`, the hook of `NfsuTrackBundleSerializer.serialize` after the export):
   the GS settings of every texture written to `textures/`, keyed by its file name without `.png` (`<name_hash:08x>`):
-  `name`, `alpha_blend`, `alpha_fix`, `alpha_test`, `vertex_lit_env`, `repeat`, as car.json's (`Nfs6Ps2TextureInfo`).
+  `name`, `alpha_blend`, `alpha_fix`, `alpha_test`, `vertex_lit_env`, `repeat`, as car.json's
+  (`nfs6_ps2_texture_settings` in `serializers/bitmaps.py`, shared with the cars).
+  Race objects: scenery instances with flags 0x4 / 0x8 are drawn in forward / backward races only (DrawAScenery
+  0x14fe18: the tracks' barriers `XS_TRACK_BARRIER*`, start lines `TRACK<nn>_STARTLINE_FORW` / `_BACK`). They are in
+  neither the map nor the chunks (`NfsuWorld.race_direction_flags`, `scenery_parts`' `race_direction`) but in the
+  scenes `race_objects_forward` / `race_objects_backward` (`race_object_scenes`; pivoted at their centre in a
+  chunked export, in the world in a whole one) with `race_objects.json` (`format_version` 1, per direction the pivot
+  `x`, `y`, `z` as terrain_chunks.json and `objects`: `mesh`, `section`, `position`; null: none), written for
+  nfs-web, whose free roam drives every road: keep the names.
+  Collision (`serializers/nfs6_ps2_collision.py`): the topology polygons 0x34132 (exact copies once) as
+  `terrain_chunk_<n>.collision.json` per chunk, or one `collision.json` for a whole export (`format_version` 1:
+  `vertices`, `polygons`, `terrain`, `flags`). A polygon goes with the chunk drawn over or under its centre
+  (`assign_polygons_to_chunks`), a wall with the terrain at its foot (`polygon_height_ranges`: the side walls stand
+  from -508 to 508 m), else with the nearest drawn triangle.
   The sky dome `SKYDOME` (placed by its scenery instance, 0x11c5f8) is not in the chunks: `spherical.png`
   (`library/utils/nfs6_ps2_sky_to_spherical.py`). `track_route.json`: path 0 of the track paths chunk 0x80034147 (the
   race route, 2D) with heights from the world's floor triangles (`nfsu_ground_heights`), and the other paths as
   `roads` (`nfs6_ps2_roads`: branches, their open ends joined to the nearest of their `near_points` on another path);
   `Nfs6Ps2TrackBundleSerializer.track_paths`, written by NFSU's `_serialize_route`. GUI:
   `NFS6_PS2_TRACK_ADAPTER` (NFSU's `loadTrackRouteLayout`; a bundled-textures adapter with `hasSkybox` takes `spherical.png` from the
-  chunk export, `loadBundledSky`).
+  chunk export, `loadBundledSky`). The viewer shows the race objects of one direction (skill
+  `track-viewer-and-3d-export`).
 - Cars: `CARS/<car>/GEOMETRY.LZC` (`Nfs6Ps2CarGeometry`, a bundle starting with chunk 0x34013:
   `is_nfs6_ps2_car_bundle`; 44 models, folder names from the car types table) holds the meshes only. The car types
   table is chunk 0x34600 of `GLOBAL/GLOBALB.LZC` (`Nfs6Ps2CarTypeInfos`, 0x560 bytes per car type, wheels at +0x120:

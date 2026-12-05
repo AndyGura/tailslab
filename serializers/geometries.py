@@ -1858,12 +1858,16 @@ class CrpGeometrySerializer(BaseFileSerializer):
     _TRACK_ARTICLE_NAME_REGEX = re.compile(r'^(RD|CNK|OBJ)(\d{4})[LCR]\s*\((\d+)\s')
 
     def _serialize_track_chunks(self, data, path, block, material_texture, file_id=None) -> List[str]:
-        """Track viewer output: one `terrain_chunk_<i>.obj` per road piece of the main road section, pivoted at the
-        road piece center, plus `track_layout.json` with chunk positions (in CRP coordinates, Y up) and road headings,
-        the race route (`route`, slices of the road spline), whether it is a circuit (`closed`) and the other roads
-        (`roads`), see `nfs5_track_roads`. Only not animated, not damaged meshes of LOD 0 (every LOD with the setting
-        maps__save_all_lods, mesh names "terrain_chunk_<i>_<j>_lod<level>_<texture>") are exported. Articles of the main
-        section go to the chunk of their road piece number, all other articles to the chunk with the nearest center.
+        """Track viewer output: one `terrain_chunk_<i>.obj` per road piece of the race route (`nfs5_chunk_road_pieces`:
+        a chain along the route), pivoted at the road piece center, plus `track_layout.json` with chunk positions (in
+        CRP coordinates, Y up) and road headings, the race route (`route`, slices of the road spline), whether it is a
+        circuit (`closed`) and the other roads (`roads`), see `nfs5_track_roads`. Only not animated, not damaged
+        meshes of LOD 0 (every LOD with the setting maps__save_all_lods, mesh names
+        "terrain_chunk_<i>_<j>_lod<level>_<texture>") are exported. An article named with a road piece number goes to
+        the chunk of the road piece of its section it is numbered in, when that piece is a chunk; every other article
+        (the roads off the route, unnamed objects) to the chunk with the nearest center. The game itself has no such
+        units: Porsche.exe draws each article by its own distance (0x47f890, up to the far distance of the camera's
+        slice, 600 m at most), so a consumer loading the chunks around the camera has what the game draws there.
         With the track's file (`file_id`) the game's collision world goes along (`_serialize_track_collision`). The
         instance bundle's template articles (`track_templates`: drawn by the game only as scene instances or knocked
         objects' pieces, never where their `rt` puts them) are left out of the chunks: each is a `template_<tag>` scene
@@ -1908,27 +1912,39 @@ class CrpGeometrySerializer(BaseFileSerializer):
             return tuple(sum(v[k] for v in vertices) / len(vertices) for k in range(3))
 
         parsed = {i: self._TRACK_ARTICLE_NAME_REGEX.match(names[i]) for i in articles}
-        sections = defaultdict(int)
-        for m in parsed.values():
+        # the race route and the other roads, from the road spline
+        spline_parts = {
+            x['data']['identifier']: x['data']['data']
+            for x in data['common_parts']
+            if isinstance(x['data'], dict) and x['data'].get('identifier') in ('DmiS', 'TmiS')
+        }
+        roads = nfs5_track_roads(spline_parts.get('DmiS') or [], spline_parts.get('TmiS') or [])
+        # the road pieces (section, number): several articles of the same road piece are merged into one chunk
+        pieces = defaultdict(list)
+        for i, m in parsed.items():
             if m and m.group(1) == 'RD':
-                sections[m.group(3)] += 1
-        main_section = max(sections, key=sections.get) if sections else None
-        road_pieces = sorted(
-            (int(m.group(2)), i) for i, m in parsed.items() if m and m.group(1) == 'RD' and m.group(3) == main_section
+                pieces[(m.group(3), int(m.group(2)))].extend(articles[i])
+        piece_centers = {key: center(meshes) for key, meshes in pieces.items()}
+        chunk_pieces = nfs5_chunk_road_pieces(
+            piece_centers, [(p['position']['x'], p['position']['z']) for p in roads['route']], roads['closed']
         )
-        # several articles of the same road piece are merged into one chunk
-        piece_numbers = sorted({n for n, _ in road_pieces})
-        chunk_positions = [
-            center([sm for n, i in road_pieces if n == number for sm in articles[i]]) for number in piece_numbers
-        ]
+        chunk_positions = [piece_centers[key] for key in chunk_pieces]
         if not chunk_positions:
             chunk_positions = [center([sm for meshes in articles.values() for sm in meshes])] if articles else []
+        chunk_of_piece = {key: k for k, key in enumerate(chunk_pieces)}
+        section_numbers = defaultdict(list)
+        for section, number in sorted(pieces):
+            section_numbers[section].append(number)
         chunks = [[] for _ in chunk_positions]
         for i, meshes in articles.items():
             m = parsed[i]
-            if m and m.group(3) == main_section and piece_numbers:
-                chunk_index = max(bisect.bisect_right(piece_numbers, int(m.group(2))) - 1, 0)
-            else:
+            chunk_index = None
+            if m and m.group(3) in section_numbers:
+                # with the road piece of its section it is numbered in, when that one is a chunk
+                numbers = section_numbers[m.group(3)]
+                number = numbers[max(bisect.bisect_right(numbers, int(m.group(2))) - 1, 0)]
+                chunk_index = chunk_of_piece.get((m.group(3), number))
+            if chunk_index is None:
                 c = center(meshes)
                 chunk_index = min(range(len(chunk_positions)), key=lambda k: math.dist(chunk_positions[k], c))
             chunks[chunk_index].extend(meshes)
@@ -1984,13 +2000,6 @@ class CrpGeometrySerializer(BaseFileSerializer):
             with open(articles_path, 'w') as f:
                 json.dump({'format_version': 1, 'meshes': mesh_article_names}, f)
             exported.append(articles_path)
-        # the race route and the other roads, from the road spline
-        spline_parts = {
-            x['data']['identifier']: x['data']['data']
-            for x in data['common_parts']
-            if isinstance(x['data'], dict) and x['data'].get('identifier') in ('DmiS', 'TmiS')
-        }
-        roads = nfs5_track_roads(spline_parts.get('DmiS') or [], spline_parts.get('TmiS') or [])
         layout_path = path_join(path, 'track_layout.json')
         with open(layout_path, 'w') as f:
             json.dump(
@@ -2087,6 +2096,49 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 json.dump(content, f, separators=(',', ':'))
             files.append(file_path)
         return files
+
+
+# How far from the race route (m, in x / z) the centre of a road piece of it may lie: the pieces of the route are
+# within 15 m of a slice on every track of the game, the nearest pieces of the roads leaving it 18 m and more away
+NFS5_ROUTE_PIECE_REACH = 16.0
+
+
+def nfs5_chunk_road_pieces(piece_centers: Dict[tuple, tuple], route: List[tuple], closed: bool) -> List[tuple]:
+    """The road pieces of an NFS5 track that make its terrain chunks, in chunk order. `piece_centers`: the centre (x,
+    y, z) of every road piece (section, number) of the track (articles named `RD<number> (<section> ...)`: 8 slices,
+    48 m of a road each); `route`: x, z of the slices of the race route in driving order (`nfs5_track_roads`). The
+    chunks are the pieces of the route (within `NFS5_ROUTE_PIECE_REACH` of a slice), in the order of their slices: a
+    race drives through sections of several numbers (11 on Autobahn, the Monte Carlo circuits partly against the
+    piece numbers). A circuit (`closed`) starts with the first piece of the section with the most pieces on it.
+    Without a route, or with no piece on it: the pieces of the section with the most pieces, by number"""
+    import numpy as np
+
+    def largest_section(keys):
+        counts = defaultdict(int)
+        for section, _ in keys:
+            counts[section] += 1
+        return max(counts, key=lambda section: (counts[section], section))
+
+    keys = sorted(piece_centers)
+    if not keys:
+        return []
+    on_route = []
+    if route:
+        slices = np.array(route, dtype=np.float64)
+        for key in keys:
+            distances = np.hypot(slices[:, 0] - piece_centers[key][0], slices[:, 1] - piece_centers[key][2])
+            nearest = int(distances.argmin())
+            if distances[nearest] <= NFS5_ROUTE_PIECE_REACH:
+                on_route.append((nearest, key))
+    if not on_route:
+        section = largest_section(keys)
+        return [key for key in keys if key[0] == section]
+    pieces = [key for _, key in sorted(on_route)]
+    if closed:
+        section = largest_section(pieces)
+        start = pieces.index(min(key for key in pieces if key[0] == section))
+        pieces = pieces[start:] + pieces[:start]
+    return pieces
 
 
 def track_templates(data: dict) -> Dict[int, dict]:

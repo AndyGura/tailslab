@@ -178,7 +178,8 @@ When you do:
   file output's path `self.output_path(path, id)`, the data an import replaces `current_resource(id, block)`. JSON:
   `JsonSerializer` (the fields the GUI shows), `ReversibleJsonSerializer` (imports back, `merge_json_values`; hooks
   `json_value` / `json_to_data`, `with_bin` also writes `<name>.bin`), `CompleteJsonSerializer` (every field). Shared
-  pieces: archive items `export_child` / `write_skipped` / `unique_name`; WAVs `write_wav_with_meta` + `loop_meta`
+  pieces: archive items `export_child` / `write_skipped` / `unique_name`; numbers of compact JSON files
+  `compact_number` (`serializers/misc/json_utils.py`); WAVs `write_wav_with_meta` + `loop_meta`
   (`serializers/audios.py`); textures written on first use `TextureExporter` (`serializers/geometries.py`); track
   exports `track_map_scene`, `terrain_chunk_scene`, `road_path_curve`, `write_terrain_chunks_json`
   (`serializers/common/three_d/scenes.py`); `Mesh.sub_meshes()`, `change_axes(..., pivot=True)`; vertex colours

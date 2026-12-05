@@ -343,9 +343,10 @@ export const NFS6_PS2_TRACK_ADAPTER: TrackMapAdapter = {
   hasSkybox: true,
 };
 
-// NFS5 CRP track ("karT"): the backend splits the meshes into chunks, one per road piece, and writes their
-// positions and road headings to `track_layout.json`, with the race route (road spline slices) and the other roads of
-// the track's road network. Textures come from the FSH file, referenced by the CRP
+// NFS5 CRP track ("karT"): the backend splits the meshes into chunks, one per road piece of the race route (a chain
+// along it, closed on a circuit), and writes their positions and road headings to `track_layout.json`, with the race
+// route (road spline slices) and the other roads of the track's road network. Textures come from the FSH file,
+// referenced by the CRP
 export const NFS5_TRACK_ADAPTER: TrackMapAdapter = {
   loadLayout: async (serializedPaths: string[]) => {
     const layoutPath = serializedPaths.find(x => x.endsWith('track_layout.json'));
@@ -359,8 +360,6 @@ export const NFS5_TRACK_ADAPTER: TrackMapAdapter = {
       roads: layout.roads || [],
     };
   },
-  // the chunks cover the road pieces of one article section, not a whole lap of a circuit: an open chain
-  chunkGraph: nodes => MapGraph.fromMapArray(nodes, false),
   textureArchiveKind: 'FSH',
   textureArchivePatterns: resourceId => {
     const { dir, base } = splitPath(resourceId);

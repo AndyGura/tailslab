@@ -23,6 +23,12 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
   objects or lists can't pass through Blender ID properties, so `export_scenes` adds such curve properties to the
   `.meta` after the export, `_add_meta_curve_properties` in `scenes.py`). nfs-web
   reads these keys and mirrors the track itself (left / right arrays swapped): keep them stable and unmirrored.
+- Sides of the track's faces, as the SE executable draws them: the terrain strips with a back face test (0x44b510 /
+  0x44ad5c, tests 0x449f90 / 0x44a0d0: seen from above only, a tunnel's ceiling from below), so the export winds
+  them counter-clockwise seen from there; fences (0x44a2b4) and bitmap props (0x44a4b0) without a test: they have
+  back faces on vertices of their own (`_add_back_faces`). A tunnel's ceiling takes the place of a strip
+  (`TerrainChunk.TUNNEL_CEILINGS`, the game's geometry records 0x4c49d4): the left tunnels' of the leftmost strip
+  A10-A9, the right tunnel's of the rightmost one A4-A5.
 - Fences follow the game's `tnfs_render_track_fence` (SE 0x44a2b4, DOS 0x69719, PSX 0x80046484; `TerrainChunk.build_fence`):
   only the chunk's `fence` byte decides them (`fence_flag` of the spline points is collision only). One vertical quad per
   node, 2 m or 0.9 m (`is_low`) high, standing on the terrain vertex picked by the `item_mode` of the chunk's first node

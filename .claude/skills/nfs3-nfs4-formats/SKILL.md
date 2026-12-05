@@ -176,11 +176,27 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   order 1, 0, 3, 2 (0x41b640): texture mirrored, front side turned. `FrdMapSerializer` writes XOBJ quads in that
   order (`NFS3_XOBJ_VERTEX_ORDER`, `_add_quads`' `vertex_order`): Hometown's XOBJ trees have the trunk in the middle
   as its POLYOBJ trees (`test_frd_trees_should_have_the_trunk_in_the_middle`).
+- Sides of the polygons (`NFS3_QUAD_SIDES`, `NFS4_QUAD_SIDES` for `_add_quads`): both games test the back face on the
+  drawn corners (nfs3.exe 0x41b300 / 0x41b640, nfs4.exe 0x434690 / 0x434c20: the road polygons wind the same way in
+  both as drawn, NFS3's in their stored order, NFS4's as 1, 0, 3, 2) and skip the test for a polygon drawn from both
+  sides (NFS3 `flags` 0x10, NFS4 `tex_flags.two_sided`). The export's axes are the games' mirrored (y and z
+  swapped), so a quad is written the other way round than drawn (`mirrored`; NFS4's stored order is that already):
+  the side the game draws is the front (counter-clockwise) of the exported face, the ground faces up
+  (`test_frd_ground_should_face_up_as_the_games_draw_it`), and a two-sided polygon has a back face on vertices of its
+  own. The COL props keep their stored order (their drawing is not traced).
 - `FrdMapSerializer` writes `track_route.json` (`nfs3_track_route`, game axes, Y up): `chunks` the block positions
   (chunk pivots), `points` the slice centres with headings, `roads` one straight line per shortcut (middle pair of
   its run); the block positions without a fitting COL (golden corpus `TR00.COL` is NFS2's: NFS3's is
   `test/samples/NFS3_TR00.COL`). `NFS3_TRACK_ADAPTER.loadLayout` reads it. The map's `road_path` curve stays the
   block positions.
+- `FrdMapSerializer` also writes `collision.json` (`nfs3_collision_json`, `format_version` 1, meters, game axes): per
+  block what nfs3.exe's road physics reads (polygon search 0x41e990, road frame 0x420230, walls 0x4304b0, objects
+  0x430da0): `first_slice`, `vertices`, `polygons` (chunk 4, stored corner order), `surfaces`, `vectors`,
+  `road_vectors`, `rows` (the slices' polygon rows and their `alt_slice`s), `objects` (xobj references: position,
+  radius as the game takes it, state index, type). Written for other physics engines (nfs-web): keep the keys, bump the version on a change.
+- Named by what nfs3.exe does with them: `FrdPolygonRecord.animation` (frames and ticks per frame of a polygon with
+  `flags` 0x04), `ExtraObjectBlock.facing` (a knocked object's turn, signed 1/256 turns), the COL slice's `open_lanes`.
+  `FrdPolygonRecord` `flags` (0x20 / 0x40 not known) and `tex_flags` (its lane chunk values) stay unknown fields.
 
 ## NFS4 tracks (`Data/Tracks/<track>/`, nfs4.exe)
 
@@ -191,7 +207,14 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   pointer slots (`*_pointer(s)`, `Nfs4BlockCount.pointer`: written by the loader, leftovers in the files); polygon
   records with cell ranges, per-edge wall flags, the surface byte and the chunk-4 polygon number; xobj refs with
   radius, state index and collision type. All 29 `Tr.frd` / `Trn.frd` write back byte-exact (the polygon normals are
-  not renormalized).
+  not renormalized). `Nfs4XObjHeader.facing` is NFS3's (`ExtraObjectBlock.facing`). nfs4.exe draws block polygons
+  (0x434690) and XOBJ polygons (0x434c20) alike with their vertices in the order 1, 0, 3, 2, the UV table's pair k
+  on the k-th of them (`nfs4_polygon_uvs`): no order of its own for XOBJ polygons as in NFS3.
+- `Nfs4FrdMapSerializer` also writes `collision.json` (`serializers/nfs4_collision.py`, `format_version` 1, the
+  export's metres with `scale`): per block the polygon records the track position search reads (`polygons`, `cells`,
+  `walls`, `surfaces`, `vectors`, `bounds`, `neighbours`, `objects`), then `special_objects` (the type 6 rigid
+  bodies), `ceilings` (heights.sim) and `ai` (spdFA.bin; a sibling file that is there and does not load is reported,
+  `_nfs4_collision_siblings`). Written for other physics engines (nfs-web): keep the keys, bump the version on a change.
 - Export (`Nfs4FrdMapSerializer`) in meters: NFS4 tracks are 1 / 1.3 of their real size in the files (the nine tracks
   shared with NFS3 are exactly NFS3's / 1.3, slices 6.0 / 1.3 apart; nfs4.exe runs the file units as meters with
   real-size cars), so every position and distance (map, props, `road_path`, `vroad.json` points, walls and lane

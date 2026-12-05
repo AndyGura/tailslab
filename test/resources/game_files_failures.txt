@@ -117,7 +117,7 @@ tnfsse/SIMDATA/MISC/CY3.TRI		Read-again data differs from original data
 tnfsse/SIMDATA/SOUNDBNK/COLL_SB.BNK		Read-again data differs from original data
 
 --- Comparison failures (Test 4): 96 ---
-nfs2/GAMEDATA/TMPTRK/MAIN.TRK		Output length (966706) differs from input length (1126400)
+nfs2/gamedata/tmptrk/main.trk		Output length (966706) differs from input length (1126400)
 nfs3/GameData/Render/PC/CONE.ART		Output length (16) differs from input length (32788)
 nfs4/Data/GameArt/median.art		Output length (16) differs from input length (8728)
 nfs5/GameData/Sounds/993Tcoupe36.spl		Output length (16) differs from input length (52)
@@ -215,22 +215,22 @@ tnfsse/SIMDATA/SOUNDBNK/COLLSBWT.BNK		Output length (434092) differs from input 
 tnfsse/SIMDATA/SOUNDBNK/OSUPMB3D.BNK		Output length (26638) differs from input length (17744)
 
 --- Read failures (Test 1): 62 ---
-nfs2/FEDATA/PC/STATS/MED.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/MED.SSF/colors] Block read went out of available size
-nfs2/FEDATA/PC/STATS/MONO.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/MONO.SSF/colors] Block read went out of available size
-nfs2/FEDATA/PC/STATS/MYST.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/MYST.SSF/colors] Block read went out of available size
-nfs2/FEDATA/PC/STATS/NORT.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/NORT.SSF/colors] Block read went out of available size
-nfs2/FEDATA/PC/STATS/OVAL.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/OVAL.SSF/colors] Block read went out of available size
-nfs2/FEDATA/PC/STATS/OZ.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/OZ.SSF/colors] Block read went out of available size
-nfs2/FEDATA/PC/STATS/PAC.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/PAC.SSF/colors] Block read went out of available size
-nfs2/GAMEDATA/SIM/AICARDT/COMPRESS.BAT		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/SIM/AICARDT/COMPRESS.BAT/bitmap] Block read went out of available size
-nfs2/GAMEDATA/SIM/AICARDT/ESPR.DTA		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/SIM/AICARDT/ESPR.DTA/bitmap] Block read went out of available size
-nfs2/GAMEDATA/SIM/AICARDT/FF50.AII		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/SIM/AICARDT/FF50.AII/bitmap] Block read went out of available size
-nfs2/GAMEDATA/SIM/AICARDT/FF50.CAR		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/SIM/AICARDT/FF50.CAR/bitmap] Block read went out of available size
-nfs2/GAMEDATA/SIM/AICARDT/IDGO.DTA		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/SIM/AICARDT/IDGO.DTA/bitmap] Block read went out of available size
-nfs2/GAMEDATA/TRACKS/SPEEDS/TR00.SPL		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/TRACKS/SPEEDS/TR00.SPL/bitmap] Block read went out of available size
-nfs2/GAMEDATA/TRACKS/SPEEDS/TR05.SPD		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/TRACKS/SPEEDS/TR05.SPD/bitmap] Block read went out of available size
-nfs2/GAMEDATA/TRACKS/SPEEDS/TR06.SPL		ValueError: Unknown compression algorithm: 09 fb
-nfs2/GAMEDATA/TRACKS/SPEEDS/TR08.SPD		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/TRACKS/SPEEDS/TR08.SPD/bitmap] Block read went out of available size
+nfs2/fedata/pc/stats/med.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/med.ssf/colors] Block read went out of available size
+nfs2/fedata/pc/stats/mono.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/mono.ssf/colors] Block read went out of available size
+nfs2/fedata/pc/stats/myst.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/myst.ssf/colors] Block read went out of available size
+nfs2/fedata/pc/stats/nort.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/nort.ssf/colors] Block read went out of available size
+nfs2/fedata/pc/stats/oval.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/oval.ssf/colors] Block read went out of available size
+nfs2/fedata/pc/stats/oz.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/oz.ssf/colors] Block read went out of available size
+nfs2/fedata/pc/stats/pac.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/pac.ssf/colors] Block read went out of available size
+nfs2/gamedata/sim/aicardt/compress.bat		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/sim/aicardt/compress.bat/bitmap] Block read went out of available size
+nfs2/gamedata/sim/aicardt/espr.dta		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/sim/aicardt/espr.dta/bitmap] Block read went out of available size
+nfs2/gamedata/sim/aicardt/ff50.aii		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/sim/aicardt/ff50.aii/bitmap] Block read went out of available size
+nfs2/gamedata/sim/aicardt/ff50.car		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/sim/aicardt/ff50.car/bitmap] Block read went out of available size
+nfs2/gamedata/sim/aicardt/idgo.dta		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/sim/aicardt/idgo.dta/bitmap] Block read went out of available size
+nfs2/gamedata/tracks/speeds/tr00.spl		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/tracks/speeds/tr00.spl/bitmap] Block read went out of available size
+nfs2/gamedata/tracks/speeds/tr05.spd		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/tracks/speeds/tr05.spd/bitmap] Block read went out of available size
+nfs2/gamedata/tracks/speeds/tr06.spl		ValueError: Unknown compression algorithm: 09 fb
+nfs2/gamedata/tracks/speeds/tr08.spd		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/tracks/speeds/tr08.spd/bitmap] Block read went out of available size
 nfs2se/FEDATA/PC/CONFIG/CONFIG.DAT		UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb9 in position 5: invalid start byte
 nfs2se/FEDATA/PC/STATS/LAST.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2se/FEDATA/PC/STATS/LAST.SSF/colors] Block read went out of available size
 nfs2se/FEDATA/PC/STATS/MED.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2se/FEDATA/PC/STATS/MED.SSF/colors] Block read went out of available size

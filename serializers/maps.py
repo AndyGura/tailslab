@@ -35,11 +35,32 @@ _GUI_CHUNK_EXPORT_SETTINGS = SimpleNamespace(
 )
 
 
+def _add_back_faces(mesh: SubMesh):
+    """Gives every polygon of the mesh a back face: the same corners the other way round, on vertices of their own
+    (Blender drops a face on the vertices of another). For polygons a game draws from both sides"""
+    count = len(mesh.vertices)
+    mesh.vertices = mesh.vertices + [list(v) for v in mesh.vertices]
+    mesh.vertex_uvs = mesh.vertex_uvs + [list(uv) for uv in mesh.vertex_uvs]
+    mesh.polygons = mesh.polygons + [[i + count for i in reversed(polygon)] for polygon in mesh.polygons]
+
+
 class TriMapSerializer(BaseFileSerializer):
     def __init__(self):
         super().__init__(is_dir=True)
 
     class TerrainChunk:
+        # The ceiling of a tunnel by the item mode of the road node: (the strip it takes the place of, the columns of
+        # the terrain matrix its two edges run along). Columns: A10 A9 A8 A7 A6 A0 A1 A2 A3 A4 A5 = 0..10, strip i lies
+        # between the columns i and i + 1. The game's geometry records (SE 0x4c49d4) put the ceiling of a left tunnel
+        # in the place of the leftmost strip (A10-A9, texture column 9) and that of the right tunnel in the place of
+        # the rightmost one (A4-A5, texture column 4), their edges named the other way round than a strip's: the
+        # ceiling faces down
+        TUNNEL_CEILINGS = {
+            'left_tunnel_A4_A7': (0, 9, 3),
+            'left_tunnel_A4_A8': (0, 9, 2),
+            'left_tunnel_A5_A8': (0, 10, 2),
+            'right_tunnel_A9_A2': (9, 7, 1),
+        }
         # Fence heights of the original game (16.16 fixed point 0x20000 and 0xe666, chunk fence bit 0x20 = low)
         FENCE_HEIGHT = 2.0
         LOW_FENCE_HEIGHT = 0xE666 / 0x10000
@@ -152,38 +173,20 @@ class TriMapSerializer(BaseFileSerializer):
                 inverted_matrix = [list(x) for x in zip(*matrix)]
                 model = SubMesh()
                 model.vertices = [[v['x'], v['y'], v['z']] for v in sum(inverted_matrix[i : i + 2], [])]
-                # in some cases, first polygon is placed differently (tunnels in Vertigo Ridge and Coastal #2)
-                if i == 0:
-                    for j in range(5):
-                        vertices_matrix_indices = 0, 1
-                        # we have 4 points, but 5 items in matrix. last should obey mode of 4th point
-                        mode = self.reference_points[min(j, 3)]['item_mode']
-                        # matrix_indices mapped as follows:
-                        # A10   A9  A8  A7  A6  A0  A1  A2  A3  A4  A5
-                        # 0     1   2   3   4   5   6   7   8   9   10
-                        if mode == 'left_tunnel_A4_A7':
-                            vertices_matrix_indices = 9, 3
-                        if mode == 'left_tunnel_A4_A8':
-                            vertices_matrix_indices = 9, 2
-                        elif mode == 'left_tunnel_A5_A8':
-                            vertices_matrix_indices = 10, 2
-                        elif mode == 'right_tunnel_A9_A2':
-                            vertices_matrix_indices = 1, 7
-                        if vertices_matrix_indices != (0, 1):
-                            model.vertices[j] = [
-                                inverted_matrix[vertices_matrix_indices[0]][j]['x'],
-                                inverted_matrix[vertices_matrix_indices[0]][j]['y'],
-                                inverted_matrix[vertices_matrix_indices[0]][j]['z'],
-                            ]
-                            model.vertices[j + 5] = [
-                                inverted_matrix[vertices_matrix_indices[1]][j]['x'],
-                                inverted_matrix[vertices_matrix_indices[1]][j]['y'],
-                                inverted_matrix[vertices_matrix_indices[1]][j]['z'],
-                            ]
+                # the ceiling of a tunnel takes the place of a strip (tunnels in Vertigo Ridge and Coastal #2)
+                for j in range(5):
+                    # we have 4 points, but 5 items in matrix. last should obey mode of 4th point
+                    ceiling = self.TUNNEL_CEILINGS.get(self.reference_points[min(j, 3)]['item_mode'])
+                    if ceiling and ceiling[0] == i:
+                        for half, column in enumerate(ceiling[1:]):
+                            point = inverted_matrix[column][j]
+                            model.vertices[j + 5 * half] = [point['x'], point['y'], point['z']]
+                # the game (SE 0x44b510 / 0x44ad5c, back face tests 0x449f90 / 0x44a0d0) draws a strip's quads seen
+                # from above only, a ceiling's from below: counter-clockwise from there in the export's axes
                 polygons = [
                     [
-                        [i, int(len(model.vertices) / 2) + i, 1 + i],
-                        [int(len(model.vertices) / 2) + i, int(len(model.vertices) / 2) + 1 + i, 1 + i],
+                        [i, 1 + i, int(len(model.vertices) / 2) + i],
+                        [int(len(model.vertices) / 2) + i, 1 + i, int(len(model.vertices) / 2) + 1 + i],
                     ]
                     for i in range(int(len(model.vertices) / 2) - 1)
                 ]
@@ -276,6 +279,8 @@ class TriMapSerializer(BaseFileSerializer):
             # the game maps the fence with the road polygon descriptor of its row, like the terrain polygons: half a
             # texture width per node, the full texture height from bottom (v = 1) to top (v = 0)
             model.vertex_uvs = [[(x // 2) / 2, 0 if x % 2 == 1 else 1] for x in range(len(model.vertices))]
+            # the game draws a fence quad from both sides (no back face test in 0x44a2b4)
+            _add_back_faces(model)
             model.texture_id = self.fence_texture_name
             model.name = f'terrain_chunk_{counter}_{"left" if is_left else "right"}fence_{self.fence_texture_name}'
             return model
@@ -419,6 +424,8 @@ class TriMapSerializer(BaseFileSerializer):
                 ]
                 mesh.vertex_uvs = [[0, 0], [1, 0], [1, 1], [0, 1]]
                 mesh.polygons = [[0, 2, 3], [0, 1, 2]]
+                # the game draws the bitmaps from both sides (SE 0x44a4b0 has no back face test)
+                _add_back_faces(mesh)
                 position_mesh(mesh)
                 mesh.texture_id = (
                     'foreground/' + self._texture_ids(descr['data']['data']['resource_id'], 1, is_opened_track)[0]
@@ -436,6 +443,7 @@ class TriMapSerializer(BaseFileSerializer):
                     ]
                     mesh.vertex_uvs = [[0, 0], [1, 0], [1, 1], [0, 1]]
                     mesh.polygons = [[0, 2, 3], [0, 1, 2]]
+                    _add_back_faces(mesh)
                     position_mesh(mesh)
                     mesh.texture_id = (
                         'foreground/' + self._texture_ids(descr['data']['data']['resource_id_2'], 1, is_opened_track)[0]
@@ -987,21 +995,31 @@ def _add_quads(
     get_texture,
     colors: Optional[list] = None,
     vertex_order: Sequence[int] = (0, 1, 2, 3),
+    mirrored: bool = False,
+    two_sided=None,
 ):
     """Adds quad polygons ({'vertices': [4 indexes], ...}) to the model. get_texture(polygon) returns
     (texture name, UVs of the 4 corners of the quad). `colors`: the vertex colours of `vertices`
     (`track_shading_colors`), given to the corners (the model's `vertex_colors`). `vertex_order`: the polygon's
-    vertices that make the quad's corners 0..3 (its winding; corner k gets UV k), as the game draws them"""
+    vertices that make the quad's corners 0..3 (its winding; corner k gets UV k), as the game draws them.
+    `mirrored`: the corners are wound as the game draws them in its own axes (x right, y up, z forward), which the
+    export mirrors (y and z swapped): the quad is written the other way round, so that the side the game draws is
+    its front (counter-clockwise) in the export. `two_sided(polygon)`: the game draws the polygon from both sides (no
+    back face test): it gets a back face with vertices of its own (Blender drops a face on the vertices of another)"""
     for p in polygons:
         texture_name, uvs = get_texture(p)
-        base_idx = len(model.vertices)
-        for i, v_index in enumerate(p['vertices'][k] for k in vertex_order):
-            model.vertices.append(list(vertices[v_index]))
-            model.vertex_uvs.append(list(uvs[i]))
-            if colors is not None:
-                model.vertex_colors.append(list(colors[v_index]))
-        model.polygons.append([base_idx, base_idx + 1, base_idx + 2, base_idx + 3])
-        model.texture_ids.append(texture_name)
+        for back_face in (False, True) if two_sided is not None and two_sided(p) else (False,):
+            base_idx = len(model.vertices)
+            for i, v_index in enumerate(p['vertices'][k] for k in vertex_order):
+                model.vertices.append(list(vertices[v_index]))
+                model.vertex_uvs.append(list(uvs[i]))
+                if colors is not None:
+                    model.vertex_colors.append(list(colors[v_index]))
+            if mirrored != back_face:
+                model.polygons.append([base_idx, base_idx + 3, base_idx + 2, base_idx + 1])
+            else:
+                model.polygons.append([base_idx, base_idx + 1, base_idx + 2, base_idx + 3])
+            model.texture_ids.append(texture_name)
 
 
 def nfs3_shading_tint(c: int, percent: int) -> int:
@@ -1183,10 +1201,12 @@ class EacTrackSerializer(BaseFileSerializer):
         get_texture,
         pivot_offset=(0, 0, 0),
         colors: Optional[list] = None,
+        **quad_options,
     ):
         """Terrain sub-meshes of a track block from its polygon lists by level of detail, the highest first: only the
         highest one, or every level with the setting maps__save_all_lods, then named "<name>_lod<level>" (the GUI's
-        track viewer shows one level at a time). Polygons are quads, see `_add_quads` (`colors`: of `vertices`)"""
+        track viewer shows one level at a time). Polygons are quads, see `_add_quads` (`colors`: of `vertices`,
+        `quad_options`: its `mirrored` and `two_sided`)"""
         all_lods = self.settings.maps__save_all_lods
         meshes = []
         for lod, polygon_lists in enumerate(lods if all_lods else lods[:1]):
@@ -1194,7 +1214,7 @@ class EacTrackSerializer(BaseFileSerializer):
             model.name = f'{name}_lod{lod}' if all_lods else name
             model.pivot_offset = pivot_offset
             for polygons in polygon_lists:
-                _add_quads(model, polygons, vertices, get_texture, colors)
+                _add_quads(model, polygons, vertices, get_texture, colors, **quad_options)
             if model.polygons:
                 meshes += model.sub_meshes()
         return meshes
@@ -1607,6 +1627,11 @@ FRD_LOD_POLYGON_CHUNKS = [[4, 5], [2, 3], [0, 1]]
 # the trunk, each a half tree picture; in file order u = 1 at the trunk for POLYOBJ trees, u = 0 for XOBJ ones)
 NFS3_XOBJ_VERTEX_ORDER = (1, 0, 3, 2)
 
+# How nfs3.exe's polygon drawing (0x41b300, 0x41b640) shows the sides of a FRD polygon, for `_add_quads`: its back face
+# test takes the side the drawn corners wind around in the game's axes (the road polygons in their stored order: from
+# above), and a polygon with `flags` 0x10 skips the test
+NFS3_QUAD_SIDES = {'mirrored': True, 'two_sided': lambda polygon: bool(polygon['flags'] & 0x10)}
+
 
 def nfs3_track_route(data: dict, col_data: Optional[dict]) -> dict:
     """The layout of a NFS3 track for the GUI's track viewer ("track_route.json", game coordinates, Y up): `chunks` the
@@ -1787,7 +1812,9 @@ class FrdMapSerializer(EacTrackSerializer):
                 ]
                 for lod_chunks in FRD_LOD_POLYGON_CHUNKS
             ]
-            meshes = self._terrain_meshes(f'block_{block_i}', lods, vertices, polygon_texture, colors=colors)
+            meshes = self._terrain_meshes(
+                f'block_{block_i}', lods, vertices, polygon_texture, colors=colors, **NFS3_QUAD_SIDES
+            )
             # static objects of the block (POLYOBJ), their vertices are in the block's vertex table
             objects = Mesh()
             objects.name = f'block_{block_i}_objects'
@@ -1795,7 +1822,9 @@ class FrdMapSerializer(EacTrackSerializer):
                 if chunk['sz'] > 0:
                     for obj in chunk['data']['data']:
                         if obj['type'] == 1:
-                            _add_quads(objects, obj['data']['data'], vertices, polygon_texture, colors)
+                            _add_quads(
+                                objects, obj['data']['data'], vertices, polygon_texture, colors, **NFS3_QUAD_SIDES
+                            )
             if objects.polygons:
                 meshes += objects.sub_meshes()
             chunks.append((meshes, _point(block['position'])))
@@ -1816,6 +1845,7 @@ class FrdMapSerializer(EacTrackSerializer):
                     polygon_texture,
                     shading_colors(xobj['vertex_shading']),
                     NFS3_XOBJ_VERTEX_ORDER,
+                    **NFS3_QUAD_SIDES,
                 )
                 prop_models[model_id] = model
                 xobj_data = xobj['data']['data']
@@ -1880,6 +1910,12 @@ NFS4_LOD_POLYGON_CHUNKS = [
 # Polygon chunks 7..10 of a NFS4 track block: the block objects, drawn at every level of detail. The lanes (chunk 6)
 # are not exported: their texture numbers point past nfs4.exe's texture table
 NFS4_OBJECT_POLYGON_CHUNKS = ['polygons_objects_0', 'polygons_objects_1', 'polygons_objects_2', 'polygons_objects_3']
+
+# How nfs4.exe's polygon drawing (0x434690, 0x434c20) shows the sides of a FRD polygon, for `_add_quads`: it draws the
+# corners in the order 1, 0, 3, 2 (the road polygons that way round: from above) and tests the back face by them, so
+# the stored order is the front in the export's mirrored axes already (`nfs4_polygon_uvs` gives the stored vertices
+# their texture corners); a polygon with `tex_flags.two_sided` skips the test
+NFS4_QUAD_SIDES = {'two_sided': lambda polygon: bool(polygon['tex_flags']['two_sided'])}
 
 # u, v repeats of the texture by NFS4 polygon `tex_flags.uv_tiling` (bits 6..8 of nfs4.exe's UV table index)
 NFS4_UV_TILING = {
@@ -2000,6 +2036,7 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
                     [_scaled(_point(v), scale) for v in xobj['vertices']],
                     polygon_texture,
                     shading_colors(xobj['vertex_shading']),
+                    **NFS4_QUAD_SIDES,
                 )
                 prop = nfs4_extra_object_prop(model_id, header, xobj, chunk_index, scale)
                 if prop and model.polygons:
@@ -2010,12 +2047,14 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
             vertices = [_scaled(_point(v), scale) for v in trk_block['vertices']]
             colors = shading_colors(trk_block['vertex_shading'])
             lods = [[trk_block[name] for name in lod_chunks] for lod_chunks in NFS4_LOD_POLYGON_CHUNKS]
-            meshes = self._terrain_meshes(f'block_{block_i}', lods, vertices, polygon_texture, colors=colors)
+            meshes = self._terrain_meshes(
+                f'block_{block_i}', lods, vertices, polygon_texture, colors=colors, **NFS4_QUAD_SIDES
+            )
             # the block objects, drawn at every level of detail
             objects = Mesh()
             objects.name = f'block_{block_i}_objects'
             for name in NFS4_OBJECT_POLYGON_CHUNKS:
-                _add_quads(objects, trk_block[name], vertices, polygon_texture, colors)
+                _add_quads(objects, trk_block[name], vertices, polygon_texture, colors, **NFS4_QUAD_SIDES)
             if objects.polygons:
                 meshes += objects.sub_meshes()
             chunks.append((meshes, position))

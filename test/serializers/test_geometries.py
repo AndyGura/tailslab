@@ -2174,6 +2174,34 @@ class TestNfs5TrackTemplates(unittest.TestCase):
         self.assertEqual([templates[3]['name'], templates[4]['name']], ['template_SIGN_a3', 'template_SIGN_a4'])
 
 
+class TestNfs5ChunkRoadPieces(unittest.TestCase):
+    """The road pieces that make the chunks of an NFS5 track: those of the race route, in driving order"""
+
+    def test_pieces_of_every_section_on_the_route_in_driving_order(self):
+        from serializers.geometries import nfs5_chunk_road_pieces
+
+        # the route drives section 9 first, then section 1 against its piece numbers; section 2 leaves the route
+        route = [(0, 6.0 * k) for k in range(40)]
+        centers = {
+            ('1', 0): (2, 0, 216),
+            ('1', 8): (-1, 0, 168),
+            ('1', 16): (0, 0, 120),
+            ('9', 0): (0, 0, 24),
+            ('9', 8): (1, 0, 72),
+            ('2', 0): (40, 0, 100),
+            ('2', 8): (90, 0, 110),
+        }
+        order = [('9', 0), ('9', 8), ('1', 16), ('1', 8), ('1', 0)]
+        self.assertEqual(nfs5_chunk_road_pieces(centers, route, False), order)
+        # a circuit starts with the first piece of the section with the most pieces on it
+        self.assertEqual(
+            nfs5_chunk_road_pieces(centers, route, True), [('1', 0), ('9', 0), ('9', 8), ('1', 16), ('1', 8)]
+        )
+        # no route: the pieces of the section with the most of them, by number
+        self.assertEqual(nfs5_chunk_road_pieces(centers, [], False), [('1', 0), ('1', 8), ('1', 16)])
+        self.assertEqual(nfs5_chunk_road_pieces({}, route, False), [])
+
+
 class TestNfs5TrackChunkExport(unittest.TestCase):
     """The chunked export of an NFS5 track (`CrpGeometrySerializer._serialize_track_chunks`): the skid pad with its
     wall edges and the game's animdefs.txt"""

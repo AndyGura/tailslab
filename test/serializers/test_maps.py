@@ -785,6 +785,8 @@ class TestEacTrackSerializers(unittest.TestCase):
                 os.path.join(out, 'terrain_chunk_0.obj'),  # POLYOBJ trees of block 0
             ):
                 faces = [f for f in self._obj_face_corners(path) if len(f) == 4]
+                # a quad drawn from both sides (`flags` 0x10) has a back face too: each quad once
+                faces = list({frozenset(position for position, _ in f): f for f in faces}.values())
                 if path.endswith('terrain_chunk_0.obj'):
                     # the trees of block 0: vertical quads whose corners share their u in pairs (0 or 1 by the edge)
                     faces = [f for f in faces if len({c[0][0] for c in f}) == 2 and len({c[0][2] for c in f}) == 2]
@@ -796,6 +798,86 @@ class TestEacTrackSerializers(unittest.TestCase):
                 shared = [us for us in trunk_edges.values() if len(us) > 1]
                 self.assertGreater(len(shared), 0, path)
                 self.assertTrue(all(u > 0.9 for us in shared for u in us), path)
+
+    @staticmethod
+    def _face_normal_up(obj_path):
+        """(faces wound counter-clockwise seen from above, from below) among the nearly flat faces of an OBJ (Z up)"""
+        positions, up, down = [], 0, 0
+        with open(obj_path) as f:
+            for line in f:
+                parts = line.split()
+                if parts[:1] == ['v']:
+                    positions.append([float(x) for x in parts[1:4]])
+                elif parts[:1] == ['f']:
+                    a, b, c = (positions[int(corner.split('/')[0]) - 1] for corner in parts[1:4])
+                    u, v = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
+                    normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+                    length = sum(x * x for x in normal) ** 0.5
+                    if length and abs(normal[2]) / length > 0.95:
+                        up += normal[2] > 0
+                        down += normal[2] < 0
+        return up, down
+
+    def test_tri_ground_should_face_up_and_fences_both_ways(self):
+        import os
+        import tempfile
+
+        from serializers.maps import SubMesh, _add_back_faces
+
+        # the game draws the terrain strips seen from above only (SE 0x44b510), the fences from both sides (0x44a2b4)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, 'al1')
+            self._serialize('test/samples/AL1.TRI', out, maps__save_as_chunked=True, maps__add_props_to_obj=False)
+            up = down = 0
+            for name in sorted(os.listdir(out)):
+                if name.startswith('terrain_chunk_') and name.endswith('.obj'):
+                    chunk_up, chunk_down = self._face_normal_up(os.path.join(out, name))
+                    up, down = up + chunk_up, down + chunk_down
+            # the faces seen from below are the ceilings of the tunnels
+            self.assertGreater(up, 3000)
+            self.assertLess(down, up * 0.05)
+        mesh = SubMesh()
+        mesh.vertices = [[0, 0, 0], [1, 0, 0], [1, 0, 1]]
+        mesh.vertex_uvs = [[0, 0], [1, 0], [1, 1]]
+        mesh.polygons = [[0, 1, 2]]
+        _add_back_faces(mesh)
+        self.assertEqual(mesh.polygons, [[0, 1, 2], [5, 4, 3]])
+        self.assertEqual((mesh.vertices[3:], mesh.vertex_uvs[3:]), (mesh.vertices[:3], mesh.vertex_uvs[:3]))
+
+    def test_frd_ground_should_face_up_as_the_games_draw_it(self):
+        import os
+        import tempfile
+
+        # nfs3.exe draws a block polygon's corners in their stored order, nfs4.exe in the order 1, 0, 3, 2, both the
+        # road from above; the export's axes are the games' mirrored (y and z swapped)
+        for sample in ('test/golden_corpus/TR00.FRD', 'test/golden_corpus/NFS4_GT1.FRD'):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = os.path.join(tmp, 'track')
+                self._serialize(sample, out, maps__save_as_chunked=True, maps__add_props_to_obj=False)
+                up = down = 0
+                for k in range(10):
+                    chunk_up, chunk_down = self._face_normal_up(os.path.join(out, f'terrain_chunk_{k}.obj'))
+                    up, down = up + chunk_up, down + chunk_down
+                self.assertGreater(up, 100, sample)
+                self.assertLess(down, up * 0.1, sample)
+
+    def test_quads_should_keep_the_games_front_side_and_back_faces(self):
+        from serializers.maps import Mesh, _add_quads
+
+        uvs = [[0, 0], [1, 0], [1, 1], [0, 1]]
+        vertices = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        polygons = [{'vertices': [0, 1, 2, 3], 'flags': 0}, {'vertices': [0, 1, 2, 3], 'flags': 0x10}]
+        two_sided = lambda p: bool(p['flags'] & 0x10)
+        model = Mesh()
+        _add_quads(model, polygons, vertices, lambda p: ('t', uvs), mirrored=True, two_sided=two_sided)
+        # the corners in the game's order with their texture corners, the quad written the other way round; the
+        # polygon drawn from both sides once more, on vertices of its own, the first way round
+        self.assertEqual(model.vertices, [list(v) for v in vertices] * 3)
+        self.assertEqual(model.vertex_uvs, uvs * 3)
+        self.assertEqual(model.polygons, [[0, 3, 2, 1], [4, 7, 6, 5], [8, 9, 10, 11]])
+        model = Mesh()
+        _add_quads(model, polygons, vertices, lambda p: ('t', uvs), two_sided=two_sided)
+        self.assertEqual(model.polygons, [[0, 1, 2, 3], [4, 5, 6, 7], [8, 11, 10, 9]])
 
     def test_frd_xobj_polygons_should_be_in_the_exe_drawing_order(self):
         from serializers.maps import NFS3_XOBJ_VERTEX_ORDER, Mesh, _add_quads
