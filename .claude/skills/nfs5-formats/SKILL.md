@@ -1,0 +1,120 @@
+---
+name: nfs5-formats
+description: "Use when working on NFS5 Porsche Unleashed files: the sky (`Sky/<track>.fsh` + `.txt` + `.bin`), car data (`.sim`, `.ais`, `nfs5.prt`, `nfs5.car`, career and AI files), CRP cars (mesh names, `nfs5Car` meta, damage, materials, `Nfs5CarMeshController`) and CRP tracks (parts, file layout, road network, `track_layout.json`, `articles.json`). Readers in Porsche.exe, GUI editors, the names nfs-web reads."
+---
+
+# NFS5 Porsche Unleashed: sky, car data, CRP cars and tracks
+
+> Keep this file in sync with the codebase: if something here is wrong, stale, or missing, fix it
+> as part of your change. Describe only the current state, dry and reference-like — never
+> change-log prose ("used to be X", "was migrated", "no longer exists"). If something's gone,
+> remove its mention instead of noting its removal.
+
+Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex colours), `eac-images-and-audio`
+(SHPI mipmaps, BNKl banks, music).
+
+## NFS5 sky (`GameData/Track/Sky/<track>.fsh`, `.txt`, `.bin`)
+
+- `serialize_sky` writes `Sky/<Track>.fsh/spherical.png` with `library/utils/nfs5_sky_to_spherical.py` (the track
+  picks the files by its name, any case: `alps.crp` -> `Alps.*`, `monaco1.crp` -> `Monaco1.*`; `Monaco.*` and
+  `default.*` belong to no track). Checked against the unprotected Porsche.exe (nfs-web `decomp/nfs5`, addresses in
+  the module docstring): `.txt` layers (HIGH level, weather region A; one layer per texture, `flat` = untextured) on
+  the dome, a 16x16 vertex grid of side `dome_size` curved down (`dome_height` - `dome_curvature` (a^2 + b^2)),
+  turned by `dome_rotation`, centred on the eye; sky map pixel (j, i) = vertex (i, j) colour, texture UV (j, i) times
+  the scale factors; each ray is cast against the paraboloid (nothing beyond the grid square). Horizon: 16 flat quads
+  on a cylinder of radius 400 from `horizon_rotation`, between `horizon_bottom` and + `horizon_height`, quad i
+  showing cell `horizon_cells[i]` of `horz` (`horizon_cell_columns` x `horizon_cell_rows`, v 0.01..0.98 of the cell,
+  high byte = mirrored), tinted by `hzcl` (row 0 top, row 1 bottom vertices, from column `horizon_colour_start`).
+  Fields: `Nfs5SkyBin`, `resources/eac/maps/nfs5_sky.py`, exported as `<name>.bin.json`. Not traced: layer blend
+  states (alpha blending in file order), the hzcl blend (modulate), region B mixing, wind, warp, sun. Below the
+  horizon one flat colour (mean of the band's bottom edge).
+
+## NFS5 data files (`resources/eac/car_specs.py`, `resources/eac/nfs5_career.py`, `resources/eac/maps/nfs5.py`, `resources/eac/geometries/nfs5.py`)
+
+- Field meanings from Porsche.exe (nfs-web `decomp/nfs5/Porsche.exe.gzf`, addresses in the descriptions; the research
+  notes and probe scripts in nfs-web `decomp/nfs5/port-work/car-specs/`): `.sim` `Nfs5CarPhysics` (328 bytes, picked
+  by size under `/Simulation/CarData/`; torque in lb·ft), `.ais` `Nfs5CarAi` (304 bytes: corner look-ahead in 6 m
+  track slices and target speeds, read only by the AI target speed 0x40b650), `nfs5.prt` `Nfs5CarParts` (360-byte
+  records; `sort_key` is the price), `nfs5.car` `Nfs5Cars` (0x670-byte records starting with the car id, no header;
+  colours stored A, R, G, B, read as big-endian 0xAARRGGBB; texts are Latin-1: `UTF8Block(length, encoding='latin-1')`), and in
+  `nfs5_career.py` `nfs5.fac` `Nfs5FactoryMissions` (0xf0), `nfs5.trn` `Nfs5Tournaments` (0xd40), `nfs5.per`
+  `Nfs5Personalities` (0x2c), picked by name and record size; `<track>.jnc` `Nfs5Junctions`, `<track>.edg`
+  `Nfs5WallEdges`; in `resources/eac/nfs5_ai.py` the AI files of `GameData/Simulation/AI/` (`prsonal.bin`
+  `Nfs5AiPersonalityTraits`, `SCRIPTS.BIN` `Nfs5AiScripts`, `GLUE.BIN` / `hhglue.bin` `Nfs5AiGlue`, `TRAFCFG.DAT`
+  `Nfs5TrafficConfig`, picked by name and size; names from the CSV / DES sources next to them) and the racing lines
+  `GameData/Track/racer/work/<track><0|1>.lsp` (`Nfs5AiRacingLine`), from nfs-web's port of the AI and traffic
+  (`decomp/nfs5/port-work/ai-traffic/`). Every byte is a named field (`padding_*` / `unused_*`: read by no code); the few values with no
+  reader whose meaning is unknown stay `is_unknown` (`unk_*`). `nfs5.trk`, `nfs5-1.hud` / `nfs5-2.hud`,
+  `tuning.bin`, `SPREAD.BIN` and the track scenes `GameData/Track/<track>*.scn` (text) are not parsed (what they are: the NFS5 doc). All write back byte-exact.
+- Conversion: the car data blocks use `CompleteJsonSerializer` (`serializers/complete_json.py`): `<file>.json` with
+  every field (unknown ones too), reversible: the JSON imports back and writes the file byte-exact
+  (`test/resources/eac/test_nfs5_car_data.py`, samples `test/samples/nfs5/`). nfs-web reads the raw files, not the
+  JSON; keep the existing keys stable (`sort_key`, the geometry entries' `a` / `b`).
+- GUI (`frontend/.../editor/eac/`): `nfs5-car-physics.block-ui` (`.sim`: dyno, gearing with the automatic gearbox,
+  drive against the air drag and an idealized speed run, brakes, downforce, steering lock; formulas in
+  `nfs5-car-physics.ts`), `nfs5-car-ai.block-ui` (`.ais`), and the record database editors on the shared
+  `common/record-list` (a filterable list beside one record): `nfs5-cars.block-ui` (`nfs5.car`: market with the value
+  by year, dealer price and car value, parts by name, paints as colours, dashboard), `nfs5-car-parts.block-ui`
+  (`nfs5.prt`: effects of `Cars_ProcessSpecs` 0x49cb50 in `nfs5-parts.ts`, prices with the inflation table, geometry
+  switches, the cars listing the part), `nfs5-career.block-ui` (`nfs5.fac`, `nfs5.trn`). They read `nfs5.car` /
+  `nfs5.prt` next to the opened file (`nfs5-files.ts`: `find_files` + `retrieve_value`) for names, and link to the
+  other files (`.sim`, `.ais`, a car, a part) by opening them (`nfs5PendingSelection` picks the record shown; off
+  with unsaved changes). Their derived values follow the field descriptions: keep the two in sync.
+- CRP cars (`CrpGeometrySerializer`, `serializers/misc/nfs5_car_model.py`; Porsche.exe R3DCar / R3DCarLOD, nfs-web
+  `decomp/nfs5/port-work/car-render/`): mesh names `<article>_a<article index>_LOD<lod>_ai<frame>[_<texture>]
+  [_damaged]` (the index: article names repeat). `nfs5Car` in the `.meta` and the OBJ's `_extra.json`
+  (`nfs5_car_model_info`): per article the base part's car data (geometry slot and value, draw order, wheel, pivot,
+  frames, animation, draw flags, glare light, in-car flags), its levels, `rt` transformations by level (16 floats,
+  CRP axes, row vectors) and light glares (effect type 5); the `.tpg` styles (slots, texture slots + 60), header keys
+  (driver camera, door axis, hood / trunk / headlight / moving spoiler extents), `[damagezones]`, pages (size,
+  format); `packages.ini` paint bands. GLB: the meshes of the first frame without damage carry the morph targets
+  `damaged` (the damaged `vt` offsets) and `frame<n>`, and the byte attribute `_NFS5_DAMAGE_ZONE` (the `zd` zone,
+  255 none); the OBJ keeps the frame and `_damaged` meshes and has `nfs5DamageZones` (zone per face corner). Every
+  car mesh has the game's normals (the `mn` part of the level's first frame, turned by `rt`: OBJ `vn`, GLB
+  `_GAME_NORMAL`) and the byte attribute `_NFS5_MATERIAL` (the `tm` index; the corners of two materials are vertices
+  of their own, told apart in the GLB by its triangles; OBJ `nfs5Materials` per face corner); `nfs5Car.materials`
+  (format 2) holds each material's render method (`desc`, the `htMR` part: `nfs5_render_method`) and its reflection
+  layers (`nfs5_car_material`: the specular texture and sky map layers' parameter and pass caps masks). The export
+  copies `carcmn.fsh`'s specular textures next to it (`textures/specular/`, `_extra.json` `nfs5SpecularTextures`) for
+  the preview's game reflections. The
+  texture pages are the race's (`nfs5_race_slots`: style 1, driver 0, roof up, day, no race number; `frontend=0`,
+  `testdrive`, `night`, file order with a later image on top, `mirror` copies, the `global=` files of CarModel/);
+  their alpha stays the paint band code (`nfs5_paint_band`), `alpha_mode opaque` but on wheels and windows.
+  `Nfs5CarMeshController` (nfs-three-lib) draws a car by the race's rules: articles by slot, level and view, pivots,
+  animations, dents by zone, lights (glare quads), the paint tinted in the fragment shader, the specular pass
+  (`reflectionTextures`: carcmn.fsh SPC1..3 sphere mapped by the view-space game normal; none: the scene's sky
+  dimmed to the game's, `nfs5SkySpecularAlpha`; `carChrome`; the rules in `nfs5-car-parts.ts`). nfs-web reads the names,
+  `nfs5Car`, the targets and the attribute: keep them stable, bump `NFS5_CAR_MODEL_FORMAT_VERSION` when they change.
+  The race composes a page once per model from the style, the night flag and the parts' slots: a viewer switching
+  them keeps the default style's pages.
+- In the CRP, the track parts `DmiS` / `TmiS` (road spline slices and sections; a slice's lanes, lane bits and widths
+  as the AI reads them), `esaB` (`CrpBasePart`: flags, bounds, object tag, levels of detail) and `fd` (colours of the
+  triangle corners, by the `fd` rows of the `pr` parts, `idx` = the rows' `level_index`) are parsed. The track export
+  gives the corners these colours (RGBA / 255; corners of other colours are vertices of their own), its whole-track
+  mesh names are the cars' `<article>_a<article index>_LOD<lod>_ai0[_<texture>]` (article names repeat: `OBJECT01`).
+- CRP car parts: `zd` (`CrpDamageZonesPart`: the damage zone of each vertex of the `vt` part of the same index) and
+  the base part's car bytes (`CrpBasePartData` `tag` = slot, value, order, id; `car_*` fields, `light`).
+- CRP layout (`CrpGeometry`): 16-byte chunks (header, articles, common parts, parts; parts picked by identifier,
+  `MagicDispatchBlock`), then the part data at each part's `offset` / `len`: 16-byte aligned, in no fixed order, some at
+  4 KB boundaries, zeros between, the file padded to 4 KB. `write` lays the data out again in the order of the offsets
+  read (data read at a 4 KB boundary starts at one again; a part writes `len` bytes, the materials and effects read
+  past a shorter one): all 63 game CRPs and `test/samples/356b.crp` write back byte-exact. The array parts share their
+  fields through `crp_array_part_fields`.
+- CRP `pr` parts (`TrianglePartData`): the info row blocks are picked by `row_type` (`vt`, `nm`, `uv`, `fd`, `n$`),
+  not by position; one index table per index row (`index_table`, `uv_index_table`), and a row's `index_stream` picks
+  the table its indices come from, 0xffff = consecutive (`crp_stream_indices` in `serializers/geometries.py`, as
+  Porsche.exe 0x5a0bc0; 1233 parts have no index rows). `crp_primitive_triangles` turns the primitives into
+  triangles: lists as they are, strips with every second triangle reversed (Direct3D order, agrees with the shared
+  edges of the neighbouring lists), quads 0 1 2 + 0 2 3 (as the collision splits them); triangles repeating a vertex
+  are dropped. A track's animated articles have a `vt` part per frame (`ai<n>`): its export keeps `ai0` only.
+- Road network (`serializers/misc/nfs5_road_network.py`, port of Porsche.exe 0x480140..0x481910): `DmiS` slices cut
+  into sections by the `TmiS` counts, split where another section ends within 16 m, section ends within 16 m joined
+  into junctions (as many as the `.jnc` records on every track); the race route is the longest walk from junction 0
+  (the game's race length / progress), a circuit when it comes back to junction 0 (Monaco, skidpad). The track
+  viewer's chunked export (`_serialize_track_chunks`) writes it to `track_layout.json`: `route` (the route's slices,
+  heading of `forward`: the minimap spline and "Spline item"), `closed`, `roads` (every other section between its
+  junction centres, as the game's HUD map 0x432230 links them); the chunks (`chunks`, RD road pieces of one article
+  section, an open chain) stay the terrain streaming. Next to each chunk's files, `terrain_chunk_<i>.articles.json`
+  (`format_version` 1, `meshes`: mesh name -> `article` index and `name`) names the CRP article of every mesh: nfs-web
+  tells a track's closures (`GUARDRAIL1B03`, `SAWHORSE_RIGID14`, `R_ARROW38`...) from the rest by it. Keep it in step
+  with the mesh names.

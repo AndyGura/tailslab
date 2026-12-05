@@ -411,7 +411,7 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
    pixels so unchanged images write back byte-exact). The model `__Model:::<name>` header points (+0xCC) to a command
    list `a000ffff, <render method + 0x30>` per render method: their draw order (`skyfs_0` first in `skyg.o`).
    Skies (`spherical.png` of NFS6 `persist.viv` `sky.fsh`, NFS5 `Track/Sky/<track>.fsh` + `.txt` + `.bin`
-   `Nfs5SkyBin`): CLAUDE.md "NFS6 sky" / "NFS5 sky".
+   `Nfs5SkyBin`): skills `nfs6-pc-formats` / `nfs5-formats`.
    NFS6 cars (`cars/<car>/car.viv`: `car.o`, `carRigid.o`, `carM.o`, `carRigidM.o`, `shadow.o`, `skeleton.o`,
    `car.fsh`; paint in `skin.viv` next to it: `skin00.fsh`.. with a "skin" image each, labels from `[skinNN]
    color_id` of `vehicle.ini`) are the same EAGL objects, recognised by `EASVehicle*` shaders (`is_nfs6_car_model`):
@@ -433,7 +433,7 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
    (`TrkMapSerializer`), NFS3 (`FrdMapSerializer`) and NFS4 (`Nfs4FrdMapSerializer`) share
    `EacTrackSerializer._export_track`: terrain chunks plus `TrackProp`s (model id, keyframes of position +
    quaternion in game coordinates, optional animation delay); their polygons name textures by SHPI index through
-   `shpi_texture_names` (the export's file names: QFS aliases repeat, see CLAUDE.md "Track textures"). Baked props
+   `shpi_texture_names` (the export's file names: QFS aliases repeat, see skill `track-viewer-and-3d-export`). Baked props
    are meshes `prop_<n>__<texture>`; a dummy has `quaternion` [w, x, y, z] and `type: "model"`. Every model is exported once (identical ones deduplicated,
    `_deduplicate_models`) to its own folder `props/<model id>/` with the converter's single-model names
    (`geometry.obj` + `material.mtl`, gg-web-engine `body.glb` + `.meta` without materials: the game assigns track

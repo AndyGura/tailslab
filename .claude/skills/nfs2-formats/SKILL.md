@@ -1,0 +1,136 @@
+---
+name: nfs2-formats
+description: "Use when working on NFS2 / NFS2 SE files: the SE sky (`.HRZ`, `spherical.png`), GEO car models (node extras, 3Dfx normals, the wheel fix), car physics and AI data (`P*.DAT`, `SIMTUNE.DAT`, car AI, `TRAFCFG.DAT`, `PRSONAL.DAT`, `.QDA`, AI speeds / lanes, `replay.rpy`, the `.DES` field descriptions), the TRK export's `collision.json`. Readers in nfs2sen.exe / nfs2sea.exe, GUI editors, the keys nfs-web reads."
+---
+
+# NFS2 / NFS2 SE: sky, car models, car physics and AI
+
+> Keep this file in sync with the codebase: if something here is wrong, stale, or missing, fix it
+> as part of your change. Describe only the current state, dry and reference-like — never
+> change-log prose ("used to be X", "was migrated", "no longer exists"). If something's gone,
+> remove its mention instead of noting its removal.
+
+Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, texture names and UVs),
+`eac-images-and-audio` (SHPI images, BNKl banks, music).
+
+## NFS2 SE sky (`GAMEDATA/TRACKS/SE/3TR<nn>.HRZ`, the first 8 images of `TR<nn>0.QFS`, `SKY.FSH`)
+
+- `serialize_sky` writes `spherical.png` (TNFS layout) next to the PNGs of `TRACKS/SE/TR<nn>0.QFS` / `TR<nn>0M.QFS`,
+  so also into `TR<nn>.TRK/textures/` (nfs-web loads that one), with `library/utils/eac_horizon_to_spherical.py`
+  (`horizon_archive_kind`, `serialize_horizon_sky`; NFS2 SE, NFS3 and NFS4 share EA's horizon code `hrzsku.c`, the
+  module docstring has the drawing order and what is verified). Settings `Nfs2SeHorizonInfo`
+  (`resources/eac/horizons.py`, exported as `.HRZ.json`). Verified in nfs2sea.exe (the 3D accelerated build; nfs-web
+  `decomp/nfs2/nfs2sea.exe.gzf`, `Hrz_*` names): ring point k at heading angle + k * 22.5 deg (clockwise from +Z),
+  every point projected at the flat projection distance D (a height h at elevation atan(h / D) in the texture),
+  heights as 16.16 fractions of the Gouraud height, the cloud dome `CLD<track>` (tracks 2..7; one tile per grid cell,
+  added with Glide (source alpha, one), track 7 alpha blended at 0x7f). `TRACKS/PC` (`TR<nn>.HRZ`, `Nfs2HorizonInfo`, nfs2sen.exe
+  software renderer, other code) keeps the strips pasted side by side (not ported).
+
+## NFS2 / NFS2 SE car models (`CARMODEL/PC/*.GEO`, `<model>.geo` items of `SIM/CARDATA/CARDATA.VIV`)
+
+- `GeoGeometrySerializer` splits each GEO part by texture (`part_hp_<n>__<texture>`, `part_mp_*`, `part_lp_*`) and
+  writes node extras on each sub-mesh (`geo_sub_mesh_properties`, `Scene.object_properties`): `geo_part` (part index
+  0..31), `geo_part_pos` (the part's `pos`, its pivot, on the GLB axes: `[x, z, y]` of the GEO), `frames` (texture
+  animation frames, >= 1: tyres 4, brake lights 2) and `color_keyed` (polygon flag bit 3). A key whose value differs
+  between the polygons of a sub-mesh is left out with a warning (none in the game files). nfs-web reads these keys:
+  keep them stable. Flags and part meanings: `resources/eac/geometries/nfs2.py` (verified in nfs2sen.exe).
+- Vertex normals (GEO files have none): `geo_vertex_normals` computes them as nfs2sea.exe (the 3Dfx build) does at
+  load for its car reflections (`R3DCar_ComputeVoodooNormals` 0x46ed80, nfs-web `decomp/nfs2/nfs2sea.exe.gzf`; the
+  rules in its docstring and in `GeoGeometry`'s description), for every GEO, in the game's axes from the raw 8.8
+  vertices; written as OBJ `vn` and GLB `_GAME_NORMAL` (`add_glb_vertex_attributes`) on the parts the exe gives them
+  (polygons, < 126 vertices, < 66 polygons), none on the others. A vertex of no polygon keeps (0, 0, 0). nfs-web's
+  `Nfs2CarMeshController` draws the 3Dfx reflections from them.
+- "Fixing Wheels" (nfs2sen.exe `R3DCar_LoadGeo` 0x45b860: the tyre quads of IDGO's front wheels and of every race
+  car's rear wheels 5/256 m outward, rules in `GeoGeometry`'s description) is not applied by the export: the GEO's
+  vertices are exported as stored, `Nfs2CarMeshController` (GUI viewer, nfs-web) moves those wheel parts at draw time
+  by the model of the file name. Applying it in the export too would move them twice.
+
+## NFS2 SE car physics and AI (GAMEDATA/SIM/CARDATA/P*.DAT, GAMEDATA/SIM/AI/*.DAT, their copies in CARDATA.VIV)
+
+- Field meanings, readers (nfs2sen.exe addresses), units, ranges and the model reading them (arcade / Wild /
+  simulation / AI) are in the field descriptions, from nfs-web's `decomp/nfs2/nfs2sen.exe.gzf` (readers annotated
+  there: `Physics_Sim*`, `Physics_DeriveHumanSpecs`, `Cars_LoadSimTune`, `Race_HumanGlue`...); the simulation model
+  `Physics_Sim` 0x455370 is not ported in nfs-web, its readers were traced in the exe. Fields no code reads are named
+  and described as such (`gas_increasing_curve` / `gas_decreasing_curve`, SimTune `ground_max_speed_change`, car AI
+  `speed_factor`). Reading aids: nfs-web `decomp/nfs2/port-work/car-specs/` (`scan_ptr_fields.py` lists the field reads
+  behind a car pointer such as the specs car+0x2ec in a disassembly dump; probes of the game files).
+- `Nfs2CarPhysics` (`resources/eac/car_specs.py`), 356 bytes, loaded by 0x459970 into the specs behind car+0x2ec
+  (`gas_off_factor` and `g_transfer_factor` swapped there). The loader picks it by name and size
+  (`_is_nfs2_car_physics_name` + length 356 in `library/loader.py`; the VIV's `prsonal.dat` also starts with `p`:
+  the size tells them apart), and `BigfBlock` lists it among its item blocks.
+- `.QDA` files (`SIM/CARDATA/P*.QDA`, `CARMODEL/PC/SIMTUNE.QDA`, NFS2's `SIM/AICARDT/<car>.QDA`) are QFS3- or
+  RefPack-compressed copies of the `.DAT` files: `EacCompressedBlock` (its possible blocks include `Nfs2CarPhysics`,
+  `Nfs2SimTune`, `Nfs2CarAi`), the inner data picked by the compressed file's name (`_nfs2_data_file_name`: a
+  `<name>.QDA__uncompressed` path counts as `<name>.DAT`). NFS2 (not SE) has no `CARDATA.VIV`: its car files are only
+  these. nfs2sen.exe reads none of them (CARDATA.VIV only).
+- GUI: `Nfs2CarPhysicsBlockUiComponent` (`frontend/.../editor/eac/nfs2-car-physics.block-ui/`, on the PBS editor's
+  `CarSpecEditorBase`) edits it on charts: torque / power (`torque_curve` is 16.16 N·m, entry rpm / 256), gearing with
+  the arcade automatic gearbox, arcade and simulation drive with the simulation air drag, pedal / brake ramps, braking,
+  arcade steering response with the push slide limit, steering ramp, and the simulation model (axle grip, downforce,
+  weight transfer, steering lock, slides). The derived curves follow the field descriptions (arcade model ported in
+  `../nfs-web/src/nfs2/nfs2-physics`, simulation model from the exe): keep the two in sync.
+- `Nfs2SimTune` (same module): `simtune.dat` in CARDATA.VIV (= `GAMEDATA/CARMODEL/PC/SIMTUNE.DAT`), 232 bytes, two
+  `Nfs2SimTuneRecord`s (simulation, arcade + Wild) of 21 values + 4 glue logic pairs (the human catch-up), read by
+  nfs2sen.exe 0x43e0a0 into 0x4df0a8. Picked by name (any case) and size 232, also a `BigfBlock` item block. GUI:
+  `Nfs2SimTuneBlockUiComponent` (`frontend/.../editor/eac/nfs2-sim-tune.block-ui/`).
+- `Nfs2CarAi` (same module): the car AI data `<car>.dat` in CARDATA.VIV (17 racing cars, each listed twice as
+  identical copies), 524 bytes, read by nfs2sen.exe 0x42b7b0 (`AI_LoadData` in the nfs-web port): shift duration,
+  redline, gear top speeds, two `Nfs2CarAiLevers` (simulation, arcade: 112 x 8.8 acceleration table indexed by speed
+  in m/s, grip, turn rate), handling and lane values. Field names from `GAMEDATA/SIM/CARDATA/MCF1.DES`. Picked by a
+  4-character name `<xxxx>.dat` (`_is_nfs2_car_ai_name`) and size 524, also a `BigfBlock` item block.
+  GUI: `Nfs2CarAiBlockUiComponent` (`frontend/.../editor/eac/nfs2-car-ai.block-ui/`, on `CarSpecEditorBase`):
+  acceleration tables with the gear top speeds, a speed run from standstill (32 AI steps/s, no drive while a shift
+  lasts), the AI gearbox rpm, grip by speed, handling slowdown. The car model comes from the file name (`cala.dat` =
+  CALA, or an NFS2 `AICARDT/CALA.QDA`: `nfs2AiCarName`; model 10 in the exe's model names 0x4c5fe0): models below 15 get the exe's table scale (0x4c4e38) and top speed
+  (0x4c54cc). Its formulas follow nfs-web's `ai.c` and the field descriptions.
+- `Nfs2TrafficConfig` (same module): `GAMEDATA/SIM/AI/TRAFCFG.DAT` (CARDATA.VIV: identical `trafcfg.dat` and
+  `TRAFCFG.DAT`), 452 bytes, read by nfs2sen.exe 0x42bb60: general AI / traffic values, three `Nfs2TrafficGlue`
+  tables (single race, tournament, knockout = race type 0, 1, 2) of 12 `Nfs2TrafficGluePair`s (speed glue,
+  acceleration glue), the AI physics parameters (`Nfs2AiLookAhead` per style, two `Nfs2AiControl`). Names from
+  `TRAFCFG.DES`. Picked by name (any case) and size 452: NFS5's `TRAFCFG.DAT` (108 bytes) is another format.
+- `Nfs2Personalities` (same module): `GAMEDATA/SIM/AI/PRSONAL.DAT` (CARDATA.VIV: `prsonal.dat`), 3012 bytes, read by
+  nfs2sen.exe 0x451bd0: `Nfs2PersonalityGrid` (4 rows of 12 letters) and the personalities `car_a` .. `car_m`
+  (`Nfs2Personality`, 0xe4 bytes; field descriptions carry the `.DES` chain names). Names from `PRSONAL.DES`. Picked
+  by name (any case) and size 3012. Both are `BigfBlock` item blocks; the exe also has compiled-in copies of both.
+- Conversion: all five export to `<name>.json` with every field (`ReversibleJsonSerializer`, `serializers/json.py`:
+  JsonSerializer's output, plus import: the JSON's values over the resource, `merge_json_values`); a `.QDA` converts
+  through its compressed wrapper to `<name>.QDA__data.json`.
+- AI speeds and lanes of the track slices, `GAMEDATA/TRACKS/SPEEDS/TR<nn>[B].*` (`resources/eac/maps/nfs2.py`):
+  `Nfs2AiSpeeds` (ASP arcade, PSP sim; `speeds`: one `{speed, unk}` record per two slices, (n / 2) * 2 + 2 bytes for
+  n COL slices, nfs2sen.exe reads only `speed`) and `Nfs2AiLanes` (ALN, PLN; `lanes`: a byte per slice). The game
+  loads the packed copies (AiSpeeds_Load 0x42f120): QAS / QPS (RefPack or QFS3), QAL / QPL (QFS3), the same blocks
+  inside `EacCompressedBlock`, converted to `<name>.QAS__data.json`. Picked by name (`nfs2_ai_track_file_kind`: the
+  raw extensions, or a packed one's `__uncompressed` data). The raw files are the packed ones' bytes but TR04's and
+  TR04B's (other data; most backward ones have no raw copy). JsonSerializer.
+- `Nfs2Replay` (`resources/eac/replays.py`): `replay.rpy`, 124340 bytes, saved by nfs2sen.exe 0x45cf70, loaded by
+  0x45cf00 / `Replay_InitReplay` 0x45d6e0. The GameSetup copy (`Nfs2GameSetup`, 0x5b0 bytes = GameSetup_gData
+  0x4df518, 16 `Nfs2GameSetupCar`s), the tick count, the packet stream (`Nfs2ReplayStream`, 0x1e000 bytes): chunks of
+  32 control packets, 4 packed plane records each (`Nfs2ReplayPlane`, an `ArrayBlock` of the 32 unpacked values that
+  reads / writes the game's RLE, `nfs2_replay_pack` / `nfs2_replay_unpack`; a record not packed as the game packs it
+  is refused, so the stream writes back byte-exact and its size follows from the values), up to a record length 0,
+  then `unused` (fitted to the rest of the 0x1e000 bytes). Picked by the `.rpy` extension. `Nfs2ReplaySerializer`
+  (JsonSerializer + `packets`: every packet as the game plays it back, `nfs2_replay_packets`). Sample
+  `test/samples/NFS2SE_replay.rpy` (recorded by the exe's own code in nfs-web's lockstep emulator).
+- The developers' `.DES` files (`P*.DES`, `SIMTUNE.DES`, `MCF1.DES`, `TRAFCFG.DES`, `PRSONAL.DES`, the smackables'
+  `TRACKS/DATA/PC/SM*.DES`; NFS5 `TRAFCFG.DES` too) = `EaFieldDescriptions` (`resources/eac/field_descriptions.py`,
+  module docstring has the layout): a body (94 bytes of garbage, int data size, int records size, a copy of the data,
+  records), records of type (10 bytes) and name (80 bytes) as text up to the first zero plus garbage (`DesTextBlock` +
+  `DesTextRestBlock`, refitted on write), int field size, int n and n bytes (`Chain`: a nested body, `Array` /
+  `CArray`: shape, else garbage); bodies nest up to `DES_MAX_DEPTH`. Picked by the `.DES` extension and the body sizes
+  adding up to the file length (`is_ea_field_descriptions`). All 60 files write back byte-exact. `des_fields` flattens
+  the fields (path, type, offset, size, value), `described_block` / `block_layout` / `des_check` compare them with the
+  TailsLab block of the described `.DAT` (checked by `test/resources/eac/test_nfs2_car_specs.py`). `read` adds the GUI-only
+  keys `dat_block` / `dat_fields` (`DES_UI_KEYS`). Exported as `<name>.DES.json` (`fields` and the complete `body`, which
+  imports back byte-exact; `serializers/misc/ea_field_descriptions.py`). GUI: `EaFieldDescriptionsBlockUiComponent`
+  (`frontend/.../editor/eac/ea-field-descriptions.block-ui/`): the fields with their values and the TailsLab fields
+  at the same offsets.
+
+## NFS2 TRK road physics data (`collision.json`)
+
+- NFS2 TRK road physics data (`nfs2_collision_json`, `TrkMapSerializer`): every TRK export also writes
+  `collision.json` (compact JSON, `format_version` 1, no setting), what nfs2sen.exe's road physics reads from the TRK
+  (polygon search 0x4384c0, barriers 0x44e8e0, track objects 0x441ec0), per block in block order: `first_slice`,
+  world `vertices` (game axes, meters, resolved as for drawing), `high_polygons` corners in stored order, polygon_map
+  `surfaces` (whole byte) and `vectors`, `road_vectors`, `medians` (median_polygons) and `objects` (track_objects:
+  position, radius, number, type), flat lists, floats to 4 decimals. nfs-web's Ammo NFS2 mode reads it: keep the
+  keys stable, bump `NFS2_COLLISION_FORMAT_VERSION` when they change. The slices stay in the COL export.
