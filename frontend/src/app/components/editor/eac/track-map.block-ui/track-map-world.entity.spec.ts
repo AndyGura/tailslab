@@ -1,5 +1,15 @@
 import { MeshBasicMaterial, ShaderLib } from 'three';
-import { TRACK_VERTEX_SHADING_FRAGMENT, vertexShadingMaterial } from './track-map-world.entity';
+import { raceObjectScenes, TRACK_VERTEX_SHADING_FRAGMENT, vertexShadingMaterial } from './track-map-world.entity';
+
+describe('raceObjectScenes', () => {
+  it('should list the scenes of race_objects.json at their pivots in viewer coordinates', () => {
+    const layout = { format_version: 1, forward: { x: 1, y: 2, z: 3, objects: [] }, backward: null };
+    expect(raceObjectScenes(layout, 'out/')).toEqual([
+      { direction: 'forward', path: 'out/race_objects_forward', position: { x: 1, y: 3, z: 2 } },
+    ]);
+    expect(raceObjectScenes(null, 'out/')).toEqual([]);
+  });
+});
 
 describe('vertexShadingMaterial', () => {
   it('should draw a copy of the terrain material with the vertex colours as the game', () => {

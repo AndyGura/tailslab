@@ -536,14 +536,13 @@ class Nfs4XObjHeader(DeclarativeCompoundBlock):
                 'is the state the drawing reads (0x436a20: standing, knocked away, lying)'
             },
         )
-        unk0 = (
-            IntegerBlock(length=4),
+        facing = (
+            IntegerBlock(length=4, is_signed=True),
             {
-                'description': "Low byte (signed): the object's facing in 1/256 turns (its vertices are stored "
-                'turned). Read only by the drawing of a knocked object (0x436a20 -> 0x4380e0 / 0x4381a0): its turn '
-                "goes from the car's heading to this facing while the CAN path plays, then it lies turned by "
-                'RotY(-facing) RotX(1/4) RotY(heading)',
-                'is_unknown': True,
+                'description': "The object's facing in 1/256 turns, -128..127 (the game reads the low byte as a "
+                'signed one; its vertices are stored turned). Read only by the drawing of a knocked object (0x436a20 '
+                "-> 0x4380e0 / 0x4381a0): its turn goes from the car's heading to this facing while the CAN path "
+                'plays, then it lies turned by RotY(-facing) RotX(1/4) RotY(heading)',
             },
         )
         pt = (Point3D(child=DecimalBlock(length=4)), {'description': 'Object position'})

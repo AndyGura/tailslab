@@ -47,6 +47,27 @@ class TestNfs6Ps2Collision(unittest.TestCase):
         self.assertEqual(result.tolist(), [0, 2, 1, 2, 1])
         self.assertEqual(stats, {'over': 3, 'nearest': 2})
 
+    def test_walls_should_go_with_the_chunk_drawn_at_their_foot(self):
+        from serializers.nfs6_ps2_collision import assign_polygons_to_chunks, polygon_centres, polygon_height_ranges
+
+        def square(x0, z):
+            a, b, c, d = [x0, 0, z], [x0 + 10, 0, z], [x0 + 10, 10, z], [x0, 10, z]
+            return np.array([[a, b, c], [a, c, d]], dtype=np.float64)
+
+        # a road 140 m up (chunk 1) with a side wall from -508 to 508 m 1 m beside it, and a valley floor (chunk 0) 3 m
+        # from the wall: the wall's centre is at height 0, nearer to the valley than to the road it stands at
+        triangles = [square(14, 0), square(0, 140)]
+        wall = [[11, 0, -508], [11, 10, -508], [11, 10, 508], [11, 0, 508]]
+        ground = [[0, 0, 140], [10, 0, 140], [10, 10, 140], [0, 10, 140]]
+        corners = np.array([wall, ground], dtype=np.float64)
+        flags = np.array([0x12, 0x10])
+        ranges = polygon_height_ranges(corners, flags)
+        self.assertEqual(ranges.tolist(), [[-508, 508], [140, 140]])
+        centres = polygon_centres(corners, flags)
+        self.assertEqual(assign_polygons_to_chunks(centres, triangles, height_ranges=ranges).tolist(), [1, 1])
+        # by its centre alone the wall goes to the valley
+        self.assertEqual(assign_polygons_to_chunks(centres, triangles).tolist(), [0, 1])
+
     def test_file_should_share_corners(self):
         from serializers.nfs6_ps2_collision import collision_json
 

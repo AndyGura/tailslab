@@ -22,9 +22,17 @@ scene's GEOM_ELEMENTs, instances of the articles with an `rt` part 0 and Base fl
 article with an `rt` part 0), anim (an `Anqt` part), mid-ground (Base flags & 0x6000) and static (the rest); the
 scene, instance and static bundles collide (articles with Base flags 0x40 not). Collision in the game is two
 dimensional: a wall or an object stops a car at any height.
+
+The module walks the decompressed CRP's bytes itself (`_Chunks`, the `.edg` records) instead of the parsed
+`CrpGeometry` / `Nfs5WallEdges` data: it is a function by function port of the executable's loader, in single
+precision, kept comparable with the C port line by line. It reads the files on disk (unsaved changes of the GUI are
+not in it). The walls come from `<track>.edg` only: the game's fallback for a missing file, the edges computed from
+every face (0x488590, pass 0 of 0x4750b0), is not ported (every track of the game has the file), so a world built
+without the file has no walls (`Nfs5CollisionWorld.has_edges_file`).
 """
 
 import math
+import re
 import struct
 from typing import Dict, List, Optional, Tuple
 
@@ -43,6 +51,16 @@ FOURCC_ANQT = 0x416E7174
 FOURCC_ANIM = 0x416E696D
 # the FourCC of a primitive part's info row by its type number (0x5e5084)
 _ROW_FOURCC = [0x76742020, 0x6E6D2020, 0x75762020, 0x64662020, 0x42617365, 0x70722020, 0x65662020]
+
+
+def _row_fourcc(row_type: int) -> Optional[int]:
+    """The FourCC of an info row's type: a number of the table, from 0x100 on the two characters themselves; None for
+    the numbers past the table (the exe reads what follows it)"""
+    if row_type < len(_ROW_FOURCC):
+        return _ROW_FOURCC[row_type]
+    return (row_type << 16 | 0x2020) if row_type >= 0x100 else None
+
+
 # by primitive type (1 strip, 2 lines, 3 triangles, 4 quads): indices per primitive (0x5e5138), the step between
 # primitives (0x5e514c), log2 of the step or -1 (divide by 3, 0x5e5160)
 _PRIM_VERTS = [0, 3, 2, 3, 4]
@@ -315,10 +333,13 @@ def parse_animdefs(text: bytes) -> List[ObjectDefinition]:
             if f.startswith('section:piece', p):
                 if len(d.speeds) < 5:
                     d.speed_pieces[max(len(d.speeds), 1) - 1] += 1
-                p, piece = parse_piece(p)
-                if p is None:
-                    break
-                d.pieces.append(piece)
+                after, piece = parse_piece(p)
+                d.pieces.append(piece or (0, 0))
+                if after is None:
+                    # not "section:piece{": the exe reads from NULL here. The definitions end with this one
+                    defs.append(d)
+                    return n
+                p = after
                 continue
             which = (
                 0
@@ -442,8 +463,6 @@ class _ScnStream:
 
     def number(self, is_float):
         w = self._word()
-        import re
-
         m = re.match(r'[+-]?(\d+\.?\d*([eE][+-]?\d+)?|\.\d+([eE][+-]?\d+)?)' if is_float else r'[+-]?\d+', w)
         if not m:
             return None
@@ -595,7 +614,7 @@ def _lt_u(a, b):
 
 def _hull_xz(points):
     """0x5a0480: the x / z convex hull of the points, built point by point (literal port, its start rule included)"""
-    eps = F(1e-8)
+    # 1e-8
     eps = np.frombuffer(struct.pack('<I', 0x322BCC77), dtype=np.float32)[0]
     out = [points[0]]
     k = 1
@@ -711,9 +730,15 @@ class Nfs5CollisionWorld:
         self.faces: List[Tuple[list, int]] = []
         # (p0, p1, flags)
         self.edges: List[Tuple[tuple, tuple, int]] = []
-        # ('cylinder', centre (x, y, z), radius, min y, max y, kind) / ('box', corners [(x, z) x 4], centre (x, z),
-        # radius, min y, max y, kind)
+        # ('cylinder', centre (x, y, z), radius, min y, max y, kind, article) / ('box', corners [(x, z) x 4], centre
+        # (x, z), radius, min y, max y, kind, article); article: the index of the object's article in the CRP (a scene
+        # object's: its template's)
         self.objects: List[tuple] = []
+        # the scene bundle's instances (the GEOM_ELEMENTs of the race's scene files, 0x46d1d0), drawn and collided by
+        # the game at these places: (template's article index, tag, rotation 3x3 rows with the scale, position)
+        self.scene_instances: List[Tuple[int, int, list, list]] = []
+        # False: built without `<track>.edg`, so without walls (`edges` empty)
+        self.has_edges_file = True
 
 
 class _Bundle:
@@ -766,6 +791,7 @@ def build_collision_world(
         return None if e == ch.end(a) else e
 
     articles = ch.leading(root, FOURCC_ARTI)
+    article_indexes = {a: i for i, a in enumerate(articles)}
     left = list(articles)
     geoms = parse_scene_geoms(track, scn_files, reverse)
 
@@ -797,6 +823,10 @@ def build_collision_world(
                     inst[1][1] = F(inst[1][1] - F(10000))
                 if not (inst[1][1] > 8000):
                     inst[1][1] = F(inst[1][1] + F(10000))
+        world.scene_instances = [
+            (article_indexes[a], inst[2], list(inst[0]), list(inst[1]))
+            for a, inst in zip(scene.articles, scene.instances)
+        ]
 
     # the instance bundle (0x4781a0): every article with an 'rt' part 0; Base flags 0x8000 are templates
     instance = _Bundle(True)
@@ -904,12 +934,12 @@ def build_collision_world(
                 kind = object_kind(bundle, ai, d)
                 if d.collide_type == COLLIDE_CYLINDER:
                     centre = tuple(F(F(lo[k] + hi[k]) * F(0.5)) for k in range(3))
-                    world.objects.append(('cylinder', centre, F(0.25), lo[1], hi[1], kind))
+                    world.objects.append(('cylinder', centre, F(0.25), lo[1], hi[1], kind, article_indexes[article]))
                 else:
                     data, n = vt_vertices(article, _u16(crp, ranges + 8))
                     points = [
                         (_f32(crp, data + k * 16), _f32(crp, data + k * 16 + 4), _f32(crp, data + k * 16 + 8))
-                        for k in range(n)
+                        for k in range(n if data is not None else 0)
                     ]
                     fp = _footprint(points) if points else [(F(0), F(0), F(0))] * 4
                     if bundle.transformed:
@@ -918,7 +948,18 @@ def build_collision_world(
                     cx = F(F(lo[0] + hi[0]) * F(0.5))
                     cz = F(F(lo[2] + hi[2]) * F(0.5))
                     radius = F(F(math.hypot(float(F(hi[0] - cx)), float(F(hi[2] - cz)))) * F(1.05))
-                    world.objects.append(('box', [(c[0], c[2]) for c in fp], (cx, cz), radius, lo[1], hi[1], kind))
+                    world.objects.append(
+                        (
+                            'box',
+                            [(c[0], c[2]) for c in fp],
+                            (cx, cz),
+                            radius,
+                            lo[1],
+                            hi[1],
+                            kind,
+                            article_indexes[article],
+                        )
+                    )
                 continue
             if crp[ranges] == 0:
                 continue
@@ -928,18 +969,19 @@ def build_collision_world(
                 pr = ch.data(it)
                 nidx = ch.count(it)
                 ptype = _s16(crp, pr)
-                nv = _PRIM_VERTS[ptype]
                 mat = _s32(crp, pr + 4) & 0xFFFF
                 flags = materials.get(mat, 0)
-                if flags & 0xFFFFFF0F:
-                    data, _ = vt_vertices(article, _u16(crp, ranges + 8))
+                data, _ = vt_vertices(article, _u16(crp, ranges + 8))
+                # a primitive type the tables do not have, or no vertices: not a part of the game's files, left out
+                if flags & 0xFFFFFF0F and 1 <= ptype < len(_PRIM_VERTS) and data is not None:
+                    nv = _PRIM_VERTS[ptype]
                     rows = _s32(crp, pr + 0x28)
                     irows = _s32(crp, pr + 0x2C)
                     vt_row = None
                     for r in range(rows):
                         row = pr + 0x30 + r * 16
                         t = _u16(crp, row + 0xA)
-                        if (_ROW_FOURCC[t] if t < 0x100 else (t << 16 | 0x2020)) == FOURCC_VT:
+                        if _row_fourcc(t) == FOURCC_VT:
                             vt_row = row
                             break
                     shift = _PRIM_SHIFT[ptype]
@@ -981,6 +1023,7 @@ def build_collision_world(
     build(static)
 
     # the edges (0x487e80)
+    world.has_edges_file = edg is not None
     if edg:
         n = (len(edg) - 4) // 28
         for i in range(n):
@@ -1013,9 +1056,10 @@ def nfs5_chunk_collision_files(world: Nfs5CollisionWorld, chunk_positions: List[
       surface word of each (& 0xf the surface type, 0 not drivable)
     - `edges`: x0, y0, z0, x1, y1, z1 per wall edge in its stored direction; `edge_flags`: its flags byte
     - `cylinders`: x, y, radius, min z, max z per cylinder object; `cylinder_kinds`: what it does (0 never hit, 1
-      knocked over, 2 solid, 3 driven through)
+      knocked over, 2 solid, 3 driven through); `cylinder_articles`: the index of its article in the CRP (the
+      `article` of the chunks' "articles.json" and of the templates; a scene object's: its template's)
     - `boxes`: the four footprint corners (x, y each), the centre (x, y) and radius of the near test, min z, max z per
-      box object; `box_kinds` as `cylinder_kinds`"""
+      box object; `box_kinds`, `box_articles` as the cylinders'"""
     centres = np.array([[p[0], p[2]] for p in chunk_positions], dtype=np.float64)
     files = [
         {
@@ -1027,8 +1071,10 @@ def nfs5_chunk_collision_files(world: Nfs5CollisionWorld, chunk_positions: List[
             'edge_flags': [],
             'cylinders': [],
             'cylinder_kinds': [],
+            'cylinder_articles': [],
             'boxes': [],
             'box_kinds': [],
+            'box_articles': [],
         }
         for _ in chunk_positions
     ]
@@ -1057,14 +1103,16 @@ def nfs5_chunk_collision_files(world: Nfs5CollisionWorld, chunk_positions: List[
         f['edge_flags'].append(flags)
     for o in world.objects:
         if o[0] == 'cylinder':
-            _, centre, radius, lo, hi, kind = o
+            _, centre, radius, lo, hi, kind, article = o
             f = files[nearest(float(centre[0]), float(centre[2]))]
             f['cylinders'].extend([_r(centre[0]), _r(centre[2]), _r(radius), _r(lo), _r(hi)])
             f['cylinder_kinds'].append(kind)
+            f['cylinder_articles'].append(article)
         else:
-            _, corners, centre, radius, lo, hi, kind = o
+            _, corners, centre, radius, lo, hi, kind, article = o
             f = files[nearest(float(centre[0]), float(centre[1]))]
             f['boxes'].extend([_r(x) for c in corners for x in c] + [_r(centre[0]), _r(centre[1]), _r(radius)])
             f['boxes'].extend([_r(lo), _r(hi)])
             f['box_kinds'].append(kind)
+            f['box_articles'].append(article)
     return files

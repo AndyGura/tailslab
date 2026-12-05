@@ -28,6 +28,7 @@ from resources.blackbox.maps import nfsu as blackbox_maps_nfsu
 from resources.blackbox.maps import nfsu2 as blackbox_maps_nfsu2
 from resources.blackbox.maps import nfs6_ps2 as blackbox_maps_nfs6_ps2
 from resources.eac import nfs6_car_specs
+from resources.eac import ini as eac_ini
 from resources.blackbox.maps import nfsmw as blackbox_maps_nfsmw
 from resources.blackbox.bitmaps import nfs6_ps2 as blackbox_bitmaps_nfs6_ps2
 from resources.blackbox.geometries import nfs6_ps2 as blackbox_geometries_nfs6_ps2
@@ -234,6 +235,7 @@ EXPORT_RESOURCES = {
                 eac.archives.ShppBlock(),
                 eac.archives.WwwwBlock(),
                 eac.archives.BigfBlock(),
+                eac.archives.BigfItemDescriptionBlock(),
                 eac.archives.C0fbBlock(),
                 eac.archives.C0fbItemDescriptionBlock(),
             ],
@@ -599,7 +601,7 @@ EXPORT_RESOURCES = {
 
 **\\*.FFN** bitmap font. {render_type(eac.fonts.FfnFont())}
 
-**\\*.FRD** main track file. {render_type(eac.maps.FrdMap())}
+**\\*.FRD** main track file. {render_type(eac.maps.FrdMap())}. The converter also writes `collision.json` next to the track: what nfs3.exe's road physics reads (per block the chunk 4 road polygons, their surface and road vector records, the slices' polygon rows and the track objects) in meters, for other physics engines (format: `nfs3_collision_json` in `serializers/maps.py`)
 
 **GameData/Tracks/TRK\\<nnn\\>/3TR\\<nn\\>.HRZ** sky, fog and weather of a track (`N` night, `W` weather, `NW` both), plain text. {render_type(eac_horizons.Nfs3HorizonInfo())}. The converter writes the sky sphere texture `spherical.png` next to the PNGs of `TR\\<nn\\>0.QFS` (and the `textures` of the `.FRD` export) from its horizon strips (its first 8 images: `0000`..`0007`, `HOR1`..`HOR8`), the day file and `CLDD` / `SUND` of `SKY.FSH` (the sun settings are the text of the `SUN*` images)
 
@@ -801,7 +803,7 @@ EXPORT_RESOURCES = {
 
 **GameData/Track/\\<track\\>\\*.scn** track scenes (sounds, track objects, triggers, cameras, particles), text, not parsed. Checked against Porsche.exe (the unprotected one, in an emulator). The parser 0x46c220 reads a file with fscanf `%s`, word by word to its end (MSVC text mode: CRLF reads as LF); the words `AUDIO_ELEMENT`, `GEOM_ELEMENT`, `TRIGGER_ELEMENT`, `CAMERA_ELEMENT` and `PARTICLE_ELEMENT` start an element, which reads its own fields (the reader at +4 of its class's vtable); any other word is skipped. The files read (0x46ccb0): every `*.scn` of the track folder whose name in upper case starts with the track's name in upper case and whose rest starts with none of `_FSTART`, `_BSTART`, `_ST` (`<track>_audio.scn`, `<track>_cameras.scn`...), in the folder's order; then the start file (0x46d600), `<track>_fstart.scn`, or `<track>_bstart.scn` in a reversed race (REVERSE 0x657430 == 1). Skill test races (race type 4) read `<track>_st<n>.scn` instead (0x46d330). The Monte Carlo circuits (monaco1..5) and the skid pad have no start file. Elements:
 
-- `GEOM_ELEMENT` (CGeomElem, constructor 0x46a0d0, reader 0x46a2b0): a version (`%d`), then for versions 1..5 the position (`%f %f %f`), the rotation (3x3, `%f` x 9, by rows), then version 1, 2: `%d` x 6 (the first is the object tag, +0x7c); version 3: `%d` x 7 (the second is the tag); version 4: `%d` x 8 (the second is the tag, the low 16 bits of the eighth a signed scale percent for x, y and z); version 5: `%d` x 7 (the second is the tag), then the scale (`%f %f %f`, percent). Versions 2 and up then read two lines with fgets (the rest of the last line, then the element's name, e.g. `Geometry Element`). Defaults: position 0, identity rotation, tag -1, scale 100. The game turns each into a scene instance of the track's article with that tag (0x46d1d0), which collides like the track's other articles (the start files add castle 32 objects, industrial 10).
+- `GEOM_ELEMENT` (CGeomElem, constructor 0x46a0d0, reader 0x46a2b0): a version (`%d`), then for versions 1..5 the position (`%f %f %f`), the rotation (3x3, `%f` x 9, by rows), then version 1, 2: `%d` x 6 (the first is the object tag, +0x7c); version 3: `%d` x 7 (the second is the tag); version 4: `%d` x 8 (the second is the tag, the low 16 bits of the eighth a signed scale percent for x, y and z); version 5: `%d` x 7 (the second is the tag), then the scale (`%f %f %f`, percent). Versions 2 and up then read two lines with fgets (the rest of the last line, then the element's name, e.g. `Geometry Element`). Defaults: position 0, identity rotation, tag -1, scale 100. The game turns each into a scene instance of the track's template article with that tag (0x46d1d0), which collides like the track's other articles. In the game's files they are the finish banners (tag `FNSH`, 2..5 a race, no collision type). The chunked track export lists them in `track_layout.json` `scene_objects` (`forward` / `backward`: template scene, article, tag, position, rows).
 - `TRIGGER_ELEMENT` (CTriggerElem, vtable 0x5b4554, constructor 0x46dbe0, reader 0x46ddd0): a version (`%d`), then for versions 1..5 the position (`%f %f %f`, +8), the rotation (`%f` x 9, +0x14), a list `%d %d %f %f %f %f %f %d %d %d %d ...` (14..17 values in the game's files) whose first value is the trigger type (+0x7c), the two ends of the trigger line (`%f` x 6), `%d %f %f %f %d %f %f %f`, and the two fgets lines. The trigger list 0x628170 (filled by 0x46c8d0) holds every trigger of types 0, 1 and 2 in file order; 0x46d290(type) returns the first one of a type. Type 2 is the start: the race restart (0x410730) puts the grid on the road spline slice nearest to its position (the track position updated from slice 1 to it, 0x473210 / 0x474440), the grid places count from that slice. Type 1 is the finish: the race fraction of its slice is the finish fraction (car +0xb04). Every track's start file has exactly one of each (the forward start trigger near the course's start, the backward file's at its other end); without a start file the grid starts at slice 1 (open tracks with more than 99 junction slices: 50).
 
 Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.103729`, the rotation, `2 0 1.000000 3.000000 0.250000 0.000000 200.000000 0 -1 -1 0 -1 -1 0 0 0 0` (the start), the trigger line's ends; its second trigger's list starts with `1 1` (the finish).
@@ -1029,6 +1031,7 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
                 nfs6_car_specs.Nfs6ReflectionIni(),
                 nfs6_car_specs.Nfs6EngineAudioTable(),
                 *nfs6_car_specs.NFS6_CAR_SPEC_SECTIONS,
+                eac_ini.IniOtherSection(),
             ],
             'Images': [
                 eac.bitmaps.EacImage(),
@@ -1056,7 +1059,7 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
         'title': 'NFS Hot Pursuit 2 (PlayStation 2) file specs',
         'file_list': f"""The disc keeps every file in **NFSHP2/ZZDATA.BIN**, listed by **NFSHP2/ZDIR.BIN**: 12-byte entries (Black Box hash of the file path, 2048-byte sector, size). The paths are not stored: the executable SLUS_203.62 has them (e.g. "TRACKS\\TRACKB%d.LZC").
 
-**TRACKS/TRACKB\\<track\\>.LZC** track bundle (track = location * 10 + variant, locations 1, 2, 3, 4 and 6): sceneries, meshes, track paths, routes, the ground and wall polygons of the physics and other race data. Opened in the track viewer with its textures and sky. COMP-compressed: {render_type(blackbox_archives.Nfs6Ps2CompressedBlock())}
+**TRACKS/TRACKB\\<track\\>.LZC** track bundle (track = location * 10 + variant, locations 1, 2, 3, 4 and 6): sceneries, meshes, track paths, routes, the ground and wall polygons of the physics and other race data. Opened in the track viewer with its textures and sky. COMP-compressed: {render_type(blackbox_archives.Nfs6Ps2CompressedBlock())}. Next to the track's meshes the converter writes `textures.json` (the GS render settings of every exported texture), the objects drawn in races of one direction only (scenery instance flags 0x4 / 0x8: barriers, start lines) as `race_objects_forward` / `race_objects_backward` scenes with `race_objects.json` (their pivots and instances), and the topology polygons for other physics engines: `terrain_chunk_<n>.collision.json` per terrain chunk, or one `collision.json` for a track exported whole (format: `serializers/nfs6_ps2_collision.py`)
 
 **CARS/\\<car\\>/GEOMETRY.LZC** car model (COMP-compressed; GEOMETRY.BIN uncompressed): its meshes and collision hull. Textures are in **CARS/TEXTURES.BIN** and **GLOBAL/GLOBALB.LZC**, which has the car types table (wheels, physics values). {render_type(blackbox_maps_nfs6_ps2.Nfs6Ps2CarGeometry())}
 
@@ -1119,6 +1122,10 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
                 blackbox_maps_nfs6_ps2.Nfs6Ps2CarEngine(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2CarAero(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2CarControls(),
+                blackbox_maps_nfs6_ps2.Nfs6Ps2CarEngineSound(),
+                blackbox_maps_nfs6_ps2.Nfs6Ps2CarCamera(),
+                blackbox_maps_nfs6_ps2.Nfs6Ps2CarCameraView(),
+                blackbox_maps_nfs6_ps2.Nfs6Ps2CarGauges(),
                 blackbox_geometries_nfs6_ps2.Nfs6Ps2CollisionVolumes(),
                 blackbox_geometries_nfs6_ps2.Nfs6Ps2Polyhedron(),
                 blackbox_geometries_nfs6_ps2.Nfs6Ps2PolyhedronVertices(),
@@ -1167,7 +1174,7 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
 
 **TRACKS/STREAM\\*.BUN** streamed city sections (scenery, geometry, textures), each 0x800-aligned. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
 
-**TRACKS/TEXnnnnTRACK.BIN**, **GLOBAL/\*.BIN** texture packs and other chunk bundles. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}""",
+**TRACKS/TEXnnnnTRACK.BIN**, **GLOBAL/\\*.BIN** texture packs and other chunk bundles. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}""",
         'blocks': {
             'Maps': [
                 blackbox_maps_nfsu.NfsuTrackBundle(),

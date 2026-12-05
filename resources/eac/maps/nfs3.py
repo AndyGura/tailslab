@@ -412,18 +412,18 @@ class FrdPolygonRecord(DeclarativeCompoundBlock):
             IntegerBlock(length=1),
             {
                 'description': 'Bits, as nfs3.exe draws the polygon (0x41b300, 0x41b640): 0x10 seen from both sides '
-                '(no back face test), 0x04 animated texture (`unk`), 0x01 not fogged (the quad drawing 0x433bb0 turns '
+                '(no back face test), 0x04 animated texture (`animation`), 0x01 not fogged (the quad drawing 0x433bb0 turns '
                 'fog off for it). 0x20 and 0x40 are seen too (trees, signs)',
                 'is_unknown': True,
             },
         )
-        unk = (
+        animation = (
             IntegerBlock(length=1),
             {
                 'description': 'The animation of a polygon with `flags` 0x04: the low 3 bits the number of frames, '
                 'the others the sim ticks per frame; nfs3.exe (0x41b300, 0x41b640) draws the `texture_blocks` item '
-                '`tex_flags` + (sim tick / ticks per frame) % frames. 0xF9 on other polygons',
-                'is_unknown': True,
+                '`tex_flags` + (sim tick / ticks per frame) % frames (2..4 frames of 10..15 ticks in the NFS3 '
+                'tracks). 0xF9 on other polygons',
             },
         )
 
@@ -629,14 +629,14 @@ class ExtraObjectBlock(DeclarativeCompoundBlock):
                 '(nfs3.exe 0x41ca40: standing, knocked away along a CAN path, lying)',
             },
         )
-        unk0 = (
-            IntegerBlock(length=4),
+        facing = (
+            IntegerBlock(length=4, is_signed=True),
             {
-                'description': "Low byte (signed): the object's facing in 1/256 turns (its vertices are stored "
-                'turned; multiples of 1/8 turn for most cones and signs). Read only by the drawing of a knocked '
-                "object (0x41ca40 -> 0x41d510 / 0x41d5a0): its turn goes from the car's heading to this facing "
-                'while the CAN path plays, then it lies turned by RotY(-facing) RotX(1/4) RotY(heading)',
-                'is_unknown': True,
+                'description': "The object's facing in 1/256 turns, -128..127 (the game reads the low byte as a "
+                'signed one; its vertices are stored turned; multiples of 1/8 turn for most cones and signs). Read '
+                'only by the drawing of a knocked object (0x41ca40 -> 0x41d510 / 0x41d5a0): its turn goes from the '
+                "car's heading to this facing while the CAN path plays, then it lies turned by RotY(-facing) "
+                'RotX(1/4) RotY(heading)',
             },
         )
         data = (

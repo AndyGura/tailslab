@@ -2,7 +2,8 @@
 0x34130..0x34133, `Nfs6Ps2TopologyTreePolygon`), the ground, walls and ceilings SLUS_203.62 tests the car hulls against
 (V-Clip wafers, TrackPolygonCollisionBody) and finds the wheels' ground and terrain types on
 (TopologyCoordinate::GetElevation 0x152070), written next to the track's terrain chunks: each polygon goes with the
-chunk whose drawn geometry lies there (`assign_polygons_to_chunks`), so it streams with the terrain drawn over it.
+chunk whose drawn geometry lies there (`assign_polygons_to_chunks`), so it streams with the terrain drawn over it; a
+wall, standing over every height, with the terrain drawn at its foot.
 
 File (`terrain_chunk_<n>.collision.json`, or `collision.json` for a track exported whole), format_version 1:
 - `vertices`: x, y, z of every corner (game axes, Z up, metres, world coordinates: not around the chunk's pivot),
@@ -34,7 +35,8 @@ FLAG_BITS = {'not_last_ground': 1, 'wall': 2, 'heights_x4': 4, 'ceiling': 8, 'qu
 # the drawn triangles are searched in square cells of this size (m)
 CELL = 8.0
 # a polygon goes with the drawn triangle over or under its centre nearest in height, up to this far (m); further, or
-# with none there: the chunk with the nearest drawn triangle (centre to centre)
+# with none there: the chunk with the nearest drawn triangle (centre to centre). A wall has no height of its own (the
+# side walls stand from -508 to 508 m): a drawn triangle between its lowest and highest corner is at its height
 HEIGHT_TOLERANCE = 6.0
 NEAREST_REACH_CELLS = (3, 12, 48)
 
@@ -73,6 +75,20 @@ def polygon_centres(corners: np.ndarray, flags: np.ndarray) -> np.ndarray:
     return np.where(quads[:, None], corners.mean(axis=1), corners[:, :3].mean(axis=1))
 
 
+def polygon_height_ranges(corners: np.ndarray, flags: np.ndarray) -> np.ndarray:
+    """Lowest and highest z (n, 2) a drawn triangle is at the polygon's height in: of a wall its corners', of the
+    others their centre's"""
+    centre_z = polygon_centres(corners, flags)[:, 2]
+    walls = (flags & FLAG_BITS['wall']) != 0
+    z = corners[:, :, 2]
+    return np.stack([np.where(walls, z.min(axis=1), centre_z), np.where(walls, z.max(axis=1), centre_z)], axis=1)
+
+
+def _height_distance(z: np.ndarray, ranges: np.ndarray) -> np.ndarray:
+    """How far the heights `z` are from the ranges (lowest, highest)"""
+    return np.maximum(0, np.maximum(ranges[..., 0] - z, z - ranges[..., 1]))
+
+
 class _TriangleCells:
     """Drawn triangles (m, 3, 3) of the chunks in square cells of the ground plane"""
 
@@ -109,12 +125,18 @@ class _TriangleCells:
 
 
 def assign_polygons_to_chunks(
-    centres: np.ndarray, chunk_triangles: List[np.ndarray], stats: Optional[dict] = None
+    centres: np.ndarray,
+    chunk_triangles: List[np.ndarray],
+    stats: Optional[dict] = None,
+    height_ranges: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """Chunk of every polygon (its centre in `centres`): the chunk of the drawn triangle over or under it nearest in
-    height (within HEIGHT_TOLERANCE), else of the drawn triangle nearest to it; -1 when no chunk has any. `stats` gets
+    height (within HEIGHT_TOLERANCE), else of the drawn triangle nearest to it; -1 when no chunk has any. Heights are
+    measured from the polygon's `height_ranges` (`polygon_height_ranges`; default: its centre's height). `stats` gets
     `over` (polygons placed by a triangle over or under them) and `nearest` (by the nearest triangle)"""
     result = np.full(len(centres), -1, dtype=np.int64)
+    if height_ranges is None:
+        height_ranges = np.repeat(centres[:, 2:3], 2, axis=1)
     sizes = [len(x) for x in chunk_triangles]
     if not len(centres) or not sum(sizes):
         return result
@@ -139,7 +161,7 @@ def assign_polygons_to_chunks(
         u = (v2[:, 0] * v1[:, 1] - v1[:, 0] * v2[:, 1]) / den
         v = (v0[:, 0] * v2[:, 1] - v2[:, 0] * v0[:, 1]) / den
         inside = ok & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)
-        dz = np.abs(a[:, 2] + u * (b - a)[:, 2] + v * (c - a)[:, 2] - p[:, 2])
+        dz = _height_distance(a[:, 2] + u * (b - a)[:, 2] + v * (c - a)[:, 2], height_ranges[q[which]])
         if not inside.any():
             continue
         # per polygon the triangle nearest in height (the first one of the chunks' order among equals)
@@ -153,7 +175,14 @@ def assign_polygons_to_chunks(
     if stats is not None:
         stats['over'] = int((result >= 0).sum())
         stats['nearest'] = int((result < 0).sum())
+
     # the rest: the drawn triangle nearest to the centre (centre to centre), searched in growing squares of cells
+    def distances(triangle_centres: np.ndarray, qi: int) -> np.ndarray:
+        return np.hypot(
+            np.linalg.norm(triangle_centres[:, :2] - centres[qi, :2], axis=1),
+            _height_distance(triangle_centres[:, 2], height_ranges[qi]),
+        )
+
     for reach in NEAREST_REACH_CELLS:
         left = np.nonzero(result < 0)[0]
         if not len(left):
@@ -164,14 +193,9 @@ def assign_polygons_to_chunks(
             keys = np.unique(cells.key(qcell[qi, 0] + dx.ravel(), qcell[qi, 1] + dy.ravel()))
             _, tri = cells.in_cells(keys)
             if len(tri):
-                d = np.linalg.norm(cells.centres[tri] - centres[qi], axis=1)
-                result[qi] = chunk_ids[tri[np.argmin(d)]]
-    left = np.nonzero(result < 0)[0]
-    if len(left):
-        d = np.linalg.norm(cells.centres[None, :, :] - centres[left, None, :], axis=2) if len(left) < 64 else None
-        for n, qi in enumerate(left):
-            row = d[n] if d is not None else np.linalg.norm(cells.centres - centres[qi], axis=1)
-            result[qi] = chunk_ids[np.argmin(row)]
+                result[qi] = chunk_ids[tri[np.argmin(distances(cells.centres[tri], qi))]]
+    for qi in np.nonzero(result < 0)[0]:
+        result[qi] = chunk_ids[np.argmin(distances(cells.centres, qi))]
     return result
 
 
@@ -212,7 +236,9 @@ def write_nfs6_ps2_collision(chunks: list, path: str, chunk_triangles: Optional[
     if chunk_triangles is None:
         write('collision.json', np.arange(len(corners)))
         return written
-    owners = assign_polygons_to_chunks(polygon_centres(corners, flags), chunk_triangles)
+    owners = assign_polygons_to_chunks(
+        polygon_centres(corners, flags), chunk_triangles, height_ranges=polygon_height_ranges(corners, flags)
+    )
     for i in range(len(chunk_triangles)):
         write(f'terrain_chunk_{i}.collision.json', np.nonzero(owners == i)[0])
     return written

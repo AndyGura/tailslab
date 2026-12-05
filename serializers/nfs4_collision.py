@@ -42,15 +42,11 @@ File, format_version 1. Positions and distances in metres as the rest of the NFS
 
 from typing import Optional
 
+from serializers.misc.json_utils import compact_number
+
 FORMAT_VERSION = 1
 # 0x439c10: the ceiling height of every slice without heights.sim
 DEFAULT_CEILING = 10.0
-
-
-def _rounded(value: float):
-    """`value` rounded to 4 decimals, an int when whole (compact JSON), never -0"""
-    value = round(value, 4) or 0
-    return int(value) if value == int(value) else value
 
 
 def _fixed(value: float) -> int:
@@ -81,7 +77,11 @@ def nfs4_collision_json(data: dict, scale: float, heights: Optional[dict] = None
                 if v not in vertex_index:
                     vertex_index[v] = len(vertex_index)
                     p = block['vertices'][v]
-                    vertices += [_rounded(p['x'] * scale), _rounded(p['y'] * scale), _rounded(p['z'] * scale)]
+                    vertices += [
+                        compact_number(p['x'] * scale),
+                        compact_number(p['y'] * scale),
+                        compact_number(p['z'] * scale),
+                    ]
                 record_polygons.append(vertex_index[v])
             cells += [record['cell_z_min'], record['cell_z_max'], record['cell_x_min'], record['cell_x_max']]
             walls.append(sum(1 << k for k, flag in enumerate(record['edge_walls']) if flag != 0))
@@ -99,10 +99,10 @@ def nfs4_collision_json(data: dict, scale: float, heights: Optional[dict] = None
             elif kind == 2:
                 r *= 2
             objects += [
-                _rounded(ref['pt']['x'] * scale),
-                _rounded(ref['pt']['y'] * scale),
-                _rounded(ref['pt']['z'] * scale),
-                _rounded(r / 256 * scale),
+                compact_number(ref['pt']['x'] * scale),
+                compact_number(ref['pt']['y'] * scale),
+                compact_number(ref['pt']['z'] * scale),
+                compact_number(r / 256 * scale),
                 ref['global_index'],
                 kind,
             ]
@@ -112,10 +112,10 @@ def nfs4_collision_json(data: dict, scale: float, heights: Optional[dict] = None
                 'num_slices': header['num_slices'],
                 'neighbours': [n for n in header['neighbors'] if n >= 0],
                 'bounds': [
-                    _rounded(mn['x'] * scale),
-                    _rounded(mn['z'] * scale),
-                    _rounded(mx['x'] * scale),
-                    _rounded(mx['z'] * scale),
+                    compact_number(mn['x'] * scale),
+                    compact_number(mn['z'] * scale),
+                    compact_number(mx['x'] * scale),
+                    compact_number(mx['z'] * scale),
                 ],
                 'vertices': vertices,
                 'polygons': record_polygons,
@@ -134,26 +134,26 @@ def nfs4_collision_json(data: dict, scale: float, heights: Optional[dict] = None
             continue
         location, half = special['location'], special['collision_dimensions']
         special_objects += [
-            _rounded(location['x'] * scale),
-            _rounded(location['y'] * scale),
-            _rounded(location['z'] * scale),
-            _rounded(special['mass']),
-            _rounded(half['x'] * scale),
-            _rounded(half['y'] * scale),
-            _rounded(half['z'] * scale),
+            compact_number(location['x'] * scale),
+            compact_number(location['y'] * scale),
+            compact_number(location['z'] * scale),
+            compact_number(special['mass']),
+            compact_number(half['x'] * scale),
+            compact_number(half['y'] * scale),
+            compact_number(half['z'] * scale),
             2 if special['shape'] == 2 else 0,
             special['material'],
         ]
     raw_heights = (heights or {}).get('heights') or []
     ceilings = [
-        _rounded((raw_heights[i] if i < len(raw_heights) else DEFAULT_CEILING) * scale) for i in range(num_slices)
+        compact_number((raw_heights[i] if i < len(raw_heights) else DEFAULT_CEILING) * scale) for i in range(num_slices)
     ]
     ai = None
     if spd and len(spd.get('lanes') or []) == num_slices and len(spd.get('speeds') or []) == (num_slices + 1) // 2:
         ai = {
             'speeds': list(spd['speeds']),
             'lanes': [x['lane'] if isinstance(x, dict) else (x >> 4) for x in spd['lanes']],
-            'line': [_rounded(x * scale) for x in spd['line_offsets']],
+            'line': [compact_number(x * scale) for x in spd['line_offsets']],
         }
     return {
         'format_version': FORMAT_VERSION,

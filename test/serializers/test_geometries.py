@@ -2142,11 +2142,12 @@ class TestNfs6CarSerializer(unittest.TestCase):
 
 class TestNfs5TrackTemplates(unittest.TestCase):
     @staticmethod
-    def _article(flags, tag, translation=None, lod=0):
+    def _article(flags, tag, translation=None, lod=0, animation_index=0, damage=0):
         parts = [{'data': {'identifier': 'esaB', 'data': {'flags': flags, 'tag': tag}}}]
         if translation is not None:
             matrix = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, *translation, 1.0]
-            parts.append({'data': {'identifier': 'rt', 'part_info': {'lod': lod}, 'data': matrix}})
+            part_info = {'damage': damage, 'animation_index': animation_index, 'lod': lod}
+            parts.append({'data': {'identifier': 'rt', 'part_info': part_info, 'data': matrix}})
         return {'parts': parts}
 
     def test_templates_are_base_flag_0x8000_articles_with_an_rt_part_0(self):
@@ -2159,6 +2160,8 @@ class TestNfs5TrackTemplates(unittest.TestCase):
                 self._article(0x8000, b'SIGN', (1, 0, 0)),
                 self._article(0x8000, b'NORT'),
                 self._article(0x8000, b'LOD1', (0, 0, 0), lod=1),
+                self._article(0x8000, b'ANIM', (0, 0, 0), animation_index=1),
+                self._article(0x8000, b'DMGD', (0, 0, 0), damage=8),
             ]
         }
         templates = track_templates(data)
@@ -2169,3 +2172,127 @@ class TestNfs5TrackTemplates(unittest.TestCase):
         self.assertEqual(templates[2]['tag'], 'BUS')
         # a tag that repeats gets the article index
         self.assertEqual([templates[3]['name'], templates[4]['name']], ['template_SIGN_a3', 'template_SIGN_a4'])
+
+
+class TestNfs5TrackChunkExport(unittest.TestCase):
+    """The chunked export of an NFS5 track (`CrpGeometrySerializer._serialize_track_chunks`): the skid pad with its
+    wall edges and the game's animdefs.txt"""
+
+    SAMPLE_DIR = 'test/samples/nfs5_track'
+
+    def _serialize(self, track_dir, out, **settings):
+        from library import require_resource
+        from library.utils.id import join_id
+        from serializers import get_serializer
+
+        resource_id = join_id(os.path.join(track_dir, 'skidpad.crp'), 'data')
+        (_, block, data), _ = require_resource(resource_id)
+        serializer = get_serializer(block, data)
+        serializer.patch_settings(
+            {
+                'geometry__save_obj': True,
+                'geometry__save_blend': False,
+                'geometry__export_to_gg_web_engine': False,
+                'maps__save_as_chunked': True,
+                'maps__save_all_lods': False,
+                **settings,
+            }
+        )
+        try:
+            return serializer.serialize(data, out, id=resource_id, block=block)
+        finally:
+            serializer.patch_settings({'maps__save_as_chunked': False})
+
+    @staticmethod
+    def _json(out, name):
+        with open(os.path.join(out, name)) as f:
+            return json.load(f)
+
+    def test_chunks_come_with_their_articles_and_collision(self):
+        with tempfile.TemporaryDirectory() as out:
+            files = self._serialize(self.SAMPLE_DIR, out)
+            self.assertEqual(len(files), len(set(files)))
+            self.assertTrue(all(os.path.isfile(f) for f in files))
+            names = {os.path.basename(f) for f in files}
+            layout = self._json(out, 'track_layout.json')
+            chunks = len(layout['chunks'])
+            self.assertEqual(chunks, 36)
+            for k in range(chunks):
+                self.assertTrue({f'terrain_chunk_{k}.{x}' for x in ('obj', 'articles.json', 'collision.json')} <= names)
+            # every mesh of a chunk is named with its article
+            with open(os.path.join(out, 'terrain_chunk_0.obj')) as f:
+                meshes = {line.split(None, 1)[1].strip() for line in f if line.startswith('o ')}
+            articles = self._json(out, 'terrain_chunk_0.articles.json')
+            self.assertEqual(articles['format_version'], 1)
+            self.assertEqual(set(articles['meshes']), meshes)
+            self.assertTrue(all(set(x) == {'article', 'name'} for x in articles['meshes'].values()))
+            # the collision world over the chunks: faces, the wall edges of skidpad.edg, 19 boxes with their articles
+            collision = [self._json(out, f'terrain_chunk_{k}.collision.json') for k in range(chunks)]
+            self.assertEqual(sum(len(c['surfaces']) for c in collision), 2069)
+            self.assertEqual(sum(len(c['edge_flags']) for c in collision), 167)
+            self.assertEqual(sum(len(c['cylinder_kinds']) for c in collision), 0)
+            box_articles = [a for c in collision for a in c['box_articles']]
+            self.assertEqual(len(box_articles), 19)
+            self.assertEqual(sum(len(c['box_kinds']) for c in collision), 19)
+            mesh_articles = {
+                x['article']
+                for k in range(chunks)
+                for x in self._json(out, f'terrain_chunk_{k}.articles.json')['meshes'].values()
+            }
+            self.assertTrue(set(box_articles) <= mesh_articles)
+
+    def test_templates_are_scenes_of_their_own_listed_in_the_layout(self):
+        with tempfile.TemporaryDirectory() as out:
+            files = self._serialize(self.SAMPLE_DIR, out)
+            layout = self._json(out, 'track_layout.json')
+            templates = layout['templates']
+            self.assertEqual(len(templates), 70)
+            self.assertEqual(len({t['name'] for t in templates}), 70)
+            for template in templates:
+                self.assertEqual(set(template), {'name', 'tag', 'article', 'position', 'rows'})
+                self.assertIn(os.path.join(out, template['name'] + '.obj'), files)
+            # no template mesh in the chunks
+            template_articles = {t['article'] for t in templates}
+            for k in range(len(layout['chunks'])):
+                meshes = self._json(out, f'terrain_chunk_{k}.articles.json')['meshes']
+                self.assertFalse(template_articles & {x['article'] for x in meshes.values()})
+            # the skid pad has no scene file with objects
+            self.assertEqual(layout['scene_objects'], {'forward': [], 'backward': []})
+
+    def test_track_without_edges_file_is_exported_without_walls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            track_dir = os.path.join(tmp, 'track')
+            os.makedirs(track_dir)
+            for name in ('skidpad.crp', 'animdefs.txt'):
+                shutil.copy(os.path.join(self.SAMPLE_DIR, name), track_dir)
+            out = os.path.join(tmp, 'out')
+            with self.assertLogs(level='WARNING') as logs:
+                files = self._serialize(track_dir, out)
+            self.assertTrue(any('skidpad.edg' in line for line in logs.output))
+            collision = [self._json(out, os.path.basename(f)) for f in files if f.endswith('.collision.json')]
+            self.assertEqual(len(collision), 36)
+            self.assertEqual(sum(len(c['edge_flags']) for c in collision), 0)
+            self.assertEqual(sum(len(c['surfaces']) for c in collision), 2069)
+
+    def test_track_is_exported_without_collision_when_it_cannot_be_built(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # no animdefs.txt next to the track
+            track_dir = os.path.join(tmp, 'track')
+            os.makedirs(track_dir)
+            shutil.copy(os.path.join(self.SAMPLE_DIR, 'skidpad.crp'), track_dir)
+            files = self._serialize(track_dir, os.path.join(tmp, 'out'))
+            self.assertFalse([f for f in files if f.endswith('.collision.json')])
+            self.assertEqual(len([f for f in files if f.endswith('.articles.json')]), 36)
+        with tempfile.TemporaryDirectory() as out:
+            # files the collision builder cannot read as the game's
+            target = 'serializers.misc.nfs5_track_collision.build_collision_world'
+            with (
+                mock.patch(target, side_effect=IndexError('list index out of range')),
+                mock.patch('traceback.print_exc'),
+            ):
+                files = self._serialize(self.SAMPLE_DIR, out)
+            self.assertFalse([f for f in files if f.endswith('.collision.json')])
+            layout = self._json(out, 'track_layout.json')
+            self.assertEqual((len(layout['chunks']), layout['scene_objects']), (36, {}))

@@ -21,6 +21,7 @@ from resources.eac.archives import ShpiBlock, ShppBlock
 from resources.eac.bitmaps import EacImage
 from serializers import BaseFileSerializer
 from serializers.base import UiSerialization, current_resource
+from serializers.bitmaps import nfs6_ps2_texture_settings
 from serializers.common.three_d import SubMesh, Mesh, export_scenes, Scene, terrain_chunk_scene
 from serializers.misc.nfs5_car_model import (
     NFS5_CAR_GLOBAL_FILES,
@@ -1863,11 +1864,17 @@ class CrpGeometrySerializer(BaseFileSerializer):
         (`roads`), see `nfs5_track_roads`. Only not animated, not damaged meshes of LOD 0 (every LOD with the setting
         maps__save_all_lods, mesh names "terrain_chunk_<i>_<j>_lod<level>_<texture>") are exported. Articles of the main
         section go to the chunk of their road piece number, all other articles to the chunk with the nearest center.
-        With the track's file (`file_id`) the game's collision world goes along, `terrain_chunk_<i>.collision.json` per
-        chunk (`nfs5_chunk_collision_files`). The instance bundle's template articles (`track_templates`: drawn by the
-        game only as scene instances or knocked objects' pieces, never where their `rt` puts them) are left out of the
-        chunks: each is a `template_<tag>` scene of its own, pivoted at its `rt` position (`template_<tag>.meta`:
-        `template` with its tag, article index, `rt` position and rows in CRP coordinates). Each chunk's
+        With the track's file (`file_id`) the game's collision world goes along (`_serialize_track_collision`). The
+        instance bundle's template articles (`track_templates`: drawn by the game only as scene instances or knocked
+        objects' pieces, never where their `rt` puts them) are left out of the chunks: each is a `template_<tag>` scene
+        of its own, pivoted at its `rt` position, listed in `track_layout.json` `templates` (`name`, `tag`, `article`,
+        the `rt` `position` and `rows` in CRP coordinates; the same as `template` in the scene's `.meta`). The race's
+        scene objects (the GEOM_ELEMENTs of the track's scene files, `Nfs5CollisionWorld.scene_instances`: the finish
+        banners `FNSH` in the game's tracks) are
+        `track_layout.json` `scene_objects`: per race direction (`forward`, `backward`) a list of `template` (the
+        template scene's name, null when it has no exported mesh), `article`, `tag`, `position` and `rows` (CRP
+        coordinates, the scale in the rows): the game draws the template's vertices as stored through them, v' = v
+        `rows` + `position` (the exported template scene has its own `rt` applied: undo its `rows` first). Each chunk's
         `terrain_chunk_<i>.articles.json` names the CRP article of every mesh of the chunk: `{"format_version": 1,
         "meshes": {<mesh name>: {"article": <article index>, "name": <article name>}}}` (a track's closures, barriers
         and signs are articles of their own: `GUARDRAIL1B03`, `SAWHORSE_RIGID14`, `R_ARROW38`...)"""
@@ -1937,6 +1944,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         steps = [math.dist(chunk_positions[k], chunk_positions[k + 1]) for k in range(len(chunk_positions) - 1)]
         is_closed = bool(steps) and math.dist(chunk_positions[0], chunk_positions[-1]) < 2 * max(steps)
 
+        worlds = self._track_collision_worlds(file_id) if chunk_positions else {}
         scenes = []
         # per chunk: mesh name -> the article it came from
         chunk_articles = []
@@ -1952,19 +1960,25 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 mesh_article_names[sub_mesh.name] = {'article': article_index, 'name': names[article_index]}
             chunk_articles.append(mesh_article_names)
             scenes.append(terrain_chunk_scene(f'terrain_chunk_{k}', meshes, mtl_name=None, skip_mtl_export=False))
-        template_metas = []
-        for i, meshes in sorted(template_meshes.items()):
-            template = templates[i]
+        exported_templates = {i: templates[i] for i in sorted(template_meshes)}
+        for i, template in exported_templates.items():
+            meshes = template_meshes[i]
             pivot = template['position']
             for j, sub_mesh in enumerate(meshes):
                 sub_mesh.change_axes(new_y='z', new_z='y')
                 sub_mesh.pivot_offset = (pivot[0], pivot[2], pivot[1])
                 lod = f'lod{mesh_lods[id(sub_mesh)]}_' if all_lods else ''
                 sub_mesh.name = f'{template["name"]}_{j}_{lod}{sub_mesh.texture_id}'
-            scenes.append(terrain_chunk_scene(template['name'], meshes, mtl_name=None, skip_mtl_export=False))
-            template_metas.append(template)
+            scenes.append(
+                terrain_chunk_scene(
+                    template['name'],
+                    meshes,
+                    mtl_name=None,
+                    skip_mtl_export=False,
+                    meta_extras={'template': {k: template[k] for k in ('tag', 'article', 'position', 'rows')}},
+                )
+            )
         exported = export_scenes(scenes, path, self.settings)
-        exported += _write_template_metas(path, template_metas)
         for k, mesh_article_names in enumerate(chunk_articles):
             articles_path = path_join(path, f'terrain_chunk_{k}.articles.json')
             with open(articles_path, 'w') as f:
@@ -1988,45 +2002,86 @@ class CrpGeometrySerializer(BaseFileSerializer):
                     ],
                     'route': roads['route'],
                     'roads': roads['roads'],
+                    'templates': list(exported_templates.values()),
+                    'scene_objects': {
+                        direction: [
+                            {
+                                'template': exported_templates[article]['name']
+                                if article in exported_templates
+                                else None,
+                                'article': article,
+                                'tag': struct.pack('<i', tag).rstrip(b'\x00').decode('latin-1'),
+                                'position': [float(x) for x in position],
+                                'rows': [float(x) for x in rows],
+                            }
+                            for article, tag, rows, position in world.scene_instances
+                        ]
+                        for direction, world in worlds.items()
+                    },
                 },
                 f,
             )
-        return exported + [layout_path] + self._serialize_track_collision(file_id, path, chunk_positions)
+        return exported + [layout_path] + self._serialize_track_collision(worlds, path, chunk_positions)
 
     @staticmethod
-    def _serialize_track_collision(file_id, path, chunk_positions) -> List[str]:
-        """The track's collision world as Porsche.exe builds it (`build_collision_world`: the decompressed CRP, its
-        `.edg`, the folder's `animdefs.txt` and scene files of a forward race), one `terrain_chunk_<i>.collision.json`
-        per chunk"""
+    def _track_collision_worlds(file_id) -> dict:
+        """The collision worlds of the track of the CRP `file_id` as Porsche.exe builds them (`build_collision_world`:
+        the decompressed CRP, its `.edg`, the folder's `animdefs.txt` and the track's scene files), `forward` and
+        `backward` (a reversed race: its start scene is `<track>_bstart.scn`). Empty without the track's file or its
+        `animdefs.txt`, or when the files cannot be read as the game's (the error is printed): the track is exported
+        without its collision"""
         import io
-        import json
         from library.loader import id_to_path
         from resources.eac.compressions.ref_pack import RefPackCompression
-        from serializers.misc.nfs5_track_collision import build_collision_world, nfs5_chunk_collision_files
+        from serializers.misc.nfs5_track_collision import build_collision_world
 
         crp_path = id_to_path(file_id) if file_id else None
-        if not crp_path or not chunk_positions or not os.path.isfile(crp_path):
-            return []
+        if not crp_path or not os.path.isfile(crp_path):
+            return {}
         folder = os.path.dirname(crp_path) or '.'
         track = os.path.splitext(os.path.basename(crp_path))[0]
 
-        def read(name):
-            found = _find_sibling_file(crp_path, name)
-            if not found:
+        def read(file_path):
+            if not file_path:
                 return None
-            with open(found, 'rb') as f:
+            with open(file_path, 'rb') as f:
                 return f.read()
 
-        with open(crp_path, 'rb') as f:
-            raw = f.read()
-        crp = bytes(RefPackCompression().uncompress(io.BytesIO(raw), len(raw))) if raw[1:2] == b'\xfb' else raw
-        animdefs = read('animdefs.txt')
+        animdefs = read(_find_sibling_file(crp_path, 'animdefs.txt'))
         if animdefs is None:
+            return {}
+        try:
+            raw = read(crp_path)
+            crp = bytes(RefPackCompression().uncompress(io.BytesIO(raw), len(raw))) if raw[1:2] == b'\xfb' else raw
+            edg = read(_find_sibling_file(crp_path, track + '.edg'))
+            if edg is None:
+                logging.warning(f'{crp_path}: no {track}.edg next to it, the collision is exported without walls')
+            # the track's own scene files (the folder holds every track's)
+            scn = [
+                (name, read(path_join(folder, name)))
+                for name in sorted(os.listdir(folder))
+                if name.upper().endswith('.SCN') and name.upper().startswith(track.upper())
+            ]
+            return {
+                direction: build_collision_world(crp, edg, animdefs, track, scn, reverse=direction == 'backward')
+                for direction in ('forward', 'backward')
+            }
+        except Exception:
+            traceback.print_exc()
+            return {}
+
+    @staticmethod
+    def _serialize_track_collision(worlds: dict, path: str, chunk_positions) -> List[str]:
+        """The track's collision world (`_track_collision_worlds`) by terrain chunk (`nfs5_chunk_collision_files`),
+        `terrain_chunk_<i>.collision.json`: the forward race's. A reversed race's differs by its scene objects only,
+        and no scene object of the game's tracks collides (they are the finish banners `FNSH`)"""
+        import json
+        from serializers.misc.nfs5_track_collision import nfs5_chunk_collision_files
+
+        if 'forward' not in worlds:
             return []
-        scn = [(n, read(n)) for n in sorted(os.listdir(folder)) if n.lower().endswith('.scn')]
-        world = build_collision_world(crp, read(track + '.edg'), animdefs, track, scn)
         files = []
-        for k, content in enumerate(nfs5_chunk_collision_files(world, chunk_positions)):
+        for k, content in enumerate(nfs5_chunk_collision_files(worlds['forward'], chunk_positions)):
             file_path = path_join(path, f'terrain_chunk_{k}.collision.json')
             with open(file_path, 'w') as f:
                 json.dump(content, f, separators=(',', ':'))
@@ -2036,7 +2091,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
 def track_templates(data: dict) -> Dict[int, dict]:
     """The template articles of an NFS5 track CRP by article index: Base flags 0x8000 on an article with a `rt` part 0
-    (Porsche.exe 0x4781a0: the instance bundle's templates, drawn only as scene instances or as pieces of a knocked
+    (level of detail, animation index and damage 0: the part id 0x74720000 the game looks up; Porsche.exe 0x4781a0: the instance bundle's templates, drawn only as scene instances or as pieces of a knocked
     object, e.g. the exploding crate's planks BX01..BX15). Each: `name` (`template_<tag>`, `_a<index>` added for a tag
     that repeats), `tag`, `article`, `position` (the `rt` translation) and `rows` (its 3x3 part, rows: v' = v M) in CRP
     coordinates (Y up)"""
@@ -2044,7 +2099,7 @@ def track_templates(data: dict) -> Dict[int, dict]:
     for i, article in enumerate(data['articles']):
         parts = [x['data'] for x in article['parts'] if isinstance(x['data'], dict)]
         base = next((p['data'] for p in parts if p.get('identifier') == 'esaB'), None)
-        rt = next((p['data'] for p in parts if p.get('identifier') == 'rt' and p['part_info']['lod'] == 0), None)
+        rt = next((p['data'] for p in parts if p.get('identifier') == 'rt' and not any(p['part_info'].values())), None)
         if not base or not (base['flags'] & 0x8000) or rt is None:
             continue
         tag = base['tag']
@@ -2062,25 +2117,6 @@ def track_templates(data: dict) -> Dict[int, dict]:
         safe = re.sub(r'[^0-9A-Za-z-]', '-', t['tag']) or 'none'
         t['name'] = f'template_{safe}' + (f'_a{t["article"]}' if tag_counts[t['tag']] > 1 else '')
     return found
-
-
-def _write_template_metas(path: str, templates: List[dict]) -> List[str]:
-    """Adds `template` (the template's tag, article, `rt` position and rows in CRP coordinates) to each exported
-    template scene's `.meta`"""
-    import json
-
-    files = []
-    for t in templates:
-        meta_path = path_join(path, t['name'] + '.meta')
-        if not os.path.isfile(meta_path):
-            continue
-        with open(meta_path) as f:
-            meta = json.load(f)
-        meta['template'] = {k: t[k] for k in ('tag', 'article', 'position', 'rows')}
-        with open(meta_path, 'w') as f:
-            json.dump(meta, f)
-        files.append(meta_path)
-    return files
 
 
 def find_nfsu_car_textures(geometry_path: str) -> dict:
@@ -3630,13 +3666,7 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
                     try:
                         alpha_modes[name] = texture_alpha_mode(save(texture, name))
                         materials[texture_id] = name
-                        info = texture[0]
-                        texture_settings[name] = {
-                            'alpha_blend': info['alpha_blend'],
-                            'vertex_lit_env': bool(info['vertex_lit_env']),
-                            'alpha_test': not info['vertex_lit_env'] and not info['no_alpha_test'],
-                            'repeat': [bool(info['repeat'] & 1), bool(info['repeat'] & 2)],
-                        }
+                        texture_settings[name] = nfs6_ps2_texture_settings(texture[0])
                     except Exception:
                         traceback.print_exc()
             return materials[texture_id]

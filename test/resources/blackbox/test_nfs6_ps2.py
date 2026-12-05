@@ -252,6 +252,93 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
             self.assertFalse(route['closed'])
             self.assertEqual(route['roads'], [])
 
+    def _serialize_race_objects(self, path, chunked):
+        """Exports the sample with its second instance drawn in forward races only and a ground polygon under the
+        scenery; returns the files' names"""
+
+        class Serializer(Nfs6Ps2TrackBundleSerializer):
+            def load_world(self, data, id):
+                world = super().load_world(data, id)
+                section, infos, instances = world.sceneries[0]
+                # SetupSceneryCullInfo 0x10f858: flag 0x4
+                world.sceneries[0] = (
+                    section,
+                    infos,
+                    [instances[0], {**instances[1], 'flags': instances[1]['flags'] | 4}],
+                )
+                return world
+
+        (name, block, data) = require_file(BUNDLE)
+        world = Nfs6Ps2World()
+        world.collect(data)
+        vertices = next(iter(world.scenery_parts(*world.sceneries[0][1:]).values()))[0]
+        (x0, y0, z0), (x1, y1, _) = vertices.min(axis=0), vertices.max(axis=0)
+        ground = {
+            'terrain': 'ROAD',
+            'flags': {'quad': True, 'wall': False, 'heights_x4': False, 'ceiling': False, 'not_last_ground': False},
+            'z_base': float(z0),
+            'x': [float(x0), float(x1), float(x1), float(x0)],
+            'y': [float(y0), float(y0), float(y1), float(y1)],
+            'z': [0, 0, 0, 0],
+        }
+        data = {**data, 'chunks': data['chunks'] + [{'data': {'chunk_id': 0x34132, 'polygons': [ground]}}]}
+        serializer = Serializer()
+        serializer.patch_settings(
+            {
+                'geometry__save_obj': True,
+                'geometry__save_blend': False,
+                'geometry__export_to_gg_web_engine': False,
+                'maps__save_as_chunked': chunked,
+                'maps__save_spherical_skybox_texture': False,
+                'maps__add_props_to_obj': False,
+            }
+        )
+        return [os.path.relpath(x, path) for x in serializer.serialize(data, path, id=name, block=block)]
+
+    @staticmethod
+    def _obj_vertices(path):
+        with open(path) as f:
+            return [[float(x) for x in line.split()[1:4]] for line in f if line.startswith('v ')]
+
+    def test_serializer_should_export_race_objects_apart_from_the_chunks(self):
+        with tempfile.TemporaryDirectory() as path:
+            files = self._serialize_race_objects(path, chunked=True)
+            self.assertIn('race_objects_forward.obj', files)
+            self.assertNotIn('race_objects_backward.obj', files)
+            with open(os.path.join(path, 'race_objects.json')) as f:
+                layout = json.load(f)
+            self.assertEqual(layout['format_version'], 1)
+            self.assertIsNone(layout['backward'])
+            self.assertEqual(len(layout['forward']['objects']), 1)
+            self.assertEqual(set(layout['forward']['objects'][0]), {'mesh', 'section', 'position'})
+            # one of the two instances in the chunk, the other in the race objects, each around its pivot
+            chunk = self._obj_vertices(os.path.join(path, 'terrain_chunk_0.obj'))
+            race = self._obj_vertices(os.path.join(path, 'race_objects_forward.obj'))
+            self.assertEqual(len(chunk), len(race))
+            self.assertLess(max(abs(x) for v in race for x in v), 100)
+            # the topology polygons with the chunk drawn over them
+            self.assertIn('terrain_chunk_0.collision.json', files)
+            with open(os.path.join(path, 'terrain_chunk_0.collision.json')) as f:
+                collision = json.load(f)
+            self.assertEqual((len(collision['polygons']), collision['terrain'], collision['flags']), (4, [1], [0x10]))
+
+    def test_whole_map_export_should_have_the_race_objects_too(self):
+        with tempfile.TemporaryDirectory() as path:
+            files = self._serialize_race_objects(path, chunked=False)
+            self.assertIn('map.obj', files)
+            self.assertIn('race_objects_forward.obj', files)
+            self.assertIn('collision.json', files)
+            with open(os.path.join(path, 'race_objects.json')) as f:
+                layout = json.load(f)
+            # in the world as the map: no pivot
+            self.assertEqual([layout['forward'][k] for k in 'xyz'], [0, 0, 0])
+            whole = self._obj_vertices(os.path.join(path, 'map.obj'))
+            race = self._obj_vertices(os.path.join(path, 'race_objects_forward.obj'))
+            self.assertEqual(len(whole), len(race))
+            position = layout['forward']['objects'][0]['position']
+            centre = [sum(v[k] for v in race) / len(race) for k in range(3)]
+            self.assertLess(max(abs(centre[k] - position[k]) for k in range(3)), 100)
+
     def test_roads_should_join_branches_to_near_points(self):
         def point(x, y, near=(-1, -1, -1)):
             return {'x': x, 'y': y, 'near_points': list(near)}
