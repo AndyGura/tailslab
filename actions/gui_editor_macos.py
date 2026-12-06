@@ -325,10 +325,11 @@ _EEL_SHIM_JS = r"""
     }
   };
 
-  // Resolve once the native pywebview bridge is available.
+  // Resolve once the native pywebview bridge is available. pywebview injects `api` as an empty object and fills in
+  // the endpoints (all at once) just before firing `pywebviewready`: an empty `api` isn't ready yet.
   function whenReady() {
     return new Promise(function (resolve) {
-      if (window.pywebview && window.pywebview.api) {
+      if (window.pywebview && window.pywebview.api && Object.keys(window.pywebview.api).length > 0) {
         resolve();
       } else {
         window.addEventListener('pywebviewready', function () { resolve(); }, { once: true });

@@ -1,0 +1,79 @@
+# 3D editors: one way of working
+
+Goal: every GUI component with a 3D editor (props, cars, tracks) works the same way, so a user who learned one of them
+can immediately work in any other.
+
+Open a sample of a game: `./test.sh <game> <prop|car|track>` (e.g. `./test.sh nfsu car`). It runs the GUI in dev mode
+(`run.py --dev`, starting the Angular dev server if it isn't running), so frontend edits show without a build.
+`./test.sh` lists the samples, `./test.sh stop` stops the dev server. `todo.md` and `test.sh` are temporary files of this
+task. Some samples open on a container and the model is an item inside it: TNFS `.FAM` / `.CFM`, NFS3 / NFS4 / NFS HP2
+`car.viv`, compressed NFS5 `.crp` and NFSU `.lzc`, the NFSMW prop bundle `InGameA.bun`.
+
+Shared pieces the components build on (`frontend/src/app/components/editor/`):
+`common/obj-viewer` (`ObjViewerComponent`, `car-preview-controls.ts`, `view-mode-toolbar`), `common/spatial-edit`
+(`SpatialEditPanelComponent`, `spatial-edit.controller.ts`, `selection-orbit.ts`), `common/minimap`.
+
+## Props
+
+- [ ] `OripGeometryBlockUiComponent` (`eac/orip-geometry.block-ui`)
+  - [ ] TNFS PC: ORIP props of `SIMDATA/ETRACKFM/*.FAM` — `./test.sh tnfs prop`
+  - [ ] TNFS PlayStation: ORIX props of `Z<track>_POR.FAM` — `./test.sh tnfs_psx prop`
+  - [ ] Over Drivin' Skyline Memorial: ORIX props of `Z<track>_POR.FAM` — `./test.sh skyline prop`
+- [ ] `GeoGeometryBlockUiComponent` (`eac/geo-geometry.block-ui`)
+  - [ ] NFS2: track objects among the car models (`LOG.GEO`, `BOX.GEO`, `CRAT.GEO`...) — `./test.sh nfs2 prop`
+- [ ] `FceGeometryBlockUiComponent` (`eac/fce-geometry.block-ui`)
+  - [ ] NFS3: FCE3 `GameData/Render/PC/CONE.FCE` — `./test.sh nfs3 prop`
+  - [ ] NFS4: FCE4 `Data/GameArt/*.fce` (cone, hay bale, saw horse, median, flare) — `./test.sh nfs4 prop`
+- [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`)
+  - [ ] NFS5: showroom model `FEData/Models/dealer2a.crp` — `./test.sh nfs5 prop`
+- [ ] `EaglModelBlockUiComponent` (`eac/eagl-model.block-ui`)
+  - [ ] NFS HP2 PC: actor models `actors/*/Model1/model.o` — `./test.sh nfs6 prop`
+- [ ] `NfsuBinGeometryBlockUiComponent` (`blackbox/nfsu-bin-geometry.block-ui`)
+  - [ ] NFSU: geometry pack `Global/INGAMEB.BUN` — `./test.sh nfsu prop`
+  - [ ] NFSU2: geometry pack `GLOBAL/InGameCommon.bun` — `./test.sh nfsu2 prop`
+  - [ ] NFSMW: geometry chunk of the chunk bundle `GLOBAL/InGameA.bun` — `./test.sh nfsmw prop`
+
+NFS HP2 PS2 props (`ZZDATA/GLOBAL/INGAMEB.BUN`) have no 3D editor: the file opens as a generic chunk bundle.
+
+## Cars
+
+- [ ] `OripGeometryBlockUiComponent` (`eac/orip-geometry.block-ui`)
+  - [ ] TNFS PC: ORIP of a `SIMDATA/CARFAMS/*.CFM` — `./test.sh tnfs car`
+  - [ ] TNFS PlayStation: ORIX of a `.VSM` / `.WSM` — `./test.sh tnfs_psx car`
+  - [ ] Over Drivin' Skyline Memorial: ORIX of a `.VSM` — `./test.sh skyline car`
+  - [ ] Over Drivin' GT-R (Saturn): `MODELS/<car>/high.orix` — `./test.sh saturn car`
+- [ ] `GeoGeometryBlockUiComponent` (`eac/geo-geometry.block-ui`)
+  - [ ] NFS2: `GAMEDATA/CARMODEL/PC/*.GEO` — `./test.sh nfs2 car`
+- [ ] `FceGeometryBlockUiComponent` (`eac/fce-geometry.block-ui`)
+  - [ ] NFS3: FCE3 of a `car.viv` — `./test.sh nfs3 car`
+  - [ ] NFS4: FCE4 of a `car.viv` — `./test.sh nfs4 car`
+- [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`)
+  - [ ] NFS5: `GameData/CarModel/*.crp` — `./test.sh nfs5 car`
+- [ ] `EaglModelBlockUiComponent` (`eac/eagl-model.block-ui`)
+  - [ ] NFS HP2 PC: `car.o` of a `car.viv` — `./test.sh nfs6 car`
+- [ ] `Nfs6Ps2CarBlockUiComponent` (`blackbox/nfs6-ps2-car.block-ui`)
+  - [ ] NFS HP2 PS2: `ZZDATA/CARS/<car>/GEOMETRY.BIN` — `./test.sh nfs6_ps2 car`
+- [ ] `NfsuBinGeometryBlockUiComponent` (`blackbox/nfsu-bin-geometry.block-ui`)
+  - [ ] NFSU: `Cars/<car>/GEOMETRY.BIN` — `./test.sh nfsu car`. The 350Z preview logs
+    `ValueError: buffer is smaller than requested size` (`decode_dxt` from `nfsu_texture_to_image`,
+    `serializers/bitmaps.py`) for some textures
+  - [ ] NFSU2: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsu2 car`
+  - [ ] NFSMW: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsmw car`
+
+## Tracks
+
+- [ ] `TrackMapBlockUiComponent` (`eac/track-map.block-ui`; per-game differences in `track-map-adapters.ts`)
+  - [ ] TNFS PC: `SIMDATA/MISC/*.TRI` — `./test.sh tnfs track`
+  - [ ] TNFS PlayStation: `Z<track>.TRI` — `./test.sh tnfs_psx track`
+  - [ ] Over Drivin' Skyline Memorial: `Z<track>.TRI` — `./test.sh skyline track`
+  - [ ] NFS2: `GAMEDATA/TRACKS/PC/*.TRK` — `./test.sh nfs2 track`
+  - [ ] NFS2 SE: `GAMEDATA/TRACKS/SE/*.TRK` — `./test.sh nfs2se track`
+  - [ ] NFS3: `GameData/Tracks/TRK<nnn>/TR<nn>.FRD` — `./test.sh nfs3 track`
+  - [ ] NFS4: `Data/Tracks/<track>/Tr.frd` — `./test.sh nfs4 track`
+  - [ ] NFS HP2 PC: AI routes `tracks/<track>/level<nn>/aipaths.dat` — `./test.sh nfs6 track`
+  - [ ] NFS HP2 PS2: `ZZDATA/TRACKS/TRACKB<nn>.BUN` / `.LZC` — `./test.sh nfs6_ps2 track`
+  - [ ] NFSU: `Tracks/TRACKB<nnnn>.lzc` — `./test.sh nfsu track`
+  - [ ] NFSU2: `TRACKS/L4R<x>.BUN` — `./test.sh nfsu2 track`
+  - [ ] NFSMW: `TRACKS/L2RA.BUN` — `./test.sh nfsmw track`
+- [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`, renders the track in `TrackMapBlockUiComponent`)
+  - [ ] NFS5: `GameData/Track/*.crp` — `./test.sh nfs5 track`
