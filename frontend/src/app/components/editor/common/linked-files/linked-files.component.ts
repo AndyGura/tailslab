@@ -90,7 +90,12 @@ export class LinkedFilesComponent implements OnChanges {
   }
 
   get missingCount(): number {
-    return this.files.filter(f => !f.path).length;
+    return this.files.filter(f => this.isMissing(f)).length;
+  }
+
+  // read by the export but none found or picked (an optional file is read only when picked)
+  isMissing(file: LinkedFile): boolean {
+    return !file.path && !file.optional;
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -140,7 +145,7 @@ export class LinkedFilesComponent implements OnChanges {
   }
 
   autoLabel(file: LinkedFile): string {
-    return file.found ? `Auto: ${this.label(file.found)}` : 'Auto: not found';
+    return file.found ? `Auto: ${this.label(file.found)}` : file.optional ? 'Auto: none' : 'Auto: not found';
   }
 
   // a path relative to the folder of the resource's file

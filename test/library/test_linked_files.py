@@ -67,6 +67,26 @@ class TestLinkedFile(unittest.TestCase):
         self.assertFalse(self.linked.is_used_by(join_id(self.model_id, 'children', '1', 'item', 'data')))
         self.assertFalse(self.linked.is_used_by(None))
 
+    def test_optional(self):
+        optional = LinkedFile(
+            'test_optional_file',
+            'Location',
+            'test',
+            lambda id: None,
+            offer=lambda id: [os.path.join(self.tmp_dir, 'OTHER.FSH')],
+            optional=True,
+        )
+        try:
+            info = optional.info(self.model_id)
+            # none read automatically, the files offered to pick
+            self.assertEqual((info['optional'], info['found'], info['path']), (True, None, None))
+            self.assertEqual(info['options'], [self._path('OTHER.FSH')])
+            optional.pick(self.model_id, self._path('OTHER.FSH'))
+            self.assertEqual(optional.path(self.model_id), self._path('OTHER.FSH'))
+            self.assertFalse(self.linked.info(self.model_id)['optional'])
+        finally:
+            del LINKED_FILES['test_optional_file']
+
 
 class TestLinkedFilesApi(unittest.TestCase):
     """The textures of TNFS PSX props (`Z<track>_PSH.FAM` next to `Z<track>_POR.FAM`) through the GUI's endpoints: the

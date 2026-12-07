@@ -40,6 +40,13 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+
+      .collapsed-toggle {
+        font-size: 11px;
+        text-transform: none;
+        height: 24px;
+        padding: 0 8px;
+      }
     }
 
     .add-item-container {
@@ -122,6 +129,22 @@
   border-radius: 8px;
   font-size: 11px;
   background: rgba(63, 81, 181, 0.15);
+}
+
+.block-description {
+  margin: 0;
+  line-height: 1.5;
+  color: rgba(0, 0, 0, 0.7);
+}
+
+.entry-detail {
+  font-size: 11px;
+  opacity: 0.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex-shrink: 2;
 }
 
 .duplicate-index {

@@ -370,23 +370,46 @@ def unswizzle(data: bytes, width: int, height: int, bits_per_pixel: int) -> byte
     PSMT8 / PSMT4"""
     import numpy as np
 
+    stored, pixels = _gs_pages(width, height, bits_per_pixel)
+    memory = np.zeros(int(stored.max()) + 1 if len(stored) else 4, dtype=np.uint8)
+    memory[stored] = np.frombuffer(data[: len(stored)].ljust(len(stored), b'\0'), dtype=np.uint8)
+    if bits_per_pixel == 8:
+        return memory[np.clip(pixels, 0, len(memory) - 1)].tobytes()
+    values = memory[np.clip(pixels >> 1, 0, len(memory) - 1)]
+    return ((values >> ((pixels & 1) * 4)) & 15).astype(np.uint8).tobytes()
+
+
+def _gs_pages(width: int, height: int, bits_per_pixel: int):
+    """GS memory addresses of a texture stored as PSMCT32 and read as PSMT8 / PSMT4 (`unswizzle`): of each stored byte
+    (4 per 32-bit pixel, row by row) and of each pixel (row by row; PSMT4: nibbles)"""
+    import numpy as np
+
     width32 = width // 2
     height32 = height // 2 if bits_per_pixel == 8 else height // 4
     buffer_width32 = max(1, (width32 + 63) // 64)
     ys, xs = np.mgrid[0:height32, 0:width32]
-    addresses = _word_address_32(xs, ys, buffer_width32).reshape(-1) * 4
-    memory = np.zeros(int(addresses.max()) + 4 if len(addresses) else 4, dtype=np.uint8)
-    words = np.frombuffer(data[: width32 * height32 * 4].ljust(width32 * height32 * 4, b'\0'), dtype=np.uint8)
-    for k in range(4):
-        memory[addresses + k] = words[k::4]
+    words = _word_address_32(xs, ys, buffer_width32).reshape(-1) * 4
+    stored = (words[:, None] + np.arange(4)).reshape(-1)
     buffer_width = max(2, (width + 63) // 64)
     ys, xs = np.mgrid[0:height, 0:width]
+    pixels = (_byte_address_8 if bits_per_pixel == 8 else _nibble_address_4)(xs, ys, buffer_width).reshape(-1)
+    return stored, pixels
+
+
+def swizzle(indexes: bytes, width: int, height: int, bits_per_pixel: int) -> bytes:
+    """The stored bytes of palette indexes (one byte per pixel, row by row) of a 8-bit or 4-bit texture: `unswizzle`
+    the other way round"""
+    import numpy as np
+
+    stored, pixels = _gs_pages(width, height, bits_per_pixel)
+    values = np.frombuffer(indexes, dtype=np.uint8)
     if bits_per_pixel == 8:
-        source = _byte_address_8(xs, ys, buffer_width).reshape(-1)
-        return memory[np.clip(source, 0, len(memory) - 1)].tobytes()
-    nibbles = _nibble_address_4(xs, ys, buffer_width).reshape(-1)
-    values = memory[np.clip(nibbles >> 1, 0, len(memory) - 1)]
-    return ((values >> ((nibbles & 1) * 4)) & 15).astype(np.uint8).tobytes()
+        memory = np.zeros(int(max(stored.max(), pixels.max())) + 1, dtype=np.uint8)
+        memory[pixels] = values
+    else:
+        memory = np.zeros(int(max(stored.max(), pixels.max() >> 1)) + 1, dtype=np.uint8)
+        np.bitwise_or.at(memory, pixels >> 1, ((values & 15) << ((pixels & 1) * 4)).astype(np.uint8))
+    return memory[stored].tobytes()
 
 
 def csm1_index(index: int) -> int:

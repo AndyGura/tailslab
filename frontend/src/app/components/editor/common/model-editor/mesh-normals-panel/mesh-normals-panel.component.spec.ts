@@ -46,6 +46,29 @@ describe('MeshNormalsPanelComponent', () => {
     ]);
   });
 
+  it('sets the component in each normal of a vertex with split normals', async () => {
+    const split = {
+      ...vertex('3', [0, 0, 1]),
+      normals: [
+        [0, 0, 1],
+        [0, 0, -1],
+      ],
+    } as SpatialHandle;
+    select(split, vertex('4', [0, 0, 1]));
+    expect(component.normal).toEqual([0, 0, null]);
+    await component.setComponent(1, 1);
+    expect(api.meshNormals).toHaveBeenCalledWith('CONE.FCE', [
+      {
+        id: '3',
+        normals: [
+          [0, 1, 1],
+          [0, 1, -1],
+        ],
+      },
+      { id: '4', normal: [0, 1, 1] },
+    ]);
+  });
+
   it('leaves the normals as they are for the value shown (an input left after a change)', async () => {
     select(vertex('1', [0.70710678, 0, 0.70710678]));
     await component.setComponent(0, 0.7071);

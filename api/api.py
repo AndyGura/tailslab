@@ -65,6 +65,7 @@ class API:
         bridge.expose(self.resource_api.get_new_item_data)
         bridge.expose(self.resource_api.get_trailing_optional_field_data)
         bridge.expose(self.resource_api.archive_image_stats)
+        bridge.expose(self.resource_api.texture_pack_textures)
         bridge.expose(self.resource_api.palette_usage)
         bridge.expose(self.resource_api.spatial_handles)
         bridge.expose(self.resource_api.spatial_move)

@@ -30,51 +30,67 @@
         }
       </div>
     </mat-list-option>
-    <div class="list-label">Children</div>
-    @for (child of resourceData.children; track i; let i = $index) {
-      <mat-list-option [value]="[i, child]" [selected]="selectedValue && selectedValue[1] == child">
+    <div class="list-label">
+      {{ entriesLabel }}
+      @if (collapsedEntriesCount) {
+        <button mat-button class="collapsed-toggle" (click)="toggleCollapsedEntries()">
+          {{ showCollapsedEntries ? 'Hide' : 'Show' }} {{ collapsedEntriesCount }} {{ collapsedEntriesLabel }}
+        </button>
+      }
+    </div>
+    @for (entry of entries; track entry.index) {
+      <mat-list-option
+        [value]="[entry.index, entry.value]"
+        [selected]="selectedValue && selectedValue[1] == entry.value">
         <mat-icon
           matListItemIcon
           class="type-icon"
-          [class.not-loaded]="isChildLoading(child)"
-          [matTooltip]="isChildLoading(child) ? 'Not loaded yet' : ''"
-          >{{ childIcon(child) }}</mat-icon
+          [class.not-loaded]="isEntryLoading(entry.value)"
+          [matTooltip]="isEntryLoading(entry.value) ? 'Not loaded yet' : ''"
+          >{{ entryIcon(entry.value) }}</mat-icon
         >
         <div class="option-content">
-          <span class="key-label" [class.no-alias]="supportsAliases && !child.alias">{{ childLabel(child, i) }}</span>
-          @if (duplicateAliases.has(child.alias || '')) {
-            <span class="duplicate-index" matTooltip="Another item has the same name">#{{ i }}</span>
+          <span class="key-label" [class.no-alias]="entryUnnamed(entry.value)">{{
+            entryLabel(entry.value, entry.index)
+          }}</span>
+          @if (entryDetail(entry.value); as detail) {
+            <span class="entry-detail">{{ detail }}</span>
+          }
+          @if (entryDuplicate(entry.value)) {
+            <span class="duplicate-index" matTooltip="Another item has the same name">#{{ entry.index }}</span>
           }
           <div class="flex-spacer"></div>
           @if (!disabled) {
             <div matListItemEnd class="item-actions">
-              <button
-                mat-icon-button
-                color="primary"
-                class="mat-icon-button-sm-24"
-                (click)="$event.stopPropagation(); editItem(i)"
-                matTooltip="Edit item"
-                [attr.aria-label]="'Edit item ' + childLabel(child, i)">
-                <mat-icon>edit</mat-icon>
-              </button>
+              @if (canEditEntries) {
+                <button
+                  mat-icon-button
+                  color="primary"
+                  class="mat-icon-button-sm-24"
+                  (click)="$event.stopPropagation(); editItem(entry.index)"
+                  matTooltip="Edit item"
+                  [attr.aria-label]="'Edit item ' + entryLabel(entry.value, entry.index)">
+                  <mat-icon>edit</mat-icon>
+                </button>
+              }
               <button
                 mat-icon-button
                 color="primary"
                 class="mat-icon-button-sm-24 move-item-button"
-                [disabled]="!!disabled || i === 0"
-                (click)="$event.stopPropagation(); moveItemUp(i)"
+                [disabled]="!!disabled || neighbourIndex(entry.index, -1) === null"
+                (click)="$event.stopPropagation(); moveItemUp(entry.index)"
                 matTooltip="Move up"
-                [attr.aria-label]="'Move up ' + childLabel(child, i)">
+                [attr.aria-label]="'Move up ' + entryLabel(entry.value, entry.index)">
                 <mat-icon>arrow_upward</mat-icon>
               </button>
               <button
                 mat-icon-button
                 color="primary"
                 class="mat-icon-button-sm-24 move-item-button"
-                [disabled]="!!disabled || i === resourceData.children.length - 1"
-                (click)="$event.stopPropagation(); moveItemDown(i)"
+                [disabled]="!!disabled || neighbourIndex(entry.index, 1) === null"
+                (click)="$event.stopPropagation(); moveItemDown(entry.index)"
                 matTooltip="Move down"
-                [attr.aria-label]="'Move down ' + childLabel(child, i)">
+                [attr.aria-label]="'Move down ' + entryLabel(entry.value, entry.index)">
                 <mat-icon>arrow_downward</mat-icon>
               </button>
               <button
@@ -82,9 +98,9 @@
                 color="warn"
                 class="mat-icon-button-sm-24 remove-item-button"
                 [disabled]="!!disabled"
-                (click)="$event.stopPropagation(); removeItem(i)"
+                (click)="$event.stopPropagation(); removeItem(entry.index)"
                 matTooltip="Remove item"
-                [attr.aria-label]="'Remove item ' + childLabel(child, i)">
+                [attr.aria-label]="'Remove item ' + entryLabel(entry.value, entry.index)">
                 <mat-icon>delete</mat-icon>
               </button>
             </div>
@@ -92,7 +108,7 @@
         </div>
       </mat-list-option>
     }
-    @if (!disabled) {
+    @if (!disabled && canAddEntries) {
       <div style="flex: 1"></div>
       <div class="add-item-container">
         <button mat-button color="primary" (click)="addItem()" class="add-item-button">
@@ -117,7 +133,9 @@
   </mat-selection-list>
   @if (selectedValue) {
     <mat-card>
-      @if (selectedValue === '___headers___') {
+      @if (selectedValue === '___headers___' && !hasHeaderFields) {
+        <p class="block-description">{{ resourceSchema?.block_description }}</p>
+      } @else if (selectedValue === '___headers___') {
         <app-compound-block-ui
           [resourceId]="resourceId"
           [resourceName]="resourceName"
@@ -126,19 +144,14 @@
           [resourceDescription]="resourceDescription"
           [hideName]="hideName"
           [hideBlockActions]="true"
-          [fieldBlacklist]="['children']"></app-compound-block-ui>
-      } @else if (isChildLoading(selectedValue[1])) {
+          [fieldBlacklist]="[entriesField]"></app-compound-block-ui>
+      } @else if (isEntryLoading(selectedValue[1])) {
         <div class="child-loading">
           <mat-spinner mode="indeterminate" [diameter]="40"></mat-spinner>
         </div>
       } @else {
         <app-editor
-          [resourceOrError]="{
-            id: joinId(this.resourceId || '', `children/${selectedValue[0]}/item`),
-            data: selectedValue[1].item,
-            schema: childSchema,
-            name: selectedValue[1].alias || selectedValue[0].toString(),
-          }"
+          [resourceOrError]="entryResource(selectedValue[0], selectedValue[1])"
           [hideName]="true"></app-editor>
       }
     </mat-card>

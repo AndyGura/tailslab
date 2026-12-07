@@ -41,13 +41,14 @@ viewer adapter for a new format), the game skills for what each export writes.
   right), the
   viewport, a resizable sidebar on the right (sections "Linked files", "Scene" = the outliner, "Selection", the
   format's preview controls `customControls`: a change of one refreshes which handles show, as the controls show other
-  meshes), a status bar (key hints, selection count). "Data" shows the block's fields
+  meshes; the host builds them again for each load of its model, the values set are given to them again while the
+  same model loads, `PreviewControlValues`), a status bar (key hints, selection count). "Data" shows the block's fields
   (`CompoundBlockUiComponent`). With `fill` it fills its host, a `full-screen-editor` host (also inside an archive
   item's card); without it, a fixed height with the block's fields under it (the components not yet moved to it).
   A model component exports its model with `ModelPreviewExport` (`model-preview-export.ts`; ORIP / ORIX, GEO, FCE,
-  CRP): OBJ + MTL, one export at a time after the edits made so far reached the backend, again after an edit of the
-  block (the model shown meanwhile), the textures folder next to the OBJ (`assets`, CRP `textures`), the OBJ's extra
-  JSON (`extraPath`) and the MTL's material names.
+  CRP, EAGL, NFS HP2 PS2 meshes): OBJ + MTL, one export at a time after the edits made so far reached the backend, again after an edit of
+  the block (the model shown meanwhile), every exported file (`files`), the textures folder next to the OBJ
+  (`assets`, CRP and EAGL `textures`), the OBJ's extra JSON (`extraPath`) and the MTL's material names.
   Shared look: `_editor-3d.scss` (dark panels, buttons, axis fields, sidebar sections).
 - Camera: `SelectionOrbit` always, around the model's centre or the selection (left drag too in the view mode, right
   / middle / Alt + left drag in edit modes, Shift pans, wheel / pinch zooms); Home frames all, F the selection.
@@ -65,30 +66,35 @@ viewer adapter for a new format), the game skills for what each export writes.
   next load; a handle found in no mesh is shown). A handle naming its part (`part`, `MeshSpatialEditable`
   `mesh_vertex_part` / `mesh_polygon_part`) is matched to the meshes of that part only, by the component's
   `meshPartFunction` (the part of an exported mesh): levels of detail share vertex positions (FCE3).
-  Vertex normals (a kind with `normals`: `MeshSpatialEditable.mesh_has_normals`, vertex handles with `normal`): the
-  sidebar section "Normals" (`MeshNormalsPanelComponent`, `mesh-normals-panel/`: the normal of the selected vertices
-  typed in vertex mode, made a unit vector; "Auto normals" of the selected vertices, of the selected polygons'
-  vertices, of all without a selection; endpoints `mesh_normals` / `mesh_auto_normals`, one change each) and a toggle
-  of the edit toolbar drawing them (`SpatialEditController.showNormals`: lines of 6% of the model's size along the
-  normals of the shown vertices, the selected ones orange). The export's normals (OBJ `vn`) light the model.
+  Vertex normals (a kind with `normals`: `MeshSpatialEditable.mesh_has_normals`, shown while its vertex handles have a
+  `normal`, `hasNormals`: NFS6 track compartments have a vertex format without): the sidebar section "Normals"
+  (`MeshNormalsPanelComponent`, `mesh-normals-panel/`: the normal of the selected vertices typed in vertex mode, made
+  a unit vector, in each normal of a vertex with split normals (`normals`); "Auto normals" of the selected vertices,
+  of the selected polygons' vertices, of all without a selection; endpoints `mesh_normals` / `mesh_auto_normals`, one
+  change each) and a toggle of the edit toolbar drawing them (`SpatialEditController.showNormals`: lines of 6% of the
+  model's size along the normals of the shown vertices, one per split normal, the selected ones orange). The export's
+  normals (OBJ `vn`) light the model.
   The selected polygons' properties are the host's (`customSelectionProperties`, content `[editorSelection]`), else
   the selected handle's fields. A format's polygon properties extend `PolygonPropertiesBase`
-  (`polygon-properties/polygon-properties.ts`: the selected polygons' data by their handles' `data_path`, the value
-  they share, a change of all of them as one, the texel sizes of their textures) and are laid out by
+  (`polygon-properties/polygon-properties.ts`: the selected polygons' data by their handles' `data_path`, a polygon
+  without data of its own by its handle's `properties`, the value they share, a change of all of them as one, a
+  change of a bytes field `replaceBytes` (`float32Bytes`), the texel sizes of their textures) and are laid out by
   `PolygonPropertiesPanelComponent` (title, information lines, the format's fields projected in, checkboxes, the
   texture of one polygon with its corners, dragged or typed when they are texture coordinates of the data, rounded
   to `uvDecimals` decimals of a texel, the
   format's `[sections]`, the fields of one polygon); the format component holds only its fields and how a value is
   written. ORIP / ORIX: `OripPolygonPropertiesComponent` (skills `tnfs-pc-formats`, `tnfs-console-formats`), NFS2
-  GEO: `GeoPolygonPropertiesComponent` (skill `nfs2-formats`), FCE3: `FcePolygonPropertiesComponent` (skill
-  `nfs3-nfs4-formats`).
+  GEO: `GeoPolygonPropertiesComponent` (skill `nfs2-formats`), FCE3 / FCE4: `FcePolygonPropertiesComponent` (skill
+  `nfs3-nfs4-formats`), CRP: `CrpPolygonPropertiesComponent` (skill `nfs5-formats`), EAGL:
+  `EaglPolygonPropertiesComponent` (skill `nfs6-pc-formats`).
 
 ## Linked files panel (`common/linked-files/`)
 
 - `LinkedFilesComponent` (`app-linked-files`) shows the linked files of a resource (`library/linked_files.py`: the
   files besides its own one its export or editor reads, endpoints `linked_files` / `pick_linked_file`): per file its
-  label (tooltip: what is read from it, the path, automatic or picked), a select ("Auto: <found>", the other files
-  of `options`, a picked one, "None") and a file / folder dialog opening in the folder of the file read. Nothing is
+  label (tooltip: what is read from it, the path, automatic or picked), a select ("Auto: <found>", "Auto: none" for an
+  optional one, the other files of `options`, a picked one, "None"; a file read and not found counts as missing, an
+  optional one not) and a file / folder dialog opening in the folder of the file read. Nothing is
   shown for a resource without linked files. A pick holds for every resource of the same file, in the backend
   process: preview and GUI export read it. `variant="sidebar"` is a section of a 3D editor's sidebar (the model
   editor puts it first and emits `linkedFilesChange`: each model component exports its model again),

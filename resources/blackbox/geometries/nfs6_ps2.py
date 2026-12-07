@@ -10,7 +10,14 @@ from library.read_blocks import (
 from library.read_blocks.misc.value_validators import Eq
 from library.read_blocks.strings import UTF8Block
 from resources.eac.fields.misc import Point3D
-from resources.blackbox.chunks import ChunkBlock, chunk_rest, chunks_field, records_to_chunk_end
+from resources.blackbox.chunks import (
+    ChunkBlock,
+    chunk_rest,
+    chunks_field,
+    file_label,
+    peek_sub_chunk_text,
+    records_to_chunk_end,
+)
 
 # NFS Hot Pursuit 2 (PS2, Black Box) meshes ("solids"): loader SLUS_203.62 0x1036c8. Vertex data is a VIF code stream
 # for the VU1 microprogram of the game (.vutext, uploaded at VU1 address 0): see `nfs6_ps2_mesh` in
@@ -182,8 +189,13 @@ class Nfs6Ps2MeshLightingMaterials(ChunkBlock):
 
 class Nfs6Ps2Mesh(ChunkBlock):
     block_description = 'Mesh: header, textures, draw groups and VIF data'
+    serializer = 'Nfs6Ps2MeshSerializer'
 
     CHUNK_ID = 0x80034002
+
+    def peek_label(self, ctx):
+        # the name of the header (`Nfs6Ps2MeshHeader`, aligned to 16 bytes: after 8 bytes, the id and the version)
+        return peek_sub_chunk_text(ctx, [0x00034003], 16, 24, alignment=0x10)
 
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field(
@@ -200,8 +212,13 @@ class Nfs6Ps2Mesh(ChunkBlock):
 
 class Nfs6Ps2SolidPack(ChunkBlock):
     block_description = 'Mesh pack (Black Box "solid list"): a header and meshes, found by their mesh id'
+    serializer = 'Nfs6Ps2SolidPackSerializer'
 
     CHUNK_ID = 0x80034000
+
+    def peek_label(self, ctx):
+        # the file of the header's path: "eLabInGame"
+        return file_label(peek_sub_chunk_text(ctx, [0x00034001]))
 
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field([Nfs6Ps2SolidPackHeader(), Nfs6Ps2Mesh()], 'Header and meshes')

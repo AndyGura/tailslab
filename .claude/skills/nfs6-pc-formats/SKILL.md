@@ -1,9 +1,9 @@
 ---
 name: nfs6-pc-formats
-description: "Use when working on NFS Hot Pursuit 2 (NFS6) PC files: the sky (`persist.viv`: `skyg.o` + `sky.fsh`), EAGL car models (`car.viv` `car.o`: shaders, `lighting.json`, `skins.json`, `Nfs6CarMeshController`), the typed car INI files (`car.ini`, `vehicle.ini`..., `IniFile`) and the `cartable.viv` engine audio tables. Verified in NFSHP2.exe. The PlayStation 2 game is in blackbox-formats."
+description: "Use when working on NFS Hot Pursuit 2 (NFS6) PC files: the sky (`persist.viv`: `skyg.o` + `sky.fsh`), EAGL car models (`car.viv` `car.o`: shaders, `lighting.json`, `skins.json`, `Nfs6CarMeshController`), EAGL actor models (`actors/<actor>/Model<m>/model.o`, `Tex<t>.fsh` of the `.adf`), the model editor's EAGL vertex / triangle / normal editing, the typed car INI files (`car.ini`, `vehicle.ini`..., `IniFile`) and the `cartable.viv` engine audio tables. Verified in NFSHP2.exe. The PlayStation 2 game is in blackbox-formats."
 ---
 
-# NFS Hot Pursuit 2 (PC): sky, EAGL cars, car INI files
+# NFS Hot Pursuit 2 (PC): sky, EAGL models, car INI files
 
 > Keep this file in sync with the codebase: if something here is wrong, stale, or missing, fix it
 > as part of your change. Describe only the current state, dry and reference-like — never
@@ -64,6 +64,28 @@ vertex colours), `eac-images-and-audio`.
   gives the skins' folder for a GLB (embedded textures); `speed` can be set every frame, negative in reverse. nfs-web
   (`Nfs6CarModel`) uses it with the location `lighting.json` picks and its environment map, and reads the mesh names,
   properties and JSON files: keep them stable.
+
+## NFS Hot Pursuit 2 PC actors and the editing of EAGL models (`resources/eac/geometries/nfs6.py`)
+
+- Actors `actors/<actor>/Model<m>/model.o` (people, animals, the cop and perp figures, the drivers, `Tr00`..`Tr11`,
+  `EventTree2`; skinned, `EASTexture_Skin`, with `animbank.o` next to the model folder, not read): NFSHP2.exe 0x401000
+  reads the actor's definition `actors/ActorDef/<name>.adf` (`[actor]`: `actorName`, `modelNumber`, `textureNumber`)
+  and the textures `Tex<textureNumber>.fsh` next to the model (the car drivers: `Model1`, `Tex1.fsh`, 0x42e490).
+  `nfs6_actor_texture_archive_name` (`serializers/geometries.py`): of the first definition by file name naming the
+  actor and model, `Tex1.fsh` without one; the linked file `NFS6_MODEL_TEXTURES` offers the other `Tex*.fsh`. The
+  export of a model which is no car writes the normals of a vertex format with them (actors: OBJ `vn`).
+- Model editor (`EaglModelBlockUiComponent`, every EAGL model: cars, actors, track compartments, sky; the car controls
+  and LOD filter for a car only): `EaglMeshSpatialEditable` (`_EaglMeshLayout`, read once per loaded model; positions,
+  normals and texture coordinates read from the bytes each time). A vertex is a place of a mesh (render method): its
+  vertex records there (texture seams, hard edges, the two sides of a double-sided face) move together; the records
+  are grouped by the normal they have when read (split normals: a group per flat face and side, a smooth surface's
+  records one group); "Auto normals" per group, each triangle's side the one its corners' normals face (the Dog
+  actor's strips wind both ways: 36 of its 216 triangles). Triangles: the strips' ones, corners in the export's order
+  (a car's reversed); parts: the mesh index of the exported names (`mesh_<i>_<texture>`, a car's
+  `<lod>_<i>_<geometry>`); texture coordinates: the main texture's UV set. Export space: a car (x, -z, y), the other
+  models (x, z, y) of the game's axes. Every change is a `BytesAt` of `sections_data` (the `.data` section).
+  `EaglPolygonPropertiesComponent` (`eagl-polygon-properties/`): the meshes of the selected triangles (one shader and
+  texture each), the UVs of one triangle in texels (a byte change of its records' floats, `float32Bytes`).
 
 ## NFS Hot Pursuit 2 PC car specs (`Cars/<car>/*.ini`, `Cars/*.ini`, `Cars/cartable.viv`)
 

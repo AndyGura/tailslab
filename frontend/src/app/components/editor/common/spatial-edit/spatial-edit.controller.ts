@@ -21,7 +21,7 @@ import {
   Vector3,
 } from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { SpatialEditKind, SpatialHandle } from './spatial-edit.types';
+import { handleNormals, SpatialEditKind, SpatialHandle } from './spatial-edit.types';
 import { VIEW_MODE_IGNORE } from '../model-editor/view-mode-toolbar/view-mode.controller';
 
 export type GizmoMode = 'translate' | 'rotate';
@@ -646,9 +646,9 @@ export class SpatialEditController {
     const lines = (handles: SpatialHandle[]) => {
       const positions: number[] = [];
       for (const handle of handles) {
-        if (handle.normal) {
+        for (const normal of handleNormals(handle)) {
           const start = this.previewPositions?.get(handle.id) ?? handlePosition(handle);
-          const end = new Vector3().fromArray(handle.normal).multiplyScalar(this.normalLength).add(start);
+          const end = new Vector3().fromArray(normal).multiplyScalar(this.normalLength).add(start);
           positions.push(...start.toArray(), ...end.toArray());
         }
       }

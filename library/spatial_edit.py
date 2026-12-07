@@ -13,12 +13,14 @@ it changes (often several: offsets of the next vertices, the props of a moved ro
 returns them without changing the data. `apply_spatial_moves` applies the moves of the selected handles as one
 undoable change and reads the handles back from the data, so the GUI gets the transform the file can hold (fixed point precision, clamped ranges, a prop
 re-anchored to another road point) instead of the one it asked for. A model storing vertex normals has them edited the
-same way (`apply_mesh_normals`, `MeshSpatialEditable.mesh_auto_normals`).
+same way (`apply_mesh_normals`, `MeshSpatialEditable.mesh_auto_normals`). A model keeping its vertices in raw bytes
+(EAGL models: one bytes field) returns `BytesAt` values, which become 'binary_delta' changes of that field.
 """
 
 import math
 import time
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 from library.utils.id import join_id
 
@@ -48,14 +50,31 @@ SpatialEditKind = Dict[str, Any]
 #     'match': {'object_index': 12},  # (optional) properties of the exported dummy drawing it
 #     'part': '3',                    # (optional) the part of the model it belongs to (`MeshSpatialEditable`)
 #     'normal': [x, y, z],            # (optional) a vertex's normal, export space (`mesh_has_normals`)
+#     'normals': [[x, y, z], ...],    # (optional) a vertex with split normals: those of its corner groups
+#                                     # (`mesh_vertex_split_normals`), `normal` is the first
 #     # a handle of a `polygons_of` kind:
 #     'corners': [[x, y, z], ...],    # export space, in the order of the drawn (front, counter-clockwise) side
 #     'vertices': ['3', '7', '8'],    # ids of the handles of its corners, of the `polygons_of` kind
 #     'two_sided': False,             # drawn from both sides
 #     'uvs': [{'path': ..., 'shared': False}, ...],  # (optional) per corner: the data path of its texture coordinate
 #                                     # ({'u', 'v'}), whether other polygons' corners use it (`mesh_polygon_uvs`)
+#     'properties': {...},            # (optional) values of a polygon without data of its own, for the format's
+#                                     # polygon properties (`mesh_polygon_properties`)
 # }
 SpatialHandle = Dict[str, Any]
+
+# A vector, export space
+Vector = List[float]
+
+
+@dataclass(frozen=True)
+class BytesAt:
+    """A new value of a model keeping its vertices in raw bytes (`spatial_move`, `mesh_vertex_values`,
+    `mesh_normal_values`; keyed by the path of the bytes field, several of one field a list): the bytes `data` from
+    `offset` on, the rest of the field kept. Each is a 'binary_delta' change"""
+
+    offset: int
+    data: bytes
 
 
 class SpatialEditable:
@@ -145,42 +164,46 @@ class MeshSpatialEditable(SpatialEditable):
 
     def mesh_normal_values(self, read_data, index: int, normal: List[float]) -> Dict[str, Any]:
         """With `mesh_has_normals`: new values of the data (paths relative to the block) of the normal of vertex
-        `index` set to the export space unit vector `normal`, as the file holds them (`stored_value`)"""
+        `index` set to the export space unit vector `normal` (every normal of a vertex with split normals), as the
+        file holds them (`stored_value`)"""
         raise NotImplementedError
 
-    def mesh_auto_normals(self, read_data, vertices: Optional[Iterable[int]] = None) -> Dict[int, List[float]]:
+    def mesh_vertex_split_normals(self, read_data) -> Optional[List[Optional[List[Vector]]]]:
+        """With `mesh_has_normals`, for a model whose vertices keep a normal per group of their corners (split normals:
+        a record per hard edge, per side of a double-sided face): per vertex the normals of its groups, None for a
+        vertex with one group (its `mesh_vertex_normals`). None: every vertex has one normal"""
+        return None
+
+    def mesh_split_normal_values(self, read_data, index: int, normals: List[Optional[Vector]]) -> Dict[str, Any]:
+        """New values of the data of the normals of vertex `index`'s corner groups (`mesh_vertex_split_normals`) set to
+        the export space unit vectors `normals` (None: unchanged), as `mesh_normal_values`"""
+        return self.mesh_normal_values(read_data, index, next(n for n in normals if n is not None))
+
+    def mesh_auto_normals(
+        self, read_data, vertices: Optional[Iterable[int]] = None
+    ) -> Dict[int, Union[Vector, List[Optional[Vector]]]]:
         """Normals of `vertices` (every vertex of a polygon when None) from the polygons: the mean of the unit normals of
         the drawn sides of the polygons using the vertex (Newell's normal of their corners), export space. Of the
         averages of the polygons' normals (unweighted, by area, by corner angle; also over the vertices at the same
         place) it is the one closest to the normals of the game files (NFS3 FCE: half of the vertices within 2.5
         degrees, a third within 0.8; none of them gives the files' normals exactly). A vertex of no polygon, or of
-        degenerate ones only, is left out"""
+        degenerate ones only, is left out. A model with split normals returns per vertex the normals of its corner
+        groups (None: a group of no polygon)"""
         positions = self.mesh_vertices(read_data)
         wanted = None if vertices is None else set(vertices)
         sums: Dict[int, List[float]] = {}
         for polygon in self.mesh_polygons(read_data):
-            if polygon is None:
-                continue
-            corners = [positions[v] for v in polygon['vertices']]
-            normal = [0.0, 0.0, 0.0]
-            for k, a in enumerate(corners):
-                b = corners[(k + 1) % len(corners)]
-                normal[0] += (a[1] - b[1]) * (a[2] + b[2])
-                normal[1] += (a[2] - b[2]) * (a[0] + b[0])
-                normal[2] += (a[0] - b[0]) * (a[1] + b[1])
-            length = math.sqrt(sum(c * c for c in normal))
-            if length < 1e-12:
+            normal = polygon_unit_normal([positions[v] for v in polygon['vertices']]) if polygon else None
+            if normal is None:
                 continue
             for v in polygon['vertices']:
                 if wanted is None or v in wanted:
-                    total = sums.setdefault(v, [0.0, 0.0, 0.0])
-                    for axis in range(3):
-                        total[axis] += normal[axis] / length
+                    add_vector(sums.setdefault(v, [0.0, 0.0, 0.0]), normal)
         normals = {}
         for v, total in sums.items():
-            length = math.sqrt(sum(c * c for c in total))
-            if length > 1e-9:
-                normals[v] = [c / length for c in total]
+            normal = unit_vector(total)
+            if normal is not None:
+                normals[v] = normal
         return normals
 
     def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
@@ -207,11 +230,23 @@ class MeshSpatialEditable(SpatialEditable):
     def mesh_polygon_uvs(self, read_data, index: int) -> Optional[List[Optional[Dict[str, Any]]]]:
         """For a model whose corners take their texture coordinates from items of their own (an index into a table of
         them): per corner {'path': the data path of its texture coordinate (a {'u', 'v'} item), 'shared': whether
-        other polygons' corners use it too}, None for a corner without one; None: the GUI component finds them"""
+        other polygons' corners use it too}, None for a corner without one; None: the GUI component finds them. A model
+        keeping its vertices in raw bytes gives {'bytes_path': the path of the bytes field, 'offset': where the
+        coordinate's two little-endian floats are in it, 'u', 'v': their values, 'shared'}"""
+        return None
+
+    def mesh_polygon_properties(self, read_data, index: int) -> Optional[Dict[str, Any]]:
+        """Values of a polygon which has no data of its own (no `mesh_polygon_data_path`: a triangle of a strip), shown
+        by the format's polygon properties; None: none"""
         return None
 
     def _vertex_handle(
-        self, read_data, index: int, position: List[float], normals: Optional[List] = None
+        self,
+        read_data,
+        index: int,
+        position: List[float],
+        normals: Optional[List] = None,
+        split_normals: Optional[List] = None,
     ) -> SpatialHandle:
         handle = {
             'id': str(index),
@@ -224,10 +259,16 @@ class MeshSpatialEditable(SpatialEditable):
         }
         if normals is not None:
             handle['normal'] = normals[index]
+            split = split_normals[index] if split_normals is not None else None
+            if split is not None:
+                handle['normals'] = split
         return handle
 
-    def _normals(self, read_data) -> Optional[List]:
-        return self.mesh_vertex_normals(read_data) if self.mesh_has_normals else None
+    def _normals(self, read_data) -> Tuple[Optional[List], Optional[List]]:
+        """The normals of the vertices and their split normals (None: none)"""
+        if not self.mesh_has_normals:
+            return None, None
+        return self.mesh_vertex_normals(read_data), self.mesh_vertex_split_normals(read_data)
 
     def _polygon_handle(self, read_data, index: int, polygon: Dict[str, Any], vertices) -> SpatialHandle:
         corners = [vertices[v] for v in polygon['vertices']]
@@ -246,6 +287,9 @@ class MeshSpatialEditable(SpatialEditable):
         uvs = self.mesh_polygon_uvs(read_data, index)
         if uvs is not None:
             handle['uvs'] = uvs
+        properties = self.mesh_polygon_properties(read_data, index)
+        if properties is not None:
+            handle['properties'] = properties
         return handle
 
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
@@ -253,8 +297,12 @@ class MeshSpatialEditable(SpatialEditable):
             return []
         vertices = self.mesh_vertices(read_data)
         if kind == 'vertex':
-            normals = self._normals(read_data)
-            return [self._vertex_handle(read_data, i, p, normals) for i, p in enumerate(vertices) if p is not None]
+            normals, split_normals = self._normals(read_data)
+            return [
+                self._vertex_handle(read_data, i, p, normals, split_normals)
+                for i, p in enumerate(vertices)
+                if p is not None
+            ]
         if kind == 'polygon':
             return [
                 self._polygon_handle(read_data, i, polygon, vertices)
@@ -267,7 +315,7 @@ class MeshSpatialEditable(SpatialEditable):
         index = int(handle_id)
         vertices = self.mesh_vertices(read_data)
         if kind == 'vertex':
-            return self._vertex_handle(read_data, index, vertices[index], self._normals(read_data))
+            return self._vertex_handle(read_data, index, vertices[index], *self._normals(read_data))
         if kind == 'polygon':
             return self._polygon_handle(read_data, index, self.mesh_polygons(read_data)[index], vertices)
         raise ValueError(f'Unknown spatial edit kind {kind}')
@@ -279,6 +327,30 @@ class MeshSpatialEditable(SpatialEditable):
         if kind != 'vertex':
             raise ValueError(f'{kind} handles are moved by their vertices')
         return self.mesh_vertex_values(read_data, int(handle_id), position)
+
+
+def polygon_unit_normal(corners: List[Vector]) -> Optional[Vector]:
+    """The unit normal of the side of a polygon its corners are counter-clockwise on (Newell's normal), None for a
+    degenerate one"""
+    normal = [0.0, 0.0, 0.0]
+    for k, a in enumerate(corners):
+        b = corners[(k + 1) % len(corners)]
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2])
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0])
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1])
+    length = math.sqrt(sum(c * c for c in normal))
+    return [c / length for c in normal] if length >= 1e-12 else None
+
+
+def add_vector(total: Vector, vector: Vector):
+    for axis in range(3):
+        total[axis] += vector[axis]
+
+
+def unit_vector(vector: Vector) -> Optional[Vector]:
+    """`vector` scaled to length 1, None for a zero one"""
+    length = math.sqrt(sum(float(c) ** 2 for c in vector))
+    return [float(c) / length for c in vector] if length > 1e-9 else None
 
 
 def _get_path(data, path: str):
@@ -303,17 +375,26 @@ def apply_spatial_moves(
 
 
 def apply_mesh_normals(
-    resource_id: str, block: MeshSpatialEditable, read_data, normals: Dict[int, List[float]]
+    resource_id: str,
+    block: MeshSpatialEditable,
+    read_data,
+    normals: Dict[int, Union[Vector, List[Optional[Vector]]]],
 ) -> Tuple[List[Dict[str, Any]], List[SpatialHandle]]:
-    """Sets the normals of vertices (vertex index -> export space vector, made a unit vector; a zero one is left out) as
-    one change, as `apply_spatial_moves`: the 'set' changes and the vertex handles read back, in the order of
-    `normals`"""
+    """Sets the normals of vertices (vertex index -> export space vector, or the vectors of its corner groups for a
+    vertex with split normals (None: unchanged); made unit vectors, a zero one is left out) as one change, as
+    `apply_spatial_moves`: the changes and the vertex handles read back, in the order of `normals`"""
     changes = _ValueChanges(resource_id, read_data)
     indices = []
     for index, normal in normals.items():
-        length = math.sqrt(sum(float(c) ** 2 for c in normal))
-        if length > 1e-9:
-            changes.apply(block.mesh_normal_values(read_data, index, [float(c) / length for c in normal]))
+        if normal and (normal[0] is None or isinstance(normal[0], (list, tuple))):
+            split = [unit_vector(n) if n is not None else None for n in normal]
+            if any(n is not None for n in split):
+                changes.apply(block.mesh_split_normal_values(read_data, index, split))
+                indices.append(index)
+            continue
+        unit = unit_vector(normal)
+        if unit is not None:
+            changes.apply(block.mesh_normal_values(read_data, index, unit))
             indices.append(index)
     return changes.list(), [block.spatial_handle(read_data, 'vertex', str(index)) for index in indices]
 
@@ -321,13 +402,14 @@ def apply_mesh_normals(
 class _ValueChanges:
     """New values applied to the data one after another as one change: a value changed several times gets one 'set'
     change, from its first old value to its last new one (ids like the GUI builds them, old values included, for
-    undo)"""
+    undo). `BytesAt` values change their bytes field in place (made a bytearray) and get a 'binary_delta' change each
+    (one per field and range)"""
 
     def __init__(self, resource_id: str, read_data):
         self.resource_id = resource_id
         self.read_data = read_data
         self.timestamp = int(time.time() * 1000)
-        self.changes: Dict[str, Dict[str, Any]] = {}
+        self.changes: Dict[Any, Dict[str, Any]] = {}
 
     def apply(self, new_values: Dict[str, Any]):
         import copy
@@ -336,10 +418,13 @@ class _ValueChanges:
             parent_path, _, key = path.rpartition('/')
             parent = _get_path(self.read_data, parent_path) if parent_path else self.read_data
             index = int(key) if isinstance(parent, list) else key
+            change_id = join_id(self.resource_id, *path.split('/'))
+            if _is_bytes_value(new_value):
+                self._apply_bytes(parent, index, change_id, _as_list(new_value))
+                continue
             old_value = parent[index]
             if old_value == new_value:
                 continue
-            change_id = join_id(self.resource_id, *path.split('/'))
             if change_id not in self.changes:
                 self.changes[change_id] = {
                     'id': change_id,
@@ -350,8 +435,40 @@ class _ValueChanges:
             self.changes[change_id]['newValue'] = copy.deepcopy(new_value)
             parent[index] = new_value
 
+    def _apply_bytes(self, parent, index, change_id: str, patches: List[BytesAt]):
+        if not isinstance(parent[index], bytearray):
+            parent[index] = bytearray(parent[index])
+        field = parent[index]
+        for patch in patches:
+            end = patch.offset + len(patch.data)
+            key = (change_id, patch.offset, len(patch.data))
+            if key not in self.changes:
+                self.changes[key] = {
+                    'id': change_id,
+                    'timestamp': self.timestamp,
+                    'op': 'binary_delta',
+                    'index': patch.offset,
+                    'oldPart': list(field[patch.offset : end]),
+                }
+            self.changes[key]['newPart'] = list(patch.data)
+            field[patch.offset : end] = patch.data
+
     def list(self) -> List[Dict[str, Any]]:
-        return [c for c in self.changes.values() if c['oldValue'] != c['newValue']]
+        return [
+            c
+            for c in self.changes.values()
+            if (c['oldValue'] != c['newValue'] if c['op'] == 'set' else c['oldPart'] != c['newPart'])
+        ]
+
+
+def _is_bytes_value(value) -> bool:
+    return isinstance(value, BytesAt) or (
+        isinstance(value, list) and bool(value) and all(isinstance(x, BytesAt) for x in value)
+    )
+
+
+def _as_list(value) -> list:
+    return value if isinstance(value, list) else [value]
 
 
 def apply_spatial_move(

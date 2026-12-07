@@ -3,7 +3,7 @@ import { UpperCasePipe } from '@angular/common';
 import { MatIcon } from '@angular/material/icon';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MainService } from '../../../../../services/main.service';
-import { SpatialHandle } from '../../spatial-edit/spatial-edit.types';
+import { handleNormals, MeshNormalRequest, SpatialHandle } from '../../spatial-edit/spatial-edit.types';
 
 // decimals of the normal components shown
 const DECIMALS = 4;
@@ -12,9 +12,10 @@ const rounded = (value: number): number => Math.round(value * 10 ** DECIMALS) / 
 
 /**
  * The model editor's section of vertex normals (an edit kind with `normals`, `MeshSpatialEditable.mesh_has_normals`):
- * the normal of the selected vertices typed (made a unit vector by the backend), the normals recalculated from the
- * polygons (`mesh_auto_normals`) of the selected vertices (of the selected polygons' vertices), of all without a
- * selection. Each is one undoable change; the handles and the model are loaded again after it
+ * the normal of the selected vertices typed (made a unit vector by the backend; a vertex with split normals has the
+ * component changed in each of them), the normals recalculated from the polygons (`mesh_auto_normals`) of the selected
+ * vertices (of the selected polygons' vertices), of all without a selection. Each is one undoable change; the handles
+ * and the model are loaded again after it
  */
 @Component({
   selector: 'app-mesh-normals-panel',
@@ -36,9 +37,9 @@ export class MeshNormalsPanelComponent {
   private readonly mainService = inject(MainService);
   private readonly cdr = inject(ChangeDetectorRef);
 
-  // each component the selected vertices share, null where they differ
+  // each component the selected vertices' normals share, null where they differ
   get normal(): (number | null)[] {
-    const normals = this.selection.map(h => h.normal).filter((n): n is [number, number, number] => !!n);
+    const normals = this.selection.flatMap(handleNormals);
     return [0, 1, 2].map(i => {
       const values = normals.map(n => rounded(n[i]));
       return values.length && values.every(v => v === values[0]) ? values[0] : null;
@@ -51,13 +52,14 @@ export class MeshNormalsPanelComponent {
     if (!this.resourceId || this.disabled || Number.isNaN(value) || rounded(value) === this.normal[axis]) {
       return;
     }
-    const normals = this.selection
-      .filter(h => !!h.normal)
-      .map(h => {
-        const normal = [...h.normal!] as [number, number, number];
-        normal[axis] = value;
-        return { id: h.id, normal };
-      });
+    const set = (normal: [number, number, number]): [number, number, number] => {
+      const changed = [...normal] as [number, number, number];
+      changed[axis] = value;
+      return changed;
+    };
+    const normals: MeshNormalRequest[] = this.selection
+      .filter(h => handleNormals(h).length)
+      .map(h => (h.normals ? { id: h.id, normals: h.normals.map(set) } : { id: h.id, normal: set(h.normal!) }));
     await this.run(() => this.mainService.api.meshNormals(this.resourceId!, normals));
   }
 

@@ -27,6 +27,7 @@ from .bitmaps import (
     ShpiTextSerializer,
     NfsuTexturePackSerializer,
     Nfs6Ps2TexturePackSerializer,
+    PackTextureSerializer,
 )
 from .fonts import FfnFontSerializer
 from .geometries import (
@@ -39,6 +40,9 @@ from .geometries import (
     Fce4GeometrySerializer,
     EaglModelSerializer,
     Nfs6Ps2CarSerializer,
+    Nfs6Ps2ModelBundleSerializer,
+    Nfs6Ps2MeshSerializer,
+    Nfs6Ps2SolidPackSerializer,
     TnfsSaturnOrixGeometrySerializer,
     NfsuBinGeometrySerializer,
 )

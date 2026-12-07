@@ -47,6 +47,7 @@ import { parseColorInputValue } from '../../../../utils/parse-color-input-value'
 import { isWholeFileId } from '../../../../utils/join-id';
 import { Editor3dShellComponent, Editor3dView } from './editor-3d-shell/editor-3d-shell.component';
 import { EditorControlGroup, ViewFilterOpts } from './model-editor.types';
+import { PreviewControlValues } from './preview-control-values';
 import { ModelVisibility } from './model-visibility';
 import { SelectionOrbit } from '../spatial-edit/selection-orbit';
 import { SpatialEditController, SpatialEditHost } from '../spatial-edit/spatial-edit.controller';
@@ -124,7 +125,7 @@ const setupMaterialAlphaMode = (m: Material, alphaMode: string | undefined) => {
  * select, move and turn handles with `SpatialEditController`, each move one undoable change. The "Data" view shows the
  * block's fields. The selected polygons' properties are the host's (`customSelectionProperties`, projected as
  * `[editorSelection]`), else the fields of the selected handle. Loading the same model again (after an edit) keeps the
- * camera and what is shown.
+ * camera, what is shown and the values set in the preview controls (given to the controls the host builds again).
  */
 @Component({
   selector: 'app-model-editor',
@@ -181,7 +182,18 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     this.cdr.markForCheck();
   }
 
-  @Input() customControls: EditorControlGroup[] = [];
+  // set again by the host for each load: the values set in them before are given again for the same model
+  @Input()
+  set customControls(groups: EditorControlGroup[]) {
+    this._customControls = groups;
+    if (this.controlValues.restore(groups)) {
+      this.refreshEditVisibility();
+    }
+  }
+
+  get customControls(): EditorControlGroup[] {
+    return this._customControls;
+  }
 
   // the part of the model an exported mesh belongs to, as the handles name theirs (`SpatialHandle.part`): a handle is
   // matched to the meshes of its part only, not to other parts' vertices at the same place (levels of detail)
@@ -226,6 +238,9 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   spatialEdit: SpatialEditController | null = null;
   selection: SpatialHandle[] = [];
   polygonSelection: SpatialHandle[] = [];
+  // the vertices of the active kind have normals (a kind with `normals` whose model has any: NFS6's track compartments
+  // have a vertex format without)
+  hasNormals = false;
   // the data of the selected handle, without custom selection properties
   selectionDetail: Resource | null = null;
   readonly modeKeys = ['Tab', ...MODE_KEYS];
@@ -244,6 +259,9 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   private animationTimer: any = null;
   // the OBJ shown: the same one loaded again keeps the camera and the visibility
   private loadedObjPath: string | null = null;
+  private _customControls: EditorControlGroup[] = [];
+  // the values set in the preview controls of the model shown
+  private readonly controlValues = new PreviewControlValues();
   private loadToken = 0;
   // the centre and size of the model (its shown meshes), where the camera turns around without a selection
   private modelCentre = new Vector3();
@@ -357,6 +375,9 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     const [objPath, mtlPath] = paths;
     const sameModel = objPath === this.loadedObjPath;
+    if (!sameModel) {
+      this.controlValues.clear();
+    }
     this.loading = true;
     this.cdr.markForCheck();
     try {
@@ -613,8 +634,7 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     if (!color) return;
     // remove alpha
     color = color >>> 8;
-    control.value = color;
-    control.change(control.value);
+    this.controlChanged(control, color);
   }
 
   // A preview control set: it may show other meshes (a car controller's level of detail, parts, style), whose handles
@@ -622,6 +642,7 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   controlChanged(control: { value: any; change: (value: any) => void }, value: any) {
     control.value = value;
     control.change(value);
+    this.controlValues.set(this._customControls, control, value);
     this.refreshEditVisibility();
   }
 
@@ -726,6 +747,7 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     this.spatialEdit.setHandles(handles);
     this.spatialEdit.setPolygons(polygons);
+    this.hasNormals = !!kind.normals && handles.some(h => !!h.normal);
     this.updateSelectionDetail();
     this.cdr.markForCheck();
   }

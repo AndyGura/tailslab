@@ -2135,6 +2135,61 @@ class TestFce4GeometrySerializer(unittest.TestCase):
             self.assertIn('o hp_0_HB__car100\n', f.read())
 
 
+NFS6_ACTOR_SAMPLE_DIR = 'test/samples/nfs6_actors/actors'
+
+
+class TestNfs6ActorSerializer(unittest.TestCase):
+    def test_actor_model(self):
+        from library import require_resource
+        from library.utils.id import path_to_name
+        from serializers import get_serializer
+
+        (model_id, block, data), _ = require_resource(
+            path_to_name(os.path.join(NFS6_ACTOR_SAMPLE_DIR, 'Camera', 'Model1', 'model.o'))
+        )
+        serializer = get_serializer(block, data)
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as out:
+            serializer.serialize(data, out, id=model_id, block=block)
+            # the texture of A1_Cam1.adf: Tex1.fsh
+            self.assertTrue(os.path.exists(os.path.join(out, 'textures', '0000.png')))
+            with open(os.path.join(out, 'geometry.obj')) as f:
+                obj = f.read()
+        self.assertEqual(re.findall(r'^o (.*)$', obj, re.MULTILINE), ['mesh_0_0000'])
+        # the game's normals
+        self.assertEqual(len(re.findall(r'^vn ', obj, re.MULTILINE)), 184)
+
+    def test_actor_texture_file_of_its_definition(self):
+        from library.utils.id import path_to_name
+        from serializers.geometries import NFS6_MODEL_TEXTURES, nfs6_actor_texture_archive_name
+
+        with tempfile.TemporaryDirectory() as root:
+            model_dir = os.path.join(root, 'actors', 'Cop', 'Model2')
+            os.makedirs(model_dir)
+            os.makedirs(os.path.join(root, 'actors', 'ActorDef'))
+            model = os.path.join(model_dir, 'model.o')
+            shutil.copy(os.path.join(NFS6_ACTOR_SAMPLE_DIR, 'Camera', 'Model1', 'model.o'), model)
+            for name in ['Tex1.fsh', 'Tex3.fsh']:
+                shutil.copy(os.path.join(NFS6_ACTOR_SAMPLE_DIR, 'Camera', 'Model1', 'Tex1.fsh'), model_dir + '/' + name)
+            # without a definition: Tex1.fsh, as the game's drivers
+            self.assertEqual(nfs6_actor_texture_archive_name(model), 'Tex1.fsh')
+            for name, actor, model_number, texture in [
+                ('A.adf', 'Cop', 1, 4),
+                ('B.adf', 'cop', 2, 3),
+                ('C.adf', 'Cop', 2, 1),
+            ]:
+                with open(os.path.join(root, 'actors', 'ActorDef', name), 'w') as f:
+                    f.write(
+                        f'[actor]\r\nactorName={actor}\r\nmodelNumber={model_number}\r\ntextureNumber={texture}\r\n'
+                    )
+            # the first definition of this actor and model
+            self.assertEqual(nfs6_actor_texture_archive_name(model), 'Tex3.fsh')
+            self.assertEqual(NFS6_MODEL_TEXTURES.path(path_to_name(model)), os.path.join(model_dir, 'Tex3.fsh'))
+        self.assertIsNone(nfs6_actor_texture_archive_name('tracks/Alpine/level00/levelG.o'))
+
+
 NFS6_CAR_SAMPLE_DIR = 'test/samples/claude_tmp/nfs6_car'
 
 

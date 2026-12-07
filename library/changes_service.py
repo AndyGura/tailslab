@@ -6,6 +6,16 @@ from library.utils.logging_setup import R
 from serializers.misc.json_utils import convert_bytes
 
 
+def _replace_bytes(parent, key, index: int, old_part, new_part):
+    """`old_part` at `index` of the bytes value `parent[key]` replaced by `new_part`: in place in a bytearray (the
+    spatial edits of a model keeping its vertices in raw bytes make one, `library/spatial_edit.py`)"""
+    value = parent[key]
+    if isinstance(value, bytearray):
+        value[index : index + len(old_part)] = bytes(new_part)
+    else:
+        parent[key] = value[:index] + bytes(new_part) + value[index + len(old_part) :]
+
+
 class ChangeExecutor:
     @classmethod
     def apply_change(cls, change):
@@ -42,11 +52,7 @@ class ChangeExecutor:
             print(
                 f'✏️ {split_id(parent_id)[1]}/{id} binary delta at {change["index"]}: {R.repr(change["oldPart"])} -> {R.repr(change["newPart"])}'
             )
-            parent_resource[id] = (
-                parent_resource[id][: change['index']]
-                + bytes(change['newPart'])
-                + parent_resource[id][change['index'] + len(change['oldPart']) :]
-            )
+            _replace_bytes(parent_resource, id, change['index'], change['oldPart'], change['newPart'])
         else:
             raise Exception(f'Unsupported operation: {change["op"]}')
 
@@ -87,11 +93,7 @@ class ChangeExecutor:
             print(
                 f'✏️ {split_id(parent_id)[1]}/{id} binary delta at {change["index"]}: {R.repr(change["newPart"])} -> {R.repr(change["oldPart"])}'
             )
-            parent_resource[id] = (
-                parent_resource[id][: change['index']]
-                + bytes(change['oldPart'])
-                + parent_resource[id][change['index'] + len(change['newPart']) :]
-            )
+            _replace_bytes(parent_resource, id, change['index'], change['newPart'], change['oldPart'])
         else:
             raise Exception(f'Unsupported operation: {change["op"]}')
 

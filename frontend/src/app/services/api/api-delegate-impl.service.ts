@@ -17,6 +17,7 @@ import {
   GeneralConfig,
   LinkedFile,
   NewFileFormats,
+  PackTextureEntry,
 } from './api-types';
 import { findNestedObjects } from '../../utils/find-nested-object';
 
@@ -177,6 +178,10 @@ export class ApiDelegateImplService {
     imageId: string,
   ): Promise<{ images: number; color_models: { [model: string]: number }; with_mipmaps: number }> {
     return this.wrapCall('archive_image_stats', imageId);
+  }
+
+  public async texturePackTextures(packId: string): Promise<PackTextureEntry[]> {
+    return this.wrapCall('texture_pack_textures', packId);
   }
 
   public async getTrailingOptionalFieldData(id: string): Promise<any> {

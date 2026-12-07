@@ -47,13 +47,16 @@ How to work on an item:
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`)
   - [x] NFS5: showroom model `FEData/Models/dealer2a.crp` — `./test.sh nfs5 prop`
 - [ ] `EaglModelBlockUiComponent` (`eac/eagl-model.block-ui`)
-  - [ ] NFS HP2 PC: actor models `actors/*/Model1/model.o` — `./test.sh nfs6 prop`
+  - [x] NFS HP2 PC: actor models `actors/*/Model1/model.o` — `./test.sh nfs6 prop`
+- [ ] `Nfs6Ps2MeshBlockUiComponent` (`blackbox/nfs6-ps2-mesh.block-ui`)
+  - [ ] NFS HP2 PS2: the meshes of `ZZDATA/GLOBAL/INGAMEB.BUN` (race props, drivers; the bundle and its mesh packs open
+    as archives of their chunks) — `./test.sh nfs6_ps2 prop`. A viewer of one mesh; no edit modes yet: the vertices are
+    floats in the VIF packets (`nfs6_ps2_mesh`), the edits would be `BytesAt` changes of the VIF data as the EAGL
+    models'
 - [ ] `NfsuBinGeometryBlockUiComponent` (`blackbox/nfsu-bin-geometry.block-ui`)
   - [ ] NFSU: geometry pack `Global/INGAMEB.BUN` — `./test.sh nfsu prop`
   - [ ] NFSU2: geometry pack `GLOBAL/InGameCommon.bun` — `./test.sh nfsu2 prop`
   - [ ] NFSMW: geometry chunk of the chunk bundle `GLOBAL/InGameA.bun` — `./test.sh nfsmw prop`
-
-NFS HP2 PS2 props (`ZZDATA/GLOBAL/INGAMEB.BUN`) have no 3D editor: the file opens as a generic chunk bundle.
 
 ## Cars
 
@@ -78,7 +81,9 @@ NFS HP2 PS2 props (`ZZDATA/GLOBAL/INGAMEB.BUN`) have no 3D editor: the file open
     after the first have no normals of their own: the export gives them the first frame's) and no damaged copy (a moved
     vertex keeps its damage offset); check moves of the pivoted articles (wheels, doors) in the car's controls
 - [ ] `EaglModelBlockUiComponent` (`eac/eagl-model.block-ui`)
-  - [ ] NFS HP2 PC: `car.o` of a `car.viv` — `./test.sh nfs6 car`
+  - [ ] NFS HP2 PC: `car.o` of a `car.viv` — `./test.sh nfs6 car`. The editor's handles and polygons match the export
+    (car axes, reversed corners); check the levels of detail sharing places (a handle's part is its mesh), the
+    glass's vertex colours and alpha (not edited) and that the game shading follows edited normals
 - [ ] `Nfs6Ps2CarBlockUiComponent` (`blackbox/nfs6-ps2-car.block-ui`)
   - [ ] NFS HP2 PS2: `ZZDATA/CARS/<car>/GEOMETRY.BIN` — `./test.sh nfs6_ps2 car`
 - [ ] `NfsuBinGeometryBlockUiComponent` (`blackbox/nfsu-bin-geometry.block-ui`)

@@ -1,5 +1,5 @@
 from io import SEEK_CUR
-from typing import Callable, Dict, Iterator, List, NamedTuple, Optional
+from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 from library.read_blocks import (
     ArrayBlock,
@@ -223,17 +223,30 @@ def peek_sub_chunks(ctx) -> List[ChunkHeader]:
         ctx.buffer.seek(pos)
 
 
+def _peek_sub_chunk_range(ctx, path: List[int]) -> Optional[Tuple[int, int]]:
+    """Absolute start and end of the payload of the sub-chunk of the container chunk at the buffer position reached by
+    the chunk ids of `path` (the first of each id among the sub-chunks of the one before; cut at the end of its
+    container), None if there is none. Leaves the buffer anywhere"""
+    start = ctx.buffer.tell() + 8
+    end = start + peek_chunk_length(ctx)
+    for chunk_id in path:
+        chunk = next((c for c in iter_chunks(ctx.buffer, start, end) if c.id == chunk_id), None)
+        if chunk is None:
+            return None
+        start, end = chunk.offset, min(chunk.end, end)
+    return start, end
+
+
 def peek_sub_chunk_payload(ctx, chunk_id: int) -> Optional[bytes]:
     """Payload of the first sub-chunk with `chunk_id` of the container chunk at the buffer position (cut at the end of
     the container), None if there is none. Buffer position is not changed"""
     pos = ctx.buffer.tell()
     try:
-        end = pos + 8 + peek_chunk_length(ctx)
-        for chunk in iter_chunks(ctx.buffer, pos + 8, end):
-            if chunk.id == chunk_id:
-                ctx.buffer.seek(chunk.offset)
-                return ctx.buffer.read(min(chunk.length, end - chunk.offset))
-        return None
+        found = _peek_sub_chunk_range(ctx, [chunk_id])
+        if found is None:
+            return None
+        ctx.buffer.seek(found[0])
+        return ctx.buffer.read(found[1] - found[0])
     finally:
         ctx.buffer.seek(pos)
 
@@ -301,15 +314,55 @@ def chunk_choice_index(blocks: List[DataBlock], fallback: Optional[int]):
 
 
 def _chunk_seed(ctx, block: DataBlock) -> Dict:
-    # chunk id is known without parsing: lets code pick chunks by id without loading all of them
+    # chunk id and payload length are known without parsing: lets code pick chunks by id without loading all of them,
+    # the GUI's chunk list shows them
     fields = getattr(block, 'field_blocks_map', {})
     id_field = 'chunk_id' if 'chunk_id' in fields else 'header' if 'header' in fields else None
-    return {id_field: peek_chunk_id(ctx)} if id_field else {}
+    seed = {id_field: peek_chunk_id(ctx)} if id_field else {}
+    if id_field == 'chunk_id' and 'chunk_length' in fields:
+        seed['chunk_length'] = peek_chunk_length(ctx)
+    return seed
+
+
+def peek_sub_chunk_text(ctx, path: List[int], offset: int = 0, length: Optional[int] = None, alignment: int = 0):
+    """Text in a sub-chunk of the chunk at the buffer position, read without parsing it: the sub-chunk reached by the
+    chunk ids of `path` (the first of each id among the sub-chunks of the one before), `length` bytes (None: up to its
+    end) at `offset` of its fields (after the 0x11 filler of `alignment`), up to the first zero, Latin-1. None when
+    missing or empty. The buffer position is kept"""
+    pos = ctx.buffer.tell()
+    try:
+        found = _peek_sub_chunk_range(ctx, path)
+        if found is None:
+            return None
+        start, end = found
+        if alignment:
+            start += -start % alignment
+        ctx.buffer.seek(start + offset)
+        raw = ctx.buffer.read(max(0, (end - start - offset) if length is None else length))
+        text = raw.split(b'\0', 1)[0].decode('latin-1').strip()
+        return text or None
+    finally:
+        ctx.buffer.seek(pos)
+
+
+def file_label(path: Optional[str]) -> Optional[str]:
+    """A file path as a chunk's label: the file name without folders and extension"""
+    name = (path or '').replace('\\', '/').split('/')[-1]
+    return name.rsplit('.', 1)[0] if '.' in name else name or None
+
+
+def _chunk_label(ctx, block: DataBlock) -> Optional[str]:
+    peek_label = getattr(block, 'peek_label', None)
+    try:
+        return peek_label(ctx) if peek_label else None
+    except Exception:
+        return None
 
 
 def chunk_delegate(possible_blocks: List[DataBlock]) -> DelegateBlock:
     """One chunk of any of given kinds, picked by chunk id. Unknown chunks are read as `UnknownChunk`. Chunks are
-    lazy parts: in lazy read context, the chosen block is parsed on first access"""
+    lazy parts: in lazy read context, the chosen block is parsed on first access, named by its block's
+    `peek_label(ctx)` (the name in its header, read without parsing it) for the GUI"""
     blocks = list(possible_blocks) + [UnknownChunk()]
     return DelegateBlock(
         possible_blocks=blocks,
@@ -319,6 +372,7 @@ def chunk_delegate(possible_blocks: List[DataBlock]) -> DelegateBlock:
         ),
         part_length=lambda ctx: 8 + peek_chunk_length(ctx),
         part_seed=_chunk_seed,
+        part_label=_chunk_label,
     )
 
 

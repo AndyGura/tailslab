@@ -38,6 +38,8 @@ export interface SpatialHandle {
   part?: string | null;
   // a vertex's normal, export space (a kind with `normals`)
   normal?: [number, number, number] | null;
+  // a vertex with split normals (`mesh_vertex_split_normals`): the normals of its corner groups, `normal` is the first
+  normals?: [number, number, number][] | null;
   // properties of the exported dummy drawing the handle
   match?: { [key: string]: any };
   // a polygon (a handle of a `polygons_of` kind): its corners in the order of the drawn (front, counter-clockwise)
@@ -45,9 +47,23 @@ export interface SpatialHandle {
   corners?: [number, number, number][];
   vertices?: string[];
   two_sided?: boolean;
-  // a polygon's corners taking their texture coordinates from items of their own (`mesh_polygon_uvs`): per corner the
-  // data path of its {u, v} item and whether other polygons' corners use it, null for a corner without one
-  uvs?: ({ path: string; shared: boolean } | null)[];
+  // a polygon's corners taking their texture coordinates from items of their own (`mesh_polygon_uvs`): per corner
+  // where its texture coordinate is and whether other polygons' corners use it, null for a corner without one
+  uvs?: (SpatialUv | null)[];
+  // values of a polygon without data of its own (a triangle of a strip), for the format's polygon properties
+  // (`mesh_polygon_properties`)
+  properties?: { [key: string]: any } | null;
+}
+
+// A polygon corner's texture coordinate: the data path of its {u, v} item, or, for a model keeping its vertices in raw
+// bytes, the path of the bytes field, where its two little-endian floats are in it and their values
+export interface SpatialUv {
+  shared: boolean;
+  path?: string;
+  bytes_path?: string;
+  offset?: number;
+  u?: number;
+  v?: number;
 }
 
 // A handle's new transform, sent to the backend
@@ -63,10 +79,17 @@ export interface SpatialMoveResult {
   changed: boolean;
 }
 
-// A vertex's new normal, export space, sent to the backend (made a unit vector there)
+// A vertex's new normal, export space, sent to the backend (made a unit vector there); a vertex with split normals may
+// have those of its corner groups instead (null: unchanged)
 export interface MeshNormalRequest {
   id: string;
-  normal: [number, number, number];
+  normal?: [number, number, number];
+  normals?: ([number, number, number] | null)[];
+}
+
+// The normals of a vertex handle: those of its corner groups (split normals), else its one
+export function handleNormals(handle: SpatialHandle): [number, number, number][] {
+  return handle.normals ?? (handle.normal ? [handle.normal] : []);
 }
 
 // The track viewer's partial export (serializers/common/chunk_export.py)

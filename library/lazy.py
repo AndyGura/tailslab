@@ -141,7 +141,19 @@ class Slot:
     `parse_fn(ctx, slot)` parses the part with `ctx` being a detached copy of `parent_ctx`, positioned at `offset`.
     `keys` are the keys the parsed dict will have (None if unknown), `seed` the values known without parsing"""
 
-    __slots__ = ('source', 'offset', 'length', 'item_length', 'parse_fn', 'parent_ctx', 'keys', 'seed', 'args', 'hint')
+    __slots__ = (
+        'source',
+        'offset',
+        'length',
+        'item_length',
+        'parse_fn',
+        'parent_ctx',
+        'keys',
+        'seed',
+        'args',
+        'hint',
+        'label',
+    )
 
     def __init__(
         self,
@@ -166,6 +178,8 @@ class Slot:
         self.args = args
         # what the part probably is, known without parsing it (a block class name), for the GUI's unloaded entries
         self.hint = None
+        # the part's name, known without parsing it (a Black Box chunk's: the name in its header), for the GUI
+        self.label = None
 
     def parse(self) -> dict:
         with LOAD_LOCK, self.source.open() as buffer:
@@ -383,10 +397,11 @@ def lazy_unpack(
     read_bytes_amount=None,
     seed: Dict = None,
     keys: Optional[FrozenSet[str]] = None,
+    label: Optional[str] = None,
 ):
     """Read `block` at the buffer position, the way `block.unpack(ctx, name, read_bytes_amount)` does, but as an
     unloaded `LazyDict` if the context is lazy. `length` is the exact amount of bytes the block takes in the file: the
-    buffer is moved past them. Returns parsed data as is if the context is not lazy"""
+    buffer is moved past them; `label` its `Slot.label`. Returns parsed data as is if the context is not lazy"""
     if not getattr(ctx, 'lazy', False):
         return block.unpack(ctx, name, read_bytes_amount)
     source = source_for_buffer(ctx.buffer)
@@ -403,6 +418,7 @@ def lazy_unpack(
         seed=seed,
         args=(block, name, read_bytes_amount),
     )
+    slot.label = label
     ctx.buffer.seek(offset + length)
     return LazyDict(slot)
 
@@ -432,6 +448,12 @@ def unloaded_hint(data) -> Optional[str]:
     """`Slot.hint` of an unloaded part, None for anything else"""
     slot = unloaded_slot(data)
     return slot.hint if slot is not None else None
+
+
+def unloaded_label(data) -> Optional[str]:
+    """`Slot.label` of an unloaded part, None for anything else"""
+    slot = unloaded_slot(data)
+    return slot.label if slot is not None else None
 
 
 def unloaded_slot(data) -> Optional[Slot]:

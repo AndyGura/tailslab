@@ -1,7 +1,9 @@
+import re
 import struct
 from bisect import bisect_right
+from collections import Counter
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from library.read_blocks import (
     REMAINING,
@@ -11,6 +13,14 @@ from library.read_blocks import (
     BytesBlock,
 )
 from library.read_blocks.misc.value_validators import Eq
+from library.spatial_edit import (
+    BytesAt,
+    MeshSpatialEditable,
+    SpatialHandle,
+    add_vector,
+    polygon_unit_normal,
+    unit_vector,
+)
 
 # NFS6 (Hot Pursuit 2) models (track compartments "compNN.o", "levelG.o", "trackg.o", "skyg.o", cars "car.o" etc.) are compiled
 # EAGL (EA Graphics Library) models: 32-bit little-endian MIPS ELF relocatable object files. Everything lives in
@@ -73,63 +83,6 @@ class EaglSectionHeader(DeclarativeCompoundBlock):
         entry_size = (IntegerBlock(length=4), {'description': 'Size of table entry, if section is a table'})
 
 
-class EaglModel(DeclarativeCompoundBlock):
-    block_description = (
-        'EAGL model, used by NFS6 for track compartments, sky, cars and other geometry. A 32-bit '
-        'little-endian MIPS ELF relocatable object file with model data in ".data" section, where named symbols '
-        'point to render methods, vertex/index buffers and texture references. Vertex buffers with a diffuse colour '
-        '(Direct3D FVF): the export of a model which is no car gives the vertices these colours (the baked lighting '
-        "of the track compartments and props, the sky's colours; OBJ `v` colours, GLB COLOR_0: RGBA / 255), a car "
-        'only to its glass (the other car shaders compute the vertex colour from the lighting)'
-    )
-    serializer = 'EaglModelSerializer'
-
-    class Fields(DeclarativeCompoundBlock.Fields):
-        magic = (IntegerBlock(length=4, value_validator=Eq(0x464C457F)), {'description': 'ELF magic "\\x7fELF"'})
-        file_class = (IntegerBlock(length=1), {'description': '1: 32-bit'})
-        data_encoding = (IntegerBlock(length=1), {'description': '1: little-endian'})
-        elf_version = (IntegerBlock(length=1), {'description': 'Always 1'})
-        os_abi = (IntegerBlock(length=1), {'description': 'Always 0'})
-        padding = (BytesBlock(length=8), {'usage': 'io,doc', 'description': 'Zeros'})
-        object_type = (IntegerBlock(length=2), {'description': '1: relocatable object file'})
-        machine = (IntegerBlock(length=2), {'description': '8: MIPS'})
-        version = (IntegerBlock(length=4), {'description': 'Always 1'})
-        entry = (IntegerBlock(length=4), {'description': 'Entry point, always 0'})
-        program_headers_offset = (IntegerBlock(length=4), {'description': 'Always 0, no program headers'})
-        section_headers_offset = (IntegerBlock(length=4), {'description': 'Offset of section headers table'})
-        flags = (IntegerBlock(length=4), {'description': 'MIPS flags'})
-        header_size = (IntegerBlock(length=2), {'description': 'Size of this header, 52'})
-        program_header_size = (IntegerBlock(length=2), {'description': 'Always 0'})
-        program_headers_count = (IntegerBlock(length=2), {'description': 'Always 0'})
-        section_header_size = (IntegerBlock(length=2), {'description': 'Size of section header, 40'})
-        section_headers_count = (IntegerBlock(length=2), {'description': 'Amount of sections'})
-        section_names_index = (
-            IntegerBlock(length=2),
-            {'description': 'Index of the section with section names'},
-        )
-        sections_data = (
-            BytesBlock(length=(lambda ctx: ctx.data('section_headers_offset') - 52, 'section_headers_offset - 52')),
-            {
-                'usage': 'io,doc',
-                'description': 'Sections: ".data" with the model, ".shstrtab" and ".strtab" string tables, ".symtab" '
-                'symbol table (16-byte records: name offset, value, size, info, other, section index) and '
-                '".rel.data" relocations of ".data" (8-byte records: offset, symbol index << 8 | type)',
-            },
-        )
-        section_headers = (
-            ArrayBlock(child=EaglSectionHeader(), length='section_headers_count'),
-            {'description': 'Section headers table'},
-        )
-        trailing_bytes = (
-            BytesBlock(length=(REMAINING, 'up to end of file')),
-            {
-                'usage': 'io,doc',
-                'description': 'Zeros after section headers, usually none. Car "skeleton.o" has 40 of them: a '
-                'section header slot of absent relocations section',
-            },
-        )
-
-
 @dataclass
 class EaglMesh:
     name: str
@@ -145,6 +98,12 @@ class EaglMesh:
     normals: List[Tuple[float, float, float]] = field(default_factory=list)
     # name of the model geometry, drawn by this render method ("ALPHA_OPAQUE_HOODShape", ...), if model has names
     geometry_name: Optional[str] = None
+    # where the vertices are in the model's ".data" section: the first one's offset and the bytes per vertex; the
+    # offsets in a vertex of its normal and of its first UV set, None for a vertex format without
+    vertex_offset: int = 0
+    vertex_stride: int = 0
+    normal_offset: Optional[int] = None
+    uv_offset: Optional[int] = None
 
     @property
     def main_texture_index(self) -> Optional[int]:
@@ -159,11 +118,17 @@ class EaglMesh:
         return self.textures[i] if i is not None else None
 
     @property
-    def main_uvs(self) -> List[Tuple[float, float]]:
+    def main_uv_set(self) -> Optional[int]:
+        """Index of the UV set of the main texture, None without"""
         i = self.main_texture_index
         if i is None or not self.uv_sets:
-            return []
-        return self.uv_sets[max(0, min(len(self.uv_sets) - 1, len(self.textures) - 1 - i))]
+            return None
+        return max(0, min(len(self.uv_sets) - 1, len(self.textures) - 1 - i))
+
+    @property
+    def main_uvs(self) -> List[Tuple[float, float]]:
+        i = self.main_uv_set
+        return self.uv_sets[i] if i is not None else []
 
 
 class _EaglElf:
@@ -231,27 +196,35 @@ class _EaglElf:
             offset += 4 * length
 
 
+def _vertex_layout(fvf: int) -> Tuple[Optional[int], Optional[int], Optional[int]]:
+    """Offsets in a vertex of D3D vertex format `fvf`: of its normal, diffuse colour and first UV set (None: none).
+    D3DFVF_XYZB1 (0x6)..D3DFVF_XYZB5 (0xE): the position is followed by 1..5 blend weights (car models: one, always 0)"""
+    offset = 12 + 4 * max(0, ((fvf & FVF_POSITION_MASK) - FVF_XYZB1) // 2 + 1)
+    normal = color = None
+    if fvf & FVF_NORMAL:
+        normal = offset
+        offset += 12
+    if fvf & FVF_DIFFUSE:
+        color = offset
+        offset += 4
+    if fvf & FVF_SPECULAR:
+        offset += 4
+    return normal, color, offset if (fvf >> 8) & 0xF else None
+
+
 def _decode_vertices(elf: _EaglElf, stride: int, fvf: int, pointer: int, count: int):
-    texture_sets = (fvf >> 8) & 0xF
-    # D3DFVF_XYZB1 (0x6)..D3DFVF_XYZB5 (0xE): position followed by 1..5 blend weights (car models: one, always 0)
-    blend_weights = max(0, ((fvf & FVF_POSITION_MASK) - FVF_XYZB1) // 2 + 1)
-    vertices, normals, colors, uv_sets = [], [], [], [[] for _ in range(texture_sets)]
+    normal, color, uv = _vertex_layout(fvf)
+    vertices, normals, colors, uv_sets = [], [], [], [[] for _ in range((fvf >> 8) & 0xF)]
     for i in range(count):
         o = pointer + i * stride
         vertices.append(struct.unpack_from('<3f', elf.data, o))
-        o += 12 + 4 * blend_weights
-        if fvf & FVF_NORMAL:
-            normals.append(struct.unpack_from('<3f', elf.data, o))
-            o += 12
-        if fvf & FVF_DIFFUSE:
-            b, g, r, a = elf.data[o : o + 4]
+        if normal is not None:
+            normals.append(struct.unpack_from('<3f', elf.data, o + normal))
+        if color is not None:
+            b, g, r, a = elf.data[o + color : o + color + 4]
             colors.append(r << 24 | g << 16 | b << 8 | a)
-            o += 4
-        if fvf & FVF_SPECULAR:
-            o += 4
-        for uvs in uv_sets:
-            uvs.append(struct.unpack_from('<2f', elf.data, o))
-            o += 8
+        for k, uvs in enumerate(uv_sets):
+            uvs.append(struct.unpack_from('<2f', elf.data, o + uv + 8 * k))
     return vertices, normals, colors, uv_sets
 
 
@@ -323,6 +296,7 @@ def read_eagl_meshes(data: dict) -> List[EaglMesh]:
             if opcode in (0x04, 0x4B) and len(args) >= 7:
                 stride, fvf, pointer, count = args[1], args[2], args[5], args[6]
                 vertices, normals, colors, uv_sets = _decode_vertices(elf, stride, fvf, pointer, count)
+                normal_offset, _, uv_offset = _vertex_layout(fvf)
                 mesh = EaglMesh(
                     name=name.split(':::')[-1],
                     shader=shader,
@@ -332,6 +306,10 @@ def read_eagl_meshes(data: dict) -> List[EaglMesh]:
                     uv_sets=uv_sets,
                     normals=normals,
                     geometry_name=geometry_names.get(name.split('__GPRenderMethod_')[-1]),
+                    vertex_offset=pointer,
+                    vertex_stride=stride,
+                    normal_offset=normal_offset,
+                    uv_offset=uv_offset,
                 )
                 meshes.append(mesh)
             elif opcode == 0x07 and len(args) >= 5 and mesh is not None:
@@ -349,6 +327,327 @@ def eagl_model_name(data: dict) -> Optional[str]:
     """Name of the model ("trackft", "skyfs", ...), from "__Model:::<name>" symbol"""
     elf = _EaglElf(data)
     return next((name.split(':::')[-1] for (name, _, _) in elf.symbols if name.startswith('__Model:::')), None)
+
+
+def eagl_texture_file_name(alias: str) -> str:
+    """Name of the PNG the exports give an FSH image of an EAGL model's textures ("textures/<name>.png")"""
+    return re.sub(r'[^0-9A-Za-z-]', '-', alias.strip())
+
+
+def is_eagl_car_model(meshes: List[EaglMesh]) -> bool:
+    """NFS6 car models (car.o, carRigid.o etc.) are drawn with "EASVehicle*" microcodes"""
+    return any(m.shader.startswith('EASVehicle') for m in meshes)
+
+
+def _to_export(v, car: bool) -> List[float]:
+    """Game axes (Y up) to the exports' ones: a car X right, Y forward, Z up (front at game -Z), the other models Y and
+    Z swapped"""
+    return [v[0], -v[2], v[1]] if car else [v[0], v[2], v[1]]
+
+
+def _from_export(v, car: bool) -> Tuple[float, float, float]:
+    return (v[0], v[2], -v[1]) if car else (v[0], v[2], v[1])
+
+
+class _EaglMeshLayout:
+    """The vertices and triangles of an EAGL model as the model editor edits them (`EaglMeshSpatialEditable`), read
+    once per loaded model. A vertex is a place of a mesh: the vertex records of the mesh's buffer at one position
+    (texture seams, hard edges and the two sides of a double-sided face have records of their own), grouped by the
+    normal they have (a group per side or flat face; records of one smooth surface keep one normal). Positions,
+    normals and texture coordinates are read from the bytes each time, the grouping stays as read"""
+
+    def __init__(self, data: dict):
+        elf = _EaglElf(data)
+        self.meshes = read_eagl_meshes(data)
+        self.car = is_eagl_car_model(self.meshes)
+        # offset of ".data" in `sections_data`
+        self.base = data['section_headers'][elf.data_index]['offset'] - ELF_HEADER_SIZE
+        # per vertex: its mesh, its records (indices in the mesh's buffer) grouped by their normal
+        self.vertex_mesh: List[int] = []
+        self.normal_groups: List[List[List[int]]] = []
+        # per mesh and record: its vertex and normal group
+        self.record_vertex: List[List[int]] = []
+        self.record_group: List[List[int]] = []
+        # per mesh: the triangles using each record
+        self.record_users: List[Counter] = []
+        # per triangle of every mesh in order: (mesh, triangle in the mesh, vertices, records), corners in the export's
+        # order; None for one with two corners at one place
+        self.polygons: List[Optional[Tuple[int, int, Tuple[int, ...], Tuple[int, ...]]]] = []
+        for i, mesh in enumerate(self.meshes):
+            first = len(self.vertex_mesh)
+            vertex_of = {}
+            record_vertex = []
+            for position in mesh.vertices:
+                v = vertex_of.get(position)
+                if v is None:
+                    v = vertex_of[position] = len(self.vertex_mesh)
+                    self.vertex_mesh.append(i)
+                record_vertex.append(v)
+            groups: List[Dict[Any, List[int]]] = [{} for _ in range(len(self.vertex_mesh) - first)]
+            for r, v in enumerate(record_vertex):
+                groups[v - first].setdefault(mesh.normals[r] if mesh.normals else None, []).append(r)
+            record_group = [0] * len(mesh.vertices)
+            for vertex_groups in groups:
+                self.normal_groups.append(list(vertex_groups.values()))
+                for k, records in enumerate(self.normal_groups[-1]):
+                    for r in records:
+                        record_group[r] = k
+            self.record_vertex.append(record_vertex)
+            self.record_group.append(record_group)
+            self.record_users.append(Counter(r for t in mesh.triangles for r in t))
+            for k, triangle in enumerate(mesh.triangles):
+                records = tuple(triangle[::-1]) if self.car else tuple(triangle)
+                vertices = tuple(record_vertex[r] for r in records)
+                self.polygons.append((i, k, vertices, records) if len(set(vertices)) == 3 else None)
+
+    def offset(self, mesh: int, record: int) -> int:
+        """Offset of a vertex record in `sections_data`"""
+        m = self.meshes[mesh]
+        return self.base + m.vertex_offset + record * m.vertex_stride
+
+    def records(self, vertex: int) -> List[int]:
+        return [r for group in self.normal_groups[vertex] for r in group]
+
+
+class EaglMeshSpatialEditable(MeshSpatialEditable):
+    """Vertex, triangle and normal edits of an EAGL model (`EaglModel`, the model editor): a vertex is a place of a mesh
+    (`_EaglMeshLayout`), a move writes every record there; a vertex keeps the normals of its groups of records (split
+    normals); a triangle has the texture coordinates of its corners' records (the main texture's UV set, two floats).
+    Every change is a `BytesAt` of `sections_data`. Export space: the axes of the export, `_to_export`; the handles'
+    parts are the mesh indices of the exported mesh names ("mesh_<i>_<texture>", a car's "<lod>_<i>_<geometry>")"""
+
+    mesh_has_normals = True
+
+    def _layout(self, read_data) -> _EaglMeshLayout:
+        cached = getattr(self, '_eagl_layout', None)
+        if cached is None or cached[0] is not read_data:
+            cached = self._eagl_layout = (read_data, _EaglMeshLayout(read_data))
+        return cached[1]
+
+    @staticmethod
+    def _floats(read_data, offset: int, count: int = 3) -> Tuple[float, ...]:
+        return struct.unpack_from(f'<{count}f', read_data['sections_data'], offset)
+
+    def _position(self, read_data, layout: _EaglMeshLayout, vertex: int) -> List[float]:
+        offset = layout.offset(layout.vertex_mesh[vertex], layout.normal_groups[vertex][0][0])
+        return _to_export(self._floats(read_data, offset), layout.car)
+
+    def _group_normals(self, read_data, layout: _EaglMeshLayout, vertex: int) -> Optional[List[List[float]]]:
+        """The normal of each of the vertex's groups, None for a mesh without normals"""
+        mesh = layout.vertex_mesh[vertex]
+        normal = layout.meshes[mesh].normal_offset
+        if normal is None:
+            return None
+        return [
+            _to_export(self._floats(read_data, layout.offset(mesh, group[0]) + normal), layout.car)
+            for group in layout.normal_groups[vertex]
+        ]
+
+    def _label(self, layout: _EaglMeshLayout, mesh: int) -> str:
+        m = layout.meshes[mesh]
+        name = (m.geometry_name or '').split('~')[0] or (f'texture {m.main_texture}' if m.main_texture else m.shader)
+        return f'mesh {mesh} ({name})'
+
+    def mesh_vertices(self, read_data) -> List[Optional[List[float]]]:
+        layout = self._layout(read_data)
+        return [self._position(read_data, layout, v) for v in range(len(layout.vertex_mesh))]
+
+    def mesh_vertex_normals(self, read_data) -> List[Optional[List[float]]]:
+        layout = self._layout(read_data)
+        normals = [self._group_normals(read_data, layout, v) for v in range(len(layout.vertex_mesh))]
+        return [n[0] if n else None for n in normals]
+
+    def mesh_vertex_split_normals(self, read_data) -> Optional[List[Optional[List[List[float]]]]]:
+        layout = self._layout(read_data)
+        return [
+            self._group_normals(read_data, layout, v) if len(layout.normal_groups[v]) > 1 else None
+            for v in range(len(layout.vertex_mesh))
+        ]
+
+    def mesh_polygons(self, read_data) -> List[Optional[Dict[str, Any]]]:
+        return [
+            {'vertices': list(p[2]), 'two_sided': False} if p is not None else None
+            for p in self._layout(read_data).polygons
+        ]
+
+    def mesh_vertex_values(self, read_data, index: int, position: List[float]) -> Dict[str, Any]:
+        layout = self._layout(read_data)
+        mesh, stored = layout.vertex_mesh[index], struct.pack('<3f', *_from_export(position, layout.car))
+        return {'sections_data': [BytesAt(layout.offset(mesh, r), stored) for r in layout.records(index)]}
+
+    def mesh_normal_values(self, read_data, index: int, normal: List[float]) -> Dict[str, Any]:
+        return self.mesh_split_normal_values(
+            read_data, index, [normal] * len(self._layout(read_data).normal_groups[index])
+        )
+
+    def mesh_split_normal_values(self, read_data, index: int, normals: List[Optional[List[float]]]) -> Dict[str, Any]:
+        layout = self._layout(read_data)
+        mesh = layout.vertex_mesh[index]
+        normal_offset = layout.meshes[mesh].normal_offset
+        if normal_offset is None:
+            return {}
+        patches = []
+        for group, normal in zip(layout.normal_groups[index], normals):
+            if normal is not None:
+                stored = struct.pack('<3f', *_from_export(normal, layout.car))
+                patches += [BytesAt(layout.offset(mesh, r) + normal_offset, stored) for r in group]
+        return {'sections_data': patches} if patches else {}
+
+    def mesh_auto_normals(self, read_data, vertices=None) -> Dict[int, List[Optional[List[float]]]]:
+        """The normal of each group of a vertex's records: the mean of the unit normals of the triangles having a corner
+        in the group (`MeshSpatialEditable.mesh_auto_normals` per group), so the hard edges and the two sides of a
+        double-sided face keep normals of their own. A triangle's normal is that of the side its corners' normals face:
+        the strips of some models wind both ways (the Dog actor's: 36 of its 216 triangles), drawn from both sides"""
+        layout = self._layout(read_data)
+        positions = self.mesh_vertices(read_data)
+        wanted = None if vertices is None else set(vertices)
+        sums: Dict[Tuple[int, int], List[float]] = {}
+        for polygon in layout.polygons:
+            if polygon is None or layout.meshes[polygon[0]].normal_offset is None:
+                continue
+            mesh, _, triangle_vertices, records = polygon
+            normal = polygon_unit_normal([positions[v] for v in triangle_vertices])
+            if normal is None:
+                continue
+            normal_offset = layout.meshes[mesh].normal_offset
+            corners = [0.0, 0.0, 0.0]
+            for r in records:
+                add_vector(corners, self._floats(read_data, layout.offset(mesh, r) + normal_offset))
+            if sum(a * b for a, b in zip(normal, _to_export(corners, layout.car))) < 0:
+                normal = [-c for c in normal]
+            for v, r in zip(triangle_vertices, records):
+                if wanted is None or v in wanted:
+                    add_vector(sums.setdefault((v, layout.record_group[mesh][r]), [0.0, 0.0, 0.0]), normal)
+        normals: Dict[int, List[Optional[List[float]]]] = {}
+        for (v, group), total in sums.items():
+            unit = unit_vector(total)
+            if unit is not None:
+                normals.setdefault(v, [None] * len(layout.normal_groups[v]))[group] = unit
+        return normals
+
+    def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
+        if kind != 'vertex':
+            return super().spatial_handle(read_data, kind, handle_id)
+        # one vertex, not the whole mesh: a move of every vertex reads each one back
+        layout = self._layout(read_data)
+        index = int(handle_id)
+        normals = self._group_normals(read_data, layout, index)
+        return self._vertex_handle(
+            read_data,
+            index,
+            self._position(read_data, layout, index),
+            {index: normals[0] if normals else None},
+            {index: normals if normals and len(normals) > 1 else None},
+        )
+
+    def mesh_vertex_part(self, read_data, index: int) -> Optional[str]:
+        return str(self._layout(read_data).vertex_mesh[index])
+
+    def mesh_polygon_part(self, read_data, index: int) -> Optional[str]:
+        return str(self._layout(read_data).polygons[index][0])
+
+    def mesh_vertex_label(self, read_data, index: int) -> str:
+        layout = self._layout(read_data)
+        records = sorted(layout.records(index))
+        label = f'Vertex {records[0]} of {self._label(layout, layout.vertex_mesh[index])}'
+        return label + (f', {len(records)} records' if len(records) > 1 else '')
+
+    def mesh_polygon_label(self, read_data, index: int) -> str:
+        mesh, triangle, _, _ = self._layout(read_data).polygons[index]
+        return f'Triangle {triangle} of {self._label(self._layout(read_data), mesh)}'
+
+    def mesh_polygon_uvs(self, read_data, index: int) -> Optional[List[Optional[Dict[str, Any]]]]:
+        layout = self._layout(read_data)
+        mesh, _, _, records = layout.polygons[index]
+        m = layout.meshes[mesh]
+        if m.uv_offset is None or m.main_uv_set is None:
+            return None
+        uvs = []
+        for r in records:
+            offset = layout.offset(mesh, r) + m.uv_offset + 8 * m.main_uv_set
+            u, v = self._floats(read_data, offset, 2)
+            uvs.append(
+                {
+                    'bytes_path': 'sections_data',
+                    'offset': offset,
+                    'u': u,
+                    'v': v,
+                    'shared': layout.record_users[mesh][r] > 1,
+                }
+            )
+        return uvs
+
+    def mesh_polygon_properties(self, read_data, index: int) -> Optional[Dict[str, Any]]:
+        layout = self._layout(read_data)
+        mesh = layout.polygons[index][0]
+        m = layout.meshes[mesh]
+        return {
+            'mesh': mesh,
+            'render_method': m.name,
+            'geometry': m.geometry_name,
+            'shader': m.shader,
+            'texture': m.main_texture,
+            'texture_file': eagl_texture_file_name(m.main_texture) if m.main_texture else None,
+        }
+
+
+class EaglModel(EaglMeshSpatialEditable, DeclarativeCompoundBlock):
+    block_description = (
+        'EAGL model, used by NFS6 for track compartments, sky, cars and other geometry. A 32-bit '
+        'little-endian MIPS ELF relocatable object file with model data in ".data" section, where named symbols '
+        'point to render methods, vertex/index buffers and texture references. Vertex buffers with a diffuse colour '
+        '(Direct3D FVF): the export of a model which is no car gives the vertices these colours (the baked lighting '
+        "of the track compartments and props, the sky's colours; OBJ `v` colours, GLB COLOR_0: RGBA / 255), a car "
+        'only to its glass (the other car shaders compute the vertex colour from the lighting). A vertex record holds '
+        'the position, normal and texture coordinates: a place of a mesh has a record per texture seam, hard edge and '
+        'side of a double-sided face (the model editor moves them as one vertex)'
+    )
+    serializer = 'EaglModelSerializer'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        magic = (IntegerBlock(length=4, value_validator=Eq(0x464C457F)), {'description': 'ELF magic "\\x7fELF"'})
+        file_class = (IntegerBlock(length=1), {'description': '1: 32-bit'})
+        data_encoding = (IntegerBlock(length=1), {'description': '1: little-endian'})
+        elf_version = (IntegerBlock(length=1), {'description': 'Always 1'})
+        os_abi = (IntegerBlock(length=1), {'description': 'Always 0'})
+        padding = (BytesBlock(length=8), {'usage': 'io,doc', 'description': 'Zeros'})
+        object_type = (IntegerBlock(length=2), {'description': '1: relocatable object file'})
+        machine = (IntegerBlock(length=2), {'description': '8: MIPS'})
+        version = (IntegerBlock(length=4), {'description': 'Always 1'})
+        entry = (IntegerBlock(length=4), {'description': 'Entry point, always 0'})
+        program_headers_offset = (IntegerBlock(length=4), {'description': 'Always 0, no program headers'})
+        section_headers_offset = (IntegerBlock(length=4), {'description': 'Offset of section headers table'})
+        flags = (IntegerBlock(length=4), {'description': 'MIPS flags'})
+        header_size = (IntegerBlock(length=2), {'description': 'Size of this header, 52'})
+        program_header_size = (IntegerBlock(length=2), {'description': 'Always 0'})
+        program_headers_count = (IntegerBlock(length=2), {'description': 'Always 0'})
+        section_header_size = (IntegerBlock(length=2), {'description': 'Size of section header, 40'})
+        section_headers_count = (IntegerBlock(length=2), {'description': 'Amount of sections'})
+        section_names_index = (
+            IntegerBlock(length=2),
+            {'description': 'Index of the section with section names'},
+        )
+        sections_data = (
+            BytesBlock(length=(lambda ctx: ctx.data('section_headers_offset') - 52, 'section_headers_offset - 52')),
+            {
+                'usage': 'io,doc',
+                'description': 'Sections: ".data" with the model, ".shstrtab" and ".strtab" string tables, ".symtab" '
+                'symbol table (16-byte records: name offset, value, size, info, other, section index) and '
+                '".rel.data" relocations of ".data" (8-byte records: offset, symbol index << 8 | type)',
+            },
+        )
+        section_headers = (
+            ArrayBlock(child=EaglSectionHeader(), length='section_headers_count'),
+            {'description': 'Section headers table'},
+        )
+        trailing_bytes = (
+            BytesBlock(length=(REMAINING, 'up to end of file')),
+            {
+                'usage': 'io,doc',
+                'description': 'Zeros after section headers, usually none. Car "skeleton.o" has 40 of them: a '
+                'section header slot of absent relocations section',
+            },
+        )
 
 
 @dataclass

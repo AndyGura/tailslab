@@ -1,7 +1,7 @@
 import struct
 import unittest
 
-from library.utils.ps2 import as_float, csm1_index, lfsr_next, unswizzle, vif_packets
+from library.utils.ps2 import as_float, csm1_index, lfsr_next, swizzle, unswizzle, vif_packets
 
 
 def _unswizzle8_formula(data: bytes, width: int, height: int) -> bytes:
@@ -31,6 +31,13 @@ class TestPs2(unittest.TestCase):
         out = unswizzle(data, width, height, 4)
         self.assertEqual(len(out), width * height)
         self.assertEqual(sorted(out), sorted(x for b in data for x in (b & 15, b >> 4)))
+
+    def test_swizzle_should_store_what_unswizzle_reads(self):
+        for width, height, bits in [(128, 64, 8), (256, 256, 8), (128, 128, 4), (256, 128, 4), (512, 256, 4)]:
+            indexes = bytes((i * 7 + (i >> 9) * 13) % (256 if bits == 8 else 16) for i in range(width * height))
+            stored = swizzle(indexes, width, height, bits)
+            self.assertEqual(len(stored), width * height * bits // 8)
+            self.assertEqual(unswizzle(stored, width, height, bits), indexes)
 
     def test_csm1_index_should_swap_entries_8_15_and_16_23(self):
         self.assertEqual(

@@ -14,6 +14,7 @@ from resources.blackbox.chunks import (
     chunks_field,
     peek_chunk_length,
     peek_chunk_payload,
+    peek_sub_chunk_text,
     records_to_chunk_end,
 )
 
@@ -63,6 +64,7 @@ class NfsuTextureHashes(ChunkBlock):
 
 class NfsuTextureInfo(DeclarativeCompoundBlock):
     block_description = 'Texture info: name, size, format and location of its data'
+    serializer = 'PackTextureSerializer'
 
     class Fields(DeclarativeCompoundBlock.Fields):
         unk0 = (BytesBlock(length=12), {'is_unknown': True})
@@ -107,6 +109,7 @@ class NfsuTextureInfo(DeclarativeCompoundBlock):
 
 class NfsuCompressedTexture(DeclarativeCompoundBlock):
     block_description = 'Location of a compressed texture in the texture pack file'
+    serializer = 'PackTextureSerializer'
 
     class Fields(DeclarativeCompoundBlock.Fields):
         name_hash = (IntegerBlock(length=4), {'description': 'Hash of the texture name'})
@@ -140,24 +143,27 @@ class NfsuCompressedTextures(ChunkBlock):
 
 
 class NfsuTextureLocation(DeclarativeCompoundBlock):
-    block_description = 'Where the data of a texture is in the texture data chunk (NFSU, 20 bytes)'
+    block_description = 'Where the compressed data of a texture is in the texture data chunk (NFSU car packs, 20 bytes)'
 
     class Fields(DeclarativeCompoundBlock.Fields):
         name_hash = (IntegerBlock(length=4), {'description': 'Hash of the texture name'})
         offset = (
             IntegerBlock(length=4),
-            {'description': 'Offset of the texture data: the data of the next texture starts at `offset + size`'},
+            {
+                'description': 'File offset of the texture data (JDLZ: its levels and palette): the data of the next '
+                'texture starts at `offset + size`'
+            },
         )
-        size = (IntegerBlock(length=4), {'description': 'Size of the texture data in bytes'})
+        size = (IntegerBlock(length=4), {'description': 'Size of the compressed texture data in bytes'})
         flags = (IntegerBlock(length=4), {'is_unknown': True, 'description': '0x100 in every file'})
         unk = (IntegerBlock(length=4), {'is_unknown': True, 'description': '0 in every file'})
 
 
 class NfsuTextureLocations(ChunkBlock):
     block_description = (
-        'NFSU texture pack: where the data of each texture is (20-byte records; NFSU2 and NFSMW keep their '
-        'compressed textures table under this id, `NfsuCompressedTextures`). Not read by the converter: the texture '
-        'infos give the data offsets'
+        'NFSU car texture pack: where the compressed data of each texture is, in the order of the texture infos (20-byte '
+        'records; NFSU2 and NFSMW keep their compressed textures table under this id, `NfsuCompressedTextures`). Each '
+        "texture is JDLZ-compressed apart, the infos' placements count in the textures uncompressed back to back"
     )
 
     CHUNK_ID = 0x33310003
@@ -264,6 +270,10 @@ class NfsuTexturePack(ChunkBlock):
     serializer = 'NfsuTexturePackSerializer'
 
     CHUNK_ID = 0xB3300000
+
+    def peek_label(self, ctx):
+        # the name of the header (`NfsuTexturePackHeader` in the info container, after the version)
+        return peek_sub_chunk_text(ctx, [0xB3310000, 0x33310001], 4, 28)
 
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field([NfsuTexturePackInfo(), NfsuTexturePackDataContainer(), ZeroChunk()], 'Child chunks')

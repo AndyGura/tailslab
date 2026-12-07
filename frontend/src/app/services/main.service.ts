@@ -3,7 +3,8 @@ import { BehaviorSubject } from 'rxjs';
 import { ApiDelegateService } from './api/api-delegate.service';
 import { CustomAction, Resource, ResourceError } from '../components/editor/types';
 import { ChangesService } from './changes.service';
-import { isLazyStub, LAZY_MARKER } from '../utils/lazy';
+import { isLazyStub, keepLazyLabel, LAZY_MARKER } from '../utils/lazy';
+import { getChildResource } from '../utils/get-child-resource';
 
 @Injectable({
   providedIn: 'root',
@@ -59,6 +60,7 @@ export class MainService {
     if (!load) {
       load = this.api.loadLazyPart(id).then(loaded => {
         if (!isLazyStub(stub)) return;
+        keepLazyLabel(stub);
         for (const key of Object.keys(stub)) {
           delete stub[key];
         }
@@ -69,6 +71,16 @@ export class MainService {
       load.finally(() => this.lazyLoads.delete(id)).catch(() => {});
     }
     return load;
+  }
+
+  // The resource at `path` (keys joined by "/") in `resource`, the lazy parts on the way loaded
+  public async childResource(resource: Resource, path: string): Promise<Resource> {
+    let child = resource;
+    for (const key of path.split('/').filter(x => x)) {
+      child = getChildResource(child, key);
+      await this.ensureLoaded(child.id, child.data);
+    }
+    return child;
   }
 
   public async runCustomAction(id: string, action: CustomAction, args: { [key: string]: any }) {

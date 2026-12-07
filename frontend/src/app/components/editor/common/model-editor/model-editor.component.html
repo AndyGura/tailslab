@@ -29,7 +29,7 @@
           matTooltip="Select through: clicks and boxes also pick what is hidden behind the model's faces (Alt+Z)">
           <mat-icon>flip_to_back</mat-icon>
         </button>
-        @if (editKind?.normals) {
+        @if (hasNormals) {
           <button
             class="toolButton"
             [class.selected]="showNormals"
@@ -144,7 +144,7 @@
           </div>
         }
       </details>
-      @if (editKind.normals) {
+      @if (hasNormals) {
         <app-mesh-normals-panel
           [resourceId]="resourceId"
           [selection]="selection"

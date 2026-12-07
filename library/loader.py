@@ -679,6 +679,7 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
             from resources.blackbox.maps.nfs6_ps2 import (
                 is_nfs6_ps2_bundle,
                 is_nfs6_ps2_car_bundle,
+                is_nfs6_ps2_model_bundle,
                 is_nfs6_ps2_track_bundle,
             )
 
@@ -691,6 +692,10 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
                     from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2CarGeometry
 
                     return Nfs6Ps2CarGeometry
+                if is_nfs6_ps2_model_bundle(chunk_ids):
+                    from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2ModelBundle
+
+                    return Nfs6Ps2ModelBundle
                 from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2ChunkBundle
 
                 return Nfs6Ps2ChunkBundle

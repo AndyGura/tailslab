@@ -29,7 +29,7 @@
 <ng-template #rows>
   <div class="rows">
     @for (file of files; track file.key) {
-      <div class="row" [class.missing]="!file.path" [class.picked]="file.picked !== null">
+      <div class="row" [class.missing]="isMissing(file)" [class.picked]="file.picked !== null">
         <span class="label" [matTooltip]="tooltip(file)" matTooltipClass="multiline-tooltip">
           {{ file.label }}
           @if (file.picked !== null) {

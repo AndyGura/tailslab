@@ -42,6 +42,7 @@ nfs5     track games/nfs5/GameData/Track/monaco5.crp
 nfs6     prop  games/nfs6/actors/Tr00/Model1/model.o
 nfs6     car   games/nfs6/Cars/911t/car.viv
 nfs6     track games/nfs6/tracks/Parkland/level00/aipaths.dat
+nfs6_ps2 prop  games/nfs6_ps2/ZZDATA/GLOBAL/INGAMEB.BUN
 nfs6_ps2 car   games/nfs6_ps2/ZZDATA/CARS/911TURBO/GEOMETRY.BIN
 nfs6_ps2 track games/nfs6_ps2/ZZDATA/TRACKS/TRACKB24.BUN
 nfsu     prop  games/nfsu/Global/INGAMEB.BUN

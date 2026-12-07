@@ -222,3 +222,24 @@ class TestCreateNewFile(unittest.TestCase):
                 else:
                     inner_block = block.possible_blocks[data['choice_index']]
                     self.assertEqual(inner_block.__class__.__name__, class_name)
+
+
+class TestDiffToChanges(unittest.TestCase):
+    def test_changed_bytes_should_be_a_binary_delta_of_the_changed_range(self):
+        api = ResourceAPI(api=None)
+        old = {'name': 'TRACK', 'data': b'\x00' * 1000 + b'abcd' + b'\x01' * 1000}
+        new = {'name': 'TRACK', 'data': b'\x00' * 1000 + b'aXYZd' + b'\x01' * 1000}
+        changes = api._diff_to_changes('pack', old, new)
+        self.assertEqual(
+            [{k: v for k, v in c.items() if k != 'timestamp'} for c in changes],
+            [
+                {
+                    'id': 'pack__data',
+                    'op': 'binary_delta',
+                    'index': 1001,
+                    'oldPart': list(b'bc'),
+                    'newPart': list(b'XYZ'),
+                }
+            ],
+        )
+        self.assertEqual(api._diff_to_changes('pack', old, dict(old)), [])

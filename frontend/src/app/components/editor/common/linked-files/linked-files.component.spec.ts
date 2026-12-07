@@ -67,6 +67,15 @@ describe('LinkedFilesComponent', () => {
     expect(options).toEqual(['Auto: TR020.QFS', 'TR030.QFS', 'None']);
   });
 
+  it('counts a file not found as missing, an optional one without a pick not', () => {
+    const missing = textures({ found: null, path: null });
+    const optional = textures({ key: 'location', found: null, path: null, optional: true });
+    component.files = [missing, optional];
+    expect(component.missingCount).toBe(1);
+    expect(component.autoLabel(missing)).toBe('Auto: not found');
+    expect(component.autoLabel(optional)).toBe('Auto: none');
+  });
+
   it('picks a file, none, and automatic again, telling the host', async () => {
     const changed = jasmine.createSpy('changed');
     component.changed.subscribe(changed);

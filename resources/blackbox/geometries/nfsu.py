@@ -25,7 +25,9 @@ from resources.blackbox.chunks import (
     chunk_rest,
     chunks_field,
     elevens_field,
+    file_label,
     is_name_bytes,
+    peek_sub_chunk_text,
     records_to_chunk_end,
 )
 
@@ -837,6 +839,10 @@ class NfsuBinGeometry(DeclarativeCompoundBlock):
         # of the file
         super().__init__(**kwargs)
         self.whole_file = whole_file
+
+    def peek_label(self, ctx):
+        # the file of the path in the file info (`Chunk00134002` in `Chunk80134001`, after 4 values)
+        return file_label(peek_sub_chunk_text(ctx, [0x80134001, 0x00134002], 16, 56))
 
     class Fields(DeclarativeCompoundBlock.Fields):
         header = (

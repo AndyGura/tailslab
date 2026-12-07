@@ -9,7 +9,12 @@ from PIL import Image
 
 from library import require_file
 from resources.blackbox.archives import Nfs6Ps2CompressedBlock
-from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2CarGeometry, Nfs6Ps2ChunkBundle, Nfs6Ps2TrackBundle
+from resources.blackbox.maps.nfs6_ps2 import (
+    Nfs6Ps2CarGeometry,
+    Nfs6Ps2ChunkBundle,
+    Nfs6Ps2ModelBundle,
+    Nfs6Ps2TrackBundle,
+)
 from resources.eac.compressions.comp import CompCompression
 from serializers.bitmaps import nfs6_ps2_texture_pack_textures, nfs6_ps2_texture_to_image
 from serializers.geometries import (
@@ -694,6 +699,180 @@ class TestNfs6Ps2Car(unittest.TestCase):
                     image.convert('RGBA').tobytes(),
                     nfs6_ps2_texture_to_image(info, raw).convert('RGBA').tobytes(),
                 )
+
+
+class TestNfs6Ps2ModelBundle(unittest.TestCase):
+    """A bundle of models (as GLOBAL/INGAMEB.LZC): the COUPE's bundle without its first chunk 0x34013, in a copy of the
+    game's folders with CARS/TEXTURES.BIN and GLOBAL/GLOBALB.BUN"""
+
+    def setUp(self):
+        import shutil
+
+        with open(CAR, 'rb') as f:
+            raw = f.read()
+        car = CompCompression().uncompress(BytesIO(raw), len(raw))
+        self.models = car[8 + struct.unpack_from('<I', car, 4)[0] :]
+        self.root = tempfile.mkdtemp()
+        for folder in ['GLOBAL', 'CARS']:
+            os.makedirs(os.path.join(self.root, folder))
+        shutil.copy(GLOBALB, os.path.join(self.root, 'GLOBAL'))
+        shutil.copy('test/samples/nfs6_ps2_cars/CARS/TEXTURES.BIN', os.path.join(self.root, 'CARS'))
+        self.path = os.path.join(self.root, 'GLOBAL', 'MODELS.BUN')
+        with open(self.path, 'wb') as f:
+            f.write(self.models)
+
+    def tearDown(self):
+        import shutil
+
+        from library.linked_files import forget_picked_files
+        from library.loader import clear_file_cache
+
+        forget_picked_files()
+        clear_file_cache(self.path)
+        shutil.rmtree(self.root)
+
+    def test_plain_bundle_with_meshes_should_be_a_bundle_of_models(self):
+        (name, block, data) = require_file(self.path, lazy=False)
+        self.assertIsInstance(block, Nfs6Ps2ModelBundle)
+        self.assertEqual(block.pack(data, name=name), self.models)
+        compressed = CompCompression().compress(BytesIO(self.models), len(self.models))
+        file = os.path.join(self.root, 'GLOBAL', 'MODELS.LZC')
+        with open(file, 'wb') as f:
+            f.write(compressed)
+        (name, block, data) = require_file(file, lazy=False)
+        self.assertIs(type(block.possible_blocks[data['choice_index']]), Nfs6Ps2ModelBundle)
+
+    def test_serializer_should_export_every_mesh(self):
+        from serializers import Nfs6Ps2ModelBundleSerializer, get_serializer
+        from serializers.geometries import NFS6_PS2_MODEL_TEXTURE_PACKS
+
+        (name, block, data) = require_file(self.path, lazy=False)
+        serializer = get_serializer(block, data)
+        self.assertIsInstance(serializer, Nfs6Ps2ModelBundleSerializer)
+        # the packs holding textures the bundle lacks (CARS/TEXTURES.BIN), GLOBALB for the lit meshes
+        self.assertEqual(
+            [x.key for x in NFS6_PS2_MODEL_TEXTURE_PACKS if x.is_used_by(name)],
+            ['nfs6_ps2_globalb', 'nfs6_ps2_car_textures'],
+        )
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as path:
+            serializer.serialize(data, path, id=name, block=block)
+            with open(os.path.join(path, 'geometry.obj')) as f:
+                obj = f.read()
+            with open(os.path.join(path, 'model.json')) as f:
+                info = json.load(f)
+        objects = [x[2:] for x in obj.splitlines() if x.startswith('o ')]
+        # every mesh in its own axes, by material, lighting material and VU1 flags
+        self.assertIn('COUPE_A__COUPE_SKIN1', objects)
+        self.assertIn('COUPE_A__COUPE_SKIN1__2', objects)
+        self.assertFalse([x for x in objects if x.endswith('__untextured')])
+        self.assertIn('\nvn ', obj)
+        self.assertEqual((info['model'], info['wheels'], info['lights']), ('MODELS.BUN', [], {}))
+        self.assertEqual(set(info['meshes']), set(objects))
+        self.assertIn('Default', info['lighting_materials'])
+        # "CARSKIN": the paint's (Nfs6Ps2CarMeshController: "Default" without a paint)
+        names = {x['lighting_material'] for x in info['meshes'].values()} - {'CARSKIN'}
+        self.assertTrue(names <= set(info['lighting_materials']))
+
+    def test_mesh_pack_should_export_with_the_textures_of_its_bundle(self):
+        from library import require_resource
+        from library.utils.id import join_id
+        from serializers import Nfs6Ps2SolidPackSerializer, get_serializer
+        from serializers.geometries import NFS6_PS2_MODEL_TEXTURE_PACKS, nfs6_ps2_pack_bundle
+
+        (name, _, data) = require_file(self.path, lazy=False)
+        index = next(i for i, c in enumerate(data['chunks']) if c['data'].get('chunk_id') == 0x80034000)
+        (pack_id, block, pack) = require_resource(join_id(name, 'chunks', str(index), 'data'))[0]
+        self.assertIs(nfs6_ps2_pack_bundle(pack_id), data)
+        self.assertIsNone(nfs6_ps2_pack_bundle(name))
+        serializer = get_serializer(block, pack)
+        self.assertIsInstance(serializer, Nfs6Ps2SolidPackSerializer)
+        self.assertEqual(
+            [x.key for x in NFS6_PS2_MODEL_TEXTURE_PACKS if x.is_used_by(pack_id)],
+            ['nfs6_ps2_globalb', 'nfs6_ps2_car_textures'],
+        )
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as path:
+            serializer.serialize(pack, path, id=pack_id, block=block)
+            with open(os.path.join(path, 'geometry.obj')) as f:
+                objects = [x[2:] for x in f.read().splitlines() if x.startswith('o ')]
+        self.assertIn('COUPE_A__COUPE_SKIN1', objects)
+        self.assertFalse([x for x in objects if x.endswith('__untextured')])
+
+    def test_chunks_should_be_named_before_they_are_loaded(self):
+        from serializers.misc.json_utils import convert_bytes
+
+        (_, _, data) = require_file(self.path, lazy=True)
+        # the name in the header of a mesh pack (its path's file), of a mesh, read without parsing them
+        rendered = convert_bytes(data)
+        self.assertEqual(rendered['chunks'][0]['data']['__label__'], 'GEOMETRY')
+        self.assertNotIn('__label__', rendered['chunks'][1]['data'])
+        pack = data['chunks'][0]['data']
+        pack.load()
+        labels = [convert_bytes(c['data']).get('__label__') for c in pack['sub_chunks']]
+        self.assertEqual(labels[:3], [None, 'COUPE_A', 'COUPE_TIRE_FRONT_A'])
+
+    def test_mesh_should_export_alone_with_the_textures_of_its_bundle(self):
+        from library import require_resource
+        from library.utils.id import join_id
+        from serializers import Nfs6Ps2MeshSerializer, get_serializer
+        from serializers.geometries import NFS6_PS2_MODEL_TEXTURE_PACKS, nfs6_ps2_pack_bundle
+
+        (name, _, data) = require_file(self.path, lazy=False)
+        mesh_id = join_id(name, 'chunks', '0', 'data', 'sub_chunks', '2', 'data')
+        (mesh_id, block, mesh) = require_resource(mesh_id)[0]
+        self.assertIs(nfs6_ps2_pack_bundle(mesh_id), data)
+        serializer = get_serializer(block, mesh)
+        self.assertIsInstance(serializer, Nfs6Ps2MeshSerializer)
+        # the tyre's textures (CARS/TEXTURES.BIN), GLOBALB for its lit draw groups
+        self.assertEqual(
+            [x.key for x in NFS6_PS2_MODEL_TEXTURE_PACKS if x.is_used_by(mesh_id)],
+            ['nfs6_ps2_globalb', 'nfs6_ps2_car_textures'],
+        )
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as path:
+            serializer.serialize(mesh, path, id=mesh_id, block=block)
+            with open(os.path.join(path, 'geometry.obj')) as f:
+                objects = [x[2:] for x in f.read().splitlines() if x.startswith('o ')]
+            with open(os.path.join(path, 'model.json')) as f:
+                info = json.load(f)
+        self.assertTrue(objects)
+        self.assertEqual({x.split('__')[0] for x in objects}, {'COUPE_TIRE_FRONT_A'})
+        self.assertFalse([x for x in objects if x.endswith('__untextured')])
+        self.assertEqual(set(info['meshes']), set(objects))
+
+    def test_picked_texture_packs_should_stay_listed(self):
+        from serializers.geometries import (
+            NFS6_PS2_DRIVER_TEXTURES,
+            NFS6_PS2_GLOBALB,
+            NFS6_PS2_LOCATION_TEXTURES,
+            NFS6_PS2_MODEL_TEXTURE_PACKS,
+        )
+
+        # without CARS/TEXTURES.BIN the car's textures are left for the race location's pack
+        os.remove(os.path.join(self.root, 'CARS', 'TEXTURES.BIN'))
+        (name, _, _) = require_file(self.path, lazy=False)
+
+        def listed():
+            return [x.key for x in NFS6_PS2_MODEL_TEXTURE_PACKS if x.is_used_by(name)]
+
+        self.assertEqual(listed(), ['nfs6_ps2_globalb', 'nfs6_ps2_race_location_textures'])
+        # a pack without the textures, or none: still listed, to pick another one
+        NFS6_PS2_LOCATION_TEXTURES.pick(name, os.path.join(self.root, 'GLOBAL', 'GLOBALB.BUN'))
+        self.assertEqual(listed(), ['nfs6_ps2_globalb', 'nfs6_ps2_race_location_textures'])
+        NFS6_PS2_GLOBALB.pick(name, '')
+        self.assertEqual(listed(), ['nfs6_ps2_globalb', 'nfs6_ps2_race_location_textures'])
+        NFS6_PS2_DRIVER_TEXTURES.pick(name, '')
+        self.assertIn('nfs6_ps2_driver_textures', listed())
+        for linked in NFS6_PS2_MODEL_TEXTURE_PACKS:
+            linked.pick(name, None)
+        self.assertEqual(listed(), ['nfs6_ps2_globalb', 'nfs6_ps2_race_location_textures'])
 
 
 class TestNfs6Ps2CarSpecs(unittest.TestCase):

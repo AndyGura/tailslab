@@ -1,12 +1,14 @@
 import math
 
-from library.lazy import unloaded_hint, unloaded_items
+from library.lazy import unloaded_hint, unloaded_items, unloaded_label
 
 # marks an unloaded lazy part in data rendered for the frontend: the dict holds only the seeded values, the frontend
 # asks `load_lazy_part` for the rest when it needs it
 LAZY_MARKER = '__lazy__'
 # with it, the block class the unloaded part probably is (`Slot.hint`)
 LAZY_KIND = '__kind__'
+# with it, the part's name (`Slot.label`: a Black Box chunk's, from its header)
+LAZY_LABEL = '__label__'
 
 
 def convert_bytes(data):
@@ -19,6 +21,9 @@ def convert_bytes(data):
             hint = unloaded_hint(data)
             if hint:
                 rendered[LAZY_KIND] = hint
+            label = unloaded_label(data)
+            if label:
+                rendered[LAZY_LABEL] = label
             return rendered
         return {key: convert_bytes(value) for key, value in data.items()}
     elif isinstance(data, list):

@@ -27,6 +27,20 @@ type ArchiveChildData = {
   post_offset_payload: number[];
 };
 
+// An entry of the list: its index in the block's list (`entriesField`) and its value (an archive's child)
+export type ArchiveEntry = { index: number; value: any };
+
+// The selection: an entry ([index, value]), the block's own fields, none
+export type ArchiveSelection = [number, any] | '___headers___' | null;
+
+// The selected entry as its editor gets it
+export type EntryResource = { id: string; data: any; schema: any; name: string };
+
+/**
+ * An archive (`ArchiveBlock`: WWWW, SHPI, BIGF, C0FB...): its entries on the left (named by their alias; edited,
+ * moved, removed, added), the selected one on the right in its own editor, the archive's own fields first. A subclass
+ * shows another list of entries the same way (`entriesField` and the entry methods): `ChunkBundleBlockUiComponent`
+ */
 // forwardRef: EditorComponent imports this component back
 @Component({
   selector: 'app-archive-block-ui',
@@ -49,10 +63,16 @@ type ArchiveChildData = {
     forwardRef(() => EditorComponent),
   ],
 })
-export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
-  [key: string]: BlockData;
-  children: ArchiveChildData[];
-}> {
+export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: string]: any }> {
+  // the field of the block with the entries, their title (a subclass may set them from the block: `setupSchema`)
+  entriesField: string = 'children';
+  entriesLabel: string = 'Children';
+  // entries the list shows on demand only (`isCollapsedEntry`: a chunk bundle's undecoded chunks), what they are
+  readonly collapsedEntriesLabel: string = '';
+  showCollapsedEntries = false;
+  // the entries can be edited in a dialog (an archive's alias) and added
+  readonly canEditEntries: boolean = true;
+  readonly canAddEntries: boolean = true;
   childSchema: BlockSchema | undefined;
   supportsAliases: boolean = false;
   // the entries can be images (SHPI): image files can be added from disk
@@ -68,6 +88,11 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
 
   override set resourceSchema(value: BlockSchema | undefined) {
     super.resourceSchema = value;
+    this.setupSchema(value);
+  }
+
+  // the schema of the entries, read from the block's
+  protected setupSchema(value: BlockSchema | undefined) {
     this.childSchema = undefined;
     this.supportsAliases = false;
     this.canImportImages = false;
@@ -86,42 +111,146 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
     }
   }
 
-  override get resourceData(): { [key: string]: BlockData; children: ArchiveChildData[] } | undefined {
+  override get resourceData(): { [key: string]: any } | undefined {
     return super.resourceData;
   }
 
-  override set resourceData(value: { [key: string]: BlockData; children: ArchiveChildData[] } | undefined) {
+  override set resourceData(value: { [key: string]: any } | undefined) {
     super.resourceData = value;
+    this.entriesCache = null;
     this.updateSelectionOnDataChange();
   }
 
-  private _selectedValue: [number, ArchiveChildData] | '___headers___' | null = null;
+  // every entry of the block's list
+  get allEntries(): any[] {
+    return this.resourceData?.[this.entriesField] || [];
+  }
 
-  get selectedValue(): [number, ArchiveChildData] | '___headers___' | null {
+  // the shown entries, made again after a change of the data (the list's entries are moved in place)
+  private entriesCache: ArchiveEntry[] | null = null;
+
+  // the entries the list shows (`isShownEntry`, the collapsed ones on demand), by their index in the block's list
+  get entries(): ArchiveEntry[] {
+    return (this.entriesCache ??= this.allEntries
+      .map((value, index) => ({ index, value }))
+      .filter(e => this.isShownEntry(e.value) && (this.showCollapsedEntries || !this.isCollapsedEntry(e.value))));
+  }
+
+  // the number of entries the list shows on demand only
+  get collapsedEntriesCount(): number {
+    return this.allEntries.filter(value => this.isShownEntry(value) && this.isCollapsedEntry(value)).length;
+  }
+
+  toggleCollapsedEntries() {
+    this.showCollapsedEntries = !this.showCollapsedEntries;
+    this.entriesCache = null;
+    this.updateSelectionOnDataChange();
+  }
+
+  // the block has fields besides its entries (an archive's header), else its description is shown for them
+  get hasHeaderFields(): boolean {
+    return (this.resourceSchema?.fields || []).some((x: { name: string }) => x.name !== this.entriesField);
+  }
+
+  // whether the list shows an entry
+  protected isShownEntry(value: any): boolean {
+    return true;
+  }
+
+  // whether the list shows an entry on demand only
+  protected isCollapsedEntry(value: any): boolean {
+    return false;
+  }
+
+  private _selectedValue: ArchiveSelection = null;
+
+  get selectedValue(): ArchiveSelection {
     return this._selectedValue;
   }
 
-  set selectedValue(value: [number, ArchiveChildData] | '___headers___' | null) {
+  set selectedValue(value: ArchiveSelection) {
     this._selectedValue = value;
-    if (value && value !== '___headers___' && isLazyStub(value[1])) {
-      this.ensureChildLoaded(value[0]).then(() => {
-        if (this._selectedValue === value) {
-          this.cdr.markForCheck();
-        }
-      });
+    if (value && value !== '___headers___') {
+      (this.isEntryLoading(value[1]) ? this.ensureEntryLoaded(value[0]) : Promise.resolve())
+        .then(() => this.entryLoaded(value[0]))
+        .then(() => {
+          if (this._selectedValue === value) {
+            this.cdr.markForCheck();
+          }
+        });
     }
   }
 
+  // after the selected entry is loaded
+  protected entryLoaded(index: number): Promise<void> | void {}
+
   // the entry is parsed by the backend on first use, its object is filled in place
-  private ensureChildLoaded(index: number): Promise<void> {
-    return this.mainService.ensureLoaded(
-      joinId(this.resourceId!, `children/${index}`),
-      this.resourceData!.children[index],
-    );
+  private ensureEntryLoaded(index: number): Promise<void> {
+    const [path, part] = this.lazyPart(index);
+    return this.mainService.ensureLoaded(joinId(this.resourceId!, path), part);
   }
 
-  isChildLoading(child: ArchiveChildData): boolean {
-    return isLazyStub(child);
+  // the path and object of the lazy part of an entry
+  protected lazyPart(index: number): [string, any] {
+    return [`children/${index}`, this.allEntries[index]];
+  }
+
+  isEntryLoading(value: any): boolean {
+    return isLazyStub(value);
+  }
+
+  private shownResource: EntryResource | null = null;
+
+  // the selected entry for its editor: the same object while its values are (as a template's object literal)
+  entryResource(index: number, value: any): EntryResource {
+    const resource = this.makeEntryResource(index, value);
+    const shown = this.shownResource;
+    if (
+      !shown ||
+      shown.id !== resource.id ||
+      shown.data !== resource.data ||
+      shown.schema !== resource.schema ||
+      shown.name !== resource.name
+    ) {
+      this.shownResource = resource;
+    }
+    return this.shownResource!;
+  }
+
+  protected makeEntryResource(index: number, value: any): EntryResource {
+    return {
+      id: joinId(this.resourceId || '', `children/${index}/item`),
+      data: value.item,
+      schema: this.childSchema,
+      name: value.alias || index.toString(),
+    };
+  }
+
+  // a second, smaller label of an entry, none for an archive's
+  entryDetail(value: any): string | null {
+    return null;
+  }
+
+  // the entry has no name of its own (an archive's without alias)
+  entryUnnamed(value: any): boolean {
+    return this.supportsAliases && !value.alias;
+  }
+
+  // another entry has the same name
+  entryDuplicate(value: any): boolean {
+    return this.duplicateAliases.has(value.alias || '');
+  }
+
+  // the entry the list selects first
+  protected defaultEntry(entries: ArchiveEntry[]): ArchiveEntry {
+    return entries[0];
+  }
+
+  // the same entry after a change of the data (an archive's by its alias)
+  protected sameEntry(value: any, previous: any): boolean {
+    return (
+      value === previous || (previous.alias !== null && previous.alias !== undefined && value.alias === previous.alias)
+    );
   }
 
   private readonly dialog = inject(MatDialog);
@@ -147,7 +276,7 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
 
   // a free name for a new entry: new0, new1...
   private newAlias(): string {
-    const taken = new Set((this.resourceData?.children || []).map(c => (c.alias || '').toLowerCase()));
+    const taken = new Set((this.allEntries as ArchiveChildData[]).map(c => (c.alias || '').toLowerCase()));
     let n = 0;
     while (taken.has(`new${n}`)) n++;
     return `new${n}`;
@@ -155,6 +284,7 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
 
   override onExternalChanges() {
     super.onExternalChanges();
+    this.entriesCache = null;
     this.updateSelectionOnDataChange();
   }
 
@@ -164,8 +294,11 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
     // UI fix for mat list selection indicator
     if (this.selectedValue) {
       queueMicrotask(() => {
-        if (this.selectedValue) {
-          let listOpt = this.list.options.get(this.selectedValue === '___headers___' ? 0 : this.selectedValue![0] + 1);
+        const selected = this.selectedValue;
+        if (selected && this.list) {
+          const listOpt = this.list.options.find(o =>
+            selected === '___headers___' ? o.value === selected : Array.isArray(o.value) && o.value[0] === selected[0],
+          );
           if (listOpt) {
             listOpt.selected = true;
           }
@@ -174,37 +307,31 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
     }
   }
 
-  private getSelectionAfterDataChange(
-    lastSelectedValue: [number, ArchiveChildData] | '___headers___' | null,
-  ): [number, ArchiveChildData] | '___headers___' | null {
-    const value = super.resourceData;
-    if (!value) return null;
+  private getSelectionAfterDataChange(lastSelectedValue: ArchiveSelection): ArchiveSelection {
+    if (!super.resourceData) return null;
+    const entries = this.entries;
     if (!lastSelectedValue) {
-      if (value.children.length == 0) return '___headers___';
-      return [0, value.children[0]];
+      if (entries.length == 0) return '___headers___';
+      const entry = this.defaultEntry(entries);
+      return [entry.index, entry.value];
     }
     if (lastSelectedValue === '___headers___') {
       return lastSelectedValue;
     }
-    if (value.children.length > lastSelectedValue[0] && value.children[lastSelectedValue[0]] === lastSelectedValue[1]) {
+    if (entries.some(e => e.index === lastSelectedValue[0] && e.value === lastSelectedValue[1])) {
       return lastSelectedValue;
     }
-    for (const c of value.children) {
-      if (
-        c === lastSelectedValue[1] ||
-        (lastSelectedValue[1].alias !== null &&
-          lastSelectedValue[1].alias !== undefined &&
-          c.alias === lastSelectedValue[1].alias)
-      ) {
-        return [value.children.indexOf(c), c];
-      }
+    const same = entries.find(e => this.sameEntry(e.value, lastSelectedValue[1]));
+    if (same) {
+      return [same.index, same.value];
     }
-    let index = Math.min(lastSelectedValue[0], value.children.length - 1);
-    return [index, value.children[index]];
+    if (entries.length == 0) return '___headers___';
+    const entry = [...entries].reverse().find(e => e.index <= lastSelectedValue[0]) ?? entries[0];
+    return [entry.index, entry.value];
   }
 
   async addItem() {
-    const id = joinId(this.resourceId!, 'children');
+    const id = joinId(this.resourceId!, this.entriesField);
     let newItemKwargs = {};
     if (this.childSchema?.block_class_mro.includes('DelegateBlock__')) {
       const dialogRef = this.dialog.open(ArchiveDelegateItemTypeDialogComponent, {
@@ -224,7 +351,7 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
     this.emitNewChange({
       op: 'array_insert',
       id: id,
-      index: this.resourceData!.children.length,
+      index: this.allEntries.length,
       value: newItem,
     });
   }
@@ -240,8 +367,8 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
     this.cdr.markForCheck();
     try {
       const { items, skipped } = await this.mainService.api.newImagesFromFiles(this.resourceId!, paths);
-      const id = joinId(this.resourceId!, 'children');
-      const start = this.resourceData!.children.length;
+      const id = joinId(this.resourceId!, this.entriesField);
+      const start = this.allEntries.length;
       if (items.length > 0) {
         this.emitNewChange({
           op: 'bundle',
@@ -253,7 +380,7 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
             timestamp: Date.now(),
           })),
         });
-        this.selectedValue = [start, this.resourceData!.children[start]];
+        this.selectedValue = [start, this.allEntries[start]];
         this.updateSelectionOnDataChange();
       }
       const added = `${items.length} image${items.length === 1 ? '' : 's'} added`;
@@ -267,42 +394,50 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
 
   async removeItem(index: number) {
     // the change keeps the removed entry for undo: it has to be the parsed one
-    await this.ensureChildLoaded(index);
+    await this.ensureEntryLoaded(index);
     this.emitNewChange({
       op: 'array_remove',
-      id: joinId(this.resourceId!, 'children'),
+      id: joinId(this.resourceId!, this.entriesField),
       index,
-      oldValue: this.resourceData!.children[index],
+      oldValue: this.allEntries[index],
     });
   }
 
+  // the index of the shown entry before / after the one at `index` in the block's list, null for none
+  neighbourIndex(index: number, step: -1 | 1): number | null {
+    const entries = this.entries;
+    const position = entries.findIndex(e => e.index === index);
+    return entries[position + step]?.index ?? null;
+  }
+
+  // the entry and the shown one before it change places (the hidden ones between them stay)
   moveItemUp(index: number) {
-    this.emitNewChange({
-      op: 'array_swap',
-      id: joinId(this.resourceId!, 'children'),
-      indexA: index,
-      indexB: index - 1,
-    });
+    this.swapItems(index, this.neighbourIndex(index, -1));
   }
 
   moveItemDown(index: number) {
+    this.swapItems(index, this.neighbourIndex(index, 1));
+  }
+
+  private swapItems(index: number, other: number | null) {
+    if (other === null) return;
     this.emitNewChange({
       op: 'array_swap',
-      id: joinId(this.resourceId!, 'children'),
+      id: joinId(this.resourceId!, this.entriesField),
       indexA: index,
-      indexB: index + 1,
+      indexB: other,
     });
   }
 
   async editItem(index: number) {
-    await this.ensureChildLoaded(index);
+    await this.ensureEntryLoaded(index);
     this.dialog.open(ArchiveItemEditDialogComponent, {
       data: {
         id: joinId(this.resourceId || '', `children/${index}`),
-        data: this.resourceData!.children[index],
+        data: this.allEntries[index],
         schema: this.resourceSchema?.fields.find((x: { name: string; schema: BlockSchema }) => x.name === 'children')
           ?.schema.child_schema,
-        name: this.resourceData!.children[index].alias || index.toString(),
+        name: this.allEntries[index].alias || index.toString(),
       },
     });
   }
@@ -313,6 +448,9 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
     WwwwBlock: 'WWWW archive',
     BigfBlock: 'BIGF archive',
     C0fbBlock: 'C0FB archive',
+    NfsuChunkBundle: 'Chunk bundle',
+    Nfs6Ps2ChunkBundle: 'Chunk bundle',
+    Nfs6Ps2ModelBundle: 'Bundle of models',
   };
 
   get archiveTitle(): string {
@@ -327,6 +465,8 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
     if (!opened?.schema?.block_class_mro?.includes('EacCompressedBlock')) return null;
     const flags = opened.data?.compression_flags;
     if (typeof flags !== 'number') return null;
+    // NFS HP2 PS2's COMP, NFSU's JDLZ: the first letter of their magic
+    if (flags === 0x43 || flags === 0x4a) return flags === 0x43 ? 'COMP' : 'JDLZ';
     const kind = flags & 0xfe;
     return kind === 0x10
       ? 'RefPack'
@@ -343,12 +483,12 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
     '.FAM': ['background', 'foreground', 'skybox', 'props'],
   };
 
-  childLabel(child: ArchiveChildData, index: number): string {
+  entryLabel(child: ArchiveChildData, index: number): string {
     if (child.alias) return child.alias;
     const id = this.resourceId || '';
     const extension = isFileId(id) ? id.slice(id.lastIndexOf('.')).toUpperCase() : null;
     const names = extension ? ArchiveBlockUiComponent.WWWW_SLOT_NAMES[extension] : undefined;
-    if (names && this.resourceData?.children.length === names.length) {
+    if (names && this.allEntries.length === names.length) {
       return `${index} · ${names[index]}`;
     }
     return index.toString();
@@ -358,7 +498,7 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
   private duplicateAliasesCache = new Set<string>();
 
   get duplicateAliases(): Set<string> {
-    const children = this.resourceData?.children;
+    const children = this.resourceData?.['children'] as ArchiveChildData[] | undefined;
     if (children !== this.duplicateAliasesKey) {
       this.duplicateAliasesKey = children;
       const seen = new Set<string>();
@@ -372,7 +512,7 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{
     return this.duplicateAliasesCache;
   }
 
-  childIcon(child: ArchiveChildData): string {
+  entryIcon(child: ArchiveChildData): string {
     let block_class_mro = '';
     if (this.childSchema) {
       if (this.childSchema.block_class_mro.includes('DelegateBlock__')) {

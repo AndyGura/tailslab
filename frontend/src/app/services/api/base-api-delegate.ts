@@ -18,6 +18,7 @@ import {
   GeneralConfig,
   LinkedFile,
   NewFileFormats,
+  PackTextureEntry,
 } from './api-types';
 
 export abstract class BaseApiDelegateService {
@@ -168,6 +169,11 @@ export abstract class BaseApiDelegateService {
     imageId: string,
   ): Promise<{ images: number; color_models: { [model: string]: number }; with_mipmaps: number }> {
     return (await this.getImpl()).archiveImageStats(imageId);
+  }
+
+  // the textures of a Black Box texture pack
+  public async texturePackTextures(packId: string): Promise<PackTextureEntry[]> {
+    return (await this.getImpl()).texturePackTextures(packId);
   }
 
   public async getTrailingOptionalFieldData(id: string): Promise<any> {

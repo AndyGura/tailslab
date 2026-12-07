@@ -219,6 +219,16 @@ and `BlockActionsComponent` to the app. Consequences:
   `forwardRef(() => EditorComponent)`: `editor.component.ts` imports it back, and without the `forwardRef` its
   compiled `dependencies` capture `EditorComponent` before the class exists (the map is built on first use for
   the same reason).
+- `ArchiveBlockUiComponent` (`library/archive.block-ui/`, `ArchiveBlock`) lists entries (`entriesField`: an
+  archive's `children`) beside the selected one's editor; a subclass shows another list the same way by overriding
+  the entry methods (`isShownEntry`, `isCollapsedEntry` + `collapsedEntriesLabel`: entries listed on demand,
+  `entryLabel` / `entryDetail` / `entryIcon`, `lazyPart`, `makeEntryResource`, `defaultEntry`, `canEditEntries` /
+  `canAddEntries`; `entriesField` / `entriesLabel` may be set in `setupSchema`) with the base's template and styles:
+  the Black Box chunk bundles' `ChunkBundleBlockUiComponent` (`editor/blackbox/chunk-bundle.block-ui/`, skill
+  `nfs-resource-formats`).
+- A lazy part's name known without parsing it: `Slot.label` (`lazy_part(..., label=)`, a `DelegateBlock`'s
+  `part_label(ctx, block)`), rendered as `__label__` next to `__lazy__`; the GUI keeps it after loading the part
+  (`lazyLabel`, `keepLazyLabel` in `MainService.ensureLoaded`, `utils/lazy.ts`).
 
 ## Adding cross-cutting serializer behavior
 
@@ -231,6 +241,10 @@ and `BlockActionsComponent` to the app. Consequences:
   folder path named after the resource).
 - Shared helpers there: `current_resource(id, block)` (the data an import replaces), `export_child` /
   `write_skipped` / `unique_name` (archive items and `skipped.txt`).
+- An import changing other resources too sets `deserialize_related` ({resource id: new data}) on the serializer:
+  `SerializationAPI.deserialize_resource` applies them in the same undoable change. The changes are diffs of the old
+  and new data (`ResourceAPI._diff_to_changes`): a changed bytes field is one 'binary_delta' of the range between
+  their common start and end (a texture in a pack's megabytes of data), not the whole field.
 - `DelegateBlockSerializer`: dispatches to the serializer of whichever block a `DelegateBlock`
   actually resolved to at read time — the pattern to follow if you add another
   dispatch/composition-style block.
@@ -256,7 +270,10 @@ registry.
   `spatial_handle(data, kind, id)`, `spatial_move(data, kind, id, position, rotation)` returning
   `{relative data path: new value}` without changing the data. Everything is in the serializer's export space (the
   axes / units of the files the viewer loads). `stored_value(block, value)` = the value as the file holds it (write +
-  read back): use it so the handle read back after the move is what the file will contain.
+  read back): use it so the handle read back after the move is what the file will contain. A block keeping its
+  positions in raw bytes returns `BytesAt(offset, data)` values (a list of them per bytes field): `_ValueChanges`
+  writes them in place (the field made a `bytearray`) as 'binary_delta' changes, one per field and range, which
+  `ChangeExecutor` undoes in place too.
   `ResourceAPI.spatial_move` takes the moves of all selected handles and applies them as one undoable bundle
   (`apply_spatial_moves`: each move on the data the earlier ones left, a value changed twice is one change) and returns
   the handles read back; the GUI snaps to them and shows the difference. A block implements single moves only.
@@ -274,14 +291,21 @@ registry.
   `mesh_has_normals` (the kinds get `normals`, vertex handles `normal`) and writes `mesh_vertex_normals(data)` (export
   space) and `mesh_normal_values(data, index, normal)`; `mesh_auto_normals(data, vertices)` (the mean of the unit
   normals of the polygons using a vertex) and `apply_mesh_normals` (one change, as `apply_spatial_moves`) are
-  generic. A model whose corners take their texture coordinates from items of their own writes `mesh_polygon_uvs`
-  (polygon handles get `uvs`: per corner the data path of its {u, v} item and whether other polygons use it).
+  generic. A vertex keeping a normal per group of its corners (split normals) comes from
+  `mesh_vertex_split_normals(data)` (handles get `normals`, `normal` = the first), is set by
+  `mesh_split_normal_values(data, index, normals)` (None: unchanged; `mesh_normals` and `apply_mesh_normals` take a
+  vertex's list) and its `mesh_auto_normals` returns per vertex the list of its groups. A model whose corners take
+  their texture coordinates from items of their own writes `mesh_polygon_uvs` (polygon handles get `uvs`: per corner
+  the data path of its {u, v} item, or a bytes field's `bytes_path` / `offset` / `u` / `v`, and whether other polygons
+  use it); a polygon without data of its own (no data path: a triangle of a strip) gets `properties` from
+  `mesh_polygon_properties`, which the format's polygon properties show.
   Examples: `TnfsModelSpatialEditable` (`OripGeometry`, `OrixGeometry`), `GeoGeometry` (the vertices and polygons of
   its 32 parts numbered on from part to part), `FceMeshSpatialEditable` (`Fce3Geometry`, `Fce4Geometry`: the vertex
   and triangle tables, parts by the header's ranges; FCE4 overrides `mesh_vertex_values` / `mesh_normal_values` to
   write the copies of a vertex too), `CrpMeshSpatialEditable` (`CrpGeometry`: the vertex parts of every article,
   level and frame through their transformation, its layout built once per loaded file, `spatial_handle` of one
-  vertex without the whole mesh).
+  vertex without the whole mesh), `EaglMeshSpatialEditable` (`EaglModel`: the vertex records of a place of a mesh as
+  one vertex, split normals by the records' normals, every change a `BytesAt` of `sections_data`).
 - `serializers/common/chunk_export.py`: a track serializer may add `serialize_chunks(data, path, id, block, chunks)`
   (via `export_chunks`: per-chunk fingerprints of the data a chunk's files are made of, `chunks_state.json` in the
   output folder). The track viewer then asks for the chunks it loads only and, after any change, reloads the loaded

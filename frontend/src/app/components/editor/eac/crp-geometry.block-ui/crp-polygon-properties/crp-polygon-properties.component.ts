@@ -61,7 +61,7 @@ export class CrpPolygonPropertiesComponent extends PolygonPropertiesBase {
     if (!shown || !item || !this.texture) {
       return;
     }
-    const value = this.uvValue(item.path);
+    const value = this.uvValue(item.path!);
     const changes: ChangeEntry[] = [];
     if (u !== shown.u) {
       changes.push(this.set(`${item.path}/u`, value.u, u / this.texture.width));
@@ -95,7 +95,7 @@ export class CrpPolygonPropertiesComponent extends PolygonPropertiesBase {
     this.uvs =
       this.texture && corners
         ? corners.map(item => {
-            const value = item ? this.uvValue(item.path) : { u: 0, v: 0 };
+            const value = item ? this.uvValue(item.path!) : { u: 0, v: 0 };
             return {
               u: roundUv(value.u * this.texture!.width),
               v: roundUv(value.v * this.texture!.height),

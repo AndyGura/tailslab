@@ -14,12 +14,22 @@ export type PolygonUv = { u: number; v: number; editable: boolean; shared?: bool
 
 export type TextureImage = { url: string; width: number; height: number };
 
-// A selected polygon: the id of its handle, where its data is in the block (the handle's `data_path`), its data
+// A selected polygon: the id of its handle, where its data is in the block (the handle's `data_path`, '' for a polygon
+// without data of its own), its data (the handle's `properties` for one without)
 export type SelectedPolygon = { id: number; path: string; data: any };
+
+// The little-endian 32-bit floats of `values`, as bytes (a 'binary_delta' change of a model keeping its vertices in raw
+// bytes)
+export function float32Bytes(values: number[]): number[] {
+  const view = new DataView(new ArrayBuffer(4 * values.length));
+  values.forEach((value, i) => view.setFloat32(4 * i, value, true));
+  return Array.from(new Uint8Array(view.buffer));
+}
 
 /**
  * The base of a format's polygon properties, the model editor's selection panel (`[editorSelection]` content, laid out
- * by `PolygonPropertiesPanelComponent`): the selected polygons (`MeshSpatialEditable` handles) and their data, the
+ * by `PolygonPropertiesPanelComponent`): the selected polygons (`MeshSpatialEditable` handles) and their data (a
+ * polygon without data of its own: its handle's `properties`), the
  * value they share, changes of all of them at once (one undoable change), the fields of one, the texel sizes of
  * their textures. `refresh` runs after a change of the selection or of the data (undo, the "Data" view)
  */
@@ -74,7 +84,7 @@ export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
   // the fields of the one selected polygon
   get fieldsResource(): Resource | null {
     const single = this.single;
-    return single && this.resourceId && this.resourceSchema
+    return single?.path && this.resourceId && this.resourceSchema
       ? handleResource(
           this.resourceId,
           this.data,
@@ -112,9 +122,18 @@ export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
     return { op: 'array_insert', id: joinId(this.resourceId!, path), timestamp: Date.now(), index, value };
   }
 
+  // a change of the bytes at `index` of the bytes field at `path`
+  protected replaceBytes(path: string, index: number, oldPart: number[], newPart: number[]): ChangeEntry {
+    return { op: 'binary_delta', id: joinId(this.resourceId!, path), timestamp: Date.now(), index, oldPart, newPart };
+  }
+
   // the changes as one, without the values set to what they are
   protected apply(changes: ChangeEntry[]) {
-    changes = changes.filter(c => c.op !== 'set' || c.oldValue !== c.newValue);
+    changes = changes.filter(
+      c =>
+        (c.op !== 'set' || c.oldValue !== c.newValue) &&
+        (c.op !== 'binary_delta' || c.oldPart.some((b, i) => b !== c.newPart[i])),
+    );
     if (!changes.length || this.disabled || !this.resourceId) {
       return;
     }
@@ -155,11 +174,10 @@ export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
 
   private update() {
     this.selected = this.polygons
-      .filter(h => !!h.data_path)
       .map(h => ({
         id: +h.id,
-        path: h.data_path!,
-        data: h.data_path!.split('/').reduce((d, key) => d?.[key], this.data),
+        path: h.data_path ?? '',
+        data: h.data_path ? h.data_path.split('/').reduce((d, key) => d?.[key], this.data) : h.properties,
       }))
       .filter(p => !!p.data);
     this.refresh();

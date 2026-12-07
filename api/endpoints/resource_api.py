@@ -18,6 +18,25 @@ from library.utils.id import join_id
 from serializers.misc.json_utils import convert_bytes, serialize_exceptions
 
 
+def _binary_delta(old: bytes, new: bytes) -> Dict[str, Any]:
+    """A 'binary_delta' change of bytes `old` to `new`: the range between their common start and end (a texture of a
+    texture pack's data, not the megabytes around it)"""
+    import numpy as np
+
+    a, b = np.frombuffer(bytes(old), dtype=np.uint8), np.frombuffer(bytes(new), dtype=np.uint8)
+    limit = min(len(a), len(b))
+    differ = np.flatnonzero(a[:limit] != b[:limit])
+    start = int(differ[0]) if len(differ) else limit
+    differ = np.flatnonzero(a[::-1][: limit - start] != b[::-1][: limit - start])
+    end = int(differ[0]) if len(differ) else limit - start
+    return {
+        'op': 'binary_delta',
+        'index': start,
+        'oldPart': list(old[start : len(old) - end]),
+        'newPart': list(new[start : len(new) - end]),
+    }
+
+
 class ResourceAPI:
     """
     API endpoint for resource-related operations.
@@ -139,13 +158,19 @@ class ResourceAPI:
         Sets vertex normals of a model (a `MeshSpatialEditable` with `mesh_has_normals`), one undoable change.
 
         Args:
-            normals: [{'id': vertex handle id, 'normal': [x, y, z]}], export space, made unit vectors
+            normals: [{'id': vertex handle id, 'normal': [x, y, z]}], export space, made unit vectors; a vertex with
+                split normals (the handle's `normals`) may have 'normals': [[x, y, z] or None (unchanged), ...]
 
         Returns:
             {'changed': whether any value changed}
         """
         (_, res_block, read_data), _ = require_resource(resource_id)
-        return self._set_normals(resource_id, res_block, read_data, {int(n['id']): n['normal'] for n in normals})
+        return self._set_normals(
+            resource_id,
+            res_block,
+            read_data,
+            {int(n['id']): n['normals'] if n.get('normals') is not None else n['normal'] for n in normals},
+        )
 
     def mesh_auto_normals(self, resource_id: str, vertices: Optional[List[str]] = None) -> Dict[str, Any]:
         """
@@ -256,6 +281,8 @@ class ResourceAPI:
                         return
                 for i, (oi, ni) in enumerate(zip(o, n)):
                     walk(join_id(cur_id, str(i)), oi, ni)
+            elif isinstance(o, (bytes, bytearray)) and isinstance(n, (bytes, bytearray)):
+                changes.append({'id': cur_id, 'timestamp': timestamp, **_binary_delta(o, n)})
             else:
                 changes.append(
                     {
@@ -317,6 +344,15 @@ class ResourceAPI:
             stats['color_models'][resource_id] = stats['color_models'].get(resource_id, 0) + 1
             stats['with_mipmaps'] += image.get('mipmaps') is not None
         return stats
+
+    def texture_pack_textures(self, pack_id: str) -> List[Dict[str, Any]]:
+        """
+        The textures of a Black Box texture pack (`texture_pack_entries`): name, path of the texture's record in the
+        pack (its resource: `PackTextureSerializer`), format, width, height, mipmaps
+        """
+        from serializers.misc.pack_textures import texture_pack_entries
+
+        return texture_pack_entries(pack_id)
 
     def palette_usage(self, palette_id: str) -> List[int]:
         """

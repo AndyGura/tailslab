@@ -69,6 +69,20 @@ export type ConversionPresets = {
   selected: string | null;
 };
 
+// A texture of a Black Box texture pack (serializers/misc/pack_textures.py `texture_pack_entries`)
+export type PackTextureEntry = {
+  name: string;
+  // the path of its record in the pack: its resource, `PackTextureSerializer`
+  path: string;
+  // stored format: "DXT1", "8-bit, 256 colours · swizzled", "DXT3 · JDLZ compressed"...
+  format?: string;
+  width?: number;
+  height?: number;
+  mipmaps?: number;
+  // a texture the converter cannot read
+  error?: string;
+};
+
 // A file besides its own one a resource's export or GUI editor reads (library/linked_files.py), as the linked files
 // panel shows it
 export type LinkedFile = {
@@ -78,6 +92,8 @@ export type LinkedFile = {
   description: string;
   // a folder of files, not a file
   folder: boolean;
+  // read when one is picked, no automatic choice: not missing without one
+  optional?: boolean;
   // the file read automatically, null: none found
   found: string | null;
   // the files offered to pick: the found one first

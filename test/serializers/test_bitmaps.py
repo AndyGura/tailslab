@@ -463,3 +463,151 @@ class TestIndexedExport(unittest.TestCase):
         files = self.serialize(image, palette, images__save_mipmaps=True)
         self.assertEqual([mode for (mode, _), _ in files], ['P', 'P'])
         self.assertEqual(files[1][0][1], bytes([0, 0, 255, 128]))
+
+
+class TestTexturePackExport(unittest.TestCase):
+    def test_textures_of_one_stored_name_should_each_have_a_file(self):
+        from serializers.bitmaps import NfsuTexturePackSerializer
+
+        # stored names are cut to 23 characters: NFSU's 240SX has 11 "240SX_KIT00_BRAKELIGHT_"
+        class Pack(NfsuTexturePackSerializer):
+            pack_textures = staticmethod(
+                lambda data: [({'name': name, 'name_hash': 0x1234},) for name in ['A_B', 'A B', 'a_b', '']]
+            )
+            texture_image = staticmethod(lambda texture: Image.new('P', (1, 1)))
+
+        with tempfile.TemporaryDirectory() as path:
+            files = Pack().serialize({}, path)
+            self.assertEqual([os.path.basename(x) for x in files], ['A_B.png', 'A_B0.png', 'a_b1.png', '00001234.png'])
+            self.assertEqual(len(os.listdir(path)), 4)
+
+
+class TestPackTextures(unittest.TestCase):
+    """Textures of Black Box texture packs as resources of their own (`serializers/misc/pack_textures.py`): exported
+    with their mipmaps, imported into their stored format"""
+
+    PACKS = [
+        # NFS HP2 PS2: 4-bit, swizzled and row by row
+        ('nfs6_ps2_cars/CARS/TEXTURES.BIN', 0xB0300001),
+        # NFSU plain pack: DXT1 with 4 levels
+        ('NFSU_B36.BUN', 0xB3300000),
+        # NFSU car pack: every texture JDLZ-compressed apart
+        ('NFSU_CAR_TEXTURES.BIN', 0xB3300000),
+        # NFSU2 car pack: HUFF and JDLZ textures with mipmaps, info and format in the compressed data
+        ('NFSU2_CAR_TEXTURES.BIN', 0xB3300000),
+    ]
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.original_ws_instance = ChangesService.ws_instance
+        ChangesService.ws_instance = mock.Mock()
+        ChangesService.clear()
+        self.api = SerializationAPI(SimpleNamespace(resource_api=ResourceAPI(api=None), static_path=self.temp_dir.name))
+
+    def tearDown(self):
+        ChangesService.clear()
+        ChangesService.ws_instance = self.original_ws_instance
+        self.temp_dir.cleanup()
+
+    def open_pack(self, sample, chunk_id):
+        path = os.path.join(self.temp_dir.name, os.path.basename(sample))
+        shutil.copy(os.path.join(SAMPLES, sample), path)
+        clear_file_cache(path)
+        name, block, data = require_file(path, lazy=False)
+        index = next(i for i, c in enumerate(data['chunks']) if c['data'].get('chunk_id') == chunk_id)
+        return name, block, data, join_id(name, 'chunks', str(index), 'data')
+
+    def texture_ids(self, pack_id):
+        from serializers.misc.pack_textures import texture_pack_entries
+
+        return [join_id(pack_id, *e['path'].split('/')) for e in texture_pack_entries(pack_id)]
+
+    def export(self, id, mipmaps=False):
+        from serializers.bitmaps import PackTextureSerializer
+
+        (_, block, data), _ = require_resource(id)
+        serializer = PackTextureSerializer()
+        serializer.patch_settings({'images__save_mipmaps': mipmaps})
+        return serializer.serialize(
+            data, os.path.join(self.temp_dir.name, 'export', id.split('__')[-1]), id=id, block=block
+        )
+
+    def test_nfsu_car_pack_textures_should_be_uncompressed(self):
+        from serializers.bitmaps import nfsu_texture_pack_textures
+
+        _, _, data, _ = self.open_pack('NFSU_CAR_TEXTURES.BIN', 0xB3300000)
+        textures = nfsu_texture_pack_textures(data['chunks'][0]['data'])
+        self.assertEqual(
+            [info['name'] for info, _, _ in textures], ['240SX_STYLE02_HEADLIGHT', '240SX_KIT00_HEADLIGHT_O']
+        )
+        # each texture's own levels, not the compressed bytes of the data chunk
+        self.assertEqual([len(raw) for info, _, raw in textures], [info['image_size'] for info, _, _ in textures])
+        self.assertEqual([info['image_placement'] for info, _, _ in textures], [0, 0])
+
+    def test_export_should_write_the_mipmaps(self):
+        _, _, _, pack_id = self.open_pack('NFSU2_CAR_TEXTURES.BIN', 0xB3300000)
+        files = self.export(self.texture_ids(pack_id)[0], mipmaps=True)
+        self.assertEqual(
+            [os.path.basename(x) for x in files],
+            ['0.png', '0_mm_0.png', '0_mm_1.png', '0_mm_2.png'],
+        )
+        sizes = []
+        for file in files:
+            with Image.open(file) as image:
+                sizes.append(image.size)
+        self.assertEqual(sizes, [(128, 64), (64, 32), (32, 16), (16, 8)])
+
+    def test_reimported_exports_should_change_nothing(self):
+        for sample, chunk_id in self.PACKS:
+            with self.subTest(sample):
+                _, _, _, pack_id = self.open_pack(sample, chunk_id)
+                for id in self.texture_ids(pack_id):
+                    self.api.deserialize_resource(id, [self.export(id)[0]])
+                self.assertEqual(ChangesService.changes, [])
+
+    def test_imported_texture_should_be_saved_and_undone(self):
+        from library.changes_service import ChangeExecutor
+        from serializers.misc.pack_textures import pack_texture
+
+        for sample, chunk_id in self.PACKS:
+            with self.subTest(sample):
+                name, block, data, pack_id = self.open_pack(sample, chunk_id)
+                original = block.pack(data, name=name)
+                ids = self.texture_ids(pack_id)
+                others = [pack_texture(id).png_levels()[0].tobytes() for id in ids[1:]]
+                with Image.open(self.export(ids[0])[0]) as exported:
+                    image = exported.convert('RGBA')
+                # noise: no compression packs it in the room of the old data, the textures after it move
+                noise = Image.frombytes('RGBA', image.size, os.urandom(image.width * image.height * 4))
+                noise.putalpha(255)
+                edited = os.path.join(self.temp_dir.name, 'edited.png')
+                noise.save(edited)
+                self.api.deserialize_resource(ids[0], [edited])
+                self.assertEqual(len(ChangesService.changes), 1)
+                # only the changed range of the data travels
+                deltas = [c for c in ChangesService.changes[0]['changes'] if c['op'] == 'binary_delta']
+                self.assertEqual(len(deltas), 1)
+                self.assertLess(len(deltas[0]['newPart']), len(original))
+                saved = block.pack(data, name=name)
+                with open(os.path.join(self.temp_dir.name, os.path.basename(sample)), 'wb') as f:
+                    f.write(saved)
+                clear_file_cache(os.path.join(self.temp_dir.name, os.path.basename(sample)))
+                name, block, data = require_file(os.path.join(self.temp_dir.name, os.path.basename(sample)), lazy=False)
+                levels = pack_texture(ids[0]).png_levels()
+                self.assertEqual(levels[0].size, image.size)
+                # lossy formats: DXT, 16 colours
+                self.assertNotEqual(levels[0].convert('RGBA').tobytes(), image.tobytes())
+                self.assertEqual([pack_texture(id).png_levels()[0].tobytes() for id in ids[1:]], others)
+                # undone on the file read back
+                ChangeExecutor.revert_change(ChangesService.changes[0])
+                self.assertEqual(block.pack(data, name=name), original)
+                ChangesService.clear()
+                clear_file_cache(name)
+
+    def test_import_of_another_size_should_be_refused(self):
+        _, _, _, pack_id = self.open_pack('NFSU_B36.BUN', 0xB3300000)
+        id = self.texture_ids(pack_id)[0]
+        other = os.path.join(self.temp_dir.name, 'other.png')
+        Image.new('RGBA', (8, 8)).save(other)
+        with self.assertRaisesRegex(ValueError, 'import an image of that size'):
+            self.api.deserialize_resource(id, [other])

@@ -4,7 +4,7 @@
     @if (editable && selection.length) {
       <div
         class="fields"
-        matTooltip="The normal of the selected vertices, export axes (Z up): a unit vector, the values are scaled to length 1"
+        matTooltip="The normal of the selected vertices, export axes (Z up): a unit vector, the values are scaled to length 1. A vertex with split normals (groups of its corners with a normal of their own: hard edges, the sides of a double-sided face) has the value set in each"
         matTooltipPosition="left">
         @for (axis of ['x', 'y', 'z']; track axis; let i = $index) {
           <label>
@@ -24,7 +24,7 @@
       class="auto"
       [disabled]="disabled || busy"
       (click)="autoNormals()"
-      matTooltip="Recalculate from the polygons: the mean of the normals of the polygons using each vertex. The selected vertices (the vertices of the selected polygons), all without a selection; one change">
+      matTooltip="Recalculate from the polygons: the mean of the normals of the polygons using each vertex (of each group of its corners, for split normals). The selected vertices (the vertices of the selected polygons), all without a selection; one change">
       <mat-icon>auto_fix_high</mat-icon>Auto normals ({{ selection.length ? 'selected' : 'all' }})
     </button>
   </div>

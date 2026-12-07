@@ -33,8 +33,9 @@ class LinkedFile:
     """A file (with `folder`: a folder of files) the export of a resource reads, found by `find(id)` for the resource
     `id`: a path, None, or the paths found, the one to read first. `offer(id)`: more files the GUI offers to pick (the
     other texture archives of the folder), never read unless picked. `applies(id)`: whether the resource reads it at
-    all (default: always), e.g. a model whose textures are in its own archive does not. `key` is unique, `label` and
-    `description` (what the export takes from the file) are shown in the GUI"""
+    all (default: always), e.g. a model whose textures are in its own archive does not. `optional`: a file the export
+    reads when one is picked, with no automatic choice (the GUI does not count it as missing). `key` is unique, `label`
+    and `description` (what the export takes from the file) are shown in the GUI"""
 
     key: str
     label: str
@@ -43,6 +44,7 @@ class LinkedFile:
     folder: bool = False
     applies: Optional[Callable[[str], bool]] = None
     offer: Optional[Callable[[str], List[str]]] = None
+    optional: bool = False
 
     def __post_init__(self):
         assert self.key not in LINKED_FILES, f'Linked file {self.key} declared twice'
@@ -113,6 +115,7 @@ class LinkedFile:
             'label': self.label,
             'description': self.description,
             'folder': self.folder,
+            'optional': self.optional,
             'found': candidates[0] if candidates else None,
             'options': self.options(id),
             'picked': self.picked(id),

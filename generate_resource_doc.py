@@ -1069,12 +1069,15 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
 
 **GLOBAL/GLOBALB.LZC** global chunk bundle: besides textures and lighting materials the car types table and paints, the settings of every track ({render_type(blackbox_maps_nfs6_ps2.Nfs6Ps2TrackInfos())}), the driver characters and their body types, the AI's difficulty settings ({render_type(blackbox_maps_nfs6_ps2.Nfs6Ps2DifficultyInfo())}). {render_type(blackbox_maps_nfs6_ps2.Nfs6Ps2ChunkBundle())}
 
+**GLOBAL/INGAMEB.LZC** (the race props, the drivers), **FRONTEND/FRONTB.LZC** (the front end's platform, track minis and car cover), a car's **DASHGEOM.BIN** (its dashboard), **GLOBAL/CHARACTERSA.BIN** (the drivers): bundles of models, opened as an archive of their chunks, a mesh pack as a list of its meshes, each in the model editor with the game's shading, a texture pack as a list of its images. {render_type(blackbox_maps_nfs6_ps2.Nfs6Ps2ModelBundle())}
+
 **TRACKS/TEX\\<track\\>LOCATION.BIN**, **TRACKS/TEX\\<track\\>TRACK.BIN**, **GLOBAL/\\*.BIN** texture packs and other chunk bundles. {render_type(blackbox_maps_nfs6_ps2.Nfs6Ps2ChunkBundle())}
 
 **SOUND/JUKEBOXM.JBC** in-game music: the songs of the PC game, stereo PS-ADPCM. {render_type(blackbox_audios_nfs6_ps2.Nfs6Ps2Jukebox())}""",
         'blocks': {
             'Maps': [
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackBundle(),
+                blackbox_maps_nfs6_ps2.Nfs6Ps2ModelBundle(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2ChunkBundle(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2Scenery(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2SceneryHeader(),

@@ -10,7 +10,7 @@ from resources.blackbox.chunks import find_chunk
 from resources.eac.bitmaps import EacPalette, ShpiText
 from resources.eac.utils import TNFS_CONTROL_ART_PALETTE, determine_palette_for_8_bit_bitmap
 from serializers import BaseFileSerializer
-from serializers.base import PNG_UI, REVERSIBLE_PNG_UI, UiSerialization, current_resource
+from serializers.base import PNG_UI, REVERSIBLE_PNG_UI, UiSerialization, current_resource, unique_name
 from serializers.misc.path_utils import escaped_file_path
 
 
@@ -447,42 +447,57 @@ _NFSU_D3D_P8 = 0x29
 _NFSU_DXT_FOURCC = {int.from_bytes(x.encode(), 'little'): x for x in ['DXT1', 'DXT3', 'DXT5']}
 
 
-def _nfsu_compressed_textures(compressed: dict, data: bytes) -> List[tuple]:
-    from io import BytesIO
-    from resources.blackbox.bitmaps.nfsu import NfsuTextureFormat, NfsuTextureInfo
+def nfsu_texture_blob(data: bytes, entries: List[dict], entry: dict, size_key: str) -> bytes:
+    """The stored data of a texture of a pack keeping its textures apart in the data chunk `data` (`entries`: the
+    `NfsuTextureLocations` of an NFSU car pack, `size_key` "size", the `NfsuCompressedTextures` of an NFSU2 / NFSMW one,
+    "compressed_size"): their offsets are absolute in the file, the first texture starts the data chunk payload"""
+    start = entry['offset'] - min(e['offset'] for e in entries)
+    return data[start : start + entry[size_key]]
+
+
+def nfsu_texture_compression(blob: bytes):
+    """The compression of the stored data of a texture by its magic (JDLZ, HUFF), None for data of no compression"""
     from resources.eac.compressions.huff import HuffCompression
     from resources.eac.compressions.jdlz import JdlzCompression
 
+    algorithm = {b'JDLZ': JdlzCompression, b'HUFF': HuffCompression}.get(bytes(blob[:4]))
+    return algorithm() if algorithm else None
+
+
+def nfsu_uncompressed_texture(blob: bytes) -> Optional[bytes]:
+    """The stored data of a texture uncompressed, None for data of no compression (`nfsu_texture_compression`)"""
+    from io import BytesIO
+
+    algorithm = nfsu_texture_compression(blob)
+    return algorithm.uncompress(BytesIO(blob), len(blob)) if algorithm else None
+
+
+def _nfsu_compressed_textures(compressed: dict, data: bytes) -> List[tuple]:
+    from resources.blackbox.bitmaps.nfsu import NfsuTextureFormat, NfsuTextureInfo
+
     entries = compressed['textures']
-    if not entries:
-        return []
-    # offsets are absolute in the file; the first texture starts the data chunk payload
-    base = min(e['offset'] for e in entries)
     res = []
     for e in entries:
-        blob = data[e['offset'] - base : e['offset'] - base + e['compressed_size']]
-        if blob[:4] == b'JDLZ':
-            raw = JdlzCompression().uncompress(BytesIO(blob), len(blob))
-        elif blob[:4] == b'HUFF':
-            raw = HuffCompression().uncompress(BytesIO(blob), len(blob))
-        else:
+        raw = nfsu_uncompressed_texture(nfsu_texture_blob(data, entries, e, 'compressed_size'))
+        if raw is None:
             continue
         info = NfsuTextureInfo().unpack_from_bytes(raw[-156:-32])
         d3d_format = NfsuTextureFormat().unpack_from_bytes(raw[-32:])['format']
-        # image data starts the uncompressed texture, palette follows it
-        info = {
-            **info,
-            'image_placement': 0,
-            'palette_placement': info['palette_placement'] - info['image_placement'],
-        }
-        res.append((info, d3d_format, raw[:-156]))
+        res.append((_nfsu_info_from_start(info), d3d_format, raw[:-156]))
     return res
+
+
+def _nfsu_info_from_start(info: dict) -> dict:
+    """The info of a texture whose data starts its own bytes: its image at 0, its palette after it"""
+    return {**info, 'image_placement': 0, 'palette_placement': info['palette_placement'] - info['image_placement']}
 
 
 def nfsu_texture_pack_textures(tpk_data: dict) -> List[tuple]:
     """Textures of NFS Underground texture pack (TPK chunk data): list of (texture info, Direct3D format, data
-    bytes). Texture info offsets point into the data bytes: the data chunk of the pack, or the uncompressed texture
-    of NFSU2 compressed pack"""
+    bytes). Texture info offsets point into the data bytes: the data chunk of the pack, the uncompressed texture of
+    an NFSU2 / NFSMW compressed pack (no infos chunk: info and format at the end of each texture) or of an NFSU car
+    pack (its textures JDLZ-compressed apart, `NfsuTextureLocations` in the order of the infos, whose placements count
+    in the textures uncompressed back to back)"""
     info_container = find_chunk(tpk_data['sub_chunks'], 0xB3310000)
     data_container = find_chunk(tpk_data['sub_chunks'], 0xB3320000)
     if info_container is None or data_container is None:
@@ -496,10 +511,19 @@ def nfsu_texture_pack_textures(tpk_data: dict) -> List[tuple]:
     if infos is None:
         return _nfsu_compressed_textures(compressed, data_chunk['data']) if compressed else []
     format_values = [f['format'] for f in formats['formats']] if formats else []
-    return [
-        (info, format_values[i] if i < len(format_values) else None, data_chunk['data'])
-        for i, info in enumerate(infos['textures'])
-    ]
+    res = []
+    for i, info in enumerate(infos['textures']):
+        d3d_format = format_values[i] if i < len(format_values) else None
+        located = compressed['textures'] if compressed and i < len(compressed['textures']) else None
+        raw = (
+            nfsu_uncompressed_texture(nfsu_texture_blob(data_chunk['data'], located, located[i], 'size'))
+            if located
+            else None
+        )
+        res.append(
+            (info, d3d_format, data_chunk['data']) if raw is None else (_nfsu_info_from_start(info), d3d_format, raw)
+        )
+    return res
 
 
 def nfsu_texture_to_image(info: dict, d3d_format: int, data: bytes, indexed: bool = False) -> Image.Image:
@@ -579,11 +603,17 @@ def nfs6_ps2_texture_settings(info: dict) -> dict:
 
 def nfs6_ps2_texture_to_image(info: dict, data: bytes, indexed: bool = False) -> Image.Image:
     """Full-size image of NFS Hot Pursuit 2 (PS2) texture, RGBA, or with `indexed` an indexed image of the same RGBA
-    (`ImageSerializer.indexed_image`), to save it to PNG"""
+    (`ImageSerializer.indexed_image`), to save it to PNG. A 32-bit texture (PSMCT32, row by row: BKGBMP, RADIALBLUR,
+    XE_SPARKSA of INGAMEB, the dashboards' DASHWINDOW) is RGBA with its alpha doubled, as a palette's"""
     import numpy as np
 
-    indexes, colors = nfs6_ps2_texture_indexes(info, data)
     width, height = info['width'], info['height']
+    if info['bits_per_pixel'] == 32:
+        offset = info['image_placement']
+        rgba = np.frombuffer(data[offset : offset + width * height * 4], dtype=np.uint8).reshape(-1, 4).copy()
+        rgba[:, 3] = np.minimum(255, rgba[:, 3].astype(np.uint16) * 2).astype(np.uint8)
+        return Image.frombytes('RGBA', (width, height), rgba.tobytes())
+    indexes, colors = nfs6_ps2_texture_indexes(info, data)
     if indexed:
         image = ImageSerializer.indexed_image(indexes, width, height, colors)
         if image is not None:
@@ -593,10 +623,43 @@ def nfs6_ps2_texture_to_image(info: dict, data: bytes, indexed: bool = False) ->
     return Image.frombytes('RGBA', (width, height), rgba)
 
 
+class PackTextureSerializer(BaseFileSerializer):
+    """A texture of a Black Box texture pack (its record: `NfsuTextureInfo`, `NfsuCompressedTexture`,
+    `Nfs6Ps2TextureInfo`; `serializers/misc/pack_textures.py`): "<name>.png" (indexed for a palette texture) and, with
+    `images__save_mipmaps`, its mipmaps "<name>_mm_<n>.png", as an `EacImage`'s; imported from an image of its size,
+    encoded into its stored format, the mipmaps made again from it (the pack's data changed with it:
+    `deserialize_related`)"""
+
+    ui = REVERSIBLE_PNG_UI
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        from serializers.misc.pack_textures import pack_texture
+
+        super().serialize(data, path, id=id, block=block)
+        levels = pack_texture(id).png_levels()
+        file_path = escaped_file_path(path, '.png')
+        ImageSerializer.save_png(levels[0], file_path)
+        files = [file_path]
+        if self.settings.images__save_mipmaps:
+            for n, level in enumerate(levels[1:]):
+                files.append(f'{file_path[:-4]}_mm_{n}.png')
+                ImageSerializer.save_png(level, files[-1])
+        return files
+
+    def deserialize(self, file_paths: List[str], id=None, block=None, **kwargs):
+        from serializers.misc.pack_textures import pack_texture
+
+        if len(file_paths) != 1:
+            raise Exception('A texture is imported from one image file')
+        record, self.deserialize_related = pack_texture(id).encode(Image.open(file_paths[0]))
+        return record
+
+
 class NfsuTexturePackSerializer(BaseFileSerializer):
     """Texture pack: every texture as "<name>.png" (characters other than letters, digits, "_" and "-" as "_", the
-    name hash `<hash:08x>` for an empty name). `pack_textures(data)`: (info, ...) of every texture, `texture_image`
-    its indexed image"""
+    name hash `<hash:08x>` for an empty name; a name an earlier texture has, ignoring case, with 0, 1... appended:
+    `unique_name`, the stored names are cut to 23 characters). `pack_textures(data)`: (info, ...) of every texture,
+    `texture_image` its indexed image"""
 
     pack_textures = staticmethod(nfsu_texture_pack_textures)
 
@@ -615,9 +678,13 @@ class NfsuTexturePackSerializer(BaseFileSerializer):
         super().serialize(data, path, id=id, block=block)
         os.makedirs(path, exist_ok=True)
         files = []
+        taken = set()
         for texture in self.pack_textures(data):
             info = texture[0]
-            name = re.sub(r'[^0-9A-Za-z_-]', '_', info['name']) or f'{info["name_hash"]:08x}'
+            name = unique_name(
+                re.sub(r'[^0-9A-Za-z_-]', '_', info['name']) or f'{info["name_hash"]:08x}', taken, ignore_case=True
+            )
+            taken.add(name.lower())
             try:
                 image = self.texture_image(texture)
             except Exception:

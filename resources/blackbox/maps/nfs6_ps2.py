@@ -2049,3 +2049,25 @@ class Nfs6Ps2CarGeometry(Nfs6Ps2ChunkBundle):
 def is_nfs6_ps2_car_bundle(chunk_ids) -> bool:
     """A car model bundle starts with chunk 0x34013 and has a mesh pack"""
     return bool(chunk_ids) and chunk_ids[0] == 0x00034013 and 0x80034000 in chunk_ids
+
+
+class Nfs6Ps2ModelBundle(Nfs6Ps2ChunkBundle):
+    serializer = 'Nfs6Ps2ModelBundleSerializer'
+
+    @property
+    def schema(self) -> Dict:
+        return {
+            **super().schema,
+            'block_description': 'Bundle of models: a bundle with mesh packs, no track or car model. '
+            'GLOBAL/INGAMEB.LZC (the race props: markers, spike belt, smoke bomb, rocket, road block barrel, shaking '
+            'bushes, ticket book; the drivers, levels of detail A, B, C), FRONTEND/FRONTB.LZC (the front end: '
+            "platform, the tracks' minis, car cover), GLOBAL/CHARACTERSA.BIN (the drivers), a car's DASHGEOM.BIN (its "
+            'dashboard). Textures are in its own texture pack, GLOBAL/DRIVTEX.BIN (the drivers), CARS/TEXTURES.BIN '
+            "and GLOBAL/GLOBALB.LZC (the dashboards), the race location's TRACKS/TEX<track>LOCATION.BIN (the shaking "
+            'bushes). ' + super().schema['block_description'],
+        }
+
+
+def is_nfs6_ps2_model_bundle(chunk_ids) -> bool:
+    """A bundle of models (not a track's or a car's) has a mesh pack"""
+    return 0x80034000 in chunk_ids

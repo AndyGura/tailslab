@@ -668,6 +668,138 @@ class TestEaglModel(unittest.TestCase):
         self.assertEqual(block.pack(data), model)
 
 
+NFS6_ACTOR_SAMPLE = 'test/samples/nfs6_actors/actors/Camera/Model1/model.o'
+
+
+class TestEaglSpatialEdits(unittest.TestCase):
+    """The camera actor: one mesh of 184 vertex records at 64 places, a record per flat face of its hard edges"""
+
+    def setUp(self):
+        from resources.eac.geometries.nfs6 import EaglModel
+
+        # a copy of its own: the edits change it
+        with open(NFS6_ACTOR_SAMPLE, 'rb') as f:
+            self.raw = f.read()
+        self.block = EaglModel()
+        self.data = self.block.unpack_from_bytes(self.raw)
+
+    def _mesh(self):
+        from resources.eac.geometries.nfs6 import read_eagl_meshes
+
+        return read_eagl_meshes(self.data)[0]
+
+    def test_vertices_are_places_of_a_mesh(self):
+        mesh = self._mesh()
+        handles = self.block.spatial_handles(self.data, 'vertex')
+        self.assertEqual(len(mesh.vertices), 184)
+        self.assertEqual(len(handles), 64)
+        self.assertEqual({h['part'] for h in handles}, {'0'})
+        # the export's axes: Y and Z swapped
+        self.assertEqual(
+            sorted(tuple(h['position']) for h in handles), sorted({(x, z, y) for x, y, z in mesh.vertices})
+        )
+        self.assertEqual(handles[0]['label'], 'Vertex 0 of mesh 0 (CameraMeshShape), 2 records')
+
+    def test_split_normals_are_those_of_the_records(self):
+        mesh = self._mesh()
+        for handle in self.block.spatial_handles(self.data, 'vertex'):
+            x, z, y = handle['position']
+            records = {(nx, nz, ny) for (p, (nx, ny, nz)) in zip(mesh.vertices, mesh.normals) if p == (x, y, z)}
+            normals = handle.get('normals') or [handle['normal']]
+            self.assertEqual(handle['normal'], normals[0])
+            self.assertEqual(sorted(tuple(n) for n in normals), sorted(records))
+
+    def test_move_writes_every_record(self):
+        from library.changes_service import _replace_bytes
+        from library.spatial_edit import apply_spatial_moves
+        from resources.eac.geometries.nfs6 import EaglModel, read_eagl_meshes
+
+        old = self.block.spatial_handle(self.data, 'vertex', '0')
+        x, y, z = old['position']
+        records = [i for i, p in enumerate(self._mesh().vertices) if p == (x, z, y)]
+        self.assertEqual(len(records), 2)
+        changes, handles = apply_spatial_moves(
+            'actor', self.block, self.data, 'vertex', [{'id': '0', 'position': [x + 1, y, z + 0.5], 'rotation': None}]
+        )
+        self.assertEqual([c['op'] for c in changes], ['binary_delta'] * 2)
+        self.assertEqual({c['id'] for c in changes}, {'actor__sections_data'})
+        # read back as stored: 32-bit floats
+        stored = struct.unpack('<3f', struct.pack('<3f', x + 1, y, z + 0.5))
+        self.assertEqual(handles[0]['position'], list(stored))
+        # written to the file, nothing else changed
+        moved = read_eagl_meshes(EaglModel().unpack_from_bytes(self.block.pack(self.data)))[0]
+        for i, (position, before) in enumerate(zip(moved.vertices, self._mesh_before().vertices)):
+            self.assertEqual(position, (stored[0], stored[2], stored[1]) if i in records else before)
+        # undone
+        for change in reversed(changes):
+            _replace_bytes(self.data, 'sections_data', change['index'], change['newPart'], change['oldPart'])
+        self.assertEqual(self.block.pack(self.data), self.raw)
+
+    def _mesh_before(self):
+        from resources.eac.geometries.nfs6 import EaglModel, read_eagl_meshes
+
+        return read_eagl_meshes(EaglModel().unpack_from_bytes(self.raw))[0]
+
+    def test_auto_normals_keep_the_hard_edges(self):
+        from library.spatial_edit import apply_mesh_normals
+
+        handles = self.block.spatial_handles(self.data, 'vertex')
+        auto = self.block.mesh_auto_normals(self.data)
+        self.assertEqual(len(auto), 64)
+        for handle in handles:
+            normals = handle.get('normals') or [handle['normal']]
+            for stored, computed in zip(normals, auto[int(handle['id'])]):
+                self.assertAlmostEqual(sum(a * b for a, b in zip(stored, computed)), 1, places=4)
+        # a normal of one group of records, the others kept
+        index = next(int(h['id']) for h in handles if h.get('normals'))
+        before = handles[index]['normals']
+        changes, read_back = apply_mesh_normals(
+            'actor', self.block, self.data, {index: [[0, 0, 2]] + [None] * (len(before) - 1)}
+        )
+        self.assertEqual(read_back[0]['normals'], [[0, 0, 1]] + before[1:])
+        self.assertEqual(len(changes), 1)
+
+    def test_triangles_with_their_texture_coordinates(self):
+        mesh = self._mesh()
+        polygons = self.block.spatial_handles(self.data, 'polygon')
+        self.assertEqual(len(polygons), len(mesh.triangles))
+        polygon = polygons[0]
+        self.assertEqual(polygon['label'], 'Triangle 0 of mesh 0 (CameraMeshShape)')
+        self.assertEqual(
+            polygon['properties'],
+            {
+                'mesh': 0,
+                'render_method': '__GPRenderMethod_temp3_0',
+                'geometry': 'CameraMeshShape',
+                'shader': 'EASTexture_Skin',
+                'texture': '0000',
+                'texture_file': '0000',
+            },
+        )
+        # the corners in the stored order, the export's mirror (Y and Z swapped) turns the side
+        self.assertEqual([(uv['u'], uv['v']) for uv in polygon['uvs']], [mesh.main_uvs[r] for r in mesh.triangles[0]])
+        for uv in polygon['uvs']:
+            self.assertEqual(struct.unpack_from('<2f', self.data['sections_data'], uv['offset']), (uv['u'], uv['v']))
+
+    def test_car_model_axes(self):
+        from library.spatial_edit import apply_spatial_moves
+        from resources.eac.geometries.nfs6 import EaglModel
+
+        block = EaglModel()
+        data = block.unpack_from_bytes(build_eagl_model(car=True))
+        handles = block.spatial_handles(data, 'vertex')
+        # game (x, y, z) -> (x, -z, y), the winding reversed as the export's
+        self.assertEqual([h['position'] for h in handles], [[0, 0, 5], [1, 0, 5], [0, -1, 5], [1, -1, 5]])
+        self.assertEqual(
+            [p['vertices'] for p in block.spatial_handles(data, 'polygon')], [['2', '0', '1'], ['3', '2', '1']]
+        )
+        self.assertEqual(handles[0]['normal'], [0, -0.800000011920929, 0.6000000238418579])
+        changes, _ = apply_spatial_moves(
+            'car', block, data, 'vertex', [{'id': '3', 'position': [1, -2, 6], 'rotation': None}]
+        )
+        self.assertEqual(struct.unpack('<3f', bytes(changes[0]['newPart'])), (1, 6, 2))
+
+
 class TestEaglSkeleton(unittest.TestCase):
     def test_bone_positions(self):
         import struct

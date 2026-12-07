@@ -38,6 +38,7 @@ from serializers.misc.nfs5_car_model import (
 )
 from serializers.misc.nfs5_road_network import nfs5_track_roads
 from resources.eac.geometries.nfs5 import crp_primitive_triangles, crp_stream_indices, crp_transform_normals
+from resources.eac.geometries.nfs6 import eagl_texture_file_name, is_eagl_car_model
 from serializers.misc.path_utils import escape_chars
 
 
@@ -3038,8 +3039,34 @@ def _find_bigf_child(archive_id: str, alias: str) -> Optional[str]:
     return None
 
 
+def nfs6_actor_texture_archive_name(model_path: str) -> Optional[str]:
+    """FSH file with the textures of an NFS6 actor model ("actors/<actor>/Model<m>/model.o"), None for a model which is
+    no actor's. NFSHP2.exe 0x401000 reads "Tex<t>.fsh" next to it, t the "textureNumber" of the actor's definition
+    "actors/ActorDef/<name>.adf" ("[actor]": "actorName", "modelNumber"): of the first one (by file name) naming this
+    actor and model, "Tex1.fsh" (as the car drivers, 0x42e490) without one"""
+    folder = os.path.dirname(model_path)
+    model = re.fullmatch(r'model(\d+)', os.path.basename(folder), re.IGNORECASE)
+    if not model or os.path.basename(model_path).lower() != 'model.o':
+        return None
+    actor = os.path.basename(os.path.dirname(folder))
+    definitions = find_folder_case_insensitive(path_join(os.path.dirname(os.path.dirname(folder)), 'ActorDef'))
+    from library.utils.file_utils import find_files_case_insensitive
+
+    for definition in find_files_case_insensitive([path_join(definitions, '*.adf')]) if definitions else []:
+        ini = _read_nfs6_ini(definition)
+        section = next((x for x in (ini.sections() if ini else []) if x.lower() == 'actor'), None)
+        if (
+            section
+            and ini.get(section, 'actorName', fallback='').strip().lower() == actor.lower()
+            and _nfs6_ini_number(ini, section, 'modelNumber', integer=True) == int(model.group(1))
+        ):
+            return f'Tex{_nfs6_ini_number(ini, section, "textureNumber", integer=True) or 0}.fsh'
+    return 'Tex1.fsh'
+
+
 def _eagl_model_texture_archive_name(id: str) -> str:
-    return eagl_texture_archive_name(_eagl_model_location(id)[1])
+    _, file_name, file_path = _eagl_model_location(id)
+    return nfs6_actor_texture_archive_name(file_path) or eagl_texture_archive_name(file_name)
 
 
 def _eagl_own_archive_textures(id: str) -> Optional[str]:
@@ -3070,8 +3097,8 @@ def _eagl_texture_files(id: str) -> List[str]:
 NFS6_MODEL_TEXTURES = LinkedFile(
     'nfs6_model_textures',
     'Textures',
-    'The FSH of the model\'s textures ("<x>g.o": "<x>.fsh", track compartments: "track.fsh"), next to it or in a '
-    '"persist.viv" next to it or one folder up',
+    'The FSH of the model\'s textures ("<x>g.o": "<x>.fsh", track compartments: "track.fsh", an actor\'s '
+    '"Model<m>/model.o": "Tex<t>.fsh" of its ".adf"), next to it or in a "persist.viv" next to it or one folder up',
     _eagl_texture_files,
     applies=lambda id: _eagl_own_archive_textures(id) is None,
     offer=lambda id: _find_files_next_to(id_to_path(id), '*.fsh'),
@@ -3083,7 +3110,7 @@ def _is_nfs6_car(id: str) -> bool:
     from resources.eac.geometries.nfs6 import read_eagl_meshes
 
     (_, _, data), _ = require_resource(id)
-    return is_nfs6_car_model(read_eagl_meshes(data))
+    return is_eagl_car_model(read_eagl_meshes(data))
 
 
 def _nfs6_car_sibling(file_name: str):
@@ -3176,7 +3203,7 @@ def export_fsh_textures(
         except Exception:
             traceback.print_exc()
             continue
-        name = name_prefix + re.sub(r'[^0-9A-Za-z-]', '-', alias.strip())
+        name = name_prefix + eagl_texture_file_name(alias)
         ImageSerializer.save_png(image, path_join(path, f'textures/{name}.png'))
         names[alias] = name
         alpha_modes[name] = texture_alpha_mode(image)
@@ -3191,10 +3218,13 @@ def eagl_vertex_colors(mesh) -> List[List[float]]:
     return rgba_floats(mesh.colors).tolist()
 
 
-def eagl_sub_meshes(meshes, texture_names: Dict[str, str], mesh_name_prefix: str, pivot=(0, 0, 0)) -> List[SubMesh]:
+def eagl_sub_meshes(
+    meshes, texture_names: Dict[str, str], mesh_name_prefix: str, pivot=(0, 0, 0), normals: bool = False
+) -> List[SubMesh]:
     """One SubMesh per EAGL mesh, textured with its main texture, in game coordinates relative to `pivot`, with the
     vertex colours of its vertex format (`eagl_vertex_colors`: the track compartments' and props' baked lighting, the
-    sky's colours). Mesh names end with "_<texture name>" (texture names have no "_")"""
+    sky's colours), with `normals` the normals of a vertex format with them. Mesh names end with "_<texture name>"
+    (texture names have no "_")"""
     sub_meshes = []
     for i, m in enumerate(meshes):
         if not m.triangles:
@@ -3206,6 +3236,8 @@ def eagl_sub_meshes(meshes, texture_names: Dict[str, str], mesh_name_prefix: str
         uvs = m.main_uvs
         sm.vertex_uvs = [[u, v] for (u, v) in uvs] if uvs else [[0, 0]] * len(m.vertices)
         sm.vertex_colors = eagl_vertex_colors(m)
+        if normals and len(m.normals) == len(m.vertices):
+            sm.vertex_normals = [list(n) for n in m.normals]
         sm.polygons = [list(t) for t in m.triangles]
         sub_meshes.append(sm)
     return sub_meshes
@@ -3223,7 +3255,7 @@ class EaglModelSerializer(BaseFileSerializer):
 
         super().serialize(data, path)
         meshes = read_eagl_meshes(data)
-        if is_nfs6_car_model(meshes):
+        if is_eagl_car_model(meshes):
             return self._serialize_car(data, meshes, path, id)
         archive = find_eagl_texture_archive(id)
         texture_names, alpha_modes = export_fsh_textures(
@@ -3233,7 +3265,8 @@ class EaglModelSerializer(BaseFileSerializer):
             name='model',
             obj_name='geometry',
             mtl_name='material',
-            sub_meshes=eagl_sub_meshes(meshes, texture_names, 'mesh_'),
+            # the game's normals (actors: OBJ `vn`), which the model editor edits
+            sub_meshes=eagl_sub_meshes(meshes, texture_names, 'mesh_', normals=True),
             mtl_texture_names=list(texture_names.values()),
             mtl_texture_path_func=lambda name: f'textures/{name}.png',
             mtl_texture_alpha_modes=alpha_modes,
@@ -3276,11 +3309,6 @@ def _eagl_model_location(id: str) -> Tuple[Optional[str], Optional[str], str]:
     children = (archive_data or {}).get('children', [])
     alias = children[item_id[1]]['alias'] if item_id[1] < len(children) else None
     return item_id[0], alias, id_to_path(id)
-
-
-def is_nfs6_car_model(meshes) -> bool:
-    """NFS6 car models (car.o, carRigid.o etc.) are drawn with "EASVehicle*" microcodes"""
-    return any(m.shader.startswith('EASVehicle') for m in meshes)
 
 
 def nfs6_car_part_lod_prefix(geometry_name: str) -> str:
@@ -3807,22 +3835,118 @@ def nfs6_ps2_paint_label(image: Image.Image) -> str:
     return 'purple'
 
 
-def _nfs6_ps2_cars_dir(id: str) -> str:
-    return os.path.dirname(os.path.dirname(id_to_path(id)))
+def _nfs6_ps2_data_dir(id: str) -> str:
+    """The game's data folder (ZZDATA) of the NFS Hot Pursuit 2 (PS2) file of `id`: the nearest of its folder and the
+    two above it holding the folder GLOBAL, else the folder two up (a car's CARS/<car>/GEOMETRY.LZC)"""
+    folder = os.path.dirname(id_to_path(id))
+    candidates = [folder, os.path.dirname(folder), os.path.dirname(os.path.dirname(folder))]
+    return next((x for x in candidates if find_folder_case_insensitive(path_join(x, 'GLOBAL'))), candidates[2])
 
 
 def _nfs6_ps2_globalb_files(id: str) -> List[str]:
     from library.utils.file_utils import find_files_case_insensitive
 
-    global_dir = path_join(os.path.dirname(_nfs6_ps2_cars_dir(id)), 'GLOBAL')
+    global_dir = path_join(_nfs6_ps2_data_dir(id), 'GLOBAL')
     return find_files_case_insensitive([path_join(global_dir, 'GLOBALB.BUN'), path_join(global_dir, 'GLOBALB.LZC')])
+
+
+def nfs6_ps2_mesh_packs(bundle: dict) -> List[dict]:
+    """The mesh packs (`Nfs6Ps2SolidPack` data) of an NFS Hot Pursuit 2 (PS2) bundle"""
+    from serializers.maps import nfs6_ps2_bundle_chunks
+
+    return [
+        c['data']
+        for c in nfs6_ps2_bundle_chunks(bundle)
+        if isinstance(c['data'], dict) and c['data'].get('chunk_id') == 0x80034000
+    ]
+
+
+def nfs6_ps2_pack_bundle(id: str) -> Optional[dict]:
+    """The data of the NFS Hot Pursuit 2 (PS2) bundle holding the mesh pack `id` (a chunk of its "chunks") or the mesh
+    `id` (a chunk of a mesh pack's "sub_chunks"), None for one of no bundle"""
+    from library import require_resource
+
+    file_id, path = split_id(id)
+    match = re.fullmatch(r'(?:(.*)/)?chunks/\d+/data(?:/sub_chunks/\d+/data)?', path or '')
+    if not match:
+        return None
+    (_, _, data), _ = require_resource(join_id(file_id, *match.group(1).split('/')) if match.group(1) else file_id)
+    return data
+
+
+def _nfs6_ps2_texture_needs(meshes: List[dict], bundle: Optional[dict]) -> Tuple[set, bool]:
+    """The name hashes of the textures NFS Hot Pursuit 2 (PS2) meshes (`Nfs6Ps2Mesh` data) draw which the texture packs
+    of the bundle holding them lack, and whether a draw group is lit (VU1 flag 0x80: the lighting materials of
+    GLOBALB)"""
+    drawn, lit = set(), False
+    for mesh in meshes:
+        textures = find_chunk(mesh['sub_chunks'], 0x00034006)
+        drawn |= {x[0] for x in textures['textures']} if textures else set()
+        groups = find_chunk(mesh['sub_chunks'], 0x00034004)
+        lit = lit or any(g['vu_flags'] & 0x80 for g in (groups['draw_groups'] if groups else []))
+    return drawn - set(nfs6_ps2_pack_contents([bundle] if bundle else [])[0]), lit
+
+
+def _nfs6_ps2_pack_meshes(mesh_packs: List[dict]) -> List[dict]:
+    return [mesh for pack in mesh_packs for mesh in find_chunks(pack['sub_chunks'], 0x80034002)]
+
+
+def _nfs6_ps2_pack_texture_hashes(path: Optional[str]) -> set:
+    """The name hashes of the textures of an NFS Hot Pursuit 2 (PS2) texture pack file, none for None"""
+    from library import require_resource
+
+    if not path:
+        return set()
+    try:
+        (_, _, data), _ = require_resource(path_to_name(path))
+        return set(nfs6_ps2_pack_contents([data])[0])
+    except Exception:
+        traceback.print_exc()
+        return set()
+
+
+def _nfs6_ps2_model_pack_applies(key: str):
+    """`LinkedFile.applies` of a texture pack of `NFS6_PS2_MODEL_TEXTURE_PACKS`: always for a car, for a bundle of
+    models (`Nfs6Ps2ModelBundle`), a mesh pack (`Nfs6Ps2SolidPack`) or a mesh (`Nfs6Ps2Mesh`) when the file it finds
+    holds textures the meshes draw which neither the bundle (the one holding the pack) nor the packs before it hold (GLOBALB: also for lit
+    meshes, its lighting materials; the optional one: while such textures are left). A pack with a file or none
+    picked applies: the GUI keeps showing it, to pick another one"""
+
+    def applies(id: str) -> bool:
+        from library import require_resource
+        from resources.blackbox.geometries.nfs6_ps2 import Nfs6Ps2Mesh, Nfs6Ps2SolidPack
+        from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2ModelBundle
+
+        (_, block, data), _ = require_resource(id)
+        if isinstance(block, Nfs6Ps2Mesh):
+            missing, lit = _nfs6_ps2_texture_needs([data], nfs6_ps2_pack_bundle(id))
+        elif isinstance(block, Nfs6Ps2SolidPack):
+            missing, lit = _nfs6_ps2_texture_needs(_nfs6_ps2_pack_meshes([data]), nfs6_ps2_pack_bundle(id))
+        elif isinstance(block, Nfs6Ps2ModelBundle):
+            missing, lit = _nfs6_ps2_texture_needs(_nfs6_ps2_pack_meshes(nfs6_ps2_mesh_packs(data)), data)
+        else:
+            return True
+        for linked in NFS6_PS2_MODEL_TEXTURE_PACKS:
+            if linked.key == key:
+                if linked.picked(id) is not None:
+                    return True
+                if linked.optional:
+                    return bool(missing)
+                return bool(missing & _nfs6_ps2_pack_texture_hashes(linked.path(id))) or (
+                    linked is NFS6_PS2_GLOBALB and lit
+                )
+            missing -= _nfs6_ps2_pack_texture_hashes(linked.path(id))
+        return False
+
+    return applies
 
 
 NFS6_PS2_CAR_TEXTURES = LinkedFile(
     'nfs6_ps2_car_textures',
     'Car textures',
-    '"CARS/TEXTURES.BIN": the textures of every car',
-    lambda id: find_file_case_insensitive(path_join(_nfs6_ps2_cars_dir(id), 'TEXTURES.BIN')),
+    '"CARS/TEXTURES.BIN": the textures of every car (also of the dashboards)',
+    lambda id: find_file_case_insensitive(path_join(_nfs6_ps2_data_dir(id), 'CARS', 'TEXTURES.BIN')),
+    applies=_nfs6_ps2_model_pack_applies('nfs6_ps2_car_textures'),
 )
 NFS6_PS2_GLOBALB = LinkedFile(
     'nfs6_ps2_globalb',
@@ -3830,7 +3954,42 @@ NFS6_PS2_GLOBALB = LinkedFile(
     '"GLOBAL/GLOBALB.BUN" (or ".LZC"): the car types table (wheels, paints), the lighting materials, the textures '
     'every car shares (windows, tyres, brakes, license plates)',
     _nfs6_ps2_globalb_files,
+    applies=_nfs6_ps2_model_pack_applies('nfs6_ps2_globalb'),
 )
+NFS6_PS2_DRIVER_TEXTURES = LinkedFile(
+    'nfs6_ps2_driver_textures',
+    'Driver textures',
+    '"GLOBAL/DRIVTEX.BIN": the textures of the drivers (bodies, faces), signs and props several locations share',
+    lambda id: find_file_case_insensitive(path_join(_nfs6_ps2_data_dir(id), 'GLOBAL', 'DRIVTEX.BIN')),
+    applies=_nfs6_ps2_model_pack_applies('nfs6_ps2_driver_textures'),
+)
+
+
+def _nfs6_ps2_track_location_pack(id: str) -> List[str]:
+    """TRACKS/TEX<track>LOCATION.BIN of a resource of TRACKS/TRACKB<track>.LZC (or .BUN), none for another file"""
+    from serializers.maps import _nfs6_ps2_track_pack
+
+    return _nfs6_ps2_track_pack(lambda track: [f'TEX{track}LOCATION.BIN'])(id)
+
+
+NFS6_PS2_LOCATION_TEXTURES = LinkedFile(
+    'nfs6_ps2_race_location_textures',
+    'Location textures',
+    'A location\'s "TRACKS/TEX<track>LOCATION.BIN": the textures some props take from the location of the race (the '
+    "shaking bushes BUSHSHAKE_A / _B: the packs of locations 1 and 6, location 4's BUSHSHAKE_A only), the meshes of a "
+    "track bundle from their track's (found next to it). None read for the other files without a pick",
+    _nfs6_ps2_track_location_pack,
+    applies=_nfs6_ps2_model_pack_applies('nfs6_ps2_race_location_textures'),
+    offer=lambda id: _find_files_next_to(path_join(_nfs6_ps2_data_dir(id), 'TRACKS', 'x'), 'TEX*LOCATION.BIN'),
+    optional=True,
+)
+# the texture packs of a bundle of models besides its own, in the order they are searched
+NFS6_PS2_MODEL_TEXTURE_PACKS = [
+    NFS6_PS2_GLOBALB,
+    NFS6_PS2_DRIVER_TEXTURES,
+    NFS6_PS2_CAR_TEXTURES,
+    NFS6_PS2_LOCATION_TEXTURES,
+]
 
 
 def nfs6_ps2_texture_by_name(textures: Dict[int, tuple], name: str):
@@ -3974,6 +4133,166 @@ def nfs6_ps2_lighting_vectors(parameters: dict) -> List[float]:
     ]
 
 
+def nfs6_ps2_pack_contents(bundles: List[dict]) -> Tuple[Dict[int, tuple], Dict[int, dict]]:
+    """The textures (name hash -> (texture info, image data)) and lighting materials (name hash -> material) of NFS Hot
+    Pursuit 2 (PS2) bundles' data, the first of a name hash kept"""
+    from serializers.bitmaps import nfs6_ps2_texture_pack_textures
+    from serializers.maps import nfs6_ps2_bundle_chunks
+
+    textures, lighting = {}, {}
+    for data in bundles:
+        for chunk in nfs6_ps2_bundle_chunks(data):
+            chunk_data = chunk['data']
+            if not isinstance(chunk_data, dict):
+                continue
+            if chunk_data.get('chunk_id') == 0xB0300001:
+                for info, image_data in nfs6_ps2_texture_pack_textures(chunk_data):
+                    textures.setdefault(info['name_hash'], (info, image_data))
+            elif chunk_data.get('chunk_id') == 0x0003401E:
+                for x in chunk_data['materials']:
+                    lighting.setdefault(x['name_hash'], x)
+    return textures, lighting
+
+
+def nfs6_ps2_bundle_files(paths: List[Optional[str]]) -> List[dict]:
+    """The data of the NFS Hot Pursuit 2 (PS2) bundle files at `paths` (None and files failing to load skipped)"""
+    from library import require_resource
+
+    bundles = []
+    for path in paths:
+        if not path:
+            continue
+        try:
+            (_, _, data), _ = require_resource(path_to_name(path))
+            bundles.append(data)
+        except Exception:
+            traceback.print_exc()
+    return bundles
+
+
+class Nfs6Ps2ModelExport:
+    """What the NFS Hot Pursuit 2 (PS2) model exports share (`Nfs6Ps2CarSerializer`, `Nfs6Ps2ModelBundleSerializer`): the
+    textures of the texture packs (`nfs6_ps2_pack_contents`) saved to "<path>/textures/" as stored on their first use
+    (`material`: a material per texture, named after it (`slot`: the name and texture of a texture slot the game fills,
+    the cars' paint, windows, lights), with its alpha mode and GS settings), the objects of a mesh (`objects`: one per
+    material, lighting material and VU1 flag set, with the game normals / 127 and the vertex colours) with their
+    lighting, and the keys of `Nfs6Ps2CarMeshController`'s info JSON (`info`: "textures", "meshes",
+    "lighting_materials")"""
+
+    def __init__(self, path: str, textures: Dict[int, tuple], lighting: Dict[int, dict], slot=None):
+        self.texture_dir = path_join(path, 'textures')
+        os.makedirs(self.texture_dir, exist_ok=True)
+        self.textures = textures
+        self.lighting = lighting
+        # the game takes "Default" for an unknown name hash (SLUS_203.62 0x116a30)
+        self.default_lighting = next((x for x in lighting.values() if x['name'] == 'Default'), None)
+        self.slot = slot or (lambda texture_id: None)
+        self.materials: Dict[Optional[int], str] = {}
+        self.alpha_modes: Dict[str, str] = {}
+        self.texture_settings: Dict[str, dict] = {}
+        self.mesh_lighting: Dict[str, dict] = {}
+        self.used_lighting: Dict[str, dict] = {}
+
+    def save(self, texture, file_name: str) -> Image.Image:
+        """The texture saved to "textures/<file_name>.png", as stored: the GS draws texture * colour / 0x80
+        (Nfs6Ps2CarMeshController), many texels are above 0x7f"""
+        from serializers.bitmaps import ImageSerializer, nfs6_ps2_texture_to_image
+
+        image = nfs6_ps2_texture_to_image(*texture).convert('RGBA')
+        ImageSerializer.save_png(image, path_join(self.texture_dir, f'{file_name}.png'))
+        return image
+
+    def material(self, texture_id: Optional[int]) -> str:
+        if texture_id not in self.materials:
+            self.materials[texture_id] = 'untextured'
+            slot = self.slot(texture_id)
+            texture = slot[1] if slot else self.textures.get(texture_id)
+            if texture is not None:
+                name = slot[0] if slot else re.sub(r'[^0-9A-Za-z_-]', '_', texture[0]['name'])
+                try:
+                    self.alpha_modes[name] = texture_alpha_mode(self.save(texture, name))
+                    self.materials[texture_id] = name
+                    self.texture_settings[name] = nfs6_ps2_texture_settings(texture[0])
+                except Exception:
+                    traceback.print_exc()
+        return self.materials[texture_id]
+
+    def use_lighting(self, name_hash: Optional[int]) -> Optional[dict]:
+        """The lighting material of a name hash ("Default" for an unknown one), kept for `info`"""
+        light = self.lighting.get(name_hash, self.default_lighting)
+        if light:
+            self.used_lighting[light['name']] = light
+        return light
+
+    def objects(self, part_name: str, mesh, vertex, normal) -> List[SubMesh]:
+        """Objects "<part_name>__<material>" of `mesh`, one per material, lighting material and VU1 flag set (vertices
+        belong to one draw group; several texture slots take one material, the cars' windows), the second, third.. of
+        one material "<part_name>__<material>__<n>"; `vertex`: a position of the mesh in the export's axes, `normal`
+        a normal's signed bytes turned to them (divided by 127 after)"""
+        by_key = {}
+        for texture_id, triangles in mesh.parts:
+            for t in triangles:
+                group = mesh.draw_groups[mesh.vertex_groups[t[0]]]
+                if group['material_hash'] == bin_hash('CARSKIN'):
+                    # the paint's lighting material (the "lighting_material" of the car's skin)
+                    light_name = 'CARSKIN'
+                else:
+                    light = self.use_lighting(group['material_hash'])
+                    light_name = light['name'] if light else None
+                by_key.setdefault((self.material(texture_id), light_name, group['vu_flags']), []).append(t)
+        sub_meshes = []
+        counts = {}
+        for (material_name, light_name, vu_flags), triangles in by_key.items():
+            counts[material_name] = counts.get(material_name, 0) + 1
+            used = sorted({i for t in triangles for i in t})
+            remap = {old: new for new, old in enumerate(used)}
+            sm = SubMesh()
+            sm.texture_id = material_name
+            sm.name = f'{part_name}__{material_name}'
+            if counts[material_name] > 1:
+                sm.name += f'__{counts[material_name]}'
+            sm.vertices = [vertex(mesh.vertices[i]) for i in used]
+            if all(mesh.normals[i] is not None for i in used):
+                sm.vertex_normals = [[c / 127 for c in normal(mesh.normals[i])] for i in used]
+            sm.vertex_uvs = [list(mesh.uvs[i]) for i in used]
+            sm.vertex_colors = rgba_floats([mesh.colors[i] for i in used], NFS6_PS2_VERTEX_COLOR_ONE).tolist()
+            sm.polygons = [[remap[i] for i in t] for t in triangles]
+            sub_meshes.append(sm)
+            self.mesh_lighting[sm.name] = {'lighting_material': light_name, 'vu_flags': vu_flags}
+        return sub_meshes
+
+    def scene(self, sub_meshes: List[SubMesh], name: str, dummies=None) -> Scene:
+        return Scene(
+            name=name,
+            obj_name='geometry',
+            mtl_name='material',
+            sub_meshes=sub_meshes,
+            mtl_texture_names=sorted({m.texture_id for m in sub_meshes if m.texture_id != 'untextured'}),
+            mtl_texture_path_func=lambda texture: f'textures/{texture}.png',
+            mtl_texture_alpha_modes=self.alpha_modes,
+            dummies=dummies or [],
+        )
+
+    def info(self) -> dict:
+        return {
+            'textures': self.texture_settings,
+            'meshes': self.mesh_lighting,
+            'lighting_materials': {
+                # "Default" for any other (Nfs6Ps2CarMeshController, as the game)
+                name: {
+                    'frontend': nfs6_ps2_lighting_vectors(x['frontend']),
+                    'race': nfs6_ps2_lighting_vectors(x['race']),
+                }
+                for name, x in sorted(
+                    {
+                        **({'Default': self.default_lighting} if self.default_lighting else {}),
+                        **self.used_lighting,
+                    }.items()
+                )
+            },
+        }
+
+
 class Nfs6Ps2CarSerializer(BaseFileSerializer):
     """NFS Hot Pursuit 2 (PS2) car model (CARS/<car>/GEOMETRY.LZC): every part (`nfs6_ps2_car_parts`) as objects
     "<lod>_<part>__<material>" (lod hp, mp, lp, vlp; parts body, tire_fl.., brake_fl.., wheel_blur_fl..,
@@ -4004,9 +4323,6 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         import json
 
-        from library import require_resource
-        from library.loader import id_to_path, path_to_name
-        from serializers.bitmaps import ImageSerializer, nfs6_ps2_texture_pack_textures, nfs6_ps2_texture_to_image
         from serializers.maps import nfs6_ps2_bundle_chunks
 
         super().serialize(data, path, id, block, **kwargs)
@@ -4020,29 +4336,18 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
             # the model name is the prefix of the body meshes "<car>_A"
             bodies = [m.name[:-2] for m in meshes if re.fullmatch(r'.+_[A-D]', m.name)]
             model_name = bodies[0].upper() if bodies else model_name
-        texture_packs = [x.path(id) for x in (NFS6_PS2_CAR_TEXTURES, NFS6_PS2_GLOBALB)] if id else []
-        textures = {}
+        bundles = nfs6_ps2_bundle_files([x.path(id) for x in (NFS6_PS2_CAR_TEXTURES, NFS6_PS2_GLOBALB)] if id else [])
+        textures, lighting = nfs6_ps2_pack_contents(bundles)
         car_type = None
         car_type_index = None
         model_car_types = []
-        lighting = {}
         car_skins = []
-        for pack_path in texture_packs:
-            if not pack_path:
-                continue
-            try:
-                (_, _, pack_data), _ = require_resource(path_to_name(pack_path))
-            except Exception:
-                traceback.print_exc()
-                continue
+        for pack_data in bundles:
             for chunk in nfs6_ps2_bundle_chunks(pack_data):
                 chunk_data = chunk['data']
                 if not isinstance(chunk_data, dict):
                     continue
-                if chunk_data.get('chunk_id') == 0xB0300001:
-                    for info, image_data in nfs6_ps2_texture_pack_textures(chunk_data):
-                        textures.setdefault(info['name_hash'], (info, image_data))
-                elif chunk_data.get('chunk_id') == 0x00034600 and car_type is None:
+                if chunk_data.get('chunk_id') == 0x00034600 and car_type is None:
                     car_type_index, car_type = next(
                         ((i, x) for i, x in enumerate(chunk_data['car_types']) if x['model_name'] == model_name),
                         (None, None),
@@ -4051,25 +4356,10 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
                     model_car_types = [x for x in chunk_data['car_types'] if x['model_name'] == model_name]
                 elif chunk_data.get('chunk_id') == 0x00034601:
                     car_skins += chunk_data['skins']
-                elif chunk_data.get('chunk_id') == 0x0003401E:
-                    for x in chunk_data['materials']:
-                        lighting.setdefault(x['name_hash'], x)
         wheels = car_type['wheels'] if car_type else []
-        # the game takes "Default" for an unknown name hash (SLUS_203.62 0x116a30)
-        default_lighting = next((x for x in lighting.values() if x['name'] == 'Default'), None)
-
-        texture_dir = path_join(path, 'textures')
-        os.makedirs(path_join(texture_dir, 'skins'), exist_ok=True)
-        os.makedirs(path_join(texture_dir, 'lights'), exist_ok=True)
 
         def named(name: str):
             return nfs6_ps2_texture_by_name(textures, name)
-
-        def save(texture, file_name: str) -> Image.Image:
-            # as stored: the GS draws texture * colour / 0x80 (Nfs6Ps2CarMeshController), many texels are above 0x7f
-            image = nfs6_ps2_texture_to_image(*texture).convert('RGBA')
-            ImageSerializer.save_png(image, path_join(texture_dir, f'{file_name}.png'))
-            return image
 
         def doubled(image: Image.Image) -> Image.Image:
             r, g, b, a = image.split()
@@ -4083,81 +4373,42 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
             'brakelight': f'{model_name}_BRAKELIGHT',
         }
         slots = nfs6_ps2_car_texture_slots(model_name)
-        materials = {}
-        alpha_modes = {}
-        texture_settings = {}
-
-        def material(texture_id) -> str:
-            if texture_id not in materials:
-                materials[texture_id] = 'untextured'
-                slot = slots.get(texture_id)
-                texture = named(slot_textures[slot]) if slot else textures.get(texture_id)
-                if texture is not None:
-                    name = slot or re.sub(r'[^0-9A-Za-z_-]', '_', texture[0]['name'])
-                    try:
-                        alpha_modes[name] = texture_alpha_mode(save(texture, name))
-                        materials[texture_id] = name
-                        texture_settings[name] = nfs6_ps2_texture_settings(texture[0])
-                    except Exception:
-                        traceback.print_exc()
-            return materials[texture_id]
+        export = Nfs6Ps2ModelExport(
+            path,
+            textures,
+            lighting,
+            lambda texture_id: (
+                (slots[texture_id], named(slot_textures[slots[texture_id]])) if texture_id in slots else None
+            ),
+        )
+        os.makedirs(path_join(export.texture_dir, 'skins'), exist_ok=True)
+        os.makedirs(path_join(export.texture_dir, 'lights'), exist_ok=True)
 
         sub_meshes = []
-        mesh_lighting = {}
-        used_lighting = {}
         for part_name, mesh, (turned, position) in nfs6_ps2_car_parts(model_name, meshes, wheels):
-            # several texture slots take one material (the windows): one object per material, lighting material and
-            # VU1 flags (vertices belong to one draw group)
-            by_key = {}
-            for texture_id, triangles in mesh.parts:
-                for t in triangles:
-                    group = mesh.draw_groups[mesh.vertex_groups[t[0]]]
-                    if group['material_hash'] == bin_hash('CARSKIN'):
-                        # the paint's lighting material (car.json "lighting_material" of the skin)
-                        light_name = 'CARSKIN'
-                    else:
-                        light = lighting.get(group['material_hash'], default_lighting)
-                        light_name = light['name'] if light else None
-                        if light:
-                            used_lighting[light['name']] = light
-                    by_key.setdefault((material(texture_id), light_name, group['vu_flags']), []).append(t)
-            counts = {}
-            for (material_name, light_name, vu_flags), triangles in by_key.items():
-                counts[material_name] = counts.get(material_name, 0) + 1
-                used = sorted({i for t in triangles for i in t})
-                remap = {old: new for new, old in enumerate(used)}
-                sm = SubMesh()
-                sm.texture_id = material_name
-                sm.name = f'{part_name}__{material_name}'
-                if counts[material_name] > 1:
-                    sm.name += f'__{counts[material_name]}'
-                vertices = []
-                for x, y, z in (mesh.vertices[i] for i in used):
-                    if turned:
-                        x, y = -x, -y
-                    x, y, z = x + position[0], y + position[1], z + position[2]
-                    # car X forward, Y left -> X right, Y forward
-                    vertices.append([-y, x, z])
-                sm.vertices = vertices
-                if all(mesh.normals[i] is not None for i in used):
-                    normals = []
-                    for x, y, z in (mesh.normals[i] for i in used):
-                        if turned:
-                            x, y = -x, -y
-                        normals.append([-y / 127, x / 127, z / 127])
-                    sm.vertex_normals = normals
-                sm.vertex_uvs = [list(mesh.uvs[i]) for i in used]
-                sm.vertex_colors = rgba_floats([mesh.colors[i] for i in used], NFS6_PS2_VERTEX_COLOR_ONE).tolist()
-                sm.polygons = [[remap[i] for i in t] for t in triangles]
-                sub_meshes.append(sm)
-                mesh_lighting[sm.name] = {'lighting_material': light_name, 'vu_flags': vu_flags}
+
+            def vertex(v, turned=turned, position=position):
+                x, y, z = v
+                if turned:
+                    x, y = -x, -y
+                x, y, z = x + position[0], y + position[1], z + position[2]
+                # car X forward, Y left -> X right, Y forward
+                return [-y, x, z]
+
+            def normal(n, turned=turned):
+                x, y, z = n
+                if turned:
+                    x, y = -x, -y
+                return [-y, x, z]
+
+            sub_meshes += export.objects(part_name, mesh, vertex, normal)
 
         skins = []
         for n in range(1, 10):
             skin = named(f'{model_name}_SKIN{n}')
             if skin is None:
                 continue
-            image = save(skin, f'skins/{model_name}_SKIN{n}')
+            image = export.save(skin, f'skins/{model_name}_SKIN{n}')
             entry = {
                 'name': f'SKIN{n}',
                 'label': nfs6_ps2_paint_label(doubled(image)),
@@ -4168,15 +4419,14 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
                 (x for x in car_skins if x['car_type_index'] == car_type_index and x['skin_number'] == n),
                 car_skins[0] if car_skins else None,
             )
-            light = lighting.get(paint['lighting_material_hash'], default_lighting) if paint else None
+            light = export.use_lighting(paint['lighting_material_hash']) if paint else None
             if paint:
                 entry['paint_name'] = paint['name']
             if light:
                 entry['lighting_material'] = light['name']
-                used_lighting[light['name']] = light
             skin_b = named(f'{model_name}_SKIN{n}B')
             if skin_b is not None:
-                save(skin_b, f'skins/{model_name}_SKIN{n}B')
+                export.save(skin_b, f'skins/{model_name}_SKIN{n}B')
                 entry['texture_b'] = f'textures/skins/{model_name}_SKIN{n}B.png'
             skins.append(entry)
         lights = {}
@@ -4185,7 +4435,7 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
             for state, suffix in [('off', ''), ('on', '_ON'), ('damaged', '_DAMAGE0')]:
                 texture = named(f'{model_name}_{light}{suffix}')
                 if texture is not None:
-                    save(texture, f'lights/{model_name}_{light}{suffix}')
+                    export.save(texture, f'lights/{model_name}_{light}{suffix}')
                     states[state] = f'textures/lights/{model_name}_{light}{suffix}.png'
             if states:
                 lights[light.lower()] = states
@@ -4198,15 +4448,8 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
             }
             for w in wheels
         ]
-        scene = Scene(
-            name='body',
-            obj_name='geometry',
-            mtl_name='material',
-            sub_meshes=sub_meshes,
-            mtl_texture_names=sorted({m.texture_id for m in sub_meshes if m.texture_id != 'untextured'}),
-            mtl_texture_path_func=lambda name: f'textures/{name}.png',
-            mtl_texture_alpha_modes=alpha_modes,
-            dummies=[{'name': f'wheel_{w["name"]}', 'position': w['position']} for w in car_wheels],
+        scene = export.scene(
+            sub_meshes, 'body', [{'name': f'wheel_{w["name"]}', 'position': w['position']} for w in car_wheels]
         )
         paths = export_scenes([scene], path, self.settings)
         skins_path = path_join(path, 'skins.json')
@@ -4220,18 +4463,7 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
                     'car_type': car_type['name'] if car_type else None,
                     'wheels': car_wheels,
                     'lights': lights,
-                    'textures': texture_settings,
-                    'meshes': mesh_lighting,
-                    'lighting_materials': {
-                        # "Default" for any other (Nfs6Ps2CarMeshController, as the game)
-                        name: {
-                            'frontend': nfs6_ps2_lighting_vectors(x['frontend']),
-                            'race': nfs6_ps2_lighting_vectors(x['race']),
-                        }
-                        for name, x in sorted(
-                            {**({'Default': default_lighting} if default_lighting else {}), **used_lighting}.items()
-                        )
-                    },
+                    **export.info(),
                 },
                 f,
                 indent=2,
@@ -4243,6 +4475,93 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
         with open(car_types_path, 'w') as f:
             json.dump({'car_types': nfs6_ps2_car_spec_json(model_car_types)}, f, indent=2)
         return paths + [skins_path, car_path, car_types_path]
+
+
+class Nfs6Ps2ModelBundleSerializer(BaseFileSerializer):
+    """NFS Hot Pursuit 2 (PS2) bundle of models (`Nfs6Ps2ModelBundle`: GLOBAL/INGAMEB, FRONTEND/FRONTB, the drivers, the
+    dashboards): every mesh of its mesh packs in its own axes, as stored (Z up; the game places each mesh where it draws
+    it: the meshes overlap), objects "<mesh>__<material>[__<n>]" as the car's (`Nfs6Ps2ModelExport`; a mesh name
+    repeated in the bundle gets "_2", "_3"..), the textures of the bundle's texture packs, then of the linked ones
+    (`NFS6_PS2_MODEL_TEXTURE_PACKS`), and "model.json": the info JSON of `Nfs6Ps2CarMeshController` ("model": the
+    file name; no wheels, lights or paints)"""
+
+    ui = MODEL_UI
+    linked_files = NFS6_PS2_MODEL_TEXTURE_PACKS
+
+    def __init__(self):
+        super().__init__(is_dir=True)
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        super().serialize(data, path, id, block, **kwargs)
+        meshes = [m for pack in nfs6_ps2_mesh_packs(data) for m in nfs6_ps2_solid_pack_meshes(pack)]
+        return _serialize_nfs6_ps2_meshes(meshes, data, path, id, self.settings)
+
+
+class Nfs6Ps2SolidPackSerializer(BaseFileSerializer):
+    """NFS Hot Pursuit 2 (PS2) mesh pack (`Nfs6Ps2SolidPack`, a chunk of a bundle): its meshes as the export of a bundle
+    of models (`Nfs6Ps2ModelBundleSerializer`), with the textures of the bundle holding it"""
+
+    ui = MODEL_UI
+    linked_files = NFS6_PS2_MODEL_TEXTURE_PACKS
+
+    def __init__(self):
+        super().__init__(is_dir=True)
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        super().serialize(data, path, id, block, **kwargs)
+        bundle = nfs6_ps2_pack_bundle(id) if id else None
+        return _serialize_nfs6_ps2_meshes(nfs6_ps2_solid_pack_meshes(data), bundle, path, id, self.settings)
+
+
+class Nfs6Ps2MeshSerializer(BaseFileSerializer):
+    """NFS Hot Pursuit 2 (PS2) mesh (`Nfs6Ps2Mesh`, a chunk of a mesh pack): as the export of a bundle of models
+    (`Nfs6Ps2ModelBundleSerializer`), with the textures of the bundle holding its pack"""
+
+    ui = MODEL_UI
+    linked_files = NFS6_PS2_MODEL_TEXTURE_PACKS
+
+    def __init__(self):
+        super().__init__(is_dir=True)
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        super().serialize(data, path, id, block, **kwargs)
+        mesh = nfs6_ps2_mesh(data)
+        bundle = nfs6_ps2_pack_bundle(id) if id else None
+        return _serialize_nfs6_ps2_meshes([mesh] if mesh else [], bundle, path, id, self.settings)
+
+
+def _serialize_nfs6_ps2_meshes(meshes: List[NfsuMesh], bundle: Optional[dict], path: str, id, settings) -> List[str]:
+    """NFS Hot Pursuit 2 (PS2) meshes (`nfs6_ps2_mesh`) in their own axes, textured from the texture packs of the
+    bundle holding them and the linked ones of `id` (`NFS6_PS2_MODEL_TEXTURE_PACKS`), with "model.json" (see
+    `Nfs6Ps2ModelBundleSerializer`)"""
+    import json
+
+    packs = [x.path(id) for x in NFS6_PS2_MODEL_TEXTURE_PACKS if x.is_used_by(id)] if id else []
+    textures, lighting = nfs6_ps2_pack_contents(([bundle] if bundle else []) + nfs6_ps2_bundle_files(packs))
+    export = Nfs6Ps2ModelExport(path, textures, lighting)
+    sub_meshes = []
+    names = {}
+    for mesh in meshes:
+        name = re.sub(r'[^0-9A-Za-z_-]', '_', mesh.name.split('\0')[0]) or 'mesh'
+        names[name] = names.get(name, 0) + 1
+        if names[name] > 1:
+            name += f'_{names[name]}'
+        sub_meshes += export.objects(name, mesh, list, list)
+    paths = export_scenes([export.scene(sub_meshes, 'models')], path, settings)
+    model_path = path_join(path, 'model.json')
+    with open(model_path, 'w') as f:
+        json.dump(
+            {
+                'model': os.path.basename(id_to_path(id)) if id else None,
+                'car_type': None,
+                'wheels': [],
+                'lights': {},
+                **export.info(),
+            },
+            f,
+            indent=2,
+        )
+    return paths + [model_path]
 
 
 def _nfsmw_mesh(header: dict, texture_ids: list, container: dict, faces_chunk, materials: list) -> Optional[NfsuMesh]:

@@ -1,6 +1,6 @@
 ---
 name: blackbox-formats
-description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the car types table, jukebox music, physics and AI data)."
+description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
 ---
 
 # Black Box games: NFSU, NFSU2, NFSMW roads, NFS Hot Pursuit 2 PlayStation 2
@@ -74,9 +74,11 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `lzcompress.cpp` (SLUS_203.62 0x1b3dd0 / 0x1b41c8); all 81 `COMP` files of the disc compress back to the same bytes.
 - Files are Black Box chunk bundles with NFSU's chunk ids but other layouts (`resources/blackbox/{geometries,bitmaps,maps}/
   nfs6_ps2.py`): the loader picks `Nfs6Ps2ChunkBundle` for a bundle with a mesh pack 0x80034000 or a texture pack
-  0xB0300001 (`is_nfs6_ps2_bundle`; NFSU's are 0x80134000 / 0xB3300000), `Nfs6Ps2TrackBundle` with sceneries too. Every
-  track and global bundle writes back byte-exact. The bundle blocks subclass `Nfs6Ps2ChunkBundle`: `Nfs6Ps2CompressedBlock`
-  takes the loader's class itself (`AutoDetectBlock(exact_class=True)`), so a plain `.LZC` bundle (GLOBALB, INGAMEB, FRONTB) is no track.
+  0xB0300001 (`is_nfs6_ps2_bundle`; NFSU's are 0x80134000 / 0xB3300000), `Nfs6Ps2TrackBundle` with sceneries too,
+  `Nfs6Ps2CarGeometry` for a car's, `Nfs6Ps2ModelBundle` for another one with a mesh pack. Every track and global
+  bundle writes back byte-exact. The bundle blocks subclass `Nfs6Ps2ChunkBundle`: `Nfs6Ps2CompressedBlock` takes the
+  loader's class itself (`AutoDetectBlock(exact_class=True)`), so a plain `.LZC` bundle (GLOBALB) is no track and a
+  bundle of models (INGAMEB, FRONTB) no plain bundle.
 - Meshes (`nfs6_ps2_mesh`): VIF packets for the game's VU1 microprogram (layout in its docstring, strips:
   `nfs6_ps2_strip_skips`, the R register LFSR of the VU). Vertices are local: a scenery instance places them
   (`v @ rotation + position`, rotation 2.14 fixed point); the mesh header's matrix is the modelling one, not used.
@@ -139,6 +141,34 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   the environment map; `sceneLighting`: the scene's sky as the ambient, its sun as light 0, a GUI radio; paint,
   lights, wheels). Textures are looked up by `bin_hash` of the full name (`nfs6_ps2_texture_by_name`): stored names
   are cut to 23 characters (`MURCIELAGO_BRAKELIGHT_O`). nfs-web reads these names and files: keep them stable.
+  `Nfs6Ps2ModelExport` (`serializers/geometries.py`) is what the car and the model bundle exports share: the textures
+  of the texture packs (`nfs6_ps2_pack_contents`) saved on first use with their GS settings, the objects of a mesh by
+  material, lighting material and VU1 flags, the info JSON keys (`textures`, `meshes`, `lighting_materials`).
+- Bundles of models (`Nfs6Ps2ModelBundle`): GLOBAL/INGAMEB (pack `eLabInGame`: the race props DEBUG_CUBE,
+  DEBUG_CYLINDER, MARKER_*, SPIKEBELT_00, SMOKEBOMB, ROCKET, ROADBLOCK_BARREL, BUSHSHAKE_A / _B, TICKETBOOK; packs
+  `CHARACTERSA` and `eLabCharactersBC`: the drivers DRIVER_<MALE01|FEMALE01|COP01..03><A|B|C>, the letter their level
+  of detail), FRONTEND/FRONTB (PLATFORM, TRACK<nn>_MINI, CARCOVER), the dashboards `CARS/<car>/DASHGEOM.BIN` and
+  GLOBAL/CHARACTERSA.BIN (both under `UNKNOWN/` here). Every mesh is at its own origin (the mesh headers' transforms
+  too, but for a few), placed by the game where it draws it. `Nfs6Ps2ModelBundleSerializer`: every mesh of the mesh
+  packs as stored (Z up), objects `<mesh>__<material>[__<n>]`, `model.json` (the info JSON of
+  `Nfs6Ps2CarMeshController`: no wheels, lights or paints). Textures: the bundle's own texture packs, then
+  `NFS6_PS2_MODEL_TEXTURE_PACKS` (GLOBALB, GLOBAL/DRIVTEX.BIN (the drivers), CARS/TEXTURES.BIN (the dashboards), the
+  race location's `TRACKS/TEX<track>LOCATION.BIN` (BUSHSHAKE's BRANCH01 / ST_LEAVES6T: the packs of locations 1 and
+  6, location 4's BRANCH01 only), an optional linked file: none read without a pick), each listed while the file it
+  finds holds textures the bundle and the packs before it lack (GLOBALB also for lit meshes: its lighting materials;
+  the location's while such textures are left) or a file or none is picked for it, found from the data folder
+  (`_nfs6_ps2_data_dir`: the one with GLOBAL). A mesh pack chunk alone (`Nfs6Ps2SolidPackSerializer`, any bundle's)
+  or one mesh chunk (`Nfs6Ps2MeshSerializer`): its meshes the same way, textures of the bundle holding it
+  (`nfs6_ps2_pack_bundle`: the bundle of a `.../chunks/<i>/data[/sub_chunks/<k>/data]` id) and the same linked packs,
+  judged for its meshes; a track bundle's pack finds its track's location pack. GUI: the bundle and a mesh pack in it
+  open as archives of their chunks (`ChunkBundleBlockUiComponent`, skill `nfs-resource-formats`: the packs and meshes
+  named before they are opened, `peek_label`), a mesh in `Nfs6Ps2MeshBlockUiComponent`
+  (`frontend/.../editor/blackbox/nfs6-ps2-mesh.block-ui/`, the model editor, no edit modes) with the shading of
+  `Nfs6Ps2CarMeshController` and the car viewer's controls (`nfs6Ps2ShadingControls`: lighting, reflections, race
+  materials), a texture pack as an image archive (`TexturePackBlockUiComponent`, the NFSU packs' too: skill
+  `nfs-resource-formats`). The props keep their vertex colours (VU1 flags 0); the drivers are lit (0x4080) by the materials
+  `Driver` / `Driver_Head` (no diffuse or specular: the ambient times the vertex colours), nearly black under the
+  showroom's ambient of 32.
 - Music: `SOUND/JUKEBOXM.JBC` (`resources/blackbox/audios/nfs6_ps2.py`, `Nfs6Ps2Jukebox`, an `ArchiveBlock` of
   `Nfs6Ps2JukeboxTrack`s named by the track table): the 23 songs of the PC game's `audio/music`, stereo PS-ADPCM
   ("VAGp" + "VAGx" header), the channels in blocks of `interleave` (16) sectors, decoded by

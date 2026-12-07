@@ -68,6 +68,21 @@ class TestNfsuGeometry(unittest.TestCase):
 NFSU2_CAR_DIR = 'test/samples/claude_tmp/nfsu2/CARS/SUPRA'
 
 
+class TestNfsuChunkNames(unittest.TestCase):
+    def test_geometry_and_texture_packs_should_be_named_before_they_are_loaded(self):
+        from library.loader import clear_file_cache
+        from serializers.misc.json_utils import convert_bytes
+
+        clear_file_cache('test/samples/NFSU_B36.BUN')
+        try:
+            (_, _, data) = require_file('test/samples/NFSU_B36.BUN', lazy=True)
+            labels = [c['data'].get('__label__') for c in convert_bytes(data)['chunks']]
+        finally:
+            clear_file_cache('test/samples/NFSU_B36.BUN')
+        # the file of the geometry pack's path in its file info, the texture pack's name in its header
+        self.assertEqual([x for x in labels if x], ['eLabSceneryB', 'TRACK'])
+
+
 @unittest.skipUnless(os.path.exists(f'{NFSU2_CAR_DIR}/GEOMETRY.BIN'), f'needs NFSU2 car samples in {NFSU2_CAR_DIR}')
 class TestNfsu2CarGeometry(unittest.TestCase):
     def test_geometry_should_remain_the_same(self):
