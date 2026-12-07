@@ -1,4 +1,5 @@
 from math import floor
+from typing import Dict, List, Optional
 
 from library.context import ReadContext, WriteContext
 from library.exceptions import DataIntegrityException
@@ -20,6 +21,7 @@ from library.read_blocks import (
 )
 from library.read_blocks.misc.value_validators import Eq
 from library.read_blocks.strings import NullTerminatedUTF8Block
+from library.spatial_edit import MeshSpatialEditable, stored_value
 from resources.eac.fields.byte_order import big_endian_copy, derive_fields
 from resources.eac.fields.misc import Point3D
 from resources.eac.psx import PsxCrcFooter, PsxItemCrcFooterMixin
@@ -266,7 +268,7 @@ class NamedIndex(DeclarativeCompoundBlock):
 
 
 # TODO check additional info in http://3dodev.com/documentation/file_formats/games/nfs
-class OripGeometry(DeclarativeCompoundBlock):
+class OripGeometry(DeclarativeCompoundBlock, MeshSpatialEditable):
     block_description = (
         'Geometry block for 3D model with few materials: TNFS car models (CFM) and track '
         'props (FAM). Exported to OBJ + MTL, and imported from them: the polygons, labels and partitions of the OBJ '
@@ -274,6 +276,60 @@ class OripGeometry(DeclarativeCompoundBlock):
         'model and the wheel quads'
     )
     serializer = 'OripGeometrySerializer'
+
+    @property
+    def schema(self) -> Dict:
+        return {**super().schema, 'spatial_edit': self.mesh_spatial_edit_kinds}
+
+    # Spatial edits of the model (library/spatial_edit.py). Export space = ORIP axes with y and z swapped, as
+    # `OripGeometrySerializer` writes the OBJ: [x, z, y]
+
+    @staticmethod
+    def _shape_vertex_count(read_data) -> int:
+        # `num_shape_vrtx` as it will be written: the vertices without the morph delta vectors
+        return len(read_data['vertices']['data']) - sum(m['num_vertices'] for m in read_data['morphs'])
+
+    def mesh_vertices(self, read_data) -> List[Optional[List[float]]]:
+        count = self._shape_vertex_count(read_data)
+        return [[v['x'], v['z'], v['y']] if i < count else None for i, v in enumerate(read_data['vertices']['data'])]
+
+    def mesh_polygons(self, read_data) -> List[Optional[Dict]]:
+        count = self._shape_vertex_count(read_data)
+        vmap = read_data['vmap']
+        polygons = []
+        for polygon in read_data['polygons']:
+            corners = polygon['polygon_type'] & 7
+            offset = polygon['offset_3d']
+            mapping = polygon['mapping']
+            if corners not in (3, 4) or offset + corners > len(vmap):
+                polygons.append(None)
+                continue
+            indices = vmap[offset : offset + corners]
+            if any(i >= count for i in indices):
+                polygons.append(None)
+                continue
+            # the drawn side, as the serializer writes the faces: reversed from the second corner with `flip_normal`
+            if mapping['flip_normal'] and not mapping['two_sided']:
+                indices = [indices[1], indices[0]] + indices[2:][::-1]
+            polygons.append({'vertices': indices, 'two_sided': bool(mapping['two_sided'])})
+        return polygons
+
+    def mesh_vertex_values(self, read_data, index: int, position: List[float]) -> Dict:
+        point_block = self.field_blocks_map['vertices'].possible_blocks[read_data['vertices']['choice_index']].child
+        target = {'x': float(position[0]), 'y': float(position[2]), 'z': float(position[1])}
+        return {f'vertices/data/{index}': stored_value(point_block, target)}
+
+    def mesh_vertex_data_path(self, index: int) -> Optional[str]:
+        return f'vertices/data/{index}'
+
+    def mesh_polygon_data_path(self, index: int) -> Optional[str]:
+        return f'polygons/{index}'
+
+    def mesh_polygon_label(self, read_data, index: int) -> str:
+        polygon = read_data['polygons'][index]
+        kind = {3: 'triangle', 4: 'quad'}.get(polygon['polygon_type'] & 7, 'polygon')
+        labels = [x['name'] for x in read_data['labels'] if x['index'] == index]
+        return f'Polygon {index} ({kind}{"".join(f", {label}" for label in labels)})'
 
     class Fields(DeclarativeCompoundBlock.Fields):
         resource_id = (UTF8Block(value_validator=Eq('ORIP'), length=4), {'description': 'Resource ID'})

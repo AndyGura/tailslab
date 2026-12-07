@@ -1,8 +1,7 @@
-<app-obj-viewer
+<app-model-editor
+  [fill]="true"
   [paths]="previewPaths$ | async"
   [customControls]="customControls"
-  (onObjectLoaded)="onObjectLoaded($event)"></app-obj-viewer>
-<app-compound-block-ui
   [resourceId]="resourceId"
   [resourceName]="resourceName"
   [resourceSchema]="resourceSchema"
@@ -10,4 +9,17 @@
   [resourceDescription]="resourceDescription"
   [hideName]="hideName"
   [hideBlockActions]="hideBlockActions"
-  [disabled]="disabled"></app-compound-block-ui>
+  [disabled]="disabled"
+  [customSelectionProperties]="isOrip"
+  (onObjectLoaded)="onObjectLoaded($event)"
+  (polygonSelectionChange)="selectedPolygons = $event">
+  <app-orip-polygon-properties
+    editorSelection
+    [resourceId]="resourceId"
+    [resourceSchema]="resourceSchema"
+    [data]="resourceData"
+    [polygons]="selectedPolygons"
+    [texturesPath]="texturesPath"
+    [textureNames]="textureNames"
+    [disabled]="disabled"></app-orip-polygon-properties>
+</app-model-editor>

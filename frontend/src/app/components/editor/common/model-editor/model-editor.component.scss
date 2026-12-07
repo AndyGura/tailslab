@@ -1,0 +1,141 @@
+@use 'editor-3d';
+
+:host {
+  display: block;
+
+  &.fill {
+    height: 100%;
+  }
+}
+
+.toolButton,
+.iconButton,
+.textButton {
+  @include editor-3d.button;
+}
+
+.iconButton {
+  padding: 2px;
+
+  mat-icon {
+    font-size: 16px;
+    width: 16px;
+    height: 16px;
+  }
+}
+
+.textButton {
+  background-color: editor-3d.$panel-background;
+  padding: 4px 8px;
+}
+
+.viewport {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  canvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+  }
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+
+.section {
+  @include editor-3d.section;
+}
+
+.hint {
+  color: editor-3d.$text-dim;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  column-gap: 6px;
+  min-height: 22px;
+
+  .name {
+    flex-grow: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &.hiddenItem .name {
+    opacity: 0.45;
+  }
+
+  input[type='color'] {
+    width: 36px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    background: none;
+  }
+}
+
+.outliner {
+  max-height: 32vh;
+  overflow-y: auto;
+
+  .row:hover {
+    background-color: editor-3d.$panel-background;
+  }
+}
+
+.filter {
+  .filterName {
+    color: editor-3d.$text-dim;
+    margin-bottom: 2px;
+  }
+}
+
+.control {
+  margin-bottom: 4px;
+
+  .controlLabel {
+    display: block;
+    color: editor-3d.$text-dim;
+
+    small {
+      color: editor-3d.$text;
+      margin-left: 4px;
+    }
+  }
+
+  .slider {
+    display: block;
+
+    input {
+      width: 100%;
+    }
+  }
+}
+
+.fields {
+  @include editor-3d.block-fields;
+}
+
+.statusSpacer {
+  flex-grow: 1;
+}
+
+.statusBusy {
+  display: flex;
+  align-items: center;
+  column-gap: 4px;
+}
+
+.statusSelection {
+  color: editor-3d.$text;
+}

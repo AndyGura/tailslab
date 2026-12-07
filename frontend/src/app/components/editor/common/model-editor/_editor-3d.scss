@@ -1,0 +1,166 @@
+// Look of the 3D editors' controls (model editor, track viewer): dark panels around the viewport, as Blender's
+
+$panel-background: #2b2b2b;
+$panel-background-alt: #333333;
+$field-background: #1e1e1e;
+$border: #1a1a1a;
+$separator: #444444;
+$text: #e6e6e6;
+$text-dim: #a0a0a0;
+$hover: #444444;
+$accent: #4a90e2;
+$snap: #ffcc80;
+$axis-x: #ff6b6b;
+$axis-y: #8bd36b;
+$axis-z: #6ba8ff;
+
+// A flat button with a Material icon and an optional label
+@mixin button {
+  display: flex;
+  align-items: center;
+  column-gap: 3px;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  padding: 3px 6px;
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.2s;
+
+  mat-icon {
+    font-size: 18px;
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+  }
+
+  &:hover:not(:disabled) {
+    background-color: $hover;
+  }
+
+  &.selected,
+  &.selected:hover:not(:disabled) {
+    background-color: $accent;
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+}
+
+// A part of a sidebar (`<details class="section"><summary><span class="title">`), folded by a click on its title
+@mixin section {
+  display: block;
+  border-bottom: 1px solid $border;
+
+  > summary {
+    display: flex;
+    align-items: center;
+    column-gap: 4px;
+    padding: 4px 8px;
+    background-color: $panel-background;
+    font-weight: 500;
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+
+    &::before {
+      content: '▸';
+      color: $text-dim;
+      width: 10px;
+      flex-shrink: 0;
+    }
+
+    .title {
+      flex-grow: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  &[open] > summary::before {
+    content: '▾';
+  }
+
+  > :not(summary) {
+    margin: 6px 8px;
+  }
+}
+
+// A block's fields (light Material form fields) inside a dark sidebar
+@mixin block-fields {
+  background-color: var(--mat-sys-surface, #ffffff);
+  color: var(--mat-sys-on-surface, #000000);
+  border-radius: 3px;
+  padding: 4px;
+  user-select: text;
+}
+
+// A row of inputs, each with a label chip in front (X / Y / Z in the axis colours)
+@mixin fields {
+  display: flex;
+  column-gap: 4px;
+
+  label {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    background-color: $field-background;
+    border-radius: 3px;
+    padding-right: 3px;
+
+    &.disabled {
+      opacity: 0.4;
+    }
+  }
+
+  .axis {
+    padding: 2px 4px;
+    border-radius: 3px 0 0 3px;
+    font-weight: 600;
+    color: #111111;
+    background-color: #bbbbbb;
+
+    &.axis-x {
+      background-color: $axis-x;
+    }
+
+    &.axis-y {
+      background-color: $axis-y;
+    }
+
+    &.axis-z {
+      background-color: $axis-z;
+    }
+  }
+
+  input,
+  select {
+    width: 100%;
+    min-width: 0;
+    background: none;
+    border: none;
+    color: inherit;
+    font: inherit;
+    padding: 2px 3px;
+    outline: none;
+  }
+
+  select option {
+    background-color: $field-background;
+  }
+
+  .unit {
+    color: #999999;
+  }
+}

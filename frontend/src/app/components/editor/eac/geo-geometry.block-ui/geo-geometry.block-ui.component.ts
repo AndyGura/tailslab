@@ -11,11 +11,11 @@ import {
 import { GuiComponent } from '../../gui.component';
 import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import {
-  ObjViewerCustomControl,
+  EditorControlGroup,
   ViewFilterOpts,
-  ObjViewerComponent,
-} from '../../common/obj-viewer/obj-viewer.component';
-import { steeringControl, wheelSpeedControl } from '../../common/obj-viewer/car-preview-controls';
+  ModelEditorComponent,
+} from '../../common/model-editor/model-editor.component';
+import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
 import { Object3D } from 'three';
 import { Nfs2CarMeshController } from '../../../../../nfs-three-lib/nfs2-car-mesh-controller';
 import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
@@ -25,10 +25,10 @@ import { AsyncPipe } from '@angular/common';
   selector: 'app-geo-geometry.block-ui',
   templateUrl: './geo-geometry.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ObjViewerComponent, CompoundBlockUiComponent, AsyncPipe],
+  imports: [ModelEditorComponent, CompoundBlockUiComponent, AsyncPipe],
 })
 export class GeoGeometryBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
-  customControls: ObjViewerCustomControl[] = [];
+  customControls: EditorControlGroup[] = [];
 
   previewPaths$: BehaviorSubject<[string, string] | null> = new BehaviorSubject<[string, string] | null>(null);
 

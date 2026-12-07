@@ -10,8 +10,24 @@ task. Some samples open on a container and the model is an item inside it: TNFS 
 `car.viv`, compressed NFS5 `.crp` and NFSU `.lzc`, the NFSMW prop bundle `InGameA.bun`.
 
 Shared pieces the components build on (`frontend/src/app/components/editor/`):
-`common/obj-viewer` (`ObjViewerComponent`, `car-preview-controls.ts`, `view-mode-toolbar`), `common/spatial-edit`
-(`SpatialEditPanelComponent`, `spatial-edit.controller.ts`, `selection-orbit.ts`), `common/minimap`.
+`common/model-editor` (`Editor3dShellComponent`: the layout of every 3D editor; `ModelEditorComponent`: a model in it,
+outliner, edit modes; `_editor-3d.scss`, `car-preview-controls.ts`, `view-mode-toolbar`), `common/spatial-edit`
+(`spatial-edit.controller.ts`: handles and polygons, picking, gizmo; `SpatialEditToolbarComponent`,
+`SpatialSelectionPanelComponent`, `SpatialEditPanelComponent` = both as the track viewer's overlay; `selection-orbit.ts`;
+`mesh-vertex-lookup.ts`), `common/minimap`; backend `MeshSpatialEditable` (`library/spatial_edit.py`). A model
+component moves to the full layout with: host class `full-screen-editor`, `<app-model-editor [fill]="true">` given the
+block's inputs (its fields go to the "Data" tab, no `app-compound-block-ui` under it), the block a
+`MeshSpatialEditable` for the edit modes, its polygon properties as `[editorSelection]` content.
+
+How to work on an item:
+- Work on the format asked for only. A component serves several formats (`OripGeometryBlockUiComponent`: TNFS PC props
+  and cars, PSX, Skyline, Saturn): formats that are not ticked here are not checked, they may break while their turn
+  hasn't come. After the asked work is done, check the ticked formats of every component the change touched (e.g.
+  working on TNFS PC cars with TNFS PSX cars ticked: open `./test.sh tnfs_psx car` and see it still works).
+- Don't repeat yourself: what every 3D editor needs (the editor layout, panels, selection, vertex / polygon editing,
+  the gizmo, camera) is one shared piece used by all of them, written once and extended when a format needs more;
+  a component holds only what is specific to its format (which data a polygon's properties come from, how a move is
+  written to the data).
 
 ## Props
 

@@ -12,11 +12,11 @@ import { GuiComponent } from '../../gui.component';
 import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import { Object3D, Texture, TextureLoader } from 'three';
 import {
-  ObjViewerCustomControl,
+  EditorControlGroup,
   ViewFilterOpts,
-  ObjViewerComponent,
-} from '../../common/obj-viewer/obj-viewer.component';
-import { steeringControl, wheelSpeedControl } from '../../common/obj-viewer/car-preview-controls';
+  ModelEditorComponent,
+} from '../../common/model-editor/model-editor.component';
+import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
 import {
   Nfs6CarDummy,
   Nfs6CarLighting,
@@ -25,7 +25,7 @@ import {
   Nfs6CarSkin,
 } from '../../../../../nfs-three-lib/nfs6-car-mesh-controller';
 import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
-import { VIEWER_SKY } from '../../common/obj-viewer/viewer-sky';
+import { VIEWER_SKY } from '../../common/model-editor/viewer-sky';
 import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { AsyncPipe } from '@angular/common';
 
@@ -43,14 +43,14 @@ const ENVIRONMENT_SCENE = 'Scene';
   selector: 'app-eagl-model-block-ui',
   templateUrl: './eagl-model.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ObjViewerComponent, CompoundBlockUiComponent, AsyncPipe],
+  imports: [ModelEditorComponent, CompoundBlockUiComponent, AsyncPipe],
 })
 export class EaglModelBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
   previewPaths$: BehaviorSubject<[string, string] | null> = new BehaviorSubject<[string, string] | null>(null);
 
   readonly cdr = inject(ChangeDetectorRef);
 
-  customControls: ObjViewerCustomControl[] = [];
+  customControls: EditorControlGroup[] = [];
   previewViewFilters: ViewFilterOpts[] = [];
 
   private extraPath: string | null = null;
@@ -134,7 +134,7 @@ export class EaglModelBlockUiComponent extends GuiComponent implements AfterView
         meshController.environmentMap = path ? this.environmentMap(lightingDir + path) : null;
       };
       updateEnvironmentMap();
-      const controls: ObjViewerCustomControl['controls'] = [];
+      const controls: EditorControlGroup['controls'] = [];
       const locations = lighting?.locations || [];
       if (meshController.hasGameShading) {
         controls.push({

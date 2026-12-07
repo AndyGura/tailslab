@@ -11,12 +11,12 @@ import {
 import { GuiComponent } from '../../gui.component';
 import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import {
-  ObjViewerControl,
-  ObjViewerCustomControl,
+  EditorControl,
+  EditorControlGroup,
   ViewFilterOpts,
-  ObjViewerComponent,
-} from '../../common/obj-viewer/obj-viewer.component';
-import { steeringControl, wheelSpeedControl } from '../../common/obj-viewer/car-preview-controls';
+  ModelEditorComponent,
+} from '../../common/model-editor/model-editor.component';
+import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
 import { Box3, BufferAttribute, Mesh, Object3D, Vector3 } from 'three';
 import {
   FceCarMeshController,
@@ -44,12 +44,7 @@ const WHEELS: [string, FceWheelPosition | null][] = [
 ];
 
 /** A slider of an angle in degrees, `change` gets radians */
-const angleControl = (
-  label: string,
-  min: number,
-  max: number,
-  change: (radians: number) => void,
-): ObjViewerControl => ({
+const angleControl = (label: string, min: number, max: number, change: (radians: number) => void): EditorControl => ({
   label,
   type: 'slider',
   minValue: min,
@@ -64,10 +59,10 @@ const angleControl = (
   selector: 'app-fce-geometry-block-ui',
   templateUrl: './fce-geometry.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ObjViewerComponent, CompoundBlockUiComponent, AsyncPipe],
+  imports: [ModelEditorComponent, CompoundBlockUiComponent, AsyncPipe],
 })
 export class FceGeometryBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
-  customControls: ObjViewerCustomControl[] = [];
+  customControls: EditorControlGroup[] = [];
 
   previewPaths$: BehaviorSubject<[string, string] | null> = new BehaviorSubject<[string, string] | null>(null);
 
@@ -133,7 +128,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
         },
       );
       this.meshController = meshController;
-      const controls: ObjViewerCustomControl['controls'] = [];
+      const controls: EditorControlGroup['controls'] = [];
       if (meshController.isPaintable) {
         paints.forEach(({ label, color }, i) =>
           controls.push({
@@ -185,9 +180,9 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
   }
 
   /** NFS4 controls: the parts nfs4.exe draws by the car's state, the wheels and the damage of hits */
-  private fce4Controls(controller: FceCarMeshController, parts: Fce4CarParts, obj: Object3D): ObjViewerCustomControl[] {
-    const partControls: ObjViewerControl[] = [];
-    const checkbox = (label: string, value: boolean, change: (v: boolean) => void): ObjViewerControl => ({
+  private fce4Controls(controller: FceCarMeshController, parts: Fce4CarParts, obj: Object3D): EditorControlGroup[] {
+    const partControls: EditorControl[] = [];
+    const checkbox = (label: string, value: boolean, change: (v: boolean) => void): EditorControl => ({
       label,
       type: 'checkbox',
       value,
@@ -214,9 +209,9 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
       angleControl('Body pitch (nose down)', -10, 10, v => (parts.bodyPitch = v)),
       angleControl('Body roll (right side up)', -10, 10, v => (parts.bodyRoll = v)),
     );
-    const wheelControls: ObjViewerControl[] = [];
+    const wheelControls: EditorControl[] = [];
     if (controller.hasWheels) {
-      const damage = (label: string, positions: FceWheelPosition[]): ObjViewerControl => ({
+      const damage = (label: string, positions: FceWheelPosition[]): EditorControl => ({
         label,
         type: 'slider',
         minValue: 0,
@@ -248,7 +243,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
         },
       );
     }
-    const result: ObjViewerCustomControl[] = [
+    const result: EditorControlGroup[] = [
       { title: 'NFS4 parts', controls: partControls },
       ...(wheelControls.length ? [{ title: 'NFS4 wheels', controls: wheelControls }] : []),
     ];
@@ -263,7 +258,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
       });
       const c = box.getCenter(new Vector3());
       const hit = { amount: 1, radius: 1 };
-      const hitButton = (label: string, point: Vector3): ObjViewerControl => ({
+      const hitButton = (label: string, point: Vector3): EditorControl => ({
         label,
         type: 'button',
         click: () => parts.hit(point, hit.amount, hit.radius),

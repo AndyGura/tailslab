@@ -1,0 +1,47 @@
+<div class="modes" role="radiogroup" aria-label="Edit mode">
+  <button
+    [class.selected]="!activeKind"
+    (click)="setKind(null)"
+    [matTooltip]="modeTooltip('View: the camera only, nothing is selected', 0)">
+    <mat-icon>visibility</mat-icon>
+    <span class="label">View</span>
+  </button>
+  @for (kind of kinds; track kind.kind; let i = $index) {
+    <button
+      [class.selected]="activeKind?.kind === kind.kind"
+      (click)="setKind(kind)"
+      [matTooltip]="modeTooltip(kind.description || kind.title, i + 1)">
+      <mat-icon>{{ kindIcon(kind) }}</mat-icon>
+      <span class="label">{{ kind.title }}</span>
+    </button>
+  }
+</div>
+
+@if (activeKind) {
+  <div class="tools">
+    <button
+      [class.selected]="gizmoMode === 'translate'"
+      [disabled]="!canTranslate"
+      (click)="setGizmoMode('translate')"
+      matTooltip="Move (G)">
+      <mat-icon>open_with</mat-icon>
+    </button>
+    <button
+      [class.selected]="gizmoMode === 'rotate'"
+      [disabled]="!canRotate"
+      (click)="setGizmoMode('rotate')"
+      [matTooltip]="canRotate ? 'Rotate (R)' : activeKind.title + ' cannot be rotated'">
+      <mat-icon>rotate_right</mat-icon>
+    </button>
+    <ng-content></ng-content>
+    <span class="spacer"></span>
+    @if (committing || rebuilding) {
+      <span
+        class="status"
+        [matTooltip]="committing ? 'Writing the move to the file data' : 'Rebuilding changed chunks'">
+        <mat-spinner diameter="14"></mat-spinner>
+        {{ committing ? 'Saving' : 'Rebuilding ' + rebuilding }}
+      </span>
+    }
+  </div>
+}

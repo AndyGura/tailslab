@@ -1,0 +1,175 @@
+@if (data && indices.length) {
+  <details class="section" open>
+    <summary>
+      <span class="title" [title]="title">{{ title }}</span>
+    </summary>
+    <div class="body">
+      @for (line of info; track line) {
+        <div class="info">{{ line }}</div>
+      }
+      <label class="field">
+        <span class="key">Material</span>
+        <span
+          class="swatch"
+          [style.background-color]="materialIndex !== null ? materials[materialIndex]?.color : null"></span>
+        <select [disabled]="disabled" (change)="setMaterial(+$any($event.target).value)">
+          @if (materialIndex === null) {
+            <option value="" selected disabled>Mixed</option>
+          }
+          @for (m of materials; track m.index) {
+            <option [value]="m.index" [selected]="m.index === materialIndex">#{{ m.index }} {{ m.label }}</option>
+          }
+        </select>
+      </label>
+      <div class="checks">
+        @for (t of typeBits; track t.bit) {
+          <label [matTooltip]="t.description" matTooltipPosition="left">
+            <input
+              type="checkbox"
+              [disabled]="disabled"
+              [checked]="typeBitState(t.bit) === true"
+              [indeterminate]="typeBitState(t.bit) === null"
+              (change)="setTypeBit(t.bit, $any($event.target).checked)" />
+            {{ t.label }}
+          </label>
+        }
+        @for (f of mappingFlags; track f.flag) {
+          <label [matTooltip]="f.description" matTooltipPosition="left">
+            <input
+              type="checkbox"
+              [disabled]="disabled"
+              [checked]="flagState(f.flag) === true"
+              [indeterminate]="flagState(f.flag) === null"
+              (change)="setFlag(f.flag, $any($event.target).checked)" />
+            {{ f.label }}
+          </label>
+        }
+      </div>
+    </div>
+  </details>
+
+  @if (single !== null && texture) {
+    <details class="section" open>
+      <summary><span class="title">Texture coordinates</span></summary>
+      <div class="body">
+        <svg
+          #uvSvg
+          class="uvMap"
+          [attr.viewBox]="uvViewBox"
+          (pointermove)="drag($event, uvSvg)"
+          (pointerup)="endDrag()"
+          (pointercancel)="endDrag()">
+          <image
+            [attr.href]="texture.url"
+            x="0"
+            y="0"
+            [attr.width]="texture.width"
+            [attr.height]="texture.height"
+            preserveAspectRatio="none" />
+          <polygon class="uvPolygon" [attr.points]="uvPoints" />
+          @for (uv of uvs; track $index; let k = $index) {
+            <circle
+              class="uvCorner"
+              [class.editable]="uv.uvIndex !== null && !disabled"
+              [class.dragged]="dragCorner === k"
+              [attr.cx]="uv.u"
+              [attr.cy]="uv.v"
+              [attr.r]="handleRadius"
+              (pointerdown)="startDrag(k, $event)" />
+            <text class="uvLabel" [attr.x]="uv.u" [attr.y]="uv.v" [attr.font-size]="handleRadius * 1.3">{{ k }}</text>
+          }
+        </svg>
+        <div class="info">{{ texture.width }} x {{ texture.height }} texels</div>
+        @if (uvs[0]?.uvIndex !== null) {
+          @for (uv of uvs; track $index; let k = $index) {
+            <div class="uvRow">
+              <span class="corner">{{ k }}</span>
+              <label>
+                <span class="axis">U</span>
+                <input
+                  type="number"
+                  step="1"
+                  [disabled]="disabled"
+                  [value]="uv.u"
+                  (change)="setUv(k, +$any($event.target).value, uv.v)" />
+              </label>
+              <label>
+                <span class="axis">V</span>
+                <input
+                  type="number"
+                  step="1"
+                  [disabled]="disabled"
+                  [value]="uv.v"
+                  (change)="setUv(k, uv.u, +$any($event.target).value)" />
+              </label>
+              @if (uv.shared) {
+                <mat-icon
+                  class="shared"
+                  matTooltip="Other polygons use this texture coordinate too: they change with it"
+                  >link</mat-icon
+                >
+              }
+            </div>
+          }
+          <div class="hint">Drag the corners on the bitmap, or type texels</div>
+        } @else {
+          <div class="hint">
+            No texture coordinates: the game maps the bitmap to the corners. Tick "Texture coordinates" to give the
+            polygon its own
+          </div>
+        }
+      </div>
+    </details>
+  }
+
+  @if (material; as m) {
+    <details class="section" open>
+      <summary>
+        <span class="title">Material #{{ m.index }}</span>
+      </summary>
+      <div class="body">
+        <div class="info">
+          Used by {{ m.users }} {{ m.users === 1 ? 'polygon' : 'polygons' }}: they all change with it
+        </div>
+        <label class="field">
+          <span class="key">Bitmap</span>
+          <select [disabled]="disabled" (change)="setMaterialValue('file_name', $any($event.target).value)">
+            <option value="" [selected]="!m.data.file_name">None (flat colour)</option>
+            @for (name of textureOptions; track name) {
+              <option [value]="name" [selected]="name === m.data.file_name">{{ name }}</option>
+            }
+          </select>
+        </label>
+        <label class="field">
+          <span class="key">Colour</span>
+          <input
+            type="color"
+            [disabled]="disabled"
+            [value]="hex(m.data.color)"
+            (change)="setMaterialColor($any($event.target).value)" />
+          <span class="info" matTooltip="The colour of the polygons drawn without the bitmap">{{
+            hex(m.data.color)
+          }}</span>
+        </label>
+        @if (materialName(m.data)) {
+          <div class="info">Name {{ materialName(m.data) }}</div>
+        }
+      </div>
+    </details>
+  }
+
+  @if (polygonResource; as resource) {
+    <details class="section">
+      <summary><span class="title">Fields</span></summary>
+      <div class="fields">
+        <app-compound-block-ui
+          [resourceId]="resource.id"
+          [resourceName]="resource.name"
+          [resourceSchema]="resource.schema"
+          [resourceData]="resource.data"
+          [disabled]="disabled"
+          [hideBlockActions]="true"></app-compound-block-ui>
+      </div>
+    </details>
+  }
+}

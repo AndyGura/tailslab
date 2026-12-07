@@ -12,12 +12,12 @@ import { GuiComponent } from '../../gui.component';
 import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import { BufferAttribute, Mesh, MeshBasicMaterial, Object3D, Texture } from 'three';
 import {
-  ObjViewerControl,
-  ObjViewerCustomControl,
-  ObjViewerComponent,
-} from '../../common/obj-viewer/obj-viewer.component';
+  EditorControl,
+  EditorControlGroup,
+  ModelEditorComponent,
+} from '../../common/model-editor/model-editor.component';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
-import { steeringControl, wheelSpeedControl } from '../../common/obj-viewer/car-preview-controls';
+import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
 import {
   TnfsCarColors,
   TnfsCarMeshController,
@@ -27,8 +27,22 @@ import {
   createTnfsCarMeshController,
   PSX_GOURAUD_ATTRIBUTE,
 } from '../../../../../nfs-three-lib/tnfs-skyline-memorial-car-mesh-controller';
-import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { AsyncPipe } from '@angular/common';
+import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
+import { OripPolygonPropertiesComponent } from './orip-polygon-properties/orip-polygon-properties.component';
+
+// exported material names which are no FSH bitmap names (`orip_material_names` in serializers/geometries.py)
+const FLAT_MATERIAL_PREFIX = 'flat_';
+const COLOR_KEY_SUFFIXES = ['__cutout', '__opaque'];
+
+// The FSH bitmap names of an ORIP export: the MTL has a material for every bitmap
+export function mtlBitmapNames(mtl: string): string[] {
+  return mtl
+    .split('\n')
+    .filter(line => line.startsWith('newmtl '))
+    .map(line => line.substring('newmtl '.length).trim())
+    .filter(name => !name.startsWith(FLAT_MATERIAL_PREFIX) && !COLOR_KEY_SUFFIXES.some(s => name.endsWith(s)));
+}
 
 // how the preview draws palette indices 250..253: as the game does on a car, on a cop (idle, in a chase), or as the PNGs
 const LIGHT_BAR_OPTIONS: Record<string, [TnfsLightBarMode, boolean]> = {
@@ -67,21 +81,33 @@ export async function addPsxGouraudColors(obj: Object3D, extraPath: string): Pro
   });
 }
 
+// TNFS models (ORIP: PC cars and props; ORIX: PSX, Skyline Memorial, Saturn) in the model editor: ORIP models are
+// edited there (vertices, polygons and their properties)
 @Component({
   selector: 'app-orip-geometry-block-ui',
   templateUrl: './orip-geometry.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ObjViewerComponent, CompoundBlockUiComponent, AsyncPipe],
+  imports: [ModelEditorComponent, OripPolygonPropertiesComponent, AsyncPipe],
+  host: { class: 'full-screen-editor' },
 })
 export class OripGeometryBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
   previewPaths$: BehaviorSubject<[string, string] | null> = new BehaviorSubject<[string, string] | null>(null);
 
-  customControls: ObjViewerCustomControl[] = [];
+  customControls: EditorControlGroup[] = [];
+  // the polygons selected in the editor, the bitmaps of the export (folder, FSH names) for their properties
+  selectedPolygons: SpatialHandle[] = [];
+  texturesPath: string | null = null;
+  textureNames: string[] = [];
 
   readonly cdr = inject(ChangeDetectorRef);
   private meshController: TnfsCarMeshController | null = null;
   private tyresTimer: number | undefined = undefined;
   destroyed$: Subject<void> = new Subject<void>();
+
+  // an ORIP's polygons have the properties panel (ORIX models have no edit modes)
+  get isOrip(): boolean {
+    return !!this.resourceSchema?.block_class_mro?.startsWith('OripGeometry');
+  }
 
   ngAfterViewInit(): void {
     this.changes.change$
@@ -91,13 +117,16 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements AfterV
         debounceTime(150),
       )
       .subscribe(async () => {
-        await this.loadPreview();
+        await this.loadPreview(false);
       });
   }
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
-      this.loadPreview().then();
+    if (changes.hasOwnProperty('resourceId')) {
+      this.selectedPolygons = [];
+      this.loadPreview(true).then();
+    } else if (changes.hasOwnProperty('resourceData')) {
+      this.loadPreview(false).then();
     }
   }
 
@@ -165,7 +194,7 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements AfterV
                       change: (v: boolean) => {
                         meshController.tailLightsOn = v;
                       },
-                    } as ObjViewerControl,
+                    } as EditorControl,
                   ]
                 : []),
               ...(isPsxCar
@@ -179,7 +208,7 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements AfterV
                           meshController.lightBar = v ? 'siren' : 'black';
                           meshController.sirenActive = v;
                         },
-                      } as ObjViewerControl,
+                      } as EditorControl,
                     ]
                   : []
                 : [
@@ -193,7 +222,7 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements AfterV
                         meshController.lightBar = mode;
                         meshController.sirenActive = sirenActive;
                       },
-                    } as ObjViewerControl,
+                    } as EditorControl,
                   ]),
               ...(meshController.hasWheels
                 ? [wheelSpeedControl(v => (speed = v)), steeringControl(v => (meshController.steeringAngle = v))]
@@ -221,11 +250,40 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements AfterV
     geometry__export_to_gg_web_engine: false,
   };
 
-  private async loadPreview() {
-    this.previewPaths$.next(null);
-    if (this.resourceId) {
-      const paths = await this.mainService.api.serializeResource(this.resourceId, null, this.serializerSettings);
-      this.previewPaths$.next([paths.find(x => x.endsWith('.obj'))!, paths.find(x => x.endsWith('.mtl'))!]);
+  private previewLoad: Promise<void> = Promise.resolve();
+
+  // The model exported again, one export at a time: `cleared` (another model) shows none until it is loaded, an edit
+  // of this one keeps showing it while it is exported
+  private loadPreview(cleared: boolean): Promise<void> {
+    if (cleared) {
+      this.previewPaths$.next(null);
+      this.texturesPath = null;
+      this.textureNames = [];
     }
+    const resourceId = this.resourceId;
+    this.previewLoad = this.previewLoad
+      .then(async () => {
+        if (!resourceId || resourceId !== this.resourceId) {
+          return;
+        }
+        // the backend has the edits made so far
+        await this.changes.settled();
+        const paths = await this.mainService.api.serializeResource(resourceId, null, this.serializerSettings);
+        if (resourceId !== this.resourceId) {
+          return;
+        }
+        const objPath = paths.find(x => x.endsWith('.obj'))!;
+        const mtlPath = paths.find(x => x.endsWith('.mtl'))!;
+        this.previewPaths$.next([objPath, mtlPath]);
+        this.texturesPath = objPath.substring(0, objPath.lastIndexOf('/')) + '/assets';
+        try {
+          this.textureNames = mtlBitmapNames(await (await fetch(`${mtlPath}?v=${Date.now()}`)).text());
+        } catch {
+          this.textureNames = [];
+        }
+        this.cdr.markForCheck();
+      })
+      .catch(err => console.error('Could not export the model', err));
+    return this.previewLoad;
   }
 }

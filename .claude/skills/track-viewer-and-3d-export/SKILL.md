@@ -1,9 +1,9 @@
 ---
 name: track-viewer-and-3d-export
-description: "Use when working on the GUI's 3D track viewer (spatial editing, selection, camera, minimap, LOD and view modes), on `frontend/src/nfs-three-lib/` (the three.js code shared with nfs-web: car mesh controllers) or on track / model export rules shared by several games: levels of detail, vertex colours, track texture names and UVs."
+description: "Use when working on the GUI's 3D editors: the model editor (`common/model-editor/`: layout, outliner, vertex / polygon editing) and the track viewer (spatial editing, selection, camera, minimap, LOD and view modes), on `frontend/src/nfs-three-lib/` (the three.js code shared with nfs-web: car mesh controllers) or on track / model export rules shared by several games: levels of detail, vertex colours, track texture names and UVs."
 ---
 
-# Track viewer, nfs-three-lib and cross-game 3D export rules
+# 3D editors, nfs-three-lib and cross-game 3D export rules
 
 > Keep this file in sync with the codebase: if something here is wrong, stale, or missing, fix it
 > as part of your change. Describe only the current state, dry and reference-like — never
@@ -30,6 +30,32 @@ viewer adapter for a new format), the game skills for what each export writes.
   Meshes of the GUI's OBJ models share a material per MTL material, nfs-web's GLB ones don't: code changing a
   material's shader must change each material once. nfs-web loads the converter's gg-web-engine export with "Add props
   to obj" off, so a track's props must reach it as dummies.
+
+## Model editor (`common/model-editor/`)
+
+- `ModelEditorComponent` (`app-model-editor`) shows a model the block's serializer exports as OBJ + MTL, in
+  `Editor3dShellComponent` (`app-editor-3d-shell`, a layout any 3D editor can use): a header (tabs "3D" / "Data", the
+  edit toolbar, shading modes, sidebar toggle N, maximize: over the whole window, archive lists included), the
+  viewport, a resizable sidebar on the right (sections "Scene" = the outliner, "Selection", the format's preview
+  controls `customControls`), a status bar (key hints, selection count). "Data" shows the block's fields
+  (`CompoundBlockUiComponent`). With `fill` it fills its host, a `full-screen-editor` host (also inside an archive
+  item's card); without it, a fixed height with the block's fields under it (the components not yet moved to it).
+  Shared look: `_editor-3d.scss` (dark panels, buttons, axis fields, sidebar sections).
+- Camera: `SelectionOrbit` always, around the model's centre or the selection (left drag too in the view mode, right
+  / middle / Alt + left drag in edit modes, Shift pans, wheel / pinch zooms); Home frames all, F the selection.
+  Loading the same OBJ again (the export after an edit, written to the same path, fetched with a `?v=` query) swaps
+  the model once loaded and keeps the camera and what the outliner hides (`ModelVisibility`, by mesh name / group).
+- Edit modes: the block's `spatial_edit` kinds (`MeshSpatialEditable`: Vertices, Polygons), keys Tab (view / last
+  edit mode), 1 / 2, G / R, A (all), Alt+A / Esc (none), Alt+Z (select through: picks ignore the model's faces).
+  The handles and polygons are fetched again after every change of the block (undo included). A drag previews by
+  moving the mesh vertices at the moved handles' positions (`MeshVertexLookup`), the commit is one change, the
+  serializer's export reloads. Polygon outlines are drawn while editing (a depth bias keeps them over their faces).
+  Handles of meshes the outliner hides have no marker or outline, are not picked (select all included) and leave the
+  selection (`SpatialEditHost.isShown`, `refreshVisibility`): a vertex is in the meshes with a vertex at its position,
+  a polygon in the meshes holding all of its corners (matched when the model loads, cached by vertex id until the
+  next load; a handle found in no mesh is shown).
+  The selected polygons' properties are the host's (`customSelectionProperties`, content `[editorSelection]`; ORIP:
+  `OripPolygonPropertiesComponent`, skill `tnfs-pc-formats`), else the selected handle's fields.
 
 ## Track viewer (`TrackMapBlockUiComponent`)
 

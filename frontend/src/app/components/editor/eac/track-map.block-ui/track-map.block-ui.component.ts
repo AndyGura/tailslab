@@ -27,7 +27,6 @@ import {
 import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import {
   AmbientLight,
-  BufferAttribute,
   Camera,
   CubeReflectionMapping,
   DoubleSide,
@@ -46,8 +45,8 @@ import {
   VIEW_MODE_IGNORE,
   ViewMode,
   ViewModeController,
-} from '../../common/obj-viewer/view-mode-toolbar/view-mode.controller';
-import { setViewerSky } from '../../common/obj-viewer/viewer-sky';
+} from '../../common/model-editor/view-mode-toolbar/view-mode.controller';
+import { setViewerSky } from '../../common/model-editor/viewer-sky';
 import { joinId } from '../../../../utils/join-id';
 import {
   findTrackMapAdapter,
@@ -65,13 +64,19 @@ import {
 } from './track-map-world.entity';
 import { TrackProp } from './track-props-controller';
 import { SpatialEditController, SpatialEditHost, SpatialMove } from '../../common/spatial-edit/spatial-edit.controller';
-import { SpatialEditKind, SpatialHandle, spatialEditKinds } from '../../common/spatial-edit/spatial-edit.types';
+import {
+  handleResource,
+  SpatialEditKind,
+  SpatialHandle,
+  spatialEditKinds,
+} from '../../common/spatial-edit/spatial-edit.types';
 import { SelectionOrbit } from '../../common/spatial-edit/selection-orbit';
+import { MeshVertexLookup, MeshVertexRef, moveMeshVertices } from '../../common/spatial-edit/mesh-vertex-lookup';
 import { MinimapRoad, MinimapComponent } from '../../common/minimap/minimap.component';
 import { MatFormField, MatLabel, MatSelect, MatOption, MatHint } from '@angular/material/select';
 import { MatButton } from '@angular/material/button';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
-import { ViewModeToolbarComponent } from '../../common/obj-viewer/view-mode-toolbar/view-mode-toolbar.component';
+import { ViewModeToolbarComponent } from '../../common/model-editor/view-mode-toolbar/view-mode-toolbar.component';
 import { SpatialEditPanelComponent } from '../../common/spatial-edit/spatial-edit-panel/spatial-edit-panel.component';
 import { MatInput } from '@angular/material/input';
 import { FormsModule } from '@angular/forms';
@@ -88,7 +93,7 @@ const VERTEX_MATCH_DISTANCE = 0.005;
 // What a drag moves before the files are written again, per selected handle: copies of a terrain vertex in the loaded
 // meshes, props
 interface SpatialPreview {
-  vertices: { mesh: Mesh; attribute: BufferAttribute; index: number }[];
+  vertices: MeshVertexRef[];
   props: TrackProp[];
 }
 
@@ -946,49 +951,31 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.spatialPreview.clear();
     const map = this.map;
     const deforms = !!this.editKind$.value?.deforms_mesh && this.chunkNodes.length > 0;
-    const local = new Vector3();
-    const vertex = new Vector3();
     const count = this.chunkNodes.length;
+    // the chunks of the handles and their neighbours (they share edge vertices)
+    const chunks = new Set(handles.flatMap(h => [h.chunk - 1, h.chunk, h.chunk + 1].map(j => (j + count) % count)));
+    const terrain = map && deforms ? [...chunks].map(i => map.terrainObject(this.chunkNodes[i])) : [];
+    const lookup = new MeshVertexLookup(
+      terrain.filter((o): o is Object3D => !!o),
+      VERTEX_MATCH_DISTANCE,
+    );
     for (const handle of handles) {
-      const preview: SpatialPreview = { vertices: [], props: [] };
-      if (map && deforms) {
-        const start = new Vector3().fromArray(handle.position);
-        for (const i of new Set([handle.chunk - 1, handle.chunk, handle.chunk + 1].map(j => (j + count) % count))) {
-          const terrain = map.terrainObject(this.chunkNodes[i]);
-          terrain?.updateMatrixWorld(true);
-          terrain?.traverse(o => {
-            if (!(o instanceof Mesh)) return;
-            const attribute = o.geometry.getAttribute('position') as BufferAttribute;
-            o.worldToLocal(local.copy(start));
-            for (let k = 0; k < attribute.count; k++) {
-              if (vertex.fromBufferAttribute(attribute, k).distanceTo(local) < VERTEX_MATCH_DISTANCE) {
-                preview.vertices.push({ mesh: o, attribute, index: k });
-              }
-            }
-          });
-        }
-      }
-      if (map && handle.match) {
-        preview.props = map.findProps(handle.match);
-      }
+      const preview: SpatialPreview = {
+        vertices: deforms ? lookup.find(new Vector3().fromArray(handle.position)) : [],
+        props: map && handle.match ? map.findProps(handle.match) : [],
+      };
       this.spatialPreview.set(handle.id, preview);
     }
   }
 
   private updateSpatialPreview(moves: SpatialMove[]) {
-    const local = new Vector3();
     const meshes = new Set<Mesh>();
     for (const { handle, position, rotation } of moves) {
       const preview = this.spatialPreview.get(handle.id);
       if (!preview) {
         continue;
       }
-      for (const v of preview.vertices) {
-        v.mesh.worldToLocal(local.copy(position));
-        v.attribute.setXYZ(v.index, local.x, local.y, local.z);
-        v.attribute.needsUpdate = true;
-        meshes.add(v.mesh);
-      }
+      moveMeshVertices(preview.vertices, position, meshes);
       for (const prop of preview.props) {
         prop.entity.position = { x: position.x, y: position.y, z: position.z };
         if (rotation) {
@@ -1026,17 +1013,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       this.selectedHandleDetail$.next(null);
       return;
     }
-    let data: any = this.resourceData;
-    let schema: BlockSchema | undefined = this.resourceSchema;
-    for (const key of handle.data_path.split('/')) {
-      data = data?.[key] ?? data?.[+key];
-      schema = schema?.fields
-        ? schema.fields.find((f: { name: string; schema: BlockSchema }) => f.name === key)?.schema
-        : schema?.child_schema;
-    }
     this.selectedHandleDetail$.next({
       title: handle.label,
-      resource: { id: joinId(this.resourceId, handle.data_path), data, schema, name: '' },
+      resource: handleResource(this.resourceId, this.resourceData, this.resourceSchema, handle),
     });
   }
 

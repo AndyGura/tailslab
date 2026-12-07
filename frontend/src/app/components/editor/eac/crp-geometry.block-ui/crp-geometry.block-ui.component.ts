@@ -11,11 +11,11 @@ import {
 import { GuiComponent } from '../../gui.component';
 import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import {
-  ObjViewerControl,
-  ObjViewerCustomControl,
-  ObjViewerComponent,
-} from '../../common/obj-viewer/obj-viewer.component';
-import { steeringControl, wheelSpeedControl } from '../../common/obj-viewer/car-preview-controls';
+  EditorControl,
+  EditorControlGroup,
+  ModelEditorComponent,
+} from '../../common/model-editor/model-editor.component';
+import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
 import { Object3D, SRGBColorSpace, Texture, TextureLoader, Vector3 } from 'three';
 import {
   NFS5_ANIMATIONS,
@@ -30,7 +30,7 @@ import { AsyncPipe } from '@angular/common';
 
 const DEGREES = Math.PI / 180;
 
-const checkbox = (label: string, value: boolean, change: (v: boolean) => void): ObjViewerControl => ({
+const checkbox = (label: string, value: boolean, change: (v: boolean) => void): EditorControl => ({
   label,
   type: 'checkbox',
   value,
@@ -45,7 +45,7 @@ const slider = (
   value: number,
   change: (v: number) => void,
   format?: (v: number) => string,
-): ObjViewerControl => ({ label, type: 'slider', minValue, maxValue, valueStep, value, change, format });
+): EditorControl => ({ label, type: 'slider', minValue, maxValue, valueStep, value, change, format });
 
 // hits along the car's axes: the push on the car, model axes (x left, y backward, z up)
 const HITS: [string, Vector3][] = [
@@ -76,14 +76,14 @@ const REFLECTIONS_SKY = 'Sky (dimmed to the game)';
   selector: 'app-crp-geometry-block-ui',
   templateUrl: './crp-geometry.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TrackMapBlockUiComponent, ObjViewerComponent, CompoundBlockUiComponent, AsyncPipe],
+  imports: [TrackMapBlockUiComponent, ModelEditorComponent, CompoundBlockUiComponent, AsyncPipe],
 })
 export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
   previewPaths$: BehaviorSubject<[string, string] | null> = new BehaviorSubject<[string, string] | null>(null);
 
   isTrack$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(false);
 
-  customControls: ObjViewerCustomControl[] = [];
+  customControls: EditorControlGroup[] = [];
 
   readonly cdr = inject(ChangeDetectorRef);
 
@@ -215,7 +215,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
   }
 
   /** The controls of every state Porsche.exe changes on a car (Nfs5CarMeshController) */
-  private controls(c: Nfs5CarMeshController): ObjViewerCustomControl[] {
+  private controls(c: Nfs5CarMeshController): EditorControlGroup[] {
     if (!c.hasModelData) {
       return c.hasWheels
         ? [
@@ -228,7 +228,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
     }
     const s = this.state;
     const drivers = ['None', ...Array.from({ length: 8 }, (_, i) => `Driver ${i}`)];
-    const car: ObjViewerControl[] = [];
+    const car: EditorControl[] = [];
     if (c.styleNames.length) {
       car.push({
         label: 'Body style',
@@ -275,7 +275,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
     );
 
     const motion = () => c.setDriverMotion(s.lateral, s.longitudinal, s.reverse);
-    const driving: ObjViewerControl[] = [
+    const driving: EditorControl[] = [
       wheelSpeedControl(v => (c.speed = v)),
       steeringControl(v => (c.steeringAngle = v)),
       slider(
@@ -330,7 +330,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
       driving.push(slider('Speed wing raised', 0, 1, 0.05, c.wing, v => (c.wing = v)));
     }
 
-    const parts: ObjViewerControl[] = [
+    const parts: EditorControl[] = [
       slider('Hood open', 0, 1, 0.05, c.hoodOpen, v => (c.hoodOpen = v)),
       slider('Trunk open', 0, 1, 0.05, c.trunkOpen, v => (c.trunkOpen = v)),
       slider(
@@ -379,7 +379,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
       });
     }
 
-    const lights: ObjViewerControl[] = [
+    const lights: EditorControl[] = [
       checkbox('Headlights', false, v => c.setLights({ headlights: v })),
       checkbox('Braking', false, v => c.setLights({ brake: v })),
       checkbox('Reverse gear', false, v => c.setLights({ reverse: v })),
@@ -402,7 +402,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
       ...(this.specularTextures ? [REFLECTIONS_RACE, REFLECTIONS_FRONT_END] : []),
       REFLECTIONS_SKY,
     ];
-    const reflections: ObjViewerControl[] = [
+    const reflections: EditorControl[] = [
       {
         label: 'Reflections',
         type: 'radio',
@@ -422,7 +422,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
       },
     ];
 
-    const result: ObjViewerCustomControl[] = [
+    const result: EditorControlGroup[] = [
       { title: 'NFS5 car', controls: car },
       { title: 'NFS5 driving', controls: driving },
       { title: 'NFS5 parts', controls: parts },
@@ -436,7 +436,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
       const colors = [0xb00000, 0xffffff, 0x202020, 0x505050];
       let stripePackage = 0;
       const paint = () => this.debounced(() => c.setPaint(colors, stripePackage));
-      const paintControls: ObjViewerControl[] = [
+      const paintControls: EditorControl[] = [
         checkbox('Paint (tinted as the game draws it)', c.paintEnabled, v => {
           if (v) {
             c.setPaint(colors, stripePackage);
@@ -444,17 +444,15 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
             c.paintEnabled = false;
           }
         }),
-        ...['Body colour', 'Accent colour 1', 'Accent colour 2', 'Interior colour'].map(
-          (label, i): ObjViewerControl => ({
-            label,
-            type: 'color',
-            value: colors[i],
-            change: v => {
-              colors[i] = v;
-              paint();
-            },
-          }),
-        ),
+        ...['Body colour', 'Accent colour 1', 'Accent colour 2', 'Interior colour'].map((label, i): EditorControl => ({
+          label,
+          type: 'color',
+          value: colors[i],
+          change: v => {
+            colors[i] = v;
+            paint();
+          },
+        })),
       ];
       if (c.stripePackages > 1) {
         paintControls.push(
@@ -479,7 +477,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
             v => (s.hitSpeed = v),
             v => `${v} m/s`,
           ),
-          ...HITS.map(([label, normal]): ObjViewerControl => ({
+          ...HITS.map(([label, normal]): EditorControl => ({
             label,
             type: 'button',
             click: () => {

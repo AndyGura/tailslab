@@ -423,7 +423,7 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
    shows the "ND 4 SPD" license plate of the McLaren F1 sample mirrored. The GUI viewer is `eagl-model.block-ui`
    with `Nfs6CarMeshController` (skin switcher, wheels/brakes by name and position, light bones), active when the
    serializer returns `skins.json`.
-   Mesh names `<name>_ai<frame>` mark morph animation frames: the GUI `obj-viewer` collapses them
+   Mesh names `<name>_ai<frame>` mark morph animation frames: the GUI model editor collapses them
    into one list entry with a play button via `visibilityGroupFunction`/`animationFrameFunction`.
    Track props: with `maps__add_props_to_obj` a track serializer bakes props into the terrain meshes; without it
    (the GUI track viewer, and nfs-web, which loads the gg-web-engine export) every prop is a dummy of its terrain

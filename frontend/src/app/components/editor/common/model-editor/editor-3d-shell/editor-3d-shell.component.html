@@ -1,0 +1,54 @@
+<div class="header">
+  @if (hasData) {
+    <div class="tabs" role="tablist" aria-label="View">
+      <button
+        role="tab"
+        [attr.aria-selected]="view === '3d'"
+        [class.selected]="view === '3d'"
+        (click)="setView('3d')"
+        matTooltip="The model in 3D: view and edit it">
+        <mat-icon>view_in_ar</mat-icon><span class="label">3D</span>
+      </button>
+      <button
+        role="tab"
+        [attr.aria-selected]="view === 'data'"
+        [class.selected]="view === 'data'"
+        (click)="setView('data')"
+        matTooltip="Every field of the block, as stored">
+        <mat-icon>data_object</mat-icon><span class="label">Data</span>
+      </button>
+    </div>
+  }
+  <div class="tools" [class.hidden]="view !== '3d'">
+    <ng-content select="[shellHeader]"></ng-content>
+  </div>
+  <span class="spacer"></span>
+  <div class="tools" [class.hidden]="view !== '3d'">
+    <ng-content select="[shellHeaderEnd]"></ng-content>
+    <button [class.selected]="sidebarOpen" (click)="toggleSidebar()" matTooltip="Sidebar (N)">
+      <mat-icon>view_sidebar</mat-icon>
+    </button>
+  </div>
+  <button
+    (click)="toggleMaximized()"
+    [matTooltip]="maximized ? 'Restore' : 'Maximize: over the whole window, archive lists included'">
+    <mat-icon>{{ maximized ? 'close_fullscreen' : 'open_in_full' }}</mat-icon>
+  </button>
+</div>
+<div class="body" [class.hidden]="view !== '3d'">
+  <div class="viewport">
+    <ng-content select="[shellViewport]"></ng-content>
+  </div>
+  <div class="sidebar" [class.hidden]="!sidebarOpen" [style.width.px]="sidebarWidth">
+    <div class="resizer" (pointerdown)="startResize($event)" title="Drag to resize"></div>
+    <div class="sidebarContent">
+      <ng-content select="[shellSidebar]"></ng-content>
+    </div>
+  </div>
+</div>
+<div class="status" [class.hidden]="view !== '3d'">
+  <ng-content select="[shellStatus]"></ng-content>
+</div>
+<div class="data" [class.hidden]="view !== 'data'">
+  <ng-content select="[shellData]"></ng-content>
+</div>

@@ -9,6 +9,13 @@
   border-radius: 4px;
   box-shadow: 0 0 4px rgba(0, 0, 0, 0.5);
 
+  &.inline {
+    position: static;
+    background: none;
+    box-shadow: none;
+    padding: 0;
+  }
+
   .separator {
     width: 1px;
     background-color: #555555;

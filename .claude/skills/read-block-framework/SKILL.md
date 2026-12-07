@@ -245,11 +245,11 @@ as `{file_type, is_directory, output_file_name_suffix, reversible, reversible_se
 package — so a new serializer class needs an import in `serializers/__init__.py`, but no separate
 registry.
 
-## Spatial edits and partial chunk export (3D track viewer)
+## Spatial edits and partial chunk export (3D track viewer, model editor)
 
 - `library/spatial_edit.py`: a block whose positions the GUI shows in 3D declares kinds in its schema
   (`spatial_edit`: `kind`, `title`, `description`, `translate_axes` / `rotate_axes` like `'xyz'` / `'z'` / `''`,
-  optional `deforms_mesh`, `pick_entities`) and mixes in `SpatialEditable`: `spatial_handles(data, kind, chunks)`,
+  optional `deforms_mesh`, `pick_entities`, `polygons_of`) and mixes in `SpatialEditable`: `spatial_handles(data, kind, chunks)`,
   `spatial_handle(data, kind, id)`, `spatial_move(data, kind, id, position, rotation)` returning
   `{relative data path: new value}` without changing the data. Everything is in the serializer's export space (the
   axes / units of the files the viewer loads). `stored_value(block, value)` = the value as the file holds it (write +
@@ -258,15 +258,27 @@ registry.
   (`apply_spatial_moves`: each move on the data the earlier ones left, a value changed twice is one change) and returns
   the handles read back; the GUI snaps to them and shows the difference. A block implements single moves only.
   Example: `TriMap` (props, terrain vertices, road points).
+- A model (vertices and polygons) mixes in `MeshSpatialEditable` instead and puts `mesh_spatial_edit_kinds` into its
+  schema: kinds `vertex` (moved, several turned around their centre) and `polygon` (`polygons_of: 'vertex'`: its
+  handles carry `corners` in the drawn side's counter-clockwise order, `vertices` = the vertex handle ids,
+  `two_sided`; the GUI picks them by their faces and moves their vertices, sent as `vertex` moves). The block writes
+  `mesh_vertices(data)` (export space position per vertex index, None for a morph delta or other non-vertex),
+  `mesh_polygons(data)` (`{'vertices', 'two_sided'}` or None for a line) and `mesh_vertex_values(data, index,
+  position)` (the data values, through `stored_value`), optionally the data paths and labels. Example: `OripGeometry`.
 - `serializers/common/chunk_export.py`: a track serializer may add `serialize_chunks(data, path, id, block, chunks)`
   (via `export_chunks`: per-chunk fingerprints of the data a chunk's files are made of, `chunks_state.json` in the
   output folder). The track viewer then asks for the chunks it loads only and, after any change, reloads the loaded
   chunks whose fingerprint changed; changed chunks not loaded get their files deleted. The adapter opts in with
   `chunkExport` (`track-map-adapters.ts`). Example: `TriMapSerializer`.
 - GUI: `frontend/.../editor/common/spatial-edit/` (`SpatialEditController`: markers, picking, multi-selection,
-  `TransformControls` gizmo with the declared axes at the selection's centre, preview / commit through a
-  `SpatialEditHost`; `SelectionOrbit`: the camera turning around the selection; `app-spatial-edit-panel`: the
-  viewport's edit panel). The track viewer is the host; another 3D viewer can host it the same way.
+  polygons of a `polygons_of` kind (outlines over the model, picked by their faces where the occluders draw them,
+  `polygonSelection$`, `selection$` = their vertices), `TransformControls` gizmo with the declared axes at the
+  selection's centre, preview / commit through a `SpatialEditHost`; `SelectionOrbit`: the orbit camera (around the
+  selection; pan with Shift; left button too where nothing is selected with it); `MeshVertexLookup`: the copies of a
+  handle's vertex in the loaded meshes, for the drag preview; `app-spatial-edit-toolbar`: edit modes and gizmo modes;
+  `app-spatial-selection-panel`: the selection's transform, snap, actions; `app-spatial-edit-panel`: both as the track
+  viewer's overlay). Hosts: the track viewer and the model editor (`common/model-editor/`, skill
+  `track-viewer-and-3d-export`).
 
 ## Testing & verification
 

@@ -1,12 +1,14 @@
 import os
 import tempfile
 import unittest
+from copy import deepcopy
 from io import BytesIO
 
-from library import require_file
+from library import require_file, require_resource
 from library.context import ReadContext
 from library.exceptions import DataIntegrityException
 from library.loader import clear_file_cache
+from library.spatial_edit import apply_spatial_moves
 from resources.eac.geometries.tnfs import NamedIndex
 
 GOLDEN_CORPUS = os.path.join(os.path.dirname(__file__), '..', '..', 'golden_corpus')
@@ -46,6 +48,89 @@ class TestOripNames(unittest.TestCase):
         self.assertEqual(model['resource_id'], 'ORIP')
         self.assertEqual(model['labels'][0]['name'], 'b')
         clear_file_cache(path)
+
+
+class TestOripSpatialEdits(unittest.TestCase):
+    # the AL1 trestle prop: 14 vertices, 5 quads (32:4 vertices)
+    PROP_ID = '__children/3/item/data/children/0/item/data/children/0/item/data'
+
+    @staticmethod
+    def _model(path, item_path):
+        name, _, _ = require_file(path, lazy=False)
+        (resource_id, block, data), _ = require_resource(name + item_path)
+        return resource_id, block, deepcopy(data)
+
+    @staticmethod
+    def _written(block, data, extension):
+        """The model as written and read back"""
+        buffer = BytesIO(block.pack(data))
+        buffer.name = f'ORIP.{extension}'
+        return block.unpack(ReadContext(buffer), read_bytes_amount=len(buffer.getvalue()))
+
+    def test_handles_are_the_shape_vertices_and_the_drawn_polygons(self):
+        _, block, data = self._model(os.path.join(GOLDEN_CORPUS, 'AL1_001.FAM'), self.PROP_ID)
+        self.assertEqual([k['kind'] for k in block.schema['spatial_edit']], ['vertex', 'polygon'])
+        vertices = block.spatial_handles(data, 'vertex')
+        polygons = block.spatial_handles(data, 'polygon')
+        self.assertEqual(len(vertices), 14)
+        self.assertEqual(len(polygons), 5)
+        # export space: [x, z, y]
+        v = data['vertices']['data'][3]
+        self.assertEqual(vertices[3]['position'], [v['x'], v['z'], v['y']])
+        # polygon 0 has `flip_normal`: its drawn side is reversed from the second corner, as the serializer writes it
+        polygon = data['polygons'][0]
+        self.assertTrue(polygon['mapping']['flip_normal'])
+        corners = data['vmap'][polygon['offset_3d'] : polygon['offset_3d'] + 4]
+        self.assertEqual(polygons[0]['vertices'], [str(corners[i]) for i in (1, 0, 3, 2)])
+        self.assertEqual(polygons[0]['corners'], [vertices[int(i)]['position'] for i in polygons[0]['vertices']])
+        self.assertEqual(polygons[0]['data_path'], 'polygons/0')
+
+    def test_vertex_moves_keep_the_file_precision_in_one_change(self):
+        resource_id, block, data = self._model(os.path.join(GOLDEN_CORPUS, 'AL1_001.FAM'), self.PROP_ID)
+        a, b = block.spatial_handle(data, 'vertex', '3'), block.spatial_handle(data, 'vertex', '5')
+        moves = [
+            {'id': '3', 'position': [a['position'][0] + 0.11, a['position'][1], a['position'][2] - 0.3]},
+            {'id': '5', 'position': [b['position'][0], b['position'][1] + 1, b['position'][2]]},
+        ]
+        changes, stored = apply_spatial_moves(resource_id, block, data, 'vertex', moves)
+        self.assertEqual(
+            [c['id'] for c in changes], [f'{resource_id}/vertices/data/3', f'{resource_id}/vertices/data/5']
+        )
+        # props hold 32:4 fixed point coordinates: 1/16 m
+        for handle, move in zip(stored, moves):
+            for stored_value, asked in zip(handle['position'], move['position']):
+                self.assertAlmostEqual(stored_value, asked, delta=1 / 32)
+                self.assertEqual(stored_value * 16, round(stored_value * 16))
+        written = self._written(block, data, 'FAM')
+        self.assertEqual(block.spatial_handle(written, 'vertex', '3'), stored[0])
+        self.assertEqual(block.spatial_handle(written, 'vertex', '5'), stored[1])
+
+    def test_car_morph_deltas_have_no_handles(self):
+        _, block, data = self._model('test/samples/TSUPRA.CFM', '__children/0/item/data')
+        vertices = block.spatial_handles(data, 'vertex')
+        morphed = sum(m['num_vertices'] for m in data['morphs'])
+        self.assertGreater(morphed, 0)
+        self.assertEqual(len(vertices), len(data['vertices']['data']) - morphed)
+        # every polygon corner is a handle
+        ids = {v['id'] for v in vertices}
+        for polygon in block.spatial_handles(data, 'polygon'):
+            self.assertTrue(set(polygon['vertices']) <= ids)
+
+    def test_texture_coordinates_added_at_the_end_are_written(self):
+        # what the GUI does to give a polygon UVs: new entries at the end of `vertex_uvs` and of `vmap`
+        _, block, data = self._model(os.path.join(GOLDEN_CORPUS, 'AL1_001.FAM'), self.PROP_ID)
+        polygon = data['polygons'][2]
+        uvs = [{'u': 1, 'v': 2}, {'u': 30, 'v': 2}, {'u': 30, 'v': 40}, {'u': 1, 'v': 40}]
+        polygon['offset_2d'] = len(data['vmap'])
+        data['vmap'] += [len(data['vertex_uvs']) + k for k in range(4)]
+        data['vertex_uvs'] += uvs
+        written = self._written(block, data, 'FAM')
+        polygon = written['polygons'][2]
+        self.assertEqual(
+            [written['vertex_uvs'][written['vmap'][polygon['offset_2d'] + k]] for k in range(4)],
+            uvs,
+        )
+        self.assertEqual(written['polygons'][:2], data['polygons'][:2])
 
 
 class TestWwwwEmptyEntries(unittest.TestCase):

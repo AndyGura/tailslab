@@ -1,5 +1,5 @@
-<div class="view-mode-toolbar">
-  <button (click)="frameAll()" title="Frame all">
+<div class="view-mode-toolbar" [class.inline]="inline">
+  <button (click)="frameAll()" [title]="inline ? 'Frame all (Home)' : 'Frame all'">
     <img src="assets/editor/icons/home.svg" alt="Frame all" />
   </button>
   <div class="separator"></div>

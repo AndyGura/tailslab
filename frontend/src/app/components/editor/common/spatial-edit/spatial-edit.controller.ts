@@ -5,7 +5,13 @@ import {
   Camera,
   CanvasTexture,
   Color,
+  DoubleSide,
+  LineBasicMaterial,
+  LineSegments,
+  Mesh,
+  MeshBasicMaterial,
   Object3D,
+  PerspectiveCamera,
   Points,
   PointsMaterial,
   Quaternion,
@@ -16,7 +22,7 @@ import {
 } from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { SpatialEditKind, SpatialHandle } from './spatial-edit.types';
-import { VIEW_MODE_IGNORE } from '../obj-viewer/view-mode-toolbar/view-mode.controller';
+import { VIEW_MODE_IGNORE } from '../model-editor/view-mode-toolbar/view-mode.controller';
 
 export type GizmoMode = 'translate' | 'rotate';
 
@@ -34,7 +40,7 @@ export interface SpatialSnap {
 export interface SpatialMove {
   handle: SpatialHandle;
   position: Vector3;
-  // null for a kind without rotation
+  // null for a handle without rotation
   rotation: Quaternion | null;
 }
 
@@ -42,8 +48,12 @@ export interface SpatialMove {
 export interface SpatialEditHost {
   // objects drawing a handle (kinds with `pick_entities`): clicking them selects the handle
   handleObjects?(handle: SpatialHandle): Object3D[];
-  // objects hiding handles behind them (terrain): a handle behind them is not picked
+  // objects hiding handles behind them (terrain, the model): a handle behind them is not picked. A polygon is picked
+  // only where they draw it
   occluders?(): Object3D[];
+  // whether a handle (a polygon) is shown: one in a hidden mesh has no marker (outline), is not picked nor selected.
+  // All are shown without it; `refreshVisibility` after the answer changed
+  isShown?(item: SpatialHandle, polygon: boolean): boolean;
   // a drag of the selected handles starts / moves them (a preview: the data does not have it yet) / ends
   previewStart?(handles: SpatialHandle[]): void;
   preview?(moves: SpatialMove[]): void;
@@ -56,6 +66,10 @@ export interface SpatialEditHost {
 const MARKER_COLOR = 0x4fc3f7;
 const HOVER_COLOR = 0xffeb3b;
 const SELECTED_COLOR = 0xff9800;
+// light: the textures of the games are mostly dark
+const POLYGON_EDGE_COLOR = 0xc8ecff;
+// polygon outlines are drawn this share of their distance closer to the camera
+const LINE_DEPTH_BIAS = 0.002;
 // pick radius around a handle marker, in CSS pixels
 const PICK_RADIUS = 10;
 // a handle this far behind the first occluder hit still counts as visible (it lies on the occluder's surface)
@@ -92,6 +106,45 @@ function handleRotation(handle: SpatialHandle): Quaternion {
   return new Quaternion().fromArray(handle.rotation || [0, 0, 0, 1]);
 }
 
+// The edges of polygons (corner lists) as line segments
+function outlineGeometry(polygons: Vector3[][]): BufferGeometry {
+  const positions: number[] = [];
+  for (const corners of polygons) {
+    corners.forEach((corner, k) => positions.push(...corner.toArray(), ...corners[(k + 1) % corners.length].toArray()));
+  }
+  return new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+}
+
+// Polygons (corner lists, counter-clockwise from their front) as triangle fans
+function fillGeometry(polygons: Vector3[][]): BufferGeometry {
+  const positions: number[] = [];
+  for (const corners of polygons) {
+    for (let k = 1; k < corners.length - 1; k++) {
+      positions.push(...corners[0].toArray(), ...corners[k].toArray(), ...corners[k + 1].toArray());
+    }
+  }
+  return new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+}
+
+// Lines over a model. Hidden by what is in front of them, they are drawn a bit closer to the camera than the faces
+// they lie on (else they would stipple): by `depthBias` x the distance
+function overlayLines(color: number, depthTest: boolean, opacity: number, camera: Camera): LineSegments {
+  const material = new LineBasicMaterial({ color, depthTest, transparent: opacity < 1 || !depthTest, opacity });
+  const near = (camera as PerspectiveCamera).near || 0.1;
+  // a clip space z offset of 2 * near * share moves a point at any distance d by about share * d (perspective depth)
+  const depthBias = 2 * near * LINE_DEPTH_BIAS;
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>\n\tgl_Position.z -= ${depthBias.toExponential()};`,
+    );
+  };
+  const lines = new LineSegments(new BufferGeometry(), material);
+  lines.frustumCulled = false;
+  lines.renderOrder = depthTest ? 1 : 1001;
+  return lines;
+}
+
 /**
  * Moves the handles of one spatial edit kind (library/spatial_edit.py) in a three.js scene: a marker per handle, a
  * click selects one (the nearest marker on screen that is not behind the occluders, or an object drawing a handle), a
@@ -101,10 +154,17 @@ function handleRotation(handle: SpatialHandle): Quaternion {
  * them around it, each one with it. A drag is previewed by the host; when it ends the host commits the moves of all
  * of them as one change and the selection jumps to the transforms the data holds. The viewer's camera must not take
  * left clicks while editing, and must hold still while `pointerCaptured$`.
+ *
+ * Polygons (handles of a kind with `polygons_of`, `setPolygons`) are drawn as outlines over the model while any kind is
+ * active. While their kind is active, clicks and boxes pick polygons instead of markers (a polygon where the occluders
+ * draw it, a box takes the polygons whose centre is in it): `polygonSelection$` holds them, `selection$` their
+ * vertices (the handles, of the `polygons_of` kind), which are what moves.
  */
 export class SpatialEditController {
   // the selected handles, the last selected one last
   readonly selection$ = new BehaviorSubject<SpatialHandle[]>([]);
+  // the selected polygons while a kind of polygons is active (`selection$` holds their vertices)
+  readonly polygonSelection$ = new BehaviorSubject<SpatialHandle[]>([]);
   // of the last move of the selection, null when it landed where it was asked to
   readonly snap$ = new BehaviorSubject<SpatialSnap | null>(null);
   readonly committing$ = new BehaviorSubject<boolean>(false);
@@ -112,16 +172,32 @@ export class SpatialEditController {
   // hold still
   readonly pointerCaptured$ = new BehaviorSubject<boolean>(false);
   readonly gizmoMode$ = new BehaviorSubject<GizmoMode>('translate');
+  // a handle (or polygon) this far behind the first occluder hit still counts as visible, in export space units
+  occlusionTolerance = OCCLUSION_TOLERANCE;
 
   private kind: SpatialEditKind | null = null;
   private handles: SpatialHandle[] = [];
   private readonly handleIndex = new Map<string, number>();
+  private polygons: SpatialHandle[] = [];
+  private readonly polygonIndex = new Map<string, number>();
+  // triangle of the pick mesh -> index in `polygons`
+  private pickTriangles: number[] = [];
+  // vertex positions of a move being previewed, by handle id: the polygon overlays follow them
+  private previewPositions: Map<string, Vector3> | null = null;
+  // picks ignore the occluders and markers show through them
+  private through = false;
   // objects drawing handles -> handle
   private readonly pickObjects = new Map<Object3D, SpatialHandle>();
   private readonly texture = markerTexture();
   private readonly markers: Points;
   private readonly hoverMarker: Points;
   private readonly selectedMarkers: Points;
+  // invisible faces of the polygons for picking them, their outlines, the hovered and the selected ones
+  private readonly pickMesh: Mesh;
+  private readonly outlines: LineSegments;
+  private readonly hoverOutline: LineSegments;
+  private readonly selectedOutlines: LineSegments;
+  private readonly selectedFill: Mesh;
   // the gizmo's object: at the centre of the selection, turned like the handle when one is selected
   private readonly pivot = new Object3D();
   private readonly gizmo: TransformControls;
@@ -146,6 +222,29 @@ export class SpatialEditController {
     this.markers = this.createPoints(7, MARKER_COLOR, true);
     this.hoverMarker = this.createPoints(12, HOVER_COLOR, false);
     this.selectedMarkers = this.createPoints(13, SELECTED_COLOR, false);
+    this.pickMesh = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ visible: false }));
+    this.outlines = overlayLines(POLYGON_EDGE_COLOR, true, 0.6, camera);
+    this.hoverOutline = overlayLines(HOVER_COLOR, false, 1, camera);
+    this.selectedOutlines = overlayLines(SELECTED_COLOR, true, 1, camera);
+    // over the faces it covers (pulled towards the camera), hidden by the ones in front of it; both sides: a polygon
+    // drawn from both sides has corners in no particular order
+    this.selectedFill = new Mesh(
+      new BufferGeometry(),
+      new MeshBasicMaterial({
+        color: SELECTED_COLOR,
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+        side: DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    );
+    this.selectedFill.renderOrder = 2;
+    for (const mesh of [this.pickMesh, this.selectedFill]) {
+      mesh.frustumCulled = false;
+    }
     this.gizmo = new TransformControls(camera, canvas);
     this.gizmo.setSpace('world');
     this.gizmo.addEventListener('dragging-changed', (e: any) => (e.value ? this.onDragStart() : this.onDragEnd()));
@@ -154,10 +253,10 @@ export class SpatialEditController {
     this.gizmo.addEventListener('dragging-changed', () => this.updatePointerCaptured());
     // overlays: the view modes (wireframe, edges...) must not change them, an edge line on a picking mesh of the gizmo
     // would be what a ray hits, and an axis without a name moves nothing
-    for (const overlay of [this.pivot, this.gizmo.getHelper(), this.markers, this.hoverMarker, this.selectedMarkers]) {
+    for (const overlay of this.overlays) {
       overlay.userData[VIEW_MODE_IGNORE] = true;
     }
-    scene.add(this.pivot, this.gizmo.getHelper(), this.markers, this.hoverMarker, this.selectedMarkers);
+    scene.add(...this.overlays);
     this.box = document.createElement('div');
     Object.assign(this.box.style, {
       position: 'absolute',
@@ -170,8 +269,9 @@ export class SpatialEditController {
     this.listen(canvas, 'pointerdown', (e: PointerEvent) => this.onPointerDown(e));
     this.listen(window, 'pointerup', (e: PointerEvent) => this.onPointerUp(e));
     this.listen(window, 'pointermove', (e: PointerEvent) => this.onPointerMove(e));
-    this.listen(canvas, 'pointerleave', () => this.setMarkers(this.hoverMarker, []));
+    this.listen(canvas, 'pointerleave', () => this.setHover(null));
     this.updateGizmo();
+    this.updateOverlays();
   }
 
   get activeKind(): SpatialEditKind | null {
@@ -182,9 +282,27 @@ export class SpatialEditController {
     return this.dragging;
   }
 
+  // clicks and boxes pick polygons
+  get polygonMode(): boolean {
+    return !!this.kind?.polygons_of;
+  }
+
   // the centre of the selection
   get pivotPosition(): Vector3 {
     return this.pivot.position.clone();
+  }
+
+  // Picks take handles and polygons behind the occluders too, markers show through them
+  get selectThrough(): boolean {
+    return this.through;
+  }
+
+  set selectThrough(value: boolean) {
+    this.through = value;
+    const material = this.markers.material as PointsMaterial;
+    material.depthTest = !value;
+    material.transparent = value;
+    this.markers.renderOrder = value ? 1000 : 0;
   }
 
   // null: editing off, nothing shown
@@ -202,18 +320,18 @@ export class SpatialEditController {
       this.gizmoMode$.next('rotate');
     }
     this.updateGizmo();
+    this.updateOverlays();
   }
 
-  // Handles of the current kind (of the loaded chunks). Selected handles stay selected, with the handle of the same id
+  // Handles of the current kind (of the loaded chunks; of the `polygons_of` kind while a kind of polygons is active).
+  // Selected handles stay selected, with the handle of the same id
   setHandles(handles: SpatialHandle[]) {
     this.handles = handles;
     this.handleIndex.clear();
     handles.forEach((h, i) => this.handleIndex.set(h.id, i));
     this.refreshPickObjects();
-    this.markers.geometry.dispose();
-    this.markers.geometry = new BufferGeometry();
-    this.markers.geometry.setAttribute('position', new BufferAttribute(this.positionsOf(handles), 3));
-    this.setMarkers(this.hoverMarker, []);
+    this.updateMarkers();
+    this.setHover(null);
     if (!this.dragging) {
       const selection = this.selection$.value;
       const fresh = selection.map(h => this.handleById(h.id) || h);
@@ -225,6 +343,24 @@ export class SpatialEditController {
         this.applySelection(fresh);
       }
     }
+    this.updateOverlays();
+  }
+
+  // Polygons drawn over the model (handles of a kind with `polygons_of`, whose `vertices` are ids of the handles), [] for
+  // none. Selected polygons stay selected, with the polygon of the same id
+  setPolygons(polygons: SpatialHandle[]) {
+    this.polygons = polygons;
+    this.polygonIndex.clear();
+    polygons.forEach((p, i) => this.polygonIndex.set(p.id, i));
+    this.setHover(null);
+    const selection = this.polygonSelection$.value;
+    if (selection.length && !this.dragging) {
+      const fresh = selection.map(p => this.polygonById(p.id)).filter((p): p is SpatialHandle => !!p);
+      if (fresh.length !== selection.length || fresh.some((p, i) => p !== selection[i])) {
+        this.applySelection(this.polygonMode ? this.verticesOf(fresh) : this.selection$.value, fresh);
+      }
+    }
+    this.updateOverlays();
   }
 
   // The objects drawing handles changed (chunks reloaded) while the handles did not
@@ -242,28 +378,53 @@ export class SpatialEditController {
     }
   }
 
-  // Replaces the selection
-  select(handles: SpatialHandle[]) {
+  // Replaces the selection: handles, or polygons while a kind of polygons is active
+  select(items: SpatialHandle[]) {
     if (this.dragging) {
       return;
     }
+    const handles = this.polygonMode ? this.verticesOf(items) : items;
     const ids = (hs: SpatialHandle[]) => hs.map(h => h.id).join('|');
     if (ids(handles) !== ids(this.selection$.value)) {
       this.snap$.next(null);
     }
-    this.applySelection(handles);
+    this.applySelection(handles, this.polygonMode ? items : []);
   }
 
-  // Adds the handle to the selection, or removes it if it is selected
-  toggle(handle: SpatialHandle) {
-    const selection = this.selection$.value;
-    this.select(
-      selection.some(h => h.id === handle.id) ? selection.filter(h => h.id !== handle.id) : [...selection, handle],
-    );
+  // Adds the handle (polygon) to the selection, or removes it if it is selected
+  toggle(item: SpatialHandle) {
+    const selection = this.itemSelection;
+    this.select(selection.some(h => h.id === item.id) ? selection.filter(h => h.id !== item.id) : [...selection, item]);
   }
 
   selectById(...ids: string[]) {
-    this.select(ids.map(id => this.handleById(id)).filter((h): h is SpatialHandle => !!h));
+    this.select(ids.map(id => this.itemById(id)).filter((h): h is SpatialHandle => !!h));
+  }
+
+  // Every shown handle (polygon) of the active kind
+  selectAll() {
+    this.select(this.items.filter(item => this.isShown(item)));
+  }
+
+  // The host's `isShown` changed (meshes hidden or shown): markers and outlines of the shown ones only, the hidden ones
+  // leave the selection
+  refreshVisibility() {
+    const selection = this.itemSelection;
+    const shown = selection.filter(item => this.isShown(item));
+    if (shown.length !== selection.length) {
+      this.select(shown);
+    }
+    this.updateMarkers();
+    this.setHover(null);
+    this.updateOverlays();
+  }
+
+  // a marker for each shown handle
+  private updateMarkers() {
+    this.setMarkers(
+      this.markers,
+      this.handles.filter(h => this.isShown(h, false)).map(h => h.position),
+    );
   }
 
   setGizmoMode(mode: GizmoMode) {
@@ -307,10 +468,23 @@ export class SpatialEditController {
           position[axis] = centre[axis];
         }
       }
-      return { handle, position, rotation: this.kind!.rotate_axes ? handleRotation(handle) : null };
+      return { handle, position, rotation: this.kind!.rotate_axes && handle.rotation ? handleRotation(handle) : null };
     });
     this.host.preview?.(moves);
     await this.commit(moves);
+  }
+
+  // The corners of a polygon as they are now (moved by a previewed move, by its vertex handles), export space
+  polygonCorners(polygon: SpatialHandle): Vector3[] {
+    return (polygon.corners || []).map((corner, k) => {
+      const id = polygon.vertices?.[k];
+      const moved = id !== undefined ? this.previewPositions?.get(id) : undefined;
+      if (moved) {
+        return moved.clone();
+      }
+      const handle = id !== undefined ? this.handleById(id) : undefined;
+      return new Vector3().fromArray(handle ? handle.position : corner);
+    });
   }
 
   dispose() {
@@ -323,17 +497,78 @@ export class SpatialEditController {
     this.box.remove();
     this.gizmo.detach();
     this.gizmo.dispose();
-    this.scene.remove(this.pivot, this.gizmo.getHelper(), this.markers, this.hoverMarker, this.selectedMarkers);
-    for (const points of [this.markers, this.hoverMarker, this.selectedMarkers]) {
-      points.geometry.dispose();
-      (points.material as PointsMaterial).dispose();
+    this.scene.remove(...this.overlays);
+    for (const object of [
+      this.markers,
+      this.hoverMarker,
+      this.selectedMarkers,
+      this.pickMesh,
+      this.outlines,
+      this.hoverOutline,
+      this.selectedOutlines,
+      this.selectedFill,
+    ]) {
+      object.geometry.dispose();
+      (object.material as PointsMaterial).dispose();
     }
     this.texture.dispose();
+  }
+
+  private get overlays(): Object3D[] {
+    return [
+      this.pivot,
+      this.gizmo.getHelper(),
+      this.markers,
+      this.hoverMarker,
+      this.selectedMarkers,
+      this.pickMesh,
+      this.outlines,
+      this.hoverOutline,
+      this.selectedOutlines,
+      this.selectedFill,
+    ];
+  }
+
+  // What clicks and boxes pick: polygons while a kind of polygons is active, else handles
+  private get items(): SpatialHandle[] {
+    return this.polygonMode ? this.polygons : this.handles;
+  }
+
+  private get itemSelection(): SpatialHandle[] {
+    return this.polygonMode ? this.polygonSelection$.value : this.selection$.value;
+  }
+
+  private itemById(id: string): SpatialHandle | undefined {
+    return this.polygonMode ? this.polygonById(id) : this.handleById(id);
+  }
+
+  // A handle, or a polygon (by default: in a kind of polygons), the host shows
+  private isShown(item: SpatialHandle, polygon: boolean = this.polygonMode): boolean {
+    return !this.host.isShown || this.host.isShown(item, polygon);
+  }
+
+  private itemPosition(item: SpatialHandle): Vector3 {
+    if (!this.polygonMode) {
+      return handlePosition(item);
+    }
+    const corners = this.polygonCorners(item);
+    return corners.reduce((sum, c) => sum.add(c), new Vector3()).divideScalar(Math.max(1, corners.length));
   }
 
   private handleById(id: string): SpatialHandle | undefined {
     const i = this.handleIndex.get(id);
     return i === undefined ? undefined : this.handles[i];
+  }
+
+  private polygonById(id: string): SpatialHandle | undefined {
+    const i = this.polygonIndex.get(id);
+    return i === undefined ? undefined : this.polygons[i];
+  }
+
+  // The vertex handles of polygons, each once
+  private verticesOf(polygons: SpatialHandle[]): SpatialHandle[] {
+    const ids = new Set(polygons.flatMap(p => p.vertices || []));
+    return [...ids].map(id => this.handleById(id)).filter((h): h is SpatialHandle => !!h);
   }
 
   private listen(target: EventTarget, type: string, listener: (e: any) => void) {
@@ -375,6 +610,58 @@ export class SpatialEditController {
     );
   }
 
+  private setGeometry(object: Mesh | LineSegments, geometry: BufferGeometry) {
+    object.geometry.dispose();
+    object.geometry = geometry;
+  }
+
+  // The hovered handle or polygon, null for none
+  private setHover(item: SpatialHandle | null) {
+    const selected = !!item && this.itemSelection.some(h => h.id === item.id);
+    const shown = item && !selected ? item : null;
+    this.setMarkers(this.hoverMarker, shown && !this.polygonMode ? [shown.position] : []);
+    this.setGeometry(this.hoverOutline, outlineGeometry(shown && this.polygonMode ? [this.polygonCorners(shown)] : []));
+  }
+
+  // The polygon outlines (while a kind is active), the selected polygons and the faces picking them, from the corners
+  // as they are now; markers of handles while handles are picked
+  private updateOverlays() {
+    const editing = !!this.kind;
+    const polygonMode = this.polygonMode;
+    this.markers.visible = !polygonMode;
+    this.hoverMarker.visible = !polygonMode;
+    this.selectedMarkers.visible = !polygonMode;
+    this.outlines.visible = editing;
+    this.selectedOutlines.visible = this.selectedFill.visible = polygonMode;
+    // the corners of the shown polygons, null for a hidden one
+    const corners = editing ? this.polygons.map(p => (this.isShown(p, true) ? this.polygonCorners(p) : null)) : [];
+    this.setGeometry(this.outlines, outlineGeometry(corners.filter((c): c is Vector3[] => !!c)));
+    const selected = polygonMode ? this.polygonSelection$.value.map(p => this.polygonCorners(p)) : [];
+    this.setGeometry(this.selectedOutlines, outlineGeometry(selected));
+    this.setGeometry(this.selectedFill, fillGeometry(selected));
+    if (this.dragging) {
+      return;
+    }
+    // the front faces, and the back ones of the polygons drawn from both sides
+    const faces: Vector3[][] = [];
+    this.pickTriangles = [];
+    if (polygonMode) {
+      this.polygons.forEach((polygon, i) => {
+        const front = corners[i];
+        if (!front) {
+          return;
+        }
+        for (const side of polygon.two_sided ? [front, [...front].reverse()] : [front]) {
+          faces.push(side);
+          for (let k = 1; k < side.length - 1; k++) {
+            this.pickTriangles.push(i);
+          }
+        }
+      });
+    }
+    this.setGeometry(this.pickMesh, fillGeometry(faces));
+  }
+
   private updatePointerCaptured() {
     const captured = this.boxSelecting || this.gizmoTakesPointer();
     if (captured !== this.pointerCaptured$.value) {
@@ -382,8 +669,9 @@ export class SpatialEditController {
     }
   }
 
-  // The selection, the pivot at its centre (turned like the handle when there is one)
-  private applySelection(handles: SpatialHandle[]) {
+  // The selection, the pivot at its centre (turned like the handle when there is one); the selected polygons with a
+  // kind of polygons
+  private applySelection(handles: SpatialHandle[], polygons: SpatialHandle[] = this.polygonSelection$.value) {
     if (handles.length) {
       const centre = new Vector3();
       handles.forEach(h => centre.add(handlePosition(h)));
@@ -396,6 +684,11 @@ export class SpatialEditController {
       handles.map(h => h.position),
     );
     this.updateGizmo(handles);
+    const current = this.polygonSelection$.value;
+    if (polygons.length !== current.length || polygons.some((p, i) => p !== current[i])) {
+      this.polygonSelection$.next(polygons);
+    }
+    this.updateOverlays();
     // last: listeners read the pivot
     this.selection$.next(handles);
   }
@@ -424,7 +717,8 @@ export class SpatialEditController {
     this.host.previewStart?.(handles);
   }
 
-  // Each selected handle where the pivot takes it: moved by as much as the pivot, turned around it as much as it
+  // Each selected handle where the pivot takes it: moved by as much as the pivot, turned around it as much as it (a
+  // handle with a rotation turns with it)
   private selectionMoves(): SpatialMove[] {
     const start = this.moveStart;
     if (!start) {
@@ -435,7 +729,7 @@ export class SpatialEditController {
     return start.handles.map(handle => ({
       handle,
       position: handlePosition(handle).sub(start.position).applyQuaternion(turn).add(this.pivot.position),
-      rotation: rotates ? turn.clone().multiply(handleRotation(handle)) : null,
+      rotation: rotates && handle.rotation ? turn.clone().multiply(handleRotation(handle)) : null,
     }));
   }
 
@@ -450,13 +744,36 @@ export class SpatialEditController {
     }
     const hit = this.raycaster
       .intersectObjects(this.host.occluders(), true)
-      .find(h => isShown(h.object) && !(h.object as any).isPoints);
+      .find(h => isShown(h.object) && !(h.object as any).isPoints && !(h.object as any).isLine);
     return hit ? hit.distance : Infinity;
+  }
+
+  // The handle or polygon under the pointer
+  private pick(e: { clientX: number; clientY: number }): SpatialHandle | null {
+    return this.polygonMode ? this.pickPolygon(e) : this.pickHandle(e);
+  }
+
+  // The polygon under the pointer, where the occluders draw it (not hidden behind other faces, nor in a hidden mesh)
+  private pickPolygon(e: { clientX: number; clientY: number }): SpatialHandle | null {
+    if (!this.kind || !this.polygons.length) {
+      return null;
+    }
+    this.raycaster.setFromCamera(this.pointerToNdc(e), this.camera);
+    const hit = this.raycaster.intersectObject(this.pickMesh, false)[0];
+    if (!hit || hit.faceIndex === undefined || hit.faceIndex === null) {
+      return null;
+    }
+    if (!this.through && this.host.occluders) {
+      if (Math.abs(this.firstOccluderDistance() - hit.distance) > this.occlusionTolerance) {
+        return null;
+      }
+    }
+    return this.polygons[this.pickTriangles[hit.faceIndex]] || null;
   }
 
   // The handle under the pointer: the nearest marker on screen within PICK_RADIUS which is not hidden by the
   // occluders, else the first object drawing a handle
-  private pick(e: { clientX: number; clientY: number }): SpatialHandle | null {
+  private pickHandle(e: { clientX: number; clientY: number }): SpatialHandle | null {
     if (!this.kind || !this.handles.length) {
       return null;
     }
@@ -465,18 +782,19 @@ export class SpatialEditController {
     this.raycaster.setFromCamera(ndc, this.camera);
     const eye = new Vector3();
     this.camera.getWorldPosition(eye);
-    const occluderDistance = this.firstOccluderDistance();
+    const occluderDistance = this.through ? Infinity : this.firstOccluderDistance();
     let best: SpatialHandle | null = null;
     let bestScreenDistance = PICK_RADIUS;
     const v = new Vector3();
     for (const handle of this.handles) {
+      if (!this.isShown(handle, false)) continue;
       v.fromArray(handle.position).project(this.camera);
       if (v.z < -1 || v.z > 1) continue;
       const dx = ((v.x - ndc.x) * rect.width) / 2;
       const dy = ((v.y - ndc.y) * rect.height) / 2;
       const screenDistance = Math.hypot(dx, dy);
       if (screenDistance > bestScreenDistance) continue;
-      if (eye.distanceTo(v.fromArray(handle.position)) > occluderDistance + OCCLUSION_TOLERANCE) continue;
+      if (eye.distanceTo(v.fromArray(handle.position)) > occluderDistance + this.occlusionTolerance) continue;
       best = handle;
       bestScreenDistance = screenDistance;
     }
@@ -484,7 +802,7 @@ export class SpatialEditController {
       return best;
     }
     for (const hit of this.raycaster.intersectObjects([...this.pickObjects.keys()], true)) {
-      if (hit.distance > occluderDistance + OCCLUSION_TOLERANCE || !isShown(hit.object)) continue;
+      if (hit.distance > occluderDistance + this.occlusionTolerance || !isShown(hit.object)) continue;
       for (let o: Object3D | null = hit.object; o; o = o.parent) {
         const handle = this.pickObjects.get(o);
         if (handle) return handle;
@@ -493,7 +811,7 @@ export class SpatialEditController {
     return null;
   }
 
-  // Handles whose markers are in the box between two pointer positions and not hidden by the occluders
+  // Handles (polygons: by their centre) in the box between two pointer positions and not hidden by the occluders
   private pickInBox(a: Vector2, b: Vector2): SpatialHandle[] {
     const ndcA = this.pointerToNdc({ clientX: a.x, clientY: a.y });
     const ndcB = this.pointerToNdc({ clientX: b.x, clientY: b.y });
@@ -503,16 +821,22 @@ export class SpatialEditController {
     this.camera.getWorldPosition(eye);
     const v = new Vector3();
     const direction = new Vector3();
-    return this.handles.filter(handle => {
-      v.fromArray(handle.position).project(this.camera);
+    return this.items.filter(item => {
+      if (!this.isShown(item)) {
+        return false;
+      }
+      const position = this.itemPosition(item);
+      v.copy(position).project(this.camera);
       if (v.z < -1 || v.z > 1 || v.x < minX || v.x > maxX || v.y < minY || v.y > maxY) {
         return false;
       }
-      const position = handlePosition(handle);
+      if (this.through) {
+        return true;
+      }
       const distance = eye.distanceTo(position);
       this.raycaster.set(eye, direction.subVectors(position, eye).normalize());
       this.raycaster.far = distance;
-      const visible = this.firstOccluderDistance() > distance - OCCLUSION_TOLERANCE;
+      const visible = this.firstOccluderDistance() > distance - this.occlusionTolerance;
       this.raycaster.far = Infinity;
       return visible;
     });
@@ -543,13 +867,13 @@ export class SpatialEditController {
       return;
     }
     const upAt = new Vector2(e.clientX, e.clientY);
-    const selection = this.selection$.value;
+    const selection = this.itemSelection;
     if (downAt.distanceTo(upAt) <= CLICK_DISTANCE) {
-      const handle = this.pick(e);
+      const item = this.pick(e);
       if (this.selectMode === 'replace') {
-        this.select(handle ? [handle] : []);
-      } else if (handle && (this.selectMode === 'add' || selection.some(h => h.id === handle.id))) {
-        this.toggle(handle);
+        this.select(item ? [item] : []);
+      } else if (item && (this.selectMode === 'add' || selection.some(h => h.id === item.id))) {
+        this.toggle(item);
       }
     } else if (boxSelecting) {
       const inBox = this.pickInBox(downAt, upAt);
@@ -591,8 +915,7 @@ export class SpatialEditController {
         this.dragging || this.pointerDownAt || document.pointerLockElement || this.gizmoTakesPointer()
           ? null
           : this.pick(at);
-      const selected = hovered && this.selection$.value.some(h => h.id === hovered.id);
-      this.setMarkers(this.hoverMarker, hovered && !selected ? [hovered.position] : []);
+      this.setHover(hovered);
       this.canvas.style.cursor = hovered ? 'pointer' : '';
     });
   }
@@ -600,7 +923,7 @@ export class SpatialEditController {
   private onDragStart() {
     if (!this.selection$.value.length) return;
     this.dragging = true;
-    this.setMarkers(this.hoverMarker, []);
+    this.setHover(null);
     this.startMove();
   }
 
@@ -611,6 +934,8 @@ export class SpatialEditController {
       this.selectedMarkers,
       moves.map(m => m.position.toArray() as [number, number, number]),
     );
+    this.previewPositions = new Map(moves.map(m => [m.handle.id, m.position]));
+    this.updateOverlays();
     this.host.preview?.(moves);
   }
 
@@ -649,6 +974,7 @@ export class SpatialEditController {
       })),
     );
     this.host.previewEnd?.();
+    this.previewPositions = null;
     if (moved) {
       let distance = 0;
       let angle = 0;
@@ -660,17 +986,13 @@ export class SpatialEditController {
       });
       this.snap$.next(distance > 1e-4 || angle > 1e-4 ? { distance, angle } : null);
     }
-    const positions = this.markers.geometry.getAttribute('position') as BufferAttribute | undefined;
     for (const handle of stored) {
       const i = this.handleIndex.get(handle.id);
       if (i !== undefined) {
         this.handles[i] = handle;
-        positions?.setXYZ(i, ...handle.position);
       }
     }
-    if (positions) {
-      positions.needsUpdate = true;
-    }
+    this.updateMarkers();
     this.applySelection(stored);
   }
 }

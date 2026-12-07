@@ -198,6 +198,138 @@ describe('SpatialEditController', () => {
     expect(ids()).toEqual([]);
   });
 
+  describe('with polygons', () => {
+    const POLYGON_KIND: SpatialEditKind = {
+      kind: 'polygon',
+      title: 'Polygons',
+      translate_axes: 'xyz',
+      rotate_axes: 'xyz',
+      polygons_of: 'vertex',
+    };
+    const MESH_VERTEX_KIND: SpatialEditKind = {
+      kind: 'vertex',
+      title: 'Vertices',
+      translate_axes: 'xyz',
+      rotate_axes: 'xyz',
+    };
+
+    function vertex(id: string, position: [number, number, number]): SpatialHandle {
+      return { id, chunk: 0, position, rotation: null, label: `Vertex ${id}` };
+    }
+
+    function polygon(id: string, vertices: SpatialHandle[], twoSided = false): SpatialHandle {
+      return {
+        id,
+        chunk: 0,
+        position: [0, 0, 0],
+        rotation: null,
+        label: `Polygon ${id}`,
+        corners: vertices.map(v => v.position),
+        vertices: vertices.map(v => v.id),
+        two_sided: twoSided,
+      };
+    }
+
+    // a quad facing the camera (it looks along -z from the origin) and a triangle facing away, 10 m in front of it
+    const quad = [
+      vertex('0', [-1, -1, -10]),
+      vertex('1', [1, -1, -10]),
+      vertex('2', [1, 1, -10]),
+      vertex('3', [-1, 1, -10]),
+    ];
+    const back = [vertex('4', [3, -1, -10]), vertex('5', [3, 1, -10]), vertex('6', [5, 0, -10])];
+
+    function setup(twoSidedBack = false) {
+      (controller as any).camera.updateMatrixWorld();
+      controller.setKind(POLYGON_KIND);
+      controller.setHandles([...quad, ...back]);
+      controller.setPolygons([
+        polygon('0', quad),
+        polygon('1', back, twoSidedBack),
+        polygon('2', [quad[1], back[0], back[1], quad[2]]),
+      ]);
+    }
+
+    function clickAt(position: Vector3) {
+      const v = position.clone().project((controller as any).camera);
+      const rect = canvas.getBoundingClientRect();
+      const p = {
+        clientX: rect.left + ((v.x + 1) / 2) * rect.width,
+        clientY: rect.top + ((1 - v.y) / 2) * rect.height,
+      };
+      for (const type of ['pointerdown', 'pointerup']) {
+        canvas.dispatchEvent(new PointerEvent(type, { button: 0, bubbles: true, pointerId: 1, ...p }));
+      }
+    }
+
+    it('should select the vertices of the selected polygons, each once, and move them in one commit', async () => {
+      setup();
+      controller.selectById('0', '2');
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['0', '2']);
+      expect(controller.selection$.value.map(h => h.id)).toEqual(['0', '1', '2', '3', '4', '5']);
+      const pivot = controller.pivotPosition;
+      await controller.moveSelection(pivot.clone().add(new Vector3(0, 0, 1)), null);
+      expect(commits.length).toBe(1);
+      expect(commits[0].map(m => m.handle.id)).toEqual(['0', '1', '2', '3', '4', '5']);
+      // vertices have no rotation of their own
+      expect(commits[0].every(m => m.rotation === null)).toBeTrue();
+      // the polygons stay selected, their corners where the vertices are now
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['0', '2']);
+      expect(controller.polygonCorners(controller.polygonSelection$.value[0])[0].toArray()).toEqual([-1, -1, -9]);
+    });
+
+    it('should pick the polygon drawn under the pointer, from its front only unless it is two-sided', () => {
+      setup();
+      clickAt(new Vector3(0, 0, -10));
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['0']);
+      // the triangle faces away: a click there picks nothing
+      clickAt(new Vector3(3.5, 0, -10));
+      expect(controller.polygonSelection$.value).toEqual([]);
+      setup(true);
+      clickAt(new Vector3(3.5, 0, -10));
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['1']);
+    });
+
+    it('should leave out the handles and polygons the host hides', () => {
+      const hidden = new Set<string>();
+      (controller as any).host.isShown = (item: SpatialHandle, isPolygon: boolean) =>
+        !hidden.has(`${isPolygon ? 'p' : 'v'}${item.id}`);
+      setup();
+      controller.selectAll();
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['0', '1', '2']);
+      // the triangle's mesh hidden: it leaves the selection, is not drawn, picked nor selected again
+      hidden.add('p1');
+      controller.refreshVisibility();
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['0', '2']);
+      const outlines = (controller as any).outlines.geometry.getAttribute('position');
+      // the edges of the two quads
+      expect(outlines.count).toBe(16);
+      controller.selectAll();
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['0', '2']);
+      // vertices: no marker for a hidden one
+      controller.setKind(MESH_VERTEX_KIND);
+      controller.setHandles([...quad, ...back]);
+      hidden.add('v6');
+      controller.refreshVisibility();
+      expect((controller as any).markers.geometry.getAttribute('position').count).toBe(6);
+      controller.selectAll();
+      expect(controller.selection$.value.map(h => h.id)).toEqual(['0', '1', '2', '3', '4', '5']);
+    });
+
+    it('should keep the selected polygons across new polygons of the same id, and select them all', () => {
+      setup();
+      controller.selectById('1');
+      controller.setPolygons([polygon('1', back), polygon('0', quad)]);
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['1']);
+      controller.selectAll();
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['1', '0']);
+      // the vertices are picked again in a kind of vertices
+      controller.setKind(MESH_VERTEX_KIND);
+      expect(controller.polygonSelection$.value).toEqual([]);
+      expect(controller.polygonMode).toBeFalse();
+    });
+  });
+
   it('should move the selection to its centre in one commit', async () => {
     controller.setKind({ ...VERTEX_KIND, translate_axes: 'xy' });
     controller.setHandles([handle('1', [0, 0, 5]), handle('2', [4, 2, 1]), handle('3', [8, 4, 0])]);

@@ -1,8 +1,10 @@
-"""Editing a block's data by moving things in a 3D viewport (the GUI's track viewer).
+"""Editing a block's data by moving things in a 3D viewport (the GUI's track viewer and model editor).
 
-A block whose data has positions the GUI shows in 3D (props, terrain vertices, road points...) declares in its
-`schema` under `spatial_edit` the kinds of things which can be moved, and implements `SpatialEditable`. The GUI
-offers the tools of the declared kinds only: a kind without `rotate_axes` gets no rotation gizmo.
+A block whose data has positions the GUI shows in 3D (props, terrain vertices, road points, model vertices...)
+declares in its `schema` under `spatial_edit` the kinds of things which can be moved, and implements
+`SpatialEditable`. The GUI offers the tools of the declared kinds only: a kind without `rotate_axes` gets no rotation
+gizmo. A model made of vertices and polygons implements `MeshSpatialEditable` instead, which declares the kinds
+`vertex` and `polygon` from a few methods describing the mesh.
 
 Positions and rotations are in the coordinates of the files the block's serializer writes for the viewer (the
 "export space": the OBJ chunks and their dummies), so the GUI needs no knowledge of the game's axes or units. A move
@@ -27,6 +29,8 @@ from library.utils.id import join_id
 #     'rotate_axes': 'z',             # gizmo axes for rotating, '' = no rotation
 #     'deforms_mesh': True,           # (optional) moving it drags the mesh vertices at its position, as a preview
 #     'pick_entities': True,          # (optional) handles with `match` are picked by clicking the matched objects
+#     'polygons_of': 'vertex',        # (optional) the handles are polygons of the handles of that kind: picked by
+#                                     # their faces, a selected one selects its vertices, which are what moves
 # }
 SpatialEditKind = Dict[str, Any]
 
@@ -39,6 +43,10 @@ SpatialEditKind = Dict[str, Any]
 #     'label': 'Prop #12',            # shown in the GUI
 #     'data_path': 'props/12',        # (optional) the data shown in the GUI's detail panel, relative to the block
 #     'match': {'object_index': 12},  # (optional) properties of the exported dummy drawing it
+#     # a handle of a `polygons_of` kind:
+#     'corners': [[x, y, z], ...],    # export space, in the order of the drawn (front, counter-clockwise) side
+#     'vertices': ['3', '7', '8'],    # ids of the handles of its corners, of the `polygons_of` kind
+#     'two_sided': False,             # drawn from both sides
 # }
 SpatialHandle = Dict[str, Any]
 
@@ -66,6 +74,114 @@ class SpatialEditable:
 def stored_value(block, value):
     """The value as the file holds it: written by `block` and read back (rounded, clamped, wrapped)"""
     return block.unpack_from_bytes(block.pack(value))
+
+
+class MeshSpatialEditable(SpatialEditable):
+    """Spatial edits of a model made of vertices and polygons (the GUI's model editor): the kinds `vertex` (move
+    vertices, turn several of them around their centre) and `polygon` (`polygons_of` the vertices: select polygons,
+    move and turn their vertices). The block describes its mesh in export space with `mesh_vertices`, `mesh_polygons`
+    and `mesh_vertex_values`; all handles are in chunk 0 (a model is shown whole)"""
+
+    mesh_spatial_edit_kinds: List[SpatialEditKind] = [
+        {
+            'kind': 'vertex',
+            'title': 'Vertices',
+            'description': 'Move vertices; several selected vertices also turn around their centre. Polygons sharing '
+            'a vertex move with it',
+            'translate_axes': 'xyz',
+            'rotate_axes': 'xyz',
+            'deforms_mesh': True,
+        },
+        {
+            'kind': 'polygon',
+            'title': 'Polygons',
+            'description': 'Select polygons to edit their properties; moving and turning them moves their vertices, '
+            'with the polygons sharing them',
+            'translate_axes': 'xyz',
+            'rotate_axes': 'xyz',
+            'deforms_mesh': True,
+            'polygons_of': 'vertex',
+        },
+    ]
+
+    def mesh_vertices(self, read_data) -> List[Optional[List[float]]]:
+        """Export space position of each vertex (the index is the handle id), None for an item which is no vertex of
+        the model (a morph delta vector)"""
+        raise NotImplementedError
+
+    def mesh_polygons(self, read_data) -> List[Optional[Dict[str, Any]]]:
+        """Each polygon: {'vertices': indices of `mesh_vertices` in the order of the drawn side (counter-clockwise in
+        export space), 'two_sided': drawn from both sides}, None for one which is not drawn as a face (a line)"""
+        raise NotImplementedError
+
+    def mesh_vertex_values(self, read_data, index: int, position: List[float]) -> Dict[str, Any]:
+        """New values of the data (paths relative to the block, as `spatial_move` returns them) of vertex `index` moved
+        to the export space `position`, as the file holds them (`stored_value`)"""
+        raise NotImplementedError
+
+    def mesh_vertex_data_path(self, index: int) -> Optional[str]:
+        return None
+
+    def mesh_polygon_data_path(self, index: int) -> Optional[str]:
+        return None
+
+    def mesh_polygon_label(self, read_data, index: int) -> str:
+        return f'Polygon {index}'
+
+    def _vertex_handle(self, index: int, position: List[float]) -> SpatialHandle:
+        return {
+            'id': str(index),
+            'chunk': 0,
+            'position': position,
+            'rotation': None,
+            'label': f'Vertex {index}',
+            'data_path': self.mesh_vertex_data_path(index),
+        }
+
+    def _polygon_handle(self, read_data, index: int, polygon: Dict[str, Any], vertices) -> SpatialHandle:
+        corners = [vertices[v] for v in polygon['vertices']]
+        return {
+            'id': str(index),
+            'chunk': 0,
+            'position': [sum(c[axis] for c in corners) / len(corners) for axis in range(3)],
+            'rotation': None,
+            'label': self.mesh_polygon_label(read_data, index),
+            'data_path': self.mesh_polygon_data_path(index),
+            'corners': corners,
+            'vertices': [str(v) for v in polygon['vertices']],
+            'two_sided': polygon['two_sided'],
+        }
+
+    def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
+        if chunks is not None and 0 not in chunks:
+            return []
+        vertices = self.mesh_vertices(read_data)
+        if kind == 'vertex':
+            return [self._vertex_handle(i, p) for i, p in enumerate(vertices) if p is not None]
+        if kind == 'polygon':
+            return [
+                self._polygon_handle(read_data, i, polygon, vertices)
+                for i, polygon in enumerate(self.mesh_polygons(read_data))
+                if polygon is not None
+            ]
+        raise ValueError(f'Unknown spatial edit kind {kind}')
+
+    def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
+        index = int(handle_id)
+        vertices = self.mesh_vertices(read_data)
+        if kind == 'vertex':
+            return self._vertex_handle(index, vertices[index])
+        if kind == 'polygon':
+            return self._polygon_handle(read_data, index, self.mesh_polygons(read_data)[index], vertices)
+        raise ValueError(f'Unknown spatial edit kind {kind}')
+
+    def spatial_move(
+        self, read_data, kind: str, handle_id: str, position: List[float], rotation: Optional[List[float]]
+    ) -> Dict[str, Any]:
+        # the GUI moves polygons by moving their vertices; a vertex has no rotation of its own
+        if kind != 'vertex':
+            raise ValueError(f'{kind} handles are moved by their vertices')
+        return self.mesh_vertex_values(read_data, int(handle_id), position)
 
 
 def _get_path(data, path: str):

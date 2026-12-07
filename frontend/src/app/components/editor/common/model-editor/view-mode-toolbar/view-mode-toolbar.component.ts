@@ -19,6 +19,8 @@ const VIEW_MODE_BUTTONS: { [mode in ViewMode]: { icon: string; title: string } }
 export class ViewModeToolbarComponent {
   @Input() viewModeController?: ViewModeController;
   @Input() currentViewMode: ViewMode = 'material';
+  // in a toolbar row (an editor's header), not over the viewport
+  @Input() inline = false;
   @Output() viewModeChanged = new EventEmitter<ViewMode>();
 
   readonly buttons = VIEW_MODE_BUTTONS;

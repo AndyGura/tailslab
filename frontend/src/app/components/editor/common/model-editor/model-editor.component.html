@@ -1,0 +1,225 @@
+<app-editor-3d-shell [fill]="fill" [hasData]="hasData" [view]="view" (viewChange)="setView($event)">
+  <ng-container shellHeader>
+    @if (spatialKinds.length) {
+      <app-spatial-edit-toolbar
+        layout="bar"
+        [kinds]="spatialKinds"
+        [activeKind]="editKind"
+        [controller]="spatialEdit"
+        [modeKeys]="modeKeys"
+        (activeKindChange)="setEditKind($event)">
+        <button
+          class="toolButton"
+          [class.selected]="selectThrough"
+          (click)="toggleSelectThrough()"
+          matTooltip="Select through: clicks and boxes also pick what is hidden behind the model's faces (Alt+Z)">
+          <mat-icon>flip_to_back</mat-icon>
+        </button>
+      </app-spatial-edit-toolbar>
+    }
+  </ng-container>
+  <ng-container shellHeaderEnd>
+    <app-view-mode-toolbar
+      [inline]="true"
+      [viewModeController]="viewModeController"
+      [currentViewMode]="viewMode"
+      (viewModeChanged)="setViewMode($event)"></app-view-mode-toolbar>
+  </ng-container>
+
+  <div shellViewport class="viewport" #previewCanvasContainer>
+    <canvas #previewCanvas width="640" height="480"></canvas>
+    @if (!entity && loading) {
+      <mat-spinner mode="indeterminate"></mat-spinner>
+    }
+  </div>
+
+  <div shellSidebar class="sidebar">
+    @if (visibilityControls) {
+      <details class="section" open>
+        <summary>
+          <span class="title">Scene</span>
+          <button
+            class="iconButton"
+            (click)="$event.preventDefault(); toggleAllVisibility()"
+            matTooltip="Show / hide all">
+            <mat-icon>visibility</mat-icon>
+          </button>
+        </summary>
+        @for (viewFilter of visibility.filters; track viewFilter; let f = $index) {
+          <div class="filter">
+            <div class="filterName">{{ viewFilter.opts.name }}</div>
+            @for (groupName of viewFilter.opts.filterGroups; track groupName; let i = $index) {
+              @if (!viewFilter.isGroupEmpty(groupName)) {
+                <label class="row">
+                  <input
+                    type="radio"
+                    [name]="'filter_' + f"
+                    [checked]="viewFilter.opts.checkedIndex === i"
+                    (change)="pickFilterGroup(i, f)" />
+                  <span class="name">{{ groupName }}</span>
+                </label>
+              }
+            }
+          </div>
+        }
+        <div class="outliner">
+          @if (visibility.groups === null) {
+            @for (mesh of visibility.displayMeshes; track $index) {
+              <div class="row" [class.hiddenItem]="!mesh.visible" (dblclick)="showMeshOnly(mesh)">
+                <span class="name" [title]="mesh.name">{{ mesh.name }}</span>
+                <button
+                  class="iconButton"
+                  (click)="toggleMesh(mesh)"
+                  [matTooltip]="(mesh.visible ? 'Hide' : 'Show') + ' (double click the name: this one only)'">
+                  <mat-icon>{{ mesh.visible ? 'visibility' : 'visibility_off' }}</mat-icon>
+                </button>
+              </div>
+            }
+          } @else {
+            @for (group of visibility.groups | keyvalue; track group.key) {
+              <div class="row" [class.hiddenItem]="!group.value.visible" (dblclick)="showGroupOnly(group.key)">
+                <span class="name" [title]="group.key">{{ group.key }}</span>
+                @if (group.value.frames.length > 1) {
+                  <button
+                    class="iconButton"
+                    (click)="toggleGroupAnimation(group.key)"
+                    [matTooltip]="
+                      (group.value.playing ? 'Stop' : 'Play') + ' animation (' + group.value.frames.length + ' frames)'
+                    ">
+                    <mat-icon>{{ group.value.playing ? 'stop' : 'play_arrow' }}</mat-icon>
+                  </button>
+                }
+                <button
+                  class="iconButton"
+                  (click)="toggleGroup(group.key)"
+                  [matTooltip]="(group.value.visible ? 'Hide' : 'Show') + ' (double click the name: this one only)'">
+                  <mat-icon>{{ group.value.visible ? 'visibility' : 'visibility_off' }}</mat-icon>
+                </button>
+              </div>
+            }
+          }
+        </div>
+      </details>
+    }
+
+    @if (editKind) {
+      <details class="section" open>
+        <summary><span class="title">Selection</span></summary>
+        @if (selection.length) {
+          <app-spatial-selection-panel
+            [activeKind]="editKind"
+            [controller]="spatialEdit"
+            (focusSelected)="focusSelection()"></app-spatial-selection-panel>
+        } @else {
+          <div class="hint">
+            Click a {{ polygonMode ? 'polygon' : 'vertex' }} to select it, drag on empty space to select in a box
+          </div>
+        }
+      </details>
+      @if (polygonMode && customSelectionProperties) {
+        <ng-content select="[editorSelection]"></ng-content>
+      } @else if (selectionDetail?.schema) {
+        <details class="section" open>
+          <summary><span class="title">Fields</span></summary>
+          <div class="fields">
+            <app-compound-block-ui
+              [resourceId]="selectionDetail!.id"
+              [resourceName]="selectionDetail!.name"
+              [resourceSchema]="selectionDetail!.schema"
+              [resourceData]="selectionDetail!.data"
+              [hideBlockActions]="true"></app-compound-block-ui>
+          </div>
+        </details>
+      }
+    }
+
+    @for (group of customControls; track group.title; let i = $index) {
+      <details class="section" open>
+        <summary>
+          <span class="title">{{ group.title }}</span>
+        </summary>
+        @for (c of group.controls; track $index; let j = $index) {
+          <div class="control">
+            @if (c.type === 'checkbox') {
+              <label class="row">
+                <input
+                  type="checkbox"
+                  [checked]="c.value"
+                  (change)="c.value = $any($event.currentTarget).checked; c.change(c.value)" />
+                <span class="name">{{ c.label }}</span>
+              </label>
+            }
+            @if (c.type === 'radio') {
+              <div class="controlLabel">{{ c.label }}</div>
+              @for (option of c.options; track option) {
+                <label class="row">
+                  <input
+                    type="radio"
+                    [name]="'control_' + i + '_' + j"
+                    [checked]="c.value === option"
+                    (change)="c.value = option; c.change(c.value)" />
+                  <span class="name">{{ option }}</span>
+                </label>
+              }
+            }
+            @if (c.type === 'color') {
+              <label class="row">
+                <span class="name">{{ c.label }}</span>
+                <input
+                  type="color"
+                  [value]="toHex(c.value)"
+                  (change)="onColorChange(c, $any($event.currentTarget).value)" />
+              </label>
+            }
+            @if (c.type === 'slider') {
+              <label class="slider">
+                <span class="controlLabel"
+                  >{{ c.label }}
+                  @if (c.format) {
+                    <small>{{ c.format(c.value) }}</small>
+                  }
+                </span>
+                <input
+                  type="range"
+                  [min]="c.minValue"
+                  [max]="c.maxValue"
+                  [step]="c.valueStep"
+                  [value]="c.value"
+                  (input)="c.value = +$any($event.currentTarget).value; c.change(c.value)" />
+              </label>
+            }
+            @if (c.type === 'button') {
+              <button class="textButton" type="button" (click)="c.click()">{{ c.label }}</button>
+            }
+          </div>
+        }
+      </details>
+    }
+  </div>
+
+  <ng-container shellStatus>
+    @for (hint of statusHints; track hint) {
+      <span>{{ hint }}</span>
+    }
+    <span class="statusSpacer"></span>
+    @if (loading && entity) {
+      <span class="statusBusy"><mat-spinner diameter="11"></mat-spinner>Updating the model</span>
+    }
+    @if (selectionSummary) {
+      <span class="statusSelection">{{ selectionSummary }}</span>
+    }
+  </ng-container>
+
+  @if (hasData && view === 'data') {
+    <app-compound-block-ui
+      shellData
+      [resourceId]="resourceId"
+      [resourceName]="resourceName"
+      [resourceSchema]="resourceSchema"
+      [resourceData]="resourceData"
+      [resourceDescription]="resourceDescription"
+      [hideName]="hideName"
+      [hideBlockActions]="hideBlockActions"
+      [disabled]="disabled"></app-compound-block-ui>
+  }
+</app-editor-3d-shell>

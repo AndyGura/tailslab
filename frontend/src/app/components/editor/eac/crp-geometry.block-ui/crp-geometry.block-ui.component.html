@@ -9,11 +9,11 @@
     [hideBlockActions]="hideBlockActions"
     [disabled]="disabled"></app-track-map-block-ui>
 } @else {
-  <app-obj-viewer
+  <app-model-editor
     [paths]="previewPaths$ | async"
     [visibilityGroupFunction]="previewObjectGroupFunc"
     [customControls]="customControls"
-    (onObjectLoaded)="onObjectLoaded($event)"></app-obj-viewer>
+    (onObjectLoaded)="onObjectLoaded($event)"></app-model-editor>
   <app-compound-block-ui
     [resourceId]="resourceId"
     [resourceName]="resourceName"

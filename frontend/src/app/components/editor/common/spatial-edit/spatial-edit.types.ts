@@ -1,3 +1,6 @@
+import { BlockData, BlockSchema, Resource } from '../../types';
+import { joinId } from '../../../../utils/join-id';
+
 // Spatial edits (library/spatial_edit.py): a block declares in its schema `spatial_edit` the kinds of things which can
 // be moved in a 3D viewport. Positions and rotations are in the coordinates of the files the block's serializer
 // writes for the viewer (export space, Z up), so the viewer needs no knowledge of the game.
@@ -13,6 +16,9 @@ export interface SpatialEditKind {
   deforms_mesh?: boolean;
   // handles with `match` are picked by clicking the objects drawing them
   pick_entities?: boolean;
+  // the handles are polygons of the handles of this kind: picked by their faces, a selected polygon selects its
+  // vertices, which are what moves (and the kind the moves are sent as)
+  polygons_of?: string;
 }
 
 export interface SpatialHandle {
@@ -23,9 +29,14 @@ export interface SpatialHandle {
   rotation: [number, number, number, number] | null;
   label: string;
   // the data shown for the selected handle, relative to the block
-  data_path?: string;
+  data_path?: string | null;
   // properties of the exported dummy drawing the handle
   match?: { [key: string]: any };
+  // a polygon (a handle of a `polygons_of` kind): its corners in the order of the drawn (front, counter-clockwise)
+  // side, the ids of the handles of its corners, whether it is drawn from both sides
+  corners?: [number, number, number][];
+  vertices?: string[];
+  two_sided?: boolean;
 }
 
 // A handle's new transform, sent to the backend
@@ -51,4 +62,25 @@ export interface ChunkExportResult {
 
 export function spatialEditKinds(schema: any): SpatialEditKind[] {
   return (schema?.spatial_edit as SpatialEditKind[]) || [];
+}
+
+// The kind whose handles are moved when `kind` is active: its `polygons_of` kind, else itself
+export function movedKind(kind: SpatialEditKind): string {
+  return kind.polygons_of || kind.kind;
+}
+
+// The data of a handle (its `data_path`, relative to the block) as a resource for a block UI, with its schema
+export function handleResource(blockId: string, data: BlockData, schema: BlockSchema, handle: SpatialHandle): Resource {
+  for (const key of handle.data_path!.split('/')) {
+    if (schema?.possible_resource_schemas && key === 'data') {
+      // a delegate block's data: {choice_index, data}
+      schema = schema.possible_resource_schemas[data?.choice_index];
+    } else {
+      schema = schema?.fields
+        ? schema.fields.find((f: { name: string; schema: BlockSchema }) => f.name === key)?.schema
+        : schema?.child_schema;
+    }
+    data = data?.[key] ?? data?.[+key];
+  }
+  return { id: joinId(blockId, handle.data_path!), data, schema, name: '' };
 }

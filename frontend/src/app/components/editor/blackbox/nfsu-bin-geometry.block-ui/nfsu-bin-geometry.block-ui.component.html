@@ -1,8 +1,7 @@
-<app-obj-viewer
+<app-model-editor
   [paths]="previewPaths$ | async"
   [viewFilters]="previewViewFilters"
-  [visibilityGroupFunction]="previewObjectGroupFunc"
-  cameraControl="orbit"></app-obj-viewer>
+  [visibilityGroupFunction]="previewObjectGroupFunc"></app-model-editor>
 <app-compound-block-ui
   [resourceId]="resourceId"
   [resourceName]="resourceName"
