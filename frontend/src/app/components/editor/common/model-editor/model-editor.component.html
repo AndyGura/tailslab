@@ -180,7 +180,7 @@
                 <input
                   type="checkbox"
                   [checked]="c.value"
-                  (change)="c.value = $any($event.currentTarget).checked; c.change(c.value)" />
+                  (change)="controlChanged(c, $any($event.currentTarget).checked)" />
                 <span class="name">{{ c.label }}</span>
               </label>
             }
@@ -192,7 +192,7 @@
                     type="radio"
                     [name]="'control_' + i + '_' + j"
                     [checked]="c.value === option"
-                    (change)="c.value = option; c.change(c.value)" />
+                    (change)="controlChanged(c, option)" />
                   <span class="name">{{ option }}</span>
                 </label>
               }
@@ -220,11 +220,11 @@
                   [max]="c.maxValue"
                   [step]="c.valueStep"
                   [value]="c.value"
-                  (input)="c.value = +$any($event.currentTarget).value; c.change(c.value)" />
+                  (input)="controlChanged(c, +$any($event.currentTarget).value)" />
               </label>
             }
             @if (c.type === 'button') {
-              <button class="textButton" type="button" (click)="c.click()">{{ c.label }}</button>
+              <button class="textButton" type="button" (click)="controlClicked(c)">{{ c.label }}</button>
             }
           </div>
         }

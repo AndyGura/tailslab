@@ -37,6 +37,7 @@ from serializers.misc.nfs5_car_model import (
     nfs5_render_method,
 )
 from serializers.misc.nfs5_road_network import nfs5_track_roads
+from resources.eac.geometries.nfs5 import crp_primitive_triangles, crp_stream_indices, crp_transform_normals
 from serializers.misc.path_utils import escape_chars
 
 
@@ -1232,59 +1233,6 @@ def _point_list(p: dict) -> List[float]:
     return [p['x'], p['y'], p['z']]
 
 
-def crp_transform_normals(normals: List[List[float]], m: List[float]) -> List[List[float]]:
-    """Normals turned by a CRP `rt` transformation (16 floats, row vectors: x' = m0 x + m4 y + m8 z + m12, as
-    `Mesh.apply_transform_matrix` takes it): by the inverse transpose of its 3x3 part, unit length"""
-    a = [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]]
-    # cofactor matrix = det x inverse transpose; the determinant's sign keeps the sides
-    cof = [
-        [
-            a[(r + 1) % 3][(c + 1) % 3] * a[(r + 2) % 3][(c + 2) % 3]
-            - a[(r + 1) % 3][(c + 2) % 3] * a[(r + 2) % 3][(c + 1) % 3]
-            for c in range(3)
-        ]
-        for r in range(3)
-    ]
-    det = sum(a[0][c] * cof[0][c] for c in range(3))
-    sign = -1 if det < 0 else 1
-    result = []
-    for n in normals:
-        t = [sign * sum(cof[r][c] * n[c] for c in range(3)) for r in range(3)]
-        length = math.sqrt(sum(x * x for x in t)) or 1
-        result.append([x / length for x in t])
-    return result
-
-
-def crp_primitive_triangles(primitive_type: int, count: int) -> List[Tuple[int, int, int]]:
-    """Triangles (as positions of the part) of the primitives of a CRP `pr` part with `count` positions
-    (`TrianglePartData.primitive_type`): a triangle list as it is, a strip with every second triangle reversed (as
-    Direct3D draws strips; checked against the triangle lists sharing their edges), quads as the triangles 0 1 2 and
-    0 2 3 (as Porsche.exe's collision splits them, 0x4750b0). Lines (and unknown types) give none"""
-    if primitive_type == 3:
-        return [(i, i + 1, i + 2) for i in range(0, count - 2, 3)]
-    if primitive_type == 1:
-        return [(k + 1, k, k + 2) if k % 2 else (k, k + 1, k + 2) for k in range(count - 2)]
-    if primitive_type == 4:
-        return [t for i in range(0, count - 3, 4) for t in ((i, i + 1, i + 2), (i, i + 2, i + 3))]
-    return []
-
-
-def crp_stream_indices(part_data: dict, count: int, row: dict, stride: int) -> Optional[List[int]]:
-    """Index into the stream of the info row `row` (vertices: stride 16, UVs: 8, ...) of each of the `count`
-    positions of a CRP `pr` part (Porsche.exe 0x5a0bc0): the byte of the index table of the row's `index_stream`
-    (0xffff: the position itself) + the row's offset / stride. None if the part lacks that index table"""
-    base = row['offset'] // stride
-    if row['index_stream'] == 0xFFFF:
-        return [base + i for i in range(count)]
-    if row['index_stream'] >= len(part_data['index_rows']):
-        return None
-    tables = part_data['index_table'] + part_data['uv_index_table']
-    start = part_data['index_rows'][row['index_stream']]['offset']
-    if start + count > len(tables):
-        return None
-    return [x + base for x in tables[start : start + count]]
-
-
 def _crp_texture_tag(value: int) -> str:
     return value.to_bytes(4, 'little').decode('latin-1')
 
@@ -1296,8 +1244,26 @@ def _is_nfs5_track(id: str) -> bool:
     return isinstance(data, dict) and data.get('resource_id') == 'karT'
 
 
-def _is_nfs5_car(id: str) -> bool:
+def is_nfs5_front_end_model(id: Optional[str]) -> bool:
+    """Whether a CRP is a model of the front end's 3D rooms, `FEData/Models/*.crp` (the dealerships, factory, garage,
+    victory room, track and its wall): Porsche.exe loads these through the car model code from the front end's models
+    folder (FUN_004d1160 kind 2, the path global 0x65b34c; the cars, kind 0, from CarModel, 0x65b300) with every light
+    on (R3DCar_SetLightOn for lights 0..19), no paint colours (-1) and stripe package 0"""
+    if not id:
+        return False
+    folder = os.path.dirname(id_to_path(id))
+    return (
+        os.path.basename(folder).lower() == 'models' and os.path.basename(os.path.dirname(folder)).lower() == 'fedata'
+    )
+
+
+def _is_nfs5_model(id: str) -> bool:
+    """A CRP drawn by the car model code: a car or a front-end model"""
     return not _is_nfs5_track(id)
+
+
+def _is_nfs5_car(id: str) -> bool:
+    return _is_nfs5_model(id) and not is_nfs5_front_end_model(id)
 
 
 def _crp_sibling(file_name: str):
@@ -1308,10 +1274,10 @@ def _crp_sibling(file_name: str):
 NFS5_CAR_TEXTURE_PAGES = LinkedFile(
     'nfs5_car_texture_pages',
     'Texture pages',
-    "`<car>.tpg` next to the CRP: the images of the car's FSH parts and of the global files each texture page of a "
-    'race gets, the body styles (without it: the layout every NFS5 car shares, every image)',
+    "`<car>.tpg` next to the CRP (a front-end model's too): the images of the car's FSH parts and of the global files "
+    'each texture page of a race gets, the body styles (without it: the layout every NFS5 car shares, every image)',
     lambda id: _find_sibling_file(id_to_path(id), os.path.splitext(os.path.basename(id_to_path(id)))[0] + '.tpg'),
-    applies=_is_nfs5_car,
+    applies=_is_nfs5_model,
 )
 NFS5_CAR_STRIPE_PACKAGES = LinkedFile(
     'nfs5_car_stripe_packages',
@@ -1625,6 +1591,13 @@ class CrpGeometrySerializer(BaseFileSerializer):
                     alpha_modes[name] = 'blend'
                 return name
 
+        # the texture of every material the meshes use (`nfs5MaterialTextures`)
+        material_textures = {}
+
+        def used_material_texture(material_index):
+            material_textures[material_index] = material_texture(material_index)
+            return material_textures[material_index]
+
         scene = Scene()
         scene.name = 'body'
         scene.obj_name = 'geometry'
@@ -1632,7 +1605,9 @@ class CrpGeometrySerializer(BaseFileSerializer):
         scene.mtl_texture_path_func = lambda name: f'textures/{name}.png'
         is_track = data['resource_id'] == 'karT'
         meshes = list(
-            self._build_article_meshes(data, block, material_texture, article_index_in_names=True, car=not is_track)
+            self._build_article_meshes(
+                data, block, used_material_texture, article_index_in_names=True, car=not is_track
+            )
         )
         for _, _, part_info, sub_mesh, _ in meshes:
             # a track's lower levels of detail only with maps__save_all_lods (mesh names have "_LOD<level>_")
@@ -1645,9 +1620,14 @@ class CrpGeometrySerializer(BaseFileSerializer):
             scene.sub_meshes.append(sub_mesh)
         if not is_track:
             self._add_car_model_data(scene, data, block, meshes, tpg, packages)
-            self._export_car_specular_textures(scene, path, id)
+            # the front end's models have no reflection layers
+            if not is_nfs5_front_end_model(id):
+                self._export_car_specular_textures(scene, path, id)
         for sub_mesh in scene.sub_meshes:
             sub_mesh.change_axes(new_y='z', new_z='y')
+        # the GUI's polygon properties: the `tm` material index -> the texture of `textures/` its triangles get, null
+        # for none
+        scene.extras['nfs5MaterialTextures'] = {str(k): v for k, v in sorted(material_textures.items())}
 
         scene.mtl_texture_names = sorted({m.texture_id for m in scene.sub_meshes if m.texture_id != 'untextured'})
         scene.mtl_texture_alpha_modes = alpha_modes

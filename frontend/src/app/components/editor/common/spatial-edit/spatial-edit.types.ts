@@ -45,6 +45,9 @@ export interface SpatialHandle {
   corners?: [number, number, number][];
   vertices?: string[];
   two_sided?: boolean;
+  // a polygon's corners taking their texture coordinates from items of their own (`mesh_polygon_uvs`): per corner the
+  // data path of its {u, v} item and whether other polygons' corners use it, null for a corner without one
+  uvs?: ({ path: string; shared: boolean } | null)[];
 }
 
 // A handle's new transform, sent to the backend

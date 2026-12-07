@@ -863,6 +863,16 @@ export class Nfs5CarMeshController {
     this.updateLights();
   }
 
+  /**
+   * Every light on at full intensity, as the front end lights its 3D rooms (`FEData/Models/*.crp`, loaded through the car
+   * model code: FUN_004d1160 kind 2 calls R3DCar_SetLightOn for lights 0..19 and never updates them); `setLights` and
+   * the damage set them by the car's rules again
+   */
+  setAllLightsOn() {
+    this.lights = { on: new Array(20).fill(true), intensity: new Array(20).fill(1) };
+    this.update();
+  }
+
   /** Light flags and intensities (R3DCar+0x2d4, +0x2d8), 14 lights: `nfs5Lights` */
   get lightState(): Nfs5Lights {
     return this.lights;

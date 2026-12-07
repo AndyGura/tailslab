@@ -338,6 +338,13 @@ describe('Nfs5CarMeshController', () => {
     expect([bands[0], bands[6], bands[14]]).toEqual([0xff0000, 0x00ff00, 0x808080]);
   });
 
+  it('lights every light of a front-end room', () => {
+    const controller = new Nfs5CarMeshController(car().root, { car: CAR });
+    controller.setAllLightsOn();
+    expect(controller.lightState.on).toEqual(new Array(20).fill(true));
+    expect(controller.lightState.intensity).toEqual(new Array(20).fill(1));
+  });
+
   it('keeps the rules of the specular pass', () => {
     // car chrome 0 compiles the groups of caps mask 0 only (the windows), 1 and 2 those of mask 2 too (the body)
     expect([0, 1, 2].map(nfs5RenderCaps)).toEqual([1, 3, 3]);

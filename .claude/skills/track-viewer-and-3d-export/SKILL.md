@@ -20,7 +20,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   and hold no specs (they are tested next to the GUI components using them). It has `TnfsCarMeshController` (and
   `TnfsSkylineMemorialCarMeshController`, the Japanese PSX cars' Gouraud colours; `createTnfsCarMeshController` picks one),
   `Nfs2CarMeshController`, `FceCarMeshController` (NFS3 / NFS4 paint in the fragment shader, by the paint mask's
-  alpha; NFS3 / NFS4 chrome; FCE3 lit by the game's normals, `_game_normal`), `Nfs5CarMeshController` (NFS5 CRP cars as Porsche.exe draws them, its specular pass
+  alpha; NFS3 / NFS4 chrome; FCE3 lit by the game's normals, `_game_normal`), `Nfs5CarMeshController` (NFS5 CRP cars as Porsche.exe draws them, the front end's rooms too with every light on, its specular pass
   included, its rules in `nfs5-car-parts.ts`; skill `nfs5-formats`), `Nfs6Ps2CarMeshController` (NFS HP2 PS2 cars), `Nfs6CarMeshController` (NFS HP2 PC
   cars), `scene-sky.ts` (a scene's sky cube and the sun of a gg-web-engine procedural sky, for car shaders lit by the
   scene; the `scene.userData` keys of NFS4's sky top colour and track light, `SCENE_SKY_TOP_COLOR` and
@@ -36,17 +36,18 @@ viewer adapter for a new format), the game skills for what each export writes.
 - `ModelEditorComponent` (`app-model-editor`) shows a model the block's serializer exports as OBJ + MTL, in
   `Editor3dShellComponent` (`app-editor-3d-shell`, a layout any 3D editor can use): a header for the block (tabs "3D" /
   "Data", its import / export / custom actions, maximize: over the whole window, archive lists included; not offered
-  for the model of a whole file, `maximizable`), in the 3D
+  for the model of a whole file, a compressed file's content too, `maximizable`, `isWholeFileId`), in the 3D
   view a header for the view (the edit toolbar on the left; frame all, shading modes and the sidebar toggle N on the
   right), the
   viewport, a resizable sidebar on the right (sections "Linked files", "Scene" = the outliner, "Selection", the
-  format's preview controls `customControls`), a status bar (key hints, selection count). "Data" shows the block's fields
+  format's preview controls `customControls`: a change of one refreshes which handles show, as the controls show other
+  meshes), a status bar (key hints, selection count). "Data" shows the block's fields
   (`CompoundBlockUiComponent`). With `fill` it fills its host, a `full-screen-editor` host (also inside an archive
   item's card); without it, a fixed height with the block's fields under it (the components not yet moved to it).
-  A model component exports its model with `ModelPreviewExport` (`model-preview-export.ts`; ORIP / ORIX, GEO, FCE):
-  OBJ + MTL, one export at a time after the edits made so far reached the backend, again after an edit of the block
-  (the model shown meanwhile), the textures folder `assets` next to the OBJ, the OBJ's extra JSON (`extraPath`) and
-  the MTL's material names.
+  A model component exports its model with `ModelPreviewExport` (`model-preview-export.ts`; ORIP / ORIX, GEO, FCE,
+  CRP): OBJ + MTL, one export at a time after the edits made so far reached the backend, again after an edit of the
+  block (the model shown meanwhile), the textures folder next to the OBJ (`assets`, CRP `textures`), the OBJ's extra
+  JSON (`extraPath`) and the MTL's material names.
   Shared look: `_editor-3d.scss` (dark panels, buttons, axis fields, sidebar sections).
 - Camera: `SelectionOrbit` always, around the model's centre or the selection (left drag too in the view mode, right
   / middle / Alt + left drag in edit modes, Shift pans, wheel / pinch zooms); Home frames all, F the selection.

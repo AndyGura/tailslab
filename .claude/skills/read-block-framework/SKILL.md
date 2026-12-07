@@ -274,11 +274,14 @@ registry.
   `mesh_has_normals` (the kinds get `normals`, vertex handles `normal`) and writes `mesh_vertex_normals(data)` (export
   space) and `mesh_normal_values(data, index, normal)`; `mesh_auto_normals(data, vertices)` (the mean of the unit
   normals of the polygons using a vertex) and `apply_mesh_normals` (one change, as `apply_spatial_moves`) are
-  generic.
+  generic. A model whose corners take their texture coordinates from items of their own writes `mesh_polygon_uvs`
+  (polygon handles get `uvs`: per corner the data path of its {u, v} item and whether other polygons use it).
   Examples: `TnfsModelSpatialEditable` (`OripGeometry`, `OrixGeometry`), `GeoGeometry` (the vertices and polygons of
   its 32 parts numbered on from part to part), `FceMeshSpatialEditable` (`Fce3Geometry`, `Fce4Geometry`: the vertex
   and triangle tables, parts by the header's ranges; FCE4 overrides `mesh_vertex_values` / `mesh_normal_values` to
-  write the copies of a vertex too).
+  write the copies of a vertex too), `CrpMeshSpatialEditable` (`CrpGeometry`: the vertex parts of every article,
+  level and frame through their transformation, its layout built once per loaded file, `spatial_handle` of one
+  vertex without the whole mesh).
 - `serializers/common/chunk_export.py`: a track serializer may add `serialize_chunks(data, path, id, block, chunks)`
   (via `export_chunks`: per-chunk fingerprints of the data a chunk's files are made of, `chunks_state.json` in the
   output folder). The track viewer then asks for the chunks it loads only and, after any change, reloads the loaded

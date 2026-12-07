@@ -1,5 +1,4 @@
 import {
-  AfterViewInit,
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
@@ -9,7 +8,6 @@ import {
   SimpleChanges,
 } from '@angular/core';
 import { GuiComponent } from '../../gui.component';
-import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import {
   EditorControl,
   EditorControlGroup,
@@ -25,8 +23,12 @@ import {
   Nfs5CarMeshController,
 } from '../../../../../nfs-three-lib/nfs5-car-mesh-controller';
 import { TrackMapBlockUiComponent } from '../track-map.block-ui/track-map.block-ui.component';
-import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { AsyncPipe } from '@angular/common';
+import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
+import { BlockSchema } from '../../types';
+import { idToPath } from '../../../../utils/join-id';
+import { CrpPolygonPropertiesComponent } from './crp-polygon-properties/crp-polygon-properties.component';
 
 const DEGREES = Math.PI / 180;
 
@@ -71,50 +73,76 @@ const REFLECTIONS_RACE = "Game's (race: SPC1..3)";
 const REFLECTIONS_FRONT_END = "Game's (front end: FEDU, FE, FESH)";
 const REFLECTIONS_SKY = 'Sky (dimmed to the game)';
 
-// NFS5 CRP geometry: cars open in the 3D model viewer, tracks ("karT") in the shared track viewer
+// a model of the front end's 3D rooms (`FEData/Models/*.crp`: dealerships, factory, garage, victory room, track), as
+// the export tells them (`is_nfs5_front_end_model`)
+const isFrontEndModelPath = (path: string): boolean => /(^|[\\/])fedata[\\/]models[\\/][^\\/]*$/i.test(path);
+
+// NFS5 CRP geometry: cars and the front end's models open in the model editor (their vertices, normals and triangles
+// edited there, the triangles' properties in `CrpPolygonPropertiesComponent`), tracks ("karT") in the shared track
+// viewer
 @Component({
   selector: 'app-crp-geometry-block-ui',
   templateUrl: './crp-geometry.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TrackMapBlockUiComponent, ModelEditorComponent, CompoundBlockUiComponent, AsyncPipe],
+  imports: [TrackMapBlockUiComponent, ModelEditorComponent, CrpPolygonPropertiesComponent, AsyncPipe],
+  host: { '[class.full-screen-editor]': '!isTrack' },
 })
-export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
-  previewPaths$: BehaviorSubject<[string, string] | null> = new BehaviorSubject<[string, string] | null>(null);
+export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
+  readonly cdr = inject(ChangeDetectorRef);
+  // a track is no model: it is exported by the track viewer
+  readonly preview = new ModelPreviewExport(
+    this.mainService,
+    this.changes,
+    () => (this.isTrack ? undefined : this.resourceId),
+    () => this.cdr.markForCheck(),
+    'textures',
+  );
 
-  isTrack$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(false);
+  isTrack = false;
+  // the schema the track viewer gets: without the model's edit kinds (its vertices and triangles are no track handles)
+  trackSchema: BlockSchema | undefined;
 
   customControls: EditorControlGroup[] = [];
-
-  readonly cdr = inject(ChangeDetectorRef);
+  // the polygons selected in the editor
+  selectedPolygons: SpatialHandle[] = [];
+  // the texture of each material (`nfs5MaterialTextures` of the export's extra JSON)
+  materialTextures: { [material: string]: string | null } = {};
 
   private meshController: Nfs5CarMeshController | null = null;
-
-  private extraPath: string | null = null;
 
   // the export's specular textures (`nfs5SpecularTextures`), by level
   private specularTextures: { race: (Texture | null)[]; frontEnd: (Texture | null)[] } | null = null;
 
   private reflections = REFLECTIONS_RACE;
 
-  private readonly destroyed$: Subject<void> = new Subject<void>();
-
-  async ngAfterViewInit() {
-    this.changes.change$
-      .pipe(
-        takeUntil(this.destroyed$),
-        filter(x => !this.isTrack$.value && !!(this.resourceId && x.startsWith(this.resourceId))),
-        debounceTime(150),
-      )
-      .subscribe(async () => {
-        await this.loadPreview();
-      });
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes.hasOwnProperty('resourceSchema')) {
+      this.trackSchema = this.resourceSchema
+        ? ({ ...this.resourceSchema, spatial_edit: undefined } as BlockSchema)
+        : undefined;
+    }
+    if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
+      this.isTrack = this.resourceData?.resource_id === 'karT';
+    }
+    if (changes.hasOwnProperty('resourceId')) {
+      this.selectedPolygons = [];
+      this.preview.load(true).then();
+    } else if (changes.hasOwnProperty('resourceData')) {
+      this.preview.load(false).then();
+    }
   }
 
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
-      this.isTrack$.next(this.resourceData?.resource_id === 'karT');
-      this.loadPreview().then();
-    }
+  // the part of a mesh, as the handles of `CrpMeshSpatialEditable` name it: "<article>/<level>/<frame>"; a damaged copy
+  // holds no handle
+  meshPartFunc(object: Object3D): string | null {
+    const info = Nfs5CarMeshController.parseMeshName(object.name);
+    return info && !info.isDamaged && info.articleIndex !== null
+      ? `${info.articleIndex}/${info.lod}/${info.animationFrame}`
+      : null;
+  }
+
+  get isFrontEndModel(): boolean {
+    return !!this.resourceId && isFrontEndModelPath(idToPath(this.resourceId));
   }
 
   // mesh name: <article name>_a<article index>_LOD<lod>_ai<animation frame>[_<texture>][_damaged]
@@ -130,13 +158,14 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
     try {
       this.meshController?.dispose();
       let extra: any = {};
-      if (this.extraPath) {
+      if (this.preview.extraPath) {
         try {
-          extra = await (await fetch(this.extraPath)).json();
+          extra = await (await fetch(`${this.preview.extraPath}?v=${Date.now()}`)).json();
         } catch (err) {
           console.warn('Cannot load the NFS5 car data', err);
         }
       }
+      this.materialTextures = extra.nfs5MaterialTextures ?? {};
       const car: Nfs5CarData | null = extra.nfs5Car ?? null;
       const controller = new Nfs5CarMeshController(obj, {
         car,
@@ -144,6 +173,15 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
         faceMaterials: extra.nfs5Materials ?? null,
       });
       this.meshController = controller;
+      if (this.isFrontEndModel) {
+        // the front end draws its rooms with the car model code, every light on, no paint, no driver (FUN_004d1160
+        // kind 2): only the level of detail and the glares to look at
+        controller.setAllLightsOn();
+        this.disposeSpecularTextures();
+        this.customControls = this.frontEndControls(controller);
+        this.cdr.markForCheck();
+        return;
+      }
       this.disposeSpecularTextures();
       const specularTextures = await this.loadSpecularTextures(extra.nfs5SpecularTextures);
       if (this.meshController !== controller) {
@@ -166,12 +204,30 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
 
   private state = { tach: 0, speedo: 0, lateral: 0, longitudinal: 0, reverse: false, hitSpeed: 100 };
 
+  /** The controls of a front-end model: what the car model code draws differently for it */
+  private frontEndControls(c: Nfs5CarMeshController): EditorControlGroup[] {
+    const controls: EditorControl[] = [
+      slider('Level of detail (by distance)', 0, 6, 1, c.lod, v => (c.lod = v)),
+      {
+        label: 'Car detail (game option)',
+        type: 'radio',
+        options: DETAILS,
+        value: DETAILS[c.detail],
+        change: v => (c.detail = DETAILS.indexOf(v)),
+      },
+    ];
+    if (c.hasGlares) {
+      controls.push(checkbox('Show glares', c.showGlares, v => (c.showGlares = v)));
+    }
+    return [{ title: 'NFS5 front-end model', controls }];
+  }
+
   /** The export's copies of the game's specular textures (paths relative to the `_extra.json`), null without */
   private async loadSpecularTextures(paths: { race?: (string | null)[]; frontEnd?: (string | null)[] } | undefined) {
-    if (!paths || !this.extraPath) {
+    if (!paths || !this.preview.extraPath) {
       return null;
     }
-    const base = new URL(this.extraPath, location.href);
+    const base = new URL(this.preview.extraPath, location.href);
     const loader = new TextureLoader();
     const load = async (path: string | null | undefined): Promise<Texture | null> => {
       if (!path) {
@@ -522,25 +578,9 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
     this.debounceTimer = setTimeout(func, 50);
   }
 
-  private serializerSettings = {
-    geometry__save_obj: true,
-    geometry__save_blend: false,
-    geometry__export_to_gg_web_engine: false,
-  };
-
-  protected async loadPreview() {
-    this.previewPaths$.next(null);
-    if (this.resourceId && !this.isTrack$.value) {
-      const paths = await this.mainService.api.serializeResource(this.resourceId, null, this.serializerSettings);
-      this.extraPath = paths.find(x => x.endsWith('_extra.json')) || null;
-      this.previewPaths$.next([paths.find(x => x.endsWith('.obj'))!, paths.find(x => x.endsWith('.mtl'))!]);
-    }
-  }
-
   ngOnDestroy(): void {
     this.meshController?.dispose();
     this.disposeSpecularTextures();
-    this.destroyed$.next();
-    this.destroyed$.complete();
+    this.preview.destroy();
   }
 }

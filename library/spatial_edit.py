@@ -52,6 +52,8 @@ SpatialEditKind = Dict[str, Any]
 #     'corners': [[x, y, z], ...],    # export space, in the order of the drawn (front, counter-clockwise) side
 #     'vertices': ['3', '7', '8'],    # ids of the handles of its corners, of the `polygons_of` kind
 #     'two_sided': False,             # drawn from both sides
+#     'uvs': [{'path': ..., 'shared': False}, ...],  # (optional) per corner: the data path of its texture coordinate
+#                                     # ({'u', 'v'}), whether other polygons' corners use it (`mesh_polygon_uvs`)
 # }
 SpatialHandle = Dict[str, Any]
 
@@ -202,6 +204,12 @@ class MeshSpatialEditable(SpatialEditable):
     def mesh_polygon_label(self, read_data, index: int) -> str:
         return f'Polygon {index}'
 
+    def mesh_polygon_uvs(self, read_data, index: int) -> Optional[List[Optional[Dict[str, Any]]]]:
+        """For a model whose corners take their texture coordinates from items of their own (an index into a table of
+        them): per corner {'path': the data path of its texture coordinate (a {'u', 'v'} item), 'shared': whether
+        other polygons' corners use it too}, None for a corner without one; None: the GUI component finds them"""
+        return None
+
     def _vertex_handle(
         self, read_data, index: int, position: List[float], normals: Optional[List] = None
     ) -> SpatialHandle:
@@ -223,7 +231,7 @@ class MeshSpatialEditable(SpatialEditable):
 
     def _polygon_handle(self, read_data, index: int, polygon: Dict[str, Any], vertices) -> SpatialHandle:
         corners = [vertices[v] for v in polygon['vertices']]
-        return {
+        handle = {
             'id': str(index),
             'chunk': 0,
             'position': [sum(c[axis] for c in corners) / len(corners) for axis in range(3)],
@@ -235,6 +243,10 @@ class MeshSpatialEditable(SpatialEditable):
             'vertices': [str(v) for v in polygon['vertices']],
             'two_sided': polygon['two_sided'],
         }
+        uvs = self.mesh_polygon_uvs(read_data, index)
+        if uvs is not None:
+            handle['uvs'] = uvs
+        return handle
 
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
         if chunks is not None and 0 not in chunks:

@@ -45,7 +45,7 @@ How to work on an item:
   - [x] NFS3: FCE3 `GameData/Render/PC/CONE.FCE` — `./test.sh nfs3 prop`
   - [x] NFS4: FCE4 `Data/GameArt/*.fce` (cone, hay bale, saw horse, median, flare) — `./test.sh nfs4 prop`
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`)
-  - [ ] NFS5: showroom model `FEData/Models/dealer2a.crp` — `./test.sh nfs5 prop`
+  - [x] NFS5: showroom model `FEData/Models/dealer2a.crp` — `./test.sh nfs5 prop`
 - [ ] `EaglModelBlockUiComponent` (`eac/eagl-model.block-ui`)
   - [ ] NFS HP2 PC: actor models `actors/*/Model1/model.o` — `./test.sh nfs6 prop`
 - [ ] `NfsuBinGeometryBlockUiComponent` (`blackbox/nfsu-bin-geometry.block-ui`)
@@ -74,7 +74,9 @@ NFS HP2 PS2 props (`ZZDATA/GLOBAL/INGAMEB.BUN`) have no 3D editor: the file open
     too (it blends `_game_normal`, the chrome's). Check the vertex moves with damaged positions (the dent moves along)
     and the window flags in the polygon properties
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`)
-  - [ ] NFS5: `GameData/CarModel/*.crp` — `./test.sh nfs5 car`
+  - [ ] NFS5: `GameData/CarModel/*.crp` — `./test.sh nfs5 car`. The handles cover every animation frame (the frames
+    after the first have no normals of their own: the export gives them the first frame's) and no damaged copy (a moved
+    vertex keeps its damage offset); check moves of the pivoted articles (wheels, doors) in the car's controls
 - [ ] `EaglModelBlockUiComponent` (`eac/eagl-model.block-ui`)
   - [ ] NFS HP2 PC: `car.o` of a `car.viv` — `./test.sh nfs6 car`
 - [ ] `Nfs6Ps2CarBlockUiComponent` (`blackbox/nfs6-ps2-car.block-ui`)

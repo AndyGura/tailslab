@@ -13,6 +13,13 @@ export const splitId = (id: string): [string, string] => {
 // whether a resource id is the id of a file (the file's data), not of a resource in it
 export const isFileId = (id: string) => !id.includes(ID_SEPARATOR);
 
+// whether a resource id is a whole file's: the file's data, or the `data` of the delegate blocks at its top (the
+// content of a compressed file, shown as the file)
+export const isWholeFileId = (id: string) =>
+  splitId(id)[1]
+    .split('/')
+    .every(key => key === '' || key === 'data');
+
 // the path of the file holding a resource
 export const idToPath = (id: string) =>
   splitId(id)[0]

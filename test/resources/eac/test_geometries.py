@@ -60,6 +60,97 @@ class TestCrpGeometry(unittest.TestCase):
         )
 
 
+class TestCrpSpatialEdits(unittest.TestCase):
+    """The mesh of the car sample: article 0 ("Legs1") is turned by its `rt` (x, y, z negated, moved)"""
+
+    @classmethod
+    def setUpClass(cls):
+        with open('test/samples/356b.crp', 'rb') as f:
+            cls.uncompressed = RefPackCompression().uncompress(f, getsize('test/samples/356b.crp'))
+
+    def setUp(self):
+        # a copy of its own: the edits change it
+        self.block = CrpGeometry()
+        self.data = self.block.unpack(
+            ReadContext(BytesIO(self.uncompressed), read_bytes_amount=len(self.uncompressed)),
+            read_bytes_amount=len(self.uncompressed),
+        )
+
+    def _exported_mesh(self, article: int, lod: int, frame: int):
+        """Positions and normals of the export's meshes of an article's level and frame (export axes)"""
+        from serializers.geometries import CrpGeometrySerializer
+
+        positions, normals = [], []
+        for i, _, info, sub_mesh, _ in CrpGeometrySerializer()._build_article_meshes(
+            self.data, self.block, lambda m: None, article_index_in_names=True, car=True
+        ):
+            if (i, info['lod'], info['animation_index'], info['damage']) == (article, lod, frame, 0):
+                positions += [[v[0], v[2], v[1]] for v in sub_mesh.vertices]
+                normals += [[n[0], n[2], n[1]] for n in sub_mesh.vertex_normals]
+        return positions, normals
+
+    def test_vertices_are_the_exported_ones(self):
+        handles = [h for h in self.block.spatial_handles(self.data, 'vertex') if h['part'] == '0/1/0']
+        positions, normals = self._exported_mesh(0, 1, 0)
+
+        def rounded(vectors):
+            return {tuple(round(c, 5) for c in v) for v in vectors}
+
+        self.assertEqual(rounded(h['position'] for h in handles), rounded(positions))
+        self.assertEqual(
+            rounded(h['position'] + h['normal'] for h in handles),
+            rounded(p + n for p, n in zip(positions, normals)),
+        )
+        self.assertEqual(handles[0]['label'], 'Vertex 0 of Legs1 #0 LOD1')
+        self.assertRegex(handles[0]['data_path'], r'^articles/0/parts/\d+/data/data/0$')
+        # the other frames have the first frame's normals
+        frame = next(h for h in self.block.spatial_handles(self.data, 'vertex') if h['part'].endswith('/1'))
+        self.assertIsNone(frame['normal'])
+
+    def test_vertex_moves_are_stored_through_the_transformation(self):
+        from library.spatial_edit import apply_spatial_moves
+
+        handle = self.block.spatial_handle(self.data, 'vertex', '0')
+        target = [handle['position'][0] + 0.1, handle['position'][1] + 0.2, handle['position'][2] - 0.3]
+        changes, handles = apply_spatial_moves(
+            'car.crp__data', self.block, self.data, 'vertex', [{'id': '0', 'position': target, 'rotation': None}]
+        )
+        self.assertEqual(len(changes), 1)
+        self.assertRegex(changes[0]['id'], r'^car\.crp__data/articles/0/parts/\d+/data/data/0/position$')
+        # the transformation negates x, y and z: the stored vertex moves the other way
+        old, new = changes[0]['oldValue'], changes[0]['newValue']
+        self.assertAlmostEqual(new['x'] - old['x'], -0.1, places=5)
+        self.assertAlmostEqual(new['z'] - old['z'], -0.2, places=5)
+        self.assertAlmostEqual(new['y'] - old['y'], 0.3, places=5)
+        for got, wanted in zip(handles[0]['position'], target):
+            self.assertAlmostEqual(got, wanted, places=5)
+
+    def test_normals_are_stored_through_the_transformation(self):
+        from library.spatial_edit import apply_mesh_normals
+
+        changes, handles = apply_mesh_normals('car.crp__data', self.block, self.data, {0: [0, 0, 2]})
+        self.assertRegex(changes[0]['id'], r'/articles/0/parts/\d+/data/data/0/normal$')
+        # up in the export (z) is the CRP's y, negated by the transformation
+        self.assertEqual(changes[0]['newValue'], {'x': 0.0, 'y': -1.0, 'z': 0.0})
+        self.assertEqual(handles[0]['normal'], [0.0, 0.0, 1.0])
+
+    def test_triangles_and_their_texture_coordinates(self):
+        polygons = self.block.spatial_handles(self.data, 'polygon')
+        first = polygons[0]
+        self.assertEqual(first['part'], '0/1/0')
+        self.assertRegex(first['data_path'], r'^articles/0/parts/\d+/data$')
+        self.assertTrue(first['label'].startswith('Triangle 0 of Legs1 #0 LOD1, part '))
+        self.assertEqual(len(first['uvs']), 3)
+        for uv in first['uvs']:
+            item = self.data
+            for key in uv['path'].split('/'):
+                item = item[int(key)] if isinstance(item, list) else item[key]
+            self.assertEqual(set(item), {'u', 'v'})
+        # the corners of the export's faces
+        vertices = {h['id']: h['position'] for h in self.block.spatial_handles(self.data, 'vertex')}
+        self.assertEqual(first['corners'], [vertices[v] for v in first['vertices']])
+
+
 class TestCrpTriangleInfoRows(unittest.TestCase):
     def _choice(self, row_type: bytes):
         from types import SimpleNamespace

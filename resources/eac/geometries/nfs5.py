@@ -1,4 +1,8 @@
+import bisect
+import math
+from collections import Counter
 from os import SEEK_CUR
+from typing import Dict, List, Optional, Tuple
 
 from library.context import ReadContext, WriteContext
 from library.read_blocks import (
@@ -17,6 +21,7 @@ from library.read_blocks import (
 )
 from library.read_blocks.misc.value_validators import Eq, Or
 from library.read_blocks.strings import NullTerminatedUTF8Block
+from library.spatial_edit import MeshSpatialEditable, SpatialHandle, stored_value
 from resources.eac.archives.shpi_block import ShpiBlock
 from resources.eac.fields.misc import Point3D
 
@@ -523,6 +528,92 @@ class VertexColorInfoRow(DeclarativeCompoundBlock):
         row_type = (IntegerBlock(length=2), {'description': _ROW_TYPE_DESCRIPTION})
         level_index = (IntegerBlock(length=2), {'description': 'Level index'})
         index_stream = (IntegerBlock(length=2), {'description': _INDEX_STREAM_DESCRIPTION})
+
+
+def _crp_rotation(m: List[float]) -> List[List[float]]:
+    """The 3x3 part of a CRP `rt` transformation (16 floats, row vectors), as column vectors: x' = a[0] . p + m12"""
+    return [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]]
+
+
+def _cofactors(a: List[List[float]]) -> List[List[float]]:
+    """Cofactor matrix of a 3x3 matrix: det x inverse transpose"""
+    return [
+        [
+            a[(r + 1) % 3][(c + 1) % 3] * a[(r + 2) % 3][(c + 2) % 3]
+            - a[(r + 1) % 3][(c + 2) % 3] * a[(r + 2) % 3][(c + 1) % 3]
+            for c in range(3)
+        ]
+        for r in range(3)
+    ]
+
+
+def _unit(v: List[float]) -> List[float]:
+    length = math.sqrt(sum(x * x for x in v)) or 1
+    return [x / length for x in v]
+
+
+def crp_transform_point(m: List[float], p: List[float]) -> List[float]:
+    """A point moved by a CRP `rt` transformation (16 floats, row vectors: x' = m0 x + m4 y + m8 z + m12, as
+    `Mesh.apply_transform_matrix` takes it; every `rt` of the game files is affine)"""
+    a = _crp_rotation(m)
+    return [sum(a[r][c] * p[c] for c in range(3)) + m[12 + r] for r in range(3)]
+
+
+def crp_inverse_transform_point(m: List[float], p: List[float]) -> List[float]:
+    """The point a CRP `rt` transformation moves to `p` (`crp_transform_point` undone)"""
+    a = _crp_rotation(m)
+    cof = _cofactors(a)
+    det = sum(a[0][c] * cof[0][c] for c in range(3))
+    d = [p[r] - m[12 + r] for r in range(3)]
+    # inverse = cofactors transposed / det
+    return [sum(cof[r][c] * d[r] for r in range(3)) / det for c in range(3)]
+
+
+def crp_transform_normals(normals: List[List[float]], m: List[float]) -> List[List[float]]:
+    """Normals turned by a CRP `rt` transformation (16 floats, row vectors: x' = m0 x + m4 y + m8 z + m12, as
+    `Mesh.apply_transform_matrix` takes it): by the inverse transpose of its 3x3 part, unit length"""
+    a = _crp_rotation(m)
+    # cofactor matrix = det x inverse transpose; the determinant's sign keeps the sides
+    cof = _cofactors(a)
+    det = sum(a[0][c] * cof[0][c] for c in range(3))
+    sign = -1 if det < 0 else 1
+    return [_unit([sign * sum(cof[r][c] * n[c] for c in range(3)) for r in range(3)]) for n in normals]
+
+
+def crp_inverse_transform_normal(m: List[float], n: List[float]) -> List[float]:
+    """The unit normal `crp_transform_normals` turns into `n`: by the transpose of the 3x3 part"""
+    a = _crp_rotation(m)
+    return _unit([sum(a[r][c] * n[r] for r in range(3)) for c in range(3)])
+
+
+def crp_primitive_triangles(primitive_type: int, count: int) -> List[Tuple[int, int, int]]:
+    """Triangles (as positions of the part) of the primitives of a CRP `pr` part with `count` positions
+    (`TrianglePartData.primitive_type`): a triangle list as it is, a strip with every second triangle reversed (as
+    Direct3D draws strips; checked against the triangle lists sharing their edges), quads as the triangles 0 1 2 and
+    0 2 3 (as Porsche.exe's collision splits them, 0x4750b0). Lines (and unknown types) give none"""
+    if primitive_type == 3:
+        return [(i, i + 1, i + 2) for i in range(0, count - 2, 3)]
+    if primitive_type == 1:
+        return [(k + 1, k, k + 2) if k % 2 else (k, k + 1, k + 2) for k in range(count - 2)]
+    if primitive_type == 4:
+        return [t for i in range(0, count - 3, 4) for t in ((i, i + 1, i + 2), (i, i + 2, i + 3))]
+    return []
+
+
+def crp_stream_indices(part_data: dict, count: int, row: dict, stride: int) -> Optional[List[int]]:
+    """Index into the stream of the info row `row` (vertices: stride 16, UVs: 8, ...) of each of the `count`
+    positions of a CRP `pr` part (Porsche.exe 0x5a0bc0): the byte of the index table of the row's `index_stream`
+    (0xffff: the position itself) + the row's offset / stride. None if the part lacks that index table"""
+    base = row['offset'] // stride
+    if row['index_stream'] == 0xFFFF:
+        return [base + i for i in range(count)]
+    if row['index_stream'] >= len(part_data['index_rows']):
+        return None
+    tables = part_data['index_table'] + part_data['uv_index_table']
+    start = part_data['index_rows'][row['index_stream']]['offset']
+    if start + count > len(tables):
+        return None
+    return [x + base for x in tables[start : start + count]]
 
 
 # info row block (index in `info_rows` possible blocks) by row type: 0 `vt`, 1 `nm`, 2 `uv`, 3 `fd`
@@ -1170,7 +1261,261 @@ def determine_num_parts(ctx, **_):
 _CRP_PAGE = 0x1000
 
 
-class CrpGeometry(DeclarativeCompoundBlock):
+class _CrpMeshLayout:
+    """Where the vertices, normals and triangles of `CrpMeshSpatialEditable` are in the data, numbered as its handles:
+    the vertices of every `vt` part without damage (each animation frame and level of detail), in article and part
+    order; the triangles of every `pr` part on the vertices of its article's `vt` part of the same level, first frame
+    (as the export's meshes). Built from the parts, not their values: vertex moves leave it as it is"""
+
+    def __init__(self, block, data):
+        choice = block.field_blocks_map['parts'].child
+        kind = {
+            choice.get_choice_index_by_class_name(name): name
+            for name in ('VertexPart', 'NormalPart', 'UVPart', 'TrianglePart', 'TransformationPart', 'TextPart4')
+        }
+        info_rows = (
+            choice.possible_blocks[choice.get_choice_index_by_class_name('TrianglePart')]
+            .field_blocks_map['data']
+            .field_blocks_map['info_rows']
+            .child
+        )
+        vertex_row = info_rows.get_choice_index_by_class_name('VertexInfoRow')
+        uv_row = info_rows.get_choice_index_by_class_name('UVInfoRow')
+        # per `vt` part: (article, part, level, frame, first vertex)
+        self.vertex_parts: List[Tuple[int, int, int, int, int]] = []
+        self.starts: List[int] = []
+        self.count = 0
+        # by (article, level): the part of the first frame's vertices (index in `vertex_parts`), the `rt`, `mn` and
+        # `uv` parts (index in the article's parts)
+        self.base: Dict[Tuple[int, int], int] = {}
+        self.transforms: Dict[Tuple[int, int], int] = {}
+        self.normals: Dict[Tuple[int, int], int] = {}
+        self.uvs: Dict[Tuple[int, int], int] = {}
+        self.names: List[str] = []
+        # per triangle: (article, `pr` part, triangle of the part, vertex numbers, UV indices or None)
+        self.polygons: List[Tuple[int, int, int, List[int], Optional[List[int]]]] = []
+        # (article, level, UV index) -> triangles using it
+        self.uv_users: Counter = Counter()
+        triangle_parts = []
+        for i, article in enumerate(data['articles']):
+            parts = article['parts']
+            self.names.append(
+                next(
+                    (
+                        x['data']['data']
+                        for x in parts
+                        if kind.get(x['choice_index']) == 'TextPart4' and x['data']['identifier'] == 'emaN'
+                    ),
+                    f'article_{i}',
+                )
+            )
+            for j, part in enumerate(parts):
+                name = kind.get(part['choice_index'])
+                if name is None or name == 'TextPart4':
+                    continue
+                info = part['data']['part_info']
+                lod = info['lod']
+                if name == 'VertexPart' and info['damage'] == 0:
+                    if info['animation_index'] == 0:
+                        self.base.setdefault((i, lod), len(self.vertex_parts))
+                    self.vertex_parts.append((i, j, lod, info['animation_index'], self.count))
+                    self.starts.append(self.count)
+                    self.count += len(part['data']['data'])
+                elif name == 'TransformationPart':
+                    self.transforms.setdefault((i, lod), j)
+                elif name == 'UVPart':
+                    self.uvs.setdefault((i, lod), j)
+                elif name == 'NormalPart' and info['animation_index'] == 0 and info['damage'] == 0:
+                    self.normals.setdefault((i, lod), j)
+                elif name == 'TrianglePart':
+                    triangle_parts.append((i, j, lod, part['data']))
+        for i, j, lod, part in triangle_parts:
+            base = self.base.get((i, lod))
+            if base is None:
+                continue
+            _, vertex_part, _, _, first = self.vertex_parts[base]
+            num_vertices = len(data['articles'][i]['parts'][vertex_part]['data']['data'])
+            part_data = part['data']
+            rows = {x['choice_index']: x['data'] for x in part_data['info_rows']}
+            if vertex_row not in rows:
+                continue
+            count = part['num_data']
+            vertex_indices = crp_stream_indices(part_data, count, rows[vertex_row], 16)
+            if vertex_indices is None:
+                continue
+            uv_indices = crp_stream_indices(part_data, count, rows[uv_row], 8) if uv_row in rows else None
+            for k, triangle in enumerate(crp_primitive_triangles(part_data['primitive_type'], count)):
+                corners = [vertex_indices[c] for c in triangle]
+                # as the export: no triangles repeating a vertex (the joints of strips) or past the vertices
+                if len(set(corners)) != 3 or any(v >= num_vertices for v in corners):
+                    continue
+                uvs = [uv_indices[c] for c in triangle] if uv_indices else None
+                self.polygons.append((i, j, k, [first + v for v in corners], uvs))
+                for uv in set(uvs or []):
+                    self.uv_users[(i, lod, uv)] += 1
+
+    def vertex(self, index: int) -> Tuple[int, int, int, int, int]:
+        """(article, `vt` part, level, frame, vertex of the part) of vertex `index`"""
+        i, j, lod, frame, first = self.vertex_parts[bisect.bisect_right(self.starts, index) - 1]
+        return i, j, lod, frame, index - first
+
+
+class CrpMeshSpatialEditable(MeshSpatialEditable):
+    """The mesh of a CRP car or front-end model as its export (`CrpGeometrySerializer`, `_build_article_meshes`)
+    writes it, for the GUI's vertex and polygon editing: the `vt` vertices of every article, level of detail and
+    animation frame (not the damage offsets: a damaged copy keeps its offsets) through the article's `rt`
+    transformation of the level, axes x, z, y; the triangles of the `pr` parts (stored corner order); handle parts
+    `<article>/<level>/<frame>` (the levels and frames share vertex positions); the `mn` normals of the levels' first
+    frame (one per vertex) turned by `rt`, as the export's `vn`; the corners' `uv` items. A move is stored back through
+    the inverse transformation"""
+
+    mesh_has_normals = True
+
+    def _layout(self, read_data) -> _CrpMeshLayout:
+        # by the articles list: one layout per loaded file, its parts are never added or removed by an edit
+        cached = getattr(self, '_crp_mesh_layout', None)
+        if cached is None or cached[0] is not read_data['articles']:
+            cached = (read_data['articles'], _CrpMeshLayout(self, read_data))
+            self._crp_mesh_layout = cached
+        return cached[1]
+
+    @staticmethod
+    def _part(read_data, article: int, part: int):
+        return read_data['articles'][article]['parts'][part]['data']
+
+    def _matrix(self, read_data, layout: _CrpMeshLayout, article: int, lod: int) -> Optional[List[float]]:
+        j = layout.transforms.get((article, lod))
+        return self._part(read_data, article, j)['data'] if j is not None else None
+
+    def _vertex_position(self, read_data, layout: _CrpMeshLayout, index: int) -> List[float]:
+        i, j, lod, _, k = layout.vertex(index)
+        p = self._part(read_data, i, j)['data'][k]['position']
+        point = [p['x'], p['y'], p['z']]
+        m = self._matrix(read_data, layout, i, lod)
+        if m is not None:
+            point = crp_transform_point(m, point)
+        return [point[0], point[2], point[1]]
+
+    def _vertex_normal(self, read_data, layout: _CrpMeshLayout, index: int) -> Optional[List[float]]:
+        i, j, lod, frame, k = layout.vertex(index)
+        normal_part = layout.normals.get((i, lod))
+        if frame != 0 or normal_part is None:
+            return None
+        normals = self._part(read_data, i, normal_part)['data']
+        if len(normals) != len(self._part(read_data, i, j)['data']):
+            return None
+        n = normals[k]['normal']
+        normal = [n['x'], n['y'], n['z']]
+        m = self._matrix(read_data, layout, i, lod)
+        normal = crp_transform_normals([normal], m)[0] if m is not None else _unit(normal)
+        return [normal[0], normal[2], normal[1]]
+
+    def mesh_vertices(self, read_data) -> List[Optional[List[float]]]:
+        layout = self._layout(read_data)
+        return [self._vertex_position(read_data, layout, index) for index in range(layout.count)]
+
+    def mesh_vertex_normals(self, read_data) -> List[Optional[List[float]]]:
+        layout = self._layout(read_data)
+        return [self._vertex_normal(read_data, layout, index) for index in range(layout.count)]
+
+    def mesh_polygons(self, read_data) -> List[Optional[Dict]]:
+        return [{'vertices': vertices, 'two_sided': False} for _, _, _, vertices, _ in self._layout(read_data).polygons]
+
+    def mesh_vertex_values(self, read_data, index: int, position: List[float]) -> Dict:
+        layout = self._layout(read_data)
+        i, j, lod, _, k = layout.vertex(index)
+        point = [float(position[0]), float(position[2]), float(position[1])]
+        m = self._matrix(read_data, layout, i, lod)
+        if m is not None:
+            point = crp_inverse_transform_point(m, point)
+        position_block = (
+            self.field_blocks_map['parts']
+            .child.possible_blocks[self.field_blocks_map['parts'].child.get_choice_index_by_class_name('VertexPart')]
+            .field_blocks_map['data']
+            .child.field_blocks_map['position']
+        )
+        target = {'x': point[0], 'y': point[1], 'z': point[2]}
+        return {f'articles/{i}/parts/{j}/data/data/{k}/position': stored_value(position_block, target)}
+
+    def mesh_normal_values(self, read_data, index: int, normal: List[float]) -> Dict:
+        layout = self._layout(read_data)
+        i, _, lod, frame, k = layout.vertex(index)
+        j = layout.normals.get((i, lod))
+        if frame != 0 or j is None or k >= len(self._part(read_data, i, j)['data']):
+            return {}
+        n = [float(normal[0]), float(normal[2]), float(normal[1])]
+        m = self._matrix(read_data, layout, i, lod)
+        if m is not None:
+            n = crp_inverse_transform_normal(m, n)
+        normal_block = (
+            self.field_blocks_map['parts']
+            .child.possible_blocks[self.field_blocks_map['parts'].child.get_choice_index_by_class_name('NormalPart')]
+            .field_blocks_map['data']
+            .child.field_blocks_map['normal']
+        )
+        target = {'x': n[0], 'y': n[1], 'z': n[2]}
+        return {f'articles/{i}/parts/{j}/data/data/{k}/normal': stored_value(normal_block, target)}
+
+    def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
+        if kind != 'vertex':
+            return super().spatial_handle(read_data, kind, handle_id)
+        # one vertex, not the whole mesh: a move of every vertex reads each one back
+        layout = self._layout(read_data)
+        index = int(handle_id)
+        return self._vertex_handle(
+            read_data,
+            index,
+            self._vertex_position(read_data, layout, index),
+            {index: self._vertex_normal(read_data, layout, index)},
+        )
+
+    def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
+        i, j, _, _, k = self._layout(read_data).vertex(index)
+        return f'articles/{i}/parts/{j}/data/data/{k}'
+
+    def mesh_polygon_data_path(self, read_data, index: int) -> Optional[str]:
+        i, j, _, _, _ = self._layout(read_data).polygons[index]
+        return f'articles/{i}/parts/{j}/data'
+
+    def mesh_vertex_part(self, read_data, index: int) -> Optional[str]:
+        i, _, lod, frame, _ = self._layout(read_data).vertex(index)
+        return f'{i}/{lod}/{frame}'
+
+    def mesh_polygon_part(self, read_data, index: int) -> Optional[str]:
+        i, j, _, _, _ = self._layout(read_data).polygons[index]
+        return f'{i}/{self._part(read_data, i, j)["part_info"]["lod"]}/0'
+
+    def mesh_vertex_label(self, read_data, index: int) -> str:
+        layout = self._layout(read_data)
+        i, _, lod, frame, k = layout.vertex(index)
+        return f'Vertex {k} of {layout.names[i]} #{i} LOD{lod}' + (f' frame {frame}' if frame else '')
+
+    def mesh_polygon_label(self, read_data, index: int) -> str:
+        layout = self._layout(read_data)
+        i, j, k, _, _ = layout.polygons[index]
+        lod = self._part(read_data, i, j)['part_info']['lod']
+        return f'Triangle {k} of {layout.names[i]} #{i} LOD{lod}, part {j}'
+
+    def mesh_polygon_uvs(self, read_data, index: int) -> Optional[List[Optional[Dict]]]:
+        layout = self._layout(read_data)
+        i, j, _, _, uvs = layout.polygons[index]
+        lod = self._part(read_data, i, j)['part_info']['lod']
+        uv_part = layout.uvs.get((i, lod))
+        if uvs is None or uv_part is None:
+            return None
+        num_uvs = len(self._part(read_data, i, uv_part)['data'])
+        return [
+            {
+                'path': f'articles/{i}/parts/{uv_part}/data/data/{uv}',
+                'shared': layout.uv_users[(i, lod, uv)] > 1,
+            }
+            if uv < num_uvs
+            else None
+            for uv in uvs
+        ]
+
+
+class CrpGeometry(CrpMeshSpatialEditable, DeclarativeCompoundBlock):
     block_description = (
         'A set of 3D meshes, used for cars and tracks. Materials are parsed only partially. '
         'Contains many part blocks, '

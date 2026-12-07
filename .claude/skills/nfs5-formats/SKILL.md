@@ -1,6 +1,6 @@
 ---
 name: nfs5-formats
-description: "Use when working on NFS5 Porsche Unleashed files: the sky (`Sky/<track>.fsh` + `.txt` + `.bin`), car data (`.sim`, `.ais`, `nfs5.prt`, `nfs5.car`, career and AI files), CRP cars (mesh names, `nfs5Car` meta, damage, materials, `Nfs5CarMeshController`) and CRP tracks (parts, file layout, road network, `track_layout.json`, `articles.json`). Readers in Porsche.exe, GUI editors, the names nfs-web reads."
+description: "Use when working on NFS5 Porsche Unleashed files: the sky (`Sky/<track>.fsh` + `.txt` + `.bin`), car data (`.sim`, `.ais`, `nfs5.prt`, `nfs5.car`, career and AI files), CRP cars (mesh names, `nfs5Car` meta, damage, materials, `Nfs5CarMeshController`), the front end's 3D rooms (`FEData/Models/*.crp`), CRP vertex / triangle / normal editing and CRP tracks (parts, file layout, road network, `track_layout.json`, `articles.json`). Readers in Porsche.exe, GUI editors, the names nfs-web reads."
 ---
 
 # NFS5 Porsche Unleashed: sky, car data, CRP cars and tracks
@@ -89,6 +89,28 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   `nfs5Car`, the targets and the attribute: keep them stable, bump `NFS5_CAR_MODEL_FORMAT_VERSION` when they change.
   The race composes a page once per model from the style, the night flag and the parts' slots: a viewer switching
   them keeps the default style's pages.
+- Front-end models (`FEData/Models/*.crp`: `dealer2a`..`c`, `factory`, `garage`, `victory`, `track`, `trackwall`;
+  `is_nfs5_front_end_model`): the 3D rooms of the menus, " raC" CRPs with a `.tpg` as the cars. Porsche.exe loads them
+  through the car model code (FUN_004d1160 kind 2: R3DCar_Construct, the CRP from the front end's models folder, path
+  global 0x65b34c; cars are kind 0 from CarModel, 0x65b300), every light on (R3DCar_SetLightOn for lights 0..19), no
+  paint colours (-1), stripe package 0. Their materials have no reflection layers (`CarInt`, `CarExt`, `CarIntShd`), no
+  frames, no damage, levels 1 and 2. The export is the cars' (`nfs5Car`); of the linked files only the `.tpg` applies
+  to them (the stripe packages, the global files and `carcmn.fsh` are cars' only), no `textures/specular/`. The GUI
+  draws them with `Nfs5CarMeshController` (`setAllLightsOn`) and offers the level of detail, the detail option and the
+  glares only.
+- Editing (`CrpGeometryBlockUiComponent` in the model editor, skill `track-viewer-and-3d-export`; cars and front-end
+  models): `CrpGeometry` is a `CrpMeshSpatialEditable` (`resources/eac/geometries/nfs5.py`): the vertices of every
+  `vt` part without damage (each level and animation frame) through the article's `rt` of the level
+  (`crp_transform_point`, every `rt` of the game is affine), axes x, z, y as the export; the triangles of the `pr`
+  parts as the export's faces (`_CrpMeshLayout`, built once per loaded file); handle parts `<article>/<level>/<frame>`
+  (`meshPartFunc` of the component, the damaged copies hold none); the `mn` normals of the levels' first frame through
+  `rt` (`crp_transform_normals`; the other frames have none of their own, the export gives them the first frame's); a
+  move or normal is stored back through the inverse (`crp_inverse_transform_point` / `_normal`). Polygon handles carry
+  their corners' `uv` items (`mesh_polygon_uvs`, shared by other triangles' corners or not).
+  `CrpPolygonPropertiesComponent` (`crp-polygon-properties/`): the article and level, the material of the triangle
+  parts of the selection (a `pr` part has one: every triangle of it takes a new one; options named by
+  `nfs5MaterialTextures` of the export's extra JSON, material index -> texture), the texture coordinates of one
+  triangle in texels (V from the top). The track viewer gets the schema without the edit kinds.
 - In the CRP, the track parts `DmiS` / `TmiS` (road spline slices and sections; a slice's lanes, lane bits and widths
   as the AI reads them), `esaB` (`CrpBasePart`: flags, bounds, object tag, levels of detail) and `fd` (colours of the
   triangle corners, by the `fd` rows of the `pr` parts, `idx` = the rows' `level_index`) are parsed. The track export
@@ -104,8 +126,8 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   fields through `crp_array_part_fields`.
 - CRP `pr` parts (`TrianglePartData`): the info row blocks are picked by `row_type` (`vt`, `nm`, `uv`, `fd`, `n$`),
   not by position; one index table per index row (`index_table`, `uv_index_table`), and a row's `index_stream` picks
-  the table its indices come from, 0xffff = consecutive (`crp_stream_indices` in `serializers/geometries.py`, as
-  Porsche.exe 0x5a0bc0; 1233 parts have no index rows). `crp_primitive_triangles` turns the primitives into
+  the table its indices come from, 0xffff = consecutive (`crp_stream_indices` in `resources/eac/geometries/nfs5.py`,
+  as Porsche.exe 0x5a0bc0; 1233 parts have no index rows). `crp_primitive_triangles` turns the primitives into
   triangles: lists as they are, strips with every second triangle reversed (Direct3D order, agrees with the shared
   edges of the neighbouring lists), quads 0 1 2 + 0 2 3 (as the collision splits them); triangles repeating a vertex
   are dropped. A track's animated articles have a `vt` part per frame (`ai<n>`): its export keeps `ai0` only.

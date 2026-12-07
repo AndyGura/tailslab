@@ -1079,6 +1079,47 @@ class TestCrpGeometrySerializer(unittest.TestCase):
             self.assertIn('\no Needle1_a57_LOD1_ai0_', obj)
             self.assertIn('\no InteriorDoorInGlass_a43_LOD1_ai0_', obj)
 
+    def test_texture_of_every_material(self):
+        with tempfile.TemporaryDirectory() as out:
+            self._serialize('test/samples/356b.crp', out)
+            with open(os.path.join(out, 'geometry_extra.json')) as f:
+                textures = json.load(f)['nfs5MaterialTextures']
+            # the materials of the meshes, their pages as the MTL names them
+            self.assertEqual(textures['0'], 'page_0')
+            for name in textures.values():
+                if name is not None:
+                    self.assertTrue(os.path.isfile(os.path.join(out, 'textures', f'{name}.png')), name)
+
+    def test_front_end_models_are_no_cars(self):
+        import shutil
+        from library.utils.id import join_id, path_to_name
+        from serializers.geometries import (
+            NFS5_CAR_SPECULAR_TEXTURES,
+            NFS5_CAR_STRIPE_PACKAGES,
+            NFS5_CAR_TEXTURE_PAGES,
+            is_nfs5_front_end_model,
+        )
+
+        self.assertTrue(is_nfs5_front_end_model('C---DRIVE/NFS5/FEData/Models/dealer2a.crp__data'))
+        self.assertTrue(is_nfs5_front_end_model('/nfs5/fedata/models/garage.crp'))
+        self.assertFalse(is_nfs5_front_end_model('/nfs5/GameData/CarModel/356_1.crp__data'))
+        self.assertFalse(is_nfs5_front_end_model('/nfs5/Models/garage.crp'))
+        with tempfile.TemporaryDirectory() as root:
+            models = os.path.join(root, 'FEData', 'Models')
+            os.makedirs(models)
+            shutil.copy('test/samples/356b.crp', os.path.join(models, 'room.crp'))
+            room = join_id(path_to_name(os.path.join(models, 'room.crp')), 'data')
+            car = join_id('test/samples/356b.crp', 'data')
+            # the front end reads the room's .tpg, nothing of the car files
+            self.assertEqual(
+                [
+                    f.is_used_by(room)
+                    for f in (NFS5_CAR_TEXTURE_PAGES, NFS5_CAR_STRIPE_PACKAGES, NFS5_CAR_SPECULAR_TEXTURES)
+                ],
+                [True, False, False],
+            )
+            self.assertTrue(all(f.is_used_by(car) for f in (NFS5_CAR_TEXTURE_PAGES, NFS5_CAR_STRIPE_PACKAGES)))
+
     def test_car_model_data(self):
         from library import require_resource_as
         from library.utils.id import path_to_name
