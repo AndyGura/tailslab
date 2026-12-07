@@ -1,0 +1,11 @@
+@if (selected.length) {
+  <app-polygon-properties-panel
+    [title]="title"
+    [info]="info"
+    [texture]="texture"
+    [uvs]="uvs"
+    [uvDecimals]="uvDecimals"
+    uvHint="EAGL vertex records hold the texture coordinates (the main texture's UV set) as shares of the texture size, V from the top; a record is a corner of the triangles next to it in the strip too"
+    [disabled]="disabled"
+    (uvChange)="setUv($event.corner, $event.u, $event.v)"></app-polygon-properties-panel>
+}

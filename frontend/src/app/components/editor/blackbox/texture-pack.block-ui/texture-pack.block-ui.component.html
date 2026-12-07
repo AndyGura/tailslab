@@ -1,0 +1,45 @@
+<mat-selection-list [multiple]="false" (selectionChange)="select($event.source.selectedOptions.selected[0].value)">
+  <div class="pack-header">
+    <span class="key-label" [title]="resourceSchema?.block_description || ''">{{ title }}</span>
+    <div class="flex-spacer"></div>
+    @if (resourceSchema && !hideBlockActions) {
+      <app-block-actions
+        class="item-actions"
+        [resource]="{ id: resourceId!, name: resourceName!, data: resourceData, schema: resourceSchema }"
+        size="small"></app-block-actions>
+    }
+  </div>
+  <div class="list-label">Textures · {{ textures.length }}</div>
+  @for (texture of textures; track texture.path) {
+    <mat-list-option [value]="texture" [selected]="texture === selected">
+      <mat-icon matListItemIcon class="type-icon">{{ texture.error ? 'broken_image' : 'image' }}</mat-icon>
+      <div class="option-content">
+        <span class="key-label">{{ texture.name }}</span>
+        @if (texture.width) {
+          <span class="entry-detail">{{ texture.width }}x{{ texture.height }}</span>
+        }
+      </div>
+    </mat-list-option>
+  }
+</mat-selection-list>
+<mat-card>
+  @if (error) {
+    <p class="block-description">{{ error }}</p>
+  } @else if (texture) {
+    <app-image-viewer
+      [resourceId]="texture.id"
+      [resourceName]="texture.name"
+      [resourceData]="texture.data"
+      [resourceSchema]="texture.schema"
+      [customStats]="textureStats"
+      [hideBlockActions]="!!hideBlockActions"
+      [hideCustomActions]="true"
+      height="var(--image-viewer-height)"></app-image-viewer>
+  } @else if (loading || selected) {
+    <div class="child-loading">
+      <mat-spinner mode="indeterminate" [diameter]="40"></mat-spinner>
+    </div>
+  } @else {
+    <p class="block-description">No textures</p>
+  }
+</mat-card>

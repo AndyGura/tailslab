@@ -1,0 +1,157 @@
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  inject,
+  OnChanges,
+  OnDestroy,
+  SimpleChanges,
+  ViewChild,
+} from '@angular/core';
+import { MatSelectionList, MatListOption, MatListItemIcon } from '@angular/material/list';
+import { MatIcon } from '@angular/material/icon';
+import { MatCard } from '@angular/material/card';
+import { MatProgressSpinner } from '@angular/material/progress-spinner';
+import { debounceTime, filter, Subject, takeUntil } from 'rxjs';
+import { GuiComponent } from '../../gui.component';
+import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
+import { ImageViewerComponent } from '../../common/image-viewer/image-viewer.component';
+import { chunkTitle } from '../chunk-bundle.block-ui/chunk-bundle.block-ui.component';
+import { Resource } from '../../types';
+import { PackTextureEntry } from '../../../../services/api/api-types';
+
+// The stats the image viewer shows for a texture: its stored format and mipmaps
+export function packTextureStats(entry: PackTextureEntry): { label: string; value: string }[] {
+  return [
+    ...(entry.format ? [{ label: 'Format', value: entry.format }] : []),
+    ...(entry.mipmaps ? [{ label: 'Mipmaps', value: `${entry.mipmaps}` }] : []),
+  ];
+}
+
+/**
+ * A Black Box texture pack (TPK: NFS HP2 PS2 `Nfs6Ps2TexturePack`, NFSU / NFSU2 / NFSMW `NfsuTexturePack`) as an image
+ * archive, like SHPI: its textures on the left (`texture_pack_textures`: name, stored format, size), the selected one
+ * on the right in the image viewer as a resource of its own (its record: `PackTextureSerializer`): the image and its
+ * mipmaps (M0..Mn), its format, PNG export and import into its stored format
+ */
+@Component({
+  selector: 'app-texture-pack-block-ui',
+  templateUrl: './texture-pack.block-ui.component.html',
+  styleUrls: [
+    '../../library/archive.block-ui/archive.block-ui.component.scss',
+    './texture-pack.block-ui.component.scss',
+  ],
+  host: { class: 'full-screen-editor' },
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [
+    MatSelectionList,
+    MatListOption,
+    MatListItemIcon,
+    MatIcon,
+    MatCard,
+    MatProgressSpinner,
+    BlockActionsComponent,
+    ImageViewerComponent,
+  ],
+})
+export class TexturePackBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
+  readonly cdr = inject(ChangeDetectorRef);
+
+  @ViewChild(ImageViewerComponent) private viewer?: ImageViewerComponent;
+
+  textures: PackTextureEntry[] = [];
+  selected: PackTextureEntry | null = null;
+  // the selected texture's record, its resource
+  texture: Resource | null = null;
+  textureStats: { label: string; value: string }[] = [];
+  loading = false;
+  error: string | null = null;
+
+  private readonly destroyed$ = new Subject<void>();
+  private loadToken = 0;
+
+  constructor() {
+    super();
+    // an import changes the pack's data chunk, not the record the viewer shows
+    this.changes.change$
+      .pipe(
+        takeUntil(this.destroyed$),
+        filter(id => !!this.resourceId && id.startsWith(this.resourceId)),
+        debounceTime(150),
+      )
+      .subscribe(() => {
+        this.viewer?.reload();
+        this.load().then();
+      });
+  }
+
+  get title(): string {
+    return chunkTitle(this.resourceSchema, this.resourceData);
+  }
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
+      this.load().then();
+    }
+  }
+
+  async load() {
+    const token = ++this.loadToken;
+    const id = this.resourceId;
+    if (!id) {
+      return;
+    }
+    this.loading = true;
+    this.cdr.markForCheck();
+    try {
+      const textures = await this.mainService.api.texturePackTextures(id);
+      if (token !== this.loadToken) {
+        return;
+      }
+      this.textures = textures;
+      await this.select(textures.find(t => t.path === this.selected?.path) ?? textures[0] ?? null);
+    } catch (err) {
+      console.error('Could not list the textures', err);
+      this.textures = [];
+      await this.select(null);
+    } finally {
+      if (token === this.loadToken) {
+        this.loading = false;
+        this.cdr.markForCheck();
+      }
+    }
+  }
+
+  async select(entry: PackTextureEntry | null) {
+    this.selected = entry;
+    this.textureStats = entry ? packTextureStats(entry) : [];
+    this.error = entry?.error ?? null;
+    this.cdr.markForCheck();
+    if (!entry || entry.error || !this.resourceId || !this.resourceSchema) {
+      this.texture = null;
+      return;
+    }
+    const pack: Resource = {
+      id: this.resourceId,
+      name: this.resourceName || '',
+      data: this.resourceData,
+      schema: this.resourceSchema,
+    };
+    try {
+      const texture = await this.mainService.childResource(pack, entry.path);
+      if (this.selected === entry) {
+        this.texture = { ...texture, name: entry.name };
+      }
+    } catch (err) {
+      console.error('Could not open the texture', err);
+      this.texture = null;
+      this.error = `${err}`;
+    }
+    this.cdr.markForCheck();
+  }
+
+  ngOnDestroy(): void {
+    this.destroyed$.next();
+    this.destroyed$.complete();
+  }
+}

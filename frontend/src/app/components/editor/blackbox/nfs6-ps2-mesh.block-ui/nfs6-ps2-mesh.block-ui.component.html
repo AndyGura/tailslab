@@ -1,0 +1,14 @@
+<app-model-editor
+  [fill]="true"
+  [paths]="preview.paths$ | async"
+  [customControls]="customControls"
+  [resourceId]="resourceId"
+  [resourceName]="resourceName"
+  [resourceSchema]="resourceSchema"
+  [resourceData]="resourceData"
+  [resourceDescription]="resourceDescription"
+  [hideName]="hideName"
+  [hideBlockActions]="hideBlockActions"
+  [disabled]="disabled"
+  (onObjectLoaded)="onObjectLoaded($event)"
+  (linkedFilesChange)="preview.load(false)"></app-model-editor>

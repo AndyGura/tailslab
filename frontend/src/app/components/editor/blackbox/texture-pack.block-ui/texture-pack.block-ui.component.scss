@@ -1,0 +1,27 @@
+@use '../../../../../variables';
+
+:host {
+  --image-viewer-height: calc(#{variables.$viewport-height} * 0.8);
+}
+
+// the pack's title, as the title entry of an archive's list
+.pack-header {
+  display: flex;
+  align-items: center;
+  column-gap: 8px;
+  min-height: 48px;
+  padding: 0 16px;
+  font-size: 16px;
+
+  .key-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+}
+
+app-image-viewer {
+  display: block;
+  width: 100%;
+}
