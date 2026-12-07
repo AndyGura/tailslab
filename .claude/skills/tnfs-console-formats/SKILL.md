@@ -66,6 +66,16 @@ Related skills: `tnfs-pc-formats` (the PC files these ports derive from: ORIP, P
   `TnfsCarMeshController` for a model of a `.VSM` / `.WSM` (`blackLightBar` off; brake lights and siren controls only
   when `car_colors.json` has them). It sets every texture of an ORIP / ORIX preview to nearest filtering
   (`setupNfs1Texture`): the colour replacement matches exact texel colours.
+- GUI editing (props and cars of both discs, as the PC ORIP: skill `tnfs-pc-formats`): `OrixGeometry` is a
+  `TnfsModelSpatialEditable` (vertices and polygons, export space [x, z, y]; 1/16 m props, 1/128 m cars, the car
+  archive item's CRC footer recomputed on save). `OripPolygonPropertiesComponent` takes an ORIX (`orix`, by
+  `block_class_mro`): material, the flags the PSX reads (`two_sided`, `flip_normal`, `use_uv`, `not_in_draw_list`; no
+  `polygon_type` bit), texture coordinates on the polygon's image (`orixPolygonImages` = `orix_polygon_textures`,
+  PNG names `tnfsTyreTextureFileName`), the polygon's own image when its material has `per_polygon_textures` (its
+  `polygon_textures` item, or a new one at the end of the material's run: the materials whose run starts there or
+  after move up), else the material's `file_name`. The image names come from the export's MTL (exported names:
+  `tyr<n>` for the Japanese disc's `Tir<n>`). A Saturn model (`TnfsSaturnOrixGeometry`) has the edit modes, its
+  selected polygon shows its fields.
 - `Z<track><A|B|C>.INF` (morning / midday / evening) = `TnfsPsxHorizonInfo`: the text + footer;
   `parse_psx_horizon_settings` gives `PsxHorizonSettings` (PC INFO layout without ring type and time of day values,
   plus dithering flag, ratio of the blend and a last value = mirror flag; ring y offset / height halved by the game).

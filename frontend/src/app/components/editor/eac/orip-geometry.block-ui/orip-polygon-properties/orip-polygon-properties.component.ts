@@ -56,6 +56,92 @@ const MAPPING_FLAGS: { flag: string; label: string; description: string }[] = [
   { flag: 'alt_rasterizer', label: 'Alternative rasterizer', description: 'Another rasterizer (AL1 trestle only)' },
 ];
 
+// `mapping` flags the PSX game reads (OrixPolygon.mapping); it reads no `polygon_type` bit the panel switches: the GPU
+// primitive (`draw_type`) decides about the texture, texels of colour 0x0000 are always transparent
+const ORIX_MAPPING_FLAGS: { flag: string; label: string; description: string }[] = [
+  MAPPING_FLAGS[0],
+  MAPPING_FLAGS[1],
+  {
+    flag: 'use_uv',
+    label: 'Texture coordinates',
+    description:
+      'The polygon has UVs, in texels of its image as shown; without them the image covers the quad (0 top left, ' +
+      '1 top right, 2 bottom right, 3 bottom left). Switching them on adds UVs for its corners, mapped like that',
+  },
+  {
+    flag: 'not_in_draw_list',
+    label: 'Not in the draw list',
+    description: 'The PSX game draws it without backface culling, as a two-sided one',
+  },
+];
+
+// the material whose image the tyre materials without one get at run time (`orix_polygon_textures`)
+const ORIX_TYRE_MATERIALS = ['frntires', 'rertires'];
+const ORIX_TYRE_TEXTURE_MATERIAL = 'tire4';
+const ORIX_TYRE_TEXTURE = 'tyr4';
+const TNFS_TYRE_TEXTURE_NAME = /^t[iy]r([1-4])$/i;
+
+// Exported PNG name of a PSH image: the tyre images `Tir1`.. are `tyr1`.. (`tnfs_tyre_texture_file_name`)
+export function tnfsTyreTextureFileName(name: string): string {
+  const match = TNFS_TYRE_TEXTURE_NAME.exec(name);
+  return match ? `tyr${match[1]}` : name;
+}
+
+function bytesName(value: any): string {
+  const bytes: number[] = value?.$bytes || [];
+  const end = bytes.indexOf(0);
+  return String.fromCharCode(...(end >= 0 ? bytes.slice(0, end) : bytes));
+}
+
+/**
+ * The PSH image of each polygon of an ORIX model (TNFS PSX), as `orix_polygon_textures` (serializers/geometries.py)
+ * assigns them: a material with `per_polygon_textures` gives its `polygon_textures` items to the polygons they name,
+ * another one its `file_name` to all of its polygons, the tyre materials without an image get the one of material
+ * `tire4`. `images`: the exported image names (null: every name is found). Also the index in `polygon_textures` of
+ * each polygon with an image of its own
+ */
+export function orixPolygonImages(
+  data: any,
+  images: string[] | null,
+): { names: (string | null)[]; own: Map<number, number> } {
+  const strip = (name: string | null | undefined) => (name || '').replace(/\0+$/, '');
+  const found = (name: string) => !!name && (images === null || images.includes(tnfsTyreTextureFileName(name)));
+  const own = new Map<number, number>();
+  let tyreTexture = ORIX_TYRE_TEXTURE;
+  for (const material of data.materials) {
+    const textures = material.textures;
+    if (textures.per_polygon_textures) {
+      for (
+        let k = textures.first_polygon_texture;
+        k < textures.first_polygon_texture + textures.num_polygon_textures;
+        k++
+      ) {
+        const entry = data.polygon_textures[k];
+        if (entry) {
+          own.set(entry.polygon_index, k);
+        }
+      }
+    } else if (bytesName(material.name) === ORIX_TYRE_TEXTURE_MATERIAL && strip(material.file_name)) {
+      tyreTexture = strip(material.file_name);
+    }
+  }
+  const names = data.polygons.map((polygon: any, i: number) => {
+    const material = data.materials[polygon.material_index];
+    let name = strip(
+      own.has(i)
+        ? data.polygon_textures[own.get(i)!].file_name
+        : material.textures.per_polygon_textures
+          ? null
+          : material.file_name,
+    );
+    if (!found(name) && ORIX_TYRE_MATERIALS.includes(bytesName(material.name))) {
+      name = tyreTexture;
+    }
+    return found(name) ? name : null;
+  });
+  return { names, own };
+}
+
 // where the game maps the corners of a polygon without UVs: the corners of the bitmap, as shares of its size
 const CORNER_UVS: [number, number][] = [
   [0, 0],
@@ -67,10 +153,11 @@ const CORNER_UVS: [number, number][] = [
 type TextureImage = { url: string; width: number; height: number };
 
 /**
- * Properties of the selected polygons of an ORIP model (TNFS PC cars and props), the model editor's selection panel:
- * material, the drawing bits of `polygon_type`, the `mapping` flags, texture coordinates on the bitmap (corners dragged
- * on it or typed), the fields of their material. Several polygons are edited at once (one change), a value they do
- * not share shows as mixed
+ * Properties of the selected polygons of a TNFS model, the model editor's selection panel: material, the drawing bits
+ * of `polygon_type`, the `mapping` flags, texture coordinates on the bitmap (corners dragged on it or typed), the fields
+ * of their material. Several polygons are edited at once (one change), a value they do not share shows as mixed.
+ * ORIP (PC cars and props): the bitmap and colour of the material. ORIX (PSX and Skyline Memorial cars and props): the
+ * flags the PSX game reads, the polygon's own PSH image (`polygon_textures`) or its material's
  */
 @Component({
   selector: 'app-orip-polygon-properties',
@@ -91,8 +178,6 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
   @Input() textureNames: string[] = [];
   @Input() disabled?: boolean;
 
-  readonly typeBits = TYPE_BITS;
-  readonly mappingFlags = MAPPING_FLAGS;
   texture: TextureImage | null = null;
   // the corner being dragged on the bitmap and where it is
   dragCorner: number | null = null;
@@ -124,6 +209,19 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
     this.destroyed$.complete();
   }
 
+  // a PSX model (OrixGeometry), else an ORIP
+  get orix(): boolean {
+    return !!this.resourceSchema?.block_class_mro?.startsWith('OrixGeometry');
+  }
+
+  get typeBits(): typeof TYPE_BITS {
+    return this.orix ? [] : TYPE_BITS;
+  }
+
+  get mappingFlags(): typeof MAPPING_FLAGS {
+    return this.orix ? ORIX_MAPPING_FLAGS : MAPPING_FLAGS;
+  }
+
   get indices(): number[] {
     return this.polygons.map(p => +p.id).filter(i => !!this.data?.polygons?.[i]);
   }
@@ -151,11 +249,11 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
     return this.common(p => p.material_index);
   }
 
-  get materials(): { index: number; label: string; color: string }[] {
+  get materials(): { index: number; label: string; color: string | null }[] {
     return (this.data?.materials || []).map((m: any, index: number) => ({
       index,
-      label: [m.file_name || 'no bitmap', this.materialName(m)].filter(x => !!x).join(' · '),
-      color: this.hex(m.color),
+      label: [this.materialImageLabel(m), this.materialName(m)].filter(x => !!x).join(' · '),
+      color: this.orix ? null : this.hex(m.color),
     }));
   }
 
@@ -192,9 +290,25 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
     };
   }
 
-  get textureOptions(): string[] {
-    const current = this.material?.data.file_name;
-    return current && !this.textureNames.includes(current) ? [current, ...this.textureNames] : this.textureNames;
+  // the image names of the selects: the exported ones and a current one the export lacks
+  imageOptions(current: string | null | undefined): string[] {
+    return current && !this.textureNames.includes(this.exportedName(current))
+      ? [current, ...this.textureNames]
+      : this.textureNames;
+  }
+
+  imageSelected(option: string, current: string | null | undefined): boolean {
+    return !!current && this.exportedName(option) === this.exportedName(current);
+  }
+
+  // ORIX: the own images of the selected polygons, when all of their materials give each polygon its own (null: they
+  // differ, '' none)
+  get ownImage(): { value: string | null } | null {
+    if (!this.orix || !this.indices.every(i => this.materialOf(i)?.textures?.per_polygon_textures)) {
+      return null;
+    }
+    const own = this.orixImages().own;
+    return { value: this.common((_, i) => (own.has(i) ? this.data.polygon_textures[own.get(i)!].file_name : '')) };
   }
 
   // texture coordinates of the one selected polygon, in texels of its bitmap: its own (`use_uv`) or where the game maps
@@ -272,12 +386,13 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
     const changes: ChangeEntry[] = [];
     let uvCount = this.data.vertex_uvs.length;
     let vmapCount = this.data.vmap.length;
+    const urls = this.textureUrls();
     for (const i of this.indices) {
       const polygon = this.polygon(i);
       if (polygon.mapping.use_uv) {
         continue;
       }
-      const size = this.textureSize(polygon.material_index);
+      const size = this.textureSize(urls[i]);
       const corners = CORNER_UVS.slice(0, polygon.polygon_type & 7);
       changes.push(this.set(`polygons/${i}/offset_2d`, polygon.offset_2d, vmapCount));
       corners.forEach(([u, v], k) => {
@@ -310,6 +425,40 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
     if (material && material.data[field] !== value) {
       this.apply([this.set(`materials/${material.index}/${field}`, material.data[field], value)]);
     }
+  }
+
+  // ORIX: the polygons' own images, a polygon without one gets an item at the end of its material's `polygon_textures`
+  setOwnImage(name: string) {
+    const own = this.orixImages().own;
+    const materials = this.data.materials;
+    const firsts: number[] = materials.map((m: any) => m.textures.first_polygon_texture);
+    const counts: number[] = materials.map((m: any) => m.textures.num_polygon_textures);
+    const changes: ChangeEntry[] = [];
+    for (const i of this.indices) {
+      if (own.has(i)) {
+        const k = own.get(i)!;
+        changes.push(this.set(`polygon_textures/${k}/file_name`, this.data.polygon_textures[k].file_name, name));
+        continue;
+      }
+      const m = this.polygon(i).material_index;
+      const index = firsts[m] + counts[m];
+      changes.push(this.insert('polygon_textures', index, { polygon_index: i, file_name: name }));
+      counts[m]++;
+      // the items of the materials after it move up
+      firsts.forEach((first, other) => {
+        if (other !== m && first >= index) {
+          firsts[other]++;
+        }
+      });
+    }
+    materials.forEach((material: any, m: number) => {
+      const textures = material.textures;
+      changes.push(
+        this.set(`materials/${m}/textures/first_polygon_texture`, textures.first_polygon_texture, firsts[m]),
+        this.set(`materials/${m}/textures/num_polygon_textures`, textures.num_polygon_textures, counts[m]),
+      );
+    });
+    this.apply(changes.filter(c => c.op !== 'set' || c.oldValue !== c.newValue));
   }
 
   setMaterialColor(raw: string) {
@@ -359,9 +508,18 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
   }
 
   materialName(material: any): string {
-    const bytes: number[] = material?.name?.$bytes || [];
-    const end = bytes.indexOf(0);
-    return String.fromCharCode(...(end >= 0 ? bytes.slice(0, end) : bytes));
+    return bytesName(material?.name);
+  }
+
+  private materialImageLabel(material: any): string {
+    if (this.orix && material.textures?.per_polygon_textures) {
+      return 'own images';
+    }
+    return material.file_name || (this.orix ? 'no image' : 'no bitmap');
+  }
+
+  private materialOf(i: number): any {
+    return this.data.materials[this.polygon(i).material_index];
   }
 
   private shape(polygon: any): string {
@@ -377,26 +535,40 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
     }).length;
   }
 
-  private textureUrlOf(materialIndex: number): string | null {
-    const name = this.data?.materials?.[materialIndex]?.file_name;
-    return name && this.texturesPath ? `${this.texturesPath}/${name}.png` : null;
+  private exportedName(name: string): string {
+    return this.orix ? tnfsTyreTextureFileName(name) : name;
   }
 
-  // texels of the bitmap of a material, 1 x 1 when unknown
-  private textureSize(materialIndex: number): [number, number] {
-    const url = this.textureUrlOf(materialIndex);
+  private orixImages(): { names: (string | null)[]; own: Map<number, number> } {
+    return orixPolygonImages(this.data, this.textureNames.length ? this.textureNames : null);
+  }
+
+  // The bitmap the texture coordinates of each polygon are texels of: its material's (ORIP), its own or its
+  // material's image (ORIX)
+  private textureUrls(): (string | null)[] {
+    const names: (string | null)[] = this.orix
+      ? this.orixImages().names
+      : this.data.polygons.map((p: any) => this.data.materials[p.material_index]?.file_name || null);
+    return names.map(name =>
+      name && this.texturesPath ? `${this.texturesPath}/${this.exportedName(name)}.png` : null,
+    );
+  }
+
+  // texels of a bitmap, 1 x 1 when unknown
+  private textureSize(url: string | null): [number, number] {
     const size = url ? this.textureSizes.get(url) : undefined;
     return Array.isArray(size) ? size : [1, 1];
   }
 
-  // The sizes of the materials' bitmaps (loaded once), the bitmap of the one selected polygon's material
+  // The sizes of the selected polygons' bitmaps (loaded once), the bitmap of the one selected polygon
   private updateTexture() {
     if (this.texturesPath !== this.loadedTexturesPath) {
       this.textureSizes.clear();
       this.loadedTexturesPath = this.texturesPath;
     }
-    (this.data?.materials || []).forEach((_: any, i: number) => {
-      const url = this.textureUrlOf(i);
+    const urls = this.data?.polygons ? this.textureUrls() : [];
+    this.indices.forEach(i => {
+      const url = urls[i];
       if (!url || this.textureSizes.has(url)) {
         return;
       }
@@ -411,8 +583,9 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
       image.src = url;
     });
     const single = this.single;
-    const polygon = single !== null ? this.polygon(single) : null;
-    const url = polygon && polygon.polygon_type & 0x80 ? this.textureUrlOf(polygon.material_index) : null;
+    // an ORIP polygon without the textured bit is filled with its material's colour
+    const textured = single !== null && (this.orix || this.polygon(single).polygon_type & 0x80);
+    const url = textured ? urls[single] : null;
     const size = url ? this.textureSizes.get(url) : undefined;
     this.texture = url && Array.isArray(size) ? { url, width: size[0], height: size[1] } : null;
   }

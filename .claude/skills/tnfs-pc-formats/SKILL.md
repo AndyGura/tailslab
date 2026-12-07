@@ -157,7 +157,8 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
   the game draws them, but the line polygon of TR6's mine (not exported); textured polygons without a bitmap of the
   FSH (WARIOR, LDIABLO low-poly) come back one-colour, drawn the same.
 - GUI editing of ORIP models (CFM cars, FAM props; `OripGeometryBlockUiComponent` in the model editor, skill
-  `track-viewer-and-3d-export`): `OripGeometry` is a `MeshSpatialEditable` (export space [x, z, y] as the OBJ; vertex
+  `track-viewer-and-3d-export`): `OripGeometry` is a `MeshSpatialEditable` (`TnfsModelSpatialEditable`, shared with
+  the console ORIX models, skill `tnfs-console-formats`; export space [x, z, y] as the OBJ; vertex
   handles are the shape vertices, not the morph delta vectors; polygon handles in the drawn order, reversed from the
   second corner with `flip_normal` and not `two_sided`, lines left out); a vertex move is stored in the model's fixed
   point (1/128 m cars, 1/16 m props), polygons sharing the vertex move with it. `OripPolygonPropertiesComponent`

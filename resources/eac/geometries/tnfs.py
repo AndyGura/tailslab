@@ -267,22 +267,14 @@ class NamedIndex(DeclarativeCompoundBlock):
         return super().write(data, ctx, name)
 
 
-# TODO check additional info in http://3dodev.com/documentation/file_formats/games/nfs
-class OripGeometry(DeclarativeCompoundBlock, MeshSpatialEditable):
-    block_description = (
-        'Geometry block for 3D model with few materials: TNFS car models (CFM) and track '
-        'props (FAM). Exported to OBJ + MTL, and imported from them: the polygons, labels and partitions of the OBJ '
-        'replace the geometry, the rest (material names and colours, morphs, fx points) follows the replaced '
-        'model and the wheel quads'
-    )
-    serializer = 'OripGeometrySerializer'
+class TnfsModelSpatialEditable(MeshSpatialEditable):
+    """Spatial edits (library/spatial_edit.py) of a TNFS model, ORIP or ORIX: vertices and polygons. Export space =
+    the model's axes with y and z swapped, as `OripGeometrySerializer` and its subclasses write the OBJ: [x, z, y].
+    Listed before the block class in the bases: its `schema` adds the edit kinds to the block's"""
 
     @property
     def schema(self) -> Dict:
         return {**super().schema, 'spatial_edit': self.mesh_spatial_edit_kinds}
-
-    # Spatial edits of the model (library/spatial_edit.py). Export space = ORIP axes with y and z swapped, as
-    # `OripGeometrySerializer` writes the OBJ: [x, z, y]
 
     @staticmethod
     def _shape_vertex_count(read_data) -> int:
@@ -330,6 +322,17 @@ class OripGeometry(DeclarativeCompoundBlock, MeshSpatialEditable):
         kind = {3: 'triangle', 4: 'quad'}.get(polygon['polygon_type'] & 7, 'polygon')
         labels = [x['name'] for x in read_data['labels'] if x['index'] == index]
         return f'Polygon {index} ({kind}{"".join(f", {label}" for label in labels)})'
+
+
+# TODO check additional info in http://3dodev.com/documentation/file_formats/games/nfs
+class OripGeometry(TnfsModelSpatialEditable, DeclarativeCompoundBlock):
+    block_description = (
+        'Geometry block for 3D model with few materials: TNFS car models (CFM) and track '
+        'props (FAM). Exported to OBJ + MTL, and imported from them: the polygons, labels and partitions of the OBJ '
+        'replace the geometry, the rest (material names and colours, morphs, fx points) follows the replaced '
+        'model and the wheel quads'
+    )
+    serializer = 'OripGeometrySerializer'
 
     class Fields(DeclarativeCompoundBlock.Fields):
         resource_id = (UTF8Block(value_validator=Eq('ORIP'), length=4), {'description': 'Resource ID'})
@@ -756,7 +759,7 @@ class OrixMaterial(DeclarativeCompoundBlock):
         )
 
 
-class OrixGeometry(PsxItemCrcFooterMixin, DeclarativeCompoundBlock):
+class OrixGeometry(PsxItemCrcFooterMixin, TnfsModelSpatialEditable, DeclarativeCompoundBlock):
     block_description = (
         'Geometry block of the PSX TNFS: car models (`<car>.por` / `<car>l.por` of the car '
         'archives `.VSM` / `.WSM`) and track props (`Z<track>_POR.FAM`). The PSX counterpart of ORIP: the same '

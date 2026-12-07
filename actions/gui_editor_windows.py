@@ -289,6 +289,8 @@ def run_gui_editor(file_path=None, dev_server_url=None):
     window.expose(set_window_title, *bridge.get_exposed_functions())
 
     try:
+        # Developer tools in dev mode open on demand only (right click -> Inspect).
+        webview.settings['OPEN_DEVTOOLS_IN_DEBUG'] = False
         webview.start(debug=dev_mode)
     finally:
         if httpd is not None:

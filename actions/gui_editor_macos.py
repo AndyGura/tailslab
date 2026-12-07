@@ -511,7 +511,8 @@ def run_gui_editor(file_path=None, dev_server_url=None):
     try:
         # ``debug=True`` enables the native web view's developer tools (right
         # click -> Inspect Element), which is what makes frontend debugging
-        # possible inside the standalone window.
+        # possible inside the standalone window. They open on demand only.
+        webview.settings['OPEN_DEVTOOLS_IN_DEBUG'] = False
         webview.start(debug=dev_mode)
     finally:
         if httpd is not None:

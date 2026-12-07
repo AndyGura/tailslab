@@ -57,7 +57,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   a polygon in the meshes holding all of its corners (matched when the model loads, cached by vertex id until the
   next load; a handle found in no mesh is shown).
   The selected polygons' properties are the host's (`customSelectionProperties`, content `[editorSelection]`; ORIP:
-  `OripPolygonPropertiesComponent`, skill `tnfs-pc-formats`), else the selected handle's fields.
+  `OripPolygonPropertiesComponent`, skills `tnfs-pc-formats` and, for the PSX ORIX, `tnfs-console-formats`), else
+  the selected handle's fields.
 
 ## Linked files panel (`common/linked-files/`)
 

@@ -81,8 +81,9 @@ export async function addPsxGouraudColors(obj: Object3D, extraPath: string): Pro
   });
 }
 
-// TNFS models (ORIP: PC cars and props; ORIX: PSX, Skyline Memorial, Saturn) in the model editor: ORIP models are
-// edited there (vertices, polygons and their properties)
+// TNFS models (ORIP: PC cars and props; ORIX: PSX, Skyline Memorial, Saturn) in the model editor: their vertices and
+// polygons are edited there, the polygons' properties in `OripPolygonPropertiesComponent` (ORIP and PSX ORIX; the
+// selected polygon of a Saturn model shows its fields)
 @Component({
   selector: 'app-orip-geometry-block-ui',
   templateUrl: './orip-geometry.block-ui.component.html',
@@ -104,9 +105,10 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements AfterV
   private tyresTimer: number | undefined = undefined;
   destroyed$: Subject<void> = new Subject<void>();
 
-  // an ORIP's polygons have the properties panel (ORIX models have no edit modes)
-  get isOrip(): boolean {
-    return !!this.resourceSchema?.block_class_mro?.startsWith('OripGeometry');
+  // the polygons of an ORIP and of a PSX ORIX have the properties panel
+  get hasPolygonProperties(): boolean {
+    const mro = this.resourceSchema?.block_class_mro;
+    return !!mro && (mro.startsWith('OripGeometry') || mro.startsWith('OrixGeometry'));
   }
 
   ngAfterViewInit(): void {

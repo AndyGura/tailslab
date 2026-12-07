@@ -33,8 +33,8 @@ How to work on an item:
 
 - [ ] `OripGeometryBlockUiComponent` (`eac/orip-geometry.block-ui`)
   - [x] TNFS PC: ORIP props of `SIMDATA/ETRACKFM/*.FAM` — `./test.sh tnfs prop`
-  - [ ] TNFS PlayStation: ORIX props of `Z<track>_POR.FAM` — `./test.sh tnfs_psx prop`
-  - [ ] Over Drivin' Skyline Memorial: ORIX props of `Z<track>_POR.FAM` — `./test.sh skyline prop`
+  - [x] TNFS PlayStation: ORIX props of `Z<track>_POR.FAM` — `./test.sh tnfs_psx prop`
+  - [x] Over Drivin' Skyline Memorial: ORIX props of `Z<track>_POR.FAM` — `./test.sh skyline prop`
 - [ ] `GeoGeometryBlockUiComponent` (`eac/geo-geometry.block-ui`)
   - [ ] NFS2: track objects among the car models (`LOG.GEO`, `BOX.GEO`, `CRAT.GEO`...) — `./test.sh nfs2 prop`
 - [ ] `FceGeometryBlockUiComponent` (`eac/fce-geometry.block-ui`)

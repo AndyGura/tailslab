@@ -267,7 +267,8 @@ registry.
   `two_sided`; the GUI picks them by their faces and moves their vertices, sent as `vertex` moves). The block writes
   `mesh_vertices(data)` (export space position per vertex index, None for a morph delta or other non-vertex),
   `mesh_polygons(data)` (`{'vertices', 'two_sided'}` or None for a line) and `mesh_vertex_values(data, index,
-  position)` (the data values, through `stored_value`), optionally the data paths and labels. Example: `OripGeometry`.
+  position)` (the data values, through `stored_value`), optionally the data paths and labels. Example:
+  `TnfsModelSpatialEditable` (`OripGeometry`, `OrixGeometry`).
 - `serializers/common/chunk_export.py`: a track serializer may add `serialize_chunks(data, path, id, block, chunks)`
   (via `export_chunks`: per-chunk fingerprints of the data a chunk's files are made of, `chunks_state.json` in the
   output folder). The track viewer then asks for the chunks it loads only and, after any change, reloads the loaded
