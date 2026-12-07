@@ -16,13 +16,15 @@ const MIN_SIDEBAR_WIDTH = 200;
 const MAX_SIDEBAR_WIDTH = 640;
 
 /**
- * The layout of a 3D editor, as Blender's: a header (the "3D" / "Data" tabs, the editor's tools, the sidebar and
- * maximize toggles), the viewport filling the rest, a sidebar on the right (resizable, its width and whether it is open
- * kept for the next editor), a status bar. "Data" shows the block's fields instead (`hasData`). With `fill` it fills its
- * parent's height (an editor taking a whole editor area: `full-screen-editor` hosts), else it has a fixed height with
- * the page scrolling under it. Maximized it covers the window under the app toolbar, archive lists included. The
- * editor projects its parts: `[shellHeader]`, `[shellHeaderEnd]`, `[shellViewport]`, `[shellSidebar]`, `[shellStatus]`,
- * `[shellData]`; the 3D parts stay in the DOM while "Data" is shown (the viewport keeps its canvas)
+ * The layout of a 3D editor, as Blender's: a header for the block (the "3D" / "Data" tabs, its actions: import, export,
+ * custom actions, and maximize), under it in the 3D view a header for the view (the editing tools on the left, the
+ * view options and the sidebar toggle on the right), the viewport filling the rest, a sidebar on the right (resizable,
+ * its width and whether it is open kept for the next editor), a status bar. "Data" shows the block's fields instead
+ * (`hasData`). With `fill` it fills its parent's height (an editor taking a whole editor area: `full-screen-editor`
+ * hosts), else it has a fixed height with the page scrolling under it. Maximized it covers the window under the app
+ * toolbar, archive lists included. The editor projects its parts: `[shellActions]`, `[shellHeader]`, `[shellHeaderEnd]`,
+ * `[shellViewport]`, `[shellSidebar]`, `[shellStatus]`, `[shellData]`; the 3D parts stay in the DOM while "Data" is
+ * shown (the viewport keeps its canvas)
  */
 @Component({
   selector: 'app-editor-3d-shell',

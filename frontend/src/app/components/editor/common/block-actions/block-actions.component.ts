@@ -30,7 +30,6 @@ import { MatMenuTrigger, MatMenu, MatMenuItem } from '@angular/material/menu';
   styleUrls: ['./block-actions.component.scss'],
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [MatIconButton, MatTooltip, MatIcon, MatProgressSpinner, MatMenuTrigger, MatMenu, MatMenuItem],
-  host: { '[class.dark]': 'dark' },
 })
 export class BlockActionsComponent {
   @Input()
@@ -50,9 +49,9 @@ export class BlockActionsComponent {
   @Input()
   public importFallback = false;
 
-  // light icons, on a dark toolbar (the 3D editors)
+  // text buttons "Import", "Export", "Actions" for a dark toolbar (the 3D editors), else icon buttons
   @Input()
-  public dark = false;
+  public labelled = false;
 
   // the import changes nothing (a read-only view)
   @Input()
@@ -61,6 +60,18 @@ export class BlockActionsComponent {
   public isSerializing = false;
   public isDeserializing = false;
   public isCustomActionRunning = false;
+
+  get importTitle(): string {
+    return 'Deserialize from ' + (this.resource?.schema?.serialization?.file_type || 'common format');
+  }
+
+  get exportTitle(): string {
+    return 'Serialize to ' + (this.resource?.schema?.serialization?.file_type || 'common format');
+  }
+
+  get importDisabled(): boolean {
+    return this.isDeserializing || (!!this.disabled && !!this.resource?.schema?.serialization?.reversible);
+  }
 
   get customActions(): CustomAction[] {
     return (this.resource?.schema?.custom_actions || []).filter(
@@ -156,6 +167,15 @@ export class BlockActionsComponent {
     } finally {
       this.isDeserializing = false;
       this.cdr.markForCheck();
+    }
+  }
+
+  // The import, or for a block without one the message that it is not implemented
+  import() {
+    if (this.resource?.schema?.serialization?.reversible) {
+      this.deserialize().then();
+    } else {
+      this.showImportNotImplemented();
     }
   }
 

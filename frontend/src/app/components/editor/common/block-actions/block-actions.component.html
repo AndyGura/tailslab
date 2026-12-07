@@ -1,47 +1,85 @@
 @if (resource?.schema?.serialization) {
   @if (resource?.schema?.serialization?.reversible || importFallback) {
+    @if (labelled) {
+      <button class="labelledButton" [matTooltip]="importTitle" [disabled]="importDisabled" (click)="import()">
+        @if (!isDeserializing) {
+          <mat-icon>upload</mat-icon>
+        } @else {
+          <mat-spinner mode="indeterminate" diameter="16"></mat-spinner>
+        }
+        <span>Import</span>
+      </button>
+    } @else {
+      <button
+        mat-icon-button
+        [matTooltip]="importTitle"
+        [attr.aria-label]="importTitle"
+        [class.mat-icon-button-sm-32]="size === 'small'"
+        [disabled]="importDisabled"
+        (click)="import()">
+        @if (!isDeserializing) {
+          <mat-icon fontIcon="upload"></mat-icon>
+        } @else {
+          <mat-spinner mode="indeterminate" diameter="24" color="accent"></mat-spinner>
+        }
+      </button>
+    }
+  }
+  @if (labelled) {
+    <button class="labelledButton" [matTooltip]="exportTitle" [disabled]="isSerializing" (click)="serialize()">
+      @if (!isSerializing) {
+        <mat-icon>download</mat-icon>
+      } @else {
+        <mat-spinner mode="indeterminate" diameter="16"></mat-spinner>
+      }
+      <span>Export</span>
+    </button>
+  } @else {
     <button
       mat-icon-button
-      [matTooltip]="'Deserialize from ' + (resource?.schema?.serialization?.file_type || 'common format')"
-      [attr.aria-label]="'Deserialize from ' + (resource?.schema?.serialization?.file_type || 'common format')"
+      [matTooltip]="exportTitle"
+      [attr.aria-label]="exportTitle"
       [class.mat-icon-button-sm-32]="size === 'small'"
-      [disabled]="isDeserializing || (!!disabled && !!resource?.schema?.serialization?.reversible)"
-      (click)="resource?.schema?.serialization?.reversible ? deserialize() : showImportNotImplemented()">
-      @if (!isDeserializing) {
-        <mat-icon fontIcon="upload"></mat-icon>
+      [disabled]="isSerializing"
+      (click)="serialize()">
+      @if (!isSerializing) {
+        <mat-icon fontIcon="download"></mat-icon>
       } @else {
         <mat-spinner mode="indeterminate" diameter="24" color="accent"></mat-spinner>
       }
     </button>
   }
-  <button
-    mat-icon-button
-    [matTooltip]="'Serialize to ' + (resource?.schema?.serialization?.file_type || 'common format')"
-    [attr.aria-label]="'Serialize to ' + (resource?.schema?.serialization?.file_type || 'common format')"
-    [class.mat-icon-button-sm-32]="size === 'small'"
-    [disabled]="isSerializing"
-    (click)="serialize()">
-    @if (!isSerializing) {
-      <mat-icon fontIcon="download"></mat-icon>
-    } @else {
-      <mat-spinner mode="indeterminate" diameter="24" color="accent"></mat-spinner>
-    }
-  </button>
 }
 @if (!hideCustomActions && customActions.length > 0) {
-  <button
-    mat-icon-button
-    [matMenuTriggerFor]="customActionsMenu"
-    matTooltip="Run custom action"
-    aria-label="Run custom action"
-    [disabled]="isCustomActionRunning"
-    [class.mat-icon-button-sm-32]="size === 'small'">
-    @if (!isCustomActionRunning) {
-      <mat-icon fontIcon="bolt"></mat-icon>
-    } @else {
-      <mat-spinner mode="indeterminate" diameter="24" color="accent"></mat-spinner>
-    }
-  </button>
+  @if (labelled) {
+    <button
+      class="labelledButton"
+      [matMenuTriggerFor]="customActionsMenu"
+      matTooltip="Run custom action"
+      [disabled]="isCustomActionRunning">
+      @if (!isCustomActionRunning) {
+        <mat-icon>bolt</mat-icon>
+      } @else {
+        <mat-spinner mode="indeterminate" diameter="16"></mat-spinner>
+      }
+      <span>Actions</span>
+      <mat-icon class="dropDown">arrow_drop_down</mat-icon>
+    </button>
+  } @else {
+    <button
+      mat-icon-button
+      [matMenuTriggerFor]="customActionsMenu"
+      matTooltip="Run custom action"
+      aria-label="Run custom action"
+      [disabled]="isCustomActionRunning"
+      [class.mat-icon-button-sm-32]="size === 'small'">
+      @if (!isCustomActionRunning) {
+        <mat-icon fontIcon="bolt"></mat-icon>
+      } @else {
+        <mat-spinner mode="indeterminate" diameter="24" color="accent"></mat-spinner>
+      }
+    </button>
+  }
 }
 
 <mat-menu #customActionsMenu="matMenu">

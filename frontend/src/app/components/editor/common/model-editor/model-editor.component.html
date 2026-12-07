@@ -1,4 +1,13 @@
 <app-editor-3d-shell [fill]="fill" [hasData]="hasData" [view]="view" (viewChange)="setView($event)">
+  <ng-container shellActions>
+    @if (blockResource && !hideBlockActions) {
+      <app-block-actions
+        [labelled]="true"
+        [importFallback]="true"
+        [disabled]="disabled"
+        [resource]="blockResource"></app-block-actions>
+    }
+  </ng-container>
   <ng-container shellHeader>
     @if (spatialKinds.length) {
       <app-spatial-edit-toolbar
@@ -24,15 +33,6 @@
       [viewModeController]="viewModeController"
       [currentViewMode]="viewMode"
       (viewModeChanged)="setViewMode($event)"></app-view-mode-toolbar>
-    @if (blockResource && !hideBlockActions) {
-      <app-block-actions
-        class="blockActions"
-        size="small"
-        [dark]="true"
-        [importFallback]="true"
-        [disabled]="disabled"
-        [resource]="blockResource"></app-block-actions>
-    }
   </ng-container>
 
   <div shellViewport class="viewport" #previewCanvasContainer>
@@ -233,7 +233,7 @@
       [resourceData]="resourceData"
       [resourceDescription]="resourceDescription"
       [hideName]="hideName"
-      [hideBlockActions]="hideBlockActions"
+      [hideBlockActions]="true"
       [disabled]="disabled"></app-compound-block-ui>
   }
 </app-editor-3d-shell>

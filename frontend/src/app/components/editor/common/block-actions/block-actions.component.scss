@@ -1,13 +1,22 @@
+@use '../model-editor/editor-3d';
+
 :host {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
 }
 
-// on a dark toolbar (the 3D editors' headers)
-:host(.dark) {
-  align-items: center;
-  --mat-icon-button-icon-color: #e6e6e6;
-  --mat-icon-button-disabled-icon-color: rgba(230, 230, 230, 0.38);
-  --mat-icon-button-state-layer-color: #ffffff;
-  --mat-icon-button-ripple-color: rgba(255, 255, 255, 0.12);
+// "Import", "Export", "Actions" (the 3D editors' header)
+.labelledButton {
+  @include editor-3d.button;
+  color: editor-3d.$text;
+
+  mat-spinner {
+    margin: 1px;
+    --mat-progress-spinner-active-indicator-color: #{editor-3d.$text};
+  }
+
+  .dropDown {
+    margin-left: -4px;
+  }
 }

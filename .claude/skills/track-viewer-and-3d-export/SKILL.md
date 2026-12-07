@@ -34,9 +34,10 @@ viewer adapter for a new format), the game skills for what each export writes.
 ## Model editor (`common/model-editor/`)
 
 - `ModelEditorComponent` (`app-model-editor`) shows a model the block's serializer exports as OBJ + MTL, in
-  `Editor3dShellComponent` (`app-editor-3d-shell`, a layout any 3D editor can use): a header (tabs "3D" / "Data", the
-  edit toolbar, shading modes, the block's import / export / custom actions, sidebar toggle N, maximize: over the whole
-  window, archive lists included), the
+  `Editor3dShellComponent` (`app-editor-3d-shell`, a layout any 3D editor can use): a header for the block (tabs "3D" /
+  "Data", its import / export / custom actions, maximize: over the whole window, archive lists included), in the 3D
+  view a header for the view (the edit toolbar on the left; frame all, shading modes and the sidebar toggle N on the
+  right), the
   viewport, a resizable sidebar on the right (sections "Linked files", "Scene" = the outliner, "Selection", the
   format's preview controls `customControls`), a status bar (key hints, selection count). "Data" shows the block's fields
   (`CompoundBlockUiComponent`). With `fill` it fills its host, a `full-screen-editor` host (also inside an archive
@@ -73,8 +74,8 @@ viewer adapter for a new format), the game skills for what each export writes.
 ## Track viewer (`TrackMapBlockUiComponent`)
 
 - Import / export in every 3D view: `BlockActionsComponent` (`app-block-actions`, the buttons of the generic fields)
-  with `dark` and `importFallback`, in the model editor's header (also of the components given the block in the fixed
-  height layout, whose fields below then have no buttons) and over the track viewer's viewport (top right, above
+  with `labelled` (text buttons "Import", "Export", "Actions") and `importFallback`, in the model editor's block
+  header (also of the components given the block in the fixed height layout, whose fields below then have no buttons) and over the track viewer's viewport (top right, above
   the LOD / race object switches). Every 3D serializer has a GUI export entry (`MODEL_UI`: the conversion settings'
   formats; ORIP / ORIX: OBJ + MTL, `OBJ_EXPORT_SETTINGS`); the export reads the linked files picked in the GUI.
   Import exists for ORIP only: the button of the others opens `NotImplementedDialogComponent` ("Not implemented. Let

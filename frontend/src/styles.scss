@@ -28,6 +28,12 @@ body {
   height: variables.$viewport-height;
 }
 
+// a card holding a full-screen editor (an archive item's, behind delegate blocks too) is filled by it edge to edge: its
+// rounded corners would cut the editor's
+.mat-mdc-card:has(.full-screen-editor) {
+  border-radius: 0;
+}
+
 .mat-icon-button-sm-24 {
   width: 24px !important;
   height: 24px !important;

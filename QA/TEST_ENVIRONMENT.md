@@ -139,7 +139,10 @@ that session). Two things to know before reaching for this:
 The dev server can run on any port (`npx ng serve --port 4300`, then `dev_server_url='http://localhost:4300'`): the
 proxy only fixes the backend's 8000, and 4200 may already belong to another project's `ng serve`. Start the backend with
 `HOME=<scratch dir>` to keep the test's recent files and settings out of the user's `~/nfs-resources-converter-settings.ini`
-(confirmed 2026-11-21).
+(confirmed 2026-11-21). While the user's own `./test.sh` GUI holds 4200 and 8000, run a second pair beside it: a proxy
+file outside the repo pointing `/eel` and `/resources` at 8001, `npx ng serve --port 4300 --proxy-config <that file>`,
+and the backend with `g._DEV_SERVER_PORT = 8001` before `run_gui_editor(..., dev_server_url='http://localhost:4300')`;
+the tracked `proxy.conf.json` stays as it is (confirmed 2026-12-07).
 
 To switch files, kill the backend and start it again with the new path, then reload the tab (confirmed live
 2026-10-15). With `ng serve`, `window.ng` works, so an import (Deserialize) can skip the file dialog:
