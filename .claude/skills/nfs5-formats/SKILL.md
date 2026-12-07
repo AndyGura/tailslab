@@ -57,7 +57,9 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   by year, dealer price and car value, parts by name, paints as colours, dashboard), `nfs5-car-parts.block-ui`
   (`nfs5.prt`: effects of `Cars_ProcessSpecs` 0x49cb50 in `nfs5-parts.ts`, prices with the inflation table, geometry
   switches, the cars listing the part), `nfs5-career.block-ui` (`nfs5.fac`, `nfs5.trn`). They read `nfs5.car` /
-  `nfs5.prt` next to the opened file (`nfs5-files.ts`: `find_files` + `retrieve_value`) for names, and link to the
+  `nfs5.prt` for names as the blocks' linked files (`NFS5_CARS_FILE`, `NFS5_PARTS_FILE` in
+  `resources/eac/car_specs.py`: next to the opened file, another one picked in the editor's linked files panel;
+  `nfs5-files.ts`: `linkedNfs5File` + `retrieve_value`), the `.sim` / `.ais` with `find_files`, and link to the
   other files (`.sim`, `.ais`, a car, a part) by opening them (`nfs5PendingSelection` picks the record shown; off
   with unsaved changes). Their derived values follow the field descriptions: keep the two in sync.
 - CRP cars (`CrpGeometrySerializer`, `serializers/misc/nfs5_car_model.py`; Porsche.exe R3DCar / R3DCarLOD, nfs-web

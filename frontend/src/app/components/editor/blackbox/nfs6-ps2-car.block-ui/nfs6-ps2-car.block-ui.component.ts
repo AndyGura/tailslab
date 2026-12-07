@@ -70,7 +70,7 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements AfterVie
     }
   }
 
-  private async loadPreview() {
+  protected async loadPreview() {
     this.previewPaths$.next(null);
     if (this.resourceId) {
       const paths = await this.mainService.api.serializeResource(this.resourceId, null, {

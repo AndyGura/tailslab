@@ -68,3 +68,22 @@ export type ConversionPresets = {
   presets: string[];
   selected: string | null;
 };
+
+// A file besides its own one a resource's export or GUI editor reads (library/linked_files.py), as the linked files
+// panel shows it
+export type LinkedFile = {
+  key: string;
+  label: string;
+  // what the export takes from the file
+  description: string;
+  // a folder of files, not a file
+  folder: boolean;
+  // the file read automatically, null: none found
+  found: string | null;
+  // the files offered to pick: the found one first
+  options: string[];
+  // the path picked in the GUI, '' for none, null: automatic
+  picked: string | null;
+  // the file read, null: none
+  path: string | null;
+};

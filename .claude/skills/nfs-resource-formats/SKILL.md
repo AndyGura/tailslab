@@ -381,9 +381,16 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
    custom properties) become glTF node extras; `SubMesh.vertex_byte_attributes` (glTF name -> unsigned bytes per vertex) become application-specific unsigned byte normalized GLB attributes (`_PSX_GOURAUD`, the Japanese PSX cars' Gouraud colours; `add_glb_vertex_attributes`, matched by position and UV, a warning where that is ambiguous); `Scene.export_normals=False` writes the GLB without NORMAL / TANGENT
    (TNFS terrain, cars and props, drawn unlit by nfs-web). `ImageSerializer().to_image(data, block, id)` returns a
    PIL image of any `EacImage` (palette resolved from `id`), e.g. to compose texture atlases (see
-   `compose_texture_page` in `serializers/geometries.py` for NFS5 CRP texture pages). A texture
-   file that sits next to the model (track `.fsh`, car `.tpg`) is found with `find_file_case_insensitive` and loaded
-   with `require_resource_as(path_to_name(<path>), ShpiBlock)` (through an `EacCompressedBlock`). Textures exported on
+   `compose_texture_page` in `serializers/geometries.py` for NFS5 CRP texture pages). A file the export reads besides
+   the resource's own one (track `.fsh`, car `.tpg`, the QFS of a GEO, a folder of TGAs) is a linked file
+   (`library/linked_files.py`): a module-level `LinkedFile(key, label, description, find, folder=, applies=, offer=)`
+   next to the serializer (`find(id)`: the path(s) the game's names give, with `find_file_case_insensitive`;
+   `applies(id)`: whether this resource reads it at all; `offer(id)`: more files the GUI offers, never read unless
+   picked), listed in the serializer's `linked_files` (a block's `linked_files` for files its GUI editor reads, the
+   NFS5 `nfs5.car` / `nfs5.prt`), and read with `LINKED.path(id)` only, never looked up by hand: the GUI's linked
+   files panel then shows it and a file picked there is what the preview and the GUI export read. An item of the
+   resource's own archive (the SHPI after an ORIP in a CFM, `car.fce`'s TGAs in `car.viv`) is no linked file. An
+   SHPI is loaded with `require_resource_as(path_to_name(<path>), ShpiBlock)` (through an `EacCompressedBlock`). Textures exported on
    first use: `TextureExporter(path, image_of, name_of)` (`.name(key)`, `.alpha_modes`); WAVs:
    `write_wav_with_meta` + `loop_meta` (`serializers/audios.py`); archive items: `export_child`, `write_skipped`,
    `unique_name` (`serializers/base.py`); track scenes: `track_map_scene`, `terrain_chunk_scene`, `road_path_curve`,
@@ -393,7 +400,7 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
    (`page_<n>.png` vs `page_<n>_alpha.png`). Meshes without a texture still need a material
    (`untextured`), otherwise OBJ readers carry over the previous `usemtl`.
    NFS3 `car.fce` (`Fce3Geometry`) textures are the TGA siblings in the same BIGF archive (`car.viv`) or folder
-   (`_find_fce_siblings`), written opaque plus `<name>_paint_mask.png` (TGA alpha < 255 marks paintable pixels,
+   (`_find_fce_siblings`, the folder: linked file `FCE_TEXTURES_FOLDER`), written opaque plus `<name>_paint_mask.png` (TGA alpha < 255 marks paintable pixels,
    used by the GUI color pickers); part roles come from part index (`fce_part_lod_prefix`). NFS4 `car.fce`
    (`Fce4Geometry`, version `0x00101014`/`0x00101015` in the first 4 bytes, which is how the `.FCE` loader branch tells
    it from FCE3) goes through `Fce4GeometrySerializer`, a subclass that takes part roles from part names
@@ -406,8 +413,8 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
    NFS6 track geometry (`compNN.o`, `levelG.o`, `trackg.o`, `skyg.o`) is an EAGL MIPS ELF object (`EaglModel` in
    `resources/eac/geometries/nfs6.py`, detected by the `\x7fELF` magic): the block keeps the raw sections, and
    `read_eagl_meshes` walks `__RenderMethod` symbols and `.data` relocations to vertex/index buffers (format notes in
-   that file's header comment). Textures are FSH aliases looked up by `find_eagl_texture_archive` (same BIGF, sibling
-   file, then `persist.viv`); FSH images there are DXT1/DXT3/DXT5 (`library/utils/dxt.py`, which caches decoded
+   that file's header comment). Textures are FSH aliases looked up by `find_eagl_texture_archive` (same BIGF, else the
+   linked file `NFS6_MODEL_TEXTURES`: sibling file, then `persist.viv`); FSH images there are DXT1/DXT3/DXT5 (`library/utils/dxt.py`, which caches decoded
    pixels so unchanged images write back byte-exact). The model `__Model:::<name>` header points (+0xCC) to a command
    list `a000ffff, <render method + 0x30>` per render method: their draw order (`skyfs_0` first in `skyg.o`).
    Skies (`spherical.png` of NFS6 `persist.viv` `sky.fsh`, NFS5 `Track/Sky/<track>.fsh` + `.txt` + `.bin`
@@ -552,7 +559,7 @@ with its gg-web-engine loader; the viewer reads a chunk's dummies from its `_ext
 `chunkPositions` and the texture archive settings are optional. Without `chunkPositions` the
 component reads chunk pivots from the `terrain_chunks.json` the serializer writes next to the chunk
 OBJs; with `bundledTextures` the serializer writes the textures itself (`<chunks dir>/textures/`)
-and there is no texture picker. NFS6 uses both: a route is `levelNN/aipaths.dat`, its serializer
+and there is no texture archive. NFS6 uses both: a route is `levelNN/aipaths.dat`, its serializer
 (`Nfs6AiPathsSerializer`) exports the compartments listed in `drvpath.ini` with their textures, and
 `nfs6-route.ts` derives the spline as the longest chain of the AI path graph.
 
@@ -562,13 +569,13 @@ and a small `loadDepth`. Without `splinePoints`/`chunkPositions` the spline is t
 `terrain_chunks.json`, drawn as dots on the minimap (as with `minimapPointsOnly` or a layout's `pointsOnly`). NFSU uses
 all of these: a race bundle `TRACKBnnnn.lzc` (NFSU2, NFSMW: location bundle `LxRA.BUN`) lists the streamed sections,
 and `NfsuTrackBundleSerializer` reads every section's scenery from the `STREAM*.BUN` next to it
-(`find_nfsu_stream_file`) and writes one chunk per scenery, in game coordinates (Z up), with its textures. Its
+(linked file `NFSU_TRACK_STREAM`, `find_nfsu_stream_file`) and writes one chunk per scenery, in game coordinates (Z up), with its textures. Its
 `track_paths(data)` gives the race route and the other roads (`BlackBoxRoad`, a height None = from the world:
 `nfsu_ground_heights`), which `_serialize_route` writes to `track_route.json`; the Black Box adapters read it with
 `loadTrackRouteLayout` (no route: chunk centres as dots). A game keeping its paths elsewhere overrides `track_paths`
 (NFS HP2 PS2 does) or gets a branch of its own in it (NFSMW: `nfsmw_track_paths`, the road network, no route; NFSU2:
-`nfsu2_track_paths`, the roads of `ROUTES<bundle>/RoutesAll.bin` next to the bundle, found by `NfsuWorld.bundle_path`,
-no route).
+`nfsu2_roads`, the roads of `ROUTES<bundle>/RoutesAll.bin` next to the bundle, the linked file `NFSU2_LOCATION_ROADS`
+in `NfsuWorld.routes_path`, no route).
 
 When the block data that reaches the GUI doesn't carry the layout (NFS5 `CrpGeometry` tracks: the
 mesh parts are `io,doc`-only), the adapter implements `loadLayout(serializedPaths)` instead: the
@@ -581,12 +588,15 @@ piece of the race route, in driving order; roads off the route and unnamed artic
 instance bundle's template articles to `template_<tag>` scenes of their own (skill `nfs5-formats`);
 `terrain_chunk_<i>.articles.json` maps each chunk mesh name to its article (index and name).
 
-The texture picker lists every file matching the adapter's `textureArchivePatterns`, found by the
-backend's `find_files` endpoint (`find_files_case_insensitive` in `library/utils/file_utils.py`:
-wildcards in the file name only, letter case ignored, since game files ship as "tr0.qfs",
-"TRN0.qFS" etc.). The first match is loaded; "Browse..." opens a native file dialog for anything else.
+The texture archive is a linked file of the track serializer (`library/linked_files.py`), named by the adapter's
+`textureArchive` key: the viewer loads the file the backend reads (`linkedFiles`), the track's linked files panel
+(`LinkedFilesComponent`, over the viewport) shows it and the serializer's other linked files (COL, HRZ, ...) and picks
+others (the other QFS / FAM / FSH files of the folder are its `offer`, "Browse" any file). After a pick the viewer
+exports the track again (`onLinkedFilesChanged`): the serializer's texture names and the loaded textures come from
+the same archive. Files are looked up with `find_files_case_insensitive` (`library/utils/file_utils.py`: wildcards
+in the file name only, letter case ignored, since game files ship as "tr0.qfs", "TRN0.qFS" etc.).
 
-In `TrackMapBlockUiComponent.onTextureArchiveSelected`, the `serializeResource(path)` call is needed
+In `TrackMapBlockUiComponent.loadTextureArchive`, the `serializeResource(path)` call is needed
 even when the adapter has no skybox and nothing reads its return value. The call has a load-bearing
 **side effect**: it's what makes the backend actually write the archive's texture PNGs (and, for
 FAM, props) to disk (under `resources/<path>/`, which the dev-server proxy and production static
@@ -600,9 +610,9 @@ preview, not just the build/compile step.
 Don't assume the texture archive's path can always be derived purely from the track file's own
 name, either. NFS4 has a reverse-direction track ("Trn.FRD") that doesn't always ship its own
 archive; its polygons reference the forward track's ("Tr.FRD") "Tr0.QFS" instead (see
-`_require_nfs4_texture_archive` in `serializers/maps.py`, which the FRD serializer uses to resolve
-texture names, and the matching `NFS4_TRACK_ADAPTER.textureArchivePatterns`). Both try the derived
-path first and fall back to the forward track's archive; both look files up ignoring letter case.
+the linked file `NFS4_TRACK_TEXTURES` in `serializers/maps.py`, which the FRD serializer uses to resolve texture
+names and the viewer loads): it tries the derived path first and falls back to the forward track's archive, ignoring
+letter case.
 
 ### Overriding a few fields inside an existing bespoke viewer
 

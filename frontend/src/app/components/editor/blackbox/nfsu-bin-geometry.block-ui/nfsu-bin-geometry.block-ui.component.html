@@ -1,7 +1,9 @@
 <app-model-editor
+  [resourceId]="resourceId"
   [paths]="previewPaths$ | async"
   [viewFilters]="previewViewFilters"
-  [visibilityGroupFunction]="previewObjectGroupFunc"></app-model-editor>
+  [visibilityGroupFunction]="previewObjectGroupFunc"
+  (linkedFilesChange)="loadPreview()"></app-model-editor>
 <app-compound-block-ui
   [resourceId]="resourceId"
   [resourceName]="resourceName"

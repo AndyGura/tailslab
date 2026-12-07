@@ -7,7 +7,9 @@ from types import SimpleNamespace
 from typing import List, Dict, NamedTuple, Optional, Sequence, Tuple
 
 import config
+from library.linked_files import LinkedFile
 from library.utils import path_join
+from library.utils.id import id_to_path, join_id, path_to_name
 from library.utils.colors import decode_colors, rgba_channels, rgba_floats
 from resources.blackbox.chunks import find_chunk, find_chunks
 from resources.eac.maps import RoadSplinePoint
@@ -44,7 +46,38 @@ def _add_back_faces(mesh: SubMesh):
     mesh.polygons = mesh.polygons + [[i + count for i in reversed(polygon)] for polygon in mesh.polygons]
 
 
+def _tnfs_track_fam_files(id: str, all_files: bool = False) -> List[str]:
+    """FAM files of the TNFS track `SIMDATA/MISC/<track>.TRI`: `SIMDATA/ETRACKFM/<track>_001.FAM`, with `all_files`
+    the other FAM files of the track in `ETRACKFM`, `GTRACKFM`, `NTRACKFM` and next to the TRI file too"""
+    from library.utils.file_utils import find_files_case_insensitive
+
+    path = id_to_path(id)
+    directory = os.path.dirname(path)
+    track = os.path.basename(path)[:3]
+    sim_data_dir = os.path.dirname(directory) if os.path.basename(directory).upper() == 'MISC' else directory
+    patterns = [path_join(sim_data_dir, 'ETRACKFM', f'{track}_001.FAM')]
+    if all_files:
+        patterns += [
+            path_join(sim_data_dir, 'ETRACKFM', f'{track}_*.FAM'),
+            path_join(sim_data_dir, 'GTRACKFM', f'{track}_*.FAM'),
+            path_join(sim_data_dir, 'NTRACKFM', f'{track}_*.FAM'),
+            path_join(directory or '.', f'{track}_*.FAM'),
+        ]
+    return find_files_case_insensitive(patterns)
+
+
+TNFS_TRACK_FAM = LinkedFile(
+    'tnfs_track_fam',
+    'Track FAM',
+    "The FAM of the track (`SIMDATA/ETRACKFM/<track>_001.FAM`): its textures (the fence's too), props and horizon",
+    _tnfs_track_fam_files,
+    offer=lambda id: _tnfs_track_fam_files(id, all_files=True),
+)
+
+
 class TriMapSerializer(BaseFileSerializer):
+    linked_files = [TNFS_TRACK_FAM]
+
     def __init__(self):
         super().__init__(is_dir=True)
 
@@ -294,13 +327,15 @@ class TriMapSerializer(BaseFileSerializer):
             )  # zero scale is the biggest and always presented in FAM file
 
     def _background_texture_names(self, id) -> Optional[Dict[str, str]]:
-        """Lower case -> on-disk case of the `<resource>/<alias>` names of the track's FAM background bitmaps, None
-        if the FAM can't be read"""
+        """Lower case -> on-disk case of the `<resource>/<alias>` names of the track's FAM (`TNFS_TRACK_FAM`)
+        background bitmaps, None if the FAM can't be read"""
         from library import require_resource
 
-        fam_id = path_join('/'.join(id.split('/')[:-2]), f'ETRACKFM/{id.split("/")[-1][:3]}_001.FAM')
+        fam_path = TNFS_TRACK_FAM.path(id)
+        if fam_path is None:
+            return None
         try:
-            (_, _, fam), _ = require_resource(fam_id)
+            (_, _, fam), _ = require_resource(path_to_name(fam_path))
             names = {}
             for i, resource in enumerate(fam['children'][0]['item']['data']['children']):
                 for bitmap in resource['item']['data']['children']:
@@ -452,11 +487,14 @@ class TriMapSerializer(BaseFileSerializer):
             else:
                 from library import require_resource
 
+                fam_path = TNFS_TRACK_FAM.path(id)
+                if fam_path is None:
+                    raise FileNotFoundError('The FAM of the track with its props is not found')
                 (prop_id, prop_block, prop_data), _ = require_resource(
-                    path_join(
-                        '/'.join(id.split('/')[:-2]),
-                        f'ETRACKFM/{id.split("/")[-1][:3]}_001.FAM__children/3/item/data/children'
-                        f'/{descr["data"]["data"]["resource_id"]}/item/data/children/0/item/data',
+                    join_id(
+                        path_to_name(fam_path),
+                        f'children/3/item/data/children/{descr["data"]["data"]["resource_id"]}/item/data/children/0'
+                        f'/item/data',
                     )
                 )
                 from serializers import OripGeometrySerializer
@@ -630,9 +668,15 @@ class TriMapSerializer(BaseFileSerializer):
         super().serialize(data, path)
         is_opened = data['loop_chunk'] == 0
 
+        # the FAM's textures as the converter exports the game folder: from the folder of the TRI's own export
+        fam_path = TNFS_TRACK_FAM.path(id)
+        try:
+            fam_dir = os.path.relpath(fam_path, os.path.dirname(id_to_path(id)) or '.').replace('\\', '/')
+        except TypeError, ValueError:
+            fam_dir = f'../ETRACKFM/{id.split("/")[-1][:3]}_001.FAM'
         map_scene = track_map_scene(
             self.settings.maps__save_as_chunked,
-            mtl_texture_path_func=lambda x: f'../../ETRACKFM/{id.split("/")[-1][:3]}_001.FAM/{x}.png',
+            mtl_texture_path_func=lambda x: f'../{fam_dir}/{x}.png',
         )
         scenes = [map_scene]
 
@@ -1053,13 +1097,9 @@ def track_shading_colors(shading: list, percents: Tuple[int, int, int], tint) ->
     return (tinted[np.arange(3), channels] / 255).tolist()
 
 
-def _track_sibling_text(id: str, file_name: str) -> Optional[str]:
-    """The text of the file `file_name` next to the track file (any letter case), None when there is none"""
-    from library.loader import id_to_path
-    from library.utils.file_utils import find_file_case_insensitive
-
-    dirpath = id_to_path(id).rpartition('/')[0] if id else ''
-    path = find_file_case_insensitive(f'{dirpath}/{file_name}' if dirpath else file_name)
+def _linked_text(id: str, linked: LinkedFile) -> Optional[str]:
+    """The text of the linked file of the track `id`, None when there is none"""
+    path = linked.path(id) if id else None
     if path is None:
         return None
     with open(path, 'rb') as f:
@@ -1080,24 +1120,102 @@ def _with_white_vertex_colors(meshes: List[SubMesh]) -> List[SubMesh]:
     return meshes
 
 
-def _require_track_sibling(id: str, *file_names: str, sub_id: str = ''):
-    """Loads a file next to the track one (`<dir>/<file name>`), ignoring letter case, or its resource `sub_id`: the
-    first of `file_names` that loads (the error of the last one raised)"""
+def _require_linked(id: str, linked: LinkedFile):
+    """`require_resource` of the linked file of the track `id`, FileNotFoundError without one"""
     from library import require_resource
-    from library.loader import id_to_path, path_to_name
-    from library.utils.file_utils import find_file_case_insensitive
-    from library.utils.id import join_id
 
-    dirpath, _, _ = id_to_path(id).rpartition('/')
-    last_error = None
-    for file_name in file_names:
-        path = f'{dirpath}/{file_name}' if dirpath else file_name
-        path = (find_file_case_insensitive(path) or path).replace('\\', '/')
-        try:
-            return require_resource(join_id(path_to_name(path), sub_id) if sub_id else path_to_name(path))
-        except Exception as e:
-            last_error = e
-    raise last_error
+    path = linked.path(id)
+    if path is None:
+        raise FileNotFoundError(f'{linked.label} of {id} not found')
+    return require_resource(path_to_name(path))
+
+
+def _require_linked_textures(id: str, linked: LinkedFile):
+    """((id, block, data), None) of the SHPI of the track's linked texture archive (a QFS, or an FSH picked in the
+    GUI), FileNotFoundError without one"""
+    from library import require_resource_as
+    from resources.eac.archives import ShpiBlock
+
+    path = linked.path(id)
+    shpi = require_resource_as(path_to_name(path), ShpiBlock) if path else None
+    if shpi is None:
+        raise FileNotFoundError(f'{linked.label} of {id} not found')
+    return shpi, None
+
+
+def _track_file_name(id: str) -> str:
+    """File name of the track file `id` without extension"""
+    return os.path.splitext(os.path.basename(id_to_path(id)))[0]
+
+
+def _track_siblings(file_names):
+    """A `LinkedFile.find` of the files next to the track file named `file_names(track file name without extension)`
+    (the first one found is read)"""
+    from library.utils.file_utils import find_files_case_insensitive
+
+    def find(id):
+        directory = os.path.dirname(id_to_path(id)) or '.'
+        return find_files_case_insensitive([path_join(directory, x) for x in file_names(_track_file_name(id))])
+
+    return find
+
+
+def _track_folder_files(pattern: str):
+    """A `LinkedFile.offer` of the files next to the track file matching `pattern` (wildcards in the name)"""
+    from library.utils.file_utils import find_files_case_insensitive
+
+    return lambda id: find_files_case_insensitive([path_join(os.path.dirname(id_to_path(id)) or '.', pattern)])
+
+
+NFS2_TRACK_TEXTURES = LinkedFile(
+    'nfs2_track_textures',
+    'Textures',
+    "`<track>0.QFS` next to the track: the images the COL's texture map picks, the horizon",
+    _track_siblings(lambda track: [f'{track}0.QFS']),
+    offer=_track_folder_files('*.QFS'),
+)
+NFS2_TRACK_COL = LinkedFile(
+    'nfs2_track_col',
+    'Props and texture map',
+    '`<track>.COL` next to the track: the texture map of the polygons, the track-wide props',
+    _track_siblings(lambda track: [f'{track}.COL']),
+)
+
+
+def _nfs2_road_line_textures_path(id: str) -> Optional[str]:
+    from library.utils.file_utils import find_file_case_insensitive
+
+    track_dir = os.path.dirname(id_to_path(id))
+    return find_file_case_insensitive(
+        path_join(os.path.dirname(os.path.dirname(track_dir)) or '.', 'RENDER', 'PC', 'DTEXTURE.FSH')
+    )
+
+
+NFS2_ROAD_LINE_FSH = LinkedFile(
+    'nfs2_road_line_textures',
+    'Road line textures',
+    "The game's `RENDER/PC/DTEXTURE.FSH` (two folders up from the track): the `lin` images of the road lines",
+    _nfs2_road_line_textures_path,
+)
+NFS3_TRACK_TEXTURES = LinkedFile(
+    'nfs3_track_textures',
+    'Textures',
+    '`<track>0.QFS` next to the track: the images of the texture blocks, the horizon',
+    _track_siblings(lambda track: [f'{track}0.QFS']),
+    offer=_track_folder_files('*.QFS'),
+)
+NFS3_TRACK_COL = LinkedFile(
+    'nfs3_track_col',
+    'Props and road',
+    '`<track>.COL` next to the track: the track-wide props, the road centre line and shortcuts (`track_route.json`)',
+    _track_siblings(lambda track: [f'{track}.COL']),
+)
+NFS3_TRACK_HORIZON = LinkedFile(
+    'nfs3_track_horizon',
+    'Horizon settings',
+    '`3<track>.HRZ` next to the track (the day one): the ambient light tinting the vertex shading',
+    _track_siblings(lambda track: [f'3{track}.HRZ']),
+)
 
 
 def qfs_texture_name(names: List[Optional[str]], index: int) -> str:
@@ -1471,18 +1589,19 @@ def nfs2_collision_json(data: dict) -> dict:
 
 
 class TrkMapSerializer(EacTrackSerializer):
+    linked_files = [NFS2_TRACK_TEXTURES, NFS2_TRACK_COL, NFS2_ROAD_LINE_FSH]
+
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path, id, block, **kwargs)
-        track_name = id.split('/')[-1][:-4]
 
         col_data = None
         try:
-            (_, _, col_data), _ = _require_track_sibling(id, f'{track_name}.COL')
+            (_, _, col_data), _ = _require_linked(id, NFS2_TRACK_COL)
         except Exception:
             traceback.print_exc()
 
         def texture_archive():
-            return _require_track_sibling(id, f'{track_name}0.QFS', sub_id='data')
+            return _require_linked_textures(id, NFS2_TRACK_TEXTURES)
 
         # polygons and props refer to the COL textures_map, whose records pick the QFS image by index
         texture_map = []
@@ -1582,21 +1701,17 @@ class TrkMapSerializer(EacTrackSerializer):
 
 def _export_nfs2_line_textures(id: str, path: str, names: List[str]) -> List[str]:
     """Saves the lin images the road lines use (`names`) from the game's RENDER/PC/DTEXTURE.FSH (two folders up from
-    the track, next to TRACKS) to "<path>/textures/<name>.png", next to the track's own textures, so the lines' meshes
-    `block_<i>__lin<n>` find them like the terrain's. Nothing when the file is not found"""
+    the track, next to TRACKS; `NFS2_ROAD_LINE_FSH`) to "<path>/textures/<name>.png", next to the track's own
+    textures, so the lines' meshes `block_<i>__lin<n>` find them like the terrain's. Nothing when the file is not
+    found"""
     from library import require_resource_as
-    from library.loader import id_to_path, path_to_name
-    from library.utils.file_utils import find_files_case_insensitive
-    from library.utils.id import join_id
     from resources.eac.archives import ShpiBlock
     from resources.eac.bitmaps import EacImage
     from serializers import ImageSerializer
 
     if not names or not id:
         return []
-    track_dir = os.path.dirname(id_to_path(id))
-    fsh_path = os.path.join(os.path.dirname(os.path.dirname(track_dir)), 'RENDER', 'PC', 'DTEXTURE.FSH')
-    fsh_path = next(iter(find_files_case_insensitive([fsh_path])), None)
+    fsh_path = NFS2_ROAD_LINE_FSH.path(id)
     if not fsh_path:
         return []
     output = []
@@ -1755,11 +1870,9 @@ def nfs3_collision_json(data: dict) -> dict:
 def nfs3_ambient_percent(id: str) -> Tuple[int, int, int]:
     """The ambient light percentages (R, G, B) of the NFS3 track `id` (`TR<nn>.FRD`): of its day `3TR<nn>.HRZ`, 100
     without one"""
-    from library.loader import id_to_path
     from resources.eac.horizons import parse_nfs3_horizon_settings
 
-    track_name = id_to_path(id).rpartition('/')[2][:-4] if id else ''
-    text = _track_sibling_text(id, f'3{track_name}.HRZ') if track_name else None
+    text = _linked_text(id, NFS3_TRACK_HORIZON) if id else None
     settings = parse_nfs3_horizon_settings(text) if text else None
     return tuple(settings.ambient_percent) if settings else (100, 100, 100)
 
@@ -1770,16 +1883,17 @@ class FrdMapSerializer(EacTrackSerializer):
     shading as vertex colours (OBJ `v` colours, GLB COLOR_0), tinted by the day HRZ's ambient light
     (`track_shading_colors`); the COL props have none"""
 
+    linked_files = [NFS3_TRACK_TEXTURES, NFS3_TRACK_COL, NFS3_TRACK_HORIZON]
+
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path, id, block, **kwargs)
-        track_name = id.split('/')[-1][:-4]
         ambient = nfs3_ambient_percent(id)
 
         def shading_colors(shading):
             return track_shading_colors(shading, ambient, nfs3_shading_tint)
 
         def texture_archive():
-            return _require_track_sibling(id, f'{track_name}0.QFS', sub_id='data')
+            return _require_linked_textures(id, NFS3_TRACK_TEXTURES)
 
         # Unlike NFS2 (TRK/COL), terrain polygon "tex_id" in FRD is not an index into the COL
         # texture map: it directly indexes the FRD file's own "texture_blocks" table, which in
@@ -1864,7 +1978,7 @@ class FrdMapSerializer(EacTrackSerializer):
         # track-wide objects from the COL file
         col_data = None
         try:
-            (_, _, col_data), _ = _require_track_sibling(id, f'{track_name}.COL')
+            (_, _, col_data), _ = _require_linked(id, NFS3_TRACK_COL)
             texture_map = col_data['extrablocks'][0]['data_records']['data']
 
             def col_texture(tex):
@@ -1951,17 +2065,18 @@ def _scaled(p: tuple, scale: float) -> tuple:
     return p[0] * scale, p[1] * scale, p[2] * scale
 
 
-def _require_nfs4_texture_archive(id):
-    # A NFS4 night track ("Trn.FRD") doesn't always have its own texture archive -
-    # for some tracks (e.g. GT1, GT2, Park) only the day track's "Tr0.QFS" exists on disk,
-    # and the night FRD's polygons reference texture indices into that same archive. Try the
-    # archive named after this FRD's own basename first, and fall back to the same path with a
-    # trailing "n" (the night-track marker) stripped before giving up.
-    from library.loader import id_to_path
+NFS4_TRACK_TEXTURES = LinkedFile(
+    'nfs4_track_textures',
+    'Textures',
+    "`<track>0.QFS` named as the track file (`Tr0.QFS`, the night track's `TrN0.QFS`); a night track without its "
+    "own archive (GT1, GT2, Park ship only the day's `Tr0.QFS`, which the night FRD's polygons index) the day one",
+    _track_siblings(lambda track: [f'{track}0.QFS'] + ([f'{track[:-1]}0.QFS'] if track[-1:].lower() == 'n' else [])),
+    offer=_track_folder_files('*.QFS'),
+)
 
-    basename = id_to_path(id).rpartition('/')[2][:-4]
-    candidates = [basename] + ([basename[:-1]] if basename[-1:].lower() == 'n' else [])
-    return _require_track_sibling(id, *(f'{x}0.QFS' for x in candidates), sub_id='data')
+
+def _require_nfs4_texture_archive(id):
+    return _require_linked_textures(id, NFS4_TRACK_TEXTURES)
 
 
 def _is_mirrored_copy(shpi_child) -> bool:
@@ -1983,19 +2098,44 @@ def nfs4_track_ini_name(id: str) -> str:
     return 'TrN.ini' if basename[-1:].lower() == 'n' else 'Tr.ini'
 
 
+NFS4_TRACK_INI = LinkedFile(
+    'nfs4_track_ini',
+    'Track settings',
+    "`Tr.ini` next to the track (the night track's `TrN.ini`): the ambient light tinting the vertex shading",
+    lambda id: _track_siblings(lambda _: [nfs4_track_ini_name(id)])(id),
+)
+
+
 def nfs4_ambient_percent(id: str) -> Tuple[int, int, int]:
     """The ambient light percentages (R, G, B) of the NFS4 track file `id`: `[light]` of its `.ini`
-    (`nfs4_track_ini_name`), 100 without one"""
+    (`NFS4_TRACK_INI`, `nfs4_track_ini_name`), 100 without one"""
     from resources.eac.horizons import parse_nfs4_ambient_light
 
-    text = _track_sibling_text(id, nfs4_track_ini_name(id)) if id else None
+    text = _linked_text(id, NFS4_TRACK_INI) if id else None
     return parse_nfs4_ambient_light(text) if text else (100, 100, 100)
+
+
+NFS4_TRACK_HEIGHTS = LinkedFile(
+    'nfs4_track_heights',
+    'Heights',
+    '`heights.sim` next to the track: the ground heights of `collision.json` (the export only, the viewer does not '
+    'draw them)',
+    _track_siblings(lambda track: ['heights.sim']),
+)
+NFS4_TRACK_SPEEDS = LinkedFile(
+    'nfs4_track_speeds',
+    'AI speeds',
+    '`spdFA.bin` next to the track: the AI speeds of `collision.json` (the export only, the viewer does not draw them)',
+    _track_siblings(lambda track: ['spdFA.bin']),
+)
 
 
 class Nfs4FrdMapSerializer(EacTrackSerializer):
     """NFS4 track in meters (`NFS4_TRACK_SCALE`): terrain chunks (a block each, with its objects), extra objects as
     props, textures of `Tr0.QFS`, `vroad.json`. Every mesh has the vertex shading as vertex colours (OBJ `v` colours,
     GLB COLOR_0), tinted by the ambient light of the track's `.ini` (`nfs4_ambient_percent`, `track_shading_colors`)"""
+
+    linked_files = [NFS4_TRACK_TEXTURES, NFS4_TRACK_INI, NFS4_TRACK_HEIGHTS, NFS4_TRACK_SPEEDS]
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path, id, block, **kwargs)
@@ -2087,22 +2227,20 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
 
 
 def _nfs4_collision_siblings(id) -> Tuple[Optional[dict], Optional[dict]]:
-    """The parsed heights.sim and spdFA.bin next to the NFS4 track file `id` (any letter case), None for one missing
-    or unreadable (its error is printed)"""
-    from library.loader import id_to_path
-    from library.utils.file_utils import find_file_case_insensitive
+    """The parsed heights.sim and spdFA.bin next to the NFS4 track file `id` (`NFS4_TRACK_HEIGHTS`,
+    `NFS4_TRACK_SPEEDS`), None for one missing or unreadable (its error is printed)"""
 
-    def sibling(name):
-        if not id or not find_file_case_insensitive(path_join(os.path.dirname(id_to_path(id)) or '.', name)):
+    def sibling(linked):
+        if not id or not linked.path(id):
             return None
         try:
-            (_, _, sibling_data), _ = _require_track_sibling(id, name)
+            (_, _, sibling_data), _ = _require_linked(id, linked)
             return sibling_data
         except Exception:
             traceback.print_exc()
             return None
 
-    return sibling('heights.sim'), sibling('spdFA.bin')
+    return sibling(NFS4_TRACK_HEIGHTS), sibling(NFS4_TRACK_SPEEDS)
 
 
 def nfs4_extra_object_prop(
@@ -2150,22 +2288,37 @@ def _matrix_to_quaternion(m: list) -> tuple:
     return tuple(c / length for c in q)
 
 
-def nfs6_route_model_files(level_dir: str) -> List[str]:
-    """Model files of NFS6 race route (level folder): compartments listed in "drvpath.ini" ("compNN.o" in the track
-    folder, all of them if the list can't be read). "levelG.o" of the route is not included: it is a set of props
-    (signs, barrels, spike strips, helicopter) in their own local coordinates, placed by "level.dat" """
-    import os
+NFS6_ROUTE_COMPARTMENTS = LinkedFile(
+    'nfs6_route_compartments',
+    'Route compartments',
+    '"drvpath.ini" next to "aipaths.dat": the track compartments the route goes through (without it: every one)',
+    lambda id: _track_siblings(lambda _: ['drvpath.ini'])(id),
+)
+NFS6_ROUTE_TRACK_FOLDER = LinkedFile(
+    'nfs6_route_track_folder',
+    'Track folder',
+    'The track folder, one up from the route\'s "levelNN": the compartments "compNN.o" and their textures ("track.fsh" '
+    'or "persist.viv")',
+    lambda id: os.path.dirname(os.path.dirname(id_to_path(id))) or '.',
+    folder=True,
+)
+
+
+def nfs6_route_model_files(drvpath: Optional[str], track_dir: Optional[str]) -> List[str]:
+    """Model files of NFS6 race route: compartments listed in its "drvpath.ini" ("compNN.o" in the track folder, all
+    of them if the list can't be read). "levelG.o" of the route is not included: it is a set of props (signs,
+    barrels, spike strips, helicopter) in their own local coordinates, placed by "level.dat" """
     import re
     from configparser import ConfigParser
     from library.utils.file_utils import find_files_case_insensitive
 
-    track_dir = os.path.dirname(level_dir.rstrip('/\\'))
+    if not track_dir:
+        return []
     compartments = []
-    drvpath = find_files_case_insensitive([path_join(level_dir, 'drvpath.ini')])
     if drvpath:
         try:
             ini = ConfigParser(strict=False)
-            with open(drvpath[0], encoding='latin-1') as f:
+            with open(drvpath, encoding='latin-1') as f:
                 # sections of the file are indented by tabs
                 ini.read_string('\n'.join(line.strip() for line in f))
             for i in range(ini.getint('path', 'nodenum')):
@@ -2188,13 +2341,15 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
     """NFS6 race route: geometry of route compartments, one terrain chunk per compartment. Chunk
     positions (centers of model bounding boxes, in game coordinates) are saved to "terrain_chunks.json" """
 
+    linked_files = [NFS6_ROUTE_COMPARTMENTS, NFS6_ROUTE_TRACK_FOLDER]
+
     def __init__(self):
         super().__init__(is_dir=True)
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         import os
         from library import require_resource
-        from library.loader import id_to_path, path_to_name
+        from library.loader import path_to_name
         from resources.eac.geometries.nfs6 import read_eagl_meshes
         from serializers.geometries import (
             eagl_sub_meshes,
@@ -2204,10 +2359,9 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
         )
 
         super().serialize(data, path, id, block, **kwargs)
-        level_dir = os.path.dirname(id_to_path(id))
         # texture archive name -> (archive, model meshes)
         models = []
-        for file_path in nfs6_route_model_files(level_dir):
+        for file_path in nfs6_route_model_files(NFS6_ROUTE_COMPARTMENTS.path(id), NFS6_ROUTE_TRACK_FOLDER.path(id)):
             try:
                 (model_id, _, model_data), _ = require_resource(path_to_name(file_path))
                 models.append((model_id, os.path.basename(file_path), read_eagl_meshes(model_data)))
@@ -2219,7 +2373,7 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
         for model_id, file_name, meshes in models:
             archive_name = eagl_texture_archive_name(file_name)
             if archive_name not in archives:
-                archives[archive_name] = (find_eagl_texture_archive(model_id, file_name), set())
+                archives[archive_name] = (find_eagl_texture_archive(model_id), set())
             archives[archive_name][1].update(m.main_texture for m in meshes if m.main_texture)
         for archive_name, (archive, aliases) in archives.items():
             # images of different archives have the same names ("0000", "0001", ...)
@@ -2344,6 +2498,8 @@ class NfsuWorld:
         self.textures = {}
         self.sceneries = []
         self.bundle_path = None
+        # the NFSU2 location's roads file (`NFSU2_LOCATION_ROADS`), None for none
+        self.routes_path = None
         self.floor_grid = None
 
     def collect(self, bundle_data: dict):
@@ -2502,19 +2658,29 @@ def nfsu_roads(data: dict) -> List[BlackBoxRoad]:
     return []
 
 
-def nfsu2_track_paths(bundle_path: str) -> Optional[List[BlackBoxRoad]]:
-    """Roads of an NFS Underground 2 location bundle TRACKS/LxRy.BUN: every road of TRACKS/ROUTESLxRy/RoutesAll.bin
-    (roads chunk 0x34121, `Nfsu2Roads`), on the ground plane: heights from the world. None if there is no such file
-    (not an NFSU2 location). A location hosts many races, each with paths of its own (ROUTESLxRy/Paths<race>.bin): no
-    race route"""
-    from library.utils.file_utils import find_files_case_insensitive
-    from resources.blackbox.maps.nfsu import NfsuChunkBundle
+def nfsu2_routes_path(bundle_path: str) -> Optional[str]:
+    """TRACKS/ROUTESLxRy/RoutesAll.bin of an NFS Underground 2 location bundle TRACKS/LxRy.BUN, None without one (not
+    an NFSU2 location)"""
+    from library.utils.file_utils import find_file_case_insensitive
 
     stem = os.path.splitext(os.path.basename(bundle_path))[0]
-    found = find_files_case_insensitive([path_join(os.path.dirname(bundle_path), f'ROUTES{stem}', 'RoutesAll.bin')])
-    if not found:
-        return None
-    with open(found[0], 'rb') as f:
+    return find_file_case_insensitive(path_join(os.path.dirname(bundle_path) or '.', f'ROUTES{stem}', 'RoutesAll.bin'))
+
+
+def nfsu2_track_paths(bundle_path: str) -> Optional[List[BlackBoxRoad]]:
+    """`nfsu2_roads` of the `nfsu2_routes_path` of an NFS Underground 2 location bundle, None without one (not an NFSU2
+    location)"""
+    routes_path = nfsu2_routes_path(bundle_path)
+    return nfsu2_roads(routes_path) if routes_path else None
+
+
+def nfsu2_roads(routes_path: str) -> List[BlackBoxRoad]:
+    """Roads of an NFS Underground 2 location: every road of its TRACKS/ROUTESLxRy/RoutesAll.bin (roads chunk 0x34121,
+    `Nfsu2Roads`), on the ground plane: heights from the world. A location hosts many races, each with paths of its
+    own (ROUTESLxRy/Paths<race>.bin): no race route"""
+    from resources.blackbox.maps.nfsu import NfsuChunkBundle
+
+    with open(routes_path, 'rb') as f:
         bundle = NfsuChunkBundle().unpack_from_bytes(f.read())
     return [
         BlackBoxRoad([(n['position']['x'], n['position']['y'], None) for n in road['nodes']], False)
@@ -2701,12 +2867,44 @@ def nfsu_ground_heights(world: NfsuWorld, points: List[Tuple[float, float]], max
     return res
 
 
+def _nfsu_track_stream_path(id: str) -> Optional[str]:
+    from library import require_resource
+
+    (_, _, data), _ = require_resource(id)
+    return find_nfsu_stream_file(id_to_path(id), nfsu_streaming_sections(data))
+
+
+def _nfsu_folder_stream_files(id: str) -> List[str]:
+    from library.utils.file_utils import find_files_case_insensitive
+
+    return find_files_case_insensitive([path_join(os.path.dirname(id_to_path(id)) or '.', 'STREAM*.BUN')])
+
+
+NFSU_TRACK_STREAM = LinkedFile(
+    'nfsu_track_stream',
+    'Streamed sections',
+    'The STREAM*.BUN next to the bundle ending where its last streamed section ends (NFSU2 / NFSMW location '
+    '`LxRy.BUN`: `STREAMLxRy.BUN`): the scenery and textures of every section',
+    _nfsu_track_stream_path,
+    offer=_nfsu_folder_stream_files,
+)
+NFSU2_LOCATION_ROADS = LinkedFile(
+    'nfsu2_location_roads',
+    'Roads',
+    '`ROUTES<location>/RoutesAll.bin` next to an NFSU2 location bundle `<location>.BUN`: the roads of the minimap',
+    lambda id: nfsu2_routes_path(id_to_path(id)),
+    applies=lambda id: nfsu2_routes_path(id_to_path(id)) is not None,
+)
+
+
 class NfsuTrackBundleSerializer(BaseFileSerializer):
     """NFS Underground race world: scenery of every streamed section (from the STREAM*.BUN file next to the race
     bundle) is a terrain chunk; textures are saved to "textures/<texture id>.png". Chunk positions (centers of
     bounding boxes, Y up) are saved to "terrain_chunks.json", the race route and the other roads (`track_paths`) to
     "track_route.json". Game coordinates are Z up, chunk OBJs keep them. The meshes have their vertex colours (the
     baked lighting of the world: OBJ `v` colours, GLB COLOR_0; RGBA / `NfsuWorld.vertex_color_one`, at most 1)"""
+
+    linked_files = [NFSU_TRACK_STREAM, NFSU2_LOCATION_ROADS]
 
     def __init__(self):
         super().__init__(is_dir=True)
@@ -2717,9 +2915,10 @@ class NfsuTrackBundleSerializer(BaseFileSerializer):
 
         world = NfsuWorld()
         world.bundle_path = id_to_path(id)
+        world.routes_path = NFSU2_LOCATION_ROADS.path(id)
         world.collect(data)
         sections = nfsu_streaming_sections(data)
-        stream_path = find_nfsu_stream_file(id_to_path(id), sections)
+        stream_path = NFSU_TRACK_STREAM.path(id) if sections else None
         if stream_path is None:
             raise FileNotFoundError('Cannot find STREAM*.BUN file of the race next to it')
         bundle_block = NfsuChunkBundle()
@@ -2811,16 +3010,17 @@ class NfsuTrackBundleSerializer(BaseFileSerializer):
         return self._serialize_route(data, world, path)
 
     def track_paths(
-        self, data: dict, bundle_path: Optional[str] = None
+        self, data: dict, bundle_path: Optional[str] = None, routes_path: Optional[str] = None
     ) -> Tuple[Optional[BlackBoxRoad], List[BlackBoxRoad]]:
         """The race route of the bundle (None if it has none) and its other roads, for "track_route.json". NFSU race
         bundles: path 0 of the track paths (`blackbox_route`) and the roads chunk (`nfsu_roads`), the route's heights
-        from the roads. NFSU2 location bundles: no route, the roads of the location from the files next to the bundle
-        (`nfsu2_track_paths`). NFSMW location bundles: no route, the roads of the road network (`nfsmw_track_paths`)"""
-        if bundle_path:
-            nfsu2_roads = nfsu2_track_paths(bundle_path)
-            if nfsu2_roads is not None:
-                return None, nfsu2_roads
+        from the roads. NFSU2 location bundles: no route, the roads of the location (`nfsu2_roads`) of `routes_path`,
+        else of the file next to the bundle `bundle_path` (`nfsu2_routes_path`). NFSMW location bundles: no route, the
+        roads of the road network (`nfsmw_track_paths`)"""
+        if routes_path is None and bundle_path:
+            routes_path = nfsu2_routes_path(bundle_path)
+        if routes_path:
+            return None, nfsu2_roads(routes_path)
         nfsmw_roads = nfsmw_track_paths(data)
         if nfsmw_roads is not None:
             return None, nfsmw_roads
@@ -2835,7 +3035,7 @@ class NfsuTrackBundleSerializer(BaseFileSerializer):
         """ "track_route.json": the race route (`track_paths`) in game coordinates with Y up and the road heading at
         every point; `roads`: the other roads, positions only. Heights the data lacks come from the world
         (`nfsu_ground_heights`)"""
-        route, roads = self.track_paths(data, world.bundle_path)
+        route, roads = self.track_paths(data, routes_path=world.routes_path)
         if route is None and not roads:
             return []
         route_points = blackbox_road_heights(world, route.points) if route else []
@@ -2871,30 +3071,52 @@ def nfs6_ps2_bundle_chunks(data: dict) -> list:
     return data.get('chunks', [])
 
 
-def nfs6_ps2_texture_pack_paths(bundle_path: str) -> List[str]:
-    """Texture packs of an NFS Hot Pursuit 2 (PS2) track bundle TRACKS/TRACKB<track>.LZC (or .BUN), most preferred
-    first: TRACKS/TEX<track>TRACK.BIN (sky, map), TRACKS/TEX<track>LOCATION.BIN (the world), then the global packs
-    GLOBAL/INGAMEB and GLOBAL/DRIVTEX.BIN (signs and props several locations share)"""
+def _nfs6_ps2_track_pack(name, global_folder: bool = False):
+    """A `LinkedFile.find` of an NFS Hot Pursuit 2 (PS2) track bundle TRACKS/TRACKB<track>.LZC (or .BUN): the first
+    of the files `name(<track>)` in TRACKS (with `global_folder`: in GLOBAL next to it)"""
     import re
 
     from library.utils.file_utils import find_files_case_insensitive
 
-    match = re.search(r'TRACKB(\d+)\.[^.]+$', os.path.basename(bundle_path), re.IGNORECASE)
-    if not match:
-        return []
-    track_dir = os.path.dirname(bundle_path)
-    global_dir = path_join(os.path.dirname(track_dir), 'GLOBAL')
-    patterns = [
-        path_join(track_dir, f'TEX{match.group(1)}TRACK.BIN'),
-        path_join(track_dir, f'TEX{match.group(1)}LOCATION.BIN'),
-        path_join(global_dir, 'INGAMEB.BUN'),
-        path_join(global_dir, 'INGAMEB.LZC'),
-        path_join(global_dir, 'DRIVTEX.BIN'),
-    ]
-    paths = []
-    for pattern in patterns:
-        paths += [x for x in find_files_case_insensitive([pattern]) if x not in paths]
-    return paths
+    def find(id):
+        bundle_path = id_to_path(id)
+        match = re.search(r'TRACKB(\d+)\.[^.]+$', os.path.basename(bundle_path), re.IGNORECASE)
+        if not match:
+            return []
+        track_dir = os.path.dirname(bundle_path)
+        folder = path_join(os.path.dirname(track_dir), 'GLOBAL') if global_folder else track_dir or '.'
+        return find_files_case_insensitive([path_join(folder, x) for x in name(match.group(1))])
+
+    return find
+
+
+# most preferred first
+NFS6_PS2_TRACK_TEXTURE_PACKS = [
+    LinkedFile(
+        'nfs6_ps2_track_textures',
+        'Track textures',
+        '`TRACKS/TEX<track>TRACK.BIN`: the sky, the map',
+        _nfs6_ps2_track_pack(lambda track: [f'TEX{track}TRACK.BIN']),
+    ),
+    LinkedFile(
+        'nfs6_ps2_location_textures',
+        'Location textures',
+        '`TRACKS/TEX<track>LOCATION.BIN`: the textures of the world',
+        _nfs6_ps2_track_pack(lambda track: [f'TEX{track}LOCATION.BIN']),
+    ),
+    LinkedFile(
+        'nfs6_ps2_ingame_textures',
+        'Global textures',
+        '`GLOBAL/INGAMEB.BUN` (or `.LZC`): signs and props several locations share',
+        _nfs6_ps2_track_pack(lambda track: ['INGAMEB.BUN', 'INGAMEB.LZC'], global_folder=True),
+    ),
+    LinkedFile(
+        'nfs6_ps2_driving_textures',
+        'Driving textures',
+        '`GLOBAL/DRIVTEX.BIN`: signs and props several locations share',
+        _nfs6_ps2_track_pack(lambda track: ['DRIVTEX.BIN'], global_folder=True),
+    ),
+]
 
 
 def nfs6_ps2_roads(data: dict) -> List[BlackBoxRoad]:
@@ -2988,19 +3210,23 @@ class Nfs6Ps2World(NfsuWorld):
 
 class Nfs6Ps2TrackBundleSerializer(NfsuTrackBundleSerializer):
     """NFS Hot Pursuit 2 (PS2) track world: one terrain chunk per scenery of TRACKS/TRACKB<track>.LZC (game coordinates,
-    Z up), textures from the texture packs of the track (`nfs6_ps2_texture_pack_paths`) saved to
+    Z up), textures from the texture packs of the track (`NFS6_PS2_TRACK_TEXTURE_PACKS`) saved to
     "textures/<texture id>.png" with their render settings in "textures.json" (`serialize_texture_settings`), chunk
     positions (centers of bounding boxes, Y up) to "terrain_chunks.json". With
     `maps__save_spherical_skybox_texture`, the sky dome SKYDOME on "spherical.png" (`nfs6_ps2_sky_to_spherical.py`).
     The chunks have the meshes' vertex colours as the cars (`NFS6_PS2_VERTEX_COLOR_ONE`)"""
 
+    linked_files = NFS6_PS2_TRACK_TEXTURE_PACKS
+
     def load_world(self, data: dict, id: str) -> NfsuWorld:
         from library import require_resource
-        from library.loader import id_to_path, path_to_name
+        from library.loader import path_to_name
 
         world = Nfs6Ps2World()
         world.collect(data)
-        for texture_pack_path in nfs6_ps2_texture_pack_paths(id_to_path(id)) if id else []:
+        for texture_pack_path in [x.path(id) for x in NFS6_PS2_TRACK_TEXTURE_PACKS] if id else []:
+            if not texture_pack_path:
+                continue
             try:
                 (_, _, pack_data), _ = require_resource(path_to_name(texture_pack_path))
                 world.collect(pack_data)
@@ -3118,7 +3344,7 @@ class Nfs6Ps2TrackBundleSerializer(NfsuTrackBundleSerializer):
         return write_nfs6_ps2_collision(nfs6_ps2_bundle_chunks(data), path, chunk_triangles)
 
     def track_paths(
-        self, data: dict, bundle_path: Optional[str] = None
+        self, data: dict, bundle_path: Optional[str] = None, routes_path: Optional[str] = None
     ) -> Tuple[Optional[BlackBoxRoad], List[BlackBoxRoad]]:
         """Path 0 of the track paths (the race route) and the other paths (`nfs6_ps2_roads`), 2D: heights from the
         world"""

@@ -15,6 +15,7 @@ import {
   ExecutableDetectionResult,
   ExecutableKind,
   GeneralConfig,
+  LinkedFile,
   NewFileFormats,
 } from './api-types';
 
@@ -163,6 +164,16 @@ export abstract class BaseApiDelegateService {
     return (await this.getImpl()).getTrailingOptionalFieldData(id);
   }
 
+  // the files besides its own one the resource's export and editor read (library/linked_files.py)
+  public async linkedFiles(id: string): Promise<LinkedFile[]> {
+    return (await this.getImpl()).linkedFiles(id);
+  }
+
+  // picks the file read as the linked file `key` of every resource of the file of `id` ('' none, null: automatic)
+  public async pickLinkedFile(id: string, key: string, path: string | null): Promise<LinkedFile[]> {
+    return (await this.getImpl()).pickLinkedFile(id, key, path);
+  }
+
   // Serialization API
   public async serializeResource(
     blockId: string,
@@ -267,16 +278,20 @@ export abstract class BaseApiDelegateService {
 
   // File dialog API
   // fileTypes: e.g. ['Images (*.png;*.jpg)', 'All files (*.*)']
-  public async openFileDialog(multiple: boolean = false, fileTypes: string[] = []): Promise<string[]> {
-    return (await this.getImpl()).openFileDialog(multiple, fileTypes);
+  public async openFileDialog(
+    multiple: boolean = false,
+    fileTypes: string[] = [],
+    directory: string | null = null,
+  ): Promise<string[]> {
+    return (await this.getImpl()).openFileDialog(multiple, fileTypes, directory);
   }
 
   public async saveFileDialog(fileName?: string): Promise<string | null> {
     return (await this.getImpl()).saveFileDialog(fileName);
   }
 
-  public async selectDirectoryDialog(): Promise<string | null> {
-    return (await this.getImpl()).selectDirectoryDialog();
+  public async selectDirectoryDialog(directory: string | null = null): Promise<string | null> {
+    return (await this.getImpl()).selectDirectoryDialog(directory);
   }
 
   // shortcuts

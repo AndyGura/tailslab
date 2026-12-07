@@ -63,6 +63,8 @@ import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compou
 import { MainService } from '../../../../services/main.service';
 import { ChangesService } from '../../../../services/changes.service';
 import { BlockData, BlockSchema, Resource } from '../../types';
+import { LinkedFilesComponent } from '../linked-files/linked-files.component';
+import { LinkedFile } from '../../../../services/api/api-types';
 
 export type { EditorControl, EditorControlGroup, ViewFilterOpts } from './model-editor.types';
 
@@ -134,6 +136,7 @@ const setupMaterialAlphaMode = (m: Material, alphaMode: string | undefined) => {
     MatIcon,
     MatTooltip,
     KeyValuePipe,
+    LinkedFilesComponent,
   ],
   host: { '[class.fill]': 'fill' },
 })
@@ -191,6 +194,8 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   @Output() onObjectLoaded: EventEmitter<Object3D> = new EventEmitter<Object3D>();
   // the selected polygons of a polygon edit mode
   @Output() polygonSelectionChange = new EventEmitter<SpatialHandle[]>();
+  // another linked file was picked in the sidebar (`LinkedFilesComponent`): the host exports the model again
+  @Output() linkedFilesChange = new EventEmitter<LinkedFile[]>();
 
   @ViewChild('previewCanvasContainer') previewCanvasContainer!: ElementRef<HTMLDivElement>;
   @ViewChild('previewCanvas') previewCanvas!: ElementRef<HTMLCanvasElement>;

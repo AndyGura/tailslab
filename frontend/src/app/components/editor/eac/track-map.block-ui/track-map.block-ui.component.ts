@@ -73,13 +73,14 @@ import {
 import { SelectionOrbit } from '../../common/spatial-edit/selection-orbit';
 import { MeshVertexLookup, MeshVertexRef, moveMeshVertices } from '../../common/spatial-edit/mesh-vertex-lookup';
 import { MinimapRoad, MinimapComponent } from '../../common/minimap/minimap.component';
-import { MatFormField, MatLabel, MatSelect, MatOption, MatHint } from '@angular/material/select';
-import { MatButton } from '@angular/material/button';
+import { MatFormField, MatLabel } from '@angular/material/select';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { ViewModeToolbarComponent } from '../../common/model-editor/view-mode-toolbar/view-mode-toolbar.component';
 import { SpatialEditPanelComponent } from '../../common/spatial-edit/spatial-edit-panel/spatial-edit-panel.component';
 import { MatInput } from '@angular/material/input';
 import { FormsModule } from '@angular/forms';
+import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
+import { LinkedFile } from '../../../../services/api/api-types';
 import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { AsyncPipe } from '@angular/common';
 
@@ -112,10 +113,6 @@ function toViewer(p: Point3): Point3 {
   imports: [
     MatFormField,
     MatLabel,
-    MatSelect,
-    MatOption,
-    MatHint,
-    MatButton,
     MatProgressSpinner,
     ViewModeToolbarComponent,
     SpatialEditPanelComponent,
@@ -124,6 +121,7 @@ function toViewer(p: Point3): Point3 {
     MinimapComponent,
     CompoundBlockUiComponent,
     AsyncPipe,
+    LinkedFilesComponent,
   ],
 })
 export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
@@ -131,10 +129,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   @ViewChild('previewCanvas') previewCanvas!: ElementRef<HTMLCanvasElement>;
 
   previewLoading$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(true);
-  // Texture archives (QFS/FAM) found next to the track, offered in the picker
-  textureArchiveOptions$: BehaviorSubject<string[]> = new BehaviorSubject<string[]>([]);
-  textureArchiveLoading$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(false);
-  // The loaded texture archive, null when the terrain uses placeholder textures
+  // The loaded texture archive (the adapter's `textureArchive` linked file), null when the terrain uses placeholder
+  // textures
   textureArchivePath$: BehaviorSubject<string | null> = new BehaviorSubject<string | null>(null);
   private terrainChunksObjLocation: string | undefined;
   // Files written by the track serializer for the chunked preview
@@ -377,9 +373,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       }
       this.loadTerrainChunks(adapter ? this.resourceId : undefined).then(async () => {
         await this.viewReady;
-        if (resourceIdChanged && this.resourceId && adapter?.textureArchivePatterns) {
-          await this.findTextureArchives(adapter.textureArchivePatterns(this.resourceId));
-          await this.onTextureArchiveSelected(this.textureArchiveOptions$.value[0] || null, true);
+        if (resourceIdChanged && this.resourceId && adapter?.textureArchive) {
+          await this.loadTextureArchive(await this.linkedTextureArchive());
         } else {
           if (adapter?.bundledTextures && adapter.hasSkybox) {
             await this.loadBundledSky();
@@ -401,40 +396,39 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.cdr.markForCheck();
   }
 
-  private async findTextureArchives(patterns: string[]) {
-    let found: string[] = [];
+  // The adapter's texture archive as the backend reads it (library/linked_files.py), null for none
+  private async linkedTextureArchive(): Promise<string | null> {
+    if (!this.resourceId || !this.adapter?.textureArchive) {
+      return null;
+    }
     try {
-      found = await this.mainService.api.findFiles(patterns);
+      const files = await this.mainService.api.linkedFiles(this.resourceId);
+      return files.find(x => x.key === this.adapter!.textureArchive)?.path || null;
     } catch (err) {
-      console.warn('Could not look up texture archives', err);
+      console.warn('Could not get the linked files', err);
+      return null;
     }
-    this.textureArchiveOptions$.next(found);
   }
 
-  async browseTextureArchive() {
-    const [path] = await this.mainService.api.openFileDialog();
-    if (!path) {
-      return;
+  // Another linked file was picked in the panel: the track is exported again with the files it reads now, its textures
+  // loaded from its texture archive
+  async onLinkedFilesChanged(files: LinkedFile[]) {
+    const adapter = this.adapter;
+    this.previewLoading$.next(true);
+    try {
+      await this.loadTerrainChunks(adapter ? this.resourceId : undefined);
+      await this.viewReady;
+      if (adapter?.textureArchive) {
+        await this.loadTextureArchive(files.find(x => x.key === adapter.textureArchive)?.path || null);
+      } else {
+        if (adapter?.bundledTextures && adapter.hasSkybox) {
+          await this.loadBundledSky();
+        }
+        await this.loadPreview();
+      }
+    } finally {
+      this.previewLoading$.next(false);
     }
-    const normalized = path.replace(/\\/g, '/');
-    if (!this.textureArchiveOptions$.value.includes(normalized)) {
-      this.textureArchiveOptions$.next([...this.textureArchiveOptions$.value, normalized]);
-    }
-    await this.onTextureArchiveSelected(normalized);
-  }
-
-  // Picker label: the path relative to the folder where the track file lies
-  textureArchiveLabel(path: string): string {
-    const id = this.resourceId || '';
-    const dir = id.substring(0, Math.max(id.lastIndexOf('/'), id.lastIndexOf('\\')) + 1);
-    const parentDir = dir.substring(0, Math.max(dir.lastIndexOf('/', dir.length - 2), 0) + 1);
-    if (dir && path.startsWith(dir)) {
-      return path.substring(dir.length);
-    }
-    if (parentDir && path.startsWith(parentDir)) {
-      return '../' + path.substring(parentDir.length);
-    }
-    return path;
   }
 
   private setSkyTexture(texture: Texture | null) {
@@ -464,11 +458,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
   }
 
-  async onTextureArchiveSelected(path: string | null, force: boolean = false) {
-    if (!force && this.textureArchivePath$.value == path) {
-      return;
-    }
-    this.textureArchiveLoading$.next(true);
+  // Exports the texture archive `path` for the terrain's textures (and the TNFS FAM's props, the sky), then the map
+  private async loadTextureArchive(path: string | null) {
     try {
       if (!path) {
         this.setSkyTexture(null);
@@ -500,7 +491,6 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       }
       this.textureArchivePath$.next(null);
     } finally {
-      this.textureArchiveLoading$.next(false);
       await this.loadPreview();
     }
   }

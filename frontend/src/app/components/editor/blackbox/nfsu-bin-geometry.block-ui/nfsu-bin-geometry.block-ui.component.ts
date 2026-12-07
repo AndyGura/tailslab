@@ -40,7 +40,7 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements Aft
     geometry__export_to_gg_web_engine: false,
   };
 
-  private async loadPreview() {
+  protected async loadPreview() {
     this.previewPaths$.next(null);
     if (this.resourceId) {
       const paths = await this.mainService.api.serializeResource(this.resourceId, null, this.serializerSettings);

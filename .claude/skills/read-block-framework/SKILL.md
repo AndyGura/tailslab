@@ -224,7 +224,9 @@ and `BlockActionsComponent` to the app. Consequences:
 
 `serializers/base.py` defines the serializer contract:
 - `ResourceSerializer` (ABC): `serialize(data, path, id=None, block=None, **kwargs) -> List[str]`,
-  optional `deserialize(...)`, `ui` (class attribute, a `UiSerialization`), `patch_settings(dict)`.
+  optional `deserialize(...)`, `ui` (class attribute, a `UiSerialization`), `patch_settings(dict)`, `linked_files`
+  (class attribute: the `LinkedFile`s of `library/linked_files.py` the export reads besides the resource's own file;
+  `DataBlock.linked_files`: those the block's GUI editor reads; skill `nfs-resource-formats`).
 - `BaseFileSerializer`: adds `is_dir` (file vs directory output) and `output_path(path, id)` (a file output in a
   folder path named after the resource).
 - Shared helpers there: `current_resource(id, block)` (the data an import replaces), `export_child` /

@@ -68,6 +68,8 @@ class API:
         bridge.expose(self.resource_api.palette_usage)
         bridge.expose(self.resource_api.spatial_handles)
         bridge.expose(self.resource_api.spatial_move)
+        bridge.expose(self.resource_api.linked_files)
+        bridge.expose(self.resource_api.pick_linked_file)
 
         # Serialization API
         bridge.expose(self.serialization_api.serialize_resource)

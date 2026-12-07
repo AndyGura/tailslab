@@ -10,10 +10,12 @@
     [disabled]="disabled"></app-track-map-block-ui>
 } @else {
   <app-model-editor
+    [resourceId]="resourceId"
     [paths]="previewPaths$ | async"
     [visibilityGroupFunction]="previewObjectGroupFunc"
     [customControls]="customControls"
-    (onObjectLoaded)="onObjectLoaded($event)"></app-model-editor>
+    (onObjectLoaded)="onObjectLoaded($event)"
+    (linkedFilesChange)="loadPreview()"></app-model-editor>
   <app-compound-block-ui
     [resourceId]="resourceId"
     [resourceName]="resourceName"

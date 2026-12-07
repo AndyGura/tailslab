@@ -1,49 +1,54 @@
 import unittest
 from unittest.mock import patch
 
-from serializers.maps import _require_nfs4_texture_archive
+from serializers.maps import NFS4_TRACK_TEXTURES, _require_nfs4_texture_archive
 
 
-class TestRequireNfs4TextureArchive(unittest.TestCase):
+class TestNfs4TrackTextures(unittest.TestCase):
+    """The texture archive of an NFS4 track file (`NFS4_TRACK_TEXTURES`): the one named as the track file, for a night
+    track without its own the day one; any letter case"""
+
     def setUp(self):
-        # No file lookup on disk: the gitignored games/nfs4 folder, where present, has these files in another case
-        patcher = patch('library.utils.file_utils.find_files_case_insensitive', return_value=[])
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        import tempfile
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _files(self, *names):
+        import os
+
+        for name in names:
+            open(os.path.join(self.tmp.name, name), 'wb').close()
+
+    def _found(self, track_file):
+        import os
+
+        from library.utils.id import path_to_name
+
+        found = NFS4_TRACK_TEXTURES.candidates(path_to_name(os.path.join(self.tmp.name, track_file)))
+        return [os.path.basename(x) for x in found]
 
     def test_uses_own_archive_when_present(self):
-        with patch('library.require_resource') as mock_require:
-            mock_require.return_value = 'result'
-            result = _require_nfs4_texture_archive('games/nfs4/Data/Tracks/Coastal/Trn.frd')
-            self.assertEqual(result, 'result')
-            mock_require.assert_called_once_with('games/nfs4/Data/Tracks/Coastal/Trn0.QFS__data')
+        self._files('Trn0.QFS', 'Tr0.QFS')
+        self.assertEqual(self._found('Trn.frd'), ['Trn0.QFS', 'Tr0.QFS'])
 
     def test_falls_back_to_forward_track_archive_when_own_is_missing(self):
         # GT1/GT2/Park's reverse tracks ("Trn.FRD") have no dedicated "Trn0.QFS" - they reuse the
         # forward track's "Tr0.QFS" instead.
-        def side_effect(id):
-            if id == 'games/nfs4/Data/Tracks/GT1/Trn0.QFS__data':
-                raise FileNotFoundError(2, 'No such file or directory')
-            return 'result'
-
-        with patch('library.require_resource', side_effect=side_effect) as mock_require:
-            result = _require_nfs4_texture_archive('games/nfs4/Data/Tracks/GT1/Trn.frd')
-            self.assertEqual(result, 'result')
-            mock_require.assert_any_call('games/nfs4/Data/Tracks/GT1/Trn0.QFS__data')
-            mock_require.assert_called_with('games/nfs4/Data/Tracks/GT1/Tr0.QFS__data')
+        self._files('tr0.qfs', 'sky.qfs')
+        self.assertEqual(self._found('Trn.frd'), ['tr0.qfs'])
 
     def test_forward_track_has_no_fallback(self):
-        with patch(
-            'library.require_resource', side_effect=FileNotFoundError(2, 'No such file or directory')
-        ) as mock_require:
-            with self.assertRaises(FileNotFoundError):
-                _require_nfs4_texture_archive('games/nfs4/Data/Tracks/GT1/Tr.frd')
-            mock_require.assert_called_once_with('games/nfs4/Data/Tracks/GT1/Tr0.QFS__data')
+        self._files('Trn0.QFS', 'sky.qfs')
+        self.assertEqual(self._found('Tr.frd'), [])
 
     def test_raises_when_no_candidate_exists(self):
-        with patch('library.require_resource', side_effect=FileNotFoundError(2, 'No such file or directory')):
-            with self.assertRaises(FileNotFoundError):
-                _require_nfs4_texture_archive('games/nfs4/Data/Tracks/GT1/Trn.frd')
+        import os
+
+        from library.utils.id import path_to_name
+
+        with self.assertRaises(FileNotFoundError):
+            _require_nfs4_texture_archive(path_to_name(os.path.join(self.tmp.name, 'Trn.frd')))
 
 
 class TestTrackPropRotation(unittest.TestCase):
@@ -652,13 +657,11 @@ class TestEacTrackSerializers(unittest.TestCase):
 
         _, _, col = require_file('test/golden_corpus/TR02.COL')
         numbers = sorted({r['texture_number'] for r in col['extrablocks'][0]['data_records']['data']})[:3]
-        require_sibling = maps._require_track_sibling
+        require_textures = maps._require_linked_textures
 
-        def sibling_with_repeated_names(id, *file_names, sub_id=''):
+        def textures_with_repeated_names(id, linked):
             # the track QFS with three images used by the track named alike, as in NFS2 SE TR060.QFS
-            (qfs_id, qfs_block, qfs_data), rest = require_sibling(id, *file_names, sub_id=sub_id)
-            if not file_names[0].upper().endswith('.QFS'):
-                return (qfs_id, qfs_block, qfs_data), rest
+            (qfs_id, qfs_block, qfs_data), rest = require_textures(id, linked)
             qfs_data = deepcopy(qfs_data)
             for i, number in enumerate(numbers):
                 qfs_data['children'][number]['alias'] = ['DUPE', 'DUPE', 'dupe'][i]
@@ -666,7 +669,7 @@ class TestEacTrackSerializers(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch.object(maps, '_require_track_sibling', sibling_with_repeated_names),
+            patch.object(maps, '_require_linked_textures', textures_with_repeated_names),
         ):
             out = os.path.join(tmp, 'tr02')
             self._serialize(

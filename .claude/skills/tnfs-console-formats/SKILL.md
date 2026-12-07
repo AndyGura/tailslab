@@ -54,7 +54,7 @@ Related skills: `tnfs-pc-formats` (the PC files these ports derive from: ORIP, P
 - `OrixGeometrySerializer` (subclass of `OripGeometrySerializer`: same mesh names `lbl__<label>__<image>`, partitions
   in the extras, fx dummies, steering morphs, no normals) takes the PSH of the model's name in the car archive
   (`<car>.psh`, any case, `_archive_sibling_id`; else the item after the model), or the item of the same index of
-  `Z<track>_PSH.FAM` for a prop, writes its PNGs to `assets/` and every texture as
+  `Z<track>_PSH.FAM` for a prop (the linked file `TNFS_PSX_PROP_TEXTURES`), writes its PNGs to `assets/` and every texture as
   `alpha_mode cutout`. No import (`reversible` False).
 - `car_colors.json` of a car PSH (`ShppArchiveSerializer` for a PSH inside a `.VSM` / `.WSM`,
   `serializers/misc/tnfs_psx_car_colors.py`), keys of the PC one: the PSX game (texture upload 0x8004e72c) takes the

@@ -254,7 +254,7 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements AfterV
 
   // The model exported again, one export at a time: `cleared` (another model) shows none until it is loaded, an edit
   // of this one keeps showing it while it is exported
-  private loadPreview(cleared: boolean): Promise<void> {
+  protected loadPreview(cleared: boolean): Promise<void> {
     if (cleared) {
       this.previewPaths$.next(null);
       this.texturesPath = null;

@@ -8,7 +8,7 @@ from PIL import Image
 from library.utils.colors import image_rgba, rgb_palette, rgba_image
 from resources.blackbox.chunks import find_chunk
 from resources.eac.bitmaps import EacPalette, ShpiText
-from resources.eac.utils import determine_palette_for_8_bit_bitmap
+from resources.eac.utils import TNFS_CONTROL_ART_PALETTE, determine_palette_for_8_bit_bitmap
 from serializers import BaseFileSerializer
 from serializers.base import PNG_UI, REVERSIBLE_PNG_UI, UiSerialization, current_resource
 from serializers.misc.path_utils import escaped_file_path
@@ -16,6 +16,7 @@ from serializers.misc.path_utils import escaped_file_path
 
 class ImageSerializer(BaseFileSerializer):
     ui = REVERSIBLE_PNG_UI
+    linked_files = [TNFS_CONTROL_ART_PALETTE]
 
     def _transform_to_rgba(self, resource_id, data, palette_colors):
         if resource_id.startswith('8Bit'):

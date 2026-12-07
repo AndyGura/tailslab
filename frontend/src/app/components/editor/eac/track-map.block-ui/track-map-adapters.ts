@@ -42,7 +42,7 @@ export interface TrackLayout {
 }
 
 // Per-game differences of the chunked track viewer (`TrackMapBlockUiComponent`). Everything else
-// (world, camera, sky, chunk streaming, fly-to, texture archive picker) is shared.
+// (world, camera, sky, chunk streaming, fly-to, linked files panel) is shared.
 export interface TrackMapAdapter {
   // Terrain chunk positions, in game coordinates (Y up). One serialized `terrain_chunk_<i>.obj` per item. When not
   // set, positions are read from `terrain_chunks.json`, written by the serializer next to the chunks
@@ -56,13 +56,11 @@ export interface TrackMapAdapter {
   isClosed?(data: BlockData): boolean;
   // The other roads of the track, drawn on the minimap with the road spline. Defaults to none
   roads?(data: BlockData): TrackRoad[];
-  // Texture archive file kind, shown in the picker ("QFS", "FAM")
-  textureArchiveKind?: string;
-  // Glob patterns (wildcards in file name only, case-insensitive) of texture archives for this track,
-  // most preferred first. Every match is offered in the picker and the first one is loaded
-  textureArchivePatterns?(resourceId: string): string[];
+  // Key of the track serializer's linked file (library/linked_files.py) the terrain textures come from: the archive the
+  // backend reads (picked in the linked files panel) is exported and its images loaded as `<name>.png`
+  textureArchive?: string;
   // Terrain textures are written by the track serializer to `textures/<name>.png` next to the chunks, so there
-  // is no texture archive picker
+  // is no texture archive
   bundledTextures?: boolean;
   // Alpha test of terrain materials, for textures with alpha masks (foliage, fences)
   terrainAlphaTest?: number;
@@ -97,20 +95,6 @@ export interface TrackMapAdapter {
   commonFields?: string[];
 }
 
-function splitPath(resourceId: string): { dir: string; base: string } {
-  const slash = Math.max(resourceId.lastIndexOf('/'), resourceId.lastIndexOf('\\'));
-  const dir = resourceId.substring(0, slash + 1);
-  const fileName = resourceId.substring(slash + 1);
-  const dot = fileName.lastIndexOf('.');
-  return { dir, base: dot > 0 ? fileName.substring(0, dot) : fileName };
-}
-
-// "<dir>/<track>.<ext>" -> "<dir>/<track>0.QFS", then any other QFS in the same folder
-function qfsPatterns(resourceId: string): string[] {
-  const { dir, base } = splitPath(resourceId);
-  return [`${dir}${base}0.QFS`, `${dir}*.QFS`];
-}
-
 // Props of NFS2-NFS4 tracks: models exported to "props/<model>/" next to the chunks, textured with track textures
 function eacTrackPropsController(map: TrackMapWorldEntity): TrackPropsController {
   return new TrackPropsController(map, `${map.chunksLocation}props`);
@@ -119,8 +103,7 @@ function eacTrackPropsController(map: TrackMapWorldEntity): TrackPropsController
 // NFS2 TRK and NFS3 FRD: props come from the track file and the COL file next to it
 export const NFS2_TRACK_ADAPTER: TrackMapAdapter = {
   chunkPositions: data => data['block_positions'] || [],
-  textureArchiveKind: 'QFS',
-  textureArchivePatterns: qfsPatterns,
+  textureArchive: 'nfs2_track_textures',
   hasSkybox: true,
   terrainAlphaTest: 0.5,
   propsController: eacTrackPropsController,
@@ -140,8 +123,7 @@ export const NFS3_TRACK_ADAPTER: TrackMapAdapter = {
       roads: route.roads || [],
     };
   },
-  textureArchiveKind: 'QFS',
-  textureArchivePatterns: qfsPatterns,
+  textureArchive: 'nfs3_track_textures',
   hasSkybox: true,
   terrainAlphaTest: 0.5,
   terrainVertexShading: true,
@@ -160,19 +142,8 @@ export const NFS4_TRACK_ADAPTER: TrackMapAdapter = {
     })),
   splinePoints: nfs4SplinePoints,
   roads: nfs4Roads,
-  textureArchiveKind: 'QFS',
-  textureArchivePatterns: resourceId => {
-    // Same convention as the backend's Nfs4FrdMapSerializer: the track's texture archive is named
-    // after the .FRD's basename + "0.QFS". A night track ("Trn.FRD") doesn't always have
-    // its own archive (e.g. GT1, GT2, Park only ship the day track's "Tr0.QFS", which the
-    // night FRD's polygons reference directly), so the day one comes next.
-    const { dir, base } = splitPath(resourceId);
-    const patterns = [`${dir}${base}0.QFS`];
-    if (base.slice(-1).toLowerCase() === 'n') {
-      patterns.push(`${dir}${base.slice(0, -1)}0.QFS`);
-    }
-    return [...patterns, `${dir}*.QFS`];
-  },
+  // `Tr0.QFS`, the night track's own or the day one (Nfs4FrdMapSerializer)
+  textureArchive: 'nfs4_track_textures',
   hasSkybox: false,
   terrainAlphaTest: 0.5,
   terrainVertexShading: true,
@@ -192,19 +163,7 @@ export const TNFS_TRACK_ADAPTER: TrackMapAdapter = {
       .slice(0, (data['num_chunks'] || 0) * 4)
       .map((p: any) => ({ position: p.position, orientation: p.orientation })),
   isClosed: data => data['loop_chunk'] !== 0,
-  textureArchiveKind: 'FAM',
-  textureArchivePatterns: resourceId => {
-    const { dir, base } = splitPath(resourceId);
-    const trackName = base.substring(0, 3);
-    const simDataDir = /(^|[\/\\])MISC[\/\\]$/i.test(dir) ? dir.substring(0, dir.length - 5) : dir;
-    return [
-      `${simDataDir}ETRACKFM/${trackName}_001.FAM`,
-      `${simDataDir}ETRACKFM/${trackName}_*.FAM`,
-      `${simDataDir}GTRACKFM/${trackName}_*.FAM`,
-      `${simDataDir}NTRACKFM/${trackName}_*.FAM`,
-      `${dir}${trackName}_*.FAM`,
-    ];
-  },
+  textureArchive: 'tnfs_track_fam',
   textureArchiveSettings: {
     geometry__save_obj: true,
     geometry__save_blend: false,
@@ -360,11 +319,7 @@ export const NFS5_TRACK_ADAPTER: TrackMapAdapter = {
       roads: layout.roads || [],
     };
   },
-  textureArchiveKind: 'FSH',
-  textureArchivePatterns: resourceId => {
-    const { dir, base } = splitPath(resourceId);
-    return [`${dir}${base}.fsh`, `${dir}*.fsh`];
-  },
+  textureArchive: 'nfs5_track_textures',
   hasSkybox: false,
 };
 

@@ -1,3 +1,7 @@
+import os
+
+from library.linked_files import LinkedFile
+from library.utils.id import id_to_path, path_to_name
 from resources.eac.archives import ShpiBlock, WwwwBlock
 from resources.eac.bitmaps import EacPalette
 
@@ -44,6 +48,40 @@ def _get_palette_from_wwww(wwww_id, wwww_block: WwwwBlock, wwww_data, max_index=
     return palette_block, palette_data
 
 
+def _shpi_id_of_image(id: str) -> str:
+    return id[: max(id.rfind('__children'), id.rfind('/children'))]
+
+
+def _uses_tnfs_control_art_palette(id: str) -> bool:
+    """Whether the image `id` is an 8-bit image of TNFS `ART/CONTROL` without a palette of its own or of its archive"""
+    from library import require_resource
+
+    if 'ART/CONTROL/' not in id:
+        return False
+    (_, _, data), _ = require_resource(id)
+    if not isinstance(data, dict) or data.get('resource_id') != '8Bit' or data.get('embedded_palette'):
+        return False
+    (_, shpi_block, shpi_data), _ = require_resource(_shpi_id_of_image(id))
+    return isinstance(shpi_block, ShpiBlock) and _get_palette_from_shpi(shpi_block, shpi_data)[0] is None
+
+
+def _tnfs_control_art_palette_path(id: str):
+    from library.utils.file_utils import find_file_case_insensitive
+
+    return find_file_case_insensitive(f'{os.path.dirname(id_to_path(id)) or "."}/CENTRAL.QFS')
+
+
+# TNFS has QFS files without palette in ART/CONTROL, and 7C bitmap resource data seems to not differ in this case :(
+TNFS_CONTROL_ART_PALETTE = LinkedFile(
+    'tnfs_control_art_palette',
+    'Palette',
+    '`CENTRAL.QFS` in the folder of a TNFS `ART/CONTROL` archive without a palette: its `!pal` colours the 8-bit '
+    'images',
+    _tnfs_control_art_palette_path,
+    applies=_uses_tnfs_control_art_palette,
+)
+
+
 def determine_palette_for_8_bit_bitmap(block, data: dict, id: str):
     from library import require_resource
 
@@ -53,7 +91,7 @@ def determine_palette_for_8_bit_bitmap(block, data: dict, id: str):
             return EacPalette(), data['embedded_palette']
         return None, None
 
-    shpi_id = id[: max(id.rfind('__children'), id.rfind('/children'))]
+    shpi_id = _shpi_id_of_image(id)
     (_, shpi_block, shpi_data), _ = require_resource(shpi_id)
     shpi_child = next(x for x in shpi_data['children'] if x['item']['data'] == data)
     if data.get('embedded_palette') and not (shpi_child['alias'] == 'ga00' and 'TR2_001.FAM' in id):
@@ -76,14 +114,12 @@ def determine_palette_for_8_bit_bitmap(block, data: dict, id: str):
             parent_id, parent_block, parent_data, int(shpi_id.split('/')[-3])
         )
     if palette_block is None and 'ART/CONTROL/' in id:
-        # TNFS has QFS files without palette in this directory, and 7C bitmap resource data seems to not differ in this case :(
-        from library import require_resource
+        from library import require_resource_as
 
-        from library.utils.id import join_id, split_id
-
-        directory = split_id(id)[0].rpartition('/')[0]
-        (_, shpi_block, shpi_data), _ = require_resource(join_id(f'{directory}/CENTRAL.QFS', 'data'))
-        (palette_block, palette_data) = _get_palette_from_shpi(shpi_block, shpi_data)
+        palette_path = TNFS_CONTROL_ART_PALETTE.path(id)
+        shpi = require_resource_as(path_to_name(palette_path), ShpiBlock) if palette_path else None
+        if shpi is not None:
+            (palette_block, palette_data) = _get_palette_from_shpi(shpi[1], shpi[2])
 
     return palette_block, palette_data
 

@@ -528,7 +528,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements AfterVi
     geometry__export_to_gg_web_engine: false,
   };
 
-  private async loadPreview() {
+  protected async loadPreview() {
     this.previewPaths$.next(null);
     if (this.resourceId && !this.isTrack$.value) {
       const paths = await this.mainService.api.serializeResource(this.resourceId, null, this.serializerSettings);

@@ -74,7 +74,7 @@ committed `game_files_stats.txt`; commit the updated stats and failures files.
 ### 6. Run the broader exploratory pass around changed areas
 Bring up the environment from `TEST_ENVIRONMENT.md` and manually/agent-drive the affected screens
 per `UI_MAP.md`, going a bit wider than the exact scenario list — e.g. if a map-viewer change is
-being tested, open more than one map file, try switching the "Textures" archive picker, try
+being tested, open more than one map file, try picking another file in its "Linked files" panel, try
 Undo after editing a field in it, not just the one exact repro.
 
 ### 7. Verify existing behavior wasn't broken

@@ -14,6 +14,7 @@ import {
   ExecutableDetectionResult,
   ExecutableKind,
   GeneralConfig,
+  LinkedFile,
   NewFileFormats,
 } from './api-types';
 import { findNestedObjects } from '../../utils/find-nested-object';
@@ -173,6 +174,14 @@ export class ApiDelegateImplService {
     return this.wrapCall('get_trailing_optional_field_data', id);
   }
 
+  public async linkedFiles(id: string): Promise<LinkedFile[]> {
+    return this.wrapCall('linked_files', id);
+  }
+
+  public async pickLinkedFile(id: string, key: string, path: string | null): Promise<LinkedFile[]> {
+    return this.wrapCall('pick_linked_file', id, key, path);
+  }
+
   // Serialization API
   public async serializeResource(
     blockId: string,
@@ -275,16 +284,20 @@ export class ApiDelegateImplService {
   }
 
   // File dialog API
-  public async openFileDialog(multiple: boolean = false, fileTypes: string[] = []): Promise<string[]> {
-    return this.wrapCall('open_file_dialog', multiple, fileTypes);
+  public async openFileDialog(
+    multiple: boolean = false,
+    fileTypes: string[] = [],
+    directory: string | null = null,
+  ): Promise<string[]> {
+    return this.wrapCall('open_file_dialog', multiple, fileTypes, directory);
   }
 
   public async saveFileDialog(fileName?: string): Promise<string | null> {
     return this.wrapCall('save_file_dialog', fileName || null);
   }
 
-  public async selectDirectoryDialog(): Promise<string | null> {
-    return this.wrapCall('select_directory_dialog');
+  public async selectDirectoryDialog(directory: string | null = null): Promise<string | null> {
+    return this.wrapCall('select_directory_dialog', directory);
   }
 
   // shortcuts

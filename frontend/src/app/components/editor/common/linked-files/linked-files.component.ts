@@ -1,0 +1,191 @@
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  EventEmitter,
+  inject,
+  Input,
+  OnChanges,
+  Output,
+  SimpleChanges,
+} from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { MatIcon } from '@angular/material/icon';
+import { MatTooltip } from '@angular/material/tooltip';
+import { MainService } from '../../../../services/main.service';
+import { LinkedFile } from '../../../../services/api/api-types';
+import { idToPath } from '../../../../utils/join-id';
+
+// select values of the panel's two choices that are no path
+export const LINKED_FILE_AUTO = '__auto__';
+export const LINKED_FILE_NONE = '__none__';
+
+function dirOf(path: string): string {
+  const p = path.replace(/\\/g, '/');
+  const i = p.lastIndexOf('/');
+  return i < 0 ? '' : p.substring(0, i);
+}
+
+// `path` relative to the folder `dir` (at most 3 folders up), else `path` as it is. Folder names are compared ignoring
+// letter case, as the game files' folders are found
+export function relativePath(path: string, dir: string): string {
+  const parts = path.replace(/\\/g, '/').split('/');
+  const dirParts = dir ? dir.replace(/\\/g, '/').split('/') : [];
+  let common = 0;
+  while (
+    common < dirParts.length &&
+    common < parts.length - 1 &&
+    parts[common].toLowerCase() === dirParts[common].toLowerCase()
+  ) {
+    common++;
+  }
+  const up = dirParts.length - common;
+  if ((common === 0 && dirParts.length > 0) || up > 3) {
+    return path;
+  }
+  return '../'.repeat(up) + parts.slice(common).join('/');
+}
+
+/**
+ * The linked files of a resource (library/linked_files.py): the files besides its own one its export and editor read,
+ * such as the textures of a model kept in another file. Each row shows the file read (found automatically, or picked)
+ * and lets the user pick another one of those found, one from a file dialog, or none; the backend then reads it for
+ * every resource of the same file, preview and GUI export alike. Shown only when the resource has linked files.
+ * `variant`: `sidebar` = a section of a 3D editor's sidebar, `panel` = a box over another editor. After a pick it emits
+ * `changed`: the host exports its resource again
+ */
+@Component({
+  selector: 'app-linked-files',
+  templateUrl: './linked-files.component.html',
+  styleUrls: ['./linked-files.component.scss'],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [MatIcon, MatTooltip, NgTemplateOutlet],
+  host: { '[class.sidebar]': "variant === 'sidebar'", '[class.panel]': "variant === 'panel'" },
+})
+export class LinkedFilesComponent implements OnChanges {
+  // whether the sidebar section is unfolded, kept for the next editor
+  private static sectionOpen = true;
+
+  @Input() resourceId?: string | null;
+  @Input() variant: 'sidebar' | 'panel' = 'panel';
+  @Input() disabled: boolean | null | undefined = false;
+
+  // the linked files after a pick: the host exports its resource again
+  @Output() changed = new EventEmitter<LinkedFile[]>();
+  // the linked files as loaded for the resource (and after each pick)
+  @Output() loaded = new EventEmitter<LinkedFile[]>();
+
+  files: LinkedFile[] = [];
+  busy = false;
+
+  readonly AUTO = LINKED_FILE_AUTO;
+  readonly NONE = LINKED_FILE_NONE;
+
+  private readonly mainService = inject(MainService);
+  private readonly cdr = inject(ChangeDetectorRef);
+  private loadToken = 0;
+
+  get sectionOpen(): boolean {
+    return LinkedFilesComponent.sectionOpen;
+  }
+
+  get missingCount(): number {
+    return this.files.filter(f => !f.path).length;
+  }
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['resourceId']) {
+      this.load().then();
+    }
+  }
+
+  async load() {
+    const token = ++this.loadToken;
+    const id = this.resourceId;
+    let files: LinkedFile[] = [];
+    if (id) {
+      try {
+        files = await this.mainService.api.linkedFiles(id);
+      } catch (err) {
+        console.warn('Could not get the linked files of', id, err);
+      }
+    }
+    if (token !== this.loadToken) {
+      return;
+    }
+    this.files = files;
+    this.cdr.markForCheck();
+    this.loaded.emit(files);
+  }
+
+  onToggle(event: Event) {
+    LinkedFilesComponent.sectionOpen = (event.target as HTMLDetailsElement).open;
+  }
+
+  // the select's value: automatic, none or the picked path
+  selectValue(file: LinkedFile): string {
+    if (file.picked === null) {
+      return LINKED_FILE_AUTO;
+    }
+    return file.picked === '' ? LINKED_FILE_NONE : file.picked;
+  }
+
+  // the files offered besides automatic: the other ones found, the picked one
+  otherOptions(file: LinkedFile): string[] {
+    const options = file.options.filter(x => x !== file.found);
+    if (file.picked && !options.includes(file.picked)) {
+      options.push(file.picked);
+    }
+    return options;
+  }
+
+  autoLabel(file: LinkedFile): string {
+    return file.found ? `Auto: ${this.label(file.found)}` : 'Auto: not found';
+  }
+
+  // a path relative to the folder of the resource's file
+  label(path: string): string {
+    return this.resourceId ? relativePath(path, dirOf(idToPath(this.resourceId))) : path;
+  }
+
+  tooltip(file: LinkedFile): string {
+    const read = file.path ? `Reads ${file.path}` : 'Reads none';
+    const how = file.picked === null ? (file.path ? 'found automatically' : 'none found') : 'picked';
+    return `${file.description}\n\n${read} (${how})`;
+  }
+
+  async onSelect(file: LinkedFile, value: string) {
+    await this.pick(file, value === LINKED_FILE_AUTO ? null : value === LINKED_FILE_NONE ? '' : value);
+  }
+
+  async browse(file: LinkedFile) {
+    const start = file.path ? (file.folder ? file.path : dirOf(file.path)) : dirOf(idToPath(this.resourceId || ''));
+    let path: string | null = null;
+    if (file.folder) {
+      path = (await this.mainService.api.selectDirectoryDialog(start || null)) || null;
+    } else {
+      [path] = await this.mainService.api.openFileDialog(false, [], start || null);
+    }
+    if (path) {
+      await this.pick(file, path.replace(/\\/g, '/'));
+    }
+  }
+
+  private async pick(file: LinkedFile, path: string | null) {
+    if (!this.resourceId || path === file.picked) {
+      return;
+    }
+    this.busy = true;
+    this.cdr.markForCheck();
+    try {
+      this.files = await this.mainService.api.pickLinkedFile(this.resourceId, file.key, path);
+      this.loaded.emit(this.files);
+      this.changed.emit(this.files);
+    } catch (err) {
+      console.error('Could not pick the linked file', file.key, path, err);
+    } finally {
+      this.busy = false;
+      this.cdr.markForCheck();
+    }
+  }
+}

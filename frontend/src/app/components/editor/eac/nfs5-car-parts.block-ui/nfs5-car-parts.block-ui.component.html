@@ -10,6 +10,11 @@
       schema: resourceSchema,
     }"></app-block-actions>
 }
+<app-linked-files
+  variant="panel"
+  [resourceId]="resourceId"
+  [disabled]="disabled"
+  (changed)="loadCars()"></app-linked-files>
 
 @if (resourceData && resourceSchema) {
   <div class="database">

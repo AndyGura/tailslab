@@ -5,13 +5,15 @@ This module handles all resource-related operations.
 
 import copy
 import time
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from library import require_resource
 from library.changes_service import ChangesService
 from library.lazy import LazyDict, load_all
 from library.spatial_edit import apply_spatial_moves
 from library.read_blocks.optional import OptionalBlock, TrailingOptionalBlock
+from library.utils import path_join
+from library.utils.file_utils import remove_file_or_directory
 from library.utils.id import join_id
 from serializers.misc.json_utils import convert_bytes, serialize_exceptions
 
@@ -145,6 +147,39 @@ class ResourceAPI:
                 [{'id': '', 'timestamp': int(time.time() * 1000), 'op': 'bundle', 'changes': changes}]
             )
         return self.render_data({'handles': handles, 'changed': bool(changes)})
+
+    def linked_files(self, resource_id: str) -> List[Dict[str, Any]]:
+        """
+        The files besides its own one the resource's export and GUI editor read (library/linked_files.py), for the
+        GUI's linked files panel.
+
+        Returns:
+            [{'key', 'label', 'description', 'folder', 'found': the file read automatically (None: none found),
+            'options': the files offered to pick, 'picked': the path picked in the GUI ('' none, None: automatic),
+            'path': the one read (None: none)}]
+        """
+        (id, block, _), _ = require_resource(resource_id)
+        serializer_class = block.serializer_class() if not isinstance(block, Exception) else None
+        declared = list(getattr(serializer_class, 'linked_files', [])) + list(getattr(block, 'linked_files', []))
+        result = []
+        for linked in declared:
+            if linked.is_used_by(id) and all(x['key'] != linked.key for x in result):
+                result.append(linked.info(id))
+        return result
+
+    def pick_linked_file(self, resource_id: str, key: str, path: Optional[str]) -> List[Dict[str, Any]]:
+        """
+        Makes the exports and GUI editors of every resource of the file of `resource_id` read `path` as the linked file
+        `key` ('' none, None: the one found again). The resource's preview files are deleted, the GUI exports it again.
+
+        Returns:
+            `linked_files(resource_id)` after the change
+        """
+        from library.linked_files import linked_file
+
+        linked_file(key).pick(resource_id, path)
+        remove_file_or_directory(path_join(self.api.static_path, 'resources', *resource_id.split('/')))
+        return self.linked_files(resource_id)
 
     def _diff_to_changes(self, base_id: str, old: Any, new: Any) -> List[Dict[str, Any]]:
         """

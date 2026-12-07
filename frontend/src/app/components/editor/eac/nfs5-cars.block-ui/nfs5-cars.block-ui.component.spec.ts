@@ -81,7 +81,11 @@ describe('Nfs5CarsBlockUiComponent', () => {
           provide: MainService,
           useValue: {
             focusedResourceId$: new BehaviorSubject(null),
-            api: { findFiles: () => Promise.resolve([]), retrieveValue: () => Promise.resolve(null) },
+            api: {
+              findFiles: () => Promise.resolve([]),
+              retrieveValue: () => Promise.resolve(null),
+              linkedFiles: () => Promise.resolve([]),
+            },
           },
         },
         {

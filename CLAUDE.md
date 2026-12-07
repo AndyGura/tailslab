@@ -66,6 +66,7 @@ docs and a working GUI editor for free.
 | `library/lazy.py` | Lazy parts: `LazyDict` archive entries / bundle chunks parsed on first access, untouched ones written back as original bytes; file and memory sources. `require_file` is lazy by default (`lazy_loading` setting). The GUI receives unloaded parts as `__lazy__` markers and fetches them with `load_lazy_part` when shown. |
 | `library/loader.py` | File-type auto-detection (`probe_block_class`) by extension/magic bytes; top-level `require_file`/`require_resource` with an in-process file cache bounded by the `file_cache_size` setting (least recently required files dropped, `pin_file` keeps the GUI's open file). |
 | `library/changes_service.py` | Tracks unsaved GUI edits against the loaded data tree. |
+| `library/linked_files.py` | Linked files: the files besides its own one a resource's export (serializer `linked_files`) or GUI editor (block `linked_files`) reads, each a `LinkedFile` (found by the game's names, `path(id)`); the GUI's linked files panel (`common/linked-files/`, endpoints `linked_files` / `pick_linked_file`) shows them and picks another file for every resource of the same file, which preview and GUI export then read. Skill `nfs-resource-formats`. |
 | `library/spatial_edit.py` | Spatial edits: blocks declaring `spatial_edit` kinds in their schema (`SpatialEditable`) take "moved handle X to position / rotation" events from a 3D viewer, return the native values to change, and the handle is read back as stored (one undoable change); `MeshSpatialEditable` gives a model the kinds `vertex` / `polygon` from three methods describing its mesh. Skill `read-block-framework`. |
 | `library/utils/asm_runner.py` | 32-bit x86 snippet interpreter (IDA syntax) used to execute and progressively port disassembled game routines; production code never uses it, the ASM-driven decompressor twins in `test/resources/eac/archives/test_compressed_block.py` do. |
 | `resources/eac/` | EA Canada format definitions built from `read_blocks` primitives (bitmaps, archives, fonts, audio, geometries, maps, car specs, TNFS and NFS2 SE replays). Shared across many NFS titles. `compressions/` holds the pure-Python decompressors and compressors (RefPack, QFS2, QFS3, NFSU's JDLZ, NFSU2's HUFF = QFS3 behind a 16-byte header, NFS HP2 PS2's COMP) behind `EacCompressedBlock`, which writes a resource back with the algorithm it was read with (`compression_flags` in its data, new data gets RefPack); a format of one algorithm passes it as `compression` with its own `possible_blocks` (`NfsuJdlzCompressedBlock`, `Nfs6Ps2CompressedBlock`). Formats, game addresses and compressor notes: `resources/eac_compressions.md`. Compressor output is checked with the games' ASM decoders in `test_compressed_block.py`. |
@@ -192,7 +193,9 @@ When you do:
   fixed order) are told apart by their positions (`_mesh_nodes`).
   Lookups: `require_resource_as(id, ShpiBlock)` (through compressed wrappers), `find_chunk(s)` (data of chunks by id,
   `resources/blackbox/chunks.py`), `find_file_case_insensitive` / `find_folder_case_insensitive`
-  (`library/utils/file_utils.py`). Colours: `library/utils/colors.py` (`decode_colors` / `encode_colors` of whole
+  (`library/utils/file_utils.py`); a file next to the resource the export reads is a `LinkedFile`
+  (`library/linked_files.py`), read with `LINKED.path(id)`, never looked up by hand: the GUI then shows it and can
+  pick another one. Colours: `library/utils/colors.py` (`decode_colors` / `encode_colors` of whole
   arrays: packed ARGB formats, BGR555, DOS 6-bit; `rgba_channels`, `rgba_floats`, `rgba_image`, `image_rgba`,
   `rgb_palette`), never per pixel.
 - Resource ids (`library/utils/id.py`, `frontend/src/app/utils/join-id.ts`, the same rules): a file's id is

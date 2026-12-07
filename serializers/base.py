@@ -47,6 +47,9 @@ class ResourceSerializer(ABC):
     settings = conversion_config()
     # the GUI's convert panel for the blocks of the serializer, None: not convertible from the GUI
     ui: Optional[UiSerialization] = None
+    # files besides the resource's own one the export reads (`library.linked_files.LinkedFile`), shown in the GUI's
+    # linked files panel
+    linked_files: list = []
 
     def patch_settings(self, settings_patch: dict):
         self.settings.update(settings_patch)

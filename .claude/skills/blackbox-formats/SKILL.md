@@ -42,8 +42,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `Nfsu2Roads` (140-byte headers, 56-byte nodes: x, y, route distance of the race file, direction x 32767; no
   heights; a name with leftover bytes after its null, `name_padding`), the other two stay raw. All 226 `Routes*.bin`
   write back byte-exact.
-- `nfsu2_track_paths` (branch of `NfsuTrackBundleSerializer.track_paths`, which gets the bundle path from
-  `NfsuWorld.bundle_path`): no route (chunk centres as dots), every road of `ROUTES<bundle>/RoutesAll.bin` as `roads`,
+- `nfsu2_roads` (branch of `NfsuTrackBundleSerializer.track_paths`, which gets the file, the linked file
+  `NFSU2_LOCATION_ROADS`, from `NfsuWorld.routes_path`): no route (chunk centres as dots), every road of
+  `ROUTES<bundle>/RoutesAll.bin` as `roads`,
   heights from the world (`nfsu_ground_heights`, about 2 s for L4RA).
 
 ## NFS Most Wanted road network (`TRACKS/L2RA.BUN` chunk 0x3b800, `resources/blackbox/maps/nfsmw.py`)
@@ -86,7 +87,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   the textures are stored at half brightness: drawn without the colours a track looks twice too dark; nfs-web reads
   them), the road surface's parts apart (`road_part_prefixes`: meshes RD_ / RDDRT_ / TRN_DRV / LI_RD_, chunk meshes
   `scenery<section>_<n>_road_<texture>`; nfs-web snaps its routes onto them), textures of
-  `TEX<track>TRACK.BIN`, `TEX<track>LOCATION.BIN`, `GLOBAL/INGAMEB`, `GLOBAL/DRIVTEX.BIN` (`nfs6_ps2_texture_pack_paths`).
+  `TEX<track>TRACK.BIN`, `TEX<track>LOCATION.BIN`, `GLOBAL/INGAMEB`, `GLOBAL/DRIVTEX.BIN` (the linked files
+  `NFS6_PS2_TRACK_TEXTURE_PACKS`).
   `textures.json` (`serialize_texture_settings`, the hook of `NfsuTrackBundleSerializer.serialize` after the export):
   the GS settings of every texture written to `textures/`, keyed by its file name without `.png` (`<name_hash:08x>`):
   `name`, `alpha_blend`, `alpha_fix`, `alpha_test`, `vertex_lit_env`, `repeat`, as car.json's

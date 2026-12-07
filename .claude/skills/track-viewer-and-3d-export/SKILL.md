@@ -36,8 +36,8 @@ viewer adapter for a new format), the game skills for what each export writes.
 - `ModelEditorComponent` (`app-model-editor`) shows a model the block's serializer exports as OBJ + MTL, in
   `Editor3dShellComponent` (`app-editor-3d-shell`, a layout any 3D editor can use): a header (tabs "3D" / "Data", the
   edit toolbar, shading modes, sidebar toggle N, maximize: over the whole window, archive lists included), the
-  viewport, a resizable sidebar on the right (sections "Scene" = the outliner, "Selection", the format's preview
-  controls `customControls`), a status bar (key hints, selection count). "Data" shows the block's fields
+  viewport, a resizable sidebar on the right (sections "Linked files", "Scene" = the outliner, "Selection", the
+  format's preview controls `customControls`), a status bar (key hints, selection count). "Data" shows the block's fields
   (`CompoundBlockUiComponent`). With `fill` it fills its host, a `full-screen-editor` host (also inside an archive
   item's card); without it, a fixed height with the block's fields under it (the components not yet moved to it).
   Shared look: `_editor-3d.scss` (dark panels, buttons, axis fields, sidebar sections).
@@ -57,6 +57,18 @@ viewer adapter for a new format), the game skills for what each export writes.
   The selected polygons' properties are the host's (`customSelectionProperties`, content `[editorSelection]`; ORIP:
   `OripPolygonPropertiesComponent`, skill `tnfs-pc-formats`), else the selected handle's fields.
 
+## Linked files panel (`common/linked-files/`)
+
+- `LinkedFilesComponent` (`app-linked-files`) shows the linked files of a resource (`library/linked_files.py`: the
+  files besides its own one its export or editor reads, endpoints `linked_files` / `pick_linked_file`): per file its
+  label (tooltip: what is read from it, the path, automatic or picked), a select ("Auto: <found>", the other files
+  of `options`, a picked one, "None") and a file / folder dialog opening in the folder of the file read. Nothing is
+  shown for a resource without linked files. A pick holds for every resource of the same file, in the backend
+  process: preview and GUI export read it. `variant="sidebar"` is a section of a 3D editor's sidebar (the model
+  editor puts it first and emits `linkedFilesChange`: each model component exports its model again),
+  `variant="panel"` a box over another editor (track viewer, image, audio, NFS5 data editors); `changed` after a
+  pick, `loaded` with the list.
+
 ## Track viewer (`TrackMapBlockUiComponent`)
 
 - Track viewer editing (`TrackMapBlockUiComponent` + `common/spatial-edit/`): the viewport's edit panel offers the
@@ -72,6 +84,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   WASD flies); the field of view is fixed. Adapters with `chunkExport` (TNFS) get chunk files from `serialize_chunks`
   (`serializers/common/chunk_export.py`): only the chunks the viewer loads are written, and after a change only the
   loaded chunks whose data fingerprint changed are written and reloaded.
+  Textures: the adapter's `textureArchive` names the track serializer's linked file whose archive the viewer exports
+  and loads `<name>.png` from (`loadTextureArchive`); the linked files panel over the viewport picks it and the
+  serializer's other linked files, a pick exports the track again (`onLinkedFilesChanged`).
   Viewer overlays (the gizmo, the selection marker, the sky sphere) are marked `userData.viewModeIgnore`
   (`VIEW_MODE_IGNORE`): the shading modes (`ViewModeController`) leave them alone; an edge line on a gizmo picking mesh
   would take the gizmo's hits.

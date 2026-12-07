@@ -12,7 +12,8 @@
   [disabled]="disabled"
   [customSelectionProperties]="isOrip"
   (onObjectLoaded)="onObjectLoaded($event)"
-  (polygonSelectionChange)="selectedPolygons = $event">
+  (polygonSelectionChange)="selectedPolygons = $event"
+  (linkedFilesChange)="loadPreview(false)">
   <app-orip-polygon-properties
     editorSelection
     [resourceId]="resourceId"

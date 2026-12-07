@@ -1,8 +1,10 @@
 <app-model-editor
+  [resourceId]="resourceId"
   [paths]="previewPaths$ | async"
   [viewFilters]="previewViewFilters"
   [customControls]="customControls"
-  (onObjectLoaded)="onObjectLoaded($event)"></app-model-editor>
+  (onObjectLoaded)="onObjectLoaded($event)"
+  (linkedFilesChange)="loadPreview()"></app-model-editor>
 <app-compound-block-ui
   [resourceId]="resourceId"
   [resourceName]="resourceName"

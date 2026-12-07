@@ -4,19 +4,18 @@ import { MainService } from '../../../../services/main.service';
 import {
   argbToCss,
   cssToArgb,
-  dirOf,
   loadNfs5Cars,
   loadNfs5Parts,
   Nfs5CarInfo,
   nfs5PendingSelection,
   Nfs5PartInfo,
 } from '../nfs5-car-physics.block-ui/nfs5-files';
-import { idToPath } from '../../../../utils/join-id';
 
 export type Nfs5IdRow = { slot: number; id: number; label: string; missing: boolean };
 
-// Base of the NFS5 career data editors (nfs5.fac, nfs5.trn): the car and part names of nfs5.car / nfs5.prt next to
-// the file, id lists (a count + an array) edited as rows, colours, links that open those files at a record
+// Base of the NFS5 career data editors (nfs5.fac, nfs5.trn): the car and part names of nfs5.car / nfs5.prt (the
+// linked files, loaded again when the panel picks another one), id lists (a count + an array) edited as rows, colours,
+// links that open those files at a record
 @Directive()
 export abstract class Nfs5CareerEditorBase extends CarSpecEditorBase implements OnInit {
   protected readonly main = inject(MainService);
@@ -36,16 +35,18 @@ export abstract class Nfs5CareerEditorBase extends CarSpecEditorBase implements 
     this.loadLookups().then();
   }
 
-  private async loadLookups() {
+  async loadLookups() {
     if (!this.resourceId || !this.main?.api) return;
-    const dir = dirOf(idToPath(this.resourceId));
-    const [cars, parts] = await Promise.all([loadNfs5Cars(this.main.api, dir), loadNfs5Parts(this.main.api, dir)]);
+    const [cars, parts] = await Promise.all([
+      loadNfs5Cars(this.main.api, this.resourceId),
+      loadNfs5Parts(this.main.api, this.resourceId),
+    ]);
     this.carsPath = cars?.path || null;
     this.cars = cars?.byId || null;
     this.partsPath = parts?.path || null;
     this.parts = parts?.byId || null;
     const missing = [!cars && 'nfs5.car', !parts && 'nfs5.prt'].filter(x => !!x);
-    this.lookupNote = missing.length ? `${missing.join(' and ')} not next to this file: shown by id only.` : '';
+    this.lookupNote = missing.length ? `No ${missing.join(' and ')} (linked files): shown by id only.` : '';
     if (this.resourceData) this.refresh();
     this.cdr.markForCheck();
   }

@@ -34,6 +34,11 @@
   </div>
 
   <div shellSidebar class="sidebar">
+    <app-linked-files
+      variant="sidebar"
+      [resourceId]="resourceId"
+      [disabled]="disabled"
+      (changed)="linkedFilesChange.emit($event)"></app-linked-files>
     @if (visibilityControls) {
       <details class="section" open>
         <summary>
