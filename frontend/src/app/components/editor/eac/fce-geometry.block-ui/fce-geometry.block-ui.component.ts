@@ -1,5 +1,4 @@
 import {
-  AfterViewInit,
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
@@ -9,7 +8,6 @@ import {
   SimpleChanges,
 } from '@angular/core';
 import { GuiComponent } from '../../gui.component';
-import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import {
   EditorControl,
   EditorControlGroup,
@@ -28,8 +26,10 @@ import {
   rgbToFceColor,
 } from '../../../../../nfs-three-lib/fce-car-mesh-controller';
 import { Fce4CarParts } from '../../../../../nfs-three-lib/fce4-car-parts';
-import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { AsyncPipe } from '@angular/common';
+import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
+import { FcePolygonPropertiesComponent } from './fce-polygon-properties/fce-polygon-properties.component';
 
 const rgbOf = ([r, g, b]: [number, number, number]): number => (r << 16) | (g << 8) | b;
 
@@ -55,58 +55,64 @@ const angleControl = (label: string, min: number, max: number, change: (radians:
   change: v => change(v * DEGREES),
 });
 
+// NFS3 / NFS4 FCE models (cars, props) in the model editor: FCE3 vertices and triangles are edited there, the triangles'
+// properties in `FcePolygonPropertiesComponent`
 @Component({
   selector: 'app-fce-geometry-block-ui',
   templateUrl: './fce-geometry.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ModelEditorComponent, CompoundBlockUiComponent, AsyncPipe],
+  imports: [ModelEditorComponent, FcePolygonPropertiesComponent, AsyncPipe],
+  host: { class: 'full-screen-editor' },
 })
-export class FceGeometryBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
-  customControls: EditorControlGroup[] = [];
-
-  previewPaths$: BehaviorSubject<[string, string] | null> = new BehaviorSubject<[string, string] | null>(null);
-
+export class FceGeometryBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
   readonly cdr = inject(ChangeDetectorRef);
+  readonly preview = new ModelPreviewExport(
+    this.mainService,
+    this.changes,
+    () => this.resourceId,
+    () => this.cdr.markForCheck(),
+  );
 
-  previewViewFilters: ViewFilterOpts[] = [];
+  customControls: EditorControlGroup[] = [];
+  // the polygons selected in the editor
+  selectedPolygons: SpatialHandle[] = [];
+  // the image of each texture page and where V starts on them (`fceTexturePages`, `fceTextureVFromBottom` of the
+  // export's extra JSON)
+  texturePages: (string | null)[] = [];
+  textureVFromBottom = true;
 
-  private extraPath: string | null = null;
   private meshController: FceCarMeshController | null = null;
 
-  private readonly destroyed$: Subject<void> = new Subject<void>();
-
   ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceSchema')) {
-      // FCE4's damaged copies: the controller's damage controls
-      this.previewViewFilters = [this.previewViewFilter];
+    if (changes.hasOwnProperty('resourceId')) {
+      this.selectedPolygons = [];
+      this.preview.load(true).then();
+    } else if (changes.hasOwnProperty('resourceData')) {
+      this.preview.load(false).then();
     }
-    if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
-      this.loadPreview().then();
-    }
-  }
-
-  async ngAfterViewInit() {
-    this.changes.change$
-      .pipe(
-        takeUntil(this.destroyed$),
-        filter(x => !!(this.resourceId && x.startsWith(this.resourceId))),
-        debounceTime(150),
-      )
-      .subscribe(async () => {
-        await this.loadPreview();
-      });
   }
 
   async onObjectLoaded(obj: Object3D) {
     try {
       this.meshController?.dispose();
       let extra: any = {};
-      if (this.extraPath) {
+      if (this.preview.extraPath) {
         try {
-          extra = await (await fetch(this.extraPath)).json();
+          extra = await (await fetch(`${this.preview.extraPath}?v=${Date.now()}`)).json();
         } catch (err) {
           console.warn('Cannot load FCE dummies', err);
         }
+      }
+      this.texturePages = extra.fceTexturePages || [];
+      this.textureVFromBottom = extra.fceTextureVFromBottom ?? true;
+      if (!this.isCar) {
+        // a prop (CONE.FCE, the police officers): no car controls, no paint (nfs3.exe paints the texture pages of an
+        // .art with the secondary colours only, which none of the props has) nor chrome (it draws CONE.FCE without,
+        // 0x494170)
+        this.meshController = null;
+        this.customControls = [];
+        this.cdr.markForCheck();
+        return;
       }
       const dummies: FceDummy[] = extra.dummies || [];
       if (this.version === 4) {
@@ -310,6 +316,12 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
     });
   }
 
+  // a car model (car.fce, NFS4's upgrade levels car1.fce..car3.fce, as the export tells them: `is_fce_car_file`), else
+  // a prop
+  get isCar(): boolean {
+    return /(^|[\\/])car\d*\.fce$/i.test(this.resourceName ?? '');
+  }
+
   get version(): FceVersion {
     return this.resourceSchema?.block_class_mro?.startsWith('Fce4Geometry') ? 4 : 3;
   }
@@ -345,19 +357,9 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
     this.debounceTimer = setTimeout(func, 50);
   }
 
-  private serializerSettings = {
-    geometry__save_obj: true,
-    geometry__save_blend: false,
-    geometry__export_to_gg_web_engine: false,
-  };
-
-  protected async loadPreview() {
-    this.previewPaths$.next(null);
-    if (this.resourceId) {
-      const paths = await this.mainService.api.serializeResource(this.resourceId, null, this.serializerSettings);
-      this.extraPath = paths.find(x => x.endsWith('_extra.json')) || null;
-      this.previewPaths$.next([paths.find(x => x.endsWith('.obj'))!, paths.find(x => x.endsWith('.mtl'))!]);
-    }
+  // the part index of a mesh, as `Fce3Geometry`'s handles name their part
+  meshPartFunc(object: Object3D): string | null {
+    return /^(?:hp|mp|lp|tp|part)_(\d+)(?=_|$)/.exec(object.name)?.[1] ?? null;
   }
 
   // mesh name: <lod>_<part index>[_<part name>][__<texture>][_damaged]
@@ -366,7 +368,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
     return match ? match[0] : object.name;
   }
 
-  private readonly previewViewFilter: ViewFilterOpts = {
+  readonly previewViewFilter: ViewFilterOpts = {
     name: 'LOD',
     filterGroups: ['High-poly', 'Medium-poly', 'Low-poly', 'Tiny', 'Other'],
     checkedIndex: 0,
@@ -378,7 +380,6 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
 
   ngOnDestroy(): void {
     this.meshController?.dispose();
-    this.destroyed$.next();
-    this.destroyed$.complete();
+    this.preview.destroy();
   }
 }

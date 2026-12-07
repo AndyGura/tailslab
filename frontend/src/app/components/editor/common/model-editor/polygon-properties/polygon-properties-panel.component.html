@@ -65,7 +65,7 @@
               <span class="axis">U</span>
               <input
                 type="number"
-                step="1"
+                [step]="uvStep"
                 [disabled]="disabled || !uv.editable"
                 [value]="uv.u"
                 (change)="setUv(k, +$any($event.target).value, uv.v)" />
@@ -74,7 +74,7 @@
               <span class="axis">V</span>
               <input
                 type="number"
-                step="1"
+                [step]="uvStep"
                 [disabled]="disabled || !uv.editable"
                 [value]="uv.v"
                 (change)="setUv(k, uv.u, +$any($event.target).value)" />

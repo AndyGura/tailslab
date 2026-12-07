@@ -1,6 +1,6 @@
 ---
 name: nfs3-nfs4-formats
-description: "Use when working on NFS3 Hot Pursuit / NFS4 High Stakes files: skies (`.HRZ`, `Tr.ini`, `sky.qfs`), FCE3 / FCE4 car models (mesh names, chrome, windows, damage morph targets), `carp.txt` car physics, `fedata.<lang>` showroom data, NFS3 track data (`SIMHTS.DAT`, `SPEEDSF.BIN`, FRD vertex shading, `track_route.json`), NFS4 `Tr.frd` tracks (scale 1.3, shortcuts, `heights.sim`, `spdFA.bin`). Readers in nfs3.exe / nfs4.exe, GUI editors, the names nfs-web reads."
+description: "Use when working on NFS3 Hot Pursuit / NFS4 High Stakes files: skies (`.HRZ`, `Tr.ini`, `sky.qfs`), FCE3 / FCE4 car models (mesh names, chrome, windows, damage morph targets), FCE3 props (`CONE.FCE` levels of detail, `.art` texture pages) and FCE3 vertex / triangle / normal editing, `carp.txt` car physics, `fedata.<lang>` showroom data, NFS3 track data (`SIMHTS.DAT`, `SPEEDSF.BIN`, FRD vertex shading, `track_route.json`), NFS4 `Tr.frd` tracks (scale 1.3, shortcuts, `heights.sim`, `spdFA.bin`). Readers in nfs3.exe / nfs4.exe, GUI editors, the names nfs-web reads."
 ---
 
 # NFS3 Hot Pursuit / NFS4 High Stakes: skies, cars, tracks
@@ -39,7 +39,9 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   split by their chrome flags, node extras `{"fceChrome": "normal" | "high" | "none"}` (`Scene.object_properties`);
   the FCE vertex normals go to the OBJ as `vn` and to the GLB as the vertex attribute `_GAME_NORMAL`
   (`add_glb_vertex_attributes`, `serializers/common/three_d/glb_morph_targets.py`; three.js `_game_normal`), the GLB
-  `NORMAL` stays Blender's. `FceCarMeshController` draws nfs3.exe's chrome pass from them, turned to the camera
+  `NORMAL` stays Blender's (other than them at some vertices: 115 of the Diablo's 1414). nfs3.exe lights the
+  vertices by these normals (the carlight option, CarDraw_LightVertices 0x49da30): `FceCarMeshController` lights an
+  FCE3 mesh by its `_game_normal` (an OBJ's `normal` is the `vn` already) and draws nfs3.exe's chrome pass from them, turned to the camera
   drawing the car in `onBeforeRender` (math and blending in its doc comments: `fce3ChromeEnvMatrix`, `fce3ChromeUv`,
   `fce3ChromeAdd`, verified in nfs3.exe and its Direct3D driver `D3DA.DLL`, nfs-web `decomp/nfs3/`). Its source:
   `chromeTexture` (a track's `SKY.FSH` `CHRD`, the sphere map the game uses for nothing else), else the sky of the
@@ -49,6 +51,38 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   slows the rear ones). nfs-web reads the mesh names, extras and the attribute: keep them stable.
 - The OBJ has a `no_cull` triangle twice, the second reversed; Blender's OBJ import drops that copy (a face of the
   same vertices), so the GLB has it once.
+
+## NFS3 props (`GameData/Render/PC/*.FCE`) and FCE3 editing
+
+- `CONE.FCE`: nfs3.exe loads it at the race start (0x493ef0) and draws one of its parts at the cones of the slices
+  around the camera by their distance (0x494170): part 0 `ConeH` closer than 25 m, part 1 `ConeM` closer than 50 m,
+  part 2 `ConeL` up to 100 m. The export names them as levels of detail (`hp_0_ConeH`, `mp_1_ConeM`, `lp_2_ConeL`,
+  `FCE3_LOD_MODELS`); the parts of other FCE files but car models are `part_<n>`. `COP0`..`COP4.FCE` (police
+  officers, one part each; the officer of a track: 0x4b7c60) and the cone are no car models (`is_fce_car_file`): the
+  GUI shows them without `FceCarMeshController` and its car controls (no paint, no chrome).
+- Texture pages: nfs3.exe (Car_LoadModel 0x49d450) loads `<model>00.tga` for a model of one page (`num_arts` 1) when
+  there is one, else the pages of `<model>.art` (Car_LoadArtTextures 0x49d130): `FceArtTextures` (`nfs3.py`, the
+  `.ART` extension and pages filling the file: per page width, height, BGRA texels from the first row; a page of size
+  0 has none). The rows go into the texture as stored, TGA rows too (Car_LoadTexture 0x49d320 leaves the TGA origin
+  aside): V runs from the bottom of a car's TGA, from the top of an .art page. `Fce3GeometrySerializer` takes the
+  linked file `FCE_ART_TEXTURES` (the `.art` next to an FCE file) by that rule: `assets/<art name>_<page>.png`, a
+  texel of alpha 0 transparent (`fce_alpha_key_mask`: the officers' green badge backgrounds), a page without texels
+  untextured; `geometry_extra.json` `fceTexturePages` (page -> PNG name, null for none) and `fceTextureVFromBottom`
+  (the GUI's polygon properties read them). `CONE.TGA` is no texture of the game. `FceArtTexturesSerializer`: an
+  `.art` to `<page>.png`. NFS4's `Data/GameArt/*.art` have the same layout; `Fce4GeometrySerializer` keeps the TGA
+  files (nfs4.exe's reader is not traced).
+- GUI editing of FCE3 models (props and cars; `FceGeometryBlockUiComponent` in the model editor, skill
+  `track-viewer-and-3d-export`): `Fce3Geometry` is a `MeshSpatialEditable`: the `vertices` of the parts (header part
+  ranges) in export space [x + pos.x, z + pos.z, y + pos.y] as the OBJ, the `triangles` as the export's faces (stored
+  corner order, `no_cull` two-sided), handle parts by part index (`meshPartFunction` of the component reads it from
+  the mesh names: the levels of detail share vertex positions); a vertex move is stored relative to its part's
+  position as float32, the `normals` stay as they are. The `normals` are the vertex normals of the model editor
+  (`mesh_has_normals`, export axes): typed, shown, recalculated by "Auto normals" (the mean of the face normals,
+  closest to the game files' normals of the averages tried). `FcePolygonPropertiesComponent`
+  (`fce-polygon-properties/`) edits the selected triangles, of any parts, in one change: texture page (named by
+  `fceTexturePages`), `no_cull`, `semi_transparent`, `matte`, `high_chrome`; the texture coordinates of one triangle
+  in texels to 1/100 texel (stored as shares of the texture size, V by `fceTextureVFromBottom`). FCE4 models have no
+  edit modes.
 
 ## NFS4 car models (`Data/Cars/<car>/car.viv`: `car.fce`, the upgrade levels `car1.fce`..`car3.fce`)
 

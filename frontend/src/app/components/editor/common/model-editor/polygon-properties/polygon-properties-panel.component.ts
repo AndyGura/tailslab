@@ -26,6 +26,9 @@ export class PolygonPropertiesPanelComponent {
   @Input() uvs: PolygonUv[] = [];
   // under the texture: how its corners are mapped
   @Input() uvHint = '';
+  // decimals of the texture coordinates in texels the data holds (dragged and typed values are rounded to them): 0
+  // for whole texels
+  @Input() uvDecimals = 0;
   @Input() fieldsResource: Resource | null = null;
   @Input() disabled?: boolean;
 
@@ -61,11 +64,22 @@ export class PolygonPropertiesPanelComponent {
     return `${-pad} ${-pad} ${this.texture!.width + 2 * pad} ${this.texture!.height + 2 * pad}`;
   }
 
+  // the step of the U / V inputs
+  get uvStep(): number {
+    return 10 ** -this.uvDecimals;
+  }
+
   setUv(corner: number, u: number, v: number) {
     const uv = this.uvs[corner];
-    if (uv?.editable && (Math.round(u) !== uv.u || Math.round(v) !== uv.v)) {
-      this.uvChange.emit({ corner, u: Math.round(u), v: Math.round(v) });
+    [u, v] = [this.roundUv(u), this.roundUv(v)];
+    if (uv?.editable && (u !== uv.u || v !== uv.v)) {
+      this.uvChange.emit({ corner, u, v });
     }
+  }
+
+  private roundUv(texels: number): number {
+    const scale = 10 ** this.uvDecimals;
+    return Math.round(texels * scale) / scale;
   }
 
   startDrag(corner: number, e: PointerEvent) {
@@ -89,8 +103,8 @@ export class PolygonPropertiesPanelComponent {
     }
     const point = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix);
     this.dragUv = [
-      Math.round(Math.min(Math.max(point.x, 0), this.texture.width)),
-      Math.round(Math.min(Math.max(point.y, 0), this.texture.height)),
+      this.roundUv(Math.min(Math.max(point.x, 0), this.texture.width)),
+      this.roundUv(Math.min(Math.max(point.y, 0), this.texture.height)),
     ];
   }
 

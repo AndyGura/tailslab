@@ -7,6 +7,7 @@ import {
   ChunkExportResult,
   SpatialHandle,
   SpatialMoveRequest,
+  MeshNormalRequest,
   SpatialMoveResult,
 } from '../../components/editor/common/spatial-edit/spatial-edit.types';
 import {
@@ -141,6 +142,15 @@ export abstract class BaseApiDelegateService {
   // moves of several handles, one change
   public async spatialMove(id: string, kind: string, moves: SpatialMoveRequest[]): Promise<SpatialMoveResult> {
     return (await this.getImpl()).spatialMove(id, kind, moves);
+  }
+
+  // vertex normals of a model, one change: set (export space) / recalculated from the polygons (null: every vertex)
+  public async meshNormals(id: string, normals: MeshNormalRequest[]): Promise<{ changed: boolean }> {
+    return (await this.getImpl()).meshNormals(id, normals);
+  }
+
+  public async meshAutoNormals(id: string, vertices: string[] | null): Promise<{ changed: boolean }> {
+    return (await this.getImpl()).meshAutoNormals(id, vertices);
   }
 
   // the track viewer's partial export (serializers/common/chunk_export.py)

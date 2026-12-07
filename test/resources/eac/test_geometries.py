@@ -182,6 +182,88 @@ class TestFce3Geometry(unittest.TestCase):
         self.assertEqual(probe_block_class(BytesIO(packed), 'car.fce', len(packed)), Fce4Geometry)
 
 
+class TestFceArtTextures(unittest.TestCase):
+    ART = struct.pack('<II', 2, 1) + bytes(range(8)) + struct.pack('<II', 0, 0)
+
+    def test_round_trip(self):
+        from resources.eac.geometries import FceArtTextures
+
+        block = FceArtTextures()
+        data = block.unpack_from_bytes(self.ART)
+        self.assertEqual(
+            [(p['width'], p['height'], p['texels']) for p in data['pages']], [(2, 1, bytes(range(8))), (0, 0, b'')]
+        )
+        self.assertEqual(block.pack(data), self.ART)
+
+    def test_detected_by_extension_and_layout(self):
+        from library.loader import probe_block_class
+        from resources.eac.geometries import FceArtTextures
+
+        self.assertEqual(probe_block_class(BytesIO(self.ART), 'COP0.ART', len(self.ART)), FceArtTextures)
+        # pages not filling the file
+        with self.assertRaises(NotImplementedError):
+            probe_block_class(BytesIO(self.ART + b'x'), 'COP0.ART', len(self.ART) + 1)
+
+
+class TestFce3SpatialEdits(unittest.TestCase):
+    def test_handles_are_the_exported_mesh(self):
+        block, data = build_fce3_data()
+        vertices = block.spatial_handles(data, 'vertex')
+        self.assertEqual(len(vertices), 7)
+        # part 1 at (1, 2, 3): its vertex 2 (0, 0, 1) in the export's axes x, z, y
+        self.assertEqual(vertices[6]['position'], [1.0, 4.0, 2.0])
+        self.assertEqual(vertices[6]['label'], 'Vertex 2 of part 1 (:HLFW)')
+        self.assertEqual(vertices[6]['data_path'], 'vertices/6')
+        self.assertEqual([v['part'] for v in vertices], ['0'] * 4 + ['1'] * 3)
+        polygons = block.spatial_handles(data, 'polygon')
+        # corners in stored order, numbered on from the part's first vertex; `no_cull` drawn from both sides
+        self.assertEqual([p['vertices'] for p in polygons], [['0', '1', '2'], ['0', '2', '3'], ['4', '5', '6']])
+        self.assertEqual([p['two_sided'] for p in polygons], [False, False, True])
+        self.assertEqual(polygons[2]['label'], 'Triangle 0 of part 1 (:HLFW)')
+        self.assertEqual(polygons[2]['data_path'], 'triangles/2')
+        self.assertEqual([p['part'] for p in polygons], ['0', '0', '1'])
+
+    def test_vertex_moves_are_stored_relative_to_the_part(self):
+        from library.spatial_edit import apply_spatial_moves
+
+        block, data = build_fce3_data()
+        moves = [{'id': '6', 'position': [1.5, 4.25, 2.1], 'rotation': None}]
+        changes, handles = apply_spatial_moves('CONE.FCE', block, data, 'vertex', moves)
+        self.assertEqual([c['id'] for c in changes], ['CONE.FCE__vertices/6'])
+        # float32, as the file holds it
+        self.assertEqual(
+            data['vertices'][6], {'x': 0.5, 'y': struct.unpack('<f', struct.pack('<f', 0.1))[0], 'z': 1.25}
+        )
+        self.assertAlmostEqual(handles[0]['position'][2], 2.1, places=6)
+        self.assertEqual(block.unpack_from_bytes(block.pack(data))['vertices'][6], data['vertices'][6])
+
+    def test_normals_are_in_the_export_axes(self):
+        from library.spatial_edit import apply_mesh_normals
+
+        block, data = build_fce3_data()
+        self.assertTrue(all(kind['normals'] for kind in block.schema['spatial_edit']))
+        # the normals (0, 1, 0): up, the export's z
+        self.assertEqual(block.spatial_handles(data, 'vertex')[0]['normal'], [0.0, 0.0, 1.0])
+        changes, handles = apply_mesh_normals('CONE.FCE', block, data, {1: [0, 2, 0]})
+        self.assertEqual([c['id'] for c in changes], ['CONE.FCE__normals/1'])
+        self.assertEqual(data['normals'][1], {'x': 0.0, 'y': 0.0, 'z': 1.0})
+        self.assertEqual(handles[0]['normal'], [0.0, 1.0, 0.0])
+
+    def test_auto_normals_average_the_drawn_sides_of_the_triangles(self):
+        from library.spatial_edit import apply_mesh_normals
+
+        block, data = build_fce3_data()
+        # the quad of part 0 lies in the game's x / y plane, drawn towards -z: the export's -y
+        self.assertEqual(block.mesh_auto_normals(data, [0]), {0: [0.0, -1.0, 0.0]})
+        normals = block.mesh_auto_normals(data)
+        self.assertEqual(sorted(normals), [0, 1, 2, 3, 4, 5, 6])
+        # part 1's triangle (0, 0, 0), (1, 0, 0), (0, 0, 1) of the game: in the x / z plane, drawn towards +y
+        self.assertEqual(normals[6], [0.0, 0.0, 1.0])
+        apply_mesh_normals('CONE.FCE', block, data, normals)
+        self.assertEqual(data['normals'][0], {'x': 0.0, 'y': 0.0, 'z': -1.0})
+        self.assertEqual(data['normals'][6], {'x': 0.0, 'y': 1.0, 'z': 0.0})
+
+
 def build_fce4_data():
     """Minimal FCE4 model: body (":HB") is a quad (2 triangles) with damaged position, front left wheel (":HLFW") is
     a triangle, one light dummy"""

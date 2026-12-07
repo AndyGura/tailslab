@@ -16,8 +16,9 @@ layout of a format's polygon properties; `_editor-3d.scss`, `car-preview-control
 `common/spatial-edit`
 (`spatial-edit.controller.ts`: handles and polygons, picking, gizmo; `SpatialEditToolbarComponent`,
 `SpatialSelectionPanelComponent`, `SpatialEditPanelComponent` = both as the track viewer's overlay; `selection-orbit.ts`;
-`mesh-vertex-lookup.ts`), `common/minimap`; backend `MeshSpatialEditable` (`library/spatial_edit.py`). A model
-component moves to the full layout with: host class `full-screen-editor`, `<app-model-editor [fill]="true">` given the
+`mesh-vertex-lookup.ts`), `common/minimap`; backend `MeshSpatialEditable` (`library/spatial_edit.py`; handle parts
+for models whose parts share vertex positions). A model component moves to the full layout with: host class
+`full-screen-editor`, `<app-model-editor [fill]="true">` given the
 block's inputs (its fields go to the "Data" tab, no `app-compound-block-ui` under it), its model from
 `ModelPreviewExport`, the block a `MeshSpatialEditable` for the edit modes, its polygon properties as
 `[editorSelection]` content (a `PolygonPropertiesBase` laid out by `PolygonPropertiesPanelComponent`).
@@ -41,8 +42,12 @@ How to work on an item:
 - [ ] `GeoGeometryBlockUiComponent` (`eac/geo-geometry.block-ui`)
   - [x] NFS2: track objects among the car models (`LOG.GEO`, `BOX.GEO`, `CRAT.GEO`...) — `./test.sh nfs2 prop`
 - [ ] `FceGeometryBlockUiComponent` (`eac/fce-geometry.block-ui`)
-  - [ ] NFS3: FCE3 `GameData/Render/PC/CONE.FCE` — `./test.sh nfs3 prop`
-  - [ ] NFS4: FCE4 `Data/GameArt/*.fce` (cone, hay bale, saw horse, median, flare) — `./test.sh nfs4 prop`
+  - [x] NFS3: FCE3 `GameData/Render/PC/CONE.FCE` — `./test.sh nfs3 prop`
+  - [ ] NFS4: FCE4 `Data/GameArt/*.fce` (cone, hay bale, saw horse, median, flare) — `./test.sh nfs4 prop`. Their
+    textures are the `.art` files next to them (`FceArtTextures`, the NFS3 layout): trace nfs4.exe's reader (0x4302a0,
+    0x5226d0), then let `Fce4GeometrySerializer._art_textures` take them. FCE4 normals: the export writes them for the
+    chrome parts only (OBJ `vn`, GLB `_GAME_NORMAL`), `FceCarMeshController` lights FCE3 meshes only by them;
+    `Fce4Geometry` as `MeshSpatialEditable` with `mesh_has_normals` (`damaged_vertices` / `damaged_normals` too)
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`)
   - [ ] NFS5: showroom model `FEData/Models/dealer2a.crp` — `./test.sh nfs5 prop`
 - [ ] `EaglModelBlockUiComponent` (`eac/eagl-model.block-ui`)
@@ -62,9 +67,11 @@ NFS HP2 PS2 props (`ZZDATA/GLOBAL/INGAMEB.BUN`) have no 3D editor: the file open
   - [ ] Over Drivin' Skyline Memorial: ORIX of a `.VSM` — `./test.sh skyline car`
   - [ ] Over Drivin' GT-R (Saturn): `MODELS/<car>/high.orix` — `./test.sh saturn car`
 - [ ] `GeoGeometryBlockUiComponent` (`eac/geo-geometry.block-ui`)
-  - [ ] NFS2: `GAMEDATA/CARMODEL/PC/*.GEO` — `./test.sh nfs2 car`
+  - [ ] NFS2: `GAMEDATA/CARMODEL/PC/*.GEO` — `./test.sh nfs2 car`. The parts of the levels of detail may share vertex
+    positions: give the handles their part (`mesh_vertex_part` / `mesh_polygon_part`, `meshPartFunction`) as FCE3
 - [ ] `FceGeometryBlockUiComponent` (`eac/fce-geometry.block-ui`)
-  - [ ] NFS3: FCE3 of a `car.viv` — `./test.sh nfs3 car`
+  - [ ] NFS3: FCE3 of a `car.viv` — `./test.sh nfs3 car`. The `car.fce` of `CarModel/Knoc`, `Traffic/0000` and
+    `Traffic/0015` does not parse (part names with bytes that are no UTF-8)
   - [ ] NFS4: FCE4 of a `car.viv` — `./test.sh nfs4 car`
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`)
   - [ ] NFS5: `GameData/CarModel/*.crp` — `./test.sh nfs5 car`

@@ -6,6 +6,7 @@ import {
   ChunkExportResult,
   SpatialHandle,
   SpatialMoveRequest,
+  MeshNormalRequest,
   SpatialMoveResult,
 } from '../../components/editor/common/spatial-edit/spatial-edit.types';
 import {
@@ -154,6 +155,14 @@ export class ApiDelegateImplService {
 
   public async spatialMove(id: string, kind: string, moves: SpatialMoveRequest[]): Promise<SpatialMoveResult> {
     return this.wrapCall('spatial_move', id, kind, moves);
+  }
+
+  public async meshNormals(id: string, normals: MeshNormalRequest[]): Promise<{ changed: boolean }> {
+    return this.wrapCall('mesh_normals', id, normals);
+  }
+
+  public async meshAutoNormals(id: string, vertices: string[] | null): Promise<{ changed: boolean }> {
+    return this.wrapCall('mesh_auto_normals', id, vertices);
   }
 
   public async serializeChunks(id: string, chunks: number[]): Promise<ChunkExportResult> {

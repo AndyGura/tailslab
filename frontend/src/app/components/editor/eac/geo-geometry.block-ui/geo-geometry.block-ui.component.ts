@@ -61,6 +61,11 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements OnChang
         return polygon ? polygon.mapping.num_frames || 1 : 1;
       };
       const meshController = new Nfs2CarMeshController(obj, this.preview.texturesPath!, { frames });
+      if (!this.isCar) {
+        this.customControls = [];
+        this.cdr.markForCheck();
+        return;
+      }
       let timeout: number | null = null;
       const setColor = (color: number) => {
         if (timeout) {
@@ -99,6 +104,13 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements OnChang
     } catch (err) {
       console.error(err);
     }
+  }
+
+  // a car (racers and traffic: polygons in the high or low poly parts), else a track object (LOG, BOX, CRAT...: medium
+  // poly parts only)
+  get isCar(): boolean {
+    const parts: any[] = this.resourceData?.parts ?? [];
+    return parts.some((part, i) => (i < 20 || i > 22) && part.polygons?.length);
   }
 
   previewObjectGroupFunc(object: Object3D): string {

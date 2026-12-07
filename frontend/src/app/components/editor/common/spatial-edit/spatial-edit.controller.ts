@@ -68,6 +68,7 @@ const HOVER_COLOR = 0xffeb3b;
 const SELECTED_COLOR = 0xff9800;
 // light: the textures of the games are mostly dark
 const POLYGON_EDGE_COLOR = 0xc8ecff;
+const NORMAL_COLOR = 0xb388ff;
 // polygon outlines are drawn this share of their distance closer to the camera
 const LINE_DEPTH_BIAS = 0.002;
 // pick radius around a handle marker, in CSS pixels
@@ -174,6 +175,8 @@ export class SpatialEditController {
   readonly gizmoMode$ = new BehaviorSubject<GizmoMode>('translate');
   // a handle (or polygon) this far behind the first occluder hit still counts as visible, in export space units
   occlusionTolerance = OCCLUSION_TOLERANCE;
+  // length of the normal lines (`showNormals`), export space units
+  normalLength = 0.05;
 
   private kind: SpatialEditKind | null = null;
   private handles: SpatialHandle[] = [];
@@ -186,6 +189,8 @@ export class SpatialEditController {
   private previewPositions: Map<string, Vector3> | null = null;
   // picks ignore the occluders and markers show through them
   private through = false;
+  // lines along the vertices' normals
+  private normalsShown = false;
   // objects drawing handles -> handle
   private readonly pickObjects = new Map<Object3D, SpatialHandle>();
   private readonly texture = markerTexture();
@@ -198,6 +203,9 @@ export class SpatialEditController {
   private readonly hoverOutline: LineSegments;
   private readonly selectedOutlines: LineSegments;
   private readonly selectedFill: Mesh;
+  // the normals of the shown vertices, of the selected ones
+  private readonly normalLines: LineSegments;
+  private readonly selectedNormalLines: LineSegments;
   // the gizmo's object: at the centre of the selection, turned like the handle when one is selected
   private readonly pivot = new Object3D();
   private readonly gizmo: TransformControls;
@@ -226,6 +234,8 @@ export class SpatialEditController {
     this.outlines = overlayLines(POLYGON_EDGE_COLOR, true, 0.6, camera);
     this.hoverOutline = overlayLines(HOVER_COLOR, false, 1, camera);
     this.selectedOutlines = overlayLines(SELECTED_COLOR, true, 1, camera);
+    this.normalLines = overlayLines(NORMAL_COLOR, true, 0.8, camera);
+    this.selectedNormalLines = overlayLines(SELECTED_COLOR, true, 1, camera);
     // over the faces it covers (pulled towards the camera), hidden by the ones in front of it; both sides: a polygon
     // drawn from both sides has corners in no particular order
     this.selectedFill = new Mesh(
@@ -303,6 +313,17 @@ export class SpatialEditController {
     material.depthTest = !value;
     material.transparent = value;
     this.markers.renderOrder = value ? 1000 : 0;
+  }
+
+  // Lines along the normals of the shown vertices (handles with `normal`, of a kind with `normals`), `normalLength`
+  // long, the selected ones' in the selection colour
+  get showNormals(): boolean {
+    return this.normalsShown;
+  }
+
+  set showNormals(value: boolean) {
+    this.normalsShown = value;
+    this.updateNormals();
   }
 
   // null: editing off, nothing shown
@@ -507,6 +528,8 @@ export class SpatialEditController {
       this.hoverOutline,
       this.selectedOutlines,
       this.selectedFill,
+      this.normalLines,
+      this.selectedNormalLines,
     ]) {
       object.geometry.dispose();
       (object.material as PointsMaterial).dispose();
@@ -526,6 +549,8 @@ export class SpatialEditController {
       this.hoverOutline,
       this.selectedOutlines,
       this.selectedFill,
+      this.normalLines,
+      this.selectedNormalLines,
     ];
   }
 
@@ -615,6 +640,24 @@ export class SpatialEditController {
     object.geometry = geometry;
   }
 
+  // The normal lines: from the vertices where they are now (a previewed move) along their normals
+  private updateNormals(selection: SpatialHandle[] = this.selection$.value) {
+    const shown = this.normalsShown && !!this.kind?.normals;
+    const lines = (handles: SpatialHandle[]) => {
+      const positions: number[] = [];
+      for (const handle of handles) {
+        if (handle.normal) {
+          const start = this.previewPositions?.get(handle.id) ?? handlePosition(handle);
+          const end = new Vector3().fromArray(handle.normal).multiplyScalar(this.normalLength).add(start);
+          positions.push(...start.toArray(), ...end.toArray());
+        }
+      }
+      return new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+    };
+    this.setGeometry(this.normalLines, lines(shown ? this.handles.filter(h => this.isShown(h, false)) : []));
+    this.setGeometry(this.selectedNormalLines, lines(shown ? selection : []));
+  }
+
   // The hovered handle or polygon, null for none
   private setHover(item: SpatialHandle | null) {
     const selected = !!item && this.itemSelection.some(h => h.id === item.id);
@@ -639,6 +682,7 @@ export class SpatialEditController {
     const selected = polygonMode ? this.polygonSelection$.value.map(p => this.polygonCorners(p)) : [];
     this.setGeometry(this.selectedOutlines, outlineGeometry(selected));
     this.setGeometry(this.selectedFill, fillGeometry(selected));
+    this.updateNormals();
     if (this.dragging) {
       return;
     }
@@ -689,6 +733,7 @@ export class SpatialEditController {
       this.polygonSelection$.next(polygons);
     }
     this.updateOverlays();
+    this.updateNormals(handles);
     // last: listeners read the pivot
     this.selection$.next(handles);
   }

@@ -19,6 +19,9 @@ export interface SpatialEditKind {
   // the handles are polygons of the handles of this kind: picked by their faces, a selected polygon selects its
   // vertices, which are what moves (and the kind the moves are sent as)
   polygons_of?: string;
+  // the vertices have normals (`MeshSpatialEditable.mesh_has_normals`): shown, typed and recalculated in the model
+  // editor
+  normals?: boolean;
 }
 
 export interface SpatialHandle {
@@ -30,6 +33,11 @@ export interface SpatialHandle {
   label: string;
   // the data shown for the selected handle, relative to the block
   data_path?: string | null;
+  // the part of the model it belongs to (`MeshSpatialEditable`), matched to the meshes of the model editor's
+  // `meshPartFunction`
+  part?: string | null;
+  // a vertex's normal, export space (a kind with `normals`)
+  normal?: [number, number, number] | null;
   // properties of the exported dummy drawing the handle
   match?: { [key: string]: any };
   // a polygon (a handle of a `polygons_of` kind): its corners in the order of the drawn (front, counter-clockwise)
@@ -50,6 +58,12 @@ export interface SpatialMoveResult {
   // the handles as the file holds them, in the order of the moves
   handles: SpatialHandle[];
   changed: boolean;
+}
+
+// A vertex's new normal, export space, sent to the backend (made a unit vector there)
+export interface MeshNormalRequest {
+  id: string;
+  normal: [number, number, number];
 }
 
 // The track viewer's partial export (serializers/common/chunk_export.py)

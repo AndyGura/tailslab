@@ -479,6 +479,22 @@ describe('FceCarMeshController', () => {
     controller.dispose();
   });
 
+  it('lights FCE3 meshes by the game normals of a GLB, an OBJ by its own', () => {
+    const car = new Object3D();
+    const glb = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+    glb.name = 'hp_0_body__car00';
+    const gameNormals = new Float32Array(glb.geometry.getAttribute('normal').count * 3).fill(0.5);
+    glb.geometry.setAttribute('_game_normal', new BufferAttribute(gameNormals, 3));
+    const obj = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+    obj.name = 'hp_1_wheel__car00';
+    const objNormals = Array.from(obj.geometry.getAttribute('normal').array);
+    car.add(glb, obj);
+    const controller = new FceCarMeshController(car, 3, [], [], () => null);
+    expect(Array.from(glb.geometry.getAttribute('normal').array)).toEqual(Array.from(gameNormals));
+    expect(Array.from(obj.geometry.getAttribute('normal').array)).toEqual(objNormals);
+    controller.dispose();
+  });
+
   it('draws the chrome pass in the shader as the exe', () => {
     const canvas = document.createElement('canvas');
     let renderer: WebGLRenderer;

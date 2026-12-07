@@ -268,9 +268,16 @@ registry.
   `mesh_vertices(data)` (export space position per vertex index, None for a morph delta or other non-vertex),
   `mesh_polygons(data)` (`{'vertices', 'two_sided'}` or None for a line) and `mesh_vertex_values(data, index,
   position)` (the data values, through `stored_value`), optionally the data paths and labels of a handle index
-  (`mesh_vertex_data_path`, `mesh_polygon_data_path`, `mesh_vertex_label`, `mesh_polygon_label`, given the data).
+  (`mesh_vertex_data_path`, `mesh_polygon_data_path`, `mesh_vertex_label`, `mesh_polygon_label`, given the data) and
+  the part of the model it belongs to (`mesh_vertex_part`, `mesh_polygon_part`: the model editor matches it to the
+  meshes of the component's `meshPartFunction` only, for parts sharing vertex positions). A model storing vertex normals sets
+  `mesh_has_normals` (the kinds get `normals`, vertex handles `normal`) and writes `mesh_vertex_normals(data)` (export
+  space) and `mesh_normal_values(data, index, normal)`; `mesh_auto_normals(data, vertices)` (the mean of the unit
+  normals of the polygons using a vertex) and `apply_mesh_normals` (one change, as `apply_spatial_moves`) are
+  generic.
   Examples: `TnfsModelSpatialEditable` (`OripGeometry`, `OrixGeometry`), `GeoGeometry` (the vertices and polygons of
-  its 32 parts numbered on from part to part).
+  its 32 parts numbered on from part to part), `Fce3Geometry` (its vertex and triangle tables, parts by the header's
+  ranges).
 - `serializers/common/chunk_export.py`: a track serializer may add `serialize_chunks(data, path, id, block, chunks)`
   (via `export_chunks`: per-chunk fingerprints of the data a chunk's files are made of, `chunks_state.json` in the
   output folder). The track viewer then asks for the chunks it loads only and, after any change, reloads the loaded

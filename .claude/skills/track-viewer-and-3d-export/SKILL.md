@@ -20,7 +20,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   and hold no specs (they are tested next to the GUI components using them). It has `TnfsCarMeshController` (and
   `TnfsSkylineMemorialCarMeshController`, the Japanese PSX cars' Gouraud colours; `createTnfsCarMeshController` picks one),
   `Nfs2CarMeshController`, `FceCarMeshController` (NFS3 / NFS4 paint in the fragment shader, by the paint mask's
-  alpha; NFS3 / NFS4 chrome), `Nfs5CarMeshController` (NFS5 CRP cars as Porsche.exe draws them, its specular pass
+  alpha; NFS3 / NFS4 chrome; FCE3 lit by the game's normals, `_game_normal`), `Nfs5CarMeshController` (NFS5 CRP cars as Porsche.exe draws them, its specular pass
   included, its rules in `nfs5-car-parts.ts`; skill `nfs5-formats`), `Nfs6Ps2CarMeshController` (NFS HP2 PS2 cars), `Nfs6CarMeshController` (NFS HP2 PC
   cars), `scene-sky.ts` (a scene's sky cube and the sun of a gg-web-engine procedural sky, for car shaders lit by the
   scene; the `scene.userData` keys of NFS4's sky top colour and track light, `SCENE_SKY_TOP_COLOR` and
@@ -42,9 +42,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   format's preview controls `customControls`), a status bar (key hints, selection count). "Data" shows the block's fields
   (`CompoundBlockUiComponent`). With `fill` it fills its host, a `full-screen-editor` host (also inside an archive
   item's card); without it, a fixed height with the block's fields under it (the components not yet moved to it).
-  A model component exports its model with `ModelPreviewExport` (`model-preview-export.ts`; ORIP / ORIX, GEO): OBJ +
-  MTL, one export at a time after the edits made so far reached the backend, again after an edit of the block (the
-  model shown meanwhile), the textures folder `assets` next to the OBJ and the MTL's material names.
+  A model component exports its model with `ModelPreviewExport` (`model-preview-export.ts`; ORIP / ORIX, GEO, FCE):
+  OBJ + MTL, one export at a time after the edits made so far reached the backend, again after an edit of the block
+  (the model shown meanwhile), the textures folder `assets` next to the OBJ, the OBJ's extra JSON (`extraPath`) and
+  the MTL's material names.
   Shared look: `_editor-3d.scss` (dark panels, buttons, axis fields, sidebar sections).
 - Camera: `SelectionOrbit` always, around the model's centre or the selection (left drag too in the view mode, right
   / middle / Alt + left drag in edit modes, Shift pans, wheel / pinch zooms); Home frames all, F the selection.
@@ -53,21 +54,32 @@ viewer adapter for a new format), the game skills for what each export writes.
 - Edit modes: the block's `spatial_edit` kinds (`MeshSpatialEditable`: Vertices, Polygons), keys Tab (view / last
   edit mode), 1 / 2, G / R, A (all), Alt+A / Esc (none), Alt+Z (select through: picks ignore the model's faces).
   The handles and polygons are fetched again after every change of the block (undo included). A drag previews by
-  moving the mesh vertices at the moved handles' positions (`MeshVertexLookup`), the commit is one change, the
+  moving the mesh vertices at the moved handles' positions (`MeshVertexLookup`; of the handle's part, see below), the
+  commit is one change, the
   serializer's export reloads. Polygon outlines are drawn while editing (a depth bias keeps them over their faces).
   Handles of meshes the outliner hides have no marker or outline, are not picked (select all included) and leave the
   selection (`SpatialEditHost.isShown`, `refreshVisibility`): a vertex is in the meshes with a vertex at its position,
   a polygon in the meshes holding all of its corners (matched when the model loads, cached by vertex id until the
-  next load; a handle found in no mesh is shown).
+  next load; a handle found in no mesh is shown). A handle naming its part (`part`, `MeshSpatialEditable`
+  `mesh_vertex_part` / `mesh_polygon_part`) is matched to the meshes of that part only, by the component's
+  `meshPartFunction` (the part of an exported mesh): levels of detail share vertex positions (FCE3).
+  Vertex normals (a kind with `normals`: `MeshSpatialEditable.mesh_has_normals`, vertex handles with `normal`): the
+  sidebar section "Normals" (`MeshNormalsPanelComponent`, `mesh-normals-panel/`: the normal of the selected vertices
+  typed in vertex mode, made a unit vector; "Auto normals" of the selected vertices, of the selected polygons'
+  vertices, of all without a selection; endpoints `mesh_normals` / `mesh_auto_normals`, one change each) and a toggle
+  of the edit toolbar drawing them (`SpatialEditController.showNormals`: lines of 6% of the model's size along the
+  normals of the shown vertices, the selected ones orange). The export's normals (OBJ `vn`) light the model.
   The selected polygons' properties are the host's (`customSelectionProperties`, content `[editorSelection]`), else
   the selected handle's fields. A format's polygon properties extend `PolygonPropertiesBase`
   (`polygon-properties/polygon-properties.ts`: the selected polygons' data by their handles' `data_path`, the value
   they share, a change of all of them as one, the texel sizes of their textures) and are laid out by
   `PolygonPropertiesPanelComponent` (title, information lines, the format's fields projected in, checkboxes, the
-  texture of one polygon with its corners, dragged or typed when they are texture coordinates of the data, the
+  texture of one polygon with its corners, dragged or typed when they are texture coordinates of the data, rounded
+  to `uvDecimals` decimals of a texel, the
   format's `[sections]`, the fields of one polygon); the format component holds only its fields and how a value is
   written. ORIP / ORIX: `OripPolygonPropertiesComponent` (skills `tnfs-pc-formats`, `tnfs-console-formats`), NFS2
-  GEO: `GeoPolygonPropertiesComponent` (skill `nfs2-formats`).
+  GEO: `GeoPolygonPropertiesComponent` (skill `nfs2-formats`), FCE3: `FcePolygonPropertiesComponent` (skill
+  `nfs3-nfs4-formats`).
 
 ## Linked files panel (`common/linked-files/`)
 

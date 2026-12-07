@@ -21,11 +21,14 @@ export function mtlMaterialNames(mtl: string): string[] {
  * The model a model component shows in the model editor (`paths$`: OBJ, MTL), exported by the block's serializer, one
  * export at a time, after the edits made so far reached the backend. `load(true)` (another model) shows none until it
  * is exported, `load(false)` (the same model) keeps showing it while it is exported again; an edit of the block
- * exports it again. Also the folder `assets` next to the OBJ (the exported textures) and the MTL's material names
+ * exports it again. Also the folder `assets` next to the OBJ (the exported textures), the OBJ's extra JSON and the
+ * MTL's material names
  */
 export class ModelPreviewExport {
   readonly paths$ = new BehaviorSubject<[string, string] | null>(null);
   texturesPath: string | null = null;
+  // the export's `<obj name>_extra.json` (dummies, node extras, the format's keys), null when it wrote none
+  extraPath: string | null = null;
   materialNames: string[] = [];
 
   private queue: Promise<void> = Promise.resolve();
@@ -55,6 +58,7 @@ export class ModelPreviewExport {
     if (cleared) {
       this.paths$.next(null);
       this.texturesPath = null;
+      this.extraPath = null;
       this.materialNames = [];
     }
     const resourceId = this.resourceId();
@@ -71,6 +75,7 @@ export class ModelPreviewExport {
         const objPath = paths.find(x => x.endsWith('.obj'))!;
         const mtlPath = paths.find(x => x.endsWith('.mtl'))!;
         this.texturesPath = objPath.substring(0, objPath.lastIndexOf('/')) + '/assets';
+        this.extraPath = paths.find(x => x.endsWith('_extra.json')) ?? null;
         this.paths$.next([objPath, mtlPath]);
         try {
           this.materialNames = mtlMaterialNames(await (await fetch(`${mtlPath}?v=${Date.now()}`)).text());

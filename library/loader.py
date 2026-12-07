@@ -132,6 +132,12 @@ def _is_ea_audio_stream(buffer, length) -> bool:
     return is_ea_audio_stream(buffer, length)
 
 
+def _is_fce_art_textures(buffer, length) -> bool:
+    from resources.eac.geometries.nfs3 import is_fce_art_textures
+
+    return length is not None and is_fce_art_textures(buffer, length)
+
+
 def _is_tnfs_saturn_sized_rle_image_list(buffer, length) -> bool:
     from resources.eac.tnfs_saturn import is_tnfs_saturn_sized_rle_image_list
 
@@ -405,6 +411,11 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
             from resources.common.bitmaps import TargaImage
 
             return TargaImage
+        elif file_path.upper().endswith('.ART') and _is_fce_art_textures(buffer, length):
+            # texture pages of an FCE model (NFS3 GameData/Render/PC, NFS4 Data/GameArt)
+            from resources.eac.geometries import FceArtTextures
+
+            return FceArtTextures
         elif file_path.upper().endswith('.FCE'):
             # FCE4 (NFS4) starts with version number, FCE3 (NFS3) doesn't have it
             if header_bytes in [b'\x14\x10\x10\x00', b'\x15\x10\x10\x00']:

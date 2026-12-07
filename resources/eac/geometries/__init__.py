@@ -7,6 +7,8 @@ from .nfs3 import (
     FceColor,
     Fce3Triangle,
     Fce3Geometry,
+    FceArtPage,
+    FceArtTextures,
 )
 from .nfs4 import (
     Fce4Color,

@@ -1,0 +1,31 @@
+<details class="section" open>
+  <summary><span class="title">Normals</span></summary>
+  <div class="body" (keydown)="$event.stopPropagation()">
+    @if (editable && selection.length) {
+      <div
+        class="fields"
+        matTooltip="The normal of the selected vertices, export axes (Z up): a unit vector, the values are scaled to length 1"
+        matTooltipPosition="left">
+        @for (axis of ['x', 'y', 'z']; track axis; let i = $index) {
+          <label>
+            <span class="axis axis-{{ axis }}">{{ axis | uppercase }}</span>
+            <input
+              type="number"
+              step="0.1"
+              [disabled]="disabled || busy"
+              [value]="normal[i] ?? ''"
+              [placeholder]="normal[i] === null ? 'Mixed' : ''"
+              (change)="setComponent(i, +$any($event.target).value)" />
+          </label>
+        }
+      </div>
+    }
+    <button
+      class="auto"
+      [disabled]="disabled || busy"
+      (click)="autoNormals()"
+      matTooltip="Recalculate from the polygons: the mean of the normals of the polygons using each vertex. The selected vertices (the vertices of the selected polygons), all without a selection; one change">
+      <mat-icon>auto_fix_high</mat-icon>Auto normals ({{ selection.length ? 'selected' : 'all' }})
+    </button>
+  </div>
+</details>

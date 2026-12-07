@@ -65,6 +65,7 @@ import { ChangesService } from '../../../../services/changes.service';
 import { BlockData, BlockSchema, Resource } from '../../types';
 import { LinkedFilesComponent } from '../linked-files/linked-files.component';
 import { BlockActionsComponent } from '../block-actions/block-actions.component';
+import { MeshNormalsPanelComponent } from './mesh-normals-panel/mesh-normals-panel.component';
 import { LinkedFile } from '../../../../services/api/api-types';
 
 export type { EditorControl, EditorControlGroup, ViewFilterOpts } from './model-editor.types';
@@ -78,6 +79,8 @@ const HOME_DIRECTION = Pnt3.fromSpherical({ phi: 1.22, theta: -1.32, radius: 1 }
 const MIN_CAMERA_DISTANCE = 0.05;
 // a handle this far (a share of the model's size) behind the surface in front of it still counts as visible
 const OCCLUSION_TOLERANCE_SHARE = 0.005;
+// length of the normal lines, a share of the model's size
+const NORMAL_LENGTH_SHARE = 0.06;
 // a mesh vertex this close to a moved handle's position (a share of the model's size) is a copy of it
 const VERTEX_MATCH_SHARE = 0.0005;
 // keys of the edit modes, in the order of the kinds (View: Tab)
@@ -139,6 +142,7 @@ const setupMaterialAlphaMode = (m: Material, alphaMode: string | undefined) => {
     KeyValuePipe,
     LinkedFilesComponent,
     BlockActionsComponent,
+    MeshNormalsPanelComponent,
   ],
   host: { '[class.fill]': 'fill' },
 })
@@ -177,6 +181,10 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   @Input() customControls: EditorControlGroup[] = [];
+
+  // the part of the model an exported mesh belongs to, as the handles name theirs (`SpatialHandle.part`): a handle is
+  // matched to the meshes of its part only, not to other parts' vertices at the same place (levels of detail)
+  @Input() meshPartFunction: ((mesh: Object3D) => string | null) | null = null;
 
   // The block: its fields in the "Data" view, its spatial edit kinds as edit modes. Without a schema the editor shows
   // the model only
@@ -406,14 +414,20 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     }
   }
 
-  // The meshes holding a vertex handle (at its position when the model was loaded)
-  private meshesOf(vertexId: string, position: [number, number, number]): Set<Object3D> {
+  // The meshes holding a vertex handle (at its position when the model was loaded, of its part)
+  private meshesOf(vertexId: string, position: [number, number, number], part?: string | null): Set<Object3D> {
     let meshes = this.vertexMeshes.get(vertexId);
     if (!meshes) {
-      meshes = new Set((this.meshVertices?.find(new Vector3().fromArray(position)) || []).map(v => v.mesh));
+      const found = this.meshVertices?.find(new Vector3().fromArray(position)) || [];
+      meshes = new Set(found.filter(v => this.isOfPart(v.mesh, part)).map(v => v.mesh));
       this.vertexMeshes.set(vertexId, meshes);
     }
     return meshes;
+  }
+
+  // whether a mesh is of a handle's part (any, without the handle's or the host's part)
+  private isOfPart(mesh: Object3D, part?: string | null): boolean {
+    return part == null || !this.meshPartFunction || this.meshPartFunction(mesh) === part;
   }
 
   // Whether a handle is in a shown mesh: a vertex in one of the meshes holding it, a polygon in one holding all of its
@@ -421,12 +435,12 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   private isHandleShown(item: SpatialHandle, polygon: boolean): boolean {
     const meshes = polygon
       ? (item.corners || [])
-          .map((corner, k) => this.meshesOf(item.vertices?.[k] ?? `${item.id}/${k}`, corner))
+          .map((corner, k) => this.meshesOf(item.vertices?.[k] ?? `${item.id}/${k}`, corner, item.part))
           .reduce(
             (common, cornerMeshes) => (common ? new Set([...common].filter(m => cornerMeshes.has(m))) : cornerMeshes),
             null as Set<Object3D> | null,
           ) || new Set<Object3D>()
-      : this.meshesOf(item.id, item.position);
+      : this.meshesOf(item.id, item.position, item.part);
     return !meshes.size || [...meshes].some(isObjectShown);
   }
 
@@ -468,6 +482,7 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     if (this.spatialEdit) {
       this.spatialEdit.occlusionTolerance = this.modelSize * OCCLUSION_TOLERANCE_SHARE;
+      this.spatialEdit.normalLength = this.modelSize * NORMAL_LENGTH_SHARE;
     }
     if (!this.selection.length && this.orbit) {
       this.orbit.pivot = this.modelCentre.clone();
@@ -623,6 +638,17 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     }
   }
 
+  get showNormals(): boolean {
+    return !!this.spatialEdit?.showNormals;
+  }
+
+  toggleShowNormals() {
+    if (this.spatialEdit) {
+      this.spatialEdit.showNormals = !this.spatialEdit.showNormals;
+      this.cdr.markForCheck();
+    }
+  }
+
   get statusHints(): string[] {
     const camera = this.editKind
       ? ['Right drag: orbit', 'Shift + right drag: pan', 'Wheel: zoom']
@@ -743,7 +769,10 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
         }
         const lookup = new MeshVertexLookup([object], this.modelSize * VERTEX_MATCH_SHARE);
         for (const handle of handles) {
-          this.previewVertices.set(handle.id, lookup.find(new Vector3().fromArray(handle.position)));
+          this.previewVertices.set(
+            handle.id,
+            lookup.find(new Vector3().fromArray(handle.position)).filter(v => this.isOfPart(v.mesh, handle.part)),
+          );
         }
       },
       preview: moves => {

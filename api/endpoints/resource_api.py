@@ -10,7 +10,7 @@ from typing import Dict, Any, List, Optional
 from library import require_resource
 from library.changes_service import ChangesService
 from library.lazy import LazyDict, load_all
-from library.spatial_edit import apply_spatial_moves
+from library.spatial_edit import apply_mesh_normals, apply_spatial_moves
 from library.read_blocks.optional import OptionalBlock, TrailingOptionalBlock
 from library.utils import path_join
 from library.utils.file_utils import remove_file_or_directory
@@ -97,19 +97,8 @@ class ResourceAPI:
         # the mutations as changes in the changes model and notify the frontend.
         before = copy.deepcopy(read_data)
         action_func(name=name, read_data=read_data, id=resource_id, **args)
-        changes = self._diff_to_changes(resource_id, before, read_data)
-        if changes:
-            # the action already applied the mutations to read_data in place
-            ChangesService.append_changes(
-                [
-                    {
-                        'id': '',
-                        'timestamp': int(time.time() * 1000),
-                        'op': 'bundle',
-                        'changes': changes,
-                    }
-                ]
-            )
+        # the action already applied the mutations to read_data in place
+        self._append_bundle(self._diff_to_changes(resource_id, before, read_data))
 
     def spatial_handles(self, resource_id: str, kind: str, chunks: List[int] = None) -> List[Dict[str, Any]]:
         """
@@ -142,11 +131,50 @@ class ResourceAPI:
         print(
             f'✏️ {kind} move of {", ".join(m["id"] for m in moves[:8])}{"..." if len(moves) > 8 else ""}: {len(changes)} values'
         )
+        self._append_bundle(changes)
+        return self.render_data({'handles': handles, 'changed': bool(changes)})
+
+    def mesh_normals(self, resource_id: str, normals: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Sets vertex normals of a model (a `MeshSpatialEditable` with `mesh_has_normals`), one undoable change.
+
+        Args:
+            normals: [{'id': vertex handle id, 'normal': [x, y, z]}], export space, made unit vectors
+
+        Returns:
+            {'changed': whether any value changed}
+        """
+        (_, res_block, read_data), _ = require_resource(resource_id)
+        return self._set_normals(resource_id, res_block, read_data, {int(n['id']): n['normal'] for n in normals})
+
+    def mesh_auto_normals(self, resource_id: str, vertices: Optional[List[str]] = None) -> Dict[str, Any]:
+        """
+        Recalculates vertex normals of a model from its polygons (`MeshSpatialEditable.mesh_auto_normals`), one undoable
+        change.
+
+        Args:
+            vertices: vertex handle ids, None for every vertex of a polygon
+
+        Returns:
+            {'changed': whether any value changed}
+        """
+        (_, res_block, read_data), _ = require_resource(resource_id)
+        wanted = None if vertices is None else [int(v) for v in vertices]
+        return self._set_normals(resource_id, res_block, read_data, res_block.mesh_auto_normals(read_data, wanted))
+
+    def _set_normals(self, resource_id: str, block, read_data, normals: Dict[int, List[float]]) -> Dict[str, Any]:
+        changes, _ = apply_mesh_normals(resource_id, block, read_data, normals)
+        print(f'✏️ normals of {len(normals)} vertices: {len(changes)} values')
+        self._append_bundle(changes)
+        return self.render_data({'changed': bool(changes)})
+
+    @staticmethod
+    def _append_bundle(changes: List[Dict[str, Any]]):
+        """Sends the changes of the backend to the GUI as one undoable change"""
         if changes:
             ChangesService.append_changes(
                 [{'id': '', 'timestamp': int(time.time() * 1000), 'op': 'bundle', 'changes': changes}]
             )
-        return self.render_data({'handles': handles, 'changed': bool(changes)})
 
     def linked_files(self, resource_id: str) -> List[Dict[str, Any]]:
         """

@@ -597,6 +597,8 @@ EXPORT_RESOURCES = {
 
 **\\*.COL** track additional data. {render_type(eac.maps.Nfs3MapColFile())}
         
+**\\*.ART** texture pages of an FCE model (`GameData/Render/PC`: the cone, the police officers). {render_type(eac.geometries.FceArtTextures())}
+
 **\\*.FCE** 3D model (car.fce in car.viv: car model). {render_type(eac.geometries.Fce3Geometry())}
 
 **\\*.FFN** bitmap font. {render_type(eac.fonts.FfnFont())}
@@ -625,6 +627,8 @@ EXPORT_RESOURCES = {
                 eac.geometries.Fce3Geometry(),
                 eac.geometries.Fce3Triangle(),
                 eac.geometries.FceColor(),
+                eac.geometries.FceArtTextures(),
+                eac.geometries.FceArtPage(),
             ],
             'Maps': [
                 # FRD

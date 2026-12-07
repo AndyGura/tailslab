@@ -24,6 +24,15 @@
           matTooltip="Select through: clicks and boxes also pick what is hidden behind the model's faces (Alt+Z)">
           <mat-icon>flip_to_back</mat-icon>
         </button>
+        @if (editKind?.normals) {
+          <button
+            class="toolButton"
+            [class.selected]="showNormals"
+            (click)="toggleShowNormals()"
+            matTooltip="Show the normals of the vertices: lines along them, the selected ones' orange">
+            <mat-icon>call_made</mat-icon>
+          </button>
+        }
       </app-spatial-edit-toolbar>
     }
   </ng-container>
@@ -130,6 +139,13 @@
           </div>
         }
       </details>
+      @if (editKind.normals) {
+        <app-mesh-normals-panel
+          [resourceId]="resourceId"
+          [selection]="selection"
+          [editable]="!polygonMode"
+          [disabled]="disabled"></app-mesh-normals-panel>
+      }
       @if (polygonMode && customSelectionProperties) {
         <ng-content select="[editorSelection]"></ng-content>
       } @else if (selectionDetail?.schema) {

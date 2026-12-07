@@ -35,6 +35,7 @@ from .geometries import (
     GeoGeometrySerializer,
     CrpGeometrySerializer,
     Fce3GeometrySerializer,
+    FceArtTexturesSerializer,
     Fce4GeometrySerializer,
     EaglModelSerializer,
     Nfs6Ps2CarSerializer,

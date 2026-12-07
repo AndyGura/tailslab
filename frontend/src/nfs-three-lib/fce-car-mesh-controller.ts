@@ -925,6 +925,12 @@ export class FceCarMeshController {
     if (version === 3) {
       // before the chrome copies of the materials
       mesh.traverse(o => {
+        // lit by the FCE normals, as nfs3.exe lights the vertices (CarDraw_LightVertices 0x49da30): a GLB's
+        // `_game_normal` (its NORMAL is Blender's, other at some vertices); an OBJ's `normal` is them already
+        const gameNormal = o instanceof Mesh ? o.geometry.getAttribute('_game_normal') : null;
+        if (gameNormal) {
+          (o as Mesh).geometry.setAttribute('normal', gameNormal.clone());
+        }
         if (o instanceof Mesh && /_translucent/.test(o.name)) {
           for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
             material.opacity = FCE3_TRANSLUCENT_ALPHA;
