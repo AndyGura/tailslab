@@ -44,6 +44,7 @@ import { ViewModeToolbarComponent } from './view-mode-toolbar/view-mode-toolbar.
 import { setViewerSky } from './viewer-sky';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
 import { parseColorInputValue } from '../../../../utils/parse-color-input-value';
+import { isFileId } from '../../../../utils/join-id';
 import { Editor3dShellComponent, Editor3dView } from './editor-3d-shell/editor-3d-shell.component';
 import { EditorControlGroup, ViewFilterOpts } from './model-editor.types';
 import { ModelVisibility } from './model-visibility';
@@ -263,6 +264,11 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   // the "Data" view: an editor filling its host (without it the block's fields are under the editor)
+  // the model of a whole file fills the window already: no maximize
+  get maximizable(): boolean {
+    return !this.resourceId || !isFileId(this.resourceId);
+  }
+
   get hasData(): boolean {
     return this.fill && !!this.resourceSchema && !!this.resourceId;
   }

@@ -1,4 +1,9 @@
-<app-editor-3d-shell [fill]="fill" [hasData]="hasData" [view]="view" (viewChange)="setView($event)">
+<app-editor-3d-shell
+  [fill]="fill"
+  [hasData]="hasData"
+  [maximizable]="maximizable"
+  [view]="view"
+  (viewChange)="setView($event)">
   <ng-container shellActions>
     @if (blockResource && !hideBlockActions) {
       <app-block-actions

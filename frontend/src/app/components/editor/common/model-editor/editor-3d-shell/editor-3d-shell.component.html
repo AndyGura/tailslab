@@ -23,11 +23,13 @@
   <div class="actions">
     <ng-content select="[shellActions]"></ng-content>
   </div>
-  <button
-    (click)="toggleMaximized()"
-    [matTooltip]="maximized ? 'Restore' : 'Maximize: over the whole window, archive lists included'">
-    <mat-icon>{{ maximized ? 'close_fullscreen' : 'open_in_full' }}</mat-icon>
-  </button>
+  @if (maximizable) {
+    <button
+      (click)="toggleMaximized()"
+      [matTooltip]="maximized ? 'Restore' : 'Maximize: over the whole window, archive lists included'">
+      <mat-icon>{{ maximized ? 'close_fullscreen' : 'open_in_full' }}</mat-icon>
+    </button>
+  }
 </div>
 <div class="viewHeader" [class.hidden]="view !== '3d'">
   <div class="tools">

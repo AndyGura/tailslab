@@ -2491,11 +2491,18 @@ def fce_part_lod_prefix(part_index: int) -> str:
     return 'part'
 
 
-# FCE3 models other than cars whose parts are levels of detail, by file name: the level of each part. nfs3.exe loads
+# FCE models other than cars whose parts are levels of detail, by file name: the level of each part. nfs3.exe loads
 # CONE.FCE at the race start (0x493ef0) and draws one of its parts at the cones of the slices around the camera by
 # their distance (0x494170): part 0 (`ConeH`) closer than 25 m, part 1 (`ConeM`) closer than 50 m, part 2 (`ConeL`)
-# up to 100 m
-FCE3_LOD_MODELS = {'cone.fce': ('hp', 'mp', 'lp')}
+# up to 100 m. NFS4's `Data/GameArt/cone.fce` (FCE4) has the same parts; nfs4.exe loads no cone (no reference to the
+# name)
+FCE_LOD_MODELS = {'cone.fce': ('hp', 'mp', 'lp')}
+
+
+def fce_lod_model_prefix(part_index: int, file_name: str | None) -> str:
+    """Level of detail of a part of an FCE model other than a car (`FCE_LOD_MODELS`), else 'part'"""
+    levels = FCE_LOD_MODELS.get((file_name or '').lower(), ())
+    return levels[part_index] if part_index < len(levels) else 'part'
 
 
 def is_fce_car_file(file_name: str | None) -> bool:
@@ -2658,10 +2665,9 @@ class Fce3GeometrySerializer(BaseFileSerializer):
         # role of car.fce part is defined by its index
         if is_fce_car_file(file_name):
             return fce_part_lod_prefix(part_index)
-        levels = FCE3_LOD_MODELS.get((file_name or '').lower(), ())
-        return levels[part_index] if part_index < len(levels) else 'part'
+        return fce_lod_model_prefix(part_index, file_name)
 
-    def _vertex_tables(self, data: dict) -> List[Tuple[str, str, str]]:
+    def _vertex_tables(self, data: dict, is_car: bool) -> List[Tuple[str, str, str]]:
         """Mesh variants to export: list of (mesh name suffix, name of vertex positions table, name of the normals
         table or None)"""
         return [('', 'vertices', 'normals')]
@@ -2683,9 +2689,9 @@ class Fce3GeometrySerializer(BaseFileSerializer):
         return 'high' if triangle['flags']['high_chrome'] else 'normal'
 
     def _chrome_part(self, part_name: str, is_car: bool) -> bool:
-        """Whether a part's triangles are split by `_chrome_class` and its vertices get the normals of `_vertex_tables`
-        (the chrome pass reads them). FCE3: every part (nfs3.exe draws the chrome over part 0 only, which
-        FceCarMeshController picks)"""
+        """Whether a part's triangles are split by `_chrome_class`. FCE3: every part (nfs3.exe draws the chrome over
+        part 0 only, which FceCarMeshController picks). The normals of `_vertex_tables` go to every part: both games
+        light the vertices by them"""
         return True
 
     def _glb_game_normals(self, name_suffix: str) -> bool:
@@ -2702,10 +2708,12 @@ class Fce3GeometrySerializer(BaseFileSerializer):
         """Mesh name suffix and node extras of a `_window_class`"""
         return '', None
 
-    def _morph_target_tables(self, data: dict, part_name: str, name_suffix: str) -> List[Tuple[str, str, str]]:
+    def _morph_target_tables(
+        self, data: dict, part_name: str, name_suffix: str, is_car: bool
+    ) -> List[Tuple[str, str, str]]:
         """Morph targets of the meshes of a part's variant (`_vertex_tables` suffix): list of (target name, name of
         the vertex positions table it moves the vertices to, name of the normals table there or None; the normals go
-        to the GLB as `_GAME_NORMAL_<TARGET>` for a `_chrome_part`)"""
+        to the GLB as `_GAME_NORMAL_<TARGET>`)"""
         return []
 
     def _vertex_turns(self, data: dict, part_index: int, part_name: str, name_suffix: str) -> List[bool] | None:
@@ -2789,7 +2797,7 @@ class Fce3GeometrySerializer(BaseFileSerializer):
         scene.obj_name = 'geometry'
         scene.mtl_name = 'material'
         alpha_modes = {}
-        vertex_tables = self._vertex_tables(data)
+        vertex_tables = self._vertex_tables(data, is_car)
         # mesh name -> 1 (turns) or 0 per face corner, in the order the OBJ writes the faces and their corners
         fce_turns = {}
         part_positions = {}
@@ -2820,13 +2828,13 @@ class Fce3GeometrySerializer(BaseFileSerializer):
                 (t, c) for t in vertex_tables for c in triangle_classes.items()
             ):
                 vertices = part_table(vertex_table)
-                normals = part_table(normal_table) if normal_table and chrome_part else None
+                normals = part_table(normal_table) if normal_table else None
                 class_suffix, class_properties = self.CHROME_CLASSES.get(chrome_class, ('', None))
                 window_suffix, window_properties = self._window_class_extras(window_class)
                 properties = {**(class_properties or {}), **(window_properties or {})}
                 morph_tables = [
-                    (target, part_table(table), part_table(target_normals) if target_normals and chrome_part else None)
-                    for target, table, target_normals in self._morph_target_tables(data, part_name, name_suffix)
+                    (target, part_table(table), part_table(target_normals) if target_normals else None)
+                    for target, table, target_normals in self._morph_target_tables(data, part_name, name_suffix, is_car)
                 ]
                 turns = self._vertex_turns(data, part_index, part_name, name_suffix)
                 # per mesh vertex: the delta to each morph target's position and the normal there, whether it turns
@@ -2950,14 +2958,15 @@ class Fce3GeometrySerializer(BaseFileSerializer):
 
 
 class Fce4GeometrySerializer(Fce3GeometrySerializer):
-    linked_files = [FCE_TEXTURES_FOLDER]
+    # the texture pages as nfs3.exe picks them (`_art_textures`): nfs4.exe's Fce_LoadModel 0x4efb80 loads
+    # `<model>00.tga` for a model of one page when the file is there, else the pages of `<model>.art` (0x4ef730); the
+    # pursuit objects HayBale / Median (0x522780) and the flare (0x4302a0) read their .art the same way
+    linked_files = [FCE_TEXTURES_FOLDER, FCE_ART_TEXTURES]
+    # nfs4.exe turns a TGA's rows top side up (MrC_ObjectInitTGA 0x4ef920: by the image descriptor) and takes an .art
+    # page's as stored (0x4ef730), both from the top: V from the top
     v_from_bottom = False
     # the pivots nfs4.exe turns ":OS", ":OD" and ":OH" about
     export_part_positions = True
-
-    def _art_textures(self, id: str, data: dict, file_name: Optional[str], textures) -> Optional[list]:
-        # nfs4.exe reads `<prop>.art` for its props (0x4302a0, 0x5226d0), not traced: the TGA files
-        return None
 
     def _window_class(self, triangle) -> tuple | None:
         flags = triangle['flags']
@@ -2970,12 +2979,14 @@ class Fce4GeometrySerializer(Fce3GeometrySerializer):
         suffix = '_window' + ''.join(f'_{side}' for side in sides) + ('_breakaway' if breaks_away else '')
         return suffix, {'fceWindow': {'sides': list(sides), 'breaksAway': breaks_away}}
 
-    def _morph_target_tables(self, data: dict, part_name: str, name_suffix: str) -> List[Tuple[str, str, str]]:
+    def _morph_target_tables(
+        self, data: dict, part_name: str, name_suffix: str, is_car: bool
+    ) -> List[Tuple[str, str, str]]:
         # nfs4.exe blends the vertices of these parts from the undamaged to the damaged positions, and their normals
         # from the undamaged to the damaged normals by the same weight (Fce_DamageVertices 0x4ed390: header tables
         # +0x2c / +0x34 -> +0x14, +0x30 / +0x38 -> +0x18; called for these parts only by Car_DamageVisual 0x44a510;
         # Fce_ApplyDamageWeights 0x4ed8a0 the same). Only for a model with damaged positions, as the "_damaged" copies
-        if not name_suffix and part_name.upper() in FCE4_DAMAGED_PARTS and len(self._vertex_tables(data)) > 1:
+        if not name_suffix and part_name.upper() in FCE4_DAMAGED_PARTS and len(self._vertex_tables(data, is_car)) > 1:
             return [('damaged', 'damaged_vertices', 'damaged_normals')]
         return []
 
@@ -3002,12 +3013,17 @@ class Fce4GeometrySerializer(Fce3GeometrySerializer):
 
     def _part_prefix(self, part_index: int, part_name: str, file_name: str | None) -> str:
         # role of car.fce part is defined by its name
-        return fce4_part_lod_prefix(part_name) if is_fce_car_file(file_name) else 'part'
+        if is_fce_car_file(file_name):
+            return fce4_part_lod_prefix(part_name)
+        return fce_lod_model_prefix(part_index, file_name)
 
-    def _vertex_tables(self, data: dict) -> List[Tuple[str, str, str]]:
-        # crashed car model is exported as a copy of every mesh, "<mesh>_damaged". The chrome pass reads the `normals`
-        # table (CarDraw_Part 0x4f0e00 -> CarDraw_EnvMapUVs 0x4f09d0: header +0x18), the copies get the damaged ones
-        if data['damaged_vertices'] != data['vertices']:
+    def _vertex_tables(self, data: dict, is_car: bool) -> List[Tuple[str, str, str]]:
+        # crashed car model is exported as a copy of every mesh, "<mesh>_damaged": nfs4.exe damages car models only
+        # (Car_DamageVisual 0x44a510 from Crash_Sparks, Fce_ApplyDamageWeights 0x4ed8a0 from the car setup), the
+        # damaged positions of the others (HayBale.fce) are unused. The lighting and the chrome pass read the `normals`
+        # table (CarDraw_Part 0x4f0e00 -> CarDraw_LightVertices 0x4f0860, CarDraw_EnvMapUVs 0x4f09d0: header +0x18),
+        # the copies get the damaged ones
+        if is_car and data['damaged_vertices'] != data['vertices']:
             return [('', 'vertices', 'normals'), ('_damaged', 'damaged_vertices', 'damaged_normals')]
         return [('', 'vertices', 'normals')]
 

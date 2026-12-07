@@ -118,7 +118,117 @@ def _standard_offset(ctx, table: str) -> int:
     return offsets[table]
 
 
-class Fce3Geometry(MeshSpatialEditable, DeclarativeCompoundBlock):
+class FceMeshSpatialEditable(MeshSpatialEditable):
+    """The mesh of an FCE model (FCE3, FCE4) as its export (`Fce3GeometrySerializer`) writes it, for the GUI's vertex
+    and polygon editing: the vertices of the parts at their part's position, axes x, z, y; the triangles of the parts as
+    the export's faces; handle parts by part index (the levels of detail of the cones and the cars share vertex
+    positions); the `normals` in the same axes (the export's `vn`)"""
+
+    mesh_has_normals = True
+
+    @staticmethod
+    def _parts(read_data) -> range:
+        return range(min(read_data['num_parts'], 64))
+
+    @staticmethod
+    def _part_name(read_data, part: int) -> str:
+        return read_data['part_names'][part].split('\x00')[0]
+
+    def _vertex_part(self, read_data, index: int) -> Optional[int]:
+        """The first part whose vertices include `vertices` item `index`"""
+        return next(
+            (
+                part
+                for part in self._parts(read_data)
+                if 0 <= index - read_data['part_first_vertex'][part] < read_data['part_num_vertices'][part]
+            ),
+            None,
+        )
+
+    def _triangle_part(self, read_data, index: int) -> Optional[int]:
+        """The first part whose triangles include `triangles` item `index`"""
+        return next(
+            (
+                part
+                for part in self._parts(read_data)
+                if 0 <= index - read_data['part_first_triangle'][part] < read_data['part_num_triangles'][part]
+            ),
+            None,
+        )
+
+    def _part_vertices(self, read_data, table: str, offset: bool) -> List[Optional[List[float]]]:
+        """`table` (vertices, normals) in export axes for the vertices of the parts, offset by their part's position"""
+        values = read_data[table]
+        result: List[Optional[List[float]]] = [None] * len(values)
+        for part in self._parts(read_data):
+            pos = read_data['part_positions'][part] if offset else {'x': 0, 'y': 0, 'z': 0}
+            first = read_data['part_first_vertex'][part]
+            for i in range(max(first, 0), min(first + read_data['part_num_vertices'][part], len(values))):
+                if result[i] is None:
+                    v = values[i]
+                    result[i] = [v['x'] + pos['x'], v['z'] + pos['z'], v['y'] + pos['y']]
+        return result
+
+    def mesh_vertices(self, read_data) -> List[Optional[List[float]]]:
+        return self._part_vertices(read_data, 'vertices', True)
+
+    def mesh_vertex_normals(self, read_data) -> List[Optional[List[float]]]:
+        return self._part_vertices(read_data, 'normals', False)
+
+    def mesh_normal_values(self, read_data, index: int, normal: List[float]) -> Dict:
+        target = {'x': normal[0], 'y': normal[2], 'z': normal[1]}
+        return {f'normals/{index}': stored_value(self.field_blocks_map['normals'].child, target)}
+
+    def mesh_polygons(self, read_data) -> List[Optional[Dict]]:
+        triangles = read_data['triangles']
+        polygons: List[Optional[Dict]] = [None] * len(triangles)
+        for part in self._parts(read_data):
+            first_vertex = read_data['part_first_vertex'][part]
+            num_vertices = read_data['part_num_vertices'][part]
+            first = read_data['part_first_triangle'][part]
+            for t in range(max(first, 0), min(first + read_data['part_num_triangles'][part], len(triangles))):
+                triangle = triangles[t]
+                # the export skips a triangle of a vertex out of its part and writes the corners in stored order
+                if polygons[t] is None and all(0 <= i < num_vertices for i in triangle['vertex_indices']):
+                    polygons[t] = {
+                        'vertices': [first_vertex + i for i in triangle['vertex_indices']],
+                        'two_sided': bool(triangle['flags']['no_cull']),
+                    }
+        return polygons
+
+    def mesh_vertex_values(self, read_data, index: int, position: List[float]) -> Dict:
+        pos = read_data['part_positions'][self._vertex_part(read_data, index)]
+        target = {
+            'x': float(position[0]) - pos['x'],
+            'y': float(position[2]) - pos['y'],
+            'z': float(position[1]) - pos['z'],
+        }
+        return {f'vertices/{index}': stored_value(self.field_blocks_map['vertices'].child, target)}
+
+    def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
+        return f'vertices/{index}'
+
+    def mesh_polygon_data_path(self, read_data, index: int) -> Optional[str]:
+        return f'triangles/{index}'
+
+    def mesh_vertex_part(self, read_data, index: int) -> Optional[str]:
+        return str(self._vertex_part(read_data, index))
+
+    def mesh_polygon_part(self, read_data, index: int) -> Optional[str]:
+        return str(self._triangle_part(read_data, index))
+
+    def mesh_vertex_label(self, read_data, index: int) -> str:
+        part = self._vertex_part(read_data, index)
+        k = index - read_data['part_first_vertex'][part]
+        return f'Vertex {k} of part {part} ({self._part_name(read_data, part)})'
+
+    def mesh_polygon_label(self, read_data, index: int) -> str:
+        part = self._triangle_part(read_data, index)
+        k = index - read_data['part_first_triangle'][part]
+        return f'Triangle {k} of part {part} ({self._part_name(read_data, part)})'
+
+
+class Fce3Geometry(FceMeshSpatialEditable, DeclarativeCompoundBlock):
     block_description = (
         'FCE 3D model, version 3 (NFS3: Hot Pursuit). Used for cars (car.fce in '
         'car.viv), police officers, menu models. Consists of up to 64 parts, each of them is a separate mesh '
@@ -266,114 +376,6 @@ class Fce3Geometry(MeshSpatialEditable, DeclarativeCompoundBlock):
             {'is_unknown': True},
         )
 
-    # The mesh of the export (`Fce3GeometrySerializer`) for the GUI's vertex and polygon editing: the vertices of the
-    # parts at their part's position, axes x, z, y; the triangles of the parts as the export's faces; handle parts by
-    # part index (the levels of detail of CONE.FCE and the cars share vertex positions); the `normals` in the same axes
-    # (the export's `vn`)
-
-    mesh_has_normals = True
-
-    @staticmethod
-    def _parts(read_data) -> range:
-        return range(min(read_data['num_parts'], 64))
-
-    @staticmethod
-    def _part_name(read_data, part: int) -> str:
-        return read_data['part_names'][part].split('\x00')[0]
-
-    def _vertex_part(self, read_data, index: int) -> Optional[int]:
-        """The first part whose vertices include `vertices` item `index`"""
-        return next(
-            (
-                part
-                for part in self._parts(read_data)
-                if 0 <= index - read_data['part_first_vertex'][part] < read_data['part_num_vertices'][part]
-            ),
-            None,
-        )
-
-    def _triangle_part(self, read_data, index: int) -> Optional[int]:
-        """The first part whose triangles include `triangles` item `index`"""
-        return next(
-            (
-                part
-                for part in self._parts(read_data)
-                if 0 <= index - read_data['part_first_triangle'][part] < read_data['part_num_triangles'][part]
-            ),
-            None,
-        )
-
-    def _part_vertices(self, read_data, table: str, offset: bool) -> List[Optional[List[float]]]:
-        """`table` (vertices, normals) in export axes for the vertices of the parts, offset by their part's position"""
-        values = read_data[table]
-        result: List[Optional[List[float]]] = [None] * len(values)
-        for part in self._parts(read_data):
-            pos = read_data['part_positions'][part] if offset else {'x': 0, 'y': 0, 'z': 0}
-            first = read_data['part_first_vertex'][part]
-            for i in range(max(first, 0), min(first + read_data['part_num_vertices'][part], len(values))):
-                if result[i] is None:
-                    v = values[i]
-                    result[i] = [v['x'] + pos['x'], v['z'] + pos['z'], v['y'] + pos['y']]
-        return result
-
-    def mesh_vertices(self, read_data) -> List[Optional[List[float]]]:
-        return self._part_vertices(read_data, 'vertices', True)
-
-    def mesh_vertex_normals(self, read_data) -> List[Optional[List[float]]]:
-        return self._part_vertices(read_data, 'normals', False)
-
-    def mesh_normal_values(self, read_data, index: int, normal: List[float]) -> Dict:
-        target = {'x': normal[0], 'y': normal[2], 'z': normal[1]}
-        return {f'normals/{index}': stored_value(self.field_blocks_map['normals'].child, target)}
-
-    def mesh_polygons(self, read_data) -> List[Optional[Dict]]:
-        triangles = read_data['triangles']
-        polygons: List[Optional[Dict]] = [None] * len(triangles)
-        for part in self._parts(read_data):
-            first_vertex = read_data['part_first_vertex'][part]
-            num_vertices = read_data['part_num_vertices'][part]
-            first = read_data['part_first_triangle'][part]
-            for t in range(max(first, 0), min(first + read_data['part_num_triangles'][part], len(triangles))):
-                triangle = triangles[t]
-                # the export skips a triangle of a vertex out of its part and writes the corners in stored order
-                if polygons[t] is None and all(0 <= i < num_vertices for i in triangle['vertex_indices']):
-                    polygons[t] = {
-                        'vertices': [first_vertex + i for i in triangle['vertex_indices']],
-                        'two_sided': bool(triangle['flags']['no_cull']),
-                    }
-        return polygons
-
-    def mesh_vertex_values(self, read_data, index: int, position: List[float]) -> Dict:
-        pos = read_data['part_positions'][self._vertex_part(read_data, index)]
-        target = {
-            'x': float(position[0]) - pos['x'],
-            'y': float(position[2]) - pos['y'],
-            'z': float(position[1]) - pos['z'],
-        }
-        return {f'vertices/{index}': stored_value(self.field_blocks_map['vertices'].child, target)}
-
-    def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
-        return f'vertices/{index}'
-
-    def mesh_polygon_data_path(self, read_data, index: int) -> Optional[str]:
-        return f'triangles/{index}'
-
-    def mesh_vertex_part(self, read_data, index: int) -> Optional[str]:
-        return str(self._vertex_part(read_data, index))
-
-    def mesh_polygon_part(self, read_data, index: int) -> Optional[str]:
-        return str(self._triangle_part(read_data, index))
-
-    def mesh_vertex_label(self, read_data, index: int) -> str:
-        part = self._vertex_part(read_data, index)
-        k = index - read_data['part_first_vertex'][part]
-        return f'Vertex {k} of part {part} ({self._part_name(read_data, part)})'
-
-    def mesh_polygon_label(self, read_data, index: int) -> str:
-        part = self._triangle_part(read_data, index)
-        k = index - read_data['part_first_triangle'][part]
-        return f'Triangle {k} of part {part} ({self._part_name(read_data, part)})'
-
 
 class FceArtPage(DeclarativeCompoundBlock):
     inline_description = 'A texture page of an .art file'
@@ -403,9 +405,10 @@ class FceArtTextures(DeclarativeCompoundBlock):
         'pages of `<model>.art` (Car_LoadArtTextures 0x49d130), page k for the triangles of `tex_page` k, each resampled '
         'to a square of the largest power of two both of its sizes reach (Car_ConvertTextureFit 0x49cea0). The cone '
         'is drawn at the cones of the slices around the camera (0x494170), the officer of a track (COP0 tracks 0 and '
-        '4, COP2 2 and 6, COP3 3 and 7, COP4 8, COP1 the others: 0x4b7c60). NFS4 '
-        '`Data/GameArt/*.art` have the same layout (nfs4.exe reads them for its props, 0x4302a0, 0x5226d0: not '
-        'traced)'
+        '4, COP2 2 and 6, COP3 3 and 7, COP4 8, COP1 the others: 0x4b7c60). NFS4 `Data/GameArt/*.art` the same: '
+        'nfs4.exe (Fce_LoadModel 0x4efb80) has the rule, reads the pages as nfs3.exe (0x4ef730: rows as stored, a '
+        "page of size 0 none) and paints them by the model's colour sets (none in the props): the pursuit "
+        'objects `HayBale` and `median` (0x522780), the flare (0x4302a0)'
     )
     serializer = 'FceArtTexturesSerializer'
 

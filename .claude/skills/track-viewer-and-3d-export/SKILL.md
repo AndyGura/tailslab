@@ -35,7 +35,8 @@ viewer adapter for a new format), the game skills for what each export writes.
 
 - `ModelEditorComponent` (`app-model-editor`) shows a model the block's serializer exports as OBJ + MTL, in
   `Editor3dShellComponent` (`app-editor-3d-shell`, a layout any 3D editor can use): a header for the block (tabs "3D" /
-  "Data", its import / export / custom actions, maximize: over the whole window, archive lists included), in the 3D
+  "Data", its import / export / custom actions, maximize: over the whole window, archive lists included; not offered
+  for the model of a whole file, `maximizable`), in the 3D
   view a header for the view (the edit toolbar on the left; frame all, shading modes and the sidebar toggle N on the
   right), the
   viewport, a resizable sidebar on the right (sections "Linked files", "Scene" = the outliner, "Selection", the

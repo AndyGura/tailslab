@@ -69,6 +69,32 @@ describe('FcePolygonPropertiesComponent', () => {
     expect(component.texturePage).toBeNull();
   });
 
+  it('switches the window flags of an FCE4 triangle', () => {
+    fixture.componentRef.setInput('resourceSchema', { block_class_mro: 'Fce4Geometry__FceMeshSpatialEditable' });
+    fixture.componentRef.setInput('data', {
+      ...fixture.componentInstance.data,
+      triangles: [0, 1].map(() => triangle(0, { window: true, front_window: true, broken_window: false })),
+    });
+    select(0, 1);
+    expect(component.flags.map(f => [f.key, f.state])).toEqual([
+      ['no_cull', false],
+      ['semi_transparent', false],
+      ['matte', true],
+      ['high_chrome', false],
+      ['window', true],
+      ['front_window', true],
+      ['left_window', false],
+      ['back_window', false],
+      ['right_window', false],
+      ['broken_window', false],
+    ]);
+    component.setFlag('broken_window', true);
+    expect((lastChange() as any).changes.map((c: any) => [c.id, c.newValue])).toEqual([
+      [`${ID}__triangles/0/flags/broken_window`, true],
+      [`${ID}__triangles/1/flags/broken_window`, true],
+    ]);
+  });
+
   it('changes every selected triangle at once, leaving the ones which have the value', () => {
     select(0, 1, 2);
     component.setFlag('no_cull', true);

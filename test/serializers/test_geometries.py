@@ -1306,6 +1306,38 @@ class TestEaglVertexColors(unittest.TestCase):
         self.assertEqual(unlit.vertex_colors, [])
 
 
+def serialize_fce_file(tmp_dir: str, fce_name: str, art: bytes = None, tga_names=(), num_arts=2, build=None):
+    """The model of `build` (default `build_fce3_data`) as a file `fce_name` with an .art and TGA files next to it,
+    exported: (output path, `fceTexturePages`, `fceTextureVFromBottom`)"""
+    from library import require_resource
+    from library.loader import clear_file_cache, path_to_name
+    from serializers import get_serializer
+    from test.resources.eac.test_geometries import build_fce3_data
+
+    block, data = (build or build_fce3_data)()
+    data['num_arts'] = num_arts
+    data['triangles'][2]['tex_page'] = 1
+    fce_path = os.path.join(tmp_dir, fce_name)
+    with open(fce_path, 'wb') as f:
+        f.write(block.pack(data))
+    if art is not None:
+        with open(os.path.join(tmp_dir, fce_name.rsplit('.', 1)[0] + '.ART'), 'wb') as f:
+            f.write(art)
+    for name in tga_names:
+        Image.new('RGBA', (4, 4), (0, 255, 0, 255)).save(os.path.join(tmp_dir, name), format='TGA')
+    clear_file_cache(fce_path)
+    (fce_id, block, data), _ = require_resource(path_to_name(fce_path))
+    serializer = get_serializer(block, data)
+    serializer.patch_settings(
+        {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+    )
+    out_path = os.path.join(tmp_dir, 'out/')
+    serializer.serialize(data, out_path, id=fce_id, block=block)
+    with open(os.path.join(out_path, 'geometry_extra.json')) as f:
+        extra = json.load(f)
+    return out_path, extra['fceTexturePages'], extra['fceTextureVFromBottom']
+
+
 class TestFce3GeometrySerializer(unittest.TestCase):
     def setUp(self):
         self.tmp_dir = tempfile.mkdtemp()
@@ -1388,41 +1420,11 @@ class TestFce3GeometrySerializer(unittest.TestCase):
         self.assertEqual(objects('CONE.FCE'), ['hp_0_HB__car00', 'mp_1_HLFW__car00_translucent'])
         self.assertEqual(objects('COP0.FCE'), ['part_0_HB__car00', 'part_1_HLFW__car00_translucent'])
 
-    def _serialize_fce_file(self, fce_name: str, art: bytes = None, tga_names=(), num_arts=2):
-        """The model of `build_fce3_data` as a file `fce_name` with an .art and TGA files next to it, exported"""
-        from library import require_resource
-        from library.loader import clear_file_cache, path_to_name
-        from serializers import get_serializer
-        from test.resources.eac.test_geometries import build_fce3_data
-
-        block, data = build_fce3_data()
-        data['num_arts'] = num_arts
-        data['triangles'][2]['tex_page'] = 1
-        fce_path = os.path.join(self.tmp_dir, fce_name)
-        with open(fce_path, 'wb') as f:
-            f.write(block.pack(data))
-        if art is not None:
-            with open(os.path.join(self.tmp_dir, fce_name.rsplit('.', 1)[0] + '.ART'), 'wb') as f:
-                f.write(art)
-        for name in tga_names:
-            Image.new('RGBA', (4, 4), (0, 255, 0, 255)).save(os.path.join(self.tmp_dir, name), format='TGA')
-        clear_file_cache(fce_path)
-        (fce_id, block, data), _ = require_resource(path_to_name(fce_path))
-        serializer = get_serializer(block, data)
-        serializer.patch_settings(
-            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
-        )
-        out_path = os.path.join(self.tmp_dir, 'out/')
-        serializer.serialize(data, out_path, id=fce_id, block=block)
-        with open(os.path.join(out_path, 'geometry_extra.json')) as f:
-            extra = json.load(f)
-        return out_path, extra['fceTexturePages'], extra['fceTextureVFromBottom']
-
     def test_exports_the_texture_pages_of_the_art_file(self):
         # page 0: 2 x 1 texels BGRA (red opaque, blue transparent), page 1: none
         art = struct.pack('<II', 2, 1) + bytes([0, 0, 255, 255, 255, 0, 0, 0]) + struct.pack('<II', 0, 0)
         # nfs3.exe takes the .art of a model of two pages: CONE.TGA is not `CONE00.tga` anyway
-        out_path, pages, v_from_bottom = self._serialize_fce_file('CONE.FCE', art, ['CONE.TGA'])
+        out_path, pages, v_from_bottom = serialize_fce_file(self.tmp_dir, 'CONE.FCE', art, ['CONE.TGA'])
         self.assertEqual(pages, ['CONE_0', None])
         # the rows of an .art page are the texture's from its first one: V from the top
         self.assertFalse(v_from_bottom)
@@ -1438,9 +1440,9 @@ class TestFce3GeometrySerializer(unittest.TestCase):
 
     def test_takes_the_tga_of_a_model_of_one_page(self):
         art = struct.pack('<II', 1, 1) + bytes(4)
-        _, pages, v_from_bottom = self._serialize_fce_file('COP9.FCE', art, ['COP900.TGA'], num_arts=1)
+        _, pages, v_from_bottom = serialize_fce_file(self.tmp_dir, 'COP9.FCE', art, ['COP900.TGA'], num_arts=1)
         self.assertEqual((pages, v_from_bottom), (['COP900'], True))
-        _, pages, _ = self._serialize_fce_file('COP8.FCE', art, [], num_arts=1)
+        _, pages, _ = serialize_fce_file(self.tmp_dir, 'COP8.FCE', art, [], num_arts=1)
         self.assertEqual(pages, ['COP8_0'])
 
     def test_extra_json_names_the_texture_pages(self):
@@ -1839,7 +1841,7 @@ class TestFce4GeometrySerializer(unittest.TestCase):
             },
         )
 
-    def test_game_normals_of_the_chrome_parts(self):
+    def test_game_normals_of_every_part(self):
         scene, out_path = self._exported_scene(self._chrome_model)
         meshes = {m.name: m for m in scene.sub_meshes}
         # FCE normals in the export axes (x, z, y)
@@ -1856,11 +1858,13 @@ class TestFce4GeometrySerializer(unittest.TestCase):
         # ":OC" is not damaged by the game
         self.assertEqual(meshes['hp_1_OC__car00_high_chrome'].morph_target_normals, {})
         self.assertEqual(len(meshes['hp_1_OC__car00_high_chrome'].vertex_normals), 3)
+        # the parts without chrome have them too: the game lights every part by them
         for name in ('hp_2_HLFW__car00', 'hp_3_OD__car00', 'hp_3_OD__car00_damaged'):
-            self.assertEqual(meshes[name].vertex_normals, [], name)
+            self.assertEqual(meshes[name].vertex_normals, [[0.0, 0.0, 1.0]] * 3, name)
+        self.assertTrue(meshes['hp_2_HLFW__car00'].glb_game_normals)
         with open(os.path.join(out_path, 'geometry.obj')) as f:
             obj = f.read()
-        self.assertEqual(len(re.findall(r'^vn ', obj, re.MULTILINE)), 2 * (3 + 3 + 3) + 2 * 3)
+        self.assertEqual(len(re.findall(r'^vn ', obj, re.MULTILINE)), 2 * (3 + 3 + 3 + 3 + 3 + 3))
 
     def test_damaged_normals_in_glb(self):
         scene, _ = self._exported_scene(self._chrome_model)
@@ -1880,14 +1884,16 @@ class TestFce4GeometrySerializer(unittest.TestCase):
         self.assertNotIn('_GAME_NORMAL', nodes['hp_0_HB__car00_damaged']['primitives'][0]['attributes'])
         self.assertNotIn('_GAME_NORMAL_DAMAGED', nodes['hp_1_OC__car00_high_chrome']['primitives'][0]['attributes'])
         self.assertIn('_GAME_NORMAL', nodes['hp_1_OC__car00_high_chrome']['primitives'][0]['attributes'])
-        self.assertEqual(set(nodes['hp_2_HLFW__car00']['primitives'][0]['attributes']), {'POSITION', 'TEXCOORD_0'})
+        self.assertIn('_GAME_NORMAL', nodes['hp_2_HLFW__car00']['primitives'][0]['attributes'])
+        self.assertNotIn('_GAME_NORMAL_DAMAGED', nodes['hp_2_HLFW__car00']['primitives'][0]['attributes'])
 
-    def test_no_chrome_on_other_models(self):
+    def test_no_chrome_nor_damage_on_other_models(self):
         out_path = self._serialize_car_viv(self._chrome_model, fce_name='dash.fce')
         with open(os.path.join(out_path, 'geometry.obj')) as f:
             obj = f.read()
-        self.assertEqual(re.findall(r'^vn ', obj, re.MULTILINE), [])
-        self.assertNotRegex(obj, r'_matte|_high_chrome')
+        # the normals of every vertex: the game lights every part by them; nfs4.exe damages car models only
+        self.assertEqual(len(re.findall(r'^vn ', obj, re.MULTILINE)), len(re.findall(r'^v ', obj, re.MULTILINE)))
+        self.assertNotRegex(obj, r'_matte|_high_chrome|_damaged')
 
     def test_window_class_of_flags(self):
         from serializers.geometries import fce4_window_class
@@ -2046,6 +2052,27 @@ class TestFce4GeometrySerializer(unittest.TestCase):
             [fce4_part_lod_prefix(x) for x in [':HB', ':MRFW', ':LB', ':TB', ':OD', ':ORM', 'body']],
             ['hp', 'mp', 'lp', 'tp', 'hp', 'hp', 'part'],
         )
+
+    def test_exports_the_levels_and_art_pages_of_the_cone(self):
+        from test.resources.eac.test_geometries import build_fce4_data
+
+        # page 0: 1 x 1 texels BGRA, page 1: none
+        art = struct.pack('<II', 1, 1) + bytes([0, 0, 255, 255]) + struct.pack('<II', 0, 0)
+        out_path, pages, v_from_bottom = serialize_fce_file(
+            self.tmp_dir, 'cone.fce', art, ['cone.TGA'], build=build_fce4_data
+        )
+        self.assertEqual((pages, v_from_bottom), (['cone_0', None], False))
+        with open(os.path.join(out_path, 'geometry.obj')) as f:
+            obj = f.read()
+        # NFS3's cone levels; the damaged position of vertex 2 makes no copies: nfs4.exe damages car models only
+        self.assertEqual(
+            re.findall(r'^o (.*)$', obj, re.MULTILINE),
+            ['hp_0_HB__cone_0_window_breakaway', 'hp_0_HB__cone_0', 'mp_1_HLFW'],
+        )
+        # v 0.25 from the top: the OBJ's V goes from the bottom
+        self.assertIn('vt 0.0 0.75', obj)
+        # the normals of every part
+        self.assertEqual(len(re.findall(r'^vn ', obj, re.MULTILINE)), len(re.findall(r'^v ', obj, re.MULTILINE)))
 
     def test_upgrade_model_uses_own_texture(self):
         from test.resources.eac.test_geometries import build_fce4_data

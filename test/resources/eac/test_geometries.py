@@ -343,6 +343,54 @@ class TestFce4Geometry(unittest.TestCase):
         self.assertEqual(block.pack(read), packed)
 
 
+class TestFce4SpatialEdits(unittest.TestCase):
+    def test_handles_are_the_exported_mesh(self):
+        block, data = build_fce4_data()
+        vertices = block.spatial_handles(data, 'vertex')
+        self.assertEqual(vertices[6]['position'], [1.0, 4.0, 2.0])
+        self.assertEqual(vertices[6]['label'], 'Vertex 2 of part 1 (:HLFW)')
+        self.assertEqual([v['part'] for v in vertices], ['0'] * 4 + ['1'] * 3)
+        polygons = block.spatial_handles(data, 'polygon')
+        self.assertEqual([p['vertices'] for p in polygons], [['0', '1', '2'], ['0', '2', '3'], ['4', '5', '6']])
+        self.assertTrue(all(kind['normals'] for kind in block.schema['spatial_edit']))
+
+    def test_vertex_moves_take_the_copies_along(self):
+        from library.spatial_edit import apply_spatial_moves
+
+        block, data = build_fce4_data()
+        # vertex 2 has a damaged position (0.75, 0.75, -0.5), vertex 1 none
+        moves = [
+            {'id': '1', 'position': [1.5, 0.0, 0.0], 'rotation': None},
+            {'id': '2', 'position': [1.0, 0.0, 1.25], 'rotation': None},
+        ]
+        changes, _ = apply_spatial_moves('car.fce', block, data, 'vertex', moves)
+        self.assertEqual(
+            sorted(c['id'] for c in changes),
+            [
+                f'car.fce__{table}/{i}'
+                for table in ('damaged_vertices', 'undamaged_vertices', 'vertices')
+                for i in (1, 2)
+            ],
+        )
+        self.assertEqual(data['vertices'][1], {'x': 1.5, 'y': 0.0, 'z': 0.0})
+        self.assertEqual(data['undamaged_vertices'][1], data['vertices'][1])
+        self.assertEqual(data['damaged_vertices'][1], data['vertices'][1])
+        # the dent moves with the vertex
+        self.assertEqual(data['undamaged_vertices'][2], {'x': 1.0, 'y': 1.25, 'z': 0.0})
+        self.assertEqual(data['damaged_vertices'][2], {'x': 0.75, 'y': 1.0, 'z': -0.5})
+
+    def test_normals_take_the_run_time_copy_along(self):
+        from library.spatial_edit import apply_mesh_normals
+
+        block, data = build_fce4_data()
+        data['damaged_normals'][1] = {'x': 1.0, 'y': 0.0, 'z': 0.0}
+        changes, _ = apply_mesh_normals('car.fce', block, data, {1: [0, 2, 0], 3: [0, 0, 1]})
+        # normal 3 is (0, 1, 0) already
+        self.assertEqual([c['id'] for c in changes], ['car.fce__normals/1', 'car.fce__undamaged_normals/1'])
+        self.assertEqual(data['undamaged_normals'][1], {'x': 0.0, 'y': 0.0, 'z': 1.0})
+        self.assertEqual(data['damaged_normals'][1], {'x': 1.0, 'y': 0.0, 'z': 0.0})
+
+
 def build_eagl_model(index_padding=0xFFFF, car=False):
     """Minimal NFS6 EAGL model (MIPS ELF relocatable object): one render method with "ShadowTexture" shader (shadow
     map "0007", base texture "0042"), a quad of 4 vertices (FVF XYZ | DIFFUSE | TEX2) drawn as a triangle strip of 5

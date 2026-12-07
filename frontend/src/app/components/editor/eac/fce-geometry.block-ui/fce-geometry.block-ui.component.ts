@@ -55,8 +55,8 @@ const angleControl = (label: string, min: number, max: number, change: (radians:
   change: v => change(v * DEGREES),
 });
 
-// NFS3 / NFS4 FCE models (cars, props) in the model editor: FCE3 vertices and triangles are edited there, the triangles'
-// properties in `FcePolygonPropertiesComponent`
+// NFS3 / NFS4 FCE models (cars, props) in the model editor: their vertices, normals and triangles are edited there, the
+// triangles' properties in `FcePolygonPropertiesComponent`
 @Component({
   selector: 'app-fce-geometry-block-ui',
   templateUrl: './fce-geometry.block-ui.component.html',
@@ -106,9 +106,9 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
       this.texturePages = extra.fceTexturePages || [];
       this.textureVFromBottom = extra.fceTextureVFromBottom ?? true;
       if (!this.isCar) {
-        // a prop (CONE.FCE, the police officers): no car controls, no paint (nfs3.exe paints the texture pages of an
-        // .art with the secondary colours only, which none of the props has) nor chrome (it draws CONE.FCE without,
-        // 0x494170)
+        // a prop (the cones, the police officers, NFS4's hay bale, median, flare): no car controls, no paint (the games
+        // paint the texture pages of an .art with the model's colours, which none of the props has) nor chrome
+        // (nfs3.exe draws CONE.FCE without, 0x494170)
         this.meshController = null;
         this.customControls = [];
         this.cdr.markForCheck();
@@ -357,7 +357,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
     this.debounceTimer = setTimeout(func, 50);
   }
 
-  // the part index of a mesh, as `Fce3Geometry`'s handles name their part
+  // the part index of a mesh, as the handles of `FceMeshSpatialEditable` name their part
   meshPartFunc(object: Object3D): string | null {
     return /^(?:hp|mp|lp|tp|part)_(\d+)(?=_|$)/.exec(object.name)?.[1] ?? null;
   }

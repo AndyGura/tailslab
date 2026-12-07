@@ -9,9 +9,11 @@ import {
 } from '../../../common/model-editor/polygon-properties/polygon-properties';
 import { PolygonPropertiesPanelComponent } from '../../../common/model-editor/polygon-properties/polygon-properties-panel.component';
 
-// triangle `flags` the panel switches (Fce3Triangle in resources/eac/geometries/nfs3.py); the unnamed bits stay in the
-// fields
-const TRIANGLE_FLAGS: { flag: string; label: string; description: string }[] = [
+type TriangleFlag = { flag: string; label: string; description: string };
+
+// triangle `flags` the panel switches (Fce3Triangle in resources/eac/geometries/nfs3.py, Fce4Triangle in nfs4.py); the
+// unnamed bits stay in the fields
+const FCE3_TRIANGLE_FLAGS: TriangleFlag[] = [
   { flag: 'no_cull', label: 'Two-sided', description: 'Drawn from both sides' },
   {
     flag: 'semi_transparent',
@@ -26,12 +28,40 @@ const TRIANGLE_FLAGS: { flag: string; label: string; description: string }[] = [
   { flag: 'high_chrome', label: 'High chrome', description: 'The chrome at full strength (car windows)' },
 ];
 
+const FCE4_TRIANGLE_FLAGS: TriangleFlag[] = [
+  { flag: 'no_cull', label: 'Two-sided', description: 'Drawn from both sides' },
+  { flag: 'semi_transparent', label: 'Translucent', description: 'Semi-transparent (car windows)' },
+  {
+    flag: 'matte',
+    label: 'Matte',
+    description:
+      'No chrome: nfs4.exe draws no chrome pass over it (the parts with chrome: bodies, cockpit, mirrors...)',
+  },
+  { flag: 'high_chrome', label: 'High chrome', description: 'The chrome at the high colour (car windows)' },
+  {
+    flag: 'window',
+    label: 'Window',
+    description:
+      'A window: cracks once a hit damages one of its vertices or a window triangle of its side (nfs4.exe ' +
+      'Fce_BreakWindows); any of the side flags makes it one too',
+  },
+  { flag: 'front_window', label: 'Front window', description: 'A window of the front side' },
+  { flag: 'left_window', label: 'Left window', description: 'A window of the left side' },
+  { flag: 'back_window', label: 'Back window', description: 'A window of the back side' },
+  { flag: 'right_window', label: 'Right window', description: 'A window of the right side' },
+  {
+    flag: 'broken_window',
+    label: 'Breaks away',
+    description: 'The glass breaks away (no longer drawn) once its side was hit hard',
+  },
+];
+
 // decimals of the texture coordinates in texels: FCE holds 0..1 floats
 const UV_DECIMALS = 2;
 
 const roundUv = (texels: number): number => Math.round(texels * 10 ** UV_DECIMALS) / 10 ** UV_DECIMALS;
 
-// the part whose triangles include `triangles` item `index` (FCE3 header tables)
+// the part whose triangles include `triangles` item `index` (FCE header tables)
 function fcePart(data: any, index: number): number | null {
   for (let part = 0; part < Math.min(data.num_parts, 64); part++) {
     const k = index - data.part_first_triangle[part];
@@ -43,10 +73,10 @@ function fcePart(data: any, index: number): number | null {
 }
 
 /**
- * Properties of the selected triangles of an FCE3 model (NFS3 props and cars), the model editor's selection panel: the
- * texture page, the flags the game draws by, the texture coordinates of one triangle (shares of the texture size, V
- * from the bottom of a TGA, from the top of an .art page; shown and edited in texels). Several triangles are edited
- * at once (one change), of any parts
+ * Properties of the selected triangles of an FCE model (NFS3 / NFS4 props and cars), the model editor's selection
+ * panel: the texture page, the flags the game draws by, the texture coordinates of one triangle (shares of the texture
+ * size, V from the bottom of an NFS3 car's TGA, else from the top; shown and edited in texels). Several triangles are
+ * edited at once (one change), of any parts
  */
 @Component({
   selector: 'app-fce-polygon-properties',
@@ -59,7 +89,7 @@ export class FcePolygonPropertiesComponent extends PolygonPropertiesBase {
   // the image of each texture page, exported to the textures folder (`fceTexturePages` of the export's extra JSON),
   // null for a page without a texture
   @Input() texturePages: (string | null)[] = [];
-  // V goes from the bottom of the pages (car TGAs), else from their top (.art pages): `fceTextureVFromBottom`
+  // V goes from the bottom of the pages (NFS3 car TGAs), else from their top: `fceTextureVFromBottom`
   @Input() vFromBottom = true;
 
   readonly uvDecimals = UV_DECIMALS;
@@ -106,7 +136,8 @@ export class FcePolygonPropertiesComponent extends PolygonPropertiesBase {
       page,
       label: `${page}: ${this.texturePages[page] ?? 'no texture'}`,
     }));
-    this.flags = TRIANGLE_FLAGS.map(f => ({
+    const fce4 = !!this.resourceSchema?.block_class_mro?.startsWith('Fce4Geometry');
+    this.flags = (fce4 ? FCE4_TRIANGLE_FLAGS : FCE3_TRIANGLE_FLAGS).map(f => ({
       key: f.flag,
       label: f.label,
       description: f.description,

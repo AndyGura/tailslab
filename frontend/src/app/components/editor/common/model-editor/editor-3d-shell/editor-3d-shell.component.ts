@@ -22,7 +22,7 @@ const MAX_SIDEBAR_WIDTH = 640;
  * its width and whether it is open kept for the next editor), a status bar. "Data" shows the block's fields instead
  * (`hasData`). With `fill` it fills its parent's height (an editor taking a whole editor area: `full-screen-editor`
  * hosts), else it has a fixed height with the page scrolling under it. Maximized it covers the window under the app
- * toolbar, archive lists included. The editor projects its parts: `[shellActions]`, `[shellHeader]`, `[shellHeaderEnd]`,
+ * toolbar, archive lists included (`maximizable`: not offered for the editor of a whole file, which has it already). The editor projects its parts: `[shellActions]`, `[shellHeader]`, `[shellHeaderEnd]`,
  * `[shellViewport]`, `[shellSidebar]`, `[shellStatus]`, `[shellData]`; the 3D parts stay in the DOM while "Data" is
  * shown (the viewport keeps its canvas)
  */
@@ -32,7 +32,7 @@ const MAX_SIDEBAR_WIDTH = 640;
   styleUrls: ['./editor-3d-shell.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [MatIcon, MatTooltip],
-  host: { '[class.fill]': 'fill', '[class.maximized]': 'maximized' },
+  host: { '[class.fill]': 'fill', '[class.maximized]': 'maximized && maximizable' },
 })
 export class Editor3dShellComponent {
   private static sidebarOpen = true;
@@ -42,6 +42,7 @@ export class Editor3dShellComponent {
   @Output() viewChange = new EventEmitter<Editor3dView>();
   @Input() hasData = false;
   @Input() fill = false;
+  @Input() maximizable = true;
 
   maximized = false;
 

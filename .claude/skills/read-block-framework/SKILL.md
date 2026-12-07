@@ -276,8 +276,9 @@ registry.
   normals of the polygons using a vertex) and `apply_mesh_normals` (one change, as `apply_spatial_moves`) are
   generic.
   Examples: `TnfsModelSpatialEditable` (`OripGeometry`, `OrixGeometry`), `GeoGeometry` (the vertices and polygons of
-  its 32 parts numbered on from part to part), `Fce3Geometry` (its vertex and triangle tables, parts by the header's
-  ranges).
+  its 32 parts numbered on from part to part), `FceMeshSpatialEditable` (`Fce3Geometry`, `Fce4Geometry`: the vertex
+  and triangle tables, parts by the header's ranges; FCE4 overrides `mesh_vertex_values` / `mesh_normal_values` to
+  write the copies of a vertex too).
 - `serializers/common/chunk_export.py`: a track serializer may add `serialize_chunks(data, path, id, block, chunks)`
   (via `export_chunks`: per-chunk fingerprints of the data a chunk's files are made of, `chunks_state.json` in the
   output folder). The track viewer then asks for the chunks it loads only and, after any change, reloads the loaded

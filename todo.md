@@ -43,11 +43,7 @@ How to work on an item:
   - [x] NFS2: track objects among the car models (`LOG.GEO`, `BOX.GEO`, `CRAT.GEO`...) — `./test.sh nfs2 prop`
 - [ ] `FceGeometryBlockUiComponent` (`eac/fce-geometry.block-ui`)
   - [x] NFS3: FCE3 `GameData/Render/PC/CONE.FCE` — `./test.sh nfs3 prop`
-  - [ ] NFS4: FCE4 `Data/GameArt/*.fce` (cone, hay bale, saw horse, median, flare) — `./test.sh nfs4 prop`. Their
-    textures are the `.art` files next to them (`FceArtTextures`, the NFS3 layout): trace nfs4.exe's reader (0x4302a0,
-    0x5226d0), then let `Fce4GeometrySerializer._art_textures` take them. FCE4 normals: the export writes them for the
-    chrome parts only (OBJ `vn`, GLB `_GAME_NORMAL`), `FceCarMeshController` lights FCE3 meshes only by them;
-    `Fce4Geometry` as `MeshSpatialEditable` with `mesh_has_normals` (`damaged_vertices` / `damaged_normals` too)
+  - [x] NFS4: FCE4 `Data/GameArt/*.fce` (cone, hay bale, saw horse, median, flare) — `./test.sh nfs4 prop`
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`)
   - [ ] NFS5: showroom model `FEData/Models/dealer2a.crp` — `./test.sh nfs5 prop`
 - [ ] `EaglModelBlockUiComponent` (`eac/eagl-model.block-ui`)
@@ -72,7 +68,11 @@ NFS HP2 PS2 props (`ZZDATA/GLOBAL/INGAMEB.BUN`) have no 3D editor: the file open
 - [ ] `FceGeometryBlockUiComponent` (`eac/fce-geometry.block-ui`)
   - [ ] NFS3: FCE3 of a `car.viv` — `./test.sh nfs3 car`. The `car.fce` of `CarModel/Knoc`, `Traffic/0000` and
     `Traffic/0015` does not parse (part names with bytes that are no UTF-8)
-  - [ ] NFS4: FCE4 of a `car.viv` — `./test.sh nfs4 car`
+  - [ ] NFS4: FCE4 of a `car.viv` — `./test.sh nfs4 car`. Lighting: the export writes the `normals` of every part
+    (OBJ `vn`, GLB `_GAME_NORMAL`), the GUI lights by them, nfs-web by Blender's GLB `NORMAL`: `FceCarMeshController`
+    copies `_game_normal` into `normal` for FCE3 only; for FCE4 `Fce4CarParts` would have to blend that copy on hits
+    too (it blends `_game_normal`, the chrome's). Check the vertex moves with damaged positions (the dent moves along)
+    and the window flags in the polygon properties
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`)
   - [ ] NFS5: `GameData/CarModel/*.crp` — `./test.sh nfs5 car`
 - [ ] `EaglModelBlockUiComponent` (`eac/eagl-model.block-ui`)

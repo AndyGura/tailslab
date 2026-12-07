@@ -1,6 +1,6 @@
 ---
 name: nfs3-nfs4-formats
-description: "Use when working on NFS3 Hot Pursuit / NFS4 High Stakes files: skies (`.HRZ`, `Tr.ini`, `sky.qfs`), FCE3 / FCE4 car models (mesh names, chrome, windows, damage morph targets), FCE3 props (`CONE.FCE` levels of detail, `.art` texture pages) and FCE3 vertex / triangle / normal editing, `carp.txt` car physics, `fedata.<lang>` showroom data, NFS3 track data (`SIMHTS.DAT`, `SPEEDSF.BIN`, FRD vertex shading, `track_route.json`), NFS4 `Tr.frd` tracks (scale 1.3, shortcuts, `heights.sim`, `spdFA.bin`). Readers in nfs3.exe / nfs4.exe, GUI editors, the names nfs-web reads."
+description: "Use when working on NFS3 Hot Pursuit / NFS4 High Stakes files: skies (`.HRZ`, `Tr.ini`, `sky.qfs`), FCE3 / FCE4 car models (mesh names, chrome, windows, damage morph targets), FCE3 / FCE4 props (the cones' levels of detail, `.art` texture pages) and FCE vertex / triangle / normal editing, `carp.txt` car physics, `fedata.<lang>` showroom data, NFS3 track data (`SIMHTS.DAT`, `SPEEDSF.BIN`, FRD vertex shading, `track_route.json`), NFS4 `Tr.frd` tracks (scale 1.3, shortcuts, `heights.sim`, `spdFA.bin`). Readers in nfs3.exe / nfs4.exe, GUI editors, the names nfs-web reads."
 ---
 
 # NFS3 Hot Pursuit / NFS4 High Stakes: skies, cars, tracks
@@ -52,14 +52,19 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
 - The OBJ has a `no_cull` triangle twice, the second reversed; Blender's OBJ import drops that copy (a face of the
   same vertices), so the GLB has it once.
 
-## NFS3 props (`GameData/Render/PC/*.FCE`) and FCE3 editing
+## NFS3 / NFS4 props (`GameData/Render/PC/*.FCE`, `Data/GameArt/*.fce`) and FCE editing
 
 - `CONE.FCE`: nfs3.exe loads it at the race start (0x493ef0) and draws one of its parts at the cones of the slices
   around the camera by their distance (0x494170): part 0 `ConeH` closer than 25 m, part 1 `ConeM` closer than 50 m,
   part 2 `ConeL` up to 100 m. The export names them as levels of detail (`hp_0_ConeH`, `mp_1_ConeM`, `lp_2_ConeL`,
-  `FCE3_LOD_MODELS`); the parts of other FCE files but car models are `part_<n>`. `COP0`..`COP4.FCE` (police
-  officers, one part each; the officer of a track: 0x4b7c60) and the cone are no car models (`is_fce_car_file`): the
-  GUI shows them without `FceCarMeshController` and its car controls (no paint, no chrome).
+  `FCE_LOD_MODELS`, `fce_lod_model_prefix`); the parts of other FCE files but car models are `part_<n>`. NFS4's
+  `cone.fce` (FCE4) has the same parts and levels; nfs4.exe loads no cone (no reference to the name). `COP0`..`COP4.FCE`
+  (police officers, one part each; the officer of a track: 0x4b7c60) and the cone are no car models
+  (`is_fce_car_file`): the GUI shows them without `FceCarMeshController` and its car controls (no paint, no chrome).
+- NFS4 `Data/GameArt`: `HayBale.fce` / `median.fce` are the pursuit objects (`g_pursuit_bodies`, table 0x5bf274:
+  name, mass, two factors; loaded by 0x522780 -> 0x522670 / 0x5226d0, drawn through CarDraw_AllParts), `Flare.fce` the flare
+  (0x4302a0), `cone.fce`, `SawHorse.fce` = `cop0.fce` (byte copies, FCE4), `cop1`..`cop4.fce` FCE3 files
+  (`Fce3Geometry`, the NFS3 rules). None of them has colours, `HayBale.fce` has damaged positions (unused).
 - Texture pages: nfs3.exe (Car_LoadModel 0x49d450) loads `<model>00.tga` for a model of one page (`num_arts` 1) when
   there is one, else the pages of `<model>.art` (Car_LoadArtTextures 0x49d130): `FceArtTextures` (`nfs3.py`, the
   `.ART` extension and pages filling the file: per page width, height, BGRA texels from the first row; a page of size
@@ -69,10 +74,14 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   texel of alpha 0 transparent (`fce_alpha_key_mask`: the officers' green badge backgrounds), a page without texels
   untextured; `geometry_extra.json` `fceTexturePages` (page -> PNG name, null for none) and `fceTextureVFromBottom`
   (the GUI's polygon properties read them). `CONE.TGA` is no texture of the game. `FceArtTexturesSerializer`: an
-  `.art` to `<page>.png`. NFS4's `Data/GameArt/*.art` have the same layout; `Fce4GeometrySerializer` keeps the TGA
-  files (nfs4.exe's reader is not traced).
-- GUI editing of FCE3 models (props and cars; `FceGeometryBlockUiComponent` in the model editor, skill
-  `track-viewer-and-3d-export`): `Fce3Geometry` is a `MeshSpatialEditable`: the `vertices` of the parts (header part
+  `.art` to `<page>.png`. nfs4.exe has the same rule (Fce_LoadModel 0x4efb80: `<model>00.tga` for one page when
+  there is one, else `<model>.art` -> 0x4ef730, the props' loaders the same) and the same layout;
+  `Fce4GeometrySerializer` takes the TGA or the `.art` as FCE3's. It turns a TGA's rows top side up
+  (MrC_ObjectInitTGA 0x4ef920, by the image descriptor) and takes an `.art` page's as stored: V from the top of both.
+  Texel alpha 0 is transparent, the others are painted by the model's colour sets (Car_PaintTexture 0x4ee620).
+- GUI editing of FCE models (props and cars; `FceGeometryBlockUiComponent` in the model editor, skill
+  `track-viewer-and-3d-export`): `Fce3Geometry` and `Fce4Geometry` are `FceMeshSpatialEditable`s (`nfs3.py`, a
+  `MeshSpatialEditable`): the `vertices` of the parts (header part
   ranges) in export space [x + pos.x, z + pos.z, y + pos.y] as the OBJ, the `triangles` as the export's faces (stored
   corner order, `no_cull` two-sided), handle parts by part index (`meshPartFunction` of the component reads it from
   the mesh names: the levels of detail share vertex positions); a vertex move is stored relative to its part's
@@ -80,9 +89,11 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   (`mesh_has_normals`, export axes): typed, shown, recalculated by "Auto normals" (the mean of the face normals,
   closest to the game files' normals of the averages tried). `FcePolygonPropertiesComponent`
   (`fce-polygon-properties/`) edits the selected triangles, of any parts, in one change: texture page (named by
-  `fceTexturePages`), `no_cull`, `semi_transparent`, `matte`, `high_chrome`; the texture coordinates of one triangle
-  in texels to 1/100 texel (stored as shares of the texture size, V by `fceTextureVFromBottom`). FCE4 models have no
-  edit modes.
+  `fceTexturePages`), `no_cull`, `semi_transparent`, `matte`, `high_chrome` (FCE4: and the window flags); the texture
+  coordinates of one triangle in texels to 1/100 texel (stored as shares of the texture size, V by
+  `fceTextureVFromBottom`). FCE4: a moved vertex takes `undamaged_vertices` (the run time copy the damage blends from)
+  along and moves its `damaged_vertices` position by as much (a dent keeps its shape); a normal takes
+  `undamaged_normals` along, `damaged_normals` stay.
 
 ## NFS4 car models (`Data/Cars/<car>/car.viv`: `car.fce`, the upgrade levels `car1.fce`..`car3.fce`)
 
@@ -91,8 +102,10 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   `export_part_positions`; FCE3 output stays as it is), part roles by name (`fce4_part_lod_prefix`). Mesh names
   `<lod>_<part>_<name>__<texture>[_translucent][_window[_front][_left][_back][_right][_breakaway]][_damaged]`: window
   triangles (flag bits 5..9, `fce4_window_class`, nfs4.exe Fce_BreakWindows 0x4ed0e0) split by their sides (bits
-  6..9) and bit 10 (the glass breaks away), node extras `{"fceWindow": {"sides": [...], "breaksAway": bool}}`. A model
-  with damaged positions gets a `_damaged` copy of every mesh, and the undamaged meshes of `:HB :MB :LB :OL :OT` (the
+  6..9) and bit 10 (the glass breaks away), node extras `{"fceWindow": {"sides": [...], "breaksAway": bool}}`. A car
+  model with damaged positions (nfs4.exe damages car models only: Car_DamageVisual 0x44a510 from Crash_Sparks,
+  Fce_ApplyDamageWeights 0x4ed8a0 from the car setup) gets a `_damaged` copy of every mesh, and the undamaged meshes
+  of `:HB :MB :LB :OL :OT` (the
   parts nfs4.exe damages, `FCE4_DAMAGED_PARTS`) the GLB morph target `damaged` (delta to the damaged position). The
   meshes of `:OD` / `:OH` (not their `_damaged` copies): GLB vertex attribute `_FCE_TURNS` (255: the vertex turns,
   animation flag without bit 2; three.js `_fce_turns`), OBJ: `fceTurns` of `geometry_extra.json` (OBJ object name ->
@@ -103,9 +116,11 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   :ORM :OS :OT :OL`; Render_CarParts 0x50dd60, never `:TB`, the wheels, brakes or driver): their triangles split by
   class as FCE3's, the suffix before the window class
   (`<lod>_<part>_<name>__<texture>[_translucent][_matte|_high_chrome][_window...][_damaged]`, extras `fceChrome`
-  merged with `fceWindow`); their `normals` (the table the chrome pass reads, CarDraw_EnvMapUVs 0x4f09d0) as OBJ `vn` /
-  GLB `_GAME_NORMAL`, the `_damaged` copies' `vn` the `damaged_normals` (no `_GAME_NORMAL` in the GLB:
-  `SubMesh.glb_game_normals`), and on the meshes with the morph target `damaged` the GLB attribute
+  merged with `fceWindow`). The `normals` of every part (CarDraw_Part 0x4f0e00 lights the vertices by them,
+  CarDraw_LightVertices 0x4f0860 with the car lighting option, the props too; the chrome pass maps from them,
+  CarDraw_EnvMapUVs 0x4f09d0) as OBJ `vn` / GLB `_GAME_NORMAL`, the `_damaged` copies' `vn` the `damaged_normals`
+  (no `_GAME_NORMAL` in the GLB: `SubMesh.glb_game_normals`), and on the meshes with the morph target `damaged` the
+  GLB attribute
   `_GAME_NORMAL_DAMAGED` (`SubMesh.morph_target_normals`, written by `add_glb_morph_targets` for the target's vertices;
   three.js `_game_normal_damaged`): Fce_DamageVertices 0x4ed390 blends the normals as the positions. With `vn`,
   Blender shares the vertices of the smooth parts (the GLB of a racer about a quarter smaller, its gzip about a tenth
