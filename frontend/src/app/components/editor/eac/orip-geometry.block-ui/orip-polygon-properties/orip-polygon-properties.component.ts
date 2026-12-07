@@ -1,22 +1,14 @@
-import {
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  Input,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
-import { Subject, takeUntil } from 'rxjs';
-import { MatIcon } from '@angular/material/icon';
+import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { ChangesService, ChangeEntry } from '../../../../../services/changes.service';
-import { joinId } from '../../../../../utils/join-id';
-import { BlockSchema, Resource } from '../../../types';
-import { SpatialHandle } from '../../../common/spatial-edit/spatial-edit.types';
-import { CompoundBlockUiComponent } from '../../../library/compound.block-ui/compound.block-ui.component';
+import { ChangeEntry } from '../../../../../services/changes.service';
 import { parseColorInputValue } from '../../../../../utils/parse-color-input-value';
+import {
+  PolygonFlag,
+  PolygonPropertiesBase,
+  PolygonUv,
+  TextureImage,
+} from '../../../common/model-editor/polygon-properties/polygon-properties';
+import { PolygonPropertiesPanelComponent } from '../../../common/model-editor/polygon-properties/polygon-properties-panel.component';
 
 // `polygon_type` bits the panel switches (OripPolygon in resources/eac/geometries/tnfs.py)
 const TYPE_BITS: { bit: number; label: string; description: string }[] = [
@@ -150,12 +142,12 @@ const CORNER_UVS: [number, number][] = [
   [0, 1],
 ];
 
-type TextureImage = { url: string; width: number; height: number };
+// the checkbox key of a `polygon_type` bit (the other keys are `mapping` flags)
+const TYPE_BIT_KEY = 'polygon_type:';
 
 /**
  * Properties of the selected polygons of a TNFS model, the model editor's selection panel: material, the drawing bits
- * of `polygon_type`, the `mapping` flags, texture coordinates on the bitmap (corners dragged on it or typed), the fields
- * of their material. Several polygons are edited at once (one change), a value they do not share shows as mixed.
+ * of `polygon_type`, the `mapping` flags, texture coordinates on the bitmap, the fields of their material.
  * ORIP (PC cars and props): the bitmap and colour of the material. ORIX (PSX and Skyline Memorial cars and props): the
  * flags the PSX game reads, the polygon's own PSH image (`polygon_textures`) or its material's
  */
@@ -164,85 +156,30 @@ type TextureImage = { url: string; width: number; height: number };
   templateUrl: './orip-polygon-properties.component.html',
   styleUrls: ['./orip-polygon-properties.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatIcon, MatTooltip, CompoundBlockUiComponent],
+  imports: [MatTooltip, PolygonPropertiesPanelComponent],
 })
-export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
-  @Input() resourceId?: string;
-  @Input() resourceSchema?: BlockSchema;
-  @Input() data: any;
-  // selected polygon handles (`MeshSpatialEditable` polygons: id = index in `polygons`)
-  @Input() polygons: SpatialHandle[] = [];
-  // folder of the bitmaps the serializer exported with the model, "<name>.png"
-  @Input() texturesPath: string | null = null;
+export class OripPolygonPropertiesComponent extends PolygonPropertiesBase {
   // the bitmap names of the FSH next to the model
   @Input() textureNames: string[] = [];
-  @Input() disabled?: boolean;
 
   texture: TextureImage | null = null;
-  // the corner being dragged on the bitmap and where it is
-  dragCorner: number | null = null;
-  dragUv: [number, number] | null = null;
-
-  private readonly cdr = inject(ChangeDetectorRef);
-  private readonly changes = inject(ChangesService);
-  private readonly destroyed$ = new Subject<void>();
-  // bitmap sizes by URL, of the textures folder they were loaded from
-  private readonly textureSizes = new Map<string, [number, number] | 'loading'>();
-  private loadedTexturesPath: string | null = null;
-
-  constructor() {
-    // values changed elsewhere (undo, the "Data" view)
-    this.changes.change$.pipe(takeUntil(this.destroyed$)).subscribe(id => {
-      if (this.resourceId && id.startsWith(this.resourceId)) {
-        this.updateTexture();
-        this.cdr.markForCheck();
-      }
-    });
-  }
-
-  ngOnChanges(changes: SimpleChanges): void {
-    this.updateTexture();
-  }
-
-  ngOnDestroy(): void {
-    this.destroyed$.next();
-    this.destroyed$.complete();
-  }
+  info: string[] = [];
+  flags: PolygonFlag[] = [];
+  uvs: PolygonUv[] = [];
+  // the texture coordinates (`vertex_uvs` indices) of the corners of `uvs`, null without them
+  private uvIndices: (number | null)[] = [];
 
   // a PSX model (OrixGeometry), else an ORIP
   get orix(): boolean {
     return !!this.resourceSchema?.block_class_mro?.startsWith('OrixGeometry');
   }
 
-  get typeBits(): typeof TYPE_BITS {
-    return this.orix ? [] : TYPE_BITS;
-  }
-
-  get mappingFlags(): typeof MAPPING_FLAGS {
-    return this.orix ? ORIX_MAPPING_FLAGS : MAPPING_FLAGS;
-  }
-
   get indices(): number[] {
-    return this.polygons.map(p => +p.id).filter(i => !!this.data?.polygons?.[i]);
-  }
-
-  get single(): number | null {
-    const indices = this.indices;
-    return indices.length === 1 ? indices[0] : null;
-  }
-
-  get title(): string {
-    return this.single !== null ? 'Polygon' : `${this.indices.length} polygons`;
+    return this.selected.map(p => p.id);
   }
 
   private polygon(i: number): any {
     return this.data.polygons[i];
-  }
-
-  // The value every selected polygon has, null when they differ
-  private common<T>(value: (polygon: any, i: number) => T): T | null {
-    const values = this.indices.map(i => value(this.polygon(i), i));
-    return values.every(v => v === values[0]) ? values[0] : null;
   }
 
   get materialIndex(): number | null {
@@ -255,26 +192,6 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
       label: [this.materialImageLabel(m), this.materialName(m)].filter(x => !!x).join(' · '),
       color: this.orix ? null : this.hex(m.color),
     }));
-  }
-
-  typeBitState(bit: number): boolean | null {
-    return this.common(p => !!(p.polygon_type & bit));
-  }
-
-  flagState(flag: string): boolean | null {
-    return this.common(p => !!p.mapping[flag]);
-  }
-
-  // the partitions of one polygon (its shape and labels are in the selection's label), the shapes of several
-  get info(): string[] {
-    const single = this.single;
-    if (single === null) {
-      return [[...new Set(this.indices.map(i => this.shape(this.polygon(i))))].join(', ')];
-    }
-    const partitions = (this.data.partitions || [])
-      .filter((p: any) => this.data.vmap.slice(p.polygons_start, p.polygons_start + p.num_polygons).includes(single))
-      .map((p: any) => p.name);
-    return [partitions.length ? `Partition ${partitions.join(', ')}` : 'In no partition'];
   }
 
   // the material of the selected polygons, when they share one
@@ -311,56 +228,11 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
     return { value: this.common((_, i) => (own.has(i) ? this.data.polygon_textures[own.get(i)!].file_name : '')) };
   }
 
-  // texture coordinates of the one selected polygon, in texels of its bitmap: its own (`use_uv`) or where the game maps
-  // its corners without them
-  get uvs(): { u: number; v: number; uvIndex: number | null; shared: boolean }[] {
-    const single = this.single;
-    if (single === null || !this.texture) {
-      return [];
-    }
-    const polygon = this.polygon(single);
-    const corners = polygon.polygon_type & 7;
-    if (!polygon.mapping.use_uv) {
-      return CORNER_UVS.slice(0, corners).map(([u, v]) => ({
-        u: u * this.texture!.width,
-        v: v * this.texture!.height,
-        uvIndex: null,
-        shared: false,
-      }));
-    }
-    return Array.from({ length: corners }, (_, k) => {
-      const uvIndex = this.data.vmap[polygon.offset_2d + k];
-      const uv = this.data.vertex_uvs[uvIndex] || { u: 0, v: 0 };
-      const moved = this.dragCorner === k && this.dragUv;
-      return {
-        u: moved ? this.dragUv![0] : uv.u,
-        v: moved ? this.dragUv![1] : uv.v,
-        uvIndex,
-        shared: this.uvUsers(uvIndex) > 1,
-      };
-    });
-  }
-
-  get uvPoints(): string {
-    return this.uvs.map(uv => `${uv.u},${uv.v}`).join(' ');
-  }
-
-  get handleRadius(): number {
-    return this.texture ? Math.max(this.texture.width, this.texture.height) * 0.035 : 1;
-  }
-
-  // the bitmap with room around it for the corner handles
-  get uvViewBox(): string {
-    const pad = this.handleRadius * 1.3;
-    return `${-pad} ${-pad} ${this.texture!.width + 2 * pad} ${this.texture!.height + 2 * pad}`;
-  }
-
-  get polygonResource(): Resource | null {
-    const single = this.single;
-    const schema = (this.resourceSchema?.fields || []).find((f: any) => f.name === 'polygons')?.schema?.child_schema;
-    return single !== null && this.resourceId && schema
-      ? { id: joinId(this.resourceId, `polygons/${single}`), data: this.polygon(single), schema, name: '' }
-      : null;
+  get uvHint(): string {
+    return this.uvIndices[0] !== null && this.uvIndices.length
+      ? 'Drag the corners on the bitmap, or type texels'
+      : 'No texture coordinates: the game maps the bitmap to the corners. Tick "Texture coordinates" to give the ' +
+          'polygon its own';
   }
 
   hex(color: number): string {
@@ -373,13 +245,14 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
     this.setPolygonValues('material_index', () => index);
   }
 
-  setTypeBit(bit: number, on: boolean) {
-    this.setPolygonValues('polygon_type', p => (on ? p.polygon_type | bit : p.polygon_type & ~bit));
-  }
-
-  setFlag(flag: string, on: boolean) {
-    if (flag !== 'use_uv' || !on) {
-      this.setPolygonValues(`mapping/${flag}`, () => on);
+  setFlag(key: string, on: boolean) {
+    if (key.startsWith(TYPE_BIT_KEY)) {
+      const bit = +key.substring(TYPE_BIT_KEY.length);
+      this.setPolygonValues('polygon_type', p => (on ? p.polygon_type | bit : p.polygon_type & ~bit));
+      return;
+    }
+    if (key !== 'use_uv' || !on) {
+      this.setPolygonValues(`mapping/${key}`, () => on);
       return;
     }
     // UVs for the polygons without them: new texture coordinates and their vmap entries, at the end of both tables
@@ -407,22 +280,17 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
   }
 
   setUv(corner: number, u: number, v: number) {
-    const uv = this.uvs[corner];
-    if (!uv || uv.uvIndex === null) {
+    const uvIndex = this.uvIndices[corner];
+    if (uvIndex === null || uvIndex === undefined) {
       return;
     }
-    const current = this.data.vertex_uvs[uv.uvIndex];
-    this.apply(
-      [
-        this.set(`vertex_uvs/${uv.uvIndex}/u`, current.u, Math.round(u)),
-        this.set(`vertex_uvs/${uv.uvIndex}/v`, current.v, Math.round(v)),
-      ].filter(c => c.op === 'set' && c.oldValue !== c.newValue),
-    );
+    const current = this.data.vertex_uvs[uvIndex];
+    this.apply([this.set(`vertex_uvs/${uvIndex}/u`, current.u, u), this.set(`vertex_uvs/${uvIndex}/v`, current.v, v)]);
   }
 
   setMaterialValue(field: string, value: any) {
     const material = this.material;
-    if (material && material.data[field] !== value) {
+    if (material) {
       this.apply([this.set(`materials/${material.index}/${field}`, material.data[field], value)]);
     }
   }
@@ -458,7 +326,7 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
         this.set(`materials/${m}/textures/num_polygon_textures`, textures.num_polygon_textures, counts[m]),
       );
     });
-    this.apply(changes.filter(c => c.op !== 'set' || c.oldValue !== c.newValue));
+    this.apply(changes);
   }
 
   setMaterialColor(raw: string) {
@@ -468,47 +336,75 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
     }
   }
 
-  // dragging a corner on the bitmap
-
-  startDrag(corner: number, e: PointerEvent) {
-    if (this.disabled || this.uvs[corner]?.uvIndex === null) {
-      return;
-    }
-    e.preventDefault();
-    (e.target as Element).setPointerCapture(e.pointerId);
-    this.dragCorner = corner;
-    this.dragUv = [this.uvs[corner].u, this.uvs[corner].v];
-  }
-
-  drag(e: PointerEvent, svg: Element) {
-    if (this.dragCorner === null || !this.texture) {
-      return;
-    }
-    // screen -> viewBox units (texels)
-    const matrix = (svg as SVGGraphicsElement).getScreenCTM()?.inverse();
-    if (!matrix) {
-      return;
-    }
-    const point = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix);
-    const [u, v] = [point.x, point.y];
-    this.dragUv = [
-      Math.round(Math.min(Math.max(u, 0), this.texture.width)),
-      Math.round(Math.min(Math.max(v, 0), this.texture.height)),
-    ];
-  }
-
-  endDrag() {
-    if (this.dragCorner === null || !this.dragUv) {
-      return;
-    }
-    const [corner, [u, v]] = [this.dragCorner, this.dragUv];
-    this.dragCorner = null;
-    this.dragUv = null;
-    this.setUv(corner, u, v);
-  }
-
   materialName(material: any): string {
     return bytesName(material?.name);
+  }
+
+  protected override refresh() {
+    if (!this.data?.polygons) {
+      return;
+    }
+    const urls = this.textureUrls();
+    // the sizes of the selected polygons' bitmaps, for the texture coordinates "Texture coordinates" adds
+    this.indices.forEach(i => this.textureImage(urls[i]));
+    const single = this.single?.id ?? null;
+    // an ORIP polygon without the textured bit is filled with its material's colour
+    const textured = single !== null && (this.orix || this.polygon(single).polygon_type & 0x80);
+    this.texture = textured ? this.textureImage(urls[single]) : null;
+    this.info = this.polygonInfo();
+    this.flags = [
+      ...(this.orix ? [] : TYPE_BITS).map(t => ({
+        key: `${TYPE_BIT_KEY}${t.bit}`,
+        label: t.label,
+        description: t.description,
+        state: this.common(p => !!(p.polygon_type & t.bit)),
+      })),
+      ...(this.orix ? ORIX_MAPPING_FLAGS : MAPPING_FLAGS).map(f => ({
+        key: f.flag,
+        label: f.label,
+        description: f.description,
+        state: this.common(p => !!p.mapping[f.flag]),
+      })),
+    ];
+    this.updateUvs(single);
+  }
+
+  // the partitions of one polygon (its shape and labels are in the selection's label), the shapes of several
+  private polygonInfo(): string[] {
+    const single = this.single?.id ?? null;
+    if (single === null) {
+      return [[...new Set(this.indices.map(i => this.shape(this.polygon(i))))].join(', ')];
+    }
+    const partitions = (this.data.partitions || [])
+      .filter((p: any) => this.data.vmap.slice(p.polygons_start, p.polygons_start + p.num_polygons).includes(single))
+      .map((p: any) => p.name);
+    return [partitions.length ? `Partition ${partitions.join(', ')}` : 'In no partition'];
+  }
+
+  // texture coordinates of the one selected polygon, in texels of its bitmap: its own (`use_uv`) or where the game maps
+  // its corners without them
+  private updateUvs(single: number | null) {
+    if (single === null || !this.texture) {
+      this.uvs = [];
+      this.uvIndices = [];
+      return;
+    }
+    const polygon = this.polygon(single);
+    const corners = polygon.polygon_type & 7;
+    if (!polygon.mapping.use_uv) {
+      this.uvs = CORNER_UVS.slice(0, corners).map(([u, v]) => ({
+        u: u * this.texture!.width,
+        v: v * this.texture!.height,
+        editable: false,
+      }));
+      this.uvIndices = this.uvs.map(() => null);
+      return;
+    }
+    this.uvIndices = Array.from({ length: corners }, (_, k) => this.data.vmap[polygon.offset_2d + k]);
+    this.uvs = this.uvIndices.map(uvIndex => {
+      const uv = this.data.vertex_uvs[uvIndex!] || { u: 0, v: 0 };
+      return { u: uv.u, v: uv.v, editable: true, shared: this.uvUsers(uvIndex!) > 1 };
+    });
   }
 
   private materialImageLabel(material: any): string {
@@ -552,67 +448,5 @@ export class OripPolygonPropertiesComponent implements OnChanges, OnDestroy {
     return names.map(name =>
       name && this.texturesPath ? `${this.texturesPath}/${this.exportedName(name)}.png` : null,
     );
-  }
-
-  // texels of a bitmap, 1 x 1 when unknown
-  private textureSize(url: string | null): [number, number] {
-    const size = url ? this.textureSizes.get(url) : undefined;
-    return Array.isArray(size) ? size : [1, 1];
-  }
-
-  // The sizes of the selected polygons' bitmaps (loaded once), the bitmap of the one selected polygon
-  private updateTexture() {
-    if (this.texturesPath !== this.loadedTexturesPath) {
-      this.textureSizes.clear();
-      this.loadedTexturesPath = this.texturesPath;
-    }
-    const urls = this.data?.polygons ? this.textureUrls() : [];
-    this.indices.forEach(i => {
-      const url = urls[i];
-      if (!url || this.textureSizes.has(url)) {
-        return;
-      }
-      this.textureSizes.set(url, 'loading');
-      const image = new Image();
-      image.onload = () => {
-        this.textureSizes.set(url, [image.naturalWidth, image.naturalHeight]);
-        this.updateTexture();
-        this.cdr.markForCheck();
-      };
-      image.onerror = () => this.textureSizes.set(url, [1, 1]);
-      image.src = url;
-    });
-    const single = this.single;
-    // an ORIP polygon without the textured bit is filled with its material's colour
-    const textured = single !== null && (this.orix || this.polygon(single).polygon_type & 0x80);
-    const url = textured ? urls[single] : null;
-    const size = url ? this.textureSizes.get(url) : undefined;
-    this.texture = url && Array.isArray(size) ? { url, width: size[0], height: size[1] } : null;
-  }
-
-  private setPolygonValues(path: string, value: (polygon: any) => any) {
-    const changes = this.indices.map(i => {
-      const polygon = this.polygon(i);
-      const old = path.split('/').reduce((d, key) => d?.[key], polygon);
-      return this.set(`polygons/${i}/${path}`, old, value(polygon));
-    });
-    this.apply(changes.filter(c => c.op === 'set' && c.oldValue !== c.newValue));
-  }
-
-  private set(path: string, oldValue: any, newValue: any): ChangeEntry {
-    return { op: 'set', id: joinId(this.resourceId!, path), timestamp: Date.now(), oldValue, newValue };
-  }
-
-  private insert(path: string, index: number, value: any): ChangeEntry {
-    return { op: 'array_insert', id: joinId(this.resourceId!, path), timestamp: Date.now(), index, value };
-  }
-
-  private apply(changes: ChangeEntry[]) {
-    if (!changes.length || this.disabled || !this.resourceId) {
-      return;
-    }
-    const change: ChangeEntry =
-      changes.length === 1 ? changes[0] : { op: 'bundle', id: '', timestamp: Date.now(), changes };
-    this.changes.appendChanges(change).then(() => this.cdr.markForCheck());
   }
 }

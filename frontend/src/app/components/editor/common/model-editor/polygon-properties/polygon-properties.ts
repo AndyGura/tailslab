@@ -1,0 +1,167 @@
+import { ChangeDetectorRef, Directive, inject, Input, OnChanges, OnDestroy, SimpleChanges } from '@angular/core';
+import { Subject, takeUntil } from 'rxjs';
+import { ChangeEntry, ChangesService } from '../../../../../services/changes.service';
+import { joinId } from '../../../../../utils/join-id';
+import { BlockSchema, Resource } from '../../../types';
+import { handleResource, SpatialHandle } from '../../spatial-edit/spatial-edit.types';
+
+// A checkbox of the selected polygons (a flag or bit of their data): its state is null when they differ
+export type PolygonFlag = { key: string; label: string; description: string; state: boolean | null };
+
+// A corner of a polygon on its texture, in texels; `editable`: a texture coordinate of the data, `shared`: other
+// polygons use it too
+export type PolygonUv = { u: number; v: number; editable: boolean; shared?: boolean };
+
+export type TextureImage = { url: string; width: number; height: number };
+
+// A selected polygon: the id of its handle, where its data is in the block (the handle's `data_path`), its data
+export type SelectedPolygon = { id: number; path: string; data: any };
+
+/**
+ * The base of a format's polygon properties, the model editor's selection panel (`[editorSelection]` content, laid out
+ * by `PolygonPropertiesPanelComponent`): the selected polygons (`MeshSpatialEditable` handles) and their data, the
+ * value they share, changes of all of them at once (one undoable change), the fields of one, the texel sizes of
+ * their textures. `refresh` runs after a change of the selection or of the data (undo, the "Data" view)
+ */
+@Directive()
+export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
+  @Input() resourceId?: string;
+  @Input() resourceSchema?: BlockSchema;
+  @Input() data: any;
+  @Input() polygons: SpatialHandle[] = [];
+  // folder of the textures the serializer exported with the model, "<name>.png"
+  @Input() texturesPath: string | null = null;
+  @Input() disabled?: boolean;
+
+  selected: SelectedPolygon[] = [];
+
+  protected readonly cdr = inject(ChangeDetectorRef);
+  private readonly changes = inject(ChangesService);
+  private readonly destroyed$ = new Subject<void>();
+  // texture sizes by URL, of the textures folder they were loaded from
+  private readonly textureSizes = new Map<string, [number, number] | 'loading'>();
+  private loadedTexturesPath: string | null = null;
+
+  constructor() {
+    this.changes.change$.pipe(takeUntil(this.destroyed$)).subscribe(id => {
+      if (this.resourceId && id.startsWith(this.resourceId)) {
+        this.update();
+        this.cdr.markForCheck();
+      }
+    });
+  }
+
+  ngOnChanges(changes: SimpleChanges): void {
+    this.update();
+  }
+
+  ngOnDestroy(): void {
+    this.destroyed$.next();
+    this.destroyed$.complete();
+  }
+
+  // after a change of the selection or of the data
+  protected refresh(): void {}
+
+  get single(): SelectedPolygon | null {
+    return this.selected.length === 1 ? this.selected[0] : null;
+  }
+
+  get title(): string {
+    return this.single ? 'Polygon' : `${this.selected.length} polygons`;
+  }
+
+  // the fields of the one selected polygon
+  get fieldsResource(): Resource | null {
+    const single = this.single;
+    return single && this.resourceId && this.resourceSchema
+      ? handleResource(
+          this.resourceId,
+          this.data,
+          this.resourceSchema,
+          this.polygons.find(h => +h.id === single.id)!,
+        )
+      : null;
+  }
+
+  // The value every selected polygon has, null when they differ
+  common<T>(value: (polygon: any, id: number) => T): T | null {
+    const values = this.selected.map(p => value(p.data, p.id));
+    return values.every(v => v === values[0]) ? values[0] : null;
+  }
+
+  // The value at `field` (a path in the polygon's data) of every selected polygon, one change
+  setPolygonValues(field: string, value: (polygon: any) => any) {
+    this.apply(
+      this.selected.map(p =>
+        this.set(
+          `${p.path}/${field}`,
+          field.split('/').reduce((d, key) => d?.[key], p.data),
+          value(p.data),
+        ),
+      ),
+    );
+  }
+
+  // a change of the value at `path` in the block
+  protected set(path: string, oldValue: any, newValue: any): ChangeEntry {
+    return { op: 'set', id: joinId(this.resourceId!, path), timestamp: Date.now(), oldValue, newValue };
+  }
+
+  protected insert(path: string, index: number, value: any): ChangeEntry {
+    return { op: 'array_insert', id: joinId(this.resourceId!, path), timestamp: Date.now(), index, value };
+  }
+
+  // the changes as one, without the values set to what they are
+  protected apply(changes: ChangeEntry[]) {
+    changes = changes.filter(c => c.op !== 'set' || c.oldValue !== c.newValue);
+    if (!changes.length || this.disabled || !this.resourceId) {
+      return;
+    }
+    const change: ChangeEntry =
+      changes.length === 1 ? changes[0] : { op: 'bundle', id: '', timestamp: Date.now(), changes };
+    this.changes.appendChanges(change).then(() => this.cdr.markForCheck());
+  }
+
+  // The texture at `url` with its size, null until its size is loaded
+  protected textureImage(url: string | null): TextureImage | null {
+    if (this.texturesPath !== this.loadedTexturesPath) {
+      this.textureSizes.clear();
+      this.loadedTexturesPath = this.texturesPath;
+    }
+    if (!url) {
+      return null;
+    }
+    const size = this.textureSizes.get(url);
+    if (size === undefined) {
+      this.textureSizes.set(url, 'loading');
+      const image = new Image();
+      image.onload = () => {
+        this.textureSizes.set(url, [image.naturalWidth, image.naturalHeight]);
+        this.update();
+        this.cdr.markForCheck();
+      };
+      image.onerror = () => this.textureSizes.set(url, [1, 1]);
+      image.src = url;
+    }
+    return Array.isArray(size) ? { url, width: size[0], height: size[1] } : null;
+  }
+
+  // texels of a texture, 1 x 1 when unknown
+  protected textureSize(url: string | null): [number, number] {
+    const texture = this.textureImage(url);
+    return texture ? [texture.width, texture.height] : [1, 1];
+  }
+
+  private update() {
+    this.selected = this.polygons
+      .filter(h => !!h.data_path)
+      .map(h => ({
+        id: +h.id,
+        path: h.data_path!,
+        data: h.data_path!.split('/').reduce((d, key) => d?.[key], this.data),
+      }))
+      .filter(p => !!p.data);
+    this.refresh();
+  }
+}

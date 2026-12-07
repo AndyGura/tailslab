@@ -162,7 +162,7 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
   handles are the shape vertices, not the morph delta vectors; polygon handles in the drawn order, reversed from the
   second corner with `flip_normal` and not `two_sided`, lines left out); a vertex move is stored in the model's fixed
   point (1/128 m cars, 1/16 m props), polygons sharing the vertex move with it. `OripPolygonPropertiesComponent`
-  (`orip-polygon-properties/`) edits the selected polygons in one change: material, `polygon_type` bits 0x80 / 0x08,
+  (`orip-polygon-properties/`, on the model editor's `PolygonPropertiesBase`) edits the selected polygons in one change: material, `polygon_type` bits 0x80 / 0x08,
   the `mapping` flags, texture coordinates in texels on the material's bitmap (`assets/<name>.png` of the export;
   switching "Texture coordinates" on appends `vertex_uvs` and `vmap` entries mapped to the bitmap's corners and points
   `offset_2d` at them), the material's bitmap name and colour. The bitmap names come from the export's MTL.

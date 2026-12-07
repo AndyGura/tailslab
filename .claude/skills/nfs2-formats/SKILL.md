@@ -1,6 +1,6 @@
 ---
 name: nfs2-formats
-description: "Use when working on NFS2 / NFS2 SE files: the SE sky (`.HRZ`, `spherical.png`), GEO car models (node extras, 3Dfx normals, the wheel fix), car physics and AI data (`P*.DAT`, `SIMTUNE.DAT`, car AI, `TRAFCFG.DAT`, `PRSONAL.DAT`, `.QDA`, AI speeds / lanes, `replay.rpy`, the `.DES` field descriptions), the TRK export's `collision.json`. Readers in nfs2sen.exe / nfs2sea.exe, GUI editors, the keys nfs-web reads."
+description: "Use when working on NFS2 / NFS2 SE files: the SE sky (`.HRZ`, `spherical.png`), GEO car and prop models (node extras, 3Dfx normals, the wheel fix, vertex and polygon editing), car physics and AI data (`P*.DAT`, `SIMTUNE.DAT`, car AI, `TRAFCFG.DAT`, `PRSONAL.DAT`, `.QDA`, AI speeds / lanes, `replay.rpy`, the `.DES` field descriptions), the TRK export's `collision.json`. Readers in nfs2sen.exe / nfs2sea.exe, GUI editors, the keys nfs-web reads."
 ---
 
 # NFS2 / NFS2 SE: sky, car models, car physics and AI
@@ -40,6 +40,16 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   vertices; written as OBJ `vn` and GLB `_GAME_NORMAL` (`add_glb_vertex_attributes`) on the parts the exe gives them
   (polygons, < 126 vertices, < 66 polygons), none on the others. A vertex of no polygon keeps (0, 0, 0). nfs-web's
   `Nfs2CarMeshController` draws the 3Dfx reflections from them.
+- GUI editing of GEO models (cars and the track objects among them, `LOG`, `BOX`, `CRAT`...: medium poly parts only;
+  `GeoGeometryBlockUiComponent` in the model editor, skill `track-viewer-and-3d-export`): `GeoGeometry` is a
+  `MeshSpatialEditable` (the vertices and polygons of the 32 parts numbered on from part to part; export space
+  [x + pos.x, z + pos.z, y + pos.y] as the OBJ; polygon handles in the drawn order: the stored order with
+  `flip_normal`, else reversed, 3 corners for a triangle); a vertex move is stored relative to its part's `pos`, in
+  8.8 fixed point (1/256 m, clamped to +-128 m). `GeoPolygonPropertiesComponent` (`geo-polygon-properties/`) edits
+  the selected polygons, of any parts, in one change: texture (the images of the QFS, from the export's MTL),
+  animation frames (1 stored as 0), `double_sided`, `flip_normal`, `color_keyed`; it shows the texture with the
+  corners where the export maps them (by `uv_flip`; `uv_flip` and `is_triangle` stay in the fields) and the
+  frames' texture names (`frameTextureName` of `Nfs2CarMeshController`).
 - "Fixing Wheels" (nfs2sen.exe `R3DCar_LoadGeo` 0x45b860: the tyre quads of IDGO's front wheels and of every race
   car's rear wheels 5/256 m outward, rules in `GeoGeometry`'s description) is not applied by the export: the GEO's
   vertices are exported as stored, `Nfs2CarMeshController` (GUI viewer, nfs-web) moves those wheel parts at draw time

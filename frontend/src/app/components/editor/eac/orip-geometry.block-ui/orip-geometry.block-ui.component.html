@@ -1,6 +1,6 @@
 <app-model-editor
   [fill]="true"
-  [paths]="previewPaths$ | async"
+  [paths]="preview.paths$ | async"
   [customControls]="customControls"
   [resourceId]="resourceId"
   [resourceName]="resourceName"
@@ -13,14 +13,14 @@
   [customSelectionProperties]="hasPolygonProperties"
   (onObjectLoaded)="onObjectLoaded($event)"
   (polygonSelectionChange)="selectedPolygons = $event"
-  (linkedFilesChange)="loadPreview(false)">
+  (linkedFilesChange)="preview.load(false)">
   <app-orip-polygon-properties
     editorSelection
     [resourceId]="resourceId"
     [resourceSchema]="resourceSchema"
     [data]="resourceData"
     [polygons]="selectedPolygons"
-    [texturesPath]="texturesPath"
+    [texturesPath]="preview.texturesPath"
     [textureNames]="textureNames"
     [disabled]="disabled"></app-orip-polygon-properties>
 </app-model-editor>

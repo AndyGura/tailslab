@@ -1,22 +1,28 @@
 <app-model-editor
-  [resourceId]="resourceId"
-  [resourceName]="resourceName"
-  [resourceSchema]="resourceSchema"
-  [resourceData]="resourceData"
-  [hideBlockActions]="hideBlockActions"
-  [disabled]="disabled"
-  [paths]="previewPaths$ | async"
+  [fill]="true"
+  [paths]="preview.paths$ | async"
   [viewFilters]="[previewViewFilter]"
   [visibilityGroupFunction]="previewObjectGroupFunc"
   [customControls]="customControls"
-  (onObjectLoaded)="onObjectLoaded($event)"
-  (linkedFilesChange)="loadPreview()"></app-model-editor>
-<app-compound-block-ui
   [resourceId]="resourceId"
   [resourceName]="resourceName"
   [resourceSchema]="resourceSchema"
   [resourceData]="resourceData"
   [resourceDescription]="resourceDescription"
   [hideName]="hideName"
-  [hideBlockActions]="true"
-  [disabled]="disabled"></app-compound-block-ui>
+  [hideBlockActions]="hideBlockActions"
+  [disabled]="disabled"
+  [customSelectionProperties]="true"
+  (onObjectLoaded)="onObjectLoaded($event)"
+  (polygonSelectionChange)="selectedPolygons = $event"
+  (linkedFilesChange)="preview.load(false)">
+  <app-geo-polygon-properties
+    editorSelection
+    [resourceId]="resourceId"
+    [resourceSchema]="resourceSchema"
+    [data]="resourceData"
+    [polygons]="selectedPolygons"
+    [texturesPath]="preview.texturesPath"
+    [textureNames]="preview.materialNames"
+    [disabled]="disabled"></app-geo-polygon-properties>
+</app-model-editor>

@@ -668,7 +668,7 @@ const textureNameOf = (material: Material): string | null =>
   ((material as MeshBasicMaterial).map?.name || material.name || '').trim() || null;
 
 /** Texture of animation frame `frame` (CarIO_SetupTextures 0x463900): the name's 2nd character + frame */
-const frameTextureName = (name: string, frame: number): string =>
+export const frameTextureName = (name: string, frame: number): string =>
   name[0] + String.fromCharCode(name.charCodeAt(1) + frame) + name.substring(2);
 
 /**

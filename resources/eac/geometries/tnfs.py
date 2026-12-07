@@ -269,12 +269,7 @@ class NamedIndex(DeclarativeCompoundBlock):
 
 class TnfsModelSpatialEditable(MeshSpatialEditable):
     """Spatial edits (library/spatial_edit.py) of a TNFS model, ORIP or ORIX: vertices and polygons. Export space =
-    the model's axes with y and z swapped, as `OripGeometrySerializer` and its subclasses write the OBJ: [x, z, y].
-    Listed before the block class in the bases: its `schema` adds the edit kinds to the block's"""
-
-    @property
-    def schema(self) -> Dict:
-        return {**super().schema, 'spatial_edit': self.mesh_spatial_edit_kinds}
+    the model's axes with y and z swapped, as `OripGeometrySerializer` and its subclasses write the OBJ: [x, z, y]"""
 
     @staticmethod
     def _shape_vertex_count(read_data) -> int:
@@ -311,10 +306,10 @@ class TnfsModelSpatialEditable(MeshSpatialEditable):
         target = {'x': float(position[0]), 'y': float(position[2]), 'z': float(position[1])}
         return {f'vertices/data/{index}': stored_value(point_block, target)}
 
-    def mesh_vertex_data_path(self, index: int) -> Optional[str]:
+    def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
         return f'vertices/data/{index}'
 
-    def mesh_polygon_data_path(self, index: int) -> Optional[str]:
+    def mesh_polygon_data_path(self, read_data, index: int) -> Optional[str]:
         return f'polygons/{index}'
 
     def mesh_polygon_label(self, read_data, index: int) -> str:

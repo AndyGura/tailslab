@@ -164,3 +164,34 @@ $axis-z: #6ba8ff;
     color: #999999;
   }
 }
+
+// The content of a sidebar section listing properties: one under another, dim information lines
+@mixin properties {
+  display: flex;
+  flex-direction: column;
+  row-gap: 5px;
+
+  .info,
+  .hint {
+    color: $text-dim;
+  }
+}
+
+// A property: a dim key in front of a select or an input (`<label class="field"><span class="key">`)
+@mixin property-field {
+  @include fields;
+  align-items: center;
+
+  .key {
+    width: 4.5rem;
+    flex-shrink: 0;
+    color: $text-dim;
+  }
+
+  select {
+    flex: 1;
+    background-color: $field-background;
+    border-radius: 3px;
+    padding: 3px;
+  }
+}

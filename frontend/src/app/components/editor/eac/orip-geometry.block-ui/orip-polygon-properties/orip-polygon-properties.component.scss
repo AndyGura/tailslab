@@ -10,32 +10,15 @@
 }
 
 .body {
-  display: flex;
-  flex-direction: column;
-  row-gap: 5px;
+  @include editor-3d.properties;
 }
 
-.info,
-.hint {
+.info {
   color: editor-3d.$text-dim;
 }
 
 .field {
-  @include editor-3d.fields;
-  align-items: center;
-
-  .key {
-    width: 4.5rem;
-    flex-shrink: 0;
-    color: editor-3d.$text-dim;
-  }
-
-  select {
-    flex: 1;
-    background-color: editor-3d.$field-background;
-    border-radius: 3px;
-    padding: 3px;
-  }
+  @include editor-3d.property-field;
 
   input[type='color'] {
     width: 36px;
@@ -52,85 +35,4 @@
     border-radius: 2px;
     border: 1px solid editor-3d.$border;
   }
-}
-
-.checks {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 2px 8px;
-
-  label {
-    display: flex;
-    align-items: center;
-    column-gap: 4px;
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    cursor: pointer;
-  }
-}
-
-.uvMap {
-  width: 100%;
-  max-height: 240px;
-  background: repeating-conic-gradient(#3a3a3a 0% 25%, #2a2a2a 0% 50%) 0 0 / 12px 12px;
-  touch-action: none;
-
-  image {
-    image-rendering: pixelated;
-  }
-
-  .uvPolygon {
-    fill: rgba(255, 152, 0, 0.18);
-    stroke: #ff9800;
-    stroke-width: 1.5px;
-    vector-effect: non-scaling-stroke;
-  }
-
-  .uvCorner {
-    fill: #ff9800;
-    stroke: #000000;
-    stroke-width: 1px;
-    vector-effect: non-scaling-stroke;
-
-    &.editable {
-      cursor: grab;
-    }
-
-    &.dragged {
-      fill: #ffeb3b;
-      cursor: grabbing;
-    }
-  }
-
-  .uvLabel {
-    fill: #000000;
-    text-anchor: middle;
-    dominant-baseline: central;
-    pointer-events: none;
-    font-weight: 600;
-  }
-}
-
-.uvRow {
-  @include editor-3d.fields;
-  align-items: center;
-
-  .corner {
-    width: 14px;
-    color: editor-3d.$text-dim;
-    text-align: center;
-  }
-
-  .shared {
-    font-size: 16px;
-    width: 16px;
-    height: 16px;
-    color: editor-3d.$snap;
-  }
-}
-
-.fields {
-  @include editor-3d.block-fields;
 }

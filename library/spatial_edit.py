@@ -80,7 +80,8 @@ class MeshSpatialEditable(SpatialEditable):
     """Spatial edits of a model made of vertices and polygons (the GUI's model editor): the kinds `vertex` (move
     vertices, turn several of them around their centre) and `polygon` (`polygons_of` the vertices: select polygons,
     move and turn their vertices). The block describes its mesh in export space with `mesh_vertices`, `mesh_polygons`
-    and `mesh_vertex_values`; all handles are in chunk 0 (a model is shown whole)"""
+    and `mesh_vertex_values`; all handles are in chunk 0 (a model is shown whole). Listed before the block class in the
+    bases: its `schema` adds the edit kinds to the block's"""
 
     mesh_spatial_edit_kinds: List[SpatialEditKind] = [
         {
@@ -104,6 +105,10 @@ class MeshSpatialEditable(SpatialEditable):
         },
     ]
 
+    @property
+    def schema(self) -> Dict:
+        return {**super().schema, 'spatial_edit': self.mesh_spatial_edit_kinds}
+
     def mesh_vertices(self, read_data) -> List[Optional[List[float]]]:
         """Export space position of each vertex (the index is the handle id), None for an item which is no vertex of
         the model (a morph delta vector)"""
@@ -119,23 +124,26 @@ class MeshSpatialEditable(SpatialEditable):
         to the export space `position`, as the file holds them (`stored_value`)"""
         raise NotImplementedError
 
-    def mesh_vertex_data_path(self, index: int) -> Optional[str]:
+    def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
         return None
 
-    def mesh_polygon_data_path(self, index: int) -> Optional[str]:
+    def mesh_polygon_data_path(self, read_data, index: int) -> Optional[str]:
         return None
+
+    def mesh_vertex_label(self, read_data, index: int) -> str:
+        return f'Vertex {index}'
 
     def mesh_polygon_label(self, read_data, index: int) -> str:
         return f'Polygon {index}'
 
-    def _vertex_handle(self, index: int, position: List[float]) -> SpatialHandle:
+    def _vertex_handle(self, read_data, index: int, position: List[float]) -> SpatialHandle:
         return {
             'id': str(index),
             'chunk': 0,
             'position': position,
             'rotation': None,
-            'label': f'Vertex {index}',
-            'data_path': self.mesh_vertex_data_path(index),
+            'label': self.mesh_vertex_label(read_data, index),
+            'data_path': self.mesh_vertex_data_path(read_data, index),
         }
 
     def _polygon_handle(self, read_data, index: int, polygon: Dict[str, Any], vertices) -> SpatialHandle:
@@ -146,7 +154,7 @@ class MeshSpatialEditable(SpatialEditable):
             'position': [sum(c[axis] for c in corners) / len(corners) for axis in range(3)],
             'rotation': None,
             'label': self.mesh_polygon_label(read_data, index),
-            'data_path': self.mesh_polygon_data_path(index),
+            'data_path': self.mesh_polygon_data_path(read_data, index),
             'corners': corners,
             'vertices': [str(v) for v in polygon['vertices']],
             'two_sided': polygon['two_sided'],
@@ -157,7 +165,7 @@ class MeshSpatialEditable(SpatialEditable):
             return []
         vertices = self.mesh_vertices(read_data)
         if kind == 'vertex':
-            return [self._vertex_handle(i, p) for i, p in enumerate(vertices) if p is not None]
+            return [self._vertex_handle(read_data, i, p) for i, p in enumerate(vertices) if p is not None]
         if kind == 'polygon':
             return [
                 self._polygon_handle(read_data, i, polygon, vertices)
@@ -170,7 +178,7 @@ class MeshSpatialEditable(SpatialEditable):
         index = int(handle_id)
         vertices = self.mesh_vertices(read_data)
         if kind == 'vertex':
-            return self._vertex_handle(index, vertices[index])
+            return self._vertex_handle(read_data, index, vertices[index])
         if kind == 'polygon':
             return self._polygon_handle(read_data, index, self.mesh_polygons(read_data)[index], vertices)
         raise ValueError(f'Unknown spatial edit kind {kind}')

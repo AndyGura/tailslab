@@ -42,6 +42,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   format's preview controls `customControls`), a status bar (key hints, selection count). "Data" shows the block's fields
   (`CompoundBlockUiComponent`). With `fill` it fills its host, a `full-screen-editor` host (also inside an archive
   item's card); without it, a fixed height with the block's fields under it (the components not yet moved to it).
+  A model component exports its model with `ModelPreviewExport` (`model-preview-export.ts`; ORIP / ORIX, GEO): OBJ +
+  MTL, one export at a time after the edits made so far reached the backend, again after an edit of the block (the
+  model shown meanwhile), the textures folder `assets` next to the OBJ and the MTL's material names.
   Shared look: `_editor-3d.scss` (dark panels, buttons, axis fields, sidebar sections).
 - Camera: `SelectionOrbit` always, around the model's centre or the selection (left drag too in the view mode, right
   / middle / Alt + left drag in edit modes, Shift pans, wheel / pinch zooms); Home frames all, F the selection.
@@ -56,9 +59,15 @@ viewer adapter for a new format), the game skills for what each export writes.
   selection (`SpatialEditHost.isShown`, `refreshVisibility`): a vertex is in the meshes with a vertex at its position,
   a polygon in the meshes holding all of its corners (matched when the model loads, cached by vertex id until the
   next load; a handle found in no mesh is shown).
-  The selected polygons' properties are the host's (`customSelectionProperties`, content `[editorSelection]`; ORIP:
-  `OripPolygonPropertiesComponent`, skills `tnfs-pc-formats` and, for the PSX ORIX, `tnfs-console-formats`), else
-  the selected handle's fields.
+  The selected polygons' properties are the host's (`customSelectionProperties`, content `[editorSelection]`), else
+  the selected handle's fields. A format's polygon properties extend `PolygonPropertiesBase`
+  (`polygon-properties/polygon-properties.ts`: the selected polygons' data by their handles' `data_path`, the value
+  they share, a change of all of them as one, the texel sizes of their textures) and are laid out by
+  `PolygonPropertiesPanelComponent` (title, information lines, the format's fields projected in, checkboxes, the
+  texture of one polygon with its corners, dragged or typed when they are texture coordinates of the data, the
+  format's `[sections]`, the fields of one polygon); the format component holds only its fields and how a value is
+  written. ORIP / ORIX: `OripPolygonPropertiesComponent` (skills `tnfs-pc-formats`, `tnfs-console-formats`), NFS2
+  GEO: `GeoPolygonPropertiesComponent` (skill `nfs2-formats`).
 
 ## Linked files panel (`common/linked-files/`)
 

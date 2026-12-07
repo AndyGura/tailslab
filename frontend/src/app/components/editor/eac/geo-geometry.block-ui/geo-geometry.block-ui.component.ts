@@ -1,5 +1,4 @@
 import {
-  AfterViewInit,
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
@@ -9,7 +8,6 @@ import {
   SimpleChanges,
 } from '@angular/core';
 import { GuiComponent } from '../../gui.component';
-import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import {
   EditorControlGroup,
   ViewFilterOpts,
@@ -18,40 +16,40 @@ import {
 import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
 import { Object3D } from 'three';
 import { Nfs2CarMeshController } from '../../../../../nfs-three-lib/nfs2-car-mesh-controller';
-import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { AsyncPipe } from '@angular/common';
+import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
+import { GeoPolygonPropertiesComponent } from './geo-polygon-properties/geo-polygon-properties.component';
 
+// NFS2 GEO models (cars, props) in the model editor: their vertices and polygons are edited there, the polygons'
+// properties in `GeoPolygonPropertiesComponent`
 @Component({
   selector: 'app-geo-geometry.block-ui',
   templateUrl: './geo-geometry.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ModelEditorComponent, CompoundBlockUiComponent, AsyncPipe],
+  imports: [ModelEditorComponent, GeoPolygonPropertiesComponent, AsyncPipe],
+  host: { class: 'full-screen-editor' },
 })
-export class GeoGeometryBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
-  customControls: EditorControlGroup[] = [];
-
-  previewPaths$: BehaviorSubject<[string, string] | null> = new BehaviorSubject<[string, string] | null>(null);
-
+export class GeoGeometryBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
   readonly cdr = inject(ChangeDetectorRef);
+  readonly preview = new ModelPreviewExport(
+    this.mainService,
+    this.changes,
+    () => this.resourceId,
+    () => this.cdr.markForCheck(),
+  );
 
-  private readonly destroyed$: Subject<void> = new Subject<void>();
+  customControls: EditorControlGroup[] = [];
+  // the polygons selected in the editor
+  selectedPolygons: SpatialHandle[] = [];
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
-      this.loadPreview().then();
+    if (changes.hasOwnProperty('resourceId')) {
+      this.selectedPolygons = [];
+      this.preview.load(true).then();
+    } else if (changes.hasOwnProperty('resourceData')) {
+      this.preview.load(false).then();
     }
-  }
-
-  async ngAfterViewInit() {
-    this.changes.change$
-      .pipe(
-        takeUntil(this.destroyed$),
-        filter(x => !!(this.resourceId && x.startsWith(this.resourceId))),
-        debounceTime(150),
-      )
-      .subscribe(async () => {
-        await this.loadPreview();
-      });
   }
 
   async onObjectLoaded(obj: Object3D) {
@@ -62,11 +60,7 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements AfterVi
         const polygon = parts[part]?.polygons?.find((p: any) => p.texture_name === texture);
         return polygon ? polygon.mapping.num_frames || 1 : 1;
       };
-      const meshController = new Nfs2CarMeshController(
-        obj,
-        this.previewPaths$.value![0].substring(0, this.previewPaths$.value![0].lastIndexOf('/')) + `/assets`,
-        { frames },
-      );
+      const meshController = new Nfs2CarMeshController(obj, this.preview.texturesPath!, { frames });
       let timeout: number | null = null;
       const setColor = (color: number) => {
         if (timeout) {
@@ -107,20 +101,6 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements AfterVi
     }
   }
 
-  private serializerSettings = {
-    geometry__save_obj: true,
-    geometry__save_blend: false,
-    geometry__export_to_gg_web_engine: false,
-  };
-
-  protected async loadPreview() {
-    this.previewPaths$.next(null);
-    if (this.resourceId) {
-      const paths = await this.mainService.api.serializeResource(this.resourceId, null, this.serializerSettings);
-      this.previewPaths$.next([paths.find(x => x.endsWith('.obj'))!, paths.find(x => x.endsWith('.mtl'))!]);
-    }
-  }
-
   previewObjectGroupFunc(object: Object3D): string {
     try {
       let index = /^part_[h|m|l]p_(\d+)_/gi.exec(object.name)![1];
@@ -150,7 +130,6 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements AfterVi
   };
 
   ngOnDestroy(): void {
-    this.destroyed$.next();
-    this.destroyed$.complete();
+    this.preview.destroy();
   }
 }

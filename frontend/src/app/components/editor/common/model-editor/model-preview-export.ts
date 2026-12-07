@@ -1,0 +1,90 @@
+import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
+import { ChangesService } from '../../../../services/changes.service';
+import { MainService } from '../../../../services/main.service';
+
+// what the model editor loads: OBJ + MTL, without the other formats of the conversion settings
+const MODEL_PREVIEW_SETTINGS = {
+  geometry__save_obj: true,
+  geometry__save_blend: false,
+  geometry__export_to_gg_web_engine: false,
+};
+
+// The material names of an MTL file
+export function mtlMaterialNames(mtl: string): string[] {
+  return mtl
+    .split('\n')
+    .filter(line => line.startsWith('newmtl '))
+    .map(line => line.substring('newmtl '.length).trim());
+}
+
+/**
+ * The model a model component shows in the model editor (`paths$`: OBJ, MTL), exported by the block's serializer, one
+ * export at a time, after the edits made so far reached the backend. `load(true)` (another model) shows none until it
+ * is exported, `load(false)` (the same model) keeps showing it while it is exported again; an edit of the block
+ * exports it again. Also the folder `assets` next to the OBJ (the exported textures) and the MTL's material names
+ */
+export class ModelPreviewExport {
+  readonly paths$ = new BehaviorSubject<[string, string] | null>(null);
+  texturesPath: string | null = null;
+  materialNames: string[] = [];
+
+  private queue: Promise<void> = Promise.resolve();
+  private readonly destroyed$ = new Subject<void>();
+
+  constructor(
+    private readonly mainService: MainService,
+    private readonly changes: ChangesService,
+    // the resource shown now: an export started for another one is dropped
+    private readonly resourceId: () => string | undefined,
+    // after an export: the paths and names are new
+    private readonly exported: () => void,
+  ) {
+    this.changes.change$
+      .pipe(
+        takeUntil(this.destroyed$),
+        filter(id => {
+          const resourceId = this.resourceId();
+          return !!resourceId && id.startsWith(resourceId);
+        }),
+        debounceTime(150),
+      )
+      .subscribe(() => this.load(false));
+  }
+
+  load(cleared: boolean): Promise<void> {
+    if (cleared) {
+      this.paths$.next(null);
+      this.texturesPath = null;
+      this.materialNames = [];
+    }
+    const resourceId = this.resourceId();
+    this.queue = this.queue
+      .then(async () => {
+        if (!resourceId || resourceId !== this.resourceId()) {
+          return;
+        }
+        await this.changes.settled();
+        const paths = await this.mainService.api.serializeResource(resourceId, null, MODEL_PREVIEW_SETTINGS);
+        if (resourceId !== this.resourceId()) {
+          return;
+        }
+        const objPath = paths.find(x => x.endsWith('.obj'))!;
+        const mtlPath = paths.find(x => x.endsWith('.mtl'))!;
+        this.texturesPath = objPath.substring(0, objPath.lastIndexOf('/')) + '/assets';
+        this.paths$.next([objPath, mtlPath]);
+        try {
+          this.materialNames = mtlMaterialNames(await (await fetch(`${mtlPath}?v=${Date.now()}`)).text());
+        } catch {
+          this.materialNames = [];
+        }
+        this.exported();
+      })
+      .catch(err => console.error('Could not export the model', err));
+    return this.queue;
+  }
+
+  destroy() {
+    this.destroyed$.next();
+    this.destroyed$.complete();
+  }
+}

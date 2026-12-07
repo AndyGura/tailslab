@@ -261,14 +261,16 @@ registry.
   (`apply_spatial_moves`: each move on the data the earlier ones left, a value changed twice is one change) and returns
   the handles read back; the GUI snaps to them and shows the difference. A block implements single moves only.
   Example: `TriMap` (props, terrain vertices, road points).
-- A model (vertices and polygons) mixes in `MeshSpatialEditable` instead and puts `mesh_spatial_edit_kinds` into its
-  schema: kinds `vertex` (moved, several turned around their centre) and `polygon` (`polygons_of: 'vertex'`: its
+- A model (vertices and polygons) mixes in `MeshSpatialEditable` instead, listed before the block class (its `schema`
+  adds `mesh_spatial_edit_kinds` as `spatial_edit`): kinds `vertex` (moved, several turned around their centre) and `polygon` (`polygons_of: 'vertex'`: its
   handles carry `corners` in the drawn side's counter-clockwise order, `vertices` = the vertex handle ids,
   `two_sided`; the GUI picks them by their faces and moves their vertices, sent as `vertex` moves). The block writes
   `mesh_vertices(data)` (export space position per vertex index, None for a morph delta or other non-vertex),
   `mesh_polygons(data)` (`{'vertices', 'two_sided'}` or None for a line) and `mesh_vertex_values(data, index,
-  position)` (the data values, through `stored_value`), optionally the data paths and labels. Example:
-  `TnfsModelSpatialEditable` (`OripGeometry`, `OrixGeometry`).
+  position)` (the data values, through `stored_value`), optionally the data paths and labels of a handle index
+  (`mesh_vertex_data_path`, `mesh_polygon_data_path`, `mesh_vertex_label`, `mesh_polygon_label`, given the data).
+  Examples: `TnfsModelSpatialEditable` (`OripGeometry`, `OrixGeometry`), `GeoGeometry` (the vertices and polygons of
+  its 32 parts numbered on from part to part).
 - `serializers/common/chunk_export.py`: a track serializer may add `serialize_chunks(data, path, id, block, chunks)`
   (via `export_chunks`: per-chunk fingerprints of the data a chunk's files are made of, `chunks_state.json` in the
   output folder). The track viewer then asks for the chunks it loads only and, after any change, reloads the loaded

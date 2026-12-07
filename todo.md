@@ -11,13 +11,16 @@ task. Some samples open on a container and the model is an item inside it: TNFS 
 
 Shared pieces the components build on (`frontend/src/app/components/editor/`):
 `common/model-editor` (`Editor3dShellComponent`: the layout of every 3D editor; `ModelEditorComponent`: a model in it,
-outliner, edit modes; `_editor-3d.scss`, `car-preview-controls.ts`, `view-mode-toolbar`), `common/spatial-edit`
+outliner, edit modes; `ModelPreviewExport`: the model's export, again after an edit; `polygon-properties/`: the base and
+layout of a format's polygon properties; `_editor-3d.scss`, `car-preview-controls.ts`, `view-mode-toolbar`),
+`common/spatial-edit`
 (`spatial-edit.controller.ts`: handles and polygons, picking, gizmo; `SpatialEditToolbarComponent`,
 `SpatialSelectionPanelComponent`, `SpatialEditPanelComponent` = both as the track viewer's overlay; `selection-orbit.ts`;
 `mesh-vertex-lookup.ts`), `common/minimap`; backend `MeshSpatialEditable` (`library/spatial_edit.py`). A model
 component moves to the full layout with: host class `full-screen-editor`, `<app-model-editor [fill]="true">` given the
-block's inputs (its fields go to the "Data" tab, no `app-compound-block-ui` under it), the block a
-`MeshSpatialEditable` for the edit modes, its polygon properties as `[editorSelection]` content.
+block's inputs (its fields go to the "Data" tab, no `app-compound-block-ui` under it), its model from
+`ModelPreviewExport`, the block a `MeshSpatialEditable` for the edit modes, its polygon properties as
+`[editorSelection]` content (a `PolygonPropertiesBase` laid out by `PolygonPropertiesPanelComponent`).
 
 How to work on an item:
 - Work on the format asked for only. A component serves several formats (`OripGeometryBlockUiComponent`: TNFS PC props
@@ -36,7 +39,7 @@ How to work on an item:
   - [x] TNFS PlayStation: ORIX props of `Z<track>_POR.FAM` — `./test.sh tnfs_psx prop`
   - [x] Over Drivin' Skyline Memorial: ORIX props of `Z<track>_POR.FAM` — `./test.sh skyline prop`
 - [ ] `GeoGeometryBlockUiComponent` (`eac/geo-geometry.block-ui`)
-  - [ ] NFS2: track objects among the car models (`LOG.GEO`, `BOX.GEO`, `CRAT.GEO`...) — `./test.sh nfs2 prop`
+  - [x] NFS2: track objects among the car models (`LOG.GEO`, `BOX.GEO`, `CRAT.GEO`...) — `./test.sh nfs2 prop`
 - [ ] `FceGeometryBlockUiComponent` (`eac/fce-geometry.block-ui`)
   - [ ] NFS3: FCE3 `GameData/Render/PC/CONE.FCE` — `./test.sh nfs3 prop`
   - [ ] NFS4: FCE4 `Data/GameArt/*.fce` (cone, hay bale, saw horse, median, flare) — `./test.sh nfs4 prop`

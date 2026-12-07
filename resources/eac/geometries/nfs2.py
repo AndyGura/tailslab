@@ -1,3 +1,7 @@
+from bisect import bisect_right
+from itertools import accumulate
+from typing import Dict, List, Optional, Tuple
+
 from library.read_blocks import (
     DeclarativeCompoundBlock,
     UTF8Block,
@@ -8,6 +12,7 @@ from library.read_blocks import (
     Padding,
 )
 from library.read_blocks.misc.value_validators import Eq
+from library.spatial_edit import MeshSpatialEditable, stored_value
 from resources.eac.fields.misc import Point3D
 
 # "Verified" in the descriptions below: read in the NFS2 SE executable (nfs2sen.exe, software renderer, nfs-web
@@ -156,7 +161,7 @@ class GeoMesh(DeclarativeCompoundBlock):
         )
 
 
-class GeoGeometry(DeclarativeCompoundBlock):
+class GeoGeometry(MeshSpatialEditable, DeclarativeCompoundBlock):
     block_description = (
         'A set of 3D meshes, used for cars and props. Contains multiple meshes with '
         'high details, medium and low LOD-s. Textures are in a separate QFS archive: '
@@ -230,3 +235,66 @@ class GeoGeometry(DeclarativeCompoundBlock):
                 '25: Low-Poly Side Part<br/>'
             },
         )
+
+    # Spatial edits (library/spatial_edit.py): the vertices and polygons of all parts, numbered on from part to part.
+    # Export space = the game's axes with y and z swapped, the part's `pos` added, as `GeoGeometrySerializer` writes
+    # the OBJ: [x + pos.x, z + pos.z, y + pos.y]
+
+    @staticmethod
+    def _part_item(read_data, field: str, index: int) -> Tuple[int, int]:
+        """Part and index in it of item `index` of the parts' `field` (vertices, polygons) numbered on"""
+        ends = list(accumulate(len(part[field]) for part in read_data['parts']))
+        part = bisect_right(ends, index)
+        return part, index - (ends[part - 1] if part else 0)
+
+    def mesh_vertices(self, read_data) -> List[Optional[List[float]]]:
+        return [
+            [v['x'] + part['pos']['x'], v['z'] + part['pos']['z'], v['y'] + part['pos']['y']]
+            for part in read_data['parts']
+            for v in part['vertices']
+        ]
+
+    def mesh_polygons(self, read_data) -> List[Optional[Dict]]:
+        polygons = []
+        first = 0
+        for part in read_data['parts']:
+            count = len(part['vertices'])
+            for polygon in part['polygons']:
+                mapping = polygon['mapping']
+                indices = polygon['vertex_indices'][: 3 if mapping['is_triangle'] else 4]
+                if any(i >= count for i in indices):
+                    polygons.append(None)
+                    continue
+                # the drawn side, as the serializer writes the faces: reversed without `flip_normal`
+                if not mapping['flip_normal']:
+                    indices = indices[::-1]
+                polygons.append({'vertices': [first + i for i in indices], 'two_sided': bool(mapping['double_sided'])})
+            first += count
+        return polygons
+
+    def mesh_vertex_values(self, read_data, index: int, position: List[float]) -> Dict:
+        part_index, k = self._part_item(read_data, 'vertices', index)
+        pos = read_data['parts'][part_index]['pos']
+        point_block = self.field_blocks_map['parts'].child.field_blocks_map['vertices'].child
+        target = {
+            'x': float(position[0]) - pos['x'],
+            'y': float(position[2]) - pos['y'],
+            'z': float(position[1]) - pos['z'],
+        }
+        return {f'parts/{part_index}/vertices/{k}': stored_value(point_block, target)}
+
+    def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
+        return 'parts/%d/vertices/%d' % self._part_item(read_data, 'vertices', index)
+
+    def mesh_polygon_data_path(self, read_data, index: int) -> Optional[str]:
+        return 'parts/%d/polygons/%d' % self._part_item(read_data, 'polygons', index)
+
+    def mesh_vertex_label(self, read_data, index: int) -> str:
+        part_index, k = self._part_item(read_data, 'vertices', index)
+        return f'Vertex {k} of part {part_index}'
+
+    def mesh_polygon_label(self, read_data, index: int) -> str:
+        part_index, k = self._part_item(read_data, 'polygons', index)
+        polygon = read_data['parts'][part_index]['polygons'][k]
+        kind = 'triangle' if polygon['mapping']['is_triangle'] else 'quad'
+        return f'Polygon {k} of part {part_index} ({kind}, {polygon["texture_name"]})'
