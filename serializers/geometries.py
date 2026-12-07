@@ -21,7 +21,7 @@ from resources.blackbox.chunks import find_chunk, find_chunks
 from resources.eac.archives import ShpiBlock, ShppBlock
 from resources.eac.bitmaps import EacImage
 from serializers import BaseFileSerializer
-from serializers.base import UiSerialization, current_resource
+from serializers.base import MODEL_UI, UiSerialization, current_resource
 from serializers.bitmaps import nfs6_ps2_texture_settings
 from serializers.common.three_d import SubMesh, Mesh, export_scenes, Scene, terrain_chunk_scene
 from serializers.misc.nfs5_car_model import (
@@ -40,17 +40,21 @@ from serializers.misc.nfs5_road_network import nfs5_track_roads
 from serializers.misc.path_utils import escape_chars
 
 
+# conversion settings of a GUI export written as OBJ + MTL only
+OBJ_EXPORT_SETTINGS = {
+    'geometry__save_obj': True,
+    'geometry__save_blend': False,
+    'geometry__export_to_gg_web_engine': False,
+}
+
+
 class OripGeometrySerializer(BaseFileSerializer):
     default_uvs = [(0, 0), (1, 0), (1, 1), (0, 1)]
     ui = UiSerialization(
         'OBJ + MTL directory',
         is_directory=True,
         reversible=True,
-        settings_patch={
-            'geometry__save_obj': True,
-            'geometry__save_blend': False,
-            'geometry__export_to_gg_web_engine': False,
-        },
+        settings_patch=OBJ_EXPORT_SETTINGS,
         # the GUI shows its OBJ import guide (rules of the import) before the folder is picked
         import_guide='orip_obj',
     )
@@ -694,7 +698,7 @@ class OrixGeometrySerializer(OripGeometrySerializer):
     PC one (`OripGeometrySerializer`: mesh names by label, texture and partition, fx dummies, steering morphs), with
     the images of the PSH next to it as textures: most polygons have an image of their own"""
 
-    ui = UiSerialization('OBJ + MTL directory', is_directory=True)
+    ui = UiSerialization('OBJ + MTL directory', is_directory=True, settings_patch=OBJ_EXPORT_SETTINGS)
     linked_files = [TNFS_PSX_PROP_TEXTURES]
 
     def deserialize(self, file_paths: List[str], id=None, block=None, **kwargs) -> dict:
@@ -883,6 +887,8 @@ NFS2_GEO_TEXTURES = LinkedFile(
 
 
 class GeoGeometrySerializer(BaseFileSerializer):
+    ui = MODEL_UI
+
     def __init__(self):
         super().__init__(is_dir=True)
 
@@ -1365,6 +1371,7 @@ NFS5_TRACK_COLLISION_FOLDER = LinkedFile(
 
 
 class CrpGeometrySerializer(BaseFileSerializer):
+    ui = MODEL_UI
     linked_files = [
         NFS5_CAR_TEXTURE_PAGES,
         NFS5_CAR_STRIPE_PACKAGES,
@@ -2408,6 +2415,8 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
     the car and of all cars (see `find_nfsu_car_textures`, `NFSU_CAR_TEXTURE_FILES`) and saved to
     "textures/<texture name>.png"""
 
+    ui = MODEL_UI
+
     linked_files = NFSU_CAR_TEXTURE_FILES
 
     def __init__(self):
@@ -2570,6 +2579,7 @@ def _find_fce_siblings(id: str) -> Tuple[Optional[str], List[Tuple[str, bytes]]]
 
 
 class Fce3GeometrySerializer(BaseFileSerializer):
+    ui = MODEL_UI
     linked_files = [FCE_TEXTURES_FOLDER]
     # FCE3 texture V goes from bottom to top of the texture, FCE4 from top to bottom
     v_from_bottom = True
@@ -3095,6 +3105,7 @@ def eagl_sub_meshes(meshes, texture_names: Dict[str, str], mesh_name_prefix: str
 
 
 class EaglModelSerializer(BaseFileSerializer):
+    ui = MODEL_UI
     linked_files = [NFS6_MODEL_TEXTURES, NFS6_CAR_SKINS, NFS6_CAR_INI, NFS6_CAR_ENVIRONMENT_MAP, NFS6_TRACKS_FOLDER]
 
     def __init__(self):
@@ -3875,6 +3886,8 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
     lighting materials they name ("lighting_materials": {name: {"frontend", "race": `nfs6_ps2_lighting_vectors`}},
     from GLOBAL/GLOBALB).
     Wheels are also dummies "wheel_<fl|fr|rr|rl>"."""
+
+    ui = MODEL_UI
 
     linked_files = [NFS6_PS2_CAR_TEXTURES, NFS6_PS2_GLOBALB]
 

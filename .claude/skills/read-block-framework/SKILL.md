@@ -239,7 +239,8 @@ Only extend these classes here for behavior that should apply across many resour
 Format-specific serializers (PNG export, OBJ export, WAV export, ...) belong in
 `nfs-resource-formats`. `ui = UiSerialization(file_type, is_directory, suffix, reversible, settings_patch,
 import_guide)` drives the GUI "convert" panel (common ones: `JSON_UI`, `REVERSIBLE_JSON_UI`, `PNG_UI`,
-`REVERSIBLE_PNG_UI`, `DIRECTORY_UI`; a variant `dataclasses.replace(Base.ui, ...)`); `ui_serialization()` sends it
+`REVERSIBLE_PNG_UI`, `DIRECTORY_UI`, `MODEL_UI` for 3D models and tracks; a variant `dataclasses.replace(Base.ui,
+...)`); `ui_serialization()` sends it
 as `{file_type, is_directory, output_file_name_suffix, reversible, reversible_settings_patch[, import_guide]}` in
 `schema['serialization']` (`ui = None` hides the block from the convert UI). The only wiring point back into the system is a
 `DataBlock` subclass's `serializer` attribute naming your class — `get_serializer()` in

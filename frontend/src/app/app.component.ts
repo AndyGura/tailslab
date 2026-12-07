@@ -14,6 +14,7 @@ import { GeneralConfig } from './services/api/api-types';
 import { Title } from '@angular/platform-browser';
 import { HotkeyAction, hotkeyAction, hotkeyLabels, isTextField } from './utils/hotkeys';
 import { splitId } from './utils/join-id';
+import { GITHUB_REPOSITORY_URL, newGithubIssueUrl } from './utils/github';
 
 @Component({
   selector: 'app-root',
@@ -206,11 +207,11 @@ export class AppComponent implements OnInit {
   }
 
   openHomePage() {
-    this.api.openUrl('https://github.com/AndyGura/nfs-resources-converter').then();
+    this.api.openUrl(GITHUB_REPOSITORY_URL).then();
   }
 
   openDocs() {
-    this.api.openUrl('https://github.com/AndyGura/nfs-resources-converter/blob/main/resources/README.md').then();
+    this.api.openUrl(`${GITHUB_REPOSITORY_URL}/blob/main/resources/README.md`).then();
   }
 
   openKofi() {
@@ -218,17 +219,17 @@ export class AppComponent implements OnInit {
   }
 
   reportBug() {
-    this.api
-      .openUrl(
-        'https://github.com/AndyGura/nfs-resources-converter/issues/new?labels=bug&title=New+bug+report&body=Describe+the+problem+here',
-      )
-      .then();
+    this.api.openUrl(newGithubIssueUrl('bug', 'New bug report', 'Describe the problem here')).then();
   }
 
   requestFeature() {
     this.api
       .openUrl(
-        'https://github.com/AndyGura/nfs-resources-converter/issues/new?labels=enhancement&title=Feature+request&body=Describe+here+the+wanted+feature+or+which+new+format+support+should+be+added+or+improved',
+        newGithubIssueUrl(
+          'enhancement',
+          'Feature request',
+          'Describe here the wanted feature or which new format support should be added or improved',
+        ),
       )
       .then();
   }

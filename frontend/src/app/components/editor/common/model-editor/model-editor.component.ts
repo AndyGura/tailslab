@@ -64,6 +64,7 @@ import { MainService } from '../../../../services/main.service';
 import { ChangesService } from '../../../../services/changes.service';
 import { BlockData, BlockSchema, Resource } from '../../types';
 import { LinkedFilesComponent } from '../linked-files/linked-files.component';
+import { BlockActionsComponent } from '../block-actions/block-actions.component';
 import { LinkedFile } from '../../../../services/api/api-types';
 
 export type { EditorControl, EditorControlGroup, ViewFilterOpts } from './model-editor.types';
@@ -137,6 +138,7 @@ const setupMaterialAlphaMode = (m: Material, alphaMode: string | undefined) => {
     MatTooltip,
     KeyValuePipe,
     LinkedFilesComponent,
+    BlockActionsComponent,
   ],
   host: { '[class.fill]': 'fill' },
 })
@@ -200,6 +202,8 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   @ViewChild('previewCanvasContainer') previewCanvasContainer!: ElementRef<HTMLDivElement>;
   @ViewChild('previewCanvas') previewCanvas!: ElementRef<HTMLCanvasElement>;
   @ViewChild(Editor3dShellComponent) shell?: Editor3dShellComponent;
+  // the block, for its export / import and custom actions in the header
+  blockResource: Resource | null = null;
 
   view: Editor3dView = '3d';
   readonly visibility = new ModelVisibility();
@@ -250,8 +254,9 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     return this.viewModeController?.viewMode || 'material';
   }
 
+  // the "Data" view: an editor filling its host (without it the block's fields are under the editor)
   get hasData(): boolean {
-    return !!this.resourceSchema && !!this.resourceId;
+    return this.fill && !!this.resourceSchema && !!this.resourceId;
   }
 
   get polygonMode(): boolean {
@@ -263,6 +268,12 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   ngOnChanges(changes: SimpleChanges): void {
+    if (changes['resourceId'] || changes['resourceName'] || changes['resourceSchema'] || changes['resourceData']) {
+      this.blockResource =
+        this.resourceId && this.resourceSchema
+          ? { id: this.resourceId, name: this.resourceName || '', schema: this.resourceSchema, data: this.resourceData }
+          : null;
+    }
     if (changes['resourceSchema'] || changes['resourceId'] || changes['disabled']) {
       const kinds = this.resourceId && !this.disabled ? spatialEditKinds(this.resourceSchema) : [];
       const kindsChanged = kinds.map(k => k.kind).join() !== this.spatialKinds.map(k => k.kind).join();

@@ -1,12 +1,12 @@
 @if (resource?.schema?.serialization) {
-  @if (resource?.schema?.serialization?.reversible) {
+  @if (resource?.schema?.serialization?.reversible || importFallback) {
     <button
       mat-icon-button
       [matTooltip]="'Deserialize from ' + (resource?.schema?.serialization?.file_type || 'common format')"
       [attr.aria-label]="'Deserialize from ' + (resource?.schema?.serialization?.file_type || 'common format')"
       [class.mat-icon-button-sm-32]="size === 'small'"
-      [disabled]="isDeserializing"
-      (click)="deserialize()">
+      [disabled]="isDeserializing || (!!disabled && !!resource?.schema?.serialization?.reversible)"
+      (click)="resource?.schema?.serialization?.reversible ? deserialize() : showImportNotImplemented()">
       @if (!isDeserializing) {
         <mat-icon fontIcon="upload"></mat-icon>
       } @else {

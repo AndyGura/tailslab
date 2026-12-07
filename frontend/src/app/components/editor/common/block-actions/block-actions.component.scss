@@ -2,3 +2,12 @@
   display: flex;
   justify-content: flex-end;
 }
+
+// on a dark toolbar (the 3D editors' headers)
+:host(.dark) {
+  align-items: center;
+  --mat-icon-button-icon-color: #e6e6e6;
+  --mat-icon-button-disabled-icon-color: rgba(230, 230, 230, 0.38);
+  --mat-icon-button-state-layer-color: #ffffff;
+  --mat-icon-button-ripple-color: rgba(255, 255, 255, 0.12);
+}

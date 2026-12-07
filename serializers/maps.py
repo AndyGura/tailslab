@@ -15,6 +15,7 @@ from resources.blackbox.chunks import find_chunk, find_chunks
 from resources.eac.maps import RoadSplinePoint
 from resources.eac.utils import rotate_list
 from serializers import BaseFileSerializer
+from serializers.base import MODEL_UI
 from serializers.common.chunk_export import export_chunks, fingerprint
 from serializers.common.three_d import (
     SubMesh,
@@ -76,6 +77,7 @@ TNFS_TRACK_FAM = LinkedFile(
 
 
 class TriMapSerializer(BaseFileSerializer):
+    ui = MODEL_UI
     linked_files = [TNFS_TRACK_FAM]
 
     def __init__(self):
@@ -1308,6 +1310,8 @@ def _prop_records(
 class EacTrackSerializer(BaseFileSerializer):
     """Common export of NFS2 (TRK), NFS3 and NFS4 (FRD) tracks: terrain chunks, props and QFS textures"""
 
+    ui = MODEL_UI
+
     def __init__(self):
         super().__init__(is_dir=True)
 
@@ -2341,6 +2345,8 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
     """NFS6 race route: geometry of route compartments, one terrain chunk per compartment. Chunk
     positions (centers of model bounding boxes, in game coordinates) are saved to "terrain_chunks.json" """
 
+    ui = MODEL_UI
+
     linked_files = [NFS6_ROUTE_COMPARTMENTS, NFS6_ROUTE_TRACK_FOLDER]
 
     def __init__(self):
@@ -2903,6 +2909,8 @@ class NfsuTrackBundleSerializer(BaseFileSerializer):
     bounding boxes, Y up) are saved to "terrain_chunks.json", the race route and the other roads (`track_paths`) to
     "track_route.json". Game coordinates are Z up, chunk OBJs keep them. The meshes have their vertex colours (the
     baked lighting of the world: OBJ `v` colours, GLB COLOR_0; RGBA / `NfsuWorld.vertex_color_one`, at most 1)"""
+
+    ui = MODEL_UI
 
     linked_files = [NFSU_TRACK_STREAM, NFSU2_LOCATION_ROADS]
 

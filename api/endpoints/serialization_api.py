@@ -45,15 +45,21 @@ class SerializationAPI:
         """
         Serialize a resource.
 
+        The files besides the resource's own one it reads are the linked files picked in the GUI
+        (library/linked_files.py), the same for the preview and an export.
+
         Args:
             id: ID of the resource
-            path: Path to save the serialized resource
-            changes: Changes to apply
+            path: Path to save the serialized resource (an export): the conversion settings of the converter's
+                selected preset with `settings_patch` over them. None: the GUI's preview, in the static folder, with
+                `settings_patch` over the settings of the last serialization
             settings_patch: Settings to patch
 
         Returns:
             List of exported file paths
         """
+        from config import conversion_config, get_selected_conversion_preset
+
         if settings_patch is None:
             settings_patch = {}
         (_, res_block, res), (_, top_level_block, top_level_res) = require_resource(id)
@@ -62,6 +68,9 @@ class SerializationAPI:
         if path is None:
             path = path_join(self.api.static_path, 'resources', *id.split('/'))
             static_tmp_dir = True
+        else:
+            # the serializers share their settings: an export does not take what the last preview patched
+            settings_patch = {**conversion_config(preset=get_selected_conversion_preset()), **settings_patch}
         path = path.replace('\\', '/')
         if settings_patch:
             serializer.patch_settings(settings_patch)

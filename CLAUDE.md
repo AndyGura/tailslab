@@ -175,7 +175,9 @@ When you do:
   block's id field has an `Eq` / `Or` validator, the first block in order accepting the bytes is read (`fallback`: the
   index of an unknown-record block, else an unknown id raises). No hand-written choice function.
 - Serializers (`serializers/base.py`): the GUI convert panel entry is a class attribute `ui = UiSerialization(...)`
-  (`JSON_UI`, `REVERSIBLE_JSON_UI`, `PNG_UI`, `REVERSIBLE_PNG_UI`, `DIRECTORY_UI`; `ui_serialization()` sends it), a
+  (`JSON_UI`, `REVERSIBLE_JSON_UI`, `PNG_UI`, `REVERSIBLE_PNG_UI`, `DIRECTORY_UI`, `MODEL_UI` of every 3D model / track
+  serializer; `ui_serialization()` sends it; a GUI export takes the converter's selected preset with the entry's
+  `settings_patch` over it, `SerializationAPI.serialize_resource`: the serializers share their settings), a
   file output's path `self.output_path(path, id)`, the data an import replaces `current_resource(id, block)`. JSON:
   `JsonSerializer` (the fields the GUI shows), `ReversibleJsonSerializer` (imports back, `merge_json_values`; hooks
   `json_value` / `json_to_data`, `with_bin` also writes `<name>.bin`), `CompleteJsonSerializer` (every field). Shared

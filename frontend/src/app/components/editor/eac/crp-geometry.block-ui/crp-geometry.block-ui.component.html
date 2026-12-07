@@ -11,6 +11,11 @@
 } @else {
   <app-model-editor
     [resourceId]="resourceId"
+    [resourceName]="resourceName"
+    [resourceSchema]="resourceSchema"
+    [resourceData]="resourceData"
+    [hideBlockActions]="hideBlockActions"
+    [disabled]="disabled"
     [paths]="previewPaths$ | async"
     [visibilityGroupFunction]="previewObjectGroupFunc"
     [customControls]="customControls"
@@ -23,6 +28,6 @@
     [resourceData]="resourceData"
     [resourceDescription]="resourceDescription"
     [hideName]="hideName"
-    [hideBlockActions]="hideBlockActions"
+    [hideBlockActions]="true"
     [disabled]="disabled"></app-compound-block-ui>
 }

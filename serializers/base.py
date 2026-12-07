@@ -41,6 +41,8 @@ REVERSIBLE_JSON_UI = UiSerialization('json', suffix='.json', reversible=True)
 PNG_UI = UiSerialization('png', suffix='.png')
 REVERSIBLE_PNG_UI = UiSerialization('png', suffix='.png', reversible=True)
 DIRECTORY_UI = UiSerialization('directory', is_directory=True)
+# a 3D model or track: a folder with the 3D formats the conversion settings ask for (OBJ + MTL, .blend, gg-web-engine)
+MODEL_UI = UiSerialization('3D files directory', is_directory=True)
 
 
 class ResourceSerializer(ABC):

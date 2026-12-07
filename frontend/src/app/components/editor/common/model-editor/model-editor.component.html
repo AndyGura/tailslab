@@ -24,6 +24,15 @@
       [viewModeController]="viewModeController"
       [currentViewMode]="viewMode"
       (viewModeChanged)="setViewMode($event)"></app-view-mode-toolbar>
+    @if (blockResource && !hideBlockActions) {
+      <app-block-actions
+        class="blockActions"
+        size="small"
+        [dark]="true"
+        [importFallback]="true"
+        [disabled]="disabled"
+        [resource]="blockResource"></app-block-actions>
+    }
   </ng-container>
 
   <div shellViewport class="viewport" #previewCanvasContainer>

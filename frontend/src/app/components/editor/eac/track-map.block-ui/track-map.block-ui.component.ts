@@ -80,6 +80,7 @@ import { SpatialEditPanelComponent } from '../../common/spatial-edit/spatial-edi
 import { MatInput } from '@angular/material/input';
 import { FormsModule } from '@angular/forms';
 import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
+import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
 import { LinkedFile } from '../../../../services/api/api-types';
 import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { AsyncPipe } from '@angular/common';
@@ -122,6 +123,7 @@ function toViewer(p: Point3): Point3 {
     CompoundBlockUiComponent,
     AsyncPipe,
     LinkedFilesComponent,
+    BlockActionsComponent,
   ],
 })
 export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
@@ -129,6 +131,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   @ViewChild('previewCanvas') previewCanvas!: ElementRef<HTMLCanvasElement>;
 
   previewLoading$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(true);
+  // the block, for its export / import and custom actions over the viewport
+  blockResource: Resource | null = null;
   // The loaded texture archive (the adapter's `textureArchive` linked file), null when the terrain uses placeholder
   // textures
   textureArchivePath$: BehaviorSubject<string | null> = new BehaviorSubject<string | null>(null);
@@ -337,6 +341,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   ngOnChanges(changes: SimpleChanges): void {
+    if (['resourceId', 'resourceName', 'resourceSchema', 'resourceData'].some(x => changes.hasOwnProperty(x))) {
+      this.blockResource =
+        this.resourceId && this.resourceSchema
+          ? { id: this.resourceId, name: this.resourceName || '', schema: this.resourceSchema, data: this.resourceData }
+          : null;
+    }
     if (changes.hasOwnProperty('resourceSchema')) {
       this.adapter = findTrackMapAdapter(this.resourceSchema?.block_class_mro);
       this.spatialKinds = spatialEditKinds(this.resourceSchema);

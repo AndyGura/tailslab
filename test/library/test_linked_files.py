@@ -8,7 +8,8 @@ from api.endpoints.serialization_api import SerializationAPI
 from library.exceptions import DataIntegrityException
 from library.linked_files import LINKED_FILES, LinkedFile, forget_picked_files, linked_file
 from library.utils.id import join_id, path_to_name
-from serializers.geometries import OrixGeometrySerializer
+from serializers.base import ResourceSerializer
+from serializers.geometries import OBJ_EXPORT_SETTINGS, OrixGeometrySerializer
 
 
 class TestLinkedFile(unittest.TestCase):
@@ -75,8 +76,13 @@ class TestLinkedFilesApi(unittest.TestCase):
         self.tmp_dir = tempfile.mkdtemp()
         self.resource_api = ResourceAPI(api=None)
         self.prop_id = join_id(path_to_name('test/samples/ZAL1_POR.FAM'), 'children', '0', 'item', 'data')
+        # an export sets the settings the serializers share to the converter's selected preset: the next tests get
+        # them back
+        self.settings = dict(ResourceSerializer.settings)
 
     def tearDown(self):
+        ResourceSerializer.settings.clear()
+        ResourceSerializer.settings.update(self.settings)
         forget_picked_files()
         shutil.rmtree(self.tmp_dir)
 
@@ -99,15 +105,34 @@ class TestLinkedFilesApi(unittest.TestCase):
         self.assertEqual(textures['path'], copy)
         psh_id, _, _ = OrixGeometrySerializer().require_shpi(self.prop_id)
         self.assertTrue(psh_id.startswith(path_to_name(copy)))
-        exported = SerializationAPI(api=None).serialize_resource(self.prop_id, os.path.join(self.tmp_dir, 'out'))
+        # as the GUI exports it: with the settings patch of the serializer's GUI entry
+        settings = OrixGeometrySerializer.ui.settings_patch
+        exported = SerializationAPI(api=None).serialize_resource(
+            self.prop_id, os.path.join(self.tmp_dir, 'out'), settings
+        )
         self.assertTrue(any(x.endswith('.obj') for x in exported))
 
         self.resource_api.pick_linked_file(self.prop_id, 'tnfs_psx_prop_textures', '')
         with self.assertRaises(DataIntegrityException):
-            SerializationAPI(api=None).serialize_resource(self.prop_id, os.path.join(self.tmp_dir, 'none'))
+            SerializationAPI(api=None).serialize_resource(self.prop_id, os.path.join(self.tmp_dir, 'none'), settings)
 
         [textures] = self.resource_api.pick_linked_file(self.prop_id, 'tnfs_psx_prop_textures', None)
         self.assertEqual(textures['path'], 'test/samples/ZAL1_PSH.FAM')
+
+    def test_export_takes_the_conversion_settings_not_the_last_preview(self):
+        from config import conversion_config, get_selected_conversion_preset
+
+        api = SerializationAPI(api=type('Api', (), {'static_path': self.tmp_dir})())
+        # the serializers share their settings: a preview patches them
+        api.serialize_resource(self.prop_id, None, {'geometry__save_obj': True, 'maps__tnfs_chunks_per_file': 7})
+        self.assertEqual(ResourceSerializer.settings['maps__tnfs_chunks_per_file'], 7)
+        exported = api.serialize_resource(self.prop_id, os.path.join(self.tmp_dir, 'out'), OBJ_EXPORT_SETTINGS)
+        self.assertTrue(any(x.endswith('.obj') for x in exported))
+        expected = conversion_config(preset=get_selected_conversion_preset())
+        self.assertEqual(
+            ResourceSerializer.settings['maps__tnfs_chunks_per_file'], expected['maps__tnfs_chunks_per_file']
+        )
+        self.assertFalse(ResourceSerializer.settings['geometry__save_blend'])
 
 
 if __name__ == '__main__':

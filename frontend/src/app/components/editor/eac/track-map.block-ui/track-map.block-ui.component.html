@@ -23,32 +23,43 @@
         (activeKindChange)="setEditKind($event)"
         (focusSelected)="focusSelection()"></app-spatial-edit-panel>
     }
-    @if (((lodLevels$ | async)?.length || 0) > 1 || raceObjects.length) {
-      <div class="lodControls">
-        @if (((lodLevels$ | async)?.length || 0) > 1) {
-          <h4>LOD</h4>
-          @for (lod of lodLevels$ | async; track lod) {
-            <label>
-              <input type="radio" name="track_lod" [checked]="(lod$ | async) === lod" (change)="lod$.next(lod)" />
-              {{ lodLabel(lod) }}
-            </label>
+    <div class="viewportRight">
+      @if (blockResource && !hideBlockActions) {
+        <app-block-actions
+          class="viewportActions"
+          size="small"
+          [dark]="true"
+          [importFallback]="true"
+          [disabled]="disabled"
+          [resource]="blockResource"></app-block-actions>
+      }
+      @if (((lodLevels$ | async)?.length || 0) > 1 || raceObjects.length) {
+        <div class="lodControls">
+          @if (((lodLevels$ | async)?.length || 0) > 1) {
+            <h4>LOD</h4>
+            @for (lod of lodLevels$ | async; track lod) {
+              <label>
+                <input type="radio" name="track_lod" [checked]="(lod$ | async) === lod" (change)="lod$.next(lod)" />
+                {{ lodLabel(lod) }}
+              </label>
+            }
           }
-        }
-        @if (raceObjects.length) {
-          <h4>Race objects</h4>
-          @for (scene of raceObjects; track scene.direction) {
-            <label>
-              <input
-                type="radio"
-                name="track_race_direction"
-                [checked]="(raceDirection$ | async) === scene.direction"
-                (change)="raceDirection$.next(scene.direction)" />
-              {{ raceDirectionLabel(scene.direction) }}
-            </label>
+          @if (raceObjects.length) {
+            <h4>Race objects</h4>
+            @for (scene of raceObjects; track scene.direction) {
+              <label>
+                <input
+                  type="radio"
+                  name="track_race_direction"
+                  [checked]="(raceDirection$ | async) === scene.direction"
+                  (change)="raceDirection$.next(scene.direction)" />
+                {{ raceDirectionLabel(scene.direction) }}
+              </label>
+            }
           }
-        }
-      </div>
-    }
+        </div>
+      }
+    </div>
   </div>
   <div class="previewNavigationContainer">
     <mat-form-field appearance="fill">
@@ -105,5 +116,6 @@
     [resourceId]="resourceId"
     [resourceName]="resourceName"
     [resourceSchema]="resourceSchema"
-    [resourceData]="resourceData"></app-compound-block-ui>
+    [resourceData]="resourceData"
+    [hideBlockActions]="true"></app-compound-block-ui>
 }

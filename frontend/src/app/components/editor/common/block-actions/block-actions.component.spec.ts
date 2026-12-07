@@ -62,3 +62,30 @@ describe('BlockActionsComponent import guide', () => {
     }
   });
 });
+
+describe('BlockActionsComponent import of a block without one', () => {
+  it('tells it is not implemented and offers a GitHub issue naming the format', () => {
+    const dialog = { open: jasmine.createSpy('open') };
+    const component = new BlockActionsComponent(
+      { api: {} } as any,
+      { markForCheck: () => {} } as any,
+      {} as any,
+      { open: () => {} } as any,
+      dialog as any,
+    );
+    component.resource = {
+      id: '/games/nfs2/GAMEDATA/CARMODEL/PC/LOG.GEO',
+      schema: {
+        block_class_mro: 'GeoGeometry__DeclarativeCompoundBlock',
+        serialization: { file_type: '3D files directory' },
+      },
+    } as unknown as Resource;
+    component.showImportNotImplemented();
+    const data = dialog.open.calls.mostRecent().args[1].data;
+    expect(data.title).toBe('Deserialize from 3D files directory');
+    expect(data.issueTitle).toBe('Import of GeoGeometry from 3D files directory');
+    // the file's extension, not its path
+    expect(data.issueBody).toContain('(in .GEO files)');
+    expect(data.issueBody).not.toContain('games');
+  });
+});
