@@ -32,7 +32,7 @@ How to work on an item:
 ## Props
 
 - [ ] `OripGeometryBlockUiComponent` (`eac/orip-geometry.block-ui`)
-  - [ ] TNFS PC: ORIP props of `SIMDATA/ETRACKFM/*.FAM` — `./test.sh tnfs prop`
+  - [x] TNFS PC: ORIP props of `SIMDATA/ETRACKFM/*.FAM` — `./test.sh tnfs prop`
   - [ ] TNFS PlayStation: ORIX props of `Z<track>_POR.FAM` — `./test.sh tnfs_psx prop`
   - [ ] Over Drivin' Skyline Memorial: ORIX props of `Z<track>_POR.FAM` — `./test.sh skyline prop`
 - [ ] `GeoGeometryBlockUiComponent` (`eac/geo-geometry.block-ui`)
