@@ -45,6 +45,7 @@ from .geometries import (
     Nfs6Ps2SolidPackSerializer,
     TnfsSaturnOrixGeometrySerializer,
     NfsuBinGeometrySerializer,
+    NfsuSolidSerializer,
 )
 from .json import (
     JsonSerializer,

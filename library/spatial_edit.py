@@ -18,6 +18,7 @@ same way (`apply_mesh_normals`, `MeshSpatialEditable.mesh_auto_normals`). A mode
 """
 
 import math
+import struct
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -560,6 +561,33 @@ def data_at_path(data, path: str):
     for key in path.split('/'):
         data = data[int(key)] if isinstance(data, list) else data[key]
     return data
+
+
+def float32(value: float) -> float:
+    """A value as a 32-bit float stores it"""
+    return struct.unpack('<f', struct.pack('<f', value))[0]
+
+
+def moved_bounding_boxes(read_data, before, records: List[int], position: List[float], boxes) -> Dict[str, Any]:
+    """New values of bounding boxes of a mesh whose records `records` move to `position`: `before` the positions of
+    every record (an N x 3 numpy array), `boxes` (minimum corner path, maximum corner path, mask of the records the box
+    bounds) per box, a corner an {x, y, z} item. A side moves by as much as the extent of the records on it (the stored
+    values keep the file's margin and rounding, a side whose records did not move stays)"""
+    import numpy as np
+
+    after = before.copy()
+    after[records] = position
+    values = {}
+    for min_path, max_path, inside in boxes:
+        for point_path, extent in ((min_path, np.min), (max_path, np.max)):
+            if isinstance(inside, np.ndarray) and not inside.any():
+                continue
+            point = data_at_path(read_data, point_path)
+            moved = extent(after[inside], axis=0) - extent(before[inside], axis=0)
+            for axis, delta in zip('xyz', moved):
+                if delta:
+                    values[f'{point_path}/{axis}'] = float32(point[axis] + float(delta))
+    return values
 
 
 def apply_spatial_moves(

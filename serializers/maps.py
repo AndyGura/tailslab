@@ -2502,6 +2502,8 @@ class NfsuWorld:
     def __init__(self):
         self.meshes = {}
         self.textures = {}
+        # texture animations by frame texture (`texture_anim_pack_frames` of the `TextureAnimPack` chunks)
+        self.animations = {}
         self.sceneries = []
         self.bundle_path = None
         # the NFSU2 location's roads file (`NFSU2_LOCATION_ROADS`), None for none
@@ -2532,6 +2534,11 @@ class NfsuWorld:
             elif chunk_data.get('chunk_id') == 0xB3300000:
                 for info, d3d_format, data in nfsu_texture_pack_textures(chunk_data):
                     self.textures.setdefault(info['name_hash'], (info, d3d_format, data))
+            elif chunk_data.get('chunk_id') == 0xB0300100:
+                from serializers.bitmaps import texture_anim_pack_frames
+
+                for texture_hash, animation in texture_anim_pack_frames(chunk_data).items():
+                    self.animations.setdefault(texture_hash, animation)
             elif chunk_data.get('chunk_id') == 0x80034100:
                 header = find_chunk(chunk_data['sub_chunks'], 0x00034101)
                 infos = (find_chunk(chunk_data['sub_chunks'], 0x00034102) or {}).get('infos', [])
@@ -3201,7 +3208,7 @@ class Nfs6Ps2World(NfsuWorld):
             elif chunk_data.get('chunk_id') == 0xB0300001:
                 for info, data in nfs6_ps2_texture_pack_textures(chunk_data):
                     self.textures.setdefault(info['name_hash'], (info, data))
-            elif chunk_data.get('chunk_id') == 0x80034100:
+            elif chunk_data.get('chunk_id') in (0x80034100, 0xB0300100):
                 super().collect({'chunks': [chunk]})
 
     def sky_instances(self, mesh_name: str = 'SKYDOME') -> list:
@@ -3250,15 +3257,35 @@ class Nfs6Ps2TrackBundleSerializer(NfsuTrackBundleSerializer):
     def serialize_texture_settings(self, world: NfsuWorld, exporter, path: str) -> List[str]:
         """ "textures.json": the render settings of every texture written to "textures/", keyed by its file name there
         without ".png" (`<name_hash:08x>`): `name`, `alpha_fix` and the cars' car.json `textures` settings
-        (`nfs6_ps2_texture_settings`: `alpha_blend`, `alpha_test`, `vertex_lit_env`, `repeat`)"""
+        (`nfs6_ps2_texture_settings`: `alpha_blend`, `alpha_test`, `vertex_lit_env`, `repeat`); an animated texture
+        (`world.animations`: the water, tunnel lights, traffic lights of TEX<track>LOCATION.BIN) `animation`: `fps` and
+        the file names of its `frames` (written to "textures/" too; null: a frame no pack holds), the game showing frame
+        trunc(fps x seconds) % frames in its place"""
         from serializers.bitmaps import nfs6_ps2_texture_settings
 
         settings = {}
-        for texture_id, name in exporter.names.items():
+        drawn = [x for x in exporter.names.items()]
+        for texture_id, name in drawn:
             if name == 'untextured' or texture_id not in world.textures:
                 continue
             info = world.textures[texture_id][0]
             settings[name] = {'name': info['name'], 'alpha_fix': info['alpha_fix'], **nfs6_ps2_texture_settings(info)}
+            if texture_id in world.animations:
+                fps, frames = world.animations[texture_id]
+                frame_names = [exporter.name(x) if x in world.textures else None for x in frames]
+                settings[name]['animation'] = {
+                    'fps': fps,
+                    'frames': [None if x == 'untextured' else x for x in frame_names],
+                }
+        for texture_id, name in exporter.names.items():
+            # the frames no mesh draws
+            if name != 'untextured' and name not in settings and texture_id in world.textures:
+                info = world.textures[texture_id][0]
+                settings[name] = {
+                    'name': info['name'],
+                    'alpha_fix': info['alpha_fix'],
+                    **nfs6_ps2_texture_settings(info),
+                }
         if not settings:
             return []
         out_path = path_join(path, 'textures.json')

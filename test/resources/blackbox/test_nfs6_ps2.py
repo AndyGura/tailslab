@@ -50,10 +50,34 @@ CAR_TYPE = 'test/samples/NFS6PS2_CARTYPE_CORVETTE.BUN'
 # GLOBAL/GLOBALB.BUN's body types, driver characters, track settings and difficulty settings (chunks 0x34301, 0x34300,
 # 0x34201, 0x34b00)
 GLOBALB_AI = 'test/samples/NFS6PS2_GLOBALB_AI.BUN'
+# a scenery of TRACKS/TRACKB11.LZC (section 299: two definitions, one with a level of detail, six instances, a cull tree
+# of two nodes) and the animated textures chunk of GLOBAL/INGAMEB.BUN (BULB, SMOKE, TRACK_BARRIER_NEON): chunks read with
+# `Nfs6Ps2ChunkBundle` (no mesh or texture pack, the loader would take them for an NFSU bundle: no game file extension)
+SCENERY_TEXTURE_ANIMS = 'test/samples/NFS6PS2_SCENERY_TEXTURE_ANIMS.chunks'
 
 
 def _chunk(data, chunk_id):
     return next(c['data'] for c in data['chunks'] if c['data'].get('chunk_id') == chunk_id)
+
+
+def _sub_chunk(chunk_id: int, payload: bytes) -> bytes:
+    return struct.pack('<II', chunk_id, len(payload)) + payload
+
+
+def _texture_anim_pack(animations) -> bytes:
+    """An animated textures chunk (`TextureAnimPack`, 0xB0300100) of animations (name, frames per second, the name
+    hashes of its frames)"""
+    records = b''.join(
+        name.encode().ljust(24, b'\0') + struct.pack('<4I3I', bin_hash(name), len(frames), fps, 0, 0, 0, 0)
+        for name, fps, frames in animations
+    )
+    entries = b''.join(struct.pack('<4I', x, 0, 0, 0) for _, _, frames in animations for x in frames)
+    return _sub_chunk(
+        0xB0300100,
+        _sub_chunk(0x30300101, struct.pack('<4I', 1, 0, 0, 0))
+        + _sub_chunk(0x30300102, records)
+        + _sub_chunk(0x30300103, entries),
+    )
 
 
 class TestCompCompression(unittest.TestCase):
@@ -305,6 +329,37 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
         with open(path) as f:
             return [[float(x) for x in line.split()[1:4]] for line in f if line.startswith('v ')]
 
+    def test_serializer_should_write_the_animated_textures_settings(self):
+        (_, _, data) = require_file(BUNDLE, lazy=False)
+        hashes = [info['name_hash'] for info, _ in nfs6_ps2_texture_pack_textures(_chunk(data, 0xB0300001))]
+        drawn = 0xD1CB9BB2
+        frame = next(x for x in hashes if x != drawn)
+        with open(BUNDLE, 'rb') as f:
+            raw = f.read() + _texture_anim_pack([('ST_BACKLARGESIGN', 4, [drawn, frame])])
+        with tempfile.TemporaryDirectory() as folder:
+            bundle_path = os.path.join(folder, 'TRACKB99.BUN')
+            with open(bundle_path, 'wb') as f:
+                f.write(raw)
+            (name, block, data) = require_file(bundle_path, lazy=False)
+            serializer = Nfs6Ps2TrackBundleSerializer()
+            serializer.patch_settings(
+                {
+                    'geometry__save_obj': True,
+                    'geometry__save_blend': False,
+                    'geometry__export_to_gg_web_engine': False,
+                    'maps__save_as_chunked': True,
+                    'maps__add_props_to_obj': False,
+                }
+            )
+            path = os.path.join(folder, 'out')
+            serializer.serialize(data, path, id=name, block=block)
+            with open(os.path.join(path, 'textures.json')) as f:
+                settings = json.load(f)
+            # the frames from the drawn texture on, the frame no mesh draws written too, with its own rotation
+            self.assertEqual(settings['d1cb9bb2']['animation'], {'fps': 4, 'frames': ['d1cb9bb2', f'{frame:08x}']})
+            self.assertEqual(settings[f'{frame:08x}']['animation']['frames'], [f'{frame:08x}', 'd1cb9bb2'])
+            self.assertTrue(os.path.isfile(os.path.join(path, 'textures', f'{frame:08x}.png')))
+
     def test_serializer_should_export_race_objects_apart_from_the_chunks(self):
         with tempfile.TemporaryDirectory() as path:
             files = self._serialize_race_objects(path, chunked=True)
@@ -386,6 +441,69 @@ def _bundle(chunks) -> bytes:
     for chunk_id, data, aligned in chunks:
         res += _aligned_chunk(chunk_id, len(res), data) if aligned else struct.pack('<II', chunk_id, len(data)) + data
     return res
+
+
+class TestNfs6Ps2SceneryAndTextureAnims(unittest.TestCase):
+    def setUp(self):
+        with open(SCENERY_TEXTURE_ANIMS, 'rb') as f:
+            self.raw = f.read()
+        self.block = Nfs6Ps2ChunkBundle()
+        self.data = self.block.unpack_from_bytes(self.raw)
+
+    def test_bundle_should_be_read_and_remain_the_same(self):
+        self.assertEqual(self.block.pack(self.data), self.raw)
+
+    def test_definitions_should_have_levels_of_detail(self):
+        from resources.blackbox.chunks import find_chunk
+
+        infos = find_chunk(_chunk(self.data, 0x80034100)['sub_chunks'], 0x00034102)['infos']
+        self.assertEqual([x['min_pixel_sizes'] for x in infos], [[60, 16, 0], [20, 0, 0]])
+        self.assertEqual([[bool(m) for m in x['mesh_ids']] for x in infos], [[True, True, False], [True, False, False]])
+        self.assertEqual([x['facades'] for x in infos], [[0, 0, 0], [0, 0, 0]])
+
+    def test_cull_tree_should_reach_every_instance_once(self):
+        from resources.blackbox.chunks import find_chunk
+
+        scenery = _chunk(self.data, 0x80034100)['sub_chunks']
+        nodes = find_chunk(scenery, 0x00034104)['nodes']
+        instances = find_chunk(scenery, 0x00034103)['instances']
+        reached, stack = [], [0]
+        while stack:
+            node = nodes[stack.pop()]
+            for child in node['children'][: node['children_amount']]:
+                if child < 0:
+                    stack.append(-child)
+                else:
+                    reached.append(child)
+                    box = instances[child]
+                    for k in 'xyz':
+                        self.assertLessEqual(node['bounding_box_min'][k], box['bounding_box_min'][k])
+                        self.assertGreaterEqual(node['bounding_box_max'][k], box['bounding_box_max'][k])
+        self.assertEqual(sorted(reached), list(range(len(instances))))
+
+    def test_sceneries_should_be_named_by_their_section_before_they_are_loaded(self):
+        from serializers.misc.json_utils import convert_bytes
+
+        (_, _, data) = require_file(BUNDLE, lazy=True)
+        labels = [convert_bytes(c['data']).get('__label__') for c in data['chunks'] if isinstance(c['data'], dict)]
+        self.assertEqual(labels[:3], ['eLabScenery0', 'TRACK', 'Section 7'])
+
+    def test_animations_should_give_the_frames_from_each_one_on(self):
+        from serializers.bitmaps import texture_anim_pack_frames
+
+        animations = _chunk(self.data, 0xB0300100)['sub_chunks'][1]['data']['animations']
+        self.assertEqual(
+            [(x['name'], x['num_frames'], x['frames_per_second']) for x in animations],
+            [('BULB', 4, 7), ('SMOKE', 8, 0), ('TRACK_BARRIER_NEON', 4, 4)],
+        )
+        frames = texture_anim_pack_frames(_chunk(self.data, 0xB0300100))
+        bulb = frames[bin_hash('BULB')]
+        self.assertEqual(bulb[0], 7)
+        self.assertEqual(len(bulb[1]), 4)
+        # a mesh drawing the second frame's texture shows the frames from that one on
+        self.assertEqual(frames[bulb[1][1]], (7, bulb[1][1:] + bulb[1][:1]))
+        # SMOKE (0 frames per second) is never animated
+        self.assertEqual(len(frames), 8)
 
 
 class TestNfs6Ps2TrackPhysicsChunks(unittest.TestCase):
@@ -775,6 +893,29 @@ class TestNfs6Ps2ModelBundle(unittest.TestCase):
         # "CARSKIN": the paint's (Nfs6Ps2CarMeshController: "Default" without a paint)
         names = {x['lighting_material'] for x in info['meshes'].values()} - {'CARSKIN'}
         self.assertTrue(names <= set(info['lighting_materials']))
+
+    def test_serializer_should_write_the_animated_textures_settings(self):
+        from serializers import get_serializer
+
+        path = os.path.join(self.root, 'GLOBAL', 'ANIMATED.BUN')
+        frames = [bin_hash('COUPE_SKIN1'), bin_hash('COUPE_SKIN2')]
+        with open(path, 'wb') as f:
+            f.write(self.models + _texture_anim_pack([('COUPE_SKIN1', 5, frames)]))
+        (name, block, data) = require_file(path, lazy=False)
+        self.assertEqual(block.pack(data, name=name), self.models + _texture_anim_pack([('COUPE_SKIN1', 5, frames)]))
+        serializer = get_serializer(block, data)
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as out:
+            serializer.serialize(data, out, id=name, block=block)
+            with open(os.path.join(out, 'model.json')) as f:
+                info = json.load(f)
+            self.assertTrue(os.path.isfile(os.path.join(out, 'textures', 'COUPE_SKIN2.png')))
+        self.assertEqual(
+            info['textures']['COUPE_SKIN1']['animation'], {'fps': 5, 'frames': ['COUPE_SKIN1', 'COUPE_SKIN2']}
+        )
+        self.assertEqual(info['textures']['COUPE_SKIN2']['animation']['frames'], ['COUPE_SKIN2', 'COUPE_SKIN1'])
 
     def test_mesh_pack_should_export_with_the_textures_of_its_bundle(self):
         from library import require_resource

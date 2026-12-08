@@ -19,12 +19,14 @@ viewer adapter for a new format), the game skills for what each export writes.
   other and `three`, `@gg-web-engine/core`, `rxjs`, nothing else of the frontend (a part they need is brought into it),
   and hold no specs (they are tested next to the GUI components using them). It has `TnfsCarMeshController` (and
   `TnfsSkylineMemorialCarMeshController`, the Japanese PSX cars' Gouraud colours; `createTnfsCarMeshController` picks one),
-  `Nfs2CarMeshController`, `FceCarMeshController` (NFS3 / NFS4 paint in the fragment shader, by the paint mask's
+  `Nfs2CarMeshController`, `NfsuMeshController` (NFSU props and scenery objects), `FceCarMeshController` (NFS3 / NFS4 paint in the fragment shader, by the paint mask's
   alpha; NFS3 / NFS4 chrome; FCE3 lit by the game's normals, `_game_normal`), `Nfs5CarMeshController` (NFS5 CRP cars as Porsche.exe draws them, the front end's rooms too with every light on, its specular pass
   included, its rules in `nfs5-car-parts.ts`; skill `nfs5-formats`), `Nfs6Ps2CarMeshController` (NFS HP2 PS2 cars), `Nfs6CarMeshController` (NFS HP2 PC
   cars), `scene-sky.ts` (a scene's sky cube and the sun of a gg-web-engine procedural sky, for car shaders lit by the
   scene; the `scene.userData` keys of NFS4's sky top colour and track light, `SCENE_SKY_TOP_COLOR` and
-  `SCENE_TRACK_LIGHT`) and `setupNfs1Texture`; the other car mesh controllers (`*-car-mesh-controller.ts`) and the
+  `SCENE_TRACK_LIGHT`), `texture-animation.ts` (`TextureAnimationFrames`: the frames of a Black Box animated texture,
+  NFSU and NFS HP2 PS2, by the time: the NFSU and PS2 controllers and the track viewer's world use it) and
+  `setupNfs1Texture`; the other car mesh controllers (`*-car-mesh-controller.ts`) and the
   track props controllers (`*track-props-controller.ts`) in `frontend/.../editor/eac/` are copied into nfs-web too,
   with their import paths changed: keep them free of GUI services, depending on three.js, gg-web-engine and rxjs only.
   Meshes of the GUI's OBJ models share a material per MTL material, nfs-web's GLB ones don't: code changing a
@@ -134,6 +136,12 @@ viewer adapter for a new format), the game skills for what each export writes.
   direction only) gets its `race_objects_<direction>.obj` scenes loaded with the map (`raceObjectScenes`,
   `TrackMapWorldEntity.loadRaceObjects`: whole-track scenes at their pivots, textured as the chunks); the viewport's
   "Race objects" radio group next to the LOD one picks the direction shown (`raceDirection$`).
+- Animated textures: an adapter's `textureAnimations` (NFS HP2 PS2: `textures.json` `animation`) gives the animated
+  terrain textures by name; `TrackMapWorldEntity.animateTextures` puts each one's frame (`TextureAnimationFrames`, the
+  world clock) on its terrain materials every tick, the frames loaded from the same folder once the texture is.
+- Under the viewport the block's fields (`CompoundBlockUiComponent`; with `commonFields` the selected spline point's
+  panels and the common fields); a Black Box track bundle (`*ChunkBundle` in the class chain: NFSU race bundles, NFS HP2
+  PS2 tracks) gets its chunk list instead (`ChunkBundleBlockUiComponent`: the mesh packs' meshes in the model editor).
 - Track viewer minimap (`common/minimap`): the adapter's road spline (the race route: "Spline item" fly-to, track
   length) and its other roads (`TrackLayout.roads` / `TrackMapAdapter.roads`: alternative routes, shortcuts, branches,
   roads of junctions; `TrackRoad`, game coordinates, Y up), drawn thinner; Shift drags the pointer along any of them.

@@ -167,7 +167,8 @@ the context tree (`unpack_from_bytes` and bare `ReadContext`s are eager).
   chunks. The frontend (`utils/lazy.ts`, `MainService.ensureLoaded`) calls `load_lazy_part(id)`
   (`ResourceAPI`) when a stub is about to be shown (`EditorComponent`, archive list selection / edit /
   remove) and fills the stub object in place; `retrieve_value` returns a whole value with every part
-  loaded.
+  loaded. A part's `Slot.label` goes with it as `__label__`, loaded or not (`serialize_exceptions`, `part_label`:
+  the GUI names a loaded chunk as before; JSON exports through `convert_bytes` alone get none).
 - Helpers: `is_loaded`, `load_all(tree)`, `transient(node)` (parse, use, drop again), `lazy_unpack`
   (generic deferred `block.unpack`), `stats['parses']` (counter used by tests).
 - Parse of a part may depend only on its own bytes, fixed file offsets and header values, never on
@@ -297,8 +298,9 @@ registry.
   vertex's list) and its `mesh_auto_normals` returns per vertex the list of its groups. A model whose corners take
   their texture coordinates from items of their own writes `mesh_polygon_uvs` (polygon handles get `uvs`: per corner
   the data path of its {u, v} item, or a bytes field's `bytes_path` / `offset` / `order` ("vu": v stored first) / `u`
-  / `v`, and whether other polygons use it; `PolygonPropertiesBase.texelUvs` / `setBytesUv` show and write the
-  byte-stored ones); a polygon without data of its own (no data path: a triangle of a strip) gets `properties` from
+  / `v`, and whether other polygons use it; `PolygonPropertiesBase.texelUvs` / `setTexelUv` show and write both
+  kinds in texels, `cornerUv` reading a data item from the GUI's data while its part is loaded, else the handle's
+  values); a polygon without data of its own (no data path: a triangle of a strip) gets `properties` from
   `mesh_polygon_properties`, which the format's polygon properties show.
   Examples: `TnfsModelSpatialEditable` (`OripGeometry`, `OrixGeometry`), `GeoGeometry` (the vertices and polygons of
   its 32 parts numbered on from part to part), `FceMeshSpatialEditable` (`Fce3Geometry`, `Fce4Geometry`: the vertex
@@ -311,7 +313,10 @@ registry.
   normals, "Auto normals" per group, each triangle's side the one its corners' normals face; parts: the mesh indices),
   the block giving `record_layout`, `record_position` / `record_normal` (export space) and `record_position_values` /
   `record_normal_values`: `EaglMeshSpatialEditable` (`EaglModel`, `BytesAt`s of `sections_data`),
-  `Nfs6Ps2MeshSpatialEditable` (`Nfs6Ps2Mesh`: the VIF data, `vif_field_offsets`).
+  `Nfs6Ps2MeshSpatialEditable` (`Nfs6Ps2Mesh`: the VIF data, `vif_field_offsets`), `NfsuSolidSpatialEditable`
+  (`NfsuMeshDescriptorChunk`: values of the parsed records). Bounding boxes stored as the extent of the vertices plus
+  a margin follow a move with `moved_bounding_boxes` (each side by the change of the extent on it; `float32` rounds
+  as the files store).
 - `serializers/common/chunk_export.py`: a track serializer may add `serialize_chunks(data, path, id, block, chunks)`
   (via `export_chunks`: per-chunk fingerprints of the data a chunk's files are made of, `chunks_state.json` in the
   output folder). The track viewer then asks for the chunks it loads only and, after any change, reloads the loaded

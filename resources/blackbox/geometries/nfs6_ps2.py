@@ -12,7 +12,12 @@ from library.read_blocks import (
 )
 from library.read_blocks.misc.value_validators import Eq
 from library.read_blocks.strings import UTF8Block
-from library.spatial_edit import BytesAt, VertexRecordLayout, VertexRecordSpatialEditable, data_at_path
+from library.spatial_edit import (
+    BytesAt,
+    VertexRecordLayout,
+    VertexRecordSpatialEditable,
+    moved_bounding_boxes,
+)
 from resources.eac.fields.misc import Point3D
 from resources.blackbox.chunks import (
     ChunkBlock,
@@ -191,10 +196,6 @@ class Nfs6Ps2MeshLightingMaterials(ChunkBlock):
         )
 
 
-def _float32(value: float) -> float:
-    return struct.unpack('<f', struct.pack('<f', value))[0]
-
-
 class _Nfs6Ps2MeshLayout(VertexRecordLayout):
     """The vertices and triangles of an NFS HP2 PS2 mesh as the model editor edits them (`Nfs6Ps2MeshSpatialEditable`):
     the vertex records of its VIF packets (`nfs6_ps2_mesh` with their offsets), the triangles in draw order"""
@@ -273,28 +274,18 @@ class Nfs6Ps2MeshSpatialEditable(VertexRecordSpatialEditable):
         return {layout.vif_path: patches, **self._bounding_boxes(read_data, layout, records, position)}
 
     def _bounding_boxes(self, read_data, layout: _Nfs6Ps2MeshLayout, records: List[int], position) -> Dict[str, Any]:
-        """The bounding boxes of the mesh header and of the draw groups of `records` with these records at `position`:
-        a side moved by as much as the extent of the vertices on it (the stored values keep the file's margin and
-        rounding, a side whose vertices did not move stays)"""
+        """The bounding boxes of the mesh header and of the draw groups of `records` with these records at `position`
+        (`moved_bounding_boxes`)"""
         import numpy as np
 
         vif = self._vif(read_data, layout)
         fields = np.frombuffer(vif, dtype='<f4', count=len(vif) // 4)
         before = fields[layout.position_fields].astype(np.float64)
-        after = before.copy()
-        after[records] = position
-        boxes = [(layout.header_path, slice(None))]
+        boxes = [(f'{layout.header_path}/bounding_box_min', f'{layout.header_path}/bounding_box_max', slice(None))]
         for group in sorted({int(layout.record_draw_groups[r]) for r in records}):
-            boxes.append((f'{layout.draw_groups_path}/{group}', layout.record_draw_groups == group))
-        values = {}
-        for path, inside in boxes:
-            box = data_at_path(read_data, path)
-            for name, extent in (('bounding_box_min', np.min), ('bounding_box_max', np.max)):
-                moved = extent(after[inside], axis=0) - extent(before[inside], axis=0)
-                for axis, delta in zip('xyz', moved):
-                    if delta:
-                        values[f'{path}/{name}/{axis}'] = _float32(box[name][axis] + float(delta))
-        return values
+            path = f'{layout.draw_groups_path}/{group}'
+            boxes.append((f'{path}/bounding_box_min', f'{path}/bounding_box_max', layout.record_draw_groups == group))
+        return moved_bounding_boxes(read_data, before, records, position, boxes)
 
     def record_normal_values(self, read_data, mesh: int, records: List[int], normal: List[float]) -> Dict[str, Any]:
         stored = [struct.pack('<b', max(-127, min(127, round(c * 127)))) for c in normal]

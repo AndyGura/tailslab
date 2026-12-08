@@ -17,7 +17,9 @@ from resources.blackbox.bitmaps.nfs6_ps2 import Nfs6Ps2TexturePack
 from resources.blackbox.geometries.nfs6_ps2 import Nfs6Ps2CollisionVolumes, Nfs6Ps2LightingMaterials, Nfs6Ps2SolidPack
 from resources.eac.fields.misc import Point2D, Point3D
 from resources.eac.fields.numbers import IntegerAngleBlock
-from resources.blackbox.chunks import ChunkBlock, ZeroChunk, chunks_field, records_to_chunk_end
+from resources.blackbox.bitmaps.texture_anims import TextureAnimPack
+from resources.blackbox.chunks import ChunkBlock, ZeroChunk, chunks_field, peek_sub_chunk_bytes, records_to_chunk_end
+from resources.blackbox.maps.scenery import SceneryTreeNodes
 
 # NFS Hot Pursuit 2 (PS2) sceneries: loader SLUS_203.62 0x14ecdc. The world of a track is the scenery instances of
 # TRACKS/TRACKB<track>.LZC (track = location * 10 + variant), meshes of its mesh packs, textures of
@@ -25,39 +27,84 @@ from resources.blackbox.chunks import ChunkBlock, ZeroChunk, chunks_field, recor
 
 
 class Nfs6Ps2SceneryHeader(ChunkBlock):
-    block_description = 'Scenery header: number of the section it belongs to'
+    block_description = (
+        'Scenery header (ScenerySectionHeader): number of the section it belongs to. The game uses it in place as the '
+        "section's run time record (LoaderScenery SLUS_203.62 0x14ecd0)"
+    )
 
     CHUNK_ID = 0x00034101
     ALIGNMENT = 0x10
 
     class Fields(ChunkBlock.Fields):
-        runtime_pointers = (BytesBlock(length=8), {'description': 'Written by the game', 'is_unknown': True})
+        runtime_pointers = (
+            BytesBlock(length=8),
+            {
+                'description': 'Run time slots, 0 in the files: links of the list of loaded sections (0x3302b8: '
+                'sections below 90 at its end, the others at its start)',
+                'is_unknown': True,
+            },
+        )
         section_number = (
             IntegerBlock(length=4),
-            {'description': "Number of the section: index in the game's table of sceneries (0x2f8fe8)"},
+            {
+                'description': "Number of the section: index in the game's table of loaded sections (0x2f8fe8). "
+                'GrandSceneryCullInfo::WhatSectionsShouldWeDraw (0x150950): in a visible zone of the camera (chunk '
+                "0x34106) the sections 90..99 and the zone's list, outside every zone the sections below 100"
+            },
         )
-        unk = (BytesBlock(length=44), {'is_unknown': True})
+        unk = (
+            BytesBlock(length=44),
+            {
+                'description': '8 zero bytes (no reader found), the pointers and amounts of the definitions, instances '
+                'and cull tree nodes (run time slots), 8 zero bytes (no reader found), the views drawing the section '
+                'this frame (run time slot, GrandSceneryCullInfo::BatchCullViews 0x150bb0); 0 in every file',
+                'is_unknown': True,
+            },
+        )
 
 
 class Nfs6Ps2SceneryInfo(DeclarativeCompoundBlock):
-    block_description = 'Scenery object definition: which mesh to draw'
+    block_description = (
+        'Scenery object definition: which mesh to draw, by level of detail. ScenerySectionHeader::DrawAScenery '
+        '(SLUS_203.62 0x14fe18) draws the first of slots 0..2 with a mesh whose `min_pixel_sizes` is at most the '
+        'projected size of the object (none below the last one)'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         mesh_ids = (
             ArrayBlock(child=IntegerBlock(length=4), length=3),
             {
-                'description': 'Mesh ids (`mesh_id` of mesh headers), 0 for none. The first one is the drawn mesh, '
-                'the others probably levels of detail'
+                'description': 'Mesh ids (`mesh_id` of mesh headers), 0 for none: slot 0 the full detail mesh, 1 and 2 '
+                'lower levels of detail (XT_CACTUSA_M1A_00 / _M1B_00 / _M1C_00)'
             },
         )
-        flags = (IntegerBlock(length=4), {'is_unknown': True})
-        unk0 = (IntegerBlock(length=4), {'is_unknown': True})
+        min_pixel_sizes = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=3),
+            {
+                'description': 'Per slot, the least projected size in pixels the mesh is drawn at: K x R / (d - R) '
+                '(K when d - R <= R), R = `radius` + 4, d the distance of the camera to the instance position, K the '
+                "view's pixel scale (eView +8, as eView::GetPixelSize 0x1075b8); an object behind the camera by more "
+                'than R or of a size below 2 is not drawn. Slot 0 mostly 16, cactuses 70 / 50 / 10'
+            },
+        )
+        padding = (IntegerBlock(length=2), {'description': '0 in every file, no reader found', 'is_unknown': True})
         model_pointers = (
             ArrayBlock(child=IntegerBlock(length=4), length=3),
-            {'description': 'Written by the game: models of the meshes', 'is_unknown': True},
+            {'description': 'Run time slots, 0 in the files: the model of each slot', 'is_unknown': True},
         )
-        unk1 = (IntegerBlock(length=4), {'is_unknown': True})
-        radius = (DecimalBlock(length=4), {'is_unknown': True})
+        facades = (
+            ArrayBlock(child=IntegerBlock(length=1), length=3),
+            {
+                'description': 'Per slot, 1: a facade, turned about z towards the camera instead of the instance '
+                'rotation (CreateFacadeMatrix 0x14fda8: the heading from the camera to the instance position): slot 0 '
+                'of the flowering trees XT_FLOWERINGTREEA_* and the boats COH_BOAT*; else 0'
+            },
+        )
+        padding1 = (IntegerBlock(length=1), {'description': '0 in every file, no reader found', 'is_unknown': True})
+        radius = (
+            DecimalBlock(length=4),
+            {'description': 'Bounding sphere radius around the instance position, for the level of detail'},
+        )
 
 
 class Nfs6Ps2SceneryInfos(ChunkBlock):
@@ -122,14 +169,22 @@ class Nfs6Ps2SceneryInstances(ChunkBlock):
 
 
 class Nfs6Ps2Scenery(ChunkBlock):
-    block_description = 'Scenery of a section: object definitions referencing meshes by id, and their instances'
+    block_description = (
+        'Scenery of a section: object definitions referencing meshes by id, their placements in the world and a cull '
+        'tree of them (LoaderScenery SLUS_203.62 0x14ecd0)'
+    )
 
     CHUNK_ID = 0x80034100
 
+    def peek_label(self, ctx):
+        # the section of the header (`Nfs6Ps2SceneryHeader`, aligned to 16 bytes: its number after 8 bytes)
+        header = peek_sub_chunk_bytes(ctx, [0x00034101], 8, 4, alignment=0x10)
+        return f'Section {int.from_bytes(header, "little")}' if header and len(header) == 4 else None
+
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field(
-            [Nfs6Ps2SceneryHeader(), Nfs6Ps2SceneryInfos(), Nfs6Ps2SceneryInstances()],
-            'Header, definitions, instances and chunk 0x34104 (24-byte records, unknown)',
+            [Nfs6Ps2SceneryHeader(), Nfs6Ps2SceneryInfos(), Nfs6Ps2SceneryInstances(), SceneryTreeNodes()],
+            'Header, definitions, instances and the cull tree',
         )
 
 
@@ -1973,6 +2028,7 @@ NFS6_PS2_BUNDLE_CHUNK_BLOCKS = [
     ZeroChunk(),
     Nfs6Ps2SolidPack(),
     Nfs6Ps2TexturePack(),
+    TextureAnimPack(),
     Nfs6Ps2Scenery(),
     Nfs6Ps2TrackPath(),
     Nfs6Ps2TrackPositionMarkers(),
@@ -1998,7 +2054,8 @@ class Nfs6Ps2ChunkBundle(DeclarativeCompoundBlock):
     block_description = (
         'NFS Hot Pursuit 2 (PS2) chunk bundle (*.BUN, *.BIN, uncompressed *.LZC): a '
         'sequence of chunks, each having 32-bit id, 32-bit payload length and payload; chunks with the highest '
-        'bit of id set are containers of other chunks. Mesh packs, texture packs, sceneries, the physics data '
+        'bit of id set are containers of other chunks. Mesh packs, texture packs and their animations, sceneries, '
+        'the physics data '
         '(track paths and routes, start grid markers, ground polygons, collision volumes, car types) and the '
         'lighting materials and paints are decoded, other chunks are kept as raw bytes'
     )

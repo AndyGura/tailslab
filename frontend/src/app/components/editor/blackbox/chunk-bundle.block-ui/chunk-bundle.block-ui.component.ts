@@ -77,8 +77,9 @@ export function chunkTitle(schema: BlockSchema | undefined, data: any): string {
 
 /**
  * A Black Box chunk bundle (NFSU / NFSU2 / NFSMW `NfsuChunkBundle`, NFS HP2 PS2 `Nfs6Ps2ChunkBundle`: `*.BUN`, `*.BIN`,
- * `*.LZC`) or a pack of chunks in it (NFS HP2 PS2 mesh pack `Nfs6Ps2SolidPack`: its meshes) shown as an archive
- * (`ArchiveBlockUiComponent`): its chunks (`chunks`, a pack's `sub_chunks`) on the left, named by the name in their
+ * `*.LZC`) or a pack of chunks in it (NFS HP2 PS2 mesh pack `Nfs6Ps2SolidPack`, NFSU geometry pack `NfsuSolidPack`:
+ * their meshes) shown as an archive (`ArchiveBlockUiComponent`): its chunks (`chunks`, a pack's `sub_chunks` or
+ * `chunks`) on the left, named by the name in their
  * header (`chunkName`, known before they are opened) with their kind and size, the padding chunks `ZeroChunk` not
  * listed, the undecoded ones (`UnknownChunk`) on demand only; the selected one on the right in its own editor (a mesh
  * in the 3D viewer, a texture pack's images, the car types table...), the first chunk with an editor of its own
@@ -114,17 +115,21 @@ export class ChunkBundleBlockUiComponent extends ArchiveBlockUiComponent {
     this.supportsAliases = false;
     this.canImportImages = false;
     const fields = value?.fields || [];
-    // a bundle's chunks, a pack's sub-chunks
-    const isBundle = fields.some((x: { name: string }) => x.name === 'chunks');
-    this.entriesField = isBundle ? 'chunks' : 'sub_chunks';
+    // a bundle's chunks, a pack's sub-chunks (an NFSU geometry pack's `chunks`)
+    const isBundle = (value?.block_class_mro.split('__')[0] || '').endsWith('Bundle');
+    this.entriesField = fields.some((x: { name: string }) => x.name === 'sub_chunks') ? 'sub_chunks' : 'chunks';
     this.entriesLabel = isBundle ? 'Chunks' : 'Contents';
+    this.isPack = !isBundle;
     this.childSchema = fields.find((x: { name: string; schema: BlockSchema }) => x.name === this.entriesField)?.schema
       .child_schema;
   }
 
+  // whether it is a pack of a bundle (a mesh pack, an NFSU geometry pack), not a bundle
+  private isPack = false;
+
   // a pack's kind and name, a bundle's title
   override get archiveTitle(): string {
-    return this.entriesField === 'sub_chunks' ? chunkTitle(this.resourceSchema, this.resourceData) : super.archiveTitle;
+    return this.isPack ? chunkTitle(this.resourceSchema, this.resourceData) : super.archiveTitle;
   }
 
   // the block of a chunk (an entry: {choice_index, data})

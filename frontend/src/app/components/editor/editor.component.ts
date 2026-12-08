@@ -226,6 +226,13 @@ export class EditorComponent implements OnDestroy {
       import('./blackbox/nfsu-bin-geometry.block-ui/nfsu-bin-geometry.block-ui.component').then(
         m => m.NfsuBinGeometryBlockUiComponent,
       ),
+    // a geometry pack of a chunk bundle (INGAMEB.BUN, the stream files' sections): its meshes, each in the model editor
+    NfsuSolidPack: () =>
+      import('./blackbox/chunk-bundle.block-ui/chunk-bundle.block-ui.component').then(
+        m => m.ChunkBundleBlockUiComponent,
+      ),
+    NfsuMeshDescriptorChunk: () =>
+      import('./blackbox/nfsu-solid.block-ui/nfsu-solid.block-ui.component').then(m => m.NfsuSolidBlockUiComponent),
   };
 
   _resourceId?: string;

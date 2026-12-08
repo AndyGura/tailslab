@@ -202,6 +202,17 @@ def _tnfs_saturn_block_class(buffer, file_path: str, length):
     return None
 
 
+def _is_nfsu_bundle_of_geometry(buffer, length) -> bool:
+    """Whether a file starting with a Black Box geometry pack is a chunk bundle (NFSU GLOBAL/INGAMEB.BUN: the pack,
+    texture packs and more), not a car GEOMETRY.BIN (the pack and the chunks loaded with it: padding, 0x80034020)"""
+    if length is None:
+        return False
+    from resources.blackbox.chunks import walk_nfsu_chunk_ids
+
+    chunk_ids = walk_nfsu_chunk_ids(buffer, length)
+    return bool(chunk_ids) and any(x not in (0x80134000, 0, 0x80034020) for x in chunk_ids)
+
+
 def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=None):
     header_bytes = buffer.read(4)
     buffer.seek(-len(header_bytes), SEEK_CUR)
@@ -658,7 +669,11 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
 
             return TriMap
         elif (
-            header_bytes[0] == 0x00 and header_bytes[1] == 0x40 and header_bytes[2] == 0x13 and header_bytes[3] == 0x80
+            header_bytes[0] == 0x00
+            and header_bytes[1] == 0x40
+            and header_bytes[2] == 0x13
+            and header_bytes[3] == 0x80
+            and not _is_nfsu_bundle_of_geometry(buffer, length)
         ):
             from resources.blackbox.geometries.nfsu import NfsuBinGeometry
 

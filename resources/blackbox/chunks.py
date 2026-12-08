@@ -324,11 +324,11 @@ def _chunk_seed(ctx, block: DataBlock) -> Dict:
     return seed
 
 
-def peek_sub_chunk_text(ctx, path: List[int], offset: int = 0, length: Optional[int] = None, alignment: int = 0):
-    """Text in a sub-chunk of the chunk at the buffer position, read without parsing it: the sub-chunk reached by the
+def peek_sub_chunk_bytes(ctx, path: List[int], offset: int = 0, length: Optional[int] = None, alignment: int = 0):
+    """Bytes of a sub-chunk of the chunk at the buffer position, read without parsing it: the sub-chunk reached by the
     chunk ids of `path` (the first of each id among the sub-chunks of the one before), `length` bytes (None: up to its
-    end) at `offset` of its fields (after the 0x11 filler of `alignment`), up to the first zero, Latin-1. None when
-    missing or empty. The buffer position is kept"""
+    end) at `offset` of its fields (after the 0x11 filler of `alignment`). None when missing. The buffer position is
+    kept"""
     pos = ctx.buffer.tell()
     try:
         found = _peek_sub_chunk_range(ctx, path)
@@ -338,11 +338,16 @@ def peek_sub_chunk_text(ctx, path: List[int], offset: int = 0, length: Optional[
         if alignment:
             start += -start % alignment
         ctx.buffer.seek(start + offset)
-        raw = ctx.buffer.read(max(0, (end - start - offset) if length is None else length))
-        text = raw.split(b'\0', 1)[0].decode('latin-1').strip()
-        return text or None
+        return ctx.buffer.read(max(0, (end - start - offset) if length is None else min(length, end - start - offset)))
     finally:
         ctx.buffer.seek(pos)
+
+
+def peek_sub_chunk_text(ctx, path: List[int], offset: int = 0, length: Optional[int] = None, alignment: int = 0):
+    """Text in a sub-chunk of the chunk at the buffer position (`peek_sub_chunk_bytes`), up to the first zero,
+    Latin-1. None when missing or empty. The buffer position is kept"""
+    raw = peek_sub_chunk_bytes(ctx, path, offset, length, alignment)
+    return (raw.split(b'\0', 1)[0].decode('latin-1').strip() or None) if raw is not None else None
 
 
 def file_label(path: Optional[str]) -> Optional[str]:

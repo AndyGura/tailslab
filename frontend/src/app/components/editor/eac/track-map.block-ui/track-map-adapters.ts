@@ -3,6 +3,7 @@ import { ClampToEdgeWrapping, RepeatWrapping, Texture } from 'three';
 import { nfs6Route } from './nfs6-route';
 import { NFS4_TRACK_SCALE, nfs4Roads, nfs4SplinePoints } from './nfs4-track';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
+import { TextureAnimation } from '../../../../../nfs-three-lib/texture-animation';
 import { BlockData } from '../../types';
 import type { TrackMapWorldEntity } from './track-map-world.entity';
 import { TrackPropsController } from './track-props-controller';
@@ -75,6 +76,9 @@ export interface TrackMapAdapter {
   hasSkybox: boolean;
   // Wrapping/orientation of terrain textures. Defaults to repeat in both directions
   setupTerrainTexture?(texture: Texture): void;
+  // Animated terrain textures by texture name, read from the files the track serializer wrote (the frames' textures
+  // are next to the others): the world shows their frames by the time. Defaults to none
+  textureAnimations?(serializedPaths: string[]): Promise<{ [texture: string]: TextureAnimation }>;
   // Spawns the props of terrain chunks: dummies of "terrain_chunk_<i>_extra.json" written by the serializer (with
   // maps__add_props_to_obj off). The controllers are shared with nfs-web, the map entity is their `TrackPropsAssets`
   propsController?(map: TrackMapWorldEntity): TrackPropsController | null;
@@ -295,11 +299,23 @@ export const NFSU_TRACK_ADAPTER: TrackMapAdapter = {
 };
 
 // NFS Hot Pursuit 2 PS2 track bundle (TRACKS/TRACKB<track>.LZC): one chunk per scenery, textures come with the chunks,
-// the sky dome on `spherical.png` next to them. The serializer writes the chunk positions to `terrain_chunks.json` and
-// the race route and the other track paths (`roads`, with heights from the world) to `track_route.json`
+// the sky dome on `spherical.png` next to them. The serializer writes the chunk positions to `terrain_chunks.json`, the
+// race route and the other track paths (`roads`, with heights from the world) to `track_route.json` and the textures'
+// GS settings to `textures.json` (the animated ones' `animation`: water, tunnel and traffic lights, helicopter rotors)
 export const NFS6_PS2_TRACK_ADAPTER: TrackMapAdapter = {
   ...NFSU_TRACK_ADAPTER,
   hasSkybox: true,
+  textureAnimations: async (serializedPaths: string[]) => {
+    const path = serializedPaths.find(x => x.endsWith('textures.json'));
+    const settings: { [texture: string]: { animation?: TextureAnimation } } = path
+      ? await (await fetch(path)).json()
+      : {};
+    return Object.fromEntries(
+      Object.entries(settings)
+        .filter(([, x]) => x.animation)
+        .map(([name, x]) => [name, x.animation!]),
+    );
+  },
 };
 
 // NFS5 CRP track ("karT"): the backend splits the meshes into chunks, one per road piece of the race route (a chain

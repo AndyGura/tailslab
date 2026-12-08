@@ -83,6 +83,7 @@ import { LinkedFilesComponent } from '../../common/linked-files/linked-files.com
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
 import { LinkedFile } from '../../../../services/api/api-types';
 import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
+import { ChunkBundleBlockUiComponent } from '../../blackbox/chunk-bundle.block-ui/chunk-bundle.block-ui.component';
 import { AsyncPipe } from '@angular/common';
 
 // Focus brings the camera this close to the selection
@@ -121,6 +122,7 @@ function toViewer(p: Point3): Point3 {
     FormsModule,
     MinimapComponent,
     CompoundBlockUiComponent,
+    ChunkBundleBlockUiComponent,
     AsyncPipe,
     LinkedFilesComponent,
     BlockActionsComponent,
@@ -131,6 +133,13 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   @ViewChild('previewCanvas') previewCanvas!: ElementRef<HTMLCanvasElement>;
 
   previewLoading$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(true);
+
+  // a Black Box track bundle (NFSU TRACKB*.lzc, NFS HP2 PS2 TRACKB<track>.LZC): its chunks under the viewport as the
+  // chunk list of a bundle (`ChunkBundleBlockUiComponent`: the mesh packs' meshes in the model editor), not as fields
+  get isChunkBundle(): boolean {
+    return (this.resourceSchema?.block_class_mro || '').split('__').some((x: string) => x.endsWith('ChunkBundle'));
+  }
+
   // the block, for its export / import and custom actions over the viewport
   blockResource: Resource | null = null;
   // The loaded texture archive (the adapter's `textureArchive` linked file), null when the terrain uses placeholder

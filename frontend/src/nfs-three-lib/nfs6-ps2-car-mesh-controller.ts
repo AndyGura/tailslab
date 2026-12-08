@@ -17,6 +17,7 @@ import {
   Vector4,
 } from 'three';
 import { SCENE_SKY_MEAN_GLSL, SceneSun, sceneSkyCube } from './scene-sky';
+import { TextureAnimation, TextureAnimationFrames } from './texture-animation';
 
 /** A paint of the car: "skins.json" of the TailsLab export */
 export type Nfs6Ps2CarSkin = {
@@ -39,6 +40,8 @@ export type Nfs6Ps2TextureSettings = {
   // texels with alpha below 0x30 (texture alpha * vertex alpha / 0x80) are not drawn
   alpha_test: boolean;
   repeat: [boolean, boolean];
+  // an animated texture (TextureAnimPack): frames per second, the materials of the frames from this one on
+  animation?: TextureAnimation;
 };
 
 /** "car.json" of the TailsLab export: wheels (X right, Y forward, Z up) and light textures by state, lighting */
@@ -443,8 +446,9 @@ export type Nfs6Ps2CarMeshOptions = {
  * showroom, NFS6_PS2_FRONTEND_LIGHTING, the environment map pass, GS texture and blend math; every object with a
  * car.json "meshes" entry gets a material of its own), switches paints (materials "skin" and "skin_b", and the
  * lighting material "CARSKIN"), head and brake lights (materials "headlight", "brakelight": their "on" textures), spins
- * and steers the wheels (tyres and blur discs spin, brakes steer only). An export without "meshes" (older) shows its
- * vertex colours. Depends only on three.js, so it can be reused outside the GUI
+ * and steers the wheels (tyres and blur discs spin, brakes steer only), shows the animated textures' frames by the
+ * time (car.json "textures" `animation`: the props' neon barriers and bulbs). An export without "meshes" (older) shows
+ * its vertex colours. Depends only on three.js, so it can be reused outside the GUI
  */
 export class Nfs6Ps2CarMeshController {
   private wheels: { mesh: Mesh; isFront: boolean; spins: boolean }[] = [];
@@ -454,6 +458,8 @@ export class Nfs6Ps2CarMeshController {
   private readonly textureLoader = new TextureLoader();
   private readonly textures: { [url: string]: Promise<Texture> } = {};
   private animationTimer: any = null;
+  // the clock of the animated textures: seconds since the controller was made
+  private readonly start = performance.now();
   private readonly lightingUniforms = new LightingUniforms();
   // shaded objects: their uniforms and lighting material ("CARSKIN": the paint's)
   private readonly shaded: { uniforms: MaterialUniforms; lightingMaterial: string | null }[] = [];
@@ -667,10 +673,18 @@ export class Nfs6Ps2CarMeshController {
     }
     ps2ShadingInShader(material, this.lightingUniforms, uniforms, !!geometry.getAttribute('_game_normal'), srgbColors);
     this.shaded.push({ uniforms, lightingMaterial: lighting.lighting_material });
+    const frames =
+      settings?.animation && map
+        ? new TextureAnimationFrames(map, settings.animation, name => this.texture(`textures/${name}.png`))
+        : null;
     const previous = mesh.onBeforeRender;
     mesh.onBeforeRender = (renderer, scene, camera, ...rest) => {
       previous.call(mesh, renderer, scene, camera, ...rest);
       this.updateEnvironment(scene);
+      const frame = frames?.at((performance.now() - this.start) / 1000);
+      if (frame) {
+        (material as MeshBasicMaterial).map = frame;
+      }
     };
   }
 

@@ -134,3 +134,29 @@ def forget_picked_files(file_id: Optional[str] = None):
     for key in list(_picked):
         if file_id is None or key[0] == file_id:
             del _picked[key]
+
+
+def linked_texture_pack_applies(key: str, linked_files, needs, pack_hashes):
+    """`LinkedFile.applies` of a texture pack of a list of them (`linked_files()`: the list in lookup order), for
+    resources textured from the packs of their own bundle and these: `needs(id)` gives the name hashes of the textures
+    the resource draws which its bundle lacks and the keys of the packs it needs whatever they hold (lighting
+    materials...), or None for a resource that always takes every pack. A pack applies when its file (`pack_hashes(path)`)
+    holds textures that neither the bundle nor the packs before it hold (the optional one: while such textures are
+    left) or its key is needed. A pack with a file picked applies: the GUI keeps showing it, to pick another one"""
+
+    def applies(id: str) -> bool:
+        needed = needs(id)
+        if needed is None:
+            return True
+        missing, required = needed
+        for linked in linked_files():
+            if linked.key == key:
+                if linked.picked(id) is not None:
+                    return True
+                if linked.optional:
+                    return bool(missing)
+                return bool(missing & pack_hashes(linked.path(id))) or key in required
+            missing -= pack_hashes(linked.path(id))
+        return False
+
+    return applies

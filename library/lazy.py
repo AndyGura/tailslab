@@ -456,6 +456,11 @@ def unloaded_label(data) -> Optional[str]:
     return slot.label if slot is not None else None
 
 
+def part_label(data) -> Optional[str]:
+    """`Slot.label` of a lazy part, loaded or not, None for anything else"""
+    return data.slot.label if isinstance(data, LazyDict) else None
+
+
 def unloaded_slot(data) -> Optional[Slot]:
     """Slot of an unloaded part, None for anything else"""
     if isinstance(data, LazyDict) and not data._loaded:

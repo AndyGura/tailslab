@@ -12,8 +12,11 @@ from library.read_blocks import (
 )
 from library.read_blocks.strings import UTF8Block
 from resources.blackbox.bitmaps.nfsu import NfsuTexturePack
-from resources.blackbox.geometries.nfsu import NfsuBinGeometry
+from resources.blackbox.bitmaps.texture_anims import TextureAnimPack
+from library.lazy import unloaded_slot
+from resources.blackbox.geometries.nfsu import NfsuSolidPack
 from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2TrackPathHeader, Nfs6Ps2TrackPathPoints
+from resources.blackbox.maps.scenery import SceneryTreeNodes
 from resources.blackbox.maps.nfsu2 import Nfsu2Roads
 from resources.blackbox.maps.nfsmw import NfsmwRoadNetwork
 from resources.eac.fields.misc import Point2D, Point3D
@@ -25,50 +28,90 @@ from resources.blackbox.chunks import (
     is_name_bytes,
     peek_chunk_length,
     peek_chunk_payload,
+    peek_sub_chunk_bytes,
     peek_sub_chunk_payload,
     peek_sub_chunks,
     records_to_chunk_end,
 )
 
 
+_SCENERY_RT = 'Run time slot (written by the game at load), 0 in the files'
+
+
 class NfsuScenerySectionHeader(ChunkBlock):
-    block_description = 'Scenery header: number of the section it belongs to'
+    block_description = (
+        'Scenery header: number of the section it belongs to. NFSU (Speed1.exe 0x4457c0) uses it in place as the '
+        "section's run time record"
+    )
 
     CHUNK_ID = 0x00034101
     ALIGNMENT = 0x10
 
     class Fields(ChunkBlock.Fields):
-        unk0 = (BytesBlock(length=12), {'is_unknown': True})
+        unk0 = (
+            ArrayBlock(child=IntegerBlock(length=4), length=3),
+            {
+                'description': _SCENERY_RT + ': links of the list of loaded sections (0x77a978; sections Z.. first), '
+                'a loaded flag'
+            },
+        )
         section_number = (
             IntegerBlock(length=4),
             {
                 'description': 'Number of the section: letter index (A = 1) * 100 + number, e.g. 2617 for "Z17". '
-                'Matches `number` in the streaming sections table (without its 0x10000 flag)'
+                'Matches `number` in the streaming sections table; the game keeps the loaded sections by it (0x72a008)'
             },
         )
-        unk1 = (BytesBlock(length=44), {'is_unknown': True})
+        unk1 = (
+            BytesBlock(length=44),
+            {
+                'description': '8 zero bytes (no reader found), the pointers and amounts of the definitions, instances '
+                'and cull nodes (run time slots), 12 zero bytes (no reader found)'
+            },
+        )
 
 
 class NfsuSceneryInfo(DeclarativeCompoundBlock):
-    block_description = 'Scenery object definition: which mesh to draw'
+    block_description = (
+        'Scenery object definition: which mesh to draw, by level of detail and view. NFSU (Speed1.exe 0x445ec0) draws '
+        'in the main views the first of slots 0..3 with a mesh whose `min_pixel_sizes` is at most the projected size '
+        'of the object (none below the last one), slot 4 in the road reflection, slot 5 in the rear-view mirror and '
+        'the environment map'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         mesh_ids = (
             ArrayBlock(child=IntegerBlock(length=4), length=6),
             {
-                'description': 'Mesh ids (hashes of mesh names, `mesh_id` of mesh header chunks). The first one is '
-                'the main mesh, others are probably levels of detail'
+                'description': 'Mesh ids (hashes of mesh names, `mesh_id` of mesh header chunks), 0 for none: slot 0 '
+                "the full detail mesh, 1..3 lower levels of detail, 4 the road reflection's, 5 the rear-view mirror's "
+                "and environment map's (none: the last of 0..3). SKYDOME and SKYDOME_ENVMAP mark where the sky is"
             },
         )
-        far_clip_sizes = (ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=4), {'is_unknown': True})
-        unk0 = (IntegerBlock(length=4), {'is_unknown': True})
+        min_pixel_sizes = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=6),
+            {
+                'description': 'Per slot, the least projected size in pixels the mesh is drawn at: K x R / max(d - R, '
+                'R), R = `radius` + 4, d the distance of the camera to the instance, K = half the screen width / '
+                'tan(half the field of view) (0x445e10); slot 0 mostly 16. 0 for slots 4 and 5'
+            },
+        )
         model_pointers = (
             ArrayBlock(child=IntegerBlock(length=4), length=6),
-            {'description': 'Filled by the game in runtime', 'is_unknown': True},
+            {'description': _SCENERY_RT + ': the model of each slot', 'is_unknown': True},
         )
-        facade_flags = (BytesBlock(length=6), {'is_unknown': True})
-        unk1 = (IntegerBlock(length=2), {'is_unknown': True})
-        radius = (DecimalBlock(length=4), {'description': 'Bounding sphere radius'})
+        facade_flags = (
+            BytesBlock(length=6),
+            {'description': 'No reader found; byte 0 is 1 for 8 definitions (mannequins), else 0', 'is_unknown': True},
+        )
+        unk1 = (IntegerBlock(length=2), {'description': '0 in every file, no reader found', 'is_unknown': True})
+        radius = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Bounding sphere radius around the mesh origin (meshes in world coordinates: around the '
+                'world origin), for the level of detail'
+            },
+        )
 
 
 class NfsuSceneryInfos(ChunkBlock):
@@ -83,21 +126,49 @@ class NfsuSceneryInfos(ChunkBlock):
         )
 
 
+# what NFSU does with an instance of these `exclude_flags` (Speed1.exe 0x445ec0 tests view mask & (flags ^ 0x60))
+NFSU_INSTANCE_FLAGS = [
+    (0x01, 'hidden in split screen'),
+    (0x02, 'hidden in the main views (drawn in the road reflection only)'),
+    (0x04, 'hidden in reverse races'),
+    (0x08, 'hidden in forward races'),
+    (0x10, 'hidden (a smackable object stands in for it, set at run time)'),
+    (0x20, 'drawn in the rear-view mirror and the environment map'),
+    (0x40, 'drawn in the road reflection'),
+    (0x100, 'raised by 2 in the environment map'),
+    (0x200, 'no matrix: the mesh is in world coordinates'),
+    (0x400, 'mirrored in reverse races'),
+]
+
+
 class NfsuSceneryInstance(DeclarativeCompoundBlock):
     block_description = 'Placed scenery object'
 
     class Fields(DeclarativeCompoundBlock.Fields):
         bounding_box_min = (
             Point3D(child=IntegerBlock(length=2, is_signed=True)),
-            {'description': 'Minimum corner of the bounding box in world coordinates'},
+            {
+                'description': "Minimum corner of the bounding box in world coordinates (the placed mesh's, rounded "
+                'outward): the view test of an instance of a partly visible cull node (Speed1.exe 0x40db20)'
+            },
         )
         bounding_box_max = (
             Point3D(child=IntegerBlock(length=2, is_signed=True)),
             {'description': 'Maximum corner of the bounding box in world coordinates'},
         )
         info_index = (IntegerBlock(length=2), {'description': 'Index of the object definition in this scenery'})
-        exclude_flags = (IntegerBlock(length=2), {'is_unknown': True})
-        position = (Point3D(child=DecimalBlock(length=4)), {'description': 'Position in world coordinates'})
+        exclude_flags = (
+            IntegerBlock(length=2),
+            {
+                'description': 'Flags: '
+                + ', '.join(f'0x{bit:x} {meaning}' for bit, meaning in NFSU_INSTANCE_FLAGS)
+                + ' (Speed1.exe 0x445ec0, 0x4462a0, smackables 0x5962e0)'
+            },
+        )
+        position = (
+            Point3D(child=DecimalBlock(length=4)),
+            {'description': 'Position in world coordinates, the centre of the level of detail size'},
+        )
         rotation = (
             ArrayBlock(child=FixedPointBlock(length=2, fraction_bits=13, is_signed=True), length=9),
             {
@@ -105,7 +176,10 @@ class NfsuSceneryInstance(DeclarativeCompoundBlock):
                 'v.x * row0 + v.y * row1 + v.z * row2 + position'
             },
         )
-        padding = (IntegerBlock(length=2), {'is_unknown': True})
+        padding = (
+            IntegerBlock(length=2),
+            {'description': _SCENERY_RT + ': render flags of the frame (0x200: in the headlights)'},
+        )
 
 
 class NfsuSceneryInstances(ChunkBlock):
@@ -121,17 +195,35 @@ class NfsuSceneryInstances(ChunkBlock):
         )
 
 
+def nfsu_section_name(number: int) -> str:
+    """Name of an NFSU streaming section by its number (letter index, A = 1, * 100 + number): 2617 -> Z17"""
+    letter = number // 100
+    return f'{chr(ord("A") + letter - 1) if 1 <= letter <= 26 else "?"}{number % 100}'
+
+
 class NfsuScenery(ChunkBlock):
     block_description = (
-        'Scenery of a section: object definitions referencing meshes by id, and their placements in the world'
+        'Scenery of a section: object definitions referencing meshes by id, their placements in the world and a cull '
+        'tree of them (Speed1.exe 0x4457c0)'
     )
 
     CHUNK_ID = 0x80034100
 
+    def peek_label(self, ctx):
+        # the section of the header (`NfsuScenerySectionHeader`, aligned to 16 bytes: its number after 12 bytes)
+        header = peek_sub_chunk_bytes(ctx, [0x00034101], 12, 4, alignment=0x10)
+        return nfsu_section_name(int.from_bytes(header, 'little')) if header and len(header) == 4 else None
+
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field(
-            [NfsuScenerySectionHeader(), NfsuSceneryInfos(), NfsuSceneryInstances(), ZeroChunk()],
-            'Header, definitions, instances and an unknown chunk 0x00034104',
+            [
+                NfsuScenerySectionHeader(),
+                NfsuSceneryInfos(),
+                NfsuSceneryInstances(),
+                SceneryTreeNodes(),
+                ZeroChunk(),
+            ],
+            'Header, instances, definitions and the cull tree (in this order in every file)',
         )
 
 
@@ -341,24 +433,51 @@ class NfsmwScenery(ChunkBlock):
 
 
 class NfsuStreamingSection(DeclarativeCompoundBlock):
-    block_description = 'Location of a streamed section in the STREAM*.BUN file'
+    block_description = (
+        "Location of a streamed section in the STREAM*.BUN file. NFSU's streamer (Speed1.exe 0x4442a0..0x445450) "
+        'uses the record in place'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         name = (UTF8Block(length=8), {'description': 'Section name, e.g. "A37"'})
         number = (
             IntegerBlock(length=4),
-            {'description': 'Section number: letter index (A = 1) * 100 + number. Some have flag 0x10000 set'},
+            {
+                'description': 'Section number (low 16 bits: letter index (A = 1) * 100 + number); byte 2 the preload '
+                "flag (0x10000: loaded while the race loads, 0x444b50: the race's route and texture sections), "
+                'byte 3 a run time slot (wanted)'
+            },
         )
-        unk0 = (IntegerBlock(length=4), {'is_unknown': True})
-        unk1 = (IntegerBlock(length=4), {'is_unknown': True})
-        offset = (IntegerBlock(length=4), {'description': 'Offset of the section in the stream file'})
-        size = (IntegerBlock(length=4), {'description': 'Size of the section in the stream file'})
+        unk0 = (
+            IntegerBlock(length=4),
+            {'description': 'Run time slot, 0 in the files: the state (1 memory, 2 reading, 3 loaded)'},
+        )
+        unk1 = (
+            IntegerBlock(length=4),
+            {
+                'description': 'File of the section: 1 TRACKS\\STREAM<location>.BUN, 2 TRACKS\\STREAM<location>_<race>.BUN '
+                '(section Y0), 0 the placeholder "--" (never loaded)'
+            },
+        )
+        offset = (IntegerBlock(length=4), {'description': 'Offset of the section in the stream file (0x800-aligned)'})
+        size = (IntegerBlock(length=4), {'description': 'Size of the section in the stream file, read at once'})
         size2 = (
             IntegerBlock(length=4),
-            {'description': 'Equals to `size` unless the section has textures, then a bit smaller', 'is_unknown': True},
+            {
+                'description': 'Size the section keeps in memory: `size` without the pixel data of its texture packs, '
+                'which the game loads into the textures and frees (0x447d90)'
+            },
         )
-        hash = (IntegerBlock(length=4), {'is_unknown': True})
-        unk2 = (BytesBlock(length=20), {'is_unknown': True})
+        hash = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Byte sum of the section (scenery sections: without the lengths of their padding chunks); no reader found'
+            },
+        )
+        unk2 = (
+            BytesBlock(length=20),
+            {'description': 'Run time slots, 0 in the files: when it was last wanted, its read and memory'},
+        )
 
 
 class NfsuStreamingSections(ChunkBlock):
@@ -636,8 +755,9 @@ class NfsuRoads(RecordsChunk):
 
 NFSU_BUNDLE_CHUNK_BLOCKS = [
     ZeroChunk(),
-    NfsuBinGeometry(whole_file=False),
+    NfsuSolidPack(),
     NfsuTexturePack(),
+    TextureAnimPack(),
     NfsmwScenery(),
     Nfsu2Scenery(),
     NfsuScenery(),
@@ -651,6 +771,19 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
 ]
 
 
+def label_stream_sections(chunks: list):
+    """Names the unloaded chunks of a stream file (`NfsuChunkBundle` with sceneries: TRACKS/STREAML1R*.BUN) after the
+    section they belong to: a section is its scenery chunk (named by `NfsuScenery.peek_label`) and the chunks up to the
+    next one (its geometry pack, its texture pack)"""
+    section = None
+    for chunk in chunks:
+        slot = unloaded_slot(chunk['data'])
+        if isinstance(chunk['data'], dict) and chunk['data'].get('chunk_id') == 0x80034100:
+            section = slot.label if slot is not None else None
+        elif slot is not None and section is not None and slot.label is not None:
+            slot.label = section
+
+
 class NfsuChunkBundle(DeclarativeCompoundBlock):
     block_description = (
         'Chunk bundle (*.BUN, *.BIN, uncompressed *.lzc): a sequence of chunks, each '
@@ -662,6 +795,11 @@ class NfsuChunkBundle(DeclarativeCompoundBlock):
 
     class Fields(DeclarativeCompoundBlock.Fields):
         chunks = chunks_field(NFSU_BUNDLE_CHUNK_BLOCKS, 'Chunks', byte_length=(REMAINING, 'until the end of file'))
+
+    def read(self, ctx, name: str = '', read_bytes_amount=None):
+        data = super().read(ctx, name, read_bytes_amount)
+        label_stream_sections(data['chunks'])
+        return data
 
 
 class NfsuTrackBundle(NfsuChunkBundle):

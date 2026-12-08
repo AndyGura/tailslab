@@ -1,6 +1,6 @@
 ---
 name: blackbox-formats
-description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
+description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground props and scenery objects (geometry packs of `INGAMEB.BUN` and the stream files `STREAML1R*.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
 ---
 
 # Black Box games: NFSU, NFSU2, NFSMW roads, NFS Hot Pursuit 2 PlayStation 2
@@ -12,6 +12,48 @@ description: "Use when working on Black Box files (`resources/blackbox/`): NFS U
 
 Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-export` (the minimap, vertex colours),
 `nfs6-pc-formats` (the PC Hot Pursuit 2).
+
+## NFS Underground props and scenery objects (`Global/INGAMEB.BUN`, `Tracks/STREAML1R*.BUN`, Speed1.exe)
+
+- The field meanings of the geometry packs, texture packs, scenery and streaming table come from `Speed1.exe` v1.4
+  (nfs-web `decomp/nfsu/Speed1.exe.gzf`: `Solid_*`, `SolidMesh_*`, `SolidList_*`, `Texture_*`, `TextureBucket*`,
+  `Scenery_*`, `Effects_Load`...; probes and ops in `decomp/nfsu/port-work/`). The loaders use most chunks in place:
+  their run-time slots (list links, pointers, counts) are the zero fields described "run time slot".
+- Files: a file starting with a geometry pack 0x80134000 is a car `GEOMETRY.BIN` (`NfsuBinGeometry`) when nothing but
+  padding and 0x80034020 follows the pack, else a chunk bundle (`_is_nfsu_bundle_of_geometry` in the loader: INGAMEB.BUN,
+  NFSU2 `InGameCommon.bun`). A stream file is an `NfsuChunkBundle` of sections, each its scenery chunk and the chunks up
+  to the next one (geometry pack, texture pack, animated textures): `label_stream_sections` names them all by the
+  section (`NfsuScenery.peek_label`, `nfsu_section_name`: number 2617 = "Z17"). A geometry pack in a bundle is an
+  `NfsuSolidPack`, its meshes (`NfsuMeshDescriptorChunk`, Black Box "solids") named by their header
+  (`nfsu_mesh_header_name`: NFSU, NFSU2 and NFSMW layouts).
+- Drawing: D3DX effects `fx/*.efx` (HLSL XOR 0xAA) picked by the mesh info flags (`nfsu_mesh_effect`: 0x1 worldbone,
+  0x40 worldreflect, 0x80 car, else world), each with its vertex layout (24 / 60 / 36 bytes). world: texel x vertex
+  colour x 2, alpha too, saturated; worldreflect: plus the scene mirrored about the road x vertex alpha x texel alpha,
+  alpha 1; worldbone and car ignore the vertex colour (spherical harmonics, run-time coefficients); every effect draws
+  both sides. Per texture (`NfsuTextureInfo`): `alpha_usage_type` 1 alpha test (> 0xAA), `alpha_blend_type` 0 opaque, 2
+  added, else alpha blended, no depth writes when blended; `rendering_order` buckets, `apply_alpha_sorting` after all
+  others; scrolling (`scroll_type`, world effects only) and animated textures (0xB0300100, `TextureAnimPack` of
+  `resources/blackbox/bitmaps/texture_anims.py`, shared with NFS HP2 PS2) move with the world clock. Scenery: per definition 6 mesh slots (0 full detail, 1..3 levels of detail by
+  `min_pixel_sizes`, 4 the road reflection, 5 the mirror / environment map), per instance flags
+  (`NFSU_INSTANCE_FLAGS`: 0x02 drawn only in the road reflection, 0x04 / 0x08 hidden in reverse / forward races,
+  0x200 no matrix), a cull tree (0x34104, `SceneryTreeNodes` of `resources/blackbox/maps/scenery.py`, shared with NFS
+  HP2 PS2).
+- Export of a mesh (`NfsuSolidSerializer`): `nfsu_meshes_export` (also the car pack's: objects
+  "<mesh>__<texture>", vertex colours; here the normals of 36 / 60-byte vertices as OBJ `vn`), textures of the bundle
+  holding it (`nfsu_bundle_textures`: the packs holding them found by `nfsu_bundle_texture_index` from the raw hashes
+  chunks, only those parsed: a 92 MB stream file is not read whole) and the linked `NFSU_PROP_TEXTURE_PACKS`
+  (`GLOBAL/INGAMEB.BUN`, `GLOBAL/GLOBALB`, an optional `TRACKS/TEX<race>TRACK.BIN`; listed while they hold textures the
+  bundle lacks, `linked_texture_pack_applies`), animation frames written to `textures/` too; "model.json" (`objects`:
+  per object `effect`, `alpha_test`, `blend` none / alpha / additive, `scroll`, `animation` {fps, frames};
+  `texture_names` by name hash).
+- GUI: a bundle and its geometry pack open as archives of their chunks (`ChunkBundleBlockUiComponent`), a mesh in
+  `NfsuSolidBlockUiComponent` (`frontend/.../editor/blackbox/nfsu-solid.block-ui/`, the model editor) drawn by
+  `NfsuMeshController` (`nfs-three-lib`: the effects above in the materials' shaders, the reflection and the lighting
+  from the scene's sky, the scrolling and animation by time). Edits (`NfsuSolidSpatialEditable`, a
+  `VertexRecordSpatialEditable`, values of the parsed vertex records): a vertex is a place of the mesh, a move writes
+  its records and the sides of the bounding boxes of the mesh header and of its materials (the extent + 0.01,
+  `moved_bounding_boxes`); normals of the 36 / 60-byte vertices; `NfsuPolygonPropertiesComponent`: the material,
+  texture, effect, light material and flags of the selected triangles, the UVs of one in texels.
 
 ## NFS Underground race paths (`TRACKS/TRACKBnnnn.lzc`, `resources/blackbox/maps/nfsu.py`)
 
@@ -94,7 +136,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `textures.json` (`serialize_texture_settings`, the hook of `NfsuTrackBundleSerializer.serialize` after the export):
   the GS settings of every texture written to `textures/`, keyed by its file name without `.png` (`<name_hash:08x>`):
   `name`, `alpha_blend`, `alpha_fix`, `alpha_test`, `vertex_lit_env`, `repeat`, as car.json's
-  (`nfs6_ps2_texture_settings` in `serializers/bitmaps.py`, shared with the cars).
+  (`nfs6_ps2_texture_settings` in `serializers/bitmaps.py`, shared with the cars), and for an animated texture
+  `animation` (`fps`, `frames`: the file names from it on, the frames no mesh draws written too; `world.animations`).
   Race objects: scenery instances with flags 0x4 / 0x8 are drawn in forward / backward races only (DrawAScenery
   0x14fe18: the tracks' barriers `XS_TRACK_BARRIER*`, start lines `TRACK<nn>_STARTLINE_FORW` / `_BACK`). They are in
   neither the map nor the chunks (`NfsuWorld.race_direction_flags`, `scenery_parts`' `race_direction`) but in the
@@ -113,8 +156,25 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `roads` (`nfs6_ps2_roads`: branches, their open ends joined to the nearest of their `near_points` on another path);
   `Nfs6Ps2TrackBundleSerializer.track_paths`, written by NFSU's `_serialize_route`. GUI:
   `NFS6_PS2_TRACK_ADAPTER` (NFSU's `loadTrackRouteLayout`; a bundled-textures adapter with `hasSkybox` takes `spherical.png` from the
-  chunk export, `loadBundledSky`). The viewer shows the race objects of one direction (skill
-  `track-viewer-and-3d-export`).
+  chunk export, `loadBundledSky`; `textureAnimations` from `textures.json`). The viewer shows the race objects of one
+  direction and animates the textures (skill `track-viewer-and-3d-export`); under it the bundle's chunks as a chunk
+  list (as NFSU's race bundles): the mesh packs `eLabScenery0` .. `eLabScenery99` (their meshes in the model editor),
+  the sceneries named `Section <n>` (`Nfs6Ps2Scenery.peek_label`).
+- Sceneries (SLUS_203.62 LoaderScenery 0x14ecd0, ScenerySectionHeader::DrawAScenery 0x14fe18, the cull functions;
+  `probe_scenery.py` and plates in nfs-web `decomp/nfs6_ps2/port-work/formats/`): the header is the section's run time
+  record (section number, most below 100; outside every visible zone (chunk 0x34106, not decoded) the sections below 100 are drawn,
+  in a zone the sections 90..99 and the zone's list); a definition (`Nfs6Ps2SceneryInfo`, 40 bytes) has 3 levels of
+  detail (mesh ids, `min_pixel_sizes` against K x R / (d - R), R = radius + 4: the first slot whose size is reached
+  and has a mesh), `facades` (slot drawn turned about z towards the camera instead of the instance rotation:
+  XT_FLOWERINGTREEA_*, COH_BOAT*); the cull tree 0x34104 is NFSU's (`SceneryTreeNodes`: every instance reached once,
+  checked on all 4324 sceneries). The track export draws slot 0 with the instance rotation (no level of detail, no
+  facade turning).
+- Animated textures (0xB0300100, `TextureAnimPack`, NFSU's layout; LoaderTexturePack 0x100820,
+  UpdateTextureAnimations 0x1abd80): GLOBAL/INGAMEB (BULB, TRACK_BARRIER_NEON; SMOKE at 0 fps: never animated) and
+  every `TEX<track>LOCATION.BIN` (water, creek beds, tunnel lights, barrier flashes, traffic lights, HELI_ROTOR); the
+  other texture files carry an empty one. Frame = trunc(fps x frames of a 60 Hz counter / 60) % frames, frame j's
+  texture shows frame (j + that)'s; `texture_anim_pack_frames` (`serializers/bitmaps.py`, 0 fps left out) gives
+  each frame texture the frames from it on, `nfs6_ps2_texture_animations` those of several bundles.
 - Cars: `CARS/<car>/GEOMETRY.LZC` (`Nfs6Ps2CarGeometry`, a bundle starting with chunk 0x34013:
   `is_nfs6_ps2_car_bundle`; 44 models, folder names from the car types table) holds the meshes only. The car types
   table is chunk 0x34600 of `GLOBAL/GLOBALB.LZC` (`Nfs6Ps2CarTypeInfos`, 0x560 bytes per car type, wheels at +0x120:
@@ -151,7 +211,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   GLOBAL/CHARACTERSA.BIN (both under `UNKNOWN/` here). Every mesh is at its own origin (the mesh headers' transforms
   too, but for a few), placed by the game where it draws it. `Nfs6Ps2ModelBundleSerializer`: every mesh of the mesh
   packs as stored (Z up), objects `<mesh>__<material>[__<n>]`, `model.json` (the info JSON of
-  `Nfs6Ps2CarMeshController`: no wheels, lights or paints). Textures: the bundle's own texture packs, then
+  `Nfs6Ps2CarMeshController`: no wheels, lights or paints; an animated texture's `textures` entry has `animation`,
+  `Nfs6Ps2ModelExport`: the frames of the bundle's and the linked packs' `TextureAnimPack`s, the controller shows
+  them by the time: the neon barriers, bulbs, TRACK_HELICOPTER's rotor). Textures: the bundle's own texture packs, then
   `NFS6_PS2_MODEL_TEXTURE_PACKS` (GLOBALB, GLOBAL/DRIVTEX.BIN (the drivers), CARS/TEXTURES.BIN (the dashboards), the
   race location's `TRACKS/TEX<track>LOCATION.BIN` (BUSHSHAKE's BRANCH01 / ST_LEAVES6T: the packs of locations 1 and
   6, location 4's BRANCH01 only), an optional linked file: none read without a pick), each listed while the file it

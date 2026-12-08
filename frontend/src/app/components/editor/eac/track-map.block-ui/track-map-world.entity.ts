@@ -27,6 +27,7 @@ import { ThreeDisplayObjectComponent, ThreeGgWorld } from '@gg-web-engine/three'
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
+import { TextureAnimation, TextureAnimationFrames } from '../../../../../nfs-three-lib/texture-animation';
 import { TrackMapAdapter } from './track-map-adapters';
 import { meshTextureName, TrackProp, TrackPropsAssets, TrackPropsController } from './track-props-controller';
 
@@ -143,6 +144,10 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
   private readonly raceObjectEntities = new Map<string, TrackEntity>();
   // A chunk was loaded, reloaded or unloaded
   readonly chunksChanged$ = new Subject<MapGraphNodeType>();
+  // The animated terrain textures (`TrackMapAdapter.textureAnimations`) and their frames, made once the texture is
+  // loaded
+  private textureAnimations: { [matId: string]: TextureAnimation } = {};
+  private readonly animationFrames: { [matId: string]: TextureAnimationFrames } = {};
 
   constructor(
     public override readonly mapGraph: MapGraph,
@@ -193,6 +198,32 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
     });
     for (const scene of this.raceObjects) {
       this.loadRaceObjects(scene).catch(err => console.warn(`Could not load ${scene.path}`, err));
+    }
+    this.adapter
+      .textureAnimations?.(this.serializedFiles)
+      .then(animations => (this.textureAnimations = animations))
+      .catch(err => console.warn('Could not load the texture animations', err));
+    this.tick$.pipe(takeUntil(this._onRemoved$)).subscribe(([elapsed]) => this.animateTextures(elapsed / 1000));
+  }
+
+  // The frame of every animated terrain texture at `time` seconds, on its materials
+  private animateTextures(time: number) {
+    for (const [matId, animation] of Object.entries(this.textureAnimations)) {
+      const material = this.terrainMaterials[matId];
+      if (!material?.map) {
+        continue;
+      }
+      const frames = (this.animationFrames[matId] ||= new TextureAnimationFrames(material.map, animation, name =>
+        this.textureLoader.loadAsync(`${this.textureArchivePath}/${name}.png`),
+      ));
+      const frame = frames.at(time);
+      if (frame) {
+        for (const m of [material, this.shadedTerrainMaterials[matId]]) {
+          if (m) {
+            m.map = frame;
+          }
+        }
+      }
     }
   }
 

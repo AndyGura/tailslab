@@ -1,6 +1,6 @@
 import math
 
-from library.lazy import unloaded_hint, unloaded_items, unloaded_label
+from library.lazy import part_label, unloaded_hint, unloaded_items, unloaded_label
 
 # marks an unloaded lazy part in data rendered for the frontend: the dict holds only the seeded values, the frontend
 # asks `load_lazy_part` for the rest when it needs it
@@ -46,6 +46,8 @@ def revert_bytes(data):
 
 
 def serialize_exceptions(data):
+    """Data with its exceptions as {error_class, error_text}, for the GUI: a loaded lazy part keeps its name
+    (`LAZY_LABEL`, the part's `Slot.label`), so the GUI names it as before it was loaded"""
     if isinstance(data, Exception):
         return {
             'error_class': data.__class__.__name__,
@@ -55,7 +57,11 @@ def serialize_exceptions(data):
         if unloaded_items(data) is not None:
             # an unloaded part holds no exceptions (they come from parsing); kept as is, `convert_bytes` marks it
             return data
-        return {key: serialize_exceptions(value) for key, value in data.items()}
+        rendered = {key: serialize_exceptions(value) for key, value in data.items()}
+        label = part_label(data)
+        if label:
+            rendered[LAZY_LABEL] = label
+        return rendered
     elif isinstance(data, list):
         return [serialize_exceptions(item) for item in data]
     else:

@@ -1,6 +1,6 @@
 from copy import deepcopy
 from io import BytesIO
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 from PIL import Image
@@ -550,6 +550,27 @@ def nfsu_texture_to_image(info: dict, d3d_format: int, data: bytes, indexed: boo
             return ImageSerializer.indexed_image(indices.tolist(), width, height, colors)
         return Image.frombytes('RGBA', (width, height), palette[indices].tobytes())
     raise NotImplementedError(f'Unsupported NFSU texture format {d3d_format}')
+
+
+def texture_anim_pack_frames(data: dict) -> Dict[int, Tuple[int, List[int]]]:
+    """The animations of a Black Box animated textures chunk (`TextureAnimPack` data, NFSU and NFS HP2 PS2): name hash of
+    each frame's texture -> (frames per second, the frames' name hashes in the order the game shows them to a mesh
+    drawing that texture: from it on, UpdateTextureAnimations SLUS_203.62 0x1abd80, Speed1.exe 0x545ea0). Animations
+    of 0 frames per second (always frame 0) are left out"""
+    records = find_chunk(data['sub_chunks'], 0x30300102)
+    frames = find_chunk(data['sub_chunks'], 0x30300103)
+    animations = {}
+    if not records or not frames:
+        return animations
+    start = 0
+    for record in records['animations']:
+        hashes = [x['texture_hash'] for x in frames['frames'][start : start + record['num_frames']]]
+        start += record['num_frames']
+        if record['frames_per_second'] <= 0:
+            continue
+        for j, texture_hash in enumerate(hashes):
+            animations.setdefault(texture_hash, (record['frames_per_second'], hashes[j:] + hashes[:j]))
+    return animations
 
 
 def nfs6_ps2_texture_pack_textures(tpk_data: dict) -> List[tuple]:

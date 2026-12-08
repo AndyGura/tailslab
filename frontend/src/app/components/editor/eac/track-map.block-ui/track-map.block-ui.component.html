@@ -110,6 +110,13 @@
     [resourceData]="resourceData"
     [hideBlockActions]="true"
     [fieldWhitelist]="adapter?.commonFields!"></app-compound-block-ui>
+} @else if (isChunkBundle) {
+  <app-chunk-bundle-block-ui
+    [resourceId]="resourceId"
+    [resourceName]="resourceName"
+    [resourceSchema]="resourceSchema"
+    [resourceData]="resourceData"
+    [hideBlockActions]="true"></app-chunk-bundle-block-ui>
 } @else {
   <app-compound-block-ui
     [resourceId]="resourceId"

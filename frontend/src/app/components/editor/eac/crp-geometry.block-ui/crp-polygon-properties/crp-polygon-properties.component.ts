@@ -1,6 +1,5 @@
 import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { ChangeEntry } from '../../../../../services/changes.service';
 import {
   PolygonPropertiesBase,
   PolygonUv,
@@ -10,8 +9,6 @@ import { PolygonPropertiesPanelComponent } from '../../../common/model-editor/po
 
 // decimals of the texture coordinates in texels: CRP holds 0..1 floats
 const UV_DECIMALS = 2;
-
-const roundUv = (texels: number): number => Math.round(texels * 10 ** UV_DECIMALS) / 10 ** UV_DECIMALS;
 
 // `articles/<article>/parts/<part>/data` of a triangle handle's `data_path`
 const articleOf = (path: string): number => +path.split('/')[1];
@@ -56,20 +53,7 @@ export class CrpPolygonPropertiesComponent extends PolygonPropertiesBase {
 
   // corner `corner` of the one selected triangle at texel (u, v): the coordinate which changed
   setUv(corner: number, u: number, v: number) {
-    const shown = this.uvs[corner];
-    const item = this.cornerUvs?.[corner];
-    if (!shown || !item || !this.texture) {
-      return;
-    }
-    const value = this.uvValue(item.path!);
-    const changes: ChangeEntry[] = [];
-    if (u !== shown.u) {
-      changes.push(this.set(`${item.path}/u`, value.u, u / this.texture.width));
-    }
-    if (v !== shown.v) {
-      changes.push(this.set(`${item.path}/v`, value.v, v / this.texture.height));
-    }
-    this.apply(changes);
+    this.setTexelUv(corner, this.uvs, u, v, this.texture);
   }
 
   protected override refresh() {
@@ -91,23 +75,7 @@ export class CrpPolygonPropertiesComponent extends PolygonPropertiesBase {
     const single = this.single?.data;
     const name = single ? this.materialTextures[single.data.material_index] : undefined;
     this.texture = name && this.texturesPath ? this.textureImage(`${this.texturesPath}/${name}.png`) : null;
-    const corners = this.cornerUvs;
-    this.uvs =
-      this.texture && corners
-        ? corners.map(item => {
-            const value = item ? this.uvValue(item.path!) : { u: 0, v: 0 };
-            return {
-              u: roundUv(value.u * this.texture!.width),
-              v: roundUv(value.v * this.texture!.height),
-              editable: !!item,
-              shared: !!item?.shared,
-            };
-          })
-        : [];
-  }
-
-  private uvValue(path: string): { u: number; v: number } {
-    return path.split('/').reduce((d, key) => d?.[key], this.data) ?? { u: 0, v: 0 };
+    this.uvs = this.texelUvs(this.texture, UV_DECIMALS);
   }
 
   // the triangles of a `pr` part: the parts of cars and front-end models are triangle lists (3 positions each)

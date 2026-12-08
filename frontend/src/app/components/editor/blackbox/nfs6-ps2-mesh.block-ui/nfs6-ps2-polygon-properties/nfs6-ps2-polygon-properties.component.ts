@@ -71,7 +71,7 @@ export class Nfs6Ps2PolygonPropertiesComponent extends PolygonPropertiesBase {
 
   // corner `corner` of the one selected triangle at texel (u, v): its vertex record's two floats, one change
   setUv(corner: number, u: number, v: number) {
-    this.setBytesUv(corner, this.uvs, u, v, this.texture);
+    this.setTexelUv(corner, this.uvs, u, v, this.texture);
   }
 
   protected override refresh() {

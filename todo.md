@@ -54,7 +54,10 @@ How to work on an item:
     texture packs it needs as linked files) — `./test.sh nfs6_ps2 prop`. Edit modes on `VertexRecordSpatialEditable`
     (shared with the EAGL models): `BytesAt` changes of the VIF data, the bounding boxes moved with the vertices
 - [ ] `NfsuBinGeometryBlockUiComponent` (`blackbox/nfsu-bin-geometry.block-ui`)
-  - [ ] NFSU: geometry pack `Global/INGAMEB.BUN` — `./test.sh nfsu prop`
+  - [x] NFSU: `Global/INGAMEB.BUN` and the stream files `Tracks/STREAML1R*.BUN` — `./test.sh nfsu prop`. Not this
+    component: the bundles and their geometry packs open as lists (`ChunkBundleBlockUiComponent`, stream sections named
+    Z17...), a mesh in `NfsuSolidBlockUiComponent` with the game's effects (`NfsuMeshController`), edit modes on
+    `VertexRecordSpatialEditable`. Fields filled from Speed1.exe (nfs-web `decomp/nfsu`)
   - [ ] NFSU2: geometry pack `GLOBAL/InGameCommon.bun` — `./test.sh nfsu2 prop`
   - [ ] NFSMW: geometry chunk of the chunk bundle `GLOBAL/InGameA.bun` — `./test.sh nfsmw prop`
 
@@ -102,8 +105,14 @@ How to work on an item:
   - [ ] NFS3: `GameData/Tracks/TRK<nnn>/TR<nn>.FRD` — `./test.sh nfs3 track`
   - [ ] NFS4: `Data/Tracks/<track>/Tr.frd` — `./test.sh nfs4 track`
   - [ ] NFS HP2 PC: AI routes `tracks/<track>/level<nn>/aipaths.dat` — `./test.sh nfs6 track`
-  - [ ] NFS HP2 PS2: `ZZDATA/TRACKS/TRACKB<nn>.BUN` / `.LZC` — `./test.sh nfs6_ps2 track`
-  - [ ] NFSU: `Tracks/TRACKB<nnnn>.lzc` — `./test.sh nfsu track`
+  - [ ] NFS HP2 PS2: `ZZDATA/TRACKS/TRACKB<nn>.BUN` / `.LZC` — `./test.sh nfs6_ps2 track`. The export draws slot 0
+    of every definition with the instance rotation: the game picks a level of detail per instance
+    (`Nfs6Ps2SceneryInfo.min_pixel_sizes`) and turns the facades (flowering trees, boats) towards the camera; the visible
+    zones chunk 0x34106 (which sections are drawn where) is not decoded. The viewer draws the textures without the GS
+    settings of `textures.json` (blending, alpha test 0x30), only their animations
+  - [ ] NFSU: `Tracks/TRACKB<nnnn>.lzc` — `./test.sh nfsu track`. The export draws every scenery instance: the game
+    hides instance flag 0x02 in the main views (copies for the road reflection), 0x04 / 0x08 in reverse / forward
+    races, and picks a level of detail per instance (`NFSU_INSTANCE_FLAGS`, `NfsuSceneryInfo.min_pixel_sizes`)
   - [ ] NFSU2: `TRACKS/L4R<x>.BUN` — `./test.sh nfsu2 track`
   - [ ] NFSMW: `TRACKS/L2RA.BUN` — `./test.sh nfsmw track`
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`, renders the track in `TrackMapBlockUiComponent`)

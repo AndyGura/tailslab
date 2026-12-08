@@ -69,7 +69,7 @@ NFSU2_CAR_DIR = 'test/samples/claude_tmp/nfsu2/CARS/SUPRA'
 
 
 class TestNfsuChunkNames(unittest.TestCase):
-    def test_geometry_and_texture_packs_should_be_named_before_they_are_loaded(self):
+    def test_chunks_of_a_stream_section_should_be_named_after_it_before_they_are_loaded(self):
         from library.loader import clear_file_cache
         from serializers.misc.json_utils import convert_bytes
 
@@ -77,10 +77,13 @@ class TestNfsuChunkNames(unittest.TestCase):
         try:
             (_, _, data) = require_file('test/samples/NFSU_B36.BUN', lazy=True)
             labels = [c['data'].get('__label__') for c in convert_bytes(data)['chunks']]
+            # the meshes of the geometry pack: their names in their headers
+            mesh_labels = [convert_bytes(c['data']).get('__label__') for c in data['chunks'][3]['data']['chunks']]
         finally:
             clear_file_cache('test/samples/NFSU_B36.BUN')
-        # the file of the geometry pack's path in its file info, the texture pack's name in its header
-        self.assertEqual([x for x in labels if x], ['eLabSceneryB', 'TRACK'])
+        # the scenery's section number 236, then the geometry pack and texture pack of the section
+        self.assertEqual([x for x in labels if x], ['B36', 'B36', 'B36'])
+        self.assertEqual([x for x in mesh_labels if x][:2], ['XB_CT_2STORYB_2B_00', 'XO_GARBAGEBINA_1B_00_DEINST'])
 
 
 @unittest.skipUnless(os.path.exists(f'{NFSU2_CAR_DIR}/GEOMETRY.BIN'), f'needs NFSU2 car samples in {NFSU2_CAR_DIR}')
@@ -158,3 +161,95 @@ class TestNfsmwCarGeometry(unittest.TestCase):
         self.assertEqual(missing, {bin_hash('BMWM3GTR_SKIN1')})
         light = nfsmw_car_runtime_texture(bin_hash('BRAKELIGHT_LEFT'), 'BMWM3GTR_KIT00_LEFT_BRAKELIGHT_A', textures)
         self.assertEqual(light, bin_hash('BMWM3GTR_KIT00_BRAKELIGHT_OFF'))
+
+
+NFSU_SECTION = 'test/samples/NFSU_B36.BUN'
+# the 4th mesh of the section's geometry pack: two materials, the first drawn with ARC_BUILD_135 of the section's texture
+# pack
+NFSU_SOLID = 'chunks/3/data/chunks/5/data'
+
+
+class TestNfsuSolids(unittest.TestCase):
+    """A mesh descriptor of a stream section (`NfsuMeshDescriptorChunk`): its export and the model editor's edits"""
+
+    def setUp(self):
+        from library.utils.id import join_id, path_to_name
+        from resources.blackbox.geometries.nfsu import NfsuMeshDescriptorChunk
+        from resources.blackbox.maps.nfsu import NfsuChunkBundle
+
+        self.id = join_id(path_to_name(NFSU_SECTION), NFSU_SOLID)
+        # a copy of its own: the edits change it, not the cached file other tests read
+        self.bundle_block = NfsuChunkBundle()
+        with open(NFSU_SECTION, 'rb') as f:
+            self.bundle = self.bundle_block.unpack_from_bytes(f.read())
+        self.block = NfsuMeshDescriptorChunk()
+        self.data = self.bundle['chunks'][3]['data']['chunks'][5]['data']
+
+    def test_should_export_with_the_textures_of_its_bundle_and_its_shading(self):
+        import json
+        import tempfile
+
+        from serializers import NfsuSolidSerializer
+
+        serializer = NfsuSolidSerializer()
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as out:
+            paths = serializer.serialize(self.data, out, id=self.id, block=self.block)
+            self.assertTrue(os.path.exists(os.path.join(out, 'textures', 'ARC_BUILD_135.png')))
+            with open(next(p for p in paths if p.endswith('model.json'))) as f:
+                model = json.load(f)
+        # world effect, the texture's alpha_usage_type 0 and alpha_blend_type 0
+        name = next(x for x in model['objects'] if x.endswith('__ARC_BUILD_135'))
+        self.assertEqual(model['objects'][name], {'effect': 'world', 'alpha_test': False, 'blend': 'none'})
+        self.assertEqual(model['texture_names'], {str(bin_hash('ARC_BUILD_135')): 'ARC_BUILD_135'})
+
+    def test_move_should_write_every_record_and_the_bounding_boxes(self):
+        from library.spatial_edit import apply_spatial_moves
+
+        layout = self.block._layout(self.data)
+        handles = self.block.spatial_handles(self.data, 'vertex')
+        top = max(handles, key=lambda h: h['position'][2])
+        records = layout.records(int(top['id']))
+        header = data_at(self.data, layout.header_path)
+        box = dict(header['bounding_box_max']['vector'])
+        target = [top['position'][0], top['position'][1], top['position'][2] + 0.5]
+        changes, back = apply_spatial_moves(
+            'solid', self.block, self.data, 'vertex', [{'id': top['id'], 'position': target}]
+        )
+        self.assertEqual(back[0]['position'], target)
+        vertices = data_at(self.data, layout.vertices_path)
+        self.assertEqual({tuple(vertices[r]['position'].values()) for r in records}, {tuple(target)})
+        # the tops of the mesh's box and of the boxes of its materials move with it, nothing else of them
+        self.assertAlmostEqual(header['bounding_box_max']['vector']['z'], box['z'] + 0.5, places=5)
+        self.assertEqual(header['bounding_box_max']['vector']['x'], box['x'])
+        ids = sorted(c['id'] for c in changes if c['op'] == 'set' and 'bounding_box' in c['id'])
+        self.assertIn('solid__sub_chunks/0/data/bounding_box_max/vector/z', ids)
+        self.assertTrue(any('/materials/' in x for x in ids))
+        # written and read back byte for byte as the block writes it
+        self.assertEqual(self.bundle_block.unpack_from_bytes(self.bundle_block.pack(self.bundle)), self.bundle)
+
+    def test_triangles_should_have_their_records_texture_coordinates_and_material(self):
+        layout = self.block._layout(self.data)
+        vertices = data_at(self.data, layout.vertices_path)
+        for index, polygon in enumerate(layout.polygons):
+            if polygon is None:
+                continue
+            uvs = self.block.mesh_polygon_uvs(self.data, index)
+            self.assertEqual(
+                [(uv['u'], uv['v']) for uv in uvs], [(vertices[r]['u'], vertices[r]['v']) for r in polygon[3]]
+            )
+            properties = self.block.mesh_polygon_properties(self.data, index)
+            self.assertEqual(properties['effect'], 'world')
+            self.assertIn(properties['texture_hash'], layout.textures)
+        first = self.block.mesh_polygon_properties(self.data, 0)
+        self.assertEqual((first['material'], first['texture_hash']), (0, bin_hash('ARC_BUILD_135')))
+        # world meshes (24-byte vertices) have no normals
+        self.assertTrue(all(h.get('normal') is None for h in self.block.spatial_handles(self.data, 'vertex')))
+
+
+def data_at(data, path):
+    from library.spatial_edit import data_at_path
+
+    return data_at_path(data, path)
