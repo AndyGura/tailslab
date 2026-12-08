@@ -1386,7 +1386,7 @@ class TestFce3GeometrySerializer(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp_dir)
 
-    def _serialize_car_viv(self, build_data=None, fce_name='car.fce', textures=None):
+    def _serialize_car_viv(self, build_data=None, fce_name='car.fce', textures=None, folder=''):
         from io import BytesIO
 
         from library import require_resource
@@ -1412,7 +1412,8 @@ class TestFce3GeometrySerializer(unittest.TestCase):
             }
             for alias, item_bytes in [(fce_name, fce_block.pack(fce_data))] + tga_items
         ]
-        viv_path = os.path.join(self.tmp_dir, 'car.viv')
+        viv_path = os.path.join(self.tmp_dir, folder, 'car.viv')
+        os.makedirs(os.path.dirname(viv_path), exist_ok=True)
         with open(viv_path, 'wb') as f:
             f.write(bigf.pack(bigf_data))
         clear_file_cache(viv_path)
@@ -1438,9 +1439,9 @@ class TestFce3GeometrySerializer(unittest.TestCase):
         self.assertIn('map_Kd assets/car00.png', mtl)
         self.assertIn('newmtl car00_translucent', mtl)
         self.assertIn('alpha_mode blend', mtl)
-        # alpha channel of car texture is not transparency
+        # texel alpha 0: no 1555 alpha bit, drawn transparent (nfs3.exe 0x49cd00); the paint mask keeps the alpha
         with Image.open(os.path.join(out_path, 'assets/car00.png')) as png:
-            self.assertEqual(png.convert('RGBA').getpixel((0, 0)), (255, 0, 0, 255))
+            self.assertEqual(png.convert('RGBA').getpixel((0, 0)), (255, 0, 0, 0))
         with Image.open(os.path.join(out_path, 'assets/car00_paint_mask.png')) as png:
             self.assertEqual(png.convert('RGBA').getpixel((0, 0)), (255, 0, 0, 0))
         # vertices are shared by triangle corners with the same UV: quad has 5 of them (vertex 2 has different UV in
@@ -1451,6 +1452,41 @@ class TestFce3GeometrySerializer(unittest.TestCase):
         self.assertIn('v 1.0 4.0 2.0', obj)
         # V goes from bottom to top, as in OBJ
         self.assertIn('vt 0.0 0.25', obj)
+
+    def test_paint_mask_alpha_of_car_texture_should_be_opaque(self):
+        # alpha 1..254 paints the texel (primary, secondary), 255 keeps it: all of them opaque in the game
+        for alpha in (1, 100, 128, 254, 255):
+            out_path = self._serialize_car_viv(textures=[('car00.tga', (0, 255, 0, alpha))])
+            with Image.open(os.path.join(out_path, 'assets/car00.png')) as png:
+                self.assertEqual(png.convert('RGBA').getpixel((0, 0)), (0, 255, 0, 255))
+            with Image.open(os.path.join(out_path, 'assets/car00_paint_mask.png')) as png:
+                self.assertEqual(png.convert('RGBA').getpixel((0, 0)), (0, 255, 0, alpha))
+
+    def test_exports_the_light_textures_of_sfx_fsh_with_a_car(self):
+        # the game's GameData/Render/Pc/SFX.FSH (FCE3_LIGHT_TEXTURES): glw3 (glows) and glw1 (beams), as they are
+        from resources.eac.archives import ShpiBlock
+        from serializers.archives import ShpiArchiveSerializer
+
+        images = os.path.join(self.tmp_dir, 'sfx')
+        os.makedirs(images)
+        colors = {'glw3': (255, 255, 255, 200), 'glw1': (10, 20, 30, 40), 'shad': (0, 0, 0, 255)}
+        for name, color in colors.items():
+            Image.new('RGBA', (2, 2), color).save(os.path.join(images, f'{name}.png'))
+        render = os.path.join(self.tmp_dir, 'GameData', 'Render', 'Pc')
+        os.makedirs(render)
+        shpi = ShpiBlock()
+        with open(os.path.join(render, 'SFX.FSH'), 'wb') as f:
+            f.write(shpi.pack(ShpiArchiveSerializer().deserialize([images], id=None, block=shpi)))
+        car = os.path.join('GameData', 'CarModel', 'Diab')
+        out_path = self._serialize_car_viv(folder=car)
+        for name in ('glw3', 'glw1'):
+            with Image.open(os.path.join(out_path, f'assets/{name}.png')) as png:
+                self.assertEqual(png.convert('RGBA').getpixel((0, 0)), colors[name])
+        self.assertFalse(os.path.exists(os.path.join(out_path, 'assets/shad.png')))
+        # a prop has no lights
+        shutil.rmtree(out_path)
+        out_path = self._serialize_car_viv(fce_name='CONE.FCE', folder=car)
+        self.assertFalse(os.path.exists(os.path.join(out_path, 'assets/glw3.png')))
 
     def test_exports_levels_of_detail_of_the_cone(self):
         def objects(fce_name):

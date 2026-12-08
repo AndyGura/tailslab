@@ -38,6 +38,8 @@ from library.utils.id import join_id
 #     'polygons_of': 'vertex',        # (optional) the handles are polygons of the handles of that kind: picked by
 #                                     # their faces, a selected one selects its vertices, which are what moves
 #     'normals': True,                # (optional) the vertices have normals (`MeshSpatialEditable.mesh_has_normals`)
+#     'see_through': True,            # (optional) points inside a model (an FCE's dummies): markers show through it,
+#                                     # picks ignore it, every handle is shown whatever meshes are hidden
 # }
 SpatialEditKind = Dict[str, Any]
 

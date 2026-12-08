@@ -20,7 +20,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   and hold no specs (they are tested next to the GUI components using them). It has `TnfsCarMeshController` (and
   `TnfsSkylineMemorialCarMeshController`, the Japanese PSX cars' Gouraud colours; `createTnfsCarMeshController` picks one),
   `Nfs2CarMeshController`, `NfsuMeshController` (NFSU props and scenery objects), `FceCarMeshController` (NFS3 / NFS4 paint in the fragment shader, by the paint mask's
-  alpha; NFS3 / NFS4 chrome; FCE3 lit by the game's normals, `_game_normal`), `Nfs5CarMeshController` (NFS5 CRP cars as Porsche.exe draws them, the front end's rooms too with every light on, its specular pass
+  alpha; NFS3 / NFS4 chrome; FCE3 lit by the game's normals, `_game_normal`; FCE3 lights `Fce3CarLights` in
+  `fce3-car-lights.ts`, FCE4 parts `Fce4CarParts`), `Nfs5CarMeshController` (NFS5 CRP cars as Porsche.exe draws them, the front end's rooms too with every light on, its specular pass
   included, its rules in `nfs5-car-parts.ts`; skill `nfs5-formats`), `Nfs6Ps2CarMeshController` (NFS HP2 PS2 cars), `Nfs6CarMeshController` (NFS HP2 PC
   cars), `scene-sky.ts` (a scene's sky cube and the sun of a gg-web-engine procedural sky, for car shaders lit by the
   scene; the `scene.userData` keys of NFS4's sky top colour and track light, `SCENE_SKY_TOP_COLOR` and
@@ -56,8 +57,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   / middle / Alt + left drag in edit modes, Shift pans, wheel / pinch zooms); Home frames all, F the selection.
   Loading the same OBJ again (the export after an edit, written to the same path, fetched with a `?v=` query) swaps
   the model once loaded and keeps the camera and what the outliner hides (`ModelVisibility`, by mesh name / group).
-- Edit modes: the block's `spatial_edit` kinds (`MeshSpatialEditable`: Vertices, Polygons), keys Tab (view / last
-  edit mode), 1 / 2, G / R, A (all), Alt+A / Esc (none), Alt+Z (select through: picks ignore the model's faces).
+- Edit modes: the block's `spatial_edit` kinds (`MeshSpatialEditable`: Vertices, Polygons; FCE: Dummies), keys Tab
+  (view / last edit mode), 1 / 2 / 3..., G / R, A (all), Alt+A / Esc (none), Alt+Z (select through: picks ignore the model's faces).
   The handles and polygons are fetched again after every change of the block (undo included). A drag previews by
   moving the mesh vertices at the moved handles' positions (`MeshVertexLookup`; of the handle's part, see below), the
   commit is one change, the
@@ -67,7 +68,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   a polygon in the meshes holding all of its corners (matched when the model loads, cached by vertex id until the
   next load; a handle found in no mesh is shown). A handle naming its part (`part`, `MeshSpatialEditable`
   `mesh_vertex_part` / `mesh_polygon_part`) is matched to the meshes of that part only, by the component's
-  `meshPartFunction` (the part of an exported mesh): levels of detail share vertex positions (FCE3).
+  `meshPartFunction` (the part of an exported mesh): levels of detail share vertex positions (FCE3). A `see_through`
+  kind (points inside the model, an FCE's dummies) skips that: every handle shown, markers drawn and picked through
+  the model. The `handlesPreview` output gives a drag's handle positions to the component (the FCE lights follow).
   Vertex normals (a kind with `normals`: `MeshSpatialEditable.mesh_has_normals`, shown while its vertex handles have a
   `normal`, `hasNormals`: NFS6 track compartments have a vertex format without): the sidebar section "Normals"
   (`MeshNormalsPanelComponent`, `mesh-normals-panel/`: the normal of the selected vertices typed in vertex mode, made

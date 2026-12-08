@@ -88,11 +88,14 @@ How to work on an item:
     wheel speed, steering) by `TnfsCarMeshController`, as nfs-web: the component takes every `TnfsSaturnOrixGeometry`
     for a car model
 - [ ] `GeoGeometryBlockUiComponent` (`eac/geo-geometry.block-ui`)
-  - [ ] NFS2: `GAMEDATA/CARMODEL/PC/*.GEO` — `./test.sh nfs2 car`. The parts of the levels of detail may share vertex
+  - [x] NFS2: `GAMEDATA/CARMODEL/PC/*.GEO` — `./test.sh nfs2 car`. The parts of the levels of detail may share vertex
     positions: give the handles their part (`mesh_vertex_part` / `mesh_polygon_part`, `meshPartFunction`) as FCE3
 - [ ] `FceGeometryBlockUiComponent` (`eac/fce-geometry.block-ui`)
-  - [ ] NFS3: FCE3 of a `car.viv` — `./test.sh nfs3 car`. The `car.fce` of `CarModel/Knoc`, `Traffic/0000` and
-    `Traffic/0015` does not parse (part names with bytes that are no UTF-8)
+  - [x] NFS3: FCE3 of a `car.viv` — `./test.sh nfs3 car`. The `car.fce` of `CarModel/Knoc`, `Traffic/0000` and
+    `Traffic/0015` parse (Latin-1 names, byte-exact). Texel alpha 0 transparent (medium wheels, tiny level, underside).
+    Lights as nfs3.exe ("NFS3 lights": headlights off / low / high, braking, siren of `Lcop` / `Vcop` / `Peln`, fog
+    density for the beams); the pop-up headlights (`Diab`, `Corv`, `f355`) show with the headlights on. Dummies
+    (the lights' places) move in the "Dummies" edit mode, the lights follow the drag
   - [ ] NFS4: FCE4 of a `car.viv` — `./test.sh nfs4 car`. Lighting: the export writes the `normals` of every part
     (OBJ `vn`, GLB `_GAME_NORMAL`), the GUI lights by them, nfs-web by Blender's GLB `NORMAL`: `FceCarMeshController`
     copies `_game_normal` into `normal` for FCE3 only; for FCE4 `Fce4CarParts` would have to blend that copy on hits
@@ -136,3 +139,7 @@ How to work on an item:
   - [ ] NFSMW: `TRACKS/L2RA.BUN` — `./test.sh nfsmw track`
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`, renders the track in `TrackMapBlockUiComponent`)
   - [ ] NFS5: `GameData/Track/*.crp` — `./test.sh nfs5 track`
+
+## Later
+
+- [ ] Export the levels of detail of a model as separate files

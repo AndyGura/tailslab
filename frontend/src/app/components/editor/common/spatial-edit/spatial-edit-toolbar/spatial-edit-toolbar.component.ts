@@ -24,6 +24,7 @@ const KIND_ICONS: { [kind: string]: string } = {
   road_point: 'timeline',
   vertex: 'scatter_plot',
   polygon: 'pentagon',
+  dummy: 'adjust',
 };
 
 // The edit mode of a 3D editor (view only, or one of the spatial edit kinds the block declares), the gizmo mode, and

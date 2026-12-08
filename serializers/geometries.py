@@ -2965,6 +2965,44 @@ FCE_ART_TEXTURES = LinkedFile(
 )
 
 
+def _fce_file_name(id: str) -> Optional[str]:
+    """The name of the FCE file `id`: its item name in the archive (car.viv), else its file name"""
+    from library import require_resource
+
+    item_id = parse_item_id(id)
+    if item_id:
+        (_, _, archive_data), _ = require_resource(item_id[0])
+        children = (archive_data or {}).get('children', [])
+        return children[item_id[1]]['alias'] if item_id[1] < len(children) else None
+    return os.path.basename(id_to_path(id)) if is_file_id(id) else None
+
+
+def _fce3_sfx_path(id: str) -> Optional[str]:
+    """`Render/Pc/SFX.FSH` of the `GameData` folder an FCE car model is in (`GameData/CarModel/<car>/car.viv`, the
+    pursuit cars' `CarModel/Traffic/PURSUIT/<n>/car.viv`), any case"""
+    folder = os.path.dirname(id_to_path(id))
+    for _ in range(4):
+        folder = os.path.dirname(folder)
+        found = find_file_case_insensitive(os.path.join(folder, 'Render', 'Pc', 'SFX.FSH'))
+        if found:
+            return found
+    return None
+
+
+# the SFX.FSH images nfs3.exe draws a car's lights with (Sfx_LoadTextures 0x4d5370): `glw3` the glow of every light
+# (Fx_GlowSprite 0x492370), `glw1` the headlight beams in fog (Fx_HeadlightBeam 0x492980)
+FCE3_LIGHT_TEXTURE_NAMES = ('glw3', 'glw1')
+
+FCE3_LIGHT_TEXTURES = LinkedFile(
+    'fce3_light_textures',
+    'Light textures (SFX.FSH)',
+    "The game's `GameData/Render/Pc/SFX.FSH`: the images nfs3.exe draws a car's lights with, `glw3` (the glow of "
+    'every light) and `glw1` (the headlight beams in fog), exported as `assets/glw3.png` and `assets/glw1.png`',
+    _fce3_sfx_path,
+    applies=lambda id: is_fce_car_file(_fce_file_name(id)),
+)
+
+
 def fce_alpha_key_mask(image: Image.Image) -> Image.Image:
     """Alpha 0 transparent, any other value opaque: the 1555 alpha bit nfs3.exe makes of a texel (Car_ConvertTexture
     0x49cd00)"""
@@ -3035,7 +3073,9 @@ def _find_fce_siblings(id: str) -> Tuple[Optional[str], List[Tuple[str, bytes]]]
 
 class Fce3GeometrySerializer(BaseFileSerializer):
     ui = MODEL_UI
-    linked_files = [FCE_TEXTURES_FOLDER, FCE_ART_TEXTURES]
+    linked_files = [FCE_TEXTURES_FOLDER, FCE_ART_TEXTURES, FCE3_LIGHT_TEXTURES]
+    # the textures of the car's lights (a car model only)
+    light_textures: Optional[LinkedFile] = FCE3_LIGHT_TEXTURES
     # FCE3 texture V goes from bottom to top of the texture, FCE4 from top to bottom
     v_from_bottom = True
     # True: the part positions go to the `.meta` and the OBJ's extra JSON as `fcePartPositions`
@@ -3104,10 +3144,6 @@ class Fce3GeometrySerializer(BaseFileSerializer):
         `_FCE_TURNS`), None: no turning vertices"""
         return None
 
-    def _transparency_mask(self, image: Image.Image) -> Image.Image:
-        """Alpha channel of exported texture. FCE3 textures are opaque"""
-        return Image.new('L', image.size, 255)
-
     def _art_textures(self, id: str, data: dict, file_name: Optional[str], textures) -> Optional[list]:
         """The texture pages of `<model>.art` (`FCE_ART_TEXTURES`) as `_export_textures` takes them, None for the TGA
         files: nfs3.exe (Car_LoadModel 0x49d450) loads `<model>00.tga` for a model of one texture page when there is
@@ -3126,11 +3162,11 @@ class Fce3GeometrySerializer(BaseFileSerializer):
             (f'{art_stem}_{k}', lambda page=page: fce_art_page_image(page)) for k, page in enumerate(art[2]['pages'])
         ]
 
-    def _export_textures(self, path: str, textures, keyed: bool = False) -> List[Optional[str]]:
+    def _export_textures(self, path: str, textures) -> List[Optional[str]]:
         """Exports the texture pages, (name, function giving the RGBA image or None for none), to PNG. Returns the
-        texture name of every texture page, None for one without a texture. `keyed`: a texel of alpha 0 is transparent
-        (`fce_alpha_key_mask`: the pages of an .art, whose green badge backgrounds have it), else
-        `_transparency_mask`"""
+        texture name of every texture page, None for one without a texture. A texel of alpha 0 is transparent
+        (`fce_alpha_key_mask`: the car textures' wheel rims, tiny level of detail and underside, the officers' green
+        badge backgrounds of their .art pages), the others opaque"""
         names = []
         for name, load in textures:
             name = re.sub(r'[^0-9A-Za-z_-]', '_', name) or 'texture'
@@ -3142,14 +3178,31 @@ class Fce3GeometrySerializer(BaseFileSerializer):
             if image is None:
                 names.append(None)
                 continue
-            # alpha channel of car textures is not transparency, but a paint mask. FCE3 (nfs3.exe 0x49cd00, car
-            # texture upload): 1..127 primary color, 128..254 secondary color, 255 the texel as it is, 0 a texel
-            # without the 1555 alpha bit. Kept in a separate file for the paint (nfs-three-lib fce3TexelColor)
+            # alpha channel of car textures is a paint mask but for 0. FCE3 (nfs3.exe 0x49cd00, car texture upload):
+            # 1..127 primary color, 128..254 secondary color, 255 the texel as it is, 0 a texel without the 1555 alpha
+            # bit, which the game draws transparent (every car polygon is blended by texel alpha x vertex alpha,
+            # 0x4b59f0). Kept in a separate file for the paint (nfs-three-lib fce3TexelColor)
             image.save(path_join(path, f'assets/{name}_paint_mask.png'))
-            image.putalpha(fce_alpha_key_mask(image) if keyed else self._transparency_mask(image))
+            image.putalpha(fce_alpha_key_mask(image))
             image.save(path_join(path, f'assets/{name}.png'))
             names.append(name)
         return names
+
+    def _export_light_textures(self, path: str, id: str):
+        """`assets/<name>.png` of the `FCE3_LIGHT_TEXTURE_NAMES` images of `light_textures`, as they are"""
+        sfx_path = self.light_textures.path(id) if self.light_textures.is_used_by(id) else None
+        shpi = require_resource_as(path_to_name(sfx_path), ShpiBlock) if sfx_path else None
+        if shpi is None:
+            return
+        from serializers import ImageSerializer
+
+        fsh_id, block, data = shpi
+        for index, child, item_block, item_data in block.items(data, EacImage):
+            if child['alias'] in FCE3_LIGHT_TEXTURE_NAMES:
+                image = ImageSerializer().to_image(
+                    item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data')
+                )
+                ImageSerializer.save_png(image, path_join(path, f'assets/{child["alias"]}.png'))
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path)
@@ -3166,7 +3219,7 @@ class Fce3GeometrySerializer(BaseFileSerializer):
         # from the first row, the bottom of a car's TGA, the top of an .art page
         v_from_bottom = self.v_from_bottom and art_pages is None
         if art_pages is not None:
-            texture_pages = self._export_textures(path, art_pages, keyed=True)
+            texture_pages = self._export_textures(path, art_pages)
         else:
             tga_pages = [
                 (name, lambda tga=tga: Image.open(BytesIO(tga)).convert('RGBA'))
@@ -3174,6 +3227,8 @@ class Fce3GeometrySerializer(BaseFileSerializer):
             ]
             texture_pages = self._export_textures(path, tga_pages)
         is_car = is_fce_car_file(file_name)
+        if is_car and self.light_textures:
+            self._export_light_textures(path, id)
 
         scene = Scene()
         scene.name = 'body'
@@ -3345,6 +3400,7 @@ class Fce4GeometrySerializer(Fce3GeometrySerializer):
     # `<model>00.tga` for a model of one page when the file is there, else the pages of `<model>.art` (0x4ef730); the
     # pursuit objects HayBale / Median (0x522780) and the flare (0x4302a0) read their .art the same way
     linked_files = [FCE_TEXTURES_FOLDER, FCE_ART_TEXTURES]
+    light_textures = None
     # nfs4.exe turns a TGA's rows top side up (MrC_ObjectInitTGA 0x4ef920: by the image descriptor) and takes an .art
     # page's as stored (0x4ef730), both from the top: V from the top
     v_from_bottom = False
@@ -3389,10 +3445,6 @@ class Fce4GeometrySerializer(Fce3GeometrySerializer):
             key: self._color_list(data, f'{key}_colors', count)
             for key in ('primary', 'interior', 'secondary', 'driver_hair')
         }
-
-    def _transparency_mask(self, image: Image.Image) -> Image.Image:
-        # texture alpha 0 is transparency (wheel rims, steering wheel), other values are paint mask
-        return fce_alpha_key_mask(image)
 
     def _part_prefix(self, part_index: int, part_name: str, file_name: str | None) -> str:
         # role of car.fce part is defined by its name

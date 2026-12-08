@@ -270,7 +270,8 @@ registry.
 
 - `library/spatial_edit.py`: a block whose positions the GUI shows in 3D declares kinds in its schema
   (`spatial_edit`: `kind`, `title`, `description`, `translate_axes` / `rotate_axes` like `'xyz'` / `'z'` / `''`,
-  optional `deforms_mesh`, `pick_entities`, `polygons_of`) and mixes in `SpatialEditable`: `spatial_handles(data, kind, chunks)`,
+  optional `deforms_mesh`, `pick_entities`, `polygons_of`, `see_through`: points inside a model, markers drawn and
+  picked through it, never hidden with meshes) and mixes in `SpatialEditable`: `spatial_handles(data, kind, chunks)`,
   `spatial_handle(data, kind, id)`, `spatial_move(data, kind, id, position, rotation)` returning
   `{relative data path: new value}` without changing the data. Everything is in the serializer's export space (the
   axes / units of the files the viewer loads). `stored_value(block, value)` = the value as the file holds it (write +
@@ -291,7 +292,9 @@ registry.
   position)` (the data values, through `stored_value`), optionally the data paths and labels of a handle index
   (`mesh_vertex_data_path`, `mesh_polygon_data_path`, `mesh_vertex_label`, `mesh_polygon_label`, given the data) and
   the part of the model it belongs to (`mesh_vertex_part`, `mesh_polygon_part`: the model editor matches it to the
-  meshes of the component's `meshPartFunction` only, for parts sharing vertex positions). A model storing vertex normals sets
+  meshes of the component's `meshPartFunction` only, for parts sharing vertex positions). More kinds go after them
+  (override `schema` and the three `spatial_*` methods for those kinds, `super()` for the others): `FceMeshSpatialEditable`'s
+  `dummy`. A model storing vertex normals sets
   `mesh_has_normals` (the kinds get `normals`, vertex handles `normal`) and writes `mesh_vertex_normals(data)` (export
   space) and `mesh_normal_values(data, index, normal)`; `mesh_auto_normals(data, vertices)` (the mean of the unit
   normals of the polygons using a vertex) and `apply_mesh_normals` (one change, as `apply_spatial_moves`) are
@@ -333,7 +336,8 @@ registry.
   handle's vertex in the loaded meshes, for the drag preview; `app-spatial-edit-toolbar`: edit modes and gizmo modes;
   `app-spatial-selection-panel`: the selection's transform, snap, actions; `app-spatial-edit-panel`: both as the track
   viewer's overlay). Hosts: the track viewer and the model editor (`common/model-editor/`, skill
-  `track-viewer-and-3d-export`).
+  `track-viewer-and-3d-export`; its `handlesPreview` output gives a drag's positions to the component, which draws
+  what the model has there: the FCE lights).
 
 ## Testing & verification
 

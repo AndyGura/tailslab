@@ -187,8 +187,9 @@ export class SpatialEditController {
   private pickTriangles: number[] = [];
   // vertex positions of a move being previewed, by handle id: the polygon overlays follow them
   private previewPositions: Map<string, Vector3> | null = null;
-  // picks ignore the occluders and markers show through them
+  // picks ignore the occluders and markers show through them: `selectThrough`, or a `see_through` kind
   private through = false;
+  private throughSelected = false;
   // lines along the vertices' normals
   private normalsShown = false;
   // objects drawing handles -> handle
@@ -304,10 +305,16 @@ export class SpatialEditController {
 
   // Picks take handles and polygons behind the occluders too, markers show through them
   get selectThrough(): boolean {
-    return this.through;
+    return this.throughSelected;
   }
 
   set selectThrough(value: boolean) {
+    this.throughSelected = value;
+    this.updateThrough();
+  }
+
+  private updateThrough() {
+    const value = this.throughSelected || !!this.kind?.see_through;
     this.through = value;
     const material = this.markers.material as PointsMaterial;
     material.depthTest = !value;
@@ -332,6 +339,7 @@ export class SpatialEditController {
       this.gizmo.detach();
     }
     this.kind = kind;
+    this.updateThrough();
     this.select([]);
     this.setHandles([]);
     if (kind && !kind.rotate_axes && this.gizmoMode$.value === 'rotate') {

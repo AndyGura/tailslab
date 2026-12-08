@@ -45,12 +45,13 @@ import { setViewerSky } from './viewer-sky';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
 import { parseColorInputValue } from '../../../../utils/parse-color-input-value';
 import { Editor3dShellComponent, Editor3dView } from './editor-3d-shell/editor-3d-shell.component';
-import { EditorControlGroup, ViewFilterOpts } from './model-editor.types';
+import { EditorControlGroup, HandlesPreview, ViewFilterOpts } from './model-editor.types';
 import { PreviewControlValues } from './preview-control-values';
 import { ModelVisibility } from './model-visibility';
 import { SelectionOrbit } from '../spatial-edit/selection-orbit';
 import { SpatialEditController, SpatialEditHost } from '../spatial-edit/spatial-edit.controller';
 import {
+  handleNoun,
   handleResource,
   movedKind,
   SpatialEditKind,
@@ -69,7 +70,7 @@ import { BlockActionsComponent } from '../block-actions/block-actions.component'
 import { MeshNormalsPanelComponent } from './mesh-normals-panel/mesh-normals-panel.component';
 import { LinkedFile } from '../../../../services/api/api-types';
 
-export type { EditorControl, EditorControlGroup, ViewFilterOpts } from './model-editor.types';
+export type { EditorControl, EditorControlGroup, HandlesPreview, ViewFilterOpts } from './model-editor.types';
 
 const ANIMATION_FPS = 15;
 // the camera's vertical field of view (gg-web-engine's default)
@@ -218,6 +219,9 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   @Output() polygonSelectionChange = new EventEmitter<SpatialHandle[]>();
   // another linked file was picked in the sidebar (`LinkedFilesComponent`): the host exports the model again
   @Output() linkedFilesChange = new EventEmitter<LinkedFile[]>();
+  // a drag of handles of `kind` shows them at `position`s (the data has them after the move, the model is loaded
+  // again): a host draws what the model has at them (the lights of a car's dummies)
+  @Output() handlesPreview = new EventEmitter<HandlesPreview>();
 
   @ViewChild('previewCanvasContainer') previewCanvasContainer!: ElementRef<HTMLDivElement>;
   @ViewChild('previewCanvas') previewCanvas!: ElementRef<HTMLCanvasElement>;
@@ -454,6 +458,9 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   // Whether a handle is in a shown mesh: a vertex in one of the meshes holding it, a polygon in one holding all of its
   // corners. One not found in the meshes (moved since the model was loaded) is shown
   private isHandleShown(item: SpatialHandle, polygon: boolean): boolean {
+    if (this.editKind?.see_through) {
+      return true;
+    }
     const meshes = polygon
       ? (item.corners || [])
           .map((corner, k) => this.meshesOf(item.vertices?.[k] ?? `${item.id}/${k}`, corner, item.part))
@@ -691,21 +698,23 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
       return this.spatialKinds.length ? ['Tab: edit', ...camera] : camera;
     }
     if (!this.selection.length) {
-      return [
-        `Click: select a ${this.polygonMode ? 'polygon' : 'vertex'}`,
-        'Drag: box (Shift adds, Ctrl removes)',
-        'A: all',
-        ...camera,
-      ];
+      return [`Click: select a ${this.selectNoun}`, 'Drag: box (Shift adds, Ctrl removes)', 'A: all', ...camera];
     }
     return ['G: move', 'R: rotate', 'F: frame', 'Esc: deselect', ...camera];
+  }
+
+  // what a click in the active edit mode selects
+  get selectNoun(): string {
+    return this.editKind ? handleNoun(this.editKind, 1) : '';
   }
 
   get selectionSummary(): string {
     if (!this.editKind || !this.selection.length) {
       return '';
     }
-    const vertices = `${this.selection.length} ${this.selection.length === 1 ? 'vertex' : 'vertices'}`;
+    // the moved handles (the vertices of the polygons)
+    const moved = this.spatialKinds.find(k => k.kind === movedKind(this.editKind!)) ?? this.editKind;
+    const vertices = `${this.selection.length} ${handleNoun(moved, this.selection.length)}`;
     if (!this.polygonMode) {
       return vertices;
     }
@@ -816,6 +825,12 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
           moveMeshVertices(this.previewVertices.get(handle.id) || [], position, meshes);
         }
         meshes.forEach(mesh => mesh.geometry.computeBoundingSphere());
+        if (this.editKind) {
+          this.handlesPreview.emit({
+            kind: movedKind(this.editKind),
+            moves: moves.map(({ handle, position }) => ({ id: handle.id, position: position.toArray() })),
+          });
+        }
       },
       previewEnd: () => this.previewVertices.clear(),
       commit: async moves => {

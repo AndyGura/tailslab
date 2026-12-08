@@ -11,11 +11,12 @@ import { GuiComponent } from '../../gui.component';
 import {
   EditorControl,
   EditorControlGroup,
+  HandlesPreview,
   ViewFilterOpts,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
 import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
-import { Box3, BufferAttribute, Mesh, Object3D, Vector3 } from 'three';
+import { Box3, BufferAttribute, Mesh, Object3D, SRGBColorSpace, Texture, TextureLoader, Vector3 } from 'three';
 import {
   FceCarMeshController,
   FceColor,
@@ -26,6 +27,7 @@ import {
   rgbToFceColor,
 } from '../../../../../nfs-three-lib/fce-car-mesh-controller';
 import { Fce4CarParts } from '../../../../../nfs-three-lib/fce4-car-parts';
+import { Fce3CarLights, Fce3Headlights } from '../../../../../nfs-three-lib/fce3-car-lights';
 import { AsyncPipe } from '@angular/common';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
@@ -34,6 +36,24 @@ import { FcePolygonPropertiesComponent } from './fce-polygon-properties/fce-poly
 const rgbOf = ([r, g, b]: [number, number, number]): number => (r << 16) | (g << 8) | b;
 
 const DEGREES = Math.PI / 180;
+
+// the headlights' states (nfs3.exe car+0x660)
+const HEADLIGHTS: [string, Fce3Headlights][] = [
+  ['Off', 0],
+  ['Low beams', 1],
+  ['High beams', 2],
+];
+
+/** A texture of the export's `assets/`, null when the export has none (`glw*.png` without the game's SFX.FSH) */
+async function loadAsset(url: string): Promise<Texture | null> {
+  try {
+    const texture = await new TextureLoader().loadAsync(url);
+    texture.colorSpace = SRGBColorSpace;
+    return texture;
+  } catch {
+    return null;
+  }
+}
 
 const WHEELS: [string, FceWheelPosition | null][] = [
   ['None', null],
@@ -82,6 +102,8 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
   textureVFromBottom = true;
 
   private meshController: FceCarMeshController | null = null;
+  // the lights' textures of the loaded model (glow, beam)
+  private lightTextures: (Texture | null)[] = [];
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes.hasOwnProperty('resourceId')) {
@@ -94,7 +116,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
 
   async onObjectLoaded(obj: Object3D) {
     try {
-      this.meshController?.dispose();
+      this.disposeMeshController();
       let extra: any = {};
       if (this.preview.extraPath) {
         try {
@@ -156,6 +178,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
         });
       }
       if (meshController.hasLights) {
+        // FCE4: the light dummies' spheres
         controls.push({
           label: 'Show lights',
           type: 'checkbox',
@@ -179,10 +202,61 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
       if (meshController.parts) {
         this.customControls.push(...this.fce4Controls(meshController, meshController.parts, obj));
       }
+      const lights = meshController.fce3Lights;
+      if (lights?.hasLights) {
+        this.customControls.push(this.fce3LightControls(lights));
+        // the game's textures, `assets/glw3.png` and `assets/glw1.png` of the export (Fce3GeometrySerializer)
+        const objPath = this.preview.paths$.value?.[0] ?? '';
+        const assets = `${objPath.substring(0, objPath.lastIndexOf('/'))}/assets`;
+        const [glow, beam] = await Promise.all([loadAsset(`${assets}/glw3.png`), loadAsset(`${assets}/glw1.png`)]);
+        if (this.meshController === meshController) {
+          lights.glowTexture = glow;
+          lights.beamTexture = beam;
+          this.lightTextures = [glow, beam];
+        } else {
+          glow?.dispose();
+          beam?.dispose();
+        }
+      }
       this.cdr.markForCheck();
     } catch (err) {
       console.error(err);
     }
+  }
+
+  /** A dragged dummy (the spatial edit kind `dummy`) takes its light along until the model is loaded again */
+  onHandlesPreview(preview: HandlesPreview) {
+    if (preview.kind === 'dummy') {
+      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(+id, position));
+    }
+  }
+
+  /** NFS3 controls: the car's state nfs3.exe draws the lights by (CarDraw_Lights) */
+  private fce3LightControls(lights: Fce3CarLights): EditorControlGroup {
+    const controls: EditorControl[] = [
+      {
+        label: 'Headlights',
+        type: 'radio',
+        options: HEADLIGHTS.map(([label]) => label),
+        value: HEADLIGHTS.find(([, value]) => value === lights.headlights)![0],
+        change: v => (lights.headlights = HEADLIGHTS.find(([label]) => label === v)?.[1] ?? 0),
+      },
+      { label: 'Braking', type: 'checkbox', value: lights.braking, change: v => (lights.braking = v) },
+    ];
+    if (lights.hasSiren) {
+      controls.push({ label: 'Siren (cop)', type: 'checkbox', value: lights.siren, change: v => (lights.siren = v) });
+    }
+    controls.push({
+      // the track's HRZ fogDensity: the night tracks 50..80, the day tracks 20 at most
+      label: 'Fog density (beams above 30)',
+      type: 'slider',
+      minValue: 0,
+      maxValue: 80,
+      valueStep: 1,
+      value: lights.fogDensity,
+      change: v => (lights.fogDensity = v),
+    });
+    return { title: 'NFS3 lights', controls };
   }
 
   /** NFS4 controls: the parts nfs4.exe draws by the car's state, the wheels and the damage of hits */
@@ -378,8 +452,15 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
     },
   };
 
-  ngOnDestroy(): void {
+  private disposeMeshController() {
     this.meshController?.dispose();
+    this.meshController = null;
+    this.lightTextures.forEach(t => t?.dispose());
+    this.lightTextures = [];
+  }
+
+  ngOnDestroy(): void {
+    this.disposeMeshController();
     this.preview.destroy();
   }
 }

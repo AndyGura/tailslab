@@ -328,11 +328,43 @@ class TestFce3SpatialEdits(unittest.TestCase):
         self.assertAlmostEqual(handles[0]['position'][2], 2.1, places=6)
         self.assertEqual(block.unpack_from_bytes(block.pack(data))['vertices'][6], data['vertices'][6])
 
+    def test_dummies_move_in_the_export_axes(self):
+        from library.spatial_edit import apply_spatial_moves
+
+        block, data = build_fce3_data()
+        kind = next(k for k in block.schema['spatial_edit'] if k['kind'] == 'dummy')
+        # points inside the model, moved without rotation
+        self.assertEqual((kind['translate_axes'], kind['rotate_axes'], kind['see_through']), ('xyz', '', True))
+        # (0.5, 0.25, 2.0) in the export's axes x, z, y, as the export's dummies
+        self.assertEqual(
+            block.spatial_handles(data, 'dummy'),
+            [
+                {
+                    'id': '0',
+                    'chunk': 0,
+                    'position': [0.5, 2.0, 0.25],
+                    'rotation': None,
+                    'label': 'Dummy 0 (HFLO)',
+                    'data_path': 'dummy_positions/0',
+                }
+            ],
+        )
+        moves = [{'id': '0', 'position': [0.6, 2.5, 0.3], 'rotation': None}]
+        changes, handles = apply_spatial_moves('car.fce', block, data, 'dummy', moves)
+        self.assertEqual([c['id'] for c in changes], ['car.fce__dummy_positions/0'])
+        # float32, as the file holds it
+        f32 = lambda v: struct.unpack('<f', struct.pack('<f', v))[0]
+        self.assertEqual(data['dummy_positions'][0], {'x': f32(0.6), 'y': f32(0.3), 'z': 2.5})
+        self.assertEqual(handles[0]['position'], [f32(0.6), 2.5, f32(0.3)])
+        self.assertEqual(block.unpack_from_bytes(block.pack(data))['dummy_positions'][0], data['dummy_positions'][0])
+
     def test_normals_are_in_the_export_axes(self):
         from library.spatial_edit import apply_mesh_normals
 
         block, data = build_fce3_data()
-        self.assertTrue(all(kind['normals'] for kind in block.schema['spatial_edit']))
+        kinds = {kind['kind']: kind for kind in block.schema['spatial_edit']}
+        self.assertTrue(kinds['vertex']['normals'] and kinds['polygon']['normals'])
+        self.assertNotIn('normals', kinds['dummy'])
         # the normals (0, 1, 0): up, the export's z
         self.assertEqual(block.spatial_handles(data, 'vertex')[0]['normal'], [0.0, 0.0, 1.0])
         changes, handles = apply_mesh_normals('CONE.FCE', block, data, {1: [0, 2, 0]})
@@ -443,7 +475,16 @@ class TestFce4SpatialEdits(unittest.TestCase):
         self.assertEqual([v['part'] for v in vertices], ['0'] * 4 + ['1'] * 3)
         polygons = block.spatial_handles(data, 'polygon')
         self.assertEqual([p['vertices'] for p in polygons], [['0', '1', '2'], ['0', '2', '3'], ['4', '5', '6']])
-        self.assertTrue(all(kind['normals'] for kind in block.schema['spatial_edit']))
+        self.assertTrue(all(kind['normals'] for kind in block.schema['spatial_edit'] if kind['kind'] != 'dummy'))
+
+    def test_dummies_move(self):
+        from library.spatial_edit import apply_spatial_moves
+
+        block, data = build_fce4_data()
+        self.assertEqual([h['label'] for h in block.spatial_handles(data, 'dummy')], ['Dummy 0 (HWYN5)'])
+        changes, _ = apply_spatial_moves('car.fce', block, data, 'dummy', [{'id': '0', 'position': [1, 2, 3]}])
+        self.assertEqual([c['id'] for c in changes], ['car.fce__dummy_positions/0'])
+        self.assertEqual(data['dummy_positions'][0], {'x': 1.0, 'y': 3.0, 'z': 2.0})
 
     def test_vertex_moves_take_the_copies_along(self):
         from library.spatial_edit import apply_spatial_moves

@@ -1,4 +1,13 @@
-import { PerspectiveCamera, Quaternion, Scene, Vector3 } from 'three';
+import {
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  PlaneGeometry,
+  PointsMaterial,
+  Quaternion,
+  Scene,
+  Vector3,
+} from 'three';
 import { SpatialEditController, SpatialEditHost, SpatialMove } from './spatial-edit.controller';
 import { SpatialEditKind, SpatialHandle } from './spatial-edit.types';
 
@@ -342,5 +351,41 @@ describe('SpatialEditController', () => {
       [4, 2, 1],
       [4, 2, 0],
     ]);
+  });
+
+  it('should pick the handles of a see-through kind behind the occluders, their markers drawn through them', () => {
+    const camera = (controller as any).camera as PerspectiveCamera;
+    camera.updateMatrixWorld();
+    // a wall 5 m in front of the camera, a handle 10 m
+    const wall = new Mesh(new PlaneGeometry(10, 10), new MeshBasicMaterial());
+    wall.position.set(0, 0, -5);
+    wall.updateMatrixWorld();
+    (controller as any).host.occluders = () => [wall];
+    const click = () => {
+      const v = new Vector3(0, 0, -10).project(camera);
+      const rect = canvas.getBoundingClientRect();
+      const p = {
+        clientX: rect.left + ((v.x + 1) / 2) * rect.width,
+        clientY: rect.top + ((1 - v.y) / 2) * rect.height,
+      };
+      for (const type of ['pointerdown', 'pointerup']) {
+        canvas.dispatchEvent(new PointerEvent(type, { button: 0, bubbles: true, pointerId: 1, ...p }));
+      }
+    };
+    const depthTest = () => ((controller as any).markers.material as PointsMaterial).depthTest;
+    controller.setKind(PROP_KIND);
+    controller.setHandles([handle('1', [0, 0, -10])]);
+    click();
+    expect(controller.selection$.value).toEqual([]);
+    expect(depthTest()).toBeTrue();
+    controller.setKind({ ...PROP_KIND, kind: 'dummy', see_through: true });
+    controller.setHandles([handle('1', [0, 0, -10])]);
+    click();
+    expect(controller.selection$.value.map(h => h.id)).toEqual(['1']);
+    expect(depthTest()).toBeFalse();
+    // the user's choice stays as it was
+    expect(controller.selectThrough).toBeFalse();
+    controller.setKind(PROP_KIND);
+    expect(depthTest()).toBeTrue();
   });
 });

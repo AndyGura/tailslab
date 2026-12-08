@@ -51,3 +51,6 @@ export type EditorControlGroup = {
   title: string;
   controls: EditorControl[];
 };
+
+/** Handles of a spatial edit kind shown at new positions while they are dragged (export space) */
+export type HandlesPreview = { kind: string; moves: { id: string; position: [number, number, number] }[] };

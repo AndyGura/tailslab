@@ -49,8 +49,26 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   reflected by the normal, dimmed by `fce3SkyChromeAlpha` to what the tracks' `CHRD` textures add on average), `chromeEnabled` off for none. The GUI uses the viewer's sky.
   Wheels spin as nfs3.exe spins them (`fce3WheelSpinStep`: per 1/64 s tick, at most 8 turns per second; `handbrake`
   slows the rear ones). nfs-web reads the mesh names, extras and the attribute: keep them stable.
+- `car00.tga`'s alpha is the paint mask (`assets/car00_paint_mask.png`, `fce3TexelColor`) but for 0: a texel without
+  the 1555 alpha bit (Car_ConvertTexture 0x49cd00), drawn transparent (every car polygon is blended by texel alpha x
+  vertex alpha, 0x4b59f0): the exported PNG has alpha 0 there, 255 elsewhere (`fce_alpha_key_mask`, as FCE4 and the
+  .art pages). It cuts the medium level's square wheel quads round and the tiny level's and the underside's pictures
+  out.
+- Lights (CarDraw_Lights 0x4b8740, after the parts of every level of detail; nfs-web `decomp/nfs3/port-work/car-drawing/`):
+  no texture changes, glow sprites at the light dummies (`dummy_names`: kind H / T / S, facing F / R, side, flash
+  phase, N) by the car's state: headlights car+0x660 (0 off, 1 low, 2 high), braking car+0x509, a cop's siren
+  car+0x734; beams in fog above 30 (the night HRZ files); part 12 (the pop-up headlights, `hp_12_high_headlights` of
+  Corv, Diab, f355, the cops) drawn with chrome over the high and medium bodies with the headlights on (CarDraw_Race
+  0x4bb4c0). Textures: `SFX.FSH` `glw3` (glow), `glw1` (beams): the linked file `FCE3_LIGHT_TEXTURES`
+  (`GameData/Render/Pc/SFX.FSH` above the car's folder) exports them as `assets/glw3.png` / `assets/glw1.png` with a
+  car model. `Fce3CarLights` (`nfs-three-lib/fce3-car-lights.ts`, `FceCarMeshController.fce3Lights`) draws them: rules
+  in its doc comments (`fce3LightGlow`, `fce3BeamAlpha`...), the glows at the depth of the body's nearest vertex,
+  part 12's materials hidden with the headlights off (the meshes' `visible` stays the app's). SKIPPED: the wet road
+  reflections (`glw4`), the global fade [0x6fbc38]. GUI: "NFS3 lights" (headlights, braking, siren, fog density).
 - The OBJ has a `no_cull` triangle twice, the second reversed; Blender's OBJ import drops that copy (a face of the
   same vertices), so the GLB has it once.
+- `dummy_names` / `part_names` are Latin-1 (FCE3 and FCE4): bytes after the zero are leftovers, some not UTF-8 (the
+  `Knoc`, `Traffic/0000`, `Traffic/0015` car.fce).
 
 ## NFS3 / NFS4 props (`GameData/Render/PC/*.FCE`, `Data/GameArt/*.fce`) and FCE editing
 
@@ -87,7 +105,9 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   the mesh names: the levels of detail share vertex positions); a vertex move is stored relative to its part's
   position as float32, the `normals` stay as they are. The `normals` are the vertex normals of the model editor
   (`mesh_has_normals`, export axes): typed, shown, recalculated by "Auto normals" (the mean of the face normals,
-  closest to the game files' normals of the averages tried). `FcePolygonPropertiesComponent`
+  closest to the game files' normals of the averages tried). The kind `dummy` ("Dummies", `see_through`) moves the
+  `dummy_positions` (export axes [x, z, y], float32): the lights; a drag moves them along (`handlesPreview` ->
+  `FceCarMeshController.moveDummy`) until the model is loaded again. `FcePolygonPropertiesComponent`
   (`fce-polygon-properties/`) edits the selected triangles, of any parts, in one change: texture page (named by
   `fceTexturePages`), `no_cull`, `semi_transparent`, `matte`, `high_chrome` (FCE4: and the window flags); the texture
   coordinates of one triangle in texels to 1/100 texel (stored as shares of the texture size, V by

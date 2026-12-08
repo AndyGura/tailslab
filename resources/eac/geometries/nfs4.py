@@ -301,7 +301,7 @@ class Fce4Geometry(FceMeshSpatialEditable, DeclarativeCompoundBlock):
         )
         unk1 = (BytesBlock(length=260), {'is_unknown': True})
         dummy_names = (
-            ArrayBlock(child=UTF8Block(length=64), length=16),
+            ArrayBlock(child=UTF8Block(length=64, encoding='latin-1'), length=16),
             {
                 'description': 'Names of dummies (header +0xa28, 16 x 64 bytes; bytes after the terminating zero are '
                 'leftovers). The name defines what the dummy is. Special names: ":LICENSE", ":LICMED", ":LICLOW" '
@@ -323,7 +323,7 @@ class Fce4Geometry(FceMeshSpatialEditable, DeclarativeCompoundBlock):
             },
         )
         part_names = (
-            ArrayBlock(child=UTF8Block(length=64), length=64),
+            ArrayBlock(child=UTF8Block(length=64, encoding='latin-1'), length=64),
             {
                 'description': 'Names of parts. For car models, the role of the part is defined by its name: '
                 + ', '.join(f'"{name}": {description}' for name, description in FCE4_PART_NAMES)

@@ -134,9 +134,7 @@
             [controller]="spatialEdit"
             (focusSelected)="focusSelection()"></app-spatial-selection-panel>
         } @else {
-          <div class="hint">
-            Click a {{ polygonMode ? 'polygon' : 'vertex' }} to select it, drag on empty space to select in a box
-          </div>
+          <div class="hint">Click a {{ selectNoun }} to select it, drag on empty space to select in a box</div>
         }
       </details>
       @if (hasNormals) {

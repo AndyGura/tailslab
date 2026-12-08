@@ -22,6 +22,9 @@ export interface SpatialEditKind {
   // the vertices have normals (`MeshSpatialEditable.mesh_has_normals`): shown, typed and recalculated in the model
   // editor
   normals?: boolean;
+  // points inside a model (an FCE's dummies): markers show through it, picks ignore it, every handle is shown whatever
+  // meshes are hidden
+  see_through?: boolean;
 }
 
 export interface SpatialHandle {
@@ -104,6 +107,11 @@ export interface ChunkExportResult {
 
 export function spatialEditKinds(schema: any): SpatialEditKind[] {
   return (schema?.spatial_edit as SpatialEditKind[]) || [];
+}
+
+// The word for `count` handles of a kind: its key in words for one ("vertex", "dummy"), its title for more
+export function handleNoun(kind: SpatialEditKind, count: number): string {
+  return count === 1 ? kind.kind.replace(/_/g, ' ') : kind.title.toLowerCase();
 }
 
 // The kind whose handles are moved when `kind` is active: its `polygons_of` kind, else itself

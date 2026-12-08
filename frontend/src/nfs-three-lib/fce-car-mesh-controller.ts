@@ -19,6 +19,7 @@ import {
 } from 'three';
 import { sceneSkyCube, sceneSkyTopColor, sceneTrackLight } from './scene-sky';
 import { Fce4CarParts, Fce4CarPartsOptions, fce4PartOf } from './fce4-car-parts';
+import { Fce3CarLights } from './fce3-car-lights';
 
 export type FceDummy = { name: string; position: [number, number, number] };
 
@@ -223,6 +224,11 @@ export const fce4NearestColorSet = (primaries: FceColor[], chosen: FceColor): nu
 // FCE3: part indices of car.fce wheels, by LOD. Order: front left, front right, rear left, rear right
 const FCE3_HIGH_POLY_WHEELS = [1, 2, 3, 4];
 const FCE3_MEDIUM_POLY_WHEELS = [7, 6, 9, 8];
+// FCE3: part indices of car.fce bodies: high, medium, low, tiny level of detail
+const FCE3_BODY_PARTS = [0, 5, 10, 11];
+// FCE3: the meshes of part 12, the pop-up headlights (Corv, Diab, f355, the cops' "high headlights"): CarDraw_Race
+// 0x4bb4c0 draws them with chrome over the high and medium bodies with the headlights on (car+0x660)
+const FCE3_POP_UP_HEADLIGHTS = /^(hp|mp)_12(?:_|$)/;
 
 // FCE4: car.fce wheel part name: high/medium LOD, left/right, front/middle/rear
 const FCE4_WHEEL_REGEX = /^(?:hp|mp)_\d+_[HM]([LR])([FMR])W(?=__|_|$)/i;
@@ -448,14 +454,15 @@ export const fce3ChromeUv = (n: [number, number, number]): [number, number] => {
 const FCE3_CHROME_COLORS = { normal: 0x7f / 255, high: 1 };
 
 /**
- * FCE3: the vertex alpha of "semi_transparent" polygons in the race: CarDraw_CarLods calls CarDraw_SetAlphas(0x8f,
- * 0x4f) before the parts (0x4ba071), Car_SetupPolys 0x49cfa0 marks them (poly flag 2) and CarDraw_QueuePolys 0x49dbf0
- * gives them the translucent color [0x55e6e8] (white, this alpha) whether lit or not; D3DA.DLL multiplies the texel's
- * alpha by it (D3DTBLEND_MODULATEALPHA) and blends every polygon (thrash state 0xa = 2, 0x4b59f0). The front end's car
- * view fades it with the view (0x466cf0: half its alpha, 0x7f when shown). Other polygons have alpha 0xff unlit
- * (CarDraw_Part 0x49de20; 0x8f lit, with the carlight option, not ported). None of NFS3's own models has such polygons
+ * FCE3: the vertex alpha of "semi_transparent" polygons in the race: Car_SetupPolys 0x49cfa0 marks them (poly flag 2)
+ * and CarDraw_QueuePolys 0x49dbf0 gives them the translucent color [0x55e6e8] (white, this alpha) whether lit or not;
+ * the race cars (CarDraw_Race 0x4bb4c0) keep CarDraw_ResetState's 0x7fffffff. D3DA.DLL multiplies the texel's alpha by
+ * it (D3DTBLEND_MODULATEALPHA) and blends every polygon (thrash state 0xa = 2, 0x4b59f0). The front end's car view
+ * fades it with the view (0x466cf0: half its alpha, 0x7f when shown). Other polygons have alpha 0xff. CarDraw_CarLods
+ * 0x4b9df0 (0x8f lit, 0x4f translucent: CarDraw_SetAlphas, 0x4ba071) draws an extra see-through model only, when
+ * [0x55d000] is 1. None of NFS3's own models has such polygons
  */
-export const FCE3_TRANSLUCENT_ALPHA = 0x4f / 255;
+export const FCE3_TRANSLUCENT_ALPHA = 0x7f / 255;
 
 /**
  * One chrome pass color added over the framebuffer, 0..255: the chrome texel (ARGB4444, texture type 7 of the
@@ -704,7 +711,8 @@ type Wheel = {
 };
 
 /**
- * Animates car.fce model: steers and spins wheels, shows light dummies, paints the car in the fragment shader of its
+ * Animates car.fce model: steers and spins wheels, draws the lights (FCE3: `fce3Lights` as nfs3.exe, FCE4: a sphere
+ * per light dummy), paints the car in the fragment shader of its
  * materials (the textures stay as they are). Expects meshes, exported by Fce3GeometrySerializer/Fce4GeometrySerializer:
  * "<lod>_<part index>_<part name>[__<texture>][_damaged]". A texture is painted by its paint mask (`paintMaskUrl`, the
  * alpha channel of car00.tga, see fcePaintIndexOfAlpha; fce3TexelColor / fce4TexelColor, the whole texture as the
@@ -717,9 +725,12 @@ type Wheel = {
  */
 export class FceCarMeshController {
   private wheels: Wheel[] = [];
+  // FCE4: light spheres, by dummy index
   private lights: Group | null = null;
-  // light spheres by dummy index
   private readonly lightMeshes = new Map<number, Mesh>();
+
+  /** FCE3: the lights as nfs3.exe draws them (glows, beams, the pop-up headlights of part 12), null for FCE4 */
+  readonly fce3Lights: Fce3CarLights | null = null;
 
   /** FCE4: the parts nfs4.exe draws by the car's state (Fce4CarParts), null for FCE3 */
   readonly parts: Fce4CarParts | null = null;
@@ -797,6 +808,9 @@ export class FceCarMeshController {
 
   set speed(value: number) {
     this._speed = value;
+    if (this.fce3Lights) {
+      this.fce3Lights.speed = value;
+    }
     this.updateAnimationTimer();
   }
 
@@ -888,6 +902,14 @@ export class FceCarMeshController {
     this.updateWheels();
   }
 
+  /** Draws a dummy's light (FCE3: `fce3Lights`, FCE4: its sphere) at `position`: an edit of the model, its dummy
+   * `index` moved (export axes) */
+  moveDummy(index: number, position: [number, number, number]) {
+    this.fce3Lights?.moveDummy(index, position);
+    this.lightMeshes.get(index)?.position.set(...position);
+  }
+
+  /** FCE4: the light spheres shown */
   get showLights(): boolean {
     return !!this.lights?.visible;
   }
@@ -902,6 +924,7 @@ export class FceCarMeshController {
     return this.wheels.length > 0;
   }
 
+  /** FCE4: whether the model has light spheres (FCE3: `fce3Lights`) */
   get hasLights(): boolean {
     return !!this.lights;
   }
@@ -935,6 +958,10 @@ export class FceCarMeshController {
           for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
             material.opacity = FCE3_TRANSLUCENT_ALPHA;
           }
+        }
+        // the pop-up headlights: materials of their own, hidden with the headlights off (Fce3CarLights)
+        if (o instanceof Mesh && FCE3_POP_UP_HEADLIGHTS.test(o.name)) {
+          o.material = Array.isArray(o.material) ? o.material.map(m => m.clone()) : o.material.clone();
         }
       });
     }
@@ -1022,10 +1049,28 @@ export class FceCarMeshController {
         this.trackLightWheels[place] = wheel.meshes[0];
       }
     }
-    if (body && dummies.some(d => FceCarMeshController.lightColor(version, d.name) !== null)) {
+    if (version === 3) {
+      // the lights are drawn with each level's body (CarDraw_Race 0x4bb4c0 -> CarDraw_Lights 0x4b8740)
+      const bodies = FCE3_BODY_PARTS.map(part => {
+        const meshes: Mesh[] = [];
+        mesh.traverse(o => {
+          if (o instanceof Mesh && new RegExp(`^(hp|mp|lp|tp)_${part}(?:_|$)`).test(o.name)) {
+            meshes.push(o);
+          }
+        });
+        return meshes;
+      });
+      const popUps: Mesh[] = [];
+      mesh.traverse(o => {
+        if (o instanceof Mesh && FCE3_POP_UP_HEADLIGHTS.test(o.name)) {
+          popUps.push(o);
+        }
+      });
+      this.fce3Lights = new Fce3CarLights(bodies, dummies, popUps);
+    } else if (body && dummies.some(d => FceCarMeshController.lightColor(d.name) !== null)) {
       this.lights = new Group();
       dummies.forEach((dummy, i) => {
-        const color = FceCarMeshController.lightColor(version, dummy.name);
+        const color = FceCarMeshController.lightColor(dummy.name);
         if (color === null) {
           return;
         }
@@ -1046,7 +1091,7 @@ export class FceCarMeshController {
   /**
    * Gives every chrome mesh but matte ones its own copies of its materials, with the chrome pass (shared materials: the
    * wheels and the other parts draw the same textures without it). FCE3: the body (part 0, high and medium level of
-   * detail). FCE4: the FCE4_CHROME_PARTS of the high, medium and low levels. The class (fceChromeClassOf) picks the
+   * detail) and the pop-up headlights (part 12). FCE4: the FCE4_CHROME_PARTS of the high, medium and low levels. The class (fceChromeClassOf) picks the
    * vertex color uniform. SKIPPED: FCE4's chrome over cracked windows (Fce4CarParts' glass meshes)
    */
   private setupChrome(mesh: Object3D) {
@@ -1060,7 +1105,7 @@ export class FceCarMeshController {
       const part = this.version === 4 ? fce4PartOf(o.name) : null;
       const isChromePart =
         this.version === 3
-          ? /^(hp|mp)_0(?:_|$)/.test(o.name)
+          ? /^(hp|mp)_0(?:_|$)/.test(o.name) || FCE3_POP_UP_HEADLIGHTS.test(o.name)
           : !!part && /^(hp|mp|lp)_/.test(part.key) && FCE4_CHROME_PARTS.includes(part.name);
       if (!isChromePart) {
         continue;
@@ -1231,26 +1276,15 @@ export class FceCarMeshController {
     this.colors.forEach((c, i) => this.colorUniforms.value[i]?.set(c.hue, c.saturation, c.brightness, c.transparency));
   }
 
-  /** Color of light dummy, null if dummy is not a light */
-  private static lightColor(version: FceVersion, name: string): number | null {
+  /** FCE4: color of a light dummy, null if the dummy is not a light */
+  private static lightColor(name: string): number | null {
     const kind = name.toUpperCase();
-    if (version === 4) {
-      // FCE4: special dummies start with ":" (license plate, smoke, water), lights have color as 2nd letter
-      if (kind.startsWith(':')) {
-        return null;
-      }
-      const color = { W: 0xffffcc, R: 0xff0000, B: 0x0000ff, O: 0xff8000, Y: 0xffff00 }[kind[1]];
-      return color === undefined ? 0xff00ff : color;
+    // special dummies start with ":" (license plate, smoke, water), lights have color as 2nd letter
+    if (kind.startsWith(':')) {
+      return null;
     }
-    // FCE3: light kind is the first letter: H - headlight, T - taillight, M - siren (with side as 3rd letter)
-    if (kind.startsWith('H')) {
-      return 0xffffcc;
-    } else if (kind.startsWith('T')) {
-      return 0xff0000;
-    } else if (kind.startsWith('M')) {
-      return kind[2] === 'L' ? 0xff0000 : 0x0000ff;
-    }
-    return 0xff00ff;
+    const color = { W: 0xffffcc, R: 0xff0000, B: 0x0000ff, O: 0xff8000, Y: 0xffff00 }[kind[1]];
+    return color === undefined ? 0xff00ff : color;
   }
 
   private updateWheels() {
@@ -1272,6 +1306,7 @@ export class FceCarMeshController {
   dispose() {
     this.disposed = true;
     this.parts?.dispose();
+    this.fce3Lights?.dispose();
     if (this.animationTimer) {
       clearInterval(this.animationTimer);
       this.animationTimer = null;

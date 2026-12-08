@@ -462,7 +462,7 @@ describe('FceCarMeshController', () => {
     controller.dispose();
   });
 
-  it('draws FCE3 translucent polygons at the race vertex alpha 0x4f, the chrome copy too', () => {
+  it('draws FCE3 translucent polygons at the race vertex alpha 0x7f, the chrome copy too', () => {
     const car = new Object3D();
     const meshes: { [name: string]: Mesh } = {};
     for (const name of ['hp_0_body__car00_translucent_high_chrome', 'hp_0_body__car00']) {
@@ -471,7 +471,7 @@ describe('FceCarMeshController', () => {
       car.add(meshes[name]);
     }
     const controller = new FceCarMeshController(car, 3, [], [], () => null);
-    expect(FCE3_TRANSLUCENT_ALPHA).toBe(0x4f / 255);
+    expect(FCE3_TRANSLUCENT_ALPHA).toBe(0x7f / 255);
     expect((meshes['hp_0_body__car00_translucent_high_chrome'].material as MeshBasicMaterial).opacity).toBe(
       FCE3_TRANSLUCENT_ALPHA,
     );
