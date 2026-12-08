@@ -20,7 +20,7 @@ tnfs     prop  games/tnfsse/SIMDATA/ETRACKFM/AL1_001.FAM
 tnfs     car   games/tnfsse/SIMDATA/CARFAMS/P911.CFM
 tnfs     track games/tnfsse/SIMDATA/MISC/AL1.TRI
 tnfs_psx prop  games/tnfs_psx/ZAL1_POR.FAM
-tnfs_psx car   games/tnfs_psx/ZBMW.VSM
+tnfs_psx car   games/tnfs_psx/ZP911.VSM
 tnfs_psx track games/tnfs_psx/ZAL1.TRI
 skyline  prop  games/tnfs_skyline_memorial/ZAL1_POR.FAM
 skyline  car   games/tnfs_skyline_memorial/ZBCNR.VSM

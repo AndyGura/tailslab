@@ -145,7 +145,11 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
     });
     // a PSX car model (ORIX of a VSM / WSM car archive): no palette, the game writes over CLUT entries
     const isPsxCar = !!this.resourceId && /\.(VSM|WSM)__/i.test(this.resourceId);
-    if (this.resourceId && (this.resourceId.includes('.CFM__') || isPsxCar)) {
+    // a Saturn model (`MODELS/<car>/high.orix` / `low.orix`, every one a car's): no palette, the game writes over
+    // colour 0 of a texture
+    const isSaturnCar = !!this.resourceSchema?.block_class_mro?.startsWith('TnfsSaturnOrixGeometry');
+    const isConsoleCar = isPsxCar || isSaturnCar;
+    if (this.resourceId && (this.resourceId.includes('.CFM__') || isConsoleCar)) {
       try {
         const objPath = this.preview.paths$.value![0];
         const assetsPath = objPath.substring(0, objPath.lastIndexOf('/')) + `/assets`;
@@ -161,8 +165,8 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
           await addPsxGouraudColors(obj, objPath.substring(0, objPath.lastIndexOf('/')) + '/geometry_extra.json');
         }
         this.disposeMeshController();
-        // the preview shows indices 250..253 black, as the game draws them on cars (PSX: as in the textures)
-        const meshController = createTnfsCarMeshController(obj, carColors, assetsPath, !isPsxCar);
+        // the preview shows indices 250..253 black, as the game draws them on cars (PSX, Saturn: as in the textures)
+        const meshController = createTnfsCarMeshController(obj, carColors, assetsPath, !isConsoleCar);
         this.meshController = meshController;
         // the tyre textures animate as if the car drove along x at the wheel speed, as nfs-web's /car-tex-debug
         let speed = 0;
@@ -177,8 +181,8 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
           {
             title: 'TNFS car features',
             controls: [
-              // PSX: only the models with such CLUT entries have the lights
-              ...(!isPsxCar || carColors?.tail_lights
+              // PSX, Saturn: only the models with such colours have the lights
+              ...(!isConsoleCar || carColors?.tail_lights
                 ? [
                     {
                       label: 'Brake lights on',
@@ -190,7 +194,7 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
                     } as EditorControl,
                   ]
                 : []),
-              ...(isPsxCar
+              ...(isConsoleCar
                 ? carColors?.light_bar
                   ? [
                       {
@@ -222,7 +226,7 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
                 : []),
             ],
           },
-        ];
+        ].filter(group => group.controls.length > 0);
         this.cdr.markForCheck();
       } catch (err) {
         // pass

@@ -63,9 +63,10 @@ Related skills: `tnfs-pc-formats` (the PC files these ports derive from: ORIP, P
   red and blue every 16 clock units in a chase (`light_bar`, two colours; other cars keep the texture colours).
   Written only for a model with one such colour (every game file).
 - GUI: `OripGeometryBlockUiComponent` renders `OrixGeometry` too (`LAZY_DATA_BLOCK_COMPONENTS_MAP`), with
-  `TnfsCarMeshController` for a model of a `.VSM` / `.WSM` (`blackLightBar` off; brake lights and siren controls only
-  when `car_colors.json` has them). It sets every texture of an ORIP / ORIX preview to nearest filtering
-  (`setupNfs1Texture`): the colour replacement matches exact texel colours.
+  `TnfsCarMeshController` for a model of a `.VSM` / `.WSM` and a Saturn model (`TnfsSaturnOrixGeometry`; `blackLightBar`
+  off; brake lights and siren controls only when `car_colors.json` has them, wheel speed and steering only with the four
+  wheel labels: the PSX traffic cars have neither, `ZBMW.VSM`... show no controls). It sets every texture of an ORIP /
+  ORIX preview to nearest filtering (`setupNfs1Texture`): the colour replacement matches exact texel colours.
 - GUI editing (props and cars of both discs, as the PC ORIP: skill `tnfs-pc-formats`): `OrixGeometry` is a
   `TnfsModelSpatialEditable` (vertices and polygons, export space [x, z, y]; 1/16 m props, 1/128 m cars, the car
   archive item's CRC footer recomputed on save). `OripPolygonPropertiesComponent` takes an ORIX (`orix`, by

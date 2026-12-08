@@ -80,9 +80,13 @@ How to work on an item:
 
 - [ ] `OripGeometryBlockUiComponent` (`eac/orip-geometry.block-ui`)
   - [x] TNFS PC: ORIP of a `SIMDATA/CARFAMS/*.CFM` — `./test.sh tnfs car`
-  - [ ] TNFS PlayStation: ORIX of a `.VSM` / `.WSM` — `./test.sh tnfs_psx car`
-  - [ ] Over Drivin' Skyline Memorial: ORIX of a `.VSM` — `./test.sh skyline car`
-  - [ ] Over Drivin' GT-R (Saturn): `MODELS/<car>/high.orix` — `./test.sh saturn car`
+  - [x] TNFS PlayStation: ORIX of a `.VSM` / `.WSM` — `./test.sh tnfs_psx car` (`ZP911.VSM`, open `p911.por`). The
+    traffic cars (`ZBMW.VSM`, `ZJEEP.VSM`...) show no car controls, as in the game: no wheel labels, no brake light
+    colour; the cop `ZCOPMUST.VSM` has the siren only
+  - [x] Over Drivin' Skyline Memorial: ORIX of a `.VSM` — `./test.sh skyline car`
+  - [x] Over Drivin' GT-R (Saturn): `MODELS/<car>/high.orix` — `./test.sh saturn car`. The car controls (brake lights,
+    wheel speed, steering) by `TnfsCarMeshController`, as nfs-web: the component takes every `TnfsSaturnOrixGeometry`
+    for a car model
 - [ ] `GeoGeometryBlockUiComponent` (`eac/geo-geometry.block-ui`)
   - [ ] NFS2: `GAMEDATA/CARMODEL/PC/*.GEO` — `./test.sh nfs2 car`. The parts of the levels of detail may share vertex
     positions: give the handles their part (`mesh_vertex_part` / `mesh_polygon_part`, `meshPartFunction`) as FCE3
