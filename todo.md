@@ -96,7 +96,11 @@ How to work on an item:
     Lights as nfs3.exe ("NFS3 lights": headlights off / low / high, braking, siren of `Lcop` / `Vcop` / `Peln`, fog
     density for the beams); the pop-up headlights (`Diab`, `Corv`, `f355`) show with the headlights on. Dummies
     (the lights' places) move in the "Dummies" edit mode, the lights follow the drag
-  - [ ] NFS4: FCE4 of a `car.viv` — `./test.sh nfs4 car`. Lighting: the export writes the `normals` of every part
+  - [ ] NFS4: FCE4 of a `car.viv` — `./test.sh nfs4 car`. LOD filter fixed (the controller's groups made it "Other"
+    only; a filter of one group is hidden). Lights as nfs4.exe ("NFS4 lights": headlights, braking, reverse gear,
+    siren of `PBmw`..., fog density; parking lights, colour letters, size digits, broken lights after hits), :OL with
+    the headlights or the siren. Glass drawn again (the editor's alpha test 0.5 cut out the windows' alpha 0x3f).
+    Lighting: the export writes the `normals` of every part
     (OBJ `vn`, GLB `_GAME_NORMAL`), the GUI lights by them, nfs-web by Blender's GLB `NORMAL`: `FceCarMeshController`
     copies `_game_normal` into `normal` for FCE3 only; for FCE4 `Fce4CarParts` would have to blend that copy on hits
     too (it blends `_game_normal`, the chrome's). Check the vertex moves with damaged positions (the dent moves along)

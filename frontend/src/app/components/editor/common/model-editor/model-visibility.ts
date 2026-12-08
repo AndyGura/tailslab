@@ -28,6 +28,11 @@ export class ViewFilter {
     return !this._meshes.some(m => this.opts.pickFunction(m) === groupIndex);
   }
 
+  // whether the model gives a choice: meshes in two groups or more (else the one group is shown, without the filter)
+  get hasChoice(): boolean {
+    return this.opts.filterGroups.filter(g => !this.isGroupEmpty(g)).length > 1;
+  }
+
   listSelectedGroupMeshes(): Object3D[] {
     return this._meshes.filter(m => this.opts.pickFunction(m) === this.opts.checkedIndex);
   }
@@ -60,13 +65,16 @@ export class ModelVisibility {
     return !!this.groups && Object.values(this.groups).some(g => g.playing);
   }
 
-  // A model loaded: `sameModel` keeps the hidden meshes and groups and the filters' choices
+  // A model loaded: `sameModel` keeps the hidden meshes and groups and the filters' choices. The meshes as they are
+  // now (a copy of the list): a host may move them into groups of its own afterwards (a car's parts), their own
+  // `visible` stays this one's
   setMeshes(meshes: Object3D[], sameModel: boolean) {
     if (!sameModel) {
       this.hiddenMeshes.clear();
       this.hiddenGroups.clear();
       this.animationStates = {};
     }
+    meshes = [...meshes];
     this.meshes = meshes;
     for (const f of this.filters) {
       f.setMeshes(meshes, sameModel);

@@ -53,7 +53,7 @@ export const FCE4_LIGHT_BREAK_AMOUNT = 0.25;
  */
 export const FCE4_WINDOW_BREAK_AWAY_WEIGHT = 0.5;
 
-/** Light dummies a hit breaks, by their first letter (kind): headlight, taillight, reverse, brake, indicator; not the sirens */
+/** Light dummies a hit breaks, by their first letter (kind): headlight, taillight, reverse, brake, parking; not the sirens */
 const BREAKABLE_LIGHT_KINDS = 'HTRBP';
 
 /** nfs4.exe: the steering wheel turns -128 / 0x10000 turn per steering step, the front wheels 36 / 0x10000 */
@@ -234,6 +234,9 @@ export class Fce4CarParts {
         // translucent polygons: the texture times the vertex alpha 0x3f
         for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
           material.opacity = FCE4_TRANSLUCENT_ALPHA;
+          // an alpha test cuts out the texels of alpha under one half (the alpha key): scaled by the vertex alpha,
+          // else it cuts out the whole window
+          material.alphaTest = Math.min(material.alphaTest, FCE4_TRANSLUCENT_ALPHA / 2);
         }
       }
     }
@@ -285,8 +288,8 @@ export class Fce4CarParts {
 
   private _headlights = false;
   /**
-   * Headlights on: the pop-up headlights :OL and the lit dashboard :ODL show (Render_CarParts: car+0x5f4, the
-   * headlights state, or car+0x6ec, a chasing cop's flag)
+   * Headlights on (car+0x5f4 not 0): the pop-up headlights :OL and the lit dashboard :ODL show (Render_CarParts; :ODL
+   * also with [car+0x218]+0x10 1, unknown; SKIPPED: the exe draws :ODL unlit, full bright)
    */
   get headlights(): boolean {
     return this._headlights;
@@ -294,6 +297,17 @@ export class Fce4CarParts {
 
   set headlights(value: boolean) {
     this._headlights = value;
+    this.update();
+  }
+
+  private _siren = false;
+  /** A chasing cop's siren on (car+0x6ec): the pop-up headlights :OL show (Render_CarParts) */
+  get siren(): boolean {
+    return this._siren;
+  }
+
+  set siren(value: boolean) {
+    this._siren = value;
     this.update();
   }
 
@@ -440,6 +454,7 @@ export class Fce4CarParts {
   private partShown(name: string): boolean {
     switch (name) {
       case 'OL':
+        return this._headlights || this._siren;
       case 'ODL':
         return this._headlights;
       case 'OT':

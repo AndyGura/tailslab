@@ -1462,8 +1462,8 @@ class TestFce3GeometrySerializer(unittest.TestCase):
             with Image.open(os.path.join(out_path, 'assets/car00_paint_mask.png')) as png:
                 self.assertEqual(png.convert('RGBA').getpixel((0, 0)), (0, 255, 0, alpha))
 
-    def test_exports_the_light_textures_of_sfx_fsh_with_a_car(self):
-        # the game's GameData/Render/Pc/SFX.FSH (FCE3_LIGHT_TEXTURES): glw3 (glows) and glw1 (beams), as they are
+    def _write_sfx_fsh(self, *folder: str) -> dict:
+        """An SFX.FSH of glw3, glw1 and shad in `folder` of the temporary folder: the colours of its images"""
         from resources.eac.archives import ShpiBlock
         from serializers.archives import ShpiArchiveSerializer
 
@@ -1472,11 +1472,16 @@ class TestFce3GeometrySerializer(unittest.TestCase):
         colors = {'glw3': (255, 255, 255, 200), 'glw1': (10, 20, 30, 40), 'shad': (0, 0, 0, 255)}
         for name, color in colors.items():
             Image.new('RGBA', (2, 2), color).save(os.path.join(images, f'{name}.png'))
-        render = os.path.join(self.tmp_dir, 'GameData', 'Render', 'Pc')
+        render = os.path.join(self.tmp_dir, *folder)
         os.makedirs(render)
         shpi = ShpiBlock()
         with open(os.path.join(render, 'SFX.FSH'), 'wb') as f:
             f.write(shpi.pack(ShpiArchiveSerializer().deserialize([images], id=None, block=shpi)))
+        return colors
+
+    def test_exports_the_light_textures_of_sfx_fsh_with_a_car(self):
+        # the game's GameData/Render/Pc/SFX.FSH (FCE3_LIGHT_TEXTURES): glw3 (glows) and glw1 (beams), as they are
+        colors = self._write_sfx_fsh('GameData', 'Render', 'Pc')
         car = os.path.join('GameData', 'CarModel', 'Diab')
         out_path = self._serialize_car_viv(folder=car)
         for name in ('glw3', 'glw1'):
@@ -1487,6 +1492,15 @@ class TestFce3GeometrySerializer(unittest.TestCase):
         shutil.rmtree(out_path)
         out_path = self._serialize_car_viv(fce_name='CONE.FCE', folder=car)
         self.assertFalse(os.path.exists(os.path.join(out_path, 'assets/glw3.png')))
+
+    def test_exports_the_light_textures_of_nfs4_sfx_fsh_with_a_car(self):
+        # nfs4.exe: Data/GameArt/SFX.FSH (FCE4_LIGHT_TEXTURES)
+        from test.resources.eac.test_geometries import build_fce4_data
+
+        colors = self._write_sfx_fsh('Data', 'GameArt')
+        out_path = self._serialize_car_viv(build_data=build_fce4_data, folder=os.path.join('Data', 'Cars', 'Ldia'))
+        with Image.open(os.path.join(out_path, 'assets/glw3.png')) as png:
+            self.assertEqual(png.convert('RGBA').getpixel((0, 0)), colors['glw3'])
 
     def test_exports_levels_of_detail_of_the_cone(self):
         def objects(fce_name):

@@ -466,7 +466,11 @@ describe('FceCarMeshController', () => {
     const car = new Object3D();
     const meshes: { [name: string]: Mesh } = {};
     for (const name of ['hp_0_body__car00_translucent_high_chrome', 'hp_0_body__car00']) {
-      meshes[name] = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: new Texture(), transparent: true }));
+      // the model editor's alpha test: texels of alpha under one half cut out
+      meshes[name] = new Mesh(
+        new BoxGeometry(),
+        new MeshBasicMaterial({ map: new Texture(), transparent: true, alphaTest: 0.5 }),
+      );
       meshes[name].name = name;
       car.add(meshes[name]);
     }
@@ -476,6 +480,11 @@ describe('FceCarMeshController', () => {
       FCE3_TRANSLUCENT_ALPHA,
     );
     expect((meshes['hp_0_body__car00'].material as MeshBasicMaterial).opacity).toBe(1);
+    // scaled by the vertex alpha: the polygon is drawn, its texels of alpha 0 still cut out
+    expect((meshes['hp_0_body__car00_translucent_high_chrome'].material as MeshBasicMaterial).alphaTest).toBe(
+      FCE3_TRANSLUCENT_ALPHA / 2,
+    );
+    expect((meshes['hp_0_body__car00'].material as MeshBasicMaterial).alphaTest).toBe(0.5);
     controller.dispose();
   });
 

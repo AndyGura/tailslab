@@ -9,7 +9,6 @@ import {
   NearestFilter,
   Object3D,
   Scene,
-  SphereGeometry,
   SRGBColorSpace,
   Texture,
   TextureLoader,
@@ -19,7 +18,7 @@ import {
 } from 'three';
 import { sceneSkyCube, sceneSkyTopColor, sceneTrackLight } from './scene-sky';
 import { Fce4CarParts, Fce4CarPartsOptions, fce4PartOf } from './fce4-car-parts';
-import { Fce3CarLights } from './fce3-car-lights';
+import { FceCarLights, FceHeadlights } from './fce-car-lights';
 
 export type FceDummy = { name: string; position: [number, number, number] };
 
@@ -224,8 +223,12 @@ export const fce4NearestColorSet = (primaries: FceColor[], chosen: FceColor): nu
 // FCE3: part indices of car.fce wheels, by LOD. Order: front left, front right, rear left, rear right
 const FCE3_HIGH_POLY_WHEELS = [1, 2, 3, 4];
 const FCE3_MEDIUM_POLY_WHEELS = [7, 6, 9, 8];
-// FCE3: part indices of car.fce bodies: high, medium, low, tiny level of detail
-const FCE3_BODY_PARTS = [0, 5, 10, 11];
+// the bodies of the levels of detail (high, medium, low, tiny), by mesh name. FCE3: part indices 0, 5, 10, 11; FCE4:
+// :HB, :MB, :LB, :TB
+const FCE_BODIES: { [version in FceVersion]: RegExp[] } = {
+  3: [0, 5, 10, 11].map(part => new RegExp(`^(hp|mp|lp|tp)_${part}(?:_|$)`)),
+  4: ['HB', 'MB', 'LB', 'TB'].map(name => new RegExp(`^(hp|mp|lp|tp)_\\d+_${name}(?=__|_|$)`, 'i')),
+};
 // FCE3: the meshes of part 12, the pop-up headlights (Corv, Diab, f355, the cops' "high headlights"): CarDraw_Race
 // 0x4bb4c0 draws them with chrome over the high and medium bodies with the headlights on (car+0x660)
 const FCE3_POP_UP_HEADLIGHTS = /^(hp|mp)_12(?:_|$)/;
@@ -711,8 +714,8 @@ type Wheel = {
 };
 
 /**
- * Animates car.fce model: steers and spins wheels, draws the lights (FCE3: `fce3Lights` as nfs3.exe, FCE4: a sphere
- * per light dummy), paints the car in the fragment shader of its
+ * Animates car.fce model: steers and spins wheels, draws the lights as the games (`lights`, with the parts they show:
+ * FCE3 part 12, FCE4 `parts`), paints the car in the fragment shader of its
  * materials (the textures stay as they are). Expects meshes, exported by Fce3GeometrySerializer/Fce4GeometrySerializer:
  * "<lod>_<part index>_<part name>[__<texture>][_damaged]". A texture is painted by its paint mask (`paintMaskUrl`, the
  * alpha channel of car00.tga, see fcePaintIndexOfAlpha; fce3TexelColor / fce4TexelColor, the whole texture as the
@@ -725,12 +728,12 @@ type Wheel = {
  */
 export class FceCarMeshController {
   private wheels: Wheel[] = [];
-  // FCE4: light spheres, by dummy index
-  private lights: Group | null = null;
-  private readonly lightMeshes = new Map<number, Mesh>();
 
-  /** FCE3: the lights as nfs3.exe draws them (glows, beams, the pop-up headlights of part 12), null for FCE4 */
-  readonly fce3Lights: Fce3CarLights | null = null;
+  /**
+   * The lights as the games draw them (glows, beams: FceCarLights), null for a model without; their headlights state
+   * also shows the parts: FCE3 part 12 (the pop-up headlights), FCE4 :OL (or the siren) and :ODL (`parts`)
+   */
+  readonly lights: FceCarLights | null = null;
 
   /** FCE4: the parts nfs4.exe draws by the car's state (Fce4CarParts), null for FCE3 */
   readonly parts: Fce4CarParts | null = null;
@@ -808,8 +811,8 @@ export class FceCarMeshController {
 
   set speed(value: number) {
     this._speed = value;
-    if (this.fce3Lights) {
-      this.fce3Lights.speed = value;
+    if (this.lights) {
+      this.lights.speed = value;
     }
     this.updateAnimationTimer();
   }
@@ -902,31 +905,13 @@ export class FceCarMeshController {
     this.updateWheels();
   }
 
-  /** Draws a dummy's light (FCE3: `fce3Lights`, FCE4: its sphere) at `position`: an edit of the model, its dummy
-   * `index` moved (export axes) */
+  /** Draws a dummy's light at `position`: an edit of the model, its dummy `index` moved (export axes) */
   moveDummy(index: number, position: [number, number, number]) {
-    this.fce3Lights?.moveDummy(index, position);
-    this.lightMeshes.get(index)?.position.set(...position);
-  }
-
-  /** FCE4: the light spheres shown */
-  get showLights(): boolean {
-    return !!this.lights?.visible;
-  }
-
-  set showLights(value: boolean) {
-    if (this.lights) {
-      this.lights.visible = value;
-    }
+    this.lights?.moveDummy(index, position);
   }
 
   get hasWheels(): boolean {
     return this.wheels.length > 0;
-  }
-
-  /** FCE4: whether the model has light spheres (FCE3: `fce3Lights`) */
-  get hasLights(): boolean {
-    return !!this.lights;
   }
 
   /**
@@ -957,9 +942,12 @@ export class FceCarMeshController {
         if (o instanceof Mesh && /_translucent/.test(o.name)) {
           for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
             material.opacity = FCE3_TRANSLUCENT_ALPHA;
+            // an alpha test cuts out the texels of alpha under one half (the alpha key): scaled by the vertex alpha,
+            // else it cuts out the whole polygon
+            material.alphaTest = Math.min(material.alphaTest, FCE3_TRANSLUCENT_ALPHA / 2);
           }
         }
-        // the pop-up headlights: materials of their own, hidden with the headlights off (Fce3CarLights)
+        // the pop-up headlights: materials of their own, hidden with the headlights off
         if (o instanceof Mesh && FCE3_POP_UP_HEADLIGHTS.test(o.name)) {
           o.material = Array.isArray(o.material) ? o.material.map(m => m.clone()) : o.material.clone();
         }
@@ -968,19 +956,13 @@ export class FceCarMeshController {
     if (version === 4) {
       // first: it takes the damaged copies out of the model
       this.parts = new Fce4CarParts(mesh, { ...options, dummies });
-      this.parts.onDummyBroken = (index, broken) => {
-        const light = this.lightMeshes.get(index);
-        if (light) {
-          light.visible = !broken;
-        }
-      };
+      this.parts.onDummyBroken = (index, broken) => this.lights?.setBroken(index, broken);
     }
     // before the paint: the chrome meshes' own materials are painted too
     this.setupChrome(mesh);
     this.setupPaint(mesh, paintMaskUrl);
     // wheel meshes by part index
     const parts: { [index: number]: Wheel } = {};
-    let body: Mesh | null = null;
     mesh.traverse(o => {
       if (!(o instanceof Mesh)) {
         return;
@@ -990,10 +972,6 @@ export class FceCarMeshController {
         return;
       }
       const index = +match[2];
-      const isBody = version === 3 ? index === 0 : /^hp_\d+_HB(?=__|$)/i.test(o.name);
-      if (isBody && !body) {
-        body = o;
-      }
       let wheel: Omit<Wheel, 'meshes' | 'group'> | null = null;
       if (version === 3) {
         for (const wheelIndices of [FCE3_HIGH_POLY_WHEELS, FCE3_MEDIUM_POLY_WHEELS]) {
@@ -1049,39 +1027,39 @@ export class FceCarMeshController {
         this.trackLightWheels[place] = wheel.meshes[0];
       }
     }
-    if (version === 3) {
-      // the lights are drawn with each level's body (CarDraw_Race 0x4bb4c0 -> CarDraw_Lights 0x4b8740)
-      const bodies = FCE3_BODY_PARTS.map(part => {
-        const meshes: Mesh[] = [];
+    // the lights are drawn with each level's body (CarDraw_Lights: nfs3 0x4b8740 from CarDraw_Race 0x4bb4c0, nfs4
+    // 0x50a3b0 from Render_CarParts 0x50dd60)
+    const bodies = FCE_BODIES[version].map(pattern => {
+      const meshes: Mesh[] = [];
+      mesh.traverse(o => {
+        if (o instanceof Mesh && pattern.test(o.name)) {
+          meshes.push(o);
+        }
+      });
+      return meshes;
+    });
+    const lights = new FceCarLights(version, bodies, dummies);
+    if (lights.hasLights) {
+      this.lights = lights;
+      this.parts?.brokenDummies.forEach(index => lights.setBroken(index, true));
+      if (this.parts) {
+        const parts = this.parts;
+        lights.onHeadlightsChange = (headlights, siren) => {
+          parts.headlights = headlights !== 0;
+          parts.siren = siren;
+        };
+      } else {
+        const popUps: Mesh[] = [];
         mesh.traverse(o => {
-          if (o instanceof Mesh && new RegExp(`^(hp|mp|lp|tp)_${part}(?:_|$)`).test(o.name)) {
-            meshes.push(o);
+          if (o instanceof Mesh && FCE3_POP_UP_HEADLIGHTS.test(o.name)) {
+            popUps.push(o);
           }
         });
-        return meshes;
-      });
-      const popUps: Mesh[] = [];
-      mesh.traverse(o => {
-        if (o instanceof Mesh && FCE3_POP_UP_HEADLIGHTS.test(o.name)) {
-          popUps.push(o);
-        }
-      });
-      this.fce3Lights = new Fce3CarLights(bodies, dummies, popUps);
-    } else if (body && dummies.some(d => FceCarMeshController.lightColor(d.name) !== null)) {
-      this.lights = new Group();
-      dummies.forEach((dummy, i) => {
-        const color = FceCarMeshController.lightColor(dummy.name);
-        if (color === null) {
-          return;
-        }
-        const light = new Mesh(new SphereGeometry(0.05, 8, 8), new MeshBasicMaterial({ color }));
-        light.name = dummy.name;
-        light.position.set(...dummy.position);
-        light.visible = !this.parts?.brokenDummies.has(i);
-        this.lightMeshes.set(i, light);
-        this.lights!.add(light);
-      });
-      (body as Mesh).add(this.lights);
+        lights.onHeadlightsChange = headlights => FceCarMeshController.showPopUps(popUps, headlights);
+        FceCarMeshController.showPopUps(popUps, lights.headlights);
+      }
+    } else {
+      lights.dispose();
     }
     this.updateWheels();
   }
@@ -1212,6 +1190,10 @@ export class FceCarMeshController {
     const [r, g, b] = paint ? fce3HsbToRgb(paint) : [0, 0, 0];
     const paintBrightness = fce4RgbToHsb((r << 16) | (g << 8) | b)[2];
     const colors = fce4ChromeColors(light, sceneSkyTopColor(scene), paintBrightness, this.chromeCoveredSlices);
+    // the lights dim by the same track light (nfs4.exe CarDraw_Lights' ambient, car+0x98c)
+    if (this.lights) {
+      this.lights.ambientColor = light;
+    }
     for (const kind of ['normal', 'high'] as const) {
       const c = colors[kind];
       this.chrome.colors[kind].value.set(
@@ -1276,15 +1258,13 @@ export class FceCarMeshController {
     this.colors.forEach((c, i) => this.colorUniforms.value[i]?.set(c.hue, c.saturation, c.brightness, c.transparency));
   }
 
-  /** FCE4: color of a light dummy, null if the dummy is not a light */
-  private static lightColor(name: string): number | null {
-    const kind = name.toUpperCase();
-    // special dummies start with ":" (license plate, smoke, water), lights have color as 2nd letter
-    if (kind.startsWith(':')) {
-      return null;
+  // FCE3: part 12 drawn with the headlights on (its materials are its own: the meshes' `visible` stays the app's)
+  private static showPopUps(popUps: Mesh[], headlights: FceHeadlights) {
+    for (const mesh of popUps) {
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        material.visible = headlights !== 0;
+      }
     }
-    const color = { W: 0xffffcc, R: 0xff0000, B: 0x0000ff, O: 0xff8000, Y: 0xffff00 }[kind[1]];
-    return color === undefined ? 0xff00ff : color;
   }
 
   private updateWheels() {
@@ -1306,7 +1286,7 @@ export class FceCarMeshController {
   dispose() {
     this.disposed = true;
     this.parts?.dispose();
-    this.fce3Lights?.dispose();
+    this.lights?.dispose();
     if (this.animationTimer) {
       clearInterval(this.animationTimer);
       this.animationTimer = null;

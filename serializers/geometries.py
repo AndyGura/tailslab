@@ -2977,28 +2977,42 @@ def _fce_file_name(id: str) -> Optional[str]:
     return os.path.basename(id_to_path(id)) if is_file_id(id) else None
 
 
-def _fce3_sfx_path(id: str) -> Optional[str]:
-    """`Render/Pc/SFX.FSH` of the `GameData` folder an FCE car model is in (`GameData/CarModel/<car>/car.viv`, the
-    pursuit cars' `CarModel/Traffic/PURSUIT/<n>/car.viv`), any case"""
-    folder = os.path.dirname(id_to_path(id))
-    for _ in range(4):
-        folder = os.path.dirname(folder)
-        found = find_file_case_insensitive(os.path.join(folder, 'Render', 'Pc', 'SFX.FSH'))
-        if found:
-            return found
-    return None
+def _game_file_above(*relative: str):
+    """A `LinkedFile.find` of the file `relative` (any case) in a folder above the one of the resource's file, up to
+    4 levels: NFS3 `GameData/Render/Pc/SFX.FSH` from `GameData/CarModel/<car>/car.viv` (the pursuit cars'
+    `CarModel/Traffic/PURSUIT/<n>/car.viv`), NFS4 `Data/GameArt/SFX.FSH` from `Data/Cars/<car>/car.viv`"""
+
+    def find(id: str) -> Optional[str]:
+        folder = os.path.dirname(id_to_path(id))
+        for _ in range(4):
+            folder = os.path.dirname(folder)
+            found = find_file_case_insensitive(os.path.join(folder, *relative))
+            if found:
+                return found
+        return None
+
+    return find
 
 
-# the SFX.FSH images nfs3.exe draws a car's lights with (Sfx_LoadTextures 0x4d5370): `glw3` the glow of every light
-# (Fx_GlowSprite 0x492370), `glw1` the headlight beams in fog (Fx_HeadlightBeam 0x492980)
-FCE3_LIGHT_TEXTURE_NAMES = ('glw3', 'glw1')
+# the SFX.FSH images the games draw a car's lights with (Sfx_LoadTextures: nfs3 0x4d5370, nfs4 0x533a80): `glw3` the
+# glow of every light (Fx_GlowSprite: nfs3 0x492370, nfs4 0x4e3020), `glw1` the headlight beams in fog
+# (Fx_HeadlightBeam: nfs3 0x492980, nfs4 0x4e3610)
+FCE_LIGHT_TEXTURE_NAMES = ('glw3', 'glw1')
 
 FCE3_LIGHT_TEXTURES = LinkedFile(
     'fce3_light_textures',
     'Light textures (SFX.FSH)',
     "The game's `GameData/Render/Pc/SFX.FSH`: the images nfs3.exe draws a car's lights with, `glw3` (the glow of "
     'every light) and `glw1` (the headlight beams in fog), exported as `assets/glw3.png` and `assets/glw1.png`',
-    _fce3_sfx_path,
+    _game_file_above('Render', 'Pc', 'SFX.FSH'),
+    applies=lambda id: is_fce_car_file(_fce_file_name(id)),
+)
+FCE4_LIGHT_TEXTURES = LinkedFile(
+    'fce4_light_textures',
+    'Light textures (SFX.FSH)',
+    "The game's `Data/GameArt/SFX.FSH`: the images nfs4.exe draws a car's lights with, `glw3` (the glow of every "
+    'light) and `glw1` (the headlight beams in fog), exported as `assets/glw3.png` and `assets/glw1.png`',
+    _game_file_above('GameArt', 'SFX.FSH'),
     applies=lambda id: is_fce_car_file(_fce_file_name(id)),
 )
 
@@ -3189,7 +3203,7 @@ class Fce3GeometrySerializer(BaseFileSerializer):
         return names
 
     def _export_light_textures(self, path: str, id: str):
-        """`assets/<name>.png` of the `FCE3_LIGHT_TEXTURE_NAMES` images of `light_textures`, as they are"""
+        """`assets/<name>.png` of the `FCE_LIGHT_TEXTURE_NAMES` images of `light_textures`, as they are"""
         sfx_path = self.light_textures.path(id) if self.light_textures.is_used_by(id) else None
         shpi = require_resource_as(path_to_name(sfx_path), ShpiBlock) if sfx_path else None
         if shpi is None:
@@ -3198,7 +3212,7 @@ class Fce3GeometrySerializer(BaseFileSerializer):
 
         fsh_id, block, data = shpi
         for index, child, item_block, item_data in block.items(data, EacImage):
-            if child['alias'] in FCE3_LIGHT_TEXTURE_NAMES:
+            if child['alias'] in FCE_LIGHT_TEXTURE_NAMES:
                 image = ImageSerializer().to_image(
                     item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data')
                 )
@@ -3399,8 +3413,8 @@ class Fce4GeometrySerializer(Fce3GeometrySerializer):
     # the texture pages as nfs3.exe picks them (`_art_textures`): nfs4.exe's Fce_LoadModel 0x4efb80 loads
     # `<model>00.tga` for a model of one page when the file is there, else the pages of `<model>.art` (0x4ef730); the
     # pursuit objects HayBale / Median (0x522780) and the flare (0x4302a0) read their .art the same way
-    linked_files = [FCE_TEXTURES_FOLDER, FCE_ART_TEXTURES]
-    light_textures = None
+    linked_files = [FCE_TEXTURES_FOLDER, FCE_ART_TEXTURES, FCE4_LIGHT_TEXTURES]
+    light_textures = FCE4_LIGHT_TEXTURES
     # nfs4.exe turns a TGA's rows top side up (MrC_ObjectInitTGA 0x4ef920: by the image descriptor) and takes an .art
     # page's as stored (0x4ef730), both from the top: V from the top
     v_from_bottom = False

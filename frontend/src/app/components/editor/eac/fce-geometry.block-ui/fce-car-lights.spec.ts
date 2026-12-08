@@ -14,18 +14,23 @@ import {
 } from 'three';
 import {
   FCE3_SIREN_COLORS,
-  Fce3LightsState,
-  fce3BeamAlpha,
-  fce3BeamScrollStep,
-  fce3BeamSegments,
+  FceLightsState,
+  FCE4_LIGHT_COLORS,
+  fceBeamAlpha,
+  fceBeamScrollStep,
+  fceBeamSegments,
+  fceGlowRotation,
   fce3HeadlightLit,
-  fce3LightDim,
+  fceLightDim,
   fce3LightGlow,
   fce3SirenPhase,
-} from '../../../../../nfs-three-lib/fce3-car-lights';
+  fce4BlinkPhase,
+  fce4HeadlightLevel,
+  fce4LightGlow,
+} from '../../../../../nfs-three-lib/fce-car-lights';
 import { FceCarMeshController } from '../../../../../nfs-three-lib/fce-car-mesh-controller';
 
-const OFF: Fce3LightsState = { headlights: 0, braking: false, siren: false };
+const OFF: FceLightsState = { headlights: 0, braking: false, reversing: false, siren: false };
 
 // the Diablo's light dummies (export axes: x right, y forward, z up)
 const DUMMIES: { name: string; position: [number, number, number] }[] = [
@@ -66,17 +71,17 @@ function draw(root: Object3D, camera: PerspectiveCamera, frame: number) {
   camera.updateMatrixWorld();
   const renderer = { info: { render: { frame } } } as WebGLRenderer;
   root.traverse(o => {
-    if (o.parent?.name === 'fce3_lights') {
+    if (o.parent?.name === 'fce_lights') {
       o.onBeforeRender(renderer, new Scene(), camera, (o as Mesh).geometry, (o as Mesh).material as any, null as any);
     }
   });
 }
 
-describe('Fce3CarLights', () => {
+describe('FceCarLights', () => {
   it('dims the lights by the ambient colour as nfs3.exe, 0.7..1', () => {
-    expect(fce3LightDim(0x7f7f7f)).toBeCloseTo(1 - (0.3 * 381) / 765, 6);
-    expect(fce3LightDim(0)).toBe(1);
-    expect(fce3LightDim(0xffffff)).toBeCloseTo(0.7, 6);
+    expect(fceLightDim(0x7f7f7f)).toBeCloseTo(1 - (0.3 * 381) / 765, 6);
+    expect(fceLightDim(0)).toBe(1);
+    expect(fceLightDim(0xffffff)).toBeCloseTo(0.7, 6);
   });
 
   it('draws the tail lights with the headlights or the brakes, brighter braking, by the facing', () => {
@@ -132,33 +137,34 @@ describe('Fce3CarLights', () => {
   });
 
   it('draws the beams in fog above 30, half as bright with the low beams', () => {
-    expect(fce3BeamAlpha(30, 2)).toBe(0);
-    expect(fce3BeamAlpha(45, 2)).toBe(114);
-    expect(fce3BeamAlpha(80, 2)).toBe(228);
-    expect(fce3BeamAlpha(80, 1)).toBe(114);
-    expect(fce3BeamSegments(0)).toBe(12);
-    expect(fce3BeamSegments(50)).toBe(6);
-    expect(fce3BeamSegments(90)).toBe(3);
-    // every tick adds trunc(speed + 1), wrapped at 2048
-    expect(fce3BeamScrollStep(0, 3, 0)).toBe(3);
-    expect(fce3BeamScrollStep(2040, 2, 9.5)).toBe((2040 + 20) & 0x7ff);
-    expect(fce3BeamScrollStep(5, -4, 10)).toBe(5);
+    expect(fceBeamAlpha(30, 2)).toBe(0);
+    expect(fceBeamAlpha(45, 2)).toBe(114);
+    expect(fceBeamAlpha(80, 2)).toBe(228);
+    expect(fceBeamAlpha(80, 1)).toBe(114);
+    expect(fceBeamSegments(0)).toBe(12);
+    expect(fceBeamSegments(50)).toBe(6);
+    expect(fceBeamSegments(90)).toBe(3);
+    // every tick adds the speed + 1, truncated (nfs3) or rounded (nfs4), wrapped at 2048
+    expect(fceBeamScrollStep(3, 0, 3, 0)).toBe(3);
+    expect(fceBeamScrollStep(3, 2040, 2, 9.5)).toBe((2040 + 20) & 0x7ff);
+    expect(fceBeamScrollStep(4, 2040, 2, 9.5)).toBe((2040 + 22) & 0x7ff);
+    expect(fceBeamScrollStep(3, 5, -4, 10)).toBe(5);
   });
 
   it('puts the lights on every body, hides the pop-up headlights with the headlights off', () => {
     const { car: root, meshes, shared } = car();
     const controller = new FceCarMeshController(root, 3, DUMMIES, [], () => null);
-    const lights = controller.fce3Lights!;
+    const lights = controller.lights!;
     expect(lights.hasLights).toBeTrue();
     expect(lights.hasSiren).toBeTrue();
-    expect(controller.hasLights).toBeFalse();
+    expect(lights.hasReverse).toBeFalse();
     for (const name of [
       'hp_0_high_body__car00',
       'mp_5_medium_body__car00',
       'lp_10_small_body__car00',
       'tp_11_tiny_body__car00_matte',
     ]) {
-      const group = meshes[name].children.find(c => c.name === 'fce3_lights')!;
+      const group = meshes[name].children.find(c => c.name === 'fce_lights')!;
       expect(group.children.filter(c => c instanceof Sprite).map(c => c.name)).toEqual(DUMMIES.map(d => d.name));
       expect(group.children.filter(c => c instanceof Mesh).map(c => c.name)).toEqual(['HFLO_beam', 'HFRE_beam']);
     }
@@ -177,10 +183,103 @@ describe('Fce3CarLights', () => {
     expect(meshes['hp_0_high_body__car00'].children.length).toBe(0);
   });
 
+  it('draws the NFS4 lights by kind: colour letter, size digit, parking, reverse, brake lights', () => {
+    const lit = { ...OFF, headlights: 1 as const };
+    // tail: red by its letter, the size digit 5 (as without one)
+    expect(fce4LightGlow('TRYN5', -1, OFF, 0, 1, true)).toBeNull();
+    expect(fce4LightGlow('TRYN5', -1, lit, 0, 1, true)).toEqual({ color: 0xff0000, alpha: 128, size: 0.8 });
+    expect(fce4LightGlow('TRYN5', -1, { ...OFF, braking: true }, 0, 1, true)!.alpha).toBe(198);
+    expect(fce4LightGlow('TRYN5', 1, lit, 0, 1, true)).toBeNull();
+    // brake, reverse (white, x 0.3, digit 3: x 3 / 5)
+    expect(fce4LightGlow('BRYN', -1, lit, 0, 1, true)).toBeNull();
+    expect(fce4LightGlow('BRYN', -1, { ...OFF, braking: true }, 0, 0.8, true)).toEqual({
+      color: 0xff0000,
+      alpha: Math.round(198 * 0.8),
+      size: 0.8 * 0.8,
+    });
+    const reverse = fce4LightGlow('RWYN3', -1, { ...OFF, reversing: true }, 0, 1, true)!;
+    expect([reverse.color, reverse.alpha]).toEqual([0xffffff, 255]);
+    expect(reverse.size).toBeCloseTo(0.3 * 0.6, 6);
+    // parking: orange, facing forward at the front, backward at the rear
+    const parking = fce4LightGlow('POYN3', 1, lit, 0, 1, false)!;
+    expect([parking.color, parking.alpha]).toEqual([FCE4_LIGHT_COLORS['O'], 128]);
+    expect(parking.size).toBeCloseTo(0.8 * 0.6, 6);
+    expect(fce4LightGlow('POYN3', 1, lit, 0, 1, true)).toBeNull();
+    expect(fce4LightGlow('POYN3', -1, lit, 0, 1, true)).not.toBeNull();
+    // head: alpha 198, 1.5 x larger with the high beams; another colour letter is white
+    expect(fce4LightGlow('HWYN350', 1, { ...OFF, headlights: 2 }, 0, 1, false)!.size).toBeCloseTo(0.8 * 1.5 * 0.6, 6);
+    expect(fce4LightGlow('HXYN', 1, lit, 0, 1, false)).toEqual({ color: 0xffffff, alpha: 198, size: 0.8 });
+    // ":LICENSE" is no light
+    expect(fce4LightGlow(':LICENSE', 1, lit, 0, 1, false)).toBeNull();
+    // the turn of the (round) glow
+    expect(fceGlowRotation(4, 1, 2, 10)).toBeCloseTo(45 + 45 * 0.3, 6);
+  });
+
+  it('blinks the NFS4 police lights by their own period and phase', () => {
+    const siren = { ...OFF, siren: true };
+    // period 2^5 ticks, phase 3 x 0: tick 8 in the first half
+    expect(fce4BlinkPhase('HWYO450', 8)).toBe(0.25);
+    expect(fce4BlinkPhase('HWYO431', 0)).toBe(3 / 8);
+    expect([fce4HeadlightLevel('HWYO450', siren, 8), fce4HeadlightLevel('HWYE450', siren, 8)]).toEqual([2, 0]);
+    expect([fce4HeadlightLevel('HWYO450', siren, 20), fce4HeadlightLevel('HWYE450', siren, 20)]).toEqual([0, 2]);
+    // without a blink letter, or without the siren: the headlights
+    expect(fce4HeadlightLevel('HWYN350', { ...siren, headlights: 1 }, 8)).toBe(1);
+    expect(fce4HeadlightLevel('HWYO450', { ...OFF, headlights: 1 }, 8)).toBe(1);
+    // sirens: the triangle wave, 1 - it for 'E'; their colour letters
+    expect(fce4LightGlow('SBYO', 0, siren, 8, 1, false)).toEqual({ color: 0x0000ff, alpha: 128, size: 0.75 });
+    expect(fce4LightGlow('SRYE', 0, siren, 16, 1, false)).toEqual({ color: 0xff0000, alpha: 0, size: 0.375 });
+    expect(fce4LightGlow('SBYO', 0, OFF, 8, 1, false)).toBeNull();
+  });
+
+  it('puts the NFS4 lights on the bodies, the headlights showing the pop-ups, broken lights not drawn', () => {
+    const root = new Object3D();
+    const meshes: { [name: string]: Mesh } = {};
+    for (const name of ['hp_0_HB__car00', 'mp_1_MB__car00', 'hp_2_OL__car00']) {
+      meshes[name] = new Mesh(new BoxGeometry(2, 4.6, 1.2), new MeshBasicMaterial({ map: new Texture() }));
+      meshes[name].name = name;
+      root.add(meshes[name]);
+    }
+    const dummies: { name: string; position: [number, number, number] }[] = [
+      { name: 'HWYN', position: [-0.6, 2.2, 0] },
+      { name: 'TRYN5', position: [-0.6, -2.2, 0.2] },
+      { name: 'RWYN3', position: [0.6, -2.2, 0.2] },
+      { name: ':LICENSE', position: [0, -2.3, 0] },
+    ];
+    const controller = new FceCarMeshController(root, 4, dummies, [], () => null);
+    const lights = controller.lights!;
+    const parts = controller.parts!;
+    expect(lights.hasReverse).toBeTrue();
+    expect(lights.hasSiren).toBeFalse();
+    for (const name of ['hp_0_HB__car00', 'mp_1_MB__car00']) {
+      const group = meshes[name].children.find(c => c.name === 'fce_lights')!;
+      expect(group.children.filter(c => c instanceof Sprite).map(c => c.name)).toEqual(['HWYN', 'TRYN5', 'RWYN3']);
+    }
+    expect(parts.headlights).toBeFalse();
+    lights.headlights = 1;
+    expect(parts.headlights).toBeTrue();
+    lights.headlights = 0;
+    lights.siren = true;
+    expect([parts.headlights, parts.siren]).toEqual([false, true]);
+    // behind the car: the reverse light, then broken off
+    lights.reversing = true;
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.up.set(0, 0, 1);
+    camera.position.set(0, -10, 0.2);
+    camera.lookAt(0, 0, 0.2);
+    const group = meshes['hp_0_HB__car00'].children.find(c => c.name === 'fce_lights')!;
+    const reverse = group.children.find(c => c.name === 'RWYN3') as Sprite;
+    draw(root, camera, 1);
+    expect(reverse.material.opacity).toBeGreaterThan(0);
+    lights.setBroken(2, true);
+    draw(root, camera, 2);
+    expect(reverse.material.opacity).toBe(0);
+    controller.dispose();
+  });
+
   it('draws the light of a moved dummy at its new place', () => {
     const { car: root, meshes } = car();
     const controller = new FceCarMeshController(root, 3, DUMMIES, [], () => null);
-    const lights = controller.fce3Lights!;
+    const lights = controller.lights!;
     lights.headlights = 2;
     lights.fogDensity = 60;
     // in front of the car, looking back along -y
@@ -191,7 +290,7 @@ describe('Fce3CarLights', () => {
     // dummy 1: HFRE, its beam starts 0.1 m about the lamp
     controller.moveDummy(1, [0.9, 2.3, 0.4]);
     draw(root, camera, 1);
-    const group = meshes['mp_5_medium_body__car00'].children.find(c => c.name === 'fce3_lights')!;
+    const group = meshes['mp_5_medium_body__car00'].children.find(c => c.name === 'fce_lights')!;
     const beam = group.children.find(c => c.name === 'HFRE_beam') as Mesh<BufferGeometry>;
     const lamp = new Vector3().fromBufferAttribute(beam.geometry.getAttribute('position') as BufferAttribute, 0);
     expect(lamp.y).toBeCloseTo(2.3, 6);
@@ -202,7 +301,7 @@ describe('Fce3CarLights', () => {
   it('draws the glow at the depth of the nearest body vertex, turned by the place on screen', () => {
     const { car: root, meshes } = car();
     const controller = new FceCarMeshController(root, 3, DUMMIES, [], () => null);
-    const lights = controller.fce3Lights!;
+    const lights = controller.lights!;
     lights.braking = true;
     // behind the car, looking forward along +y: the tail lights face it
     const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
@@ -210,10 +309,10 @@ describe('Fce3CarLights', () => {
     camera.position.set(0, -10, 0.27);
     camera.lookAt(0, 0, 0.27);
     draw(root, camera, 1);
-    const group = meshes['hp_0_high_body__car00'].children.find(c => c.name === 'fce3_lights')!;
+    const group = meshes['hp_0_high_body__car00'].children.find(c => c.name === 'fce_lights')!;
     const sprite = (name: string) => group.children.find(c => c instanceof Sprite && c.name === name) as Sprite;
     const tail = sprite('TRLN');
-    expect(tail.material.opacity).toBeCloseTo(Math.round(198 * fce3LightDim(0x7f7f7f)) / 255, 6);
+    expect(tail.material.opacity).toBeCloseTo(Math.round(198 * fceLightDim(0x7f7f7f)) / 255, 6);
     expect(tail.material.color.getHex()).toBe(0xff0000);
     // the box's nearest vertices are 10 - 2.3 m away, the light 10 - 2.2 m: on its view ray, scaled by as much
     const view = tail.getWorldPosition(new Vector3()).applyMatrix4(camera.matrixWorldInverse);
@@ -221,7 +320,7 @@ describe('Fce3CarLights', () => {
     const share = 7.7 / 7.8;
     // size: its facing x 0.8 x dim, the facing the forward direction . the direction to the camera
     const facing = 7.8 / Math.hypot(0.67, 7.8);
-    expect(tail.scale.x).toBeCloseTo(Math.SQRT2 * facing * 0.8 * fce3LightDim(0x7f7f7f) * share, 5);
+    expect(tail.scale.x).toBeCloseTo(Math.SQRT2 * facing * 0.8 * fceLightDim(0x7f7f7f) * share, 5);
     // left of the screen's centre: x / z = -0.67 / 7.8
     expect(tail.material.rotation).toBeCloseTo(((135 + (90 * -0.67) / 7.8) * Math.PI) / 180, 5);
     // the headlights face away

@@ -9,7 +9,6 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  Object3D,
   PerspectiveCamera,
   RepeatWrapping,
   SRGBColorSpace,
@@ -21,44 +20,61 @@ import {
 } from 'three';
 
 /**
- * The lights of an NFS3 car.fce (FCE3) as nfs3.exe draws them (CarDraw_Lights 0x4b8740, after the parts of every level
- * of detail): glow sprites at the model's light dummies, beams in fog at the headlights, and the pop-up headlights
- * (part 12). No texture of the car changes (its texture is uploaded at load and on a repaint only).
+ * The lights of an NFS3 / NFS4 car model (car.fce: FCE3, FCE4) as nfs3.exe / nfs4.exe draw them (CarDraw_Lights: nfs3
+ * 0x4b8740, nfs4 0x50a3b0, after the parts of every level of detail): glow sprites at the model's light dummies and
+ * beams in fog at the headlights. No texture of the car changes (it is uploaded at load and on a repaint only); the
+ * parts the headlights show (NFS3 part 12, NFS4 :OL and :ODL) are the controller's (`onHeadlightsChange`).
  *
- * A dummy's name tells the light: [0] kind (H headlight, T tail light, S siren), [1] facing (F front, R rear: the
- * colour, alpha and size of H and T), [2] side (L: the siren's left colour), [3] the headlights' flash phase (O, E)
- * while a cop's siren is on, [4] N: no reflection on a wet road. Every car has HFLO, HFRE, TRLN, TRRN; the cops SMLN,
- * SMRN too.
+ * A dummy's name tells the light, letter by letter:
+ * - FCE3 (fce3LightGlow): [0] kind (H headlight, T tail light, S siren), [1] facing (F front, R rear: the colour,
+ *   alpha and size of H and T), [2] side (L: the siren's left colour), [3] the headlights' flash phase (O, E) while a
+ *   cop's siren is on, [4] N: no reflection on a wet road. Every car has HFLO, HFRE, TRLN, TRRN; the cops SMLN, SMRN too.
+ * - FCE4 (fce4LightGlow): [0] kind (H headlight, T tail, B brake, R reverse, P parking, S siren), [1] colour
+ *   (FCE4_LIGHT_COLORS), [2] not N: a reflection on a wet road, [3] blink phase (O, E; N none), [4] a size digit k
+ *   (x k / 5), [5] a digit d: the blink period 2^d ticks (5), [6] a digit q: the phase 3 q ticks (0). Broken lights
+ *   (`setBroken`, nfs4.exe car+0xa74 + dummy index) are not drawn.
  *
  * Every state is set by the app that draws the car (TailsLab's viewer: its controls; a game: its car's state), only the
- * siren and the beams' texture move by themselves (nfs3.exe's sim ticks, FCE3_LIGHT_TICKS_PER_SECOND).
+ * blinking and the beams' texture move by themselves (the games' sim ticks, FCE_LIGHT_TICKS_PER_SECOND).
  * Positions are in the model's axes as TailsLab exports them: x right, y forward, z up, metres.
  *
- * SKIPPED: the global fade [0x6fbc38] (hardware renderers, the chrome's too); the reflections on a wet road in the rain
- * (Fx_WetRoadReflection 0x491bc0: `glw4` quads on the road towards the camera); the headlight projector lighting the
- * track and other cars at night (0x42d160)
+ * SKIPPED: the reflections on a wet road in the rain (Fx_WetRoadReflection, nfs3 0x491bc0, nfs4 0x4e2960: `glw4`
+ * quads on the road towards the camera); nfs3.exe's global fade [0x6fbc38] (hardware renderers, the chrome's too); the
+ * headlight projector lighting the track and other cars at night (nfs3 0x42d160, nfs4 Cars_Lights 0x44e620) and
+ * nfs4.exe's lights of other cars and of the track added to the ambient at night (0x50c580, 0x50c200)
  */
 
-/** nfs3.exe's sim ticks per second: the siren's phase and the beams' scroll count them */
-export const FCE3_LIGHT_TICKS_PER_SECOND = 64;
+/** The games' sim ticks per second: the blinking and the beams' scroll count them */
+export const FCE_LIGHT_TICKS_PER_SECOND = 64;
 
-/** The headlights (car+0x660): 0 off, 1 low beams, 2 high beams */
-export type Fce3Headlights = 0 | 1 | 2;
+/** The headlights (nfs3 car+0x660, nfs4 car+0x5f4): 0 off, 1 low beams, 2 high beams */
+export type FceHeadlights = 0 | 1 | 2;
 
 /** What CarDraw_Lights reads of the car's state */
-export type Fce3LightsState = {
-  headlights: Fce3Headlights;
-  // the ramped brake input (car+0x509) is not 0
+export type FceLightsState = {
+  headlights: FceHeadlights;
+  // the brake input is not 0 (nfs3 car+0x509, nfs4 car+0x451)
   braking: boolean;
-  // a cop (car+0x200 & 0x20) with its siren on (car+0x734)
+  // FCE4: in reverse gear (car+0x453 0)
+  reversing: boolean;
+  // a cop (nfs3 car+0x200 & 0x20, nfs4 car+0x1f8 & 0x20) with its siren on (nfs3 car+0x734, nfs4 car+0x6ec)
   siren: boolean;
 };
 
 /** A light's glow: colour 0xRRGGBB, alpha 0..255, size (the distance of the sprite's corners from its centre, m) */
-export type Fce3Glow = { color: number; alpha: number; size: number };
+export type FceGlow = { color: number; alpha: number; size: number };
 
-/** The siren colours (Car_UpdateSiren 0x42d020: car+0x7a4 the left dummies', car+0x7a8 the others') */
+/** FCE3: the siren colours (Car_UpdateSiren 0x42d020: car+0x7a4 the left dummies', car+0x7a8 the others') */
 export const FCE3_SIREN_COLORS = { left: 0x8080ff, right: 0xff8080 };
+
+/** FCE4: the colours of the colour letter name[1] (nfs4.exe CarDraw_Lights), white for any other */
+export const FCE4_LIGHT_COLORS: { [letter: string]: number } = {
+  B: 0x0000ff,
+  O: 0xe4a400,
+  R: 0xff0000,
+  W: 0xffffff,
+  Y: 0xffff00,
+};
 
 // Fx_HeadlightBeam's cone: radius at the lamp, radius and distance of its far end (CarDraw_Lights' arguments)
 const BEAM_NEAR_RADIUS = 0.1;
@@ -71,31 +87,32 @@ const BEAM_MAX_SEGMENTS = 12;
 const byte = (value: number): number => Math.min(Math.max(Math.round(value), 0), 255);
 
 /**
- * The dimming of every light by the car's ambient colour 0xRRGGBB (CarDraw_AmbientColor 0x4ba810: the track's vertex
- * shading under the car and its wheels, 0x7f7f7f off the track): 1 - 0.3 (r + g + b) / 765, 0.7..1
+ * The dimming of every light by the car's ambient colour 0xRRGGBB (nfs3 CarDraw_AmbientColor 0x4ba810: the track's
+ * vertex shading under the car and its wheels, 0x7f7f7f off the track; nfs4 the track light car+0x98c): 1 - 0.3 (r + g
+ * + b) / 765, 0.7..1
  */
-export const fce3LightDim = (ambient: number): number => {
+export const fceLightDim = (ambient: number): number => {
   const sum = ((ambient >> 16) & 0xff) + ((ambient >> 8) & 0xff) + (ambient & 0xff);
   return Math.min(Math.max(1 - (0.3 * sum) / 765, 0.7), 1);
 };
 
-/** The siren's phase 0..1 at a sim tick (Car_SirenPhase 0x42cff0: tick % 32 / 32, half a second) */
+/** FCE3: the siren's phase 0..1 at a sim tick (Car_SirenPhase 0x42cff0: tick % 32 / 32, half a second) */
 export const fce3SirenPhase = (tick: number): number => (tick % 32) / 32;
 
 /**
- * Whether a headlight (a dummy of kind H) is lit: with the headlights on, or while a siren is on when name[3] is the
- * flash phase ('O' in the first half of the siren's phase, 'E' in the second; a name of 3 letters always). CarDraw_Lights
- * draws its beam then, its glow when it also faces the camera
+ * FCE3: whether a headlight (a dummy of kind H) is lit: with the headlights on, or while a siren is on when name[3] is
+ * the flash phase ('O' in the first half of the siren's phase, 'E' in the second; a name of 3 letters always).
+ * CarDraw_Lights draws its beam then, its glow when it also faces the camera
  */
-export function fce3HeadlightLit(name: string, state: Fce3LightsState, tick: number): boolean {
+export function fce3HeadlightLit(name: string, state: FceLightsState, tick: number): boolean {
   const letters = name.toUpperCase();
   const flash = state.siren ? (fce3SirenPhase(tick) <= 0.5 ? 'O' : 'E') : '';
   return letters[0] === 'H' && (state.headlights !== 0 || (letters[3] ?? '') === flash);
 }
 
 /**
- * The glow CarDraw_Lights draws at a light dummy (Fx_GlowSprite 0x492370), null for none. `dot`: the car's forward
- * direction . the direction from the light to the camera; `dim`: fce3LightDim.
+ * FCE3: the glow nfs3.exe's CarDraw_Lights draws at a light dummy (Fx_GlowSprite 0x492370), null for none. `dot`: the
+ * car's forward direction . the direction from the light to the camera; `dim`: fceLightDim.
  * - T: with the headlights or the brakes on; H: lit (fce3HeadlightLit).
  * - Facing (name[1], F: dot, R: -dot) above 0 only; d = 1 above 0.25, else 4 x facing.
  * - R: red, alpha (198 braking, else 128) x d x dim, size max(facing, 0.25) x 0.8 x dim. F: white, alpha 255 x d x
@@ -106,16 +123,16 @@ export function fce3HeadlightLit(name: string, state: Fce3LightsState, tick: num
 export function fce3LightGlow(
   name: string,
   dot: number,
-  state: Fce3LightsState,
+  state: FceLightsState,
   tick: number,
   dim: number,
-): Fce3Glow | null {
+): FceGlow | null {
   const letters = name.toUpperCase();
-  const phase = fce3SirenPhase(tick);
   if (letters[0] === 'S') {
     if (!state.siren) {
       return null;
     }
+    const phase = fce3SirenPhase(tick);
     const wave = phase * 2 > 1 ? 2 - phase * 2 : phase * 2;
     const left = letters[2] === 'L';
     const s = left ? wave : 1 - wave;
@@ -141,24 +158,129 @@ export function fce3LightGlow(
   return { color: 0xffffff, alpha: byte(d * 255 * dim), size: facing * 0.8 * (state.headlights === 2 ? 1.5 : 1) * dim };
 }
 
+// a digit of a name, else the fallback (the C library's digit class)
+const nameDigit = (letter: string | undefined, fallback: number): number =>
+  letter !== undefined && /^[0-9]$/.test(letter) ? +letter : fallback;
+
+/** FCE4: the colour of a light, by name[1] (FCE4_LIGHT_COLORS) */
+export const fce4LightColor = (name: string): number => FCE4_LIGHT_COLORS[name.toUpperCase()[1]] ?? 0xffffff;
+
 /**
- * The alpha 0..255 of the headlight beams (Fx_HeadlightBeam 0x492980) by the fog density (g_fog_density 0x678b40: the
- * track's HRZ `fogDensity` or a fog region; the night tracks have 50..80, the day tracks 20 at most), 0 for none:
- * min((fog - 30) / 30, 1) x 228 above 30, half with the low beams
+ * FCE4: a light's blink phase 0..1 at a sim tick: ((tick + 3 q) % 2^d) / 2^d, d = name[5] (5: 32 ticks, half a
+ * second), q = name[6] (0)
  */
-export const fce3BeamAlpha = (fogDensity: number, headlights: Fce3Headlights): number =>
-  fogDensity > 30 ? byte(Math.min((fogDensity - 30) / 30, 1) * (headlights === 1 ? 0.5 : 1) * 228) : 0;
+export const fce4BlinkPhase = (name: string, tick: number): number => {
+  const period = 2 ** nameDigit(name[5], 5);
+  return ((tick + 3 * nameDigit(name[6], 0)) % period) / period;
+};
+
+/**
+ * FCE4: the headlights state a headlight (kind H) is drawn with: the car's, but while a cop's siren is on a light with
+ * a blink letter name[3] (a letter but N) shines as high beams in its half of its blink phase ('O' the first, 'E'
+ * the second), else not at all
+ */
+export function fce4HeadlightLevel(name: string, state: FceLightsState, tick: number): FceHeadlights {
+  const letters = name.toUpperCase();
+  const blink = letters[3] ?? '';
+  if (state.siren && /^[A-Z]$/.test(blink) && blink !== 'N') {
+    return blink === (fce4BlinkPhase(letters, tick) <= 0.5 ? 'O' : 'E') ? 2 : 0;
+  }
+  return state.headlights;
+}
+
+/**
+ * FCE4: the glow nfs4.exe's CarDraw_Lights (0x50a3b0) draws at a light dummy (Fx_GlowSprite 0x4e3020), null for none.
+ * `dot`: the car's forward direction . the direction from the light to the camera; `rear`: the dummy is behind the
+ * model's centre (z < 0, its P light faces back); `dim`: fceLightDim. The colour by name[1] (fce4LightColor), every
+ * size x dim x k / 5 (k: the digit name[4], 5); d = 1 above a facing of 0.25, else 4 x facing.
+ * - P (parking): with the headlights on, facing dot (-dot when `rear`): alpha 128 d dim, size facing x 0.8.
+ * - R (reverse): reversing, facing -dot: alpha 255 d dim, size max(facing, 0.25) x 0.3.
+ * - B (brake): braking, facing -dot: alpha 198 d dim, size max(facing, 0.25) x 0.8.
+ * - T (tail): with the headlights on or braking, facing -dot: alpha (198 braking, else 128) d dim, size max(facing,
+ *   0.25) x 0.8.
+ * - H (head): with fce4HeadlightLevel not 0, facing dot: alpha 198 d dim, size facing x 0.8 (x 1.5 at level 2).
+ * - S (siren, the siren on, any facing): f = the triangle wave of fce4BlinkPhase (2 p, 2 - 2 p past 1), s = f for
+ *   name[3] 'O', else 1 - f: alpha 255 s dim, size max(s, 0.25) x 1.5.
+ */
+export function fce4LightGlow(
+  name: string,
+  dot: number,
+  state: FceLightsState,
+  tick: number,
+  dim: number,
+  rear: boolean,
+): FceGlow | null {
+  const letters = name.toUpperCase();
+  const kind = letters[0];
+  const color = fce4LightColor(letters);
+  const scale = (dim * nameDigit(letters[4], 5)) / 5;
+  if (kind === 'S') {
+    if (!state.siren) {
+      return null;
+    }
+    const phase = fce4BlinkPhase(letters, tick) * 2;
+    const wave = phase > 1 ? 2 - phase : phase;
+    const s = letters[3] === 'O' ? wave : 1 - wave;
+    return { color, alpha: byte(s * 255 * dim), size: Math.max(s, 0.25) * 1.5 * scale };
+  }
+  const level = kind === 'H' ? fce4HeadlightLevel(letters, state, tick) : 0;
+  const rules: { [kind: string]: [boolean, number] } = {
+    P: [state.headlights !== 0, rear ? -dot : dot],
+    R: [state.reversing, -dot],
+    B: [state.braking, -dot],
+    T: [state.headlights !== 0 || state.braking, -dot],
+    H: [level !== 0, dot],
+  };
+  const [lit, facing] = rules[kind] ?? [false, 0];
+  if (!lit || !(facing > 0)) {
+    return null;
+  }
+  const d = facing > 0.25 ? 1 : 4 * facing;
+  switch (kind) {
+    case 'P':
+      return { color, alpha: byte(d * 128 * dim), size: facing * 0.8 * scale };
+    case 'R':
+      return { color, alpha: byte(d * 255 * dim), size: Math.max(facing, 0.25) * 0.3 * scale };
+    case 'B':
+      return { color, alpha: byte(d * 198 * dim), size: Math.max(facing, 0.25) * 0.8 * scale };
+    case 'T':
+      return {
+        color,
+        alpha: byte(d * (state.braking ? 198 : 128) * dim),
+        size: Math.max(facing, 0.25) * 0.8 * scale,
+      };
+    default:
+      return { color, alpha: byte(d * 198 * dim), size: facing * 0.8 * (level === 2 ? 1.5 : 1) * scale };
+  }
+}
+
+/**
+ * The alpha 0..255 of a headlight's beam (Fx_HeadlightBeam: nfs3 0x492980, nfs4 0x4e3610) by the fog density (nfs3
+ * g_fog_density 0x678b40: the track's HRZ `fogDensity` or a fog region, the night tracks 50..80, the day tracks 20 at
+ * most; nfs4 g_fog_density 0x741cb0), 0 for none: min((fog - 30) / 30, 1) x 228 above 30, half at `level` 1 (low
+ * beams; nfs3: the car's headlights state, so a cop's flashing headlights are as high beams)
+ */
+export const fceBeamAlpha = (fogDensity: number, level: FceHeadlights): number =>
+  fogDensity > 30 ? byte(Math.min((fogDensity - 30) / 30, 1) * (level === 1 ? 0.5 : 1) * 228) : 0;
 
 /** The beam's segments by the camera's distance from the lamp (up to 100 m): 12 x (1 - distance / 100), 3..12 */
-export const fce3BeamSegments = (distance: number): number =>
+export const fceBeamSegments = (distance: number): number =>
   Math.min(Math.max(Math.trunc(BEAM_MAX_SEGMENTS * (1 - distance / 100)), 3), BEAM_MAX_SEGMENTS);
 
 /**
- * The scroll of the beams' texture (car+0x944, 0..2047 of a texture height of 2048): every sim tick passed adds
- * trunc(forward speed m/s + 1)
+ * The scroll of the beams' texture (nfs3 car+0x944, nfs4 car+0x9b4: 0..2047 of a texture height of 2048): every sim
+ * tick passed adds the forward speed in m/s + 1, truncated (nfs3) or rounded (nfs4; its FISTP's rounding mode assumed)
  */
-export const fce3BeamScrollStep = (scroll: number, ticks: number, speed: number): number =>
-  (scroll + Math.max(ticks, 0) * Math.trunc(speed + 1)) & 0x7ff;
+export const fceBeamScrollStep = (version: 3 | 4, scroll: number, ticks: number, speed: number): number =>
+  (scroll + Math.max(ticks, 0) * (version === 3 ? Math.trunc(speed + 1) : Math.round(speed + 1))) & 0x7ff;
+
+/**
+ * The turn of a glow's sprite in degrees, counter-clockwise (x, y, z: the light in view space, z the depth): the games
+ * turn Fx_GlowSprite's corners by nfs3 0.25 x (1 + x / z), nfs4 0.125 x (x / z + y / z) turns; a THREE.Sprite of the
+ * same corners has the texture mirrored and 45 degrees more. NFS4's glow is round: its turn does not show
+ */
+export const fceGlowRotation = (version: 3 | 4, x: number, y: number, z: number): number =>
+  version === 3 ? 135 + (90 * x) / z : 45 + (45 * (x + y)) / z;
 
 // generated textures for a car without the game's (SFX.FSH glw3, glw1)
 let fallbackGlow: DataTexture | null = null;
@@ -202,62 +324,83 @@ type LodLights = { group: Group; bodies: Mesh[]; objects: LightObjects[] };
 const noRaycast = () => {};
 
 /**
- * nfs3.exe's car lights in a three.js scene: per level of detail (a body: part 0, 5, 10 or 11) a group of a sprite
- * per light dummy and a beam per headlight, set before each draw by the camera drawing them; `popUps`: the meshes of
- * part 12 (the pop-up headlights), with materials of their own, drawn with the headlights on (CarDraw_Race 0x4bb4c0:
- * with the high and medium bodies). Their materials' `visible` is the lights', the meshes' own stays the app's.
+ * A car's lights in a three.js scene, as nfs3.exe (`version` 3) or nfs4.exe (4) draws them: per level of detail (its
+ * body: FCE3 part 0, 5, 10, 11; FCE4 :HB, :MB, :LB, :TB) a group of a sprite per light dummy and a beam per
+ * headlight, set before each draw by the camera drawing them
  */
-export class Fce3CarLights {
+export class FceCarLights {
   private readonly lods: LodLights[] = [];
   private readonly lights: Light[];
+  private readonly broken = new Set<number>();
   private readonly glowMaterials: SpriteMaterial[] = [];
   private readonly beamMaterials: MeshBasicMaterial[] = [];
   private glowMap: Texture | null = null;
   private beamMap: Texture | null = null;
   private _glowTexture: Texture | null = null;
   private _beamTexture: Texture | null = null;
-  private _headlights: Fce3Headlights = 0;
-  // the beams' scroll (car+0x944) and the tick it was moved at
+  private _headlights: FceHeadlights = 0;
+  private _siren = false;
+  // the beams' scroll and the tick it was moved at
   private beamScroll = 0;
   private beamTick: number | null = null;
   // the nearest depth of each level's body, by camera and frame
   private readonly nearest = new Map<LodLights, { camera: Camera; frame: number; depth: number }>();
   private disposed = false;
 
-  /** The brake input is not 0 (car+0x509): brighter tail lights, lit without the headlights */
+  /** The brake input is not 0: brake lights, brighter tail lights, lit without the headlights */
   braking = false;
 
-  /** A cop's siren is on (car+0x734): the S dummies flash, the headlights flash by their phase letter */
-  siren = false;
+  /** FCE4: in reverse gear: the reverse lights */
+  reversing = false;
 
-  /** The fog density (g_fog_density, see fce3BeamAlpha): the headlight beams above 30 */
+  /** The fog density (g_fog_density, see fceBeamAlpha): the headlight beams above 30 */
   fogDensity = 0;
 
-  /** The car's ambient colour 0xRRGGBB, dims the lights (fce3LightDim) */
+  /** The car's ambient colour 0xRRGGBB, dims the lights (fceLightDim) */
   ambientColor = 0x7f7f7f;
 
-  /** The car's forward speed in m/s, scrolls the beams' texture (fce3BeamScrollStep) */
+  /** The car's forward speed in m/s, scrolls the beams' texture (fceBeamScrollStep) */
   speed = 0;
 
-  /** The game's detail setting [0x6fbc30] 2 (the lowest) draws no beams */
+  /** The games' lowest detail setting (nfs3 [0x6fbc30], nfs4 [0x7c3d44] 2) draws no beams */
   beamsEnabled = true;
 
-  /** Whether the model has siren dummies */
+  /** Called with the headlights state and the siren when either changes: the parts they show */
+  onHeadlightsChange: ((headlights: FceHeadlights, siren: boolean) => void) | null = null;
+
+  /** Whether the model has lights a siren flashes (S, FCE4 also H with a blink letter) */
   readonly hasSiren: boolean;
 
-  /** The headlights (car+0x660): 0 off, 1 low beams, 2 high beams (1.5 x the glow, beams twice as bright) */
-  get headlights(): Fce3Headlights {
+  /** FCE4: whether the model has reverse lights (R) */
+  readonly hasReverse: boolean;
+
+  /**
+   * The headlights (nfs3 car+0x660, nfs4 car+0x5f4): 0 off, 1 low beams, 2 high beams (1.5 x the glow, beams twice
+   * as bright); FCE4 also the tail and parking lights
+   */
+  get headlights(): FceHeadlights {
     return this._headlights;
   }
 
-  set headlights(value: Fce3Headlights) {
+  set headlights(value: FceHeadlights) {
     this._headlights = value;
-    this.updatePopUps();
+    this.onHeadlightsChange?.(value, this._siren);
+  }
+
+  /** A cop's siren is on: the sirens flash, the headlights by their phase letter */
+  get siren(): boolean {
+    return this._siren;
+  }
+
+  set siren(value: boolean) {
+    this._siren = value;
+    this.onHeadlightsChange?.(this._headlights, value);
   }
 
   /**
-   * The glow sprites' texture, loaded: SFX.FSH `glw3` (32 x 32, a white star, Sfx_LoadTextures 0x4d5370; TailsLab's
-   * export `assets/glw3.png`), null for a generated glow. Not owned by the lights
+   * The glow sprites' texture, loaded: SFX.FSH `glw3` (32 x 32: nfs3 a white star, nfs4 a round glow;
+   * Sfx_LoadTextures nfs3 0x4d5370, nfs4 0x533a80; TailsLab's export `assets/glw3.png`), null for a generated glow.
+   * Not owned by the lights
    */
   get glowTexture(): Texture | null {
     return this._glowTexture;
@@ -298,26 +441,28 @@ export class Fce3CarLights {
   }
 
   /**
-   * @param bodies the meshes of each level's body (part 0, 5, 10, 11), the lights go into a group of the first one
-   * @param dummies the model's dummies (names, positions); the lights are those of kind H, T, S
-   * @param popUps the meshes of part 12, their materials already their own
+   * @param version 3: nfs3.exe's lights (FCE3), 4: nfs4.exe's (FCE4)
+   * @param bodies the meshes of each level's body, the lights go into a group of the first one
+   * @param dummies the model's dummies (names, positions); the lights are those of the game's kinds
    */
   constructor(
+    private readonly version: 3 | 4,
     bodies: Mesh[][],
     dummies: { name: string; position: [number, number, number] }[],
-    private readonly popUps: Mesh[],
   ) {
+    const kinds = version === 3 ? /^[HTS]/i : /^[HTSRBP]/i;
     const lights: Light[] = dummies
       .map((d, index) => ({ index, name: d.name, position: new Vector3(...d.position) }))
-      .filter(d => /^[HTS]/i.test(d.name));
+      .filter(d => kinds.test(d.name));
     this.lights = lights;
-    this.hasSiren = lights.some(l => /^S/i.test(l.name));
+    this.hasSiren = lights.some(l => /^S/i.test(l.name) || (version === 4 && /^H..[A-MO-Z]/i.test(l.name)));
+    this.hasReverse = version === 4 && lights.some(l => /^R/i.test(l.name));
     this.glowTexture = null;
     this.beamTexture = null;
     if (lights.length > 0) {
       for (const meshes of bodies.filter(b => b.length > 0)) {
         const lod: LodLights = { group: new Group(), bodies: meshes, objects: [] };
-        lod.group.name = 'fce3_lights';
+        lod.group.name = 'fce_lights';
         for (const light of lights) {
           lod.objects.push({ light, sprite: this.createSprite(lod, light), beam: this.createBeam(light) });
         }
@@ -332,7 +477,6 @@ export class Fce3CarLights {
         this.lods.push(lod);
       }
     }
-    this.updatePopUps();
   }
 
   /** Draws the light of the dummy `index` (of the model's dummies) at `position` (an edit of the model) */
@@ -340,25 +484,36 @@ export class Fce3CarLights {
     this.lights.find(l => l.index === index)?.position.set(...position);
   }
 
-  /** Whether the model has lights (H, T or S dummies) */
+  /** FCE4: the light of the dummy `index` broken off (not drawn) or repaired */
+  setBroken(index: number, broken: boolean) {
+    if (broken) {
+      this.broken.add(index);
+    } else {
+      this.broken.delete(index);
+    }
+  }
+
+  /** FCE4: whether the light of the dummy `index` is broken off */
+  isBroken(index: number): boolean {
+    return this.broken.has(index);
+  }
+
+  /** Whether the model has lights (dummies of the game's kinds) */
   get hasLights(): boolean {
     return this.lods.length > 0;
   }
 
-  private get state(): Fce3LightsState {
-    return { headlights: this._headlights, braking: this.braking, siren: this.siren && this.hasSiren };
+  private get state(): FceLightsState {
+    return {
+      headlights: this._headlights,
+      braking: this.braking,
+      reversing: this.reversing,
+      siren: this._siren && this.hasSiren,
+    };
   }
 
   private static tick(): number {
-    return Math.floor((performance.now() * FCE3_LIGHT_TICKS_PER_SECOND) / 1000);
-  }
-
-  private updatePopUps() {
-    for (const mesh of this.popUps) {
-      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-        material.visible = this._headlights !== 0;
-      }
-    }
+    return Math.floor((performance.now() * FCE_LIGHT_TICKS_PER_SECOND) / 1000);
   }
 
   private createSprite(lod: LodLights, light: Light): Sprite {
@@ -420,7 +575,7 @@ export class Fce3CarLights {
   private readonly toCamera = new Vector3();
   private readonly inverse = new Matrix4();
 
-  /** The nearest view depth of a level's body (CarDraw_Part's result, the depth of the lights H and T), once a frame */
+  /** The nearest view depth of a level's body (CarDraw_Part's result, the depth of the lights but sirens), once a frame */
   private nearestDepth(lod: LodLights, renderer: WebGLRenderer, camera: Camera): number {
     const frame = renderer.info.render.frame;
     const cached = this.nearest.get(lod);
@@ -443,15 +598,15 @@ export class Fce3CarLights {
   }
 
   /**
-   * Fx_GlowSprite: a square facing the camera at the light's place on screen, its corners `size` from the centre at
-   * the light's depth, turned by 0.25 x (1 + x / z) turns (x, z: the light in view space), at the depth of the body's
-   * nearest vertex (H, T) or 0.75 m before the light (S); none beyond 300 m or with its centre off screen. A
-   * THREE.Sprite of the same corners: side sqrt(2) size, the texture mirrored, rotated 135 + 90 x / z degrees
+   * Fx_GlowSprite (nfs3 0x492370, nfs4 0x4e3020): a square facing the camera at the light's place on screen, its
+   * corners `size` from the centre at the light's depth, turned by fceGlowRotation, at the depth of the body's nearest
+   * vertex (but sirens) or 0.75 m before the light (S); none beyond 300 m (nearer than 1 m: nfs4) or with its centre
+   * off screen. A THREE.Sprite of the same corners: side sqrt(2) size, the texture mirrored
    */
   private updateSprite(lod: LodLights, sprite: Sprite, light: Light, renderer: WebGLRenderer, camera: Camera) {
     const material = sprite.material;
     material.opacity = 0;
-    if (this.disposed) {
+    if (this.disposed || this.broken.has(light.index)) {
       return;
     }
     const parent = lod.group;
@@ -460,10 +615,16 @@ export class Fce3CarLights {
     const cameraPosition = camera.getWorldPosition(this.cameraPosition);
     const forward = this.forward.set(0, 1, 0).transformDirection(parent.matrixWorld);
     const toCamera = this.toCamera.copy(cameraPosition).sub(world).normalize();
-    const glow = fce3LightGlow(light.name, forward.dot(toCamera), this.state, Fce3CarLights.tick(), this.dim);
+    const dot = forward.dot(toCamera);
+    const tick = FceCarLights.tick();
+    const dim = fceLightDim(this.ambientColor);
+    const glow =
+      this.version === 3
+        ? fce3LightGlow(light.name, dot, this.state, tick, dim)
+        : fce4LightGlow(light.name, dot, this.state, tick, dim, light.position.y < 0);
     const view = this.viewPosition.copy(world).applyMatrix4(camera.matrixWorldInverse);
     const z = -view.z;
-    if (!glow || !glow.alpha || z <= 0 || z > 300) {
+    if (!glow || !glow.alpha || !(glow.size > 0) || z <= (this.version === 3 ? 0 : 1) || z > 300) {
       return;
     }
     const ndc = world.clone().project(camera);
@@ -488,34 +649,37 @@ export class Fce3CarLights {
     sprite.updateMatrixWorld();
     material.color.setHex(glow.color);
     material.opacity = glow.alpha / 255;
-    material.rotation = ((135 + (90 * view.x) / z) * Math.PI) / 180;
-  }
-
-  private get dim(): number {
-    return fce3LightDim(this.ambientColor);
+    material.rotation = (fceGlowRotation(this.version, view.x, view.y, z) * Math.PI) / 180;
   }
 
   /**
-   * Fx_HeadlightBeam: an open cone along the car's forward direction from the lamp, radius 0.1 there (white, the
-   * fce3BeamAlpha) to 0.75 six metres ahead (transparent), fce3BeamSegments, starting at -0.25 x (1 + right . c + up
-   * . c) turns about it (c: the direction to the camera), texture U = segment / segments, V 1 - scroll at the lamp
-   * and -scroll at the far end (fce3BeamScrollStep / 2048), added with its alpha; a camera looking into it (forward
-   * . c above 1 - BEAM_LOOK_FADE) fades it to nothing. None beyond 100 m
+   * Fx_HeadlightBeam: an open cone along the car's forward direction from the lamp, radius 0.1 there (white, nfs4 the
+   * light's colour; the fceBeamAlpha) to 0.75 six metres ahead (transparent), fceBeamSegments, starting at -0.25 x (1
+   * + right . c + up . c) turns about it (c: the direction to the camera), texture U = segment / segments, V 1 - scroll
+   * at the lamp and -scroll at the far end (fceBeamScrollStep / 2048), added with its alpha; a camera looking into it
+   * (forward . c above 1 - BEAM_LOOK_FADE) fades it to nothing. For every lit headlight, whatever its facing; none
+   * beyond 100 m
    */
   private updateBeam(lod: LodLights, beam: Mesh, light: Light, camera: Camera) {
     const geometry = beam.geometry;
     geometry.setDrawRange(0, 0);
-    const tick = Fce3CarLights.tick();
-    const alpha = fce3BeamAlpha(this.fogDensity, this._headlights);
-    if (this.disposed || !this.beamsEnabled || !alpha || !fce3HeadlightLit(light.name, this.state, tick)) {
+    const tick = FceCarLights.tick();
+    const state = this.state;
+    const level: FceHeadlights =
+      this.version === 3
+        ? fce3HeadlightLit(light.name, state, tick)
+          ? state.headlights === 1
+            ? 1
+            : 2
+          : 0
+        : fce4HeadlightLevel(light.name, state, tick);
+    const alpha = level ? fceBeamAlpha(this.fogDensity, level) : 0;
+    if (this.disposed || this.broken.has(light.index) || !this.beamsEnabled || !alpha) {
       return;
     }
     if (this.beamTick !== tick) {
-      this.beamScroll = fce3BeamScrollStep(
-        this.beamScroll,
-        this.beamTick === null ? 0 : tick - this.beamTick,
-        this.speed,
-      );
+      const ticks = this.beamTick === null ? 0 : tick - this.beamTick;
+      this.beamScroll = fceBeamScrollStep(this.version, this.beamScroll, ticks, this.speed);
       this.beamTick = tick;
     }
     const parent = lod.group;
@@ -533,9 +697,11 @@ export class Fce3CarLights {
     const up = new Vector3(0, 0, 1).applyMatrix4(axes);
     const looking = forward.dot(toCamera);
     const fade = looking > 1 - BEAM_LOOK_FADE ? 1 - (looking - (1 - BEAM_LOOK_FADE)) / BEAM_LOOK_FADE : 1;
-    const segments = fce3BeamSegments(distance);
+    const segments = fceBeamSegments(distance);
     const start = -0.25 * (1 + right.dot(toCamera) + up.dot(toCamera));
     const scroll = this.beamScroll / 2048;
+    const color = this.version === 3 ? 0xffffff : fce4LightColor(light.name);
+    const [r, g, b] = [(color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff].map(c => (c / 255) * fade);
     const positions = geometry.getAttribute('position') as BufferAttribute;
     const colors = geometry.getAttribute('color') as BufferAttribute;
     const uvs = geometry.getAttribute('uv') as BufferAttribute;
@@ -547,7 +713,7 @@ export class Fce3CarLights {
       // game x right, y up, z forward: (cos r, sin r, distance) in the model's axes
       positions.setXYZ(2 * i, p.x + c * BEAM_NEAR_RADIUS, p.y, p.z + s * BEAM_NEAR_RADIUS);
       positions.setXYZ(2 * i + 1, p.x + c * BEAM_FAR_RADIUS, p.y + BEAM_LENGTH, p.z + s * BEAM_FAR_RADIUS);
-      colors.setXYZW(2 * i, fade, fade, fade, a);
+      colors.setXYZW(2 * i, r, g, b, a);
       colors.setXYZW(2 * i + 1, 0, 0, 0, 0);
       uvs.setXY(2 * i, i / segments, 1 - scroll);
       uvs.setXY(2 * i + 1, i / segments, -scroll);

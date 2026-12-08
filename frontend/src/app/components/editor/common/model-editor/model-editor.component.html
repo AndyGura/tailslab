@@ -69,21 +69,23 @@
           </button>
         </summary>
         @for (viewFilter of visibility.filters; track viewFilter; let f = $index) {
-          <div class="filter">
-            <div class="filterName">{{ viewFilter.opts.name }}</div>
-            @for (groupName of viewFilter.opts.filterGroups; track groupName; let i = $index) {
-              @if (!viewFilter.isGroupEmpty(groupName)) {
-                <label class="row">
-                  <input
-                    type="radio"
-                    [name]="'filter_' + f"
-                    [checked]="viewFilter.opts.checkedIndex === i"
-                    (change)="pickFilterGroup(i, f)" />
-                  <span class="name">{{ groupName }}</span>
-                </label>
+          @if (viewFilter.hasChoice) {
+            <div class="filter">
+              <div class="filterName">{{ viewFilter.opts.name }}</div>
+              @for (groupName of viewFilter.opts.filterGroups; track groupName; let i = $index) {
+                @if (!viewFilter.isGroupEmpty(groupName)) {
+                  <label class="row">
+                    <input
+                      type="radio"
+                      [name]="'filter_' + f"
+                      [checked]="viewFilter.opts.checkedIndex === i"
+                      (change)="pickFilterGroup(i, f)" />
+                    <span class="name">{{ groupName }}</span>
+                  </label>
+                }
               }
-            }
-          </div>
+            </div>
+          }
         }
         <div class="outliner">
           @if (visibility.groups === null) {

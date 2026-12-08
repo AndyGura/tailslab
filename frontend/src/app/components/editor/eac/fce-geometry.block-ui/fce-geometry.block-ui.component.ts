@@ -27,7 +27,7 @@ import {
   rgbToFceColor,
 } from '../../../../../nfs-three-lib/fce-car-mesh-controller';
 import { Fce4CarParts } from '../../../../../nfs-three-lib/fce4-car-parts';
-import { Fce3CarLights, Fce3Headlights } from '../../../../../nfs-three-lib/fce3-car-lights';
+import { FceCarLights, FceHeadlights } from '../../../../../nfs-three-lib/fce-car-lights';
 import { AsyncPipe } from '@angular/common';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
@@ -37,8 +37,8 @@ const rgbOf = ([r, g, b]: [number, number, number]): number => (r << 16) | (g <<
 
 const DEGREES = Math.PI / 180;
 
-// the headlights' states (nfs3.exe car+0x660)
-const HEADLIGHTS: [string, Fce3Headlights][] = [
+// the headlights' states (nfs3.exe car+0x660, nfs4.exe car+0x5f4)
+const HEADLIGHTS: [string, FceHeadlights][] = [
   ['Off', 0],
   ['Low beams', 1],
   ['High beams', 2],
@@ -177,15 +177,6 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
           change: v => (meshController.chromeEnabled = v),
         });
       }
-      if (meshController.hasLights) {
-        // FCE4: the light dummies' spheres
-        controls.push({
-          label: 'Show lights',
-          type: 'checkbox',
-          value: meshController.showLights,
-          change: v => (meshController.showLights = v),
-        });
-      }
       if (meshController.hasWheels) {
         controls.push(
           wheelSpeedControl(v => (meshController.speed = v)),
@@ -202,9 +193,9 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
       if (meshController.parts) {
         this.customControls.push(...this.fce4Controls(meshController, meshController.parts, obj));
       }
-      const lights = meshController.fce3Lights;
-      if (lights?.hasLights) {
-        this.customControls.push(this.fce3LightControls(lights));
+      const lights = meshController.lights;
+      if (lights) {
+        this.customControls.push(this.lightControls(lights));
         // the game's textures, `assets/glw3.png` and `assets/glw1.png` of the export (Fce3GeometrySerializer)
         const objPath = this.preview.paths$.value?.[0] ?? '';
         const assets = `${objPath.substring(0, objPath.lastIndexOf('/'))}/assets`;
@@ -231,8 +222,8 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
     }
   }
 
-  /** NFS3 controls: the car's state nfs3.exe draws the lights by (CarDraw_Lights) */
-  private fce3LightControls(lights: Fce3CarLights): EditorControlGroup {
+  /** The car's state the game draws the lights by (CarDraw_Lights), and the parts they show */
+  private lightControls(lights: FceCarLights): EditorControlGroup {
     const controls: EditorControl[] = [
       {
         label: 'Headlights',
@@ -243,11 +234,19 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
       },
       { label: 'Braking', type: 'checkbox', value: lights.braking, change: v => (lights.braking = v) },
     ];
+    if (lights.hasReverse) {
+      controls.push({
+        label: 'Reverse gear',
+        type: 'checkbox',
+        value: lights.reversing,
+        change: v => (lights.reversing = v),
+      });
+    }
     if (lights.hasSiren) {
       controls.push({ label: 'Siren (cop)', type: 'checkbox', value: lights.siren, change: v => (lights.siren = v) });
     }
     controls.push({
-      // the track's HRZ fogDensity: the night tracks 50..80, the day tracks 20 at most
+      // NFS3: the track's HRZ fogDensity, the night tracks 50..80, the day tracks 20 at most
       label: 'Fog density (beams above 30)',
       type: 'slider',
       minValue: 0,
@@ -256,7 +255,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
       value: lights.fogDensity,
       change: v => (lights.fogDensity = v),
     });
-    return { title: 'NFS3 lights', controls };
+    return { title: `NFS${this.version} lights`, controls };
   }
 
   /** NFS4 controls: the parts nfs4.exe draws by the car's state, the wheels and the damage of hits */
@@ -268,7 +267,8 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
       value,
       change,
     });
-    if (parts.has('OL') || parts.has('ODL')) {
+    // with lights, their headlights state shows them
+    if (!controller.lights && (parts.has('OL') || parts.has('ODL'))) {
       partControls.push(checkbox('Headlights (pop-ups, lit dashboard)', parts.headlights, v => (parts.headlights = v)));
     }
     if (parts.has('OT')) {

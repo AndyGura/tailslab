@@ -61,9 +61,9 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   Corv, Diab, f355, the cops) drawn with chrome over the high and medium bodies with the headlights on (CarDraw_Race
   0x4bb4c0). Textures: `SFX.FSH` `glw3` (glow), `glw1` (beams): the linked file `FCE3_LIGHT_TEXTURES`
   (`GameData/Render/Pc/SFX.FSH` above the car's folder) exports them as `assets/glw3.png` / `assets/glw1.png` with a
-  car model. `Fce3CarLights` (`nfs-three-lib/fce3-car-lights.ts`, `FceCarMeshController.fce3Lights`) draws them: rules
-  in its doc comments (`fce3LightGlow`, `fce3BeamAlpha`...), the glows at the depth of the body's nearest vertex,
-  part 12's materials hidden with the headlights off (the meshes' `visible` stays the app's). SKIPPED: the wet road
+  car model. `FceCarLights` (`nfs-three-lib/fce-car-lights.ts`, `FceCarMeshController.lights`, NFS4 too) draws them:
+  rules in its doc comments (`fce3LightGlow`, `fceBeamAlpha`...), the glows at the depth of the body's nearest vertex;
+  the controller hides part 12's materials with the headlights off (the meshes' `visible` stays the app's). SKIPPED: the wet road
   reflections (`glw4`), the global fade [0x6fbc38]. GUI: "NFS3 lights" (headlights, braking, siren, fog density).
 - The OBJ has a `no_cull` triangle twice, the second reversed; Blender's OBJ import drops that copy (a face of the
   same vertices), so the GLB has it once.
@@ -122,7 +122,10 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   `export_part_positions`; FCE3 output stays as it is), part roles by name (`fce4_part_lod_prefix`). Mesh names
   `<lod>_<part>_<name>__<texture>[_translucent][_window[_front][_left][_back][_right][_breakaway]][_damaged]`: window
   triangles (flag bits 5..9, `fce4_window_class`, nfs4.exe Fce_BreakWindows 0x4ed0e0) split by their sides (bits
-  6..9) and bit 10 (the glass breaks away), node extras `{"fceWindow": {"sides": [...], "breaksAway": bool}}`. A car
+  6..9) and bit 10 (the glass breaks away), node extras `{"fceWindow": {"sides": [...], "breaksAway": bool}}`. The
+  `_translucent` triangles (flag `semi_transparent`: the glass of every NFS4 car, none in NFS3's) take the race's vertex
+  alpha as opacity (`FCE4_TRANSLUCENT_ALPHA` 0x3f, FCE3 `FCE3_TRANSLUCENT_ALPHA` 0x7f) and a material's alpha test
+  scaled by it (at most half of it: the model editor's 0.5 would cut out all the glass). A car
   model with damaged positions (nfs4.exe damages car models only: Car_DamageVisual 0x44a510 from Crash_Sparks,
   Fce_ApplyDamageWeights 0x4ed8a0 from the car setup) gets a `_damaged` copy of every mesh, and the undamaged meshes
   of `:HB :MB :LB :OL :OT` (the
@@ -147,6 +150,14 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   larger). `FceCarMeshController` draws the pass with nfs4.exe's colours (`fce4ChromeColors`, Render_CarChrome
   0x50d6f0: the track light under the wheels, the sky top colour, the paint, covered road slices; texel x colour,
   alphas too, added with source alpha, one), `Fce4CarParts` blends the normals on hits.
+- Lights (CarDraw_Lights 0x50a3b0 from Render_CarParts 0x50dd60, every level of detail; nfs-web
+  `decomp/nfs4/port-work/car-drawing/`): NFS3's code with the light kinds H, T, B (brake), R (reverse), P (parking),
+  S, the colour letter, a size digit, per light blink periods for a cop's flashing headlights and sirens, broken
+  lights (car+0xa74) not drawn (`dummy_names`; `fce4LightGlow`); state: headlights car+0x5f4, brake car+0x451, gear
+  car+0x453 (0 reverse), siren car+0x6ec. :OL shows with the headlights or the siren, :ODL with the headlights.
+  Textures `Data/GameArt/SFX.FSH` `glw3` (a round glow), `glw1`: the linked file `FCE4_LIGHT_TEXTURES`, the same
+  `assets/` PNGs as NFS3. `FceCarLights` version 4 draws them, dimmed by the car's track light (the chrome's); GUI
+  "NFS4 lights" (headlights, braking, reverse gear, siren, fog density).
 - `add_glb_morph_targets` matches the GLB vertices by position, then texture coordinates, then the glTF triangles
   they are corners of: 19 parts of the NFS4 cars have vertices at the same place and texture coordinates that move
   differently, a few of them whole triangles twice with vertices of their own, one copy damaged.
