@@ -19,6 +19,7 @@ same way (`apply_mesh_normals`, `MeshSpatialEditable.mesh_auto_normals`). A mode
 
 import math
 import time
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
@@ -329,6 +330,207 @@ class MeshSpatialEditable(SpatialEditable):
         return self.mesh_vertex_values(read_data, int(handle_id), position)
 
 
+class VertexRecordLayout:
+    """The vertices and triangles of a model whose meshes keep vertex records (a position, normal and texture
+    coordinates each: EAGL models, NFS HP2 PS2 meshes) as the model editor edits them (`VertexRecordSpatialEditable`),
+    built once per loaded model from the records as read. A vertex is a place of a mesh: the records of the mesh at
+    one position (texture seams, hard edges and the two sides of a double-sided face have records of their own),
+    grouped by the normal they have (a group per side or flat face; records of one smooth surface keep one normal).
+    Positions and normals are read from the data each time, the grouping stays as read"""
+
+    def __init__(self, meshes: List[Tuple[List[Any], Optional[List[Any]], List[Tuple[int, ...]]]]):
+        """`meshes`: per mesh the positions and normals (None: none) of its records as read, and its triangles
+        (records in the corner order of the export)"""
+        # per vertex: its mesh, its records (indices in the mesh's records) grouped by their normal
+        self.vertex_mesh: List[int] = []
+        self.normal_groups: List[List[List[int]]] = []
+        # per mesh and record: its vertex and normal group
+        self.record_vertex: List[List[int]] = []
+        self.record_group: List[List[int]] = []
+        # per mesh: the triangles using each record
+        self.record_users: List[Counter] = []
+        # per triangle of every mesh in order: (mesh, triangle in the mesh, vertices, records); None for one with two
+        # corners at one place
+        self.polygons: List[Optional[Tuple[int, int, Tuple[int, ...], Tuple[int, ...]]]] = []
+        for i, (positions, normals, triangles) in enumerate(meshes):
+            first = len(self.vertex_mesh)
+            vertex_of = {}
+            record_vertex = []
+            for position in positions:
+                v = vertex_of.get(position)
+                if v is None:
+                    v = vertex_of[position] = len(self.vertex_mesh)
+                    self.vertex_mesh.append(i)
+                record_vertex.append(v)
+            groups: List[Dict[Any, List[int]]] = [{} for _ in range(len(self.vertex_mesh) - first)]
+            for r, v in enumerate(record_vertex):
+                groups[v - first].setdefault(normals[r] if normals else None, []).append(r)
+            record_group = [0] * len(positions)
+            for vertex_groups in groups:
+                self.normal_groups.append(list(vertex_groups.values()))
+                for k, records in enumerate(self.normal_groups[-1]):
+                    for r in records:
+                        record_group[r] = k
+            self.record_vertex.append(record_vertex)
+            self.record_group.append(record_group)
+            self.record_users.append(Counter(r for t in triangles for r in t))
+            for k, records in enumerate(triangles):
+                records = tuple(records)
+                vertices = tuple(record_vertex[r] for r in records)
+                self.polygons.append((i, k, vertices, records) if len(set(vertices)) == 3 else None)
+
+    def records(self, vertex: int) -> List[int]:
+        return [r for group in self.normal_groups[vertex] for r in group]
+
+
+class VertexRecordSpatialEditable(MeshSpatialEditable):
+    """Vertex, triangle and normal edits of a model of vertex records (`VertexRecordLayout`): a move writes every
+    record of a vertex; a vertex keeps the normals of its groups of records (split normals). The block gives the
+    layout (`record_layout`) and reads and writes records in export space (`record_position`, `record_normal`,
+    `record_position_values`, `record_normal_values`); the handles' parts are the mesh indices"""
+
+    mesh_has_normals = True
+
+    def record_layout(self, read_data) -> VertexRecordLayout:
+        raise NotImplementedError
+
+    def record_position(self, read_data, mesh: int, record: int) -> List[float]:
+        raise NotImplementedError
+
+    def record_normal(self, read_data, mesh: int, record: int) -> Optional[List[float]]:
+        """The export space normal of a record, None for a mesh without normals"""
+        raise NotImplementedError
+
+    def record_position_values(self, read_data, mesh: int, records: List[int], position: List[float]) -> Dict[str, Any]:
+        """New values of the data (`mesh_vertex_values`) of the records of a mesh moved to the export space
+        `position`"""
+        raise NotImplementedError
+
+    def record_normal_values(self, read_data, mesh: int, records: List[int], normal: List[float]) -> Dict[str, Any]:
+        """New values of the data of the normals of the records of a mesh set to the export space unit vector `normal`,
+        none for a mesh without normals"""
+        raise NotImplementedError
+
+    def _layout(self, read_data) -> VertexRecordLayout:
+        cached = getattr(self, '_record_layout_cache', None)
+        if cached is None or cached[0] is not read_data:
+            cached = self._record_layout_cache = (read_data, self.record_layout(read_data))
+        return cached[1]
+
+    def _position(self, read_data, layout: VertexRecordLayout, vertex: int) -> List[float]:
+        return self.record_position(read_data, layout.vertex_mesh[vertex], layout.normal_groups[vertex][0][0])
+
+    def _group_normals(self, read_data, layout: VertexRecordLayout, vertex: int) -> Optional[List[List[float]]]:
+        """The normal of each of the vertex's groups, None for a mesh without normals"""
+        mesh = layout.vertex_mesh[vertex]
+        normals = [self.record_normal(read_data, mesh, group[0]) for group in layout.normal_groups[vertex]]
+        return normals if normals[0] is not None else None
+
+    def mesh_vertices(self, read_data) -> List[Optional[List[float]]]:
+        layout = self._layout(read_data)
+        return [self._position(read_data, layout, v) for v in range(len(layout.vertex_mesh))]
+
+    def mesh_vertex_normals(self, read_data) -> List[Optional[List[float]]]:
+        layout = self._layout(read_data)
+        normals = [self._group_normals(read_data, layout, v) for v in range(len(layout.vertex_mesh))]
+        return [n[0] if n else None for n in normals]
+
+    def mesh_vertex_split_normals(self, read_data) -> Optional[List[Optional[List[List[float]]]]]:
+        layout = self._layout(read_data)
+        return [
+            self._group_normals(read_data, layout, v) if len(layout.normal_groups[v]) > 1 else None
+            for v in range(len(layout.vertex_mesh))
+        ]
+
+    def mesh_polygons(self, read_data) -> List[Optional[Dict[str, Any]]]:
+        return [
+            {'vertices': list(p[2]), 'two_sided': False} if p is not None else None
+            for p in self._layout(read_data).polygons
+        ]
+
+    def mesh_vertex_values(self, read_data, index: int, position: List[float]) -> Dict[str, Any]:
+        layout = self._layout(read_data)
+        return self.record_position_values(read_data, layout.vertex_mesh[index], layout.records(index), position)
+
+    def mesh_normal_values(self, read_data, index: int, normal: List[float]) -> Dict[str, Any]:
+        return self.mesh_split_normal_values(
+            read_data, index, [normal] * len(self._layout(read_data).normal_groups[index])
+        )
+
+    def mesh_split_normal_values(self, read_data, index: int, normals: List[Optional[List[float]]]) -> Dict[str, Any]:
+        layout = self._layout(read_data)
+        values: Dict[str, Any] = {}
+        for group, normal in zip(layout.normal_groups[index], normals):
+            if normal is not None:
+                _merge_values(values, self.record_normal_values(read_data, layout.vertex_mesh[index], group, normal))
+        return values
+
+    def mesh_auto_normals(self, read_data, vertices=None) -> Dict[int, List[Optional[List[float]]]]:
+        """The normal of each group of a vertex's records: the mean of the unit normals of the triangles having a corner
+        in the group (`MeshSpatialEditable.mesh_auto_normals` per group), so the hard edges and the two sides of a
+        double-sided face keep normals of their own. A triangle's normal is that of the side its corners' normals face:
+        the strips of some models wind both ways (the EAGL Dog actor's: 36 of its 216 triangles), drawn from both
+        sides"""
+        layout = self._layout(read_data)
+        positions = self.mesh_vertices(read_data)
+        wanted = None if vertices is None else set(vertices)
+        sums: Dict[Tuple[int, int], List[float]] = {}
+        for polygon in layout.polygons:
+            if polygon is None:
+                continue
+            mesh, _, triangle_vertices, records = polygon
+            corners = [self.record_normal(read_data, mesh, r) for r in records]
+            if corners[0] is None:
+                continue
+            normal = polygon_unit_normal([positions[v] for v in triangle_vertices])
+            if normal is None:
+                continue
+            total = [0.0, 0.0, 0.0]
+            for corner in corners:
+                add_vector(total, corner)
+            if sum(a * b for a, b in zip(normal, total)) < 0:
+                normal = [-c for c in normal]
+            for v, r in zip(triangle_vertices, records):
+                if wanted is None or v in wanted:
+                    add_vector(sums.setdefault((v, layout.record_group[mesh][r]), [0.0, 0.0, 0.0]), normal)
+        normals: Dict[int, List[Optional[List[float]]]] = {}
+        for (v, group), total in sums.items():
+            unit = unit_vector(total)
+            if unit is not None:
+                normals.setdefault(v, [None] * len(layout.normal_groups[v]))[group] = unit
+        return normals
+
+    def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
+        if kind != 'vertex':
+            return super().spatial_handle(read_data, kind, handle_id)
+        # one vertex, not the whole mesh: a move of every vertex reads each one back
+        layout = self._layout(read_data)
+        index = int(handle_id)
+        normals = self._group_normals(read_data, layout, index)
+        return self._vertex_handle(
+            read_data,
+            index,
+            self._position(read_data, layout, index),
+            {index: normals[0] if normals else None},
+            {index: normals if normals and len(normals) > 1 else None},
+        )
+
+    def mesh_vertex_part(self, read_data, index: int) -> Optional[str]:
+        return str(self._layout(read_data).vertex_mesh[index])
+
+    def mesh_polygon_part(self, read_data, index: int) -> Optional[str]:
+        return str(self._layout(read_data).polygons[index][0])
+
+
+def _merge_values(values: Dict[str, Any], new: Dict[str, Any]):
+    """`new` values added to `values`: the `BytesAt` lists of one field joined"""
+    for path, value in new.items():
+        if path in values and _is_bytes_value(value) and _is_bytes_value(values[path]):
+            values[path] = _as_list(values[path]) + _as_list(value)
+        else:
+            values[path] = value
+
+
 def polygon_unit_normal(corners: List[Vector]) -> Optional[Vector]:
     """The unit normal of the side of a polygon its corners are counter-clockwise on (Newell's normal), None for a
     degenerate one"""
@@ -353,7 +555,8 @@ def unit_vector(vector: Vector) -> Optional[Vector]:
     return [float(c) / length for c in vector] if length > 1e-9 else None
 
 
-def _get_path(data, path: str):
+def data_at_path(data, path: str):
+    """The value at a path of keys joined by "/" (list indices as numbers) in parsed data"""
     for key in path.split('/'):
         data = data[int(key)] if isinstance(data, list) else data[key]
     return data
@@ -416,7 +619,7 @@ class _ValueChanges:
 
         for path, new_value in new_values.items():
             parent_path, _, key = path.rpartition('/')
-            parent = _get_path(self.read_data, parent_path) if parent_path else self.read_data
+            parent = data_at_path(self.read_data, parent_path) if parent_path else self.read_data
             index = int(key) if isinstance(parent, list) else key
             change_id = join_id(self.resource_id, *path.split('/'))
             if _is_bytes_value(new_value):

@@ -49,10 +49,10 @@ How to work on an item:
 - [ ] `EaglModelBlockUiComponent` (`eac/eagl-model.block-ui`)
   - [x] NFS HP2 PC: actor models `actors/*/Model1/model.o` — `./test.sh nfs6 prop`
 - [ ] `Nfs6Ps2MeshBlockUiComponent` (`blackbox/nfs6-ps2-mesh.block-ui`)
-  - [ ] NFS HP2 PS2: the meshes of `ZZDATA/GLOBAL/INGAMEB.BUN` (race props, drivers; the bundle and its mesh packs open
-    as archives of their chunks) — `./test.sh nfs6_ps2 prop`. A viewer of one mesh; no edit modes yet: the vertices are
-    floats in the VIF packets (`nfs6_ps2_mesh`), the edits would be `BytesAt` changes of the VIF data as the EAGL
-    models'
+  - [x] NFS HP2 PS2: the meshes of `ZZDATA/GLOBAL/INGAMEB.BUN` (race props, drivers; the bundle and its mesh packs open
+    as lists of their chunks, named before they are opened, a mesh in the model editor with the game's shading and the
+    texture packs it needs as linked files) — `./test.sh nfs6_ps2 prop`. Edit modes on `VertexRecordSpatialEditable`
+    (shared with the EAGL models): `BytesAt` changes of the VIF data, the bounding boxes moved with the vertices
 - [ ] `NfsuBinGeometryBlockUiComponent` (`blackbox/nfsu-bin-geometry.block-ui`)
   - [ ] NFSU: geometry pack `Global/INGAMEB.BUN` — `./test.sh nfsu prop`
   - [ ] NFSU2: geometry pack `GLOBAL/InGameCommon.bun` — `./test.sh nfsu2 prop`
@@ -87,9 +87,7 @@ How to work on an item:
 - [ ] `Nfs6Ps2CarBlockUiComponent` (`blackbox/nfs6-ps2-car.block-ui`)
   - [ ] NFS HP2 PS2: `ZZDATA/CARS/<car>/GEOMETRY.BIN` — `./test.sh nfs6_ps2 car`
 - [ ] `NfsuBinGeometryBlockUiComponent` (`blackbox/nfsu-bin-geometry.block-ui`)
-  - [ ] NFSU: `Cars/<car>/GEOMETRY.BIN` — `./test.sh nfsu car`. The 350Z preview logs
-    `ValueError: buffer is smaller than requested size` (`decode_dxt` from `nfsu_texture_to_image`,
-    `serializers/bitmaps.py`) for some textures
+  - [ ] NFSU: `Cars/<car>/GEOMETRY.BIN` — `./test.sh nfsu car`
   - [ ] NFSU2: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsu2 car`
   - [ ] NFSMW: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsmw car`
 

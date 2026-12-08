@@ -106,12 +106,6 @@ export class CrpPolygonPropertiesComponent extends PolygonPropertiesBase {
         : [];
   }
 
-  // the corners' texture coordinate items of the one selected triangle
-  private get cornerUvs() {
-    const single = this.single;
-    return single ? (this.polygons.find(h => +h.id === single.id)?.uvs ?? null) : null;
-  }
-
   private uvValue(path: string): { u: number; v: number } {
     return path.split('/').reduce((d, key) => d?.[key], this.data) ?? { u: 0, v: 0 };
   }

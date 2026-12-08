@@ -3,7 +3,7 @@ import { Subject, takeUntil } from 'rxjs';
 import { ChangeEntry, ChangesService } from '../../../../../services/changes.service';
 import { joinId } from '../../../../../utils/join-id';
 import { BlockSchema, Resource } from '../../../types';
-import { handleResource, SpatialHandle } from '../../spatial-edit/spatial-edit.types';
+import { handleResource, SpatialHandle, SpatialUv } from '../../spatial-edit/spatial-edit.types';
 
 // A checkbox of the selected polygons (a flag or bit of their data): its state is null when they differ
 export type PolygonFlag = { key: string; label: string; description: string; state: boolean | null };
@@ -164,6 +164,41 @@ export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
       image.src = url;
     }
     return Array.isArray(size) ? { url, width: size[0], height: size[1] } : null;
+  }
+
+  // The texture coordinates of the corners of the one selected polygon (its handle's `uvs`), null without
+  protected get cornerUvs(): (SpatialUv | null)[] | null {
+    const single = this.single;
+    return single ? (this.polygons.find(h => +h.id === single.id)?.uvs ?? null) : null;
+  }
+
+  // Corners kept in raw bytes (`SpatialUv.bytes_path`, shares of the texture size) in texels of `texture`, `decimals`
+  // shown
+  protected texelUvs(texture: TextureImage | null, decimals: number): PolygonUv[] {
+    const corners = this.cornerUvs;
+    const round = (texels: number) => Math.round(texels * 10 ** decimals) / 10 ** decimals;
+    return texture && corners
+      ? corners.map(item => ({
+          u: round((item?.u ?? 0) * texture.width),
+          v: round((item?.v ?? 0) * texture.height),
+          editable: !!item?.bytes_path,
+          shared: !!item?.shared,
+        }))
+      : [];
+  }
+
+  // Corner `corner` (shown as `shown`: `texelUvs`) of the one selected polygon at texel (u, v) of `texture`: its two
+  // floats in the bytes, in their order, one change; a coordinate left as shown keeps its stored value
+  protected setBytesUv(corner: number, shown: PolygonUv[], u: number, v: number, texture: TextureImage | null) {
+    const before = shown[corner];
+    const item = this.cornerUvs?.[corner];
+    if (!before || !item?.bytes_path || item.offset === undefined || !texture) {
+      return;
+    }
+    const newU = u !== before.u ? u / texture.width : item.u!;
+    const newV = v !== before.v ? v / texture.height : item.v!;
+    const stored = (a: number, b: number) => float32Bytes(item.order === 'vu' ? [b, a] : [a, b]);
+    this.apply([this.replaceBytes(item.bytes_path, item.offset, stored(item.u!, item.v!), stored(newU, newV))]);
   }
 
   // texels of a texture, 1 x 1 when unknown

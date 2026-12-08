@@ -1,17 +1,13 @@
 import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
 import {
-  float32Bytes,
   PolygonPropertiesBase,
   PolygonUv,
   TextureImage,
 } from '../../../common/model-editor/polygon-properties/polygon-properties';
 import { PolygonPropertiesPanelComponent } from '../../../common/model-editor/polygon-properties/polygon-properties-panel.component';
-import { SpatialUv } from '../../../common/spatial-edit/spatial-edit.types';
 
 // decimals of the texture coordinates in texels: EAGL holds 32-bit floats
 const UV_DECIMALS = 2;
-
-const roundUv = (texels: number): number => Math.round(texels * 10 ** UV_DECIMALS) / 10 ** UV_DECIMALS;
 
 // A triangle's `properties` (`EaglMeshSpatialEditable.mesh_polygon_properties`): its mesh (render method), the mesh's
 // geometry name, shader, main texture and the name of the texture's exported PNG
@@ -53,16 +49,7 @@ export class EaglPolygonPropertiesComponent extends PolygonPropertiesBase {
 
   // corner `corner` of the one selected triangle at texel (u, v): its vertex record's two floats, one change
   setUv(corner: number, u: number, v: number) {
-    const shown = this.uvs[corner];
-    const item = this.cornerUvs?.[corner];
-    if (!shown || !item?.bytes_path || item.offset === undefined || !this.texture) {
-      return;
-    }
-    const newU = u !== shown.u ? u / this.texture.width : item.u!;
-    const newV = v !== shown.v ? v / this.texture.height : item.v!;
-    this.apply([
-      this.replaceBytes(item.bytes_path, item.offset, float32Bytes([item.u!, item.v!]), float32Bytes([newU, newV])),
-    ]);
+    this.setBytesUv(corner, this.uvs, u, v, this.texture);
   }
 
   protected override refresh() {
@@ -82,21 +69,6 @@ export class EaglPolygonPropertiesComponent extends PolygonPropertiesBase {
       file && this.texturesPath && this.exportedTextures.includes(file)
         ? this.textureImage(`${this.texturesPath}/${file}.png`)
         : null;
-    const corners = this.cornerUvs;
-    this.uvs =
-      this.texture && corners
-        ? corners.map(item => ({
-            u: roundUv((item?.u ?? 0) * this.texture!.width),
-            v: roundUv((item?.v ?? 0) * this.texture!.height),
-            editable: !!item?.bytes_path,
-            shared: !!item?.shared,
-          }))
-        : [];
-  }
-
-  // the corners' texture coordinates of the one selected triangle
-  private get cornerUvs(): (SpatialUv | null)[] | null {
-    const single = this.single;
-    return single ? (this.polygons.find(h => +h.id === single.id)?.uvs ?? null) : null;
+    this.uvs = this.texelUvs(this.texture, UV_DECIMALS);
   }
 }

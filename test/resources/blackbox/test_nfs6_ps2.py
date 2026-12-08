@@ -875,6 +875,109 @@ class TestNfs6Ps2ModelBundle(unittest.TestCase):
         self.assertEqual(listed(), ['nfs6_ps2_globalb', 'nfs6_ps2_race_location_textures'])
 
 
+class TestNfs6Ps2MeshEdits(unittest.TestCase):
+    """Vertex, triangle and normal edits of a mesh (`Nfs6Ps2MeshSpatialEditable`): COUPE_TIRE_FRONT_A of the COUPE's
+    bundle (lit draw groups with normals and one without)"""
+
+    def setUp(self):
+        from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2ModelBundle
+
+        with open(CAR, 'rb') as f:
+            raw = f.read()
+        car = CompCompression().uncompress(BytesIO(raw), len(raw))
+        self.bundle_block = Nfs6Ps2ModelBundle()
+        self.bundle = self.bundle_block.unpack_from_bytes(car[8 + struct.unpack_from('<I', car, 4)[0] :])
+        from resources.blackbox.geometries.nfs6_ps2 import Nfs6Ps2Mesh
+
+        pack = self.bundle['chunks'][0]
+        self.block = Nfs6Ps2Mesh()
+        self.data = pack['data']['sub_chunks'][2]['data']
+
+    def mesh(self):
+        return nfs6_ps2_mesh(self.data)
+
+    def test_vertices_are_places_of_the_mesh(self):
+        mesh = self.mesh()
+        vertices = self.block.mesh_vertices(self.data)
+        self.assertEqual(len(vertices), len(set(mesh.vertices)))
+        self.assertLess(len(vertices), len(mesh.vertices))
+        self.assertEqual({tuple(v) for v in vertices}, set(mesh.vertices))
+        polygons = self.block.mesh_polygons(self.data)
+        self.assertEqual(len(polygons), len(mesh.triangles))
+        handle = self.block.spatial_handles(self.data, 'vertex')[0]
+        self.assertIsNone(handle['part'])
+        self.assertTrue(handle['label'].startswith('Vertex 0 of draw group'))
+
+    def test_move_writes_every_record_and_the_bounding_boxes(self):
+        from library.spatial_edit import apply_spatial_moves
+        from resources.blackbox.chunks import find_chunk
+
+        mesh = self.mesh()
+        handles = self.block.spatial_handles(self.data, 'vertex')
+        top = max(handles, key=lambda h: h['position'][2])
+        records = [r for r, v in enumerate(mesh.vertices) if list(v) == top['position']]
+        header = find_chunk(self.data['sub_chunks'], 0x34003)
+        box = dict(header['bounding_box_max'])
+        target = [top['position'][0], top['position'][1], top['position'][2] + 0.25]
+        changes, back = apply_spatial_moves(
+            'tire', self.block, self.data, 'vertex', [{'id': top['id'], 'position': target}]
+        )
+        moved = self.mesh()
+        self.assertEqual([list(moved.vertices[r]) for r in records], [target] * len(records))
+        self.assertEqual(back[0]['position'], target)
+        # the top of the boxes moves with it, nothing else of them
+        self.assertAlmostEqual(header['bounding_box_max']['z'], box['z'] + 0.25, places=5)
+        self.assertEqual((header['bounding_box_max']['x'], header['bounding_box_max']['y']), (box['x'], box['y']))
+        # the mesh header's and the draw group's
+        self.assertEqual(
+            sorted(c['id'] for c in changes if c['op'] == 'set'),
+            ['tire__sub_chunks/0/data/bounding_box_max/z', 'tire__sub_chunks/3/data/draw_groups/1/bounding_box_max/z'],
+        )
+        # written and read back
+        bundle = self.bundle_block.unpack_from_bytes(self.bundle_block.pack(self.bundle))
+        reread = nfs6_ps2_mesh(bundle['chunks'][0]['data']['sub_chunks'][2]['data'])
+        self.assertEqual([list(reread.vertices[r]) for r in records], [target] * len(records))
+
+    def test_normals_are_the_signed_bytes_of_the_records(self):
+        from library.spatial_edit import apply_mesh_normals
+
+        mesh = self.mesh()
+        handles = self.block.spatial_handles(self.data, 'vertex')
+        with_normals = [h for h in handles if h.get('normal')]
+        self.assertTrue(with_normals)
+        # a draw group without vu_flags 0x4000 has none
+        self.assertTrue(any(h.get('normal') is None for h in handles))
+        index = int(with_normals[0]['id'])
+        apply_mesh_normals('tire', self.block, self.data, {index: [0.0, 0.0, 1.0]})
+        records = self.block._layout(self.data).records(index)
+        self.assertEqual({self.mesh().normals[r] for r in records}, {(0, 0, 127)})
+        self.assertNotEqual(mesh.normals[records[0]], (0, 0, 127))
+        # auto normals: within a few degrees of the stored ones
+        auto = self.block.mesh_auto_normals(self.data, [int(h['id']) for h in with_normals[1:]])
+        stored = self.block.mesh_vertex_normals(self.data)
+        close = [
+            sum(a * b for a, b in zip(normals[0], stored[v])) / max(1e-9, sum(c * c for c in stored[v]) ** 0.5) > 0.95
+            for v, normals in auto.items()
+            if normals[0] is not None
+        ]
+        self.assertGreater(sum(close) / len(close), 0.9)
+
+    def test_triangles_have_the_texture_coordinates_of_their_records(self):
+        mesh = self.mesh()
+        layout = self.block._layout(self.data)
+        orders = set()
+        for index, polygon in enumerate(layout.polygons[:40]):
+            if polygon is None:
+                continue
+            uvs = self.block.mesh_polygon_uvs(self.data, index)
+            self.assertEqual([(uv['u'], uv['v']) for uv in uvs], [mesh.uvs[r] for r in polygon[3]])
+            orders |= {uv['order'] for uv in uvs}
+            properties = self.block.mesh_polygon_properties(self.data, index)
+            self.assertEqual(properties['draw_group'], mesh.vertex_groups[polygon[3][0]])
+        # odd vertices of a packet hold v before u
+        self.assertEqual(orders, {'uv', 'vu'})
+
+
 class TestNfs6Ps2CarSpecs(unittest.TestCase):
     """The CORVETTE's record of the car types table (GLOBALB chunk 0x34600, car type 0) and its paints (0x34601)"""
 

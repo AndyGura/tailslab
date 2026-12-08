@@ -1,0 +1,11 @@
+@if (selected.length) {
+  <app-polygon-properties-panel
+    [title]="title"
+    [info]="info"
+    [texture]="texture"
+    [uvs]="uvs"
+    [uvDecimals]="uvDecimals"
+    uvHint="The VIF data of the mesh holds the texture coordinates as shares of the texture size, V from the top, in its vertex records; a record is a corner of the triangles next to it in the strip too"
+    [disabled]="disabled"
+    (uvChange)="setUv($event.corner, $event.u, $event.v)"></app-polygon-properties-panel>
+}

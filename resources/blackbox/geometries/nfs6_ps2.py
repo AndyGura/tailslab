@@ -1,3 +1,6 @@
+import struct
+from typing import Any, Dict, List, Optional
+
 from library.read_blocks import (
     ArrayBlock,
     BytesBlock,
@@ -9,6 +12,7 @@ from library.read_blocks import (
 )
 from library.read_blocks.misc.value_validators import Eq
 from library.read_blocks.strings import UTF8Block
+from library.spatial_edit import BytesAt, VertexRecordLayout, VertexRecordSpatialEditable, data_at_path
 from resources.eac.fields.misc import Point3D
 from resources.blackbox.chunks import (
     ChunkBlock,
@@ -187,7 +191,178 @@ class Nfs6Ps2MeshLightingMaterials(ChunkBlock):
         )
 
 
-class Nfs6Ps2Mesh(ChunkBlock):
+def _float32(value: float) -> float:
+    return struct.unpack('<f', struct.pack('<f', value))[0]
+
+
+class _Nfs6Ps2MeshLayout(VertexRecordLayout):
+    """The vertices and triangles of an NFS HP2 PS2 mesh as the model editor edits them (`Nfs6Ps2MeshSpatialEditable`):
+    the vertex records of its VIF packets (`nfs6_ps2_mesh` with their offsets), the triangles in draw order"""
+
+    def __init__(self, data: dict):
+        import numpy as np
+
+        from serializers.geometries import nfs6_ps2_mesh
+
+        def index_of(chunk_id: int) -> Optional[int]:
+            return next((i for i, x in enumerate(data['sub_chunks']) if x['data'].get('chunk_id') == chunk_id), None)
+
+        self.vif_index = index_of(0x00034005)
+        self.vif_path = f'sub_chunks/{self.vif_index}/data/data'
+        self.header_path = f'sub_chunks/{index_of(0x00034003)}/data'
+        self.draw_groups_path = f'sub_chunks/{index_of(0x00034004)}/data/draw_groups'
+        self.mesh = nfs6_ps2_mesh(data, offsets=True)
+        if self.mesh is None:
+            super().__init__([])
+            return
+        super().__init__([(self.mesh.vertices, self.mesh.normals, self.mesh.triangles)])
+        # 32-bit fields of the positions of every record, for the bounding boxes (records without one: their first)
+        self.position_fields = np.array(
+            [
+                [(o if o is not None else x['position'][0]) // 4 for o in x['position']]
+                for x in self.mesh.vertex_offsets
+            ],
+            dtype=np.int64,
+        ).reshape(-1, 3)
+        self.record_draw_groups = np.array(self.mesh.vertex_groups, dtype=np.int64)
+
+
+class Nfs6Ps2MeshSpatialEditable(VertexRecordSpatialEditable):
+    """Vertex, triangle and normal edits of an NFS HP2 PS2 mesh (`Nfs6Ps2Mesh`, the model editor): a vertex is a place
+    of the mesh (`_Nfs6Ps2MeshLayout`, `VertexRecordSpatialEditable`); a move writes the 32-bit floats of its records
+    and the bounding boxes of the mesh header and of the draw groups it is in (the extent of their vertices + 0.01 in
+    99% of the meshes: their sides move with the extent);
+    the normals are the signed bytes (127 = 1.0) of the draw groups with `vu_flags` 0x4000; a triangle has the texture
+    coordinates of its corners' records (two floats, in the order "u, v" or "v, u": `order`). Every vertex value is a
+    `BytesAt` of the VIF data. Export space: the mesh's own coordinates (`Nfs6Ps2MeshSerializer`); one mesh, the
+    handles have no part"""
+
+    def record_layout(self, read_data) -> _Nfs6Ps2MeshLayout:
+        return _Nfs6Ps2MeshLayout(read_data)
+
+    def _vif(self, read_data, layout: _Nfs6Ps2MeshLayout):
+        return read_data['sub_chunks'][layout.vif_index]['data']['data']
+
+    def _offsets(self, read_data, record: int) -> Dict[str, Any]:
+        return self._layout(read_data).mesh.vertex_offsets[record]
+
+    def record_position(self, read_data, mesh: int, record: int) -> List[float]:
+        layout = self._layout(read_data)
+        vif = self._vif(read_data, layout)
+        return [
+            struct.unpack_from('<f', vif, o)[0] if o is not None else 0.0
+            for o in self._offsets(read_data, record)['position']
+        ]
+
+    def record_normal(self, read_data, mesh: int, record: int) -> Optional[List[float]]:
+        offsets = self._offsets(read_data, record)['normal']
+        if offsets is None or None in offsets:
+            return None
+        vif = self._vif(read_data, self._layout(read_data))
+        return [struct.unpack_from('<b', vif, o)[0] / 127 for o in offsets]
+
+    def record_position_values(self, read_data, mesh: int, records: List[int], position: List[float]) -> Dict[str, Any]:
+        layout = self._layout(read_data)
+        stored = [struct.pack('<f', c) for c in position]
+        patches = [
+            BytesAt(o, stored[c])
+            for r in records
+            for c, o in enumerate(self._offsets(read_data, r)['position'])
+            if o is not None
+        ]
+        return {layout.vif_path: patches, **self._bounding_boxes(read_data, layout, records, position)}
+
+    def _bounding_boxes(self, read_data, layout: _Nfs6Ps2MeshLayout, records: List[int], position) -> Dict[str, Any]:
+        """The bounding boxes of the mesh header and of the draw groups of `records` with these records at `position`:
+        a side moved by as much as the extent of the vertices on it (the stored values keep the file's margin and
+        rounding, a side whose vertices did not move stays)"""
+        import numpy as np
+
+        vif = self._vif(read_data, layout)
+        fields = np.frombuffer(vif, dtype='<f4', count=len(vif) // 4)
+        before = fields[layout.position_fields].astype(np.float64)
+        after = before.copy()
+        after[records] = position
+        boxes = [(layout.header_path, slice(None))]
+        for group in sorted({int(layout.record_draw_groups[r]) for r in records}):
+            boxes.append((f'{layout.draw_groups_path}/{group}', layout.record_draw_groups == group))
+        values = {}
+        for path, inside in boxes:
+            box = data_at_path(read_data, path)
+            for name, extent in (('bounding_box_min', np.min), ('bounding_box_max', np.max)):
+                moved = extent(after[inside], axis=0) - extent(before[inside], axis=0)
+                for axis, delta in zip('xyz', moved):
+                    if delta:
+                        values[f'{path}/{name}/{axis}'] = _float32(box[name][axis] + float(delta))
+        return values
+
+    def record_normal_values(self, read_data, mesh: int, records: List[int], normal: List[float]) -> Dict[str, Any]:
+        stored = [struct.pack('<b', max(-127, min(127, round(c * 127)))) for c in normal]
+        patches = []
+        for r in records:
+            offsets = self._offsets(read_data, r)['normal']
+            if offsets is not None and None not in offsets:
+                patches += [BytesAt(o, stored[c]) for c, o in enumerate(offsets)]
+        return {self._layout(read_data).vif_path: patches} if patches else {}
+
+    def mesh_vertex_part(self, read_data, index: int) -> Optional[str]:
+        return None
+
+    def mesh_polygon_part(self, read_data, index: int) -> Optional[str]:
+        return None
+
+    def _draw_group(self, layout: _Nfs6Ps2MeshLayout, record: int) -> int:
+        return layout.mesh.vertex_groups[record]
+
+    def mesh_vertex_label(self, read_data, index: int) -> str:
+        layout = self._layout(read_data)
+        records = sorted(layout.records(index))
+        groups = sorted({self._draw_group(layout, r) for r in records})
+        label = f'Vertex {records[0]} of draw group{"s" if len(groups) > 1 else ""} {", ".join(map(str, groups))}'
+        return label + (f', {len(records)} records' if len(records) > 1 else '')
+
+    def mesh_polygon_label(self, read_data, index: int) -> str:
+        layout = self._layout(read_data)
+        _, triangle, _, records = layout.polygons[index]
+        return f'Triangle {triangle} of draw group {self._draw_group(layout, records[0])}'
+
+    def mesh_polygon_uvs(self, read_data, index: int) -> Optional[List[Optional[Dict[str, Any]]]]:
+        layout = self._layout(read_data)
+        _, _, _, records = layout.polygons[index]
+        vif = self._vif(read_data, layout)
+        uvs = []
+        for r in records:
+            offset, order = self._offsets(read_data, r)['uv']
+            if offset is None:
+                uvs.append(None)
+                continue
+            a, b = struct.unpack_from('<2f', vif, offset)
+            u, v = (a, b) if order == 'uv' else (b, a)
+            uvs.append(
+                {
+                    'bytes_path': layout.vif_path,
+                    'offset': offset,
+                    'order': order,
+                    'u': u,
+                    'v': v,
+                    'shared': layout.record_users[0][r] > 1,
+                }
+            )
+        return uvs
+
+    def mesh_polygon_properties(self, read_data, index: int) -> Optional[Dict[str, Any]]:
+        layout = self._layout(read_data)
+        group = self._draw_group(layout, layout.polygons[index][3][0])
+        draw_group = layout.mesh.draw_groups[group]
+        return {
+            'draw_group': group,
+            'texture_id': draw_group['texture_id'],
+            'vu_flags': draw_group['vu_flags'],
+            'material_hash': draw_group['material_hash'],
+        }
+
+
+class Nfs6Ps2Mesh(Nfs6Ps2MeshSpatialEditable, ChunkBlock):
     block_description = 'Mesh: header, textures, draw groups and VIF data'
     serializer = 'Nfs6Ps2MeshSerializer'
 

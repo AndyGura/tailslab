@@ -163,10 +163,19 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   judged for its meshes; a track bundle's pack finds its track's location pack. GUI: the bundle and a mesh pack in it
   open as archives of their chunks (`ChunkBundleBlockUiComponent`, skill `nfs-resource-formats`: the packs and meshes
   named before they are opened, `peek_label`), a mesh in `Nfs6Ps2MeshBlockUiComponent`
-  (`frontend/.../editor/blackbox/nfs6-ps2-mesh.block-ui/`, the model editor, no edit modes) with the shading of
+  (`frontend/.../editor/blackbox/nfs6-ps2-mesh.block-ui/`, the model editor) with the shading of
   `Nfs6Ps2CarMeshController` and the car viewer's controls (`nfs6Ps2ShadingControls`: lighting, reflections, race
   materials), a texture pack as an image archive (`TexturePackBlockUiComponent`, the NFSU packs' too: skill
-  `nfs-resource-formats`). The props keep their vertex colours (VU1 flags 0); the drivers are lit (0x4080) by the materials
+  `nfs-resource-formats`). Mesh edits (`Nfs6Ps2MeshSpatialEditable`, a `VertexRecordSpatialEditable`): the vertex
+  records of the VIF packets (`nfs6_ps2_mesh(data, offsets=True)`: `vertex_offsets` of each record's position floats,
+  texture coordinate floats (`order` "vu" for the odd vertices of a packet) and normal bytes, `vif_field_offsets`;
+  `triangles` in draw order); a vertex is a place of the mesh, a move writes its records and moves the sides of the
+  bounding boxes of the mesh header and its draw groups by as much as the vertices' extent on them (the boxes are
+  the extent + 0.01 in 99% of the meshes, not reproducible bit for bit); normals: the signed bytes (127 = 1.0) of the
+  draw groups with `vu_flags` 0x4000, split by the records' normals; export space = the mesh's own coordinates, no
+  parts. `Nfs6Ps2PolygonPropertiesComponent` (`nfs6-ps2-polygon-properties/`): the draw groups of the selected
+  triangles (texture, lighting material by the names model.json gives their hashes: `texture_names`,
+  `lighting_material_names`; VU1 flags), the UVs of one triangle in texels. The props keep their vertex colours (VU1 flags 0); the drivers are lit (0x4080) by the materials
   `Driver` / `Driver_Head` (no diffuse or specular: the ambient times the vertex colours), nearly black under the
   showroom's ambient of 32.
 - Music: `SOUND/JUKEBOXM.JBC` (`resources/blackbox/audios/nfs6_ps2.py`, `Nfs6Ps2Jukebox`, an `ArchiveBlock` of

@@ -14,16 +14,26 @@ import { EditorControlGroup, ModelEditorComponent } from '../../common/model-edi
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
 import { Nfs6Ps2CarInfo, Nfs6Ps2CarMeshController } from '../../../../../nfs-three-lib/nfs6-ps2-car-mesh-controller';
 import { nfs6Ps2ShadingControls } from '../nfs6-ps2-shading-controls';
+import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
+import { Nfs6Ps2PolygonPropertiesComponent } from './nfs6-ps2-polygon-properties/nfs6-ps2-polygon-properties.component';
+
+// the names model.json gives the name hashes of the draw groups, for the polygon properties
+type Nfs6Ps2MeshNames = {
+  texture_names?: { [hash: string]: string };
+  lighting_material_names?: { [hash: string]: string };
+};
 
 // NFS Hot Pursuit 2 PS2 mesh (a chunk of a mesh pack, listed by `ChunkBundleBlockUiComponent`: GLOBAL/INGAMEB's race
 // props and drivers, FRONTEND/FRONTB, the dashboards) in the model editor, drawn with the game's shading
 // (`Nfs6Ps2CarMeshController` with the export's "model.json": the props' vertex colours, the drivers lit as in the
-// front end or by the viewer's sky), textured from the texture packs of its bundle and the linked ones
+// front end or by the viewer's sky), textured from the texture packs of its bundle and the linked ones; its vertices,
+// triangles and normals edited (`Nfs6Ps2MeshSpatialEditable`), the triangles' draw groups and texture coordinates in
+// `Nfs6Ps2PolygonPropertiesComponent`
 @Component({
   selector: 'app-nfs6-ps2-mesh-block-ui',
   templateUrl: './nfs6-ps2-mesh.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ModelEditorComponent, AsyncPipe],
+  imports: [ModelEditorComponent, AsyncPipe, Nfs6Ps2PolygonPropertiesComponent],
   host: { class: 'full-screen-editor' },
 })
 export class Nfs6Ps2MeshBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
@@ -37,6 +47,8 @@ export class Nfs6Ps2MeshBlockUiComponent extends GuiComponent implements OnChang
   );
 
   customControls: EditorControlGroup[] = [];
+  selectedPolygons: SpatialHandle[] = [];
+  names: Nfs6Ps2MeshNames = {};
 
   private meshController: Nfs6Ps2CarMeshController | null = null;
 
@@ -57,7 +69,8 @@ export class Nfs6Ps2MeshBlockUiComponent extends GuiComponent implements OnChang
     }
     try {
       // written again by each export
-      const info: Nfs6Ps2CarInfo = await (await fetch(`${infoPath}?v=${Date.now()}`)).json();
+      const info: Nfs6Ps2CarInfo & Nfs6Ps2MeshNames = await (await fetch(`${infoPath}?v=${Date.now()}`)).json();
+      this.names = info;
       const baseUrl = infoPath.substring(0, infoPath.lastIndexOf('/') + 1);
       // OBJLoader reads the vertex colours as sRGB
       const controller = new Nfs6Ps2CarMeshController(obj, info, [], baseUrl, { srgbVertexColors: true });

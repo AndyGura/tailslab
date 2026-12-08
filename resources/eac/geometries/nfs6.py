@@ -1,7 +1,6 @@
 import re
 import struct
 from bisect import bisect_right
-from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -13,14 +12,7 @@ from library.read_blocks import (
     BytesBlock,
 )
 from library.read_blocks.misc.value_validators import Eq
-from library.spatial_edit import (
-    BytesAt,
-    MeshSpatialEditable,
-    SpatialHandle,
-    add_vector,
-    polygon_unit_normal,
-    unit_vector,
-)
+from library.spatial_edit import BytesAt, VertexRecordLayout, VertexRecordSpatialEditable
 
 # NFS6 (Hot Pursuit 2) models (track compartments "compNN.o", "levelG.o", "trackg.o", "skyg.o", cars "car.o" etc.) are compiled
 # EAGL (EA Graphics Library) models: 32-bit little-endian MIPS ELF relocatable object files. Everything lives in
@@ -349,12 +341,9 @@ def _from_export(v, car: bool) -> Tuple[float, float, float]:
     return (v[0], v[2], -v[1]) if car else (v[0], v[2], v[1])
 
 
-class _EaglMeshLayout:
-    """The vertices and triangles of an EAGL model as the model editor edits them (`EaglMeshSpatialEditable`), read
-    once per loaded model. A vertex is a place of a mesh: the vertex records of the mesh's buffer at one position
-    (texture seams, hard edges and the two sides of a double-sided face have records of their own), grouped by the
-    normal they have (a group per side or flat face; records of one smooth surface keep one normal). Positions,
-    normals and texture coordinates are read from the bytes each time, the grouping stays as read"""
+class _EaglMeshLayout(VertexRecordLayout):
+    """The vertices and triangles of an EAGL model as the model editor edits them (`EaglMeshSpatialEditable`): the
+    records of each mesh's vertex buffer (`VertexRecordLayout`), a car's triangles in the export's corner order"""
 
     def __init__(self, data: dict):
         elf = _EaglElf(data)
@@ -362,189 +351,61 @@ class _EaglMeshLayout:
         self.car = is_eagl_car_model(self.meshes)
         # offset of ".data" in `sections_data`
         self.base = data['section_headers'][elf.data_index]['offset'] - ELF_HEADER_SIZE
-        # per vertex: its mesh, its records (indices in the mesh's buffer) grouped by their normal
-        self.vertex_mesh: List[int] = []
-        self.normal_groups: List[List[List[int]]] = []
-        # per mesh and record: its vertex and normal group
-        self.record_vertex: List[List[int]] = []
-        self.record_group: List[List[int]] = []
-        # per mesh: the triangles using each record
-        self.record_users: List[Counter] = []
-        # per triangle of every mesh in order: (mesh, triangle in the mesh, vertices, records), corners in the export's
-        # order; None for one with two corners at one place
-        self.polygons: List[Optional[Tuple[int, int, Tuple[int, ...], Tuple[int, ...]]]] = []
-        for i, mesh in enumerate(self.meshes):
-            first = len(self.vertex_mesh)
-            vertex_of = {}
-            record_vertex = []
-            for position in mesh.vertices:
-                v = vertex_of.get(position)
-                if v is None:
-                    v = vertex_of[position] = len(self.vertex_mesh)
-                    self.vertex_mesh.append(i)
-                record_vertex.append(v)
-            groups: List[Dict[Any, List[int]]] = [{} for _ in range(len(self.vertex_mesh) - first)]
-            for r, v in enumerate(record_vertex):
-                groups[v - first].setdefault(mesh.normals[r] if mesh.normals else None, []).append(r)
-            record_group = [0] * len(mesh.vertices)
-            for vertex_groups in groups:
-                self.normal_groups.append(list(vertex_groups.values()))
-                for k, records in enumerate(self.normal_groups[-1]):
-                    for r in records:
-                        record_group[r] = k
-            self.record_vertex.append(record_vertex)
-            self.record_group.append(record_group)
-            self.record_users.append(Counter(r for t in mesh.triangles for r in t))
-            for k, triangle in enumerate(mesh.triangles):
-                records = tuple(triangle[::-1]) if self.car else tuple(triangle)
-                vertices = tuple(record_vertex[r] for r in records)
-                self.polygons.append((i, k, vertices, records) if len(set(vertices)) == 3 else None)
+        super().__init__(
+            [
+                (mesh.vertices, mesh.normals, [t[::-1] for t in mesh.triangles] if self.car else mesh.triangles)
+                for mesh in self.meshes
+            ]
+        )
 
     def offset(self, mesh: int, record: int) -> int:
         """Offset of a vertex record in `sections_data`"""
         m = self.meshes[mesh]
         return self.base + m.vertex_offset + record * m.vertex_stride
 
-    def records(self, vertex: int) -> List[int]:
-        return [r for group in self.normal_groups[vertex] for r in group]
 
-
-class EaglMeshSpatialEditable(MeshSpatialEditable):
+class EaglMeshSpatialEditable(VertexRecordSpatialEditable):
     """Vertex, triangle and normal edits of an EAGL model (`EaglModel`, the model editor): a vertex is a place of a mesh
-    (`_EaglMeshLayout`), a move writes every record there; a vertex keeps the normals of its groups of records (split
-    normals); a triangle has the texture coordinates of its corners' records (the main texture's UV set, two floats).
-    Every change is a `BytesAt` of `sections_data`. Export space: the axes of the export, `_to_export`; the handles'
-    parts are the mesh indices of the exported mesh names ("mesh_<i>_<texture>", a car's "<lod>_<i>_<geometry>")"""
+    (`_EaglMeshLayout`, `VertexRecordSpatialEditable`); a triangle has the texture coordinates of its corners' records
+    (the main texture's UV set, two floats). Every change is a `BytesAt` of `sections_data`. Export space: the axes of
+    the export, `_to_export`; the handles' parts are the mesh indices of the exported mesh names ("mesh_<i>_<texture>",
+    a car's "<lod>_<i>_<geometry>")"""
 
-    mesh_has_normals = True
-
-    def _layout(self, read_data) -> _EaglMeshLayout:
-        cached = getattr(self, '_eagl_layout', None)
-        if cached is None or cached[0] is not read_data:
-            cached = self._eagl_layout = (read_data, _EaglMeshLayout(read_data))
-        return cached[1]
+    def record_layout(self, read_data) -> _EaglMeshLayout:
+        return _EaglMeshLayout(read_data)
 
     @staticmethod
     def _floats(read_data, offset: int, count: int = 3) -> Tuple[float, ...]:
         return struct.unpack_from(f'<{count}f', read_data['sections_data'], offset)
 
-    def _position(self, read_data, layout: _EaglMeshLayout, vertex: int) -> List[float]:
-        offset = layout.offset(layout.vertex_mesh[vertex], layout.normal_groups[vertex][0][0])
-        return _to_export(self._floats(read_data, offset), layout.car)
+    def record_position(self, read_data, mesh: int, record: int) -> List[float]:
+        layout = self._layout(read_data)
+        return _to_export(self._floats(read_data, layout.offset(mesh, record)), layout.car)
 
-    def _group_normals(self, read_data, layout: _EaglMeshLayout, vertex: int) -> Optional[List[List[float]]]:
-        """The normal of each of the vertex's groups, None for a mesh without normals"""
-        mesh = layout.vertex_mesh[vertex]
+    def record_normal(self, read_data, mesh: int, record: int) -> Optional[List[float]]:
+        layout = self._layout(read_data)
         normal = layout.meshes[mesh].normal_offset
         if normal is None:
             return None
-        return [
-            _to_export(self._floats(read_data, layout.offset(mesh, group[0]) + normal), layout.car)
-            for group in layout.normal_groups[vertex]
-        ]
+        return _to_export(self._floats(read_data, layout.offset(mesh, record) + normal), layout.car)
+
+    def record_position_values(self, read_data, mesh: int, records: List[int], position: List[float]) -> Dict[str, Any]:
+        layout = self._layout(read_data)
+        stored = struct.pack('<3f', *_from_export(position, layout.car))
+        return {'sections_data': [BytesAt(layout.offset(mesh, r), stored) for r in records]}
+
+    def record_normal_values(self, read_data, mesh: int, records: List[int], normal: List[float]) -> Dict[str, Any]:
+        layout = self._layout(read_data)
+        normal_offset = layout.meshes[mesh].normal_offset
+        if normal_offset is None:
+            return {}
+        stored = struct.pack('<3f', *_from_export(normal, layout.car))
+        return {'sections_data': [BytesAt(layout.offset(mesh, r) + normal_offset, stored) for r in records]}
 
     def _label(self, layout: _EaglMeshLayout, mesh: int) -> str:
         m = layout.meshes[mesh]
         name = (m.geometry_name or '').split('~')[0] or (f'texture {m.main_texture}' if m.main_texture else m.shader)
         return f'mesh {mesh} ({name})'
-
-    def mesh_vertices(self, read_data) -> List[Optional[List[float]]]:
-        layout = self._layout(read_data)
-        return [self._position(read_data, layout, v) for v in range(len(layout.vertex_mesh))]
-
-    def mesh_vertex_normals(self, read_data) -> List[Optional[List[float]]]:
-        layout = self._layout(read_data)
-        normals = [self._group_normals(read_data, layout, v) for v in range(len(layout.vertex_mesh))]
-        return [n[0] if n else None for n in normals]
-
-    def mesh_vertex_split_normals(self, read_data) -> Optional[List[Optional[List[List[float]]]]]:
-        layout = self._layout(read_data)
-        return [
-            self._group_normals(read_data, layout, v) if len(layout.normal_groups[v]) > 1 else None
-            for v in range(len(layout.vertex_mesh))
-        ]
-
-    def mesh_polygons(self, read_data) -> List[Optional[Dict[str, Any]]]:
-        return [
-            {'vertices': list(p[2]), 'two_sided': False} if p is not None else None
-            for p in self._layout(read_data).polygons
-        ]
-
-    def mesh_vertex_values(self, read_data, index: int, position: List[float]) -> Dict[str, Any]:
-        layout = self._layout(read_data)
-        mesh, stored = layout.vertex_mesh[index], struct.pack('<3f', *_from_export(position, layout.car))
-        return {'sections_data': [BytesAt(layout.offset(mesh, r), stored) for r in layout.records(index)]}
-
-    def mesh_normal_values(self, read_data, index: int, normal: List[float]) -> Dict[str, Any]:
-        return self.mesh_split_normal_values(
-            read_data, index, [normal] * len(self._layout(read_data).normal_groups[index])
-        )
-
-    def mesh_split_normal_values(self, read_data, index: int, normals: List[Optional[List[float]]]) -> Dict[str, Any]:
-        layout = self._layout(read_data)
-        mesh = layout.vertex_mesh[index]
-        normal_offset = layout.meshes[mesh].normal_offset
-        if normal_offset is None:
-            return {}
-        patches = []
-        for group, normal in zip(layout.normal_groups[index], normals):
-            if normal is not None:
-                stored = struct.pack('<3f', *_from_export(normal, layout.car))
-                patches += [BytesAt(layout.offset(mesh, r) + normal_offset, stored) for r in group]
-        return {'sections_data': patches} if patches else {}
-
-    def mesh_auto_normals(self, read_data, vertices=None) -> Dict[int, List[Optional[List[float]]]]:
-        """The normal of each group of a vertex's records: the mean of the unit normals of the triangles having a corner
-        in the group (`MeshSpatialEditable.mesh_auto_normals` per group), so the hard edges and the two sides of a
-        double-sided face keep normals of their own. A triangle's normal is that of the side its corners' normals face:
-        the strips of some models wind both ways (the Dog actor's: 36 of its 216 triangles), drawn from both sides"""
-        layout = self._layout(read_data)
-        positions = self.mesh_vertices(read_data)
-        wanted = None if vertices is None else set(vertices)
-        sums: Dict[Tuple[int, int], List[float]] = {}
-        for polygon in layout.polygons:
-            if polygon is None or layout.meshes[polygon[0]].normal_offset is None:
-                continue
-            mesh, _, triangle_vertices, records = polygon
-            normal = polygon_unit_normal([positions[v] for v in triangle_vertices])
-            if normal is None:
-                continue
-            normal_offset = layout.meshes[mesh].normal_offset
-            corners = [0.0, 0.0, 0.0]
-            for r in records:
-                add_vector(corners, self._floats(read_data, layout.offset(mesh, r) + normal_offset))
-            if sum(a * b for a, b in zip(normal, _to_export(corners, layout.car))) < 0:
-                normal = [-c for c in normal]
-            for v, r in zip(triangle_vertices, records):
-                if wanted is None or v in wanted:
-                    add_vector(sums.setdefault((v, layout.record_group[mesh][r]), [0.0, 0.0, 0.0]), normal)
-        normals: Dict[int, List[Optional[List[float]]]] = {}
-        for (v, group), total in sums.items():
-            unit = unit_vector(total)
-            if unit is not None:
-                normals.setdefault(v, [None] * len(layout.normal_groups[v]))[group] = unit
-        return normals
-
-    def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
-        if kind != 'vertex':
-            return super().spatial_handle(read_data, kind, handle_id)
-        # one vertex, not the whole mesh: a move of every vertex reads each one back
-        layout = self._layout(read_data)
-        index = int(handle_id)
-        normals = self._group_normals(read_data, layout, index)
-        return self._vertex_handle(
-            read_data,
-            index,
-            self._position(read_data, layout, index),
-            {index: normals[0] if normals else None},
-            {index: normals if normals and len(normals) > 1 else None},
-        )
-
-    def mesh_vertex_part(self, read_data, index: int) -> Optional[str]:
-        return str(self._layout(read_data).vertex_mesh[index])
-
-    def mesh_polygon_part(self, read_data, index: int) -> Optional[str]:
-        return str(self._layout(read_data).polygons[index][0])
 
     def mesh_vertex_label(self, read_data, index: int) -> str:
         layout = self._layout(read_data)

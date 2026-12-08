@@ -75,8 +75,9 @@ vertex colours), `eac-images-and-audio`.
   actor and model, `Tex1.fsh` without one; the linked file `NFS6_MODEL_TEXTURES` offers the other `Tex*.fsh`. The
   export of a model which is no car writes the normals of a vertex format with them (actors: OBJ `vn`).
 - Model editor (`EaglModelBlockUiComponent`, every EAGL model: cars, actors, track compartments, sky; the car controls
-  and LOD filter for a car only): `EaglMeshSpatialEditable` (`_EaglMeshLayout`, read once per loaded model; positions,
-  normals and texture coordinates read from the bytes each time). A vertex is a place of a mesh (render method): its
+  and LOD filter for a car only): `EaglMeshSpatialEditable` (`_EaglMeshLayout`, a `VertexRecordLayout` read once per
+  loaded model; positions, normals and texture coordinates read from the bytes each time; skill
+  `read-block-framework`). A vertex is a place of a mesh (render method): its
   vertex records there (texture seams, hard edges, the two sides of a double-sided face) move together; the records
   are grouped by the normal they have when read (split normals: a group per flat face and side, a smooth surface's
   records one group); "Auto normals" per group, each triangle's side the one its corners' normals face (the Dog

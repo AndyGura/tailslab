@@ -296,16 +296,22 @@ registry.
   `mesh_split_normal_values(data, index, normals)` (None: unchanged; `mesh_normals` and `apply_mesh_normals` take a
   vertex's list) and its `mesh_auto_normals` returns per vertex the list of its groups. A model whose corners take
   their texture coordinates from items of their own writes `mesh_polygon_uvs` (polygon handles get `uvs`: per corner
-  the data path of its {u, v} item, or a bytes field's `bytes_path` / `offset` / `u` / `v`, and whether other polygons
-  use it); a polygon without data of its own (no data path: a triangle of a strip) gets `properties` from
+  the data path of its {u, v} item, or a bytes field's `bytes_path` / `offset` / `order` ("vu": v stored first) / `u`
+  / `v`, and whether other polygons use it; `PolygonPropertiesBase.texelUvs` / `setBytesUv` show and write the
+  byte-stored ones); a polygon without data of its own (no data path: a triangle of a strip) gets `properties` from
   `mesh_polygon_properties`, which the format's polygon properties show.
   Examples: `TnfsModelSpatialEditable` (`OripGeometry`, `OrixGeometry`), `GeoGeometry` (the vertices and polygons of
   its 32 parts numbered on from part to part), `FceMeshSpatialEditable` (`Fce3Geometry`, `Fce4Geometry`: the vertex
   and triangle tables, parts by the header's ranges; FCE4 overrides `mesh_vertex_values` / `mesh_normal_values` to
   write the copies of a vertex too), `CrpMeshSpatialEditable` (`CrpGeometry`: the vertex parts of every article,
   level and frame through their transformation, its layout built once per loaded file, `spatial_handle` of one
-  vertex without the whole mesh), `EaglMeshSpatialEditable` (`EaglModel`: the vertex records of a place of a mesh as
-  one vertex, split normals by the records' normals, every change a `BytesAt` of `sections_data`).
+  vertex without the whole mesh). A model of vertex records (a position, normal and texture coordinates each, in raw
+  bytes) is a `VertexRecordSpatialEditable` over a `VertexRecordLayout` (built once per loaded model from each mesh's
+  record positions, normals and triangles: a vertex is a place of a mesh, its records grouped by their normal = split
+  normals, "Auto normals" per group, each triangle's side the one its corners' normals face; parts: the mesh indices),
+  the block giving `record_layout`, `record_position` / `record_normal` (export space) and `record_position_values` /
+  `record_normal_values`: `EaglMeshSpatialEditable` (`EaglModel`, `BytesAt`s of `sections_data`),
+  `Nfs6Ps2MeshSpatialEditable` (`Nfs6Ps2Mesh`: the VIF data, `vif_field_offsets`).
 - `serializers/common/chunk_export.py`: a track serializer may add `serialize_chunks(data, path, id, block, chunks)`
   (via `export_chunks`: per-chunk fingerprints of the data a chunk's files are made of, `chunks_state.json` in the
   output folder). The track viewer then asks for the chunks it loads only and, after any change, reloads the loaded

@@ -3708,7 +3708,7 @@ def nfs6_ps2_strip_skips(num_vertices: int, mask: List[int]) -> List[bool]:
     return skips
 
 
-def nfs6_ps2_mesh(mesh_data: dict) -> Optional[NfsuMesh]:
+def nfs6_ps2_mesh(mesh_data: dict, offsets: bool = False) -> Optional[NfsuMesh]:
     """Mesh of NFS Hot Pursuit 2 (PS2) mesh chunk (`Nfs6Ps2Mesh` data), in its local coordinates, with RGBA vertex
     colours (`colors`, 0xRRGGBBAA, 0x80 = 1.0: the GS multiplies the texture by colour / 0x80), vertex normals (`normals`, signed
     bytes, 127 = 1.0: the VU1 divides them by 127; None in draw groups without `vu_flags` 0x4000) and the draw group of
@@ -3721,8 +3721,11 @@ def nfs6_ps2_mesh(mesh_data: dict) -> Optional[NfsuMesh]:
     from addr 2 positions in groups of 4 vertices: x of the 4, y of the 4, z of the 4 (the last group with fewer
     fields), from 0x20 UVs (two vertices per qword: u, v of the first, v, u of the second), from 0x34 RGBA 5551
     colours (one per qword), from 0x5c normals as signed bytes in groups like the positions (`vu_flags` 0x4000 only,
-    read by .vutext 0x2c4)"""
-    from library.utils.ps2 import as_float, vif_packets
+    read by .vutext 0x2c4). `triangles`: every triangle in draw order (`parts` holds them by texture). With `offsets`,
+    `vertex_offsets` says where each vertex's values are in the VIF data (`vif_field_offsets`), to write them back:
+    {'position': offsets of x, y, z (32-bit floats), 'uv': (offset, 'uv' or 'vu': the order of its two floats),
+    'normal': offsets of x, y, z (signed bytes) or None}"""
+    from library.utils.ps2 import as_float, vif_field_offsets, vif_packets
 
     sub_chunks = mesh_data['sub_chunks']
     header = find_chunk(sub_chunks, 0x00034003)
@@ -3739,6 +3742,8 @@ def nfs6_ps2_mesh(mesh_data: dict) -> Optional[NfsuMesh]:
     mesh.normals = []
     mesh.vertex_groups = []
     mesh.draw_groups = []
+    mesh.triangles = []
+    mesh.vertex_offsets = []
     parts = {}
     for group in draw_groups['draw_groups']:
         index = group['texture_index']
@@ -3754,7 +3759,9 @@ def nfs6_ps2_mesh(mesh_data: dict) -> Optional[NfsuMesh]:
         has_normals = bool(group['vu_flags'] & 0x4000)
         triangles = parts.setdefault(texture_id, [])
         offset = group['data_offset']
-        for memory in vif_packets(vif['data'][offset : offset + group['num_qwords'] * 16]):
+        packets = vif['data'][offset : offset + group['num_qwords'] * 16]
+        field_offsets = vif_field_offsets(packets) if offsets else []
+        for p, memory in enumerate(vif_packets(packets)):
             num_vertices = memory.get(0, [0])[0] & 0xFF
             skips = nfs6_ps2_strip_skips(num_vertices, memory.get(1, [0, 0, 0, 0]))
             base = len(mesh.vertices)
@@ -3775,6 +3782,21 @@ def nfs6_ps2_mesh(mesh_data: dict) -> Optional[NfsuMesh]:
                     else None
                 )
                 mesh.vertex_groups.append(len(mesh.draw_groups) - 1)
+                if offsets:
+                    fields = field_offsets[p]
+
+                    def at(address: int, field: int) -> Optional[int]:
+                        found = fields.get(address, [None] * 4)[field]
+                        return None if found is None else offset + found
+
+                    uv_field = 0 if k % 2 == 0 else 2
+                    mesh.vertex_offsets.append(
+                        {
+                            'position': [at(2 + 3 * group_index + c, lane) for c in range(3)],
+                            'uv': (at(0x20 + k // 2, uv_field), 'uv' if k % 2 == 0 else 'vu'),
+                            'normal': [at(0x5C + 3 * group_index + c, lane) for c in range(3)] if has_normals else None,
+                        }
+                    )
             strip_start = 0
             for k in range(num_vertices):
                 if skips[k] and (k == 0 or not skips[k - 1]):
@@ -3784,6 +3806,7 @@ def nfs6_ps2_mesh(mesh_data: dict) -> Optional[NfsuMesh]:
                         triangles.append([base + k - 2, base + k - 1, base + k])
                     else:
                         triangles.append([base + k - 1, base + k - 2, base + k])
+                    mesh.triangles.append(triangles[-1])
     mesh.parts = [(texture_id, triangles) for texture_id, triangles in parts.items() if triangles]
     return mesh
 
@@ -4533,7 +4556,7 @@ class Nfs6Ps2MeshSerializer(BaseFileSerializer):
 def _serialize_nfs6_ps2_meshes(meshes: List[NfsuMesh], bundle: Optional[dict], path: str, id, settings) -> List[str]:
     """NFS Hot Pursuit 2 (PS2) meshes (`nfs6_ps2_mesh`) in their own axes, textured from the texture packs of the
     bundle holding them and the linked ones of `id` (`NFS6_PS2_MODEL_TEXTURE_PACKS`), with "model.json" (see
-    `Nfs6Ps2ModelBundleSerializer`)"""
+    `Nfs6Ps2ModelBundleSerializer`; and the names of the textures and lighting materials by name hash)"""
     import json
 
     packs = [x.path(id) for x in NFS6_PS2_MODEL_TEXTURE_PACKS if x.is_used_by(id)] if id else []
@@ -4557,6 +4580,13 @@ def _serialize_nfs6_ps2_meshes(meshes: List[NfsuMesh], bundle: Optional[dict], p
                 'wheels': [],
                 'lights': {},
                 **export.info(),
+                # for the GUI's polygon properties, which get the name hashes of a draw group
+                'texture_names': {
+                    str(texture_id): name
+                    for texture_id, name in export.materials.items()
+                    if texture_id is not None and name != 'untextured'
+                },
+                'lighting_material_names': {str(name_hash): x['name'] for name_hash, x in export.lighting.items()},
             },
             f,
             indent=2,

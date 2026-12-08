@@ -56,12 +56,14 @@ export interface SpatialHandle {
 }
 
 // A polygon corner's texture coordinate: the data path of its {u, v} item, or, for a model keeping its vertices in raw
-// bytes, the path of the bytes field, where its two little-endian floats are in it and their values
+// bytes, the path of the bytes field, where its two little-endian floats are in it (`order`: "vu" when v comes first,
+// NFS HP2 PS2's odd vertices) and their values
 export interface SpatialUv {
   shared: boolean;
   path?: string;
   bytes_path?: string;
   offset?: number;
+  order?: 'uv' | 'vu';
   u?: number;
   v?: number;
 }
