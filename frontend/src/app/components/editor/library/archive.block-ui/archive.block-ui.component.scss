@@ -4,109 +4,83 @@
   scroll-snap-align: start;
   scroll-margin: 0.5rem;
 
-  mat-selection-list {
+  // the title, the entries (`EntryListComponent`, its own scrolling) and the add buttons
+  .entries-panel {
+    display: flex;
+    flex-direction: column;
     height: 100%;
-    overflow-y: auto;
-    max-width: 33%;
+    width: 33%;
+    min-width: 240px;
     flex-shrink: 0;
-    padding: 0;
+  }
 
-    ::ng-deep {
-      mat-list-option {
-        .mdc-list-item__end {
-          display: none !important;
-        }
-      }
+  // the block's own fields, as a row of the list
+  .headers-row {
+    display: flex;
+    align-items: center;
+    column-gap: 8px;
+    flex-shrink: 0;
+    min-height: 48px;
+    padding: 0 8px 0 16px;
+    cursor: pointer;
+    font: var(--mat-sys-body-large);
+
+    &:hover {
+      background: rgba(0, 0, 0, 0.04);
     }
 
-    mat-list-option[aria-selected='true'] {
-      background-color: #e0e0e0;
-      &:focus {
-        background-color: unset;
-      }
+    &.selected {
+      background: #e0e0e0;
     }
 
-    .type-icon {
-      margin-left: 16px;
-      margin-right: 12px;
+    .key-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
     }
 
-    .list-label {
-      padding: 12px 16px 4px;
-      font-weight: 500;
-      color: rgba(0, 0, 0, 0.54);
-      font-size: 12px;
-      text-transform: uppercase;
+    .item-actions {
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-
-      .collapsed-toggle {
-        font-size: 11px;
-        text-transform: none;
-        height: 24px;
-        padding: 0 8px;
-      }
+      flex-shrink: 0;
+      white-space: nowrap;
     }
+  }
 
-    .add-item-container {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 4px;
-      padding: 8px;
+  .list-label {
+    flex-shrink: 0;
+    padding: 12px 16px 4px;
+    font-weight: 500;
+    color: rgba(0, 0, 0, 0.54);
+    font-size: 12px;
+    text-transform: uppercase;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+
+    .collapsed-toggle {
+      font-size: 11px;
+      text-transform: none;
+      height: 24px;
+      padding: 0 8px;
     }
+  }
 
-    .add-item-button {
-      color: var(--mat-sys-primary);
-      ::ng-deep .mat-mdc-list-item-icon {
-        color: var(--mat-sys-primary);
-      }
-    }
+  .entries {
+    flex: 1 1 auto;
+  }
 
-    .option-content {
-      display: flex;
-      flex-direction: row;
-      align-items: center;
-      justify-content: flex-start;
-      width: 100%;
-      column-gap: 8px;
-      overflow: visible;
+  .add-item-container {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+    padding: 8px;
+  }
 
-      .key-label {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        min-width: 0;
-
-        &.no-alias {
-          color: rgba(0, 0, 0, 0.4);
-        }
-      }
-
-      .item-actions {
-        display: flex;
-        flex-shrink: 0;
-        background: inherit;
-        white-space: nowrap;
-        z-index: 10;
-      }
-    }
-
-    ::ng-deep {
-      .mdc-radio {
-        display: none;
-      }
-      .mat-mdc-list-item-flex-container {
-        align-items: center !important;
-      }
-      .mat-mdc-list-item-unscoped-content {
-        overflow: visible !important;
-      }
-      .mdc-list-item__content {
-        overflow: visible !important;
-      }
-    }
+  .add-item-button {
+    color: var(--mat-sys-primary);
   }
 
   mat-card {
@@ -135,24 +109,4 @@
   margin: 0;
   line-height: 1.5;
   color: rgba(0, 0, 0, 0.7);
-}
-
-.entry-detail {
-  font-size: 11px;
-  opacity: 0.6;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex-shrink: 2;
-}
-
-.duplicate-index {
-  margin-left: 4px;
-  font-size: 11px;
-  opacity: 0.6;
-}
-
-.type-icon.not-loaded {
-  opacity: 0.5;
 }

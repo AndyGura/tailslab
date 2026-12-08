@@ -226,7 +226,9 @@ and `BlockActionsComponent` to the app. Consequences:
   `entryLabel` / `entryDetail` / `entryIcon`, `lazyPart`, `makeEntryResource`, `defaultEntry`, `canEditEntries` /
   `canAddEntries`; `entriesField` / `entriesLabel` may be set in `setupSchema`) with the base's template and styles:
   the Black Box chunk bundles' `ChunkBundleBlockUiComponent` (`editor/blackbox/chunk-bundle.block-ui/`, skill
-  `nfs-resource-formats`).
+  `nfs-resource-formats`). The list is `app-entry-list` (skill `nfs-resource-formats`): `entryRow` makes an entry's
+  row from the entry methods once per change of the entries (`rows`), a loaded or edited entry's row alone
+  (`refreshRow`), so files of thousands of entries stay fast.
 - A lazy part's name known without parsing it: `Slot.label` (`lazy_part(..., label=)`, a `DelegateBlock`'s
   `part_label(ctx, block)`), rendered as `__label__` next to `__lazy__`; the GUI keeps it after loading the part
   (`lazyLabel`, `keepLazyLabel` in `MainService.ensureLoaded`, `utils/lazy.ts`).

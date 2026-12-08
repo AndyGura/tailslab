@@ -1,0 +1,60 @@
+<cdk-virtual-scroll-viewport
+  class="viewport"
+  [itemSize]="itemSize"
+  [minBufferPx]="itemSize * 8"
+  [maxBufferPx]="itemSize * 16"
+  [style.height]="height"
+  tabindex="0"
+  role="listbox"
+  (keydown)="onKey($event)">
+  <div *cdkVirtualFor="let item of items; trackBy: trackItem" class="slot" [style.height.px]="itemSize">
+    @if (item.header) {
+      <div class="group-header">{{ item.label }}</div>
+    } @else {
+      <div
+        class="row"
+        role="option"
+        [attr.aria-selected]="isSelected(item)"
+        [class.selected]="isSelected(item)"
+        [class.muted]="item.muted"
+        (click)="select.emit(item.key)">
+        @if (item.icon) {
+          <mat-icon class="type-icon" [class.dimmed]="item.iconDimmed" [matTooltip]="item.iconTooltip || ''">{{
+            item.icon
+          }}</mat-icon>
+        }
+        <span class="text">
+          <span class="label-line">
+            <span class="label">{{ item.label }}</span>
+            @if (item.detail) {
+              <span class="detail">{{ item.detail }}</span>
+            }
+          </span>
+          @if (item.sub) {
+            <span class="sub">{{ item.sub }}</span>
+          }
+        </span>
+        @if (item.badge) {
+          <span class="badge" [matTooltip]="item.badgeTooltip || ''">{{ item.badge }}</span>
+        }
+        @if (actions.length) {
+          <span class="actions">
+            @for (action of actions; track action.id) {
+              <button
+                mat-icon-button
+                [color]="action.color || 'primary'"
+                class="mat-icon-button-sm-24"
+                [class]="action.className || ''"
+                [disabled]="!!item.disabledActions?.includes(action.id)"
+                [matTooltip]="action.tooltip"
+                [attr.aria-label]="action.tooltip + ' ' + item.label"
+                (click)="onAction($event, action, item)">
+                <mat-icon>{{ action.icon }}</mat-icon>
+              </button>
+            }
+          </span>
+        }
+      </div>
+    }
+  </div>
+</cdk-virtual-scroll-viewport>

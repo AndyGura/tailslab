@@ -7,6 +7,7 @@
 // the pack's title, as the title entry of an archive's list
 .pack-header {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   column-gap: 8px;
   min-height: 48px;

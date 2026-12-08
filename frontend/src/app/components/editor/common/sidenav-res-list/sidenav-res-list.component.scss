@@ -6,26 +6,10 @@
   scroll-snap-align: start;
   scroll-margin: 0.5rem;
 
-  mat-selection-list {
-    height: 100%;
-    max-height: calc(100vh - 148px);
-    overflow-y: auto;
-    max-width: 33%;
+  .entries {
+    width: 33%;
+    max-width: 360px;
     flex-shrink: 0;
-    padding: 0;
-
-    mat-list-option[aria-selected='true'] {
-      background-color: #e0e0e0;
-      &:focus {
-        background-color: unset;
-      }
-    }
-
-    ::ng-deep {
-      .mdc-radio {
-        display: none;
-      }
-    }
   }
 
   mat-card {

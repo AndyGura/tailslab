@@ -1,8 +1,7 @@
 import { ChangeDetectionStrategy, Component, forwardRef } from '@angular/core';
-import { MatSelectionList, MatListOption, MatListItemIcon } from '@angular/material/list';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatIcon } from '@angular/material/icon';
-import { MatIconButton, MatButton } from '@angular/material/button';
+import { MatButton } from '@angular/material/button';
 import { MatCard } from '@angular/material/card';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import {
@@ -13,6 +12,7 @@ import {
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
 import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { EditorComponent } from '../../editor.component';
+import { EntryListComponent } from '../../common/entry-list/entry-list.component';
 import { BlockSchema } from '../../types';
 import { fileFormatIcon } from '../../../../utils/file-format-icon';
 import { isLazyStub, lazyLabel } from '../../../../utils/lazy';
@@ -92,13 +92,10 @@ export function chunkTitle(schema: BlockSchema | undefined, data: any): string {
   host: { class: 'full-screen-editor' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    MatSelectionList,
-    MatListOption,
+    EntryListComponent,
     MatTooltip,
     BlockActionsComponent,
     MatIcon,
-    MatListItemIcon,
-    MatIconButton,
     MatButton,
     MatCard,
     CompoundBlockUiComponent,

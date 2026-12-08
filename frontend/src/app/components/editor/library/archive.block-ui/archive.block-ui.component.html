@@ -1,35 +1,35 @@
 @if (resourceData) {
-  <mat-selection-list
-    #list
-    [multiple]="false"
-    (selectionChange)="selectedValue = $event.source.selectedOptions.selected[0].value">
-    <mat-list-option value="___headers___" [selected]="selectedValue == '___headers___'">
-      <div class="option-content">
-        <span class="key-label" [matTooltip]="resourceSchema?.block_description || ''" matTooltipPosition="above">{{
-          archiveTitle
-        }}</span>
-        @if (compressionLabel) {
-          <span
-            class="compression-chip"
-            [matTooltip]="'The file is compressed with ' + compressionLabel + ', and saved with it again'"
-            >{{ compressionLabel }}</span
-          >
-        }
-        <div class="flex-spacer"></div>
-        @if (resourceSchema && !hideBlockActions) {
-          <app-block-actions
-            (click)="$event.stopPropagation()"
-            class="item-actions"
-            [resource]="{
-              id: resourceId!,
-              name: resourceName!,
-              data: resourceData,
-              schema: resourceSchema,
-            }"
-            size="small"></app-block-actions>
-        }
-      </div>
-    </mat-list-option>
+  <div class="entries-panel">
+    <div
+      class="headers-row"
+      role="option"
+      [attr.aria-selected]="selectedValue == '___headers___'"
+      [class.selected]="selectedValue == '___headers___'"
+      (click)="selectedValue = '___headers___'">
+      <span class="key-label" [matTooltip]="resourceSchema?.block_description || ''" matTooltipPosition="above">{{
+        archiveTitle
+      }}</span>
+      @if (compressionLabel) {
+        <span
+          class="compression-chip"
+          [matTooltip]="'The file is compressed with ' + compressionLabel + ', and saved with it again'"
+          >{{ compressionLabel }}</span
+        >
+      }
+      <div class="flex-spacer"></div>
+      @if (resourceSchema && !hideBlockActions) {
+        <app-block-actions
+          (click)="$event.stopPropagation()"
+          class="item-actions"
+          [resource]="{
+            id: resourceId!,
+            name: resourceName!,
+            data: resourceData,
+            schema: resourceSchema,
+          }"
+          size="small"></app-block-actions>
+      }
+    </div>
     <div class="list-label">
       {{ entriesLabel }}
       @if (collapsedEntriesCount) {
@@ -38,78 +38,14 @@
         </button>
       }
     </div>
-    @for (entry of entries; track entry.index) {
-      <mat-list-option
-        [value]="[entry.index, entry.value]"
-        [selected]="selectedValue && selectedValue[1] == entry.value">
-        <mat-icon
-          matListItemIcon
-          class="type-icon"
-          [class.not-loaded]="isEntryLoading(entry.value)"
-          [matTooltip]="isEntryLoading(entry.value) ? 'Not loaded yet' : ''"
-          >{{ entryIcon(entry.value) }}</mat-icon
-        >
-        <div class="option-content">
-          <span class="key-label" [class.no-alias]="entryUnnamed(entry.value)">{{
-            entryLabel(entry.value, entry.index)
-          }}</span>
-          @if (entryDetail(entry.value); as detail) {
-            <span class="entry-detail">{{ detail }}</span>
-          }
-          @if (entryDuplicate(entry.value)) {
-            <span class="duplicate-index" matTooltip="Another item has the same name">#{{ entry.index }}</span>
-          }
-          <div class="flex-spacer"></div>
-          @if (!disabled) {
-            <div matListItemEnd class="item-actions">
-              @if (canEditEntries) {
-                <button
-                  mat-icon-button
-                  color="primary"
-                  class="mat-icon-button-sm-24"
-                  (click)="$event.stopPropagation(); editItem(entry.index)"
-                  matTooltip="Edit item"
-                  [attr.aria-label]="'Edit item ' + entryLabel(entry.value, entry.index)">
-                  <mat-icon>edit</mat-icon>
-                </button>
-              }
-              <button
-                mat-icon-button
-                color="primary"
-                class="mat-icon-button-sm-24 move-item-button"
-                [disabled]="!!disabled || neighbourIndex(entry.index, -1) === null"
-                (click)="$event.stopPropagation(); moveItemUp(entry.index)"
-                matTooltip="Move up"
-                [attr.aria-label]="'Move up ' + entryLabel(entry.value, entry.index)">
-                <mat-icon>arrow_upward</mat-icon>
-              </button>
-              <button
-                mat-icon-button
-                color="primary"
-                class="mat-icon-button-sm-24 move-item-button"
-                [disabled]="!!disabled || neighbourIndex(entry.index, 1) === null"
-                (click)="$event.stopPropagation(); moveItemDown(entry.index)"
-                matTooltip="Move down"
-                [attr.aria-label]="'Move down ' + entryLabel(entry.value, entry.index)">
-                <mat-icon>arrow_downward</mat-icon>
-              </button>
-              <button
-                mat-icon-button
-                color="warn"
-                class="mat-icon-button-sm-24 remove-item-button"
-                [disabled]="!!disabled"
-                (click)="$event.stopPropagation(); removeItem(entry.index)"
-                matTooltip="Remove item"
-                [attr.aria-label]="'Remove item ' + entryLabel(entry.value, entry.index)">
-                <mat-icon>delete</mat-icon>
-              </button>
-            </div>
-          }
-        </div>
-      </mat-list-option>
-    }
+    <app-entry-list
+      class="entries"
+      [items]="rows"
+      [selectedKey]="selectedKey"
+      [actions]="rowActions"
+      (select)="selectEntry($event)"
+      (action)="onRowAction($event)"></app-entry-list>
     @if (!disabled && canAddEntries) {
-      <div style="flex: 1"></div>
       <div class="add-item-container">
         <button mat-button color="primary" (click)="addItem()" class="add-item-button">
           <mat-icon>add</mat-icon>
@@ -130,7 +66,7 @@
         }
       </div>
     }
-  </mat-selection-list>
+  </div>
   @if (selectedValue) {
     <mat-card>
       @if (selectedValue === '___headers___' && !hasHeaderFields) {

@@ -654,9 +654,13 @@ a value.
 - `app-stat-tiles` (`stat-tiles/`): a row of key figures (`StatTile`: label, value, sub line, hint). A tile with
   `id` + `edit` shows an inline number input and emits `tileChange`; the host maps it onto fields (e.g. a peak
   torque that scales the torque table).
+- `app-entry-list` (`entry-list/`): the list of every container editor (archives and chunk bundles, texture packs,
+  sound banks, `app-record-list`). Its rows are `EntryListItem`s (label, detail, sub line, icon, badge, muted, group
+  headers, `EntryListAction` buttons disabled per row) the host makes once per change of its data, never per row in a
+  template; only the rows in view are in the page (CDK virtual scrolling, rows of a fixed `itemSize`); arrows, page
+  up / down, home and end move the selection. A new list of entries uses it.
 - `app-record-list` (`record-list/`): a filterable, grouped list of a record file's records (cars, parts...) for
-  editors that show one record beside it (`RecordListItem`: index, label, sub line, tag, group); arrows move the
-  selection. The NFS5 database editors (`nfs5-cars.block-ui`, `nfs5-car-parts.block-ui`, `nfs5-career.block-ui`) use
+  editors that show one record beside it (`RecordListItem`: index, label, sub line, tag, group), in `app-entry-list`. The NFS5 database editors (`nfs5-cars.block-ui`, `nfs5-car-parts.block-ui`, `nfs5-career.block-ui`) use
   it, with the record's own tabs and an "All fields" `<app-compound-block-ui>` on the array's `child_schema`.
 - `app-slider-field` (`slider-field/`): a number with a slider over its usual range (`SliderSpec`: min, max, step,
   display `scale` and unit), for bounded factors and fractions; emits `valueChange` on release or a typed value.

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, ViewChild, forwardRef } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, forwardRef } from '@angular/core';
 import { BlockData, BlockSchema } from '../../types';
 import { isFileId, joinId } from '../../../../utils/join-id';
 import { fileFormatIcon } from '../../../../utils/file-format-icon';
@@ -8,17 +8,22 @@ import { ArchiveItemEditDialogComponent } from '../../common/archive-item-edit.d
 import { ArchiveDelegateItemTypeDialogComponent } from '../../common/archive-delegate-item-type.dialog/archive-delegate-item-type.dialog.component';
 import { filter, firstValueFrom, Subject, takeUntil } from 'rxjs';
 import { blockClassStr } from '../../../../utils/block_class_str';
-import { MatSelectionList, MatListOption, MatListItemIcon } from '@angular/material/list';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { isLazyStub } from '../../../../utils/lazy';
 import { MatTooltip } from '@angular/material/tooltip';
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
 import { MatIcon } from '@angular/material/icon';
-import { MatIconButton, MatButton } from '@angular/material/button';
+import { MatButton } from '@angular/material/button';
 import { MatCard } from '@angular/material/card';
 import { CompoundBlockUiComponent } from '../compound.block-ui/compound.block-ui.component';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { EditorComponent } from '../../editor.component';
+import {
+  EntryListAction,
+  EntryListActionEvent,
+  EntryListComponent,
+  EntryListItem,
+} from '../../common/entry-list/entry-list.component';
 
 // an unloaded entry (`isLazyStub`) has `alias` only, until it is selected
 type ArchiveChildData = {
@@ -36,10 +41,20 @@ export type ArchiveSelection = [number, any] | '___headers___' | null;
 // The selected entry as its editor gets it
 export type EntryResource = { id: string; data: any; schema: any; name: string };
 
+// the buttons of the entries' rows: move, remove, and edit when the entries can be edited
+const ROW_ACTIONS: EntryListAction[] = [
+  { id: 'up', icon: 'arrow_upward', tooltip: 'Move up', className: 'move-item-button' },
+  { id: 'down', icon: 'arrow_downward', tooltip: 'Move down', className: 'move-item-button' },
+  { id: 'remove', icon: 'delete', tooltip: 'Remove item', color: 'warn', className: 'remove-item-button' },
+];
+const ROW_ACTIONS_WITH_EDIT: EntryListAction[] = [{ id: 'edit', icon: 'edit', tooltip: 'Edit item' }, ...ROW_ACTIONS];
+
 /**
  * An archive (`ArchiveBlock`: WWWW, SHPI, BIGF, C0FB...): its entries on the left (named by their alias; edited,
- * moved, removed, added), the selected one on the right in its own editor, the archive's own fields first. A subclass
- * shows another list of entries the same way (`entriesField` and the entry methods): `ChunkBundleBlockUiComponent`
+ * moved, removed, added) in `EntryListComponent`, the selected one on the right in its own editor, the archive's own
+ * fields first. A subclass shows another list of entries the same way (`entriesField` and the entry methods):
+ * `ChunkBundleBlockUiComponent`. The rows (`rows`: label, detail, icon... of the entry methods) are made once per change
+ * of the entries, not per check: a file of thousands of entries stays fast
  */
 // forwardRef: EditorComponent imports this component back
 @Component({
@@ -49,13 +64,10 @@ export type EntryResource = { id: string; data: any; schema: any; name: string }
   host: { class: 'full-screen-editor' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    MatSelectionList,
-    MatListOption,
+    EntryListComponent,
     MatTooltip,
     BlockActionsComponent,
     MatIcon,
-    MatListItemIcon,
-    MatIconButton,
     MatButton,
     MatCard,
     CompoundBlockUiComponent,
@@ -78,9 +90,6 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
   // the entries can be images (SHPI): image files can be added from disk
   canImportImages: boolean = false;
   isImporting: boolean = false;
-
-  @ViewChild(MatSelectionList)
-  private list!: MatSelectionList;
 
   override get resourceSchema(): BlockSchema | undefined {
     return super.resourceSchema;
@@ -117,7 +126,7 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
 
   override set resourceData(value: { [key: string]: any } | undefined) {
     super.resourceData = value;
-    this.entriesCache = null;
+    this.invalidateEntries();
     this.updateSelectionOnDataChange();
   }
 
@@ -126,8 +135,16 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
     return this.resourceData?.[this.entriesField] || [];
   }
 
-  // the shown entries, made again after a change of the data (the list's entries are moved in place)
+  // the shown entries, their rows, the position of each in them and the number of collapsed ones, made again after a
+  // change of the data (the list's entries are moved in place)
   private entriesCache: ArchiveEntry[] | null = null;
+  private rowsCache: EntryListItem[] | null = null;
+  private positionsCache: Map<number, number> | null = null;
+  private collapsedCountCache: number | null = null;
+
+  private invalidateEntries() {
+    this.entriesCache = this.rowsCache = this.positionsCache = this.collapsedCountCache = null;
+  }
 
   // the entries the list shows (`isShownEntry`, the collapsed ones on demand), by their index in the block's list
   get entries(): ArchiveEntry[] {
@@ -136,14 +153,86 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
       .filter(e => this.isShownEntry(e.value) && (this.showCollapsedEntries || !this.isCollapsedEntry(e.value))));
   }
 
+  // the rows of the shown entries (`entryRow`)
+  get rows(): EntryListItem[] {
+    if (!this.rowsCache) {
+      const entries = this.entries;
+      this.rowsCache = entries.map((entry, position) => this.entryRow(entry, position, entries.length));
+    }
+    return this.rowsCache;
+  }
+
+  // the row of an entry, its `position` among the `count` shown ones: its label, detail, icon, whether it is loaded,
+  // unnamed or named as another one, its first / last place (no moving up / down)
+  protected entryRow(entry: ArchiveEntry, position: number, count: number): EntryListItem {
+    const loading = this.isEntryLoading(entry.value);
+    const duplicate = this.entryDuplicate(entry.value);
+    return {
+      key: entry.index,
+      label: this.entryLabel(entry.value, entry.index),
+      detail: this.entryDetail(entry.value),
+      icon: this.entryIcon(entry.value),
+      iconDimmed: loading,
+      iconTooltip: loading ? 'Not loaded yet' : '',
+      muted: this.entryUnnamed(entry.value),
+      badge: duplicate ? `#${entry.index}` : null,
+      badgeTooltip: duplicate ? 'Another item has the same name' : '',
+      disabledActions: [...(position === 0 ? ['up'] : []), ...(position === count - 1 ? ['down'] : [])],
+    };
+  }
+
+  // the row of the entry at `index` made again (after it is loaded: its icon, label)
+  private refreshRow(index: number) {
+    const position = this.entryPosition(index);
+    if (this.rowsCache && position !== undefined) {
+      const rows = [...this.rowsCache];
+      rows[position] = this.entryRow(this.entries[position], position, rows.length);
+      this.rowsCache = rows;
+    }
+  }
+
+  // the position of the entry at `index` among the shown ones, undefined when it is not shown
+  private entryPosition(index: number): number | undefined {
+    return (this.positionsCache ??= new Map(this.entries.map((e, position) => [e.index, position]))).get(index);
+  }
+
+  // the index of the selected entry, null for the archive's own fields or none
+  get selectedKey(): number | null {
+    return Array.isArray(this.selectedValue) ? this.selectedValue[0] : null;
+  }
+
+  selectEntry(index: number) {
+    this.selectedValue = [index, this.allEntries[index]];
+  }
+
+  // the buttons of the rows, none when the archive is read only
+  get rowActions(): EntryListAction[] {
+    return this.disabled ? [] : this.canEditEntries ? ROW_ACTIONS_WITH_EDIT : ROW_ACTIONS;
+  }
+
+  onRowAction(event: EntryListActionEvent) {
+    const index = event.key as number;
+    if (event.action === 'edit') {
+      this.editItem(index).then();
+    } else if (event.action === 'up') {
+      this.moveItemUp(index);
+    } else if (event.action === 'down') {
+      this.moveItemDown(index);
+    } else if (event.action === 'remove') {
+      this.removeItem(index).then();
+    }
+  }
+
   // the number of entries the list shows on demand only
   get collapsedEntriesCount(): number {
-    return this.allEntries.filter(value => this.isShownEntry(value) && this.isCollapsedEntry(value)).length;
+    return (this.collapsedCountCache ??= this.allEntries.filter(
+      value => this.isShownEntry(value) && this.isCollapsedEntry(value),
+    ).length);
   }
 
   toggleCollapsedEntries() {
     this.showCollapsedEntries = !this.showCollapsedEntries;
-    this.entriesCache = null;
+    this.invalidateEntries();
     this.updateSelectionOnDataChange();
   }
 
@@ -171,10 +260,14 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
   set selectedValue(value: ArchiveSelection) {
     this._selectedValue = value;
     if (value && value !== '___headers___') {
-      (this.isEntryLoading(value[1]) ? this.ensureEntryLoaded(value[0]) : Promise.resolve())
+      const loading = this.isEntryLoading(value[1]);
+      (loading ? this.ensureEntryLoaded(value[0]) : Promise.resolve())
         .then(() => this.entryLoaded(value[0]))
         .then(() => {
-          if (this._selectedValue === value) {
+          if (loading) {
+            this.refreshRow(value[0]);
+          }
+          if (this._selectedValue === value || loading) {
             this.cdr.markForCheck();
           }
         });
@@ -259,13 +352,22 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
 
   constructor() {
     super();
-    // a rename (edit dialog, backend) is notified to the most specific component only: the dialog
+    // a change in an entry (a rename in the edit dialog, an edit in the entry's editor) is notified to the most
+    // specific component only: its row is made again, every row after a rename (the duplicate names)
     this.changes.change$
       .pipe(
         takeUntil(this.destroyed$),
-        filter(id => !!this.resourceId && id.startsWith(joinId(this.resourceId, 'children')) && id.endsWith('/alias')),
+        filter(id => !!this.resourceId && id.startsWith(joinId(this.resourceId, this.entriesField) + '/')),
       )
-      .subscribe(() => this.cdr.markForCheck());
+      .subscribe(id => {
+        if (id.endsWith('/alias')) {
+          this.rowsCache = null;
+          this.duplicateAliasesKey = null;
+        } else {
+          this.refreshRow(parseInt(id.slice(joinId(this.resourceId!, this.entriesField).length + 1), 10));
+        }
+        this.cdr.markForCheck();
+      });
   }
 
   override ngOnDestroy(): void {
@@ -284,27 +386,13 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
 
   override onExternalChanges() {
     super.onExternalChanges();
-    this.entriesCache = null;
+    this.invalidateEntries();
     this.updateSelectionOnDataChange();
   }
 
   private updateSelectionOnDataChange() {
     this.selectedValue = this.getSelectionAfterDataChange(this.selectedValue);
     this.cdr.markForCheck();
-    // UI fix for mat list selection indicator
-    if (this.selectedValue) {
-      queueMicrotask(() => {
-        const selected = this.selectedValue;
-        if (selected && this.list) {
-          const listOpt = this.list.options.find(o =>
-            selected === '___headers___' ? o.value === selected : Array.isArray(o.value) && o.value[0] === selected[0],
-          );
-          if (listOpt) {
-            listOpt.selected = true;
-          }
-        }
-      });
-    }
   }
 
   private getSelectionAfterDataChange(lastSelectedValue: ArchiveSelection): ArchiveSelection {
@@ -405,9 +493,8 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
 
   // the index of the shown entry before / after the one at `index` in the block's list, null for none
   neighbourIndex(index: number, step: -1 | 1): number | null {
-    const entries = this.entries;
-    const position = entries.findIndex(e => e.index === index);
-    return entries[position + step]?.index ?? null;
+    const position = this.entryPosition(index);
+    return position === undefined ? null : (this.entries[position + step]?.index ?? null);
   }
 
   // the entry and the shown one before it change places (the hidden ones between them stay)

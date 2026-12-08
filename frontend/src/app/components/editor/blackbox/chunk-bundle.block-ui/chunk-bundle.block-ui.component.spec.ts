@@ -101,6 +101,17 @@ describe('ChunkBundleBlockUiComponent', () => {
     expect(component.selectedValue && component.selectedValue[0]).toBe(1);
   });
 
+  it('makes the rows of the list once: label, detail, icon, loading, the first and last not moved past the end', () => {
+    const rows = component.rows;
+    expect(rows.map(r => [r.key, r.label, r.detail, r.iconDimmed, r.disabledActions])).toEqual([
+      [1, 'eLabInGame', 'Mesh pack · 47 KB', true, ['up']],
+      [4, 'CHARACTERSA', 'Mesh pack · 311 KB', false, []],
+      [5, 'Collision volumes', '21 KB', true, ['down']],
+    ]);
+    expect(component.rows).toBe(rows);
+    expect(component.rowActions.map(a => a.id)).toEqual(['up', 'down', 'remove']);
+  });
+
   it('lists the undecoded chunks on demand, with their id', () => {
     expect(component.collapsedEntriesCount).toBe(1);
     component.selectedValue = [5, component.allEntries[5]];

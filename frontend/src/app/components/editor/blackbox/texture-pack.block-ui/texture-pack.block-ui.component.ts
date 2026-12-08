@@ -8,8 +8,6 @@ import {
   SimpleChanges,
   ViewChild,
 } from '@angular/core';
-import { MatSelectionList, MatListOption, MatListItemIcon } from '@angular/material/list';
-import { MatIcon } from '@angular/material/icon';
 import { MatCard } from '@angular/material/card';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { debounceTime, filter, Subject, takeUntil } from 'rxjs';
@@ -19,6 +17,17 @@ import { ImageViewerComponent } from '../../common/image-viewer/image-viewer.com
 import { chunkTitle } from '../chunk-bundle.block-ui/chunk-bundle.block-ui.component';
 import { Resource } from '../../types';
 import { PackTextureEntry } from '../../../../services/api/api-types';
+import { EntryListComponent, EntryListItem } from '../../common/entry-list/entry-list.component';
+
+// The row of a texture in the list: its name and size
+export function packTextureRow(entry: PackTextureEntry): EntryListItem {
+  return {
+    key: entry.path,
+    label: entry.name,
+    detail: entry.width ? `${entry.width}x${entry.height}` : null,
+    icon: entry.error ? 'broken_image' : 'image',
+  };
+}
 
 // The stats the image viewer shows for a texture: its stored format and mipmaps
 export function packTextureStats(entry: PackTextureEntry): { label: string; value: string }[] {
@@ -30,7 +39,8 @@ export function packTextureStats(entry: PackTextureEntry): { label: string; valu
 
 /**
  * A Black Box texture pack (TPK: NFS HP2 PS2 `Nfs6Ps2TexturePack`, NFSU / NFSU2 / NFSMW `NfsuTexturePack`) as an image
- * archive, like SHPI: its textures on the left (`texture_pack_textures`: name, stored format, size), the selected one
+ * archive, like SHPI: its textures on the left (`texture_pack_textures`: name, stored format, size; in the archives'
+ * `EntryListComponent`), the selected one
  * on the right in the image viewer as a resource of its own (its record: `PackTextureSerializer`): the image and its
  * mipmaps (M0..Mn), its format, PNG export and import into its stored format
  */
@@ -43,16 +53,7 @@ export function packTextureStats(entry: PackTextureEntry): { label: string; valu
   ],
   host: { class: 'full-screen-editor' },
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [
-    MatSelectionList,
-    MatListOption,
-    MatListItemIcon,
-    MatIcon,
-    MatCard,
-    MatProgressSpinner,
-    BlockActionsComponent,
-    ImageViewerComponent,
-  ],
+  imports: [EntryListComponent, MatCard, MatProgressSpinner, BlockActionsComponent, ImageViewerComponent],
 })
 export class TexturePackBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
   readonly cdr = inject(ChangeDetectorRef);
@@ -60,6 +61,8 @@ export class TexturePackBlockUiComponent extends GuiComponent implements OnChang
   @ViewChild(ImageViewerComponent) private viewer?: ImageViewerComponent;
 
   textures: PackTextureEntry[] = [];
+  // the textures' rows in the list
+  rows: EntryListItem[] = [];
   selected: PackTextureEntry | null = null;
   // the selected texture's record, its resource
   texture: Resource | null = null;
@@ -109,10 +112,12 @@ export class TexturePackBlockUiComponent extends GuiComponent implements OnChang
         return;
       }
       this.textures = textures;
+      this.rows = textures.map(packTextureRow);
       await this.select(textures.find(t => t.path === this.selected?.path) ?? textures[0] ?? null);
     } catch (err) {
       console.error('Could not list the textures', err);
       this.textures = [];
+      this.rows = [];
       await this.select(null);
     } finally {
       if (token === this.loadToken) {
@@ -120,6 +125,10 @@ export class TexturePackBlockUiComponent extends GuiComponent implements OnChang
         this.cdr.markForCheck();
       }
     }
+  }
+
+  selectPath(path: string) {
+    this.select(this.textures.find(t => t.path === path) ?? null).then();
   }
 
   async select(entry: PackTextureEntry | null) {
