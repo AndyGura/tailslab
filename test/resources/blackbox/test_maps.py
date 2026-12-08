@@ -281,6 +281,48 @@ class TestNfsu2LocationBundle(unittest.TestCase):
             self.assertTrue(all(0 <= x['info_index'] < len(infos) for x in instances))
 
 
+NFSU2_SECTION = 'test/samples/NFSU2_B42.BUN'
+
+
+class TestNfsu2Section(unittest.TestCase):
+    """Section B42 of NFSU2 TRACKS/STREAML4RB.BUN: a texture pack, a geometry pack (TRN_HILLRIDGE_WORLD_LOD) and its
+    scenery"""
+
+    def test_section_should_be_read_and_remain_the_same(self):
+        (name, block, data) = require_file(NFSU2_SECTION, lazy=False)
+        self.assertIsInstance(block, NfsuChunkBundle)
+        with open(NFSU2_SECTION, 'rb') as f:
+            self.assertEqual(f.read(), block.pack(data, name=name))
+
+    def test_cull_tree_should_hold_every_instance_once(self):
+        (_, _, data) = require_file(NFSU2_SECTION, lazy=False)
+        scenery = _chunk(data, 'chunk_id', 0x80034100)
+        sub = {x['data']['chunk_id']: x['data'] for x in scenery['sub_chunks']}
+        instances, nodes = sub[0x00034103]['instances'], sub[0x00034104]['nodes']
+        held = [c for n in nodes for c in n['children'][: n['children_amount']] if c >= 0]
+        self.assertEqual(sorted(held), list(range(len(instances))))
+        # one 32 x 32 bit grid per preculler index
+        self.assertEqual(len(sub[0x00034106]['records']), max(i['preculler_index'] for i in instances) + 1)
+
+    def test_mesh_header_should_have_its_volume_and_triangle_density(self):
+        (_, _, data) = require_file(NFSU2_SECTION, lazy=False)
+        pack = _chunk(data, 'header', 0x80134000)
+        header = next(
+            x['data']
+            for m in pack['chunks']
+            for x in m['data'].get('sub_chunks', [])
+            if x['data'].get('chunk_id') == 0x00134011
+        )
+        box_min, box_max = header['bounding_box_min']['vector'], header['bounding_box_max']['vector']
+        volume, density = header['nfsu2_volume_density']
+        self.assertAlmostEqual(
+            volume,
+            (box_max['x'] - box_min['x']) * (box_max['y'] - box_min['y']) * (box_max['z'] - box_min['z']),
+            delta=volume * 1e-5,
+        )
+        self.assertAlmostEqual(density, header['unk7'] / volume, delta=density * 1e-5)
+
+
 NFSMW_DIR = 'test/samples/claude_tmp/nfsmw'
 
 
@@ -315,3 +357,15 @@ class TestNfsmwSection(unittest.TestCase):
         self.assertTrue(all(i['name'] for i in infos))
         self.assertTrue(all(0 <= x['info_index'] < len(infos) for x in instances))
         self.assertTrue(world.scenery_parts(infos, instances))
+
+    def test_cull_tree_and_preculler_should_cover_the_instances(self):
+        # NFSMW keeps NFSU2's cull tree, override hookups and preculler under 0x34105 / 0x34106 / 0x34107
+        (name, block, data) = require_file('test/samples/NFSMW_C52.BUN', lazy=False)
+        with open('test/samples/NFSMW_C52.BUN', 'rb') as f:
+            self.assertEqual(f.read(), block.pack(data, name=name))
+        scenery = _chunk(data, 'chunk_id', 0x80034100)
+        sub = {x['data']['chunk_id']: x['data'] for x in scenery['sub_chunks']}
+        instances, nodes = sub[0x00034103]['instances'], sub[0x00034105]['nodes']
+        held = [c for n in nodes for c in n['children'][: n['children_amount']] if c >= 0]
+        self.assertEqual(sorted(held), list(range(len(instances))))
+        self.assertEqual(len(sub[0x00034107]['records']), max(i['preculler_info_index'] for i in instances) + 1)

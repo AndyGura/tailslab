@@ -1,4 +1,4 @@
-import { nfsuScrollOffset } from '../../../../../nfs-three-lib/nfsu-mesh-controller';
+import { nfsuGameRules, nfsuScrollOffset } from '../../../../../nfs-three-lib/nfsu-mesh-controller';
 import { textureAnimationFrame } from '../../../../../nfs-three-lib/texture-animation';
 
 describe('NfsuMeshController', () => {
@@ -16,6 +16,13 @@ describe('NfsuMeshController', () => {
     expect(nfsuScrollOffset(scroll(1, [-0.375, 0]), 3)[0]).toBeCloseTo(-0.125, 10);
     expect(nfsuScrollOffset(scroll(2, [0.25, 0], 2), 5)).toEqual([0.5, 0]);
     expect(nfsuScrollOffset(scroll(3, [1, 1], 1, [-0.5, 0.25]), 7)).toEqual([-0.5, 0.25]);
+  });
+
+  it("doubles the alpha and tests it against 0xAA in NFSU's effects, keeps it and tests against 0x5f in the others", () => {
+    expect(nfsuGameRules(undefined)).toEqual({ alphaFactor: 2, alphaReference: 0xaa });
+    expect(nfsuGameRules('nfsu')).toEqual({ alphaFactor: 2, alphaReference: 0xaa });
+    expect(nfsuGameRules('nfsu2')).toEqual({ alphaFactor: 1, alphaReference: 0x5f });
+    expect(nfsuGameRules('nfsmw')).toEqual({ alphaFactor: 1, alphaReference: 0x5f });
   });
 
   it('shows the frame of fps x time, wrapping', () => {

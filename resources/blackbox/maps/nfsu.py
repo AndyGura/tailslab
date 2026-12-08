@@ -40,8 +40,8 @@ _SCENERY_RT = 'Run time slot (written by the game at load), 0 in the files'
 
 class NfsuScenerySectionHeader(ChunkBlock):
     block_description = (
-        'Scenery header: number of the section it belongs to. NFSU (Speed1.exe 0x4457c0) uses it in place as the '
-        "section's run time record"
+        'Scenery header: number of the section it belongs to. NFSU (Speed1.exe 0x4457c0) and NFSU2 (speed2.exe '
+        "0x5df8a0) use it in place as the section's run time record"
     )
 
     CHUNK_ID = 0x00034101
@@ -52,21 +52,23 @@ class NfsuScenerySectionHeader(ChunkBlock):
             ArrayBlock(child=IntegerBlock(length=4), length=3),
             {
                 'description': _SCENERY_RT + ': links of the list of loaded sections (0x77a978; sections Z.. first), '
-                'a loaded flag'
+                'a loaded flag (NFSU2: byte 0 set after the first load, byte 1 mirrored for reverse races)'
             },
         )
         section_number = (
             IntegerBlock(length=4),
             {
                 'description': 'Number of the section: letter index (A = 1) * 100 + number, e.g. 2617 for "Z17". '
-                'Matches `number` in the streaming sections table; the game keeps the loaded sections by it (0x72a008)'
+                'Matches `number` in the streaming sections table; the game keeps the loaded sections by it (0x72a008). '
+                'NFSU2: a drivable section (number % 100 in 20..39) also holds the scenery of number - 20 (its props)'
             },
         )
         unk1 = (
             BytesBlock(length=44),
             {
                 'description': '8 zero bytes (no reader found), the pointers and amounts of the definitions, instances '
-                'and cull nodes (run time slots), 12 zero bytes (no reader found)'
+                'and cull nodes (run time slots), 12 zero bytes (NFSU: no reader found; NFSU2: the pointer and amount '
+                'of the preculler records, then 4 bytes no reader found)'
             },
         )
 
@@ -236,24 +238,47 @@ def _nfsu2_scenery_info_names_ok(infos_payload: bytes) -> bool:
 
 
 class Nfsu2SceneryInfo(DeclarativeCompoundBlock):
-    block_description = 'NFSU2 scenery object definition: which mesh to draw'
+    block_description = (
+        'NFSU2 scenery object definition: which mesh to draw, by level of detail and view (speed2.exe 0x5d6570): in '
+        'the main views slot 0 when the projected size of the object (K x R / max(d - R, R), R = `radius` + 6) is at '
+        'least 17 pixels and its mesh has fewer than 40 triangles or size / its triangle density (the mesh header) is '
+        'at least 4, else slot 1 (none below 17 pixels; split screen: slot 1 from 23); in the road reflection, the '
+        'rear-view mirror and the environment map slot 2 (slot 1 for instances with flag 0x400) from 32 pixels'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
-        name = (UTF8Block(length=32), {'description': 'Object name, e.g. "SKYDOME"'})
+        name = (UTF8Block(length=32), {'description': 'Object name, e.g. "SKYDOME" (not read)'})
         mesh_ids = (
             ArrayBlock(child=IntegerBlock(length=4), length=3),
             {
-                'description': 'Mesh ids (hashes of mesh names, `mesh_id` of mesh header chunks). The first one is '
-                'the main mesh, others are probably levels of detail'
+                'description': 'Mesh ids (hashes of mesh names, `mesh_id` of mesh header chunks), 0 for none: slot 0 '
+                'the full detail mesh ("*_1A_*"), 1 the lower detail one ("*_1B_*", often the same), 2 the one of the '
+                'reflections ("*_1Z_*"). SKYDOME and SKYDOME_ENVMAP get no model'
             },
         )
-        flags = (ArrayBlock(child=IntegerBlock(length=2), length=2), {'is_unknown': True})
+        unk_counts = (
+            ArrayBlock(child=IntegerBlock(length=2), length=2),
+            {
+                'description': 'Never read; at most the triangle counts of the slot 0 and slot 1 meshes (the same in '
+                '47 %)',
+                'is_unknown': True,
+            },
+        )
         model_pointers = (
             ArrayBlock(child=IntegerBlock(length=4), length=3),
-            {'description': 'Filled by the game in runtime', 'is_unknown': True},
+            {'description': _SCENERY_RT + ': the model of each slot (one for equal ids)'},
         )
-        radius = (DecimalBlock(length=4), {'description': 'Bounding sphere radius'})
-        hierarchy_key = (IntegerBlock(length=4), {'is_unknown': True})
+        radius = (
+            DecimalBlock(length=4),
+            {'description': "Bounding sphere radius around the instances' positions, for the level of detail"},
+        )
+        hierarchy_key = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Never read; never 0, the same for definitions of the same meshes (a key of the tool)',
+                'is_unknown': True,
+            },
+        )
 
 
 class Nfsu2SceneryInfos(ChunkBlock):
@@ -268,21 +293,50 @@ class Nfsu2SceneryInfos(ChunkBlock):
         )
 
 
+# what NFSU2 does with an instance of these `flags` (speed2.exe 0x5d6570 tests the view mask & (flags ^ 0x60))
+NFSU2_INSTANCE_FLAGS = [
+    (0x01, 'hidden in split screen'),
+    (0x02, "hidden in the players' main views"),
+    (0x04, 'hidden in reverse races'),
+    (0x08, 'hidden in forward races'),
+    (0x10, 'hidden; shown and hidden at run time through the scenery overrides (race barriers, smackables)'),
+    (0x20, 'drawn in the rear-view mirror (with 0x40)'),
+    (0x40, 'drawn in the reflections: the road, the environment map, the rear-view mirror'),
+    (0x100, 'no matrix: the mesh is in world coordinates'),
+    (0x200, 'mirrored on its local X in reverse races (0x5db4b0)'),
+    (0x400, 'the reflections draw mesh slot 1 instead of 2; not in the road reflection'),
+    (0x8000, 'run time: lit by the headlights this frame'),
+]
+
+
 class Nfsu2SceneryInstance(DeclarativeCompoundBlock):
     block_description = 'NFSU2 placed scenery object'
 
     class Fields(DeclarativeCompoundBlock.Fields):
         bounding_box_min = (
             Point3D(child=DecimalBlock(length=4)),
-            {'description': 'Minimum corner of the bounding box in world coordinates'},
+            {
+                'description': "Minimum corner of the bounding box in world coordinates (the placed mesh's): the view "
+                'test of an instance of a partly visible cull node'
+            },
         )
         bounding_box_max = (
             Point3D(child=DecimalBlock(length=4)),
             {'description': 'Maximum corner of the bounding box in world coordinates'},
         )
         info_index = (IntegerBlock(length=2), {'description': 'Index of the object definition in this scenery'})
-        instance_flags = (IntegerBlock(length=2), {'is_unknown': True})
-        preculler_info_index = (IntegerBlock(length=4, is_signed=True), {'is_unknown': True})
+        flags = (
+            IntegerBlock(length=2),
+            {
+                'description': 'Flags: '
+                + ', '.join(f'0x{bit:x} {meaning}' for bit, meaning in NFSU2_INSTANCE_FLAGS)
+                + ' (speed2.exe 0x5d6570, 0x5d6ad0)'
+            },
+        )
+        preculler_index = (
+            IntegerBlock(length=4, is_signed=True),
+            {'description': 'Index of its record in the preculler chunk 0x00034106: where the camera does not see it'},
+        )
         position = (Point3D(child=DecimalBlock(length=4)), {'description': 'Position in world coordinates'})
         rotation = (
             ArrayBlock(child=FixedPointBlock(length=2, fraction_bits=13, is_signed=True), length=9),
@@ -291,7 +345,7 @@ class Nfsu2SceneryInstance(DeclarativeCompoundBlock):
                 'v.x * row0 + v.y * row1 + v.z * row2 + position'
             },
         )
-        padding = (IntegerBlock(length=2), {'is_unknown': True})
+        padding = (IntegerBlock(length=2), {'description': '0 in every file, not read'})
 
 
 class Nfsu2SceneryInstances(ChunkBlock):
@@ -307,19 +361,85 @@ class Nfsu2SceneryInstances(ChunkBlock):
         )
 
 
+class Nfsu2SceneryTreeNode(DeclarativeCompoundBlock):
+    block_description = 'A node of the NFSU2 cull tree: a box holding instances or other nodes'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        bounding_box_min = (Point3D(child=DecimalBlock(length=4)), {'description': 'Minimum corner of the box'})
+        bounding_box_max = (Point3D(child=DecimalBlock(length=4)), {'description': 'Maximum corner of the box'})
+        children_amount = (IntegerBlock(length=2), {'description': 'Amount of children used (1..5)'})
+        children = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=5),
+            {'description': 'Children: an instance index (>= 0) or minus a node index; 0 when unused'},
+        )
+
+
+class Nfsu2SceneryTree(ChunkBlock):
+    block_description = (
+        'NFSU2 cull tree of the scenery (speed2.exe 0x5d69b0): node 0 the root, every instance in one node; a node out '
+        "of the view is skipped with what it holds, a partly visible one's instances are tested by their boxes"
+    )
+
+    CHUNK_ID = 0x00034104
+
+    class Fields(ChunkBlock.Fields):
+        nodes = (records_to_chunk_end(Nfsu2SceneryTreeNode(), 36), {'description': 'Nodes'})
+
+
+class Nfsu2SceneryHookups(ChunkBlock):
+    block_description = (
+        'NFSU2 hookups of the scenery overrides: pairs (override index in the location bundle chunk 0x00034107, '
+        'instance index). On the first load of the section the overrides set their flags to the instances, so a '
+        'section read again shows what it showed before (speed2.exe 0x5df8a0)'
+    )
+
+    CHUNK_ID = 0x00034105
+
+    class Fields(ChunkBlock.Fields):
+        hookups = (
+            records_to_chunk_end(ArrayBlock(child=IntegerBlock(length=2), length=2), 4),
+            {'description': 'Override index, instance index'},
+        )
+
+
+class Nfsu2SceneryPreculler(ChunkBlock):
+    block_description = (
+        'NFSU2 preculler of the scenery: 128-byte records, each a 32 x 32 bit grid of 32 m cells (wrapping every 1024 '
+        'm; bit ((y >> 5) & 31) x 32 + ((x >> 5) & 31), lowest bit first): an instance (`preculler_index`) is not '
+        'drawn while the camera is in a cell whose bit is set (speed2.exe 0x5d6570; off at low camera speeds and in '
+        'the cells of TRACKS/PrecullerBooBooScript.hoo)'
+    )
+
+    CHUNK_ID = 0x00034106
+
+    class Fields(ChunkBlock.Fields):
+        records = (records_to_chunk_end(BytesBlock(length=128), 128), {'description': 'Bit grids'})
+
+
 class Nfsu2Scenery(ChunkBlock):
     block_description = (
-        'NFSU2 scenery of a section: same as in NFSU, with bigger object definitions '
-        '(named) and instances (float bounding box). Told apart from NFSU scenery by the definitions: '
-        'every NFSU2 one starts with a name'
+        'NFSU2 scenery of a section (speed2.exe 0x5df8a0): header, instances (float bounding box), object '
+        'definitions (named, 3 mesh slots), the cull tree, the override hookups, the preculler. Told apart from NFSU '
+        'scenery by the definitions: every NFSU2 one starts with a name. A drivable section (number % 100 in 20..39) '
+        'holds two sceneries: its own and the props scenery of number - 20'
     )
 
     CHUNK_ID = 0x80034100
 
+    peek_label = NfsuScenery.peek_label
+
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field(
-            [NfsuScenerySectionHeader(), Nfsu2SceneryInfos(), Nfsu2SceneryInstances(), ZeroChunk()],
-            'Header, definitions, instances and unknown chunks 0x00034104, 0x00034105, 0x00034106',
+            [
+                NfsuScenerySectionHeader(),
+                Nfsu2SceneryInfos(),
+                Nfsu2SceneryInstances(),
+                Nfsu2SceneryTree(),
+                Nfsu2SceneryHookups(),
+                Nfsu2SceneryPreculler(),
+                ZeroChunk(),
+            ],
+            'Header, instances, definitions, cull tree, override hookups (some sections), preculler',
         )
 
     def matches_chunk(self, ctx) -> bool:
@@ -337,28 +457,48 @@ def _nfsmw_scenery_info_names_ok(infos_payload: bytes) -> bool:
 
 
 class NfsmwSceneryInfo(DeclarativeCompoundBlock):
-    block_description = 'NFSMW scenery object definition: which mesh to draw'
+    block_description = (
+        'NFSMW scenery object definition: which mesh to draw, by level of detail and view (speed.exe 0x729120): in the '
+        'main views slot 0 at world detail 2 or 3 when its mesh has fewer than 40 triangles, is nearer than 25 or its '
+        'projected size (K x R / max(d - R, R), R = `radius` + 6) / its triangle density is at least 8.7, else slot 2 '
+        '(none below 18 pixels; split screen: slot 2 from 23); in the reflections (the road, the rear-view mirror, the '
+        'environment map) slot 3 (slot 2 for instances with flag 0x80, slot 0 with 0x100 or 0x1000000) from 32 pixels'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
-        name = (UTF8Block(length=24), {'description': 'Object name, e.g. "XO_StreetLightCb_1b_00"'})
+        name = (UTF8Block(length=24), {'description': 'Object name, e.g. "XO_StreetLightCb_1b_00" (not read)'})
         mesh_ids = (
             ArrayBlock(child=IntegerBlock(length=4), length=4),
             {
-                'description': 'Mesh ids (hashes of mesh names, `mesh_id` of mesh header chunks). The first one is '
-                'the main mesh, others are probably levels of detail'
+                'description': 'Mesh ids (hashes of mesh names, `mesh_id` of mesh header chunks), 0 for none: slot 0 '
+                'the full detail mesh ("*_1A_*"), 1 the fallback of an empty slot 0 or 2 (never picked itself, mostly '
+                'the same as 0), 2 the lower detail one ("*_1C_*"), 3 the one of the reflections ("*_1Z_*"). SKYDOME '
+                'and SKY_SPECULAR get no model'
             },
         )
         model_pointers = (
             ArrayBlock(child=IntegerBlock(length=4), length=4),
-            {'description': 'Filled by the game in runtime', 'is_unknown': True},
+            {'description': _SCENERY_RT + ': the model of each slot (one for equal ids)'},
         )
-        radius = (DecimalBlock(length=4), {'description': 'Bounding sphere radius'})
-        mesh_checksum = (IntegerBlock(length=4), {'is_unknown': True})
-        hierarchy_name_hash = (IntegerBlock(length=4), {'is_unknown': True})
-        hierarchy_pointer = (
+        radius = (
+            DecimalBlock(length=4),
+            {'description': "Bounding sphere radius around the instances' positions, for the level of detail"},
+        )
+        mesh_checksum = (
             IntegerBlock(length=4),
-            {'description': 'Filled by the game in runtime', 'is_unknown': True},
+            {
+                'description': 'Never read; never 0, the same for definitions of the same meshes (a key of the tool)',
+                'is_unknown': True,
+            },
         )
+        hierarchy_name_hash = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Key of its hierarchy in the location bundle chunk 0x8003410B (the mesh id of its root, '
+                "e.g. slot 0's), 0 for none: the parts a smackable breaks into"
+            },
+        )
+        hierarchy_pointer = (IntegerBlock(length=4), {'description': _SCENERY_RT + ': the hierarchy'})
 
 
 class NfsmwSceneryInfos(ChunkBlock):
@@ -373,21 +513,63 @@ class NfsmwSceneryInfos(ChunkBlock):
         )
 
 
+# what NFSMW does with an instance of these `exclude_flags` (speed.exe 0x729120 tests (flags ^ 0xffffff60) & the view
+# mask & 0x80000ff)
+NFSMW_INSTANCE_FLAGS = [
+    (0x1, 'hidden in split screen'),
+    (0x2, "hidden in the players' views, the rear-view mirror and the environment map (drawn in the road reflection)"),
+    (0x4, 'hidden while racing'),
+    (0x10, 'hidden; shown and hidden at run time through the scenery overrides (race barriers, groups, smackables)'),
+    (0x20, 'drawn in the rear-view mirror (with 0x40)'),
+    (0x40, 'drawn in the reflections (as 0x8000000)'),
+    (0x80, 'the reflections draw mesh slot 2; not in the road reflection'),
+    (0x100, 'a baked shadow mesh (SHD_*): left out at shadow detail 2 and above; the reflections draw slot 0'),
+    (0x200, 'no matrix: the mesh is in world coordinates'),
+    (0x400, 'run time: flipped by its group (with 0x800000: mirrored on its local X)'),
+    (0x10000, 'run time: lit by the headlights this frame'),
+    (0x40000, 'hidden at world detail 3'),
+    (0x80000, 'drawn at world detail 3 only'),
+    (0x100000, "casts a shadow (static: merged into the section's shadow mesh at load)"),
+    (0x200000, 'casts a shadow (as 0x100000)'),
+    (0x800000, 'flipped with its race barrier group'),
+    (0x1000000, 'the reflections draw mesh slot 0'),
+    (0x2000000, 'projected size + 10 for the level of detail'),
+    (0x8000000, 'drawn in the reflections (as 0x40)'),
+    (0x40000000, 'a smackable (its group SMOKEABLE): casts a shadow in every shadow pass'),
+]
+
+
 class NfsmwSceneryInstance(DeclarativeCompoundBlock):
     block_description = 'NFSMW placed scenery object'
 
     class Fields(DeclarativeCompoundBlock.Fields):
         bounding_box_min = (
             Point3D(child=DecimalBlock(length=4)),
-            {'description': 'Minimum corner of the bounding box in world coordinates'},
+            {
+                'description': "Minimum corner of the bounding box in world coordinates (the placed mesh's): the view "
+                'test of an instance of a partly visible cull node'
+            },
         )
         bounding_box_max = (
             Point3D(child=DecimalBlock(length=4)),
             {'description': 'Maximum corner of the bounding box in world coordinates'},
         )
-        exclude_flags = (IntegerBlock(length=4), {'is_unknown': True})
-        preculler_info_index = (IntegerBlock(length=2, is_signed=True), {'is_unknown': True})
-        lighting_context_number = (IntegerBlock(length=2, is_signed=True), {'is_unknown': True})
+        exclude_flags = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Flags: '
+                + ', '.join(f'0x{bit:x} {meaning}' for bit, meaning in NFSMW_INSTANCE_FLAGS)
+                + '; 0x8000 (on 95 %), 0x10000000, 0x20000000 no reader found (speed.exe 0x729120, 0x723fa0)'
+            },
+        )
+        preculler_info_index = (
+            IntegerBlock(length=2, is_signed=True),
+            {'description': 'Index of its record in the preculler chunk 0x00034107: where the camera does not see it'},
+        )
+        lighting_context_number = (
+            IntegerBlock(length=2, is_signed=True),
+            {'description': '-1 in every file, no reader found', 'is_unknown': True},
+        )
         position = (Point3D(child=DecimalBlock(length=4)), {'description': 'Position in world coordinates'})
         rotation = (
             ArrayBlock(child=FixedPointBlock(length=2, fraction_bits=13, is_signed=True), length=9),
@@ -412,19 +594,56 @@ class NfsmwSceneryInstances(ChunkBlock):
         )
 
 
+class NfsmwSceneryTree(Nfsu2SceneryTree):
+    block_description = (
+        "NFSMW cull tree of the scenery (speed.exe 0x729640): NFSU2's (`Nfsu2SceneryTree`) as 0x00034105"
+    )
+
+    CHUNK_ID = 0x00034105
+
+
+class NfsmwSceneryHookups(Nfsu2SceneryHookups):
+    block_description = (
+        'NFSMW hookups of the scenery overrides (the location bundle chunk 0x00034108): applied at every load of the '
+        "section; NFSU2's (`Nfsu2SceneryHookups`) as 0x00034106"
+    )
+
+    CHUNK_ID = 0x00034106
+
+
+class NfsmwSceneryPreculler(Nfsu2SceneryPreculler):
+    block_description = (
+        "NFSMW preculler of the scenery: NFSU2's 32 x 32 bit grids (`Nfsu2SceneryPreculler`) as 0x00034107; on by "
+        'default (speed.exe 0x729120)'
+    )
+
+    CHUNK_ID = 0x00034107
+
+
 class NfsmwScenery(ChunkBlock):
     block_description = (
-        'NFSMW scenery of a section: object definitions (named, 4 mesh ids) and their '
-        'placements in the world. Told apart from NFSU and NFSU2 scenery by the definitions: every one starts '
-        'with a 24-byte name'
+        'NFSMW scenery of a section (speed.exe 0x7311f0): header, instances, object definitions (named, 4 mesh slots), '
+        'the cull tree, the override hookups, the preculler (some sections). Told apart from NFSU and NFSU2 scenery by '
+        'the definitions: every one starts with a 24-byte name. A drivable section without a props section of its own '
+        'holds two sceneries: its own and the props scenery of number - 40'
     )
 
     CHUNK_ID = 0x80034100
 
+    peek_label = NfsuScenery.peek_label
+
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field(
-            [NfsuScenerySectionHeader(), NfsmwSceneryInfos(), NfsmwSceneryInstances(), ZeroChunk()],
-            'Header, instances, definitions and unknown chunks 0x00034105, 0x00034106, 0x00034107',
+            [
+                NfsuScenerySectionHeader(),
+                NfsmwSceneryInfos(),
+                NfsmwSceneryInstances(),
+                NfsmwSceneryTree(),
+                NfsmwSceneryHookups(),
+                NfsmwSceneryPreculler(),
+                ZeroChunk(),
+            ],
+            'Header, instances, definitions, cull tree, override hookups, preculler',
         )
 
     def matches_chunk(self, ctx) -> bool:
@@ -483,7 +702,7 @@ class NfsuStreamingSection(DeclarativeCompoundBlock):
 class NfsuStreamingSections(ChunkBlock):
     block_description = (
         'Table of streamed sections: where the world sections of the race lie in the '
-        'STREAM*.BUN file. NFSU2 has another chunk with this id'
+        'STREAM*.BUN file. NFSU2 keeps its scenery overrides under this id (`Nfsu2SceneryOverrides`)'
     )
 
     CHUNK_ID = 0x00034107
@@ -495,7 +714,7 @@ class NfsuStreamingSections(ChunkBlock):
         )
 
     def matches_chunk(self, ctx) -> bool:
-        # NFSU2 has another chunk with this id (8-byte records), its sections table is chunk 0x00034110
+        # NFSU2's scenery overrides have this id (8-byte records), its sections table is chunk 0x00034110
         if peek_chunk_length(ctx) % 56:
             return False
         name = peek_chunk_payload(ctx, 8)
@@ -503,36 +722,61 @@ class NfsuStreamingSections(ChunkBlock):
 
 
 class Nfsu2StreamingSection(DeclarativeCompoundBlock):
-    block_description = 'NFSU2: location of a streamed section in the STREAM*.BUN file'
+    block_description = (
+        'NFSU2: location of a streamed section in the STREAM*.BUN file (speed2.exe 0x5da7a0 and the track streamer '
+        '0x5e6230...). Kinds by name: X geometry, Y textures, Z0 always drawn, A..T with number % 100 in 20..39 the '
+        'drivable sections (terrain, their props scenery number - 20, topology, lights, triggers), 1..19 more props, '
+        '40..99 extras and panoramas (unloaded first)'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         name = (UTF8Block(length=8), {'description': 'Section name, e.g. "A37"'})
         number = (
-            IntegerBlock(length=4),
-            {'description': 'Section number: letter index (A = 1) * 100 + number'},
+            IntegerBlock(length=2),
+            {'description': 'Section number: letter index (A = 1) * 100 + number, as the scenery header'},
         )
-        unk0 = (IntegerBlock(length=4), {'is_unknown': True})
-        unk1 = (IntegerBlock(length=4), {'description': '1, except the first section "--"', 'is_unknown': True})
-        offset = (IntegerBlock(length=4), {'description': 'Offset of the section in the stream file'})
+        unused = (IntegerBlock(length=1), {'description': '0 in every file'})
+        wanted = (IntegerBlock(length=1), {'description': _SCENERY_RT + ': one bit per player wanting it'})
+        unk0 = (
+            IntegerBlock(length=4),
+            {'description': _SCENERY_RT + ': state, 0 none, 1 memory, 2 reading, 3 read, 4 loaded'},
+        )
+        unk1 = (
+            IntegerBlock(length=4),
+            {'description': 'File: 1 the STREAM<location>.BUN file, 0 none (the section "--")'},
+        )
+        offset = (IntegerBlock(length=4), {'description': 'Offset of the section in the stream file (2048-aligned)'})
         size = (
             IntegerBlock(length=4),
-            {'description': 'Size of the section in the stream file, without padding to 2048 bytes'},
+            {'description': 'Size of the section in the stream file, without padding to 2048 bytes: read in one piece'},
         )
         size2 = (
             IntegerBlock(length=4),
-            {'description': 'Equals to `size` unless the section has textures, then smaller', 'is_unknown': True},
+            {
+                'description': 'Size kept in memory: `size` without the payload of the texture pixel data chunk '
+                '0xB3320000 (moved into textures at load)'
+            },
         )
         unk2 = (
             IntegerBlock(length=4),
-            {'description': 'Section number + 10000 or 20000 (or 20000 for "--")', 'is_unknown': True},
+            {
+                'description': 'Key of the file order, not read: X0 10, Z0 20, Y0 30, Yn 2000 + n, Xn 3000 + n, the '
+                'drivable sections 10000 + number, the others 20000 + number; the stream file lays the sections out '
+                'in this order'
+            },
         )
         center = (
             ArrayBlock(child=DecimalBlock(length=4), length=2),
-            {'description': 'Presumably the center of the section (X, Y) in world coordinates', 'is_unknown': True},
+            {
+                'description': 'About the centre (X, Y) of what the section holds, 0 for X, Y, Z and "--"; no reader found'
+            },
         )
-        radius = (DecimalBlock(length=4), {'description': 'Presumably radius of the section', 'is_unknown': True})
-        hash = (IntegerBlock(length=4), {'is_unknown': True})
-        unk3 = (BytesBlock(length=28), {'is_unknown': True})
+        radius = (DecimalBlock(length=4), {'description': 'Radius of what the section holds; no reader found'})
+        hash = (IntegerBlock(length=4), {'description': 'No reader found', 'is_unknown': True})
+        unk3 = (
+            BytesBlock(length=28),
+            {'description': _SCENERY_RT + ': frames wanted and read, the memory, its group and size'},
+        )
 
 
 class Nfsu2StreamingSections(ChunkBlock):
@@ -549,6 +793,226 @@ class Nfsu2StreamingSections(ChunkBlock):
         )
 
 
+class Nfsu2SceneryOverride(DeclarativeCompoundBlock):
+    block_description = (
+        'NFSU2 override of a scenery instance: flags the game writes to it (speed2.exe 0x5d6430, 0x5db0e0), kept loaded '
+        'with the location while sections come and go'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        section_number = (IntegerBlock(length=2), {'description': 'Number of the scenery (its header)'})
+        instance_index = (IntegerBlock(length=2), {'description': 'Index of the instance in that scenery'})
+        flags = (
+            IntegerBlock(length=2),
+            {'description': 'Flags of the instance (`Nfsu2SceneryInstance.flags`): its group shown clears 0x10'},
+        )
+        groups = (
+            IntegerBlock(length=1),
+            {'description': 'Amount of scenery groups (0x00034108) listing it; a smackable takes one of 1'},
+        )
+        unused = (IntegerBlock(length=1), {'description': '0 in every file'})
+
+
+class Nfsu2SceneryOverrides(ChunkBlock):
+    block_description = (
+        'NFSU2 scenery overrides of the location bundle (TRACKS/L4RA.BUN): the instances the race barriers, groups and '
+        'smackables show and hide'
+    )
+
+    CHUNK_ID = 0x00034107
+
+    class Fields(ChunkBlock.Fields):
+        overrides = (records_to_chunk_end(Nfsu2SceneryOverride(), 8), {'description': 'Overrides'})
+
+    def matches_chunk(self, ctx) -> bool:
+        length = peek_chunk_length(ctx)
+        return length > 0 and length % 8 == 0
+
+
+class Nfsu2SceneryGroup(DeclarativeCompoundBlock):
+    block_description = (
+        'NFSU2 scenery group: overrides shown together (race barriers BARRIERS_<race>, PLAYER_BARRIERS_<race>, '
+        'FREE_ROAM, SMOKEABLE...): enabling it clears flag 0x10 of its overrides (speed2.exe 0x5710a0)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        links = (ArrayBlock(child=IntegerBlock(length=4), length=2), {'description': _SCENERY_RT + ': list links'})
+        name = (UTF8Block(length=32), {'description': 'Group name'})
+        name_hash = (IntegerBlock(length=4), {'description': 'Hash of the name (`bin_hash`)'})
+        enabled = (IntegerBlock(length=4), {'description': _SCENERY_RT + ': whether it is shown'})
+        num_overrides = (
+            IntegerBlock(length=4, programmatic_value=CountOf('overrides')),
+            {'usage': 'io,doc', 'description': 'Amount of overrides'},
+        )
+        overrides = (
+            ArrayBlock(child=IntegerBlock(length=2), length='num_overrides'),
+            {'description': 'Indexes of its overrides in the overrides chunk 0x00034107'},
+        )
+        padding = (
+            BytesBlock(length=(lambda ctx: 2 * (ctx.data('num_overrides') % 2), 'to a multiple of 4 bytes')),
+            {'description': '0'},
+        )
+
+
+class Nfsu2SceneryGroups(RecordsChunk):
+    block_description = 'NFSU2 scenery groups of the location bundle (speed2.exe 0x5db2e0)'
+
+    CHUNK_ID = 0x00034108
+    RECORD_HEADER_SIZE = 0x34
+
+    @staticmethod
+    def record_size(payload: bytes, pos: int) -> Optional[int]:
+        return (0x34 + 2 * int.from_bytes(payload[pos + 0x30 : pos + 0x34], 'little') + 3) & ~3
+
+    class Fields(RecordsChunk.Fields):
+        groups = (records_to_chunk_end(Nfsu2SceneryGroup()), {'description': 'Groups'})
+
+
+class Nfsu2StreamerBarriers(ChunkBlock):
+    block_description = (
+        'NFSU2 streamer barriers: 2D segments; the track streamer drops a predicted section whose path crosses one '
+        '(speed2.exe 0x5e4f20)'
+    )
+
+    CHUNK_ID = 0x00034112
+
+    class Fields(ChunkBlock.Fields):
+        barriers = (
+            records_to_chunk_end(ArrayBlock(child=DecimalBlock(length=4), length=4), 16),
+            {'description': 'Segments x0, y0, x1, y1'},
+        )
+
+
+class NfsmwSceneryOverride(DeclarativeCompoundBlock):
+    block_description = (
+        'NFSMW override of a scenery instance: the low 16 bits of its flags the game writes to it (speed.exe 0x723c90, '
+        '0x728850; with flag 0x800000 and 0x400 changed, the matrix mirrored on local X)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        section_number = (IntegerBlock(length=2), {'description': 'Number of the scenery (its header)'})
+        instance_index = (IntegerBlock(length=2), {'description': 'Index of the instance in that scenery'})
+        flags = (
+            IntegerBlock(length=2),
+            {'description': 'Low 16 bits of the flags (`NfsmwSceneryInstance.exclude_flags`)'},
+        )
+
+
+class NfsmwSceneryOverrides(ChunkBlock):
+    block_description = (
+        'NFSMW scenery overrides of the location bundle (TRACKS/L2RA.BUN), sorted by the low byte of the section '
+        'number: the instances the race barriers, groups and smackables show, hide and flip'
+    )
+
+    CHUNK_ID = 0x00034108
+
+    class Fields(ChunkBlock.Fields):
+        overrides = (records_to_chunk_end(NfsmwSceneryOverride(), 6), {'description': 'Overrides'})
+
+    def matches_chunk(self, ctx) -> bool:
+        length = peek_chunk_length(ctx)
+        return length > 0 and length % 6 == 0
+
+
+class NfsmwSceneryGroup(DeclarativeCompoundBlock):
+    block_description = (
+        'NFSMW scenery group: overrides shown together (SMOKEABLE, SCENERY_GROUP_DOOR, the race barriers named by the '
+        'race attributes, "*" first: flipped). Enabling it clears 0x10 and 0x400 of its overrides, sets 0x400 when '
+        'flipped (speed.exe 0x72b9c0); disabling sets 0x10'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        links = (ArrayBlock(child=IntegerBlock(length=4), length=2), {'description': 'List links (11, 11 in the file)'})
+        name_hash = (IntegerBlock(length=4), {'description': 'Hash of the name'})
+        state_index = (IntegerBlock(length=2), {'description': 'Index of its state in the group state table'})
+        num_overrides = (
+            IntegerBlock(length=2, programmatic_value=CountOf('overrides')),
+            {'usage': 'io,doc', 'description': 'Amount of overrides'},
+        )
+        unk = (IntegerBlock(length=1), {'description': '1 in most, no reader found', 'is_unknown': True})
+        flag = (IntegerBlock(length=1), {'description': 'Copied to the state and the 0x0003414D records'})
+        padding0 = (IntegerBlock(length=2), {'description': '0'})
+        overrides = (
+            ArrayBlock(child=IntegerBlock(length=2), length='num_overrides'),
+            {'description': 'Indexes of its overrides in the overrides chunk 0x00034108'},
+        )
+        padding = (
+            BytesBlock(length=(lambda ctx: 2 * (ctx.data('num_overrides') % 2), 'to a multiple of 4 bytes')),
+            {'description': '0'},
+        )
+
+
+class NfsmwSceneryGroups(RecordsChunk):
+    block_description = 'NFSMW scenery groups of the location bundle (speed.exe 0x728c00)'
+
+    CHUNK_ID = 0x00034109
+    RECORD_HEADER_SIZE = 0x14
+
+    @staticmethod
+    def record_size(payload: bytes, pos: int) -> Optional[int]:
+        return (0x14 + 2 * int.from_bytes(payload[pos + 0xE : pos + 0x10], 'little') + 3) & ~3
+
+    class Fields(RecordsChunk.Fields):
+        groups = (records_to_chunk_end(NfsmwSceneryGroup()), {'description': 'Groups'})
+
+
+class NfsmwSceneryHierarchyNode(DeclarativeCompoundBlock):
+    block_description = 'A part of an NFSMW scenery hierarchy'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        name_hash = (IntegerBlock(length=4), {'description': 'Hash of the node name (0x9756df79 at the root)'})
+        mesh_id = (IntegerBlock(length=4), {'description': 'Mesh id of the part'})
+        model = (IntegerBlock(length=4), {'description': _SCENERY_RT + ': its model'})
+        depth = (IntegerBlock(length=1), {'description': 'Depth in the hierarchy'})
+        parent = (IntegerBlock(length=1, is_signed=True), {'description': 'Index of the parent node, -1 at the root'})
+        children_amount = (IntegerBlock(length=1), {'description': 'Amount of children'})
+        unk = (
+            IntegerBlock(length=1),
+            {'description': '1 at the root, mostly the node amount elsewhere', 'is_unknown': True},
+        )
+
+
+class NfsmwSceneryHierarchy(DeclarativeCompoundBlock):
+    block_description = (
+        'NFSMW scenery hierarchy: the parts of an object, those a smackable breaks into (speed.exe 0x72e9b0, 0x681455)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        key = (
+            IntegerBlock(length=4),
+            {'description': 'Key: the mesh id of node 0 (`hierarchy_name_hash` of definitions)'},
+        )
+        num_nodes = (
+            IntegerBlock(length=1, programmatic_value=CountOf('nodes')),
+            {'usage': 'io,doc', 'description': 'Amount of nodes'},
+        )
+        padding = (BytesBlock(length=3), {'description': '0'})
+        nodes = (ArrayBlock(child=NfsmwSceneryHierarchyNode(), length='num_nodes'), {'description': 'Nodes'})
+
+
+class NfsmwSceneryHierarchyChunk(RecordsChunk):
+    block_description = 'An NFSMW scenery hierarchy'
+
+    CHUNK_ID = 0x0003410C
+    RECORD_HEADER_SIZE = 8
+
+    @staticmethod
+    def record_size(payload: bytes, pos: int) -> Optional[int]:
+        return 8 + 16 * payload[pos + 4]
+
+    class Fields(RecordsChunk.Fields):
+        hierarchies = (records_to_chunk_end(NfsmwSceneryHierarchy()), {'description': 'Hierarchy'})
+
+
+class NfsmwSceneryHierarchies(ChunkBlock):
+    block_description = 'NFSMW scenery hierarchies of the location bundle, one chunk 0x0003410C each'
+
+    CHUNK_ID = 0x8003410B
+
+    class Fields(ChunkBlock.Fields):
+        sub_chunks = chunks_field([NfsmwSceneryHierarchyChunk()], 'Hierarchies')
+
+
 def _section_names_ok(ctx, record_size: int) -> bool:
     length = peek_chunk_length(ctx)
     if length == 0 or length % record_size:
@@ -558,34 +1022,66 @@ def _section_names_ok(ctx, record_size: int) -> bool:
 
 
 class NfsmwStreamingSection(DeclarativeCompoundBlock):
-    block_description = 'NFSMW: location of a streamed section in the STREAM*.BUN file'
+    block_description = (
+        'NFSMW: location of a streamed section in the STREAM*.BUN file (speed.exe 0x72bd60 and the track streamer '
+        '0x72dac0...). Kinds by name: X geometry, Y textures, V shared props (geometry and textures), Z0 always drawn, '
+        'A..T with number % 100 in 40..79 the drivable sections (their props scenery number - 40, smackables, camera '
+        'ground, sound triggers, emitters), the others props'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         name = (UTF8Block(length=8), {'description': 'Section name, e.g. "T26"'})
-        number = (IntegerBlock(length=4), {'description': 'Section number: letter index (A = 1) * 100 + number'})
-        unk0 = (IntegerBlock(length=4), {'is_unknown': True})
-        unk1 = (IntegerBlock(length=4), {'description': 'Always 1', 'is_unknown': True})
-        offset = (IntegerBlock(length=4), {'description': 'Offset of the section in the stream file'})
+        number = (
+            IntegerBlock(length=2),
+            {'description': 'Section number: letter index (A = 1) * 100 + number, as the scenery header'},
+        )
+        unused = (IntegerBlock(length=1), {'description': '0 in every file'})
+        wanted = (IntegerBlock(length=1), {'description': _SCENERY_RT + ': one bit per player wanting it'})
+        unk0 = (
+            IntegerBlock(length=4),
+            {'description': _SCENERY_RT + ': state, 0 none, 1 memory, 2 reading, 3 read, 4 loaded'},
+        )
+        unk1 = (IntegerBlock(length=4), {'description': 'File: 1 the STREAM<location>.BUN file'})
+        offset = (IntegerBlock(length=4), {'description': 'Offset of the section in the stream file (2048-aligned)'})
         size = (
             IntegerBlock(length=4),
-            {'description': 'Size of the section in the stream file, without padding to 2048 bytes'},
+            {'description': 'Size of the section in memory, without padding to 2048 bytes'},
         )
-        size2 = (IntegerBlock(length=4), {'description': 'Always equals to `size`', 'is_unknown': True})
+        size2 = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Size of the section in the file: read through a decompressing reader when it differs '
+                'from `size` (equal in every file)'
+            },
+        )
         size3 = (
             IntegerBlock(length=4),
-            {'description': 'Equals to `size` unless the section has textures, then smaller', 'is_unknown': True},
+            {
+                'description': 'Size kept in memory: `size` without the payloads of the texture pixel data chunks '
+                '0xB3320000'
+            },
         )
         unk2 = (
             IntegerBlock(length=4),
-            {'description': 'Section number + 2000, 4000 ... 22000 (10, 20, 30 for X0, Z0, Y0)', 'is_unknown': True},
+            {
+                'description': 'Key of the load order: X0 10, Z0 20, Y0 30, Yn 2000 + n, Xn 3000 + n, Vn 4000 + n, the '
+                'drivable sections 10000 + number, the others 20000 + number; the priority is the distance class x '
+                '100000 + it, and the stream file lays the sections out in this order'
+            },
         )
         center = (
             ArrayBlock(child=DecimalBlock(length=4), length=2),
-            {'description': 'Presumably the center of the section (X, Y) in world coordinates', 'is_unknown': True},
+            {'description': 'Centre (X, Y) of the section, for its distance class; 0 for U..Z sections'},
         )
-        radius = (DecimalBlock(length=4), {'description': 'Presumably radius of the section', 'is_unknown': True})
-        hash = (IntegerBlock(length=4), {'is_unknown': True})
-        unk3 = (BytesBlock(length=36), {'is_unknown': True})
+        radius = (DecimalBlock(length=4), {'description': 'Radius of the section, not read'})
+        hash = (IntegerBlock(length=4), {'description': 'Not read', 'is_unknown': True})
+        unk3 = (
+            BytesBlock(length=36),
+            {
+                'description': _SCENERY_RT + ': frames wanted and read, its priority, the memory, its group, the size '
+                'kept, the boundary'
+            },
+        )
 
 
 class NfsmwStreamingSections(ChunkBlock):
@@ -762,6 +1258,12 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     Nfsu2Scenery(),
     NfsuScenery(),
     NfsuStreamingSections(),
+    Nfsu2SceneryOverrides(),
+    Nfsu2SceneryGroups(),
+    Nfsu2StreamerBarriers(),
+    NfsmwSceneryOverrides(),
+    NfsmwSceneryGroups(),
+    NfsmwSceneryHierarchies(),
     NfsmwStreamingSections(),
     Nfsu2StreamingSections(),
     NfsuTrackPath(),
@@ -771,10 +1273,14 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
 ]
 
 
-def label_stream_sections(chunks: list):
-    """Names the unloaded chunks of a stream file (`NfsuChunkBundle` with sceneries: TRACKS/STREAML1R*.BUN) after the
-    section they belong to: a section is its scenery chunk (named by `NfsuScenery.peek_label`) and the chunks up to the
-    next one (its geometry pack, its texture pack)"""
+def label_stream_sections(chunks: list, blocks: list):
+    """Names the unloaded chunks of an NFSU stream file (`NfsuChunkBundle` with sceneries: TRACKS/STREAML1R*.BUN) after
+    the section they belong to: a section is its scenery chunk (named by `NfsuScenery.peek_label`) and the chunks up to
+    the next one (its geometry pack, its texture pack). NFSU2 and NFSMW sections end with their sceneries (a drivable
+    one with two: its own and its props): their packs keep their labels (`NfsuBinGeometry.peek_label`: the section
+    whose scenery they serve). `blocks`: the possible blocks of the chunks (their `choice_index`)"""
+    if not any(isinstance(blocks[chunk['choice_index']], NfsuScenery) for chunk in chunks):
+        return
     section = None
     for chunk in chunks:
         slot = unloaded_slot(chunk['data'])
@@ -798,7 +1304,7 @@ class NfsuChunkBundle(DeclarativeCompoundBlock):
 
     def read(self, ctx, name: str = '', read_bytes_amount=None):
         data = super().read(ctx, name, read_bytes_amount)
-        label_stream_sections(data['chunks'])
+        label_stream_sections(data['chunks'], self.field_blocks_map['chunks'].child.possible_blocks)
         return data
 
 

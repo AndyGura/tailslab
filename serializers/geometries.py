@@ -2553,19 +2553,102 @@ def nfsu_bundle_animations(file_id: str) -> Dict[int, Tuple[int, List[int]]]:
     return animations
 
 
-def nfsu_texture_scroll(info: dict) -> Optional[dict]:
-    """How NFSU scrolls a texture of these texture info values (Speed1.exe 0x40f3d0, world effects only), None for
-    none: `type` (1 smooth, 2 in steps of `step` seconds, 3 fixed), `speed` (texture lengths per second, S and T),
-    `offset` (type 3); the offset added to the texture coordinates is the fraction of time x speed"""
+# the NFSMW effects with a TEXTUREOFFSET, which scroll their textures (speed.exe 0x6c68b0)
+NFSMW_SCROLLED_EFFECTS = ('world', 'worldreflect', 'worldnormalmap', 'sky')
+
+
+def nfsu_texture_shading(info: Optional[dict], game: str) -> dict:
+    """How a texture of these texture info values is drawn in "model.json" (speed.exe 0x6c68b0 for NFSMW): `alpha_test`
+    (`alpha_usage_type` 1), `blend` ("none" 0, "additive" 2 and 6 (DESTALPHA, ONE), "inverse_multiply" NFSMW's 3 (ZERO,
+    INVSRCCOLOR), else "alpha"; the destination alpha of 5 / 6 taken as the source's); NFSMW only: `cull` (the back
+    faces of an opaque texture without alpha test and `flags` bit 1 are culled) and `clamp` ([U, V]: clamped where
+    `tilable_uv` has no repeat bit)"""
+    blend = info['alpha_blend_type'] if info else 0
+    alpha_test = bool(info and info['alpha_usage_type'] == 1)
+    shading = {
+        'alpha_test': alpha_test,
+        'blend': (
+            'none'
+            if not blend
+            else 'additive'
+            if blend in (2, 6)
+            else 'inverse_multiply'
+            if blend == 3 and game == 'nfsmw'
+            else 'alpha'
+        ),
+    }
+    if game == 'nfsmw' and info:
+        shading['cull'] = not blend and not alpha_test and not info['flags'] & 2
+        shading['clamp'] = [not info['tilable_uv'] & 1, not info['tilable_uv'] & 2]
+    return shading
+
+
+def nfsu_texture_scroll(info: dict, game: str = 'nfsu') -> Optional[dict]:
+    """How NFSU (Speed1.exe 0x40f3d0), NFSU2 (speed2.exe 0x5bcc30, 0x48b450) or NFSMW (speed.exe 0x6c68b0) scrolls a
+    texture of these texture info values, None for none: `type` (1 smooth, 2 in steps of `step` seconds, 3 fixed),
+    `speed` (texture lengths per second, S and T: the values / 32768, NFSU2's and NFSMW's / 1024), `offset` (type 3);
+    the offset added to the texture coordinates is the fraction of time x speed"""
     scroll_type = info.get('scroll_type', 0)
     if not scroll_type:
         return None
+    unit = 32768 if game == 'nfsu' else 1024
     return {
         'type': scroll_type,
-        'speed': [info['scroll_speed_s'] / 32768, info['scroll_speed_t'] / 32768],
+        'speed': [info['scroll_speed_s'] / unit, info['scroll_speed_t'] / unit],
         'step': info['scroll_time_step'] / 256,
-        'offset': [-info['offset_s'] / 32768, -info['offset_t'] / 32768],
+        'offset': [-info['offset_s'] / unit, -info['offset_t'] / unit],
     }
+
+
+# NFSU2 draws the triangles of these textures with the runwaylight effect (speed2.exe 0x5c5930): SFX_PULSEBLINKA_BK,
+# SFX_PULSEBLINKPLANE_DM, the airport's runway lights
+NFSU2_RUNWAY_LIGHT_TEXTURES = {0x06D57415, 0xBD3D01A8}
+
+
+# the effects of `NfsuMeshController` NFSMW's material effects (`NFSMW_EFFECTS`) are drawn with: the "nofog" variants
+# look the same without fog
+NFSMW_CONTROLLER_EFFECTS = {
+    'WorldShader': 'world',
+    'WorldNoFogShader': 'world',
+    'WorldReflectShader': 'worldreflect',
+    'WorldNormalMap': 'worldnormalmap',
+    'NormalMapNoFog': 'worldnormalmap',
+    'GlossyWindow': 'glossywindow',
+    'billboardshader': 'tree',
+    'skyshader': 'sky',
+    'WorldBoneShader': 'worldbone',
+    'CarShader': 'car',
+}
+
+
+def nfsu_object_effect(mesh: 'NfsuMesh', part: int) -> str:
+    """The effect the game draws part `part` of a mesh with: NFSU / NFSU2 the mesh's (`nfsu_mesh_effect`; NFSU2 remaps
+    the runway light textures to "runwaylight"), NFSMW its material's (`NFSMW_CONTROLLER_EFFECTS`; speed.exe 0x6da9b0
+    remaps it only for other render targets than the screen). The other remaps of NFSU2 (speed2.exe 0x5c5930) follow
+    the game's state (headlights, reflections, depth of field) or give the same look without fog (added textures:
+    worldnofog); its sky effect skymorph applies to a model "SKYDOME" no file holds"""
+    from resources.blackbox.geometries.nfsu import NFSMW_EFFECTS, nfsu_mesh_effect
+
+    if mesh.game == 'nfsmw' and part < len(mesh.materials):
+        effect = mesh.materials[part]['effect']
+        return NFSMW_CONTROLLER_EFFECTS.get(NFSMW_EFFECTS[effect] if effect < len(NFSMW_EFFECTS) else '', 'world')
+    if mesh.game == 'nfsu2' and mesh.parts[part][0] in NFSU2_RUNWAY_LIGHT_TEXTURES:
+        return 'runwaylight'
+    return nfsu_mesh_effect(mesh.flags)
+
+
+# the NFSMW effects drawn with the normal and specular maps of their materials (NormalMapTexture, SPECULARMAPTEXTURE)
+NFSMW_MAPPED_EFFECTS = ('worldreflect', 'worldnormalmap')
+
+
+def nfsmw_material_maps(mesh: 'NfsuMesh', part: int) -> Dict[str, int]:
+    """Texture ids of the normal and specular maps NFSMW draws part `part` of a mesh with (`normal`, `specular`), none
+    for another game or effect"""
+    if mesh.game != 'nfsmw' or nfsu_object_effect(mesh, part) not in NFSMW_MAPPED_EFFECTS:
+        return {}
+    material = mesh.materials[part]
+    slots = {'normal': material['normal_texture_index'], 'specular': material['specular_texture_index']}
+    return {k: mesh.texture_ids[i] for k, i in slots.items() if i < len(mesh.texture_ids)}
 
 
 def _nfsu_game_dir(id: str) -> str:
@@ -2609,12 +2692,44 @@ def _nfsu_prop_pack_applies(key: str):
     )
 
 
+def _nfsu_game(id: str) -> str:
+    """The Black Box game of the folder of the file of `id`: "nfsu2" (GLOBAL/InGameCommon.bun), "nfsmw"
+    (GLOBAL/attributes.bin), else NFSU's"""
+    folder = path_join(_nfsu_game_dir(id), 'GLOBAL')
+    if find_file_case_insensitive(path_join(folder, 'InGameCommon.bun')):
+        return 'nfsu2'
+    return 'nfsmw' if find_file_case_insensitive(path_join(folder, 'attributes.bin')) else 'nfsu'
+
+
+# the in-game bundle of each game: the race props and the world textures they share
+NFSU_INGAME_BUNDLES = {'nfsu': 'INGAMEB.BUN', 'nfsu2': 'InGameCommon.bun', 'nfsmw': 'InGameA.bun'}
+
+
+def _nfsu2_location_textures(id: str) -> Optional[str]:
+    """NFSU2's dynamic textures of the location (TRACKS/LOC<n>DYNTEX.BIN) of a stream file STREAML<n>R<x>.BUN, or the
+    only such file of the game for another file"""
+    tracks = find_folder_case_insensitive(path_join(_nfsu_game_dir(id), 'TRACKS'))
+    if not tracks:
+        return None
+    match = re.match(r'STREAML(\d+)R', os.path.basename(id_to_path(split_id(id)[0])), re.IGNORECASE)
+    if match:
+        found = find_file_case_insensitive(path_join(tracks, f'LOC{match.group(1)}DYNTEX.BIN'))
+    else:
+        names = sorted(x for x in os.listdir(tracks) if re.fullmatch(r'LOC\d+DYNTEX\.BIN', x, re.IGNORECASE))
+        found = path_join(tracks, names[0]) if len(names) == 1 else None
+    # NFSMW's TRACKS/LOC2DYNTEX.BIN is empty
+    return found if found and os.path.getsize(found) else None
+
+
 NFSU_PROP_TEXTURE_PACKS = [
     LinkedFile(
         'nfsu_ingame_textures',
         'In-game textures',
-        '"GLOBAL/INGAMEB.BUN": the props of the races (markers, barrels) and textures of the world they share',
-        lambda id: find_file_case_insensitive(path_join(_nfsu_game_dir(id), 'GLOBAL', 'INGAMEB.BUN')),
+        '"GLOBAL/INGAMEB.BUN" (NFSU2: "GLOBAL/InGameCommon.bun", NFSMW: "GLOBAL/InGameA.bun"): the props of the races '
+        '(markers, barriers) and textures of the world they share',
+        lambda id: find_file_case_insensitive(
+            path_join(_nfsu_game_dir(id), 'GLOBAL', NFSU_INGAME_BUNDLES[_nfsu_game(id)])
+        ),
         applies=_nfsu_prop_pack_applies('nfsu_ingame_textures'),
     ),
     LinkedFile(
@@ -2635,19 +2750,26 @@ NFSU_PROP_TEXTURE_PACKS = [
         applies=_nfsu_prop_pack_applies('nfsu_global_textures_props'),
     ),
     LinkedFile(
+        'nfsu2_location_textures',
+        'Location textures',
+        'NFSU2 "TRACKS/LOC<n>DYNTEX.BIN": the dynamic textures of the location (the race map, signs)',
+        _nfsu2_location_textures,
+        applies=_nfsu_prop_pack_applies('nfsu2_location_textures'),
+    ),
+    LinkedFile(
         'nfsu_race_textures',
         'Race textures',
-        '"TRACKS/TEX<race>TRACK.BIN": the textures of one race (signs, banners), picked in the editor',
+        'NFSU "TRACKS/TEX<race>TRACK.BIN": the textures of one race (signs, banners), picked in the editor',
         lambda id: None,
-        applies=_nfsu_prop_pack_applies('nfsu_race_textures'),
+        applies=lambda id: _nfsu_game(id) == 'nfsu' and _nfsu_prop_pack_applies('nfsu_race_textures')(id),
         optional=True,
     ),
 ]
 
 
-def _nfsu_frame_texture(path: str, textures: dict, names: dict, texture_id: int) -> Optional[str]:
-    """The exported name of an animation frame's texture (written to "textures/" of `path` if it was not), None when
-    no texture pack holds it"""
+def _nfsu_texture_file(path: str, textures: dict, names: dict, texture_id: int) -> Optional[str]:
+    """The exported name of a texture no object is drawn with (an animation frame, an NFSMW normal or specular map),
+    written to "textures/" of `path` if it was not; None when no texture pack holds it"""
     from serializers.bitmaps import nfsu_texture_to_image
 
     if texture_id not in names:
@@ -2668,10 +2790,12 @@ class NfsuSolidSerializer(BaseFileSerializer):
     """NFS Underground mesh descriptor (`NfsuMeshDescriptorChunk`, a prop or scenery object of a geometry pack in a
     chunk bundle) in its own coordinates (`nfsu_meshes_export`), textured from the texture packs of the bundle holding
     it and the linked ones (`NFSU_PROP_TEXTURE_PACKS`), with "model.json" for the GUI's game shading
-    (`NfsuMeshController`): `objects` (exported object name -> `effect` of the mesh, `nfsu_mesh_effect`; `alpha_test`:
-    the texture's `alpha_usage_type` 1, Speed1.exe 0x40f3d0 tests alpha against 0xAA; `blend`: the texture's
-    `alpha_blend_type`, "none" (0), "additive" (2: SRCALPHA, ONE), else "alpha" (SRCALPHA, INVSRCALPHA); `scroll`:
-    `nfsu_texture_scroll` of a world mesh's texture; `animation`: the texture's animation of its bundle,
+    (`NfsuMeshController`): `game` ("nfsu", "nfsu2", "nfsmw": `NfsuMesh.game`; NFSU2's world effects do not double the
+    alpha and test it against 0x5f, NFSMW's are lit), `objects` (exported object name -> `effect`,
+    `nfsu_object_effect`; `alpha_test`, `blend` and for NFSMW `cull` and `clamp`: `nfsu_texture_shading`; `scroll`:
+    `nfsu_texture_scroll` of a texture of an effect that scrolls; NFSMW `normal_map` / `specular_map`: the exported
+    names of the material's maps, written to "textures/" (`nfsmw_material_maps`); `animation`: the texture's animation
+    of its bundle,
     `nfsu_bundle_animations`: `fps` and the exported names of its `frames`, written to "textures/") and `texture_names`
     (name hash -> exported name, for the polygon properties)"""
 
@@ -2683,11 +2807,11 @@ class NfsuSolidSerializer(BaseFileSerializer):
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         import json
-        from resources.blackbox.geometries.nfsu import nfsu_mesh_effect
 
         super().serialize(data, path, id, block, **kwargs)
         meshes = nfsu_geometry_meshes({'chunks': [{'data': data}]})
         needed = {texture_id for mesh in meshes for texture_id, _ in mesh.parts if texture_id is not None}
+        needed |= {x for mesh in meshes for k in range(len(mesh.parts)) for x in nfsmw_material_maps(mesh, k).values()}
         bundle_id = split_id(id)[0] if id and not is_file_id(id) else None
         animations = nfsu_bundle_animations(bundle_id) if bundle_id else {}
         frames = {x for texture_id in needed if texture_id in animations for x in animations[texture_id][1]}
@@ -2699,23 +2823,23 @@ class NfsuSolidSerializer(BaseFileSerializer):
         exporter_names = dict(names)
         objects = {}
         for mesh in meshes:
-            effect = nfsu_mesh_effect(mesh.flags)
-            for texture_id, _ in mesh.parts:
+            for part, (texture_id, _) in enumerate(mesh.parts):
+                effect = nfsu_object_effect(mesh, part)
                 info = textures[texture_id][0] if texture_id in textures else None
-                blend = info['alpha_blend_type'] if info else 0
-                shading = {
-                    'effect': effect,
-                    'alpha_test': bool(info and info['alpha_usage_type'] == 1),
-                    'blend': 'none' if not blend else 'additive' if blend == 2 else 'alpha',
-                }
-                scroll = nfsu_texture_scroll(info) if info and effect == 'world' else None
+                shading = {'effect': effect, **nfsu_texture_shading(info, mesh.game)}
+                scrolled = NFSMW_SCROLLED_EFFECTS if mesh.game == 'nfsmw' else ('world', 'runwaylight')
+                scroll = nfsu_texture_scroll(info, mesh.game) if info and effect in scrolled else None
                 if scroll:
                     shading['scroll'] = scroll
+                for key, x in nfsmw_material_maps(mesh, part).items():
+                    name = _nfsu_texture_file(path, textures, exporter_names, x)
+                    if name:
+                        shading[f'{key}_map'] = name
                 if texture_id in animations and texture_id in textures:
                     fps, hashes = animations[texture_id]
                     shading['animation'] = {
                         'fps': fps,
-                        'frames': [_nfsu_frame_texture(path, textures, exporter_names, x) for x in hashes],
+                        'frames': [_nfsu_texture_file(path, textures, exporter_names, x) for x in hashes],
                     }
                 objects[f'{mesh.name}__{names.get(texture_id, "untextured")}'] = shading
         names = exporter_names
@@ -2724,6 +2848,7 @@ class NfsuSolidSerializer(BaseFileSerializer):
             json.dump(
                 {
                     'format_version': 1,
+                    'game': meshes[0].game if meshes else 'nfsu',
                     'objects': objects,
                     'texture_names': {
                         str(texture_id): name for texture_id, name in names.items() if name != 'untextured'
@@ -3901,12 +4026,18 @@ class NfsuMesh:
         self.name = name
         # the mesh info chunk's flags (`NfsuMeshChunk.flags`: the effect)
         self.flags = 0
+        # the game of the mesh: "nfsu" (mesh header version 0x13), "nfsu2" (0x16), "nfsmw" (`NfsmwMeshHeaderChunk`)
+        self.game = 'nfsu'
         self.vertices: List[Tuple[float, float, float]] = []
         # the vertex normals of the car and worldbone vertex layouts, None for the world ones
         self.normals: Optional[List[Tuple[float, float, float]]] = None
         self.uvs: List[Tuple[float, float]] = []
         self.colors = None
         self.parts: List[Tuple[Optional[int], List[List[int]]]] = []
+        # NFSMW: the material of each part (`NfsmwMeshMaterial`: its effect and texture slots, indexes of
+        # `texture_ids`, the mesh's texture list), empty for NFSU / NFSU2
+        self.materials: List[dict] = []
+        self.texture_ids: List[int] = []
 
 
 def nfsu_vertex_colors(vertices: list):
@@ -3944,6 +4075,7 @@ def nfsu_geometry_meshes(geometry_data: dict) -> List[NfsuMesh]:
         if vertices_chunk is None or faces_chunk is None or not isinstance(vertices_chunk['vertices']['data'], list):
             continue
         mesh = NfsuMesh(header['mesh_id'], header['mesh_name'])
+        mesh.game = 'nfsu2' if header.get('version') == 0x16 else 'nfsu'
         mesh_info = find_chunk(container['sub_chunks'], 0x00_13_49_00)
         mesh.flags = mesh_info.get('flags', 0) if mesh_info else 0
         vertices = vertices_chunk['vertices']['data']
@@ -4908,12 +5040,16 @@ def _nfsmw_mesh(header: dict, texture_ids: list, container: dict, faces_chunk, m
     if faces_chunk is None or len(buffers) != len(groups) or not all(isinstance(b, list) for b in buffers):
         return None
     mesh = NfsuMesh(header['mesh_id'], header['mesh_name'])
+    mesh.game = 'nfsmw'
+    mesh.texture_ids = texture_ids
     buffer_offsets = []
     for vertices in buffers:
         buffer_offsets.append(len(mesh.vertices))
         mesh.vertices.extend((v['position']['x'], v['position']['y'], v['position']['z']) for v in vertices)
         mesh.uvs.extend((v['u'], v['v']) for v in vertices)
     mesh.colors = nfsu_vertex_colors([v for vertices in buffers for v in vertices])
+    if all(not vertices or 'normal' in vertices[0] for vertices in buffers):
+        mesh.normals = [(v['normal']['x'], v['normal']['y'], v['normal']['z']) for vs in buffers for v in vs]
     material_buffer = {i: g for g, group in enumerate(groups) for i in group}
     faces = faces_chunk['faces']
     start = 0
@@ -4927,6 +5063,7 @@ def _nfsmw_mesh(header: dict, texture_ids: list, container: dict, faces_chunk, m
                 [[x + offset for x in t] for t in faces[start:end]],
             )
         )
+        mesh.materials.append(material)
         start = end
     return mesh
 

@@ -164,6 +164,9 @@ class TestNfsmwCarGeometry(unittest.TestCase):
 
 
 NFSU_SECTION = 'test/samples/NFSU_B36.BUN'
+# NFSU2 TRACKS/STREAML4RB.BUN section B42 and its only mesh, TRN_HILLRIDGE_WORLD_LOD
+NFSU2_SECTION = 'test/samples/NFSU2_B42.BUN'
+NFSU2_SOLID = 'chunks/2/data/chunks/2/data'
 # the 4th mesh of the section's geometry pack: two materials, the first drawn with ARC_BUILD_135 of the section's texture
 # pack
 NFSU_SOLID = 'chunks/3/data/chunks/5/data'
@@ -200,10 +203,84 @@ class TestNfsuSolids(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(out, 'textures', 'ARC_BUILD_135.png')))
             with open(next(p for p in paths if p.endswith('model.json'))) as f:
                 model = json.load(f)
-        # world effect, the texture's alpha_usage_type 0 and alpha_blend_type 0
+        # an NFSU mesh (header version 0x13); world effect, the texture's alpha_usage_type 0 and alpha_blend_type 0
+        self.assertEqual(model['game'], 'nfsu')
         name = next(x for x in model['objects'] if x.endswith('__ARC_BUILD_135'))
         self.assertEqual(model['objects'][name], {'effect': 'world', 'alpha_test': False, 'blend': 'none'})
         self.assertEqual(model['texture_names'], {str(bin_hash('ARC_BUILD_135')): 'ARC_BUILD_135'})
+
+    def test_nfsu2_mesh_should_export_as_nfsu2(self):
+        import json
+        import tempfile
+
+        from library.utils.id import join_id, path_to_name
+        from resources.blackbox.geometries.nfsu import NfsuMeshDescriptorChunk
+        from serializers import NfsuSolidSerializer
+
+        (_, _, bundle) = require_file(NFSU2_SECTION, lazy=False)
+        serializer = NfsuSolidSerializer()
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as out:
+            paths = serializer.serialize(
+                bundle['chunks'][2]['data']['chunks'][2]['data'],
+                out,
+                id=join_id(path_to_name(NFSU2_SECTION), NFSU2_SOLID),
+                block=NfsuMeshDescriptorChunk(),
+            )
+            with open(next(p for p in paths if p.endswith('model.json'))) as f:
+                model = json.load(f)
+        self.assertEqual(model['game'], 'nfsu2')
+        self.assertEqual({x['effect'] for x in model['objects'].values()}, {'world'})
+
+    def test_nfsu2_runway_lights_and_scrolling_should_follow_the_game(self):
+        from serializers.geometries import NfsuMesh, nfsu_object_effect, nfsu_texture_scroll
+
+        mesh = NfsuMesh(0, 'XO_RUNWAYLIGHTA_1A_BK_00')
+        mesh.game = 'nfsu2'
+        mesh.parts = [(bin_hash('SFX_PULSEBLINKA_BK'), []), (bin_hash('XO_RUNWAYLIGHT'), [])]
+        self.assertEqual(nfsu_object_effect(mesh, 0), 'runwaylight')
+        self.assertEqual(nfsu_object_effect(mesh, 1), 'world')
+        mesh.game = 'nfsu'
+        self.assertEqual(nfsu_object_effect(mesh, 0), 'world')
+        info = {'scroll_type': 1, 'scroll_speed_s': 1920, 'scroll_speed_t': 0, 'scroll_time_step': 256}
+        info.update(offset_s=0, offset_t=0)
+        self.assertEqual(nfsu_texture_scroll(info, 'nfsu2')['speed'], [1.875, 0.0])
+        self.assertEqual(nfsu_texture_scroll(info)['speed'], [1920 / 32768, 0.0])
+
+    def test_nfsmw_mesh_should_export_its_materials_effects(self):
+        import json
+        import tempfile
+
+        from library.utils.id import join_id, path_to_name
+        from resources.blackbox.geometries.nfsu import NfsuMeshDescriptorChunk
+        from serializers import NfsuSolidSerializer
+        from serializers.geometries import nfsu_object_effect
+
+        # TRN_TC_CITYCENTERA01_CHOP_C12_0 of NFSMW STREAML2RA.BUN section C52: materials of the normal map, reflect
+        # and world effects
+        (_, _, bundle) = require_file('test/samples/NFSMW_C52.BUN', lazy=False)
+        serializer = NfsuSolidSerializer()
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as out:
+            paths = serializer.serialize(
+                bundle['chunks'][1]['data']['chunks'][2]['data'],
+                out,
+                id=join_id(path_to_name('test/samples/NFSMW_C52.BUN'), 'chunks/1/data/chunks/2/data'),
+                block=NfsuMeshDescriptorChunk(),
+            )
+            with open(next(p for p in paths if p.endswith('model.json'))) as f:
+                model = json.load(f)
+        self.assertEqual(model['game'], 'nfsmw')
+        # the sample has no texture pack: every part is "untextured", one object
+        mesh = nfsu_geometry_meshes({'chunks': [{'data': bundle['chunks'][1]['data']['chunks'][2]['data']}]})[0]
+        self.assertEqual(
+            [nfsu_object_effect(mesh, k) for k in range(len(mesh.parts))],
+            ['worldnormalmap', 'worldreflect', 'world', 'worldreflect'],
+        )
 
     def test_move_should_write_every_record_and_the_bounding_boxes(self):
         from library.spatial_edit import apply_spatial_moves

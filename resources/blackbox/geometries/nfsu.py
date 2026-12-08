@@ -24,6 +24,7 @@ from library.spatial_edit import (
 )
 from library.read_blocks.strings import NullTerminatedUTF8Block, UTF8Block
 from resources.eac.fields.misc import Point3D
+from resources.blackbox.bitmaps.nfsu import NfsuStreamEntry
 from resources.blackbox.chunks import (
     CHUNK_LENGTH_DESCRIPTION,
     ChunkBlock,
@@ -82,8 +83,8 @@ _RUNTIME = 'Run time slot (written by the game at load), 0 in the files'
 class NfsuMeshChunk(ChunkBlock):
     block_description = (
         "Mesh info chunk: the mesh's flags (its effect) and amounts of materials, faces and vertices, used to read "
-        'the faces and vertices chunks of the same mesh data container. NFSU (Speed1.exe 0x40c690) uses it in place as '
-        "the mesh's run time record"
+        'the faces and vertices chunks of the same mesh data container. NFSU (Speed1.exe 0x40c690) and NFSU2 '
+        "(speed2.exe 0x5cc280) use it in place as the mesh's run time record"
     )
 
     CHUNK_ID = 0x00_13_49_00
@@ -98,8 +99,9 @@ class NfsuMeshChunk(ChunkBlock):
         flags = (
             IntegerBlock(length=4),
             {
-                'description': 'Effect and vertex layout of the mesh (Speed1.exe 0x40c890, table 0x701440: the first '
-                'bit set picks the effect): 0x1 "worldbone" (60-byte skinned vertices: the crowds), 0x40 '
+                'description': 'Effect and vertex layout of the mesh (Speed1.exe 0x40c890, table 0x701440; speed2.exe '
+                '0x5c58a0, table 0x800464: the first bit set picks the effect): 0x1 "worldbone" (60-byte skinned '
+                'vertices: the crowds), 0x40 '
                 '"worldreflect" (24-byte vertices, the scene mirrored on it: roads), 0x80 "car" (36-byte vertices with '
                 'normals, lit), none of them "world" (24-byte vertices: texture x vertex colour x 2). Other bits '
                 "(0x100, 0x1000, 0x4000, 0x8000) are the materials' flags (`NfsuMeshMaterial.flags`), the OR of "
@@ -134,11 +136,17 @@ class NfsuMeshChunk(ChunkBlock):
             {'description': _RUNTIME + ': the size of the vertices in bytes'},
         )
         vertex_amount = (IntegerBlock(length=4), {'description': 'Amount of vertices of the mesh'})
-        unk_y = (IntegerBlock(length=4, value_validator=Eq(0)), {'is_unknown': True})
-        unk_z = (IntegerBlock(length=4, value_validator=Eq(0)), {'is_unknown': True})
+        unk_y = (
+            IntegerBlock(length=4, value_validator=Eq(0)),
+            {'description': _RUNTIME + " (NFSU2: the effect remap table of the mesh's draw)"},
+        )
+        unk_z = (IntegerBlock(length=4, value_validator=Eq(0)), {'description': _RUNTIME + ' (NFSU2: the effect)'})
         unk_tail = (
             records_to_chunk_end(IntegerBlock(length=4, value_validator=Eq(0)), 4, '0 in NFSU, 1 in NFSU2'),
-            {'description': 'NFSU2 only: one more zero value', 'is_unknown': True},
+            {
+                'description': 'NFSU2 only, ' + _RUNTIME + ': set to 1 at every draw (speed2.exe 0x5cf420); NFSU2 '
+                'creates the vertex buffer of a mesh at its first draw in the front end'
+            },
         )
 
 
@@ -295,18 +303,23 @@ class NfsuMeshMaterial(DeclarativeCompoundBlock):
             },
         )
         light_material_index = (
-            IntegerBlock(length=4, is_signed=True),
+            IntegerBlock(length=1),
             {
-                'description': 'Index of the light material in the light material list chunk (0x00134013) of the mesh '
-                '(NFSU reads the low byte, 0xff none): the lighting of the car effect'
+                'description': 'Index of the light material in the light material list chunk (0x00134013) of the mesh, '
+                '0xff for none (a default one): the lighting of the car effect'
             },
         )
-        unk = (
-            ArrayBlock(child=IntegerBlock(length=4), length=4),
+        bone_palette = (
+            ArrayBlock(child=IntegerBlock(length=1), length=16),
             {
-                'description': 'Not read by the mesh draw (Speed1.exe 0x40c910, 0x40ed50); 0 in 97 % of the materials',
-                'is_unknown': True,
+                'description': "The model's bone matrices the vertices' blend indices pick, for the skinned worldbone "
+                "effect (material flag 0x1: NFSU2 speed2.exe 0x5bdcd0 sets the effect's BLENDMATRICES to these 16); 0 "
+                'in the materials of other effects'
             },
+        )
+        unused = (
+            ArrayBlock(child=IntegerBlock(length=1), length=3),
+            {'description': 'Not read, 0 in the files'},
         )
         indices_offset = (
             IntegerBlock(length=4),
@@ -319,8 +332,10 @@ class NfsuMeshMaterial(DeclarativeCompoundBlock):
             IntegerBlock(length=4),
             {
                 'description': "Flags: the mesh's flag bits (`NfsuMeshChunk.flags`, its effect: 0x1, 0x40, 0x80) "
-                'of this part; bit 0x1 also draws the part without its view test. Others (0x100, 0x1000, 0x4000, '
-                '0x8000, 0x10000) not traced'
+                'of this part; bit 0x1 also draws the part without its view test (and with its bone palette). NFSU2 '
+                "(speed2.exe 0x5bd4a0): 0x80 the light material's diffuse and specular terms, 0x100 its environment "
+                'map terms (with the option on; 0x100 without 0x80: the environment map only). Others (0x1000, '
+                '0x4000, 0x8000, 0x10000) not traced'
             },
         )
 
@@ -408,36 +423,78 @@ def nfsmw_vertex_buffer_materials(materials: list) -> List[List[int]]:
 
 class NfsmwMeshHeaderChunk(ChunkBlock):
     block_description = (
-        'NFSMW mesh header: id, name, bounding box and transformation of a single mesh. '
-        'Same id as in NFSU, the name is null-terminated'
+        'NFSMW mesh header: id, name, bounding box and transformation of a single mesh. Same id as in NFSU, the name '
+        "is null-terminated. speed.exe 0x5070e0 uses it in place as the mesh's run time record"
     )
 
     CHUNK_ID = 0x00_13_40_11
     ALIGNMENT = 0x10
 
     class Fields(ChunkBlock.Fields):
-        unk0 = (ArrayBlock(child=IntegerBlock(length=4), length=3), {'is_unknown': True})
-        version = (IntegerBlock(length=2, value_validator=Eq(0x16)), {'description': 'Version of the mesh header'})
-        flags = (IntegerBlock(length=2), {'is_unknown': True})
+        unk0 = (
+            ArrayBlock(child=IntegerBlock(length=4), length=3),
+            {'description': _RUNTIME + ': the mesh info, links of the list of loaded meshes'},
+        )
+        version = (IntegerBlock(length=1, value_validator=Eq(0x16)), {'description': 'Version of the mesh header'})
+        loaded = (IntegerBlock(length=1), {'description': _RUNTIME + ': 1 when loaded'})
+        flags = (
+            IntegerBlock(length=2),
+            {
+                'description': 'Flags: 0x10 the mesh does not take the place of an earlier one of the same id (run time '
+                'bits 0x100 / 0x200); 0x40 (car meshes, some world ones) and 0x80 no reader found'
+            },
+        )
         mesh_id = (IntegerBlock(length=4), {'description': 'Mesh id (hash of the name), listed in the mesh ids chunk'})
         faces_amount = (IntegerBlock(length=2), {'description': 'Amount of faces (triangles) of the mesh'})
-        vertex_amount = (IntegerBlock(length=2), {'description': 'Amount of vertices, usually 0', 'is_unknown': True})
-        bones_amount = (IntegerBlock(length=1), {'is_unknown': True})
+        vertex_amount = (
+            IntegerBlock(length=2),
+            {'description': 'Amount of vertices of a mesh without vertex buffers, 0 for the others'},
+        )
+        bones_amount = (IntegerBlock(length=1), {'description': 'Amount of bones (48: NIS characters), not read'})
         textures_amount = (IntegerBlock(length=1), {'description': 'Amount of items in the texture ids chunk'})
         light_materials_amount = (
             IntegerBlock(length=1),
             {'description': 'Amount of items in the light materials chunk'},
         )
-        position_markers_amount = (IntegerBlock(length=1), {'is_unknown': True})
-        unk1 = (IntegerBlock(length=4), {'is_unknown': True})
-        bounding_box_min = (NfsuVec3(), {'description': 'Minimum corner of the axis-aligned bounding box of the mesh'})
-        bounding_box_max = (NfsuVec3(), {'description': 'Maximum corner of the axis-aligned bounding box of the mesh'})
+        position_markers_amount = (
+            IntegerBlock(length=1),
+            {'description': _RUNTIME + ': amount of markers (0x0013401A length / 80)'},
+        )
+        unused = (IntegerBlock(length=4), {'description': '0 in every file'})
+        bounding_box_min = (
+            NfsuVec3(),
+            {
+                'description': 'Minimum corner of the axis-aligned bounding box of the mesh; its padding a run time '
+                'slot: the texture list'
+            },
+        )
+        bounding_box_max = (
+            NfsuVec3(),
+            {
+                'description': 'Maximum corner of the axis-aligned bounding box of the mesh; its padding a run time '
+                'slot: the light material list'
+            },
+        )
         transform = (
             ArrayBlock(child=DecimalBlock(length=4), length=16),
-            {'description': 'Transformation matrix 4x4, row by row'},
+            {
+                'description': 'Transformation matrix 4x4 of the modelling tool, row by row (not applied to the vertices)'
+            },
         )
-        unk2 = (ArrayBlock(child=IntegerBlock(length=4), length=6), {'is_unknown': True})
-        unk3 = (ArrayBlock(child=DecimalBlock(length=4), length=2), {'is_unknown': True})
+        unk2 = (
+            ArrayBlock(child=IntegerBlock(length=4), length=6),
+            {
+                'description': _RUNTIME + ': the markers, the chunk 0x00134017, the head of the list of the model '
+                'references (0x000EA550 in every file, a leftover of the tool) twice, the chunk 0x0013401B; then 0'
+            },
+        )
+        volume_density = (
+            ArrayBlock(child=DecimalBlock(length=4), length=2),
+            {
+                'description': 'The volume of the bounding box and the triangles per unit of it (for the scenery level '
+                'of detail)'
+            },
+        )
         mesh_name = (
             NullTerminatedUTF8Block(length=None),
             {'description': 'Mesh name, e.g. "BMWM3GTR_BASE_A". Used as the name of exported mesh'},
@@ -453,19 +510,37 @@ class NfsmwMeshHeaderChunk(ChunkBlock):
 
 
 class NfsmwMeshChunk(ChunkBlock):
-    block_description = 'NFSMW mesh info chunk: amounts of materials, vertex buffers and vertex indexes'
+    block_description = (
+        'NFSMW mesh info chunk: amounts of materials, vertex buffers and vertex indexes; speed.exe 0x6e3ee0 uses it in '
+        "place as the mesh's run time record"
+    )
 
     CHUNK_ID = 0x00_13_49_00
     ALIGNMENT = 0x10
 
     class Fields(ChunkBlock.Fields):
-        unk0 = (ArrayBlock(child=IntegerBlock(length=4), length=2), {'is_unknown': True})
-        unk1 = (IntegerBlock(length=4), {'description': 'Usually 0x12', 'is_unknown': True})
-        flags = (IntegerBlock(length=4), {'is_unknown': True})
+        unk0 = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': _RUNTIME + ': links of the list of loaded meshes'},
+        )
+        unk1 = (IntegerBlock(length=4), {'description': '0x12 in every file, not read'})
+        flags = (
+            IntegerBlock(length=4),
+            {
+                'description': "The OR of the materials' flags; with 0x80 (car meshes) the vertex buffers are made at "
+                'load even in the front end (speed.exe 0x6e3ee0)'
+            },
+        )
         materials_amount = (IntegerBlock(length=4), {'description': 'Amount of materials'})
-        unk2 = (IntegerBlock(length=4), {'is_unknown': True})
-        vertex_buffers_amount = (IntegerBlock(length=4), {'description': 'Amount of vertices chunks'})
-        unk3 = (ArrayBlock(child=IntegerBlock(length=4), length=4), {'is_unknown': True})
+        unk2 = (IntegerBlock(length=4), {'description': _RUNTIME + ': the materials'})
+        vertex_buffers_amount = (IntegerBlock(length=4), {'description': 'Amount of vertices chunks (not read)'})
+        unk3 = (
+            ArrayBlock(child=IntegerBlock(length=4), length=4),
+            {
+                'description': '0, then ' + _RUNTIME + ': the vertex buffers state (made, deferred, made later), the '
+                'faces, the Direct3D index buffer'
+            },
+        )
         indices_amount = (IntegerBlock(length=4), {'description': 'Amount of vertex indexes in the faces chunk'})
 
     def matches_chunk(self, ctx) -> bool:
@@ -473,22 +548,63 @@ class NfsmwMeshChunk(ChunkBlock):
 
 
 class NfsmwMeshMaterial(DeclarativeCompoundBlock):
-    block_description = 'NFSMW mesh material: a range of the triangle list drawn with one texture and effect'
+    block_description = (
+        'NFSMW mesh material: a range of the triangle list drawn with one texture and effect (speed.exe 0x6da9b0: a '
+        'material missing a texture of its 5 slots or whose effect has no technique is not drawn, but GlossyWindow '
+        'with WorldShader)'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
-        bounding_box_min = (Point3D(child=DecimalBlock(length=4)), {'description': 'Bounding box minimum corner'})
+        bounding_box_min = (
+            Point3D(child=DecimalBlock(length=4)),
+            {'description': 'Bounding box minimum corner: the view test of the material, its depth sort key'},
+        )
         bounding_box_max = (Point3D(child=DecimalBlock(length=4)), {'description': 'Bounding box maximum corner'})
         texture_index = (
             IntegerBlock(length=1),
-            {'description': 'Index of diffuse texture id in the texture ids chunk (0x00134012) of the mesh'},
+            {
+                'description': 'Index of the diffuse texture id in the texture ids chunk (0x00134012) of the mesh: '
+                'DiffuseMap and the draw states'
+            },
         )
-        normal_texture_index = (IntegerBlock(length=1), {'description': 'Index of normal map texture id'})
-        height_texture_index = (IntegerBlock(length=1), {'description': 'Index of height map texture id'})
-        specular_texture_index = (IntegerBlock(length=1), {'description': 'Index of specular map texture id'})
-        opacity_texture_index = (IntegerBlock(length=1), {'description': 'Index of opacity map texture id'})
-        light_material_index = (IntegerBlock(length=1), {'description': '0xFF if none', 'is_unknown': True})
-        unk0 = (IntegerBlock(length=2), {'is_unknown': True})
-        unk1 = (BytesBlock(length=16), {'is_unknown': True})
+        normal_texture_index = (
+            IntegerBlock(length=1),
+            {
+                'description': 'Index of the normal map texture id (NormalMapTexture of WorldReflectShader, WorldNormalMap)'
+            },
+        )
+        height_texture_index = (
+            IntegerBlock(length=1),
+            {
+                'description': 'Index of the height map texture id: no effect reads one (the diffuse index in every file)'
+            },
+        )
+        specular_texture_index = (
+            IntegerBlock(length=1),
+            {
+                'description': 'Index of the specular map texture id (SPECULARMAPTEXTURE of WorldReflectShader, '
+                'WorldNormalMap)'
+            },
+        )
+        opacity_texture_index = (
+            IntegerBlock(length=1),
+            {'description': 'Index of the opacity map texture id (car windows): no effect reads it'},
+        )
+        light_material_index = (
+            IntegerBlock(length=1),
+            {
+                'description': 'Index of the light material in the light materials chunk (0x00134013), 0xFF none (a '
+                'default one): read by CarShader and WorldBoneShader only'
+            },
+        )
+        bone_palette = (
+            ArrayBlock(child=IntegerBlock(length=1), length=16),
+            {
+                'description': "Bone palette: the model's bone matrices the vertices' blend indices pick "
+                '(BLENDMATRICES of WorldBoneShader, speed.exe 0x6c7f50); 0 in the other materials'
+            },
+        )
+        unused = (BytesBlock(length=2), {'description': '0 in every file'})
         effect = (
             IntegerBlock(length=4),
             {
@@ -496,13 +612,29 @@ class NfsmwMeshMaterial(DeclarativeCompoundBlock):
                 + ', '.join(f'{i}: {name}' for i, name in enumerate(NFSMW_EFFECTS))
             },
         )
-        effect_pointer = (IntegerBlock(length=4), {'description': 'Filled by the game in runtime', 'is_unknown': True})
-        flags = (IntegerBlock(length=4), {'is_unknown': True})
-        vertex_amount = (IntegerBlock(length=4), {'description': 'Amount of vertices of the material'})
+        effect_pointer = (IntegerBlock(length=4), {'description': _RUNTIME + ': the effect'})
+        flags = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Flags: bit 0 draws the part without its view test (WorldBoneShader); the others (per '
+                'effect: 0x4000 world, 0x2a4040 reflect, 0x4012 glossy window, 0x4008 billboards...) not read'
+            },
+        )
+        vertex_amount = (
+            IntegerBlock(length=4),
+            {'description': "Amount of vertices of the material: the run of its effect's vertex buffer it uses"},
+        )
         faces_amount = (IntegerBlock(length=4), {'description': 'Amount of triangles of the material'})
-        unk2 = (BytesBlock(length=24), {'is_unknown': True})
+        unk2 = (
+            BytesBlock(length=24),
+            {
+                'description': 'Index of its first vertex index (the sum of the earlier ones), 0, then '
+                + _RUNTIME
+                + ': the vertex data and its size, the Direct3D vertex buffer and its vertex count'
+            },
+        )
         indices_amount = (IntegerBlock(length=4), {'description': 'Amount of vertex indexes (3 per triangle)'})
-        unk3 = (BytesBlock(length=8), {'is_unknown': True})
+        runtime = (BytesBlock(length=8), {'description': _RUNTIME + ': the material name, its attribute node'})
 
 
 class NfsmwMeshMaterialsChunk(ChunkBlock):
@@ -667,7 +799,8 @@ class Chunk80134100(ChunkBlock):
 class Chunk00134002(ChunkBlock):
     block_description = (
         'Geometry pack header (Black Box "solid list"): its file path, number of meshes and where the chunks loaded '
-        "with it lie. NFSU (Speed1.exe 0x53fef0) uses it in place as the pack's run time record"
+        "with it lie. NFSU (Speed1.exe 0x53fef0) and NFSU2 (speed2.exe 0x48d910) use it in place as the pack's run "
+        'time record'
     )
 
     CHUNK_ID = 0x00_13_40_02
@@ -682,9 +815,9 @@ class Chunk00134002(ChunkBlock):
             {'description': 'Run time slot: link of the list of loaded packs (0x743c60), 0 in the files'},
         )
         unk_1 = (IntegerBlock(length=4), {'description': 'Run time slot: the other link of that list, 0 in the files'})
-        unk_2 = (
+        version = (
             IntegerBlock(length=4),
-            {'description': '0x1c in every NFSU file, not read by the loader', 'is_unknown': True},
+            {'description': 'Version: 0x1c in NFSU, 0x1d in NFSU2 (the pack constructor writes it), not checked'},
         )
         unk_3 = (
             IntegerBlock(length=4),
@@ -697,42 +830,63 @@ class Chunk00134002(ChunkBlock):
             UTF8Block(length=56),
             {
                 'description': 'Path of this file in the original development environment, e.g. '
-                '"..\\PC\\CD\\CARS\\S2000\\GEOMETRY.BIN"; NFSU names the pack\'s memory "SolidList,<path>"'
+                '"..\\PC\\CD\\CARS\\S2000\\GEOMETRY.BIN"; NFSU names the pack\'s memory "SolidList,<path>", NFSU2 '
+                'does not read it'
             },
         )
         unk = (
             UTF8Block(length=32),
             {
-                'description': 'Name of a group, "DEFAULT" in every NFSU file, not read by the loader',
-                'is_unknown': True,
+                'description': 'Name of a group, not read: "DEFAULT" in every NFSU file; NFSU2 stream files: the '
+                'section the pack belongs to ("X0", "C4"...) or "DEFAULT"',
             },
         )
         unk_4 = (
             IntegerBlock(length=4),
             {
                 'description': 'Offset from the start of the pack of the chunks stored after it and loaded with it '
-                '(the 0x80034020 chunk of a car GEOMETRY.BIN, of INGAMEB.BUN), 0 for none; the resource loader of '
-                'Speed1.exe 0x5405d0 reads it with `unk_5`'
+                '(the 0x80034020 chunk of a car GEOMETRY.BIN, of INGAMEB.BUN), 0 for none; the resource loaders of '
+                'Speed1.exe 0x5405d0 / speed2.exe 0x48da00 read it with `unk_5` (when that is not 0). Leftovers '
+                'pointing at nothing in some NFSU2 stream file packs'
             },
         )
         unk_5 = (IntegerBlock(length=4), {'description': 'Size in bytes of those chunks, 0 for none'})
         unk_6 = (
             IntegerBlock(length=4),
             {
-                'description': 'Low half 0x80 in every NFSU file (not read by the loader); high half a run time slot: '
-                'NFSU sets it to 1 when the pack is loaded',
-                'is_unknown': True,
+                'description': 'Low half 0x80 in every file (not read); high half a run time slot: the games set it to '
+                '1 when the pack is loaded'
             },
         )
-        unk_7 = (IntegerBlock(length=4), {'description': 'Run time slot, cleared by the loader, 0 in the files'})
-        unk_8 = (IntegerBlock(length=4), {'description': 'Run time slot: the mesh ids chunk, 0 in the files'})
+        unk_7 = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Run time slot, 0 in the files: NFSU clears it at load; NFSU2 keeps the mesh ids chunk '
+                'here'
+            },
+        )
+        unk_8 = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Run time slot, 0 in the files: the mesh ids chunk (NFSU), the mesh locations chunk '
+                '0x00134004 (NFSU2)'
+            },
+        )
         unk_9 = (
             IntegerBlock(length=4),
-            {'description': 'Run time slot: the mesh locations chunk 0x00134004, 0 in the files'},
+            {
+                'description': 'Run time slot, 0 in the files: the mesh locations chunk 0x00134004 (NFSU); NFSU2: two '
+                'counts, of the texture packs its meshes use and of their textures not found (0xffff: to be counted '
+                'again, speed2.exe 0x493800)'
+            },
         )
         nfsu2_padding = (
             BytesBlock(length=(lambda ctx: ctx.data('chunk_length') - 128, '0 in NFSU, 16 in NFSU2')),
-            {'description': 'NFSU2 only: zero bytes', 'is_unknown': True},
+            {
+                'description': 'NFSU2 only, run time slots, 0 in the files: the heads of the lists of the texture packs '
+                'its meshes use and of the textures not found, for rebinding the textures when packs load or unload '
+                '(speed2.exe 0x4939b0)'
+            },
         )
 
 
@@ -787,7 +941,7 @@ class NfsuMeshLocations(ChunkBlock):
     block_description = (
         'Locations of the meshes in a car GEOMETRY.BIN, in the order of the mesh ids chunk: NFSU loads the meshes of '
         'a car one by one (the resource loader Speed1.exe 0x5405d0..0x540620). NFSU2 / NFSMW have 24-byte records, '
-        'read as `Chunk001340XX`'
+        '`Nfsu2MeshLocations`'
     )
 
     CHUNK_ID = 0x00_13_40_04
@@ -807,7 +961,7 @@ class NfsuMeshLocations(ChunkBlock):
 class Chunk00134011(ChunkBlock):
     block_description = (
         'Mesh header: id, name, bounding box and amounts of the lists of a single mesh. NFSU (Speed1.exe 0x53ffd0) '
-        'uses it in place as the mesh\'s run time record ("eSolid")'
+        'and NFSU2 (speed2.exe 0x493bb0) use it in place as the mesh\'s run time record ("eSolid")'
     )
 
     CHUNK_ID = 0x00_13_40_11
@@ -840,12 +994,13 @@ class Chunk00134011(ChunkBlock):
         unk6 = (
             IntegerBlock(length=2),
             {
-                'description': 'Flags. 0x40 (NFSU: the meshes of the car, worldbone and worldreflect effects): the '
-                'scenery draw (Speed1.exe 0x446730) computes the per-instance data of the effect (0x5437f0) for an '
-                'instance with a matrix; 0x10: the mesh does not take the place of an earlier mesh of the same id '
-                '(0x53ffd0: else both get 0x80 and, with 0x735554 clear, 0x100: run time bits); 0x80 also in NFSU2 '
-                'files',
-                'is_unknown': True,
+                'description': 'Flags. 0x40 (the meshes of the car, worldbone and worldreflect effects): the scenery '
+                'draw (Speed1.exe 0x446730) computes the per-instance data of the effect (0x5437f0) for an instance with '
+                'a matrix; NFSU2 (speed2.exe 0x488ec0, 0x5d6ad0): instances within 100 of the view get lighting of '
+                'their own from the world lights. 0x10: the mesh does not take the place of an earlier mesh of the same '
+                'id (else both get the run time bits 0x80 and 0x100 in NFSU, 0x100 and 0x200 in NFSU2). NFSU2 0x80 '
+                "(trees, bushes, traffic lights): swaying in the wind in the players' views, a turn of phase "
+                'trunc(60 x) % 360 (0x5d6570)'
             },
         )
         mesh_id = (
@@ -858,15 +1013,16 @@ class Chunk00134011(ChunkBlock):
         unk7 = (
             IntegerBlock(length=4),
             {
-                'description': 'Equals to `faces_amount` of the mesh info chunk in 99 % of the meshes',
-                'is_unknown': True,
+                'description': 'Amount of triangles: `faces_amount` of the mesh info chunk (a few more in some '
+                'meshes). NFSU2 draws the full detail mesh of a scenery object with fewer than 40 at any size '
+                '(speed2.exe 0x5d6570)'
             },
         )
         unk8 = (
             IntegerBlock(length=1),
             {
-                'description': '0 in 96 % of the NFSU meshes (24, 35 in others), not read by the loader',
-                'is_unknown': True,
+                'description': 'Amount of bones of the skinned meshes (24, 35: crowds), 0 for the others; not read '
+                'by the loaders'
             },
         )
         textures_amount = (
@@ -922,8 +1078,9 @@ class Chunk00134011(ChunkBlock):
         unk_X = (
             IntegerBlock(length=4),
             {
-                'description': 'Run time slot: head of the list of the model references drawing the mesh (NFSU links '
-                'it to itself at load); 0x0012F800 in every NFSU file, a leftover of the tool',
+                'description': 'Run time slot: head of the list of the model references drawing the mesh (the games '
+                'link it to itself at load); 0x0012F800 in every NFSU file, 0x000EE580 in every NFSU2 one, a leftover '
+                'of the tool',
             },
         )
         unk_Y = (IntegerBlock(length=4), {'description': 'Run time slot: the other link of that list, equals `unk_X`'})
@@ -931,19 +1088,24 @@ class Chunk00134011(ChunkBlock):
             IntegerBlock(length=4, value_validator=Eq(0x00_00_00_00)),
             {'description': 'Run time slot: the chunk 0x0013401B, 0 in the files'},
         )
-        nfsu2_unk_floats = (
+        nfsu2_volume_density = (
             ArrayBlock(
                 child=DecimalBlock(length=4),
                 length=(lambda ctx: 2 if ctx.data('version') == 0x16 else 0, '0 in NFSU, 2 in NFSU2'),
             ),
-            {'description': 'NFSU2 only', 'is_unknown': True},
+            {
+                'description': 'NFSU2 only: the volume of the bounding box (-inf for an empty mesh) and the triangles '
+                'per unit of it (`unk7` / volume). A scenery object is drawn with its full detail mesh when that has '
+                'a volume and its projected size / max(density, 6) is at least 4, else with its lower detail one '
+                '(speed2.exe 0x5d6570, world detail 2 or 3)'
+            },
         )
         nfsu2_unk_ints = (
             ArrayBlock(
                 child=IntegerBlock(length=4),
                 length=(lambda ctx: 2 if ctx.data('version') == 0x16 else 0, '0 in NFSU, 2 in NFSU2'),
             ),
-            {'description': 'NFSU2 only', 'is_unknown': True},
+            {'description': 'NFSU2 only: 0 in every file, no reader found', 'is_unknown': True},
         )
         mesh_name = (
             UTF8Block(length=28),
@@ -987,13 +1149,65 @@ class Chunk00134013(ChunkBlock):
         )
 
 
+class Nfsu2MeshLocations(ChunkBlock):
+    block_description = (
+        'NFSU2 / NFSMW locations of the meshes in a car GEOMETRY.BIN, in the order of the mesh ids chunk (`NfsuStreamEntry`: '
+        'the record of the streamed texture packs; speed2.exe 0x48da00, 0x48d100)'
+    )
+
+    CHUNK_ID = 0x00_13_40_04
+
+    def matches_chunk(self, ctx) -> bool:
+        length = peek_chunk_length(ctx)
+        return length > 0 and length % 24 == 0
+
+    class Fields(ChunkBlock.Fields):
+        locations = (records_to_chunk_end(NfsuStreamEntry(), 24), {'description': 'Locations'})
+
+
+class NfsuMeshMarker(DeclarativeCompoundBlock):
+    block_description = (
+        'A marker of a mesh: a named place with axes (NFSU2 speed2.exe 0x48d8a0: car markers found by their names, '
+        '"COPLIGHT_RED", "Side Mirror Left"...; the scenery draw makes a light flare of each, 0x5d6570)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        name_hash = (IntegerBlock(length=4), {'description': 'Hash of the name (`bin_hash`)'})
+        type = (
+            IntegerBlock(length=4),
+            {'description': 'Kind: 0 for most, 1 and 3 on some props; with 3 the flare takes the direction too'},
+        )
+        unused = (ArrayBlock(child=IntegerBlock(length=4), length=2), {'description': '0 in every file'})
+        matrix = (
+            ArrayBlock(child=DecimalBlock(length=4), length=16),
+            {'description': '4x4 matrix, rows X, Y, Z axes and the position (w column 0, 0, 0, 1)'},
+        )
+
+
+class NfsuMeshMarkers(ChunkBlock):
+    block_description = (
+        'Markers of a mesh (80-byte records), counted into the mesh header at load (NFSU2 speed2.exe 0x493bb0)'
+    )
+
+    CHUNK_ID = 0x00_13_40_1A
+    ALIGNMENT = 0x10
+
+    def matches_chunk(self, ctx) -> bool:
+        payload = _peek_aligned_payload(ctx)
+        return len(payload) > 0 and len(payload) % 80 == 0
+
+    class Fields(ChunkBlock.Fields):
+        markers = (records_to_chunk_end(NfsuMeshMarker(), 80), {'description': 'Markers'})
+
+
 class Chunk001340XX(DeclarativeCompoundBlock):
     block_description = (
         'Chunk with id 0x001340XX kept as raw bytes. NFSU (Speed1.exe 0x53ffd0) loads these of a mesh descriptor: '
         "0x00134017 (12 bytes, all run time slots: pointers to the next two chunks' records and their amounts), "
-        '0x00134018 (8-byte records, each starting with a hash), 0x00134019 (12-byte records: a hash and two small '
-        'numbers) - the three in car meshes only -, 0x0013401A (80-byte records, aligned to 16 bytes), 0x0013401B; '
-        'not traced further. Also 0x00134004 of NFSU2 / NFSMW (24-byte mesh locations)'
+        '0x00134018 (8-byte records: a position hash, a bit, a normal as 3 signed bytes), 0x00134019 (12-byte records: '
+        'a position hash, a bit mask, a vertex) - the three in car meshes only: NFSU2 (speed2.exe 0x489200, '
+        "0x488ff0) averages the 0x00134018 normals of a position hash whose bit is in the mask and writes the vertex's "
+        'normal, smoothing the seams between car parts -, 0x0013401B'
     )
 
     # the lowest byte of the id is `index`: picked for 0x001340XX ids but those of the other mesh chunks
@@ -1020,8 +1234,8 @@ class Chunk001340XX(DeclarativeCompoundBlock):
 
 class Chunk80134008(ChunkBlock):
     block_description = (
-        "Container chunk of the file info container, usually empty: NFSU's pack loader (Speed1.exe 0x53fef0) walks "
-        'its sub-chunks without reading them'
+        'Container chunk of the file info container, empty in every file: the pack loaders (Speed1.exe 0x53fef0, '
+        'speed2.exe 0x5bb720) walk its sub-chunks without reading them'
     )
 
     CHUNK_ID = 0x80_13_40_08
@@ -1234,6 +1448,7 @@ class NfsuMeshDescriptorChunk(NfsuSolidSpatialEditable, ChunkBlock):
                 Chunk00134012(),
                 Chunk00134013(),
                 Chunk80134100(),
+                NfsuMeshMarkers(),
                 Chunk001340XX(),
             ],
             'Child chunks, read until the payload is exhausted. Block class picked according to the chunk id',
@@ -1251,7 +1466,14 @@ class Chunk80134001(ChunkBlock):
     class Fields(ChunkBlock.Fields):
         # always 3 or 4 blocks
         sub_chunks = chunks_field(
-            [Chunk00134002(), Chunk00134003(), NfsuMeshLocations(), Chunk001340XX(), Chunk80134008()],
+            [
+                Chunk00134002(),
+                Chunk00134003(),
+                NfsuMeshLocations(),
+                Nfsu2MeshLocations(),
+                Chunk001340XX(),
+                Chunk80134008(),
+            ],
             'Child chunks (always 3 or 4), read until the payload is exhausted. Block class '
             'picked according to the chunk id',
         )
@@ -1287,8 +1509,11 @@ class NfsuBinGeometry(DeclarativeCompoundBlock):
         self.whole_file = whole_file
 
     def peek_label(self, ctx):
-        # the file of the path in the file info (`Chunk00134002` in `Chunk80134001`, after 4 values)
-        return file_label(peek_sub_chunk_text(ctx, [0x80134001, 0x00134002], 16, 56))
+        # the file of the path in the file info (`Chunk00134002` in `Chunk80134001`, after 4 values), after the group
+        # name unless that is "DEFAULT" (NFSU2 stream files: the section whose scenery the pack's meshes are of)
+        name = file_label(peek_sub_chunk_text(ctx, [0x80134001, 0x00134002], 16, 56))
+        group = peek_sub_chunk_text(ctx, [0x80134001, 0x00134002], 72, 32)
+        return f'{group} {name}' if name and group and group != 'DEFAULT' else name
 
     class Fields(DeclarativeCompoundBlock.Fields):
         header = (

@@ -38,7 +38,7 @@ of that kind into it, not into this file.
 | NFS3 / NFS4: skies, FCE car models, `carp.txt`, `fedata`, FRD tracks and their data files | `nfs3-nfs4-formats` |
 | NFS5: sky, car data files (`.sim`, `.ais`, `nfs5.car`...), CRP cars and tracks | `nfs5-formats` |
 | NFS Hot Pursuit 2 PC: sky, EAGL cars and their shaders, actors, the editing of EAGL models, car INI files | `nfs6-pc-formats` |
-| Black Box: NFSU props and scenery objects (geometry, texture packs, effects, streaming), NFSU / NFSU2 / NFSMW race paths and roads, NFS Hot Pursuit 2 PlayStation 2 (everything) | `blackbox-formats` |
+| Black Box: NFSU, NFSU2 and NFSMW props and scenery objects (geometry, texture packs, effects, streaming), NFSU / NFSU2 / NFSMW race paths and roads, NFS Hot Pursuit 2 PlayStation 2 (everything) | `blackbox-formats` |
 | SHPI / FSH images (export, import, palettes), `BNKl` sound banks, music streams and maps | `eac-images-and-audio` |
 | The GUI's 3D editors: model editor (layout, outliner, vertex / polygon editing) and track viewer (editing, camera, minimap), `nfs-three-lib`, levels of detail, vertex colours, track texture names | `track-viewer-and-3d-export` |
 

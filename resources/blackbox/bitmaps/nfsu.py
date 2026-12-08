@@ -46,7 +46,10 @@ class NfsuTexturePackHeader(ChunkBlock):
 
     class Fields(ChunkBlock.Fields):
         chunk_length = (IntegerBlock(length=4, value_validator=Eq(124)), {'usage': 'io,doc'})
-        version = (IntegerBlock(length=4), {'description': 'Texture pack version, 4 in NFSU (not checked), 5 in NFSU2'})
+        version = (
+            IntegerBlock(length=4),
+            {'description': 'Texture pack version, not checked: 4 in NFSU, 5 in NFSU2 (4 in a few car VINYLS.BIN)'},
+        )
         name = (UTF8Block(length=28), {'description': 'Texture pack name, e.g. "TRACK"'})
         file_path = (
             UTF8Block(length=64),
@@ -61,7 +64,7 @@ class NfsuTexturePackHeader(ChunkBlock):
         )
         unk = (
             ArrayBlock(child=IntegerBlock(length=4), length=2),
-            {'description': '0 in every NFSU file, no reader found', 'is_unknown': True},
+            {'description': '0 in every NFSU and NFSU2 file, no reader found', 'is_unknown': True},
         )
         loaded = (IntegerBlock(length=4), {'description': _RT + ': 1 when the pack is loaded'})
         pack = (IntegerBlock(length=4), {'description': _RT + ": the pack's object (Speed1.exe 0x5457f0)"})
@@ -88,8 +91,9 @@ class NfsuTextureHashes(ChunkBlock):
 
 class NfsuTextureInfo(DeclarativeCompoundBlock):
     block_description = (
-        'Texture info: name, size, format, location of its data and how it is drawn. NFSU uses it in place: Speed1.exe '
-        '0x40f3d0 sets the draw states from it, 0x407db0 creates the Direct3D texture'
+        'Texture info: name, size, format, location of its data and how it is drawn. NFSU, NFSU2 and NFSMW use it in '
+        'place: Speed1.exe 0x40f3d0 / speed2.exe 0x5bcc30 / speed.exe 0x6c68b0 set the draw states from it, 0x407db0 '
+        '/ 0x5ce170 / 0x6ddd90 create the Direct3D texture'
     )
     serializer = 'PackTextureSerializer'
 
@@ -109,7 +113,7 @@ class NfsuTextureInfo(DeclarativeCompoundBlock):
         class_name_hash = (
             IntegerBlock(length=4),
             {
-                'description': 'Hash of a class name of the tool, not read by NFSU: 0x001a93cf for 96 % of the textures, '
+                'description': 'Hash of a class name of the tool, not read: 0x001a93cf for 96 % of the NFSU textures, '
                 '0x1b81e7b0 for roads and sidewalks',
                 'is_unknown': True,
             },
@@ -156,8 +160,9 @@ class NfsuTextureInfo(DeclarativeCompoundBlock):
         tilable_uv = (
             IntegerBlock(length=1),
             {
-                'description': 'Repeats of the tool: bit 0 in S, bit 1 in T (every scrolling texture has it). NFSU '
-                'does not read it: its effects always wrap the texture',
+                'description': 'Repeats: bit 0 in S, bit 1 in T (every scrolling texture has it). NFSU and NFSU2 do '
+                'not read it (their effects wrap every texture); NFSMW wraps where the bit is set, else clamps '
+                '(speed.exe 0x6c68b0)',
             },
         )
         bias_level = (
@@ -167,57 +172,77 @@ class NfsuTextureInfo(DeclarativeCompoundBlock):
         rendering_order = (
             IntegerBlock(length=1),
             {
-                'description': 'Draw order 0..7: NFSU draws the triangles of its textures in buckets by this order, '
-                'then by effect (Speed1.exe 0x40f0f0, 0x40ed50)'
+                'description': 'Draw order 0..7: the games draw the triangles of its textures in buckets by this '
+                'order, then by effect (Speed1.exe 0x40f0f0, 0x40ed50; speed2.exe 0x5ceb30: bucket order x 23 + '
+                'effect; NFSMW speed.exe 0x6e0200: order 0 sorted by effect and shadow level, the others after it in '
+                'ascending order)'
             },
         )
         scroll_type = (
             IntegerBlock(length=1),
             {
-                'description': 'Texture scrolling (world effects only, option "animate textures"; Speed1.exe 0x40f3d0): '
-                '0 none, 1 smooth (offset = fraction of time x speed / 32768, time in s), 2 in steps of '
-                '`scroll_time_step` / 256 s, 3 fixed offset (-`offset_s` / 32768, -`offset_t` / 32768); the offset '
-                'is added to the texture coordinates'
+                'description': 'Texture scrolling (option "animate textures"; Speed1.exe 0x40f3d0: world effects only; '
+                'speed2.exe 0x5bcc30, 0x48b450 and speed.exe 0x6c68b0: every effect with a TEXTUREOFFSET: NFSU2 world, '
+                'skymorph, runwaylight; NFSMW world, worldreflect, worldnormalmap, sky): '
+                '0 none, 1 smooth (offset = fraction of time x speed / unit, time in s), 2 in steps of '
+                '`scroll_time_step` / 256 s, 3 fixed offset (-`offset_s` / unit, -`offset_t` / unit); the unit is '
+                '32768 in NFSU, 1024 in NFSU2 and NFSMW; the offset is added to the texture coordinates'
             },
         )
         used_flag = (IntegerBlock(length=1), {'description': _RT + ': set when a mesh uses the texture, never read'})
         apply_alpha_sorting = (
             IntegerBlock(length=1),
-            {'description': '1: drawn in a second set of buckets after all the others (0x40f0f0); no depth sort'},
+            {
+                'description': '1: drawn in a second set of buckets after all the others (NFSU 0x40f0f0); no depth sort. '
+                'NFSMW reads 2 only (by depth after the others), set at load for SFX_TRACKBARRIER textures'
+            },
         )
         alpha_usage_type = (
             IntegerBlock(length=1),
             {
-                'description': '1: alpha test, drawn where the shaded alpha is above 0xAA (D3DCMP_GREATER, Speed1.exe '
-                '0x40f3d0, 0x408b20); other values (0, 2) no alpha test'
+                'description': '1: alpha test, drawn where the shaded alpha is above 0xAA in NFSU (D3DCMP_GREATER, '
+                'Speed1.exe 0x40f3d0, 0x408b20), 0x5f in NFSU2 and NFSMW (speed2.exe 0x5bcc30, speed.exe 0x6c68b0); '
+                'other values (0, 2) no alpha test'
             },
         )
         alpha_blend_type = (
             IntegerBlock(length=1),
             {
-                'description': 'Blending (Speed1.exe 0x40f3d0): 0 none, depth written; 2 added (SRCALPHA, ONE); others '
-                'alpha blended (SRCALPHA, INVSRCALPHA). Blended textures write no depth (but with the car effect), '
-                'and meshes of the worldheadlight effect draw them with the world effect'
+                'description': 'Blending (Speed1.exe 0x40f3d0, speed2.exe 0x5bcc30, speed.exe 0x6c68b0): 0 none, depth '
+                'written; 2 added (SRCALPHA, ONE); NFSMW 3 (ZERO, INVSRCCOLOR); NFSU2 / NFSMW 5 (DESTALPHA, '
+                'INVDESTALPHA: the race maps) and 6 (DESTALPHA, ONE); others alpha blended (SRCALPHA, INVSRCALPHA). '
+                "Blended textures write no depth (but with NFSU's car effect), and meshes of the worldheadlight effect "
+                'draw them with the world effect (NFSU2: added ones with worldnofog). NFSMW culls the back faces of '
+                'opaque textures without alpha test and `flags` bit 1, and of blended car parts'
             },
         )
         flags = (
             IntegerBlock(length=1),
-            {'description': 'Not read by NFSU; 1 on 36 % of the textures', 'is_unknown': True},
+            {'description': 'NFSMW: bit 1 drawn from both sides; NFSU and NFSU2 do not read it', 'is_unknown': True},
         )
         scroll_time_step = (
             IntegerBlock(length=2, is_signed=True),
-            {'description': 'Step of `scroll_type` 2 in 1/256 s (256 in every NFSU file)'},
+            {'description': 'Step of `scroll_type` 2 in 1/256 s (256 in every NFSU file; NFSU2 also 38..76)'},
         )
         scroll_speed_s = (
             IntegerBlock(length=2, is_signed=True),
-            {'description': 'Scrolling speed in S, in 1/32768 of the texture per second'},
+            {
+                'description': 'Scrolling speed in S, in 1/32768 (NFSU) or 1/1024 (NFSU2: speed2.exe 0x78d964) of the '
+                'texture per second'
+            },
         )
         scroll_speed_t = (
             IntegerBlock(length=2, is_signed=True),
-            {'description': 'Scrolling speed in T, in 1/32768 of the texture per second'},
+            {'description': 'Scrolling speed in T, in 1/32768 (NFSU) or 1/1024 (NFSU2) of the texture per second'},
         )
-        offset_s = (IntegerBlock(length=2, is_signed=True), {'description': 'Offset of `scroll_type` 3, 1/32768'})
-        offset_t = (IntegerBlock(length=2, is_signed=True), {'description': 'Offset of `scroll_type` 3, 1/32768'})
+        offset_s = (
+            IntegerBlock(length=2, is_signed=True),
+            {'description': 'Offset of `scroll_type` 3, 1/32768 (NFSU) or 1/1024 (NFSU2)'},
+        )
+        offset_t = (
+            IntegerBlock(length=2, is_signed=True),
+            {'description': 'Offset of `scroll_type` 3, 1/32768 (NFSU) or 1/1024 (NFSU2)'},
+        )
         scale_s = (
             IntegerBlock(length=2, is_signed=True),
             {'description': 'Not read by NFSU (256)', 'is_unknown': True},
@@ -235,30 +260,44 @@ class NfsuTextureInfo(DeclarativeCompoundBlock):
         )
 
 
-class NfsuCompressedTexture(DeclarativeCompoundBlock):
-    block_description = 'Location of a compressed texture in the texture pack file'
-    serializer = 'PackTextureSerializer'
+class NfsuStreamEntry(DeclarativeCompoundBlock):
+    block_description = (
+        'NFSU2 / NFSMW location of an item a pack loads on its own (a texture of a streamed texture pack 0x33310003, a '
+        'mesh of a car GEOMETRY.BIN 0x00134004): NFSU2 reads it into a buffer of `size` bytes and decompresses a '
+        'compressed one (JDLZ, HUFF, COMP; speed2.exe 0x48d100, 0x48cf90)'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
-        name_hash = (IntegerBlock(length=4), {'description': 'Hash of the texture name'})
+        name_hash = (IntegerBlock(length=4), {'description': 'Hash of the name: the texture or mesh id'})
         offset = (
             IntegerBlock(length=4),
             {
-                'description': 'Offset of the compressed texture in the file (absolute: the first one is the start '
-                'of texture data chunk payload)'
+                'description': 'Offset of the stored item in the file (absolute: the first one is the start of the '
+                'data chunk payload; a mesh: from the start of its pack)'
             },
         )
-        compressed_size = (IntegerBlock(length=4), {'description': 'Size of the compressed texture'})
-        size = (IntegerBlock(length=4), {'description': 'Size of the uncompressed texture'})
-        flags = (IntegerBlock(length=4), {'is_unknown': True})
-        unk = (IntegerBlock(length=4), {'is_unknown': True})
+        compressed_size = (IntegerBlock(length=4), {'description': 'Size of the stored item'})
+        size = (IntegerBlock(length=4), {'description': 'Size of the uncompressed item'})
+        unused = (IntegerBlock(length=1), {'description': '0 in every file, not read'})
+        flags = (
+            IntegerBlock(length=1),
+            {'description': '1: compressed; run time bits 0x10 loading, 0x20 unloading'},
+        )
+        references = (IntegerBlock(length=2), {'description': _RT + ': reference count'})
+        data = (IntegerBlock(length=4), {'description': _RT + ': the loaded item'})
+
+
+class NfsuCompressedTexture(NfsuStreamEntry):
+    block_description = 'Location of a compressed texture in the texture pack file (`NfsuStreamEntry`)'
+    serializer = 'PackTextureSerializer'
 
 
 class NfsuCompressedTextures(ChunkBlock):
     block_description = (
         'NFSU2 compressed texture pack: locations of textures, one per texture. Every '
-        'texture is compressed separately (JDLZ or HUFF) and holds its image data, followed by its texture info '
-        '(124 bytes) and pixel format (32 bytes). Such a pack has no texture infos and formats chunks'
+        'texture is compressed separately (JDLZ or HUFF) and holds its image data and palette, followed by its texture '
+        'info (124 bytes, at size - 0x9c) and pixel format (32 bytes, at size - 0x20; speed2.exe 0x494c10). Such a '
+        'pack has no texture infos and formats chunks'
     )
 
     CHUNK_ID = 0x33310003

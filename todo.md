@@ -7,7 +7,9 @@ Open a sample of a game: `./test.sh <game> <prop|car|track>` (e.g. `./test.sh nf
 (`run.py --dev`, starting the Angular dev server if it isn't running), so frontend edits show without a build.
 `./test.sh` lists the samples, `./test.sh stop` stops the dev server. `todo.md` and `test.sh` are temporary files of this
 task. Some samples open on a container and the model is an item inside it: TNFS `.FAM` / `.CFM`, NFS3 / NFS4 / NFS HP2
-`car.viv`, compressed NFS5 `.crp` and NFSU `.lzc`, the NFSMW prop bundle `InGameA.bun`.
+`car.viv`, compressed NFS5 `.crp` and NFSU `.lzc`. The Black Box prop samples are files of a map (the NFS HP2 PS2 track
+bundle `TRACKB11.LZC`, the NFSU / NFSU2 / NFSMW stream files `STREAML*.BUN`): they open on their first mesh pack and its
+first prop (the PS2 one in the chunk list under the track viewer), not on the global bundles' `DEBUG_*` meshes.
 
 Shared pieces the components build on (`frontend/src/app/components/editor/`):
 `common/model-editor` (`Editor3dShellComponent`: the layout of every 3D editor; `ModelEditorComponent`: a model in it,
@@ -51,15 +53,27 @@ How to work on an item:
 - [ ] `Nfs6Ps2MeshBlockUiComponent` (`blackbox/nfs6-ps2-mesh.block-ui`)
   - [x] NFS HP2 PS2: the meshes of `ZZDATA/GLOBAL/INGAMEB.BUN` (race props, drivers; the bundle and its mesh packs open
     as lists of their chunks, named before they are opened, a mesh in the model editor with the game's shading and the
-    texture packs it needs as linked files) — `./test.sh nfs6_ps2 prop`. Edit modes on `VertexRecordSpatialEditable`
+    texture packs it needs as linked files) and of the track bundles' `eLabScenery*` packs — `./test.sh nfs6_ps2 prop`
+    (`TRACKB11.LZC`: FIRETRUCK_00, TRACK_HELICOPTER, signs...). Edit modes on `VertexRecordSpatialEditable`
     (shared with the EAGL models): `BytesAt` changes of the VIF data, the bounding boxes moved with the vertices
 - [ ] `NfsuBinGeometryBlockUiComponent` (`blackbox/nfsu-bin-geometry.block-ui`)
-  - [x] NFSU: `Global/INGAMEB.BUN` and the stream files `Tracks/STREAML1R*.BUN` — `./test.sh nfsu prop`. Not this
+  - [x] NFSU: `Global/INGAMEB.BUN` and the stream files `Tracks/STREAML1R*.BUN` — `./test.sh nfsu prop`
+    (`STREAML1RA.BUN`, the city; its first prop is a start / finish line). The props of `STREAML1RB.BUN` show
+    untextured: their textures are in the race streams `STREAML1RB_<race>.BUN`, which no linked file offers. Not this
     component: the bundles and their geometry packs open as lists (`ChunkBundleBlockUiComponent`, stream sections named
     Z17...), a mesh in `NfsuSolidBlockUiComponent` with the game's effects (`NfsuMeshController`), edit modes on
     `VertexRecordSpatialEditable`. Fields filled from Speed1.exe (nfs-web `decomp/nfsu`)
-  - [ ] NFSU2: geometry pack `GLOBAL/InGameCommon.bun` — `./test.sh nfsu2 prop`
-  - [ ] NFSMW: geometry chunk of the chunk bundle `GLOBAL/InGameA.bun` — `./test.sh nfsmw prop`
+  - [x] NFSU2: geometry packs of the stream files `TRACKS/STREAML4R*.BUN` and `GLOBAL/InGameCommon.bun` —
+    `./test.sh nfsu2 prop` (`STREAML4RH.BUN`: a traffic cone; `STREAML4RB.BUN`: the airport's runway lights, blinking,
+    and alpha-tested trees). Fields filled from speed2.exe (nfs-web `decomp/nfsu2`), its compiled effects ported into
+    `NfsuMeshController` (`model.json` `game`), the packs named by the section whose scenery they serve. Not decoded:
+    the stream files' lights, flares, sound triggers, topology, smackables and effects (listed as undecoded chunks)
+  - [x] NFSMW: geometry packs of the stream file `TRACKS/STREAML2RA.BUN` (the location's prop libraries: walls, objects,
+    trees, signs, lights, buildings) and `GLOBAL/InGameA.bun` — `./test.sh nfsmw prop` (a normal-mapped concrete
+    barrier; `Organics`: bushes, `College_Trees`: alpha-tested trees, `Objects_PART0`: a toll booth with glossy
+    windows). Fields filled from speed.exe (nfs-web `decomp/nfsmw`), its effects ported into `NfsuMeshController` (lit
+    by the sunny time of day and the viewer sky's sun direction, normal and specular maps, culling). Not decoded: the
+    stream file's smackables, camera ground, collision, emitters and sound triggers
 
 ## Cars
 

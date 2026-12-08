@@ -1,6 +1,6 @@
 ---
 name: blackbox-formats
-description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground props and scenery objects (geometry packs of `INGAMEB.BUN` and the stream files `STREAML1R*.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
+description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground, NFS Underground 2 and NFS Most Wanted props and scenery objects (geometry packs of `INGAMEB.BUN`, `InGameCommon.bun`, `InGameA.bun` and the stream files `STREAML1R*.BUN` / `STREAML4R*.BUN` / `STREAML2RA.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
 ---
 
 # Black Box games: NFSU, NFSU2, NFSMW roads, NFS Hot Pursuit 2 PlayStation 2
@@ -54,6 +54,55 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   its records and the sides of the bounding boxes of the mesh header and of its materials (the extent + 0.01,
   `moved_bounding_boxes`); normals of the 36 / 60-byte vertices; `NfsuPolygonPropertiesComponent`: the material,
   texture, effect, light material and flags of the selected triangles, the UVs of one in texels.
+
+## NFS Underground 2 props and scenery objects (`GLOBAL/InGameCommon.bun`, `TRACKS/STREAML4R*.BUN`, speed2.exe)
+
+- The same blocks and editor as NFSU's (above), field meanings for NFSU2 from `speed2.exe` (nfs-web
+  `decomp/nfsu2/speed2.exe.gzf`: NFSU's names; work files, probes, ops and the effect disassembler `fxdis.py` in
+  `decomp/nfsu2/port-work/`). The meshes have header version 0x16 (`NfsuMesh.game` "nfsu2"): its
+  bounding box volume and triangle density (`nfsu2_volume_density`, the scenery's level of detail), the materials'
+  bone palettes (`NfsuMeshMaterial.bone_palette`, worldbone), markers 0x13401A (`NfsuMeshMarkers`), car mesh
+  locations 0x00134004 (`Nfsu2MeshLocations`, the record of the streamed texture packs: `NfsuStreamEntry`).
+- Sections (`Nfsu2StreamingSection` of the location bundle `L4R<x>.BUN`): X geometry, Y textures (most textures of a
+  stream file are in its own packs; the rest in the linked `GLOBAL/InGameCommon.bun`, `GLOBAL/GLOBALB.BUN`,
+  `TRACKS/LOC<n>DYNTEX.BIN`), Z0, drivable sections (number % 100 in 20..39: terrain, the props scenery of number -
+  20, topology 0x80034130, lights 0x80135000, flares 0x80135100, sound triggers 0x80036000, smackables 0x34027 and
+  effects 0x35020, not decoded), more props (1..19), extras and panoramas (40..99). A section ends with its sceneries
+  (`Nfsu2Scenery`: header, instances, definitions, cull tree `Nfsu2SceneryTree`, override hookups, preculler bit grids);
+  its packs keep their own labels, the group name of their header (the section whose scenery they serve) before the
+  file name. The location bundle has the scenery overrides 0x34107 (`Nfsu2SceneryOverrides`) and groups 0x34108
+  (`Nfsu2SceneryGroups`: race barriers, smackables), the streamer barriers 0x34112.
+- Drawing: compiled D3DX effects in the exe's resources (`IDI_*_FX`, `g_effect_table` 0x7ff7d0), the mesh flags pick
+  world / worldreflect / worldbone / car as in NFSU; per draw the exe remaps them by the game's state (headlights,
+  reflections, depth of field: not exported) and the runway light textures to "runwaylight" (`nfsu_object_effect`:
+  world with the texture's U clamped). world: texel x vertex colour x 2, alpha texel x vertex alpha (not doubled);
+  alpha test above 0x5f; `alpha_blend_type` 5 / 6 blend with the destination alpha (exported as "alpha" / "additive"); scrolling in
+  1/1024 per second (`nfsu_texture_scroll(..., nfsu2=True)`), for world and runwaylight. "model.json" `game` "nfsu2"
+  gives `NfsuMeshController` these rules (`nfsuGameRules`).
+
+## NFS Most Wanted props and scenery objects (`GLOBAL/InGameA.bun`, `TRACKS/STREAML2RA.BUN`, speed.exe)
+
+- The NFSU blocks with NFSMW's own mesh blocks (`NfsmwMeshHeaderChunk`, `NfsmwMeshChunk`, `NfsmwMeshMaterial`,
+  `NfsmwVertex60` / `NfsmwVertex44`); field meanings from `speed.exe` (nfs-web `decomp/nfsmw/speed.exe.gzf`, work files
+  in `decomp/nfsmw/port-work/`). A material picks its effect (`effect`, `NFSMW_EFFECTS` = the exe's effect table) and
+  texture slots (diffuse, normal map, height (unused), specular map, opacity (unused)); one vertex buffer per run of an
+  effect. `NfsuMesh.game` "nfsmw", `materials`, `texture_ids`, normals.
+- Scenery (`NfsmwScenery`): NFSU2's cull tree, override hookups and preculler as 0x34105 / 0x34106 / 0x34107
+  (`NfsmwSceneryTree`...), 4 mesh slots (0 full detail, 1 fallback, 2 lower detail, 3 reflections), instance flags
+  `NFSMW_INSTANCE_FLAGS` (uint32: shadow casters, world detail, race barrier flips). Location bundle: overrides 0x34108
+  (`NfsmwSceneryOverrides`, 6 bytes), groups 0x34109 (`NfsmwSceneryGroups`), hierarchies 0x8003410B (the parts of
+  smackables). Sections (`NfsmwStreamingSection`): X geometry, Y textures, V shared props, drivable sections number %
+  100 in 40..79. The stream file's smackables 0x34027, camera ground 0x34159, collision 0x3b801, emitters 0x3bc00 and
+  sound triggers 0x80036000 are not decoded; it has no lights.
+- Drawing (`nfsu_object_effect`: `NFSMW_CONTROLLER_EFFECTS`; `nfsu_texture_shading`): lit per vertex by the sun object
+  (ambient x vertex colour + sun x N.L, the "sunny" time of day lighting of `GLOBAL/attributes.bin`, light materials
+  only for cars and characters), worldnormalmap / worldreflect per pixel by the material's normal and specular maps
+  (`nfsmw_material_maps`, written to "textures/"; the stored tangents are dP/du, the bitangent dP/dv: the viewer
+  builds the frame from screen derivatives), glossy windows, billboards (trees), the sky. Alpha test above 0x5f, blend
+  3 (ZERO, INVSRCCOLOR), back faces culled for opaque textures without alpha test and `flags` bit 1 (`cull`; the
+  stored winding is counter-clockwise about the normals), `tilable_uv` clamps (`clamp`), scrolling in 1/1024 per second.
+  `NfsuMeshController` ports it (`NFSMW_SUNNY_LIGHTING`; the GUI lights it from the viewer sky's sun direction).
+  Textures: the stream file's own packs, else `GLOBAL/InGameA.bun` and `GLOBAL/GLOBALB.BUN` (`NFSU_INGAME_BUNDLES`).
 
 ## NFS Underground race paths (`TRACKS/TRACKBnnnn.lzc`, `resources/blackbox/maps/nfsu.py`)
 

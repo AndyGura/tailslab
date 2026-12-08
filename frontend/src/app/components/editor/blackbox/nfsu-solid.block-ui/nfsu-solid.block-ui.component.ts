@@ -13,12 +13,15 @@ import { GuiComponent } from '../../gui.component';
 import { ModelEditorComponent } from '../../common/model-editor/model-editor.component';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
 import { NfsuMeshController, NfsuModelInfo } from '../../../../../nfs-three-lib/nfsu-mesh-controller';
+import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
+import { VIEWER_SKY } from '../../common/model-editor/viewer-sky';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { NfsuPolygonPropertiesComponent } from './nfsu-polygon-properties/nfsu-polygon-properties.component';
 
-// NFS Underground mesh descriptor ("solid": a chunk of a geometry pack, listed by `ChunkBundleBlockUiComponent`: the
-// props of GLOBAL/INGAMEB.BUN, the scenery objects of the stream files' sections) in the model editor, drawn with the
-// game's effects (`NfsuMeshController` with the export's "model.json"), textured from the texture packs of its bundle
+// NFS Underground / NFSU2 / NFSMW mesh descriptor ("solid": a chunk of a geometry pack, listed by
+// `ChunkBundleBlockUiComponent`: the props of the in-game bundles, the scenery objects of the stream files' sections) in
+// the model editor, drawn with the game's effects (`NfsuMeshController` with the export's "model.json"; NFSMW's sun
+// from the viewer's sky), textured from the texture packs of its bundle
 // and the linked ones; its vertices, triangles and normals edited (`NfsuSolidSpatialEditable`), the triangles'
 // materials and texture coordinates in `NfsuPolygonPropertiesComponent`
 @Component({
@@ -63,8 +66,11 @@ export class NfsuSolidBlockUiComponent extends GuiComponent implements OnChanges
       const info: NfsuModelInfo = await (await fetch(`${infoPath}?v=${Date.now()}`)).json();
       this.textureNames = info.texture_names ?? {};
       const baseUrl = infoPath.substring(0, infoPath.lastIndexOf('/') + 1);
-      // OBJLoader reads the vertex colours as sRGB
-      this.meshController = new NfsuMeshController(obj, info, baseUrl, { srgbVertexColors: true });
+      // OBJLoader reads the vertex colours as sRGB; NFSMW's sun lights from the viewer sky's sun
+      this.meshController = new NfsuMeshController(obj, info, baseUrl, {
+        srgbVertexColors: true,
+        sunDirection: proceduralSkySun(VIEWER_SKY).direction,
+      });
     } catch (err) {
       console.error(err);
     }

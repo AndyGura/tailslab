@@ -42,16 +42,16 @@ nfs5     track games/nfs5/GameData/Track/monaco5.crp
 nfs6     prop  games/nfs6/actors/Tr00/Model1/model.o
 nfs6     car   games/nfs6/Cars/911t/car.viv
 nfs6     track games/nfs6/tracks/Parkland/level00/aipaths.dat
-nfs6_ps2 prop  games/nfs6_ps2/ZZDATA/GLOBAL/INGAMEB.BUN
+nfs6_ps2 prop  games/nfs6_ps2/ZZDATA/TRACKS/TRACKB11.LZC
 nfs6_ps2 car   games/nfs6_ps2/ZZDATA/CARS/911TURBO/GEOMETRY.BIN
 nfs6_ps2 track games/nfs6_ps2/ZZDATA/TRACKS/TRACKB24.BUN
-nfsu     prop  games/nfsu/Global/INGAMEB.BUN
+nfsu     prop  games/nfsu/Tracks/STREAML1RA.BUN
 nfsu     car   games/nfsu/Cars/350Z/GEOMETRY.BIN
 nfsu     track games/nfsu/Tracks/TRACKB1210.lzc
-nfsu2    prop  games/nfsu2/GLOBAL/InGameCommon.bun
+nfsu2    prop  games/nfsu2/TRACKS/STREAML4RH.BUN
 nfsu2    car   games/nfsu2/CARS/SKYLINE/GEOMETRY.BIN
 nfsu2    track games/nfsu2/TRACKS/L4RA.BUN
-nfsmw    prop  games/nfsmw/GLOBAL/InGameA.bun
+nfsmw    prop  games/nfsmw/TRACKS/STREAML2RA.BUN
 nfsmw    car   games/nfsmw/CARS/BMWM3GTRE46/GEOMETRY.BIN
 nfsmw    track games/nfsmw/TRACKS/L2RA.BUN
 "
