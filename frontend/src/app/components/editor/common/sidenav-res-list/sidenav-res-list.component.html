@@ -1,11 +1,17 @@
-<app-entry-list
-  class="entries"
-  [items]="rows"
-  [selectedKey]="selectedValue"
-  maxHeight="calc(100vh - 148px)"
-  (select)="selectedValue = $event"></app-entry-list>
+<app-list-panel>
+  <div class="list-label">
+    {{ label }} · {{ rows.length }}
+    <app-list-hide-button></app-list-hide-button>
+  </div>
+  <app-entry-list
+    class="entries"
+    [items]="rows"
+    [selectedKey]="selectedValue"
+    maxHeight="calc(100vh - 188px)"
+    (select)="selectedValue = $event"></app-entry-list>
+</app-list-panel>
 @if (selectedValue) {
-  <mat-card>
+  <app-detail-pane>
     <app-editor [resourceOrError]="resources[selectedValue]"></app-editor>
-  </mat-card>
+  </app-detail-pane>
 }

@@ -1,4 +1,4 @@
-<div class="entries-panel">
+<app-list-panel>
   <div class="pack-header">
     <span class="key-label" [title]="resourceSchema?.block_description || ''">{{ title }}</span>
     <div class="flex-spacer"></div>
@@ -8,6 +8,7 @@
         [resource]="{ id: resourceId!, name: resourceName!, data: resourceData, schema: resourceSchema }"
         size="small"></app-block-actions>
     }
+    <app-list-hide-button></app-list-hide-button>
   </div>
   <div class="list-label">Textures · {{ textures.length }}</div>
   <app-entry-list
@@ -15,8 +16,8 @@
     [items]="rows"
     [selectedKey]="selected?.path"
     (select)="selectPath($event)"></app-entry-list>
-</div>
-<mat-card>
+</app-list-panel>
+<app-detail-pane>
   @if (error) {
     <p class="block-description">{{ error }}</p>
   } @else if (texture) {
@@ -36,4 +37,4 @@
   } @else {
     <p class="block-description">No textures</p>
   }
-</mat-card>
+</app-detail-pane>

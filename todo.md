@@ -72,13 +72,14 @@ How to work on an item:
     trees, signs, lights, buildings) and `GLOBAL/InGameA.bun` — `./test.sh nfsmw prop` (a normal-mapped concrete
     barrier; `Organics`: bushes, `College_Trees`: alpha-tested trees, `Objects_PART0`: a toll booth with glossy
     windows). Fields filled from speed.exe (nfs-web `decomp/nfsmw`), its effects ported into `NfsuMeshController` (lit
-    by the sunny time of day and the viewer sky's sun direction, normal and specular maps, culling). Not decoded: the
+    by the sunny time of day and the viewer sky's sun direction, normal and specular maps, culling), edit modes over all
+    its vertex buffers (`_NfsuSolidLayout.record_paths`). Not decoded: the
     stream file's smackables, camera ground, collision, emitters and sound triggers
 
 ## Cars
 
 - [ ] `OripGeometryBlockUiComponent` (`eac/orip-geometry.block-ui`)
-  - [ ] TNFS PC: ORIP of a `SIMDATA/CARFAMS/*.CFM` — `./test.sh tnfs car`
+  - [x] TNFS PC: ORIP of a `SIMDATA/CARFAMS/*.CFM` — `./test.sh tnfs car`
   - [ ] TNFS PlayStation: ORIX of a `.VSM` / `.WSM` — `./test.sh tnfs_psx car`
   - [ ] Over Drivin' Skyline Memorial: ORIX of a `.VSM` — `./test.sh skyline car`
   - [ ] Over Drivin' GT-R (Saturn): `MODELS/<car>/high.orix` — `./test.sh saturn car`

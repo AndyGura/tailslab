@@ -1,19 +1,24 @@
 import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
 import { Resource, ResourceError } from '../../types';
 import { fileFormatIcon } from '../../../../utils/file-format-icon';
-import { MatCard } from '@angular/material/card';
 import { EditorComponent } from '../../editor.component';
 import { EntryListComponent, EntryListItem } from '../entry-list/entry-list.component';
+import { ListHideButtonComponent, ListPanelComponent } from '../list-panel/list-panel.component';
+import { DetailPaneComponent } from '../detail-pane/detail-pane.component';
 
 // Resources by name (a sound bank's sounds) in `EntryListComponent`, the selected one in its editor next to it
+// (`ListPanelComponent`, `DetailPaneComponent`)
 @Component({
   selector: 'app-sidenav-res-list',
   templateUrl: './sidenav-res-list.component.html',
   styleUrls: ['./sidenav-res-list.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [EntryListComponent, MatCard, EditorComponent],
+  imports: [EntryListComponent, ListPanelComponent, ListHideButtonComponent, DetailPaneComponent, EditorComponent],
 })
 export class SidenavResListComponent {
+  // what the resources are, the list's title
+  @Input() label = 'Resources';
+
   _resources: { [key: string]: Resource | ResourceError } = {};
   get resources(): { [key: string]: Resource | ResourceError } {
     return this._resources;

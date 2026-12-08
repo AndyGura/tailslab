@@ -411,6 +411,12 @@ def _in_nfsmw_mesh_container(ctx) -> bool:
     return bool(items) and isinstance(items[0]['data'], dict) and 'vertex_buffers_amount' in items[0]['data']
 
 
+def nfsmw_material_effect(material: dict) -> str:
+    """The name of the effect speed.exe draws an NFSMW material with (`NFSMW_EFFECTS`), its number when unknown"""
+    effect = material['effect']
+    return NFSMW_EFFECTS[effect] if 0 <= effect < len(NFSMW_EFFECTS) else str(effect)
+
+
 def nfsmw_vertex_buffer_materials(materials: list) -> List[List[int]]:
     """Indexes of materials per vertex buffer: a new buffer starts at every change of effect"""
     groups = []
@@ -1260,22 +1266,23 @@ def nfsu_mesh_header_name(header: bytes) -> Optional[str]:
 
 
 class _NfsuSolidLayout(VertexRecordLayout):
-    """The vertices and triangles of an NFSU / NFSU2 mesh descriptor as the model editor edits them
-    (`NfsuSolidSpatialEditable`): its vertex records (the vertices chunk), its triangles (the faces chunk, the export's
-    corner order), the paths of its chunks and the material of each triangle"""
+    """The vertices and triangles of an NFSU / NFSU2 / NFSMW mesh descriptor as the model editor edits them
+    (`NfsuSolidSpatialEditable`), as the export numbers them (`nfsu_geometry_meshes`): its vertex records (NFSU / NFSU2:
+    the vertices chunk; NFSMW: its vertex buffers one after the other, a buffer per run of materials of one effect,
+    `record_paths`), its triangles (NFSU / NFSU2: the faces chunk; NFSMW: the ranges of its materials in order, each
+    shifted to the first record of its buffer; the export's corner order), the paths of its chunks and the material of
+    each triangle"""
 
     def __init__(self, data: dict):
         import numpy as np
 
+        def indexes_of(chunks: list, chunk_id: int) -> List[int]:
+            return [
+                i for i, x in enumerate(chunks) if isinstance(x['data'], dict) and x['data'].get('chunk_id') == chunk_id
+            ]
+
         def index_of(chunks: list, chunk_id: int) -> Optional[int]:
-            return next(
-                (
-                    i
-                    for i, x in enumerate(chunks)
-                    if isinstance(x['data'], dict) and x['data'].get('chunk_id') == chunk_id
-                ),
-                None,
-            )
+            return next(iter(indexes_of(chunks, chunk_id)), None)
 
         sub_chunks = data['sub_chunks']
         header, textures, lights, container = (
@@ -1284,34 +1291,55 @@ class _NfsuSolidLayout(VertexRecordLayout):
         self.header_path = f'sub_chunks/{header}/data' if header is not None else None
         self.textures = [x['value'] for x in sub_chunks[textures]['data']['items']] if textures is not None else []
         self.light_materials = [x['value'] for x in sub_chunks[lights]['data']['items']] if lights is not None else []
-        self.vertices_path = self.materials_path = None
+        self.record_paths: List[str] = []
+        self.materials_path = None
         self.materials: List[dict] = []
         self.triangle_materials: List[int] = []
         self.flags = 0
-        positions, normals, triangles = [], None, []
+        self.nfsmw = False
+        records, triangles = [], []
         inner = sub_chunks[container]['data']['sub_chunks'] if container is not None else []
-        mesh, vertices, materials, faces = (
-            index_of(inner, x) for x in (0x00134900, 0x00134B01, 0x00134B02, 0x00134B03)
-        )
-        records = inner[vertices]['data']['vertices']['data'] if vertices is not None else None
-        # NFSMW meshes (materials with effects, several vertex buffers) are not edited
-        if isinstance(records, list) and faces is not None and mesh is not None:
-            self.vertices_path = f'sub_chunks/{container}/data/sub_chunks/{vertices}/data/vertices/data'
+        mesh, materials, faces = (index_of(inner, x) for x in (0x00134900, 0x00134B02, 0x00134B03))
+        buffers = [(k, inner[k]['data']['vertices']['data']) for k in indexes_of(inner, 0x00134B01)]
+        if mesh is not None and faces is not None and buffers and all(isinstance(b, list) for _, b in buffers):
             self.flags = inner[mesh]['data']['flags']
-            positions = [(v['position']['x'], v['position']['y'], v['position']['z']) for v in records]
-            if records and 'normal' in records[0]:
-                normals = [(v['normal']['x'], v['normal']['y'], v['normal']['z']) for v in records]
-            triangles = [tuple(t) for t in inner[faces]['data']['faces'] if all(i < len(records) for i in t)]
+            face_list = inner[faces]['data']['faces']
             if materials is not None:
                 self.materials_path = f'sub_chunks/{container}/data/sub_chunks/{materials}/data/materials'
                 self.materials = inner[materials]['data']['materials']
-            ranges = [
-                (m['indices_offset'] // 3, (m['indices_offset'] + m['indices_amount']) // 3) for m in self.materials
-            ]
-            self.triangle_materials = [
-                next((k for k, (start, end) in enumerate(ranges) if start <= t < end), -1)
-                for t in range(len(triangles))
-            ]
+            self.nfsmw = bool(self.materials) and 'effect' in self.materials[0]
+            groups = nfsmw_vertex_buffer_materials(self.materials) if self.nfsmw else [[]]
+            if len(groups) == len(buffers):
+                buffer_of = {k: b for b, group in enumerate(groups) for k in group}
+                firsts = []
+                for k, vertices in buffers:
+                    firsts.append(len(records))
+                    path = f'sub_chunks/{container}/data/sub_chunks/{k}/data/vertices/data'
+                    self.record_paths.extend(f'{path}/{i}' for i in range(len(vertices)))
+                    records.extend(vertices)
+                if self.nfsmw:
+                    start = 0
+                    for k, material in enumerate(self.materials):
+                        end = start + material['indices_amount'] // 3
+                        first = firsts[buffer_of[k]]
+                        for t in face_list[start:end]:
+                            triangles.append(tuple(first + i for i in t))
+                            self.triangle_materials.append(k)
+                        start = end
+                else:
+                    triangles = [tuple(t) for t in face_list if all(i < len(records) for i in t)]
+                    ranges = [
+                        (m['indices_offset'] // 3, (m['indices_offset'] + m['indices_amount']) // 3)
+                        for m in self.materials
+                    ]
+                    self.triangle_materials = [
+                        next((k for k, (start, end) in enumerate(ranges) if start <= t < end), -1)
+                        for t in range(len(triangles))
+                    ]
+        positions = [(v['position']['x'], v['position']['y'], v['position']['z']) for v in records]
+        normals = None
+        if records and all('normal' in v for v in records):
+            normals = [(v['normal']['x'], v['normal']['y'], v['normal']['z']) for v in records]
         super().__init__([(positions, normals, triangles)])
         self.positions = np.array(positions, dtype=np.float64).reshape(-1, 3)
         # per material, the records of its triangles
@@ -1325,19 +1353,20 @@ class _NfsuSolidLayout(VertexRecordLayout):
 
 
 class NfsuSolidSpatialEditable(VertexRecordSpatialEditable):
-    """Vertex, triangle and normal edits of an NFSU / NFSU2 mesh descriptor (`NfsuMeshDescriptorChunk`, the model
-    editor): a vertex is a place of the mesh (`_NfsuSolidLayout`, `VertexRecordSpatialEditable`); a move writes the
-    positions of its records and the bounding boxes of the mesh header and of the materials it is in (their vertices'
-    extent + 0.01: a side moves with the extent); the normals are those of the 36-byte (car effect) and 60-byte
-    (worldbone) vertices, the 24-byte ones of the world effects have none; a triangle's corners have their records'
-    texture coordinates. Export space: the mesh's own coordinates (`NfsuSolidSerializer`); one mesh, the handles have no
-    part"""
+    """Vertex, triangle and normal edits of an NFSU / NFSU2 / NFSMW mesh descriptor (`NfsuMeshDescriptorChunk`, the
+    model editor): a vertex is a place of the mesh (`_NfsuSolidLayout`, `VertexRecordSpatialEditable`; NFSMW: of all
+    its vertex buffers); a move writes the positions of its records and the bounding boxes of the mesh header and of
+    the materials it is in (their vertices' extent + 0.01: a side moves with the extent); the normals are those of the
+    vertices that have one (NFSU / NFSU2: 36-byte car effect and 60-byte worldbone vertices; NFSMW: 44 and 60 bytes;
+    the tangents of NFSMW's 60-byte vertices stay as read), the 24-byte ones of the world effects have none; a
+    triangle's corners have their records' texture coordinates, its effect is the mesh's (NFSMW: its material's).
+    Export space: the mesh's own coordinates (`NfsuSolidSerializer`); one mesh, the handles have no part"""
 
     def record_layout(self, read_data) -> _NfsuSolidLayout:
         return _NfsuSolidLayout(read_data)
 
     def _record(self, read_data, record: int) -> dict:
-        return data_at_path(read_data, f'{self._layout(read_data).vertices_path}/{record}')
+        return data_at_path(read_data, self._layout(read_data).record_paths[record])
 
     def record_position(self, read_data, mesh: int, record: int) -> List[float]:
         p = self._record(read_data, record)['position']
@@ -1350,7 +1379,7 @@ class NfsuSolidSpatialEditable(VertexRecordSpatialEditable):
     def record_position_values(self, read_data, mesh: int, records: List[int], position: List[float]) -> Dict[str, Any]:
         layout = self._layout(read_data)
         value = {axis: float32(c) for axis, c in zip('xyz', position)}
-        values = {f'{layout.vertices_path}/{r}/position': value for r in records}
+        values = {f'{layout.record_paths[r]}/position': value for r in records}
         before = layout.positions.copy()
         for r in range(len(before)):
             before[r] = self.record_position(read_data, 0, r)
@@ -1369,7 +1398,7 @@ class NfsuSolidSpatialEditable(VertexRecordSpatialEditable):
         if self.record_normal(read_data, mesh, records[0]) is None:
             return {}
         value = {axis: float32(c) for axis, c in zip('xyz', normal)}
-        return {f'{layout.vertices_path}/{r}/normal': value for r in records}
+        return {f'{layout.record_paths[r]}/normal': value for r in records}
 
     def mesh_vertex_part(self, read_data, index: int) -> Optional[str]:
         return None
@@ -1379,7 +1408,7 @@ class NfsuSolidSpatialEditable(VertexRecordSpatialEditable):
 
     def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
         layout = self._layout(read_data)
-        return f'{layout.vertices_path}/{layout.records(index)[0]}'
+        return layout.record_paths[layout.records(index)[0]]
 
     def mesh_vertex_label(self, read_data, index: int) -> str:
         records = self._layout(read_data).records(index)
@@ -1398,7 +1427,7 @@ class NfsuSolidSpatialEditable(VertexRecordSpatialEditable):
             vertex = self._record(read_data, r)
             uvs.append(
                 {
-                    'path': f'{layout.vertices_path}/{r}',
+                    'path': layout.record_paths[r],
                     'u': vertex['u'],
                     'v': vertex['v'],
                     'shared': layout.record_users[0][r] > 1,
@@ -1422,7 +1451,7 @@ class NfsuSolidSpatialEditable(VertexRecordSpatialEditable):
             if light_index < len(layout.light_materials)
             else None,
             'flags': material['flags'],
-            'effect': nfsu_mesh_effect(layout.flags),
+            'effect': nfsmw_material_effect(material) if layout.nfsmw else nfsu_mesh_effect(layout.flags),
         }
 
 

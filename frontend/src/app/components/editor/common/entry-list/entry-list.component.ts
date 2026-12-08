@@ -2,9 +2,11 @@ import {
   AfterViewInit,
   booleanAttribute,
   ChangeDetectionStrategy,
+  ChangeDetectorRef,
   Component,
   ElementRef,
   EventEmitter,
+  inject,
   Input,
   OnChanges,
   OnDestroy,
@@ -13,6 +15,7 @@ import {
   ViewChild,
 } from '@angular/core';
 import { CdkFixedSizeVirtualScroll, CdkVirtualForOf, CdkVirtualScrollViewport } from '@angular/cdk/scrolling';
+import { NgTemplateOutlet } from '@angular/common';
 import { MatIcon } from '@angular/material/icon';
 import { MatIconButton } from '@angular/material/button';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -52,6 +55,24 @@ export type EntryListAction = {
 
 export type EntryListActionEvent = { action: string; key: unknown };
 
+// how many rows are laid out to measure the list's width
+const MEASURED_ROWS = 30;
+
+// the items with the longest texts: the widest ones, but for the letters' widths (`MEASURED_ROWS` of them make up for
+// that); smaller texts count less
+export function longestItems(items: EntryListItem[], count: number): EntryListItem[] {
+  if (items.length <= count) {
+    return items;
+  }
+  const length = (x: EntryListItem) =>
+    Math.max(x.label.length + 0.7 * (x.detail?.length || 0), 0.7 * (x.sub?.length || 0)) + 0.7 * (x.badge?.length || 0);
+  return items
+    .map(item => ({ item, length: length(item) }))
+    .sort((a, b) => b.length - a.length)
+    .slice(0, count)
+    .map(x => x.item);
+}
+
 /**
  * The list of a container's entries next to the selected one's editor: an archive's items (`ArchiveBlockUiComponent`:
  * WWWW, SHPI, BIGF, C0FB, a chunk bundle's chunks), a texture pack's textures, a sound bank's sounds, a database's
@@ -59,7 +80,8 @@ export type EntryListActionEvent = { action: string; key: unknown };
  * pixels): an NFSMW stream file's 4735 chunks scroll as fast as a car's 4 parts. The items are made once by the parent
  * (labels, icons: no method calls per row and check). Up / down, page up / down, home / end move the selection over
  * the selectable rows, the selected row is scrolled into view. `maxHeight`: none, the list fills its parent's height;
- * else it is as high as its rows, up to this CSS length
+ * else it is as high as its rows, up to this CSS length. Its width fits its names (`contentWidth`: its rows with the
+ * longest texts laid out out of view), for a `ListPanelComponent` as wide as its content
  */
 @Component({
   selector: 'app-entry-list',
@@ -67,7 +89,15 @@ export type EntryListActionEvent = { action: string; key: unknown };
   styleUrls: ['./entry-list.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[class.dense]': 'dense' },
-  imports: [CdkVirtualScrollViewport, CdkFixedSizeVirtualScroll, CdkVirtualForOf, MatIcon, MatIconButton, MatTooltip],
+  imports: [
+    CdkVirtualScrollViewport,
+    CdkFixedSizeVirtualScroll,
+    CdkVirtualForOf,
+    NgTemplateOutlet,
+    MatIcon,
+    MatIconButton,
+    MatTooltip,
+  ],
 })
 export class EntryListComponent implements OnChanges, AfterViewInit, OnDestroy {
   @Input() items: EntryListItem[] = [];
@@ -83,8 +113,15 @@ export class EntryListComponent implements OnChanges, AfterViewInit, OnDestroy {
 
   @ViewChild(CdkVirtualScrollViewport) private viewport?: CdkVirtualScrollViewport;
   @ViewChild(CdkVirtualScrollViewport, { read: ElementRef }) private viewportElement?: ElementRef<HTMLElement>;
+  @ViewChild('measure') private measureElement?: ElementRef<HTMLElement>;
 
+  private readonly cdr = inject(ChangeDetectorRef);
   private resizeObserver?: ResizeObserver;
+
+  // the rows laid out to measure the list's width (`MEASURED_ROWS`), and that width: the widest one's with the scroll
+  // bar's
+  longestItems: EntryListItem[] = [];
+  contentWidth: number | null = null;
 
   // the list's height with `maxHeight`: its rows', up to that
   get height(): string | null {
@@ -92,11 +129,15 @@ export class EntryListComponent implements OnChanges, AfterViewInit, OnDestroy {
   }
 
   ngOnChanges(changes: SimpleChanges): void {
+    if (changes['items']) {
+      this.longestItems = longestItems(this.items, MEASURED_ROWS);
+    }
     if (changes['items'] || changes['selectedKey']) {
       // after the page is laid out with the new rows
       requestAnimationFrame(() => {
         this.viewport?.checkViewportSize();
         this.reveal();
+        this.measureWidth();
       });
     }
   }
@@ -104,9 +145,14 @@ export class EntryListComponent implements OnChanges, AfterViewInit, OnDestroy {
   ngAfterViewInit(): void {
     // the viewport measures its size once: a list shown in a panel laid out later (or resized) measures again
     if (this.viewportElement && typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver(() => this.viewport?.checkViewportSize());
+      this.resizeObserver = new ResizeObserver(() => {
+        this.viewport?.checkViewportSize();
+        this.measureWidth();
+      });
       this.resizeObserver.observe(this.viewportElement.nativeElement);
     }
+    // the names in the web font, once it is loaded
+    document.fonts?.ready.then(() => this.measureWidth());
   }
 
   ngOnDestroy(): void {
@@ -150,6 +196,19 @@ export class EntryListComponent implements OnChanges, AfterViewInit, OnDestroy {
     const next = Math.max(0, Math.min(selectable.length - 1, at < 0 ? 0 : at + step[event.key]));
     if (selectable[next].key !== this.selectedKey) {
       this.select.emit(selectable[next].key);
+    }
+  }
+
+  private measureWidth() {
+    const measure = this.measureElement?.nativeElement;
+    const viewport = this.viewportElement?.nativeElement;
+    if (!measure || !viewport) {
+      return;
+    }
+    const width = Math.ceil(measure.getBoundingClientRect().width) + viewport.offsetWidth - viewport.clientWidth;
+    if (width !== this.contentWidth) {
+      this.contentWidth = width;
+      this.cdr.markForCheck();
     }
   }
 

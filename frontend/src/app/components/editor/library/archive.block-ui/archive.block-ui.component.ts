@@ -14,7 +14,6 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
 import { MatIcon } from '@angular/material/icon';
 import { MatButton } from '@angular/material/button';
-import { MatCard } from '@angular/material/card';
 import { CompoundBlockUiComponent } from '../compound.block-ui/compound.block-ui.component';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { EditorComponent } from '../../editor.component';
@@ -24,6 +23,8 @@ import {
   EntryListComponent,
   EntryListItem,
 } from '../../common/entry-list/entry-list.component';
+import { ListHideButtonComponent, ListPanelComponent } from '../../common/list-panel/list-panel.component';
+import { DetailPaneComponent } from '../../common/detail-pane/detail-pane.component';
 
 // an unloaded entry (`isLazyStub`) has `alias` only, until it is selected
 type ArchiveChildData = {
@@ -50,11 +51,11 @@ const ROW_ACTIONS: EntryListAction[] = [
 const ROW_ACTIONS_WITH_EDIT: EntryListAction[] = [{ id: 'edit', icon: 'edit', tooltip: 'Edit item' }, ...ROW_ACTIONS];
 
 /**
- * An archive (`ArchiveBlock`: WWWW, SHPI, BIGF, C0FB...): its entries on the left (named by their alias; edited,
- * moved, removed, added) in `EntryListComponent`, the selected one on the right in its own editor, the archive's own
- * fields first. A subclass shows another list of entries the same way (`entriesField` and the entry methods):
- * `ChunkBundleBlockUiComponent`. The rows (`rows`: label, detail, icon... of the entry methods) are made once per change
- * of the entries, not per check: a file of thousands of entries stays fast
+ * An archive (`ArchiveBlock`: WWWW, SHPI, BIGF, C0FB...): its entries on the left (named by their alias; edited, moved,
+ * removed, added) in `EntryListComponent` (in a `ListPanelComponent`), the selected one on the right in its own editor
+ * (in a `DetailPaneComponent`), the archive's own fields first. A subclass shows another list of entries the same way
+ * (`entriesField` and the entry methods): `ChunkBundleBlockUiComponent`. The rows (`rows`: label, detail, icon... of
+ * the entry methods) are made once per change of the entries, not per check: a file of thousands of entries stays fast
  */
 // forwardRef: EditorComponent imports this component back
 @Component({
@@ -69,7 +70,9 @@ const ROW_ACTIONS_WITH_EDIT: EntryListAction[] = [{ id: 'edit', icon: 'edit', to
     BlockActionsComponent,
     MatIcon,
     MatButton,
-    MatCard,
+    ListPanelComponent,
+    ListHideButtonComponent,
+    DetailPaneComponent,
     CompoundBlockUiComponent,
     MatProgressSpinner,
     forwardRef(() => EditorComponent),

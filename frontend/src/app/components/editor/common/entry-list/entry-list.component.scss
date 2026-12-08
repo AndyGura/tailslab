@@ -1,8 +1,28 @@
 :host {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
+}
+
+// the rows with the longest texts, laid out out of view: `contentWidth`
+.measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+// a line as wide as the names: what the list adds to the width of a panel fitting its content (the viewport adds none)
+.content-width {
+  flex-shrink: 0;
+  height: 0;
+  max-width: 100%;
 }
 
 .viewport {

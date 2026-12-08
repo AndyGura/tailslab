@@ -296,8 +296,9 @@ class TestNfsuSolids(unittest.TestCase):
             'solid', self.block, self.data, 'vertex', [{'id': top['id'], 'position': target}]
         )
         self.assertEqual(back[0]['position'], target)
-        vertices = data_at(self.data, layout.vertices_path)
-        self.assertEqual({tuple(vertices[r]['position'].values()) for r in records}, {tuple(target)})
+        self.assertEqual(
+            {tuple(data_at(self.data, layout.record_paths[r])['position'].values()) for r in records}, {tuple(target)}
+        )
         # the tops of the mesh's box and of the boxes of its materials move with it, nothing else of them
         self.assertAlmostEqual(header['bounding_box_max']['vector']['z'], box['z'] + 0.5, places=5)
         self.assertEqual(header['bounding_box_max']['vector']['x'], box['x'])
@@ -309,7 +310,7 @@ class TestNfsuSolids(unittest.TestCase):
 
     def test_triangles_should_have_their_records_texture_coordinates_and_material(self):
         layout = self.block._layout(self.data)
-        vertices = data_at(self.data, layout.vertices_path)
+        vertices = [data_at(self.data, path) for path in layout.record_paths]
         for index, polygon in enumerate(layout.polygons):
             if polygon is None:
                 continue
@@ -324,6 +325,60 @@ class TestNfsuSolids(unittest.TestCase):
         self.assertEqual((first['material'], first['texture_hash']), (0, bin_hash('ARC_BUILD_135')))
         # world meshes (24-byte vertices) have no normals
         self.assertTrue(all(h.get('normal') is None for h in self.block.spatial_handles(self.data, 'vertex')))
+
+    def _move_top_vertex(self, bundle_block, bundle, data, mesh_id: str):
+        """Moves the highest vertex of a mesh up by 0.5: its records and the mesh's box follow, the file writes back
+        the same"""
+        from library.spatial_edit import apply_spatial_moves
+
+        layout = self.block._layout(data)
+        top = max(self.block.spatial_handles(data, 'vertex'), key=lambda h: h['position'][2])
+        target = [top['position'][0], top['position'][1], top['position'][2] + 0.5]
+        changes, back = apply_spatial_moves(
+            mesh_id, self.block, data, 'vertex', [{'id': top['id'], 'position': target}]
+        )
+        self.assertEqual(back[0]['position'], target)
+        records = layout.records(int(top['id']))
+        self.assertEqual(
+            {tuple(data_at(data, layout.record_paths[r])['position'].values()) for r in records}, {tuple(target)}
+        )
+        self.assertTrue(any('bounding_box_max' in c['id'] for c in changes))
+        # written, read and written again to the same bytes (bytes: NFSMW tangents may be NaN, never equal)
+        written = bundle_block.pack(bundle)
+        self.assertEqual(bundle_block.pack(bundle_block.unpack_from_bytes(written)), written)
+        return layout, records
+
+    def test_nfsmw_mesh_should_be_edited_over_its_vertex_buffers_as_exported(self):
+        import numpy as np
+
+        from resources.blackbox.maps.nfsu import NfsuChunkBundle
+
+        # TRN_TC_CITYCENTERA01_CHOP_C12_0 (see above): 4 materials of 3 effects, a vertex buffer each (a new one at
+        # every change of effect)
+        bundle_block = NfsuChunkBundle()
+        with open('test/samples/NFSMW_C52.BUN', 'rb') as f:
+            bundle = bundle_block.unpack_from_bytes(f.read())
+        data = bundle['chunks'][1]['data']['chunks'][2]['data']
+        layout = self.block._layout(data)
+        mesh = nfsu_geometry_meshes({'chunks': [{'data': data}]})[0]
+        # the records and triangles as the export numbers them
+        self.assertTrue(np.allclose(np.array(mesh.vertices), layout.positions))
+        self.assertEqual(
+            [p[3] for p in layout.polygons if p], [tuple(t) for _, ts in mesh.parts for t in ts if len(set(t)) == 3]
+        )
+        self.assertEqual(len({p.rsplit('/data/vertices/', 1)[0] for p in layout.record_paths}), 4)
+        self.assertEqual(self.block.mesh_polygon_properties(data, 0)['effect'], 'WorldNormalMap')
+        self._move_top_vertex(bundle_block, bundle, data, 'mw_solid')
+
+    def test_nfsu2_mesh_should_be_edited(self):
+        from resources.blackbox.maps.nfsu import NfsuChunkBundle
+
+        bundle_block = NfsuChunkBundle()
+        with open(NFSU2_SECTION, 'rb') as f:
+            bundle = bundle_block.unpack_from_bytes(f.read())
+        data = bundle['chunks'][2]['data']['chunks'][2]['data']
+        self._move_top_vertex(bundle_block, bundle, data, 'u2_solid')
+        self.assertEqual(self.block.mesh_polygon_properties(data, 0)['effect'], 'world')
 
 
 def data_at(data, path):

@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { EntryListComponent, EntryListItem } from './entry-list.component';
+import { EntryListComponent, EntryListItem, longestItems } from './entry-list.component';
 
 describe('EntryListComponent', () => {
   let fixture: ComponentFixture<EntryListComponent>;
@@ -9,6 +9,7 @@ describe('EntryListComponent', () => {
   const ITEMS: EntryListItem[] = [
     { key: 'group:A', label: 'A', header: true },
     ...Array.from({ length: 1000 }, (_, i) => ({ key: i, label: `item ${i}` })),
+    { key: 'long', label: 'a name much longer than the others' },
   ];
 
   const key = (name: string) => component.onKey(new KeyboardEvent('keydown', { key: name }));
@@ -42,11 +43,30 @@ describe('EntryListComponent', () => {
     key('End');
     key('Home');
     key('PageDown');
-    expect(selected.slice(1, 4)).toEqual([4, 999, 0]);
+    expect(selected.slice(1, 4)).toEqual([4, 'long', 0]);
     expect(selected[4]).toBeGreaterThan(5);
     fixture.componentRef.setInput('selectedKey', 0);
     key('Home');
     key('ArrowUp');
     expect(selected.length).toBe(5);
+  });
+
+  it('is as wide as its longest name, without laying out every row', () => {
+    const width = component.contentWidth!;
+    const label = fixture.nativeElement.querySelector('.measure .label') as HTMLElement;
+    expect(label.textContent).toBe('a name much longer than the others');
+    expect(width).toBeGreaterThan(label.getBoundingClientRect().width);
+    expect(fixture.nativeElement.querySelector('.content-width').style.width).toBe(`${width}px`);
+    expect(fixture.nativeElement.querySelectorAll('.measure .row').length).toBe(30);
+  });
+
+  it('picks the rows with the longest texts to measure', () => {
+    const items: EntryListItem[] = [
+      { key: 1, label: 'short' },
+      { key: 2, label: 'a long label' },
+      { key: 3, label: 'mid', detail: 'with a long detail' },
+    ];
+    expect(longestItems(items, 2).map(x => x.key)).toEqual([3, 2]);
+    expect(longestItems(items, 5)).toBe(items);
   });
 });

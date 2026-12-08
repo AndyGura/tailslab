@@ -57,6 +57,17 @@ describe('LinkedFilesComponent', () => {
     fixture.detectChanges();
   });
 
+  it('takes no room in the editor without linked files', async () => {
+    expect(fixture.nativeElement.classList).not.toContain('empty');
+    api.linkedFiles.and.returnValue(Promise.resolve([]));
+    component.resourceId = 'games/nfs2/TRACKS/PC/TR020.QFS__children/0/item/data';
+    component.ngOnChanges({ resourceId: new SimpleChange(undefined, component.resourceId, false) });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.classList).toContain('empty');
+    expect(getComputedStyle(fixture.nativeElement).display).toBe('none');
+  });
+
   it('lists the linked files of the resource, the found one automatic', () => {
     expect(api.linkedFiles).toHaveBeenCalledWith('games/nfs2/TRACKS/PC/TR02.TRK');
     const file = component.files[0];

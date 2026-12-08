@@ -8,7 +8,8 @@ import {
   SimpleChanges,
   ViewChild,
 } from '@angular/core';
-import { MatCard } from '@angular/material/card';
+import { ListHideButtonComponent, ListPanelComponent } from '../../common/list-panel/list-panel.component';
+import { DetailPaneComponent } from '../../common/detail-pane/detail-pane.component';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import { GuiComponent } from '../../gui.component';
@@ -40,9 +41,9 @@ export function packTextureStats(entry: PackTextureEntry): { label: string; valu
 /**
  * A Black Box texture pack (TPK: NFS HP2 PS2 `Nfs6Ps2TexturePack`, NFSU / NFSU2 / NFSMW `NfsuTexturePack`) as an image
  * archive, like SHPI: its textures on the left (`texture_pack_textures`: name, stored format, size; in the archives'
- * `EntryListComponent`), the selected one
- * on the right in the image viewer as a resource of its own (its record: `PackTextureSerializer`): the image and its
- * mipmaps (M0..Mn), its format, PNG export and import into its stored format
+ * `EntryListComponent` and `ListPanelComponent`), the selected one on the right (`DetailPaneComponent`) in the image
+ * viewer as a resource of its own (its record: `PackTextureSerializer`): the image and its mipmaps (M0..Mn), its
+ * format, PNG export and import into its stored format
  */
 @Component({
   selector: 'app-texture-pack-block-ui',
@@ -53,7 +54,15 @@ export function packTextureStats(entry: PackTextureEntry): { label: string; valu
   ],
   host: { class: 'full-screen-editor' },
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [EntryListComponent, MatCard, MatProgressSpinner, BlockActionsComponent, ImageViewerComponent],
+  imports: [
+    EntryListComponent,
+    ListPanelComponent,
+    ListHideButtonComponent,
+    DetailPaneComponent,
+    MatProgressSpinner,
+    BlockActionsComponent,
+    ImageViewerComponent,
+  ],
 })
 export class TexturePackBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
   readonly cdr = inject(ChangeDetectorRef);

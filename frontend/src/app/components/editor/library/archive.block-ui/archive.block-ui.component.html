@@ -1,5 +1,5 @@
 @if (resourceData) {
-  <div class="entries-panel">
+  <app-list-panel>
     <div
       class="headers-row"
       role="option"
@@ -29,6 +29,7 @@
           }"
           size="small"></app-block-actions>
       }
+      <app-list-hide-button></app-list-hide-button>
     </div>
     <div class="list-label">
       {{ entriesLabel }}
@@ -66,9 +67,9 @@
         }
       </div>
     }
-  </div>
+  </app-list-panel>
   @if (selectedValue) {
-    <mat-card>
+    <app-detail-pane>
       @if (selectedValue === '___headers___' && !hasHeaderFields) {
         <p class="block-description">{{ resourceSchema?.block_description }}</p>
       } @else if (selectedValue === '___headers___') {
@@ -90,6 +91,6 @@
           [resourceOrError]="entryResource(selectedValue[0], selectedValue[1])"
           [hideName]="true"></app-editor>
       }
-    </mat-card>
+    </app-detail-pane>
   }
 }

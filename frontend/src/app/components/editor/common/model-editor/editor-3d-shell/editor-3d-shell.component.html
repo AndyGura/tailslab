@@ -23,10 +23,10 @@
   <div class="actions">
     <ng-content select="[shellActions]"></ng-content>
   </div>
-  @if (maximizable) {
+  @if (pane) {
     <button
       (click)="toggleMaximized()"
-      [matTooltip]="maximized ? 'Restore' : 'Maximize: over the whole window, archive lists included'">
+      [matTooltip]="maximized ? 'Restore: show the lists' : 'Maximize: hide the lists'">
       <mat-icon>{{ maximized ? 'close_fullscreen' : 'open_in_full' }}</mat-icon>
     </button>
   }

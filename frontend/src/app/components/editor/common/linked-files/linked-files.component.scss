@@ -11,6 +11,11 @@
   margin-bottom: 8px;
 }
 
+// no linked files: no room taken, nor a gap of the editor's layout
+:host(.empty) {
+  display: none;
+}
+
 .box {
   border: 1px solid rgba(127, 127, 127, 0.35);
   border-radius: 4px;

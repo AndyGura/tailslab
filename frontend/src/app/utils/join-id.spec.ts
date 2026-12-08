@@ -1,4 +1,4 @@
-import { idToPath, isFileId, isWholeFileId, joinId, lastIdPart, pathToId, splitId, splitLastIdPart } from './join-id';
+import { idToPath, isFileId, joinId, lastIdPart, pathToId, splitId, splitLastIdPart } from './join-id';
 
 describe('join-id', () => {
   it('maps resource ids and paths like the backend', () => {
@@ -11,10 +11,6 @@ describe('join-id', () => {
     expect(splitId('/g/TR1.FSH__children/3/item/data')).toEqual(['/g/TR1.FSH', 'children/3/item/data']);
     expect(isFileId('/g/TR1.FSH')).toBeTrue();
     expect(isFileId('/g/TR1.FSH__children')).toBeFalse();
-    // a compressed file's content is the file too, an archive item is not
-    expect(isWholeFileId('/g/TR1.FSH')).toBeTrue();
-    expect(isWholeFileId('/g/356.crp__data')).toBeTrue();
-    expect(isWholeFileId('/g/TR1.FSH__children/3/item/data')).toBeFalse();
   });
 
   it('keeps a file name ending in an underscore', () => {

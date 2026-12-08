@@ -50,10 +50,12 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `NfsuSolidBlockUiComponent` (`frontend/.../editor/blackbox/nfsu-solid.block-ui/`, the model editor) drawn by
   `NfsuMeshController` (`nfs-three-lib`: the effects above in the materials' shaders, the reflection and the lighting
   from the scene's sky, the scrolling and animation by time). Edits (`NfsuSolidSpatialEditable`, a
-  `VertexRecordSpatialEditable`, values of the parsed vertex records): a vertex is a place of the mesh, a move writes
+  `VertexRecordSpatialEditable`, values of the parsed vertex records): a vertex is a place of the mesh (NFSMW: of all
+  its vertex buffers, numbered and with the triangles as the export, `_NfsuSolidLayout.record_paths`), a move writes
   its records and the sides of the bounding boxes of the mesh header and of its materials (the extent + 0.01,
-  `moved_bounding_boxes`); normals of the 36 / 60-byte vertices; `NfsuPolygonPropertiesComponent`: the material,
-  texture, effect, light material and flags of the selected triangles, the UVs of one in texels.
+  `moved_bounding_boxes`); normals of the vertices having one (NFSU / NFSU2 36 / 60 bytes, NFSMW 44 / 60 bytes; the
+  NFSMW tangents stay as read); `NfsuPolygonPropertiesComponent`: the material, texture, effect (NFSMW: the
+  material's, `nfsmw_material_effect`), light material and flags of the selected triangles, the UVs of one in texels.
 
 ## NFS Underground 2 props and scenery objects (`GLOBAL/InGameCommon.bun`, `TRACKS/STREAML4R*.BUN`, speed2.exe)
 

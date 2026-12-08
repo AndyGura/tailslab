@@ -60,7 +60,11 @@ export function relativePath(path: string, dir: string): string {
   styleUrls: ['./linked-files.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [MatIcon, MatTooltip, NgTemplateOutlet],
-  host: { '[class.sidebar]': "variant === 'sidebar'", '[class.panel]': "variant === 'panel'" },
+  host: {
+    '[class.sidebar]': "variant === 'sidebar'",
+    '[class.panel]': "variant === 'panel'",
+    '[class.empty]': '!files.length',
+  },
 })
 export class LinkedFilesComponent implements OnChanges {
   // whether the sidebar section is unfolded, kept for the next editor

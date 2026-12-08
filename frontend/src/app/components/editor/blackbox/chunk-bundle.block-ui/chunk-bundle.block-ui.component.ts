@@ -2,7 +2,8 @@ import { ChangeDetectionStrategy, Component, forwardRef } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatIcon } from '@angular/material/icon';
 import { MatButton } from '@angular/material/button';
-import { MatCard } from '@angular/material/card';
+import { ListHideButtonComponent, ListPanelComponent } from '../../common/list-panel/list-panel.component';
+import { DetailPaneComponent } from '../../common/detail-pane/detail-pane.component';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import {
   ArchiveBlockUiComponent,
@@ -97,7 +98,9 @@ export function chunkTitle(schema: BlockSchema | undefined, data: any): string {
     BlockActionsComponent,
     MatIcon,
     MatButton,
-    MatCard,
+    ListPanelComponent,
+    ListHideButtonComponent,
+    DetailPaneComponent,
     CompoundBlockUiComponent,
     MatProgressSpinner,
     forwardRef(() => EditorComponent),
