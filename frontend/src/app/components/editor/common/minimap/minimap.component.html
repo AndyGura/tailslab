@@ -1,38 +1,32 @@
-<div class="container">
-  <svg
-    [attr.viewBox]="'0 0 ' + (svgSize$ | async)?.x + ' ' + (svgSize$ | async)?.y"
-    shape-rendering="geometricPrecision"
-    (mousemove)="drag($event)"
-    (mouseup)="endDrag()"
-    (mouseleave)="endDrag()">
-    <!-- other roads -->
-    @for (road of mapRoadPolylines$ | async; track $index) {
-      <polyline [attr.points]="road" style="fill: none; stroke: #8a8a8a; stroke-width: 2"></polyline>
-    }
-    <!-- track -->
-    <polyline
-      [attr.points]="mapPolyline$ | async"
-      [ngStyle]="{ 'stroke-width': 3 }"
-      style="fill: none; stroke: #333333"></polyline>
-    @for (point of mapPoints$ | async; track $index) {
-      <circle [attr.cx]="point.x" [attr.cy]="point.y" [attr.r]="2" fill="#333333"></circle>
-    }
-    <!-- camera indicator -->
-    @if (mapPointer$ | async) {
-      <circle
-        [attr.cx]="(mapPointer$ | async)?.x || 0"
-        [attr.cy]="(mapPointer$ | async)?.y || 0"
-        [attr.r]="10"
-        fill="#e30"
-        stroke="black"
-        stroke-width="3"
-        (mousedown)="startDrag($event)"
-        style="cursor: pointer"></circle>
-    }
-  </svg>
-  @if (!pointsOnly) {
-    <div class="info_div">
-      <span>Track length (m): {{ (trackLength$ | async)?.toFixed(2) }}</span>
-    </div>
+<svg
+  [attr.viewBox]="'0 0 ' + (svgSize$ | async)?.x + ' ' + (svgSize$ | async)?.y"
+  shape-rendering="geometricPrecision"
+  (mousedown)="startPick($event)"
+  (mousemove)="drag($event)"
+  (mouseup)="endDrag()"
+  (mouseleave)="endDrag()">
+  <!-- other roads -->
+  @for (road of mapRoadPolylines$ | async; track $index) {
+    <polyline class="road" [attr.points]="road"></polyline>
   }
-</div>
+  <!-- track -->
+  <polyline class="track" [attr.points]="mapPolyline$ | async"></polyline>
+  @for (point of mapPoints$ | async; track $index) {
+    <circle class="trackPoint" [attr.cx]="point.x" [attr.cy]="point.y" r="2"></circle>
+  }
+  <!-- the selected area -->
+  <polyline class="highlight" [attr.points]="mapHighlight$ | async"></polyline>
+  <!-- camera -->
+  @if (mapPointer$ | async; as pointer) {
+    @if (mapPointerLook$ | async; as look) {
+      <line class="look" [attr.x1]="pointer.x" [attr.y1]="pointer.y" [attr.x2]="look.x" [attr.y2]="look.y"></line>
+    }
+    <circle class="camera" [attr.cx]="pointer.x" [attr.cy]="pointer.y" r="7" (mousedown)="startDrag($event)">
+      <title>The camera: drag to move it, with Shift along the roads</title>
+    </circle>
+  }
+  <!-- the selected spline point, over the camera -->
+  @if (mapMarker$ | async; as marker) {
+    <circle class="marker" [attr.cx]="marker.x" [attr.cy]="marker.y" r="4"></circle>
+  }
+</svg>

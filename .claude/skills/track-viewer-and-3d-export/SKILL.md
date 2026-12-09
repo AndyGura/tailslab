@@ -1,6 +1,6 @@
 ---
 name: track-viewer-and-3d-export
-description: "Use when working on the GUI's 3D editors: the model editor (`common/model-editor/`: layout, outliner, vertex / polygon editing) and the track viewer (spatial editing, selection, camera, minimap, LOD and view modes), on `frontend/src/nfs-three-lib/` (the three.js code shared with nfs-web: car mesh controllers) or on track / model export rules shared by several games: levels of detail, vertex colours, track texture names and UVs."
+description: "Use when working on the GUI's 3D editors: the model editor (`common/model-editor/`: layout, outliner, vertex / polygon editing) and the track viewer (layout, the area, spatial editing, selection, camera, minimap, LOD and view modes), on `frontend/src/nfs-three-lib/` (the three.js code shared with nfs-web: car mesh controllers) or on track / model export rules shared by several games: levels of detail, vertex colours, track texture names and UVs."
 ---
 
 # 3D editors, nfs-three-lib and cross-game 3D export rules
@@ -105,14 +105,14 @@ viewer adapter for a new format), the game skills for what each export writes.
   model's size along the normals of the shown vertices, one per split normal, the selected ones orange). The export's
   normals (OBJ `vn`) light the model.
   The selected polygons' properties are the host's (`customSelectionProperties`, content `[editorSelection]`), else
-  the selected handle's fields. A format's polygon properties extend `PolygonPropertiesBase`
+  the selected handle's fields (`CompactFieldsComponent`, as the track viewer's). A format's polygon properties extend `PolygonPropertiesBase`
   (`polygon-properties/polygon-properties.ts`: the selected polygons' data by their handles' `data_path`, a polygon
   without data of its own by its handle's `properties`, the value they share, a change of all of them as one, a
   change of a bytes field `replaceBytes` (`float32Bytes`), the texel sizes of their textures) and are laid out by
   `PolygonPropertiesPanelComponent` (title, information lines, the format's fields projected in, checkboxes, the
   texture of one polygon with its corners, dragged or typed when they are texture coordinates of the data, rounded
   to `uvDecimals` decimals of a texel, the
-  format's `[sections]`, the fields of one polygon); the format component holds only its fields and how a value is
+  format's `[sections]`, the fields of one polygon, compact); the format component holds only its fields and how a value is
   written. ORIP / ORIX: `OripPolygonPropertiesComponent` (skills `tnfs-pc-formats`, `tnfs-console-formats`), NFS2
   GEO: `GeoPolygonPropertiesComponent` (skill `nfs2-formats`), FCE3 / FCE4: `FcePolygonPropertiesComponent` (skill
   `nfs3-nfs4-formats`), CRP: `CrpPolygonPropertiesComponent` (skill `nfs5-formats`), EAGL:
@@ -136,27 +136,55 @@ viewer adapter for a new format), the game skills for what each export writes.
 
 - Import / export in every 3D view: `BlockActionsComponent` (`app-block-actions`, the buttons of the generic fields)
   with `labelled` (text buttons "Import", "Export", "Actions") and `importFallback`, in the model editor's block
-  header (also of the components given the block in the fixed height layout, whose fields below then have no buttons) and over the track viewer's viewport (top right, above
-  the LOD / race object switches). Every 3D serializer has a GUI export entry (`MODEL_UI`: the conversion settings'
+  header (also of the components given the block in the fixed height layout, whose fields below then have no buttons) and in
+  the track viewer's. Every 3D serializer has a GUI export entry (`MODEL_UI`: the conversion settings'
   formats; ORIP / ORIX: OBJ + MTL, `OBJ_EXPORT_SETTINGS`); the export reads the linked files picked in the GUI.
   Import exists for ORIP only: the button of the others opens `NotImplementedDialogComponent` ("Not implemented. Let
   me know if you need this", a GitHub issue naming the block class, the file type and the file extension:
   `newGithubIssueUrl`, `utils/github.ts`).
-- Track viewer editing (`TrackMapBlockUiComponent` + `common/spatial-edit/`): the viewport's edit panel offers the
-  `spatial_edit` kinds of the block (View, then e.g. Props / Terrain / Road for TNFS); left click selects, a left drag
+- Track viewer layout: the model editor's `Editor3dShellComponent` (host `full-screen-editor`, also inside the NFS5 CRP
+  component): header with "3D" / "Data" tabs ("Data": the block's fields, a Black Box track bundle's chunk list
+  `ChunkBundleBlockUiComponent`) and the block's actions; view header with the edit modes (`app-spatial-edit-toolbar`,
+  "Rebuilding n" while chunks reload) and the view modes; sidebar sections "Linked files", "Map" (the minimap, the
+  selected road point's number with previous / next road point and chunk, chunk count, track length), "Scene" (LOD
+  and race object radio groups), "Selection" (the selected handles' transform, `app-spatial-selection-panel`) with the
+  selected handle's data (the adapter's `handlePanels`, else its `data_path`: a TNFS prop and its description), the
+  area's sections, "Track" (the adapter's `commonFields`, folded); status bar with the keys, the selection and the
+  area. The data in the sidebar is `CompactFieldsComponent` (`common/compact-fields/`, also the model editor's "Fields"
+  and the polygon panel's): a row per field (dim key with the description as tooltip), points as X / Y / Z, angles in
+  degrees, enums as selects, flags as checkboxes, compounds and delegates as groups, other fields (arrays, bytes) in
+  their own block UI; a value typed is one change.
+- The area: the selected road point (`area$`, an index of the spline points). Picked by a left click on the terrain
+  in the view mode (the nearest road point to the point hit), on the minimap (also dragging along the track), by its
+  number, previous / next ([ / ], with Shift a chunk: the adapter's `pointsPerChunk`), and by a selected handle of an
+  edit mode (`handleArea`: a TNFS road point, its terrain row, a prop's anchor). The minimap highlights its chunk and
+  marks it; the viewport marks the road point (sphere) and draws the adapter's `areaShapes` (TNFS: the chunk's outline
+  and the road point's terrain row, depth tested 15 cm over the terrain; posts at the verges, yellow, and barriers,
+  red, drawn through). Its data: the adapter's `areaComponent` (inputs `TrackAreaProperties`; TNFS
+  `TnfsTrackAreaComponent`: road point, terrain chunk, AI speeds as compact rows, left / right side by side) and
+  `areaHandles` (TNFS: "Props of chunk n", a click selects the prop in the Props mode, frames it and scrolls to the
+  selection).
+- Track viewer editing (`TrackMapBlockUiComponent` + `common/spatial-edit/`): the edit modes are the `spatial_edit`
+  kinds of the block (View, then e.g. Props / Terrain / Road for TNFS; Tab toggles View and the last mode, 1 / 2 /
+  3...); left click selects, a left drag
   on empty space selects the visible handles in a box (Shift adds, Ctrl / Cmd removes, for clicks too); the gizmo
   (only the declared axes) sits at the centre of the selection and moves / turns all of it, committed as one change
   (`spatial_move` takes the moves of every selected handle). "To centre" (M) moves every selected handle to the
-  centre of the selection, one change, nothing merged. G / R / F / Esc = move / rotate / frame / deselect. Camera:
+  centre of the selection, one change, nothing merged. G / R / F / A / Esc (Alt+A) = move / rotate / frame / all /
+  deselect; F without a selection flies to the area, N toggles the sidebar, Home goes to the start. Camera:
   while something is selected, `SelectionOrbit` as in Blender (right drag, middle drag, Alt + left drag or a two
   finger touchpad swipe turns around the selection from where the camera is; the mouse wheel or a pinch for the
   distance; `isTouchpadScroll` tells a swipe from a wheel notch; held still while the gizmo or the box takes the
-  pointer), else the free camera (right mouse button held looks around,
-  WASD flies); the field of view is fixed. Adapters with `chunkExport` (TNFS) get chunk files from `serialize_chunks`
+  pointer), else the free camera: the right button held locks the pointer, the mouse looks around and WASD flies; in
+  the view mode a left drag also looks around, without a lock (the free camera takes the mouse while the drag lasts,
+  `ignoreMouseUnlessPointerLocked`: WebKit, the macOS GUI, locks the pointer in a click only), and WASD flies while the
+  pointer is over the viewport (`ignoreKeyboardUnlessPointerLocked`; in an edit mode A, G, R... are the editor's keys);
+  a left click without a drag picks the area; the free camera never locks the pointer on a click of its own; the
+  field of view is fixed. Adapters with `chunkExport` (TNFS) get chunk files from `serialize_chunks`
   (`serializers/common/chunk_export.py`): only the chunks the viewer loads are written, and after a change only the
   loaded chunks whose data fingerprint changed are written and reloaded.
   Textures: the adapter's `textureArchive` names the track serializer's linked file whose archive the viewer exports
-  and loads `<name>.png` from (`loadTextureArchive`); the linked files panel over the viewport picks it and the
+  and loads `<name>.png` from (`loadTextureArchive`); the sidebar's linked files section picks it and the
   serializer's other linked files, a pick exports the track again (`onLinkedFilesChanged`).
   Viewer overlays (the gizmo, the selection marker, the sky sphere) are marked `userData.viewModeIgnore`
   (`VIEW_MODE_IGNORE`): the shading modes (`ViewModeController`) leave them alone; an edge line on a gizmo picking mesh
@@ -175,16 +203,14 @@ viewer adapter for a new format), the game skills for what each export writes.
   NFSMW meshes) take the sky from the editor's `skyChange`.
 - Race objects: a track export with `race_objects.json` (NFS Hot Pursuit 2 PS2: the objects drawn in races of one
   direction only) gets its `race_objects_<direction>.obj` scenes loaded with the map (`raceObjectScenes`,
-  `TrackMapWorldEntity.loadRaceObjects`: whole-track scenes at their pivots, textured as the chunks); the viewport's
-  "Race objects" radio group next to the LOD one picks the direction shown (`raceDirection$`).
+  `TrackMapWorldEntity.loadRaceObjects`: whole-track scenes at their pivots, textured as the chunks); the sidebar's
+  "Race objects" radio group in "Scene" picks the direction shown (`raceDirection$`).
 - Animated textures: an adapter's `textureAnimations` (NFS HP2 PS2: `textures.json` `animation`) gives the animated
   terrain textures by name; `TrackMapWorldEntity.animateTextures` puts each one's frame (`TextureAnimationFrames`, the
   world clock) on its terrain materials every tick, the frames loaded from the same folder once the texture is.
-- Under the viewport the block's fields (`CompoundBlockUiComponent`; with `commonFields` the selected spline point's
-  panels and the common fields); a Black Box track bundle (`*ChunkBundle` in the class chain: NFSU race bundles, NFS HP2
-  PS2 tracks) gets its chunk list instead (`ChunkBundleBlockUiComponent`: the mesh packs' meshes in the model editor).
-- Track viewer minimap (`common/minimap`): the adapter's road spline (the race route: "Spline item" fly-to, track
-  length) and its other roads (`TrackLayout.roads` / `TrackMapAdapter.roads`: alternative routes, shortcuts, branches,
+- Track viewer minimap (`common/minimap`, dark, the track's shape kept: one scale for both axes): the adapter's road
+  spline (the race route; a click or drag on the map picks the nearest point, `splinePick`), the camera with its look
+  direction (drag it to move the camera), the area (its chunk highlighted, its point marked) and its other roads (`TrackLayout.roads` / `TrackMapAdapter.roads`: alternative routes, shortcuts, branches,
   roads of junctions; `TrackRoad`, game coordinates, Y up), drawn thinner; Shift drags the pointer along any of them.
   Serializer-written layouts carry them as `roads` (`[{closed, points: [{x, y, z}]}]`, e.g. `track_route.json`).
   NFS6 (`aipaths.dat`, `nfs6-route.ts`): the race route is chained from road paths, every road path it leaves out
@@ -195,7 +221,7 @@ viewer adapter for a new format), the game skills for what each export writes.
 - Track levels of detail (NFS2 TRK, NFS3 / NFS4 FRD, NFS5 CRP tracks): only the highest one is exported, all of them
   with the setting `maps__save_all_lods`, the mesh names then carrying `_lod<n>_` (`block_<i>_lod<n>__<texture>`,
   NFS5 `terrain_chunk_<i>_<j>_lod<n>_<texture>`; meshes drawn at every level have none). The GUI's track viewer
-  exports with it and shows one level at a time (LOD radio group in its viewport, `meshLod` in
+  exports with it and shows one level at a time (LOD radio group in its sidebar's "Scene", `meshLod` in
   `track-map-world.entity.ts`). An NFS2 TRK block's level is its main set and its extra set (rails, trusses, fences),
   as nfs2sen.exe draws it (0x4361a0): `high_polygons` + `high_extra_polygons`, then `medium_*`, `low_*` (`TRK_LODS`).
   The highest level also carries the road lines of the block's `road_lines` extrablock (type 9), ported from

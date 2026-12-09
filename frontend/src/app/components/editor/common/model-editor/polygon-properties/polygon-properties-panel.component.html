@@ -99,14 +99,6 @@
 @if (fieldsResource; as resource) {
   <details class="section">
     <summary><span class="title">Fields</span></summary>
-    <div class="fields">
-      <app-compound-block-ui
-        [resourceId]="resource.id"
-        [resourceName]="resource.name"
-        [resourceSchema]="resource.schema"
-        [resourceData]="resource.data"
-        [disabled]="disabled"
-        [hideBlockActions]="true"></app-compound-block-ui>
-    </div>
+    <app-compact-fields [resource]="resource" [disabled]="disabled"></app-compact-fields>
   </details>
 }

@@ -1,0 +1,92 @@
+import { tnfsAreaShapes, tnfsChunkProps, tnfsHandleArea, tnfsHandlePanels, tnfsTerrainRow } from './tnfs-track';
+
+// A straight open track of 2 chunks along +z, road points 6.25 apart, heading 0 (the right side is +x). Every terrain
+// row: A0 on the road point, A1..A5 1 m apart to the right, A6..A10 2 m apart to the left
+function tri(loopChunk = 0) {
+  const offset = (x: number) => ({ x, y: 0, z: 0 });
+  const row = [offset(0), ...Array(5).fill(offset(1)), ...Array(5).fill(offset(-2))];
+  return {
+    loop_chunk: loopChunk,
+    road_spline: Array.from({ length: 8 }, (_, i) => ({
+      position: { x: 0, y: 0, z: i * 6.25 },
+      side_normal: { x: 0.5, y: 0, z: 0 },
+      left_verge: 4,
+      right_verge: 5,
+      left_barrier: 7,
+      right_barrier: 8,
+    })),
+    terrain: [0, 1].map(() => ({ rows: [row, row, row, row] })),
+    prop_descr: [{ type: 'model' }, { type: 'two_sided_bitmap' }],
+    props: [
+      { road_point_idx: 1, prop_descr_idx: 1 },
+      { road_point_idx: 5, prop_descr_idx: 0 },
+      { road_point_idx: 3, prop_descr_idx: 2 },
+      { road_point_idx: -1, prop_descr_idx: 0 },
+    ],
+  };
+}
+
+describe('TNFS track', () => {
+  it('chains the terrain row offsets from the road point: A1..A5 and A6..A10 out from A0', () => {
+    const row = tnfsTerrainRow(tri(), 1, 2);
+    expect(row.length).toBe(11);
+    expect(row[0]).toEqual({ x: 0, y: 0, z: 37.5 });
+    expect(row[5].x).toBe(5);
+    expect(row[10].x).toBe(-10);
+  });
+
+  it('outlines the chunk to the next one, the road point across the road, posts at its verges and barriers', () => {
+    const shapes = tnfsAreaShapes(tri(), 2)!;
+    // across row 0, the right edge of rows 1..3, back across the next chunk's first row, the left edge, closed
+    expect(shapes.outline.length).toBe(29);
+    expect(shapes.outline[0]).toEqual({ x: -10, y: 0, z: 0 });
+    expect(shapes.outline[10]).toEqual({ x: 5, y: 0, z: 0 });
+    expect(shapes.outline[13]).toEqual({ x: 5, y: 0, z: 18.75 });
+    expect(shapes.outline[14]).toEqual({ x: 5, y: 0, z: 25 });
+    expect(shapes.outline[24]).toEqual({ x: -10, y: 0, z: 25 });
+    expect(shapes.outline[27]).toEqual({ x: -10, y: 0, z: 6.25 });
+    expect(shapes.outline[28]).toEqual(shapes.outline[0]);
+    // from the left edge to the right one
+    expect(shapes.slice.map(p => p.x)).toEqual([-10, -8, -6, -4, -2, 0, 1, 2, 3, 4, 5]);
+    expect(shapes.posts.map(p => [p.kind, p.position.x])).toEqual([
+      ['verge', -4],
+      ['verge', 5],
+      ['barrier', -7],
+      ['barrier', 8],
+    ]);
+  });
+
+  it('ends the last chunk of an open track at its own rows, of a circuit at the first chunk', () => {
+    expect(tnfsAreaShapes(tri(), 7)!.outline.length).toBe(27);
+    const circuit = tnfsAreaShapes(tri(2), 7)!;
+    expect(circuit.outline.length).toBe(29);
+    expect(circuit.outline[14].z).toBe(0);
+    expect(tnfsAreaShapes(tri(), 8)).toBeNull();
+  });
+
+  it('gives the road point of a road point, a terrain vertex and a prop', () => {
+    expect(tnfsHandleArea(tri(), 'road_point', '6')).toBe(6);
+    expect(tnfsHandleArea(tri(), 'terrain_vertex', '1/3/10')).toBe(7);
+    expect(tnfsHandleArea(tri(), 'prop', '1')).toBe(5);
+    expect(tnfsHandleArea(tri(), 'polygon', '1')).toBeNull();
+  });
+
+  it('lists the props anchored in the chunk, with the description the game takes (modulo the count)', () => {
+    expect(tnfsChunkProps(tri(), 2)).toEqual([
+      { id: '0', label: '#0 two sided bitmap, road point 1' },
+      { id: '2', label: '#2 model, road point 3' },
+    ]);
+    expect(tnfsChunkProps(tri(), 4).map(p => p.id)).toEqual(['1']);
+  });
+
+  it('shows a prop with its description, a terrain vertex, and nothing for a road point (the area shows it)', () => {
+    expect(tnfsHandlePanels(tri(), 'prop', '2')).toEqual([
+      { title: 'Prop #2', path: 'props/2' },
+      { title: 'Prop description 0', path: 'prop_descr/0' },
+    ]);
+    expect(tnfsHandlePanels(tri(), 'terrain_vertex', '1/3/10')).toEqual([
+      { title: 'Terrain vertex A10', path: 'terrain/1/rows/3/10' },
+    ]);
+    expect(tnfsHandlePanels(tri(), 'road_point', '3')).toEqual([]);
+  });
+});

@@ -338,8 +338,7 @@ registry.
   selection's centre, preview / commit through a `SpatialEditHost`; `SelectionOrbit`: the orbit camera (around the
   selection; pan with Shift; left button too where nothing is selected with it); `MeshVertexLookup`: the copies of a
   handle's vertex in the loaded meshes, for the drag preview; `app-spatial-edit-toolbar`: edit modes and gizmo modes;
-  `app-spatial-selection-panel`: the selection's transform, snap, actions; `app-spatial-edit-panel`: both as the track
-  viewer's overlay). Hosts: the track viewer and the model editor (`common/model-editor/`, skill
+  `app-spatial-selection-panel`: the selection's transform, snap, actions). Hosts: the track viewer and the model editor (`common/model-editor/`, skill
   `track-viewer-and-3d-export`; its `handlesPreview` output gives a drag's positions to the component, which draws
   what the model has there: the FCE lights).
 

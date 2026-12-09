@@ -61,6 +61,15 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
   vertex's offset is fixed so it stays), `road_point` (its terrain row and props move with it; orientation, slope =
   atan2(dy, horizontal distance) and side normal of the point and the previous one are recomputed, side normal kept
   half-length with its tilt).
+- GUI editing of a TRI (the track viewer, skill `track-viewer-and-3d-export`; `TNFS_TRACK_ADAPTER` and `tnfs-track.ts`
+  in `frontend/.../editor/eac/track-map.block-ui/`): the area is a road point; its sections (`TnfsTrackAreaComponent`)
+  edit the road point (position, heading / slope / slant in degrees, verges, barriers, shoulder surfaces and collision
+  fences left / right, lanes oncoming / ongoing, item mode, police spot, side normal), its terrain chunk (fence flags
+  and texture, the strips' `texture_ids` across the road: left 9..5 from the edge to the road, right 0..4 from the road
+  to the edge, as `TerrainChunk.build_models` maps them) and the chunk's AI speeds; "Props of chunk n" lists the
+  props anchored to its road points. The viewport draws the chunk's outline (A5 / A10 of its rows and the next chunk's
+  first row), the road point's row and posts at its verges and barriers along the side normal (2 x the stored half
+  vector), as `tnfs-track.ts` computes them from the data.
 - Props are dummies `proxy_<n>` (`_prop_json`) with properties `is_prop`, `type`, `road_index`, `object_index` (index
   in the TRI `props` array, the game's road object index for `get_sign_status`) and `object_rotation` (raw 8-bit
   `rotation` byte; a knocked-down bitmap sign falls the other way when > 64), plus the model / texture keys of the

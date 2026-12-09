@@ -4,11 +4,14 @@ import { nfs6Route } from './nfs6-route';
 import { NFS4_TRACK_SCALE, nfs4Roads, nfs4SplinePoints } from './nfs4-track';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
 import { TextureAnimation } from '../../../../../nfs-three-lib/texture-animation';
-import { BlockData } from '../../types';
+import { Type } from '@angular/core';
+import { BlockData, BlockSchema } from '../../types';
 import { ViewerSkyTime } from '../../common/model-editor/viewer-sky';
 import type { TrackMapWorldEntity } from './track-map-world.entity';
 import { TrackPropsController } from './track-props-controller';
 import { TnfsTrackPropsController } from './tnfs-track-props-controller';
+import { TNFS_POINTS_PER_CHUNK, tnfsAreaShapes, tnfsChunkProps, tnfsHandleArea, tnfsHandlePanels } from './tnfs-track';
+import { TnfsTrackAreaComponent } from './tnfs-track-area/tnfs-track-area.component';
 
 // A road spline point in game coordinates (Y up); orientation is the heading in radians
 export interface TrackSplinePoint {
@@ -16,12 +19,29 @@ export interface TrackSplinePoint {
   orientation: number;
 }
 
-// A panel showing the part of a data array that belongs to the selected spline point:
-// entry index = spline index / itemsPerEntry
-export interface TrackSplineDetailPanel {
-  title: string;
-  field: string;
-  itemsPerEntry: number;
+// The sidebar sections showing the data of the selected road point (the area), given the block and the road point
+export interface TrackAreaProperties {
+  resourceId?: string;
+  resourceSchema?: BlockSchema;
+  data?: BlockData;
+  splineIndex: number;
+  disabled?: boolean;
+}
+
+// What the viewport draws for the selected area, in game coordinates (Y up): a closed line around it (a terrain
+// chunk), a line across the road at the road point (its terrain row), posts at its verges and barriers
+export interface TrackAreaShapes {
+  outline: Point3[];
+  slice: Point3[];
+  posts: { position: Point3; kind: 'verge' | 'barrier' }[];
+}
+
+// Handles of an edit kind in the selected area (the props of a TNFS chunk), listed in a sidebar section: a click
+// selects one in that edit mode
+export interface TrackAreaHandles {
+  kind: string;
+  title: (splineIndex: number) => string;
+  list(data: BlockData, splineIndex: number): { id: string; label: string }[];
 }
 
 // A road of the track besides the main road spline (alternative routes, shortcuts, branches, roads of junctions), in
@@ -97,10 +117,21 @@ export interface TrackMapAdapter {
   // data changed (`serialize_chunks`, serializers/common/chunk_export.py): edits reload only the chunks they changed.
   // Chunk positions come from `chunkPositions`
   chunkExport?: boolean;
-  // Panels with the data of the selected spline point. When set, `commonFields` lists the fields
-  // shown in the "Common" panel instead of the whole track block
-  splineDetailPanels?: TrackSplineDetailPanel[];
+  // Road spline points per terrain chunk: the area's chunk, stepped by in the sidebar. Without it the track has no
+  // chunks of road points
+  pointsPerChunk?: number;
+  // The sidebar sections with the data of the selected road point (the area), a component with the inputs of
+  // `TrackAreaProperties`; `commonFields`: the fields of the "Track" section (the whole block is in the "Data" tab)
+  areaComponent?: Type<TrackAreaProperties>;
   commonFields?: string[];
+  // The selected area drawn in the viewport. Defaults to a marker at the road point only
+  areaShapes?(data: BlockData, splineIndex: number): TrackAreaShapes | null;
+  // The road point of a selected spatial edit handle: the area follows the selection
+  handleArea?(data: BlockData, kind: string, id: string): number | null;
+  // The handles of an edit kind in the area, listed in the sidebar
+  areaHandles?: TrackAreaHandles;
+  // The data shown for a selected handle (paths relative to the block). Defaults to the handle's `data_path`
+  handlePanels?(data: BlockData, kind: string, id: string): { title: string; path: string }[];
 }
 
 // Props of NFS2-NFS4 tracks: models exported to "props/<model>/" next to the chunks, textured with track textures
@@ -163,12 +194,12 @@ export const NFS4_TRACK_ADAPTER: TrackMapAdapter = {
 export const TNFS_TRACK_ADAPTER: TrackMapAdapter = {
   chunkPositions: data =>
     (data['road_spline'] || [])
-      .filter((_: any, i: number) => i % 4 === 0)
+      .filter((_: any, i: number) => i % TNFS_POINTS_PER_CHUNK === 0)
       .slice(0, data['num_chunks'])
       .map((p: any) => p.position),
   splinePoints: data =>
     (data['road_spline'] || [])
-      .slice(0, (data['num_chunks'] || 0) * 4)
+      .slice(0, (data['num_chunks'] || 0) * TNFS_POINTS_PER_CHUNK)
       .map((p: any) => ({ position: p.position, orientation: p.orientation })),
   isClosed: data => data['loop_chunk'] !== 0,
   textureArchive: 'tnfs_track_fam',
@@ -186,11 +217,9 @@ export const TNFS_TRACK_ADAPTER: TrackMapAdapter = {
     texture.flipY = true;
   },
   propsController: map => new TnfsTrackPropsController(map, map.textureArchivePath || ''),
-  splineDetailPanels: [
-    { title: 'Road spline item', field: 'road_spline', itemsPerEntry: 1 },
-    { title: 'AI info (block for 4 spline items)', field: 'ai_info', itemsPerEntry: 4 },
-    { title: 'Terrain (block for 4 spline items)', field: 'terrain', itemsPerEntry: 4 },
-  ],
+  pointsPerChunk: TNFS_POINTS_PER_CHUNK,
+  areaComponent: TnfsTrackAreaComponent,
+  // the props are reached by the area and the selection
   commonFields: [
     'loop_chunk',
     'num_chunks',
@@ -203,10 +232,16 @@ export const TNFS_TRACK_ADAPTER: TrackMapAdapter = {
     'num_prop_descr',
     'num_props',
     'unk2',
-    'unk3',
     'prop_descr',
-    'props',
   ],
+  areaShapes: tnfsAreaShapes,
+  handleArea: tnfsHandleArea,
+  areaHandles: {
+    kind: 'prop',
+    title: n => `Props of chunk ${Math.floor(n / TNFS_POINTS_PER_CHUNK)}`,
+    list: tnfsChunkProps,
+  },
+  handlePanels: tnfsHandlePanels,
 };
 
 // NFS6 race route (levelNN/aipaths.dat): one chunk per compartment ("compNN.o" listed in drvpath.ini), textures

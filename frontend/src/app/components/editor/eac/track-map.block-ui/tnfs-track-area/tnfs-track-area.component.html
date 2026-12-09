@@ -1,0 +1,298 @@
+@if (point; as p) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Road point {{ splineIndex }}</span>
+    </summary>
+    <div class="properties">
+      <div class="row">
+        <span class="key" [matTooltip]="description('road_spline', 'position')">Position</span>
+        <div class="values">
+          @for (axis of ['x', 'y', 'z']; track axis) {
+            <label>
+              <span class="axis">{{ axis.toUpperCase() }}</span>
+              <input
+                type="number"
+                step="0.1"
+                [value]="rounded(p['position'][axis], 2)"
+                [disabled]="disabled"
+                (change)="setNumber(pointPath + '/position/' + axis, $any($event.target))" />
+            </label>
+          }
+        </div>
+      </div>
+      @for (angle of ['orientation', 'slope', 'slant']; track angle) {
+        <div class="row">
+          <span class="key" [matTooltip]="description('road_spline', angle)">{{
+            angle === 'orientation' ? 'Heading' : angle === 'slope' ? 'Slope' : 'Slant'
+          }}</span>
+          <div class="values">
+            <label>
+              <input
+                type="number"
+                step="0.5"
+                [value]="degrees(p[angle], angle !== 'orientation')"
+                [disabled]="disabled"
+                (change)="setDegrees(pointPath + '/' + angle, $any($event.target))" />
+              <span class="unit">°</span>
+            </label>
+          </div>
+        </div>
+      }
+
+      <div class="row header">
+        <span class="key"></span>
+        <span class="column">Left</span>
+        <span class="column">Right</span>
+      </div>
+      @for (side of ['verge', 'barrier']; track side) {
+        <div class="row">
+          <span class="key" [matTooltip]="description('road_spline', 'left_' + side)">{{
+            side === 'verge' ? 'Verge' : 'Barrier'
+          }}</span>
+          <div class="values">
+            @for (prefix of ['left_', 'right_']; track prefix) {
+              <label>
+                <input
+                  type="number"
+                  step="0.125"
+                  min="0"
+                  [value]="p[prefix + side]"
+                  [disabled]="disabled"
+                  (change)="setNumber(pointPath + '/' + prefix + side, $any($event.target))" />
+                <span class="unit">m</span>
+              </label>
+            }
+          </div>
+        </div>
+      }
+      <div class="row">
+        <span class="key" [matTooltip]="description('road_spline', 'shoulder_surface_type')">Shoulder</span>
+        <div class="values">
+          @for (i of [0, 1]; track i) {
+            <label>
+              <select
+                [disabled]="disabled"
+                (change)="set(pointPath + '/shoulder_surface_type/' + i, +$any($event.target).value)">
+                @for (value of shoulderValues; track value) {
+                  <option [value]="value" [selected]="p['shoulder_surface_type'][i] === value">
+                    {{ shoulderLabel(value) }}
+                  </option>
+                }
+              </select>
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="description('road_spline', 'fence_flag')">Fence hits</span>
+        <div class="values">
+          @for (i of [0, 1]; track i) {
+            <label>
+              <input
+                type="number"
+                min="0"
+                max="15"
+                [value]="p['fence_flag'][i]"
+                [disabled]="disabled"
+                (change)="setInteger(pointPath + '/fence_flag/' + i, $any($event.target))" />
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="description('road_spline', 'num_lanes')">Lanes</span>
+        <div class="values">
+          @for (i of [0, 1]; track i) {
+            <label>
+              <span class="axis">{{ i === 0 ? 'Oncoming' : 'Ongoing' }}</span>
+              <input
+                type="number"
+                min="0"
+                max="15"
+                [value]="p['num_lanes'][i]"
+                [disabled]="disabled"
+                (change)="setInteger(pointPath + '/num_lanes/' + i, $any($event.target))" />
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="description('road_spline', 'item_mode')">Item mode</span>
+        <div class="values">
+          <label>
+            <select [disabled]="disabled" (change)="set(pointPath + '/item_mode', $any($event.target).value)">
+              @for (mode of itemModeOptions; track mode) {
+                <option [value]="mode" [selected]="p['item_mode'] === mode">{{ mode.replaceAll('_', ' ') }}</option>
+              }
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="description('road_spline', 'police_spot')">Police</span>
+        <div class="checks">
+          <label class="check" [matTooltip]="description('road_spline', 'police_spot', 'is_spot')">
+            <input
+              type="checkbox"
+              [checked]="p['police_spot']['is_spot']"
+              [disabled]="disabled"
+              (change)="set(pointPath + '/police_spot/is_spot', $any($event.target).checked)" />
+            Spot
+          </label>
+          <label class="check" [matTooltip]="description('road_spline', 'police_spot', 'is_left')">
+            <input
+              type="checkbox"
+              [checked]="p['police_spot']['is_left']"
+              [disabled]="disabled"
+              (change)="set(pointPath + '/police_spot/is_left', $any($event.target).checked)" />
+            Left
+          </label>
+          <label class="check" [matTooltip]="description('road_spline', 'police_spot', 'drives_off')">
+            <input
+              type="checkbox"
+              [checked]="p['police_spot']['drives_off']"
+              [disabled]="disabled"
+              (change)="set(pointPath + '/police_spot/drives_off', $any($event.target).checked)" />
+            Drives off
+          </label>
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="description('road_spline', 'police_spot', 'chance')">Cop chance</span>
+        <div class="values">
+          <label>
+            <select [disabled]="disabled" (change)="set(pointPath + '/police_spot/chance', $any($event.target).value)">
+              @for (chance of policeChances; track chance) {
+                <option [value]="chance" [selected]="p['police_spot']['chance'] === chance">{{ chance }}</option>
+              }
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="description('road_spline', 'side_normal')">Side normal</span>
+        <div class="values">
+          @for (axis of ['x', 'y', 'z']; track axis) {
+            <label>
+              <span class="axis">{{ axis.toUpperCase() }}</span>
+              <input
+                type="number"
+                step="0.01"
+                [value]="rounded(p['side_normal'][axis], 4)"
+                [disabled]="disabled"
+                (change)="setNumber(pointPath + '/side_normal/' + axis, $any($event.target))" />
+            </label>
+          }
+        </div>
+      </div>
+    </div>
+  </details>
+}
+
+@if (terrain; as t) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Terrain chunk {{ chunk }}</span>
+    </summary>
+    <div class="properties">
+      <div class="row">
+        <span class="key" [matTooltip]="description('terrain', 'fence')">Fence</span>
+        <div class="checks">
+          @for (flag of ['has_left_fence', 'has_right_fence', 'is_low']; track flag) {
+            <label class="check" [matTooltip]="description('terrain', 'fence', flag)">
+              <input
+                type="checkbox"
+                [checked]="t['fence'][flag]"
+                [disabled]="disabled"
+                (change)="set(terrainPath + '/fence/' + flag, $any($event.target).checked)" />
+              {{ flag === 'has_left_fence' ? 'Left' : flag === 'has_right_fence' ? 'Right' : 'Low' }}
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="description('terrain', 'fence', 'texture_id')">Fence texture</span>
+        <div class="values">
+          <label>
+            <input
+              type="number"
+              min="0"
+              max="31"
+              [value]="t['fence']['texture_id']"
+              [disabled]="disabled"
+              (change)="setInteger(terrainPath + '/fence/texture_id', $any($event.target))" />
+            <span class="unit">id {{ t['fence']['texture_id'] + 32 }}</span>
+          </label>
+        </div>
+      </div>
+      <div class="row header" [matTooltip]="description('terrain', 'texture_ids')">
+        <span class="key">Textures</span>
+        <span class="column">edge</span>
+        <span class="column">road</span>
+      </div>
+      <div class="row">
+        <span class="key">Left</span>
+        <div class="values strips">
+          @for (i of [9, 8, 7, 6, 5]; track i) {
+            <label>
+              <input
+                type="number"
+                min="0"
+                max="255"
+                [value]="t['texture_ids'][i]"
+                [disabled]="disabled"
+                (change)="setInteger(terrainPath + '/texture_ids/' + i, $any($event.target))" />
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row">
+        <span class="key">Right</span>
+        <div class="values strips">
+          @for (i of [0, 1, 2, 3, 4]; track i) {
+            <label>
+              <input
+                type="number"
+                min="0"
+                max="255"
+                [value]="t['texture_ids'][i]"
+                [disabled]="disabled"
+                (change)="setInteger(terrainPath + '/texture_ids/' + i, $any($event.target))" />
+            </label>
+          }
+        </div>
+      </div>
+      <div class="hint">The terrain's vertices move in the Terrain edit mode</div>
+    </div>
+  </details>
+}
+
+@if (ai; as a) {
+  <details class="section" open>
+    <summary>
+      <span class="title">AI speeds of chunk {{ chunk }}</span>
+    </summary>
+    <div class="properties">
+      @for (speed of ['top_speed', 'legal_speed', 'safe_speed']; track speed) {
+        <div class="row">
+          <span class="key" [matTooltip]="description('ai_info', speed)">{{
+            speed === 'top_speed' ? 'Top' : speed === 'legal_speed' ? 'Legal' : 'Safe'
+          }}</span>
+          <div class="values">
+            <label>
+              <input
+                type="number"
+                min="0"
+                max="255"
+                [value]="a[speed]"
+                [disabled]="disabled"
+                (change)="setInteger(aiPath + '/' + speed, $any($event.target))" />
+              <span class="unit">m/s</span>
+            </label>
+          </div>
+          <span class="info">{{ kmh(a[speed]) }}</span>
+        </div>
+      }
+    </div>
+  </details>
+}

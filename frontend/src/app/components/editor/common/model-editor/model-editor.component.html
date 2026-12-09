@@ -169,14 +169,7 @@
       } @else if (selectionDetail?.schema) {
         <details class="section" open>
           <summary><span class="title">Fields</span></summary>
-          <div class="fields">
-            <app-compound-block-ui
-              [resourceId]="selectionDetail!.id"
-              [resourceName]="selectionDetail!.name"
-              [resourceSchema]="selectionDetail!.schema"
-              [resourceData]="selectionDetail!.data"
-              [hideBlockActions]="true"></app-compound-block-ui>
-          </div>
+          <app-compact-fields [resource]="selectionDetail" [disabled]="disabled"></app-compact-fields>
         </details>
       }
     }

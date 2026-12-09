@@ -148,10 +148,6 @@
   }
 }
 
-.fields {
-  @include editor-3d.block-fields;
-}
-
 .statusSpacer {
   flex-grow: 1;
 }

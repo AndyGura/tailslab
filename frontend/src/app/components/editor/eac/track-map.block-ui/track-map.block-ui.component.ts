@@ -5,6 +5,7 @@ import {
   Component,
   ElementRef,
   inject,
+  NgZone,
   OnChanges,
   OnDestroy,
   SimpleChanges,
@@ -27,32 +28,41 @@ import {
 import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import {
   AmbientLight,
+  BufferGeometry,
   Camera,
+  Color,
   CubeReflectionMapping,
   DoubleSide,
+  Float32BufferAttribute,
+  Group,
+  Line,
+  LineBasicMaterial,
+  LineSegments,
   Material,
   Mesh,
   MeshBasicMaterial,
   Object3D,
   Quaternion,
+  Raycaster,
   Texture,
   TextureLoader,
+  Vector2,
   Vector3,
 } from 'three';
 import { ThreeGgWorld, ThreeSceneComponent, ThreeVisualTypeDocRepo } from '@gg-web-engine/three';
-import { BlockSchema, Resource } from '../../types';
+import { Resource } from '../../types';
 import {
   VIEW_MODE_IGNORE,
   ViewMode,
   ViewModeController,
 } from '../../common/model-editor/view-mode-toolbar/view-mode.controller';
 import { setViewerSky, VIEWER_AMBIENT_SHARE, ViewerSkyTime } from '../../common/model-editor/viewer-sky';
-import { joinId } from '../../../../utils/join-id';
 import {
   findTrackMapAdapter,
+  TrackAreaProperties,
+  TrackAreaShapes,
   TrackLayout,
   TrackMapAdapter,
-  TrackSplineDetailPanel,
   TrackSplinePoint,
 } from './track-map-adapters';
 import {
@@ -65,7 +75,8 @@ import {
 import { TrackProp } from './track-props-controller';
 import { SpatialEditController, SpatialEditHost, SpatialMove } from '../../common/spatial-edit/spatial-edit.controller';
 import {
-  handleResource,
+  dataPathResource,
+  handleNoun,
   SpatialEditKind,
   SpatialHandle,
   spatialEditKinds,
@@ -73,18 +84,23 @@ import {
 import { SelectionOrbit } from '../../common/spatial-edit/selection-orbit';
 import { MeshVertexLookup, MeshVertexRef, moveMeshVertices } from '../../common/spatial-edit/mesh-vertex-lookup';
 import { MinimapRoad, MinimapComponent } from '../../common/minimap/minimap.component';
-import { MatFormField, MatLabel } from '@angular/material/select';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
+import { MatIcon } from '@angular/material/icon';
+import { MatTooltip } from '@angular/material/tooltip';
 import { ViewModeToolbarComponent } from '../../common/model-editor/view-mode-toolbar/view-mode-toolbar.component';
-import { SpatialEditPanelComponent } from '../../common/spatial-edit/spatial-edit-panel/spatial-edit-panel.component';
-import { MatInput } from '@angular/material/input';
-import { FormsModule } from '@angular/forms';
+import {
+  Editor3dShellComponent,
+  Editor3dView,
+} from '../../common/model-editor/editor-3d-shell/editor-3d-shell.component';
+import { SpatialEditToolbarComponent } from '../../common/spatial-edit/spatial-edit-toolbar/spatial-edit-toolbar.component';
+import { SpatialSelectionPanelComponent } from '../../common/spatial-edit/spatial-selection-panel/spatial-selection-panel.component';
 import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
 import { LinkedFile } from '../../../../services/api/api-types';
 import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
+import { CompactFieldsComponent } from '../../common/compact-fields/compact-fields.component';
 import { ChunkBundleBlockUiComponent } from '../../blackbox/chunk-bundle.block-ui/chunk-bundle.block-ui.component';
-import { AsyncPipe } from '@angular/common';
+import { AsyncPipe, NgComponentOutlet } from '@angular/common';
 
 // Focus brings the camera this close to the selection
 const FOCUS_DISTANCE = 15;
@@ -93,6 +109,23 @@ const FOCUS_DISTANCE = 15;
 // within this distance of it
 const VERTEX_MATCH_DISTANCE = 0.005;
 
+// keys of the edit modes, in the order of the kinds (View: Tab)
+const MODE_KEYS = ['1', '2', '3', '4', '5'];
+
+// a left press in the view mode moving this far (px) turns the camera, a shorter one is a click picking the area
+const LOOK_DRAG_THRESHOLD = 4;
+
+// the sidebar's sections of the area follow it after this pause (ms): stepping or dragging along the track stays fluid
+const AREA_PANELS_DELAY = 150;
+
+// the area drawn in the viewport: its outline, the road point's row, posts at the verges and barriers (m high)
+const AREA_OUTLINE_COLOR = 0x4a90e2;
+const AREA_SLICE_COLOR = 0xffcc80;
+const AREA_POST_COLORS = { verge: 0xffeb3b, barrier: 0xff5252 };
+const AREA_POST_HEIGHT = 1.5;
+// the lines lie this far (m) over the terrain
+const AREA_LINE_LIFT = 0.15;
+
 // What a drag moves before the files are written again, per selected handle: copies of a terrain vertex in the loaded
 // meshes, props
 interface SpatialPreview {
@@ -100,47 +133,65 @@ interface SpatialPreview {
   props: TrackProp[];
 }
 
+// A sidebar section with data of the block (of the selection)
+interface DataPanel {
+  title: string;
+  resource: Resource;
+}
+
 // Game coordinates (Y up) -> viewer coordinates (Z up)
 function toViewer(p: Point3): Point3 {
   return { x: p.x, y: p.z, z: p.y };
 }
 
-// Chunked track viewer shared by TNFS (TRI), NFS2 (TRK), NFS3 (FRD), NFS4 (FRD), NFS5 (CRP), NFS6 and NFSU tracks;
-// per-game differences live in a `TrackMapAdapter`, picked by the block class
+/**
+ * The 3D editor of a track, in an `Editor3dShellComponent` as the model editor: chunked terrain shared by TNFS (TRI),
+ * NFS2 (TRK), NFS3 (FRD), NFS4 (FRD), NFS5 (CRP), NFS6 and NFSU tracks; per-game differences live in a
+ * `TrackMapAdapter`, picked by the block class. The free camera flies along the track (a drag or the right button held
+ * turns it, WASD with it flies), the minimap in the sidebar picks a road point and flies there. The selected road point
+ * is the area: a click on the terrain in the view mode picks it, a selected handle of an edit mode takes it along; the
+ * sidebar shows its data (the adapter's `areaComponent`: TNFS road point, terrain chunk, AI speeds; `areaHandles`: the
+ * chunk's props), the viewport draws it (`areaShapes`). The "Data" tab shows the whole block
+ */
 @Component({
   selector: 'app-track-map-block-ui',
   templateUrl: './track-map.block-ui.component.html',
   styleUrls: ['./track-map.block-ui.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    MatFormField,
-    MatLabel,
+    Editor3dShellComponent,
     MatProgressSpinner,
+    MatIcon,
+    MatTooltip,
     ViewModeToolbarComponent,
-    SpatialEditPanelComponent,
-    MatInput,
-    FormsModule,
+    SpatialEditToolbarComponent,
+    SpatialSelectionPanelComponent,
     MinimapComponent,
     CompoundBlockUiComponent,
+    CompactFieldsComponent,
     ChunkBundleBlockUiComponent,
     AsyncPipe,
+    NgComponentOutlet,
     LinkedFilesComponent,
     BlockActionsComponent,
   ],
+  host: { class: 'full-screen-editor' },
 })
 export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
   @ViewChild('previewCanvasContainer') previewCanvasContainer!: ElementRef<HTMLDivElement>;
   @ViewChild('previewCanvas') previewCanvas!: ElementRef<HTMLCanvasElement>;
+  @ViewChild(Editor3dShellComponent) shell?: Editor3dShellComponent;
 
   previewLoading$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(true);
+  view: Editor3dView = '3d';
 
-  // a Black Box track bundle (NFSU TRACKB*.lzc, NFS HP2 PS2 TRACKB<track>.LZC): its chunks under the viewport as the
+  // a Black Box track bundle (NFSU TRACKB*.lzc, NFS HP2 PS2 TRACKB<track>.LZC): its chunks in the "Data" tab as the
   // chunk list of a bundle (`ChunkBundleBlockUiComponent`: the mesh packs' meshes in the model editor), not as fields
   get isChunkBundle(): boolean {
     return (this.resourceSchema?.block_class_mro || '').split('__').some((x: string) => x.endsWith('ChunkBundle'));
   }
 
-  // the block, for its export / import and custom actions over the viewport
+  // the block, for its export / import and custom actions in the header
   blockResource: Resource | null = null;
   // The loaded texture archive (the adapter's `textureArchive` linked file), null when the terrain uses placeholder
   // textures
@@ -149,7 +200,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // Files written by the track serializer for the chunked preview
   private serializedFiles: string[] = [];
 
+  // the camera, where it looks (a unit vector), for the minimap
   pointer$: BehaviorSubject<Point3 | null> = new BehaviorSubject<Point3 | null>(null);
+  cameraDirection$: BehaviorSubject<Point3 | null> = new BehaviorSubject<Point3 | null>(null);
   // Terrain level of detail shown (0 = highest) and the levels the track has (found in the loaded chunks)
   lod$: BehaviorSubject<number> = new BehaviorSubject<number>(0);
   lodLevels$: BehaviorSubject<number[]> = new BehaviorSubject<number[]>([]);
@@ -158,10 +211,16 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   raceObjects: TrackRaceObjects[] = [];
   raceDirection$: BehaviorSubject<string> = new BehaviorSubject<string>('forward');
 
-  selectedSplineIndex$: BehaviorSubject<number> = new BehaviorSubject<number>(0);
-  selectedSplineDetails$: BehaviorSubject<{ title: string; resource: Resource }[]> = new BehaviorSubject<
-    { title: string; resource: Resource }[]
-  >([]);
+  // The area: the selected road point (an index of `splinePoints`), the inputs of the sections of its data (the
+  // adapter's `areaComponent`), the handles in it
+  area$: BehaviorSubject<number> = new BehaviorSubject<number>(0);
+  areaInputs: TrackAreaProperties & Record<string, unknown> = { splineIndex: 0 };
+  areaHandleList: { title: string; items: { id: string; label: string }[] } | null = null;
+  minimapHighlight: Point3[] = [];
+  minimapMarker: Point3 | null = null;
+  private areaPanelsTimer: any = null;
+  private readonly areaOverlay = new Group();
+
   world!: ThreeGgWorld;
   renderer: Renderer3dEntity<ThreeVisualTypeDocRepo> | null = null;
   map: TrackMapWorldEntity | null = null;
@@ -176,23 +235,29 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // the minimap shows the spline points as dots: they are not a road
   minimapPointsOnly: boolean = false;
   isClosed: boolean = true;
+  trackLength = 0;
   ambientLight: AmbientLight = new AmbientLight(0xffffff, 2);
   // the time of day of the sky and the lighting (the toolbar's toggle; the adapter's `defaultSky` for each track)
   skyTime: ViewerSkyTime = 'day';
   viewModeController?: ViewModeController;
   skySphere!: TrackEntity;
+  // the road point of the area
   selectionSphere!: TrackEntity;
 
   // Spatial edits (library/spatial_edit.py): the kinds the block declares, the active one (null = view only)
   spatialKinds: SpatialEditKind[] = [];
   editKind$: BehaviorSubject<SpatialEditKind | null> = new BehaviorSubject<SpatialEditKind | null>(null);
   spatialEdit: SpatialEditController | null = null;
+  selection: SpatialHandle[] = [];
+  // the data of the selected handle
+  selectionPanels: DataPanel[] = [];
+  readonly modeKeys = ['Tab', ...MODE_KEYS];
   // chunks being written again / reloaded after a change
   rebuilding$: BehaviorSubject<number> = new BehaviorSubject<number>(0);
-  selectedHandleDetail$: BehaviorSubject<{ title: string; resource: Resource } | null> = new BehaviorSubject<{
-    title: string;
-    resource: Resource;
-  } | null>(null);
+  // the last edit mode, for Tab
+  private lastEditKind: SpatialEditKind | null = null;
+  // a handle to select once the handles of its kind are loaded (picked in the area's list)
+  private pendingSelection: { kind: string; id: string } | null = null;
   // Terrain chunk nodes of the map graph, by chunk index
   private chunkNodes: MapGraphNodeType[] = [];
   private readonly chunkIndices = new Map<MapGraphNodeType, number>();
@@ -210,6 +275,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   private chunkRefresh: Promise<void> = Promise.resolve();
   // by handle id
   private readonly spatialPreview = new Map<string, SpatialPreview>();
+  private pointerOver = false;
   private pointerOverViewport = false;
 
   private readonly destroyed$: Subject<void> = new Subject<void>();
@@ -222,6 +288,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   readonly cdr = inject(ChangeDetectorRef);
+  private readonly ngZone = inject(NgZone);
+  private readonly elementRef = inject(ElementRef<HTMLElement>);
 
   setSkyTime(time: ViewerSkyTime) {
     this.skyTime = time;
@@ -231,6 +299,11 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     if (this.viewModeController) {
       this.viewModeController.ambientShare = VIEWER_AMBIENT_SHARE[time];
     }
+    this.cdr.markForCheck();
+  }
+
+  setView(view: Editor3dView) {
+    this.view = view;
     this.cdr.markForCheck();
   }
 
@@ -260,15 +333,17 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       object3D: this.world.visualScene.factory.createPrimitive(
         { shape: 'SPHERE', radius: 0.5 },
         {
-          color: 0xff0000,
+          color: AREA_SLICE_COLOR,
           shading: 'unlit',
         },
       ),
     });
-    ((this.selectionSphere.object3D!.nativeMesh as Mesh).material as Material).opacity = 0.4;
+    ((this.selectionSphere.object3D!.nativeMesh as Mesh).material as Material).opacity = 0.6;
     ((this.selectionSphere.object3D!.nativeMesh as Mesh).material as Material).transparent = true;
     this.selectionSphere.object3D!.nativeMesh.userData[VIEW_MODE_IGNORE] = true;
     this.world.addEntity(this.selectionSphere);
+    this.areaOverlay.userData[VIEW_MODE_IGNORE] = true;
+    this.world.visualScene.nativeScene!.add(this.areaOverlay);
 
     let rendererSize$: BehaviorSubject<Point2> = new BehaviorSubject<Point2>({ x: 1, y: 1 });
     this.renderer = this.world.addRenderer(
@@ -280,12 +355,19 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       },
     );
     this.placeRendererAtHome();
+    const look = new Vector3();
     createInlineTickController(this.world)
       .pipe(takeUntil(this.destroyed$))
       .subscribe(() => {
         if (this.renderer) {
           this.skySphere.position = this.renderer.camera.position;
           this.pointer$.next(this.renderer.camera.position);
+          const r = this.renderer.rotation;
+          look.set(0, 0, -1).applyQuaternion(new Quaternion(r.x, r.y, r.z, r.w));
+          const last = this.cameraDirection$.value;
+          if (!last || Math.abs(last.x - look.x) + Math.abs(last.y - look.y) + Math.abs(last.z - look.z) > 1e-3) {
+            this.cameraDirection$.next({ x: look.x, y: look.y, z: look.z });
+          }
           if (this.map) {
             this.map.loaderCursor$.next(this.renderer.position);
           }
@@ -309,6 +391,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     });
     this.world.addEntity(this.controller);
     this.setupSpatialEdit();
+    this.setupInput();
     const updateSize = () => {
       rendererSize$.next({
         x: this.previewCanvasContainer.nativeElement.clientWidth,
@@ -340,27 +423,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         await this.loadPreview();
         this.previewLoading$.next(false);
       });
-
-    this.selectedSplineIndex$.pipe(takeUntil(this.destroyed$), debounceTime(250)).subscribe(i => {
-      this.updateSplineDetails();
-      const splinePoint = this.splinePoints[i];
-      if (!this.resourceId || !splinePoint) {
-        return;
-      }
-      const point = toViewer(splinePoint.position);
-      this.selectionSphere.position = point;
-      if (this.renderer) {
-        // flying somewhere else: the free camera
-        this.spatialEdit?.select([]);
-        this.renderer.position = Pnt3.add(
-          point,
-          Pnt3.rotAround({ x: 10, y: -12, z: 5 }, { x: 0, y: 0, z: 1 }, -splinePoint.orientation),
-        );
-        this.renderer.rotation = Qtrn.lookAt(this.renderer.position, point, { x: 0, y: 0, z: 1 });
-        this.controller.reset();
-      }
-    });
     this.markViewReady();
+    this.selectArea(this.area$.value, true);
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -376,8 +440,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
     if (changes.hasOwnProperty('resourceId')) {
       this.setSkyTime(this.adapter?.defaultSky?.(this.resourceData) ?? 'day');
-    }
-    if (changes.hasOwnProperty('resourceId')) {
+      this.lastEditKind = null;
       this.setEditKind(null);
     }
     if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
@@ -400,9 +463,16 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
             : null,
         );
       }
-      this.updateSplineDetails();
-      this.previewLoading$.next(true);
       const resourceIdChanged = changes.hasOwnProperty('resourceId');
+      if (resourceIdChanged) {
+        this.area$.next(0);
+      }
+      this.updateArea(resourceIdChanged);
+      if (resourceIdChanged) {
+        this.flyToArea();
+      }
+      this.updateSelectionPanels();
+      this.previewLoading$.next(true);
       if (resourceIdChanged) {
         this.lodLevels$.next([]);
         this.lod$.next(0);
@@ -429,6 +499,11 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.minimapRoads = (layout?.roads || []).map(road => ({ points: road.points.map(toViewer), closed: road.closed }));
     this.isClosed = !layout || layout.isClosed;
     this.minimapPointsOnly = !!this.adapter?.minimapPointsOnly || !!layout?.pointsOnly;
+    const points = this.isClosed && this.minimapSpline.length ? [...this.minimapSpline, this.minimapSpline[0]] : [];
+    this.trackLength = (points.length ? points : this.minimapSpline).reduce(
+      (length, p, i, all) => (i ? length + Pnt3.dist(p, all[i - 1]) : 0),
+      0,
+    );
     this.cdr.markForCheck();
   }
 
@@ -557,9 +632,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       if (this.adapter?.loadLayout) {
         const hadSpline = this.splinePoints.length > 0;
         this.applyLayout(await this.adapter.loadLayout(paths));
+        this.updateArea(true);
         if (!hadSpline) {
-          // the layout wasn't known when the view was set up: fly to the selected spline item now
-          this.selectedSplineIndex$.next(this.selectedSplineIndex$.value);
+          // the layout wasn't known when the view was set up: fly to the area now
+          this.flyToArea();
         }
       } else if (this.adapter && !this.adapter.chunkPositions) {
         this.chunkPositions = await this.loadChunkPositionsFile(paths.find(x => x.endsWith('terrain_chunks.json')));
@@ -567,6 +643,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
           this.splinePoints = this.chunkPositions.map(position => ({ position: toViewer(position), orientation: 0 }));
           this.minimapSpline = this.chunkPositions;
           this.minimapPointsOnly = true;
+          this.updateArea(true);
         }
       }
     } else {
@@ -632,6 +709,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     return lod === 0 ? 'LOD 0 (highest)' : `LOD ${lod}`;
   }
 
+  // The minimap's camera dragged
   onPointerChange(pos: Point3) {
     if (!this.renderer) {
       return;
@@ -640,30 +718,228 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.renderer.position = pos;
   }
 
-  private updateSplineDetails() {
-    const panels: TrackSplineDetailPanel[] = this.adapter?.splineDetailPanels || [];
-    const data = this.resourceData;
-    if (!this.resourceId || !data || !panels.length) {
-      this.selectedSplineDetails$.next([]);
+  // the area
+
+  // the chunk of the area and how many the track has (adapters with `pointsPerChunk`)
+  get areaChunk(): number {
+    return Math.floor(this.area$.value / (this.adapter?.pointsPerChunk || 1));
+  }
+
+  get chunkCount(): number {
+    return Math.ceil(this.splinePoints.length / (this.adapter?.pointsPerChunk || 1));
+  }
+
+  get areaSummary(): string {
+    if (!this.splinePoints.length) {
+      return '';
+    }
+    const point = `Road point ${this.area$.value}`;
+    return this.adapter?.pointsPerChunk ? `${point}, chunk ${this.areaChunk}` : point;
+  }
+
+  // Selects road point `index` as the area; `fly`: the camera flies to it (picked on the map or by its number)
+  selectArea(index: number, fly: boolean) {
+    const count = this.splinePoints.length;
+    if (!count || !Number.isFinite(index)) {
       return;
     }
-    const i = this.selectedSplineIndex$.value;
-    this.selectedSplineDetails$.next(
-      panels.map(panel => {
-        const entryIndex = Math.floor(i / panel.itemsPerEntry);
-        return {
-          title: panel.title,
-          resource: {
-            id: joinId(this.resourceId!, `${panel.field}/${entryIndex}`),
-            data: (data[panel.field] || [])[entryIndex],
-            schema: (this.resourceSchema?.fields || []).find(
-              (x: { name: string; schema: BlockSchema }) => x.name === panel.field,
-            )?.schema.child_schema,
-            name: '',
-          },
-        };
-      }),
+    const i = Math.max(0, Math.min(count - 1, Math.round(index)));
+    if (i !== this.area$.value) {
+      this.area$.next(i);
+      this.updateArea(false);
+    }
+    if (fly) {
+      this.flyToArea();
+    }
+    this.cdr.markForCheck();
+  }
+
+  // The previous / next road point (`delta` < 0 / > 0), around the end of a circuit
+  stepArea(delta: number) {
+    const count = this.splinePoints.length;
+    if (!count) {
+      return;
+    }
+    const i = this.area$.value + delta;
+    this.selectArea(this.isClosed ? ((i % count) + count) % count : i, true);
+  }
+
+  // The camera behind the area's road point, looking along the road
+  flyToArea() {
+    const splinePoint = this.splinePoints[this.area$.value];
+    if (!this.renderer || !splinePoint) {
+      return;
+    }
+    const point = toViewer(splinePoint.position);
+    // flying somewhere else: the free camera
+    this.spatialEdit?.select([]);
+    this.renderer.position = Pnt3.add(
+      point,
+      Pnt3.rotAround({ x: 10, y: -12, z: 5 }, { x: 0, y: 0, z: 1 }, -splinePoint.orientation),
     );
+    this.renderer.rotation = Qtrn.lookAt(this.renderer.position, point, { x: 0, y: 0, z: 1 });
+    this.controller.reset();
+  }
+
+  // The area's marks (minimap, viewport) at once, the sections of its data after a pause (`now`: at once too)
+  private updateArea(now: boolean) {
+    const data = this.resourceData;
+    const n = Math.min(this.area$.value, Math.max(this.splinePoints.length - 1, 0));
+    const splinePoint = this.splinePoints[n];
+    const perChunk = this.adapter?.pointsPerChunk || 0;
+    const first = perChunk ? Math.floor(n / perChunk) * perChunk : n;
+    const highlight = perChunk ? this.splinePoints.slice(first, first + perChunk + 1) : [];
+    if (perChunk && first + perChunk >= this.splinePoints.length && this.isClosed && this.splinePoints.length) {
+      highlight.push(this.splinePoints[0]);
+    }
+    this.minimapHighlight = highlight.map(p => toViewer(p.position));
+    this.minimapMarker = splinePoint ? toViewer(splinePoint.position) : null;
+    if (this.selectionSphere) {
+      this.selectionSphere.position = this.minimapMarker || { x: 0, y: 0, z: -10000 };
+    }
+    this.drawAreaShapes(data && splinePoint && this.adapter?.areaShapes ? this.adapter.areaShapes(data, n) : null);
+    clearTimeout(this.areaPanelsTimer);
+    if (now) {
+      this.updateAreaPanels();
+    } else {
+      this.areaPanelsTimer = setTimeout(() => this.updateAreaPanels(), AREA_PANELS_DELAY);
+    }
+    this.cdr.markForCheck();
+  }
+
+  private updateAreaPanels() {
+    const data = this.resourceData;
+    const n = this.area$.value;
+    this.areaInputs = {
+      resourceId: this.resourceId,
+      resourceSchema: this.resourceSchema,
+      data,
+      splineIndex: n,
+      disabled: this.disabled,
+    };
+    if (!this.resourceId || !data || !this.splinePoints.length) {
+      this.areaHandleList = null;
+      this.cdr.markForCheck();
+      return;
+    }
+    const handles = this.adapter?.areaHandles;
+    this.areaHandleList =
+      handles && this.spatialKinds.some(k => k.kind === handles.kind)
+        ? { title: handles.title(n), items: handles.list(data, n) }
+        : null;
+    this.cdr.markForCheck();
+  }
+
+  // Lines of the area in the viewport, drawn over the terrain
+  private drawAreaShapes(shapes: TrackAreaShapes | null) {
+    for (const child of [...this.areaOverlay.children]) {
+      this.areaOverlay.remove(child);
+      (child as Line).geometry.dispose();
+      ((child as Line).material as Material).dispose();
+    }
+    if (!shapes) {
+      return;
+    }
+    // the lines on the terrain hide behind what is in front of them (a chunk's outer edge may be far over the hills),
+    // the posts show through
+    const material = (color: number, depthTest: boolean, vertexColors = false) =>
+      new LineBasicMaterial({ color, vertexColors, depthTest, transparent: true, opacity: 0.9 });
+    const geometry = (points: Point3[]) =>
+      new BufferGeometry().setFromPoints(points.map(p => new Vector3(p.x, p.z, p.y + AREA_LINE_LIFT)));
+    const posts = new BufferGeometry().setFromPoints(
+      shapes.posts.flatMap(({ position: p }) => [
+        new Vector3(p.x, p.z, p.y),
+        new Vector3(p.x, p.z, p.y + AREA_POST_HEIGHT),
+      ]),
+    );
+    posts.setAttribute(
+      'color',
+      new Float32BufferAttribute(
+        shapes.posts.flatMap(({ kind }) => {
+          const c = new Color(AREA_POST_COLORS[kind]);
+          return [c.r, c.g, c.b, c.r, c.g, c.b];
+        }),
+        3,
+      ),
+    );
+    const objects = [
+      new Line(geometry(shapes.outline), material(AREA_OUTLINE_COLOR, true)),
+      new Line(geometry(shapes.slice), material(AREA_SLICE_COLOR, true)),
+      new LineSegments(posts, material(0xffffff, false, true)),
+    ];
+    for (const object of objects) {
+      object.renderOrder = 1000;
+      object.userData[VIEW_MODE_IGNORE] = true;
+      this.areaOverlay.add(object);
+    }
+  }
+
+  // The area under a click on the terrain: the road point nearest to the point clicked
+  private pickArea(clientX: number, clientY: number) {
+    const map = this.map;
+    const camera = (this.renderer?.camera as any)?.nativeCamera as Camera | undefined;
+    if (!map || !camera || !this.splinePoints.length) {
+      return;
+    }
+    const rect = this.previewCanvas.nativeElement.getBoundingClientRect();
+    const raycaster = new Raycaster();
+    raycaster.setFromCamera(
+      new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1),
+      camera,
+    );
+    const hit = raycaster.intersectObjects(map.terrainObjects(), true)[0];
+    if (!hit) {
+      return;
+    }
+    let nearest = 0;
+    let nearestDistance = Infinity;
+    this.splinePoints.forEach((p, i) => {
+      const v = toViewer(p.position);
+      const distance = hit.point.distanceToSquared(new Vector3(v.x, v.y, v.z));
+      if (distance < nearestDistance) {
+        nearest = i;
+        nearestDistance = distance;
+      }
+    });
+    this.ngZone.run(() => this.selectArea(nearest, false));
+  }
+
+  // the area's handles listed in the sidebar (TNFS: the chunk's props)
+
+  isHandleSelected(id: string): boolean {
+    return this.editKind$.value?.kind === this.adapter?.areaHandles?.kind && this.selection.some(h => h.id === id);
+  }
+
+  // Selects a handle of the list in its edit mode and frames it, once its kind's handles are loaded
+  selectAreaHandle(id: string) {
+    const kind = this.spatialKinds.find(k => k.kind === this.adapter?.areaHandles?.kind);
+    if (!kind) {
+      return;
+    }
+    this.pendingSelection = { kind: kind.kind, id };
+    if (kind === this.editKind$.value) {
+      this.applyPendingSelection();
+    } else {
+      this.setEditKind(kind);
+    }
+  }
+
+  private applyPendingSelection() {
+    const pending = this.pendingSelection;
+    if (!pending || pending.kind !== this.editKind$.value?.kind || !this.spatialEdit) {
+      return;
+    }
+    this.spatialEdit.selectById(pending.id);
+    if (this.spatialEdit.selection$.value.some(h => h.id === pending.id)) {
+      this.pendingSelection = null;
+      this.focusSelection();
+      // its data is at the top of the sidebar
+      setTimeout(() =>
+        (this.elementRef.nativeElement as HTMLElement)
+          .querySelector('.selectionSection')
+          ?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
+      );
+    }
   }
 
   private async loadPreview() {
@@ -771,9 +1047,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       isClosed: !adapter.isClosed || adapter.isClosed(data),
       roads: adapter.roads ? adapter.roads(data) : [],
     });
-    this.updateSplineDetails();
-    const selection = this.spatialEdit?.selection$.value || [];
-    this.updateSelectedHandleDetail(selection.length === 1 ? selection[0] : null);
+    this.updateArea(true);
+    this.updateSelectionPanels();
     const positions = this.chunkPositions || [];
     if (positions.length !== this.chunkNodes.length) {
       // chunks added or removed: a new map graph
@@ -805,18 +1080,45 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
   }
 
+  // editing
+
   setEditKind(kind: SpatialEditKind | null) {
     if (kind === this.editKind$.value) {
       return;
     }
+    if (kind) {
+      this.lastEditKind = kind;
+    }
     this.editKind$.next(kind);
     this.handlesByChunk.clear();
     this.spatialEdit?.setKind(kind);
-    if (!kind && this.previewCanvas && document.pointerLockElement === this.previewCanvas.nativeElement) {
-      document.exitPointerLock();
-    }
+    this.exitLook();
+    this.updateCameraKeys();
     this.scheduleHandleSync();
     this.cdr.markForCheck();
+  }
+
+  // what a click in the active edit mode selects
+  get selectNoun(): string {
+    const kind = this.editKind$.value;
+    return kind ? handleNoun(kind, 1) : '';
+  }
+
+  get selectionSummary(): string {
+    const kind = this.editKind$.value;
+    return kind && this.selection.length ? `${this.selection.length} ${handleNoun(kind, this.selection.length)}` : '';
+  }
+
+  get statusHints(): string[] {
+    const fly = 'Right drag: look around, with WASD: fly';
+    if (!this.editKind$.value) {
+      const view = ['Click: pick the area', 'Drag: look around', 'WASD: fly', '[ ]: road point'];
+      return this.spatialKinds.length ? [...view, 'Tab: edit'] : view;
+    }
+    if (!this.selection.length) {
+      return [`Click: select a ${this.selectNoun}`, 'Drag: box (Shift adds, Ctrl removes)', 'A: all', fly];
+    }
+    return ['G: move', 'R: rotate', 'M: to centre', 'F: frame', 'Esc: deselect', 'Right drag: orbit', 'Wheel: zoom'];
   }
 
   private scheduleHandleSync() {
@@ -855,11 +1157,11 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       }
     }
     this.spatialEdit.setHandles([...this.handlesByChunk.values()].flat());
+    this.ngZone.run(() => this.applyPendingSelection());
   }
 
   private setupSpatialEdit() {
     const canvas = this.previewCanvas.nativeElement;
-    const container = this.previewCanvasContainer.nativeElement;
     const camera = (this.renderer!.camera as any).nativeCamera as Camera;
     this.spatialEdit = new SpatialEditController(
       this.world.visualScene.nativeScene!,
@@ -867,79 +1169,197 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       canvas,
       this.spatialEditHost(),
     );
-    // While handles are selected the camera turns around them (left drag, the wheel for the distance), else it is the
-    // free camera. The gizmo and the selection box are dragged with the same button: the orbit then holds still
+    // While handles are selected the camera turns around them (right drag, the wheel for the distance), else it is the
+    // free camera. The gizmo and the selection box are dragged with the left button: the orbit then holds still
     const spatialEdit = this.spatialEdit;
     this.selectionOrbit = new SelectionOrbit(this.renderer!, canvas, () => spatialEdit.pointerCaptured$.value);
     spatialEdit.selection$.pipe(takeUntil(this.destroyed$)).subscribe(selection => {
-      this.updateSelectedHandleDetail(selection.length === 1 ? selection[0] : null);
+      this.selection = selection;
       // also after a move: the orbit turns around where the selection is now
       this.selectionOrbit!.pivot = selection.length ? spatialEdit.pivotPosition : null;
       this.applyCameraMode();
+      // the area follows a selected handle
+      const kind = this.editKind$.value;
+      const area =
+        selection.length === 1 && kind && this.resourceData
+          ? this.adapter?.handleArea?.(this.resourceData, kind.kind, selection[0].id)
+          : null;
+      if (area != null && area >= 0) {
+        this.selectArea(area, false);
+      }
+      this.updateSelectionPanels();
     });
-    const editing = () => !!this.editKind$.value;
-    // While editing, a left click selects (the camera controller would lock the pointer), the right button held
-    // turns the camera (and WASD flies, as with the pointer locked)
-    container.addEventListener('click', e => editing() && e.target === canvas && e.stopPropagation(), true);
+    this.cdr.markForCheck();
+  }
+
+  // Mouse and keyboard. The left button selects (the area in the view mode, handles in an edit mode). In the view mode
+  // a left drag turns the free camera and WASD flies it while the pointer is over the viewport; in every mode the right
+  // button held locks the pointer: the mouse turns the camera, WASD flies it. With handles selected the right drag turns
+  // around them. The editor's keys act while the pointer is over the editor and no input has the focus
+  private setupInput() {
+    const canvas = this.previewCanvas.nativeElement;
+    const container = this.previewCanvasContainer.nativeElement;
+    const host = this.elementRef.nativeElement as HTMLElement;
+    // the free camera locks the pointer on a click of its own: never, the buttons decide
+    container.addEventListener('click', e => e.target === canvas && e.stopPropagation(), true);
+    container.addEventListener('contextmenu', e => e.target === canvas && e.preventDefault());
+    host.addEventListener('pointerenter', () => (this.pointerOver = true));
+    host.addEventListener('pointerleave', () => (this.pointerOver = false));
+    container.addEventListener('pointerenter', () => {
+      this.pointerOverViewport = true;
+      this.updateCameraKeys();
+    });
+    container.addEventListener('pointerleave', () => {
+      this.pointerOverViewport = false;
+      this.updateCameraKeys();
+    });
+    let pressAt: { x: number; y: number } | null = null;
+    // A left drag of the view mode turns the camera by the drag itself (the canvas captures the pointer while a button
+    // is held), without locking the pointer: WebKit (the macOS GUI) locks it in a click only, never in a drag.
+    // TODO remove this and `updateCameraKeys` once gg-web-engine's FreeCameraController looks while a button is held and
+    //  takes the keys while the pointer is over the canvas (its todo.md: `look: 'drag'`, `lockOnHold`,
+    //  `keyboardWhileHovered`)
+    let lookDrag = false;
+    const setLookDrag = (on: boolean) => {
+      lookDrag = on;
+      this.controller.options.ignoreMouseUnlessPointerLocked = !on;
+      canvas.style.cursor = on ? 'grabbing' : '';
+    };
     container.addEventListener(
       'pointerdown',
       e => {
-        if (
-          editing() &&
-          !this.selectionOrbit?.enabled &&
-          e.target === canvas &&
-          e.button === 2 &&
-          !document.pointerLockElement
-        ) {
+        if (e.target !== canvas || document.pointerLockElement) {
+          return;
+        }
+        if (e.button === 2 && !this.selectionOrbit?.enabled) {
           canvas.requestPointerLock();
+        } else if (e.button === 0 && !e.altKey && !this.editKind$.value) {
+          pressAt = { x: e.clientX, y: e.clientY };
         }
       },
       true,
     );
-    container.addEventListener('contextmenu', e => editing() && e.target === canvas && e.preventDefault());
-    container.addEventListener('pointerenter', () => (this.pointerOverViewport = true));
-    container.addEventListener('pointerleave', () => (this.pointerOverViewport = false));
+    const onPointerMove = (e: PointerEvent) => {
+      if (pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > LOOK_DRAG_THRESHOLD) {
+        pressAt = null;
+        setLookDrag(true);
+      }
+    };
     const onPointerUp = (e: PointerEvent) => {
-      if (editing() && e.button === 2 && document.pointerLockElement === canvas) {
+      if (e.button === 0 && pressAt) {
+        this.pickArea(pressAt.x, pressAt.y);
+      }
+      if (e.button === 0) {
+        pressAt = null;
+        if (lookDrag) {
+          setLookDrag(false);
+        }
+      }
+      if ((e.button === 0 || e.button === 2) && document.pointerLockElement === canvas) {
         document.exitPointerLock();
+      }
+    };
+    const onBlur = () => {
+      pressAt = null;
+      if (lookDrag) {
+        setLookDrag(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (
-        !editing() ||
-        !this.pointerOverViewport ||
+        !this.pointerOver ||
+        this.view !== '3d' ||
         document.pointerLockElement ||
         e.ctrlKey ||
         e.metaKey ||
-        e.altKey ||
-        ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName)
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName) ||
+        target?.isContentEditable
       ) {
         return;
       }
-      const selected = !!this.spatialEdit?.selection$.value.length;
-      if (e.key === 'g' || e.key === 'G') {
-        this.spatialEdit?.setGizmoMode('translate');
-      } else if (e.key === 'r' || e.key === 'R') {
-        this.spatialEdit?.setGizmoMode('rotate');
-      } else if (e.key === 'Escape') {
-        this.spatialEdit?.select([]);
-      } else if ((e.key === 'f' || e.key === 'F') && selected) {
-        this.focusSelection();
-      } else if ((e.key === 'm' || e.key === 'M') && selected) {
-        this.spatialEdit?.moveSelectionToCentre();
-      } else {
-        return;
+      if (this.ngZone.run(() => this.onKey(e))) {
+        e.preventDefault();
+        e.stopPropagation();
       }
-      e.preventDefault();
     };
+    window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('blur', onBlur);
     window.addEventListener('keydown', onKeyDown);
     this.destroyed$.subscribe(() => {
+      window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('blur', onBlur);
       window.removeEventListener('keydown', onKeyDown);
     });
+  }
+
+  // WASD flies the camera in the view mode while the pointer is over the viewport (the keyboard input skips the keys
+  // typed into an input); in an edit mode only while the pointer is locked: A, G, R... are the editor's keys there.
+  // TODO gg-web-engine's `keyboardWhileHovered` once it has it (see `setupInput`)
+  private updateCameraKeys() {
+    if (this.controller) {
+      this.controller.options.ignoreKeyboardUnlessPointerLocked = !this.pointerOverViewport || !!this.editKind$.value;
+    }
+  }
+
+  // Handles a key, false when it is not one of the editor's. Letters by their place on the keyboard (`code`): the same
+  // keys with any layout, and with Alt (macOS types other characters with it)
+  private onKey(e: KeyboardEvent): boolean {
+    const key = e.code.startsWith('Key') ? e.code.substring(3).toLowerCase() : e.key.toLowerCase();
+    const edit = this.spatialEdit;
+    const kind = this.editKind$.value;
+    const selected = !!this.selection.length;
+    const modeIndex = MODE_KEYS.indexOf(e.key);
+    if (e.altKey) {
+      if (key === 'a' && kind) {
+        edit?.select([]);
+        return true;
+      }
+      return false;
+    }
+    if (e.key === 'Tab' && this.spatialKinds.length) {
+      this.setEditKind(kind ? null : this.lastEditKind || this.spatialKinds[0]);
+    } else if (modeIndex >= 0 && modeIndex < this.spatialKinds.length) {
+      this.setEditKind(this.spatialKinds[modeIndex]);
+    } else if (e.key === 'Home') {
+      this.placeRendererAtHome();
+    } else if (key === 'n') {
+      this.shell?.toggleSidebar();
+    } else if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
+      const step = e.shiftKey ? this.adapter?.pointsPerChunk || 1 : 1;
+      this.stepArea(e.code === 'BracketLeft' ? -step : step);
+    } else if (key === 'f') {
+      if (selected) {
+        this.focusSelection();
+      } else {
+        this.flyToArea();
+      }
+    } else if (!kind || !edit) {
+      return false;
+    } else if (key === 'g') {
+      edit.setGizmoMode('translate');
+    } else if (key === 'r') {
+      edit.setGizmoMode('rotate');
+    } else if (key === 'a') {
+      edit.selectAll();
+    } else if (key === 'm' && selected) {
+      edit.moveSelectionToCentre();
+    } else if (e.key === 'Escape') {
+      edit.select([]);
+    } else {
+      return false;
+    }
     this.cdr.markForCheck();
+    return true;
+  }
+
+  // the free camera stops turning (the pointer unlocked)
+  private exitLook() {
+    if (this.previewCanvas && document.pointerLockElement === this.previewCanvas.nativeElement) {
+      document.exitPointerLock();
+    }
   }
 
   private spatialEditHost(): SpatialEditHost {
@@ -1025,24 +1445,33 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     if (!this.selectionOrbit || !this.controller || this.selectionOrbit.enabled === orbiting) {
       return;
     }
-    if (orbiting && document.pointerLockElement === this.previewCanvas.nativeElement) {
-      document.exitPointerLock();
+    if (orbiting) {
+      this.exitLook();
     }
     this.selectionOrbit.enabled = orbiting;
     // activated, the free camera takes the look direction the camera has now
     this.controller.active = !orbiting;
   }
 
-  // The data of the selected handle (its `data_path`), shown under the viewport
-  private updateSelectedHandleDetail(handle: SpatialHandle | null) {
-    if (!handle?.data_path || !this.resourceId || !this.resourceData) {
-      this.selectedHandleDetail$.next(null);
-      return;
+  // The data of the selected handle (the adapter's `handlePanels`, else its `data_path`), in the sidebar
+  private updateSelectionPanels() {
+    const kind = this.editKind$.value;
+    const handle = this.selection.length === 1 ? this.selection[0] : null;
+    const data = this.resourceData;
+    if (!kind || !handle || !this.resourceId || !data) {
+      this.selectionPanels = [];
+    } else {
+      const panels = this.adapter?.handlePanels
+        ? this.adapter.handlePanels(data, kind.kind, handle.id)
+        : handle.data_path
+          ? [{ title: handle.label, path: handle.data_path }]
+          : [];
+      this.selectionPanels = panels.map(panel => ({
+        title: panel.title,
+        resource: dataPathResource(this.resourceId!, data, this.resourceSchema!, panel.path),
+      }));
     }
-    this.selectedHandleDetail$.next({
-      title: handle.label,
-      resource: handleResource(this.resourceId, this.resourceData, this.resourceSchema, handle),
-    });
+    this.cdr.markForCheck();
   }
 
   public placeRendererAtHome(): void {
@@ -1066,12 +1495,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   ngOnDestroy(): void {
+    clearTimeout(this.areaPanelsTimer);
+    this.drawAreaShapes(null);
     this.viewModeController?.dispose();
     this.spatialEdit?.dispose();
     this.selectionOrbit?.dispose();
-    if (document.pointerLockElement === this.previewCanvas?.nativeElement) {
-      document.exitPointerLock();
-    }
+    this.exitLook();
     this.destroyed$.next();
     this.destroyed$.complete();
   }

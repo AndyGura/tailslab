@@ -119,9 +119,9 @@ export function movedKind(kind: SpatialEditKind): string {
   return kind.polygons_of || kind.kind;
 }
 
-// The data of a handle (its `data_path`, relative to the block) as a resource for a block UI, with its schema
-export function handleResource(blockId: string, data: BlockData, schema: BlockSchema, handle: SpatialHandle): Resource {
-  for (const key of handle.data_path!.split('/')) {
+// The data at `path` (relative to the block) as a resource for a block UI, with its schema
+export function dataPathResource(blockId: string, data: BlockData, schema: BlockSchema, path: string): Resource {
+  for (const key of path.split('/')) {
     if (schema?.possible_resource_schemas && key === 'data') {
       // a delegate block's data: {choice_index, data}
       schema = schema.possible_resource_schemas[data?.choice_index];
@@ -132,5 +132,10 @@ export function handleResource(blockId: string, data: BlockData, schema: BlockSc
     }
     data = data?.[key] ?? data?.[+key];
   }
-  return { id: joinId(blockId, handle.data_path!), data, schema, name: '' };
+  return { id: joinId(blockId, path), data, schema, name: '' };
+}
+
+// The data of a handle (its `data_path`, relative to the block) as a resource for a block UI, with its schema
+export function handleResource(blockId: string, data: BlockData, schema: BlockSchema, handle: SpatialHandle): Resource {
+  return dataPathResource(blockId, data, schema, handle.data_path!);
 }

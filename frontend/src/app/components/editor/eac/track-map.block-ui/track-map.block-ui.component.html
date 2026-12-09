@@ -1,129 +1,232 @@
-<app-linked-files
-  variant="panel"
-  [resourceId]="resourceId"
-  [disabled]="disabled"
-  (changed)="onLinkedFilesChanged($event)"></app-linked-files>
-<div class="preview">
-  <div class="previewCanvasContainer" #previewCanvasContainer>
-    <canvas #previewCanvas width="640" height="480"></canvas>
-    @if (previewLoading$ | async) {
-      <mat-spinner mode="indeterminate"></mat-spinner>
+<app-editor-3d-shell
+  [fill]="true"
+  [hasData]="!!resourceId && !!resourceSchema"
+  [view]="view"
+  (viewChange)="setView($event)">
+  <ng-container shellActions>
+    @if (blockResource && !hideBlockActions) {
+      <app-block-actions
+        [labelled]="true"
+        [importFallback]="true"
+        [disabled]="disabled"
+        [resource]="blockResource"></app-block-actions>
     }
+  </ng-container>
+  <ng-container shellHeader>
+    @if (spatialKinds.length) {
+      <app-spatial-edit-toolbar
+        layout="bar"
+        [kinds]="spatialKinds"
+        [activeKind]="editKind$ | async"
+        [controller]="spatialEdit"
+        [rebuilding]="(rebuilding$ | async) || 0"
+        [modeKeys]="modeKeys"
+        (activeKindChange)="setEditKind($event)"></app-spatial-edit-toolbar>
+    }
+  </ng-container>
+  <ng-container shellHeaderEnd>
     <app-view-mode-toolbar
+      [inline]="true"
       [viewModeController]="viewModeController"
       [currentViewMode]="viewMode"
       [skyTime]="skyTime"
       (viewModeChanged)="setViewMode($event)"
       (skyTimeChanged)="setSkyTime($event)"></app-view-mode-toolbar>
-    @if (spatialKinds.length) {
-      <app-spatial-edit-panel
-        class="spatialEditPanel"
-        [kinds]="spatialKinds"
-        [activeKind]="editKind$ | async"
-        [controller]="spatialEdit"
-        [rebuilding]="(rebuilding$ | async) || 0"
-        (activeKindChange)="setEditKind($event)"
-        (focusSelected)="focusSelection()"></app-spatial-edit-panel>
+  </ng-container>
+
+  <div shellViewport class="viewport" #previewCanvasContainer>
+    <canvas #previewCanvas width="640" height="480"></canvas>
+    @if (previewLoading$ | async) {
+      <mat-spinner mode="indeterminate"></mat-spinner>
     }
-    <div class="viewportRight">
-      @if (blockResource && !hideBlockActions) {
-        <app-block-actions
-          class="viewportActions"
-          [labelled]="true"
-          [importFallback]="true"
-          [disabled]="disabled"
-          [resource]="blockResource"></app-block-actions>
+  </div>
+
+  <div shellSidebar class="sidebar">
+    <app-linked-files
+      variant="sidebar"
+      [resourceId]="resourceId"
+      [disabled]="disabled"
+      (changed)="onLinkedFilesChanged($event)"></app-linked-files>
+
+    <details class="section" open>
+      <summary><span class="title">Map</span></summary>
+      <app-minimap
+        [roadSpline]="minimapSpline"
+        [roads]="minimapRoads"
+        [pointer]="pointer$ | async"
+        [pointerDirection]="cameraDirection$ | async"
+        [highlight]="minimapHighlight"
+        [marker]="minimapMarker"
+        [splineClosed]="isClosed"
+        [pointsOnly]="minimapPointsOnly"
+        [projection]="'nz'"
+        (pointerChange)="onPointerChange($event)"
+        (splinePick)="selectArea($event, true)"></app-minimap>
+      @if (splinePoints.length) {
+        <div class="areaNav">
+          @if (adapter?.pointsPerChunk; as perChunk) {
+            <button class="iconButton" (click)="stepArea(-perChunk)" matTooltip="Previous chunk (Shift+[)">
+              <mat-icon>keyboard_double_arrow_left</mat-icon>
+            </button>
+          }
+          <button class="iconButton" (click)="stepArea(-1)" matTooltip="Previous road point ([)">
+            <mat-icon>chevron_left</mat-icon>
+          </button>
+          <label class="field" matTooltip="The selected road point: the camera flies to it">
+            <span class="key">Road point</span>
+            <input
+              type="number"
+              [min]="0"
+              [max]="splinePoints.length - 1"
+              [value]="area$ | async"
+              (change)="selectArea(+$any($event.currentTarget).value, true)" />
+          </label>
+          <button class="iconButton" (click)="stepArea(1)" matTooltip="Next road point (])">
+            <mat-icon>chevron_right</mat-icon>
+          </button>
+          @if (adapter?.pointsPerChunk; as perChunk) {
+            <button class="iconButton" (click)="stepArea(perChunk)" matTooltip="Next chunk (Shift+])">
+              <mat-icon>keyboard_double_arrow_right</mat-icon>
+            </button>
+          }
+        </div>
       }
-      @if (((lodLevels$ | async)?.length || 0) > 1 || raceObjects.length) {
-        <div class="lodControls">
-          @if (((lodLevels$ | async)?.length || 0) > 1) {
-            <h4>LOD</h4>
+      <div class="info">
+        @if (adapter?.pointsPerChunk; as perChunk) {
+          <span>Chunk {{ areaChunk }} of {{ chunkCount }}</span>
+        }
+        @if (!minimapPointsOnly && trackLength) {
+          <span>{{ trackLength.toFixed(0) }} m {{ isClosed ? 'circuit' : 'track' }}</span>
+        }
+      </div>
+    </details>
+
+    @if (((lodLevels$ | async)?.length || 0) > 1 || raceObjects.length) {
+      <details class="section" open>
+        <summary><span class="title">Scene</span></summary>
+        @if (((lodLevels$ | async)?.length || 0) > 1) {
+          <div class="filter">
+            <div class="filterName">Level of detail</div>
             @for (lod of lodLevels$ | async; track lod) {
-              <label>
+              <label class="row">
                 <input type="radio" name="track_lod" [checked]="(lod$ | async) === lod" (change)="lod$.next(lod)" />
-                {{ lodLabel(lod) }}
+                <span class="name">{{ lodLabel(lod) }}</span>
               </label>
             }
-          }
-          @if (raceObjects.length) {
-            <h4>Race objects</h4>
+          </div>
+        }
+        @if (raceObjects.length) {
+          <div class="filter">
+            <div class="filterName">Race objects</div>
             @for (scene of raceObjects; track scene.direction) {
-              <label>
+              <label class="row">
                 <input
                   type="radio"
                   name="track_race_direction"
                   [checked]="(raceDirection$ | async) === scene.direction"
                   (change)="raceDirection$.next(scene.direction)" />
-                {{ raceDirectionLabel(scene.direction) }}
+                <span class="name">{{ raceDirectionLabel(scene.direction) }}</span>
               </label>
             }
+          </div>
+        }
+      </details>
+    }
+
+    @if (editKind$ | async; as kind) {
+      <details class="section selectionSection" open>
+        <summary><span class="title">Selection</span></summary>
+        @if (selection.length) {
+          <app-spatial-selection-panel
+            [activeKind]="kind"
+            [controller]="spatialEdit"
+            (focusSelected)="focusSelection()"></app-spatial-selection-panel>
+        } @else {
+          <div class="hint">Click a {{ selectNoun }} to select it, drag on empty space to select in a box</div>
+        }
+      </details>
+      @for (panel of selectionPanels; track $index) {
+        <details class="section" open>
+          <summary>
+            <span class="title">{{ panel.title }}</span>
+          </summary>
+          @if (panel.resource.schema) {
+            <app-compact-fields [resource]="panel.resource" [disabled]="disabled"></app-compact-fields>
+          }
+        </details>
+      }
+    }
+
+    @if (adapter?.areaComponent; as areaComponent) {
+      <ng-container *ngComponentOutlet="areaComponent; inputs: areaInputs"></ng-container>
+    }
+
+    @if (areaHandleList) {
+      <details class="section" open>
+        <summary>
+          <span class="title">{{ areaHandleList.title }}</span>
+        </summary>
+        <div class="handleList">
+          @for (item of areaHandleList.items; track item.id) {
+            <button
+              class="row listItem"
+              [class.selected]="isHandleSelected(item.id)"
+              (click)="selectAreaHandle(item.id)"
+              matTooltip="Select it (and frame it)">
+              <span class="name">{{ item.label }}</span>
+            </button>
+          } @empty {
+            <div class="hint">None</div>
           }
         </div>
-      }
-    </div>
+      </details>
+    }
+
+    @if (adapter?.commonFields; as commonFields) {
+      <details class="section">
+        <summary><span class="title">Track</span></summary>
+        <app-compact-fields
+          [resource]="blockResource"
+          [fieldNames]="commonFields"
+          [disabled]="disabled"></app-compact-fields>
+      </details>
+    }
   </div>
-  <div class="previewNavigationContainer">
-    <mat-form-field appearance="fill">
-      <mat-label>Spline item</mat-label>
-      <input
-        matInput
-        type="number"
-        [min]="0"
-        [max]="(splinePoints.length || 1) - 1"
-        [ngModel]="selectedSplineIndex$ | async"
-        (ngModelChange)="selectedSplineIndex$.next($event)" />
-    </mat-form-field>
-    <app-minimap
-      [roadSpline]="minimapSpline"
-      [roads]="minimapRoads"
-      [pointer]="pointer$ | async"
-      [splineClosed]="isClosed"
-      [pointsOnly]="minimapPointsOnly"
-      [projection]="'nz'"
-      (pointerChange)="onPointerChange($event)"></app-minimap>
-  </div>
-</div>
-@if (selectedHandleDetail$ | async; as detail) {
-  <h4>Selected: {{ detail.title }}</h4>
-  @if (detail.resource.schema) {
-    <app-compound-block-ui
-      [resourceId]="detail.resource.id"
-      [resourceName]="detail.resource.name"
-      [resourceSchema]="detail.resource.schema"
-      [resourceData]="detail.resource.data"
-      [hideBlockActions]="true"></app-compound-block-ui>
+
+  <ng-container shellStatus>
+    @for (hint of statusHints; track hint) {
+      <span>{{ hint }}</span>
+    }
+    <span class="statusSpacer"></span>
+    @if (selectionSummary) {
+      <span class="statusSelection">{{ selectionSummary }}</span>
+    }
+    @if (areaSummary) {
+      <span class="statusSelection">{{ areaSummary }}</span>
+    }
+  </ng-container>
+
+  <!-- one element per block: only the root element of a block is projected -->
+  @if (view === 'data' && isChunkBundle) {
+    <app-chunk-bundle-block-ui
+      shellData
+      [resourceId]="resourceId"
+      [resourceName]="resourceName"
+      [resourceSchema]="resourceSchema"
+      [resourceData]="resourceData"
+      [hideBlockActions]="true"
+      [disabled]="disabled"></app-chunk-bundle-block-ui>
   }
-}
-@if (adapter?.commonFields) {
-  @for (detail of selectedSplineDetails$ | async; track detail.title) {
-    <h4>{{ detail.title }}</h4>
+  @if (view === 'data' && !isChunkBundle) {
     <app-compound-block-ui
-      [resourceId]="detail.resource.id"
-      [resourceName]="detail.resource.name"
-      [resourceSchema]="detail.resource.schema"
-      [resourceData]="detail.resource.data"
-      [hideBlockActions]="true"></app-compound-block-ui>
+      shellData
+      [resourceId]="resourceId"
+      [resourceName]="resourceName"
+      [resourceSchema]="resourceSchema"
+      [resourceData]="resourceData"
+      [resourceDescription]="resourceDescription"
+      [hideName]="hideName"
+      [hideBlockActions]="true"
+      [disabled]="disabled"></app-compound-block-ui>
   }
-  <h4>Common</h4>
-  <app-compound-block-ui
-    [resourceId]="resourceId"
-    [resourceName]="resourceName"
-    [resourceSchema]="resourceSchema"
-    [resourceData]="resourceData"
-    [hideBlockActions]="true"
-    [fieldWhitelist]="adapter?.commonFields!"></app-compound-block-ui>
-} @else if (isChunkBundle) {
-  <app-chunk-bundle-block-ui
-    [resourceId]="resourceId"
-    [resourceName]="resourceName"
-    [resourceSchema]="resourceSchema"
-    [resourceData]="resourceData"
-    [hideBlockActions]="true"></app-chunk-bundle-block-ui>
-} @else {
-  <app-compound-block-ui
-    [resourceId]="resourceId"
-    [resourceName]="resourceName"
-    [resourceSchema]="resourceSchema"
-    [resourceData]="resourceData"
-    [hideBlockActions]="true"></app-compound-block-ui>
-}
+</app-editor-3d-shell>

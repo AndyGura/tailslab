@@ -1,71 +1,107 @@
-.preview {
-  width: 100%;
-  height: calc(100vh - 14rem);
+@use '../../common/model-editor/editor-3d';
+
+:host {
+  display: block;
+}
+
+.iconButton {
+  @include editor-3d.button;
+  padding: 2px;
+}
+
+.viewport {
+  position: absolute;
+  inset: 0;
   display: flex;
-  column-gap: 1rem;
+  align-items: center;
+  justify-content: center;
 
-  .previewCanvasContainer {
+  canvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+  }
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+
+.section {
+  @include editor-3d.section;
+}
+
+.hint,
+.info {
+  color: editor-3d.$text-dim;
+}
+
+app-minimap {
+  aspect-ratio: 1;
+  max-height: 45vh;
+}
+
+// the selected road point and the steps to the previous / next one
+.areaNav {
+  display: flex;
+  align-items: center;
+  column-gap: 2px;
+
+  .field {
+    @include editor-3d.property-field;
+    flex: 1;
+    min-width: 0;
+
+    .key {
+      width: auto;
+      padding: 0 4px;
+    }
+  }
+}
+
+.info {
+  display: flex;
+  justify-content: space-between;
+  column-gap: 8px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  column-gap: 6px;
+  min-height: 22px;
+
+  .name {
     flex-grow: 1;
-    position: relative;
+    min-width: 0;
     overflow: hidden;
-    margin: 0 0 16px;
-    display: flex;
-    align-items: center;
-    justify-content: space-around;
-
-    canvas {
-      position: absolute;
-    }
-
-    // under the view mode toolbar
-    .spatialEditPanel {
-      position: absolute;
-      left: 8px;
-      top: 48px;
-    }
-
-    // the block's export / import, the LOD and race object switches
-    .viewportRight {
-      position: absolute;
-      right: 0;
-      top: 0;
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      row-gap: 4px;
-    }
-
-    .viewportActions {
-      background-color: #333333;
-      border-radius: 0 0 0 4px;
-      padding: 2px;
-      font-size: 12px;
-    }
-
-    .lodControls {
-      padding: 5px;
-      display: flex;
-      flex-direction: column;
-      row-gap: 4px;
-      background-color: #333333;
-      color: white;
-      user-select: none;
-
-      h4 {
-        margin: 0;
-      }
-    }
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
+}
 
-  .previewNavigationContainer {
-    width: 20rem;
-    flex-shrink: 0;
-    display: flex;
-    flex-direction: column;
+.filter .filterName {
+  color: editor-3d.$text-dim;
+  margin-bottom: 2px;
+}
 
-    app-minimap {
-      flex-grow: 1;
-      display: flex;
-    }
+.handleList {
+  max-height: 32vh;
+  overflow-y: auto;
+
+  .listItem {
+    @include editor-3d.button;
+    width: 100%;
+    text-align: left;
   }
+}
+
+.statusSpacer {
+  flex-grow: 1;
+}
+
+.statusSelection {
+  color: editor-3d.$text;
 }

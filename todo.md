@@ -17,8 +17,8 @@ outliner, edit modes; `ModelPreviewExport`: the model's export, again after an e
 layout of a format's polygon properties; `_editor-3d.scss`, `car-preview-controls.ts`, `view-mode-toolbar`),
 `common/spatial-edit`
 (`spatial-edit.controller.ts`: handles and polygons, picking, gizmo; `SpatialEditToolbarComponent`,
-`SpatialSelectionPanelComponent`, `SpatialEditPanelComponent` = both as the track viewer's overlay; `selection-orbit.ts`;
-`mesh-vertex-lookup.ts`), `common/minimap`; backend `MeshSpatialEditable` (`library/spatial_edit.py`; handle parts
+`SpatialSelectionPanelComponent`; `selection-orbit.ts`; `mesh-vertex-lookup.ts`), `common/minimap`,
+`common/compact-fields` (`CompactFieldsComponent`: a block's fields as compact dark rows in a sidebar); backend `MeshSpatialEditable` (`library/spatial_edit.py`; handle parts
 for models whose parts share vertex positions). A model component moves to the full layout with: host class
 `full-screen-editor`, `<app-model-editor [fill]="true">` given the
 block's inputs (its fields go to the "Data" tab, no `app-compound-block-ui` under it), its model from
@@ -167,7 +167,7 @@ How to work on an item:
     NFSMW's). Traffic cars: their body and tyre, their own skin. Edit modes as NFSU's (the placed spoiler and brakes
     in their own files, which open as mesh libraries). Not done: carbon fibre kits, decals, rim / spinner paints,
     neon, NOS, hydraulics, trunk audio, the doors / hood / trunk animations
-  - [ ] NFSMW: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsmw car`. NFSU2's car code with NFSMW's tables (nfs-web
+  - [x] NFSMW: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsmw car`. NFSU2's car code with NFSMW's tables (nfs-web
     `decomp/nfsmw/port-work/cars-*.md`): the part database (5 levels of detail), car types, slot groups and light
     materials of GLOBALB parsed (byte exact); "NFSMW car parts" (body kits with their damage zones and decal places,
     spoilers at SPOILER / SPOILER2, roof scoops, hoods, every rim); the wheels of `GLOBAL/attributes.bin` (`ecar`:
@@ -184,7 +184,18 @@ How to work on an item:
 ## Tracks
 
 - [ ] `TrackMapBlockUiComponent` (`eac/track-map.block-ui`; per-game differences in `track-map-adapters.ts`)
-  - [ ] TNFS PC: `SIMDATA/MISC/*.TRI` — `./test.sh tnfs track`
+  - [x] TNFS PC: `SIMDATA/MISC/*.TRI` — `./test.sh tnfs track`. The track viewer in the 3D editors' layout
+    (`Editor3dShellComponent`, every track game): the TRI's fields in the "Data" tab, the sidebar's "Map" (dark
+    minimap keeping the track's shape: click / drag picks a road point and flies there, the camera's look direction;
+    road point number, previous / next road point and chunk), "Scene" (LOD, race objects), "Selection", the area's
+    sections, "Track" (track-wide fields, prop descriptions). The area is the selected road point: a click on the
+    terrain in the view mode, the minimap, [ / ] (Shift: a chunk), or a selected handle (road point, terrain vertex,
+    prop) picks it; the viewport draws its chunk's outline, its terrain row and posts at its verges (yellow) and
+    barriers (red); `TnfsTrackAreaComponent`: road point, terrain chunk, AI speeds as compact rows; "Props of chunk n"
+    selects a prop in the Props mode and frames it. The free camera: in the view mode a left drag looks around and WASD
+    flies while the pointer is over the viewport (no pointer lock: WebKit grants it in a click only); the right button
+    held looks around with WASD flying in every mode. The selected handle's data (a prop with its description, a terrain vertex)
+    and the model editor's "Fields" in `CompactFieldsComponent`
   - [ ] TNFS PlayStation: `Z<track>.TRI` — `./test.sh tnfs_psx track`
   - [ ] Over Drivin' Skyline Memorial: `Z<track>.TRI` — `./test.sh skyline track`
   - [ ] NFS2: `GAMEDATA/TRACKS/PC/*.TRK` — `./test.sh nfs2 track`

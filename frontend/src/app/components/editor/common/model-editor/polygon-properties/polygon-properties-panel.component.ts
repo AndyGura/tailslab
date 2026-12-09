@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from 
 import { MatIcon } from '@angular/material/icon';
 import { MatTooltip } from '@angular/material/tooltip';
 import { Resource } from '../../../types';
-import { CompoundBlockUiComponent } from '../../../library/compound.block-ui/compound.block-ui.component';
+import { CompactFieldsComponent } from '../../compact-fields/compact-fields.component';
 import { PolygonFlag, PolygonUv, TextureImage } from './polygon-properties';
 
 /**
@@ -16,7 +16,7 @@ import { PolygonFlag, PolygonUv, TextureImage } from './polygon-properties';
   templateUrl: './polygon-properties-panel.component.html',
   styleUrls: ['./polygon-properties-panel.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatIcon, MatTooltip, CompoundBlockUiComponent],
+  imports: [MatIcon, MatTooltip, CompactFieldsComponent],
 })
 export class PolygonPropertiesPanelComponent {
   @Input() title = '';
