@@ -186,6 +186,8 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
 
   // show the meshes in the outliner
   @Input() visibilityControls: boolean = true;
+  // the host's export of the model is running (`ModelPreviewExport.exporting$`): the spinner shows until a model does
+  @Input() exporting = false;
 
   // group meshes in the outliner
   @Input()

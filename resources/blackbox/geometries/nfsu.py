@@ -1699,16 +1699,18 @@ def nfsu_car_markers(read_data) -> List[Tuple[str, int, dict]]:
 
 
 # the meshes of a car pack the viewer draws elsewhere than they are stored (at the wheels, at the exhaust markers;
-# NFSU2: also the spoiler at its marker, the brakes at the wheels): edited in their own mesh's editor
+# NFSU2: also the spoiler at its marker, the brakes at the wheels; NFSMW: the tyres and brakes at the wheels): edited in
+# their own mesh's editor
 _NFSU_CAR_PLACED_MESHES = re.compile(r'_(WHEEL|EXHAUST|TIRE_FRONT|TIRE_REAR)_[A-E]$')
 _NFSU2_CAR_PLACED_MESHES = re.compile(r'_(SPOILER|SPOILER_SIDE|FRONT_BRAKE|REAR_BRAKE)_[A-E]$')
+_NFSMW_CAR_PLACED_MESHES = re.compile(r'_(FRONT_TIRE|REAR_TIRE|FRONT_BRAKE|REAR_BRAKE)_[A-E]$')
 
 
 class _NfsuCarLayout(VertexRecordLayout):
     """The vertices and triangles of a car GEOMETRY.BIN's meshes as the model editor edits them
     (`NfsuCarSpatialEditable`): a `_NfsuSolidLayout` per mesh descriptor (`solids`: the path of the descriptor, its
     exported name, its layout), every mesh's places grouped at once; but the meshes the viewer draws elsewhere
-    (`_NFSU_CAR_PLACED_MESHES`, NFSU2's `_NFSU2_CAR_PLACED_MESHES`)"""
+    (`_NFSU_CAR_PLACED_MESHES`, NFSU2's `_NFSU2_CAR_PLACED_MESHES`, NFSMW's `_NFSMW_CAR_PLACED_MESHES`)"""
 
     def __init__(self, read_data: dict):
         names = nfsu_car_mesh_names(read_data)
@@ -1721,9 +1723,11 @@ class _NfsuCarLayout(VertexRecordLayout):
             name = names.get(header['mesh_id']) if header else None
             if name is None or _NFSU_CAR_PLACED_MESHES.search(name):
                 continue
-            if header.get('version') == 0x16 and _NFSU2_CAR_PLACED_MESHES.search(name):
-                continue
             solid = _NfsuSolidLayout(data, grouped=False)
+            if solid.nfsmw and _NFSMW_CAR_PLACED_MESHES.search(name):
+                continue
+            if not solid.nfsmw and header.get('version') == 0x16 and _NFSU2_CAR_PLACED_MESHES.search(name):
+                continue
             if solid.record_paths:
                 self.solids.append((f'chunks/{i}/data', name, solid))
         super().__init__([solid.mesh for _, _, solid in self.solids])

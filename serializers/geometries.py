@@ -2418,6 +2418,30 @@ NFSU_CAR_TEXTURE_FILES = [
         applies=_is_nfsu_car_geometry,
     ),
 ]
+NFSMW_CAR_ATTRIBUTES = LinkedFile(
+    'nfsmw_car_attributes',
+    'Car attributes',
+    '"GLOBAL/attributes.bin" of NFS Most Wanted: the attrib database, the wheels of the car (`ecar`, `tires`), its '
+    'nitrous emitters',
+    lambda id: find_files_case_insensitive(
+        [path_join(os.path.dirname(os.path.dirname(os.path.dirname(id_to_path(id)))), 'GLOBAL', 'attributes.bin')]
+    ),
+    # an NFSMW car's (a CARS/<car>/GEOMETRY.BIN of a game whose GLOBAL holds it)
+    applies=lambda id: _is_nfsu_car_geometry(id) and _nfsu_car_game(id) == 'nfsmw',
+)
+NFSU_CAR_EFFECT_TEXTURES = LinkedFile(
+    'nfsu_car_effect_textures',
+    'Effect textures',
+    '"GLOBAL/INGAMEB.BUN" (NFSU, NFSMW "InGameB.bun"; NFSU2 "GLOBAL/InGameCommon.bun"): the textures of the car '
+    "effects' particles (the nitrous flames, the NOS purge, the glass)",
+    lambda id: find_files_case_insensitive(
+        [
+            path_join(os.path.dirname(os.path.dirname(os.path.dirname(id_to_path(id)))), 'GLOBAL', name)
+            for name in ('InGameCommon.bun', 'INGAMEB.BUN')
+        ]
+    ),
+    applies=_is_nfsu_car_geometry,
+)
 NFSU_CAR_VINYLS = LinkedFile(
     'nfsu_car_vinyls',
     'Car vinyls',
@@ -2505,6 +2529,23 @@ NFSU_CAR_MARKER_NAMES = {
         *[f'ENGINE_NEON_{end}_{n}' for n in range(5) for end in ('START', 'END')],
         *[f'MARKER_TRUNK_NEON_{end}_{n}' for n in range(4) for end in ('START', 'END')],
         *[f'MARKER_AUDIO_COMP_{n}' for n in range(12)],
+        # NFSMW (speed.exe 0x74df10, 0x755800): the reverse lights, the cop lights, the spoilers' second place, the
+        # brakes' depth in the wheels
+        'LEFT_REVERSE',
+        'RIGHT_REVERSE',
+        *[f'COPLIGHT{x}' for x in ('RED', 'BLUE', 'WHITE', 'BRIGHTRED', 'BRIGHTBLUE', 'ORANGE')],
+        'SPOILER2',
+        'FRONT_BRAKE',
+        'REAR_BRAKE',
+        # NFSMW: the hood, trunk and doors of the NIS model COPMIDSIZEINT (not read by the car's drawing)
+        'HOOD',
+        'TRUNK',
+        *[
+            f'{end}_{side}_DOOR{state}'
+            for end in ('FRONT', 'REAR')
+            for side in ('LEFT', 'RIGHT')
+            for state in ('', '_OPEN')
+        ],
     )
 }
 
@@ -2636,7 +2677,7 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
 
     ui = MODEL_UI
 
-    linked_files = NFSU_CAR_TEXTURE_FILES + [NFSU_CAR_VINYLS]
+    linked_files = NFSU_CAR_TEXTURE_FILES + [NFSU_CAR_VINYLS, NFSMW_CAR_ATTRIBUTES, NFSU_CAR_EFFECT_TEXTURES]
 
     def __init__(self):
         super().__init__(is_dir=True)
@@ -2644,7 +2685,12 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
     @staticmethod
     def _car_paths(id: str) -> Dict[str, Optional[str]]:
         keys = ('car_textures', 'shared_textures', 'global')
-        return {**{k: x.path(id) for k, x in zip(keys, NFSU_CAR_TEXTURE_FILES)}, 'vinyls': NFSU_CAR_VINYLS.path(id)}
+        return {
+            **{k: x.path(id) for k, x in zip(keys, NFSU_CAR_TEXTURE_FILES)},
+            'vinyls': NFSU_CAR_VINYLS.path(id),
+            'attributes': NFSMW_CAR_ATTRIBUTES.path(id),
+            'effects': NFSU_CAR_EFFECT_TEXTURES.path(id),
+        }
 
     def _is_car(self, id: str, game: str) -> bool:
         """Whether the file is a car's (car.json): an NFSU one, an NFSU2 one of a car type of GLOBALB (not the shared
@@ -2653,7 +2699,7 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
 
         if game == 'nfsu':
             return True
-        if game != 'nfsu2':
+        if game not in ('nfsu2', 'nfsmw'):
             return False
         car_data = nfsu_car_data(self._car_paths(id)['global'])
         car = os.path.basename(os.path.dirname(id_to_path(id))).upper()
@@ -2943,6 +2989,11 @@ def _nfsu_prop_pack_applies(key: str):
     return linked_texture_pack_applies(
         key, lambda: NFSU_PROP_TEXTURE_PACKS, _nfsu_solid_texture_needs, nfsu_file_texture_hashes
     )
+
+
+def _nfsu_car_game(id: str) -> str:
+    """`_nfsu_game` of a car's CARS/<car>/GEOMETRY.BIN"""
+    return _nfsu_game(path_to_name(os.path.dirname(id_to_path(id))))
 
 
 def _nfsu_game(id: str) -> str:
@@ -4456,7 +4507,11 @@ def nfsu_geometry_meshes(geometry_data: dict) -> List[NfsuMesh]:
         faces_chunk = find_chunk(container['sub_chunks'], 0x00_13_4B_03)
         materials_chunk = find_chunk(container['sub_chunks'], 0x00_13_4B_02)
         if materials_chunk is not None and materials_chunk['materials'] and 'effect' in materials_chunk['materials'][0]:
-            mesh = _nfsmw_mesh(header, texture_ids, container, faces_chunk, materials_chunk['materials'])
+            light_materials = find_chunk(sub_chunks, 0x00_13_40_13)
+            light_materials = [x['value'] for x in light_materials['items']] if light_materials else []
+            mesh = _nfsmw_mesh(
+                header, texture_ids, container, faces_chunk, materials_chunk['materials'], light_materials
+            )
             if mesh is not None:
                 meshes.append(mesh)
             continue
@@ -5550,9 +5605,11 @@ def _serialize_nfs6_ps2_meshes(meshes: List[NfsuMesh], bundle: Optional[dict], p
     return paths + [model_path]
 
 
-def _nfsmw_mesh(header: dict, texture_ids: list, container: dict, faces_chunk, materials: list) -> Optional[NfsuMesh]:
+def _nfsmw_mesh(
+    header: dict, texture_ids: list, container: dict, faces_chunk, materials: list, light_materials: list = ()
+) -> Optional[NfsuMesh]:
     """NFS Most Wanted mesh: vertex buffers are concatenated, triangles of every material are shifted by the offset of
-    its buffer"""
+    its buffer; the parts' light materials (by name hash) of the light materials chunk"""
     from resources.blackbox.geometries.nfsu import nfsmw_vertex_buffer_materials
 
     buffers = [x['vertices']['data'] for x in find_chunks(container['sub_chunks'], 0x00_13_4B_01)]
@@ -5584,6 +5641,9 @@ def _nfsmw_mesh(header: dict, texture_ids: list, container: dict, faces_chunk, m
             )
         )
         mesh.materials.append(material)
+        light_index = material['light_material_index']
+        mesh.part_flags.append(material['flags'])
+        mesh.part_light_materials.append(light_materials[light_index] if light_index < len(light_materials) else None)
         start = end
     return mesh
 

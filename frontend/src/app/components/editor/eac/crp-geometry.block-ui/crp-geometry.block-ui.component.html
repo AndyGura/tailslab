@@ -12,6 +12,7 @@
   <app-model-editor
     [fill]="true"
     [paths]="preview.paths$ | async"
+    [exporting]="!!(preview.exporting$ | async)"
     [visibilityGroupFunction]="previewObjectGroupFunc"
     [meshPartFunction]="meshPartFunc"
     [customControls]="customControls"

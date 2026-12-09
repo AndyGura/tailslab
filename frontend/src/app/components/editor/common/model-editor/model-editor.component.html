@@ -47,8 +47,9 @@
   </ng-container>
 
   <div shellViewport class="viewport" #previewCanvasContainer>
-    <canvas #previewCanvas width="640" height="480"></canvas>
-    @if (!entity && loading) {
+    <!-- no model yet: the spinner alone, not the empty scene -->
+    <canvas #previewCanvas width="640" height="480" [class.empty]="!entity"></canvas>
+    @if (!entity && (loading || exporting)) {
       <mat-spinner mode="indeterminate"></mat-spinner>
     }
   </div>
@@ -278,7 +279,7 @@
       <span>{{ hint }}</span>
     }
     <span class="statusSpacer"></span>
-    @if (loading && entity) {
+    @if ((loading || exporting) && entity) {
       <span class="statusBusy"><mat-spinner diameter="11"></mat-spinner>Updating the model</span>
     }
     @if (selectionSummary) {

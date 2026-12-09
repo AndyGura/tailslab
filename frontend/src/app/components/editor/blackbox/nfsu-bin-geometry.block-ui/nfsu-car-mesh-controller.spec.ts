@@ -7,6 +7,7 @@ import {
   nfsuExhaustMatrix,
   nfsuFlareIntensity,
   nfsuFlareLayer,
+  nfsmwSirenIntensities,
   nfsuWheelMatrix,
 } from '../../../../../nfs-three-lib/nfsu-car-mesh-controller';
 
@@ -372,6 +373,157 @@ describe('NfsuCarMeshController', () => {
     // the hood off: the engine
     controller.hoodOpen = true;
     expect(shown()).toEqual(['T_KITW01_BODY_A', 'T_KITW01_DOOR_LEFT_A', 'T_KIT00_FULLROOF_A', 'T_KIT00_ENGINE_A']);
+    controller.dispose();
+  });
+
+  it("places NFSMW's wheels by the attributes (speed.exe 0x74d780 / 0x74e160)", () => {
+    // a rim 0.25 wide and 0.3 in radius drawn 0.275 wide, 0.33 in radius, outer face at the edge
+    const shape = { meshWidth: 0.25, radiusScale: 0.33 / 0.3 };
+    const point = (index: number, edge: number, p: [number, number, number], extra = {}) =>
+      new Vector3(...p)
+        .applyMatrix4(nfsu2WheelMatrix(WHEEL, index, 0.275, edge, 0, 0, { ...shape, ...extra }))
+        .toArray()
+        .map(x => +x.toFixed(4));
+    expect(point(1, -0.91, [0, 0, 0])[1]).toBe(-0.91);
+    expect(point(1, -0.91, [0, 0.25, 0])[1]).toBe(-0.635);
+    expect(point(1, -0.91, [0, 0, 0.3])[2]).toBe(+(WHEEL.position[2] + 0.33).toFixed(4));
+    // the left wheels turned around, or mirrored (911TURBO); the camber lowers the wheel
+    expect(point(0, 0.91, [0.3, 0, 0])[0]).toBe(+(WHEEL.position[0] - 0.33).toFixed(4));
+    expect(point(0, 0.91, [0.3, 0, 0], { mirrorLeft: true })[0]).toBe(+(WHEEL.position[0] + 0.33).toFixed(4));
+    expect(point(1, -0.91, [0, 0.1375, 0], { drop: 0.03 })[2]).toBe(+(WHEEL.position[2] - 0.03).toFixed(4));
+  });
+
+  it("flashes NFSMW's sirens (speed.exe 0x742950)", () => {
+    const markers = [
+      { name: 'COPLIGHTRED' },
+      { name: 'COPLIGHTRED' },
+      { name: 'COPLIGHTBLUE' },
+      { name: 'COPLIGHTORANGE' },
+    ];
+    // t = 0: cos(8 t) = 1, red on (the second red the first's value squared in), blue off
+    const { flares, wigwag } = nfsmwSirenIntensities(markers, 0, true);
+    expect([flares.get(0), flares.get(1), flares.get(2), flares.get(3)]).toEqual([1, 1, 0, 1]);
+    expect(wigwag).toEqual([1, 0]);
+    // a quarter period of the red / blue switch later: blue on
+    expect(nfsmwSirenIntensities(markers, Math.PI / 8, true).flares.get(2)).toBeGreaterThan(0.9);
+    expect(nfsmwSirenIntensities(markers, 0, false).flares.get(0)).toBe(0);
+    // NFSMW's tail lights at half, the cop flares not weighted by facing
+    expect(nfsuFlareIntensity('LEFT_BRAKELIGHT', false, 'nfsmw')).toBe(0.5);
+    expect(nfsuFlareIntensity('LEFT_REVERSE', false, 'nfsmw', true)).toBe(1);
+    const cop = {
+      texture: 'X',
+      size: [40, 50] as [number, number],
+      color: [100, 20, 20, 150] as [number, number, number, number],
+      exponent: 1,
+      clamp: [0.02, 0.04] as [number, number],
+      facing: false,
+    };
+    expect(nfsuFlareLayer(cop, 1, -1, 0.03).color[3]).toBeGreaterThan(0);
+  });
+
+  it("draws NFSMW's parts as the game (speed.exe 0x755800)", () => {
+    const names = [
+      'M_BASE_A',
+      'M_KIT00_BODY_A',
+      'M_KIT00_DAMAGE0_FRONT_A',
+      'M_KIT00_UNIVERSAL_SPOILER_BASE_A',
+      'SPOILER_STYLE01_A',
+    ];
+    const mwPart = (name: string, level: number, meshes: (string | null)[], extra = {}) => ({
+      name,
+      part: name,
+      level,
+      index: 0,
+      meshes,
+      hides: [],
+      ...extra,
+    });
+    const mwInfo: NfsuCarInfo = {
+      ...info(),
+      game: 'nfsmw',
+      car: 'M',
+      objects: Object.fromEntries(names.map(name => [`${name}__M_SKIN1__DEFAULT`, object])),
+      light_textures: [],
+      markers: [
+        { name: 'SPOILER', mesh: 'M_BASE_A', matrix: at(-2, 0, 1) },
+        { name: 'SPOILER2', mesh: 'M_BASE_A', matrix: at(-2.1, 0, 1.2) },
+      ],
+      slots: [
+        { slot: 'BODY', stock: 0, offered: true, parts: [mwPart('BODY_00', 0, ['M_KIT00_BODY_A'], { kit: 0 })] },
+        {
+          slot: 'SPOILER',
+          stock: 0,
+          offered: true,
+          parts: [
+            mwPart('SPOILER', 0, [null]),
+            mwPart('SPOILER 01', 1, ['SPOILER_STYLE01_A'], { file: 'SPOILER/GEOMETRY.BIN' }),
+            mwPart('SPOILER 01 2', 1, ['SPOILER_STYLE01_A'], { file: 'SPOILER/GEOMETRY.BIN', marker2: true }),
+          ],
+        },
+        { slot: 'BASE', stock: 0, offered: false, parts: [mwPart('BASE', 0, ['M_BASE_A'])] },
+        { slot: 'DAMAGE0_FRONT', stock: 0, offered: false, parts: [mwPart('D', 0, ['M_KIT00_DAMAGE0_FRONT_A'])] },
+        {
+          slot: 'UNIVERSAL_SPOILER_BASE',
+          stock: 0,
+          offered: false,
+          parts: [mwPart('U', 0, ['M_KIT00_UNIVERSAL_SPOILER_BASE_A'])],
+        },
+      ],
+    };
+    const root = new Group();
+    const meshes = new Map(names.map(name => [name, mesh(`${name}__M_SKIN1__DEFAULT`)]));
+    meshes.forEach(m => root.add(m));
+    const controller = new NfsuCarMeshController(root, mwInfo);
+    const shown = () => names.filter(name => meshes.get(name)!.visible);
+    // the damage zones hidden, the universal spoiler base with an aftermarket spoiler only
+    expect(shown()).toEqual(['M_BASE_A', 'M_KIT00_BODY_A']);
+    controller.setPart('SPOILER', 1);
+    expect(shown()).toEqual(['M_BASE_A', 'M_KIT00_BODY_A', 'M_KIT00_UNIVERSAL_SPOILER_BASE_A', 'SPOILER_STYLE01_A']);
+    const spoiler = meshes.get('SPOILER_STYLE01_A')!;
+    expect(new Vector3().setFromMatrixPosition(spoiler.matrix).toArray()).toEqual([-2, 0, 1]);
+    // USEMARKER2: at SPOILER2
+    controller.setPart('SPOILER', 2);
+    expect(
+      new Vector3()
+        .setFromMatrixPosition(spoiler.matrix)
+        .toArray()
+        .map(x => +x.toFixed(4)),
+    ).toEqual([-2.1, 0, 1.2]);
+    controller.dispose();
+  });
+
+  it("tints NFSMW's windows by the window tint's light material (speed.exe 0x501640)", () => {
+    const lightMaterial = (diffuse: number) => ({
+      ...info().light_materials['DEFAULT'],
+      diffuse_min: [diffuse, diffuse, diffuse, 0.3] as [number, number, number, number],
+    });
+    const name = 'M_KIT00_FRONT_WINDOW_A';
+    const mwInfo: NfsuCarInfo = {
+      ...info(),
+      game: 'nfsmw',
+      car: 'M',
+      objects: { [`${name}__WINDOW_FRONT__WINDSHIELD`]: { ...object, blend: 'alpha', light_material: 'WINDSHIELD' } },
+      light_materials: { WINDSHIELD: lightMaterial(1), WINDSHIELD_TINT_L2_BLACK: lightMaterial(0.25) },
+      light_textures: [],
+      markers: [],
+      slots: [{ slot: 'FRONT_WINDOW', stock: 0, offered: false, parts: [part('STOCK', 0, name)] }],
+      window_tints: [
+        { name: 'STOCK WINDOW TINT', part: 'A', light_material: 'WINDSHIELD' },
+        { name: 'DARK BLACK', part: 'B', light_material: 'WINDSHIELD_TINT_L2_BLACK' },
+      ],
+    };
+    const root = new Group();
+    const window = mesh(`${name}__WINDOW_FRONT__WINDSHIELD`);
+    root.add(window);
+    const controller = new NfsuCarMeshController(root, mwInfo);
+    const diffuse = () => {
+      const shader = { uniforms: {} as Record<string, { value: any }>, vertexShader: '', fragmentShader: '' };
+      (window.material as MeshBasicMaterial).onBeforeCompile(shader as any, null as any);
+      return shader.uniforms['nfsuDiffuseMin'].value.x;
+    };
+    expect(diffuse()).toBe(1);
+    controller.setWindowTint(mwInfo.window_tints![1]);
+    expect(diffuse()).toBe(0.25);
     controller.dispose();
   });
 });

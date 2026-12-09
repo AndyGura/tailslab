@@ -2,6 +2,7 @@ import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  Camera,
   DoubleSide,
   LinearFilter,
   Material,
@@ -19,6 +20,7 @@ import {
   Vector3,
   Vector4,
 } from 'three';
+import { NfsuCarEmitter, NfsuCarParticles, NfsuEmitterPlace, NfsuParticleSource } from './nfsu-car-particles';
 import { SCENE_SKY_MEAN_GLSL, sceneSkyCube } from './scene-sky';
 
 /** The car effect's parameters of a light material (TailsLab's nfsu_light_material_params, Speed1.exe 0x40fae0) */
@@ -66,6 +68,9 @@ export type NfsuCarPart = {
   brand?: string | null;
   size?: [number, number];
   carbon?: boolean;
+  // NFSMW: a body kit's number (the wheels' track and width), a spoiler drawn at the BASE marker SPOILER2
+  kit?: number;
+  marker2?: boolean;
 };
 
 /**
@@ -113,6 +118,21 @@ export type NfsuCarFlareLayer = {
   span?: number;
   alpha?: number;
   bulb?: boolean;
+  // NFSMW's cop lights: the intensity as it is, not weighted by the facing
+  facing?: boolean;
+};
+
+/**
+ * NFSMW's wheels by body kit (the `ecar` attributes of GLOBAL/attributes.bin): the track pushed outward (mm per kit,
+ * front / rear), the tyre width scales (per kit, front / rear; 0 none), the camber (front / rear: 7 x value degrees, the
+ * wheel lowered 0.03 x value), the left wheels mirrored instead of turned
+ */
+export type NfsmwWheelRig = {
+  front_track_mm: number[];
+  rear_track_mm: number[];
+  kit_width_scales: [number, number][];
+  camber: [number, number];
+  mirror_left: boolean;
 };
 
 /** NFSU2: a window tint (its light material the windshield's) or a headlight bulb (the headlight flares' RGB) */
@@ -129,7 +149,7 @@ export type NfsuCarPartInfo = {
 /** "car.json" of TailsLab's NFSU car export (serializers/misc/nfsu_car.py `nfsu_car_json`) */
 export type NfsuCarInfo = {
   format_version: number;
-  game: 'nfsu' | 'nfsu2';
+  game: 'nfsu' | 'nfsu2' | 'nfsmw';
   car: string;
   // NFSU2: the TOP draws its FULLROOF meshes with a roof scoop (240SX, CIVIC, RSX, G35)
   full_roof?: boolean;
@@ -149,7 +169,9 @@ export type NfsuCarInfo = {
   markers: NfsuCarMarker[];
   // the brake lights' textures: off, on while braking
   light_textures: { kind: 'brakelight'; off: string; on: string }[];
-  flares: { headlight?: NfsuCarFlareLayer[]; brakelight?: NfsuCarFlareLayer[] };
+  // by kind: headlight, brakelight; NFSMW: reverse, cop_red, cop_blue, cop_white, cop_bright_red, cop_bright_blue,
+  // cop_orange
+  flares: { [kind: string]: NfsuCarFlareLayer[] };
   // NFSU2: the colours a vinyl layer starts with (paint part hashes), the paint categories each swatch slot offers
   // (PAINT_SPOILER...), the window tints, the headlight bulbs, the flares' RGB without a bulb
   default_vinyl_colors?: (string | null)[];
@@ -159,6 +181,60 @@ export type NfsuCarInfo = {
   bulbs?: NfsuCarBulb[];
   default_bulb?: string | null;
   no_bulb_color?: [number, number, number];
+  // NFSMW: the wheels' body kit values, the vinyl layers the car takes (NFSU / NFSU2 4)
+  wheel_rig?: NfsmwWheelRig;
+  vinyl_layers?: number;
+  // the car effects' emitters by CARFX group (the nitrous: CARFX_NITRO, NFSU's CARFX_NOS_BLOWOFF; the breaking glass:
+  // CARFX_BREAK_*), the damage zones, NFSU2's NOS purge parts
+  effects?: { [group: string]: NfsuCarEmitter[] };
+  damage_zones?: NfsuCarDamageZone[];
+  nos_purges?: NfsuCarNosPurge[];
+};
+
+/**
+ * A damage zone of a car (`nfsu_damage_zones`, `nfsmw_damage_zones`): its level at a damage value counts the
+ * `thresholds` reached (0 without its `marker` on the car), `effect` the CARFX group fired on a level change,
+ * `windows` the texture of each window slot by level, `hides` / `shows` the slots not drawn / drawn from a level,
+ * `damaged_parts` the slots taking their next (DAMAGE1) part from level 1
+ */
+export type NfsuCarDamageZone = {
+  name: string;
+  marker?: string;
+  thresholds: number[];
+  effect?: string;
+  windows?: { [slot: string]: string[] };
+  hides?: { [slot: string]: number };
+  shows?: { [slot: string]: number };
+  damaged_parts?: string[];
+};
+
+/** An NFSU2 NOS purge part (speed2.exe 0x634800): its nozzles and the (recoloured) emitters of the hood and wheels */
+export type NfsuCarNosPurge = {
+  name: string;
+  part: string;
+  level: number;
+  nozzles: { hood_left: boolean; hood_right: boolean; wheel_left: boolean; wheel_right: boolean };
+  hood: NfsuCarEmitter[];
+  wheel: NfsuCarEmitter[];
+};
+
+/** The damage amounts of a damage zone's break effect by the level it reaches (Speed1.exe 0x6f0620) */
+const NFSU_BREAK_AMOUNTS = [0.1, 0.4, 1.0];
+// the speed from which NFSU2's nitrous draws flames, not the purge (5 mph, speed2.exe 0x5f5730)
+const NFSU2_FLAME_SPEED = 5 / 2.237;
+// the car's position lists the emitters fire at (Speed1.exe 0x56a130, speed2.exe 0x638190): marker names by kind
+const NFSU_EMITTER_MARKERS: { [kind: number]: string[] } = {
+  10: ['CENTRE_EXHAUST', 'LEFT_EXHAUST', 'RIGHT_EXHAUST', 'EXHAUST', 'EXHAUST_LEFT', 'EXHAUST_RIGHT'],
+  12: ['FRONT_WINDOW', 'WINDOW_FRONT'],
+  13: ['REAR_WINDOW', 'WINDOW_REAR'],
+  14: ['LEFT_FRONT_WINDOW', 'WINDOW_LEFT_FRONT'],
+  15: ['LEFT_REAR_WINDOW', 'WINDOW_LEFT_REAR'],
+  16: ['RIGHT_FRONT_WINDOW', 'WINDOW_RIGHT_FRONT'],
+  17: ['RIGHT_REAR_WINDOW', 'WINDOW_RIGHT_REAR'],
+  20: ['LEFT_HEADLIGHT', 'HEADLIGHT_LEFT'],
+  21: ['RIGHT_HEADLIGHT', 'HEADLIGHT_RIGHT'],
+  22: ['LEFT_BRAKELIGHT', 'BRAKELIGHT_LEFT'],
+  23: ['RIGHT_BRAKELIGHT', 'BRAKELIGHT_RIGHT'],
 };
 
 /** The slots a wide body kit hides (Speed1.exe 0x57ea80; the WIDEBODY_DECAL slots are shown instead) */
@@ -187,6 +263,16 @@ const NFSU2_CLOSED_SLOTS = [
   'REAR_WHEEL',
   'SPINNER',
 ];
+// NFSMW's car lights in the front end (speed.exe 0x502130, table 0x8f2d30): directions to the lights in the car's
+// axes, colours x intensity
+const NFSMW_LIGHTS = [
+  { direction: [0, -0.669, 0.743], color: [0.98, 0.98, 0.931] },
+  { direction: [-0.692, 0.716, -0.087], color: [0.415, 0.415, 0.5] },
+  { direction: [0.888, 0.452, 0.087], color: [0.2905, 0.2905, 0.35] },
+];
+// NFSMW's slots never drawn (speed.exe 0x74e160): the rear wheels (the front model at all 4), spinners, plates
+// (CARS\PLATES never loaded), the driver (not in the front end), the decal shapes (no decal chosen)
+const NFSMW_HIDDEN_SLOTS = ['REAR_WHEEL', 'SPINNER', 'LICENSE_PLATE', 'DRIVER'];
 // NFSU2's slots drawn at a marker of the BASE mesh (speed2.exe 0x620ae0), by mesh group
 const NFSU2_PLACED_SLOTS: { [slot: string]: string[] } = {
   SPOILER: ['SPOILER'],
@@ -228,9 +314,18 @@ const NFSU2_SPOILER_CENTRE_BRAKELIGHT_OFF = ['CIVIC', 'TIBURON', 'SENTRA', '3000
  * brake lights 0.7, 1 while braking. NFSU2 (speed2.exe 0x615630): the left and right brake lights 0.85, the centre one
  * 0, 1 while braking
  */
-export const nfsuFlareIntensity = (marker: string, braking: boolean, game: 'nfsu' | 'nfsu2' = 'nfsu'): number => {
+export const nfsuFlareIntensity = (
+  marker: string,
+  braking: boolean,
+  game: 'nfsu' | 'nfsu2' | 'nfsmw' = 'nfsu',
+  reversing = false,
+): number => {
   if (marker.endsWith('_HEADLIGHT')) {
     return marker === 'CENTRE_HEADLIGHT' ? 0 : 1;
+  }
+  // NFSMW (speed.exe 0x742950): the reverse lights while reversing
+  if (marker.endsWith('_REVERSE')) {
+    return reversing ? 1 : 0;
   }
   if (!marker.endsWith('_BRAKELIGHT')) {
     return 0;
@@ -238,14 +333,71 @@ export const nfsuFlareIntensity = (marker: string, braking: boolean, game: 'nfsu
   if (braking) {
     return 1;
   }
-  return game === 'nfsu' ? 0.7 : marker === 'CENTRE_BRAKELIGHT' ? 0 : 0.85;
+  if (game === 'nfsu') {
+    return 0.7;
+  }
+  return marker === 'CENTRE_BRAKELIGHT' ? 0 : game === 'nfsmw' ? 0.5 : 0.85;
+};
+
+// NFSMW's cop light markers and their flare kinds (speed.exe 0x74df10)
+const NFSMW_COP_LIGHTS: { [marker: string]: string } = {
+  COPLIGHTRED: 'cop_red',
+  COPLIGHTBLUE: 'cop_blue',
+  COPLIGHTWHITE: 'cop_white',
+  COPLIGHTBRIGHTRED: 'cop_bright_red',
+  COPLIGHTBRIGHTBLUE: 'cop_bright_blue',
+  COPLIGHTORANGE: 'cop_orange',
+};
+
+/**
+ * The intensities of NFSMW's siren flares at time `t` (s; speed.exe 0x742950), by marker index of `markers`: red
+ * cos^2(24 t) while cos(8 t) > 0.2, blue while -cos(8 t) > 0.2 (each red / blue marker in turn takes the one before's
+ * value as its own scale, the k-th cos^2k; the bright ones that scale), white sin(3 cos^2(24 t) cos(12 (t + 1.5 i))),
+ * orange 1; the headlights' wig-wag factors (left cos(12 t), right 1 - cos(12 t)) with the sirens on
+ */
+export const nfsmwSirenIntensities = (
+  markers: { name: string }[],
+  t: number,
+  on: boolean,
+): { flares: Map<number, number>; wigwag: [number, number] } => {
+  const flares = new Map<number, number>();
+  const strobe = Math.cos(24 * t) ** 2;
+  let red = on ? 1 : 0;
+  let blue = on ? 1 : 0;
+  markers.forEach((marker, i) => {
+    switch (marker.name) {
+      case 'COPLIGHTRED':
+        red = Math.cos(8 * t) > 0.2 ? strobe * red : 0;
+        flares.set(i, red);
+        break;
+      case 'COPLIGHTBLUE':
+        blue = -Math.cos(8 * t) > 0.2 ? strobe * blue : 0;
+        flares.set(i, blue);
+        break;
+      case 'COPLIGHTBRIGHTRED':
+        flares.set(i, red);
+        break;
+      case 'COPLIGHTBRIGHTBLUE':
+        flares.set(i, blue);
+        break;
+      case 'COPLIGHTWHITE':
+        flares.set(i, on ? Math.sin(3 * strobe * Math.cos(12 * (t + 1.5 * i))) : 0);
+        break;
+      case 'COPLIGHTORANGE':
+        flares.set(i, 1);
+        break;
+    }
+  });
+  const wigwag: [number, number] = on ? [Math.cos(12 * t), 1 - Math.cos(12 * t)] : [1, 1];
+  return { flares, wigwag };
 };
 
 /**
  * A flare layer seen at `cosine` (of the direction to the camera and the light's) at an intensity, `metresPerPixel` at
  * its distance (Speed1.exe 0x5447c0 / 0x5443f0): its size (m, the sprite's width: the pixels lerped by t = cosine ^
  * exponent x intensity, x the clamped metres per pixel x 1.5) and colour (RGBA 0..1, x t). NFSU2 (speed2.exe 0x490920):
- * the width 2 x, the alpha 2 x t x the layer's (`span`, `alpha`), the headlights' RGB the bulb's (`bulb`), not x t
+ * the width 2 x, the alpha 2 x t x the layer's (`span`, `alpha`), the headlights' RGB the bulb's (`bulb`), not x t;
+ * NFSMW's cop lights not weighted by the facing (`facing` false)
  */
 export const nfsuFlareLayer = (
   layer: NfsuCarFlareLayer,
@@ -254,7 +406,10 @@ export const nfsuFlareLayer = (
   metresPerPixel: number,
   bulb: [number, number, number] | null = null,
 ): { size: number; color: [number, number, number, number] } => {
-  const t = Math.min(Math.pow(Math.max(cosine, 0), layer.exponent) * intensity, 1);
+  const t =
+    layer.facing === false
+      ? Math.min(intensity, 1)
+      : Math.min(Math.pow(Math.max(cosine, 0), layer.exponent) * intensity, 1);
   const pixels = layer.size[0] + (layer.size[1] - layer.size[0]) * t;
   const scale = Math.min(Math.max(metresPerPixel, layer.clamp[0]), layer.clamp[1]);
   const rgb = layer.bulb && bulb ? bulb.map(c => c / 255) : layer.color.slice(0, 3).map(c => (c / 255) * t);
@@ -297,16 +452,37 @@ export const nfsu2WheelMatrix = (
   edge: number,
   spin = 0,
   steering = 0,
+  shape: NfsmwWheelShape = {},
 ): Matrix4 => {
   const left = index === 0 || index === 3;
   const y = Math.sign(edge) * (Math.abs(edge) - width / 2);
+  const meshWidth = shape.meshWidth ?? NFSU_WHEEL_MESH_WIDTH;
+  const camber = shape.camber ?? 0;
+  const radiusScale = shape.radiusScale ?? 1;
   return new Matrix4()
-    .makeTranslation(wheel.position[0], y, wheel.position[2])
+    .makeTranslation(wheel.position[0], y, wheel.position[2] - (shape.drop ?? 0))
+    .multiply(new Matrix4().makeRotationX(left ? camber : -camber))
     .multiply(new Matrix4().makeRotationZ(steering))
     .multiply(new Matrix4().makeRotationY(spin))
-    .multiply(new Matrix4().makeRotationZ(left ? Math.PI : 0))
+    .multiply(
+      left && shape.mirrorLeft ? new Matrix4().makeScale(1, -1, 1) : new Matrix4().makeRotationZ(left ? Math.PI : 0),
+    )
     .multiply(new Matrix4().makeTranslation(0, -width / 2, 0))
-    .multiply(new Matrix4().makeScale(1, width / NFSU_WHEEL_MESH_WIDTH, 1));
+    .multiply(new Matrix4().makeScale(radiusScale, width / meshWidth, radiusScale));
+};
+
+/**
+ * NFSMW's wheel shape (speed.exe 0x74d780 / 0x74e160): the wheel mesh's own width (its bounding box's across, the
+ * game's model width) and the radius scale (the attributes' radius / the mesh's), the camber (radians: + on the left,
+ * - on the right) and how much the wheel is lowered with it, the left wheels mirrored (the `ecar` flag) instead of
+ * turned
+ */
+export type NfsmwWheelShape = {
+  meshWidth?: number;
+  radiusScale?: number;
+  camber?: number;
+  drop?: number;
+  mirrorLeft?: boolean;
 };
 
 /**
@@ -321,11 +497,13 @@ export const nfsu2BrakeMatrix = (
   edge: number,
   brakeDepth: number,
   steering = 0,
+  shape: NfsmwWheelShape = {},
 ): Matrix4 => {
   const left = index === 0 || index === 3;
-  const y = Math.sign(edge) * (Math.abs(edge) - (width / NFSU_WHEEL_MESH_WIDTH) * brakeDepth);
+  const meshWidth = shape.meshWidth ?? NFSU_WHEEL_MESH_WIDTH;
+  const y = Math.sign(edge) * (Math.abs(edge) - (width / meshWidth) * brakeDepth);
   return new Matrix4()
-    .makeTranslation(wheel.position[0], y, wheel.position[2])
+    .makeTranslation(wheel.position[0], y, wheel.position[2] - (shape.drop ?? 0))
     .multiply(new Matrix4().makeRotationZ(steering))
     .multiply(new Matrix4().makeScale(1, left ? -1 : 1, 1));
 };
@@ -422,6 +600,12 @@ export class NfsuCarMeshController {
   // the parts drawing a mesh, the mesh group of it (NFSU2: 0, 1; NFSU: 0)
   private readonly partsOfMesh = new Map<string, { slot: string; part: number; group: number }[]>();
   private readonly nfsu2: boolean;
+  private readonly nfsmw: boolean;
+  // NFSMW: reversing (the reverse lights), the sirens of a cop car on, a random phase of the sirens
+  private _reversing = false;
+  private _sirens = false;
+  private readonly sirenPhase = Math.random();
+  private sirenFrame: { time: number; flares: Map<number, number>; wigwag: [number, number] } | null = null;
   // the light materials of the car and of its shared parts loaded (`addSharedPart`), the markers alike
   private readonly lightMaterials: { [name: string]: NfsuLightMaterialParams };
   private readonly markers: NfsuCarMarker[];
@@ -444,6 +628,11 @@ export class NfsuCarMeshController {
     nfsuHasSky: { value: 0 },
   };
   private readonly paintUniforms = lightUniforms();
+  // NFSMW's 3 directional lights in the world (`NFSMW_LIGHTS`)
+  private readonly nfsmwLights = {
+    nfsmwLightDirections: { value: NFSMW_LIGHTS.map(x => new Vector3().fromArray(x.direction)) },
+    nfsmwLightColors: { value: NFSMW_LIGHTS.map(x => new Vector3().fromArray(x.color)) },
+  };
   private readonly skinMaterials: MeshBasicMaterial[] = [];
   private readonly brakeMaterials: { material: MeshBasicMaterial; off: Texture | null; on: string }[] = [];
   private readonly flares: Mesh[] = [];
@@ -455,6 +644,16 @@ export class NfsuCarMeshController {
   private _steeringAngle = 0;
   private spin = 0;
   private lastTick = performance.now();
+  // the car effects: the nitrous on, the damage (0..1, the same for every zone) and the zones' levels, NFSU2's NOS
+  // purge part, the particles, the time of their last frame
+  private _nitrous = false;
+  private _damage = 0;
+  private readonly zoneLevels = new Map<string, number>();
+  private _nosPurge: NfsuCarNosPurge | null = null;
+  private readonly particles: NfsuCarParticles;
+  private readonly particleDriver: Mesh;
+  private lastParticleTick = performance.now();
+  private readonly windowTextures = new Map<string, Texture>();
 
   constructor(
     private readonly root: Object3D,
@@ -463,6 +662,7 @@ export class NfsuCarMeshController {
     options: NfsuCarOptions = {},
   ) {
     this.nfsu2 = info.game === 'nfsu2';
+    this.nfsmw = info.game === 'nfsmw';
     this.lightMaterials = { ...info.light_materials };
     this.markers = [...info.markers];
     this.slots = info.slots.filter(x => !isNfsuDecalSlot(x.slot) && x.offered !== false);
@@ -488,6 +688,18 @@ export class NfsuCarMeshController {
       }
     });
     this.setupFlares();
+    this.particles = new NfsuCarParticles(name => this.texture(name));
+    root.add(this.particles.object);
+    // a mesh drawing nothing, its draw call each frame moving the particles
+    const driverGeometry = new BufferGeometry();
+    driverGeometry.setAttribute('position', new BufferAttribute(new Float32Array(9), 3));
+    driverGeometry.setDrawRange(0, 0);
+    this.particleDriver = new Mesh(driverGeometry, new MeshBasicMaterial());
+    this.materials.push(this.particleDriver.material as Material);
+    this.particleDriver.name = 'nfsu_car_particle_driver';
+    this.particleDriver.frustumCulled = false;
+    this.particleDriver.onBeforeRender = (renderer, scene, camera) => this.tickParticles(camera);
+    this.particles.object.add(this.particleDriver);
     this.setPaint(info.paints.find(x => x.part === info.default_paint) ?? null);
     this.update();
   }
@@ -570,7 +782,7 @@ export class NfsuCarMeshController {
     return this._windowTint;
   }
 
-  /** NFSU2: the window tint, the light material of the windshields (WINDSHIELD) */
+  /** NFSU2 / NFSMW: the window tint, the light material of the windshields (WINDSHIELD) */
   setWindowTint(tint: NfsuCarWindowTint | null) {
     this._windowTint = tint;
     this.refreshPaintUniforms();
@@ -663,7 +875,7 @@ export class NfsuCarMeshController {
 
   // the slot of the wheels (NFSU2: the front wheels' part, drawn at all four as the game does with the rear's the same)
   private get wheelSlot(): string {
-    return this.nfsu2 ? 'FRONT_WHEEL' : 'WHEEL';
+    return this.nfsu2 || this.nfsmw ? 'FRONT_WHEEL' : 'WHEEL';
   }
 
   get speed(): number {
@@ -714,7 +926,26 @@ export class NfsuCarMeshController {
     if (isNfsuDecalSlot(slot)) {
       return false;
     }
-    if (this.nfsu2) {
+    // the damage zones' slots not drawn (NFSU's side mirrors, plate) or drawn (NFSMW's scratches) from a level
+    for (const zone of this.info.damage_zones ?? []) {
+      const level = this.zoneLevels.get(zone.name) ?? 0;
+      if (zone.hides?.[slot] !== undefined && level >= zone.hides[slot]) {
+        return false;
+      }
+      if (zone.shows?.[slot] !== undefined && level >= zone.shows[slot]) {
+        return true;
+      }
+    }
+    if (this.nfsmw) {
+      // speed.exe 0x755800 / 0x74e160: the damage zones hidden while undamaged, the universal spoiler base with an
+      // aftermarket spoiler only, no driver (the front end's), no rear wheel / spinner / plate model
+      if (NFSMW_HIDDEN_SLOTS.includes(slot) || slot.startsWith('DAMAGE0_')) {
+        return false;
+      }
+      if (slot === 'UNIVERSAL_SPOILER_BASE') {
+        return (this.chosenPart('SPOILER')?.level ?? 0) > 0;
+      }
+    } else if (this.nfsu2) {
       // speed2.exe 0x620ae0 with the doors, hood and trunk closed: the panels, sills and trunk under not drawn, the hood
       // under and engine only with the hood open (taken off here); the rear brakes and wheels drawn by the front ones
       if (NFSU2_CLOSED_SLOTS.includes(slot)) {
@@ -783,8 +1014,8 @@ export class NfsuCarMeshController {
       const lod = name.substring(name.length - 1);
       if (slot === this.wheelSlot && this.info.wheels.length === 4) {
         this.placeWheel(mesh);
-      } else if (slot === 'FRONT_BRAKE' && this.info.wheels.length === 4) {
-        this.placeBrake(mesh);
+      } else if ((slot === 'FRONT_BRAKE' || slot === 'REAR_BRAKE') && this.info.wheels.length === 4) {
+        this.placeBrake(mesh, slot);
       } else if (slot === 'EXHAUST' || (this.nfsu2 && slot === 'LICENSE_PLATE')) {
         // speed2.exe 0x620ae0: the license plate at the rear plate markers as the exhaust at the exhaust markers
         const markers = markersOf(slot === 'EXHAUST' ? NFSU_EXHAUST_MARKERS : NFSU_REAR_PLATE_MARKERS, lod);
@@ -793,7 +1024,7 @@ export class NfsuCarMeshController {
           markers.map(m => nfsuExhaustMatrix(m.matrix)),
         );
         mesh.visible = shown && markers.length > 0;
-      } else if (this.nfsu2 && slot && NFSU2_PLACED_SLOTS[slot]) {
+      } else if ((this.nfsu2 || this.nfsmw) && slot && NFSU2_PLACED_SLOTS[slot]) {
         this.place(mesh, [this.nfsu2PartMatrix(slot, this.groupOfMesh(name))]);
       }
     }
@@ -802,11 +1033,16 @@ export class NfsuCarMeshController {
   // the matrix NFSU2 draws a spoiler, roof scoop or aftermarket mirror with (speed2.exe 0x620ae0): at the BASE mesh's
   // marker (the right mirror's with its Y axis' y negated: its meshes are modelled on -y), else as stored
   private nfsu2PartMatrix(slot: string, group: number): Matrix4 {
-    if (slot === 'WING_MIRROR' && (this.chosenPart(slot)?.level ?? 0) === 0) {
+    const level = this.chosenPart(slot)?.level ?? 0;
+    // NFSMW (speed.exe 0x755800): the stock spoiler as stored, an aftermarket one at SPOILER (SPOILER2 for USEMARKER2)
+    if ((slot === 'WING_MIRROR' || (this.nfsmw && slot === 'SPOILER')) && level === 0) {
       return new Matrix4();
     }
     const names = NFSU2_PLACED_SLOTS[slot];
-    const name = names[Math.min(group, names.length - 1)];
+    const name =
+      this.nfsmw && slot === 'SPOILER' && this.chosenPart(slot)?.marker2
+        ? 'SPOILER2'
+        : names[Math.min(group, names.length - 1)];
     const base = this.chosenPart('BASE')?.meshes[0];
     const marker =
       this.markers.find(m => m.name === name && m.mesh === base) ?? this.markers.find(m => m.name === name);
@@ -822,12 +1058,52 @@ export class NfsuCarMeshController {
 
   // NFSU2: the rims' width and the outer edge of wheel `i` (speed2.exe 0x61fe10): an aftermarket rim the car type's
   // width, the stock wheel 0.184; the wide body edge with a wide body kit
-  private nfsu2WheelPlace(i: number): { width: number; edge: number } {
+  private nfsu2WheelPlace(i: number): { width: number; edge: number; shape: NfsmwWheelShape } {
     const wheel = this.info.wheels[i];
     const rim = this.chosenPart(this.wheelSlot);
+    if (this.nfsmw) {
+      return this.nfsmwWheelPlace(i);
+    }
     const width = (rim?.level ?? 0) > 0 ? wheel.width : NFSU_WHEEL_MESH_WIDTH;
     const wide = (this.chosenPart('WIDE_BODY')?.level ?? 0) > 0;
-    return { width, edge: wide ? wheel.wide_body_outer_edge : wheel.outer_edge };
+    return { width, edge: wide ? wheel.wide_body_outer_edge : wheel.outer_edge, shape: {} };
+  }
+
+  // NFSMW's wheel `i` (speed.exe 0x755800 / 0x74d780): the rim mesh's own size (its bounding box: width across,
+  // radius half its length), the body kit's track and tyre width scale, the attributes' radius, the camber
+  private nfsmwWheelPlace(i: number): { width: number; edge: number; shape: NfsmwWheelShape } {
+    const wheel = this.info.wheels[i];
+    const rig = this.info.wheel_rig;
+    const rear = i >= 2 ? 1 : 0;
+    const kit = this.chosenPart('BODY')?.kit ?? 0;
+    const { width: meshWidth, radius: meshRadius } = this.wheelMeshSize();
+    const kitScale = rig?.kit_width_scales[kit]?.[rear] ?? 1;
+    const widthScale = kitScale * wheel.width > 0 ? (kitScale * wheel.width) / meshWidth : 1;
+    const track = ((rear ? rig?.rear_track_mm : rig?.front_track_mm)?.[kit] ?? 0) / 1000;
+    const camber = rig?.camber[rear] ?? 0;
+    return {
+      width: widthScale * meshWidth,
+      edge: wheel.outer_edge + Math.sign(wheel.outer_edge) * track,
+      shape: {
+        meshWidth,
+        radiusScale: wheel.radius / meshRadius,
+        camber: (7 * camber * Math.PI) / 180,
+        drop: 0.03 * camber,
+        mirrorLeft: rig?.mirror_left,
+      },
+    };
+  }
+
+  // the size of the wheel mesh drawn (level of detail A of the rims chosen; NFSMW's defaults 0.225 x 0.32)
+  private wheelMeshSize(): { width: number; radius: number } {
+    const name = this.chosenPart(this.wheelSlot)?.meshes[0];
+    const mesh = this.entries.find(x => x.name === name)?.mesh;
+    if (!mesh) {
+      return { width: 0.225, radius: 0.32 };
+    }
+    mesh.geometry.computeBoundingBox();
+    const box = mesh.geometry.boundingBox!;
+    return { width: box.max.y - box.min.y || 0.225, radius: (box.max.x - box.min.x) / 2 || 0.32 };
   }
 
   private placeWheel(mesh: Mesh) {
@@ -835,25 +1111,32 @@ export class NfsuCarMeshController {
       mesh,
       this.info.wheels.map((wheel, i) => {
         const steering = i < 2 ? this._steeringAngle : 0;
-        if (!this.nfsu2) {
+        if (!this.nfsu2 && !this.nfsmw) {
           return nfsuWheelMatrix(wheel, i, this.spin, steering);
         }
-        const { width, edge } = this.nfsu2WheelPlace(i);
-        return nfsu2WheelMatrix(wheel, i, width, edge, this.spin, steering);
+        const { width, edge, shape } = this.nfsu2WheelPlace(i);
+        return nfsu2WheelMatrix(wheel, i, width, edge, this.spin, steering, shape);
       }),
     );
   }
 
-  // NFSU2's brakes at the 4 wheels, as deep inside them as the wheel mesh's MARKER_BRAKE (speed2.exe 0x620ae0)
-  private placeBrake(mesh: Mesh) {
+  // the brakes at the wheels, as deep inside them as the wheel mesh's MARKER_BRAKE (NFSU2, speed2.exe 0x620ae0: the
+  // front brakes at all 4); NFSMW's front brakes at the front wheels, the rear ones at the rear, by the wheel mesh's
+  // FRONT_BRAKE / REAR_BRAKE marker (speed.exe 0x74e160)
+  private placeBrake(mesh: Mesh, slot: string) {
     const rim = this.chosenPart(this.wheelSlot)?.meshes[0];
-    const marker = this.markers.find(m => m.name === 'MARKER_BRAKE' && m.mesh === rim);
-    const depth = marker ? marker.matrix[13] : NFSU_WHEEL_MESH_WIDTH / 2;
+    const depthOf = (name: string) => this.markers.find(m => m.name === name && m.mesh === rim)?.matrix[13];
+    const depth = this.nfsmw
+      ? (depthOf(slot) ?? depthOf('FRONT_BRAKE') ?? 0.1)
+      : (depthOf('MARKER_BRAKE') ?? NFSU_WHEEL_MESH_WIDTH / 2);
+    const wheels = this.info.wheels
+      .map((wheel, i) => ({ wheel, i }))
+      .filter(({ i }) => !this.nfsmw || (slot === 'FRONT_BRAKE') === i < 2);
     this.place(
       mesh,
-      this.info.wheels.map((wheel, i) => {
-        const { width, edge } = this.nfsu2WheelPlace(i);
-        return nfsu2BrakeMatrix(wheel, i, width, edge, depth, i < 2 ? this._steeringAngle : 0);
+      wheels.map(({ wheel, i }) => {
+        const { width, edge, shape } = this.nfsu2WheelPlace(i);
+        return nfsu2BrakeMatrix(wheel, i, width, edge, depth, i < 2 ? this._steeringAngle : 0, shape);
       }),
     );
   }
@@ -866,8 +1149,8 @@ export class NfsuCarMeshController {
       const slot = this.slotOfMesh(name);
       if (slot === this.wheelSlot) {
         this.placeWheel(mesh);
-      } else if (slot === 'FRONT_BRAKE') {
-        this.placeBrake(mesh);
+      } else if (slot === 'FRONT_BRAKE' || slot === 'REAR_BRAKE') {
+        this.placeBrake(mesh, slot);
       }
     }
   }
@@ -940,6 +1223,10 @@ export class NfsuCarMeshController {
       this.brakeMaterials.push({ material, off: material.map, on: brake.on });
     }
     const envmap = object.envmap;
+    if (this.nfsmw) {
+      this.shadeNfsmw(mesh, material, uniforms, object);
+      return;
+    }
     // NFSU2's car effect doubles the specular term (IDI_CAR_FX)
     const specular = this.nfsu2 ? '2.0' : '1.0';
     material.onBeforeCompile = shader => {
@@ -1042,7 +1329,131 @@ export class NfsuCarMeshController {
       `nfsu-car-${envmap}-${object.alpha_test ? 'test' : 'none'}-${object.blend === 'none' ? 'opaque' : 'blend'}-${specular}`;
     material.needsUpdate = true;
     const previous = mesh.onBeforeRender;
-    const wheel = [this.wheelSlot, 'FRONT_BRAKE'].includes(this.slotOfMesh(nfsuMeshName(mesh)) ?? '');
+    const wheel = [this.wheelSlot, 'FRONT_BRAKE', 'REAR_BRAKE'].includes(this.slotOfMesh(nfsuMeshName(mesh)) ?? '');
+    mesh.onBeforeRender = (renderer, scene, camera, ...rest) => {
+      previous.call(mesh, renderer, scene, camera, ...rest);
+      this.updateScene(scene);
+      if (wheel) {
+        this.tickWheels();
+      }
+    };
+  }
+
+  /**
+   * NFSMW's car effect (IDI_CAR_FX technique car, speed.exe 0x6c76e0): 3 directional lights (the front end's rig,
+   * `NFSMW_LIGHTS`), per vertex D = DiffuseMin + N.V x DiffuseRange, the diffuse light x D, S = SpecularMin + (N.V)^SP x
+   * SpecularRange, E = EnvmapMin + (N.V)^EP x EnvmapRange (red); per pixel tex x diffuse + 2 (N.H)^8 x D.a x S + env x E
+   * x D.a (H to the first light), alpha tex.a x D.a; the vertex colour's red x 2 the occlusion of the three terms
+   */
+  private shadeNfsmw(mesh: Mesh, material: MeshBasicMaterial, uniforms: LightUniforms, object: NfsuCarObject) {
+    const occlusion = !!mesh.geometry.getAttribute('color');
+    material.vertexColors = occlusion;
+    const lights = this.nfsmwLights;
+    material.onBeforeCompile = shader => {
+      Object.assign(shader.uniforms, uniforms, this.sky, lights);
+      shader.uniforms['nfsuMapSrgb'] = {
+        get value() {
+          return material.map?.colorSpace === SRGBColorSpace ? 1 : 0;
+        },
+      };
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <fog_pars_vertex>',
+          `#include <fog_pars_vertex>
+          uniform vec4 nfsuDiffuseMin;
+          uniform vec4 nfsuDiffuseRange;
+          uniform vec3 nfsuSpecularMin;
+          uniform vec3 nfsuSpecularRange;
+          uniform float nfsuSpecularPower;
+          uniform float nfsuEnvmapPower;
+          uniform vec3 nfsmwLightDirections[ 3 ];
+          uniform vec3 nfsmwLightColors[ 3 ];
+          varying vec4 vNfsuDiffuse;
+          varying vec4 vNfsuSpecular;
+          varying vec3 vNfsuReflect;
+          varying vec3 vNfsmwNormal;
+          varying vec3 vNfsmwView;`,
+        )
+        .replace(
+          '#include <fog_vertex>',
+          `#include <fog_vertex>
+          {
+            vec3 world = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+            vec3 n = normalize( transpose( inverse( mat3( modelMatrix ) ) ) * objectNormal );
+            vec3 v = normalize( cameraPosition - world );
+            float vdotn = max( 0.01, dot( v, n ) );
+            vec3 light = vec3( 0.0 );
+            for ( int k = 0; k < 3; k++ ) {
+              light += clamp( dot( n, nfsmwLightDirections[ k ] ) + 0.1, 0.0, 1.0 ) * nfsmwLightColors[ k ];
+            }
+            vec4 diffuse = nfsuDiffuseMin + vdotn * nfsuDiffuseRange;
+            vNfsuDiffuse = vec4( light * diffuse.rgb, diffuse.a );
+            vNfsuSpecular = vec4(
+              nfsuSpecularMin + pow( vdotn, nfsuSpecularPower ) * nfsuSpecularRange,
+              pow( vdotn, nfsuEnvmapPower )
+            );
+            vNfsuReflect = 2.0 * vdotn * n - v;
+            vNfsmwNormal = n;
+            vNfsmwView = v;
+          }`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <fog_pars_fragment>',
+          `#include <fog_pars_fragment>
+          uniform samplerCube nfsuCube;
+          uniform mat3 nfsuCubeMatrix;
+          uniform float nfsuHasSky;
+          uniform float nfsuMapSrgb;
+          uniform vec3 nfsuEnvmapMin;
+          uniform vec3 nfsuEnvmapRange;
+          uniform vec3 nfsmwLightDirections[ 3 ];
+          varying vec4 vNfsuDiffuse;
+          varying vec4 vNfsuSpecular;
+          varying vec3 vNfsuReflect;
+          varying vec3 vNfsmwNormal;
+          varying vec3 vNfsmwView;`,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `#include <opaque_fragment>
+          {
+            #ifdef USE_MAP
+            vec4 texel = texture2D( map, vMapUv );
+            if ( nfsuMapSrgb > 0.5 ) {
+              texel = vec4( sRGBTransferOETF( texel ).rgb, texel.a );
+            }
+            #else
+            vec4 texel = vec4( 1.0 );
+            #endif
+            float ao = 1.0;
+            #ifdef USE_COLOR
+            ao = clamp( 2.0 * sRGBTransferOETF( vec4( vColor.rgb, 1.0 ) ).r, 0.0, 1.0 );
+            #endif
+            vec3 n = normalize( vNfsmwNormal );
+            vec3 h = normalize( normalize( vNfsmwView ) + nfsmwLightDirections[ 0 ] );
+            float da = vNfsuDiffuse.a;
+            vec3 specular = 2.0 * pow( max( dot( n, h ), 0.0 ), 8.0 ) * da * ao * vNfsuSpecular.rgb;
+            vec3 env = nfsuHasSky > 0.5
+              ? sRGBTransferOETF( vec4( textureCube( nfsuCube, nfsuCubeMatrix * normalize( vNfsuReflect ) ).rgb, 1.0 ) ).rgb
+              : vec3( 0.0 );
+            env *= ao * ( nfsuEnvmapMin.x + vNfsuSpecular.w * nfsuEnvmapRange.x ) * da;
+            vec3 rgb = texel.rgb * ao * vNfsuDiffuse.rgb + specular + env;
+            float a = clamp( texel.a * da, 0.0, 1.0 );
+            if ( ${object.alpha_test ? '1' : '0'} == 1 && floor( texel.a * 255.0 + 0.5 ) <= 95.0 ) {
+              discard;
+            }
+            gl_FragColor = vec4( sRGBTransferEOTF( vec4( clamp( rgb, 0.0, 1.0 ), 1.0 ) ).rgb, ${
+              object.blend === 'none' ? '1.0' : 'a'
+            } );
+          }`,
+        );
+    };
+    material.customProgramCacheKey = () =>
+      `nfsmw-car-${object.alpha_test ? 'test' : 'none'}-${object.blend === 'none' ? 'opaque' : 'blend'}-${occlusion}`;
+    material.needsUpdate = true;
+    const previous = mesh.onBeforeRender;
+    const wheel = [this.wheelSlot, 'FRONT_BRAKE', 'REAR_BRAKE'].includes(this.slotOfMesh(nfsuMeshName(mesh)) ?? '');
     mesh.onBeforeRender = (renderer, scene, camera, ...rest) => {
       previous.call(mesh, renderer, scene, camera, ...rest);
       this.updateScene(scene);
@@ -1070,9 +1481,10 @@ export class NfsuCarMeshController {
         }
         return entry.uniforms;
       }
-      if (own === 'WINDSHIELD') {
-        return this.windshieldUniforms;
-      }
+    }
+    // NFSU2 / NFSMW: the windshields take the window tint's light material (speed.exe 0x501640)
+    if ((this.nfsu2 || this.nfsmw) && own === 'WINDSHIELD') {
+      return this.windshieldUniforms;
     }
     if (own === 'CARSKIN') {
       return this.paintUniforms;
@@ -1086,6 +1498,13 @@ export class NfsuCarMeshController {
     const cube = sceneSkyCube(scene, this.sky.nfsuCubeMatrix.value);
     this.sky.nfsuCube.value = cube;
     this.sky.nfsuHasSky.value = cube ? 1 : 0;
+    if (this.nfsmw) {
+      // the car's light rig turned with the car into the world
+      this.root.updateWorldMatrix(true, false);
+      NFSMW_LIGHTS.forEach(({ direction }, k) =>
+        this.nfsmwLights.nfsmwLightDirections.value[k].fromArray(direction).transformDirection(this.root.matrixWorld),
+      );
+    }
   }
 
   private texture(name: string): Texture {
@@ -1117,10 +1536,12 @@ export class NfsuCarMeshController {
         ? 'headlight'
         : marker.name.endsWith('_BRAKELIGHT')
           ? 'brakelight'
-          : null;
+          : marker.name.endsWith('_REVERSE')
+            ? 'reverse'
+            : (NFSMW_COP_LIGHTS[marker.name] ?? null);
       const slot = marker.mesh ? this.slotOfMesh(marker.mesh) : null;
-      // NFSU2 (speed2.exe 0x6204d0): the light markers of every slot's meshes of level A
-      const slotted = this.nfsu2 || slot === 'HEADLIGHT' || slot === 'BRAKELIGHT' || slot === 'BODY';
+      // NFSU2 (speed2.exe 0x6204d0) / NFSMW (speed.exe 0x74df10): the light markers of every slot's meshes of level A
+      const slotted = this.nfsu2 || this.nfsmw || slot === 'HEADLIGHT' || slot === 'BRAKELIGHT' || slot === 'BODY';
       if (!kind || !marker.mesh?.endsWith('_A') || !slotted) {
         return;
       }
@@ -1144,7 +1565,7 @@ export class NfsuCarMeshController {
         // after every bucket of the car
         mesh.renderOrder = 16;
         mesh.onBeforeRender = (renderer, scene, view) => {
-          const intensity = this.isMeshShown(marker.mesh!) ? this.flareIntensity(marker.name) : 0;
+          const intensity = this.isMeshShown(marker.mesh!) ? this.flareIntensity(marker.name, index) : 0;
           this.root.updateWorldMatrix(true, false);
           position.set(marker.matrix[12], marker.matrix[13], marker.matrix[14]).applyMatrix4(this.root.matrixWorld);
           camera.setFromMatrixPosition(view.matrixWorld);
@@ -1176,7 +1597,7 @@ export class NfsuCarMeshController {
   }
 
   // a flare's intensity (`nfsuFlareIntensity`); NFSU2: no centre brake light with an aftermarket spoiler on some cars
-  private flareIntensity(marker: string): number {
+  private flareIntensity(marker: string, index: number): number {
     if (
       this.nfsu2 &&
       marker === 'CENTRE_BRAKELIGHT' &&
@@ -1185,10 +1606,222 @@ export class NfsuCarMeshController {
     ) {
       return 0;
     }
-    return nfsuFlareIntensity(marker, this.braking, this.info.game);
+    if (this.nfsmw && (NFSMW_COP_LIGHTS[marker] || marker.endsWith('_HEADLIGHT'))) {
+      const sirens = this.sirenIntensities();
+      if (NFSMW_COP_LIGHTS[marker]) {
+        return sirens.flares.get(index) ?? 0;
+      }
+      const wigwag =
+        marker === 'LEFT_HEADLIGHT' ? sirens.wigwag[0] : marker === 'RIGHT_HEADLIGHT' ? sirens.wigwag[1] : 1;
+      return nfsuFlareIntensity(marker, this.braking, this.info.game) * wigwag;
+    }
+    return nfsuFlareIntensity(marker, this.braking, this.info.game, this._reversing);
+  }
+
+  // NFSMW's siren intensities of this frame (`nfsmwSirenIntensities`), computed once per frame
+  private sirenIntensities(): { flares: Map<number, number>; wigwag: [number, number] } {
+    const time = performance.now() / 1000;
+    if (!this.sirenFrame || Math.abs(this.sirenFrame.time - time) > 0.001) {
+      this.sirenFrame = { time, ...nfsmwSirenIntensities(this.info.markers, time + this.sirenPhase, this._sirens) };
+    }
+    return this.sirenFrame;
+  }
+
+  /** NFSMW: whether the car has reverse lights / cop lights (sirens) */
+  get hasReverseLights(): boolean {
+    return this.info.markers.some(x => x.name.endsWith('_REVERSE'));
+  }
+
+  get hasSirens(): boolean {
+    return this.info.markers.some(x => NFSMW_COP_LIGHTS[x.name] && x.name !== 'COPLIGHTORANGE');
+  }
+
+  get reversing(): boolean {
+    return this._reversing;
+  }
+
+  set reversing(value: boolean) {
+    this._reversing = value;
+  }
+
+  get sirens(): boolean {
+    return this._sirens;
+  }
+
+  set sirens(value: boolean) {
+    this._sirens = value;
+  }
+
+  /** Whether the car has a nitrous effect: emitters of CARFX_NITRO, or NFSU2's NOS purge parts */
+  get hasNitrous(): boolean {
+    return !!this.info.effects?.['CARFX_NITRO']?.length || !!this.info.nos_purges?.length;
+  }
+
+  get nitrous(): boolean {
+    return this._nitrous;
+  }
+
+  /**
+   * The nitrous on: NFSU the flames at the exhausts and the blow-off smoke at the front axle (Speed1.exe 0x4286a0),
+   * NFSU2 the flames from 5 mph on, below it the NOS purge part's smoke (speed2.exe 0x5f5730), NFSMW the flames and
+   * glow of `fxcar_nos` at the exhausts (speed.exe 0x7561c0)
+   */
+  set nitrous(value: boolean) {
+    this._nitrous = value;
+  }
+
+  get nosPurge(): NfsuCarNosPurge | null {
+    return this._nosPurge;
+  }
+
+  /** NFSU2: the NOS purge part (null: none, no purge) */
+  set nosPurge(value: NfsuCarNosPurge | null) {
+    this._nosPurge = value;
+  }
+
+  get damage(): number {
+    return this._damage;
+  }
+
+  /**
+   * The car's damage (0..1, every zone the same): each zone's level, the window textures of the levels, the slots
+   * the levels hide or show, the DAMAGE1 parts (NFSMW's cops); a zone reaching a new level fires its break effect once
+   */
+  setDamage(value: number) {
+    this._damage = value;
+    const markers = new Set(this.info.markers.map(x => x.name));
+    const windows = new Map<string, string>();
+    let parts = false;
+    for (const zone of this.info.damage_zones ?? []) {
+      const present = !zone.marker || markers.has(zone.marker);
+      const level = present ? zone.thresholds.filter(x => value >= x).length : 0;
+      const before = this.zoneLevels.get(zone.name) ?? 0;
+      this.zoneLevels.set(zone.name, level);
+      if (level > before && zone.effect) {
+        const emitters = this.info.effects?.[zone.effect] ?? [];
+        this.particles.burst(emitters, kind => this.emitterPlaces(kind), NFSU_BREAK_AMOUNTS[level - 1], this.velocity);
+      }
+      Object.entries(zone.windows ?? {}).forEach(([slot, textures]) => windows.set(slot, textures[level]));
+      for (const slot of zone.damaged_parts ?? []) {
+        this.choice.set(slot, level >= 1 ? 1 : 0);
+        parts = true;
+      }
+    }
+    this.showWindows(windows);
+    if (parts || this.info.damage_zones?.some(x => x.hides || x.shows)) {
+      this.update();
+    }
+  }
+
+  // the window slots' objects (`<mesh>__<slot>...`) drawn with the textures of their damage levels
+  private showWindows(windows: Map<string, string>) {
+    for (const { mesh } of this.entries) {
+      const slot = mesh.name.split('__')[1];
+      const texture = slot !== undefined ? windows.get(slot) : undefined;
+      const material = mesh.material as MeshBasicMaterial;
+      if (texture === undefined || !material.map) {
+        continue;
+      }
+      material.userData['nfsuWindow'] ??= material.map;
+      if (texture === slot) {
+        material.map = material.userData['nfsuWindow'];
+      } else {
+        if (!this.windowTextures.has(texture)) {
+          this.windowTextures.set(texture, this.texture(texture));
+        }
+        material.map = this.windowTextures.get(texture)!;
+      }
+    }
+  }
+
+  // the car's velocity in its own axes (forward X), by the wheels' speed
+  private get velocity(): Vector3 {
+    return new Vector3(this._speed, 0, 0);
+  }
+
+  // the places of a position list (Speed1.exe 0x56a130, speed2.exe 0x638190 / 0x634800, speed.exe 0x750610): the
+  // markers of the meshes drawn (level of detail A), the front axle, the NOS purge nozzles
+  private emitterPlaces(kind: number): NfsuEmitterPlace[] {
+    const wheels = this.info.wheels;
+    if (kind === 1) {
+      return wheels.length >= 2
+        ? [
+            {
+              position: new Vector3()
+                .fromArray(wheels[0].position)
+                .add(new Vector3().fromArray(wheels[1].position))
+                .multiplyScalar(0.5),
+            },
+          ]
+        : [];
+    }
+    const markerPlaces = (names: string[], filter: (marker: NfsuCarMarker) => boolean = () => true) =>
+      this.markers
+        .filter(m => names.includes(m.name) && m.mesh?.endsWith('_A') && this.isMeshShown(m.mesh) && filter(m))
+        .map(m => {
+          const axes = new Matrix4().fromArray(m.matrix);
+          return { position: new Vector3().setFromMatrixPosition(axes), axes };
+        });
+    const purge = this._nosPurge;
+    if (kind === 28) {
+      // the hood nozzles at the BASE model's markers, the right one mirrored
+      const base = (m: NfsuCarMarker) => this.slotOfMesh(m.mesh ?? '') === 'BASE';
+      return [
+        ...(purge?.nozzles.hood_left ? markerPlaces(['NOS_PURGE_LEFT'], base) : []),
+        ...(purge?.nozzles.hood_right
+          ? markerPlaces(['NOS_PURGE_RIGHT'], base).map(x => ({ ...x, mirrorY: true }))
+          : []),
+      ];
+    }
+    if (kind === 29) {
+      // the wheel nozzles at the front edges of the front tyres, at their centres' height, the left one mirrored
+      const edge = (wheel: NfsuCarWheel) =>
+        new Vector3().fromArray(wheel.position).add(new Vector3(wheel.radius, 0, 0));
+      return wheels.length < 2
+        ? []
+        : [
+            ...(purge?.nozzles.wheel_left ? [{ position: edge(wheels[0]), mirrorY: true }] : []),
+            ...(purge?.nozzles.wheel_right ? [{ position: edge(wheels[1]) }] : []),
+          ];
+    }
+    return markerPlaces(NFSU_EMITTER_MARKERS[kind] ?? []);
+  }
+
+  // the effects fired this frame while the nitrous is on
+  private nitrousSources(): NfsuParticleSource[] {
+    if (!this._nitrous) {
+      return [];
+    }
+    const places = (kind: number) => this.emitterPlaces(kind);
+    const effects = this.info.effects ?? {};
+    const source = (emitters: NfsuCarEmitter[] | undefined) => ({ emitters: emitters ?? [], places, intensity: 1 });
+    if (this.nfsu2 && Math.abs(this._speed) < NFSU2_FLAME_SPEED) {
+      // standing: the purge, the hood nozzles then the wheel ones
+      return this._nosPurge ? [source(this._nosPurge.hood), source(this._nosPurge.wheel)] : [];
+    }
+    return [
+      source(effects['CARFX_NITRO']),
+      ...(this.nfsu2 || this.nfsmw ? [] : [source(effects['CARFX_NOS_BLOWOFF'])]),
+    ];
+  }
+
+  // once per frame (the driver mesh's draw): fires the nitrous, moves the particles, builds their quads
+  private tickParticles(camera: Camera) {
+    const now = performance.now();
+    const seconds = Math.min((now - this.lastParticleTick) / 1000, 0.1);
+    if (seconds <= 0.0005) {
+      this.particles.draw(camera, this.root);
+      return;
+    }
+    this.lastParticleTick = now;
+    this.particles.tick(seconds, this.velocity, this.nitrousSources());
+    this.root.updateWorldMatrix(true, false);
+    this.particles.draw(camera, this.root);
   }
 
   dispose() {
+    this.particles.dispose();
+    this.particleDriver.geometry.dispose();
     this.flares.forEach(x => x.removeFromParent());
     this.copies.forEach(copies => copies.forEach(x => x.removeFromParent()));
     this.flareGeometry?.dispose();

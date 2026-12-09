@@ -324,6 +324,161 @@ class TestNfsu2CarData(unittest.TestCase):
         self.assertEqual(names, {bin_hash(texture): texture})
 
 
+class TestNfsmwCarData(unittest.TestCase):
+    def test_parts_should_have_five_levels_of_detail(self):
+        # NFSMW's model entries (24 bytes): one mesh of levels of detail A..E, templated as NFSU2's
+        names, (stock, kit, body) = _names4('STOCK', '_KIT00', '_BODY')
+        cars = [bin_hash('RX8')]
+        models = [struct.pack('<BBH5I', 1, 0, kit, body, body, body, body, 0xFFFFFFFF)]
+        parts = [struct.pack('<IBBBBHHH', 1, 23, 0, 1, 0, stock, 0xFFFF, 0)]
+        header = struct.pack('<15I', 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, len(cars), 0, len(models), 0, len(parts))
+        parts_data = b''.join(parts)
+        bundle = _chunk(
+            0x80034602,
+            _chunk(0x34603, header)
+            + _chunk(0x34606, names)
+            + _chunk(0x3460C, b'')
+            + _chunk(0x34605, b'')
+            + _chunk(0x3460A, b''.join(models))
+            + _chunk(0x3460B, struct.pack('<I', *cars))
+            + _chunk(0x34604, parts_data + b'\0' * (-len(parts_data) % 4)),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'GLOBALB.BUN')
+            with open(path, 'wb') as f:
+                f.write(bundle)
+            (name, block, read) = require_file(path, lazy=False)
+            self.assertEqual(block.pack(read, name=name), bundle)
+            car_data = NfsuCarData(read)
+        self.assertEqual(car_data.game, 'nfsmw')
+        [part] = nfsu_car_parts(car_data, 'RX8')
+        self.assertEqual(part['meshes'], [bin_hash(f'RX8_KIT00_BODY_{x}') for x in 'ABCD'] + [0])
+
+    def test_roof_scoops_should_be_offered_with_their_marker_only(self):
+        # ROOF (car and part slot 62): "NO ROOF SCOOP" (level 0, no model) and a scoop of level 1, drawn at the BASE
+        # marker ROOF_SCOOP; a car without it (BMWM3GTRE46) keeps the stock part, not offered
+        from serializers.misc.nfsu_car import nfsu2_car_slots
+
+        names, (stock, scoop, kit, roof) = _names4('NO ROOF SCOOP', 'SCOOP', '_KIT00', '_ROOF')
+        cars = [bin_hash('RX8')]
+        models = [struct.pack('<BBH5I', 1, 0, kit, roof, *[0xFFFFFFFF] * 4)]
+        parts = [
+            struct.pack('<IBBBBHHH', 1, 62, 0, 1, 0, stock, 0xFFFF, 0xFFFF),
+            struct.pack('<IBBBBHHH', 2, 62, 0x20, 1, 0, scoop, 0xFFFF, 0),
+        ]
+        header = struct.pack('<15I', 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, len(cars), 0, len(models), 0, len(parts))
+        parts_data = b''.join(parts)
+        bundle = _chunk(
+            0x80034602,
+            _chunk(0x34603, header)
+            + _chunk(0x34606, names)
+            + _chunk(0x3460C, b'')
+            + _chunk(0x34605, b'')
+            + _chunk(0x3460A, b''.join(models))
+            + _chunk(0x3460B, struct.pack('<I', *cars))
+            + _chunk(0x34604, parts_data + b'\0' * (-len(parts_data) % 4)),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'GLOBALB.BUN')
+            with open(path, 'wb') as f:
+                f.write(bundle)
+            (name, block, read) = require_file(path, lazy=False)
+            car_data = NfsuCarData(read)
+            meshes = {1: 'RX8_KIT00_ROOF_A'}
+            [placed] = [
+                x for x in nfsu2_car_slots(car_data, 'RX8', meshes, folder, {'ROOF_SCOOP'}) if x['slot'] == 'ROOF'
+            ]
+            [unplaced] = [x for x in nfsu2_car_slots(car_data, 'RX8', meshes, folder, set()) if x['slot'] == 'ROOF']
+        self.assertEqual(([x['name'] for x in placed['parts']], placed['offered']), (['NO ROOF SCOOP', 'SCOOP'], True))
+        self.assertEqual(([x['name'] for x in unplaced['parts']], unplaced['offered']), (['NO ROOF SCOOP'], False))
+
+    def test_attributes_should_give_the_wheels(self):
+        from serializers.misc.nfsmw_attributes import NfsmwVault, nfsmw_car_wheels, vlt_hash
+
+        # a VPAK: the vlt part (+0x20) with an export of an `ecar` collection whose layout pointer (+0x1c, fixed by
+        # PtrN to the bin part at 0x80 + target) leads to its fields
+        layout = bytearray(0x120)
+        for k in range(4):
+            struct.pack_into(
+                '<4f', layout, 0x10 + 16 * k, 1.5 if k < 2 else -1.2, 0.9 if k in (0, 3) else -0.9, 0, 0.33
+            )
+        struct.pack_into('<7f', layout, 0x58, *[1.0] * 7)
+        struct.pack_into('<4f', layout, 0xDC, 0.27, 0.27, 0.31, 0.31)
+        struct.pack_into('<f', layout, 0xF0, 0.35)
+        layout[0x116:0x11C] = bytes([0, 40, 0, 0, 0, 0])
+        record = struct.pack('<8I', vlt_hash('rx8'), vlt_hash('ecar'), 0, 0, 0, 0, 0, 0)
+
+        def chunk(tag: str, payload: bytes) -> bytes:
+            return tag[::-1].encode() + struct.pack('<I', 8 + len(payload)) + payload
+
+        # ExpN, then the record in DatN (offsets from the vlt part), then PtrN fixing its layout pointer
+        exports_length = 8 + 4 + 20
+        exports = chunk('ExpN', struct.pack('<I5I', 1, 0, 0x8E112EB7, 0, len(record), exports_length + 8))
+        pointers = chunk('PtrN', struct.pack('<3I', exports_length + 8 + 0x1C, 0x10003, 0))
+        vlt = exports + chunk('DatN', record) + pointers
+        header = bytearray(0x80)
+        struct.pack_into('<I', header, 0x20, 0x80 + len(layout))
+        wheels = nfsmw_car_wheels(NfsmwVault(bytes(header) + bytes(layout) + vlt), 'RX8')
+        self.assertEqual([round(x, 3) for x in wheels['offsets'][0]], [1.5, 0.9, 0, 0.33])
+        self.assertEqual([round(x, 3) for x in wheels['skid_widths']], [0.27, 0.27, 0.31, 0.31])
+        self.assertEqual(wheels['front_track_mm'][1], 40)
+        self.assertAlmostEqual(wheels['camber'][0], 0.35, 6)
+
+    def test_wheels_should_rest_under_their_arches(self):
+        from serializers.misc.nfsu_car import NFSMW_ARCH_GAP, nfsmw_wheels
+
+        attributes = {
+            'offsets': [[1.5, 0.9, 0, 0.33], [1.5, -0.9, 0, 0.33], [-1.2, -0.9, 0, 0.33], [-1.2, 0.9, 0, 0.33]],
+            'skid_widths': [0.27] * 4,
+            'kit_width_scales': [[1, 1]] * 7,
+            'camber': [0, 0],
+            'front_track_mm': [0] * 6,
+            'rear_track_mm': [0] * 6,
+            'mirror_left': False,
+            'physics_radius': [0.34, 0.34],
+        }
+        # the body's arch tops 0.6 over the front wheels, 0.62 over the rear ones
+        body = [(x, y, z) for x, z in ((1.5, 0.6), (-1.2, 0.62)) for y in (0.85, -0.85)]
+        wheels, rig = nfsmw_wheels(attributes, body)
+        self.assertAlmostEqual(wheels[0]['position'][2], 0.6 - 0.33 - NFSMW_ARCH_GAP, 4)
+        self.assertAlmostEqual(wheels[3]['position'][2], 0.62 - 0.33 - NFSMW_ARCH_GAP, 4)
+        self.assertEqual(rig['front_track_mm'], [0] * 6)
+
+    def test_light_material_params_should_be_the_nfsmw_effect_ones(self):
+        from serializers.misc.nfsu_car import nfsmw_light_material_params, nfsu_light_material_params
+
+        names = [
+            'diffuse_min_scale',
+            'diffuse_min',
+            'diffuse_max_scale',
+            'diffuse_max',
+            'diffuse_min_alpha',
+            'diffuse_max_alpha',
+            'specular_power',
+            'specular_min_scale',
+            'specular_min',
+            'specular_max_scale',
+            'specular_max',
+            'envmap_power',
+            'envmap_min_scale',
+            'envmap_min',
+            'envmap_max_scale',
+            'envmap_max',
+        ]
+        values, i = {}, 0
+        for key in names:
+            width = 3 if key.endswith(('_min', '_max')) else 1
+            values[key] = CHROME[i : i + width] if width == 3 else CHROME[i]
+            i += width
+        material = {**values, 'name_hash': 0, 'diffuse_max_alpha': 0.5}
+        nfsu = nfsu_light_material_params(material, 0x180)
+        nfsmw = nfsmw_light_material_params(material)
+        # speed.exe 0x6c76e0: the environment map x 1 (NFSU x 0.5), the specular power x 1 (x 1.1), alpha range / 4
+        self.assertEqual(nfsmw['envmap_min'], [x * 2 for x in nfsu['envmap_min']])
+        self.assertEqual(nfsmw['specular_power'], 4)
+        self.assertAlmostEqual(nfsmw['diffuse_range'][3], -0.5 / 4, 6)
+
+
 class TestNfsuCarSkin(unittest.TestCase):
     def test_layers_should_be_put_blended_and_remapped_as_the_game(self):
         dummy = np.zeros((1, 5, 4), dtype=np.uint8)

@@ -52,7 +52,7 @@ nfsu2    prop  games/nfsu2/TRACKS/STREAML4RH.BUN
 nfsu2    car   games/nfsu2/CARS/SKYLINE/GEOMETRY.BIN
 nfsu2    track games/nfsu2/TRACKS/L4RA.BUN
 nfsmw    prop  games/nfsmw/TRACKS/STREAML2RA.BUN
-nfsmw    car   games/nfsmw/CARS/BMWM3GTRE46/GEOMETRY.BIN
+nfsmw    car   games/nfsmw/CARS/RX8/GEOMETRY.BIN
 nfsmw    track games/nfsmw/TRACKS/L2RA.BUN
 "
 

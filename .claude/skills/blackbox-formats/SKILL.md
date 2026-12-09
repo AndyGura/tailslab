@@ -1,6 +1,6 @@
 ---
 name: blackbox-formats
-description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground and NFS Underground 2 cars (`GEOMETRY.BIN` parts by slot, NFSU2's shared parts of `CARS/<group>/` and rims of `CARS/WHEELS/`, the car skin with paints and vinyls of `VINYLS.BIN`, light materials and the part database of `GLOBALB.BUN`, lights and flares, markers), NFS Underground, NFS Underground 2 and NFS Most Wanted props and scenery objects (geometry packs of `INGAMEB.BUN`, `InGameCommon.bun`, `InGameA.bun` and the stream files `STREAML1R*.BUN` / `STREAML4R*.BUN` / `STREAML2RA.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
+description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground, NFS Underground 2 and NFS Most Wanted cars (`GEOMETRY.BIN` parts by slot, the shared parts of `CARS/<group>/` and rims of `CARS/WHEELS/`, NFSMW's wheels of the attrib database `GLOBAL/attributes.bin`, the car skin with paints and vinyls of `VINYLS.BIN`, light materials and the part database of `GLOBALB.BUN`, lights and flares, markers, the nitrous and damage effects with GLOBALB's particle emitter library), NFS Underground, NFS Underground 2 and NFS Most Wanted props and scenery objects (geometry packs of `INGAMEB.BUN`, `InGameCommon.bun`, `InGameA.bun` and the stream files `STREAML1R*.BUN` / `STREAML4R*.BUN` / `STREAML2RA.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
 ---
 
 # Black Box games: NFSU, NFSU2, NFSMW roads, NFS Hot Pursuit 2 PlayStation 2
@@ -62,7 +62,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - Car data of GLOBALB (`resources/blackbox/nfsu_cars.py`, chunks of `NfsuChunkBundle`; nfs-web `decomp/nfsu`): light
   materials 0x135200 (`NfsuLightMaterial`, also NFSU2's: 160 bytes, version 3; the car effect's parameters by
   0x40fae0, `nfsu_light_material_params`), car types 0x34600 (`NfsuCarTypeInfo`: names, the 4 wheels, default paint),
-  the part database 0x80034602 (`NfsuCarPartDatabase`, version 5; NFSU2's version 6 below, NFSMW's stays raw): parts
+  the part database 0x80034602 (`NfsuCarPartDatabase`, version 5; NFSU2's and NFSMW's version 6 below): parts
   (`NfsuCarPart`: shown name, car hash, part hash, slot `NFSU_CAR_PART_SLOTS` = the exe's table 0x6f0970, upgrade
   level, mesh ids of levels of detail A..D), attributes (`NFSU_CAR_PART_ATTRIBUTES`: TEXTURE_NAME, TEXTURE, REMAP,
   RED / GREEN / BLUE / GLOSS, EXCLUDEDECAL...), names. GLOBALB writes back byte-exact in all three games.
@@ -93,8 +93,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   meshes' exported names; `spatial_handles` of the pack chunks asked for (the GUI's `handleChunks`: the meshes drawn,
   car.json `mesh_chunks`; the whole car is about 50 000 vertices and 80 000 triangles, 100 MB of handles), the
   dummies too. Polygon properties: `NfsuPolygonPropertiesComponent` (car.json `texture_names`).
-- Export (`NfsuBinGeometrySerializer`, `serializers/misc/nfsu_car.py` `nfsu_car_export`; NFSMW cars: the plain
-  mesh export): objects `<mesh>__<texture>__<light material>[__<envmap mode>]` (one per shading,
+- Export (`NfsuBinGeometrySerializer`, `serializers/misc/nfsu_car.py` `nfsu_car_export`; a shared part file of NFSU2 /
+  NFSMW, no car type: the plain mesh export): objects `<mesh>__<texture>__<light material>[__<envmap mode>]` (one per shading,
   `nfsu_split_by_light_material`), game normals, `textures/<CAR>_SKIN1.png` (the default paint, no vinyls; traffic
   cars their own) and "car.json" (`nfsu_car_json`: objects, light materials, slots and parts, paints, vinyls, wheels,
   markers, brake light textures, flares). Linked files: the car's and the shared TEXTURES.BIN, GLOBALB, VINYLS.BIN
@@ -107,7 +107,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (fx\car.efx) with the light materials, the harmonic lighting and environment map from the viewer's sky, the
   objects in the game's buckets (`render_order`: `rendering_order`, + 8 with `apply_alpha_sorting`, drawn after all
   the others, 0x40f0f0: the driver's silhouette DRIVER before the windows); shown at night at first (NFSU and NFSU2
-  cars and meshes, the editor's `defaultSky`). Vinyl
+  cars and meshes, the editor's `defaultSky`). Nitrous and damage: "Car features" "Nitrous" and "Damage" (below,
+  "Car effects"). Vinyl
   textures import exactly: a palette texture keeps its colours (and its stored palette) when they fit 256, a
   transparent pixel takes the nearest transparent entry (the masks' grey levels are stored with alpha 0).
 
@@ -169,9 +170,96 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   rims by brand and size; a shared part picked is exported and added with the model editor's `addModelFile`), "NFSU2
   paint and vinyls" (paint, 4 vinyls and their colours, the swatch paints, window tint), "NFSU2 lights" (braking,
   headlight bulb), "Car features" (wheel speed, steering, hood open). Edit modes on the car's own meshes as NFSU's (the
-  shared parts are not edited here: their own files). Not done: carbon fibre kits, decals, the rim and spinner paints
-  (DUMMY_WHEEL composite) and spinners' offset, neon, NOS, hydraulics, trunk audio, the doors / hood / trunk
-  animations, the stock rear brakes' lower level of detail.
+  shared parts are not edited here: their own files). Nitrous (with the "NOS purge" part) and damage: "Car effects"
+  below. Not done: carbon fibre kits, decals, the rim and spinner paints (DUMMY_WHEEL composite) and spinners' offset,
+  neon, hydraulics, trunk audio, the doors / hood / trunk animations, the stock rear brakes' lower level of detail.
+
+## NFS Most Wanted cars (`CARS/<car>/GEOMETRY.BIN`, `GLOBAL/GLOBALB.BUN`, `GLOBAL/attributes.bin`, speed.exe)
+
+- Research notes with addresses: nfs-web `decomp/nfsmw/port-work/cars-parts.md`, `cars-skin.md`, `cars-render.md`.
+  NFSU2's code (above) with the game's tables: `NfsuCarData.game` "nfsmw", `nfsu2_slot_tables`.
+- GLOBALB: the part database version 6 with model entries of one mesh x levels of detail A..E
+  (`NfsmwCarPartDatabase`, `NfsmwCarPartModel`), car types of 0xD0 bytes without wheels (`NfsmwCarTypeInfo`: names,
+  tyre / rim sizes, `kind` 0 racer / 1 cop / 2 traffic, `skinned`, default paint), slot groups of 139 car slots
+  (`NfsmwCarSlotGroups`, overrides: the Porsches', Carrera GT's and hatchbacks' spoilers), light materials of 168 bytes
+  (`NfsmwLightMaterial`: NFSU's and two values no render code reads). Slots `NFSMW_CAR_SLOTS` / `NFSMW_CAR_PART_SLOTS` /
+  `NFSMW_CAR_SLOT_PART_SLOTS`. GLOBALB writes back byte-exact.
+- Parts (`nfsu2_car_slots`): the shop's BODY (whole body kits with KITNUMBER, setting their damage zones DAMAGE0_* and
+  decal places `<CAR>_KITnn_<slot>`), SPOILER, ROOF, HOOD, FRONT_WHEEL (every rim of `CARS/WHEELS/GEOMETRY.BIN`, scaled
+  to the car's tyres; the rear wheels take the front model); cops and traffic cars their own parts only; no exclusions;
+  shared folders `NFSMW_CAR_PART_GROUPS` (PLATES never loaded). Drawing (`NfsuCarMeshController`, speed.exe 0x755800 /
+  0x74e160): the damage zones hidden while undamaged, UNIVERSAL_SPOILER_BASE with an aftermarket spoiler only, no driver
+  (the front end's), the decal shapes hidden; an aftermarket spoiler at the BASE marker SPOILER (SPOILER2 for USEMARKER2,
+  `marker2`), the stock one as stored; roof scoops at ROOF_SCOOP; no exhaust, plate or mirror parts. A car whose BASE
+  mesh lacks the marker of SPOILER / ROOF (`NFSMW_MARKER_SLOTS`; BMWM3GTRE46) keeps their stock part, not offered: the
+  game would draw the shop's ones in car space, inside the body. Windshields (WINDSHIELD) take the window tint's light
+  material.
+- Wheels (`serializers/misc/nfsmw_attributes.py`: `NfsmwVault` reads the VPAK's collections, `vlt_hash` = Jenkins
+  lookup2; `nfsmw_car_wheels` of the `ecar` collection of the lower-case base model: TireOffsets, TireSkidWidth, per body
+  kit width scales and track offsets (mm), camber, the left wheels mirrored; the `tires` physics radius; linked file
+  `NFSMW_CAR_ATTRIBUTES`). car.json `wheels` + `wheel_rig` (`nfsmw_wheels`); the viewer (`nfsu2WheelMatrix` with an
+  `NfsmwWheelShape`): the rim mesh's own width / radius (its bounding box) scaled to the skid width x kit scale and the
+  radius, the outer face on |TireOffsets.y| + the kit's track, camber 7 x value degrees lowering it 0.03 x value; brakes
+  FRONT_BRAKE / REAR_BRAKE at their axles by the wheel mesh's FRONT_BRAKE / REAR_BRAKE marker. The wheels' rest height
+  comes from the simulation (not in the files): estimated from the stock body's arch over each axle less the radius and
+  `NFSMW_ARCH_GAP`.
+- Skin (speed.exe 0x749520 -> 0x73b010, checked texel for texel against the exe's code): NFSU2's composite with the
+  mask's green, one vinyl layer (`vinyl_layers` 1), no door lines, the 4 NFSU swatches the body paint's; paints of PAINT
+  (GLOSS, METAL, PEARL; cops COP -> DRIVERHEAD, traffic TRAFFIC), RIM_PAINT, VINYL_PAINT, vinyl groups
+  `NFSMW_VINYL_GROUPS`, defaults `NFSMW_DEFAULT_VINYL_COLORS` (the third empty); cops and traffic cars (`skinned` 0) their
+  own `<CAR>_SKIN1`. Run-time slots (`nfsmw_runtime_textures`): the skin, WINDOW_FRONT, the lights always the KIT00 ones
+  (`<CAR>_KIT00_HEADLIGHT_ON`, brake lights `_OFF` / `_ON` while braking: `NFSMW_BRAKE_LIGHT_TEXTURES`), traffic tyres.
+- Lights and effect: flares (`nfsu_car_flares`) NFSU2's head / brake layers without a bulb colour, tail lights 0.5,
+  reverse lights (LEFT_ / RIGHT_REVERSE), cop lights COPLIGHTRED / BLUE / WHITE / BRIGHTRED / BRIGHTBLUE / ORANGE flashing
+  as the exe (`nfsmwSirenIntensities`, headlights wig-wag), not weighted by facing (`facing` false). Light material
+  parameters `nfsmw_light_material_params` (envmap x 1, specular power x 1, alpha range x 0.25, every material's
+  environment term); the car effect (`shadeNfsmw`): the front end's 3 directional lights (`NFSMW_LIGHTS`), diffuse x
+  light, 2 (N.H)^8 specular, the environment's red scale, the vertex colour's red x 2 as occlusion. Markers: every NFSMW
+  marker named (`NFSU_CAR_MARKER_NAMES`: reverse, cop lights, SPOILER2, brakes, doors / hood / trunk of COPMIDSIZEINT).
+- Editing: as NFSU2's; the tyres and brakes (drawn at the wheels) out of the car's handles (`_NFSMW_CAR_PLACED_MESHES`).
+  GUI: "NFSMW car parts", "NFSMW paint and vinyls" (paint, a vinyl, its colours, window tint), "NFSMW lights" (braking,
+  reversing, sirens), shown by day. Headlights: always lit, `_ON` textures and flares (speed.exe 0x737e30 / 0x742950:
+  the `_OFF` textures are in no car pack; off only in an NIS or broken): no toggle. Nitrous and damage: "Car effects"
+  below. Not done: carbon hoods (a texture swap), rim paints (DUMMY_WHEEL composite), decals, the driver in game, the
+  nitrous light trails (brake light flares along the last 3 frames' positions of a moving car, 0x744e20), the cops'
+  hood and trunk swinging open, broken lights.
+
+## Car effects: nitrous and damage (NFSU, NFSU2, NFSMW)
+
+- Research notes: nfs-web `decomp/<nfsu|nfsu2|nfsmw>/port-work/cars-nos-damage.md`. Particle emitter library of NFSU's
+  and NFSU2's GLOBALB (`resources/blackbox/effects.py`): definitions 0x35021 (`NfsuEmitterDefinitions` /
+  `Nfsu2EmitterDefinitions`, 0x220 bytes, version 4 in both: NFSU2's fields from the phases on 4 bytes further; told
+  apart by which layout gives plausible lives and fractions, `_is_nfsu2_layout`; also in NFSU2's location bundles
+  `L4Rx.BUN` and `FRONTEND/PLATFORMS/Showroom.BIN`) and instances 0x35020 (`NfsuEmitterInstances`
+  version 5, 0xc0 bytes / `Nfsu2EmitterInstances` 6, 0xd0: the emitter's axes; NFSU2's stream files place theirs in
+  the world); every file holding them writes back byte-exact. A
+  definition's colour and size cubics pass through its 4 keys at the key times / 3. NFSMW's emitters are attrib
+  collections (`nfsmw_emitter_group`: `emittergroup` `fxcar_nos` -> `emitterdata` `emcar_nos_fire`, `emcar_nos_glow`).
+- Export (`nfsu_car_effects`, `nfsmw_car_effects`): car.json `effects` (CARFX group -> emitters as the viewer's
+  `NfsuCarEmitter`, `nfsu_emitter_json` / `nfsmw_emitter_json`: ranges of the random values, blend of the texture's
+  `alpha_blend_type`, its alpha test (`nfsu_alpha_test`: `alpha_usage_type` 1, NFSU's pixel alpha texel x A / 255 must
+  exceed 0xAA, Speed1.exe 0x40f436 / ALPHAFUNC GREATER 0x408b62: NFSU's glass XETT_GLASSB, whose alpha peaks at 109 /
+  130, never shows), the colour rules: NFSU texel x 2 x colour, NFSU2 texel x colour skipping alpha <= 20, NFSMW 2 x
+  texel x colour dying at alpha 0, per second), `damage_zones` (`nfsu_damage_zones`, `nfsmw_damage_zones`), NFSU2's
+  `nos_purges` (`nfsu2_nos_purges`: the NOS_PURGE parts' nozzles, the hood / wheel groups recoloured by HOODHUE /
+  HOODSAT / HOODLUM, TIRE*: an HSL shift of the keys, 0x48b920); their textures (`nfsu_car_effect_textures`) of the
+  linked file `NFSU_CAR_EFFECT_TEXTURES` (`GLOBAL/INGAMEB.BUN`, NFSU2 `InGameCommon.bun`, NFSMW `InGameB.bun`) and the
+  window damage textures of GLOBALB. A window texture slot's objects keep its name (`<mesh>__WINDOW_FRONT...`: the slot
+  aliases its window's texture, `NfsuCarRendering.window_names`) so each cracks by its zone.
+- Viewer (`nfs-three-lib/nfsu-car-particles.ts` `NfsuCarParticles`, driven by `NfsuCarMeshController`): particles in
+  car space, camera-facing quads per blend and texture, NFSU / NFSU2 fired per frame of 1/60 s (1 + rate x intensity),
+  NFSMW per second; the car's wheel speed moves the world by them (not carried particles stream behind). Places
+  (`emitterPlaces`): position kind 1 the front axle's centre, 10 the exhaust markers of the meshes drawn (NFSMW with the
+  marker's axes: out of the pipe), 12..17 / 20..23 the window / light markers, 28 the BASE's NOS_PURGE_LEFT / _RIGHT
+  (mirrored), 29 the front tyres' front edges. "Nitrous": NFSU CARFX_NITRO at the exhausts + CARFX_NOS_BLOWOFF at the
+  front axle (Speed1.exe 0x4286a0); NFSU2 CARFX_NITRO from 5 mph, below it the "NOS purge" part's hood then wheel
+  emitters (speed2.exe 0x5f5730); NFSMW `fxcar_nos` (0x7561c0). "Damage" (0..1, the same for every zone; `setDamage`):
+  a zone's level counts its thresholds reached (zones whose marker the car lacks stay 0), a new level fires its CARFX
+  break group once (glass, amounts 0.1 / 0.4 / 1.0); NFSU / NFSU2 windows WINDOW_DAMAGE0..2 (NFSU2's REAR_DEFROSTER with
+  the rear window; NFSU's WINDOW2 damage textures equal WINDOW2), NFSU's side mirrors and license plate gone from level
+  2; NFSMW (levels 1 / 2 at `NFSMW_DAMAGE_THRESHOLDS`, the game's come from its simulation): the DAMAGE0_* scratch meshes
+  from level 1, the windows WINDOW_DAMAGE0 from level 2, a cop's DAMAGE_* slots their DAMAGE1 parts from level 1. No
+  deformation in any of the three games; lights look the same damaged.
 
 ## NFS Underground 2 props and scenery objects (`GLOBAL/InGameCommon.bun`, `TRACKS/STREAML4R*.BUN`, speed2.exe)
 

@@ -57,7 +57,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   A model component exports its model with `ModelPreviewExport` (`model-preview-export.ts`; ORIP / ORIX, GEO, FCE,
   CRP, EAGL, NFS HP2 PS2 meshes): OBJ + MTL, one export at a time after the edits made so far reached the backend, again after an edit of
   the block (the model shown meanwhile), every exported file (`files`), the textures folder next to the OBJ
-  (`assets`, CRP and EAGL `textures`), the OBJ's extra JSON (`extraPath`) and the MTL's material names.
+  (`assets`, CRP and EAGL `textures`), the OBJ's extra JSON (`extraPath`) and the MTL's material names; `exporting$`
+  (the editor's `exporting` input): until a model is shown the viewport hides its canvas and shows the spinner alone,
+  during the export and the OBJ's loading.
   Shared look: `_editor-3d.scss` (dark panels, buttons, axis fields, sidebar sections).
 - Camera: `SelectionOrbit` always, around the model's centre or the selection (left drag too in the view mode, right
   / middle / Alt + left drag in edit modes, Shift pans, wheel / pinch zooms); Home frames all, F the selection.

@@ -6,6 +6,7 @@
   [hideBlockActions]="hideBlockActions"
   [disabled]="disabled"
   [paths]="preview.paths$ | async"
+  [exporting]="!!(preview.exporting$ | async)"
   [viewFilters]="previewViewFilters"
   [customControls]="customControls"
   (onObjectLoaded)="onObjectLoaded($event)"

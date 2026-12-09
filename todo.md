@@ -167,7 +167,19 @@ How to work on an item:
     NFSMW's). Traffic cars: their body and tyre, their own skin. Edit modes as NFSU's (the placed spoiler and brakes
     in their own files, which open as mesh libraries). Not done: carbon fibre kits, decals, rim / spinner paints,
     neon, NOS, hydraulics, trunk audio, the doors / hood / trunk animations
-  - [ ] NFSMW: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsmw car`
+  - [ ] NFSMW: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsmw car`. NFSU2's car code with NFSMW's tables (nfs-web
+    `decomp/nfsmw/port-work/cars-*.md`): the part database (5 levels of detail), car types, slot groups and light
+    materials of GLOBALB parsed (byte exact); "NFSMW car parts" (body kits with their damage zones and decal places,
+    spoilers at SPOILER / SPOILER2, roof scoops, hoods, every rim); the wheels of `GLOBAL/attributes.bin` (`ecar`:
+    positions, radius, width, per-kit track and width scale, camber; rest height estimated from the arches); the skin with
+    one vinyl, paints, window tint; light textures, flares with reverse lights and cop sirens; the car effect (3 lights,
+    vertex occlusion). Cops and traffic: their own parts and skin. Edit modes as NFSU2's. Spoilers / roof scoops only on
+    cars with their markers (not the BMW), window tint on the windshields. Car effects of NFSU, NFSU2 and NFSMW
+    (`decomp/<game>/port-work/cars-nos-damage.md`): "Nitrous" (particles: NFSU flames + blow-off smoke, NFSU2 flames
+    moving / the NOS purge part's smoke standing, NFSMW `fxcar_nos` fire + glow), "Damage" (cracked windows by zone and
+    glass bursts, NFSU mirrors / plate gone, NFSMW scratch meshes, cops' DAMAGE1 parts); GLOBALB's emitter library
+    parsed. NFSMW headlights always lit in the game (no toggle). Loading view: the spinner alone until the model shows.
+    Not done: carbon hoods, rim paints, decals, NFSMW's nitrous light trails, cop hood / trunk swinging open
 
 ## Tracks
 
@@ -198,4 +210,4 @@ How to work on an item:
 - [ ] Export the levels of detail of a model as separate files
 - [ ] The night sky's ground projection: switch the model editor's three.js `GroundedSkybox` (`ViewerGroundedSky` in
   `viewer-sky.ts`) to gg-web-engine's ground projection once it has one (planned there)
-- [ ] Have mesh controller classes have the same (or very similar) interface
+- [ ] Have mesh controller classes have the same (or very similar) interface, all functions, no-op if does not exist in correspinding game. Skip features that are showcase only, for example opening doors in NFS5

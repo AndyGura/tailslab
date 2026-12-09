@@ -23,10 +23,12 @@ export function mtlMaterialNames(mtl: string): string[] {
  * export at a time, after the edits made so far reached the backend. `load(true)` (another model) shows none until it
  * is exported, `load(false)` (the same model) keeps showing it while it is exported again; an edit of its file
  * exports it again. Also the exported files, the folder of the exported textures next to the OBJ (`texturesFolder`),
- * the OBJ's extra JSON and the MTL's material names
+ * the OBJ's extra JSON and the MTL's material names. `exporting$`: an export is running (the model editor shows its
+ * spinner instead of an empty scene)
  */
 export class ModelPreviewExport {
   readonly paths$ = new BehaviorSubject<[string, string] | null>(null);
+  readonly exporting$ = new BehaviorSubject<boolean>(false);
   // every file of the export (the format's JSON files beside the model)
   files: string[] = [];
   texturesPath: string | null = null;
@@ -35,6 +37,7 @@ export class ModelPreviewExport {
   materialNames: string[] = [];
 
   private queue: Promise<void> = Promise.resolve();
+  private pending = 0;
   private readonly destroyed$ = new Subject<void>();
 
   constructor(
@@ -69,6 +72,8 @@ export class ModelPreviewExport {
       this.materialNames = [];
     }
     const resourceId = this.resourceId();
+    this.pending++;
+    this.exporting$.next(true);
     this.queue = this.queue
       .then(async () => {
         if (!resourceId || resourceId !== this.resourceId()) {
@@ -92,7 +97,12 @@ export class ModelPreviewExport {
         }
         this.exported();
       })
-      .catch(err => console.error('Could not export the model', err));
+      .catch(err => console.error('Could not export the model', err))
+      .finally(() => {
+        if (--this.pending === 0) {
+          this.exporting$.next(false);
+        }
+      });
     return this.queue;
   }
 

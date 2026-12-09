@@ -27,6 +27,7 @@ import { NfsuPolygonPropertiesComponent } from '../nfsu-solid.block-ui/nfsu-poly
 import {
   NfsuCarInfo,
   NfsuCarMeshController,
+  NfsuCarNosPurge,
   NfsuCarPaint,
   NfsuCarPart,
   NfsuCarPartInfo,
@@ -35,7 +36,7 @@ import {
   nfsuMeshName,
 } from '../../../../../nfs-three-lib/nfsu-car-mesh-controller';
 
-// the vinyl layers of the car skin (VINYL_LAYER0..3) and the colours a vinyl takes
+// the vinyl layers of the car skin (VINYL_LAYER0..3; NFSMW one, car.json `vinyl_layers`) and the colours a vinyl takes
 const VINYL_LAYERS = 4;
 const VINYL_COLORS = 3;
 // the colours the garage gives a vinyl picked (Speed1.exe 0x4d9fa0 / 0x4e6390; NFSU2: car.json `default_vinyl_colors`)
@@ -51,7 +52,7 @@ const SWATCH_LABELS: { [slot: string]: string } = {
   PAINT_ENGINE: 'Engine paint',
 };
 // the label of a game in the controls' titles
-const GAME_LABELS: { [game: string]: string } = { nfsu: 'NFSU', nfsu2: 'NFSU2' };
+const GAME_LABELS: { [game: string]: string } = { nfsu: 'NFSU', nfsu2: 'NFSU2', nfsmw: 'NFSMW' };
 
 // NFSU2's car slots of names other than their parts' (FRONT_WHEEL: the rims of all four wheels)
 const SLOT_LABELS: { [slot: string]: string } = {
@@ -210,6 +211,8 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
       const baseUrl = carPath.substring(0, carPath.lastIndexOf('/') + 1);
       const controller = new NfsuCarMeshController(obj, info, baseUrl, { srgbVertexColors: true });
       this.meshController = controller;
+      // NFSMW's cars by day (its races), NFSU's and NFSU2's at night
+      this.defaultSky = info.game === 'nfsmw' ? 'day' : 'night';
       this.meshChunks = info.mesh_chunks ?? null;
       this.textureNames = info.texture_names ?? {};
       this.previewViewFilters = [LOD_FILTER];
@@ -275,6 +278,26 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
     const parts = controller.slots
       .filter(slot => slot.parts.length > 1 || slot.stock === null)
       .map(slot => this.partControl(controller, slot));
+    // NFSU2: the NOS purge part, the smoke the nitrous blows standing (none: no purge)
+    const purges = info.nos_purges ?? [];
+    if (purges.length) {
+      const purgeLabel = (purge: NfsuCarNosPurge) =>
+        purges.filter(x => x.name === purge.name).length > 1 ? `${purge.name} (${purge.part})` : purge.name;
+      parts.push({
+        label: 'NOS purge',
+        type: 'select',
+        options: [NONE, ...purges.map(purgeLabel)],
+        sections: [
+          { title: NONE, options: [NONE] },
+          ...[...new Set(purges.map(x => x.level))].map(level => ({
+            title: level === 0 ? 'Level 0' : `Level ${level}`,
+            options: purges.filter(x => x.level === level).map(purgeLabel),
+          })),
+        ],
+        value: controller.nosPurge ? purgeLabel(controller.nosPurge) : NONE,
+        change: v => (controller.nosPurge = purges.find(x => purgeLabel(x) === v) ?? null),
+      });
+    }
     const vinylColors = info.paints.filter(x => x.category === 'VINYL');
     const defaultVinylColors = (): (string | null)[] =>
       info.default_vinyl_colors ??
@@ -307,7 +330,7 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
     };
     const groups = [...new Set(info.vinyls.map(x => x.group ?? ''))];
     const skin: EditorControl[] = [paint];
-    for (let layer = 0; layer < VINYL_LAYERS; layer++) {
+    for (let layer = 0; layer < (info.vinyl_layers ?? VINYL_LAYERS); layer++) {
       const chosen = info.vinyls.find(x => x.part === this.vinyls[layer]) ?? null;
       skin.push({
         label: `Vinyl ${layer + 1}`,
@@ -390,6 +413,31 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
               controls: [
                 wheelSpeedControl(v => (controller.speed = v)),
                 steeringControl(v => (controller.steeringAngle = v)),
+                // the nitrous effects (NFSU2: flames from 5 mph on, the purge standing) and the damage looks
+                ...(controller.hasNitrous
+                  ? [
+                      {
+                        label: 'Nitrous',
+                        type: 'checkbox' as const,
+                        value: controller.nitrous,
+                        change: (v: boolean) => (controller.nitrous = v),
+                      },
+                    ]
+                  : []),
+                ...(info.damage_zones?.length
+                  ? [
+                      {
+                        label: 'Damage',
+                        type: 'slider' as const,
+                        minValue: 0,
+                        maxValue: 1,
+                        valueStep: 0.05,
+                        value: controller.damage,
+                        format: (v: number) => `${Math.round(v * 100)} %`,
+                        change: (v: number) => controller.setDamage(v),
+                      },
+                    ]
+                  : []),
                 // NFSU2: the engine shop's view, the hood off (the game opens it by PARTS_ANIMATIONS.BIN, not read)
                 ...(info.game === 'nfsu2' && controller.hasEngine
                   ? [
@@ -411,6 +459,27 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
         title: `${game} lights`,
         controls: [
           { label: 'Braking', type: 'checkbox', value: controller.braking, change: v => controller.setBraking(v) },
+          // NFSMW: the reverse lights, a cop car's sirens (flares only)
+          ...(controller.hasReverseLights
+            ? [
+                {
+                  label: 'Reversing',
+                  type: 'checkbox' as const,
+                  value: controller.reversing,
+                  change: (v: boolean) => (controller.reversing = v),
+                },
+              ]
+            : []),
+          ...(controller.hasSirens
+            ? [
+                {
+                  label: 'Sirens',
+                  type: 'checkbox' as const,
+                  value: controller.sirens,
+                  change: (v: boolean) => (controller.sirens = v),
+                },
+              ]
+            : []),
           ...(bulbs.length > 1
             ? [
                 {

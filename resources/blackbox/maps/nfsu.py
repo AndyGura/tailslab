@@ -15,10 +15,20 @@ from resources.blackbox.bitmaps.nfsu import NfsuTexturePack
 from resources.blackbox.bitmaps.texture_anims import TextureAnimPack
 from library.lazy import unloaded_slot
 from resources.blackbox.geometries.nfsu import NfsuSolidPack
+from resources.blackbox.effects import (
+    Nfsu2EmitterDefinitions,
+    Nfsu2EmitterInstances,
+    NfsuEmitterDefinitions,
+    NfsuEmitterInstances,
+)
 from resources.blackbox.nfsu_cars import (
     Nfsu2CarPartDatabase,
     Nfsu2CarSlotGroups,
     Nfsu2CarTypeInfos,
+    NfsmwCarPartDatabase,
+    NfsmwCarSlotGroups,
+    NfsmwCarTypeInfos,
+    NfsmwLightMaterial,
     NfsuCarPartDatabase,
     NfsuCarTypeInfos,
     NfsuLightMaterial,
@@ -1279,11 +1289,19 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     Nfsu2Roads(),
     NfsmwRoadNetwork(),
     NfsuLightMaterial(),
+    NfsmwLightMaterial(),
     NfsuCarTypeInfos(),
     Nfsu2CarTypeInfos(),
+    NfsmwCarTypeInfos(),
     Nfsu2CarSlotGroups(),
+    NfsmwCarSlotGroups(),
     NfsuCarPartDatabase(),
     Nfsu2CarPartDatabase(),
+    NfsmwCarPartDatabase(),
+    NfsuEmitterDefinitions(),
+    Nfsu2EmitterDefinitions(),
+    NfsuEmitterInstances(),
+    Nfsu2EmitterInstances(),
 ]
 
 

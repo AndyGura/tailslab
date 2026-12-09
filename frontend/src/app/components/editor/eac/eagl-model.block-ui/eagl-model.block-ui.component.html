@@ -1,6 +1,7 @@
 <app-model-editor
   [fill]="true"
   [paths]="preview.paths$ | async"
+  [exporting]="!!(preview.exporting$ | async)"
   [viewFilters]="previewViewFilters"
   [meshPartFunction]="meshPartFunc"
   [customControls]="customControls"

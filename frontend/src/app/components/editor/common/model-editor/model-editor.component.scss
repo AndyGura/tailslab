@@ -58,6 +58,10 @@
     position: absolute;
     left: 0;
     top: 0;
+
+    &.empty {
+      visibility: hidden;
+    }
   }
 }
 
