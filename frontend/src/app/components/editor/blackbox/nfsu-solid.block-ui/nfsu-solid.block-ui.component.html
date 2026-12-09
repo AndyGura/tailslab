@@ -10,7 +10,9 @@
   [hideBlockActions]="hideBlockActions"
   [disabled]="disabled"
   [customSelectionProperties]="true"
+  [defaultSky]="defaultSky"
   (onObjectLoaded)="onObjectLoaded($event)"
+  (skyChange)="onSkyChange($event)"
   (polygonSelectionChange)="selectedPolygons = $event"
   (linkedFilesChange)="preview.load(false)">
   <app-nfsu-polygon-properties

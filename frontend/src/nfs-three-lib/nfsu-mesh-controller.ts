@@ -507,6 +507,11 @@ export class NfsuMeshController {
     };
   }
 
+  /** NFSMW: towards the sun in the world (z up), the light of its world effects */
+  set sunDirection(direction: [number, number, number]) {
+    this.scene.sunDirection.value.set(...direction).normalize();
+  }
+
   private updateScene(scene: Scene) {
     const sky = sceneSkyCube(scene, this.scene.cubeMatrix.value);
     this.scene.cube.value = sky;

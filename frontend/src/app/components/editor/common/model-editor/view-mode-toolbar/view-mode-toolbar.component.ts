@@ -1,5 +1,6 @@
 import { Component, EventEmitter, Input, Output, ChangeDetectionStrategy } from '@angular/core';
 import { ViewMode, ViewModeController } from './view-mode.controller';
+import { ViewerSkyTime } from '../viewer-sky';
 
 // Icon (assets/editor/icons/shading_<icon>.svg) and title of each view mode
 const VIEW_MODE_BUTTONS: { [mode in ViewMode]: { icon: string; title: string } } = {
@@ -22,11 +23,18 @@ export class ViewModeToolbarComponent {
   // in a toolbar row (an editor's header), not over the viewport
   @Input() inline = false;
   @Output() viewModeChanged = new EventEmitter<ViewMode>();
+  // the time of day of the viewer's sky and lighting (a button toggling day and night), none without it
+  @Input() skyTime?: ViewerSkyTime;
+  @Output() skyTimeChanged = new EventEmitter<ViewerSkyTime>();
 
   readonly buttons = VIEW_MODE_BUTTONS;
 
   setViewMode(mode: ViewMode): void {
     this.viewModeChanged.emit(mode);
+  }
+
+  toggleSkyTime(): void {
+    this.skyTimeChanged.emit(this.skyTime === 'night' ? 'day' : 'night');
   }
 
   frameAll(): void {

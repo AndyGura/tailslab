@@ -102,6 +102,25 @@ class SerializationAPI:
         result['path'] = path[len(self.api.static_path) :] + '/'
         return result
 
+    def serialize_preview_asset(self, id: str, asset: str, options: Dict[str, Any]) -> List[str]:
+        """
+        A file the GUI preview of a resource asks its serializer for besides the export (`serialize_preview_asset` of
+        the serializer: an NFSU car's skin for the paint and vinyls picked), written into the static folder.
+
+        Args:
+            id: ID of a resource whose serializer has `serialize_preview_asset`
+            asset: What to write (the serializer's name of it)
+            options: The choices it is written for
+
+        Returns:
+            The written files, paths relative to the static folder
+        """
+        (_, res_block, res), _ = require_resource(id)
+        serializer = get_serializer(res_block, res)
+        path = path_join(self.api.static_path, 'resources', *id.split('/')).replace('\\', '/')
+        written = serializer.serialize_preview_asset(res, path, id, res_block, asset, options)
+        return [x.replace('\\', '/')[len(self.api.static_path) :] for x in written]
+
     def new_images_from_files(self, id: str, file_paths: List[str]) -> dict:
         """
         New entries of the archive `id` holding the image files as 32-bit images, for the GUI to add to it. The

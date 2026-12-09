@@ -29,6 +29,22 @@ describe('ViewModeController', () => {
     return { controller, model, picker, pickerMaterial };
   }
 
+  it('dims the ambient light of the lit modes by the share of the time of day', () => {
+    const scene = new Scene();
+    const ambient = new AmbientLight();
+    const controller = new ViewModeController(scene, ambient);
+    scene.add(new Mesh(new BoxGeometry(), new MeshBasicMaterial()));
+    controller.setViewMode('material');
+    expect(ambient.intensity).toBe(2);
+    controller.ambientShare = 0.35;
+    expect(ambient.intensity).toBeCloseTo(0.7, 6);
+    controller.setViewMode('unlit');
+    expect(ambient.intensity).toBe(0);
+    controller.setViewMode('edges');
+    expect(ambient.intensity).toBeCloseTo(0.7, 6);
+    controller.dispose();
+  });
+
   it('should leave objects marked to be ignored as they are', () => {
     const { controller, model, picker, pickerMaterial } = setup();
     controller.setViewMode('edges');

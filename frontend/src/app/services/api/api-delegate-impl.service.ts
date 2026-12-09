@@ -166,6 +166,10 @@ export class ApiDelegateImplService {
     return this.wrapCall('mesh_auto_normals', id, vertices);
   }
 
+  public async serializePreviewAsset(id: string, asset: string, options: { [key: string]: any }): Promise<string[]> {
+    return this.wrapCall('serialize_preview_asset', id, asset, options);
+  }
+
   public async serializeChunks(id: string, chunks: number[]): Promise<ChunkExportResult> {
     return this.wrapCall('serialize_chunks', id, chunks);
   }

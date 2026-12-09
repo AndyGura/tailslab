@@ -12,6 +12,7 @@
   [disabled]="disabled"
   [customSelectionProperties]="true"
   (onObjectLoaded)="onObjectLoaded($event)"
+  (skyChange)="onSkyChange($event)"
   (polygonSelectionChange)="selectedPolygons = $event"
   (linkedFilesChange)="preview.load(false)">
   <app-nfs6-ps2-polygon-properties

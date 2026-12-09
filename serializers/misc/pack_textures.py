@@ -187,7 +187,10 @@ class NfsuPackTexture(PackTexture):
 
         buffer = bytearray(self.buffer)
         if self.palettized:
-            indexes, palette = quantize_images_to_8bit(levels, 256, keep_alpha=True)
+            # stored B, G, R, A; kept when it holds the image's colours (the vinyls' weights and masks)
+            stored = np.frombuffer(self.buffer, np.uint8, 1024, self.palette_offset).reshape(256, 4)
+            hint = [int(b) << 8 | int(g) << 16 | int(r) << 24 | int(a) for b, g, r, a in stored.tolist()]
+            indexes, palette = quantize_images_to_8bit(levels, 256, keep_alpha=True, palette_hint=hint)
             colors = np.array(palette + [0] * (256 - len(palette)), dtype='>u4').view(np.uint8).reshape(256, 4)
             # stored B, G, R, A
             buffer[self.palette_offset : self.palette_offset + 1024] = colors[:, [2, 1, 0, 3]].tobytes()

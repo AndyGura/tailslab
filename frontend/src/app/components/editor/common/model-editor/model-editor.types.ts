@@ -24,6 +24,16 @@ export type EditorControl =
       change: (value: string) => void;
     }
   | {
+      // a choice of many options (a car's parts, its vinyls): a drop-down list, the options in `sections` under their
+      // titles when given (every option of `options` in one of them)
+      label: string;
+      type: 'select';
+      options: string[];
+      sections?: { title: string; options: string[] }[];
+      value: string;
+      change: (value: string) => void;
+    }
+  | {
       label: string;
       type: 'color';
       value: number;

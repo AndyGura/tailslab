@@ -1,6 +1,7 @@
+import re
 import struct
 from io import SEEK_CUR
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from library.context import ReadContext
 from library.exceptions import BlockDefinitionException
@@ -16,6 +17,8 @@ from library.read_blocks import (
 )
 from library.read_blocks.misc.value_validators import Eq, Or
 from library.spatial_edit import (
+    DummySpatialEditable,
+    SpatialHandle,
     VertexRecordLayout,
     VertexRecordSpatialEditable,
     data_at_path,
@@ -1271,9 +1274,10 @@ class _NfsuSolidLayout(VertexRecordLayout):
     the vertices chunk; NFSMW: its vertex buffers one after the other, a buffer per run of materials of one effect,
     `record_paths`), its triangles (NFSU / NFSU2: the faces chunk; NFSMW: the ranges of its materials in order, each
     shifted to the first record of its buffer; the export's corner order), the paths of its chunks and the material of
-    each triangle"""
+    each triangle. `grouped`: the mesh's own places (False: a car pack's layout groups every mesh, `_NfsuCarLayout`;
+    `mesh` keeps the positions, normals and triangles)"""
 
-    def __init__(self, data: dict):
+    def __init__(self, data: dict, grouped: bool = True):
         import numpy as np
 
         def indexes_of(chunks: list, chunk_id: int) -> List[int]:
@@ -1340,7 +1344,9 @@ class _NfsuSolidLayout(VertexRecordLayout):
         normals = None
         if records and all('normal' in v for v in records):
             normals = [(v['normal']['x'], v['normal']['y'], v['normal']['z']) for v in records]
-        super().__init__([(positions, normals, triangles)])
+        self.mesh = (positions, normals, triangles)
+        if grouped:
+            super().__init__([self.mesh])
         self.positions = np.array(positions, dtype=np.float64).reshape(-1, 3)
         # per material, the records of its triangles
         self.material_records = [
@@ -1350,6 +1356,46 @@ class _NfsuSolidLayout(VertexRecordLayout):
             )
             for k in range(len(self.materials))
         ]
+
+
+def nfsu_solid_position_values(data: dict, layout: _NfsuSolidLayout, records: List[int], position: List[float]):
+    """New values of a mesh descriptor's `data` (paths relative to it) for its records moved to `position`: their
+    positions, and the sides of the bounding boxes of the mesh header and of the materials they are in (their
+    vertices' extent + 0.01, `moved_bounding_boxes`)"""
+    value = {axis: float32(c) for axis, c in zip('xyz', position)}
+    values = {f'{layout.record_paths[r]}/position': value for r in records}
+    before = layout.positions.copy()
+    for r in range(len(before)):
+        p = data_at_path(data, layout.record_paths[r])['position']
+        before[r] = [p['x'], p['y'], p['z']]
+    boxes = []
+    if layout.header_path is not None:
+        header = layout.header_path
+        boxes.append((f'{header}/bounding_box_min/vector', f'{header}/bounding_box_max/vector', slice(None)))
+    for k, inside in enumerate(layout.material_records):
+        if inside[records].any():
+            path = f'{layout.materials_path}/{k}'
+            boxes.append((f'{path}/bounding_box_min', f'{path}/bounding_box_max', inside))
+    return {**values, **moved_bounding_boxes(data, before, records, position, boxes)}
+
+
+def nfsu_solid_polygon_properties(layout: _NfsuSolidLayout, triangle: int) -> Optional[Dict[str, Any]]:
+    """The properties of a mesh's triangle for the GUI: its material, texture and light material hashes, flags, effect"""
+    k = layout.triangle_materials[triangle]
+    if k < 0:
+        return None
+    material = layout.materials[k]
+    texture_index = material['texture_index'] & 0xFF
+    light_index = material['light_material_index'] & 0xFF
+    return {
+        'material': k,
+        'texture_hash': layout.textures[texture_index] if texture_index < len(layout.textures) else None,
+        'light_material_hash': layout.light_materials[light_index]
+        if light_index < len(layout.light_materials)
+        else None,
+        'flags': material['flags'],
+        'effect': nfsmw_material_effect(material) if layout.nfsmw else nfsu_mesh_effect(layout.flags),
+    }
 
 
 class NfsuSolidSpatialEditable(VertexRecordSpatialEditable):
@@ -1377,21 +1423,7 @@ class NfsuSolidSpatialEditable(VertexRecordSpatialEditable):
         return [n['x'], n['y'], n['z']] if n is not None else None
 
     def record_position_values(self, read_data, mesh: int, records: List[int], position: List[float]) -> Dict[str, Any]:
-        layout = self._layout(read_data)
-        value = {axis: float32(c) for axis, c in zip('xyz', position)}
-        values = {f'{layout.record_paths[r]}/position': value for r in records}
-        before = layout.positions.copy()
-        for r in range(len(before)):
-            before[r] = self.record_position(read_data, 0, r)
-        boxes = []
-        if layout.header_path is not None:
-            header = layout.header_path
-            boxes.append((f'{header}/bounding_box_min/vector', f'{header}/bounding_box_max/vector', slice(None)))
-        for k, inside in enumerate(layout.material_records):
-            if inside[records].any():
-                path = f'{layout.materials_path}/{k}'
-                boxes.append((f'{path}/bounding_box_min', f'{path}/bounding_box_max', inside))
-        return {**values, **moved_bounding_boxes(read_data, before, records, position, boxes)}
+        return nfsu_solid_position_values(read_data, self._layout(read_data), records, position)
 
     def record_normal_values(self, read_data, mesh: int, records: List[int], normal: List[float]) -> Dict[str, Any]:
         layout = self._layout(read_data)
@@ -1438,21 +1470,7 @@ class NfsuSolidSpatialEditable(VertexRecordSpatialEditable):
     def mesh_polygon_properties(self, read_data, index: int) -> Optional[Dict[str, Any]]:
         layout = self._layout(read_data)
         _, triangle, _, _ = layout.polygons[index]
-        k = layout.triangle_materials[triangle]
-        if k < 0:
-            return None
-        material = layout.materials[k]
-        texture_index = material['texture_index'] & 0xFF
-        light_index = material['light_material_index'] & 0xFF
-        return {
-            'material': k,
-            'texture_hash': layout.textures[texture_index] if texture_index < len(layout.textures) else None,
-            'light_material_hash': layout.light_materials[light_index]
-            if light_index < len(layout.light_materials)
-            else None,
-            'flags': material['flags'],
-            'effect': nfsmw_material_effect(material) if layout.nfsmw else nfsu_mesh_effect(layout.flags),
-        }
+        return nfsu_solid_polygon_properties(layout, triangle)
 
 
 class NfsuMeshDescriptorChunk(NfsuSolidSpatialEditable, ChunkBlock):
@@ -1521,7 +1539,7 @@ class Chunk80134020(ChunkBlock):
 NFSU_GEOMETRY_PACK_CHUNK_BLOCKS = [ZeroChunk(), NfsuMeshDescriptorChunk(), Chunk80134001(), Chunk80034020()]
 
 
-class NfsuBinGeometry(DeclarativeCompoundBlock):
+class NfsuGeometryPack(DeclarativeCompoundBlock):
     block_description = (
         'Geometry pack: car geometry file (GEOMETRY.BIN), also a chunk of track bundles. '
         'A sequence of chunks, each having 32-bit id and 32-bit payload length; chunks with id '
@@ -1529,7 +1547,6 @@ class NfsuBinGeometry(DeclarativeCompoundBlock):
         'container, followed by a mesh descriptor per mesh (car part, scenery object), '
         'interleaved with zero-id padding chunks'
     )
-    serializer = 'NfsuBinGeometrySerializer'
 
     def __init__(self, whole_file: bool = True, **kwargs):
         # car GEOMETRY.BIN: the chunks after the pack (e.g. 0x80034020) are read as `trailing_chunks`, up to the end
@@ -1570,7 +1587,251 @@ class NfsuBinGeometry(DeclarativeCompoundBlock):
         )
 
 
-class NfsuSolidPack(NfsuBinGeometry):
+_NFSU_CAR_NAME_TAILS: Dict[str, List[str]] = {}
+
+
+def _nfsu_car_name_tails() -> Dict[str, List[str]]:
+    """The endings of car mesh names (a slot name, a decal's shape and size, a level of detail) by their beginnings"""
+    if not _NFSU_CAR_NAME_TAILS:
+        from resources.blackbox.nfsu_cars import NFSU_CAR_PART_SLOTS
+
+        shapes = [''] + [
+            f'_{shape}_{size}' for shape in ('RECT', 'WIDE', 'SQUARE') for size in ('SMALL', 'MEDIUM', 'LARGE')
+        ]
+        for slot in NFSU_CAR_PART_SLOTS:
+            for shape in shapes:
+                for lod in 'ABCDE':
+                    tail = f'{slot}{shape}_{lod}'
+                    for k in range(1, len(tail)):
+                        _NFSU_CAR_NAME_TAILS.setdefault(tail[:k], []).append(tail[k:])
+    return _NFSU_CAR_NAME_TAILS
+
+
+def nfsu_car_mesh_names(read_data) -> Dict[int, str]:
+    """The names of the meshes of a car GEOMETRY.BIN by mesh id, as the export names them: the stored `mesh_name`, or
+    the full name of one cut to 27 characters ("350Z_KIT00_LEFT_SIDE_MIRROR" for 350Z_KIT00_LEFT_SIDE_MIRROR_A and
+    _B) found by its mesh id (the hash of the full name) among the stored name completed by a slot name
+    (`NFSU_CAR_PART_SLOTS`), a decal's shape and size and a level of detail; a name still repeated gets its mesh id"""
+    from serializers.geometries import bin_hash
+
+    headers = []
+    for chunk in read_data['chunks']:
+        data = chunk['data']
+        if isinstance(data, dict) and data.get('chunk_id') == 0x80134010:
+            header = next((x['data'] for x in data['sub_chunks'] if x['data'].get('chunk_id') == 0x00134011), None)
+            if header is not None:
+                headers.append((header['mesh_id'], header['mesh_name']))
+    names = {}
+    for mesh_id, name in headers:
+        if bin_hash(name) != mesh_id:
+            tails = _nfsu_car_name_tails()
+            name = next(
+                (
+                    name + rest
+                    for j in range(1, len(name))
+                    for rest in tails.get(name[-j:], [])
+                    if bin_hash(name + rest) == mesh_id
+                ),
+                name,
+            )
+        names[mesh_id] = name
+    repeated = {x for x in names.values() if list(names.values()).count(x) > 1}
+    return {mesh_id: f'{name}_{mesh_id:08X}' if name in repeated else name for mesh_id, name in names.items()}
+
+
+def nfsu_car_markers(read_data) -> List[Tuple[str, int, dict]]:
+    """The markers of a car GEOMETRY.BIN's meshes (`NfsuMeshMarkers`, chunk 0x0013401A): (path of the marker, mesh id
+    of its mesh, marker), in the order of the meshes"""
+    markers = []
+    for i, chunk in enumerate(read_data['chunks']):
+        data = chunk['data']
+        if not isinstance(data, dict) or data.get('chunk_id') != 0x80134010:
+            continue
+        mesh_id = None
+        for k, sub_chunk in enumerate(data['sub_chunks']):
+            sub = sub_chunk['data']
+            if sub.get('chunk_id') == 0x00134011:
+                mesh_id = sub.get('mesh_id')
+            elif 'markers' in sub:
+                for m, marker in enumerate(sub['markers']):
+                    markers.append((f'chunks/{i}/data/sub_chunks/{k}/data/markers/{m}', mesh_id, marker))
+    return markers
+
+
+# the meshes of a car pack the viewer draws elsewhere than they are stored (at the wheels, at the exhaust markers):
+# edited in their own mesh's editor
+_NFSU_CAR_PLACED_MESHES = re.compile(r'_(WHEEL|EXHAUST|TIRE_FRONT|TIRE_REAR)_[A-E]$')
+
+
+class _NfsuCarLayout(VertexRecordLayout):
+    """The vertices and triangles of a car GEOMETRY.BIN's meshes as the model editor edits them
+    (`NfsuCarSpatialEditable`): a `_NfsuSolidLayout` per mesh descriptor (`solids`: the path of the descriptor, its
+    exported name, its layout), every mesh's places grouped at once; but the meshes the viewer draws elsewhere
+    (`_NFSU_CAR_PLACED_MESHES`)"""
+
+    def __init__(self, read_data: dict):
+        names = nfsu_car_mesh_names(read_data)
+        self.solids: List[Tuple[str, str, _NfsuSolidLayout]] = []
+        for i, chunk in enumerate(read_data['chunks']):
+            data = chunk['data']
+            if not isinstance(data, dict) or data.get('chunk_id') != 0x80134010:
+                continue
+            header = next((x['data'] for x in data['sub_chunks'] if x['data'].get('chunk_id') == 0x00134011), None)
+            name = names.get(header['mesh_id']) if header else None
+            if name is None or _NFSU_CAR_PLACED_MESHES.search(name):
+                continue
+            solid = _NfsuSolidLayout(data, grouped=False)
+            if solid.record_paths:
+                self.solids.append((f'chunks/{i}/data', name, solid))
+        super().__init__([solid.mesh for _, _, solid in self.solids])
+
+
+class NfsuCarSpatialEditable(VertexRecordSpatialEditable):
+    """Vertex, triangle and normal edits of a car GEOMETRY.BIN (`NfsuBinGeometry`, the model editor): each mesh as
+    `NfsuSolidSpatialEditable` edits it (`nfsu_solid_position_values`: its records and bounding boxes; the normals of
+    its 36 / 60-byte vertices), every mesh of the pack at once but the wheel and exhaust (`_NfsuCarLayout`); export
+    space: the meshes' coordinates (the export's); the handles' parts are the meshes' exported names (shown with their
+    mesh)"""
+
+    def record_layout(self, read_data) -> _NfsuCarLayout:
+        return _NfsuCarLayout(read_data)
+
+    def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
+        """The handles of the meshes of the pack chunks `chunks` (the meshes the viewer draws: a car's every mesh is
+        too much to send at once), all without"""
+        if kind not in ('vertex', 'polygon') or chunks is None:
+            return super().spatial_handles(read_data, kind, chunks)
+        layout = self._layout(read_data)
+        wanted = {m for m, (prefix, _, _) in enumerate(layout.solids) if int(prefix.split('/')[1]) in chunks}
+        vertices = self.mesh_vertices(read_data)
+        if kind == 'vertex':
+            normals, split_normals = self._normals(read_data)
+            return [
+                self._vertex_handle(read_data, i, p, normals, split_normals)
+                for i, p in enumerate(vertices)
+                if layout.vertex_mesh[i] in wanted
+            ]
+        return [
+            self._polygon_handle(read_data, i, polygon, vertices)
+            for i, polygon in enumerate(self.mesh_polygons(read_data))
+            if polygon is not None and layout.polygons[i][0] in wanted
+        ]
+
+    def _solid(self, read_data, mesh: int) -> Tuple[str, str, _NfsuSolidLayout]:
+        return self._layout(read_data).solids[mesh]
+
+    def _record(self, read_data, mesh: int, record: int) -> dict:
+        prefix, _, solid = self._solid(read_data, mesh)
+        return data_at_path(read_data, f'{prefix}/{solid.record_paths[record]}')
+
+    def record_position(self, read_data, mesh: int, record: int) -> List[float]:
+        p = self._record(read_data, mesh, record)['position']
+        return [p['x'], p['y'], p['z']]
+
+    def record_normal(self, read_data, mesh: int, record: int) -> Optional[List[float]]:
+        n = self._record(read_data, mesh, record).get('normal')
+        return [n['x'], n['y'], n['z']] if n is not None else None
+
+    def record_position_values(self, read_data, mesh: int, records: List[int], position: List[float]) -> Dict[str, Any]:
+        prefix, _, solid = self._solid(read_data, mesh)
+        values = nfsu_solid_position_values(data_at_path(read_data, prefix), solid, records, position)
+        return {f'{prefix}/{path}': value for path, value in values.items()}
+
+    def record_normal_values(self, read_data, mesh: int, records: List[int], normal: List[float]) -> Dict[str, Any]:
+        if self.record_normal(read_data, mesh, records[0]) is None:
+            return {}
+        prefix, _, solid = self._solid(read_data, mesh)
+        value = {axis: float32(c) for axis, c in zip('xyz', normal)}
+        return {f'{prefix}/{solid.record_paths[r]}/normal': value for r in records}
+
+    def mesh_vertex_part(self, read_data, index: int) -> Optional[str]:
+        return self._solid(read_data, self._layout(read_data).vertex_mesh[index])[1]
+
+    def mesh_polygon_part(self, read_data, index: int) -> Optional[str]:
+        return self._solid(read_data, self._layout(read_data).polygons[index][0])[1]
+
+    def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
+        layout = self._layout(read_data)
+        prefix, _, solid = layout.solids[layout.vertex_mesh[index]]
+        return f'{prefix}/{solid.record_paths[layout.records(index)[0]]}'
+
+    def mesh_vertex_label(self, read_data, index: int) -> str:
+        layout = self._layout(read_data)
+        records = layout.records(index)
+        name = layout.solids[layout.vertex_mesh[index]][1]
+        return f'Vertex {records[0]} of {name}' + (f', {len(records)} records' if len(records) > 1 else '')
+
+    def mesh_polygon_label(self, read_data, index: int) -> str:
+        layout = self._layout(read_data)
+        mesh, triangle, _, _ = layout.polygons[index]
+        _, name, solid = layout.solids[mesh]
+        return f'Triangle {triangle} of {name}, material {solid.triangle_materials[triangle]}'
+
+    def mesh_polygon_uvs(self, read_data, index: int) -> Optional[List[Optional[Dict[str, Any]]]]:
+        layout = self._layout(read_data)
+        mesh, _, _, records = layout.polygons[index]
+        prefix, _, solid = layout.solids[mesh]
+        uvs = []
+        for r in records:
+            vertex = self._record(read_data, mesh, r)
+            path = f'{prefix}/{solid.record_paths[r]}'
+            uvs.append({'path': path, 'u': vertex['u'], 'v': vertex['v'], 'shared': layout.record_users[mesh][r] > 1})
+        return uvs
+
+    def mesh_polygon_properties(self, read_data, index: int) -> Optional[Dict[str, Any]]:
+        layout = self._layout(read_data)
+        mesh, triangle, _, _ = layout.polygons[index]
+        prefix, _, solid = layout.solids[mesh]
+        properties = nfsu_solid_polygon_properties(solid, triangle)
+        return {**properties, 'mesh': prefix} if properties else None
+
+
+class NfsuBinGeometry(DummySpatialEditable, NfsuCarSpatialEditable, NfsuGeometryPack):
+    """A car GEOMETRY.BIN: the geometry pack of the car's meshes and what follows it; its vertices, triangles and
+    normals edited (`NfsuCarSpatialEditable`); its dummies
+    (`DummySpatialEditable`) are the markers of the meshes (`nfsu_car_markers`: the lights, exhausts, side mirrors...),
+    in the meshes' coordinates (the export's), each of its mesh (`part`: the exported name, `nfsu_car_mesh_names`:
+    shown with it)"""
+
+    serializer = 'NfsuBinGeometrySerializer'
+    dummy_spatial_edit_description = (
+        'Move the markers of the car parts: the points the game draws the lights, the exhaust effects... at'
+    )
+
+    def dummy_handles(self, read_data) -> List[SpatialHandle]:
+        from serializers.geometries import nfsu_car_marker_name
+
+        names = nfsu_car_mesh_names(read_data)
+        handles = []
+        for index, (path, mesh_id, marker) in enumerate(nfsu_car_markers(read_data)):
+            mesh_name = names.get(mesh_id)
+            handles.append(
+                {
+                    'id': str(index),
+                    # the pack chunk of its mesh (`spatial_handles` of the meshes asked for)
+                    'chunk': int(path.split('/')[1]),
+                    'position': marker['matrix'][12:15],
+                    'rotation': None,
+                    'label': f'{nfsu_car_marker_name(marker["name_hash"])} of {mesh_name}',
+                    'data_path': path,
+                    'part': mesh_name,
+                }
+            )
+        return handles
+
+    def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
+        if kind == 'dummy':
+            return [h for h in self.dummy_handles(read_data) if chunks is None or h['chunk'] in chunks]
+        return super().spatial_handles(read_data, kind, chunks)
+
+    def dummy_values(self, read_data, handle_id: str, position: List[float]) -> Dict[str, Any]:
+        path, _, marker = nfsu_car_markers(read_data)[int(handle_id)]
+        matrix = list(marker['matrix'])
+        matrix[12:15] = [float32(x) for x in position]
+        return {f'{path}/matrix': matrix}
+
+
+class NfsuSolidPack(NfsuGeometryPack):
     """A geometry pack in a chunk bundle (NFSU INGAMEB.BUN, the sections of the stream files STREAML1R*.BUN)"""
 
     def __init__(self, **kwargs):

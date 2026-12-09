@@ -138,6 +138,10 @@
       width: 100%;
     }
   }
+
+  .field {
+    @include editor-3d.property-field;
+  }
 }
 
 .fields {

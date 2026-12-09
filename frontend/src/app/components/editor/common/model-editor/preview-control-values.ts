@@ -31,8 +31,8 @@ export class PreviewControlValues {
     }
   }
 
-  // The values set before given to the controls (their `change` called; a radio's value only while it is an option),
-  // whether any changed
+  // The values set before given to the controls (their `change` called; a radio's or a select's value only while it is
+  // an option), whether any changed
   restore(groups: EditorControlGroup[]): boolean {
     let changed = false;
     for (const group of groups) {
@@ -42,7 +42,8 @@ export class PreviewControlValues {
           continue;
         }
         const value = this.values.get(key);
-        if (value !== control.value && (control.type !== 'radio' || control.options.includes(value))) {
+        const choice = control.type === 'radio' || control.type === 'select';
+        if (value !== control.value && (!choice || control.options.includes(value))) {
           control.value = value;
           (control.change as (value: any) => void)(value);
           changed = true;

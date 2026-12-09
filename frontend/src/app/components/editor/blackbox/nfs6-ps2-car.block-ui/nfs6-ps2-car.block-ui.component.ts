@@ -25,6 +25,9 @@ import {
 import { nfs6Ps2ShadingControls } from '../nfs6-ps2-shading-controls';
 import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { AsyncPipe } from '@angular/common';
+import { ProceduralSky3dOpts } from '@gg-web-engine/core';
+import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
+import { VIEWER_SKY } from '../../common/model-editor/viewer-sky';
 
 // NFS Hot Pursuit 2 PS2 car model (CARS/<car>/GEOMETRY.LZC): 3D preview of the serialized OBJ (`ModelPreviewExport`)
 // with LOD filter, paint switcher, wheel controls and the lights ("NFS6 PS2 lights": the light textures and flares of
@@ -47,6 +50,9 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChange
   );
 
   customControls: EditorControlGroup[] = [];
+
+  // the viewer's sky now (the editor's day / night toggle): its sun lights the model with the scene's lighting
+  private sky: ProceduralSky3dOpts = VIEWER_SKY;
 
   private meshController: Nfs6Ps2CarMeshController | null = null;
 
@@ -100,7 +106,7 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChange
         });
       }
       if (meshController.hasGameShading) {
-        controls.push(...nfs6Ps2ShadingControls(meshController));
+        controls.push(...nfs6Ps2ShadingControls(meshController, () => this.sky));
       }
       if (meshController.hasWheels) {
         controls.push(
@@ -181,6 +187,13 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChange
   onHandlesPreview(preview: HandlesPreview) {
     if (preview.kind === 'dummy') {
       preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(+id, position));
+    }
+  }
+
+  onSkyChange(sky: ProceduralSky3dOpts) {
+    this.sky = sky;
+    if (this.meshController?.sceneLighting) {
+      this.meshController.sceneLighting = proceduralSkySun(sky);
     }
   }
 

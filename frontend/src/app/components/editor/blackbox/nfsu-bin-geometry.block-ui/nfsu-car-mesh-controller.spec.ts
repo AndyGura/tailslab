@@ -1,0 +1,249 @@
+import { BoxGeometry, Group, Matrix4, Mesh, MeshBasicMaterial, Texture, Vector3 } from 'three';
+import {
+  NfsuCarInfo,
+  NfsuCarMeshController,
+  nfsuExhaustMatrix,
+  nfsuFlareIntensity,
+  nfsuFlareLayer,
+  nfsuWheelMatrix,
+} from '../../../../../nfs-three-lib/nfsu-car-mesh-controller';
+
+function mesh(name: string, material = new MeshBasicMaterial()): Mesh {
+  const result = new Mesh(new BoxGeometry(0.2, 0.2, 0.2), material);
+  result.name = name;
+  return result;
+}
+
+const part = (name: string, level: number, mesh: string, hides: string[] = []) => ({
+  name,
+  part: name,
+  level,
+  index: 0,
+  meshes: [mesh, null, null, null],
+  hides,
+});
+
+const object = {
+  effect: 'car',
+  alpha_test: false,
+  blend: 'none' as const,
+  light_material: 'DEFAULT',
+  envmap: 'both' as const,
+};
+
+const WHEEL = {
+  position: [1.355, 0.755, 0.2] as [number, number, number],
+  radius: 0.328,
+  width: 0.225,
+  right: 0,
+  outer_edge: 0.9,
+  wide_body_outer_edge: 0.95,
+};
+
+// the matrix of a marker at a place, its axes the identity's
+const at = (x: number, y: number, z: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+
+function info(): NfsuCarInfo {
+  const names = [
+    'TEST_KIT00_FRONT_BUMPER_A',
+    'TEST_KIT01_FRONT_BUMPER_A',
+    'TEST_KIT00_BODY_A',
+    'TEST_KITW01_BODY_A',
+    'TEST_KIT00_HOOD_A',
+    'TEST_STYLE01_HOOD_A',
+    'TEST_KIT00_ENGINE_A',
+    'TEST_KIT00_EXHAUST_A',
+    'TEST_KIT00_REAR_BUMPER_A',
+    'TEST_DECAL_HOOD_RECT_MEDIUM_A',
+    'TEST_KIT00_BRAKELIGHT_A',
+  ];
+  return {
+    format_version: 1,
+    game: 'nfsu',
+    car: 'TEST',
+    composited_skin: true,
+    objects: Object.fromEntries(
+      names.map(name => [
+        `${name}__${name.includes('BRAKELIGHT') ? 'TEST_KIT00_BRAKELIGHT_OFF' : 'TEST_SKIN1'}__DEFAULT`,
+        // the brake light glass in the second set of buckets (apply_alpha_sorting)
+        name.includes('BRAKELIGHT') ? { ...object, blend: 'alpha' as const, render_order: 13 } : object,
+      ]),
+    ),
+    light_materials: {
+      DEFAULT: {
+        diffuse_min: [1, 1, 1, 1],
+        diffuse_range: [0, 0, 0, 0],
+        specular_min: [1, 1, 1],
+        specular_range: [0, 0, 0],
+        envmap_min: [0, 0, 0],
+        envmap_range: [0, 0, 0],
+        specular_power: 1,
+        envmap_power: 1,
+      },
+    },
+    slots: [
+      {
+        slot: 'FRONT_BUMPER',
+        stock: 0,
+        parts: [part('STOCK', 0, 'TEST_KIT00_FRONT_BUMPER_A'), part('SNYPER', 1, 'TEST_KIT01_FRONT_BUMPER_A')],
+      },
+      { slot: 'REAR_BUMPER', stock: 0, parts: [part('STOCK', 0, 'TEST_KIT00_REAR_BUMPER_A')] },
+      { slot: 'BODY', stock: 0, parts: [part('STOCK BODY', 0, 'TEST_KIT00_BODY_A')] },
+      { slot: 'WIDE_BODY', stock: null, parts: [part('VAPOR', 4, 'TEST_KITW01_BODY_A')] },
+      {
+        slot: 'HOOD',
+        stock: 0,
+        parts: [part('STOCK', 0, 'TEST_KIT00_HOOD_A'), part('SPEED', 1, 'TEST_STYLE01_HOOD_A', ['DECAL_HOOD'])],
+      },
+      { slot: 'ENGINE', stock: null, parts: [part('ENGINE STOCK', 0, 'TEST_KIT00_ENGINE_A')] },
+      { slot: 'EXHAUST', stock: 0, parts: [part('STOCK', 0, 'TEST_KIT00_EXHAUST_A')] },
+      { slot: 'BRAKELIGHT', stock: 0, parts: [part('STOCK', 0, 'TEST_KIT00_BRAKELIGHT_A')] },
+      { slot: 'DECAL_HOOD', stock: null, parts: [part('HOOD RECT MEDIUM', 0, 'TEST_DECAL_HOOD_RECT_MEDIUM_A')] },
+    ],
+    paints: [],
+    default_paint: null,
+    vinyls: [],
+    wheels: [],
+    markers: [
+      { name: 'LEFT_EXHAUST', mesh: 'TEST_KIT00_REAR_BUMPER_A', matrix: at(-2, 0.4, 0.1) },
+      { name: 'RIGHT_EXHAUST', mesh: 'TEST_KIT00_REAR_BUMPER_A', matrix: at(-2, -0.4, 0.1) },
+      { name: 'LEFT_BRAKELIGHT', mesh: 'TEST_KIT00_BRAKELIGHT_A', matrix: at(-1.9, 0.6, 0.6) },
+    ],
+    light_textures: [{ kind: 'brakelight', off: 'TEST_KIT00_BRAKELIGHT_OFF', on: 'TEST_KIT00_BRAKELIGHT_ON' }],
+    flares: {},
+  };
+}
+
+function car(): { controller: NfsuCarMeshController; meshes: Map<string, Mesh> } {
+  const root = new Group();
+  const meshes = new Map<string, Mesh>();
+  const materials = new Map<string, MeshBasicMaterial>();
+  for (const name of Object.keys(info().objects)) {
+    const texture = name.split('__')[1];
+    if (!materials.has(texture)) {
+      const material = new MeshBasicMaterial({ map: new Texture() });
+      material.name = texture;
+      materials.set(texture, material);
+    }
+    const m = mesh(name, materials.get(texture));
+    root.add(m);
+    meshes.set(name.split('__')[0], m);
+  }
+  return { controller: new NfsuCarMeshController(root, info()), meshes };
+}
+
+describe('NfsuCarMeshController', () => {
+  it('shows the parts of the stock car, then the ones picked', () => {
+    const { controller, meshes } = car();
+    const shown = () => [...meshes.keys()].filter(name => meshes.get(name)!.visible);
+    expect(shown()).toEqual([
+      'TEST_KIT00_FRONT_BUMPER_A',
+      'TEST_KIT00_BODY_A',
+      'TEST_KIT00_HOOD_A',
+      'TEST_KIT00_EXHAUST_A',
+      'TEST_KIT00_REAR_BUMPER_A',
+      'TEST_KIT00_BRAKELIGHT_A',
+    ]);
+    expect(controller.doorLine).toBe('');
+    controller.setPart('FRONT_BUMPER', 1);
+    expect(meshes.get('TEST_KIT01_FRONT_BUMPER_A')!.visible).toBeTrue();
+    expect(meshes.get('TEST_KIT00_FRONT_BUMPER_A')!.visible).toBeFalse();
+    expect(controller.doorLine).toBe('kit');
+  });
+
+  it('hides the parts a wide body kit and an engine replace (Speed1.exe 0x57ea80), never the decals', () => {
+    const { controller, meshes } = car();
+    controller.setPart('WIDE_BODY', 0);
+    expect(meshes.get('TEST_KITW01_BODY_A')!.visible).toBeTrue();
+    expect(meshes.get('TEST_KIT00_BODY_A')!.visible).toBeFalse();
+    expect(meshes.get('TEST_KIT00_FRONT_BUMPER_A')!.visible).toBeFalse();
+    expect(controller.doorLine).toBe('wide_body');
+    controller.setPart('ENGINE', 0);
+    expect(meshes.get('TEST_KIT00_ENGINE_A')!.visible).toBeTrue();
+    expect(meshes.get('TEST_KIT00_HOOD_A')!.visible).toBeFalse();
+    expect(meshes.get('TEST_DECAL_HOOD_RECT_MEDIUM_A')!.visible).toBeFalse();
+    expect(controller.slots.map(x => x.slot)).not.toContain('DECAL_HOOD');
+  });
+
+  it('draws the exhaust at the exhaust markers of the meshes drawn, following a moved one', () => {
+    const { controller, meshes } = car();
+    const exhaust = meshes.get('TEST_KIT00_EXHAUST_A')!;
+    const places = () =>
+      [exhaust, ...exhaust.children]
+        .filter(x => x.visible)
+        .map(x =>
+          new Vector3().setFromMatrixPosition(x === exhaust ? x.matrix : exhaust.matrix.clone().multiply(x.matrix)),
+        )
+        .map(v => v.toArray().map(c => +c.toFixed(3)));
+    expect(places()).toEqual([
+      [-2, 0.4, 0.1],
+      [-2, -0.4, 0.1],
+    ]);
+    controller.moveDummy(1, [-2.1, -0.5, 0.2]);
+    expect(places()).toEqual([
+      [-2, 0.4, 0.1],
+      [-2.1, -0.5, 0.2],
+    ]);
+  });
+
+  it("draws the objects in the game's buckets", () => {
+    const { meshes } = car();
+    expect(meshes.get('TEST_KIT00_BRAKELIGHT_A')!.renderOrder).toBe(13);
+    expect(meshes.get('TEST_KIT00_BODY_A')!.renderOrder).toBe(0);
+  });
+
+  it("swaps the brake lights' textures while braking", () => {
+    const { controller, meshes } = car();
+    const material = meshes.get('TEST_KIT00_BRAKELIGHT_A')!.material as MeshBasicMaterial;
+    const off = material.map;
+    controller.setBraking(true);
+    expect(material.map).not.toBe(off);
+    controller.setBraking(false);
+    expect(material.map).toBe(off);
+    controller.dispose();
+  });
+
+  it('places the wheels as the game: scaled across by width / 0.184, the left ones turned around', () => {
+    // the outer side of the wheel mesh (y 0) of the front left wheel
+    const outer = new Vector3(0, 0, 0).applyMatrix4(nfsuWheelMatrix(WHEEL, 0));
+    expect(outer.toArray().map(x => +x.toFixed(4))).toEqual([1.355, 0.755 + 0.1125, 0.2]);
+    const right = new Vector3(0, 0, 0).applyMatrix4(nfsuWheelMatrix({ ...WHEEL, position: [1.355, -0.755, 0.2] }, 1));
+    expect(right.toArray().map(x => +x.toFixed(4))).toEqual([1.355, -0.755 - 0.1125, 0.2]);
+  });
+
+  it('rolls the wheels forward and turns the front ones by the steering', () => {
+    // the top of the tyre (the mesh's middle across, its radius up) moves forward (+X) on either side
+    const top = (index: number, spin: number) =>
+      new Vector3(0, 0.092, 0.318).applyMatrix4(nfsuWheelMatrix(WHEEL, index, spin)).x - WHEEL.position[0];
+    expect(top(0, 0.1)).toBeGreaterThan(0.03);
+    expect(top(1, 0.1)).toBeGreaterThan(0.03);
+    // steered to the left: the front of the tyre (+X of the wheel) towards +Y
+    const front = new Vector3(0.318, 0.092, 0).applyMatrix4(nfsuWheelMatrix(WHEEL, 1, 0, 0.3));
+    expect(front.y - WHEEL.position[1]).toBeCloseTo(0.318 * Math.sin(0.3), 6);
+  });
+
+  it('turns the exhaust mesh by 90 degrees about Y before the marker', () => {
+    const tip = new Vector3(1, 0, 0).applyMatrix4(nfsuExhaustMatrix(at(-2, 0.4, 0.1)));
+    expect(tip.toArray().map(x => +x.toFixed(4))).toEqual([-2, 0.4, -0.9]);
+    expect(nfsuExhaustMatrix(at(0, 0, 0)).equals(new Matrix4().makeRotationY(Math.PI / 2))).toBeTrue();
+  });
+
+  it('draws the flares by the light (Speed1.exe 0x56d8d0, 0x5447c0)', () => {
+    expect(nfsuFlareIntensity('LEFT_HEADLIGHT', false)).toBe(1);
+    expect(nfsuFlareIntensity('CENTRE_HEADLIGHT', false)).toBe(0);
+    expect(nfsuFlareIntensity('RIGHT_BRAKELIGHT', false)).toBe(0.7);
+    expect(nfsuFlareIntensity('RIGHT_BRAKELIGHT', true)).toBe(1);
+    const glow = {
+      texture: 'HEADLIGHTGLOW',
+      size: [20, 30] as [number, number],
+      color: [128, 0, 0, 80] as [number, number, number, number],
+      exponent: 1,
+      clamp: [0.01, 0.02] as [number, number],
+    };
+    // seen head-on at full intensity, far: 30 pixels x 0.02 m x 1.5
+    expect(nfsuFlareLayer(glow, 1, 1, 0.5).size).toBeCloseTo(0.9, 6);
+    // seen from the side: nothing; near: the smallest metres per pixel
+    expect(nfsuFlareLayer(glow, 1, -0.5, 0.5).color[3]).toBe(0);
+    expect(nfsuFlareLayer(glow, 0.7, 1, 0.001).size).toBeCloseTo(27 * 0.01 * 1.5, 6);
+  });
+});

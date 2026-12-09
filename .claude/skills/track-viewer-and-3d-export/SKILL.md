@@ -23,7 +23,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   alpha; NFS3 / NFS4 chrome; FCE3 lit by the game's normals, `_game_normal`; the lights `FceCarLights` in
   `fce-car-lights.ts`, FCE4 parts `Fce4CarParts`), `Nfs5CarMeshController` (NFS5 CRP cars as Porsche.exe draws them, the front end's rooms too with every light on, its specular pass
   included, its rules in `nfs5-car-parts.ts`; skill `nfs5-formats`), `Nfs6Ps2CarMeshController` (NFS HP2 PS2 cars, their light flares), `Nfs6CarMeshController` (NFS HP2 PC
-  cars, their light glows), `scene-sky.ts` (a scene's sky cube and the sun of a gg-web-engine procedural sky, for car shaders lit by the
+  cars, their light glows), `NfsuCarMeshController` (NFSU cars: parts by slot, the car effect with light materials, the
+  composited skin, brake lights and flares; skill `blackbox-formats`), `scene-sky.ts` (a scene's sky cube and the sun of a gg-web-engine procedural sky, for car shaders lit by the
   scene; the `scene.userData` keys of NFS4's sky top colour and track light, `SCENE_SKY_TOP_COLOR` and
   `SCENE_TRACK_LIGHT`), `texture-animation.ts` (`TextureAnimationFrames`: the frames of a Black Box animated texture,
   NFSU and NFS HP2 PS2, by the time: the NFSU and PS2 controllers and the track viewer's world use it) and
@@ -49,7 +50,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   each load of its model, the values set are given to them again while the same model loads, `PreviewControlValues`
   (a button's click forgets the values of its section that the host's controls built again in it show otherwise: a
   repair); a slider with `playStep` has a play button that steps it 15 times a second, from its minimum again after
-  its maximum: a controller's animation frames), a status bar (key hints, selection count). "Data" shows the block's fields
+  its maximum: a controller's animation frames; a `select` is a drop-down list for many options, in `sections` under
+  their titles: an NFSU car's parts by upgrade level, its vinyls by group), a status bar (key hints, selection count). "Data" shows the block's fields
   (`CompoundBlockUiComponent`). With `fill` it fills its host, a `full-screen-editor` host (also inside an archive
   item's card); without it, a fixed height with the block's fields under it (the components not yet moved to it).
   A model component exports its model with `ModelPreviewExport` (`model-preview-export.ts`; ORIP / ORIX, GEO, FCE,
@@ -84,8 +86,11 @@ viewer adapter for a new format), the game skills for what each export writes.
   `mesh_vertex_part` / `mesh_polygon_part`) is matched to the meshes of that part only, by the component's
   `meshPartFunction` (the part of an exported mesh): levels of detail share vertex positions (FCE3). A `see_through`
   kind (points inside the model, an FCE's dummies) skips that: every handle shown, markers drawn and picked through
-  the model. The `handlesPreview` output gives a drag's handle positions to the component: a car's lights follow
-  their dummies (the car mesh controllers' `moveDummy`: FCE, NFS5, NFS6, NFS HP2 PS2).
+  the model; one with a `part` shows while a mesh of its part is drawn (an NFSU car's markers, of the parts picked).
+  A model too large to send whole gives `handleChunks` (the chunks whose handles to load: an NFSU car's meshes drawn);
+  the editor asks it again whenever what is shown changes and loads the handles again when they differ.
+  The `handlesPreview` output gives a drag's handle positions to the component: a car's lights follow their dummies
+  (the car mesh controllers' `moveDummy`: FCE, NFS5, NFS6, NFS HP2 PS2, NFSU).
   Vertex normals (a kind with `normals`: `MeshSpatialEditable.mesh_has_normals`, shown while its vertex handles have a
   `normal`, `hasNormals`: NFS6 track compartments have a vertex format without): the sidebar section "Normals"
   (`MeshNormalsPanelComponent`, `mesh-normals-panel/`: the normal of the selected vertices typed in vertex mode, made
@@ -151,6 +156,18 @@ viewer adapter for a new format), the game skills for what each export writes.
   Viewer overlays (the gizmo, the selection marker, the sky sphere) are marked `userData.viewModeIgnore`
   (`VIEW_MODE_IGNORE`): the shading modes (`ViewModeController`) leave them alone; an edge line on a gizmo picking mesh
   would take the gizmo's hits.
+- Day and night: the view mode toolbar of the model editor and of the track viewer toggles the viewers' sky
+  (`viewer-sky.ts`: `VIEWER_SKY`, a baked procedural afternoon; at night the cube texture `VIEWER_NIGHT_SKY_FACES`, a
+  city street at night: Poly Haven's CC0 panorama "Hansaplatz" (an open square around the camera) made into `frontend/src/assets/editor/sky/night_*.jpg` by
+  `generate_viewer_night_sky.py`, run by hand; its lights light and are reflected by the game shaders, which read the
+  scene's sky cube; `VIEWER_NIGHT_SKY`: the procedural night's sun and moon for the viewers lit by the sky's sun) and
+  the ambient light of the plain materials (`VIEWER_AMBIENT_SHARE`, `ViewModeController.ambientShare`). In the model
+  editor the night panorama (`night_panorama.jpg`) is also projected onto a ground under the model (`ViewerGroundedSky`:
+  three.js' `GroundedSkybox`, its ground at the model's lowest point, the panorama camera 1.7 m above it; to become
+  gg-web-engine's ground projection, planned); the track viewer keeps the plain background. Day at first; a model component's `defaultSky` input (NFSU and
+  NFSU2 cars and meshes: night, as their races), a track adapter's `defaultSky(data)` (NFSU races and NFSU2
+  locations: night, NFSMW's: day). Components lighting a model by the sky's sun (NFS6 PC cars, NFS HP2 PS2 models,
+  NFSMW meshes) take the sky from the editor's `skyChange`.
 - Race objects: a track export with `race_objects.json` (NFS Hot Pursuit 2 PS2: the objects drawn in races of one
   direction only) gets its `race_objects_<direction>.obj` scenes loaded with the map (`raceObjectScenes`,
   `TrackMapWorldEntity.loadRaceObjects`: whole-track scenes at their pivots, textured as the chunks); the viewport's

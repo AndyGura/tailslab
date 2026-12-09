@@ -5,6 +5,7 @@ import { NFS4_TRACK_SCALE, nfs4Roads, nfs4SplinePoints } from './nfs4-track';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
 import { TextureAnimation } from '../../../../../nfs-three-lib/texture-animation';
 import { BlockData } from '../../types';
+import { ViewerSkyTime } from '../../common/model-editor/viewer-sky';
 import type { TrackMapWorldEntity } from './track-map-world.entity';
 import { TrackPropsController } from './track-props-controller';
 import { TnfsTrackPropsController } from './tnfs-track-props-controller';
@@ -74,6 +75,9 @@ export interface TrackMapAdapter {
   // Whether the texture archive provides a spherical skybox texture (with `bundledTextures`: the track serializer
   // writes it next to the chunks)
   hasSkybox: boolean;
+  // The time of day of the viewer's sky and lighting the track is shown under first (the toolbar toggles it). Defaults
+  // to day
+  defaultSky?(data: BlockData): ViewerSkyTime;
   // Wrapping/orientation of terrain textures. Defaults to repeat in both directions
   setupTerrainTexture?(texture: Texture): void;
   // Animated terrain textures by texture name, read from the files the track serializer wrote (the frames' textures
@@ -279,6 +283,9 @@ async function loadTrackRouteLayout(serializedPaths: string[]): Promise<TrackLay
   };
 }
 
+// the chunk of the road network of an NFSMW location bundle
+const NFSMW_ROAD_NETWORK_CHUNK = 0x3b800;
+
 // NFS Underground race bundle (TRACKS/TRACKBnnnn.lzc): one chunk per scenery of the streamed world sections, textures
 // come with the chunks. The serializer writes the chunk positions to `terrain_chunks.json` and the race route and the
 // roads of the race (with heights) to `track_route.json`. Also the NFSU2 location bundle (TRACKS/LxRA.BUN): no route
@@ -288,6 +295,9 @@ export const NFSU_TRACK_ADAPTER: TrackMapAdapter = {
   bundledTextures: true,
   terrainAlphaTest: 0.5,
   hasSkybox: false,
+  // NFSU and NFSU2 race at night; NFSMW's location (its road network chunk 0x3b800) by day
+  defaultSky: data =>
+    (data?.['chunks'] || []).some((x: any) => x?.data?.chunk_id === NFSMW_ROAD_NETWORK_CHUNK) ? 'day' : 'night',
   setupTerrainTexture: (texture: Texture) => {
     texture.wrapS = RepeatWrapping;
     texture.wrapT = RepeatWrapping;
@@ -305,6 +315,7 @@ export const NFSU_TRACK_ADAPTER: TrackMapAdapter = {
 export const NFS6_PS2_TRACK_ADAPTER: TrackMapAdapter = {
   ...NFSU_TRACK_ADAPTER,
   hasSkybox: true,
+  defaultSky: undefined,
   textureAnimations: async (serializedPaths: string[]) => {
     const path = serializedPaths.find(x => x.endsWith('textures.json'));
     const settings: { [texture: string]: { animation?: TextureAnimation } } = path

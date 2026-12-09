@@ -16,6 +16,9 @@ import { Nfs6Ps2CarInfo, Nfs6Ps2CarMeshController } from '../../../../../nfs-thr
 import { nfs6Ps2ShadingControls } from '../nfs6-ps2-shading-controls';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { Nfs6Ps2PolygonPropertiesComponent } from './nfs6-ps2-polygon-properties/nfs6-ps2-polygon-properties.component';
+import { ProceduralSky3dOpts } from '@gg-web-engine/core';
+import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
+import { VIEWER_SKY } from '../../common/model-editor/viewer-sky';
 
 // the names model.json gives the name hashes of the draw groups, for the polygon properties
 type Nfs6Ps2MeshNames = {
@@ -50,6 +53,9 @@ export class Nfs6Ps2MeshBlockUiComponent extends GuiComponent implements OnChang
   selectedPolygons: SpatialHandle[] = [];
   names: Nfs6Ps2MeshNames = {};
 
+  // the viewer's sky now (the editor's day / night toggle): its sun lights the model with the scene's lighting
+  private sky: ProceduralSky3dOpts = VIEWER_SKY;
+
   private meshController: Nfs6Ps2CarMeshController | null = null;
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -76,12 +82,19 @@ export class Nfs6Ps2MeshBlockUiComponent extends GuiComponent implements OnChang
       const controller = new Nfs6Ps2CarMeshController(obj, info, [], baseUrl, { srgbVertexColors: true });
       this.meshController = controller;
       this.customControls = controller.hasGameShading
-        ? [{ title: 'NFS HP2 PS2 shading', controls: nfs6Ps2ShadingControls(controller) }]
+        ? [{ title: 'NFS HP2 PS2 shading', controls: nfs6Ps2ShadingControls(controller, () => this.sky) }]
         : [];
     } catch (err) {
       console.error(err);
     }
     this.cdr.markForCheck();
+  }
+
+  onSkyChange(sky: ProceduralSky3dOpts) {
+    this.sky = sky;
+    if (this.meshController?.sceneLighting) {
+      this.meshController.sceneLighting = proceduralSkySun(sky);
+    }
   }
 
   ngOnDestroy(): void {

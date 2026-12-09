@@ -15,7 +15,16 @@ import {
   ViewChild,
 } from '@angular/core';
 import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
-import { Entity3d, Gg3dWorld, Pnt3, Point2, Qtrn, Renderer3dEntity, TypeDocOf } from '@gg-web-engine/core';
+import {
+  Entity3d,
+  Gg3dWorld,
+  Pnt3,
+  Point2,
+  ProceduralSky3dOpts,
+  Qtrn,
+  Renderer3dEntity,
+  TypeDocOf,
+} from '@gg-web-engine/core';
 import {
   ThreeDisplayObjectComponent,
   ThreeGgWorld,
@@ -40,7 +49,7 @@ import { MatIcon } from '@angular/material/icon';
 import { MatTooltip } from '@angular/material/tooltip';
 import { ViewMode, ViewModeController } from './view-mode-toolbar/view-mode.controller';
 import { ViewModeToolbarComponent } from './view-mode-toolbar/view-mode-toolbar.component';
-import { setViewerSky } from './viewer-sky';
+import { setViewerSky, VIEWER_AMBIENT_SHARE, viewerSky, ViewerGroundedSky, ViewerSkyTime } from './viewer-sky';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
 import { parseColorInputValue } from '../../../../utils/parse-color-input-value';
 import { isSameFile, joinId } from '../../../../utils/join-id';
@@ -232,6 +241,40 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     this.controlsApplied();
   }
 
+  // the time of day of the sky and the lighting (the toolbar's toggle): `defaultSky` of the host, day without
+  skyTime: ViewerSkyTime = 'day';
+  // the night sky projected onto a ground under the model, and the meshes drawn when its ground was placed
+  private groundedSky: ViewerGroundedSky | null = null;
+  private groundedMeshes: Object3D[] | null = null;
+  // the sky whenever it changes (a host lighting its model by the sky's sun)
+  @Output() skyChange = new EventEmitter<ProceduralSky3dOpts>();
+
+  // the time of day of the sky the model is shown under first (NFSU and NFSU2 at night); the toolbar toggles it
+  @Input()
+  set defaultSky(value: ViewerSkyTime) {
+    this.setSkyTime(value);
+  }
+
+  setSkyTime(time: ViewerSkyTime) {
+    this.skyTime = time;
+    if (this.world) {
+      setViewerSky(this.world, time);
+    }
+    if (this.viewModeController) {
+      this.viewModeController.ambientShare = VIEWER_AMBIENT_SHARE[time];
+    }
+    this.updateGroundedSky(true);
+    this.skyChange.emit(viewerSky(time));
+    this.cdr.markForCheck();
+  }
+
+  // the chunks of the model whose handles the edit modes load (a model too large to send whole: an NFSU car's meshes
+  // drawn), null or absent: all of them; asked again whenever what is shown changes, the handles loaded again when the
+  // chunks differ
+  @Input() handleChunks: (() => number[] | null) | null = null;
+  // the chunks of the handles loaded last (`handleChunks`)
+  private loadedChunks: string | null = null;
+
   // the part of the model an exported mesh belongs to, as the handles name theirs (`SpatialHandle.part`): a handle is
   // matched to the meshes of its part only, not to other parts' vertices at the same place (levels of detail)
   @Input() meshPartFunction: ((mesh: Object3D) => string | null) | null = null;
@@ -317,6 +360,8 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   // again: a handle moved since is where the model had it), for hiding the handles of hidden meshes
   private meshVertices: MeshVertexLookup | null = null;
   private readonly vertexMeshes = new Map<string, Set<Object3D>>();
+  // `shownParts`, null after a change of what is shown
+  private shownPartsCache: Set<string> | null = null;
   private pointerOver = false;
 
   get viewMode(): ViewMode {
@@ -360,9 +405,11 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   async ngAfterViewInit() {
     this.world = new Gg3dWorld({ visualScene: new ThreeSceneComponent() });
     await this.world.init();
-    setViewerSky(this.world);
+    setViewerSky(this.world, this.skyTime);
     const scene = this.world.visualScene.nativeScene!;
+    this.groundedSky = new ViewerGroundedSky(scene);
     this.viewModeController = new ViewModeController(scene, this.ambientLight);
+    this.viewModeController.ambientShare = VIEWER_AMBIENT_SHARE[this.skyTime];
     this.viewModeController.onFrameAll = () => this.frameAll();
     scene.add(this.ambientLight);
     const rendererSize$ = new BehaviorSubject<Point2>({ x: 1, y: 1 });
@@ -394,6 +441,7 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
 
   ngOnDestroy(): void {
     clearInterval(this.animationTimer);
+    this.groundedSky?.dispose();
     this.stopControls();
     this.viewModeController?.dispose();
     this.spatialEdit?.dispose();
@@ -447,8 +495,10 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
       this.replaceEntity(object);
       this.loadedObjPath = objPath;
       this.updateModelBounds();
+      this.updateGroundedSky(true);
       this.meshVertices = new MeshVertexLookup([object], this.modelSize * VERTEX_MATCH_SHARE);
       this.vertexMeshes.clear();
+      this.shownPartsCache = null;
       this.spatialEdit?.refreshVisibility();
       if (!sameModel) {
         this.frameAll(true);
@@ -500,7 +550,8 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   // corners. One not found in the meshes (moved since the model was loaded) is shown
   private isHandleShown(item: SpatialHandle, polygon: boolean): boolean {
     if (this.editKind?.see_through) {
-      return true;
+      // not of the mesh: of its part (a car part's dummies), shown with any mesh of the part
+      return item.part == null || !this.meshPartFunction || this.shownParts().has(item.part);
     }
     const meshes = polygon
       ? (item.corners || [])
@@ -513,8 +564,30 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     return !meshes.size || [...meshes].some(isObjectShown);
   }
 
+  // The parts (`meshPartFunction`) of the shown meshes, worked out once per change of what is shown
+  private shownParts(): Set<string> {
+    if (!this.shownPartsCache) {
+      this.shownPartsCache = new Set();
+      for (const mesh of this.visibility.meshes) {
+        const part = this.meshPartFunction?.(mesh);
+        if (part != null && isObjectShown(mesh)) {
+          this.shownPartsCache.add(part);
+        }
+      }
+    }
+    return this.shownPartsCache;
+  }
+
   // What the outliner shows changed: the handles of hidden meshes go too
   private refreshEditVisibility() {
+    this.shownPartsCache = null;
+    this.updateGroundedSky();
+    if (this.editKind && this.handleChunks) {
+      const chunks = this.handleChunks();
+      if ((chunks ? JSON.stringify(chunks) : null) !== this.loadedChunks) {
+        this.scheduleHandleSync();
+      }
+    }
     if (this.editKind) {
       this.spatialEdit?.refreshVisibility();
     }
@@ -538,6 +611,30 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
       }
     }
     return box;
+  }
+
+  // the night's ground under the meshes drawn: placed again when they change (another part or level of detail), not
+  // while a host animates them (wheels spinning, steering: a wheel's box changes as it turns)
+  private updateGroundedSky(force = false) {
+    if (!this.groundedSky) {
+      return;
+    }
+    const shown = this.skyTime === 'night' && !!this.entity;
+    const drawn = shown ? this.visibility.meshes.filter(isObjectShown) : [];
+    const same =
+      !!this.groundedMeshes &&
+      drawn.length === this.groundedMeshes.length &&
+      drawn.every((mesh, i) => mesh === this.groundedMeshes![i]);
+    if (same && !force) {
+      return;
+    }
+    this.groundedMeshes = drawn;
+    // the lowest vertex of the meshes drawn, exact (not their boxes' corners)
+    const box = new Box3();
+    for (const mesh of drawn) {
+      box.expandByObject(mesh, true);
+    }
+    this.groundedSky.update(shown, box);
   }
 
   private updateModelBounds() {
@@ -823,9 +920,11 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     const polygonKind = this.spatialKinds.find(k => k.polygons_of === moved);
     // the backend has the edits made so far
     await this.changes.settled();
+    const chunks = this.handleChunks?.() ?? null;
+    this.loadedChunks = chunks ? JSON.stringify(chunks) : null;
     const [handles, polygons] = await Promise.all([
-      this.mainService.api.spatialHandles(resourceId, moved, null),
-      polygonKind ? this.mainService.api.spatialHandles(resourceId, polygonKind.kind, null) : Promise.resolve([]),
+      this.mainService.api.spatialHandles(resourceId, moved, chunks),
+      polygonKind ? this.mainService.api.spatialHandles(resourceId, polygonKind.kind, chunks) : Promise.resolve([]),
     ]);
     if (kind !== this.editKind || resourceId !== this.resourceId || this.spatialEdit.isDragging) {
       return;

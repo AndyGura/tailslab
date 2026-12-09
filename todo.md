@@ -144,7 +144,17 @@ How to work on an item:
     `headlight_left`...). Dummies: the position markers (lights, exhausts, mirrors, license plates...) in the
     "Dummies" edit mode, the flares follow the drag
 - [ ] `NfsuBinGeometryBlockUiComponent` (`blackbox/nfsu-bin-geometry.block-ui`)
-  - [ ] NFSU: `Cars/<car>/GEOMETRY.BIN` — `./test.sh nfsu car`
+  - [ ] NFSU: `Cars/<car>/GEOMETRY.BIN` — `./test.sh nfsu car`. Parts one per slot as the tuning shop picks them
+    ("NFSU car parts": selects by upgrade level, the stock car first; a wide body hides body, bumpers and skirt; from
+    GLOBALB's part database, Speed1.exe), the paint and up to 4 vinyl layers with their colours on the car skin
+    (composited by the backend from VINYLS.BIN, `serialize_preview_asset` "skin"; matched to the texel with a
+    reference port of the game's composite), the car effect with the light materials, wheels at the car type's
+    places, the exhaust at its markers, brake lights and flares; the markers are the dummies, shown with their part.
+    Vinyl import keeps the palette (masks were flattened to 2 colours). Edit modes over the meshes drawn (the editor
+    loads the handles of their pack chunks: a car's every mesh is 50 000 vertices), polygon properties; wheel speed
+    and steering; shown at night (the toolbar's day / night toggle, a ground-projected city panorama). Not done: the
+    shared rims, brakes, exhausts and plates (Cars/WHEELS...), decals, window tints, the paints of rims / spoiler /
+    brakes, the FrontB presets
   - [ ] NFSU2: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsu2 car`
   - [ ] NFSMW: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsmw car`
 
@@ -175,4 +185,6 @@ How to work on an item:
 ## Later
 
 - [ ] Export the levels of detail of a model as separate files
+- [ ] The night sky's ground projection: switch the model editor's three.js `GroundedSkybox` (`ViewerGroundedSky` in
+  `viewer-sky.ts`) to gg-web-engine's ground projection once it has one (planned there)
 - [ ] Have mesh controller classes have the same (or very similar) interface

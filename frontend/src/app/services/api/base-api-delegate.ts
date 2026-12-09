@@ -154,6 +154,12 @@ export abstract class BaseApiDelegateService {
     return (await this.getImpl()).meshAutoNormals(id, vertices);
   }
 
+  // a file the preview asks the resource's serializer for besides the export (an NFSU car's skin for the paint and
+  // vinyls picked), paths relative to the static folder
+  public async serializePreviewAsset(id: string, asset: string, options: { [key: string]: any }): Promise<string[]> {
+    return (await this.getImpl()).serializePreviewAsset(id, asset, options);
+  }
+
   // the track viewer's partial export (serializers/common/chunk_export.py)
   public async serializeChunks(id: string, chunks: number[]): Promise<ChunkExportResult> {
     return (await this.getImpl()).serializeChunks(id, chunks);

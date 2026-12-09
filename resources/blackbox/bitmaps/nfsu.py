@@ -138,8 +138,10 @@ class NfsuTextureInfo(DeclarativeCompoundBlock):
             EnumByteBlock(enum_names=NFSU_TEXTURE_COMPRESSION_TYPES),
             {
                 'description': "Image format of the tool. NFSU creates the texture of the format chunk's Direct3D "
-                'format, not of this; its car vinyls read it (0x5a8a50). 0x80 and 0x81 (not named): 8-bit indexes of '
-                'at most 16 / 64 colours'
+                'format, not of this; it sets it to 0x20 when it expands an 8-bit texture to A8R8G8B8 at load '
+                "(0x407db0), and the car skin composite reads the target DUMMY_SKIN's (0x5a8a50: 32-bit). 0x80 and 0x81 "
+                "(not named): a car vinyl's 8-bit indexes of at most 16 / 64 colours (its part's NUMCOLOURS, read only "
+                'by the 8-bit composite 0x5a8e90, which the PC files never take)'
             },
         )
         palette_compression_type = (

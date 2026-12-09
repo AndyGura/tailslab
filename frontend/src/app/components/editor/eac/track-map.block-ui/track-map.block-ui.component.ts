@@ -46,7 +46,7 @@ import {
   ViewMode,
   ViewModeController,
 } from '../../common/model-editor/view-mode-toolbar/view-mode.controller';
-import { setViewerSky } from '../../common/model-editor/viewer-sky';
+import { setViewerSky, VIEWER_AMBIENT_SHARE, ViewerSkyTime } from '../../common/model-editor/viewer-sky';
 import { joinId } from '../../../../utils/join-id';
 import {
   findTrackMapAdapter,
@@ -177,6 +177,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   minimapPointsOnly: boolean = false;
   isClosed: boolean = true;
   ambientLight: AmbientLight = new AmbientLight(0xffffff, 2);
+  // the time of day of the sky and the lighting (the toolbar's toggle; the adapter's `defaultSky` for each track)
+  skyTime: ViewerSkyTime = 'day';
   viewModeController?: ViewModeController;
   skySphere!: TrackEntity;
   selectionSphere!: TrackEntity;
@@ -221,11 +223,23 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
 
   readonly cdr = inject(ChangeDetectorRef);
 
+  setSkyTime(time: ViewerSkyTime) {
+    this.skyTime = time;
+    if (this.world) {
+      setViewerSky(this.world, time);
+    }
+    if (this.viewModeController) {
+      this.viewModeController.ambientShare = VIEWER_AMBIENT_SHARE[time];
+    }
+    this.cdr.markForCheck();
+  }
+
   async ngAfterViewInit() {
     this.world = new Gg3dWorld({ visualScene: new ThreeSceneComponent() });
     await this.world.init();
-    setViewerSky(this.world);
+    setViewerSky(this.world, this.skyTime);
     this.viewModeController = new ViewModeController(this.world.visualScene.nativeScene!, this.ambientLight);
+    this.viewModeController.ambientShare = VIEWER_AMBIENT_SHARE[this.skyTime];
     this.viewModeController.onFrameAll = () => this.placeRendererAtHome();
     this.world.visualScene.nativeScene!.add(this.ambientLight);
     this.skySphere = new Entity3d({
@@ -359,6 +373,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     if (changes.hasOwnProperty('resourceSchema')) {
       this.adapter = findTrackMapAdapter(this.resourceSchema?.block_class_mro);
       this.spatialKinds = spatialEditKinds(this.resourceSchema);
+    }
+    if (changes.hasOwnProperty('resourceId')) {
+      this.setSkyTime(this.adapter?.defaultSky?.(this.resourceData) ?? 'day');
     }
     if (changes.hasOwnProperty('resourceId')) {
       this.setEditKind(null);

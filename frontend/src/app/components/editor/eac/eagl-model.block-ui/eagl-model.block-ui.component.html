@@ -14,6 +14,7 @@
   [disabled]="disabled"
   [customSelectionProperties]="true"
   (onObjectLoaded)="onObjectLoaded($event)"
+  (skyChange)="onSkyChange($event)"
   (polygonSelectionChange)="selectedPolygons = $event"
   (handlesPreview)="onHandlesPreview($event)"
   (linkedFilesChange)="preview.load(false)">

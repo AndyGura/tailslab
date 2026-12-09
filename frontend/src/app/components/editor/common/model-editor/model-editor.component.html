@@ -41,7 +41,9 @@
       [inline]="true"
       [viewModeController]="viewModeController"
       [currentViewMode]="viewMode"
-      (viewModeChanged)="setViewMode($event)"></app-view-mode-toolbar>
+      [skyTime]="skyTime"
+      (viewModeChanged)="setViewMode($event)"
+      (skyTimeChanged)="setSkyTime($event)"></app-view-mode-toolbar>
   </ng-container>
 
   <div shellViewport class="viewport" #previewCanvasContainer>
@@ -81,7 +83,7 @@
             <mat-icon>visibility</mat-icon>
           </button>
         </summary>
-        @for (viewFilter of visibility.filters; track viewFilter; let f = $index) {
+        @for (viewFilter of visibility.filters; track viewFilter.opts.name; let f = $index) {
           @if (viewFilter.hasChoice) {
             <div class="filter">
               <div class="filterName">{{ viewFilter.opts.name }}</div>
@@ -206,6 +208,26 @@
                   <span class="name">{{ option }}</span>
                 </label>
               }
+            }
+            @if (c.type === 'select') {
+              <label class="field">
+                <span class="key">{{ c.label }}</span>
+                <select (change)="controlChanged(c, $any($event.currentTarget).value)">
+                  @if (c.sections) {
+                    @for (section of c.sections; track section.title) {
+                      <optgroup [label]="section.title">
+                        @for (option of section.options; track option) {
+                          <option [value]="option" [selected]="c.value === option">{{ option }}</option>
+                        }
+                      </optgroup>
+                    }
+                  } @else {
+                    @for (option of c.options; track option) {
+                      <option [value]="option" [selected]="c.value === option">{{ option }}</option>
+                    }
+                  }
+                </select>
+              </label>
             }
             @if (c.type === 'color') {
               <label class="row">

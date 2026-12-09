@@ -15,6 +15,7 @@ from resources.blackbox.bitmaps.nfsu import NfsuTexturePack
 from resources.blackbox.bitmaps.texture_anims import TextureAnimPack
 from library.lazy import unloaded_slot
 from resources.blackbox.geometries.nfsu import NfsuSolidPack
+from resources.blackbox.nfsu_cars import NfsuCarPartDatabase, NfsuCarTypeInfos, NfsuLightMaterial
 from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2TrackPathHeader, Nfs6Ps2TrackPathPoints
 from resources.blackbox.maps.scenery import SceneryTreeNodes
 from resources.blackbox.maps.nfsu2 import Nfsu2Roads
@@ -1270,6 +1271,9 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     NfsuRoads(),
     Nfsu2Roads(),
     NfsmwRoadNetwork(),
+    NfsuLightMaterial(),
+    NfsuCarTypeInfos(),
+    NfsuCarPartDatabase(),
 ]
 
 
@@ -1277,7 +1281,7 @@ def label_stream_sections(chunks: list, blocks: list):
     """Names the unloaded chunks of an NFSU stream file (`NfsuChunkBundle` with sceneries: TRACKS/STREAML1R*.BUN) after
     the section they belong to: a section is its scenery chunk (named by `NfsuScenery.peek_label`) and the chunks up to
     the next one (its geometry pack, its texture pack). NFSU2 and NFSMW sections end with their sceneries (a drivable
-    one with two: its own and its props): their packs keep their labels (`NfsuBinGeometry.peek_label`: the section
+    one with two: its own and its props): their packs keep their labels (`NfsuGeometryPack.peek_label`: the section
     whose scenery they serve). `blocks`: the possible blocks of the chunks (their `choice_index`)"""
     if not any(isinstance(blocks[chunk['choice_index']], NfsuScenery) for chunk in chunks):
         return

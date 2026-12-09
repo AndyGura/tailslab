@@ -12,7 +12,9 @@
     <app-view-mode-toolbar
       [viewModeController]="viewModeController"
       [currentViewMode]="viewMode"
-      (viewModeChanged)="setViewMode($event)"></app-view-mode-toolbar>
+      [skyTime]="skyTime"
+      (viewModeChanged)="setViewMode($event)"
+      (skyTimeChanged)="setSkyTime($event)"></app-view-mode-toolbar>
     @if (spatialKinds.length) {
       <app-spatial-edit-panel
         class="spatialEditPanel"

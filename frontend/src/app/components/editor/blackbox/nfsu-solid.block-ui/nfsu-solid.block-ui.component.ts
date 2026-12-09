@@ -14,14 +14,15 @@ import { ModelEditorComponent } from '../../common/model-editor/model-editor.com
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
 import { NfsuMeshController, NfsuModelInfo } from '../../../../../nfs-three-lib/nfsu-mesh-controller';
 import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
-import { VIEWER_SKY } from '../../common/model-editor/viewer-sky';
+import { ProceduralSky3dOpts } from '@gg-web-engine/core';
+import { VIEWER_NIGHT_SKY, ViewerSkyTime } from '../../common/model-editor/viewer-sky';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { NfsuPolygonPropertiesComponent } from './nfsu-polygon-properties/nfsu-polygon-properties.component';
 
 // NFS Underground / NFSU2 / NFSMW mesh descriptor ("solid": a chunk of a geometry pack, listed by
 // `ChunkBundleBlockUiComponent`: the props of the in-game bundles, the scenery objects of the stream files' sections) in
 // the model editor, drawn with the game's effects (`NfsuMeshController` with the export's "model.json"; NFSMW's sun
-// from the viewer's sky), textured from the texture packs of its bundle
+// from the viewer's sky; NFSU and NFSU2 meshes shown at night at first, as their races, NFSMW's by day), textured from the texture packs of its bundle
 // and the linked ones; its vertices, triangles and normals edited (`NfsuSolidSpatialEditable`), the triangles'
 // materials and texture coordinates in `NfsuPolygonPropertiesComponent`
 @Component({
@@ -43,6 +44,10 @@ export class NfsuSolidBlockUiComponent extends GuiComponent implements OnChanges
 
   selectedPolygons: SpatialHandle[] = [];
   textureNames: { [hash: string]: string } = {};
+  // the sky the mesh is shown under first: night for NFSU and NFSU2 (their races), day for NFSMW
+  defaultSky: ViewerSkyTime = 'night';
+  // the viewer's sky now (the editor's day / night toggle): NFSMW's sun is its
+  private sky: ProceduralSky3dOpts = VIEWER_NIGHT_SKY;
 
   private meshController: NfsuMeshController | null = null;
 
@@ -65,16 +70,24 @@ export class NfsuSolidBlockUiComponent extends GuiComponent implements OnChanges
       // written again by each export
       const info: NfsuModelInfo = await (await fetch(`${infoPath}?v=${Date.now()}`)).json();
       this.textureNames = info.texture_names ?? {};
+      this.defaultSky = info.game === 'nfsmw' ? 'day' : 'night';
       const baseUrl = infoPath.substring(0, infoPath.lastIndexOf('/') + 1);
       // OBJLoader reads the vertex colours as sRGB; NFSMW's sun lights from the viewer sky's sun
       this.meshController = new NfsuMeshController(obj, info, baseUrl, {
         srgbVertexColors: true,
-        sunDirection: proceduralSkySun(VIEWER_SKY).direction,
+        sunDirection: proceduralSkySun(this.sky).direction,
       });
     } catch (err) {
       console.error(err);
     }
     this.cdr.markForCheck();
+  }
+
+  onSkyChange(sky: ProceduralSky3dOpts) {
+    this.sky = sky;
+    if (this.meshController) {
+      this.meshController.sunDirection = proceduralSkySun(sky).direction;
+    }
   }
 
   ngOnDestroy(): void {

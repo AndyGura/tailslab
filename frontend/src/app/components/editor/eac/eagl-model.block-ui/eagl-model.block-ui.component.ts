@@ -30,6 +30,7 @@ import { ModelPreviewExport } from '../../common/model-editor/model-preview-expo
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { EaglPolygonPropertiesComponent } from './eagl-polygon-properties/eagl-polygon-properties.component';
 import { AsyncPipe } from '@angular/common';
+import { ProceduralSky3dOpts } from '@gg-web-engine/core';
 
 // the environment map of the car: the location's staticenvmap.fsh (a race), Cars/common.fsh "refl" (the frontend)
 const ENVIRONMENT_TRACK = 'Track';
@@ -64,6 +65,9 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
   previewViewFilters: ViewFilterOpts[] = [];
   // the polygons selected in the editor
   selectedPolygons: SpatialHandle[] = [];
+
+  // the viewer's sky now (the editor's day / night toggle): its sun lights the model with the scene's lighting
+  private sky: ProceduralSky3dOpts = VIEWER_SKY;
 
   private meshController: Nfs6CarMeshController | null = null;
   // environment maps by URL, owned by the component
@@ -145,7 +149,7 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
           options: [...(locations.length ? locations : [meshController.location]).map(x => x.name), ENVIRONMENT_SCENE],
           value: meshController.location.name,
           change: v => {
-            meshController.sceneLighting = v === ENVIRONMENT_SCENE ? proceduralSkySun(VIEWER_SKY) : null;
+            meshController.sceneLighting = v === ENVIRONMENT_SCENE ? proceduralSkySun(this.sky) : null;
             meshController.location = locations.find(x => x.name === v) || meshController.location;
             updateEnvironmentMap();
           },
@@ -266,6 +270,13 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
   onHandlesPreview(preview: HandlesPreview) {
     if (preview.kind === 'dummy') {
       preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(id, position));
+    }
+  }
+
+  onSkyChange(sky: ProceduralSky3dOpts) {
+    this.sky = sky;
+    if (this.meshController?.sceneLighting) {
+      this.meshController.sceneLighting = proceduralSkySun(sky);
     }
   }
 

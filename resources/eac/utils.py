@@ -128,13 +128,26 @@ def rotate_list(l, n):
     return l[n:] + l[:n]
 
 
-def _quantize_images_with_alpha(images, num_colors):
-    """`quantize_images_to_8bit` keeping partial alpha (glow textures), for palettes which hold it (32-bit)"""
+def _quantize_images_with_alpha(images, num_colors, palette_hint=None):
+    """`quantize_images_to_8bit` keeping partial alpha (glow textures), for palettes which hold it (32-bit). The colors
+    of the images are kept as they are when there are no more than `num_colors` of them, else those of the first image
+    when they are few enough (the full-size level of a texture: its mipmaps blend them), the other images taking the
+    nearest ones; `palette_hint` (a palette of the texture) is kept, in its order, when it holds them"""
     from PIL import Image
 
     from library.utils.colors import image_rgba
     from serializers.bitmaps import ImageSerializer
 
+    pixels_per_image = [image_rgba(img) for img in images]
+    colors = list(dict.fromkeys(p for pixels in pixels_per_image for p in pixels))
+    if len(colors) > num_colors:
+        colors = list(dict.fromkeys(pixels_per_image[0]))
+    if len(colors) <= num_colors:
+        if palette_hint is not None and len(palette_hint) <= num_colors and set(colors) <= set(palette_hint):
+            palette = list(palette_hint)
+        else:
+            palette = colors
+        return [ImageSerializer.to_palette_indexes(pixels, palette) for pixels in pixels_per_image], palette
     master = Image.new('RGBA', (max(img.width for img in images), sum(img.height for img in images)), (0, 0, 0, 0))
     current_y = 0
     for img in images:
@@ -142,14 +155,13 @@ def _quantize_images_with_alpha(images, num_colors):
         current_y += img.height
     rgba = master.quantize(colors=num_colors, method=Image.Quantize.FASTOCTREE).getpalette('RGBA')[: num_colors * 4]
     palette = [rgba[i] << 24 | rgba[i + 1] << 16 | rgba[i + 2] << 8 | rgba[i + 3] for i in range(0, len(rgba), 4)]
-    pixels_per_image = [image_rgba(img) for img in images]
     if any(p & 0xFF == 0 for pixels in pixels_per_image for p in pixels) and not any(c & 0xFF == 0 for c in palette):
         # a fully transparent entry for the transparent pixels
         palette = (palette + [0])[:num_colors] if len(palette) < num_colors else palette[:-1] + [0]
     return [ImageSerializer.to_palette_indexes(pixels, palette) for pixels in pixels_per_image], palette
 
 
-def quantize_images_to_8bit(images, num_colors=256, keep_alpha=False):
+def quantize_images_to_8bit(images, num_colors=256, keep_alpha=False, palette_hint=None):
     """Quantizes one or more RGBA `PIL.Image`s onto a single shared up-to-`num_colors` palette
     (pass a single image to build a palette for just that one). Alpha-0 pixels collapse onto one
     reserved, genuinely-transparent entry; partial alpha is blended towards black and quantized as
@@ -157,11 +169,12 @@ def quantize_images_to_8bit(images, num_colors=256, keep_alpha=False):
 
     Returns `(indices_per_image, packed_palette_colors)`: per-image 8-bit index lists, and the
     palette as packed internal RGBA ints (`red<<24|green<<16|blue<<8|alpha`) ready for
-    `EacPalette`'s `colors.data`. With `keep_alpha`, partial alpha is quantized too (for 32-bit palettes)."""
+    `EacPalette`'s `colors.data`. With `keep_alpha`, partial alpha is quantized too (for 32-bit palettes), the colors
+    kept as they are when they fit (`_quantize_images_with_alpha`, `palette_hint`)."""
     from PIL import Image
 
     if keep_alpha:
-        return _quantize_images_with_alpha(images, num_colors)
+        return _quantize_images_with_alpha(images, num_colors, palette_hint)
 
     max_width = max(img.width for img in images)
     total_height = sum(img.height for img in images)

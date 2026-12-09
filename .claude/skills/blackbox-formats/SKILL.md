@@ -1,6 +1,6 @@
 ---
 name: blackbox-formats
-description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground, NFS Underground 2 and NFS Most Wanted props and scenery objects (geometry packs of `INGAMEB.BUN`, `InGameCommon.bun`, `InGameA.bun` and the stream files `STREAML1R*.BUN` / `STREAML4R*.BUN` / `STREAML2RA.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
+description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground cars (`GEOMETRY.BIN` parts by slot, the car skin with paints and vinyls of `VINYLS.BIN`, light materials and the part database of `GLOBALB.BUN`, lights, markers), NFS Underground, NFS Underground 2 and NFS Most Wanted props and scenery objects (geometry packs of `INGAMEB.BUN`, `InGameCommon.bun`, `InGameA.bun` and the stream files `STREAML1R*.BUN` / `STREAML4R*.BUN` / `STREAML2RA.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
 ---
 
 # Black Box games: NFSU, NFSU2, NFSMW roads, NFS Hot Pursuit 2 PlayStation 2
@@ -56,6 +56,59 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `moved_bounding_boxes`); normals of the vertices having one (NFSU / NFSU2 36 / 60 bytes, NFSMW 44 / 60 bytes; the
   NFSMW tangents stay as read); `NfsuPolygonPropertiesComponent`: the material, texture, effect (NFSMW: the
   material's, `nfsmw_material_effect`), light material and flags of the selected triangles, the UVs of one in texels.
+
+## NFS Underground cars (`Cars/<car>/GEOMETRY.BIN`, `VINYLS.BIN`, `GLOBAL/GLOBALB.BUN`, Speed1.exe)
+
+- Car data of GLOBALB (`resources/blackbox/nfsu_cars.py`, chunks of `NfsuChunkBundle`; nfs-web `decomp/nfsu`): light
+  materials 0x135200 (`NfsuLightMaterial`, also NFSU2's: 160 bytes, version 3; the car effect's parameters by
+  0x40fae0, `nfsu_light_material_params`), car types 0x34600 (`NfsuCarTypeInfo`: names, the 4 wheels, default paint),
+  the part database 0x80034602 (`NfsuCarPartDatabase`, version 5; NFSU2's / NFSMW's version 6 stay raw): parts
+  (`NfsuCarPart`: shown name, car hash, part hash, slot `NFSU_CAR_PART_SLOTS` = the exe's table 0x6f0970, upgrade
+  level, mesh ids of levels of detail A..D), attributes (`NFSU_CAR_PART_ATTRIBUTES`: TEXTURE_NAME, TEXTURE, REMAP,
+  RED / GREEN / BLUE / GLOSS, EXCLUDEDECAL...), names. GLOBALB writes back byte-exact in all three games.
+- Car meshes: named `<CAR>_<KITnn|STYLEnn|BASE|DECAL...>_<slot>_<LOD>`, cut to 27 characters in the mesh header: the
+  export names them in full (`nfsu_car_mesh_names`: the cut name completed by a slot name, decal shape and size and LOD,
+  checked against the mesh id = `bin_hash` of the full name; every mesh of every car resolves). The game builds the car
+  from the part database, one part per slot (the stock car: the first part of level 0 of each slot, 0x57d340); a wide
+  body kit hides the body, bumpers, skirt and their decals, EXCLUDEDECAL a slot, the decals are invisible until a decal
+  is chosen (0x57ea80, 0x56c3d0); the exhaust is drawn at each exhaust marker of the drawn meshes (RotY(90) x marker),
+  the wheel at the car type's 4 wheels (scaled across by width / 0.184, the left ones turned). Traffic cars have three
+  parts and their own `<CAR>_SKIN1..8` textures.
+- Markers 0x13401A of the car meshes (`NfsuMeshMarkers`, `NFSU_CAR_MARKER_NAMES`): LEFT / RIGHT / CENTRE_HEADLIGHT,
+  _BRAKELIGHT, _EXHAUST, REAR / FRONT_LICENSE_PLATE, the 6 windows, the side mirrors, RADIATOR. They are the car's
+  dummies (`NfsuBinGeometry`, a `DummySpatialEditable`: ids the markers' order of `nfsu_car_markers`, `part` the
+  mesh's exported name, so the editor shows the markers of the drawn parts only).
+- Car skin: the painted meshes (texture `<CAR>_SKIN1` / `GLOBAL_SKIN1`, light material CARSKIN = the paint's) draw a
+  run-time texture the game composites (0x5a9ce0 -> 0x5a8a50; `nfsu_car_skin`, matched to the texel with a reference
+  port on 12 presets of FrontEnd/FrontB): the paint colour and gloss (alpha) fill DUMMY_SKIN1's size, then up to 4
+  vinyl layers (`<CAR>_<TEXTURE>` and `_MASK` of the car's VINYLS.BIN, 8-bit: the mask's blue m >= 128 puts the texel,
+  less blends it by m / 128; REMAP: the texel's R, G, B / 255 weigh the 3 colours of the layer), then the door lines
+  (`<CAR>_DOORLINE[_KIT|_WIDEBODY]` + `_MASK` of the car's TEXTURES.BIN), the swatches of DUMMY_SKIN1 the spoiler /
+  engine paints. Vinyl groups `NFSU_VINYL_GROUPS` (0x68d1d0). Light slots `<base>[_GLASS]_<side>` show `<base>_ON`
+  (headlights) / `_OFF` (brake lights, `_ON` while braking); window slots `WINDOW[2]_<side>` show `WINDOW[2]`.
+- Editing (`NfsuBinGeometry` a `NfsuCarSpatialEditable`): every mesh of the pack as `NfsuSolidSpatialEditable` edits one
+  (`_NfsuCarLayout` of `_NfsuSolidLayout`s, `nfsu_solid_position_values`: records and bounding boxes), but the wheel
+  and exhaust the viewer draws elsewhere (`_NFSU_CAR_PLACED_MESHES`: edited in their mesh's editor); handles' parts the
+  meshes' exported names; `spatial_handles` of the pack chunks asked for (the GUI's `handleChunks`: the meshes drawn,
+  car.json `mesh_chunks`; the whole car is about 50 000 vertices and 80 000 triangles, 100 MB of handles), the
+  dummies too. Polygon properties: `NfsuPolygonPropertiesComponent` (car.json `texture_names`).
+- Export (`NfsuBinGeometrySerializer`, `serializers/misc/nfsu_car.py` `nfsu_car_export`; NFSU2 / NFSMW cars: the plain
+  mesh export): objects `<mesh>__<texture>__<light material>[__<envmap mode>]` (one per shading,
+  `nfsu_split_by_light_material`), game normals, `textures/<CAR>_SKIN1.png` (the default paint, no vinyls; traffic
+  cars their own) and "car.json" (`nfsu_car_json`: objects, light materials, slots and parts, paints, vinyls, wheels,
+  markers, brake light textures, flares). Linked files: the car's and the shared TEXTURES.BIN, GLOBALB, VINYLS.BIN
+  (`NFSU_CAR_VINYLS`). `serialize_preview_asset` "skin" (endpoint `serialize_preview_asset`) composites the skin of
+  the GUI's paint, vinyls and colours, decoding only those textures (`nfsu_texture_pack_textures(name_hashes=)`).
+- GUI: `NfsuBinGeometryBlockUiComponent` with `NfsuCarMeshController` (`nfs-three-lib`): "Car features" (wheel speed
+  and steering: the wheels roll by speed / the car type's radius, the front ones turn), "NFSU car parts" (a select per
+  slot, by upgrade level), "NFSU paint and vinyls" (paint, 4 vinyl layers by group, their colours: the skin asked from
+  the backend), "NFSU lights" (braking; the flares of 0x5447c0 at the head and brake light markers); the car effect
+  (fx\car.efx) with the light materials, the harmonic lighting and environment map from the viewer's sky, the
+  objects in the game's buckets (`render_order`: `rendering_order`, + 8 with `apply_alpha_sorting`, drawn after all
+  the others, 0x40f0f0: the driver's silhouette DRIVER before the windows); shown at night at first (NFSU and NFSU2
+  cars and meshes, the editor's `defaultSky`). Vinyl
+  textures import exactly: a palette texture keeps its colours (and its stored palette) when they fit 256, a
+  transparent pixel takes the nearest transparent entry (the masks' grey levels are stored with alpha 0).
 
 ## NFS Underground 2 props and scenery objects (`GLOBAL/InGameCommon.bun`, `TRACKS/STREAML4R*.BUN`, speed2.exe)
 

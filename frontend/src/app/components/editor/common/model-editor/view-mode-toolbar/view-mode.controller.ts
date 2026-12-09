@@ -18,6 +18,9 @@ export type ViewMode = 'material' | 'wireframe' | 'unlit' | 'edges' | 'vertex_co
 // Colour of the meshes without vertex colours in the 'vertex_colors' view mode
 export const NO_VERTEX_COLORS_COLOR = 0x808080;
 
+// the ambient light of the lit view modes at day
+const LIT_AMBIENT = 2;
+
 // The mesh has vertex colours: the geometry attribute `color` (the OBJ's `v` colours, decoded from sRGB by OBJLoader)
 export function hasVertexColors(mesh: Mesh): boolean {
   return !!mesh.geometry?.getAttribute('color');
@@ -33,6 +36,8 @@ export class ViewModeController {
   private edgeLines: LineSegments[] = [];
   private meshesWithViewModeMaterials: Set<Mesh> = new Set();
   private controllerManagedMaterials: Map<Mesh, Material | Material[]> = new Map();
+  // the share of the lit modes' ambient light (the viewers' night: less)
+  private _ambientShare = 1;
   // meshes of the tree with vertex colours: the 'vertex_colors' view mode is offered while there is one
   private meshesWithVertexColors: Set<Mesh> = new Set();
   private onChildAddedBound: (event: any) => void;
@@ -56,6 +61,14 @@ export class ViewModeController {
 
   get viewMode(): ViewMode {
     return this._viewMode;
+  }
+
+  /** The share of the ambient light of the lit view modes (material, wireframe, edges): the time of day of the sky */
+  set ambientShare(share: number) {
+    this._ambientShare = share;
+    if (this.ambientLight.intensity > 0) {
+      this.ambientLight.intensity = LIT_AMBIENT * share;
+    }
   }
 
   setViewMode(mode: ViewMode): void {
@@ -127,7 +140,7 @@ export class ViewModeController {
     switch (this._viewMode) {
       case 'material':
         this.restoreMaterials(obj);
-        this.ambientLight.intensity = 2;
+        this.ambientLight.intensity = LIT_AMBIENT * this._ambientShare;
         break;
       case 'wireframe':
         this.replaceMaterials(
@@ -140,7 +153,7 @@ export class ViewModeController {
               opacity: 0.8,
             }),
         );
-        this.ambientLight.intensity = 2;
+        this.ambientLight.intensity = LIT_AMBIENT * this._ambientShare;
         break;
       case 'unlit':
         this.replaceMaterials(obj, mat => {
@@ -180,7 +193,7 @@ export class ViewModeController {
         break;
       case 'edges':
         this.restoreMaterials(obj);
-        this.ambientLight.intensity = 2;
+        this.ambientLight.intensity = LIT_AMBIENT * this._ambientShare;
 
         const edges = new EdgesGeometry(obj.geometry as BufferGeometry);
         const edgeMaterial = new LineBasicMaterial({ color: 0x000000, linewidth: 2 });

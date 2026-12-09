@@ -8,4 +8,14 @@
       <img [src]="'assets/editor/icons/shading_' + buttons[option].icon + '.svg'" [alt]="buttons[option].title" />
     </button>
   }
+  @if (skyTime) {
+    <div class="separator"></div>
+    <button
+      (click)="toggleSkyTime()"
+      [title]="
+        skyTime === 'night' ? 'Sky and lighting: night (switch to day)' : 'Sky and lighting: day (switch to night)'
+      ">
+      <img [src]="'assets/editor/icons/sky_' + skyTime + '.svg'" [alt]="skyTime" />
+    </button>
+  }
 </div>

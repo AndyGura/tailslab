@@ -229,8 +229,8 @@ class ImageSerializer(BaseFileSerializer):
     @staticmethod
     def to_palette_indexes(pixels: List[int], palette: List[int], exact_only: Sequence[int] = ()) -> List[int]:
         """RGBA pixels -> indexes of the same palette color (the first one), else of the nearest one (a transparent
-        pixel takes a transparent entry when there is one). The `exact_only` indexes are taken by their exact color
-        only"""
+        pixel: of the nearest transparent entry when there is one, by its color: the grey levels of a mask kept). The
+        `exact_only` indexes are taken by their exact color only"""
         if len(pixels) == 0:
             return []
         first_index = {}
@@ -243,25 +243,30 @@ class ImageSerializer(BaseFileSerializer):
             colors = np.asarray(colors, dtype=np.uint32)
             return np.stack([(colors >> shift) & 0xFF for shift in (24, 16, 8, 0)], axis=-1).astype(np.int32)
 
+        def nearest(searched_pixels, among: List[int]) -> List[int]:
+            among_channels = channels([palette[i] for i in among])
+            searched = channels(searched_pixels)
+            found = []
+            for start in range(0, len(searched), 4096):
+                chunk = searched[start : start + 4096]
+                distances = ((chunk[:, None, :] - among_channels[None, :, :]) ** 2).sum(axis=-1)
+                found.extend(np.asarray(among)[distances.argmin(axis=1)].tolist())
+            return found
+
         unique_pixels, inverse = np.unique(np.asarray(pixels, dtype=np.uint32), return_inverse=True)
         unique_indexes = np.zeros(len(unique_pixels), dtype=np.int64)
-        to_search = []
+        to_search, to_search_transparent = [], []
         for n, pixel in enumerate(unique_pixels.tolist()):
             if pixel in first_index:
                 unique_indexes[n] = first_index[pixel]
             elif pixel & 0xFF == 0 and transparent:
-                unique_indexes[n] = transparent[0]
+                to_search_transparent.append(n)
             else:
                 to_search.append(n)
         if to_search:
-            candidate_channels = channels([palette[i] for i in candidates])
-            searched = channels(unique_pixels[to_search])
-            nearest = []
-            for start in range(0, len(searched), 4096):
-                chunk = searched[start : start + 4096]
-                distances = ((chunk[:, None, :] - candidate_channels[None, :, :]) ** 2).sum(axis=-1)
-                nearest.extend(np.asarray(candidates)[distances.argmin(axis=1)].tolist())
-            unique_indexes[to_search] = nearest
+            unique_indexes[to_search] = nearest(unique_pixels[to_search], candidates)
+        if to_search_transparent:
+            unique_indexes[to_search_transparent] = nearest(unique_pixels[to_search_transparent], transparent)
         return unique_indexes[inverse.reshape(-1)].tolist()
 
 
@@ -492,12 +497,13 @@ def _nfsu_info_from_start(info: dict) -> dict:
     return {**info, 'image_placement': 0, 'palette_placement': info['palette_placement'] - info['image_placement']}
 
 
-def nfsu_texture_pack_textures(tpk_data: dict) -> List[tuple]:
+def nfsu_texture_pack_textures(tpk_data: dict, name_hashes: Optional[set] = None) -> List[tuple]:
     """Textures of NFS Underground texture pack (TPK chunk data): list of (texture info, Direct3D format, data
     bytes). Texture info offsets point into the data bytes: the data chunk of the pack, the uncompressed texture of
     an NFSU2 / NFSMW compressed pack (no infos chunk: info and format at the end of each texture) or of an NFSU car
     pack (its textures JDLZ-compressed apart, `NfsuTextureLocations` in the order of the infos, whose placements count
-    in the textures uncompressed back to back)"""
+    in the textures uncompressed back to back). `name_hashes`: only the NFSU textures of these name hashes (the others
+    not uncompressed)"""
     info_container = find_chunk(tpk_data['sub_chunks'], 0xB3310000)
     data_container = find_chunk(tpk_data['sub_chunks'], 0xB3320000)
     if info_container is None or data_container is None:
@@ -513,6 +519,8 @@ def nfsu_texture_pack_textures(tpk_data: dict) -> List[tuple]:
     format_values = [f['format'] for f in formats['formats']] if formats else []
     res = []
     for i, info in enumerate(infos['textures']):
+        if name_hashes is not None and info['name_hash'] not in name_hashes:
+            continue
         d3d_format = format_values[i] if i < len(format_values) else None
         located = compressed['textures'] if compressed and i < len(compressed['textures']) else None
         raw = (

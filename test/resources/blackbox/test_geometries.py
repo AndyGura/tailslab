@@ -64,6 +64,28 @@ class TestNfsuGeometry(unittest.TestCase):
         exported = {tuple(round(float(x) * 255) for x in line[4:]) for line in vertex_lines}
         self.assertEqual(exported, {(c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF) for c in stored})
 
+    def test_car_markers_should_be_dummies_of_their_parts(self):
+        import copy
+
+        from library.spatial_edit import data_at_path
+
+        (_, block, data) = require_file('test/samples/GEOMETRY.BIN')
+        self.assertIn('dummy', [k['kind'] for k in block.schema['spatial_edit']])
+        handles = block.dummy_handles(data)
+        mirror = next(h for h in handles if h['label'] == 'LEFT_SIDE_MIRROR of MIATA_BASE_A')
+        self.assertEqual(mirror['part'], 'MIATA_BASE_A')
+        marker = data_at_path(data, mirror['data_path'])
+        self.assertEqual(mirror['position'], marker['matrix'][12:15])
+        # a move writes the position row of the matrix, the axes kept
+        values = block.spatial_move(data, 'dummy', mirror['id'], [0.25, 1.5, 0.75], None)
+        self.assertEqual(list(values), [f'{mirror["data_path"]}/matrix'])
+        matrix = values[f'{mirror["data_path"]}/matrix']
+        self.assertEqual(matrix[12:15], [0.25, 1.5, 0.75])
+        self.assertEqual(matrix[:12] + matrix[15:], marker['matrix'][:12] + marker['matrix'][15:])
+        moved = copy.deepcopy(data)
+        data_at_path(moved, mirror['data_path'])['matrix'] = matrix
+        self.assertEqual(block.spatial_handle(moved, 'dummy', mirror['id'])['position'], [0.25, 1.5, 0.75])
+
 
 NFSU2_CAR_DIR = 'test/samples/claude_tmp/nfsu2/CARS/SUPRA'
 

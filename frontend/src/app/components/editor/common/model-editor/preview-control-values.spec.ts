@@ -23,6 +23,13 @@ const build = (changes: string[]): EditorControlGroup[] => [
         change: v => changes.push(`Detail ${v}`),
       },
       { label: 'Reset', type: 'button', click: () => changes.push('Reset') },
+      {
+        label: 'Spoiler',
+        type: 'select',
+        options: ['None', 'FLYTE', 'DRAG'],
+        value: 'None',
+        change: v => changes.push(`Spoiler ${v}`),
+      },
     ],
   },
 ];
@@ -34,10 +41,11 @@ describe('PreviewControlValues', () => {
     const first = build(changes);
     values.set(first, first[0].controls[0], 1);
     values.set(first, first[0].controls[1], 'Low');
+    values.set(first, first[0].controls[3], 'DRAG');
     const again = build(changes);
     expect(values.restore(again)).toBeTrue();
-    expect(changes).toEqual(['LOD 1', 'Detail Low']);
-    expect(again[0].controls.map(c => (c as any).value)).toEqual([1, 'Low', undefined]);
+    expect(changes).toEqual(['LOD 1', 'Detail Low', 'Spoiler DRAG']);
+    expect(again[0].controls.map(c => (c as any).value)).toEqual([1, 'Low', undefined, 'DRAG']);
     // the values the controls have already: nothing to change
     expect(values.restore(again)).toBeFalse();
   });
@@ -47,6 +55,7 @@ describe('PreviewControlValues', () => {
     const changes: string[] = [];
     const first = build(changes);
     values.set(first, first[0].controls[1], 'Medium');
+    values.set(first, first[0].controls[3], 'GRIFTER');
     expect(values.restore(build(changes))).toBeFalse();
     values.set(first, first[0].controls[0], 3);
     values.clear();

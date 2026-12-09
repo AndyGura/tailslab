@@ -37,7 +37,7 @@ export interface SpatialHandle {
   // the data shown for the selected handle, relative to the block
   data_path?: string | null;
   // the part of the model it belongs to (`MeshSpatialEditable`), matched to the meshes of the model editor's
-  // `meshPartFunction`
+  // `meshPartFunction`; a handle of a `see_through` kind (a car part's dummy) is shown while a mesh of its part is
   part?: string | null;
   // a vertex's normal, export space (a kind with `normals`)
   normal?: [number, number, number] | null;

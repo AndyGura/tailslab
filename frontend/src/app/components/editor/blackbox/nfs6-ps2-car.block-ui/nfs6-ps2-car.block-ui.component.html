@@ -9,6 +9,7 @@
   [viewFilters]="previewViewFilters"
   [customControls]="customControls"
   (onObjectLoaded)="onObjectLoaded($event)"
+  (skyChange)="onSkyChange($event)"
   (handlesPreview)="onHandlesPreview($event)"
   (linkedFilesChange)="preview.load(false)"></app-model-editor>
 <app-compound-block-ui
