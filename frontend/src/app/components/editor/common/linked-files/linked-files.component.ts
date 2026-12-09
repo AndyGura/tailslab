@@ -67,8 +67,8 @@ export function relativePath(path: string, dir: string): string {
   },
 })
 export class LinkedFilesComponent implements OnChanges {
-  // whether the sidebar section is unfolded, kept for the next editor
-  private static sectionOpen = true;
+  // whether the sidebar section is unfolded (folded at first), kept for the next editor
+  private static sectionOpen = false;
 
   @Input() resourceId?: string | null;
   @Input() variant: 'sidebar' | 'panel' = 'panel';

@@ -1,3 +1,4 @@
+import gzip
 import logging
 import math
 import os
@@ -30,13 +31,16 @@ from serializers.bitmaps import nfs6_ps2_texture_settings
 from serializers.common.three_d import SubMesh, Mesh, export_scenes, Scene, terrain_chunk_scene
 from serializers.misc.nfs5_car_model import (
     NFS5_CAR_GLOBAL_FILES,
+    NFS5_GLARE_TEXTURES,
+    NFS5_PAGE_LAYERS_FILE,
     NFS5_SPECULAR_TEXTURES,
-    crp_car_is_image_used,
     nfs5_car_article_info,
-    nfs5_car_file_details,
     nfs5_car_material,
     nfs5_car_model_info,
     nfs5_damage_zones,
+    nfs5_image_rule,
+    nfs5_image_rule_passes,
+    nfs5_page_files,
     nfs5_race_slots,
     nfs5_render_method,
 )
@@ -1271,6 +1275,23 @@ def _is_nfs5_car(id: str) -> bool:
     return _is_nfs5_model(id) and not is_nfs5_front_end_model(id)
 
 
+def _game_file_above(*relative: str):
+    """A `LinkedFile.find` of the file `relative` (any case) in a folder above the one of the resource's file, up to
+    4 levels: NFS3 `GameData/Render/Pc/SFX.FSH` from `GameData/CarModel/<car>/car.viv` (the pursuit cars'
+    `CarModel/Traffic/PURSUIT/<n>/car.viv`), NFS4 `Data/GameArt/SFX.FSH` from `Data/Cars/<car>/car.viv`"""
+
+    def find(id: str) -> Optional[str]:
+        folder = os.path.dirname(id_to_path(id))
+        for _ in range(4):
+            folder = os.path.dirname(folder)
+            found = find_file_case_insensitive(os.path.join(folder, *relative))
+            if found:
+                return found
+        return None
+
+    return find
+
+
 def _crp_sibling(file_name: str):
     """A `LinkedFile.find` of the file `file_name` next to the CRP"""
     return lambda id: _find_sibling_file(id_to_path(id), file_name)
@@ -1310,6 +1331,14 @@ NFS5_CAR_SPECULAR_TEXTURES = LinkedFile(
     _crp_sibling('carcmn.fsh'),
     applies=_is_nfs5_car,
 )
+NFS5_GLARE_TEXTURES_FILE = LinkedFile(
+    'nfs5_glare_textures',
+    'Glare textures',
+    "The game's `GameData/Render/common.fsh`: the images Porsche.exe draws the light glares with (`CARG`, `SPIK`, "
+    '`GLNT`, `FEGL`), exported as `textures/glare/<name>.png`',
+    _game_file_above('GameData', 'Render', 'common.fsh'),
+    applies=_is_nfs5_model,
+)
 
 
 def _nfs5_track_texture_files(id: str) -> List[str]:
@@ -1348,6 +1377,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         NFS5_CAR_STRIPE_PACKAGES,
         *NFS5_CAR_GLOBAL_TEXTURES,
         NFS5_CAR_SPECULAR_TEXTURES,
+        NFS5_GLARE_TEXTURES_FILE,
         NFS5_TRACK_TEXTURES,
         NFS5_TRACK_COLLISION_FOLDER,
     ]
@@ -1374,15 +1404,17 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
     def _load_car_textures(
         self, data, path, id, block, tpg: Optional[ConfigParser]
-    ) -> Dict[int, Tuple[list, Optional[int], Optional[int]]]:
+    ) -> Tuple[Dict[int, Tuple[list, Optional[int], Optional[int]]], Optional[dict]]:
         """Exports textures from FSH parts and prepares texture pages. Returns texture page index ->
-        (images with positions, page width, page height). The images are in drawing order (`compose_texture_page`:
-        the first one wins): with the car's `.tpg` the pages a race draws for the first body style (Porsche.exe
-        R3DObject_BuildTexturePages 0x442790, R3DCar_DrawFileImages 0x443f60: each image of the page's file in file order,
-        a later one over an earlier one, each `crp_car_is_image_used` by `nfs5_race_slots` (driver 0, the roof up) on a
-        day track; `mirror=1`
-        a second copy at the mirror offset; `global=k` files from the game's CarModel folder); without it the
-        layout all NFS5 cars share, every image. The paint is not applied: the band codes stay in the alpha"""
+        (images with positions, page width, page height), and `nfs5Car.pageLayers` (None without the `.tpg`). The
+        images are in drawing order (`compose_texture_page`: the first one wins): with the car's `.tpg` the pages a race
+        draws for the first body style (Porsche.exe R3DObject_BuildTexturePages 0x442790, R3DCar_DrawFileImages
+        0x443f60: each image of the page's file in file order, a later one over an earlier one, each passing its
+        `nfs5_image_rule` by `nfs5_race_slots` (driver 0, the roof up) on a day track; `mirror=1` a second copy at the
+        mirror offset; `global=k` files from the game's CarModel folder); without it the layout all NFS5 cars share,
+        every image. The paint is not applied: the band codes stay in the alpha.
+        `pageLayers` (`_write_page_layers`): every image of each page with its rule, for a viewer drawing another
+        style, driver or parts, the showroom's or a night track's images"""
         from library.loader import path_to_name
         from serializers import ShpiArchiveSerializer, ImageSerializer
 
@@ -1450,48 +1482,69 @@ class CrpGeometrySerializer(BaseFileSerializer):
                         )
             return global_images[k]
 
-        def race_pages(tpg):
-            slots = nfs5_race_slots(tpg)
-            pages = {}
-            for page in range(tpg.getint('header', 'numtpages', fallback=0)):
-                source = tpg.getint(f'tpage{page + 1}.details', 'sourcetpage', fallback=page + 1)
-                file_index = next(
-                    (
-                        f
-                        for f in range(tpg.getint('header', 'numfiles', fallback=0))
-                        if nfs5_car_file_details(tpg, f + 1)['tpage'] == source
-                    ),
-                    None,
-                )
-                if file_index is None:
-                    continue
-                details = nfs5_car_file_details(tpg, file_index + 1)
+        def page_layers(tpg) -> Dict[int, list]:
+            """The images of each page in drawing order: (alias, image, x, y, rule)"""
+            layers = {}
+            for page, (file_index, details) in nfs5_page_files(tpg).items():
                 drawn = []
                 for alias, image, x, y in file_images(file_index, details):
-                    if not crp_car_is_image_used(tpg, file_index + 1, alias, slots):
-                        continue
-                    drawn.append((image, x, y))
+                    rule = nfs5_image_rule(tpg, file_index + 1, alias)
+                    drawn.append((alias, image, x, y, rule))
                     if details['mirror']:
-                        drawn.append((image, x + details['mirrorOffset'][0], y + details['mirrorOffset'][1]))
-                section = f'tpage{page + 1}.details'
-                width = tpg.getint(section, 'width', fallback=0) or None
-                height = tpg.getint(section, 'height', fallback=0) or None
-                # the last image drawn wins: compose_texture_page keeps the first of overlapping ones
-                pages[page] = (drawn[::-1], width, height)
-            return pages
+                        offset = details['mirrorOffset']
+                        drawn.append((alias, image, x + offset[0], y + offset[1], rule))
+                layers[page] = drawn
+            return layers
 
         if tpg is not None:
             try:
-                pages = race_pages(tpg)
+                layers = page_layers(tpg)
+                slots = nfs5_race_slots(tpg)
+                pages = {}
+                for page, drawn in layers.items():
+                    section = f'tpage{page + 1}.details'
+                    # the last image drawn wins: compose_texture_page keeps the first of overlapping ones
+                    pages[page] = (
+                        [(image, x, y) for _, image, x, y, rule in drawn if nfs5_image_rule_passes(rule, slots)][::-1],
+                        tpg.getint(section, 'width', fallback=0) or None,
+                        tpg.getint(section, 'height', fallback=0) or None,
+                    )
                 if pages:
-                    return pages
+                    return pages, self._write_page_layers(path, layers)
             except ValueError, ConfigParserError:
                 # malformed .tpg: use the default layout
                 traceback.print_exc()
         pages = {}
         for page_idx, fsh_idx in crp_car_texture_page_sources(list(fsh_images.keys())).items():
             pages[page_idx] = ([(image, x, y) for _, image, x, y in fsh_images[fsh_idx]], None, None)
-        return pages
+        return pages, None
+
+    @staticmethod
+    def _write_page_layers(path: str, layers: Dict[int, list]) -> dict:
+        """`nfs5Car.pageLayers` of the images of each texture page in drawing order, (alias, image, x, y, rule):
+        `file` (`NFS5_PAGE_LAYERS_FILE`, relative to the export folder) holds every image once, RGBA, rows from the
+        top, gzip-compressed (2 MB of a car's 450 KB: the driver's suit and head pages hold an image per driver);
+        `images` their width, height and byte offset in the uncompressed data; `pages` page index -> the layers drawn onto it
+        in order, a later one replacing the texels under it (`image`, `x`, `y` of its top left texel on the page,
+        `alias`, `rule`: `nfs5_image_rule`, null: always drawn). Nfs5CarMeshController composes a page as
+        R3DObject_BuildTexturePages 0x442790 does from its geometry configuration"""
+        index_of = {}
+        images = []
+        pages = {}
+        texels = bytearray()
+        for page, drawn in sorted(layers.items()):
+            entries = []
+            for alias, image, x, y, rule in drawn:
+                if id(image) not in index_of:
+                    index_of[id(image)] = len(images)
+                    images.append({'width': image.width, 'height': image.height, 'offset': len(texels)})
+                    texels += image.convert('RGBA').tobytes()
+                entries.append({'image': index_of[id(image)], 'x': x, 'y': y, 'alias': alias.rstrip(' '), 'rule': rule})
+            pages[str(page)] = entries
+        with open(path_join(path, NFS5_PAGE_LAYERS_FILE), 'wb') as file:
+            # no time stamp: the same export gives the same bytes
+            file.write(gzip.compress(bytes(texels), mtime=0))
+        return {'file': NFS5_PAGE_LAYERS_FILE, 'images': images, 'pages': pages}
 
     def _load_track_textures(self, data, path, id, block, tags) -> Tuple[Dict[int, str], Dict[str, str]]:
         """Exports textures, referenced by materials, from the FSH file of the track CRP (`NFS5_TRACK_TEXTURES`).
@@ -1571,7 +1624,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
         else:
             tpg, packages = self._car_files(id)
-            pages = self._load_car_textures(data, path, id, block, tpg)
+            pages, page_layers = self._load_car_textures(data, path, id, block, tpg)
             textures = {}
             alpha_modes = {}
 
@@ -1624,10 +1677,11 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 continue
             scene.sub_meshes.append(sub_mesh)
         if not is_track:
-            self._add_car_model_data(scene, data, block, meshes, tpg, packages)
+            self._add_car_model_data(scene, data, block, meshes, tpg, packages, page_layers)
             # the front end's models have no reflection layers
             if not is_nfs5_front_end_model(id):
                 self._export_car_specular_textures(scene, path, id)
+            self._export_glare_textures(scene, path, id)
         for sub_mesh in scene.sub_meshes:
             sub_mesh.change_axes(new_y='z', new_z='y')
         # the GUI's polygon properties: the `tm` material index -> the texture of `textures/` its triangles get, null
@@ -1638,7 +1692,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         scene.mtl_texture_alpha_modes = alpha_modes
         return export_scenes([scene], path, self.settings)
 
-    def _add_car_model_data(self, scene: Scene, data, block, meshes, tpg, packages):
+    def _add_car_model_data(self, scene: Scene, data, block, meshes, tpg, packages, page_layers=None):
         """What a viewer needs to draw a car as Porsche.exe does (nfs-three-lib `Nfs5CarMeshController`):
         - `nfs5Car` (`.meta` and the OBJ's `_extra.json`): `nfs5_car_model_info`, the articles by index (mesh names
           carry it: "<article>_a<index>_LOD<lod>_ai<frame>...").
@@ -1649,7 +1703,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
           face corner, in file order, as three.js OBJLoader makes its vertices).
         - `nfs5Car.materials`: the `tm` materials with their reflection layers (`nfs5_car_material`); the meshes'
           `_NFS5_MATERIAL` (`_build_article_meshes`), in the OBJ `nfs5Materials` (mesh name -> material per face
-          corner, as `nfs5DamageZones`)."""
+          corner, as `nfs5DamageZones`).
+        - `nfs5Car.pageLayers` (`_write_page_layers`)."""
         choice = block.field_blocks_map['parts'].child
         names = {i: b.__class__.__name__ for i, b in enumerate(choice.possible_blocks)}
         articles = []
@@ -1663,7 +1718,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
                     zones_of[(i, d['idx'])] = nfs5_damage_zones(d['data'])
         materials = self._car_materials(data, block)
         try:
-            info = nfs5_car_model_info(articles, tpg, packages, materials)
+            info = nfs5_car_model_info(articles, tpg, packages, materials, page_layers)
         except ValueError:
             # malformed .tpg or packages.ini
             traceback.print_exc()
@@ -1773,6 +1828,39 @@ class CrpGeometrySerializer(BaseFileSerializer):
             scene.extras['nfs5SpecularTextures'] = {
                 kind: [written.get(alias) for alias in names] for kind, names in NFS5_SPECULAR_TEXTURES.items()
             }
+
+    def _export_glare_textures(self, scene: Scene, path: str, id: Optional[str]):
+        """The glare textures of the game's `GameData/Render/common.fsh` (`NFS5_GLARE_TEXTURES_FILE`,
+        `NFS5_GLARE_TEXTURES`) as `textures/glare/<name>.png`, listed in the OBJ's `_extra.json` as
+        `nfs5GlareTextures` (name -> path relative to the export folder): for viewers of the model alone (TailsLab's
+        preview); a game loads the shared file once"""
+        from library.loader import path_to_name
+        from serializers import ImageSerializer
+
+        fsh_path = NFS5_GLARE_TEXTURES_FILE.path(id) if id else None
+        shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock) if fsh_path else None
+        if shpi is None:
+            return
+        fsh_id, fsh_block, fsh_data = shpi
+        written = {}
+        for _, child, item_block, _ in fsh_block.items(fsh_data, EacImage):
+            # the game looks the names up as they are: common.fsh also has a road texture `spik`
+            alias = child['alias']
+            if alias in written or alias not in NFS5_GLARE_TEXTURES:
+                continue
+            try:
+                image = ImageSerializer().to_image(
+                    child['item']['data'], item_block, join_id(fsh_id, 'children', alias, 'item', 'data')
+                )
+            except Exception:
+                traceback.print_exc()
+                continue
+            relative = f'textures/glare/{alias}.png'
+            os.makedirs(path_join(path, 'textures/glare'), exist_ok=True)
+            image.save(path_join(path, relative))
+            written[alias] = relative
+        if written:
+            scene.extras['nfs5GlareTextures'] = written
 
     def _build_article_meshes(
         self, data, block, material_texture, article_index_in_names: bool = False, car: bool = False
@@ -2975,23 +3063,6 @@ def _fce_file_name(id: str) -> Optional[str]:
         children = (archive_data or {}).get('children', [])
         return children[item_id[1]]['alias'] if item_id[1] < len(children) else None
     return os.path.basename(id_to_path(id)) if is_file_id(id) else None
-
-
-def _game_file_above(*relative: str):
-    """A `LinkedFile.find` of the file `relative` (any case) in a folder above the one of the resource's file, up to
-    4 levels: NFS3 `GameData/Render/Pc/SFX.FSH` from `GameData/CarModel/<car>/car.viv` (the pursuit cars'
-    `CarModel/Traffic/PURSUIT/<n>/car.viv`), NFS4 `Data/GameArt/SFX.FSH` from `Data/Cars/<car>/car.viv`"""
-
-    def find(id: str) -> Optional[str]:
-        folder = os.path.dirname(id_to_path(id))
-        for _ in range(4):
-            folder = os.path.dirname(folder)
-            found = find_file_case_insensitive(os.path.join(folder, *relative))
-            if found:
-                return found
-        return None
-
-    return find
 
 
 # the SFX.FSH images the games draw a car's lights with (Sfx_LoadTextures: nfs3 0x4d5370, nfs4 0x533a80): `glw3` the

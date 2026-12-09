@@ -19,6 +19,18 @@ export class PreviewControlValues {
     }
   }
 
+  // The values set in the controls of the group `title` forgotten where the host's controls built again show others:
+  // a button of the group changed them (a car's repair)
+  forgetChanged(groups: EditorControlGroup[], title: string) {
+    const group = groups.find(g => g.title === title);
+    for (const control of group?.controls ?? []) {
+      const key = this.key(group!, control);
+      if (control.type !== 'button' && this.values.has(key) && this.values.get(key) !== control.value) {
+        this.values.delete(key);
+      }
+    }
+  }
+
   // The values set before given to the controls (their `change` called; a radio's value only while it is an option),
   // whether any changed
   restore(groups: EditorControlGroup[]): boolean {

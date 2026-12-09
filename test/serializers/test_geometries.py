@@ -1,3 +1,4 @@
+import gzip
 import json
 import math
 import os
@@ -6,6 +7,7 @@ import shutil
 import struct
 import tempfile
 import unittest
+from unittest.mock import ANY
 from configparser import ConfigParser
 
 from PIL import Image
@@ -34,6 +36,9 @@ from serializers.misc.nfs5_car_model import (
     nfs5_car_packages,
     nfs5_car_tpg_info,
     nfs5_damage_zones,
+    nfs5_image_rule,
+    nfs5_image_rule_passes,
+    nfs5_page_files,
     nfs5_paint_band,
     nfs5_race_slots,
     nfs5_style_slots,
@@ -915,6 +920,24 @@ testdrive=1
         self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'fag', slots, skidpad=True, factory_mission=True))
         self.assertFalse(crp_car_is_image_used(self.tpg, 1, 'fag', slots, skidpad=True))
 
+    def test_image_rules(self):
+        self.assertIsNone(nfs5_image_rule(self.tpg, 1, 'sid'))
+        self.assertEqual(
+            nfs5_image_rule(self.tpg, 1, 'top1 '),
+            {'slots': [[8, 3], [8, 4]], 'frontend': -1, 'night': -1, 'testdrive': -1},
+        )
+        self.assertEqual(nfs5_image_rule(self.tpg, 1, 'dec')['slots'], [[64, 1]])
+        frf = nfs5_image_rule(self.tpg, 1, 'frf')
+        gnl = nfs5_image_rule(self.tpg, 1, 'gnl')
+        # the showroom draws its images, and those of any time of day (0x439c60 reads `night` in a race only)
+        self.assertTrue(nfs5_image_rule_passes(frf, {}, front_end=True))
+        self.assertFalse(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'fro'), {}, front_end=True))
+        self.assertTrue(nfs5_image_rule_passes(gnl, {}, front_end=True))
+        self.assertTrue(nfs5_image_rule_passes(None, {}))
+        # off the skid pad a test drive image of 0 is drawn, of 1 not
+        self.assertTrue(nfs5_image_rule_passes({'slots': [], 'frontend': -1, 'night': -1, 'testdrive': 0}, {}))
+        self.assertEqual(nfs5_page_files(self.tpg), {0: (0, ANY), 1: (0, ANY)})
+
     def test_tpg_info(self):
         info = nfs5_car_tpg_info(self.tpg)
         self.assertEqual(
@@ -1159,7 +1182,10 @@ class TestCrpGeometrySerializer(unittest.TestCase):
         self.assertTrue(animated and all('frame1' in m.morph_targets for m in animated))
         # the game's normals and the materials of the vertices; the render methods' reflection layers
         materials = extra['nfs5Car']['materials']
-        self.assertEqual(extra['nfs5Car']['formatVersion'], 2)
+        self.assertEqual(extra['nfs5Car']['formatVersion'], 3)
+        # no .tpg next to the sample: no page layers
+        self.assertNotIn('pageLayers', extra['nfs5Car'])
+        self.assertTrue(all('type' in g for g in glares))
         by_method = {m['method']: m for m in materials}
         self.assertEqual(by_method['CarExtEnv']['specular']['passes'], [2, 4])
         self.assertEqual(by_method['CarWindow']['specular']['passes'], [0])
@@ -1175,6 +1201,50 @@ class TestCrpGeometrySerializer(unittest.TestCase):
         self.assertTrue({v[0] for v in corner_materials} <= {m['index'] for m in materials})
         corners = extra['nfs5Materials']['Body_a30_LOD1_ai0_page_0']
         self.assertEqual(len(corners), len(extra['nfs5DamageZones']['Body_a30_LOD1_ai0_page_0']))
+
+    def test_page_layers(self):
+        """The images of the pages with their rules: the race's composition of them is the exported page"""
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy('test/samples/356b.crp', tmp)
+            with open(os.path.join(tmp, '356b.tpg'), 'w') as f:
+                f.write(
+                    '[header]\nnumfiles=1\nnumtpages=2\n[tpage1.details]\nwidth=256\nheight=256\n'
+                    '[tpage2.details]\nwidth=256\nheight=256\nsourcetpage=1\n[file1.details]\ntpage=1\n'
+                    '[style1]\nname=Coupe\ncount=1\ngeometry1=7\ntype1=0\n'
+                    '[style2]\nname=Cabrio\ncount=1\ngeometry1=7\ntype1=3\n'
+                    '[file1.top]\ncount=1\ngeometry1=7\ntype1=0\n[file1.top1]\ncount=1\ngeometry1=7\ntype1=3\n'
+                    '[file1.lit1]\nfrontend=1\n'
+                )
+            out = os.path.join(tmp, 'out')
+            self._serialize(os.path.join(tmp, '356b.crp'), out)
+            with open(os.path.join(out, 'geometry_extra.json')) as f:
+                layers = json.load(f)['nfs5Car']['pageLayers']
+            with gzip.open(os.path.join(out, layers['file']), 'rb') as f:
+                texels = f.read()
+            with Image.open(os.path.join(out, 'textures', 'page_0.png')) as png:
+                exported = png.convert('RGBA').tobytes()
+        images = layers['images']
+        self.assertEqual(len(texels), sum(i['width'] * i['height'] * 4 for i in images))
+        self.assertEqual(layers['pages']['0'], layers['pages']['1'])
+        rules = {layer['alias']: layer['rule'] for layer in layers['pages']['0']}
+        self.assertEqual(rules['top1']['slots'], [[7, 3]])
+        self.assertEqual(rules['lit1']['frontend'], 1)
+        self.assertIsNone(rules['ext'])
+
+        def compose(slots):
+            page = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
+            for layer in layers['pages']['0']:
+                if nfs5_image_rule_passes(layer['rule'], slots):
+                    image = images[layer['image']]
+                    data = texels[image['offset'] : image['offset'] + image['width'] * image['height'] * 4]
+                    page.paste(
+                        Image.frombytes('RGBA', (image['width'], image['height']), data), (layer['x'], layer['y'])
+                    )
+            return page.tobytes()
+
+        # the export's page is the race's of the first style
+        self.assertEqual(compose({7: 0}), exported)
+        self.assertNotEqual(compose({7: 3}), exported)
 
     def test_malformed_tpg_falls_back_to_default_layout(self):
         with tempfile.TemporaryDirectory() as tmp:

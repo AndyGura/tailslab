@@ -1,4 +1,4 @@
-import { Group, Object3D } from 'three';
+import { Group, Mesh, MeshBasicMaterial, Object3D } from 'three';
 import { ModelVisibility } from './model-visibility';
 
 function meshes(...names: string[]): Object3D[] {
@@ -74,5 +74,43 @@ describe('ModelVisibility', () => {
     visibility.setMeshes(meshes('part_0', 'part_1'), false);
     expect(visibility.filters[0].hasChoice).toBeFalse();
     expect(visibility.displayMeshes.map(m => m.name)).toEqual(['part_0', 'part_1']);
+  });
+
+  it('should list what the model draws: not the meshes its controls hide through groups or materials', () => {
+    const visibility = new ModelVisibility();
+    const root = new Object3D();
+    const model = ['body', 'wheel', 'lights'].map(name => Object.assign(new Mesh(), { name }));
+    root.add(...model);
+    visibility.setMeshes(root.children, false);
+    // a car's controller: the wheel in a group of its own, hidden; the lights' material off
+    const wheel = new Group();
+    root.add(wheel);
+    wheel.add(model[1]);
+    wheel.visible = false;
+    (model[2].material as MeshBasicMaterial).visible = false;
+    visibility.refreshListing();
+    expect(visibility.listedMeshes.map(m => m.name)).toEqual(['body']);
+    // "show / hide all" and "this one only": the listed ones
+    visibility.toggleAll();
+    expect(model.map(m => m.visible)).toEqual([false, true, true]);
+  });
+
+  it('should list the meshes a host rule draws and give it the hidden ones', () => {
+    const visibility = new ModelVisibility();
+    visibility.groupFunction = m => m.name.split('_')[0];
+    const model = meshes('body_LOD1', 'body_LOD2', 'wheel_LOD1');
+    visibility.setMeshes(model, false);
+    let hidden: Object3D[] = [];
+    // a car controller: the first level drawn, `visible` its own
+    visibility.rule = { drawn: m => m.name.endsWith('LOD1'), hide: set => (hidden = [...set]) };
+    expect(visibility.listedGroups.map(g => g.alias)).toEqual(['body', 'wheel']);
+    visibility.toggleGroup('wheel');
+    expect(hidden).toEqual([model[2]]);
+    expect(visibility.isVisible(model[2])).toBeFalse();
+    expect(model[2].visible).toBeTrue();
+    // the rule draws other meshes: listed after the controls changed
+    visibility.rule = { drawn: m => m.name.startsWith('body'), hide: set => (hidden = [...set]) };
+    expect(visibility.listedGroups.map(g => g.alias)).toEqual(['body']);
+    expect(hidden).toEqual([model[2]]);
   });
 });

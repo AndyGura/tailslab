@@ -773,7 +773,12 @@ class EffectPartData(DeclarativeCompoundBlock):
     block_description = (
         'An effect of an article. Type 5 is a light glare of a car, drawn while its light is on (Porsche.exe '
         "R3DCarLOD_DrawGlares 0x43d800, the sprite 0x43cdd0): the light is the article's `light` (base part, "
-        "[CrpBasePartData](#crpbasepartdata)), the glare follows the article's pivot"
+        "[CrpBasePartData](#crpbasepartdata)), the glare follows the article's pivot. The game draws it as a square "
+        "sprite facing the camera at `position`, its half side the length of `width` x f: f = the light's intensity x "
+        'the facing (the cosine between the normal `height` x `width` and the direction to the camera; drawn above '
+        '0.1), stretched along `height` as the screen shows it, turned by the direction of the glare from the centre '
+        'of the screen; additive (source alpha, one), its alpha f, pulled towards the camera by about 0.61 m x f (a '
+        'depth bias of f x -20000 x near x far / (far - near) / distance^2 / 32768), no depth writes'
     )
 
     class Fields(DeclarativeCompoundBlock.Fields):
@@ -798,11 +803,22 @@ class EffectPartData(DeclarativeCompoundBlock):
         mirror = (
             IntegerBlock(length=4),
             {
-                'description': 'Flags: bit 3 (8) = the glare is drawn a second time mirrored to the other side (x, '
-                'the width / height / depth x negated), for the light `mirror_light` (Porsche.exe 0x43d800)'
+                'description': 'Flags: bit 3 (8) = the glare is drawn a second time mirrored to the other side '
+                '(the x of the position, height and depth and the whole width negated: its normal still points out), '
+                'for the light `mirror_light` (Porsche.exe 0x43d800)'
             },
         )
-        info_unk0 = (IntegerBlock(length=1), {'is_unknown': True})
+        glare_type = (
+            IntegerBlock(length=1),
+            {
+                'description': "The glare's type, 0..19 (Porsche.exe's table 0x5cd73c, the sprite 0x43cdd0): its "
+                'textures of `GameData/Render/common.fsh` (types 0..9 `CARG` in the glow colour, then `SPIK` in the '
+                'source colour, type 4 `GLNT`; 10..19 `FEGL` only) and whether it shows only when it faces the camera '
+                '(types 4, 5, 11: the facing becomes (facing - 0.95) x 20). The cars have 0 headlights, 1 brake '
+                'lights, 2 reverse lights, 3 indicators, 4 glints of chrome (wheels, mirrors, handles: light 9, off in '
+                'a race)',
+            },
+        )
         info_unk1 = (IntegerBlock(length=1), {'is_unknown': True})
         mirror_light = (
             IntegerBlock(length=1),

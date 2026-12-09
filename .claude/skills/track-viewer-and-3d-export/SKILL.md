@@ -42,10 +42,14 @@ viewer adapter for a new format), the game skills for what each export writes.
   as the list's hide button, `HiddenLists`; none for the model of a whole file, in no list editor), in the 3D view a
   header for the view (the edit toolbar on the left; frame all, shading modes and the sidebar toggle N on the
   right), the
-  viewport, a resizable sidebar on the right (sections "Linked files", "Scene" = the outliner, "Selection", the
-  format's preview controls `customControls`: a change of one refreshes which handles show, as the controls show other
-  meshes; the host builds them again for each load of its model, the values set are given to them again while the
-  same model loads, `PreviewControlValues`), a status bar (key hints, selection count). "Data" shows the block's fields
+  viewport, a resizable sidebar on the right (sections "Linked files" (folded at first), the tabs of the preview
+  controls (`customControlTabs`: a pick asks the host for that tab's controls, e.g. NFS5 cars' Showroom / Race),
+  "Scene" = the outliner, "Selection", the format's preview controls `customControls`: a change of one refreshes
+  which handles show and what the outliner lists, as the controls show other meshes; the host builds them again for
+  each load of its model, the values set are given to them again while the same model loads, `PreviewControlValues`
+  (a button's click forgets the values of its section that the host's controls built again in it show otherwise: a
+  repair); a slider with `playStep` has a play button that steps it 15 times a second, from its minimum again after
+  its maximum: a controller's animation frames), a status bar (key hints, selection count). "Data" shows the block's fields
   (`CompoundBlockUiComponent`). With `fill` it fills its host, a `full-screen-editor` host (also inside an archive
   item's card); without it, a fixed height with the block's fields under it (the components not yet moved to it).
   A model component exports its model with `ModelPreviewExport` (`model-preview-export.ts`; ORIP / ORIX, GEO, FCE,
@@ -59,8 +63,11 @@ viewer adapter for a new format), the game skills for what each export writes.
   the model once loaded and keeps the camera and what the outliner hides (`ModelVisibility`, by mesh name / group).
   `ModelVisibility` keeps the meshes the model was loaded with (a copy of the root's children): a controller may move
   them into groups of its own afterwards (FCE4 parts, wheels) or add objects to the root (lights, glares), which the
-  view filters and the outliner leave alone. A view filter (the LOD radio buttons) shows only with meshes in two
-  groups or more (`ViewFilter.hasChoice`).
+  view filters and the outliner leave alone. The outliner lists what the model draws (`listedMeshes` /
+  `listedGroups`): the view filters' meshes but those the controls hide through groups or materials of their own, or by
+  the host's `meshDrawRule` (a controller setting the meshes' `visible` itself, NFS5 cars: `drawn`, and `hide` gets the
+  meshes the outliner hides). A view filter (the LOD radio buttons) shows only with meshes in two groups or more
+  (`ViewFilter.hasChoice`).
 - Edit modes: the block's `spatial_edit` kinds (`MeshSpatialEditable`: Vertices, Polygons; FCE: Dummies), keys Tab
   (view / last edit mode), 1 / 2 / 3..., G / R, A (all), Alt+A / Esc (none), Alt+Z (select through: picks ignore the model's faces).
   The handles and polygons are fetched again after every change of the block (undo included). A drag previews by
@@ -105,8 +112,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   optional one, the other files of `options`, a picked one, "None"; a file read and not found counts as missing, an
   optional one not) and a file / folder dialog opening in the folder of the file read. Nothing is
   shown for a resource without linked files. A pick holds for every resource of the same file, in the backend
-  process: preview and GUI export read it. `variant="sidebar"` is a section of a 3D editor's sidebar (the model
-  editor puts it first and emits `linkedFilesChange`: each model component exports its model again),
+  process: preview and GUI export read it. `variant="sidebar"` is a section of a 3D editor's sidebar (folded at first,
+  unfolding it holds for the next editor; the model editor puts it first and emits `linkedFilesChange`: each model
+  component exports its model again),
   `variant="panel"` a box over another editor (track viewer, image, audio, NFS5 data editors); `changed` after a
   pick, `loaded` with the list.
 

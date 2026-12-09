@@ -67,7 +67,8 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   [_damaged]` (the index: article names repeat). `nfs5Car` in the `.meta` and the OBJ's `_extra.json`
   (`nfs5_car_model_info`): per article the base part's car data (geometry slot and value, draw order, wheel, pivot,
   frames, animation, draw flags, glare light, in-car flags), its levels, `rt` transformations by level (16 floats,
-  CRP axes, row vectors) and light glares (effect type 5); the `.tpg` styles (slots, texture slots + 60), header keys
+  CRP axes, row vectors) and light glares (effect type 5, `type`: the `glare_type` byte); the `.tpg` styles (slots,
+  texture slots + 60), header keys
   (driver camera, door axis, hood / trunk / headlight / moving spoiler extents), `[damagezones]`, pages (size,
   format); `packages.ini` paint bands. GLB: the meshes of the first frame without damage carry the morph targets
   `damaged` (the damaged `vt` offsets) and `frame<n>`, and the byte attribute `_NFS5_DAMAGE_ZONE` (the `zd` zone,
@@ -78,26 +79,46 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   (format 2) holds each material's render method (`desc`, the `htMR` part: `nfs5_render_method`) and its reflection
   layers (`nfs5_car_material`: the specular texture and sky map layers' parameter and pass caps masks). The export
   copies `carcmn.fsh`'s specular textures next to it (`textures/specular/`, `_extra.json` `nfs5SpecularTextures`) for
-  the preview's game reflections. The
-  texture pages are the race's (`nfs5_race_slots`: style 1, driver 0, roof up, day, no race number; `frontend=0`,
-  `testdrive`, `night`, file order with a later image on top, `mirror` copies, the `global=` files of CarModel/);
-  their alpha stays the paint band code (`nfs5_paint_band`), `alpha_mode opaque` but on wheels and windows.
-  `Nfs5CarMeshController` (nfs-three-lib) draws a car by the race's rules: articles by slot, level and view, pivots,
-  animations, dents by zone, lights (glare quads), the paint tinted in the fragment shader, the specular pass
+  the preview's game reflections, and the glare textures of `GameData/Render/common.fsh` (linked file
+  `NFS5_GLARE_TEXTURES_FILE`, cars and front-end models: `CARG`, `SPIK`, `GLNT`, `FEGL` as `textures/glare/<name>.png`,
+  `nfs5GlareTextures`). The texture pages are the race's (`nfs5_race_slots`: style 1, driver 0, roof up, day, no race
+  number; each image by its `nfs5_image_rule` (`[file<N>.<alias>]`: slots, `frontend`, `night`, `testdrive`;
+  R3DCar_IsImageUsed 0x439c60, `nfs5_image_rule_passes`), file order with a later image replacing the texels under
+  it, `mirror` copies, the `global=` files of CarModel/); their alpha stays the paint band code (`nfs5_paint_band`),
+  `alpha_mode opaque` but on wheels and windows. `nfs5Car.pageLayers` (format 3, with the `.tpg`:
+  `_write_page_layers`) lists every image of each page with its rule; `textures/page_layers.bin.gz` holds their
+  texels (RGBA, gzip: about 450 KB a car, most of it the driver's suit and head pages).
+  `Nfs5CarMeshController` (nfs-three-lib) draws a car by the race's rules, or the front end's (`frontEnd`, 0x65b928:
+  R3DCar_SetupGeometry 0x43ae50 keeps the style's slot 37, the animated convertible top `Cabrio*` of animation 1, sets
+  slots 41 (`CabrioUp` / `CabrioDown`) and 6 to 0 and no driver; `nfs5GeometrySlots`): articles by slot, level and
+  view, pivots, animations, dents by zone, the pages composed again for the slots, the front end flag and the time of day
+  (`setPageTexels`, `nfs5PageLayersDrawn` / `nfs5ComposePage`: the style, driver, convertible top and parts change the
+  images, as a model loaded with them), every page alpha tested as R3DCarLOD_Draw 0x43c830 does (`NFS5_ALPHA_REF`:
+  alpha above 10, `nfs5PageAlpha`: a 1555 page's alpha 0 texels cut out), the draw order (renderOrder, a later order
+  pulled forward by its rank in polygon offset units, factor 0: a slope factor pulls faces seen edge on, the tyres
+  and wheel wells, through the body), the lights' glares as the game's sprites (0x43cdd0,
+  `glareSpriteInShader`: facing the camera, strength = facing x intensity (`nfs5GlareStrength`, the facing types of
+  `NFS5_GLARE_TYPES`), the glow and source textures (`glareTextures`), additive, depth biased about 0.61 m x strength
+  towards the camera (`nfs5GlareDepth`)), the paint tinted in the fragment shader, the specular pass
   (`reflectionTextures`: carcmn.fsh SPC1..3 sphere mapped by the view-space game normal; none: the scene's sky
   dimmed to the game's, `nfs5SkySpecularAlpha`; `carChrome`; the rules in `nfs5-car-parts.ts`). nfs-web reads the names,
   `nfs5Car`, the targets and the attribute: keep them stable, bump `NFS5_CAR_MODEL_FORMAT_VERSION` when they change.
-  The race composes a page once per model from the style, the night flag and the parts' slots: a viewer switching
-  them keeps the default style's pages.
+  The GUI (`CrpGeometryBlockUiComponent`) loads the page texels and the glare textures of the export, names the
+  variants of the slots by the articles and images each value draws ("NFS5 part variants", `slotChoices`), gives the
+  outliner the articles drawn (`meshDrawRule`: `isShown`, `setHiddenMeshes`: a mesh's `visible` is the car's rules and
+  the outliner's together) and plays the animation frames (sliders with `playStep`); its controls are in two tabs (`customControlTabs`): Showroom (the front
+  end flag: the convertible top's animation, doors (`setDoorOpen`: open 0..1 = 0.15 turns, the right door's
+  negative, FUN_004c0520), hood, trunk, moving spoiler) and Race (driver, view, level of detail (the front end draws level 0 only, 0x439f90), driving,
+  lights, damage, a night track's images), the state of the other tab back at rest on a switch. SKIPPED: the night
+  flares on the road (0x43d4f0) and the sun's lens flare of a glare (0x451d60).
 - Front-end models (`FEData/Models/*.crp`: `dealer2a`..`c`, `factory`, `garage`, `victory`, `track`, `trackwall`;
   `is_nfs5_front_end_model`): the 3D rooms of the menus, " raC" CRPs with a `.tpg` as the cars. Porsche.exe loads them
   through the car model code (FUN_004d1160 kind 2: R3DCar_Construct, the CRP from the front end's models folder, path
   global 0x65b34c; cars are kind 0 from CarModel, 0x65b300), every light on (R3DCar_SetLightOn for lights 0..19), no
   paint colours (-1), stripe package 0. Their materials have no reflection layers (`CarInt`, `CarExt`, `CarIntShd`), no
-  frames, no damage, levels 1 and 2. The export is the cars' (`nfs5Car`); of the linked files only the `.tpg` applies
-  to them (the stripe packages, the global files and `carcmn.fsh` are cars' only), no `textures/specular/`. The GUI
-  draws them with `Nfs5CarMeshController` (`setAllLightsOn`) and offers the level of detail, the detail option and the
-  glares only.
+  frames, no damage, levels 1 and 2. The export is the cars' (`nfs5Car`); of the linked files only the `.tpg` and the
+  glare textures apply to them (the stripe packages, the global files and `carcmn.fsh` are cars' only), no
+  `textures/specular/`. The GUI draws them with `Nfs5CarMeshController` (`setAllLightsOn`, `frontEnd`) and offers the level of detail, the detail option and the glares only.
 - Editing (`CrpGeometryBlockUiComponent` in the model editor, skill `track-viewer-and-3d-export`; cars and front-end
   models): `CrpGeometry` is a `CrpMeshSpatialEditable` (`resources/eac/geometries/nfs5.py`): the vertices of every
   `vt` part without damage (each level and animation frame) through the article's `rt` of the level

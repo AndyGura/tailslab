@@ -57,6 +57,19 @@
       [resourceId]="resourceId"
       [disabled]="disabled"
       (changed)="linkedFilesChange.emit($event)"></app-linked-files>
+    @if (customControlTabs) {
+      <div class="controlTabs">
+        @for (tab of customControlTabs.options; track tab) {
+          <button
+            class="textButton"
+            type="button"
+            [class.selected]="tab === customControlTabs.value"
+            (click)="controlTabPicked(customControlTabs, tab)">
+            {{ tab }}
+          </button>
+        }
+      </div>
+    }
     @if (visibilityControls) {
       <details class="section" open>
         <summary>
@@ -89,36 +102,38 @@
         }
         <div class="outliner">
           @if (visibility.groups === null) {
-            @for (mesh of visibility.displayMeshes; track $index) {
-              <div class="row" [class.hiddenItem]="!mesh.visible" (dblclick)="showMeshOnly(mesh)">
+            @for (mesh of visibility.listedMeshes; track $index) {
+              <div class="row" [class.hiddenItem]="!visibility.isVisible(mesh)" (dblclick)="showMeshOnly(mesh)">
                 <span class="name" [title]="mesh.name">{{ mesh.name }}</span>
                 <button
                   class="iconButton"
                   (click)="toggleMesh(mesh)"
-                  [matTooltip]="(mesh.visible ? 'Hide' : 'Show') + ' (double click the name: this one only)'">
-                  <mat-icon>{{ mesh.visible ? 'visibility' : 'visibility_off' }}</mat-icon>
+                  [matTooltip]="
+                    (visibility.isVisible(mesh) ? 'Hide' : 'Show') + ' (double click the name: this one only)'
+                  ">
+                  <mat-icon>{{ visibility.isVisible(mesh) ? 'visibility' : 'visibility_off' }}</mat-icon>
                 </button>
               </div>
             }
           } @else {
-            @for (group of visibility.groups | keyvalue; track group.key) {
-              <div class="row" [class.hiddenItem]="!group.value.visible" (dblclick)="showGroupOnly(group.key)">
-                <span class="name" [title]="group.key">{{ group.key }}</span>
-                @if (group.value.frames.length > 1) {
+            @for (group of visibility.listedGroups; track group.alias) {
+              <div class="row" [class.hiddenItem]="!group.group.visible" (dblclick)="showGroupOnly(group.alias)">
+                <span class="name" [title]="group.alias">{{ group.alias }}</span>
+                @if (group.group.frames.length > 1) {
                   <button
                     class="iconButton"
-                    (click)="toggleGroupAnimation(group.key)"
+                    (click)="toggleGroupAnimation(group.alias)"
                     [matTooltip]="
-                      (group.value.playing ? 'Stop' : 'Play') + ' animation (' + group.value.frames.length + ' frames)'
+                      (group.group.playing ? 'Stop' : 'Play') + ' animation (' + group.group.frames.length + ' frames)'
                     ">
-                    <mat-icon>{{ group.value.playing ? 'stop' : 'play_arrow' }}</mat-icon>
+                    <mat-icon>{{ group.group.playing ? 'stop' : 'play_arrow' }}</mat-icon>
                   </button>
                 }
                 <button
                   class="iconButton"
-                  (click)="toggleGroup(group.key)"
-                  [matTooltip]="(group.value.visible ? 'Hide' : 'Show') + ' (double click the name: this one only)'">
-                  <mat-icon>{{ group.value.visible ? 'visibility' : 'visibility_off' }}</mat-icon>
+                  (click)="toggleGroup(group.alias)"
+                  [matTooltip]="(group.group.visible ? 'Hide' : 'Show') + ' (double click the name: this one only)'">
+                  <mat-icon>{{ group.group.visible ? 'visibility' : 'visibility_off' }}</mat-icon>
                 </button>
               </div>
             }
@@ -203,8 +218,17 @@
             }
             @if (c.type === 'slider') {
               <label class="slider">
-                <span class="controlLabel"
-                  >{{ c.label }}
+                <span class="controlLabel">
+                  @if (c.playStep) {
+                    <button
+                      class="iconButton playButton"
+                      type="button"
+                      (click)="$event.preventDefault(); togglePlayControl(c)"
+                      [matTooltip]="playingControls.has(c) ? 'Stop' : 'Play'">
+                      <mat-icon>{{ playingControls.has(c) ? 'stop' : 'play_arrow' }}</mat-icon>
+                    </button>
+                  }
+                  {{ c.label }}
                   @if (c.format) {
                     <small>{{ c.format(c.value) }}</small>
                   }

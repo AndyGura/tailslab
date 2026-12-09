@@ -53,4 +53,19 @@ describe('PreviewControlValues', () => {
     expect(values.restore(build(changes))).toBeFalse();
     expect(changes).toEqual([]);
   });
+
+  it('forgets the values a button of their group changed', () => {
+    const values = new PreviewControlValues();
+    const changes: string[] = [];
+    const first = build(changes);
+    values.set(first, first[0].controls[0], 4);
+    values.set(first, first[0].controls[1], 'Low');
+    // the host's controls built again after the button: the level its state, the detail kept
+    const again = build(changes);
+    (again[0].controls[1] as { value: string }).value = 'Low';
+    values.forgetChanged(again, 'NFS5 front-end model');
+    expect(values.restore(again)).toBeFalse();
+    expect(values.restore(build(changes))).toBeTrue();
+    expect(changes).toEqual(['Detail Low']);
+  });
 });

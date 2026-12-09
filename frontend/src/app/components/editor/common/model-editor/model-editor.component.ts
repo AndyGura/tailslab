@@ -35,7 +35,6 @@ import {
 } from 'three';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
-import { KeyValuePipe } from '@angular/common';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { MatIcon } from '@angular/material/icon';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -45,7 +44,14 @@ import { setViewerSky } from './viewer-sky';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
 import { parseColorInputValue } from '../../../../utils/parse-color-input-value';
 import { Editor3dShellComponent, Editor3dView } from './editor-3d-shell/editor-3d-shell.component';
-import { EditorControlGroup, HandlesPreview, ViewFilterOpts } from './model-editor.types';
+import {
+  EditorControl,
+  EditorControlGroup,
+  EditorControlTabs,
+  HandlesPreview,
+  MeshDrawRule,
+  ViewFilterOpts,
+} from './model-editor.types';
 import { PreviewControlValues } from './preview-control-values';
 import { ModelVisibility } from './model-visibility';
 import { SelectionOrbit } from '../spatial-edit/selection-orbit';
@@ -70,7 +76,14 @@ import { BlockActionsComponent } from '../block-actions/block-actions.component'
 import { MeshNormalsPanelComponent } from './mesh-normals-panel/mesh-normals-panel.component';
 import { LinkedFile } from '../../../../services/api/api-types';
 
-export type { EditorControl, EditorControlGroup, HandlesPreview, ViewFilterOpts } from './model-editor.types';
+export type {
+  EditorControl,
+  EditorControlGroup,
+  EditorControlTabs,
+  HandlesPreview,
+  MeshDrawRule,
+  ViewFilterOpts,
+} from './model-editor.types';
 
 const ANIMATION_FPS = 15;
 // the camera's vertical field of view (gg-web-engine's default)
@@ -141,7 +154,6 @@ const setupMaterialAlphaMode = (m: Material, alphaMode: string | undefined) => {
     MatProgressSpinner,
     MatIcon,
     MatTooltip,
-    KeyValuePipe,
     LinkedFilesComponent,
     BlockActionsComponent,
     MeshNormalsPanelComponent,
@@ -186,13 +198,37 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input()
   set customControls(groups: EditorControlGroup[]) {
     this._customControls = groups;
-    if (this.controlValues.restore(groups)) {
-      this.refreshEditVisibility();
+    this.stopControls();
+    if (this.clickedGroup !== null) {
+      this.controlValues.forgetChanged(groups, this.clickedGroup);
+      this.clickedGroup = null;
     }
+    this.controlValues.restore(groups);
+    this.controlsApplied();
+  }
+
+  // a host drawing the meshes by rules of its own (a car controller): the outliner lists what it draws and gives it
+  // the meshes hidden there
+  @Input()
+  set meshDrawRule(value: MeshDrawRule | null) {
+    this.visibility.rule = value;
+    this.cdr.markForCheck();
   }
 
   get customControls(): EditorControlGroup[] {
     return this._customControls;
+  }
+
+  // tabs above `customControls`: a pick calls `change`, which gives the picked tab's controls
+  @Input() customControlTabs: EditorControlTabs | null = null;
+
+  controlTabPicked(tabs: EditorControlTabs, value: string) {
+    if (value === tabs.value) {
+      return;
+    }
+    tabs.value = value;
+    tabs.change(value);
+    this.controlsApplied();
   }
 
   // the part of the model an exported mesh belongs to, as the handles name theirs (`SpatialHandle.part`): a handle is
@@ -263,6 +299,8 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   // the OBJ shown: the same one loaded again keeps the camera and the visibility
   private loadedObjPath: string | null = null;
   private _customControls: EditorControlGroup[] = [];
+  // the section of the button clicked (`controlClicked`)
+  private clickedGroup: string | null = null;
   // the values set in the preview controls of the model shown
   private readonly controlValues = new PreviewControlValues();
   private loadToken = 0;
@@ -354,6 +392,7 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
 
   ngOnDestroy(): void {
     clearInterval(this.animationTimer);
+    this.stopControls();
     this.viewModeController?.dispose();
     this.spatialEdit?.dispose();
     this.orbit?.dispose();
@@ -644,12 +683,53 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     control.value = value;
     control.change(value);
     this.controlValues.set(this._customControls, control, value);
+    this.controlsApplied();
+  }
+
+  // A button: it may change the other controls of its section (a car's repair, a hit); the host's controls built again
+  // in its click (given before the next task) show them, not the values set before
+  controlClicked(control: EditorControl & { click: () => void }) {
+    this.clickedGroup = this._customControls.find(g => g.controls.includes(control))?.title ?? null;
+    control.click();
+    setTimeout(() => (this.clickedGroup = null));
+    this.controlsApplied();
+  }
+
+  // The preview controls changed the model: the outliner lists what it draws now, the edit mode its handles
+  private controlsApplied() {
+    this.visibility.refreshListing();
     this.refreshEditVisibility();
   }
 
-  controlClicked(control: { click: () => void }) {
-    control.click();
-    this.refreshEditVisibility();
+  // the sliders playing (`playStep`) and their timer
+  playingControls = new Set<EditorControl>();
+  private controlsTimer: any = null;
+
+  togglePlayControl(control: EditorControl) {
+    if (this.playingControls.has(control)) {
+      this.playingControls.delete(control);
+    } else {
+      this.playingControls.add(control);
+    }
+    if (this.playingControls.size && !this.controlsTimer) {
+      this.controlsTimer = setInterval(() => {
+        for (const c of this.playingControls) {
+          if (c.type === 'slider' && c.playStep) {
+            const next = c.value + c.playStep;
+            this.controlChanged(c, next > c.maxValue + 1e-9 ? c.minValue : next);
+          }
+        }
+        this.cdr.markForCheck();
+      }, 1000 / ANIMATION_FPS);
+    } else if (!this.playingControls.size) {
+      this.stopControls();
+    }
+  }
+
+  private stopControls() {
+    clearInterval(this.controlsTimer);
+    this.controlsTimer = null;
+    this.playingControls.clear();
   }
 
   // editing

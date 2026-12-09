@@ -11,6 +11,8 @@ import { GuiComponent } from '../../gui.component';
 import {
   EditorControl,
   EditorControlGroup,
+  EditorControlTabs,
+  MeshDrawRule,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
 import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
@@ -29,8 +31,6 @@ import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { BlockSchema } from '../../types';
 import { idToPath } from '../../../../utils/join-id';
 import { CrpPolygonPropertiesComponent } from './crp-polygon-properties/crp-polygon-properties.component';
-
-const DEGREES = Math.PI / 180;
 
 const checkbox = (label: string, value: boolean, change: (v: boolean) => void): EditorControl => ({
   label,
@@ -63,6 +63,12 @@ const HITS: [string, Vector3][] = [
 ];
 
 const DETAILS = ['Low', 'Medium', 'High'];
+
+// the sidebar's tabs: the car as the front end's showroom draws it (Nfs5CarMeshController.frontEnd), or in a race
+const TAB_SHOWROOM = 'Showroom';
+const TAB_RACE = 'Race';
+// the animations of the driver (right arm, left arm, body): the showroom has none
+const DRIVER_ANIMATIONS = [4, 5, 6];
 
 // the game's car chrome option (CARCHROME, Nfs5CarMeshController.carChrome)
 const CAR_CHROME = ['0 (windows only)', '1', '2'];
@@ -103,6 +109,11 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
   trackSchema: BlockSchema | undefined;
 
   customControls: EditorControlGroup[] = [];
+  customControlTabs: EditorControlTabs | null = null;
+  // the car's articles drawn by the controller's rules: the outliner lists them
+  meshDrawRule: MeshDrawRule | null = null;
+  // the Showroom tab picked (kept for the next models)
+  private showroom = false;
   // the polygons selected in the editor
   selectedPolygons: SpatialHandle[] = [];
   // the texture of each material (`nfs5MaterialTextures` of the export's extra JSON)
@@ -173,15 +184,35 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
         faceMaterials: extra.nfs5Materials ?? null,
       });
       this.meshController = controller;
+      this.meshDrawRule = controller.hasModelData
+        ? { drawn: mesh => controller.isShown(mesh), hide: hidden => controller.setHiddenMeshes(hidden) }
+        : null;
+      this.disposeGlareTextures();
+      const [glareTextures, pageTexels] = await Promise.all([
+        this.loadGlareTextures(extra.nfs5GlareTextures),
+        this.loadPageTexels(car),
+      ]);
+      if (this.meshController !== controller) {
+        // another model loaded meanwhile
+        Object.values(glareTextures).forEach(t => t?.dispose());
+        return;
+      }
+      this.glareTextures = glareTextures;
+      controller.glareTextures = glareTextures;
       if (this.isFrontEndModel) {
         // the front end draws its rooms with the car model code, every light on, no paint, no driver (FUN_004d1160
-        // kind 2): only the level of detail and the glares to look at
+        // kind 2), its images (the .tpg's frontend=1): only the level of detail and the glares to look at
         controller.setAllLightsOn();
+        controller.frontEnd = true;
+        controller.setPageTexels(pageTexels);
         this.disposeSpecularTextures();
+        this.customControlTabs = null;
         this.customControls = this.frontEndControls(controller);
         this.cdr.markForCheck();
         return;
       }
+      controller.frontEnd = this.showroom && controller.hasModelData;
+      controller.setPageTexels(pageTexels);
       this.disposeSpecularTextures();
       const specularTextures = await this.loadSpecularTextures(extra.nfs5SpecularTextures);
       if (this.meshController !== controller) {
@@ -195,6 +226,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
       }
       this.applyReflections(controller);
       this.state = { tach: 0, speedo: 0, lateral: 0, longitudinal: 0, reverse: false, hitSpeed: 100 };
+      this.customControlTabs = controller.hasModelData ? this.controlTabs(controller) : null;
       this.customControls = this.controls(controller);
       this.cdr.markForCheck();
     } catch (err) {
@@ -222,29 +254,70 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
     return [{ title: 'NFS5 front-end model', controls }];
   }
 
-  /** The export's copies of the game's specular textures (paths relative to the `_extra.json`), null without */
-  private async loadSpecularTextures(paths: { race?: (string | null)[]; frontEnd?: (string | null)[] } | undefined) {
-    if (!paths || !this.preview.extraPath) {
+  /** A texture of the export (a path relative to the `_extra.json`), null without */
+  private async loadTexture(path: string | null | undefined): Promise<Texture | null> {
+    if (!path || !this.preview.extraPath) {
       return null;
     }
-    const base = new URL(this.preview.extraPath, location.href);
-    const loader = new TextureLoader();
-    const load = async (path: string | null | undefined): Promise<Texture | null> => {
-      if (!path) {
-        return null;
-      }
-      try {
-        const texture = await loader.loadAsync(new URL(path, base).href);
-        texture.colorSpace = SRGBColorSpace;
-        return texture;
-      } catch (err) {
-        console.warn('Cannot load the NFS5 specular texture', path, err);
-        return null;
-      }
-    };
-    const race = await Promise.all([0, 1, 2].map(i => load(paths.race?.[i])));
-    const frontEnd = await Promise.all([0, 1, 2].map(i => load(paths.frontEnd?.[i])));
+    try {
+      const texture = await new TextureLoader().loadAsync(
+        new URL(path, new URL(this.preview.extraPath, location.href)).href,
+      );
+      texture.colorSpace = SRGBColorSpace;
+      return texture;
+    } catch (err) {
+      console.warn('Cannot load the NFS5 texture', path, err);
+      return null;
+    }
+  }
+
+  /** The export's copies of the game's specular textures (paths relative to the `_extra.json`), null without */
+  private async loadSpecularTextures(paths: { race?: (string | null)[]; frontEnd?: (string | null)[] } | undefined) {
+    if (!paths) {
+      return null;
+    }
+    const race = await Promise.all([0, 1, 2].map(i => this.loadTexture(paths.race?.[i])));
+    const frontEnd = await Promise.all([0, 1, 2].map(i => this.loadTexture(paths.frontEnd?.[i])));
     return race.some(t => t) || frontEnd.some(t => t) ? { race, frontEnd } : null;
+  }
+
+  /** The export's copies of the game's glare textures (`nfs5GlareTextures`: name -> path relative to the `_extra.json`) */
+  private async loadGlareTextures(paths: { [name: string]: string } | undefined): Promise<{ [name: string]: Texture }> {
+    const result: { [name: string]: Texture } = {};
+    for (const [name, path] of Object.entries(paths ?? {})) {
+      const texture = await this.loadTexture(path);
+      if (texture) {
+        result[name] = texture;
+      }
+    }
+    return result;
+  }
+
+  /** The images of the texture pages (`nfs5Car.pageLayers.file`, gzip-compressed, relative to the `_extra.json`) */
+  private async loadPageTexels(car: Nfs5CarData | null): Promise<Uint8Array | null> {
+    const file = car?.pageLayers?.file;
+    if (!file || !this.preview.extraPath) {
+      return null;
+    }
+    try {
+      const response = await fetch(new URL(`${file}?v=${Date.now()}`, new URL(this.preview.extraPath, location.href)));
+      if (!response.ok || !response.body) {
+        return null;
+      }
+      return new Uint8Array(
+        await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(),
+      );
+    } catch (err) {
+      console.warn('Cannot load the NFS5 texture pages', file, err);
+      return null;
+    }
+  }
+
+  private glareTextures: { [name: string]: Texture } = {};
+
+  private disposeGlareTextures() {
+    Object.values(this.glareTextures).forEach(t => t.dispose());
+    this.glareTextures = {};
   }
 
   private disposeSpecularTextures() {
@@ -263,6 +336,53 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
         : this.reflections === REFLECTIONS_FRONT_END
           ? (this.specularTextures?.frontEnd ?? [null, null, null])
           : [null, null, null];
+  }
+
+  private controlTabs(c: Nfs5CarMeshController): EditorControlTabs {
+    return {
+      options: [TAB_SHOWROOM, TAB_RACE],
+      value: this.showroom ? TAB_SHOWROOM : TAB_RACE,
+      change: v => this.pickTab(c, v === TAB_SHOWROOM),
+    };
+  }
+
+  /**
+   * The car drawn as the showroom or a race draws it; what the other tab has no controls for goes back to the car at
+   * rest: in the showroom no speed, lights, driver motion nor in-car view and the most detailed level, in a race the doors, hood, trunk and spoiler
+   * closed and the top up. The editor gives the controls of the tab the values set in them before
+   */
+  private pickTab(c: Nfs5CarMeshController, showroom: boolean) {
+    this.showroom = showroom;
+    if (showroom) {
+      this.state = { ...this.state, tach: 0, speedo: 0, lateral: 0, longitudinal: 0, reverse: false };
+      c.speed = 0;
+      c.steeringAngle = 0;
+      c.setNeedles(0, 0);
+      c.setDriverMotion(0, 0, false);
+      c.horn = false;
+      c.wing = 0;
+      c.view = 'outside';
+      c.lod = 0;
+      c.setLights({
+        headlights: false,
+        brake: false,
+        reverse: false,
+        left: false,
+        right: false,
+        hazard: false,
+        blink: false,
+        popUp: 0,
+      });
+    } else {
+      c.hoodOpen = 0;
+      c.trunkOpen = 0;
+      c.setDoorOpen('left', 0);
+      c.setDoorOpen('right', 0);
+      c.moveSpoiler = 0;
+      c.cabrioAnimation = 0;
+    }
+    c.frontEnd = showroom;
+    this.refreshControls(c);
   }
 
   private refreshControls(c: Nfs5CarMeshController) {
@@ -298,37 +418,58 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
         },
       });
     }
-    car.push(
-      {
-        label: 'Driver (the front end draws 0..7)',
-        type: 'radio',
-        options: drivers,
-        value: c.driver === null ? 'None' : `Driver ${c.driver}`,
-        change: v => (c.driver = v === 'None' ? null : drivers.indexOf(v) - 1),
-      },
-      {
-        label: 'View',
-        type: 'radio',
-        options: ['Outside', 'In-car'],
-        value: c.view === 'cockpit' ? 'In-car' : 'Outside',
-        change: v => (c.view = v === 'In-car' ? 'cockpit' : 'outside'),
-      },
-      slider('Level of detail (by distance)', 0, 6, 1, c.lod, v => (c.lod = v)),
-      {
-        label: 'Car detail (game option)',
-        type: 'radio',
-        options: DETAILS,
-        value: DETAILS[c.detail],
-        change: v => (c.detail = DETAILS.indexOf(v)),
-      },
-    );
-    if (c.hasCabrio) {
-      car.push(checkbox('Convertible top down', c.cabrioDown, v => (c.cabrioDown = v)));
+    if (!this.showroom) {
+      car.push(
+        {
+          label: 'Driver (the front end draws 0..7)',
+          type: 'radio',
+          options: drivers,
+          value: c.driver === null ? 'None' : `Driver ${c.driver}`,
+          change: v => (c.driver = v === 'None' ? null : drivers.indexOf(v) - 1),
+        },
+        {
+          label: 'View',
+          type: 'radio',
+          options: ['Outside', 'In-car'],
+          value: c.view === 'cockpit' ? 'In-car' : 'Outside',
+          change: v => (c.view = v === 'In-car' ? 'cockpit' : 'outside'),
+        },
+        // the showroom draws the most detailed level only (0x439f90)
+        slider('Level of detail (by distance)', 0, 6, 1, c.lod, v => (c.lod = v)),
+      );
     }
-    car.push(
-      checkbox('Race number (decals)', c.raceNumber, v => (c.raceNumber = v)),
-      checkbox('Tiny car cheat (antenna)', c.tinyCar, v => (c.tinyCar = v)),
-    );
+    car.push({
+      label: 'Car detail (game option)',
+      type: 'radio',
+      options: DETAILS,
+      value: DETAILS[c.detail],
+      change: v => (c.detail = DETAILS.indexOf(v)),
+    });
+    if (this.showroom) {
+      if (c.hasCabrio && c.animationFrames(1)) {
+        car.push({
+          label: 'Convertible top (up .. down)',
+          type: 'slider',
+          minValue: 0,
+          maxValue: 1,
+          valueStep: 0.05,
+          value: c.cabrioAnimation,
+          playStep: 0.05,
+          change: v => (c.cabrioAnimation = v),
+        });
+      }
+    } else {
+      if (c.hasCabrio) {
+        car.push(checkbox('Convertible top down', c.cabrioDown, v => (c.cabrioDown = v)));
+      }
+      car.push(
+        checkbox('Race number (decals)', c.raceNumber, v => (c.raceNumber = v)),
+        checkbox('Tiny car cheat (antenna)', c.tinyCar, v => (c.tinyCar = v)),
+      );
+      if (c.hasNightTextures) {
+        car.push(checkbox('Night track textures (lit gauges)', c.night > 0, v => (c.night = v ? 1 : 0)));
+      }
+    }
 
     const motion = () => c.setDriverMotion(s.lateral, s.longitudinal, s.reverse);
     const driving: EditorControl[] = [
@@ -389,51 +530,10 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
     const parts: EditorControl[] = [
       slider('Hood open', 0, 1, 0.05, c.hoodOpen, v => (c.hoodOpen = v)),
       slider('Trunk open', 0, 1, 0.05, c.trunkOpen, v => (c.trunkOpen = v)),
-      slider(
-        'Left door',
-        0,
-        90,
-        1,
-        0,
-        v => c.setDoorOpen('left', (v * DEGREES) / (2 * Math.PI)),
-        v => `${v}°`,
-      ),
-      slider(
-        'Right door',
-        0,
-        90,
-        1,
-        0,
-        v => c.setDoorOpen('right', (v * DEGREES) / (2 * Math.PI)),
-        v => `${v}°`,
-      ),
+      slider('Left door open', 0, 1, 0.05, c.doorOpen('left'), v => c.setDoorOpen('left', v)),
+      slider('Right door open', 0, 1, 0.05, c.doorOpen('right'), v => c.setDoorOpen('right', v)),
       slider('Moving spoiler raised', 0, 1, 0.05, c.moveSpoiler, v => (c.moveSpoiler = v)),
     ];
-    if (c.animationFrames(1)) {
-      parts.push(
-        slider('Convertible top animation (front end)', 0, 1, 0.05, c.cabrioAnimation, v => (c.cabrioAnimation = v)),
-      );
-    }
-    // the parts' geometry switches (the record's GEOMCONFIG) over the race's slots
-    for (const choice of c.slotChoices) {
-      if (choice.values.length < 2) {
-        continue;
-      }
-      const options = ['Race', ...choice.values.map(String)];
-      const config = c.getGeometryConfig();
-      const articles = choice.articles.slice(0, 4).join(', ') + (choice.articles.length > 4 ? '...' : '');
-      parts.push({
-        label: `Slot ${choice.slot} (${articles})`,
-        type: 'radio',
-        options,
-        value: config[choice.slot] >= 0 ? String(config[choice.slot]) : 'Race',
-        change: v => {
-          const next = c.getGeometryConfig();
-          next[choice.slot] = v === 'Race' ? -1 : +v;
-          c.setGeometryConfig(next);
-        },
-      });
-    }
 
     const lights: EditorControl[] = [
       checkbox('Headlights', false, v => c.setLights({ headlights: v })),
@@ -480,10 +580,17 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
 
     const result: EditorControlGroup[] = [
       { title: 'NFS5 car', controls: car },
-      { title: 'NFS5 driving', controls: driving },
-      { title: 'NFS5 parts', controls: parts },
-      { title: 'NFS5 lights', controls: lights },
+      this.showroom
+        ? { title: 'NFS5 doors, hood, trunk, spoiler', controls: parts }
+        : { title: 'NFS5 driving', controls: driving },
     ];
+    const variants = this.variantControls(c);
+    if (variants.length) {
+      result.push({ title: 'NFS5 part variants (geometry slots)', controls: variants });
+    }
+    if (!this.showroom) {
+      result.push({ title: 'NFS5 lights', controls: lights });
+    }
     if (c.hasReflections) {
       result.push({ title: 'NFS5 reflections', controls: reflections });
     }
@@ -520,7 +627,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
       }
       result.push({ title: 'NFS5 paint', controls: paintControls });
     }
-    if (c.hasDamage) {
+    if (c.hasDamage && !this.showroom) {
       result.push({
         title: 'NFS5 damage',
         controls: [
@@ -555,18 +662,64 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
         ],
       });
     }
+    // the race draws no convertible top animation, the showroom no driver
     const animations = NFS5_ANIMATIONS.map((name, i) => ({ name, i, frames: c.animationFrames(i) })).filter(
-      a => a.i > 0 && a.frames > 1,
+      a => a.i > 0 && a.frames > 1 && (this.showroom ? !DRIVER_ANIMATIONS.includes(a.i) : a.i !== 1),
     );
     if (animations.length) {
       result.push({
         title: 'NFS5 animation frames',
-        controls: animations.map(a =>
-          slider(`${a.name} (animation ${a.i})`, 0, a.frames - 1, 0.1, 0, v => c.setAnimation(a.i, v)),
-        ),
+        controls: animations.map(a => ({
+          ...slider(`${a.name} (animation ${a.i})`, 0, a.frames - 1, 0.1, 0, v => c.setAnimation(a.i, v)),
+          // a frame per tick, as the outliner plays the frames of a group
+          playStep: 1,
+        })),
       });
     }
     return result;
+  }
+
+  /**
+   * The slots of the geometry configuration (the record's GEOMCONFIG) the model has variants of, over the values the
+   * body style and the race give them: each value named by the articles and images it draws (a texture slot 60..119
+   * by its images only)
+   */
+  private variantControls(c: Nfs5CarMeshController): EditorControl[] {
+    const STYLE = 'As the body style sets it';
+    // an article's or image's name without its variant number: "Interior3" -> "Interior", "Wiper1a" -> "Wiper"
+    const stem = (name: string) => name.replace(/\d+[a-z]?$/i, '') || name;
+    const list = (names: string[], count = 3) =>
+      [...new Set(names)].slice(0, count).join(', ') + (new Set(names).size > count ? ', ...' : '');
+    const controls: EditorControl[] = [];
+    for (const choice of c.slotChoices) {
+      if (choice.values.length < 2) {
+        continue;
+      }
+      const isTexture = choice.slot >= 60;
+      const names = choice.values.map((_, i) => [
+        ...choice.articles[i],
+        ...choice.images[i].map(alias => `image ${alias}`),
+      ]);
+      const options = [STYLE, ...choice.values.map((v, i) => `${v}: ${list(names[i], 4) || 'nothing'}`)];
+      const config = c.getGeometryConfig();
+      const set = config[choice.slot] >= 0 ? choice.values.indexOf(config[choice.slot]) : -1;
+      const stems = list(
+        choice.articles.flat().length ? choice.articles.flat().map(stem) : choice.images.flat().map(stem),
+      );
+      controls.push({
+        label: isTexture ? `Images ${stems} (texture slot ${choice.slot - 60})` : `${stems} (slot ${choice.slot})`,
+        type: 'radio',
+        options,
+        value: set >= 0 ? options[set + 1] : STYLE,
+        change: v => {
+          const next = c.getGeometryConfig();
+          const index = options.indexOf(v) - 1;
+          next[choice.slot] = index >= 0 ? choice.values[index] : -1;
+          c.setGeometryConfig(next);
+        },
+      });
+    }
+    return controls;
   }
 
   private debounceTimer: any = null;
@@ -581,6 +734,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
   ngOnDestroy(): void {
     this.meshController?.dispose();
     this.disposeSpecularTextures();
+    this.disposeGlareTextures();
     this.preview.destroy();
   }
 }

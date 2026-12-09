@@ -96,7 +96,7 @@ How to work on an item:
     Lights as nfs3.exe ("NFS3 lights": headlights off / low / high, braking, siren of `Lcop` / `Vcop` / `Peln`, fog
     density for the beams); the pop-up headlights (`Diab`, `Corv`, `f355`) show with the headlights on. Dummies
     (the lights' places) move in the "Dummies" edit mode, the lights follow the drag
-  - [ ] NFS4: FCE4 of a `car.viv` — `./test.sh nfs4 car`. LOD filter fixed (the controller's groups made it "Other"
+  - [x] NFS4: FCE4 of a `car.viv` — `./test.sh nfs4 car`. LOD filter fixed (the controller's groups made it "Other"
     only; a filter of one group is hidden). Lights as nfs4.exe ("NFS4 lights": headlights, braking, reverse gear,
     siren of `PBmw`..., fog density; parking lights, colour letters, size digits, broken lights after hits), :OL with
     the headlights or the siren. Glass drawn again (the editor's alpha test 0.5 cut out the windows' alpha 0x3f).
@@ -106,9 +106,19 @@ How to work on an item:
     too (it blends `_game_normal`, the chrome's). Check the vertex moves with damaged positions (the dent moves along)
     and the window flags in the polygon properties
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`)
-  - [ ] NFS5: `GameData/CarModel/*.crp` — `./test.sh nfs5 car`. The handles cover every animation frame (the frames
+  - [x] NFS5: `GameData/CarModel/*.crp` — `./test.sh nfs5 car`. The handles cover every animation frame (the frames
     after the first have no normals of their own: the export gives them the first frame's) and no damaged copy (a moved
-    vertex keeps its damage offset); check moves of the pivoted articles (wheels, doors) in the car's controls
+    vertex keeps its damage offset); check moves of the pivoted articles (wheels, doors) in the car's controls.
+    Wheels / wheel wells no longer show through the body (the draw order's polygon offset has no slope factor now: it
+    pulled edge-on tyre treads and door edges through the fender, the thin dark lines). Controls in two tabs: Showroom
+    (front end flag: the animated convertible top `Cabrio*` of slot 37, doors / hood / trunk / spoiler, front end
+    images) and Race (driver, view, level of detail, driving, lights, damage), above "Scene", which lists the
+    drawn articles only (any 3D model: what its controls leave drawn; "Linked files" folded at first); Repair resets the
+    zone sliders; the right door opens outwards (the showroom's angle is negative for it); the top slider and the speed wing stop at the last frame. Glares
+    as Porsche.exe's sprites (0x43cdd0: facing the camera, `common.fsh` CARG + SPIK / GLNT, depth bias). Texture pages
+    composed again for the body style, driver, convertible top and parts (`pageLayers`: 356b Coupe had the Cabrio's
+    soft top), every page alpha tested at 10 as the game. "NFS5 part variants" name the articles / images of each slot
+    value (texture slots too); showroom and night images; play buttons on the animation frames
 - [ ] `EaglModelBlockUiComponent` (`eac/eagl-model.block-ui`)
   - [ ] NFS HP2 PC: `car.o` of a `car.viv` — `./test.sh nfs6 car`. The editor's handles and polygons match the export
     (car axes, reversed corners); check the levels of detail sharing places (a handle's part is its mesh), the

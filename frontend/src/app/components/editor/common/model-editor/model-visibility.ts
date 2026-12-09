@@ -1,5 +1,5 @@
-import { Object3D } from 'three';
-import { ViewFilterOpts } from './model-editor.types';
+import { Material, Mesh, Object3D } from 'three';
+import { MeshDrawRule, ViewFilterOpts } from './model-editor.types';
 
 export type VisibilityGroup = {
   visible: boolean;
@@ -43,23 +43,68 @@ export class ViewFilter {
   }
 }
 
+// Whether three.js draws a mesh whatever its own `visible`: its parents shown, a material of it shown
+function drawnByParents(mesh: Object3D): boolean {
+  for (let o = mesh.parent; o; o = o.parent) {
+    if (!o.visible) {
+      return false;
+    }
+  }
+  const material = (mesh as Mesh).material as Material | Material[] | undefined;
+  return !material || [material].flat().some(m => m.visible);
+}
+
 /**
  * Which meshes of a model are shown (the model editor's outliner): the meshes the view filters pick, each mesh or each
  * group of meshes (`groupFunction`) on or off, groups of animation frames (`frameFunction`) showing one frame at a time.
- * Loading the same model again (after an edit) keeps what was hidden, by mesh name and group
+ * Loading the same model again (after an edit) keeps what was hidden, by mesh name and group. The outliner lists what
+ * the model draws (`listedMeshes`, `listedGroups`, `refreshListing` after its controls changed): the filters' meshes
+ * but those a host's controls hide, through groups or materials of their own or by the `rule` of a host setting the
+ * meshes' `visible` itself (a car's articles), which then hides the meshes hidden here too
  */
 export class ModelVisibility {
   meshes: Object3D[] = [];
   // the meshes the filters pick
   displayMeshes: Object3D[] = [];
   groups: { [alias: string]: VisibilityGroup } | null = null;
+  // what the outliner lists: the meshes or groups (sorted by alias) of the filters' meshes the model draws
+  listedMeshes: Object3D[] = [];
+  listedGroups: { alias: string; group: VisibilityGroup }[] = [];
   filters: ViewFilter[] = [];
   groupFunction: ((object: Object3D) => string) | null = null;
   frameFunction: ((object: Object3D) => number | null) | null = null;
+  private _rule: MeshDrawRule | null = null;
   // hidden meshes (by name) and groups (by alias), animation states of groups: kept when the model is loaded again
   private readonly hiddenMeshes = new Set<string>();
   private readonly hiddenGroups = new Set<string>();
   private animationStates: { [alias: string]: { frame: number; playing: boolean } } = {};
+  // with a rule: the meshes hidden here, given to it
+  private readonly ruleHidden = new Set<Object3D>();
+
+  get rule(): MeshDrawRule | null {
+    return this._rule;
+  }
+
+  // A host drawing the meshes by rules of its own (null: none): it gets the meshes hidden here
+  set rule(value: MeshDrawRule | null) {
+    this._rule = value;
+    this.apply();
+  }
+
+  // Whether the mesh is on here (shown when the model draws it)
+  isVisible(mesh: Object3D): boolean {
+    return this._rule ? !this.ruleHidden.has(mesh) : mesh.visible;
+  }
+
+  // The outliner's lists again: the model's controls may draw other meshes
+  refreshListing() {
+    const drawn = (mesh: Object3D) => drawnByParents(mesh) && (!this._rule || this._rule.drawn(mesh));
+    this.listedMeshes = this.displayMeshes.filter(drawn);
+    this.listedGroups = Object.entries(this.groups ?? {})
+      .filter(([, group]) => group.meshes.some(drawn))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([alias, group]) => ({ alias, group }));
+  }
 
   get isPlaying(): boolean {
     return !!this.groups && Object.values(this.groups).some(g => g.playing);
@@ -74,6 +119,7 @@ export class ModelVisibility {
       this.hiddenGroups.clear();
       this.animationStates = {};
     }
+    this.ruleHidden.clear();
     meshes = [...meshes];
     this.meshes = meshes;
     for (const f of this.filters) {
@@ -99,49 +145,57 @@ export class ModelVisibility {
     }
     this.displayMeshes = display;
     for (const m of this.meshes) {
-      m.visible = false;
+      this.show(m, false);
     }
     for (const m of display) {
-      m.visible = !this.hiddenMeshes.has(m.name);
+      this.show(m, !this.hiddenMeshes.has(m.name));
     }
     this.rebuildGroups();
+    this.commit();
+    this.refreshListing();
   }
 
   toggleMesh(mesh: Object3D) {
-    this.setMeshVisible(mesh, !mesh.visible);
+    this.setMeshVisible(mesh, !this.isVisible(mesh));
+    this.commit();
   }
 
-  // Only this mesh shown
+  // Only this mesh shown (of the listed ones)
   showMeshOnly(mesh: Object3D) {
-    for (const m of this.displayMeshes) {
+    for (const m of this.listedMeshes) {
       this.setMeshVisible(m, m === mesh);
     }
+    this.commit();
   }
 
   toggleGroup(alias: string) {
     if (!this.groups) return;
     this.setGroupVisible(alias, !this.groups[alias].visible);
+    this.commit();
   }
 
   showGroupOnly(alias: string) {
     if (!this.groups) return;
-    for (const al in this.groups) {
+    for (const { alias: al } of this.listedGroups) {
       this.setGroupVisible(al, al === alias);
     }
+    this.commit();
   }
 
+  // The listed meshes or groups all shown, or all hidden when they are all shown
   toggleAll() {
     if (this.groups) {
-      const visible = !Object.values(this.groups).every(g => g.visible);
-      for (const alias in this.groups) {
+      const visible = !this.listedGroups.every(({ group }) => group.visible);
+      for (const { alias } of this.listedGroups) {
         this.setGroupVisible(alias, visible);
       }
     } else {
-      const visible = !this.displayMeshes.every(m => m.visible);
-      for (const mesh of this.displayMeshes) {
+      const visible = !this.listedMeshes.every(m => this.isVisible(m));
+      for (const mesh of this.listedMeshes) {
         this.setMeshVisible(mesh, visible);
       }
     }
+    this.commit();
   }
 
   toggleGroupAnimation(alias: string) {
@@ -152,6 +206,7 @@ export class ModelVisibility {
       // stop on the first frame
       group.frame = group.frames[0];
       this.applyGroup(group);
+      this.commit();
     }
     this.animationStates[alias] = { frame: group.frame, playing: group.playing };
   }
@@ -166,10 +221,26 @@ export class ModelVisibility {
       this.animationStates[alias].frame = group.frame;
       this.applyGroup(group);
     }
+    this.commit();
+  }
+
+  // A mesh on or off here: its `visible`, or with a rule the meshes given to it
+  private show(mesh: Object3D, visible: boolean) {
+    if (!this._rule) {
+      mesh.visible = visible;
+    } else if (visible) {
+      this.ruleHidden.delete(mesh);
+    } else {
+      this.ruleHidden.add(mesh);
+    }
+  }
+
+  private commit() {
+    this._rule?.hide(this.ruleHidden);
   }
 
   private setMeshVisible(mesh: Object3D, visible: boolean) {
-    mesh.visible = visible;
+    this.show(mesh, visible);
     if (visible) {
       this.hiddenMeshes.delete(mesh.name);
     } else {
@@ -189,8 +260,10 @@ export class ModelVisibility {
 
   private applyGroup(group: VisibilityGroup) {
     for (const mesh of group.meshes) {
-      mesh.visible =
-        group.visible && (group.frames.length < 2 || !this.frameFunction || this.frameFunction(mesh) === group.frame);
+      this.show(
+        mesh,
+        group.visible && (group.frames.length < 2 || !this.frameFunction || this.frameFunction(mesh) === group.frame),
+      );
     }
   }
 
