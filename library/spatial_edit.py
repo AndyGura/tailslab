@@ -4,7 +4,9 @@ A block whose data has positions the GUI shows in 3D (props, terrain vertices, r
 declares in its `schema` under `spatial_edit` the kinds of things which can be moved, and implements
 `SpatialEditable`. The GUI offers the tools of the declared kinds only: a kind without `rotate_axes` gets no rotation
 gizmo. A model made of vertices and polygons implements `MeshSpatialEditable` instead, which declares the kinds
-`vertex` and `polygon` from a few methods describing the mesh.
+`vertex` and `polygon` from a few methods describing the mesh, and a model with dummies (the points a game draws its
+lights at) `DummySpatialEditable`, the kind `dummy`. A kind may be another resource's of the same file
+(`SpatialEditable.spatial_edit_resource`).
 
 Positions and rotations are in the coordinates of the files the block's serializer writes for the viewer (the
 "export space": the OBJ chunks and their dummies), so the GUI needs no knowledge of the game's axes or units. A move
@@ -38,8 +40,9 @@ from library.utils.id import join_id
 #     'polygons_of': 'vertex',        # (optional) the handles are polygons of the handles of that kind: picked by
 #                                     # their faces, a selected one selects its vertices, which are what moves
 #     'normals': True,                # (optional) the vertices have normals (`MeshSpatialEditable.mesh_has_normals`)
-#     'see_through': True,            # (optional) points inside a model (an FCE's dummies): markers show through it,
-#                                     # picks ignore it, every handle is shown whatever meshes are hidden
+#     'see_through': True,            # (optional) points inside a model (its dummies, `DummySpatialEditable`): markers
+#                                     # show through it, picks ignore it, every handle is shown whatever meshes are
+#                                     # hidden
 # }
 SpatialEditKind = Dict[str, Any]
 
@@ -99,6 +102,62 @@ class SpatialEditable:
         relative to the block ('props/12/position'). Must not change `read_data`: the caller applies them as one
         undoable change"""
         raise NotImplementedError
+
+    def spatial_edit_resource(self, resource_id: str, kind: str) -> str:
+        """The id of the resource whose block gives the handles of `kind` and takes their moves: this one, or another
+        resource of the file declaring the kind too (an NFS6 car.o's dummies are the bones of the car's skeleton.o).
+        Its handles have no `data_path` of this block"""
+        return resource_id
+
+
+class DummySpatialEditable(SpatialEditable):
+    """Spatial edits of a model's dummies, the kind `dummy` (`see_through`): points of the model a game draws lights,
+    effects... at (an FCE's dummies, the bones of an NFS6 car's skeleton, the position markers of an NFS HP2 PS2 car,
+    the light glares of a CRP car), in the export space of the model. The block lists them (`dummy_handles`) and
+    writes a move (`dummy_values`). Listed before the block's other spatial edit bases: its `schema` adds the kind after
+    theirs, its methods leave the other kinds to them"""
+
+    # the kind's tooltip: what the dummies of the format are
+    dummy_spatial_edit_description = 'Move the dummies: the points the game draws the lights and effects at'
+
+    def dummy_handles(self, read_data) -> List[SpatialHandle]:
+        """The dummies, export space, no rotation, chunk 0"""
+        raise NotImplementedError
+
+    def dummy_values(self, read_data, handle_id: str, position: List[float]) -> Dict[str, Any]:
+        """New values of the data for dummy `handle_id` moved to `position` (export space), as `spatial_move`"""
+        raise NotImplementedError
+
+    @property
+    def schema(self) -> Dict:
+        schema = super().schema
+        kind = {
+            'kind': 'dummy',
+            'title': 'Dummies',
+            'description': self.dummy_spatial_edit_description + '. No points of the mesh: their markers show through '
+            'it',
+            'translate_axes': 'xyz',
+            'rotate_axes': '',
+            'see_through': True,
+        }
+        return {**schema, 'spatial_edit': [*schema.get('spatial_edit', []), kind]}
+
+    def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
+        if kind != 'dummy':
+            return super().spatial_handles(read_data, kind, chunks)
+        return self.dummy_handles(read_data) if chunks is None or 0 in chunks else []
+
+    def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
+        if kind != 'dummy':
+            return super().spatial_handle(read_data, kind, handle_id)
+        return next(h for h in self.dummy_handles(read_data) if h['id'] == handle_id)
+
+    def spatial_move(
+        self, read_data, kind: str, handle_id: str, position: List[float], rotation: Optional[List[float]]
+    ) -> Dict[str, Any]:
+        if kind != 'dummy':
+            return super().spatial_move(read_data, kind, handle_id, position, rotation)
+        return self.dummy_values(read_data, handle_id, [float(x) for x in position])
 
 
 def stored_value(block, value):

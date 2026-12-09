@@ -21,7 +21,7 @@ from library.read_blocks import (
 )
 from library.read_blocks.misc.value_validators import Eq, Or
 from library.read_blocks.strings import NullTerminatedUTF8Block
-from library.spatial_edit import MeshSpatialEditable, SpatialHandle, stored_value
+from library.spatial_edit import DummySpatialEditable, MeshSpatialEditable, SpatialHandle, stored_value
 from resources.eac.archives.shpi_block import ShpiBlock
 from resources.eac.fields.misc import Point3D
 
@@ -1376,16 +1376,82 @@ class _CrpMeshLayout:
         return i, j, lod, frame, index - first
 
 
-class CrpMeshSpatialEditable(MeshSpatialEditable):
+class CrpMeshSpatialEditable(DummySpatialEditable, MeshSpatialEditable):
     """The mesh of a CRP car or front-end model as its export (`CrpGeometrySerializer`, `_build_article_meshes`)
     writes it, for the GUI's vertex and polygon editing: the `vt` vertices of every article, level of detail and
     animation frame (not the damage offsets: a damaged copy keeps its offsets) through the article's `rt`
     transformation of the level, axes x, z, y; the triangles of the `pr` parts (stored corner order); handle parts
     `<article>/<level>/<frame>` (the levels and frames share vertex positions); the `mn` normals of the levels' first
     frame (one per vertex) turned by `rt`, as the export's `vn`; the corners' `uv` items. A move is stored back through
-    the inverse transformation"""
+    the inverse transformation. The dummies are the light glares (effect parts of type 5, the export's `glares`) at
+    their article's `rt` of level 1 (the glare articles have that level only), ids `<article>/<glare of the article>`;
+    a mirrored glare's copy follows"""
 
     mesh_has_normals = True
+    dummy_spatial_edit_description = (
+        'Move the light glares: the sprites the game draws at the lights (head, brake, reverse lights, indicators), '
+        "the chrome's glints; a mirrored glare's copy on the other side follows"
+    )
+
+    def _glares(self, read_data) -> List[Tuple[int, int, int]]:
+        """(article, part, glare of the article) of each light glare"""
+        choice = self.field_blocks_map['parts'].child
+        effect = choice.get_choice_index_by_class_name('EffectPart')
+        glares = []
+        for i, article in enumerate(read_data['articles']):
+            n = 0
+            for j, part in enumerate(article['parts']):
+                if part['choice_index'] == effect and part['data']['data']['unk0'] == 5:
+                    glares.append((i, j, n))
+                    n += 1
+        return glares
+
+    def _glare_matrix(self, read_data, layout: _CrpMeshLayout, article: int) -> Optional[List[float]]:
+        # as the export's preview: the `rt` of level 1, else the article's first
+        if (article, 1) not in layout.transforms:
+            lods = sorted(lod for i, lod in layout.transforms if i == article)
+            return self._matrix(read_data, layout, article, lods[0]) if lods else None
+        return self._matrix(read_data, layout, article, 1)
+
+    def dummy_handles(self, read_data) -> List[SpatialHandle]:
+        layout = self._layout(read_data)
+        handles = []
+        for i, j, n in self._glares(read_data):
+            glare = self._part(read_data, i, j)['data']
+            p = glare['position']
+            point = [p['x'], p['y'], p['z']]
+            m = self._glare_matrix(read_data, layout, i)
+            if m is not None:
+                point = crp_transform_point(m, point)
+            mirrored = ' and its mirrored copy' if glare['mirror'] & 8 else ''
+            handles.append(
+                {
+                    'id': f'{i}/{n}',
+                    'chunk': 0,
+                    'position': [point[0], point[2], point[1]],
+                    'rotation': None,
+                    'label': f'Glare {n} of {layout.names[i].strip()} #{i}{mirrored}',
+                    'data_path': f'articles/{i}/parts/{j}/data/data',
+                }
+            )
+        return handles
+
+    def dummy_values(self, read_data, handle_id: str, position: List[float]) -> Dict:
+        layout = self._layout(read_data)
+        article, n = (int(x) for x in handle_id.split('/'))
+        _, j, _ = next(g for g in self._glares(read_data) if g[0] == article and g[2] == n)
+        point = [position[0], position[2], position[1]]
+        m = self._glare_matrix(read_data, layout, article)
+        if m is not None:
+            point = crp_inverse_transform_point(m, point)
+        position_block = (
+            self.field_blocks_map['parts']
+            .child.possible_blocks[self.field_blocks_map['parts'].child.get_choice_index_by_class_name('EffectPart')]
+            .field_blocks_map['data']
+            .field_blocks_map['position']
+        )
+        target = {'x': point[0], 'y': point[1], 'z': point[2]}
+        return {f'articles/{article}/parts/{j}/data/data/position': stored_value(position_block, target)}
 
     def _layout(self, read_data) -> _CrpMeshLayout:
         # by the articles list: one layout per loaded file, its parts are never added or removed by an edit

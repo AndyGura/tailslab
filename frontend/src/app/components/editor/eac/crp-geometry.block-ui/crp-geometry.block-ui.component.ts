@@ -12,6 +12,7 @@ import {
   EditorControl,
   EditorControlGroup,
   EditorControlTabs,
+  HandlesPreview,
   MeshDrawRule,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
@@ -729,6 +730,13 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
       clearTimeout(this.debounceTimer);
     }
     this.debounceTimer = setTimeout(func, 50);
+  }
+
+  /** A dragged light glare (the spatial edit kind `dummy`) takes its sprites along until the model is loaded again */
+  onHandlesPreview(preview: HandlesPreview) {
+    if (preview.kind === 'dummy') {
+      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(id, position));
+    }
   }
 
   ngOnDestroy(): void {

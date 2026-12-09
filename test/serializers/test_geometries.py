@@ -2371,7 +2371,14 @@ class TestNfs6CarSerializer(unittest.TestCase):
         with open(path, 'wb') as f:
             f.write(build_eagl_model(car=True))
         with open(os.path.join(car_dir, 'vehicle.ini'), 'w') as f:
-            f.write("'comment\n[effects]\nspecular_hotspot_exponent=55.0\n[vehicletype]\ntype=primary\n")
+            f.write(
+                "'comment\n[effects]\nspecular_hotspot_exponent=55.0\n[vehicletype]\ntype=primary\n"
+                '[brakelights]\nglow_num=2\nattach_bone1=LIGHT_TAIL_LEFT1\nattach_glow1=1\n'
+                '[headlights]\nglow_num=0\n'
+                '[lightglows]\nglow_num=2\n[lightglow0]\nglow_sizex=2.6\nglow_sizey=2.6\nglow_blue=255\n'
+                'glow_alpha=128\nglow_flashfreq=0.13\nglow_shape=0002\n'
+                '[LIGHTGLOW1]\nglow_sizex=0.3\nglow_sizey=0.3\nglow_red=255\nglow_alpha=160\nglow_shape=0003\n'
+            )
         for level in ['level01', 'level00']:
             os.makedirs(os.path.join(self.tmp_dir, 'tracks', 'Alpine', level))
         with open(os.path.join(self.tmp_dir, 'tracks', 'Alpine', 'level00', 'lighting.ini'), 'w') as f:
@@ -2397,6 +2404,30 @@ class TestNfs6CarSerializer(unittest.TestCase):
                     'environment_map': None,
                 }
             ],
+        )
+        # the light glows of vehicle.ini, as NFSHP2.exe reads them (missing keys 0, a missing bone "unknown.bone");
+        # no Cars/common.fsh: no images
+        self.assertEqual(
+            lighting['light_glows'],
+            [
+                {
+                    'shape': '0002',
+                    'size': [2.6, 2.6],
+                    'color': [0, 0, 255, 128],
+                    'flash_frequency': 0.13,
+                    'texture': None,
+                },
+                {'shape': '0003', 'size': [0.3, 0.3], 'color': [255, 0, 0, 160], 'flash_frequency': 0, 'texture': None},
+            ],
+        )
+        self.assertEqual(
+            lighting['light_groups'],
+            {
+                'brake': [{'bone': 'LIGHT_TAIL_LEFT1', 'glow': 1}, {'bone': 'unknown.bone', 'glow': 0}],
+                'cop': [],
+                'head': [],
+                'reverse': [],
+            },
         )
 
     def test_skin_specular(self):

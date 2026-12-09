@@ -660,6 +660,48 @@ class TestNfs6Ps2Car(unittest.TestCase):
         with open(GLOBALB, 'rb') as f:
             self.assertEqual(f.read(), block.pack(data, name=name))
 
+    def test_position_markers_should_be_decoded(self):
+        (_, _, data) = self._car()
+        markers = _chunk(data, 0x00034013)['markers']
+        self.assertEqual(len(markers), 4)
+        # the left brake light (name hash 0x7efcf06f) of the model "COUPE", X forward, Y left, shining backwards
+        self.assertEqual((markers[0]['name_hash'], markers[0]['owner_hash']), (0x7EFCF06F, bin_hash('COUPE')))
+        self.assertLess(markers[0]['position']['x'], -2)
+        self.assertGreater(markers[0]['position']['y'], 0)
+        self.assertEqual((markers[0]['kind'], markers[0]['direction']), (1, 1))
+
+    def test_position_markers_are_dummies(self):
+        import copy
+
+        from library.spatial_edit import apply_spatial_moves
+        from serializers.geometries import nfs6_ps2_car_flares
+
+        (_, block, cached) = self._car()
+        # a copy of its own: the edits change it
+        data = copy.deepcopy(cached)
+        self.assertEqual([k['kind'] for k in block.schema['spatial_edit']], ['dummy'])
+        handles = block.spatial_handles(data, 'dummy')
+        self.assertEqual(
+            [h['label'] for h in handles][:2], ['Marker 0 (brakelight_left)', 'Marker 1 (brakelight_right)']
+        )
+        self.assertEqual(handles[0]['data_path'], 'chunks/0/data/markers/0')
+        # at the flares (the body's translation taken off), which name their marker
+        flares = nfs6_ps2_car_flares(data)
+        self.assertEqual([f['marker'] for f in flares], [0, 1, 2, 3])
+        self.assertEqual([h['position'] for h in handles], [f['position'] for f in flares])
+        target = [handles[0]['position'][0] - 0.1, handles[0]['position'][1] + 0.2, handles[0]['position'][2] + 0.3]
+        changes, moved = apply_spatial_moves(
+            'GEOMETRY.LZC__data', block, data, 'dummy', [{'id': '0', 'position': target, 'rotation': None}]
+        )
+        self.assertEqual([c['id'] for c in changes], ['GEOMETRY.LZC__data/chunks/0/data/markers/0/position'])
+        # X right, Y forward of the export: the marker's X forward, Y left
+        old, new = changes[0]['oldValue'], changes[0]['newValue']
+        self.assertAlmostEqual(new['x'] - old['x'], 0.2, places=5)
+        self.assertAlmostEqual(new['y'] - old['y'], 0.1, places=5)
+        self.assertAlmostEqual(new['z'] - old['z'], 0.3, places=5)
+        for got, wanted in zip(moved[0]['position'], target):
+            self.assertAlmostEqual(got, wanted, places=5)
+
     def test_car_type_should_have_wheels(self):
         (_, _, data) = require_file(GLOBALB)
         car_type = _chunk(data, 0x00034600)['car_types'][0]
@@ -806,6 +848,21 @@ class TestNfs6Ps2Car(unittest.TestCase):
             self.assertEqual(car['textures']['skin']['alpha_blend'], 0x0A)
             self.assertTrue(car['textures']['skin']['vertex_lit_env'])
             self.assertEqual(car['textures']['WINDOW_TRAFFIC']['alpha_blend'], 0x44)
+            # the light flares of the position markers, X right, Y forward: the brake lights behind, shining back;
+            # the body's translation taken off (COUPE_A's z 0.024)
+            flares = {x['light']: x for x in car['flares']}
+            self.assertEqual(
+                sorted(flares), ['brakelight_left', 'brakelight_right', 'headlight_left', 'headlight_right']
+            )
+            self.assertEqual(
+                (flares['brakelight_left']['type'], flares['brakelight_left']['direction']), (1, [0, -1, 0])
+            )
+            self.assertLess(flares['brakelight_left']['position'][0], 0)
+            self.assertLess(flares['brakelight_left']['position'][1], -2)
+            self.assertAlmostEqual(flares['brakelight_left']['position'][2], 0.5728 - 0.0242, places=3)
+            self.assertEqual(flares['headlight_right']['direction'], [0, 1, 0])
+            # the sample's GLOBALB has no HEADLIGHTFLAREINNER
+            self.assertIsNone(car['flare_texture'])
             with open(os.path.join(path, 'geometry.obj')) as f:
                 self.assertIn('\nvn ', f.read())
             # textures as stored: the GS draws texture * vertex colour / 0x80

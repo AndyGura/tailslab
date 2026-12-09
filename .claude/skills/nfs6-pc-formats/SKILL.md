@@ -51,7 +51,23 @@ vertex colours), `eac-images-and-audio`.
   alpha) in `geometry_extra.json` `objects` / GLB node extras; `skins.json` (`specular`: the skin's vehicle.ini keys,
   `nfs6_skin_specular`); `lighting.json` (`nfs6_car_lighting`: vehicle type, hot spot exponent, the common.fsh
   environment map, per `tracks/<location>` its lighting.ini values and environment map, textures in
-  `textures/environment/`).
+  `textures/environment/`; the light glows `light_glows` / `light_groups`, below).
+- Light glows (vehicle.ini, VehicleLightGlow_Load 0x4307c0): `[lightglows]` glow_num sections `[lightglow<n>]` (size,
+  colour, alpha, flash frequency, shape = an image of `Cars/common.fsh` `0001`..`0003`, the pack the vehicle renderer
+  keeps at +0x13308, 0x4313c0) and four groups `[brakelights]`, `[coplights]`, `[headlights]`, `[reverselights]`
+  (0x430cf0: `attach_bone<n>` a skeleton bone, `attach_glow<n>` a glow index; directions 0x693380). The game switches
+  the groups per frame (0x42c040): brake while braking, cop with the siren, reverse in reverse gear, head never (the
+  headlight glows of `f50`, `vanq`, `vx220` are not drawn; the PC game has no other headlights). Drawing (0x430fa0,
+  0x540ac0): blend source alpha / one, no depth writes; the brake, head and reverse glows a quad across the car at the
+  bone, fixed to the car (0x42c010 passes the vehicle's orientation +0xf40, turned 90 degrees about x by 0x54d870; no
+  camera term: seen from the side it is edge-on), alpha x the cosine of the view angle to the group's direction
+  (truncated); the cop glows an upright quad turned about the up axis to the camera (0x54c420); a flashing glow hidden and shown in turn every `glow_flashfreq` s (the
+  frame counter / 60), from when its group was switched on (0x431090). The export: `lighting.json` `light_glows`
+  (`shape`, `texture`: `textures/glows/<shape>.png` or null, `size`, `color` RGBA, `flash_frequency`) and
+  `light_groups` (`brake`, `cop`, `head`, `reverse`: `bone`, `glow`), `nfs6_car_light_glows`. `Nfs6CarMeshController`
+  draws them (`setLightGroupOn`, `glowTextures`; a bone missing from the dummies: the origin); the GUI's "NFS6 lights"
+  (Braking, Reverse gear, Siren, the headlights noted as never on). The glows sit at the bones' bind pose positions
+  (0x430eb0: the pose's bone matrix, 0x42f010, through the car's matrix).
 - `Nfs6CarMeshController` (`nfs-three-lib`) replaces the materials' lighting with these shaders (helpers
   `nfs6Lit`, `nfs6PixelColor`... tested in `eagl-model.block-ui/nfs6-car-mesh-controller.spec.ts`, also by rendering),
   world up = +z, sun position in the track export's axes (`nfs6TrackToWorld`). `sceneLighting` (a `SceneSun`) lights
@@ -87,6 +103,13 @@ vertex colours), `eac-images-and-audio`.
   models (x, z, y) of the game's axes. Every change is a `BytesAt` of `sections_data` (the `.data` section).
   `EaglPolygonPropertiesComponent` (`eagl-polygon-properties/`): the meshes of the selected triangles (one shader and
   texture each), the UVs of one triangle in texels (a byte change of its records' floats, `float32Bytes`).
+  Dummies (`EaglSkeletonSpatialEditable`, the edit kind `dummy`): a car model's are the bones of the skeleton.o of its
+  car.viv (else next to it; `spatial_edit_resource`, `nfs6_car_skeleton_id`), the export's dummies
+  (`is_eagl_dummy_bone`), ids the bone names, car export axes; a model with meshes has none (an actor's skeleton skins
+  them). A move writes the bone's local translation (record +0x20, in the parent's axes) and its inverse bind pose
+  translation (+0x60), and the inverse bind poses of the bones under it (they move along: the cop lights under
+  `copjoint`); bone names are unique per skeleton in every car. The glows and light bones follow a drag
+  (`Nfs6CarMeshController.moveDummy`).
 
 ## NFS Hot Pursuit 2 PC car specs (`Cars/<car>/*.ini`, `Cars/*.ini`, `Cars/cartable.viv`)
 

@@ -238,6 +238,33 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   the textures, lighting of every object, lighting materials). Textures are written as stored (half brightness), with
   the vertex colours (OBJ `v` colours, GLB COLOR_0, / 0xFF) and the game normals (/ 127: OBJ `vn`, GLB `_GAME_NORMAL`).
   An object is one part, texture slot, lighting material and VU1 flag set (`__2`, `__3`.. for more on one texture).
+- Car lights: the position markers chunk 0x34013 (`Nfs6Ps2PositionMarkers`, LoaderPositionMarkers 0x1a7e90; 32-byte
+  records: name hash, the model's name hash, position, kind, direction index into 0x2e01f8) are the lights, exhausts,
+  engine... CarRenderInfo::CreateCarLightFlares 0x120360 makes a flare of the markers of known hashes
+  (`NFS6_PS2_CAR_FLARES`: head, brake, reverse, siren red / blue / white lights, `HEADLIGHT_LEFT` / `_RIGHT` flashing
+  with the siren), at the marker minus the body mesh `<model>_A`'s translation (MCLAREN's -0.49 m in z). CarModel_Draw
+  0x120ef8 gives each light a strength: headlights 0.75 at night (time of day 2..4, not traffic) + 1 switched on
+  (car +0x834, inverted for traffic), brake 0.7 for traffic + braking, reverse in reverse gear, the siren (car +0x808:
+  1 a pursuit, 16 steps of 2 frames; 2 the player's police car, 8 steps of a frame; the headlights in turn, 8 frames
+  each) by the frame counter; broken lights (CarRenderInfo +0x374 bits) are not done. eRenderLightFlare 0x1164f0 / RenderSingleFlare
+  0x116118: when the marker is in the view, per layer (the parameters 0x2d6080.., 15 floats: two layers for the
+  headlights) strength x pow(cosine of the direction to the camera and the marker's, at least 0.01; the float bit power)
+  picks the size (PS2 pixels) and colour between two, the size scaled by depth / CalculateH (256 / tan of half the
+  horizontal fov; screen 512 x 448) clamped, a camera facing square moved the layer's offset towards the camera,
+  texture GLOBALB `HEADLIGHTFLAREINNER` (GS ALPHA 0x48: added). UpdateLightStateTextures 0x120130 switches the
+  `_ON` textures of each side's slot (CarRenderInfo +0x644 / +0x660 the left / right headlight, +0x67c / +0x698 the
+  brake lights, names `%s_HEADLIGHT_LEFT`.. of 0x188790): both headlights with the headlights or at night (a global
+  flag too), else with the siren the left one while table 0x2e01e8[(frame + the car's phase +0x370) & 15] is 1 (frames
+  0..7) and the right one in the others; both brake lights while braking. The export: the slots are the materials
+  `headlight_left`, `headlight_right`, `brakelight_left`, `brakelight_right` (`nfs6_ps2_car_texture_slots`), `car.json`
+  `lights` (`headlight` / `brakelight` / `reverselight`: `off`, `on`, `damaged` textures), `flares` (`marker`: the index
+  of its position marker, `light`, `type`, `position`, `direction`; X right, Y forward, Z up, `nfs6_ps2_car_flares`) and
+  `flare_texture` (`textures/lights/HEADLIGHTFLAREINNER.png`, its GS settings in `textures`); `Nfs6Ps2CarMeshController`
+  draws them (`setLights`: headlights, night, traffic, braking, reversing, siren; `nfs6Ps2LightSlotsOn`, the siren's
+  headlight textures switched as their meshes are drawn), the GUI's "NFS6 PS2 lights". The position markers are the
+  car's dummies (`Nfs6Ps2CarGeometry` a `DummySpatialEditable`, `nfs6_ps2_car_markers`: ids the markers' indices,
+  labels their names, `NFS6_PS2_CAR_FLARES` / `NFS6_PS2_MARKER_NAMES` from the executable's strings; the body
+  translation of the marker's owner `<model>_A` taken off), the flares following a drag (`moveDummy`).
 - Car shading (VU1 microprogram, `.vutext`, `vu_flags` of the draw groups; `Nfs6Ps2MeshDrawGroup` has the bits): the
   vertex colours are kept for flag-less groups; 0x80 lights the vertex (0x333: ambient + 3 directional lights, diffuse
   and a specular by the float bit pattern power, times the vertex colours) with the material of the draw group

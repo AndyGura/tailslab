@@ -13,6 +13,9 @@ export const splitId = (id: string): [string, string] => {
 // whether a resource id is the id of a file (the file's data), not of a resource in it
 export const isFileId = (id: string) => !id.includes(ID_SEPARATOR);
 
+// whether two resource ids are of the same file
+export const isSameFile = (a: string, b: string) => splitId(a)[0] === splitId(b)[0];
+
 // the path of the file holding a resource
 export const idToPath = (id: string) =>
   splitId(id)[0]

@@ -12,7 +12,7 @@ from library.read_blocks import (
     BytesBlock,
 )
 from library.read_blocks.misc.value_validators import Eq
-from library.spatial_edit import BytesAt, VertexRecordLayout, VertexRecordSpatialEditable
+from library.spatial_edit import BytesAt, DummySpatialEditable, VertexRecordLayout, VertexRecordSpatialEditable
 
 # NFS6 (Hot Pursuit 2) models (track compartments "compNN.o", "levelG.o", "trackg.o", "skyg.o", cars "car.o" etc.) are compiled
 # EAGL (EA Graphics Library) models: 32-bit little-endian MIPS ELF relocatable object files. Everything lives in
@@ -452,7 +452,130 @@ class EaglMeshSpatialEditable(VertexRecordSpatialEditable):
         }
 
 
-class EaglModel(EaglMeshSpatialEditable, DeclarativeCompoundBlock):
+@dataclass
+class EaglBone:
+    name: str
+    # index of parent bone, -1 for the root
+    parent: int
+    # bind pose position in model space
+    position: Tuple[float, float, float]
+
+
+def _eagl_skeleton_records(elf: '_EaglElf') -> Tuple[Dict[int, str], List[int]]:
+    """(bone names by bone index, offsets of the bone records in ".data") of the skeleton of an EAGL model, no records
+    without one (`read_eagl_skeleton`)"""
+    skeleton = next(
+        (v for (name, v, idx) in elf.symbols if idx == elf.data_index and name.startswith('__Skeleton:::')), None
+    )
+    if skeleton is None:
+        return {}, []
+    names = {
+        v // 16: name.split(':::')[-1].split('.', 1)[-1]
+        for (name, v, idx) in elf.symbols
+        if idx == elf.data_index and name.startswith('__Bone:::')
+    }
+    records = [skeleton + 0x10 + 0x70 * i for i in range(elf.u32(skeleton + 8))]
+    return names, [r for r in records if r + 0x70 <= len(elf.data)]
+
+
+def read_eagl_skeleton(data: dict) -> List[EaglBone]:
+    """Bones of EAGL skeleton (NFS6 car "skeleton.o"). "__Skeleton:::<name>" is followed by bone count at offset 8
+    and 0x70-byte bone records at offset 0x10: scale (3 floats), parent index, rotation quaternion (x, y, z, w),
+    local translation (3 floats, in the parent's axes), bone index, inverse bind pose matrix (4x4 floats, row vectors).
+    Bone names are "__Bone:::<skeleton>.<name>" symbols with value 16 * bone index. Empty list if the model has no
+    skeleton"""
+    elf = _EaglElf(data)
+    names, records = _eagl_skeleton_records(elf)
+    bones = []
+    for i, record in enumerate(records):
+        parent = struct.unpack_from('<i', elf.data, record + 0xC)[0]
+        m = struct.unpack_from('<16f', elf.data, record + 0x30)
+        # inverse bind pose maps model space to bone space: p * R + t = 0 for the bone origin, so p = -t * R^T
+        t = m[12:15]
+        position = tuple(-sum(t[j] * m[4 * k + j] for j in range(3)) for k in range(3))
+        bones.append(EaglBone(name=names.get(i, f'bone_{i}'), parent=parent, position=position))
+    return bones
+
+
+# the bones of a car skeleton which are no dummies of the export: the root, the joints, the anchors of the damage chains
+_EAGL_NON_DUMMY_BONE = re.compile(r'(Root|false_?root\d*|joint\d+|DAMAGE\d+)$', re.IGNORECASE)
+
+
+def is_eagl_dummy_bone(name: str) -> bool:
+    """Whether a car skeleton's bone is a dummy of the export (the lights, wheels, exhausts, the parts that open...)"""
+    return not _EAGL_NON_DUMMY_BONE.match(name)
+
+
+class EaglSkeletonSpatialEditable(DummySpatialEditable):
+    """The dummies of an NFS6 car (`DummySpatialEditable`): the bones of its skeleton.o (an EAGL model of a skeleton
+    without meshes) the export writes as dummies (`is_eagl_dummy_bone`), by name (vehicle.ini's light groups attach
+    their glows to them by name), in the car's export axes. A car model's (car.o...) are those of the skeleton.o of its
+    car.viv, else next to it (`spatial_edit_resource`); a model with meshes has none (an actor's skeleton skins them).
+    A move changes the bone's local translation (in its parent's axes) and the translation of its inverse bind pose,
+    and the inverse bind poses of the bones under it: they move along (the cop lights under "copjoint"), as the game's
+    pose chains the local translations"""
+
+    dummy_spatial_edit_description = (
+        "Move the car's dummies, the bones of its skeleton.o: the lights (LIGHT_*, the glows of vehicle.ini's light "
+        'groups), wheels, exhausts, the parts that open; a bone moves the bones under it along'
+    )
+
+    def spatial_edit_resource(self, resource_id: str, kind: str) -> str:
+        if kind != 'dummy':
+            return super().spatial_edit_resource(resource_id, kind)
+        from serializers.geometries import nfs6_car_skeleton_id
+
+        return nfs6_car_skeleton_id(resource_id) or resource_id
+
+    def dummy_handles(self, read_data) -> List[Dict[str, Any]]:
+        if read_eagl_meshes(read_data):
+            return []
+        return [
+            {
+                'id': bone.name,
+                'chunk': 0,
+                'position': _to_export(bone.position, True),
+                'rotation': None,
+                'label': bone.name,
+            }
+            for bone in read_eagl_skeleton(read_data)
+            if is_eagl_dummy_bone(bone.name)
+        ]
+
+    def dummy_values(self, read_data, handle_id: str, position: List[float]) -> Dict[str, Any]:
+        elf = _EaglElf(read_data)
+        _, records = _eagl_skeleton_records(elf)
+        bones = read_eagl_skeleton(read_data)
+        index = next(i for i, b in enumerate(bones) if b.name.lower() == handle_id.lower())
+        delta = [a - b for a, b in zip(_from_export(position, True), bones[index].position)]
+        base = read_data['section_headers'][elf.data_index]['offset'] - ELF_HEADER_SIZE
+
+        def rotation(i: int) -> Tuple[float, ...]:
+            # the rows of the bone's inverse bind pose: model space to its axes; the root's parent: the model's axes
+            return (
+                struct.unpack_from('<16f', elf.data, records[i] + 0x30) if i >= 0 else (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+            )
+
+        def turned(v: List[float], m) -> List[float]:
+            return [sum(v[r] * m[4 * r + c] for r in range(3)) for c in range(3)]
+
+        local = struct.unpack_from('<3f', elf.data, records[index] + 0x20)
+        local_delta = turned(delta, rotation(bones[index].parent))
+        patches = [
+            BytesAt(base + records[index] + 0x20, struct.pack('<3f', *[a + b for a, b in zip(local, local_delta)]))
+        ]
+        moved = {index}
+        for i, bone in enumerate(bones):
+            if bone.parent in moved:
+                moved.add(i)
+        for i in sorted(moved):
+            m = rotation(i)
+            t = [a - b for a, b in zip(m[12:15], turned(delta, m))]
+            patches.append(BytesAt(base + records[i] + 0x60, struct.pack('<3f', *t)))
+        return {'sections_data': patches}
+
+
+class EaglModel(EaglSkeletonSpatialEditable, EaglMeshSpatialEditable, DeclarativeCompoundBlock):
     block_description = (
         'EAGL model, used by NFS6 for track compartments, sky, cars and other geometry. A 32-bit '
         'little-endian MIPS ELF relocatable object file with model data in ".data" section, where named symbols '
@@ -509,43 +632,3 @@ class EaglModel(EaglMeshSpatialEditable, DeclarativeCompoundBlock):
                 'section header slot of absent relocations section',
             },
         )
-
-
-@dataclass
-class EaglBone:
-    name: str
-    # index of parent bone, -1 for the root
-    parent: int
-    # bind pose position in model space
-    position: Tuple[float, float, float]
-
-
-def read_eagl_skeleton(data: dict) -> List[EaglBone]:
-    """Bones of EAGL skeleton (NFS6 car "skeleton.o"). "__Skeleton:::<name>" is followed by bone count at offset 8
-    and 0x70-byte bone records at offset 0x10: scale (3 floats), parent index, rotation quaternion (x, y, z, w),
-    local translation (3 floats), bone index, inverse bind pose matrix (4x4 floats, row vectors). Bone names are
-    "__Bone:::<skeleton>.<name>" symbols with value 16 * bone index. Empty list if the model has no skeleton"""
-    elf = _EaglElf(data)
-    skeleton = next(
-        (v for (name, v, idx) in elf.symbols if idx == elf.data_index and name.startswith('__Skeleton:::')), None
-    )
-    if skeleton is None:
-        return []
-    names = {
-        v // 16: name.split(':::')[-1].split('.', 1)[-1]
-        for (name, v, idx) in elf.symbols
-        if idx == elf.data_index and name.startswith('__Bone:::')
-    }
-    count = elf.u32(skeleton + 8)
-    bones = []
-    for i in range(count):
-        record = skeleton + 0x10 + 0x70 * i
-        if record + 0x70 > len(elf.data):
-            break
-        parent = struct.unpack_from('<i', elf.data, record + 0xC)[0]
-        m = struct.unpack_from('<16f', elf.data, record + 0x30)
-        # inverse bind pose maps model space to bone space: p * R + t = 0 for the bone origin, so p = -t * R^T
-        t = m[12:15]
-        position = tuple(-sum(t[j] * m[4 * k + j] for j in range(3)) for k in range(3))
-        bones.append(EaglBone(name=names.get(i, f'bone_{i}'), parent=parent, position=position))
-    return bones

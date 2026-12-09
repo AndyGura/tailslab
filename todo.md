@@ -34,6 +34,12 @@ How to work on an item:
   the gizmo, camera) is one shared piece used by all of them, written once and extended when a format needs more;
   a component holds only what is specific to its format (which data a polygon's properties come from, how a move is
   written to the data).
+- Cars: the lights as the game draws them (head, tail / brake, reverse lights, sirens: checked in the executable) with
+  controls for the car's state, and the points they are drawn at (the dummies) moved in the "Dummies" edit mode
+  (`DummySpatialEditable`), the lights following the drag (the controller's `moveDummy`, the component's
+  `handlesPreview`) — as NFS3, NFS4, NFS5, NFS HP2 PC and PS2 do.
+- nfs-web runs only TNFS live: change the other games' export names and keys when the work needs it, never leave
+  something undone to keep them.
 
 ## Props
 
@@ -118,13 +124,25 @@ How to work on an item:
     as Porsche.exe's sprites (0x43cdd0: facing the camera, `common.fsh` CARG + SPIK / GLNT, depth bias). Texture pages
     composed again for the body style, driver, convertible top and parts (`pageLayers`: 356b Coupe had the Cabrio's
     soft top), every page alpha tested at 10 as the game. "NFS5 part variants" name the articles / images of each slot
-    value (texture slots too); showroom and night images; play buttons on the animation frames
+    value (texture slots too); showroom and night images; play buttons on the animation frames. Dummies: the light
+    glares move in the "Dummies" edit mode (a mirrored glare's copy follows), the sprites follow the drag
 - [ ] `EaglModelBlockUiComponent` (`eac/eagl-model.block-ui`)
-  - [ ] NFS HP2 PC: `car.o` of a `car.viv` — `./test.sh nfs6 car`. The editor's handles and polygons match the export
+  - [x] NFS HP2 PC: `car.o` of a `car.viv` — `./test.sh nfs6 car`. The editor's handles and polygons match the export
     (car axes, reversed corners); check the levels of detail sharing places (a handle's part is its mesh), the
-    glass's vertex colours and alpha (not edited) and that the game shading follows edited normals
+    glass's vertex colours and alpha (not edited) and that the game shading follows edited normals. Lights as
+    NFSHP2.exe ("NFS6 lights": the vehicle.ini glows of `Cars/common.fsh` at the skeleton's `LIGHT_*` bones: braking,
+    reverse gear, siren; the game never draws headlight glows, only `f50`, `vanq`, `vx220` define them). The brake /
+    reverse glows are fixed to the car as in the exe (the car's orientation turned 90 degrees, faded by the view
+    angle; only the cop glows turn to the camera). Dummies: the bones of the car.viv's `skeleton.o` (another item of
+    the archive: the edit kind's handles are that resource's, `spatial_edit_resource`), a bone taking the bones under
+    it along (`copjoint` the cop lights); the glows follow the drag
 - [ ] `Nfs6Ps2CarBlockUiComponent` (`blackbox/nfs6-ps2-car.block-ui`)
-  - [ ] NFS HP2 PS2: `ZZDATA/CARS/<car>/GEOMETRY.BIN` — `./test.sh nfs6_ps2 car`
+  - [x] NFS HP2 PS2: `ZZDATA/CARS/<car>/GEOMETRY.BIN` — `./test.sh nfs6_ps2 car`. Lights as SLUS_203.62 ("NFS6 PS2
+    lights": the `HEADLIGHTFLAREINNER` flares at the position markers, chunk 0x34013, and the `_ON` textures:
+    headlights, night race, traffic car's tail lights, braking, reverse gear, siren of the police cars; the siren
+    flashes the left and right headlight textures in turn: the export's light materials are per side now,
+    `headlight_left`...). Dummies: the position markers (lights, exhausts, mirrors, license plates...) in the
+    "Dummies" edit mode, the flares follow the drag
 - [ ] `NfsuBinGeometryBlockUiComponent` (`blackbox/nfsu-bin-geometry.block-ui`)
   - [ ] NFSU: `Cars/<car>/GEOMETRY.BIN` — `./test.sh nfsu car`
   - [ ] NFSU2: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsu2 car`
@@ -157,3 +175,4 @@ How to work on an item:
 ## Later
 
 - [ ] Export the levels of detail of a model as separate files
+- [ ] Have mesh controller classes have the same (or very similar) interface

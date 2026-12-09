@@ -43,6 +43,7 @@ import { ViewModeToolbarComponent } from './view-mode-toolbar/view-mode-toolbar.
 import { setViewerSky } from './viewer-sky';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
 import { parseColorInputValue } from '../../../../utils/parse-color-input-value';
+import { isSameFile, joinId } from '../../../../utils/join-id';
 import { Editor3dShellComponent, Editor3dView } from './editor-3d-shell/editor-3d-shell.component';
 import {
   EditorControl,
@@ -380,11 +381,12 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     this.world.start();
 
     this.paths$.pipe(takeUntil(this.destroyed$)).subscribe(paths => this.loadModel(paths));
-    // the handles follow the data: an edit, undo / redo, a value typed in a panel
+    // the handles follow the data: an edit, undo / redo, a value typed in a panel; of the file (a kind's handles may
+    // be another resource's of it: an NFS6 car's dummies are the bones of its skeleton.o)
     this.changes.change$
       .pipe(
         takeUntil(this.destroyed$),
-        filter(id => !!this.resourceId && id.startsWith(this.resourceId)),
+        filter(id => !!this.resourceId && isSameFile(id, this.resourceId)),
         debounceTime(100),
       )
       .subscribe(() => this.scheduleHandleSync());
@@ -844,10 +846,31 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
       : this.selection.length === 1
         ? this.selection[0]
         : null;
-    this.selectionDetail =
-      !this.customSelectionProperties && handle?.data_path && this.resourceId && this.resourceData
-        ? handleResource(this.resourceId, this.resourceData, this.resourceSchema, handle)
-        : null;
+    const resourceId = this.resourceId;
+    const resourceData = this.resourceData;
+    if (this.customSelectionProperties || !handle?.data_path || !resourceId || !resourceData) {
+      this.selectionDetail = null;
+      return;
+    }
+    // the lazy parts on its path loaded first (the position markers chunk of an NFS HP2 PS2 car)
+    const keys = handle.data_path.split('/');
+    const loaded = keys
+      .map((_, i) => keys.slice(0, i + 1))
+      .reduce(
+        (previous, path) =>
+          previous.then(async data => {
+            const child = data?.[path[path.length - 1]];
+            await this.mainService.ensureLoaded(joinId(resourceId, ...path), child);
+            return child;
+          }),
+        Promise.resolve(resourceData as any),
+      );
+    loaded.then(() => {
+      if (handle === (this.polygonMode ? this.polygonSelection[0] : this.selection[0])) {
+        this.selectionDetail = handleResource(resourceId, resourceData, this.resourceSchema, handle);
+        this.cdr.markForCheck();
+      }
+    });
   }
 
   private setupSpatialEdit() {

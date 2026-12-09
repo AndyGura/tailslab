@@ -3668,14 +3668,15 @@ NFS6_CAR_INI = LinkedFile(
     'nfs6_car_ini',
     'Car data',
     '"vehicle.ini" next to the car\'s "car.viv": the colour names of the skins and their specular lighting, the '
-    'vehicle type, the specular hot spot (`skins.json`, `lighting.json`)',
+    'vehicle type, the specular hot spot, the light glows (`skins.json`, `lighting.json`)',
     _nfs6_car_sibling('vehicle.ini'),
     applies=_is_nfs6_car,
 )
 NFS6_CAR_ENVIRONMENT_MAP = LinkedFile(
     'nfs6_car_environment_map',
     'Environment map',
-    '"Cars/common.fsh": its "refl" image, the sphere map of the car\'s materials (`lighting.json`)',
+    '"Cars/common.fsh": its "refl" image, the sphere map of the car\'s materials, and the light glow shapes '
+    '("0001".., `lighting.json`)',
     lambda id: find_file_case_insensitive(
         path_join(os.path.dirname(os.path.dirname(_eagl_model_location(id)[2])), 'common.fsh')
     ),
@@ -3951,18 +3952,26 @@ def find_nfs6_car_skins(id: str) -> List[Tuple[str, str, Optional[dict], Tuple[s
     return skins
 
 
-def _find_nfs6_car_skeleton(id: str):
-    """Bones of "skeleton.o" in the same car.viv as the car model, or next to the model file"""
-    from library import require_resource
+def nfs6_car_skeleton_id(id: str) -> Optional[str]:
+    """Resource id of "skeleton.o" in the same car.viv as the NFS6 car model `id`, or next to the model file; None
+    without one"""
     from library.loader import path_to_name
-    from resources.eac.geometries.nfs6 import read_eagl_skeleton
 
     archive_id, _, file_path = _eagl_model_location(id)
+    skeleton_id = _find_bigf_child(archive_id, 'skeleton.o') if archive_id else None
+    if skeleton_id is None:
+        skeleton_path = _find_sibling_file(file_path, 'skeleton.o')
+        skeleton_id = path_to_name(skeleton_path) if skeleton_path else None
+    return skeleton_id
+
+
+def _find_nfs6_car_skeleton(id: str):
+    """Bones of "skeleton.o" of the car model (`nfs6_car_skeleton_id`)"""
+    from library import require_resource
+    from resources.eac.geometries.nfs6 import read_eagl_skeleton
+
     try:
-        skeleton_id = _find_bigf_child(archive_id, 'skeleton.o') if archive_id else None
-        if skeleton_id is None:
-            skeleton_path = _find_sibling_file(file_path, 'skeleton.o')
-            skeleton_id = path_to_name(skeleton_path) if skeleton_path else None
+        skeleton_id = nfs6_car_skeleton_id(id)
         if skeleton_id is None:
             return []
         (_, _, skeleton_data), _ = require_resource(skeleton_id)
@@ -3987,6 +3996,60 @@ def _nfs6_fsh_file(file_path: Optional[str]) -> Optional[Tuple[str, ShpiBlock, d
 
 # environment map textures of the car export, "textures/environment/<name>.png"
 NFS6_ENVIRONMENT_MAP_DIR = 'environment'
+# light glow textures of the car export, "textures/glows/<shape>.png"
+NFS6_LIGHT_GLOW_DIR = 'glows'
+# vehicle.ini sections of the light groups and their "light_groups" keys, in the order of NFSHP2.exe's group table
+# 0x693370 (the group index of VehicleLightGlow_ReadGroup 0x430cf0)
+NFS6_LIGHT_GROUPS = [
+    ('brakelights', 'brake'),
+    ('coplights', 'cop'),
+    ('headlights', 'head'),
+    ('reverselights', 'reverse'),
+]
+
+
+def _nfs6_ini_string(ini: Optional[ConfigParser], section: str, option: str) -> Optional[str]:
+    """Value of an ini option (section in any case), None if missing"""
+    section = next((x for x in (ini.sections() if ini else []) if x.lower() == section.lower()), None)
+    if section is None or not ini.has_option(section, option):
+        return None
+    return ini.get(section, option).strip()
+
+
+def nfs6_car_light_glows(ini: Optional[ConfigParser]) -> Tuple[List[dict], Dict[str, List[dict]]]:
+    """The light glows of a car's vehicle.ini as NFSHP2.exe reads them (VehicleLightGlow_Load 0x4307c0):
+    - glows ([lightglows] glow_num sections [lightglow0].., 0x430900): "shape" (glow_shape, the texture name in
+      Cars/common.fsh, "" for none), "size" ([glow_sizex, glow_sizey] in m), "color" ([glow_red, glow_green,
+      glow_blue, glow_alpha], 0..255), "flash_frequency" (glow_flashfreq in s, 0 = steady); a missing key is 0.
+      glow_fadeonangle is left out: the drawing 0x430fa0 sets it from the group
+    - groups (`NFS6_LIGHT_GROUPS`, 0x430cf0): [<group>] glow_num entries {"bone": attach_bone<n> (from 1, the skeleton
+      bone the glow is drawn at, missing: "unknown.bone"), "glow": attach_glow<n> (index into the glows, missing: 0)}
+    """
+    glows = []
+    for i in range(_nfs6_ini_number(ini, 'lightglows', 'glow_num', integer=True) or 0):
+        section = f'lightglow{i}'
+
+        def number(key, integer=False):
+            return _nfs6_ini_number(ini, section, key, integer=integer) or 0
+
+        glows.append(
+            {
+                'shape': _nfs6_ini_string(ini, section, 'glow_shape') or '',
+                'size': [number('glow_sizex'), number('glow_sizey')],
+                'color': [number(f'glow_{x}', integer=True) & 0xFF for x in ('red', 'green', 'blue', 'alpha')],
+                'flash_frequency': number('glow_flashfreq'),
+            }
+        )
+    groups = {}
+    for section, key in NFS6_LIGHT_GROUPS:
+        groups[key] = [
+            {
+                'bone': _nfs6_ini_string(ini, section, f'attach_bone{n}') or 'unknown.bone',
+                'glow': _nfs6_ini_number(ini, section, f'attach_glow{n}', integer=True) or 0,
+            }
+            for n in range(1, (_nfs6_ini_number(ini, section, 'glow_num', integer=True) or 0) + 1)
+        ]
+    return glows, groups
 
 
 def nfs6_car_lighting(id: str, path: str) -> dict:
@@ -4000,8 +4063,12 @@ def nfs6_car_lighting(id: str, path: str) -> dict:
       track's axes) of its lighting.ini (levelNN folders, the lowest one: all levels have the same) as 0..255 ints,
       and "environment_map": the first image of its staticenvmap.fsh, which replaces gTextureEnviro in a race at
       graphics detail 1..3 (0x412bc0, 0x431280)
-    Environment maps are saved to "<path>/textures/environment/", paths relative to `path`. The files are the linked
-    files `NFS6_CAR_INI`, `NFS6_CAR_ENVIRONMENT_MAP`, `NFS6_TRACKS_FOLDER`"""
+    - "light_glows", "light_groups": the light glows of vehicle.ini (`nfs6_car_light_glows`), each glow with
+      "texture": its shape's image of Cars/common.fsh (the pack of the vehicle renderer +0x13308 the glows look their
+      shape up in, 0x4313c0), null without it
+    Environment maps are saved to "<path>/textures/environment/", glow shapes to "<path>/textures/glows/", paths
+    relative to `path`. The files are the linked files `NFS6_CAR_INI`, `NFS6_CAR_ENVIRONMENT_MAP`,
+    `NFS6_TRACKS_FOLDER`"""
     ini = _read_nfs6_ini(NFS6_CAR_INI.path(id))
     vehicle_type = None
     if ini:
@@ -4020,11 +4087,22 @@ def nfs6_car_lighting(id: str, path: str) -> dict:
         names, _ = export_fsh_textures(archive, [alias], path, name_prefix=f'{NFS6_ENVIRONMENT_MAP_DIR}/{name}-')
         return f'textures/{names[alias]}.png' if alias in names else None
 
+    common = _nfs6_fsh_file(NFS6_CAR_ENVIRONMENT_MAP.path(id))
+    glows, groups = nfs6_car_light_glows(ini)
+    if glows:
+        os.makedirs(path_join(path, 'textures', NFS6_LIGHT_GLOW_DIR), exist_ok=True)
+    glow_names, _ = export_fsh_textures(
+        common, sorted({x['shape'] for x in glows if x['shape']}), path, name_prefix=f'{NFS6_LIGHT_GLOW_DIR}/'
+    )
+    for glow in glows:
+        glow['texture'] = f'textures/{glow_names[glow["shape"]]}.png' if glow['shape'] in glow_names else None
     lighting = {
         'vehicle_type': vehicle_type,
         'specular_hotspot_exponent': _nfs6_ini_number(ini, 'effects', 'specular_hotspot_exponent'),
-        'environment_map': export_first_image(_nfs6_fsh_file(NFS6_CAR_ENVIRONMENT_MAP.path(id)), 'common', 'refl'),
+        'environment_map': export_first_image(common, 'common', 'refl'),
         'locations': [],
+        'light_glows': glows,
+        'light_groups': groups,
     }
     tracks_dir = NFS6_TRACKS_FOLDER.path(id)
     for location in sorted(os.listdir(tracks_dir)) if tracks_dir else []:
@@ -4095,6 +4173,8 @@ def nfs6_car_scene(data: dict, meshes, path: str, id: str) -> Tuple[Scene, List[
     (`nfs6_skin_specular`, null if none)}"""
     from collections import Counter
 
+    from resources.eac.geometries.nfs6 import is_eagl_dummy_bone
+
     texture_path = path_join(path, 'textures')
     os.makedirs(path_join(texture_path, 'skins'), exist_ok=True)
     texture_names, _ = export_fsh_textures(
@@ -4137,7 +4217,7 @@ def nfs6_car_scene(data: dict, meshes, path: str, id: str) -> Tuple[Scene, List[
     dummies = [
         {'name': bone.name, 'position': list(bone.position)}
         for bone in _find_nfs6_car_skeleton(id)
-        if not re.match(r'(Root|false_?root\d*|joint\d+|DAMAGE\d+)$', bone.name, re.IGNORECASE)
+        if is_eagl_dummy_bone(bone.name)
     ]
     texture_ids = sorted({m.texture_id for m in sub_meshes if m.texture_id != 'untextured'})
     scene = Scene(
@@ -4573,15 +4653,17 @@ def nfs6_ps2_texture_by_name(textures: Dict[int, tuple], name: str):
 def nfs6_ps2_car_texture_slots(model_name: str) -> Dict[int, str]:
     """Texture slots of NFS Hot Pursuit 2 (PS2) car meshes, filled by the game (SLUS_203.62 0x11e860, names of
     0x188790): name hash -> material name. "skin" / "skin_b" are the paint (<car>_SKIN<n>, <car>_SKIN<n>B of the
-    chosen paint), the windows take WINDOW (WINDOW_DAMAGE0..2 when broken), the lights <car>_HEADLIGHT,
-    <car>_BRAKELIGHT (their _ON and _DAMAGE0 textures at run time)"""
+    chosen paint), the windows take WINDOW (WINDOW_DAMAGE0..2 when broken), the lights' slots of each side
+    "headlight_left", "headlight_right", "brakelight_left", "brakelight_right" take <car>_HEADLIGHT, <car>_BRAKELIGHT
+    (their _ON and _DAMAGE0 textures at run time, each side's apart: UpdateLightStateTextures 0x120130 flashes the
+    headlights in turn with the siren)"""
     slots = {
         bin_hash(f'{model_name}_SKIN1'): 'skin',
         bin_hash(f'{model_name}_SKIN1B'): 'skin_b',
-        bin_hash(f'{model_name}_HEADLIGHT_LEFT'): 'headlight',
-        bin_hash(f'{model_name}_HEADLIGHT_RIGHT'): 'headlight',
-        bin_hash(f'{model_name}_BRAKELIGHT_LEFT'): 'brakelight',
-        bin_hash(f'{model_name}_BRAKELIGHT_RIGHT'): 'brakelight',
+        bin_hash(f'{model_name}_HEADLIGHT_LEFT'): 'headlight_left',
+        bin_hash(f'{model_name}_HEADLIGHT_RIGHT'): 'headlight_right',
+        bin_hash(f'{model_name}_BRAKELIGHT_LEFT'): 'brakelight_left',
+        bin_hash(f'{model_name}_BRAKELIGHT_RIGHT'): 'brakelight_right',
     }
     for window in ['FRONT', 'REAR', 'LEFT_FRONT', 'LEFT_REAR', 'RIGHT_FRONT', 'RIGHT_REAR']:
         slots[bin_hash(f'WINDOW_{window}')] = 'window'
@@ -4753,6 +4835,114 @@ def nfs6_ps2_bundle_files(paths: List[Optional[str]]) -> List[dict]:
     return bundles
 
 
+# The light flares of NFS Hot Pursuit 2 (PS2) car position markers (`Nfs6Ps2PositionMarker`) by name hash, as
+# CarRenderInfo::CreateCarLightFlares (SLUS_203.62 0x120360) picks them: the light ("light" of car.json "flares", the
+# state CarModel_Draw 0x120ef8 draws it by) and the flare type (index into the flare parameters 0x2d62d8)
+NFS6_PS2_CAR_FLARES = {
+    0xACEC665C: ('headlight_left', 0),
+    0x4AE7F96F: ('headlight_right', 0),
+    0x7EFCF06F: ('brakelight_left', 1),
+    0x5F09C5E2: ('brakelight_right', 1),
+    0x34970013: ('brakelight_centre', 1),
+    0xBEA9AEE6: ('reverse_left', 2),
+    0x944E5339: ('reverse_right', 2),
+    0x1E4150B4: ('siren_red', 4),
+    0xE662C161: ('siren_blue', 5),
+    0xB4348DBA: ('siren_white', 6),
+    # "HEADLIGHT_LEFT", "HEADLIGHT_RIGHT": the headlights flashing with the siren
+    0xA7E6EA53: ('siren_headlight_left', 8),
+    0xA532FC46: ('siren_headlight_right', 7),
+}
+# directions of the markers' `direction` index (X forward, Y left, Z up), SLUS_203.62 0x2e01f8, zeros after
+NFS6_PS2_FLARE_DIRECTIONS = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (1, 0, 0), (0, 1, 0)]
+
+
+# names of the other position markers (`bin_hash` of the names in SLUS_203.62's strings): the dummies' labels
+NFS6_PS2_MARKER_NAMES = {
+    bin_hash(name): name
+    for name in [
+        'EXHAUST',
+        'RADIATOR',
+        'ENGINE',
+        'SIDE_MIRROR_LEFT',
+        'SIDE_MIRROR_RIGHT',
+        'LICENSE_PLATE_FRONT',
+        'LICENSE_PLATE_REAR',
+        'BRAKELIGHT_LEFT',
+        'BRAKELIGHT_RIGHT',
+        'WINDOW_LEFT_FRONT',
+        'WINDOW_RIGHT_FRONT',
+        'WINDOW_LEFT_REAR',
+        'WINDOW_RIGHT_REAR',
+        'WINDOW_REAR',
+    ]
+}
+
+
+def nfs6_ps2_car_markers(bundle_data: dict) -> List[Tuple[str, dict, Tuple[float, float, float]]]:
+    """The position markers of an NFS Hot Pursuit 2 (PS2) car model (its bundle's data, chunk 0x34013), in order:
+    (the marker's path in the data, the marker, the translation of the body mesh "<model>_A" of the marker's model
+    (`owner_hash`): the last row of its header transform, CarRenderInfo +0x30; (0, 0, 0) without one). A light flare
+    is drawn at the marker minus it"""
+    from serializers.maps import nfs6_ps2_bundle_chunks
+
+    prefix = '' if 'chunks' in bundle_data else 'data/'
+    markers, bodies = [], {}
+    for i, chunk in enumerate(nfs6_ps2_bundle_chunks(bundle_data)):
+        chunk_data = chunk['data']
+        if not isinstance(chunk_data, dict):
+            continue
+        if chunk_data.get('chunk_id') == 0x00034013:
+            markers += [(f'{prefix}chunks/{i}/data/markers/{j}', m) for j, m in enumerate(chunk_data['markers'])]
+        elif chunk_data.get('chunk_id') == 0x80034000:
+            for mesh in find_chunks(chunk_data['sub_chunks'], 0x80034002):
+                header = find_chunk(mesh['sub_chunks'], 0x00034003)
+                body = re.fullmatch(r'(.+)_A', header['name'].split('\x00')[0]) if header else None
+                if body:
+                    bodies.setdefault(bin_hash(body.group(1)), tuple(header['transform'][12:15]))
+    return [(path, m, bodies.get(m['owner_hash'], (0.0, 0.0, 0.0))) for path, m in markers]
+
+
+def nfs6_ps2_marker_to_export(position: dict, offset: Tuple[float, float, float]) -> List[float]:
+    """A position marker's place minus the body translation (`nfs6_ps2_car_markers`), X right, Y forward, Z up as the
+    meshes of `Nfs6Ps2CarSerializer`"""
+    x, y, z = position['x'] - offset[0], position['y'] - offset[1], position['z'] - offset[2]
+    return [-y, x, z]
+
+
+def nfs6_ps2_marker_from_export(position: List[float], offset: Tuple[float, float, float]) -> dict:
+    """The marker's place `nfs6_ps2_marker_to_export` gives `position`"""
+    return {'x': position[1] + offset[0], 'y': -position[0] + offset[1], 'z': position[2] + offset[2]}
+
+
+def nfs6_ps2_car_flares(bundle_data: dict) -> List[dict]:
+    """The light flares of an NFS Hot Pursuit 2 (PS2) car model (its bundle's data), in the order of its position
+    markers: {"marker" (its index in `nfs6_ps2_car_markers`, the id of its dummy), "light", "type"
+    (`NFS6_PS2_CAR_FLARES`), "position" (the marker's minus the translation of the body mesh "<model>_A",
+    `nfs6_ps2_marker_to_export`), "direction" (`NFS6_PS2_FLARE_DIRECTIONS`)}, X right, Y forward, Z up as the meshes of
+    `Nfs6Ps2CarSerializer`"""
+    flares = []
+    for index, (_, marker, offset) in enumerate(nfs6_ps2_car_markers(bundle_data)):
+        if marker['name_hash'] not in NFS6_PS2_CAR_FLARES:
+            continue
+        light, flare_type = NFS6_PS2_CAR_FLARES[marker['name_hash']]
+        dx, dy, dz = (
+            NFS6_PS2_FLARE_DIRECTIONS[marker['direction']]
+            if marker['direction'] < len(NFS6_PS2_FLARE_DIRECTIONS)
+            else (0, 0, 0)
+        )
+        flares.append(
+            {
+                'marker': index,
+                'light': light,
+                'type': flare_type,
+                'position': nfs6_ps2_marker_to_export(marker['position'], offset),
+                'direction': [-dy, dx, dz],
+            }
+        )
+    return flares
+
+
 class Nfs6Ps2ModelExport:
     """What the NFS Hot Pursuit 2 (PS2) model exports share (`Nfs6Ps2CarSerializer`, `Nfs6Ps2ModelBundleSerializer`): the
     textures of the texture packs (`nfs6_ps2_pack_contents`) saved to "<path>/textures/" as stored on their first use
@@ -4895,10 +5085,14 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
     GS colour / 0xFF: OBJ "v" colours, GLB COLOR_0 with alpha / 0x80). Textures are saved as stored (half brightness:
     the GS draws texture * colour / 0x80, alpha doubled as by `nfs6_ps2_texture_to_image`), the game's shading is
     `Nfs6Ps2CarMeshController`'s. Materials are texture names, but the texture slots of the game
-    (`nfs6_ps2_car_texture_slots`): "skin" (the first paint), "skin_b", "window", "headlight", "brakelight".
-    "skins.json" lists the paints ({"name", "label", "texture", "texture_b", "paint_name", "lighting_material"}:
+    (`nfs6_ps2_car_texture_slots`): "skin" (the first paint), "skin_b", "window", "headlight_left",
+    "headlight_right", "brakelight_left", "brakelight_right". "skins.json" lists the paints ({"name", "label", "texture", "texture_b", "paint_name", "lighting_material"}:
     textures in "textures/skins/", the game's paint name and lighting material of `Nfs6Ps2CarSkin`), "car.json" the
-    wheels ({"name", "position", "radius"}), the light textures ("textures/lights/"), the GS settings of every
+    wheels ({"name", "position", "radius"}), the light textures ("lights": {"headlight" | "brakelight" |
+    "reverselight": {"off", "on", "damaged"}}, in "textures/lights/"; the slots of both sides take them), the light
+    flares ("flares",
+    `nfs6_ps2_car_flares`) and their texture ("flare_texture": GLOBALB's HEADLIGHTFLAREINNER, its GS settings in
+    "textures" under its name), the GS settings of every
     material's texture ("textures": {material: {"alpha_blend", "vertex_lit_env", "alpha_test", "repeat": [u, v]}},
     `Nfs6Ps2TextureInfo`; an animated texture's "animation": {"fps", "frames": [material...]}, `Nfs6Ps2ModelExport`), the
     lighting of every object ("meshes": {object: {"lighting_material", "vu_flags"}}; "CARSKIN": the paint's) and the
@@ -4963,8 +5157,10 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
             'skin': f'{model_name}_SKIN1',
             'skin_b': f'{model_name}_SKIN1B',
             'window': 'WINDOW',
-            'headlight': f'{model_name}_HEADLIGHT',
-            'brakelight': f'{model_name}_BRAKELIGHT',
+            'headlight_left': f'{model_name}_HEADLIGHT',
+            'headlight_right': f'{model_name}_HEADLIGHT',
+            'brakelight_left': f'{model_name}_BRAKELIGHT',
+            'brakelight_right': f'{model_name}_BRAKELIGHT',
         }
         slots = nfs6_ps2_car_texture_slots(model_name)
         export = Nfs6Ps2ModelExport(
@@ -5034,6 +5230,11 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
                     states[state] = f'textures/lights/{model_name}_{light}{suffix}.png'
             if states:
                 lights[light.lower()] = states
+        # the texture of every flare (eLightUpdateTextures 0x116488: texture 0 of the flare parameters)
+        flare_texture = named('HEADLIGHTFLAREINNER')
+        if flare_texture is not None:
+            export.save(flare_texture, 'lights/HEADLIGHTFLAREINNER')
+            export.texture_settings['HEADLIGHTFLAREINNER'] = nfs6_ps2_texture_settings(flare_texture[0])
         wheel_names = {0: 'fl', 1: 'fr', 2: 'rr', 3: 'rl'}
         car_wheels = [
             {
@@ -5058,6 +5259,8 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
                     'car_type': car_type['name'] if car_type else None,
                     'wheels': car_wheels,
                     'lights': lights,
+                    'flares': nfs6_ps2_car_flares(data),
+                    'flare_texture': ('textures/lights/HEADLIGHTFLAREINNER.png' if flare_texture is not None else None),
                     **export.info(),
                 },
                 f,

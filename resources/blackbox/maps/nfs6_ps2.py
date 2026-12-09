@@ -1,4 +1,4 @@
-from typing import Dict
+from typing import Any, Dict, List
 
 from library.read_blocks import (
     REMAINING,
@@ -13,8 +13,15 @@ from library.read_blocks import (
     CountOf,
 )
 from library.read_blocks.strings import UTF8Block
+from library.spatial_edit import DummySpatialEditable, SpatialHandle, stored_value
 from resources.blackbox.bitmaps.nfs6_ps2 import Nfs6Ps2TexturePack
-from resources.blackbox.geometries.nfs6_ps2 import Nfs6Ps2CollisionVolumes, Nfs6Ps2LightingMaterials, Nfs6Ps2SolidPack
+from resources.blackbox.geometries.nfs6_ps2 import (
+    Nfs6Ps2CollisionVolumes,
+    Nfs6Ps2LightingMaterials,
+    Nfs6Ps2PositionMarker,
+    Nfs6Ps2PositionMarkers,
+    Nfs6Ps2SolidPack,
+)
 from resources.eac.fields.misc import Point2D, Point3D
 from resources.eac.fields.numbers import IntegerAngleBlock
 from resources.blackbox.bitmaps.texture_anims import TextureAnimPack
@@ -2039,6 +2046,7 @@ NFS6_PS2_BUNDLE_CHUNK_BLOCKS = [
     Nfs6Ps2TopologyTreePolygons(),
     Nfs6Ps2TopologyTreeIndexes(),
     Nfs6Ps2CollisionVolumes(),
+    Nfs6Ps2PositionMarkers(),
     Nfs6Ps2CarTypeInfos(),
     Nfs6Ps2LightingMaterials(),
     Nfs6Ps2CarSkins(),
@@ -2056,8 +2064,8 @@ class Nfs6Ps2ChunkBundle(DeclarativeCompoundBlock):
         'sequence of chunks, each having 32-bit id, 32-bit payload length and payload; chunks with the highest '
         'bit of id set are containers of other chunks. Mesh packs, texture packs and their animations, sceneries, '
         'the physics data '
-        '(track paths and routes, start grid markers, ground polygons, collision volumes, car types) and the '
-        'lighting materials and paints are decoded, other chunks are kept as raw bytes'
+        '(track paths and routes, start grid markers, ground polygons, collision volumes, car types), the car '
+        "models' position markers and the lighting materials and paints are decoded, other chunks are kept as raw bytes"
     )
     serializer = 'Nfs6Ps2ChunkBundleSerializer'
 
@@ -2090,8 +2098,46 @@ def is_nfs6_ps2_track_bundle(chunk_ids) -> bool:
     return 0x80034000 in chunk_ids and 0x80034100 in chunk_ids
 
 
-class Nfs6Ps2CarGeometry(Nfs6Ps2ChunkBundle):
+class Nfs6Ps2CarGeometry(DummySpatialEditable, Nfs6Ps2ChunkBundle):
+    """A car model; its dummies (`DummySpatialEditable`) are the position markers (chunk 0x34013), in the export's
+    axes: the flares' places (`nfs6_ps2_marker_to_export`)"""
+
     serializer = 'Nfs6Ps2CarSerializer'
+    dummy_spatial_edit_description = (
+        'Move the position markers: the light flares (headlights, brake, reverse and siren lights), the exhausts, '
+        'engine, mirrors, license plates, windows'
+    )
+
+    def dummy_handles(self, read_data) -> List[SpatialHandle]:
+        from serializers.geometries import (
+            NFS6_PS2_CAR_FLARES,
+            NFS6_PS2_MARKER_NAMES,
+            nfs6_ps2_car_markers,
+            nfs6_ps2_marker_to_export,
+        )
+
+        handles = []
+        for index, (path, marker, offset) in enumerate(nfs6_ps2_car_markers(read_data)):
+            name_hash = marker['name_hash']
+            name = NFS6_PS2_CAR_FLARES.get(name_hash, (NFS6_PS2_MARKER_NAMES.get(name_hash, f'0x{name_hash:08X}'),))[0]
+            handles.append(
+                {
+                    'id': str(index),
+                    'chunk': 0,
+                    'position': nfs6_ps2_marker_to_export(marker['position'], offset),
+                    'rotation': None,
+                    'label': f'Marker {index} ({name})',
+                    'data_path': path,
+                }
+            )
+        return handles
+
+    def dummy_values(self, read_data, handle_id: str, position: List[float]) -> Dict[str, Any]:
+        from serializers.geometries import nfs6_ps2_car_markers, nfs6_ps2_marker_from_export
+
+        path, _, offset = nfs6_ps2_car_markers(read_data)[int(handle_id)]
+        position_block = Nfs6Ps2PositionMarker().field_blocks_map['position']
+        return {f'{path}/position': stored_value(position_block, nfs6_ps2_marker_from_export(position, offset))}
 
     @property
     def schema(self) -> Dict:

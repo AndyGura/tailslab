@@ -138,10 +138,16 @@ type DamageMesh = {
   zones: Uint8Array;
 };
 
-/** A light glare: its sprites (the glow's, then the source's, `NFS5_GLARE_TYPES`), their uniforms (glareSpriteInShader) */
+/**
+ * A light glare (the `index`th of its article, its mirrored copy): its sprites (the glow's, then the source's,
+ * `NFS5_GLARE_TYPES`), their uniforms (glareSpriteInShader)
+ */
 type GlareMesh = {
   sprites: { mesh: Mesh; texture: string; pass: number }[];
   article: Nfs5CarArticle;
+  glare: Nfs5CarGlare;
+  index: number;
+  mirrored: boolean;
   light: number;
   base: Matrix4;
   transform: Matrix4;
@@ -1540,12 +1546,12 @@ export class Nfs5CarMeshController {
       return;
     }
     for (const article of this.car.articles) {
-      for (const glare of article.glares ?? []) {
-        this.addGlare(root, article, glare, article.light ?? 0, false);
+      (article.glares ?? []).forEach((glare, index) => {
+        this.addGlare(root, article, glare, index, article.light ?? 0, false);
         if (glare.mirrored) {
-          this.addGlare(root, article, glare, glare.mirrorLight, true);
+          this.addGlare(root, article, glare, index, glare.mirrorLight, true);
         }
-      }
+      });
     }
     this.applyGlareTextures();
   }
@@ -1556,23 +1562,25 @@ export class Nfs5CarMeshController {
    * (THRASH state 0x38 = 1: source alpha, one), alpha tested (state 0x24 = 10), no depth writes (state 0x39 = 0). The
    * mirrored copy negates the x of the position, height and depth and the whole width (its normal still points out)
    */
-  private addGlare(root: Object3D, article: Nfs5CarArticle, glare: Nfs5CarGlare, light: number, mirrored: boolean) {
-    const sign = mirrored ? -1 : 1;
-    const p = new Vector3(sign * glare.position[0], glare.position[1], glare.position[2]);
-    const w = new Vector3(...glare.width).multiplyScalar(sign);
-    const h = new Vector3(sign * glare.height[0], glare.height[1], glare.height[2]);
+  private addGlare(
+    root: Object3D,
+    article: Nfs5CarArticle,
+    glare: Nfs5CarGlare,
+    index: number,
+    light: number,
+    mirrored: boolean,
+  ) {
     const transform = this.articleTransform(article, 1);
-    const toModel = (v: Vector3) => v.clone().applyMatrix4(transform).applyMatrix4(this.toModel);
-    const centre = toModel(p);
     const type = NFS5_GLARE_TYPES[glare.type ?? 0] ?? NFS5_GLARE_TYPES[0];
     const uniforms: GlareUniforms = {
-      nfs5GlareCentre: { value: centre },
-      nfs5GlareHeight: { value: toModel(p.clone().add(h)).sub(centre) },
-      nfs5GlareNormal: { value: toModel(p.clone().add(new Vector3().crossVectors(h, w))).sub(centre) },
-      nfs5GlareLengths: { value: new Vector2(w.length(), h.length()) },
+      nfs5GlareCentre: { value: new Vector3() },
+      nfs5GlareHeight: { value: new Vector3() },
+      nfs5GlareNormal: { value: new Vector3() },
+      nfs5GlareLengths: { value: new Vector2() },
       nfs5GlareIntensity: { value: 1 },
       nfs5GlareFacing: { value: type.facing ? 1 : 0 },
     };
+    this.placeGlare(uniforms, transform, glare, new Vector3(...glare.position), mirrored);
     const geometry = this.getGlareGeometry();
     const sprites: GlareMesh['sprites'] = [];
     type.textures.forEach((texture, pass) => {
@@ -1601,12 +1609,52 @@ export class Nfs5CarMeshController {
     this.glares.push({
       sprites,
       article,
+      glare,
+      index,
+      mirrored,
       light,
       base: new Matrix4(),
       transform,
       inverse: transform.clone().invert(),
       uniforms,
     });
+  }
+
+  /**
+   * A glare's uniforms for the glare at `position` (the article's axes, the CRP's): the mirrored copy negates the x of
+   * the position, height and depth and the whole width
+   */
+  private placeGlare(
+    uniforms: GlareUniforms,
+    transform: Matrix4,
+    glare: Nfs5CarGlare,
+    position: Vector3,
+    mirrored: boolean,
+  ) {
+    const sign = mirrored ? -1 : 1;
+    const p = new Vector3(sign * position.x, position.y, position.z);
+    const w = new Vector3(...glare.width).multiplyScalar(sign);
+    const h = new Vector3(sign * glare.height[0], glare.height[1], glare.height[2]);
+    const toModel = (v: Vector3) => v.clone().applyMatrix4(transform).applyMatrix4(this.toModel);
+    const centre = toModel(p);
+    uniforms.nfs5GlareCentre.value.copy(centre);
+    uniforms.nfs5GlareHeight.value.copy(toModel(p.clone().add(h)).sub(centre));
+    uniforms.nfs5GlareNormal.value.copy(toModel(p.clone().add(new Vector3().crossVectors(h, w))).sub(centre));
+    uniforms.nfs5GlareLengths.value.set(w.length(), h.length());
+  }
+
+  /**
+   * A dummy (a light glare, `<article index>/<glare of the article>`) shown at `position` (the model's axes) while the
+   * model editor drags it: its sprites and those of its mirrored copy follow
+   */
+  moveDummy(id: string, position: [number, number, number]) {
+    const [article, index] = id.split('/').map(Number);
+    for (const g of this.glares) {
+      if (g.article.index === article && g.index === index) {
+        const local = new Vector3(...position).applyMatrix4(this.fromModel).applyMatrix4(g.inverse);
+        this.placeGlare(g.uniforms, g.transform, g.glare, local, g.mirrored);
+      }
+    }
   }
 
   private glareGeometry: BufferGeometry | null = null;

@@ -125,6 +125,35 @@ class TestCrpSpatialEdits(unittest.TestCase):
         for got, wanted in zip(handles[0]['position'], target):
             self.assertAlmostEqual(got, wanted, places=5)
 
+    def test_glares_are_dummies(self):
+        from library.spatial_edit import apply_spatial_moves
+        from resources.eac.geometries.nfs5 import crp_transform_point
+
+        self.assertEqual([k['kind'] for k in self.block.schema['spatial_edit']], ['vertex', 'polygon', 'dummy'])
+        handles = self.block.spatial_handles(self.data, 'dummy')
+        self.assertEqual(len(handles), 22)
+        handle = handles[0]
+        self.assertEqual(handle['id'], '117/0')
+        self.assertEqual(handle['label'], 'Glare 0 of GlareHeadLight #117 and its mirrored copy')
+        self.assertRegex(handle['data_path'], r'^articles/117/parts/\d+/data/data$')
+        # the glare's position through its article's `rt` of level 1 (the headlight's has none, the mirror's part 3),
+        # axes x, z, y
+        for article, handle_id in [(117, '117/0'), (121, '121/0')]:
+            glare_handle = next(h for h in handles if h['id'] == handle_id)
+            parts = self.data['articles'][article]['parts']
+            p = [parts[int(glare_handle['data_path'].split('/')[3])]['data']['data']['position'][k] for k in 'xyz']
+            if article == 121:
+                p = crp_transform_point(parts[3]['data']['data'], p)
+            for got, wanted in zip(glare_handle['position'], [p[0], p[2], p[1]]):
+                self.assertAlmostEqual(got, wanted, places=5)
+        target = [handle['position'][0] + 0.1, handle['position'][1] - 0.2, handle['position'][2]]
+        changes, moved = apply_spatial_moves(
+            'car.crp__data', self.block, self.data, 'dummy', [{'id': '117/0', 'position': target, 'rotation': None}]
+        )
+        self.assertEqual([c['id'] for c in changes], [f'car.crp__data/{handle["data_path"]}/position'])
+        for got, wanted in zip(moved[0]['position'], target):
+            self.assertAlmostEqual(got, wanted, places=5)
+
     def test_normals_are_stored_through_the_transformation(self):
         from library.spatial_edit import apply_mesh_normals
 
@@ -602,6 +631,14 @@ def build_eagl_model(index_padding=0xFFFF, car=False):
         struct.pack_into('<2I', data, model + 0x9C, 1, names_table)
         relocations.append((model + 0xA0, None))
     symbols.append((shader, None))
+    return _eagl_elf(bytes(data), symbols, relocations)
+
+
+def _eagl_elf(data: bytes, symbols, relocations) -> bytes:
+    """An EAGL model file (MIPS ELF relocatable object) of a ".data" section: `symbols` (name, value in .data or None
+    for undefined), `relocations` (offset in .data, symbol name, None for the .data section symbol)"""
+    import struct
+
     symbol_indices = {name: i + 2 for i, (name, _) in enumerate(symbols)}
 
     # string tables, symbol table (index 0 is null, index 1 is .data section symbol)
@@ -621,7 +658,7 @@ def build_eagl_model(index_padding=0xFFFF, car=False):
     body = bytearray(bytes(12))  # .data is aligned to 16 bytes, header is 52 bytes long
     sections = []
     for name_offset, section_type, content, link, info, entry_size in [
-        (1, 1, bytes(data), 0, 0, 0),
+        (1, 1, data, 0, 0, 0),
         (7, 3, shstrtab, 0, 0, 0),
         (17, 3, strtab, 0, 0, 0),
         (25, 2, symtab, 3, 2, 16),
@@ -640,6 +677,22 @@ def build_eagl_model(index_padding=0xFFFF, car=False):
         struct.pack('<10I', n, t, 0, 0, off, size, link, info, 4, es) for (n, t, off, size, link, info, es) in sections
     )
     return header + bytes(body) + section_headers
+
+
+def build_eagl_skeleton(bones) -> bytes:
+    """An NFS6 car skeleton.o: `bones` (name, parent, local translation, model space position) without rotations, the
+    skeleton "__Skeleton:::Root" after the bone name symbols' 16 bytes each"""
+    import struct
+
+    data = bytearray(16 * len(bones))
+    skeleton = len(data)
+    data += struct.pack('<4I', 0, 0, len(bones), 0)
+    for i, (_, parent, local, position) in enumerate(bones):
+        inverse_bind = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, *[-x for x in position], 1)
+        data += struct.pack('<3fi', 1, 1, 1, parent) + struct.pack('<4f', 0, 0, 0, 1)
+        data += struct.pack('<3fI', *local, i) + struct.pack('<16f', *inverse_bind)
+    symbols = [(f'__Bone:::Root.{name}', 16 * i) for i, (name, *_) in enumerate(bones)]
+    return _eagl_elf(bytes(data), symbols + [('__Skeleton:::Root', skeleton)], [])
 
 
 class TestEaglModel(unittest.TestCase):
@@ -893,6 +946,71 @@ class TestEaglSkeleton(unittest.TestCase):
         t = (-0.5, 0.25, -2)
         for k in range(3):
             self.assertAlmostEqual(sum(p[j] * r[3 * j + k] for j in range(3)) + t[k], 0)
+
+
+class TestEaglSkeletonDummies(unittest.TestCase):
+    BONES = [
+        ('Root', -1, (0, 0, 0), (0, 0, 0)),
+        ('joint3', 0, (0, 0.5, 0), (0, 0.5, 0)),
+        ('copjoint', 1, (0, 0.1, 0.2), (0, 0.6, 0.2)),
+        ('LIGHT_COP_R', 2, (0.3, 0.1, 0), (0.3, 0.7, 0.2)),
+        ('DAMAGE01', 1, (0, 0, 1), (0, 0.5, 1)),
+    ]
+
+    def _assert_close(self, got, wanted):
+        for a, b in zip(got, wanted):
+            self.assertAlmostEqual(a, b, places=5)
+
+    def test_bones_are_dummies_moving_the_bones_under_them(self):
+        import struct
+
+        from library.spatial_edit import apply_spatial_moves
+        from resources.eac.geometries.nfs6 import EaglModel, read_eagl_skeleton
+
+        block = EaglModel()
+        data = block.unpack_from_bytes(build_eagl_skeleton(self.BONES))
+        self.assertEqual([k['kind'] for k in block.schema['spatial_edit']], ['vertex', 'polygon', 'dummy'])
+        handles = block.spatial_handles(data, 'dummy')
+        # by name, the export's dummies (no root, joints, damage anchors), in the car's export axes (x, -z, y)
+        self.assertEqual([h['id'] for h in handles], ['copjoint', 'LIGHT_COP_R'])
+        self._assert_close(handles[0]['position'], [0, -0.2, 0.6])
+        self.assertNotIn('data_path', handles[0])
+        changes, moved = apply_spatial_moves(
+            'skeleton.o', block, data, 'dummy', [{'id': 'copjoint', 'position': [0.1, -0.4, 0.9], 'rotation': None}]
+        )
+        self.assertEqual({(c['id'], c['op']) for c in changes}, {('skeleton.o__sections_data', 'binary_delta')})
+        self._assert_close(moved[0]['position'], [0.1, -0.4, 0.9])
+        # the light under it moves along (game axes: x, y up, z backwards)
+        bones = {b.name: b.position for b in read_eagl_skeleton(EaglModel().unpack_from_bytes(block.pack(data)))}
+        self._assert_close(bones['copjoint'], [0.1, 0.9, 0.4])
+        self._assert_close(bones['LIGHT_COP_R'], [0.4, 1.0, 0.4])
+        self._assert_close(bones['DAMAGE01'], [0, 0.5, 1])
+        # its local translation in its parent's axes too: ".data" from 12 of `sections_data`, the bone records after
+        # the 5 bone name slots and the skeleton header
+        offset = 12 + 16 * 5 + 16 + 0x70 * 2 + 0x20
+        self._assert_close(struct.unpack_from('<3f', bytes(data['sections_data']), offset), [0.1, 0.4, 0.4])
+
+    def test_a_car_model_takes_the_dummies_of_its_skeleton(self):
+        import os
+        import tempfile
+
+        from library.utils.id import path_to_name
+        from resources.eac.geometries.nfs6 import EaglModel
+
+        block = EaglModel()
+        self.assertEqual(block.dummy_handles(block.unpack_from_bytes(build_eagl_model(car=True))), [])
+        with tempfile.TemporaryDirectory() as folder:
+            for name, content in [
+                ('car.o', build_eagl_model(car=True)),
+                ('skeleton.o', build_eagl_skeleton(self.BONES)),
+            ]:
+                with open(os.path.join(folder, name), 'wb') as f:
+                    f.write(content)
+            car_id = path_to_name(os.path.join(folder, 'car.o'))
+            self.assertEqual(
+                block.spatial_edit_resource(car_id, 'dummy'), path_to_name(os.path.join(folder, 'skeleton.o'))
+            )
+            self.assertEqual(block.spatial_edit_resource(car_id, 'vertex'), car_id)
 
 
 class _NamedBytesIO(BytesIO):

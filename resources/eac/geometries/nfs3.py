@@ -11,7 +11,7 @@ from library.read_blocks import (
     CountOf,
     REMAINING,
 )
-from library.spatial_edit import MeshSpatialEditable, SpatialEditKind, SpatialHandle, stored_value
+from library.spatial_edit import DummySpatialEditable, MeshSpatialEditable, SpatialHandle, stored_value
 from resources.eac.fields.misc import Point3D
 
 # size of FCE3 header. Offsets of all data tables are relative to it
@@ -118,61 +118,39 @@ def _standard_offset(ctx, table: str) -> int:
     return offsets[table]
 
 
-class FceMeshSpatialEditable(MeshSpatialEditable):
+class FceMeshSpatialEditable(DummySpatialEditable, MeshSpatialEditable):
     """The mesh of an FCE model (FCE3, FCE4) as its export (`Fce3GeometrySerializer`) writes it, for the GUI's vertex
     and polygon editing: the vertices of the parts at their part's position, axes x, z, y; the triangles of the parts as
     the export's faces; handle parts by part index (the levels of detail of the cones and the cars share vertex
-    positions); the `normals` in the same axes (the export's `vn`). The kind `dummy` moves the `dummy_positions` (the
+    positions); the `normals` in the same axes (the export's `vn`). The dummies are the `dummy_positions` (the
     export's dummies, same axes)"""
 
     mesh_has_normals = True
 
-    dummy_spatial_edit_kind: SpatialEditKind = {
-        'kind': 'dummy',
-        'title': 'Dummies',
-        'description': 'Move the dummies: the points the game draws the lights at (their names tell which light), '
-        'the license plate and effects of NFS4. No points of the mesh: their markers show through it',
-        'translate_axes': 'xyz',
-        'rotate_axes': '',
-        'see_through': True,
-    }
+    dummy_spatial_edit_description = (
+        'Move the dummies: the points the game draws the lights at (their names tell which light), the license plate '
+        'and effects of NFS4'
+    )
 
-    @property
-    def schema(self) -> Dict:
-        schema = super().schema
-        return {**schema, 'spatial_edit': [*schema['spatial_edit'], self.dummy_spatial_edit_kind]}
+    def dummy_handles(self, read_data) -> List[SpatialHandle]:
+        handles = []
+        for index in range(min(read_data['num_dummies'], 16)):
+            position = read_data['dummy_positions'][index]
+            name = read_data['dummy_names'][index].split('\x00')[0]
+            handles.append(
+                {
+                    'id': str(index),
+                    'chunk': 0,
+                    'position': [position['x'], position['z'], position['y']],
+                    'rotation': None,
+                    'label': f'Dummy {index} ({name})' if name else f'Dummy {index}',
+                    'data_path': f'dummy_positions/{index}',
+                }
+            )
+        return handles
 
-    @staticmethod
-    def _dummy_handle(read_data, index: int) -> SpatialHandle:
-        position = read_data['dummy_positions'][index]
-        name = read_data['dummy_names'][index].split('\x00')[0]
-        return {
-            'id': str(index),
-            'chunk': 0,
-            'position': [position['x'], position['z'], position['y']],
-            'rotation': None,
-            'label': f'Dummy {index} ({name})' if name else f'Dummy {index}',
-            'data_path': f'dummy_positions/{index}',
-        }
-
-    def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
-        if kind != 'dummy':
-            return super().spatial_handles(read_data, kind, chunks)
-        if chunks is not None and 0 not in chunks:
-            return []
-        return [self._dummy_handle(read_data, i) for i in range(min(read_data['num_dummies'], 16))]
-
-    def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
-        if kind != 'dummy':
-            return super().spatial_handle(read_data, kind, handle_id)
-        return self._dummy_handle(read_data, int(handle_id))
-
-    def spatial_move(
-        self, read_data, kind: str, handle_id: str, position: List[float], rotation: Optional[List[float]]
-    ) -> Dict:
-        if kind != 'dummy':
-            return super().spatial_move(read_data, kind, handle_id, position, rotation)
-        target = {'x': float(position[0]), 'y': float(position[2]), 'z': float(position[1])}
+    def dummy_values(self, read_data, handle_id: str, position: List[float]) -> Dict:
+        target = {'x': position[0], 'y': position[2], 'z': position[1]}
         return {f'dummy_positions/{handle_id}': stored_value(self.field_blocks_map['dummy_positions'].child, target)}
 
     @staticmethod

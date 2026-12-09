@@ -293,8 +293,12 @@ registry.
   (`mesh_vertex_data_path`, `mesh_polygon_data_path`, `mesh_vertex_label`, `mesh_polygon_label`, given the data) and
   the part of the model it belongs to (`mesh_vertex_part`, `mesh_polygon_part`: the model editor matches it to the
   meshes of the component's `meshPartFunction` only, for parts sharing vertex positions). More kinds go after them
-  (override `schema` and the three `spatial_*` methods for those kinds, `super()` for the others): `FceMeshSpatialEditable`'s
-  `dummy`. A model storing vertex normals sets
+  (override `schema` and the three `spatial_*` methods for those kinds, `super()` for the others). A model's dummies
+  (the points a game draws its lights at) mix in `DummySpatialEditable` before the other bases: the kind `dummy`
+  (`see_through`, after theirs) from `dummy_handles(data)` and `dummy_values(data, id, position)` (FCE, CRP glares, NFS6
+  skeleton bones, NFS HP2 PS2 position markers). A kind may be another resource's of the same file:
+  `SpatialEditable.spatial_edit_resource(resource_id, kind)` names it (an NFS6 car.o's `dummy`: its skeleton.o), the
+  API's `spatial_handles` / `spatial_move` call that resource's block (its handles have no `data_path` of this one). A model storing vertex normals sets
   `mesh_has_normals` (the kinds get `normals`, vertex handles `normal`) and writes `mesh_vertex_normals(data)` (export
   space) and `mesh_normal_values(data, index, normal)`; `mesh_auto_normals(data, vertices)` (the mean of the unit
   normals of the polygons using a vertex) and `apply_mesh_normals` (one change, as `apply_spatial_moves`) are

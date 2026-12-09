@@ -1,6 +1,7 @@
 import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import { ChangesService } from '../../../../services/changes.service';
 import { MainService } from '../../../../services/main.service';
+import { isSameFile } from '../../../../utils/join-id';
 
 // what the model editor loads: OBJ + MTL, without the other formats of the conversion settings
 const MODEL_PREVIEW_SETTINGS = {
@@ -20,7 +21,7 @@ export function mtlMaterialNames(mtl: string): string[] {
 /**
  * The model a model component shows in the model editor (`paths$`: OBJ, MTL), exported by the block's serializer, one
  * export at a time, after the edits made so far reached the backend. `load(true)` (another model) shows none until it
- * is exported, `load(false)` (the same model) keeps showing it while it is exported again; an edit of the block
+ * is exported, `load(false)` (the same model) keeps showing it while it is exported again; an edit of its file
  * exports it again. Also the exported files, the folder of the exported textures next to the OBJ (`texturesFolder`),
  * the OBJ's extra JSON and the MTL's material names
  */
@@ -49,9 +50,10 @@ export class ModelPreviewExport {
     this.changes.change$
       .pipe(
         takeUntil(this.destroyed$),
+        // the export may read other resources of the file (an NFS6 car's skeleton.o)
         filter(id => {
           const resourceId = this.resourceId();
-          return !!resourceId && id.startsWith(resourceId);
+          return !!resourceId && isSameFile(id, resourceId);
         }),
         debounceTime(150),
       )

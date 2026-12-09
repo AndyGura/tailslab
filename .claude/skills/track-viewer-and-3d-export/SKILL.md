@@ -22,8 +22,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   `Nfs2CarMeshController`, `NfsuMeshController` (NFSU props and scenery objects), `FceCarMeshController` (NFS3 / NFS4 paint in the fragment shader, by the paint mask's
   alpha; NFS3 / NFS4 chrome; FCE3 lit by the game's normals, `_game_normal`; the lights `FceCarLights` in
   `fce-car-lights.ts`, FCE4 parts `Fce4CarParts`), `Nfs5CarMeshController` (NFS5 CRP cars as Porsche.exe draws them, the front end's rooms too with every light on, its specular pass
-  included, its rules in `nfs5-car-parts.ts`; skill `nfs5-formats`), `Nfs6Ps2CarMeshController` (NFS HP2 PS2 cars), `Nfs6CarMeshController` (NFS HP2 PC
-  cars), `scene-sky.ts` (a scene's sky cube and the sun of a gg-web-engine procedural sky, for car shaders lit by the
+  included, its rules in `nfs5-car-parts.ts`; skill `nfs5-formats`), `Nfs6Ps2CarMeshController` (NFS HP2 PS2 cars, their light flares), `Nfs6CarMeshController` (NFS HP2 PC
+  cars, their light glows), `scene-sky.ts` (a scene's sky cube and the sun of a gg-web-engine procedural sky, for car shaders lit by the
   scene; the `scene.userData` keys of NFS4's sky top colour and track light, `SCENE_SKY_TOP_COLOR` and
   `SCENE_TRACK_LIGHT`), `texture-animation.ts` (`TextureAnimationFrames`: the frames of a Black Box animated texture,
   NFSU and NFS HP2 PS2, by the time: the NFSU and PS2 controllers and the track viewer's world use it) and
@@ -68,9 +68,12 @@ viewer adapter for a new format), the game skills for what each export writes.
   the host's `meshDrawRule` (a controller setting the meshes' `visible` itself, NFS5 cars: `drawn`, and `hide` gets the
   meshes the outliner hides). A view filter (the LOD radio buttons) shows only with meshes in two groups or more
   (`ViewFilter.hasChoice`).
-- Edit modes: the block's `spatial_edit` kinds (`MeshSpatialEditable`: Vertices, Polygons; FCE: Dummies), keys Tab
+- Edit modes: the block's `spatial_edit` kinds (`MeshSpatialEditable`: Vertices, Polygons; `DummySpatialEditable`:
+  Dummies, the points a car's lights are drawn at: FCE dummies, NFS5 glares, NFS6 skeleton bones, NFS HP2 PS2 position
+  markers), keys Tab
   (view / last edit mode), 1 / 2 / 3..., G / R, A (all), Alt+A / Esc (none), Alt+Z (select through: picks ignore the model's faces).
-  The handles and polygons are fetched again after every change of the block (undo included). A drag previews by
+  The handles and polygons are fetched again, and the model exported again, after every change of the block's file
+  (undo included: a kind's handles may be another resource's of the file, an NFS6 car's dummies its skeleton.o's). A drag previews by
   moving the mesh vertices at the moved handles' positions (`MeshVertexLookup`; of the handle's part, see below), the
   commit is one change, the
   serializer's export reloads. Polygon outlines are drawn while editing (a depth bias keeps them over their faces).
@@ -81,7 +84,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   `mesh_vertex_part` / `mesh_polygon_part`) is matched to the meshes of that part only, by the component's
   `meshPartFunction` (the part of an exported mesh): levels of detail share vertex positions (FCE3). A `see_through`
   kind (points inside the model, an FCE's dummies) skips that: every handle shown, markers drawn and picked through
-  the model. The `handlesPreview` output gives a drag's handle positions to the component (the FCE lights follow).
+  the model. The `handlesPreview` output gives a drag's handle positions to the component: a car's lights follow
+  their dummies (the car mesh controllers' `moveDummy`: FCE, NFS5, NFS6, NFS HP2 PS2).
   Vertex normals (a kind with `normals`: `MeshSpatialEditable.mesh_has_normals`, shown while its vertex handles have a
   `normal`, `hasNormals`: NFS6 track compartments have a vertex format without): the sidebar section "Normals"
   (`MeshNormalsPanelComponent`, `mesh-normals-panel/`: the normal of the selected vertices typed in vertex mode, made

@@ -8,15 +8,17 @@ import {
   SimpleChanges,
 } from '@angular/core';
 import { GuiComponent } from '../../gui.component';
-import { Object3D, Texture, TextureLoader } from 'three';
+import { Object3D, SRGBColorSpace, Texture, TextureLoader } from 'three';
 import {
   EditorControlGroup,
+  HandlesPreview,
   ViewFilterOpts,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
 import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
 import {
   Nfs6CarDummy,
+  Nfs6CarLightGroup,
   Nfs6CarLighting,
   Nfs6CarMeshController,
   Nfs6CarMeshProperties,
@@ -38,8 +40,9 @@ const ENVIRONMENT_SCENE = 'Scene';
 // NFS6 EAGL model (".o" file) in the model editor: the serialized OBJ, textured from the FSH file the model uses; its
 // vertices, normals and triangles edited there (`EaglMeshSpatialEditable`), the triangles' properties in
 // `EaglPolygonPropertiesComponent`. Car models (car.o in car.viv) are exported with "skins.json" and "lighting.json":
-// they get LOD filter, skin switcher, wheel controls and the game's shading (Nfs6CarMeshController), lit by a track
-// location (Parkland by default) or the viewer's sky; the other models (actors, track compartments, sky) none
+// they get LOD filter, skin switcher, wheel controls, the light glows of vehicle.ini by the light groups ("NFS6
+// lights") and the game's shading (Nfs6CarMeshController), lit by a track location (Parkland by default) or the
+// viewer's sky; the other models (actors, track compartments, sky) none
 @Component({
   selector: 'app-eagl-model-block-ui',
   templateUrl: './eagl-model.block-ui.component.html',
@@ -180,7 +183,7 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
       }
       if (meshController.hasLights) {
         controls.push({
-          label: 'Show lights',
+          label: 'Show light bones',
           type: 'checkbox',
           value: meshController.showLights,
           change: v => (meshController.showLights = v),
@@ -192,7 +195,33 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
           steeringControl(v => (meshController.steeringAngle = v)),
         );
       }
-      this.customControls = controls.length > 0 ? [{ title: 'NFS6 car features', controls }] : [];
+      const glowTextures: { [path: string]: Texture } = {};
+      for (const glow of lighting?.light_glows ?? []) {
+        if (glow.texture && !glowTextures[glow.texture]) {
+          glowTextures[glow.texture] = this.glowTexture(lightingDir + glow.texture);
+        }
+      }
+      meshController.glowTextures = glowTextures;
+      const groups = meshController.lightGroups;
+      const lights: EditorControlGroup['controls'] = (
+        [
+          ['brake', 'Braking'],
+          ['reverse', 'Reverse gear'],
+          ['cop', 'Siren (cop)'],
+          ['head', 'Headlights (never on in NFSHP2.exe)'],
+        ] as [Nfs6CarLightGroup, string][]
+      )
+        .filter(([group]) => groups.includes(group))
+        .map(([group, label]) => ({
+          label,
+          type: 'checkbox' as const,
+          value: meshController.isLightGroupOn(group),
+          change: (v: boolean) => meshController.setLightGroupOn(group, v),
+        }));
+      this.customControls = [
+        ...(controls.length > 0 ? [{ title: 'NFS6 car features', controls }] : []),
+        ...(lights.length > 0 ? [{ title: 'NFS6 lights', controls: lights }] : []),
+      ];
     } catch (err) {
       console.error(err);
     }
@@ -218,6 +247,26 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
       this.environmentMaps.set(url, texture);
     }
     return texture;
+  }
+
+  // a light glow's image (Cars/common.fsh "0001"..), drawn by a MeshBasicMaterial: sRGB
+  private glowTexture(url: string): Texture {
+    const key = `glow:${url}`;
+    let texture = this.environmentMaps.get(key);
+    if (!texture) {
+      texture = new TextureLoader().load(url);
+      texture.colorSpace = SRGBColorSpace;
+      this.environmentMaps.set(key, texture);
+    }
+    return texture;
+  }
+
+  /** A dragged bone (the spatial edit kind `dummy`, skeleton.o's) takes its light bone and glows along until the model
+   * is loaded again */
+  onHandlesPreview(preview: HandlesPreview) {
+    if (preview.kind === 'dummy') {
+      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(id, position));
+    }
   }
 
   ngOnDestroy(): void {

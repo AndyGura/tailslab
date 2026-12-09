@@ -15,6 +15,7 @@
   [customSelectionProperties]="true"
   (onObjectLoaded)="onObjectLoaded($event)"
   (polygonSelectionChange)="selectedPolygons = $event"
+  (handlesPreview)="onHandlesPreview($event)"
   (linkedFilesChange)="preview.load(false)">
   <app-eagl-polygon-properties
     editorSelection

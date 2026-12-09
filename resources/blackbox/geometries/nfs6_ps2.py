@@ -705,3 +705,72 @@ class Nfs6Ps2CollisionVolumes(ChunkBlock):
             ],
             'For each polyhedron: the polyhedron, its vertices, edges, faces and Voronoi planes',
         )
+
+
+class Nfs6Ps2PositionMarker(DeclarativeCompoundBlock):
+    block_description = 'A named position on a car model (ePositionMarker, 32 bytes, used in place)'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        list_node = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {
+                'description': 'Written by the game: next and previous of the markers list (0x330d70, '
+                'LoaderPositionMarkers SLUS_203.62 0x1a7e90); 11 and 11 in every file'
+            },
+        )
+        name_hash = (
+            IntegerBlock(length=4),
+            {
+                'description': 'What the marker is, a name hash (`bin_hash` of the name where it is known: '
+                '"HEADLIGHT_LEFT", "BRAKELIGHT_LEFT", "EXHAUST", "ENGINE"...). CarRenderInfo::CreateCarLightFlares '
+                '0x120360 makes a light flare of the markers 0xacec665c / 0x4ae7f96f (left / right headlight), '
+                '0x7efcf06f / 0x5f09c5e2 / 0x34970013 (left / right / centre brake light), 0xbea9aee6 / 0x944e5339 '
+                '(left / right reverse light), 0x1e4150b4 / 0xe662c161 / 0xb4348dba (red / blue / white siren '
+                'light), "HEADLIGHT_LEFT" / "HEADLIGHT_RIGHT" (the headlights flashing with the siren)'
+            },
+        )
+        owner_hash = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Name hash of the model ("911TURBO"): the car finds its markers by it '
+                '(eFindPositionMarker 0x1a7f78)'
+            },
+        )
+        position = (
+            Point3D(child=DecimalBlock(length=4)),
+            {
+                'description': 'Position in the axes of the meshes (X forward, Y left, Z up). A light flare is drawn '
+                'at it minus the translation of the body mesh "<model>_A" (the last row of its header transform, '
+                "CarRenderInfo +0x30, 0x11e860): MCLAREN's is (0.151, -0.003, -0.488), the others' nearly 0"
+            },
+        )
+        kind = (
+            IntegerBlock(length=1),
+            {
+                'description': 'The flare type of a light marker (0 headlight, 1 brake light, 2 reverse light, 4..6 '
+                'siren red, blue, white), 0 for the other markers. Not read by CreateCarLightFlares (it goes by the '
+                'name hash)'
+            },
+        )
+        direction = (
+            IntegerBlock(length=1),
+            {
+                'description': 'The direction the light shines to, index into the table 0x2e01f8: 0 forward (+X), '
+                '1 backward, 2 left (+Y), 3 right, 4 forward, 5 left. The flare is the brightest seen from there '
+                '(eRenderLightFlare 0x1164f0)'
+            },
+        )
+        unused = (IntegerBlock(length=2), {'description': '0 in every file'})
+
+
+class Nfs6Ps2PositionMarkers(ChunkBlock):
+    block_description = (
+        'Position markers of a car model, the first chunk of its GEOMETRY (LoaderPositionMarkers SLUS_203.62 '
+        '0x1a7e90): the lights (the flares, CarRenderInfo::CreateCarLightFlares 0x120360), the exhausts, the engine...'
+    )
+
+    CHUNK_ID = 0x00034013
+    ALIGNMENT = 0x10
+
+    class Fields(ChunkBlock.Fields):
+        markers = (records_to_chunk_end(Nfs6Ps2PositionMarker(), 32), {'description': 'Markers'})

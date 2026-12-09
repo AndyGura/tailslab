@@ -28,6 +28,7 @@
     [customSelectionProperties]="true"
     (onObjectLoaded)="onObjectLoaded($event)"
     (polygonSelectionChange)="selectedPolygons = $event"
+    (handlesPreview)="onHandlesPreview($event)"
     (linkedFilesChange)="preview.load(false)">
     <app-crp-polygon-properties
       editorSelection

@@ -131,7 +131,7 @@ class ResourceAPI:
         Returns:
             The handles, positions in export space
         """
-        (_, res_block, read_data), _ = require_resource(resource_id)
+        _, res_block, read_data = self._spatial_edit_resource(resource_id, kind)
         return self.render_data(res_block.spatial_handles(read_data, kind, chunks))
 
     def spatial_move(self, resource_id: str, kind: str, moves: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -145,13 +145,24 @@ class ResourceAPI:
         Returns:
             {'handles': the handles as stored, in the order of `moves`, 'changed': whether any value changed}
         """
-        (_, res_block, read_data), _ = require_resource(resource_id)
+        resource_id, res_block, read_data = self._spatial_edit_resource(resource_id, kind)
         changes, handles = apply_spatial_moves(resource_id, res_block, read_data, kind, moves)
         print(
             f'✏️ {kind} move of {", ".join(m["id"] for m in moves[:8])}{"..." if len(moves) > 8 else ""}: {len(changes)} values'
         )
         self._append_bundle(changes)
         return self.render_data({'handles': handles, 'changed': bool(changes)})
+
+    @staticmethod
+    def _spatial_edit_resource(resource_id: str, kind: str):
+        """(id, block, data) of the resource whose block gives the handles of `kind` of the resource `resource_id`: its
+        own, or another resource of its file (`SpatialEditable.spatial_edit_resource`: an NFS6 car's dummies are the
+        bones of its skeleton.o)"""
+        (_, res_block, read_data), _ = require_resource(resource_id)
+        edited_id = res_block.spatial_edit_resource(resource_id, kind)
+        if edited_id != resource_id:
+            (_, res_block, read_data), _ = require_resource(edited_id)
+        return edited_id, res_block, read_data
 
     def mesh_normals(self, resource_id: str, normals: List[Dict[str, Any]]) -> Dict[str, Any]:
         """

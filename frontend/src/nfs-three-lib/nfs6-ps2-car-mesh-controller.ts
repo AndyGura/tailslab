@@ -1,12 +1,15 @@
 import {
   AdditiveBlending,
+  BufferAttribute,
   BufferGeometry,
+  DoubleSide,
   Material,
   Matrix3,
   Mesh,
   MeshBasicMaterial,
   NormalBlending,
   Object3D,
+  PerspectiveCamera,
   RepeatWrapping,
   Scene,
   SRGBColorSpace,
@@ -55,6 +58,215 @@ export type Nfs6Ps2CarInfo = {
   meshes?: { [name: string]: { lighting_material: string | null; vu_flags: number } };
   // the 4 VU1 vectors (16 floats) of every lighting material, front end and race sets
   lighting_materials?: { [name: string]: { frontend: number[]; race: number[] } };
+  // the light flares at the model's position markers, their texture (GLOBALB's HEADLIGHTFLAREINNER)
+  flares?: Nfs6Ps2CarFlare[];
+  flare_texture?: string | null;
+};
+
+/** The light a flare shows ("light" of car.json "flares", by its position marker's name hash) */
+export type Nfs6Ps2FlareLight =
+  | 'headlight_left'
+  | 'headlight_right'
+  | 'brakelight_left'
+  | 'brakelight_right'
+  | 'brakelight_centre'
+  | 'reverse_left'
+  | 'reverse_right'
+  | 'siren_red'
+  | 'siren_blue'
+  | 'siren_white'
+  | 'siren_headlight_left'
+  | 'siren_headlight_right';
+
+/**
+ * A light flare (CarRenderInfo::CreateCarLightFlares SLUS_203.62 0x120360): its position marker (the index of the
+ * model's markers, the id of its dummy), light, flare type (NFS6_PS2_FLARE_TYPES), position and the direction it is the
+ * brightest seen from (X right, Y forward, Z up)
+ */
+export type Nfs6Ps2CarFlare = {
+  marker?: number;
+  light: Nfs6Ps2FlareLight;
+  type: number;
+  position: [number, number, number];
+  direction: [number, number, number];
+};
+
+/**
+ * eLightFlareParams (SLUS_203.62 0x2d6080.., 15 floats; RenderSingleFlare 0x116118): the size (PS2 screen pixels) and
+ * colour (RGBA 0..255, alpha 128 = 1) at the strengths 0 and 1, the power of the view angle's cosine, how far it is
+ * drawn towards the camera (m), the bounds of the metres per pixel it is scaled by, its texture (always 0:
+ * HEADLIGHTFLAREINNER, eLightUpdateTextures 0x116488)
+ */
+export type Nfs6Ps2FlareParams = {
+  size: [number, number];
+  color: [[number, number, number, number], [number, number, number, number]];
+  power: number;
+  offset: number;
+  scale: [number, number];
+};
+
+const FLARE_HEADLIGHT_GLOW: Nfs6Ps2FlareParams = {
+  size: [0, 64],
+  color: [
+    [0, 0, 0, 0],
+    [100, 120, 170, 80],
+  ],
+  power: 1.45,
+  offset: 0.8,
+  scale: [0.01, 0.015],
+};
+const FLARE_HEADLIGHT_CORE: Nfs6Ps2FlareParams = {
+  size: [28, 28],
+  color: [
+    [0, 0, 0, 0],
+    [100, 120, 140, 20],
+  ],
+  power: 3,
+  offset: 0.8,
+  scale: [0.01, 0.015],
+};
+const flareParams = (
+  size: [number, number],
+  color0: [number, number, number, number],
+  color1: [number, number, number, number],
+  offset: number,
+  scale: [number, number],
+  power = 1,
+): Nfs6Ps2FlareParams => ({ size, color: [color0, color1], power, offset, scale });
+
+/** The flare types (the table 0x2d62d8: the params of the two layers drawn, the second one of the headlights only) */
+export const NFS6_PS2_FLARE_TYPES: Nfs6Ps2FlareParams[][] = [
+  [FLARE_HEADLIGHT_GLOW, FLARE_HEADLIGHT_CORE],
+  [flareParams([20, 30], [0, 0, 0, 0], [128, 0, 0, 80], 0.2, [0.01, 0.02])],
+  [flareParams([20, 20], [0, 0, 0, 0], [255, 255, 255, 128], 0.2, [0.005, 0.01], 1.2)],
+  [flareParams([20, 20], [0, 0, 0, 0], [128, 128, 128, 128], 0.2, [0.005, 0.01])],
+  [flareParams([30, 40], [128, 64, 64, 48], [128, 64, 64, 128], 1, [0.01, 0.02])],
+  [flareParams([30, 40], [64, 64, 128, 48], [64, 64, 128, 128], 1, [0.01, 0.02])],
+  [flareParams([30, 40], [128, 128, 128, 32], [128, 128, 128, 128], 1, [0.01, 0.02])],
+  [FLARE_HEADLIGHT_GLOW, FLARE_HEADLIGHT_CORE],
+  [FLARE_HEADLIGHT_GLOW, FLARE_HEADLIGHT_CORE],
+];
+
+/** The PS2 screen's width in pixels (0x32f6dc): a view's pixels per metre at 1 m are its half / tan(fov / 2), CalculateH 0x104448 */
+export const NFS6_PS2_SCREEN_WIDTH = 512;
+
+/**
+ * The siren lights by the frame counter (CarModel_Draw 0x120ef8, 60 frames a second): in a pursuit (car +0x808 = 1)
+ * a 16-step pattern of 2 frames a step, the player's police car switched on with the horn button (2) an 8-step pattern
+ * of 1 frame; the headlights flashing in turn with either (the left one in the first 8 frames of 16)
+ */
+export const NFS6_PS2_SIREN_PATTERNS: { [mode: number]: { [light: string]: number[] } } = {
+  1: {
+    siren_red: [1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0],
+    siren_blue: [0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1],
+    siren_white: [0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0],
+  },
+  2: {
+    siren_red: [1, 1, 1, 1, 0, 0, 0, 0],
+    siren_blue: [0, 0, 1, 1, 1, 1, 0, 0],
+    siren_white: [1, 1, 1, 1, 0, 0, 0, 0],
+  },
+};
+const NFS6_PS2_WIG_WAG = [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+
+/**
+ * The texture slots of the lights (the export's materials, Nfs6Ps2CarSerializer) and the light of car.json "lights"
+ * whose textures they take: each side switched apart (UpdateLightStateTextures 0x120130)
+ */
+export const NFS6_PS2_LIGHT_SLOTS: { [material: string]: string } = {
+  headlight_left: 'headlight',
+  headlight_right: 'headlight',
+  brakelight_left: 'brakelight',
+  brakelight_right: 'brakelight',
+};
+
+/** The state of the car's lights that CarModel_Draw (0x120ef8) draws the flares by */
+export type Nfs6Ps2CarLights = {
+  // the headlights switched on (car +0x834; a traffic car's are on without it, the flag flashes them off)
+  headlights: boolean;
+  // a race at night (the track's time of day 2..4, DAT_00330330 +0x44): the headlights at 0.75 of their strength but
+  // a traffic car's
+  night: boolean;
+  // a traffic car (driver type 3): its tail lights at 0.7 of the brake lights' strength
+  traffic: boolean;
+  braking: boolean;
+  reversing: boolean;
+  // the siren: 0 off, 1 in a pursuit, 2 the player's police car (NFS6_PS2_SIREN_PATTERNS)
+  siren: number;
+};
+
+/**
+ * The strength (0..1) a flare's light is drawn at (CarModel_Draw 0x120ef8; broken lights not done): the headlights
+ * 0.75 at night (not a traffic car) + 1 switched on, the brake lights 0.7 for a traffic car + 1 braking (the brake
+ * x 16 past 0.05), the reverse lights in reverse gear, the siren lights and flashing headlights by the frame counter
+ * `frame` with the siren on (NFS6_PS2_SIREN_PATTERNS); at most 1
+ */
+export const nfs6Ps2FlareStrength = (light: Nfs6Ps2FlareLight, lights: Nfs6Ps2CarLights, frame: number): number => {
+  let strength = 0;
+  if (light === 'headlight_left' || light === 'headlight_right') {
+    strength = (lights.night && !lights.traffic ? 0.75 : 0) + (lights.headlights ? 1 : 0);
+  } else if (light.startsWith('brakelight_')) {
+    strength = (lights.traffic ? 0.7 : 0) + (lights.braking ? 1 : 0);
+  } else if (light.startsWith('reverse_')) {
+    strength = lights.reversing ? 1 : 0;
+  } else if (lights.siren) {
+    if (light === 'siren_headlight_left' || light === 'siren_headlight_right') {
+      strength = (NFS6_PS2_WIG_WAG[frame & 15] !== 0) === (light === 'siren_headlight_left') ? 1 : 0;
+    } else {
+      const pattern = NFS6_PS2_SIREN_PATTERNS[lights.siren === 2 ? 2 : 1][light];
+      strength = pattern?.[(lights.siren === 2 ? frame : frame >> 1) & (pattern.length - 1)] ? 1 : 0;
+    }
+  }
+  return Math.min(strength, 1);
+};
+
+/**
+ * Which light slots (NFS6_PS2_LIGHT_SLOTS) show their "on" texture (UpdateLightStateTextures 0x120130, the frame counter
+ * `frame`): both headlights switched on or at night (a traffic car's too), else with the siren the left one in the
+ * first 8 frames of 16 and the right one in the others (table 0x2e01e8, as the flashing flares); both brake lights
+ * while braking
+ */
+export const nfs6Ps2LightSlotsOn = (lights: Nfs6Ps2CarLights, frame: number): { [material: string]: boolean } => {
+  const head = lights.headlights || lights.night;
+  const left = NFS6_PS2_WIG_WAG[frame & 15] !== 0;
+  return {
+    headlight_left: head || (lights.siren !== 0 && left),
+    headlight_right: head || (lights.siren !== 0 && !left),
+    brakelight_left: lights.braking,
+    brakelight_right: lights.braking,
+  };
+};
+
+/**
+ * x to the power p as RenderSingleFlare computes it (0x116118): nfs6Ps2Pow with the bias float(bits(1.0)) - p x
+ * float(bits(1.0)), x at least 0.01 (0x32d95c), float32 math
+ */
+export const nfs6Ps2FlarePow = (x: number, p: number): number => {
+  const one = 1065353216;
+  p = Math.fround(p);
+  return nfs6Ps2Pow(Math.max(Math.fround(x), Math.fround(0.01)), p, Math.fround(one - Math.fround(p * one)));
+};
+
+/**
+ * A flare layer drawn at a strength, seen at `cosine` (of the direction to the camera and the flare's direction), at
+ * `depth` (m along the view) with `pixelsPerMetre` (at 1 m, CalculateH): the half size of its quad (m, 0: not drawn)
+ * and its colour (RGBA bytes, alpha 128 = 1), RenderSingleFlare 0x116118
+ */
+export const nfs6Ps2FlareLayer = (
+  params: Nfs6Ps2FlareParams,
+  strength: number,
+  cosine: number,
+  depth: number,
+  pixelsPerMetre: number,
+): { half: number; color: [number, number, number, number] } => {
+  const t = Math.fround(nfs6Ps2FlarePow(cosine, params.power) * strength);
+  const size = params.size[0] + (params.size[1] - params.size[0]) * t;
+  const scale = Math.min(Math.max(depth / pixelsPerMetre, params.scale[0]), params.scale[1]);
+  const [c0, c1] = params.color;
+  return {
+    half: size > 0 ? size * scale : 0,
+    color: c0.map((c, i) => Math.trunc(c + (c1[i] - c) * t) & 0xff) as [number, number, number, number],
+  };
 };
 
 /**
@@ -445,7 +657,8 @@ export type Nfs6Ps2CarMeshOptions = {
  * (`baseUrl`, with trailing slash). Draws the car as the game (ps2ShadingInShader: the VU1 lighting of the front end
  * showroom, NFS6_PS2_FRONTEND_LIGHTING, the environment map pass, GS texture and blend math; every object with a
  * car.json "meshes" entry gets a material of its own), switches paints (materials "skin" and "skin_b", and the
- * lighting material "CARSKIN"), head and brake lights (materials "headlight", "brakelight": their "on" textures), spins
+ * lighting material "CARSKIN"), the lights (setLights: the materials of the light slots get their "on" textures,
+ * the light flares of car.json "flares" are drawn as the game does, setupFlares), spins
  * and steers the wheels (tyres and blur discs spin, brakes steer only), shows the animated textures' frames by the
  * time (car.json "textures" `animation`: the props' neon barriers and bulbs). An export without "meshes" (older) shows
  * its vertex colours. Depends only on three.js, so it can be reused outside the GUI
@@ -530,24 +743,73 @@ export class Nfs6Ps2CarMeshController {
     return this.shaded.length > 0;
   }
 
-  private _headlightsOn = false;
+  private readonly _lights: Nfs6Ps2CarLights = {
+    headlights: false,
+    night: false,
+    traffic: false,
+    braking: false,
+    reversing: false,
+    siren: 0,
+  };
+
+  /** The state of the car's lights (a copy) */
+  get lights(): Nfs6Ps2CarLights {
+    return { ...this._lights };
+  }
+
+  /**
+   * Changes the state of the car's lights: the flares (nfs6Ps2FlareStrength) and the light textures as
+   * CarRenderInfo 0x120130 switches them (nfs6Ps2LightSlotsOn; the siren's flashing headlights by the frame, as their
+   * meshes are drawn)
+   */
+  setLights(lights: Partial<Nfs6Ps2CarLights>) {
+    Object.assign(this._lights, lights);
+    this.updateLightSlots();
+    for (const flare of this.flares) {
+      flare.mesh.visible = this.mayShow(flare.flare);
+    }
+  }
+
+  // the frame counter of the lights: 60 a second since the controller was made
+  private get frame(): number {
+    return Math.floor(((performance.now() - this.start) * 60) / 1000);
+  }
+
+  // whether each light slot shows its "on" texture
+  private readonly slotsOn = new Map<string, boolean>();
+
+  private updateLightSlots() {
+    for (const [material, on] of Object.entries(nfs6Ps2LightSlotsOn(this._lights, this.frame))) {
+      if (this.slotsOn.get(material) !== on) {
+        this.slotsOn.set(material, on);
+        const states = this.info.lights[NFS6_PS2_LIGHT_SLOTS[material]];
+        const url = on ? states?.on : states?.off;
+        if (url) {
+          this.setMap(material, url);
+        }
+      }
+    }
+  }
+
   get headlightsOn(): boolean {
-    return this._headlightsOn;
+    return this._lights.headlights;
   }
 
   set headlightsOn(value: boolean) {
-    this._headlightsOn = value;
-    this.setLight('headlight', value);
+    this.setLights({ headlights: value });
   }
 
-  private _brakeLightsOn = false;
   get brakeLightsOn(): boolean {
-    return this._brakeLightsOn;
+    return this._lights.braking;
   }
 
   set brakeLightsOn(value: boolean) {
-    this._brakeLightsOn = value;
-    this.setLight('brakelight', value);
+    this.setLights({ braking: value });
+  }
+
+  /** The lights of the car's flares (none without "flares" in car.json) */
+  get flareLights(): Nfs6Ps2FlareLight[] {
+    return [...new Set(this.flares.map(x => x.flare.light))];
   }
 
   private _speed = 0;
@@ -591,7 +853,9 @@ export class Nfs6Ps2CarMeshController {
   }
 
   get hasLights(): boolean {
-    return Object.keys(this.info.lights).some(x => !!this.materials[x]);
+    return Object.entries(NFS6_PS2_LIGHT_SLOTS).some(
+      ([slot, light]) => !!this.info.lights[light] && !!this.materials[slot],
+    );
   }
 
   private get wheelRadius(): number {
@@ -606,6 +870,7 @@ export class Nfs6Ps2CarMeshController {
     options: Nfs6Ps2CarMeshOptions = {},
   ) {
     this.lighting = NFS6_PS2_FRONTEND_LIGHTING;
+    const lightSlotMeshes: Mesh[] = [];
     mesh.traverse(o => {
       if (!(o instanceof Mesh)) {
         return;
@@ -626,6 +891,9 @@ export class Nfs6Ps2CarMeshController {
           list.push(material);
           this.originalMaps.set(material, (material as MeshBasicMaterial).map || null);
         }
+        if (NFS6_PS2_LIGHT_SLOTS[material.name] && !lightSlotMeshes.includes(o)) {
+          lightSlotMeshes.push(o);
+        }
       }
       const match = WHEEL_PART_REGEX.exec(o.name);
       const wheel = match && info.wheels.find(w => w.name === match[2]);
@@ -641,6 +909,137 @@ export class Nfs6Ps2CarMeshController {
       this._skin = this.skins[0].name;
     }
     this.updateMaterials();
+    this.setupFlares(mesh);
+    // the siren flashes the headlights' textures by the frame
+    for (const o of lightSlotMeshes) {
+      const previous = o.onBeforeRender;
+      o.onBeforeRender = (...args) => {
+        previous.apply(o, args);
+        if (this._lights.siren) {
+          this.updateLightSlots();
+        }
+      };
+    }
+  }
+
+  // the layers of the light flares (setupFlares), at their positions
+  private readonly flares: { flare: Nfs6Ps2CarFlare; layer: number; mesh: Mesh; position: Vector3 }[] = [];
+  private flareGeometry: BufferGeometry | null = null;
+
+  /**
+   * A mesh per layer of each flare (eRenderLightFlare 0x1164f0, RenderSingleFlare 0x116118): drawn when its position
+   * is in the view (the VU clip test), at the strength of its light (nfs6Ps2FlareStrength) and the view angle (the
+   * cosine of the direction to the camera and its direction, either side for the red and blue siren lights), a square
+   * facing the camera (its right and up axes) of nfs6Ps2FlareLayer's size and colour, moved the layer's offset towards
+   * the camera; the texture times the colour, added (the texture's GS ALPHA 0x48), no depth writes
+   */
+  private setupFlares(root: Object3D) {
+    if (!this.info.flares?.length) {
+      return;
+    }
+    const geometry = new BufferGeometry();
+    geometry.setAttribute(
+      'position',
+      new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3),
+    );
+    geometry.setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
+    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    this.flareGeometry = geometry;
+    const settings = this.info.textures?.['HEADLIGHTFLAREINNER'];
+    const texture = this.info.flare_texture ? this.texture(this.info.flare_texture) : null;
+    const camera = new Vector3();
+    const toCamera = new Vector3();
+    const direction = new Vector3();
+    const clip = new Vector4();
+    const right = new Vector3();
+    const up = new Vector3();
+    for (const flare of this.info.flares) {
+      NFS6_PS2_FLARE_TYPES[flare.type]?.forEach((params, layer) => {
+        const material = new MeshBasicMaterial({
+          transparent: true,
+          blending: (settings?.alpha_blend ?? 0x48) === 0x44 ? NormalBlending : AdditiveBlending,
+          depthWrite: false,
+          side: DoubleSide,
+          toneMapped: false,
+        });
+        // the GS colours as they are: the texel x colour (clamped) is the output
+        material.onBeforeCompile = shader => {
+          shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <opaque_fragment>',
+            `#include <opaque_fragment>
+            gl_FragColor.rgb = sRGBTransferEOTF( vec4( clamp( gl_FragColor.rgb, 0.0, 1.0 ), 1.0 ) ).rgb;`,
+          );
+        };
+        material.customProgramCacheKey = () => 'nfs6-ps2-flare';
+        texture?.then(map => {
+          material.map = map;
+          material.needsUpdate = true;
+        });
+        const mesh = new Mesh(geometry, material);
+        mesh.name = `flare_${flare.light}_${layer}`;
+        mesh.matrixAutoUpdate = false;
+        mesh.frustumCulled = false;
+        mesh.renderOrder = 3;
+        mesh.visible = false;
+        const position = new Vector3(...flare.position);
+        const twoSided = flare.type === 4 || flare.type === 5;
+        mesh.onBeforeRender = (renderer, scene, view) => {
+          const frame = this.frame;
+          const strength = nfs6Ps2FlareStrength(flare.light, this._lights, frame);
+          root.updateWorldMatrix(true, false);
+          const p = position.clone().applyMatrix4(root.matrixWorld);
+          clip.set(p.x, p.y, p.z, 1).applyMatrix4(view.matrixWorldInverse).applyMatrix4(view.projectionMatrix);
+          const inView = Math.abs(clip.x) <= clip.w && Math.abs(clip.y) <= clip.w && Math.abs(clip.z) <= clip.w;
+          camera.setFromMatrixPosition(view.matrixWorld);
+          toCamera.subVectors(camera, p).normalize();
+          direction.set(...flare.direction).transformDirection(root.matrixWorld);
+          const cosine = twoSided ? Math.abs(toCamera.dot(direction)) : toCamera.dot(direction);
+          const depth = -p.clone().applyMatrix4(view.matrixWorldInverse).z;
+          const tanHalf = view instanceof PerspectiveCamera ? Math.tan((view.fov * Math.PI) / 360) * view.aspect : 1;
+          const { half, color } = nfs6Ps2FlareLayer(
+            params,
+            strength,
+            cosine,
+            depth,
+            NFS6_PS2_SCREEN_WIDTH / 2 / tanHalf,
+          );
+          material.opacity = inView && strength > 0 && half > 0 ? color[3] / 128 : 0;
+          material.color.setRGB(color[0] / 128, color[1] / 128, color[2] / 128);
+          right.setFromMatrixColumn(view.matrixWorld, 0).normalize().multiplyScalar(half);
+          up.setFromMatrixColumn(view.matrixWorld, 1).normalize().multiplyScalar(half);
+          mesh.matrixWorld.makeBasis(right, up, toCamera).setPosition(p.addScaledVector(toCamera, params.offset));
+        };
+        root.add(mesh);
+        this.flares.push({ flare, layer, mesh, position });
+      });
+    }
+  }
+
+  /**
+   * A dummy (a position marker, by its index: "marker" of the flares) shown at `position` (the model's axes) while the
+   * model editor drags it: its flare follows
+   */
+  moveDummy(marker: number, position: [number, number, number]) {
+    for (const x of this.flares) {
+      if (x.flare.marker === marker) {
+        x.position.set(...position);
+      }
+    }
+  }
+
+  /** Whether a flare's light may be drawn in the state of the lights (its pattern and the view angle aside) */
+  private mayShow(flare: Nfs6Ps2CarFlare): boolean {
+    const l = this._lights;
+    if (flare.light.startsWith('headlight_')) {
+      return l.headlights || (l.night && !l.traffic);
+    }
+    if (flare.light.startsWith('brakelight_')) {
+      return l.braking || l.traffic;
+    }
+    if (flare.light.startsWith('reverse_')) {
+      return l.reversing;
+    }
+    return l.siren !== 0;
   }
 
   /** A material of its own for `mesh`, drawn with the game's shading (ps2ShadingInShader) */
@@ -730,33 +1129,41 @@ export class Nfs6Ps2CarMeshController {
     return (this.textures[url] ||= this.textureLoader.loadAsync(this.baseUrl + url));
   }
 
+  // the map each material is to show (setMap), the copies of textures with the settings of the maps they replace
+  private readonly wantedMaps = new Map<Material, string>();
+  private readonly mapCopies = new Map<string, Promise<Texture>>();
+
   private setMap(materialName: string, url: string | null) {
     for (const material of this.materials[materialName] || []) {
       const original = this.originalMaps.get(material);
-      if (!url || !original) {
+      if (!url || !original || this.wantedMaps.get(material) === url) {
         continue;
       }
-      this.texture(url).then(loaded => {
-        const texture = loaded.clone();
-        texture.flipY = original.flipY;
-        texture.wrapS = original.wrapS;
-        texture.wrapT = original.wrapT;
-        texture.colorSpace = original.colorSpace;
-        texture.anisotropy = original.anisotropy;
-        texture.magFilter = original.magFilter;
-        texture.minFilter = original.minFilter;
-        texture.needsUpdate = true;
-        (material as MeshBasicMaterial).map = texture;
-        material.needsUpdate = true;
+      this.wantedMaps.set(material, url);
+      const key = `${original.uuid}\n${url}`;
+      let copy = this.mapCopies.get(key);
+      if (!copy) {
+        copy = this.texture(url).then(loaded => {
+          const texture = loaded.clone();
+          texture.flipY = original.flipY;
+          texture.wrapS = original.wrapS;
+          texture.wrapT = original.wrapT;
+          texture.colorSpace = original.colorSpace;
+          texture.anisotropy = original.anisotropy;
+          texture.magFilter = original.magFilter;
+          texture.minFilter = original.minFilter;
+          texture.needsUpdate = true;
+          return texture;
+        });
+        this.mapCopies.set(key, copy);
+      }
+      copy.then(texture => {
+        const m = material as MeshBasicMaterial;
+        if (this.wantedMaps.get(material) === url && m.map !== texture) {
+          m.map = texture;
+          m.needsUpdate = true;
+        }
       });
-    }
-  }
-
-  private setLight(light: string, on: boolean) {
-    const states = this.info.lights[light];
-    const url = on ? states?.on : states?.off;
-    if (url) {
-      this.setMap(light, url);
     }
   }
 
@@ -770,6 +1177,14 @@ export class Nfs6Ps2CarMeshController {
     if (this.animationTimer) {
       clearInterval(this.animationTimer);
       this.animationTimer = null;
+    }
+    for (const { mesh } of this.flares) {
+      mesh.removeFromParent();
+      (mesh.material as Material).dispose();
+    }
+    this.flareGeometry?.dispose();
+    for (const copy of this.mapCopies.values()) {
+      copy.then(texture => texture.dispose());
     }
   }
 }

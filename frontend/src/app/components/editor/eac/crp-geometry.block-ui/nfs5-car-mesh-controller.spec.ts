@@ -662,6 +662,23 @@ describe('Nfs5CarMeshController', () => {
     expect(visible().length).toBe(4);
     const glow = root.getObjectByName('GlareHeadLight_a8__glare') as Mesh;
     expect((glow.material as MeshBasicMaterial).color.getHex()).toBe(0xfff2a8);
+    // a dragged glare (the dummies: "<article>/<glare>", the model's axes x, z, y of the CRP's) and its mirrored copy
+    const centres = () =>
+      ['GlareHeadLight_a8__glare', 'GlareHeadLight_a8__glare_mirrored'].map(name =>
+        (controller as any).glares
+          .find((g: any) => g.sprites[0].mesh.name === name)
+          .uniforms.nfs5GlareCentre.value.toArray()
+          .map((x: number) => +x.toFixed(4)),
+      );
+    expect(centres()).toEqual([
+      [0.6, -1.6, 0.6],
+      [-0.6, -1.6, 0.6],
+    ]);
+    controller.moveDummy('8/0', [0.7, -1.7, 0.5]);
+    expect(centres()).toEqual([
+      [0.7, -1.7, 0.5],
+      [-0.7, -1.7, 0.5],
+    ]);
     // the light 9 of the chrome glints is off in a race
     expect(visible().some(x => x.startsWith('GlareWheel'))).toBeFalse();
     controller.setAllLightsOn();

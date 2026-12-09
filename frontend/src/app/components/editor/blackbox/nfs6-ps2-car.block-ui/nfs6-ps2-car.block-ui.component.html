@@ -5,11 +5,12 @@
   [resourceData]="resourceData"
   [hideBlockActions]="hideBlockActions"
   [disabled]="disabled"
-  [paths]="previewPaths$ | async"
+  [paths]="preview.paths$ | async"
   [viewFilters]="previewViewFilters"
   [customControls]="customControls"
   (onObjectLoaded)="onObjectLoaded($event)"
-  (linkedFilesChange)="loadPreview()"></app-model-editor>
+  (handlesPreview)="onHandlesPreview($event)"
+  (linkedFilesChange)="preview.load(false)"></app-model-editor>
 <app-compound-block-ui
   [resourceId]="resourceId"
   [resourceName]="resourceName"

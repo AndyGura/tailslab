@@ -131,7 +131,10 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   `CrpPolygonPropertiesComponent` (`crp-polygon-properties/`): the article and level, the material of the triangle
   parts of the selection (a `pr` part has one: every triangle of it takes a new one; options named by
   `nfs5MaterialTextures` of the export's extra JSON, material index -> texture), the texture coordinates of one
-  triangle in texels (V from the top). The track viewer gets the schema without the edit kinds.
+  triangle in texels (V from the top). Dummies (the edit kind `dummy`): the light glares (effect parts of type 5, the
+  export's `glares`) through their article's `rt` of level 1 (none: as stored), ids `<article>/<glare of the
+  article>`, a mirrored glare's copy following; the sprites follow a drag (`Nfs5CarMeshController.moveDummy`). The
+  track viewer gets the schema without the edit kinds.
 - In the CRP, the track parts `DmiS` / `TmiS` (road spline slices and sections; a slice's lanes, lane bits and widths
   as the AI reads them), `esaB` (`CrpBasePart`: flags, bounds, object tag, levels of detail) and `fd` (colours of the
   triangle corners, by the `fd` rows of the `pr` parts, `idx` = the rows' `level_index`) are parsed. The track export
