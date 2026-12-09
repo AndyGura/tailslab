@@ -15,7 +15,14 @@ from resources.blackbox.bitmaps.nfsu import NfsuTexturePack
 from resources.blackbox.bitmaps.texture_anims import TextureAnimPack
 from library.lazy import unloaded_slot
 from resources.blackbox.geometries.nfsu import NfsuSolidPack
-from resources.blackbox.nfsu_cars import NfsuCarPartDatabase, NfsuCarTypeInfos, NfsuLightMaterial
+from resources.blackbox.nfsu_cars import (
+    Nfsu2CarPartDatabase,
+    Nfsu2CarSlotGroups,
+    Nfsu2CarTypeInfos,
+    NfsuCarPartDatabase,
+    NfsuCarTypeInfos,
+    NfsuLightMaterial,
+)
 from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2TrackPathHeader, Nfs6Ps2TrackPathPoints
 from resources.blackbox.maps.scenery import SceneryTreeNodes
 from resources.blackbox.maps.nfsu2 import Nfsu2Roads
@@ -1273,7 +1280,10 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     NfsmwRoadNetwork(),
     NfsuLightMaterial(),
     NfsuCarTypeInfos(),
+    Nfsu2CarTypeInfos(),
+    Nfsu2CarSlotGroups(),
     NfsuCarPartDatabase(),
+    Nfsu2CarPartDatabase(),
 ]
 
 

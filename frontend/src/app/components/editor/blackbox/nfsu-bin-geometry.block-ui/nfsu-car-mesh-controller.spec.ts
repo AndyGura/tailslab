@@ -1,5 +1,7 @@
 import { BoxGeometry, Group, Matrix4, Mesh, MeshBasicMaterial, Texture, Vector3 } from 'three';
 import {
+  nfsu2BrakeMatrix,
+  nfsu2WheelMatrix,
   NfsuCarInfo,
   NfsuCarMeshController,
   nfsuExhaustMatrix,
@@ -245,5 +247,131 @@ describe('NfsuCarMeshController', () => {
     // seen from the side: nothing; near: the smallest metres per pixel
     expect(nfsuFlareLayer(glow, 1, -0.5, 0.5).color[3]).toBe(0);
     expect(nfsuFlareLayer(glow, 0.7, 1, 0.001).size).toBeCloseTo(27 * 0.01 * 1.5, 6);
+  });
+
+  it("places NFSU2's wheels with their outer face on the outer edge (speed2.exe 0x620ae0)", () => {
+    const y = (index: number, width: number, edge: number, meshY: number) =>
+      +new Vector3(0, meshY, 0).applyMatrix4(nfsu2WheelMatrix(WHEEL, index, width, edge)).y.toFixed(4);
+    // the stock wheel (0.184 wide): its outer face at the edge, inwards across its width; the right ones mirrored
+    expect([y(0, 0.184, 0.9, 0), y(0, 0.184, 0.9, 0.184)]).toEqual([0.9, 0.716]);
+    expect([y(1, 0.184, -0.9, 0), y(1, 0.184, -0.9, 0.184)]).toEqual([-0.9, -0.716]);
+    // an aftermarket rim scaled across to the car type's width
+    expect(y(3, 0.225, 0.95, 0.184)).toBe(0.725);
+    // rolling forward on either side
+    const top = (index: number, edge: number) =>
+      new Vector3(0, 0.092, 0.318).applyMatrix4(nfsu2WheelMatrix(WHEEL, index, 0.184, edge, 0.1)).x - WHEEL.position[0];
+    expect(top(0, 0.9)).toBeGreaterThan(0.03);
+    expect(top(1, -0.9)).toBeGreaterThan(0.03);
+  });
+
+  it("places NFSU2's brakes at the wheel mesh's brake depth, mirrored on the left", () => {
+    const left = nfsu2BrakeMatrix(WHEEL, 0, 0.184, 0.9, 0.097);
+    const right = nfsu2BrakeMatrix(WHEEL, 1, 0.184, -0.9, 0.097);
+    expect(+new Vector3(0, 0.05, 0).applyMatrix4(left).y.toFixed(4)).toBe(0.753);
+    expect(+new Vector3(0, 0.05, 0).applyMatrix4(right).y.toFixed(4)).toBe(-0.753);
+  });
+
+  it("draws NFSU2's flares (speed2.exe 0x615630, 0x490920)", () => {
+    expect(nfsuFlareIntensity('LEFT_BRAKELIGHT', false, 'nfsu2')).toBe(0.85);
+    expect(nfsuFlareIntensity('CENTRE_BRAKELIGHT', false, 'nfsu2')).toBe(0);
+    expect(nfsuFlareIntensity('CENTRE_BRAKELIGHT', true, 'nfsu2')).toBe(1);
+    const inner = {
+      texture: 'HEADLIGHTFLAREINNER',
+      size: [0, 64] as [number, number],
+      color: [100, 120, 170, 80] as [number, number, number, number],
+      exponent: 1.45,
+      clamp: [0.01, 0.048] as [number, number],
+      offset: 0.8,
+      span: 2,
+      alpha: 2,
+      bulb: true,
+    };
+    const { size, color } = nfsuFlareLayer(inner, 1, 1, 0.02, [100, 95, 75]);
+    // 64 pixels x 0.02 m, twice that wide; the bulb's colour, 2 x the alpha
+    expect(size).toBeCloseTo(2.56, 6);
+    expect(color.map(x => +x.toFixed(4))).toEqual([0.3922, 0.3725, 0.2941, +((2 * 80) / 255).toFixed(4)]);
+  });
+
+  it("draws NFSU2's parts as the game puts them together (speed2.exe 0x61bcd0, 0x620ae0)", () => {
+    const names = [
+      'T_KIT00_FRONT_BUMPER_A',
+      'T_KITW01_BODY_A',
+      'T_KIT00_DOOR_LEFT_A',
+      'T_KITW01_DOOR_LEFT_A',
+      'T_KIT00_ROOF_A',
+      'T_KIT00_FULLROOF_A',
+      'T_KIT00_HOOD_A',
+      'T_KIT00_ENGINE_A',
+    ];
+    const nfsu2Part = (name: string, level: number, meshes: (string | null)[], extra = {}) => ({
+      name,
+      part: name,
+      level,
+      index: 0,
+      meshes,
+      hides: [],
+      ...extra,
+    });
+    const nfsu2Info: NfsuCarInfo = {
+      ...info(),
+      game: 'nfsu2',
+      car: 'T',
+      full_roof: true,
+      objects: Object.fromEntries(names.map(name => [`${name}__T_SKIN1__DEFAULT`, object])),
+      markers: [],
+      light_textures: [],
+      slots: [
+        { slot: 'FRONT_BUMPER', stock: 0, offered: true, parts: [nfsu2Part('STOCK', 0, ['T_KIT00_FRONT_BUMPER_A'])] },
+        {
+          slot: 'WIDE_BODY',
+          stock: 0,
+          offered: true,
+          parts: [
+            nfsu2Part('NO WIDEBODY', 0, [], { sets: { DOOR_LEFT: 0 }, hides: ['WIDE_BODY'] }),
+            nfsu2Part('VAPOR', 4, ['T_KITW01_BODY_A'], { sets: { DOOR_LEFT: 1 }, hides: ['FRONT_BUMPER'] }),
+          ],
+        },
+        {
+          slot: 'ROOF',
+          stock: 0,
+          offered: true,
+          parts: [
+            nfsu2Part('NO ROOF SCOOP', 0, []),
+            nfsu2Part('JETSTREAM', 1, ['ROOF_STYLE02_A'], { file: 'ROOF/GEOMETRY.BIN' }),
+          ],
+        },
+        { slot: 'HOOD', stock: 0, offered: true, parts: [nfsu2Part('STOCK', 0, ['T_KIT00_HOOD_A'])] },
+        { slot: 'ENGINE', stock: 0, offered: true, parts: [nfsu2Part('STOCK', 0, ['T_KIT00_ENGINE_A'])] },
+        {
+          slot: 'DOOR_LEFT',
+          stock: 0,
+          offered: false,
+          parts: [nfsu2Part('KIT00', 0, ['T_KIT00_DOOR_LEFT_A']), nfsu2Part('KITW01', 1, ['T_KITW01_DOOR_LEFT_A'])],
+        },
+        {
+          slot: 'TOP',
+          stock: 0,
+          offered: false,
+          parts: [nfsu2Part('TOP', 0, ['T_KIT00_ROOF_A', null, null, null, 'T_KIT00_FULLROOF_A', null, null, null])],
+        },
+      ],
+    };
+    const root = new Group();
+    const meshes = new Map(names.map(name => [name, mesh(`${name}__T_SKIN1__DEFAULT`)]));
+    meshes.forEach(m => root.add(m));
+    const controller = new NfsuCarMeshController(root, nfsu2Info);
+    const shown = () => names.filter(name => meshes.get(name)!.visible);
+    expect(controller.slots.map(x => x.slot)).toEqual(['FRONT_BUMPER', 'WIDE_BODY', 'ROOF', 'HOOD', 'ENGINE']);
+    expect(shown()).toEqual(['T_KIT00_FRONT_BUMPER_A', 'T_KIT00_DOOR_LEFT_A', 'T_KIT00_ROOF_A', 'T_KIT00_HOOD_A']);
+    // the wide body kit: its doors, no bumpers; a roof scoop: the full roof, a shared part to load
+    controller.setPart('WIDE_BODY', 1);
+    controller.setPart('ROOF', 1);
+    expect(shown()).toEqual(['T_KITW01_BODY_A', 'T_KITW01_DOOR_LEFT_A', 'T_KIT00_FULLROOF_A', 'T_KIT00_HOOD_A']);
+    expect(controller.doorLine).toBe('wide_body');
+    expect(controller.sharedParts.map(x => x.name)).toEqual(['JETSTREAM']);
+    // the hood off: the engine
+    controller.hoodOpen = true;
+    expect(shown()).toEqual(['T_KITW01_BODY_A', 'T_KITW01_DOOR_LEFT_A', 'T_KIT00_FULLROOF_A', 'T_KIT00_ENGINE_A']);
+    controller.dispose();
   });
 });

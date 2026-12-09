@@ -1,6 +1,6 @@
 ---
 name: blackbox-formats
-description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground cars (`GEOMETRY.BIN` parts by slot, the car skin with paints and vinyls of `VINYLS.BIN`, light materials and the part database of `GLOBALB.BUN`, lights, markers), NFS Underground, NFS Underground 2 and NFS Most Wanted props and scenery objects (geometry packs of `INGAMEB.BUN`, `InGameCommon.bun`, `InGameA.bun` and the stream files `STREAML1R*.BUN` / `STREAML4R*.BUN` / `STREAML2RA.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
+description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground and NFS Underground 2 cars (`GEOMETRY.BIN` parts by slot, NFSU2's shared parts of `CARS/<group>/` and rims of `CARS/WHEELS/`, the car skin with paints and vinyls of `VINYLS.BIN`, light materials and the part database of `GLOBALB.BUN`, lights and flares, markers), NFS Underground, NFS Underground 2 and NFS Most Wanted props and scenery objects (geometry packs of `INGAMEB.BUN`, `InGameCommon.bun`, `InGameA.bun` and the stream files `STREAML1R*.BUN` / `STREAML4R*.BUN` / `STREAML2RA.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
 ---
 
 # Black Box games: NFSU, NFSU2, NFSMW roads, NFS Hot Pursuit 2 PlayStation 2
@@ -62,13 +62,14 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - Car data of GLOBALB (`resources/blackbox/nfsu_cars.py`, chunks of `NfsuChunkBundle`; nfs-web `decomp/nfsu`): light
   materials 0x135200 (`NfsuLightMaterial`, also NFSU2's: 160 bytes, version 3; the car effect's parameters by
   0x40fae0, `nfsu_light_material_params`), car types 0x34600 (`NfsuCarTypeInfo`: names, the 4 wheels, default paint),
-  the part database 0x80034602 (`NfsuCarPartDatabase`, version 5; NFSU2's / NFSMW's version 6 stay raw): parts
+  the part database 0x80034602 (`NfsuCarPartDatabase`, version 5; NFSU2's version 6 below, NFSMW's stays raw): parts
   (`NfsuCarPart`: shown name, car hash, part hash, slot `NFSU_CAR_PART_SLOTS` = the exe's table 0x6f0970, upgrade
   level, mesh ids of levels of detail A..D), attributes (`NFSU_CAR_PART_ATTRIBUTES`: TEXTURE_NAME, TEXTURE, REMAP,
   RED / GREEN / BLUE / GLOSS, EXCLUDEDECAL...), names. GLOBALB writes back byte-exact in all three games.
 - Car meshes: named `<CAR>_<KITnn|STYLEnn|BASE|DECAL...>_<slot>_<LOD>`, cut to 27 characters in the mesh header: the
-  export names them in full (`nfsu_car_mesh_names`: the cut name completed by a slot name, decal shape and size and LOD,
-  checked against the mesh id = `bin_hash` of the full name; every mesh of every car resolves). The game builds the car
+  export names them in full (`nfsu_car_mesh_names`: the cut name completed by a slot name, NFSU2's endings
+  `NFSU2_CAR_MESH_ENDINGS`, decal shape and size and LOD, checked against the mesh id = `bin_hash` of the full name;
+  every mesh of every car and shared part file of NFSU, NFSU2 and NFSMW resolves). The game builds the car
   from the part database, one part per slot (the stock car: the first part of level 0 of each slot, 0x57d340); a wide
   body kit hides the body, bumpers, skirt and their decals, EXCLUDEDECAL a slot, the decals are invisible until a decal
   is chosen (0x57ea80, 0x56c3d0); the exhaust is drawn at each exhaust marker of the drawn meshes (RotY(90) x marker),
@@ -92,7 +93,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   meshes' exported names; `spatial_handles` of the pack chunks asked for (the GUI's `handleChunks`: the meshes drawn,
   car.json `mesh_chunks`; the whole car is about 50 000 vertices and 80 000 triangles, 100 MB of handles), the
   dummies too. Polygon properties: `NfsuPolygonPropertiesComponent` (car.json `texture_names`).
-- Export (`NfsuBinGeometrySerializer`, `serializers/misc/nfsu_car.py` `nfsu_car_export`; NFSU2 / NFSMW cars: the plain
+- Export (`NfsuBinGeometrySerializer`, `serializers/misc/nfsu_car.py` `nfsu_car_export`; NFSMW cars: the plain
   mesh export): objects `<mesh>__<texture>__<light material>[__<envmap mode>]` (one per shading,
   `nfsu_split_by_light_material`), game normals, `textures/<CAR>_SKIN1.png` (the default paint, no vinyls; traffic
   cars their own) and "car.json" (`nfsu_car_json`: objects, light materials, slots and parts, paints, vinyls, wheels,
@@ -109,6 +110,68 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   cars and meshes, the editor's `defaultSky`). Vinyl
   textures import exactly: a palette texture keeps its colours (and its stored palette) when they fit 256, a
   transparent pixel takes the nearest transparent entry (the masks' grey levels are stored with alpha 0).
+
+## NFS Underground 2 cars (`CARS/<car>/GEOMETRY.BIN`, `CARS/<group>/`, `GLOBAL/GLOBALB.BUN`, speed2.exe)
+
+- Research notes with addresses: nfs-web `decomp/nfsu2/port-work/cars-parts.md`, `cars-skin.md`, `cars-render.md`
+  (probes next to them).
+- GLOBALB (`resources/blackbox/nfsu_cars.py`): the part database 0x80034602 version 6 (`Nfsu2CarPartDatabase`: header,
+  names found by offset / 4, attribute lists 0x3460C, attributes, model table 0x3460A `Nfsu2CarPartModel`, the sorted
+  hashes of the cars and part groups 0x3460B, 14-byte parts `Nfsu2CarPart`: hash, part slot `NFSU2_CAR_PART_SLOTS`,
+  upgrade level x 32 + group, name prefix 0 / 1 the group's name / 2 the rim's BRAND_NAME, group index), the car types
+  0x34600 (`Nfsu2CarTypeInfo`, 0x890 bytes: NFSU's fields up to the wheels, the tyre and rim sizes, traffic `kind` 2, the
+  default paint), the groups each car slot offers 0x34607 (`Nfsu2CarSlotGroups`: per car slot `NFSU2_CAR_SLOTS` two
+  group hashes, the car itself 0xFFFFFFFF; per-car overrides: hatchbacks' and SUVs' spoilers and mirrors). Attributes
+  `NFSU2_CAR_PART_ATTRIBUTES`. GLOBALB writes back byte-exact.
+- Mesh names of a part (`nfsu2_part_mesh_names`, speed2.exe 0x634800): 2 mesh groups x levels of detail A..D;
+  templated `<prefix><middle text><value text>_<letter>` (SKYLINE + `_KIT01` + `_FRONT_BUMPER` + `_A`; rims `BBS` +
+  `_STYLE01_15_23`), else mesh ids. `NfsuCarData` reads the parts in NFSU's form (`game` "nfsu2", `meshes` 8 ids).
+- What a car offers (`nfsu2_car_slots`, `nfsu2_slot_parts`): per car slot the parts of its part slot in its two groups
+  (own first), but the car's own parts with EXCLUDE_UG1 / UG2 / SUV on such cars (0x61b670), rims of the car type's tyre
+  size and rim range; traffic cars only their own (body, tyre). The stock part: the first of level 0. Dependencies
+  (0x61bcd0) as `sets` / `hides` of parts: a wide body kit (level > 0) sets its doors, door panels and sills
+  (`<CAR>_KITW0<n>_<slot>`) and wide body decals, hides the bumpers, skirt, body and side decals; "NO WIDEBODY" sets the
+  KIT00 doors and hides the wide body; a hood sets its HOOD_UNDER (HOODUNDER). Drawing (0x620ae0, the closed pose): door
+  panels, sills and trunk under not drawn, hood under and engine only with the hood open (the GUI's "Hood open" takes the
+  hood off: PARTS_ANIMATIONS.BIN, EAGL animations, is not read), TOP's FULLROOF with a roof scoop on 240SX, CIVIC, RSX,
+  G35 (`full_roof`), the decals never (no decal chosen), the rear brakes / wheels by the front parts.
+- Shared parts: meshes in `CARS/<group>/GEOMETRY.BIN` (SPOILER, SPOILER_HATCH / _SUV, ROOF, MIRRORS_*, EXHAUST, BRAKES,
+  PLATES), rims in `CARS/WHEELS/GEOMETRY_<brand>.BIN` (`nfsu2_part_file`; textures of `CARS/WHEELS/TEXTURES.BIN`, the
+  other folders' TEXTURES.BIN are empty). Placed: spoiler, roof scoop, aftermarket mirrors at the BASE mesh's markers
+  SPOILER, ROOF_SCOOP, MIRROR_BODY_LEFT / _RIGHT (the right one's matrix [5] negated), exhausts and the license plate at
+  the exhaust / rear plate markers (RotY(90) x marker); wheels (`nfsu2WheelMatrix`): the mesh's y = 0 face on the
+  signed outer edge (the wide body one with a wide body kit), an aftermarket rim scaled across by the car type's width
+  / 0.184, the stock wheel not, the left ones turned around; brakes (`nfsu2BrakeMatrix`) at the wheel mesh's
+  MARKER_BRAKE depth, mirrored on the left. Markers named in `NFSU_CAR_MARKER_NAMES` (neon tubes, NOS purges, trunk
+  audio components too: every marker of the NFSU2 files).
+- Light textures (`nfsu2_light_textures`, 0x631e20): HEADLIGHT_<side> / HEADLIGHT_GLASS_<side> show the light part's
+  TEXTURE_NAME continued with `_OFF` / `_GLASS_OFF` (`bin_hash(name, seed)`), BRAKELIGHT alike, BRAKELIGHT_CENTRE
+  `<CAR>_CENTRE_BRAKELIGHT_OFF`; no `_ON` textures (braking changes the flares only). Texture names are cut to 23
+  characters: the export completes the light ones (`nfsu_texture_full_names`). Flares `NFSU2_LIGHT_FLARES` (0x490920:
+  NFSU's layers with `offset` to the camera, `span` 2, `alpha` 2, the headlights' RGB the HEADLIGHT_BULB part's); left /
+  right brake lights 0.85, the centre one 0, 1 while braking (`nfsuFlareIntensity`).
+- Skin (`nfsu_car_skin` with `mask_channel` 1, `NFSU2_SKIN_SWATCHES`; 0x611f10, checked texel for texel against the
+  exe's code): NFSU's composite on DUMMY_SKIN1 with the mask's green, 7 swatches (engine, spoiler, brake, exhaust,
+  audio, roof, mirror), the door line `_WIDEBODY` with a wide body kit, `_KIT` with a front / rear bumper or skirt of
+  level > 0 (it carries the lights, badges, handles); shown on the slots `<CAR>_SKIN1` and `NFSU2_SKIN_SLOTS`
+  (`_SKIN1B`, GLOBAL_SKIN1, CARSKIN_CARBONFIBRE, CARSKIN_GLOBALCARBONFIBRE, ROOF_SKIN, SPOILER_SKIN; named in car.json
+  `texture_names`, `nfsu2_runtime_slot_names`), the skin without mipmaps (the swatches).
+  Paints: PAINT parts by BRAND_NAME category (GLOSS, METAL, PEARL, HOSE, MUFFLER, RIM, CALIPER), vinyl colours
+  VINYL_PAINT, vinyls VINYL (`NFSU2_VINYL_GROUPS`), defaults `NFSU2_DEFAULT_VINYL_COLORS`. Light materials: CARSKIN the
+  paint's (the spoiler's / roof scoop's their swatch paint's), MIRROR, EXHAUST_TIP, CALIPER the swatch paints',
+  WINDSHIELD the window tint's. The car effect: NFSU's with the specular doubled.
+- Export (`nfsu_car_export`, `NfsuCarRendering` for both games): car.json `game` "nfsu2" with the slots above (`offered`,
+  `file`, `brand`, `size`, `carbon`, `sets`, `hides`), `full_roof`, paints, vinyls, `default_vinyl_colors`,
+  `swatch_paints`, `window_tints`, `bulbs`, `no_bulb_color`, NFSU2's flares; `serialize_preview_asset` "part" exports
+  the meshes of a shared part file on demand (`nfsu2_shared_part_export`: `parts/<file>/` geometry.obj + part.json:
+  objects, light materials, markers), "skin" as NFSU's.
+- GUI (`NfsuBinGeometryBlockUiComponent`, `NfsuCarMeshController` game "nfsu2"): "NFSU2 car parts" (the offered slots,
+  rims by brand and size; a shared part picked is exported and added with the model editor's `addModelFile`), "NFSU2
+  paint and vinyls" (paint, 4 vinyls and their colours, the swatch paints, window tint), "NFSU2 lights" (braking,
+  headlight bulb), "Car features" (wheel speed, steering, hood open). Edit modes on the car's own meshes as NFSU's (the
+  shared parts are not edited here: their own files). Not done: carbon fibre kits, decals, the rim and spinner paints
+  (DUMMY_WHEEL composite) and spinners' offset, neon, NOS, hydraulics, trunk audio, the doors / hood / trunk
+  animations, the stock rear brakes' lower level of detail.
 
 ## NFS Underground 2 props and scenery objects (`GLOBAL/InGameCommon.bun`, `TRACKS/STREAML4R*.BUN`, speed2.exe)
 

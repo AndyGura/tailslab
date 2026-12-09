@@ -2430,7 +2430,8 @@ NFSU_CAR_VINYLS = LinkedFile(
 def find_nfsu_car_textures(geometry_path: str, texture_paths: Optional[List[Optional[str]]] = None) -> dict:
     """Textures of NFS Underground car GEOMETRY.BIN: texture packs of the files `texture_paths`, by default
     `nfsu_car_texture_files` (every file found). Name hash -> (texture info, Direct3D format, data), the first file
-    holding a texture wins"""
+    holding a texture wins; empty files are left out (NFSU2's traffic cars and shared part folders have an empty
+    TEXTURES.BIN)"""
     from library import require_file
     from serializers.bitmaps import nfsu_texture_pack_textures
 
@@ -2438,7 +2439,7 @@ def find_nfsu_car_textures(geometry_path: str, texture_paths: Optional[List[Opti
         texture_paths = [x for paths in nfsu_car_texture_files(geometry_path) for x in paths]
     textures = {}
     for texture_path in texture_paths:
-        if texture_path:
+        if texture_path and os.path.isfile(texture_path) and os.path.getsize(texture_path) > 0:
             try:
                 (_, _, data) = require_file(texture_path)
                 if 'chunks' not in data and isinstance(data.get('data'), dict):
@@ -2453,9 +2454,10 @@ def find_nfsu_car_textures(geometry_path: str, texture_paths: Optional[List[Opti
     return textures
 
 
-def bin_hash(name: str) -> int:
-    """Black Box hash of a name (texture, mesh): h = h * 33 + character, starting from 0xFFFFFFFF"""
-    h = 0xFFFFFFFF
+def bin_hash(name: str, seed: int = 0xFFFFFFFF) -> int:
+    """Black Box hash of a name (texture, mesh): h = h * 33 + character, starting from 0xFFFFFFFF (`seed`: the hash of
+    a name `name` continues)"""
+    h = seed
     for c in name.encode():
         h = (h * 33 + c) & 0xFFFFFFFF
     return h
@@ -2479,6 +2481,30 @@ NFSU_CAR_MARKER_NAMES = {
         'LEFT_SIDE_MIRROR',
         'RIGHT_SIDE_MIRROR',
         'RADIATOR',
+        # NFSU2 (speed2.exe 0x638190): the places of the shared parts, the exhaust and license plate markers, the
+        # NOS purges, neon tubes and trunk audio components
+        'SPOILER',
+        'ROOF_SCOOP',
+        'MIRROR_BODY_LEFT',
+        'MIRROR_BODY_RIGHT',
+        'MARKER_BRAKE',
+        'EXHAUST',
+        'EXHAUST_LEFT',
+        'EXHAUST_RIGHT',
+        'LICENSE_PLATE_REAR',
+        'LICENSE_PLATE_FRONT',
+        'NOS_PURGE_LEFT',
+        'NOS_PURGE_RIGHT',
+        *[
+            f'{place}_NEON_{n}_{end}'
+            for place in ('FRONT', 'SIDE', 'REAR')
+            for n in range(3)
+            for end in ('START', 'END')
+        ],
+        *[f'CABIN_NEON_{end}_{n}' for n in range(6) for end in ('START', 'END')],
+        *[f'ENGINE_NEON_{end}_{n}' for n in range(5) for end in ('START', 'END')],
+        *[f'MARKER_TRUNK_NEON_{end}_{n}' for n in range(4) for end in ('START', 'END')],
+        *[f'MARKER_AUDIO_COMP_{n}' for n in range(12)],
     )
 }
 
@@ -2602,7 +2628,8 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
     named "<mesh name>__<texture name>" (the full mesh name, `nfsu_car_mesh_names`), with its vertex colours (RGBA /
     255) (`nfsu_meshes_export`). Textures are taken from TEXTURES.BIN files of the car and of all cars (see
     `find_nfsu_car_textures`, `NFSU_CAR_TEXTURE_FILES`) and saved to "textures/<texture name>.png"; "model.json" has
-    the `game` ("nfsu2", "nfsmw"). An NFSU car (`serializers/misc/nfsu_car.py`, `nfsu_car_export`): the meshes under
+    the `game` ("nfsu2", "nfsmw"; NFSU2's shared part files). An NFSU / NFSU2 car (`serializers/misc/nfsu_car.py`,
+    `nfsu_car_export`): the meshes under
     their full names, the car skin, the light textures, "car.json" (parts by slot, paints, vinyls, shading, wheels,
     markers) from GLOBALB; `serialize_preview_asset` "skin" composites the skin of other paints and vinyls
     (VINYLS.BIN, `NFSU_CAR_VINYLS`) for the GUI"""
@@ -2619,6 +2646,19 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
         keys = ('car_textures', 'shared_textures', 'global')
         return {**{k: x.path(id) for k, x in zip(keys, NFSU_CAR_TEXTURE_FILES)}, 'vinyls': NFSU_CAR_VINYLS.path(id)}
 
+    def _is_car(self, id: str, game: str) -> bool:
+        """Whether the file is a car's (car.json): an NFSU one, an NFSU2 one of a car type of GLOBALB (not the shared
+        part files of CARS/SPOILER, WHEELS...: libraries of meshes)"""
+        from serializers.misc.nfsu_car import nfsu_car_data
+
+        if game == 'nfsu':
+            return True
+        if game != 'nfsu2':
+            return False
+        car_data = nfsu_car_data(self._car_paths(id)['global'])
+        car = os.path.basename(os.path.dirname(id_to_path(id))).upper()
+        return car_data is None or car in car_data.car_types
+
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         import json
 
@@ -2629,7 +2669,7 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
         super().serialize(data, path)
 
         meshes = nfsu_geometry_meshes(data)
-        if id and is_file_id(id) and meshes and meshes[0].game == 'nfsu':
+        if id and is_file_id(id) and meshes and self._is_car(id, meshes[0].game):
             return nfsu_car_export(data, path, id, self.settings, self._car_paths(id))
         # the names of the car's dummies (their parts)
         names = nfsu_car_mesh_names(data)
@@ -2647,15 +2687,30 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
         return paths + [model_path]
 
     def serialize_preview_asset(self, data: dict, path: str, id: str, block, asset: str, options: dict) -> List[str]:
-        """The GUI preview's asset `asset` of an NFSU car: "skin", the car skin for the choices `options`
-        (`nfsu_car_skin_image`), written to "textures/<CAR>_SKIN1_preview.png" of `path`"""
+        """The GUI preview's asset `asset` of an NFSU / NFSU2 car: "skin", the car skin for the choices `options`
+        (`nfsu_car_skin_image`), written to "textures/<CAR>_SKIN1_preview.png" of `path`; "part", the meshes
+        `options['meshes']` of the NFSU2 shared part file `options['file']` (`nfsu2_shared_part_export`), written to
+        "parts/<file>/" of `path`"""
         from library.loader import id_to_path
-        from serializers.misc.nfsu_car import nfsu_car_data, nfsu_car_skin_image
+        from serializers.misc.nfsu_car import nfsu2_shared_part_export, nfsu_car_data, nfsu_car_skin_image
 
-        if asset != 'skin':
-            raise ValueError(f'No preview asset {asset}')
         paths = self._car_paths(id)
         car = os.path.basename(os.path.dirname(id_to_path(id))).upper()
+        if asset == 'part':
+            file = str(options.get('file') or '')
+            meshes = [str(x) for x in options.get('meshes') or [] if x]
+            folder = path_join(path, 'parts', re.sub(r'[^A-Za-z0-9_]', '_', file))
+            return nfsu2_shared_part_export(
+                car,
+                os.path.dirname(os.path.dirname(id_to_path(id))),
+                file,
+                meshes,
+                folder,
+                self.settings,
+                paths,
+            )
+        if asset != 'skin':
+            raise ValueError(f'No preview asset {asset}')
         image = nfsu_car_skin_image(
             car,
             nfsu_car_data(paths['global']),

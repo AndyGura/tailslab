@@ -3,6 +3,7 @@ import os
 import struct
 import tempfile
 import unittest
+from typing import List, Tuple
 
 import numpy as np
 
@@ -11,7 +12,14 @@ from resources.blackbox.maps.nfsu import NfsuChunkBundle
 from resources.blackbox.nfsu_cars import NFSU_CAR_PART_SLOTS
 from serializers.geometries import bin_hash
 from serializers.misc.nfsu_car import (
+    NFSU2_SKIN_SWATCHES,
+    NFSU2_TEXTURE_ENDINGS,
     NfsuCarData,
+    nfsu2_light_textures,
+    nfsu2_part_mesh_names,
+    nfsu2_slot_parts,
+    nfsu_texture_full_names,
+    nfsu_car_parts,
     nfsu_car_skin,
     nfsu_envmap_mode,
     nfsu_light_material_params,
@@ -185,6 +193,137 @@ class TestNfsuCarData(unittest.TestCase):
         self.assertEqual([nfsu_envmap_mode(x) for x in (0x180, 0x80, 0x100)], ['both', 'none', 'only'])
 
 
+def _names4(*texts: str) -> Tuple[bytes, List[int]]:
+    """NFSU2's names chunk (texts 4-byte aligned) and the offsets / 4 of the texts"""
+    data, offsets = b'', []
+    for text in texts:
+        offsets.append(len(data) // 4)
+        data += text.encode() + b'\0'
+        data += b'\0' * (-len(data) % 4)
+    return data, offsets
+
+
+class TestNfsu2CarData(unittest.TestCase):
+    def _bundle(self) -> bytes:
+        names, (stock, kit00, bumper, paint) = _names4('STOCK', '_KIT00', '_FRONT_BUMPER', 'GLOSS_L1_COLOR01')
+        cars = sorted([bin_hash('SKYLINE'), bin_hash('PAINT')])
+        car, paints = cars.index(bin_hash('SKYLINE')), cars.index(bin_hash('PAINT'))
+        attributes = [(bin_hash('RED'), 200), (bin_hash('GREEN'), 10), (bin_hash('BLUE'), 20)]
+        # count, then the attribute indices
+        lists = [3, 0, 1, 2]
+        # templated: the car's name, `_KIT00`, `_FRONT_BUMPER` and a level of detail letter
+        models = [struct.pack('<BBH8I', 1, 0, kit00, bumper, bumper, bumper, *[0xFFFFFFFF] * 5)]
+        parts = [
+            # part hash, slot, upgrade level x 32 + group, templated, car, name, attribute list, model
+            struct.pack('<IBBBBHHH', 0x12345678, 1, 0, 1, car, stock, 0xFFFF, 0),
+            struct.pack('<IBBBBHHH', 0x9ABCDEF0, 48, 0x21, 0, paints, paint, 0, 0xFFFF),
+        ]
+        header = struct.pack(
+            '<15I', 0, 0, 6, 0, 0, 0, 0, 0, len(attributes), 0, len(cars), 0, len(models), 0, len(parts)
+        )
+        parts_data = b''.join(parts)
+        return _chunk(
+            0x80034602,
+            _chunk(0x34603, header)
+            + _chunk(0x34606, names)
+            + _chunk(0x3460C, struct.pack(f'<{len(lists)}H', *lists))
+            + _chunk(0x34605, b''.join(struct.pack('<II', *x) for x in attributes))
+            + _chunk(0x3460A, b''.join(models))
+            + _chunk(0x3460B, struct.pack(f'<{len(cars)}I', *cars))
+            + _chunk(0x34604, parts_data + b'\0' * (-len(parts_data) % 4)),
+        )
+
+    def test_parts_should_be_read_written_back_and_get_their_meshes(self):
+        data = self._bundle()
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'GLOBALB.BUN')
+            with open(path, 'wb') as f:
+                f.write(data)
+            (name, block, read) = require_file(path, lazy=False)
+            self.assertEqual(block.pack(read, name=name), data)
+            car_data = NfsuCarData(read)
+        self.assertEqual(car_data.game, 'nfsu2')
+        # no car types: the car named by the export
+        [bumper] = nfsu_car_parts(car_data, 'SKYLINE')
+        paint = car_data.parts[1]
+        self.assertEqual((bumper['name'], bumper['car_name'], bumper['level']), ('STOCK', 'SKYLINE', 0))
+        self.assertEqual(
+            bumper['meshes'][:4],
+            [bin_hash(f'SKYLINE_KIT00_FRONT_BUMPER_{x}') for x in 'ABC'] + [0],
+        )
+        self.assertEqual((paint['name'], paint['level'], paint['index']), ('GLOSS_L1_COLOR01', 1, 1))
+        self.assertEqual(paint['attributes'], {'RED': 200, 'GREEN': 10, 'BLUE': 20})
+
+    def test_slots_should_offer_the_parts_of_their_groups(self):
+        # SPOILER (car slot 12): the car's own (0xFFFFFFFF), then the shared SPOILER group's (chunk 0x34607,
+        # speed2.exe 0x61b980); a part of the car marked EXCLUDE_UG1 is not offered on a car of NFSU's (SKYLINE)
+        names, (stock, kitw, spoiler, style) = _names4('STOCK', 'KIT', '_SPOILER', '_STYLE01')
+        cars = sorted([bin_hash('SKYLINE'), bin_hash('SPOILER')])
+        car, shared = cars.index(bin_hash('SKYLINE')), cars.index(bin_hash('SPOILER'))
+        attributes = [(bin_hash('EXCLUDE_UG1'), 1)]
+        lists = [1, 0]
+        models = [
+            struct.pack('<BBH8I', 1, 0, 0xFFFF, spoiler, *[0xFFFFFFFF] * 7),
+            struct.pack('<BBH8I', 1, 0, style, spoiler, *[0xFFFFFFFF] * 7),
+        ]
+        parts = [
+            struct.pack('<IBBBBHHH', 1, 12, 0, 1, car, stock, 0xFFFF, 0),
+            struct.pack('<IBBBBHHH', 2, 12, 0x21, 1, car, kitw, 0, 0),
+            struct.pack('<IBBBBHHH', 3, 12, 0x21, 1, shared, stock, 0xFFFF, 1),
+        ]
+        header = struct.pack(
+            '<15I', 0, 0, 6, 0, 0, 0, 0, 0, len(attributes), 0, len(cars), 0, len(models), 0, len(parts)
+        )
+        groups = [[0xFFFFFFFF, 0]] * 170
+        groups[12] = [0xFFFFFFFF, bin_hash('SPOILER')]
+        parts_data = b''.join(parts)
+        bundle = _chunk(0x34607, b''.join(struct.pack('<II', *x) for x in groups)) + _chunk(
+            0x80034602,
+            _chunk(0x34603, header)
+            + _chunk(0x34606, names)
+            + _chunk(0x3460C, struct.pack(f'<{len(lists)}H', *lists))
+            + _chunk(0x34605, b''.join(struct.pack('<II', *x) for x in attributes))
+            + _chunk(0x3460A, b''.join(models))
+            + _chunk(0x3460B, struct.pack(f'<{len(cars)}I', *cars))
+            + _chunk(0x34604, parts_data + b'\0' * (-len(parts_data) % 4)),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'GLOBALB.BUN')
+            with open(path, 'wb') as f:
+                f.write(bundle)
+            (name, block, read) = require_file(path, lazy=False)
+            self.assertEqual(block.pack(read, name=name), bundle)
+            car_data = NfsuCarData(read)
+        offered = nfsu2_slot_parts(car_data, 'SKYLINE', 'SPOILER')
+        self.assertEqual([x['part'] for x in offered], [1, 3])
+        self.assertEqual(nfsu2_part_mesh_names(car_data, offered[1], {})[:2], ['SPOILER_STYLE01_SPOILER_A', None])
+
+    def test_light_slots_should_show_the_textures_of_the_light_parts(self):
+        # speed2.exe 0x631e20: `<TEXTURE_NAME>_OFF` / `_GLASS_OFF`, the centre brake light the car's
+        part = {'meshes': ['T_STYLE01_HEADLIGHT_LEFT_A'], 'texture_name': bin_hash('T_STYLE01_HEADLIGHT')}
+        stock = {'meshes': ['T_KIT00_HEADLIGHT_LEFT_A'], 'texture_name': bin_hash('T_KIT00_HEADLIGHT')}
+        textures = nfsu2_light_textures('T', [{'slot': 'HEADLIGHT', 'stock': 0, 'parts': [stock, part]}])
+        own = textures['T_STYLE01_HEADLIGHT_LEFT_A']
+        self.assertEqual(own[bin_hash('HEADLIGHT_LEFT')], bin_hash('T_STYLE01_HEADLIGHT_OFF'))
+        self.assertEqual(own[bin_hash('HEADLIGHT_GLASS_RIGHT')], bin_hash('T_STYLE01_HEADLIGHT_GLASS_OFF'))
+        other = textures[None]
+        self.assertEqual(other[bin_hash('HEADLIGHT_LEFT')], bin_hash('T_KIT00_HEADLIGHT_OFF'))
+        self.assertEqual(other[bin_hash('BRAKELIGHT_LEFT')], bin_hash('BRAKELIGHT_OFF'))
+        self.assertEqual(other[bin_hash('BRAKELIGHT_CENTRE')], bin_hash('T_CENTRE_BRAKELIGHT_OFF'))
+
+    def test_cut_names_should_be_completed(self):
+        from resources.blackbox.geometries.nfsu import _nfsu_car_name_tails
+
+        # mesh names cut to 27 characters, texture names to 23
+        name = 'SKYLINE_KIT00_HEADLIGHT_LEFT_A'
+        tails = _nfsu_car_name_tails()
+        cut = name[:27]
+        self.assertIn(name, [cut + rest for j in range(len(cut)) for rest in tails.get(cut[len(cut) - j :], [])])
+        texture = 'SKYLINE_KIT00_HEADLIGHT_GLASS_OFF'
+        names = nfsu_texture_full_names({bin_hash(texture): ({'name': texture[:23]},)}, NFSU2_TEXTURE_ENDINGS)
+        self.assertEqual(names, {bin_hash(texture): texture})
+
+
 class TestNfsuCarSkin(unittest.TestCase):
     def test_layers_should_be_put_blended_and_remapped_as_the_game(self):
         dummy = np.zeros((1, 5, 4), dtype=np.uint8)
@@ -211,6 +350,25 @@ class TestNfsuCarSkin(unittest.TestCase):
         self.assertEqual(skin[0, 4].tolist(), [100, 100, 100, 128])
         swatch = nfsu_car_skin(dummy, paint, [], {'PAINT_SPOILER': red_paint})
         self.assertEqual(swatch[0, 4].tolist(), [250, 5, 6, 100])
+
+    def test_nfsu2_skin_should_take_the_masks_green_and_its_swatches(self):
+        # speed2.exe 0x611f10: the mask's green (a yellow mask, blue 0, puts the texel), the roof's cyan swatch
+        dummy = np.zeros((1, 2, 4), dtype=np.uint8)
+        dummy[0, 1] = (255, 255, 0, 0xBF)
+        paint = {'color': [100, 100, 100], 'gloss': 128}
+        colour = np.full((1, 2, 4), 7, dtype=np.uint8)
+        mask = np.zeros((1, 2, 4), dtype=np.uint8)
+        mask[0, 0] = (255, 255, 0, 255)
+        roof = {'color': [1, 2, 3], 'gloss': 4}
+        skin = nfsu_car_skin(
+            dummy,
+            paint,
+            [(colour, mask, False, [])],
+            {'PAINT_ROOF': roof},
+            mask_channel=1,
+            swatches=NFSU2_SKIN_SWATCHES,
+        )
+        self.assertEqual(skin[0].tolist(), [[7, 7, 7, 7], [1, 2, 3, 4]])
 
     def test_textures_with_alpha_sorting_should_be_drawn_after_the_others(self):
         # the driver's silhouette (DRIVER) before the windows over it (WINDOW2), Speed1.exe 0x40f0f0

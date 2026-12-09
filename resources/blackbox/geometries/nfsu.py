@@ -1589,6 +1589,43 @@ class NfsuGeometryPack(DeclarativeCompoundBlock):
 
 _NFSU_CAR_NAME_TAILS: Dict[str, List[str]] = {}
 
+# the endings of NFSU2's car mesh names other than NFSU's slot names (the names of the model table of the part database,
+# `Nfsu2CarPartModel`: a part's meshes per side, unlit and carbon fibre copies...)
+NFSU2_CAR_MESH_ENDINGS = [
+    'BRAKELIGHT_TRUNK',
+    'DOOR_LEFT',
+    'DOOR_RIGHT',
+    'DOOR_PANEL_LEFT',
+    'DOOR_PANEL_RIGHT',
+    'DOOR_SILL_LEFT',
+    'DOOR_SILL_RIGHT',
+    'ENGINE_UNLIT',
+    'FRONT_BRAKE',
+    'REAR_BRAKE',
+    'FRONT_WHEEL',
+    'FULLROOF',
+    'HEADLIGHT_LEFT',
+    'HEADLIGHT_RIGHT',
+    'HOOD_CF',
+    'HOOD_LEFT',
+    'HOOD_RIGHT',
+    'HOOD_UNDER',
+    'HOOD_UNDER_LEFT',
+    'HOOD_UNDER_RIGHT',
+    'SPOILER_SIDE',
+    'TRUNK_AUDIO',
+    'TRUNK_AUDIO_UNLIT',
+    'TRUNK_UNDER',
+    # the shared parts' (CARS/MIRRORS_*, AUDIO, WHEELS): carbon fibre copies, painted parts, spinners, a level of
+    # detail after a cut at an underscore
+    'CF',
+    '_CF',
+    'PAINT',
+    'SPIN',
+    *[f'{size}{paint}' for size in ('SMALL', 'MEDIUM', 'LARGE') for paint in ('', '_PAINT')],
+    '',
+]
+
 
 def _nfsu_car_name_tails() -> Dict[str, List[str]]:
     """The endings of car mesh names (a slot name, a decal's shape and size, a level of detail) by their beginnings"""
@@ -1598,12 +1635,14 @@ def _nfsu_car_name_tails() -> Dict[str, List[str]]:
         shapes = [''] + [
             f'_{shape}_{size}' for shape in ('RECT', 'WIDE', 'SQUARE') for size in ('SMALL', 'MEDIUM', 'LARGE')
         ]
-        for slot in NFSU_CAR_PART_SLOTS:
+        for slot in NFSU_CAR_PART_SLOTS + NFSU2_CAR_MESH_ENDINGS:
             for shape in shapes:
                 for lod in 'ABCDE':
                     tail = f'{slot}{shape}_{lod}'
                     for k in range(1, len(tail)):
                         _NFSU_CAR_NAME_TAILS.setdefault(tail[:k], []).append(tail[k:])
+        # a name cut after a whole word (MIRROR_HUMMER_RIGHT_STYLE01_A)
+        _NFSU_CAR_NAME_TAILS[''] = [f'{cf}_{lod}' for cf in ('', '_CF') for lod in 'ABCDE']
     return _NFSU_CAR_NAME_TAILS
 
 
@@ -1611,7 +1650,8 @@ def nfsu_car_mesh_names(read_data) -> Dict[int, str]:
     """The names of the meshes of a car GEOMETRY.BIN by mesh id, as the export names them: the stored `mesh_name`, or
     the full name of one cut to 27 characters ("350Z_KIT00_LEFT_SIDE_MIRROR" for 350Z_KIT00_LEFT_SIDE_MIRROR_A and
     _B) found by its mesh id (the hash of the full name) among the stored name completed by a slot name
-    (`NFSU_CAR_PART_SLOTS`), a decal's shape and size and a level of detail; a name still repeated gets its mesh id"""
+    (`NFSU_CAR_PART_SLOTS`, `NFSU2_CAR_MESH_ENDINGS`), a decal's shape and size and a level of detail; a name still
+    repeated gets its mesh id"""
     from serializers.geometries import bin_hash
 
     headers = []
@@ -1628,8 +1668,8 @@ def nfsu_car_mesh_names(read_data) -> Dict[int, str]:
             name = next(
                 (
                     name + rest
-                    for j in range(1, len(name))
-                    for rest in tails.get(name[-j:], [])
+                    for j in range(len(name))
+                    for rest in tails.get(name[len(name) - j :], [])
                     if bin_hash(name + rest) == mesh_id
                 ),
                 name,
@@ -1658,16 +1698,17 @@ def nfsu_car_markers(read_data) -> List[Tuple[str, int, dict]]:
     return markers
 
 
-# the meshes of a car pack the viewer draws elsewhere than they are stored (at the wheels, at the exhaust markers):
-# edited in their own mesh's editor
+# the meshes of a car pack the viewer draws elsewhere than they are stored (at the wheels, at the exhaust markers;
+# NFSU2: also the spoiler at its marker, the brakes at the wheels): edited in their own mesh's editor
 _NFSU_CAR_PLACED_MESHES = re.compile(r'_(WHEEL|EXHAUST|TIRE_FRONT|TIRE_REAR)_[A-E]$')
+_NFSU2_CAR_PLACED_MESHES = re.compile(r'_(SPOILER|SPOILER_SIDE|FRONT_BRAKE|REAR_BRAKE)_[A-E]$')
 
 
 class _NfsuCarLayout(VertexRecordLayout):
     """The vertices and triangles of a car GEOMETRY.BIN's meshes as the model editor edits them
     (`NfsuCarSpatialEditable`): a `_NfsuSolidLayout` per mesh descriptor (`solids`: the path of the descriptor, its
     exported name, its layout), every mesh's places grouped at once; but the meshes the viewer draws elsewhere
-    (`_NFSU_CAR_PLACED_MESHES`)"""
+    (`_NFSU_CAR_PLACED_MESHES`, NFSU2's `_NFSU2_CAR_PLACED_MESHES`)"""
 
     def __init__(self, read_data: dict):
         names = nfsu_car_mesh_names(read_data)
@@ -1679,6 +1720,8 @@ class _NfsuCarLayout(VertexRecordLayout):
             header = next((x['data'] for x in data['sub_chunks'] if x['data'].get('chunk_id') == 0x00134011), None)
             name = names.get(header['mesh_id']) if header else None
             if name is None or _NFSU_CAR_PLACED_MESHES.search(name):
+                continue
+            if header.get('version') == 0x16 and _NFSU2_CAR_PLACED_MESHES.search(name):
                 continue
             solid = _NfsuSolidLayout(data, grouped=False)
             if solid.record_paths:

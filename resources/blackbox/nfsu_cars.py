@@ -96,6 +96,264 @@ NFSU_CAR_PART_ATTRIBUTES = {
     'CV': 'hash of the collision volume mesh of a body',
 }
 
+# NFSU2's part slots (`Nfsu2CarPart.slot`; speed2.exe table 0x803338)
+NFSU2_CAR_PART_SLOTS = [
+    'BASE',
+    'FRONT_BUMPER',
+    'REAR_BUMPER',
+    'LEFT_SIDE_MIRROR',
+    'RIGHT_SIDE_MIRROR',
+    'BODY',
+    'WIDE_BODY',
+    'ROOF',
+    'TOP',
+    'HOOD',
+    'TRUNK',
+    'SKIRT',
+    'SPOILER',
+    'ENGINE',
+    'HEADLIGHT',
+    'BRAKELIGHT',
+    'EXHAUST',
+    'DOOR_LEFT',
+    'DOOR_RIGHT',
+    'DOOR_PANEL_LEFT',
+    'DOOR_PANEL_RIGHT',
+    'DOOR_SILL_LEFT',
+    'DOOR_SILL_RIGHT',
+    'FENDER',
+    'QUARTER',
+    'HOOD_UNDER',
+    'TRUNK_UNDER',
+    'BRAKE',
+    'WHEEL',
+    'SPINNER',
+    'WING_MIRROR',
+    'LICENSE_PLATE',
+    'DAMAGE_FRONT',
+    'DAMAGE_REAR',
+    'DAMAGE_LEFT',
+    'DAMAGE_RIGHT',
+    'DAMAGE_TOP',
+    'DECAL_HOOD',
+    'DECAL_FRONT_WINDOW',
+    'DECAL_REAR_WINDOW',
+    'DECAL_LEFT_DOOR',
+    'DECAL_RIGHT_DOOR',
+    'DECAL_LEFT_QUARTER',
+    'DECAL_RIGHT_QUARTER',
+    'WIDEBODY_DECAL_LEFT_DOOR',
+    'WIDEBODY_DECAL_RIGHT_DOOR',
+    'WIDEBODY_DECAL_LEFT_QUARTER',
+    'WIDEBODY_DECAL_RIGHT_QUARTER',
+    'PAINT',
+    'VINYL_PAINT',
+    'VINYL',
+    'CARBON_FIBRE',
+    'DECAL_TEXTURE',
+    'WINDOW_TINT',
+    'NEON',
+    'CABIN_NEON_FRAME',
+    'HEADLIGHT_BULB',
+    'DOOR_STYLE',
+    'HYDRAULICS',
+    'NOS_PURGE',
+    'TRUNK_AUDIO',
+    'TRUNK_AUDIO_COMP_SMALL',
+    'TRUNK_AUDIO_COMP_MEDIUM',
+    'TRUNK_AUDIO_COMP_LARGE',
+    'CUSTOM_HUD',
+    'CUSTOM_HUD_PAINT',
+    'CV',
+    'WHEEL_MANUFACTURER',
+    'MISC',
+]
+# NFSU2's car slots, the parts a car has installed (speed2.exe table 0x802de8), and the part slot of each (0x802960)
+NFSU2_CAR_SLOTS = [
+    *NFSU2_CAR_PART_SLOTS[:27],
+    'FRONT_BRAKE',
+    'REAR_BRAKE',
+    'FRONT_WHEEL',
+    'REAR_WHEEL',
+    'SPINNER',
+    'WING_MIRROR',
+    'LICENSE_PLATE',
+    'TRUNK_AUDIO',
+    *[f'TRUNK_AUDIO_COMP_{n}' for n in range(12)],
+    *NFSU2_CAR_PART_SLOTS[32:48],
+    'BASE_PAINT',
+    *[f'VINYL_LAYER{n}' for n in range(4)],
+    *[f'PAINT_{x}' for x in ('ENGINE', 'SPOILER', 'BRAKE', 'EXHAUST', 'AUDIO', 'RIM', 'SPINNER', 'ROOF', 'MIRROR')],
+    *[f'VINYL_COLOUR{layer}_{n}' for layer in range(4) for n in range(4)],
+    'KIT_CARBON',
+    'HOOD_CARBON',
+    'DOOR_CARBON',
+    'TRUNK_CARBON',
+    *[
+        f'DECAL_{place}_TEX{n}'
+        for place in ('HOOD', 'FRONT_WINDOW', 'REAR_WINDOW', 'LEFT_DOOR', 'RIGHT_DOOR', 'LEFT_QUARTER', 'RIGHT_QUARTER')
+        for n in range(8)
+    ],
+    'WINDOW_TINT',
+    'NEON',
+    'NEON_ENGINE',
+    'NEON_CABIN',
+    'NEON_TRUNK',
+    'CABIN_NEON_FRAME',
+    'HEADLIGHT_BULB',
+    'DOOR_STYLE',
+    'HYDRAULICS',
+    'NOS_PURGE',
+    'CUSTOM_HUD',
+    'HUD_BACKING_COLOUR',
+    'HUD_NEEDLE_COLOUR',
+    'HUD_CHARACTER_COLOUR',
+    'CV',
+    'WHEEL_MANUFACTURER',
+    'MISC',
+]
+NFSU2_CAR_SLOT_PART_SLOTS = [
+    *range(27),
+    27,
+    27,
+    28,
+    28,
+    29,
+    30,
+    31,
+    60,
+    61,
+    61,
+    62,
+    62,
+    63,
+    63,
+    61,
+    61,
+    61,
+    61,
+    62,
+    62,
+    *range(32, 49),
+    50,
+    50,
+    50,
+    50,
+    *[48] * 9,
+    *[49] * 16,
+    *[51] * 4,
+    *[52] * 56,
+    53,
+    54,
+    54,
+    54,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    64,
+    65,
+    65,
+    65,
+    66,
+    67,
+    68,
+]
+
+# NFSU2's attribute keys besides NFSU's (`NfsuCarPartAttribute.key`, name hashes)
+NFSU2_CAR_PART_ATTRIBUTES = {
+    'HOODUNDER': 'hood: hash of the hood under part it shows',
+    'RED2': 'paint: red of the second colour',
+    'GREEN2': 'paint: green of the second colour',
+    'BLUE2': 'paint: blue of the second colour',
+    'ALPHA': 'paint: alpha',
+    'ALPHA2': 'paint: alpha of the second colour',
+    'DISPRED': 'paint: red of its swatch in the shop',
+    'DISPGREEN': 'paint: green of its swatch in the shop',
+    'DISPBLUE': 'paint: blue of its swatch in the shop',
+    'SPINNER_TEXTURE': 'spinner rim: hash of its texture',
+    'SPINNEROFFSET': 'spinner rim: offset',
+    'HUDINDEX': 'HUD: index',
+    'TIREHUE': 'tire hue',
+    'TIRESAT': 'tire saturation',
+    'TIRELUM': 'tire luminance',
+    'HOODHUE': 'hood hue',
+    'HOODSAT': 'hood saturation',
+    'HOODLUM': 'hood luminance',
+    'HOODEMITTER': 'hood: hash of an emitter',
+    'WHEELEMITTER': 'wheel: hash of an emitter',
+    'HOODLEFT': 'hood: left',
+    'HOODRIGHT': 'hood: right',
+    'WHEELLEFT': 'wheel: left',
+    'WHEELRIGHT': 'wheel: right',
+    'NUM_DECALS': 'decal place: number of decals',
+    'ANIMSTYLE': 'animation style',
+    'SIZE': 'size',
+    'SHAPE': 'shape',
+    'CARBONFIBRE': '1: carbon fibre',
+    'EXCLUDE_SUV': '1: not offered for the SUVs (NAVIGATOR, HUMMER, ESCALADE)',
+    'EXCLUDE_UG1': "1: not offered for the cars of NFSU's (`NFSU2_UG1_CARS`)",
+    'EXCLUDE_UG2': '1: not offered for the cars new in NFSU2 (`NFSU2_UG2_CARS`)',
+    'VERTSPLIT': '1: a two-piece hood splitting vertically',
+    'BRAND_NAME': 'hash of a brand (rims: the start of their mesh names, BBS...) or of a paint category',
+    'LANGUAGEHASH': 'hash of the shown text',
+}
+# the cars of NFSU2 found in NFSU (EXCLUDE_UG1) and new in NFSU2 (EXCLUDE_UG2), speed2.exe 0x610020 / 0x6100a0
+NFSU2_UG1_CARS = [
+    'MIATA',
+    'GOLF',
+    'RSX',
+    'RX7',
+    '350Z',
+    '240SX',
+    'CIVIC',
+    'FOCUS',
+    'PEUGOT',
+    'SUPRA',
+    'TIBURON',
+    'CELICA',
+    'ECLIPSE',
+    'SENTRA',
+    'SKYLINE',
+]
+NFSU2_UG2_CARS = [
+    'IS300',
+    'GTO',
+    'A3',
+    'TT',
+    'G35',
+    'RX8',
+    'CORSA',
+    'PEUGOT106',
+    'LANCEREVO8',
+    '3000GT',
+    'MUSTANGGT',
+    'IMPREZAWRX',
+    'COROLLA',
+]
+NFSU2_SUV_CARS = ['NAVIGATOR', 'HUMMER', 'ESCALADE']
+# the shared part groups among NFSU2's car hashes (folders of CARS\ with the meshes of their parts, and groups of
+# parts that are no meshes)
+NFSU2_CAR_PART_GROUPS = [
+    'WHEELS',
+    'BRAKES',
+    'EXHAUST',
+    'PLATES',
+    'SPOILER',
+    'SPOILER_HATCH',
+    'SPOILER_SUV',
+    'MIRRORS_BODY',
+    'MIRRORS_POST',
+    'MIRRORS_SUV',
+    'MIRRORS_HUMMER',
+    'ROOF',
+    'AUDIO',
+    'NEON',
+    'PAINT',
+]
+
 
 class NfsuLightMaterial(ChunkBlock):
     block_description = (
@@ -182,7 +440,8 @@ class NfsuLightMaterial(ChunkBlock):
 class NfsuCarTypeWheel(DeclarativeCompoundBlock):
     block_description = (
         'A wheel of a car type (copied to the car configuration, Speed1.exe 0x57f2b0): X forward, Y left, Z up. The '
-        'wheel mesh is scaled across by width / 0.184, the left wheels turned around'
+        'wheel mesh is scaled across by width / 0.184, the left wheels turned around. NFSU2 (speed2.exe 0x620ae0) puts '
+        "the wheel mesh's outer face at the outer edge, an aftermarket rim scaled across by width / 0.184"
     )
 
     class Fields(DeclarativeCompoundBlock.Fields):
@@ -190,8 +449,8 @@ class NfsuCarTypeWheel(DeclarativeCompoundBlock):
         unused_w = (IntegerBlock(length=4), {'description': '0'})
         radius = (DecimalBlock(length=4), {'description': 'Radius'})
         width = (DecimalBlock(length=4), {'description': 'Width'})
-        right = (IntegerBlock(length=4), {'description': '1 for the right wheels'})
-        outer_edge = (DecimalBlock(length=4), {'description': 'Y of the outer edge'})
+        right = (IntegerBlock(length=4), {'description': "1 for the right wheels (NFSU2: the wheel's index 0..3)"})
+        outer_edge = (DecimalBlock(length=4), {'description': 'Y of the outer edge (+ left, - right)'})
         wide_body_outer_edge = (DecimalBlock(length=4), {'description': 'Y of the outer edge with a wide body kit'})
         unused = (BytesBlock(length=12), {'description': 'Zeros'})
 
@@ -237,6 +496,57 @@ class NfsuCarTypeInfos(ChunkBlock):
 
     class Fields(ChunkBlock.Fields):
         car_types = (records_to_chunk_end(NfsuCarTypeInfo(), 0xC90), {'description': 'Car types'})
+
+
+class Nfsu2CarTypeInfo(DeclarativeCompoundBlock):
+    block_description = "An NFSU2 car type: NFSU's fields up to the wheels (0x890 bytes)"
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        name = (UTF8Block(length=32), {'description': 'Name, e.g. "SKYLINE": the folder of its files'})
+        base_model_name = (UTF8Block(length=32), {'description': 'Name of the model: the start of its mesh names'})
+        geometry_path = (UTF8Block(length=32), {'description': 'Path of GEOMETRY.BIN'})
+        compressed_geometry_path = (UTF8Block(length=32), {'description': 'Path of GEOMETRY.LZC'})
+        unk0 = (BytesBlock(length=0x40), {'is_unknown': True})
+        manufacturer = (UTF8Block(length=16), {'description': 'Manufacturer, e.g. "NISSAN"'})
+        name_hash = (IntegerBlock(length=4), {'description': 'Hash of `name`: the `car` of its parts'})
+        unk1 = (BytesBlock(length=8), {'is_unknown': True})
+        tyre_size = (
+            IntegerBlock(length=1),
+            {'description': 'Tyre size (inches): the rims fitting have it as OUTER_RADIUS (speed2.exe 0x632de0)'},
+        )
+        min_rim_size = (IntegerBlock(length=1), {'description': 'Smallest rim size (inches, INNER_RADIUS)'})
+        max_rim_size = (IntegerBlock(length=1), {'description': 'Largest rim size (inches, INNER_RADIUS)'})
+        unk2 = (BytesBlock(length=0x41), {'is_unknown': True})
+        wheels = (
+            ArrayBlock(child=NfsuCarTypeWheel(), length=4),
+            {
+                'description': 'Wheels: front left, front right, rear right, rear left (the outer edge places the rims, '
+                'the wide body one with a wide body kit)'
+            },
+        )
+        unk3 = (BytesBlock(length=0x664), {'is_unknown': True})
+        kind = (IntegerBlock(length=4), {'description': '2: a traffic car (no VINYLS.BIN)'})
+        unk4 = (IntegerBlock(length=4), {'is_unknown': True})
+        default_paint = (
+            IntegerBlock(length=4),
+            {'description': 'Hash of the part of its default paint (speed2.exe 0x637040)'},
+        )
+        other_paint = (IntegerBlock(length=4), {'description': 'Hash of the part of its other paint'})
+        unk5 = (BytesBlock(length=0x3C), {'is_unknown': True})
+
+
+class Nfsu2CarTypeInfos(ChunkBlock):
+    block_description = 'NFSU2 car types: records of 0x890 bytes'
+
+    CHUNK_ID = 0x00034600
+    ALIGNMENT = 0x10
+
+    def matches_chunk(self, ctx) -> bool:
+        length = peek_chunk_length(ctx)
+        return length > 8 and (length - 8) % 0x890 == 0 and (length - 8) % 0xC90 != 0
+
+    class Fields(ChunkBlock.Fields):
+        car_types = (records_to_chunk_end(Nfsu2CarTypeInfo(), 0x890), {'description': 'Car types'})
 
 
 class NfsuCarPartDatabaseHeader(ChunkBlock):
@@ -364,3 +674,171 @@ def nfsu_car_part_name(names: bytes, offset: int) -> Optional[str]:
         return None
     end = names.find(b'\0', offset)
     return names[offset : end if end >= 0 else len(names)].decode('latin-1')
+
+
+class Nfsu2CarSlotGroupsOverride(DeclarativeCompoundBlock):
+    block_description = 'The part groups of one car slot of one car, instead of the default ones'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        car = (IntegerBlock(length=4), {'description': 'Hash of the car type name'})
+        slot = (IntegerBlock(length=4), {'description': 'Car slot (`NFSU2_CAR_SLOTS`)'})
+        groups = (ArrayBlock(child=IntegerBlock(length=4), length=2), {'description': 'Hashes of the two groups'})
+
+
+class Nfsu2CarSlotGroups(ChunkBlock):
+    block_description = (
+        'The part groups each car slot offers (speed2.exe 0x6101e0): the parts of the first group, then of the second '
+        '(0x61b980)'
+    )
+
+    CHUNK_ID = 0x00034607
+
+    def matches_chunk(self, ctx) -> bool:
+        return peek_chunk_length(ctx) >= 170 * 8 and (peek_chunk_length(ctx) - 170 * 8) % 16 == 0
+
+    class Fields(ChunkBlock.Fields):
+        groups = (
+            ArrayBlock(child=ArrayBlock(child=IntegerBlock(length=4), length=2), length=170),
+            {
+                'description': 'Per car slot (`NFSU2_CAR_SLOTS`) the hashes of its two groups (the folders of '
+                'CARS\\ with their meshes): 0xFFFFFFFF the car itself, 0 none'
+            },
+        )
+        overrides = (
+            records_to_chunk_end(Nfsu2CarSlotGroupsOverride(), 16),
+            {'description': "Groups of a slot of one car (the hatchbacks' spoilers, the SUVs' mirrors...)"},
+        )
+
+
+class Nfsu2CarPartDatabaseHeader(ChunkBlock):
+    block_description = 'Header of the NFSU2 car part database (version 6): the counts of its tables'
+
+    CHUNK_ID = 0x00034603
+
+    class Fields(ChunkBlock.Fields):
+        list_links = (ArrayBlock(child=IntegerBlock(length=4), length=2), {'description': 'Run time slot (a list)'})
+        version = (IntegerBlock(length=4, value_validator=Eq(6)), {'description': 'Version: 6 (NFSU: 5)'})
+        run_time_slots = (
+            ArrayBlock(child=IntegerBlock(length=4), length=4),
+            {'description': 'Run time slots (pointers to the names and attribute lists, made at load)'},
+        )
+        attributes_pointer = (IntegerBlock(length=4), {'description': 'Run time slot (pointer to the attributes)'})
+        num_attributes = (IntegerBlock(length=4), {'description': 'Number of attributes'})
+        car_hashes_pointer = (IntegerBlock(length=4), {'description': 'Run time slot (pointer to the car hashes)'})
+        num_car_hashes = (IntegerBlock(length=4), {'description': 'Number of car hashes'})
+        models_pointer = (IntegerBlock(length=4), {'description': 'Run time slot (pointer to the model table)'})
+        num_models = (IntegerBlock(length=4), {'description': 'Number of model table entries'})
+        parts_pointer = (IntegerBlock(length=4), {'description': 'Run time slot (pointer to the parts)'})
+        num_parts = (IntegerBlock(length=4), {'description': 'Number of parts'})
+
+
+class Nfsu2CarPartAttributeLists(ChunkBlock):
+    block_description = (
+        "Attribute lists of the car parts (u16 values): at a part's `attributes` index its count, then the indices of "
+        'its attributes'
+    )
+
+    CHUNK_ID = 0x0003460C
+
+    class Fields(ChunkBlock.Fields):
+        values = (records_to_chunk_end(IntegerBlock(length=2), 2), {'description': 'Counts and attribute indices'})
+
+
+class Nfsu2CarPartModel(DeclarativeCompoundBlock):
+    block_description = (
+        'Model table entry: the mesh ids of a part, 2 meshes x levels of detail A..D. Templated: the mesh names are '
+        '`<CAR>` + the text of `base` + the text of each value + `_<level of detail letter>`'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        templated = (IntegerBlock(length=1), {'description': '1: the values are names to complete, 0: mesh ids'})
+        unk = (IntegerBlock(length=1), {'is_unknown': True})
+        base = (IntegerBlock(length=2), {'description': 'Templated: offset / 4 of the middle of the names (`_KIT01`)'})
+        values = (
+            ArrayBlock(child=IntegerBlock(length=4), length=8),
+            {
+                'description': 'Per mesh and level of detail A..D: the mesh id, or templated the offset / 4 of the '
+                "name's end (`_FRONT_BUMPER`) in the low 16 bits; 0xFFFFFFFF none"
+            },
+        )
+
+
+class Nfsu2CarPartModels(ChunkBlock):
+    block_description = 'Model table of the car parts'
+
+    CHUNK_ID = 0x0003460A
+
+    class Fields(ChunkBlock.Fields):
+        models = (records_to_chunk_end(Nfsu2CarPartModel(), 36), {'description': 'Entries'})
+
+
+class Nfsu2CarHashes(ChunkBlock):
+    block_description = "Name hashes of the cars and shared part groups (WHEELS, SPOILER...), sorted: a part's `car`"
+
+    CHUNK_ID = 0x0003460B
+
+    class Fields(ChunkBlock.Fields):
+        hashes = (records_to_chunk_end(IntegerBlock(length=4), 4), {'description': '`bin_hash` of the names'})
+
+
+class Nfsu2CarPart(DeclarativeCompoundBlock):
+    block_description = 'An NFSU2 car part: a choice for one slot of a car (geometry, paint, vinyl...)'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        part = (IntegerBlock(length=4), {'description': 'Hash of the part'})
+        slot = (IntegerBlock(length=1), {'description': 'Slot (`NFSU2_CAR_PART_SLOTS`)'})
+        level_group = (
+            IntegerBlock(length=1),
+            {'description': 'Upgrade level x 32 + group number (0: the stock part; decals: their index)'},
+        )
+        templated = (
+            IntegerBlock(length=1),
+            {'description': "1: its model's mesh names start with the car's name (`Nfsu2CarPartModel`)"},
+        )
+        car = (IntegerBlock(length=1), {'description': 'Index of its car or part group among the car hashes'})
+        name_offset = (IntegerBlock(length=2), {'description': 'Offset / 4 of its shown name in the names chunk'})
+        attributes = (
+            IntegerBlock(length=2),
+            {'description': 'Index of its attribute list in the attribute lists, 0xFFFF none'},
+        )
+        model = (IntegerBlock(length=2), {'description': 'Index of its model table entry, 0xFFFF none'})
+
+
+class Nfsu2CarParts(ChunkBlock):
+    block_description = 'Car parts, sorted by car'
+
+    CHUNK_ID = 0x00034604
+
+    class Fields(ChunkBlock.Fields):
+        parts = (records_to_chunk_end(Nfsu2CarPart(), 14), {'description': 'Parts'})
+        padding = (chunk_rest(), {'description': 'Zeros up to a 4-byte boundary'})
+
+
+class Nfsu2CarPartDatabase(ChunkBlock):
+    block_description = (
+        'NFSU2 car part database (version 6): the parts of every car (geometry, paints, vinyls, decals...)'
+    )
+
+    CHUNK_ID = 0x80034602
+
+    def matches_chunk(self, ctx) -> bool:
+        # NFSMW's has the same tables, but model entries of 24 bytes
+        sub_chunks = peek_sub_chunks(ctx)
+        if [x.id for x in sub_chunks] != [0x34603, 0x34606, 0x3460C, 0x34605, 0x3460A, 0x3460B, 0x34604]:
+            return False
+        header = peek_chunk_payload(ctx, 8 + 60)[8:]
+        return len(header) == 60 and int.from_bytes(header[0x30:0x34], 'little') * 36 == sub_chunks[4].length
+
+    class Fields(ChunkBlock.Fields):
+        sub_chunks = chunks_field(
+            [
+                Nfsu2CarPartDatabaseHeader(),
+                NfsuCarPartNames(),
+                Nfsu2CarPartAttributeLists(),
+                NfsuCarPartAttributes(),
+                Nfsu2CarPartModels(),
+                Nfsu2CarHashes(),
+                Nfsu2CarParts(),
+            ],
+            'Header, names, attribute lists, attributes, model table, car hashes, parts',
+        )

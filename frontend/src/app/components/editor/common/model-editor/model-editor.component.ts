@@ -468,27 +468,10 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     this.loading = true;
     this.cdr.markForCheck();
     try {
-      // written again after an edit: the browser must not take its cached copy
-      const version = `?v=${Date.now()}`;
-      const mtl = await new MTLLoader().loadAsync(mtlPath + version);
-      mtl.preload();
-      const object = await new OBJLoader().setMaterials(mtl).loadAsync(objPath + version);
+      const object = await this.loadObj(objPath, mtlPath);
       if (token !== this.loadToken) {
         return;
       }
-      object.traverse((x: any) => {
-        if (x instanceof Mesh) {
-          for (const m of x.material instanceof Array ? x.material : [x.material]) {
-            if (m instanceof MeshBasicMaterial && m.map) {
-              m.map.wrapS = ClampToEdgeWrapping;
-              m.map.wrapT = ClampToEdgeWrapping;
-              setupNfs1Texture(m.map);
-              m.map.needsUpdate = true;
-            }
-            setupMaterialAlphaMode(m, (mtl.materialsInfo as any)[m.name]?.alpha_mode);
-          }
-        }
-      });
       this.visibility.setMeshes(object.children, sameModel);
       this.updateAnimationTimer();
       this.onObjectLoaded.next(object);
@@ -511,6 +494,51 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
         this.cdr.markForCheck();
       }
     }
+  }
+
+  // An OBJ file with its MTL, its textures set up as the model's
+  private async loadObj(objPath: string, mtlPath: string): Promise<Object3D> {
+    // written again after an edit: the browser must not take its cached copy
+    const version = `?v=${Date.now()}`;
+    const mtl = await new MTLLoader().loadAsync(mtlPath + version);
+    mtl.preload();
+    const object = await new OBJLoader().setMaterials(mtl).loadAsync(objPath + version);
+    object.traverse((x: any) => {
+      if (x instanceof Mesh) {
+        for (const m of x.material instanceof Array ? x.material : [x.material]) {
+          if (m instanceof MeshBasicMaterial && m.map) {
+            m.map.wrapS = ClampToEdgeWrapping;
+            m.map.wrapT = ClampToEdgeWrapping;
+            setupNfs1Texture(m.map);
+            m.map.needsUpdate = true;
+          }
+          setupMaterialAlphaMode(m, (mtl.materialsInfo as any)[m.name]?.alpha_mode);
+        }
+      }
+    });
+    return object;
+  }
+
+  /**
+   * The meshes of another OBJ file (a car's shared part) loaded with the model's texture setup and added to the model
+   * shown: `attach` puts them under its root (a car controller's `addSharedPart`), the outliner and view filters take
+   * them as the model's own; not edited. Null when another model was loaded meanwhile
+   */
+  async addModelFile(
+    objPath: string,
+    mtlPath: string,
+    attach: (meshes: Object3D[]) => void,
+  ): Promise<Object3D[] | null> {
+    const token = this.loadToken;
+    const meshes = [...(await this.loadObj(objPath, mtlPath)).children];
+    if (token !== this.loadToken || !this.entity) {
+      return null;
+    }
+    attach(meshes);
+    this.visibility.addMeshes(meshes);
+    this.updateGroundedSky();
+    this.cdr.markForCheck();
+    return meshes;
   }
 
   private replaceEntity(object: Object3D | null) {

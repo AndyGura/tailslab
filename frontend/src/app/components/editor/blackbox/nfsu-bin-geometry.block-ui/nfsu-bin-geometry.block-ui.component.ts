@@ -6,6 +6,7 @@ import {
   OnChanges,
   OnDestroy,
   SimpleChanges,
+  ViewChild,
 } from '@angular/core';
 import { AsyncPipe } from '@angular/common';
 import { Object3D } from 'three';
@@ -27,6 +28,8 @@ import {
   NfsuCarInfo,
   NfsuCarMeshController,
   NfsuCarPaint,
+  NfsuCarPart,
+  NfsuCarPartInfo,
   NfsuCarSlot,
   NfsuCarVinyl,
   nfsuMeshName,
@@ -35,12 +38,30 @@ import {
 // the vinyl layers of the car skin (VINYL_LAYER0..3) and the colours a vinyl takes
 const VINYL_LAYERS = 4;
 const VINYL_COLORS = 3;
-// the colours the garage gives a vinyl picked (Speed1.exe 0x4d9fa0 / 0x4e6390)
+// the colours the garage gives a vinyl picked (Speed1.exe 0x4d9fa0 / 0x4e6390; NFSU2: car.json `default_vinyl_colors`)
 const DEFAULT_VINYL_COLORS = ['VINYL_L1_COLOR02', 'VINYL_L1_COLOR01', 'VINYL_L1_COLOR03'];
 const NONE = 'None';
+// the swatch paints NFSU2 offers (car.json `swatch_paints`), by label
+const SWATCH_LABELS: { [slot: string]: string } = {
+  PAINT_SPOILER: 'Spoiler paint',
+  PAINT_ROOF: 'Roof scoop paint',
+  PAINT_MIRROR: 'Mirror paint',
+  PAINT_EXHAUST: 'Exhaust paint',
+  PAINT_BRAKE: 'Brake paint',
+  PAINT_ENGINE: 'Engine paint',
+};
+// the label of a game in the controls' titles
+const GAME_LABELS: { [game: string]: string } = { nfsu: 'NFSU', nfsu2: 'NFSU2' };
 
+// NFSU2's car slots of names other than their parts' (FRONT_WHEEL: the rims of all four wheels)
+const SLOT_LABELS: { [slot: string]: string } = {
+  FRONT_WHEEL: 'Rims',
+  FRONT_BRAKE: 'Brakes',
+  WING_MIRROR: 'Mirrors',
+};
 // "FRONT_BUMPER" -> "Front bumper"
-const slotLabel = (slot: string) => slot.charAt(0) + slot.substring(1).toLowerCase().replace(/_/g, ' ');
+const slotLabel = (slot: string) =>
+  SLOT_LABELS[slot] ?? slot.charAt(0) + slot.substring(1).toLowerCase().replace(/_/g, ' ');
 
 // object name is "<mesh name>__<texture name>", mesh name is "<CAR>_<part>_<LOD letter>", e.g.
 // "SUPRA_KIT00_FRONT_BUMPER_A"; NFSU2 / NFSMW names are cut to 27 characters, so the LOD letter can be missing
@@ -101,6 +122,7 @@ const PARTS_FILTER: ViewFilterOpts = {
 })
 export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
   readonly cdr = inject(ChangeDetectorRef);
+  @ViewChild(ModelEditorComponent) editor?: ModelEditorComponent;
   readonly preview = new ModelPreviewExport(
     this.mainService,
     this.changes,
@@ -125,6 +147,8 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
   // the vinyl of each layer (part hash) and its colours (paint part hashes)
   private vinyls: (string | null)[] = new Array(VINYL_LAYERS).fill(null);
   private vinylColors: (string | null)[][] = [];
+  // NFSU2: the shared parts loaded into the model shown (by file and meshes), those being loaded
+  private sharedParts = new Map<string, Promise<void>>();
   // the last skin asked for: a later answer replaces an earlier one only
   private skinRequest = 0;
 
@@ -162,6 +186,7 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
   async onObjectLoaded(obj: Object3D) {
     this.meshController?.dispose();
     this.meshController = null;
+    this.sharedParts = new Map();
     this.meshDrawRule = null;
     this.customControls = [];
     this.model = obj;
@@ -194,10 +219,50 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
       };
       this.buildControls();
       this.updateSkin();
+      this.loadSharedParts();
     } catch (err) {
       console.error(err);
     }
     this.cdr.markForCheck();
+  }
+
+  // the meshes of the shared parts chosen (NFSU2: spoilers, rims... of other files), exported by the backend
+  // (`serializePreviewAsset` "part") and added to the model once
+  private loadSharedParts() {
+    const controller = this.meshController;
+    if (!controller || !this.resourceId) {
+      return;
+    }
+    for (const part of controller.sharedParts) {
+      const meshes = part.meshes.filter((x): x is string => !!x);
+      const key = `${part.file}/${meshes.join(',')}`;
+      if (!this.sharedParts.has(key)) {
+        this.sharedParts.set(key, this.loadSharedPart(controller, part, meshes));
+      }
+    }
+  }
+
+  private async loadSharedPart(controller: NfsuCarMeshController, part: NfsuCarPart, meshes: string[]) {
+    try {
+      const paths = await this.mainService.api.serializePreviewAsset(this.resourceId!, 'part', {
+        file: part.file,
+        meshes,
+      });
+      const obj = paths.find(x => x.endsWith('.obj'));
+      const mtl = paths.find(x => x.endsWith('.mtl'));
+      const json = paths.find(x => x.endsWith('/part.json'));
+      if (!obj || !mtl || !json || controller !== this.meshController) {
+        return;
+      }
+      const info: NfsuCarPartInfo = await (await fetch(`${json}?v=${Date.now()}`)).json();
+      await this.editor?.addModelFile(obj, mtl, objects => {
+        if (controller === this.meshController) {
+          controller.addSharedPart(objects, info);
+        }
+      });
+    } catch (err) {
+      console.error(`Could not load the part ${part.name} of ${part.file}`, err);
+    }
   }
 
   private buildControls() {
@@ -206,10 +271,14 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
       return;
     }
     const info = controller.info;
+    const game = GAME_LABELS[info.game] ?? info.game;
     const parts = controller.slots
       .filter(slot => slot.parts.length > 1 || slot.stock === null)
       .map(slot => this.partControl(controller, slot));
     const vinylColors = info.paints.filter(x => x.category === 'VINYL');
+    const defaultVinylColors = (): (string | null)[] =>
+      info.default_vinyl_colors ??
+      DEFAULT_VINYL_COLORS.map(name => vinylColors.find(x => x.name === name)?.part ?? null);
     const bodyPaints = info.paints.filter(x => ['GLOSS', 'METAL', 'PEARL'].includes(x.category));
     const paintLabel = (paint: NfsuCarPaint) => `${paint.name} (${paint.color.join(', ')})`;
     const paint: EditorControl = {
@@ -255,17 +324,13 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
         change: v => {
           const vinyl = info.vinyls.find(x => vinylLabel(x) === v) ?? null;
           this.vinyls[layer] = vinyl?.part ?? null;
-          this.vinylColors[layer] = DEFAULT_VINYL_COLORS.map(
-            name => vinylColors.find(x => x.name === name)?.part ?? null,
-          );
+          this.vinylColors[layer] = defaultVinylColors();
           this.buildControls();
           this.updateSkin();
         },
       });
       if (chosen?.remap) {
-        this.vinylColors[layer] ??= DEFAULT_VINYL_COLORS.map(
-          name => vinylColors.find(x => x.name === name)?.part ?? null,
-        );
+        this.vinylColors[layer] ??= defaultVinylColors();
         for (let c = 0; c < Math.min(chosen.colors, VINYL_COLORS); c++) {
           const color = vinylColors.find(x => x.part === this.vinylColors[layer][c]);
           skin.push({
@@ -281,6 +346,42 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
         }
       }
     }
+    // NFSU2: the paints of the spoiler, roof scoop, mirrors... (the skin's swatches and the parts' light materials)
+    for (const [slot, categories] of Object.entries(info.swatch_paints ?? {})) {
+      const options = info.paints.filter(x => categories.includes(x.category));
+      if (!options.length) {
+        continue;
+      }
+      const chosen = controller.swatchPaint(slot);
+      skin.push({
+        label: SWATCH_LABELS[slot] ?? slotLabel(slot),
+        type: 'select',
+        options: [NONE, ...options.map(paintLabel)],
+        sections: [
+          { title: NONE, options: [NONE] },
+          ...categories.map(category => ({
+            title: category,
+            options: options.filter(x => x.category === category).map(paintLabel),
+          })),
+        ],
+        value: chosen ? paintLabel(chosen) : NONE,
+        change: v => {
+          controller.setSwatchPaint(slot, options.find(x => paintLabel(x) === v) ?? null);
+          this.updateSkin();
+        },
+      });
+    }
+    const tints = info.window_tints ?? [];
+    if (tints.length > 1) {
+      skin.push({
+        label: 'Window tint',
+        type: 'select',
+        options: tints.map(x => x.name),
+        value: controller.windowTint?.name ?? '',
+        change: v => controller.setWindowTint(tints.find(x => x.name === v) ?? null),
+      });
+    }
+    const bulbs = info.bulbs ?? [];
     this.customControls = [
       ...(controller.hasWheels
         ? [
@@ -289,45 +390,83 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
               controls: [
                 wheelSpeedControl(v => (controller.speed = v)),
                 steeringControl(v => (controller.steeringAngle = v)),
+                // NFSU2: the engine shop's view, the hood off (the game opens it by PARTS_ANIMATIONS.BIN, not read)
+                ...(info.game === 'nfsu2' && controller.hasEngine
+                  ? [
+                      {
+                        label: 'Hood open',
+                        type: 'checkbox' as const,
+                        value: controller.hoodOpen,
+                        change: (v: boolean) => (controller.hoodOpen = v),
+                      },
+                    ]
+                  : []),
               ],
             },
           ]
         : []),
-      ...(parts.length ? [{ title: 'NFSU car parts', controls: parts }] : []),
-      ...(info.composited_skin ? [{ title: 'NFSU paint and vinyls', controls: skin }] : []),
+      ...(parts.length ? [{ title: `${game} car parts`, controls: parts }] : []),
+      ...(info.composited_skin ? [{ title: `${game} paint and vinyls`, controls: skin }] : []),
       {
-        title: 'NFSU lights',
+        title: `${game} lights`,
         controls: [
           { label: 'Braking', type: 'checkbox', value: controller.braking, change: v => controller.setBraking(v) },
+          ...(bulbs.length > 1
+            ? [
+                {
+                  label: 'Headlight bulb',
+                  type: 'select' as const,
+                  options: bulbs.map(x => x.name),
+                  value: controller.bulb?.name ?? '',
+                  change: (v: string) => controller.setBulb(bulbs.find(x => x.name === v) ?? null),
+                },
+              ]
+            : []),
         ],
       },
     ];
     this.cdr.markForCheck();
   }
 
-  // the parts of a slot by upgrade level ("None" first for a slot the stock car leaves empty)
+  // the parts of a slot by upgrade level ("None" first for a slot the stock car leaves empty); NFSU2's rims by brand,
+  // named with their size
   private partControl(controller: NfsuCarMeshController, slot: NfsuCarSlot): EditorControl {
+    const name = (part: NfsuCarPart) =>
+      part.size ? `${part.name} ${part.size[0]}"` : part.carbon ? `${part.name} (carbon)` : part.name;
     const labels = slot.parts.map((part, i) =>
-      slot.parts.some((other, j) => j !== i && other.name === part.name) ? `${part.name} (${part.part})` : part.name,
+      slot.parts.some((other, j) => j !== i && name(other) === name(part))
+        ? `${name(part)} (${part.part})`
+        : name(part),
     );
     const levels = [...new Set(slot.parts.map(x => x.level))].sort((a, b) => a - b);
+    const brands = [...new Set(slot.parts.filter(x => x.brand).map(x => x.brand!))];
     const chosen = controller.part(slot.slot);
+    const levelTitle = (level: number) => (level === 0 ? 'Stock' : level === 4 ? 'Unique' : `Level ${level}`);
     return {
       label: slotLabel(slot.slot),
       type: 'select',
       options: [...(slot.stock === null ? [NONE] : []), ...labels],
       sections: [
         ...(slot.stock === null ? [{ title: NONE, options: [NONE] }] : []),
-        ...levels.map(level => ({
-          title: level === 0 ? 'Stock' : `Level ${level}`,
-          options: labels.filter((_, i) => slot.parts[i].level === level),
-        })),
+        ...(brands.length
+          ? [
+              { title: 'Stock', options: labels.filter((_, i) => !slot.parts[i].brand) },
+              ...brands.map(brand => ({
+                title: brand,
+                options: labels.filter((_, i) => slot.parts[i].brand === brand),
+              })),
+            ]
+          : levels.map(level => ({
+              title: controller.info.game === 'nfsu2' ? levelTitle(level) : level === 0 ? 'Stock' : `Level ${level}`,
+              options: labels.filter((_, i) => slot.parts[i].level === level),
+            }))),
       ],
       value: chosen === null ? NONE : labels[chosen],
       change: v => {
         const index = labels.indexOf(v);
         controller.setPart(slot.slot, index >= 0 ? index : null);
         this.updateSkin();
+        this.loadSharedParts();
       },
     };
   }
@@ -343,8 +482,18 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
     const layers = this.vinyls
       .map((vinyl, layer) => ({ vinyl, colors: this.vinylColors[layer] ?? [] }))
       .filter(x => x.vinyl);
-    const options = { paint: controller.paint?.part ?? null, layers, door_line: controller.doorLine };
-    if (!layers.length && !options.door_line && options.paint === controller.info.default_paint) {
+    const swatches = Object.fromEntries(
+      Object.keys(controller.info.swatch_paints ?? {})
+        .map(slot => [slot, controller.swatchPaint(slot)?.part ?? null])
+        .filter(([, part]) => part),
+    );
+    const options = { paint: controller.paint?.part ?? null, layers, door_line: controller.doorLine, swatches };
+    if (
+      !layers.length &&
+      !options.door_line &&
+      !Object.keys(swatches).length &&
+      options.paint === controller.info.default_paint
+    ) {
       controller.setSkin(null);
       return;
     }

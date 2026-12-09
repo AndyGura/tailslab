@@ -477,12 +477,14 @@ def nfsu_uncompressed_texture(blob: bytes) -> Optional[bytes]:
     return algorithm.uncompress(BytesIO(blob), len(blob)) if algorithm else None
 
 
-def _nfsu_compressed_textures(compressed: dict, data: bytes) -> List[tuple]:
+def _nfsu_compressed_textures(compressed: dict, data: bytes, name_hashes: Optional[set] = None) -> List[tuple]:
     from resources.blackbox.bitmaps.nfsu import NfsuTextureFormat, NfsuTextureInfo
 
     entries = compressed['textures']
     res = []
     for e in entries:
+        if name_hashes is not None and e['name_hash'] not in name_hashes:
+            continue
         raw = nfsu_uncompressed_texture(nfsu_texture_blob(data, entries, e, 'compressed_size'))
         if raw is None:
             continue
@@ -502,8 +504,8 @@ def nfsu_texture_pack_textures(tpk_data: dict, name_hashes: Optional[set] = None
     bytes). Texture info offsets point into the data bytes: the data chunk of the pack, the uncompressed texture of
     an NFSU2 / NFSMW compressed pack (no infos chunk: info and format at the end of each texture) or of an NFSU car
     pack (its textures JDLZ-compressed apart, `NfsuTextureLocations` in the order of the infos, whose placements count
-    in the textures uncompressed back to back). `name_hashes`: only the NFSU textures of these name hashes (the others
-    not uncompressed)"""
+    in the textures uncompressed back to back). `name_hashes`: only the textures of these name hashes (the others not
+    uncompressed)"""
     info_container = find_chunk(tpk_data['sub_chunks'], 0xB3310000)
     data_container = find_chunk(tpk_data['sub_chunks'], 0xB3320000)
     if info_container is None or data_container is None:
@@ -515,7 +517,7 @@ def nfsu_texture_pack_textures(tpk_data: dict, name_hashes: Optional[set] = None
     if data_chunk is None:
         return []
     if infos is None:
-        return _nfsu_compressed_textures(compressed, data_chunk['data']) if compressed else []
+        return _nfsu_compressed_textures(compressed, data_chunk['data'], name_hashes) if compressed else []
     format_values = [f['format'] for f in formats['formats']] if formats else []
     res = []
     for i, info in enumerate(infos['textures']):

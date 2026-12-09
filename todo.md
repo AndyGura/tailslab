@@ -144,7 +144,7 @@ How to work on an item:
     `headlight_left`...). Dummies: the position markers (lights, exhausts, mirrors, license plates...) in the
     "Dummies" edit mode, the flares follow the drag
 - [ ] `NfsuBinGeometryBlockUiComponent` (`blackbox/nfsu-bin-geometry.block-ui`)
-  - [ ] NFSU: `Cars/<car>/GEOMETRY.BIN` — `./test.sh nfsu car`. Parts one per slot as the tuning shop picks them
+  - [x] NFSU: `Cars/<car>/GEOMETRY.BIN` — `./test.sh nfsu car`. Parts one per slot as the tuning shop picks them
     ("NFSU car parts": selects by upgrade level, the stock car first; a wide body hides body, bumpers and skirt; from
     GLOBALB's part database, Speed1.exe), the paint and up to 4 vinyl layers with their colours on the car skin
     (composited by the backend from VINYLS.BIN, `serialize_preview_asset` "skin"; matched to the texel with a
@@ -155,7 +155,18 @@ How to work on an item:
     and steering; shown at night (the toolbar's day / night toggle, a ground-projected city panorama). Not done: the
     shared rims, brakes, exhausts and plates (Cars/WHEELS...), decals, window tints, the paints of rims / spoiler /
     brakes, the FrontB presets
-  - [ ] NFSU2: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsu2 car`
+  - [x] NFSU2: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsu2 car`. The part database version 6 of GLOBALB parsed (byte
+    exact), the car assembled as speed2.exe does (nfs-web `decomp/nfsu2/port-work/cars-*.md`): "NFSU2 car parts" per
+    car slot from its two groups (bumpers, skirt, wide body kits setting their doors / sills / decals, hoods setting
+    the hood under, roof scoops, spoilers, mirrors, lights, exhausts, rims by brand of the car's sizes, brakes, engine),
+    the shared ones of `CARS/<group>/` and `CARS/WHEELS/` exported when picked and added to the model (`addModelFile`),
+    placed at the BASE markers / exhaust and plate markers / wheels (outer edge, brake depth); the skin with the mask's
+    green and 7 swatch paints (spoiler, roof, mirror, exhaust, brake, engine), 4 vinyls with colours, window tint,
+    headlight bulb; light textures of the light parts, flares (no `_ON` textures: braking changes the flares), the car
+    effect's doubled specular; "Hood open" shows the engine (no PARTS_ANIMATIONS). Every car mesh name in full (also
+    NFSMW's). Traffic cars: their body and tyre, their own skin. Edit modes as NFSU's (the placed spoiler and brakes
+    in their own files, which open as mesh libraries). Not done: carbon fibre kits, decals, rim / spinner paints,
+    neon, NOS, hydraulics, trunk audio, the doors / hood / trunk animations
   - [ ] NFSMW: `CARS/<car>/GEOMETRY.BIN` — `./test.sh nfsmw car`
 
 ## Tracks

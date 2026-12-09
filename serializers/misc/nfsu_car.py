@@ -5,12 +5,19 @@ car type (`NfsuCarTypeInfo`), the lights and exhausts at the markers, and the ca
 `<CAR>_SKIN1` of the painted meshes, composited from the paint, the vinyls and the door lines (`nfsu_car_skin`)"""
 
 import os
+import re
 import traceback
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from resources.blackbox.nfsu_cars import NFSU_CAR_PART_ATTRIBUTES, NFSU_CAR_PART_SLOTS, nfsu_car_part_name
+from resources.blackbox.nfsu_cars import (
+    NFSU2_CAR_PART_ATTRIBUTES,
+    NFSU2_CAR_PART_GROUPS,
+    NFSU_CAR_PART_ATTRIBUTES,
+    NFSU_CAR_PART_SLOTS,
+    nfsu_car_part_name,
+)
 
 # the slots of geometry (`NFSU_CAR_PART_SLOTS` 0..29, the rest are paints, vinyls...)
 NFSU_CAR_GEOMETRY_SLOTS = NFSU_CAR_PART_SLOTS[:30]
@@ -48,7 +55,7 @@ NFSU_VINYL_GROUPS = [
     'MANUFACTURAR_LOGO',
 ]
 # the categories of the paints (`NfsuCarPart.brand` of BASE_PAINT parts)
-NFSU_PAINT_CATEGORIES = ['GLOSS', 'METAL', 'PEARL', 'VINYL', 'CALIPER', 'MUFFLER', 'RIMS', 'HOSES']
+NFSU_PAINT_CATEGORIES = ['GLOSS', 'METAL', 'PEARL', 'VINYL', 'CALIPER', 'MUFFLER', 'RIMS', 'HOSES', 'RIM', 'HOSE']
 # the diffuse alphas (min, max) Speed1.exe 0x40c4b0 gives some light materials at load, by name hash (0x702a54..78)
 NFSU_LIGHT_MATERIAL_ALPHAS = {
     **{h: (0.3, 1.0) for h in (0x89F23A14, 0x89946400, 0x3ED70C43, 0x12C9453C, 0x471A1DCA)},
@@ -79,21 +86,76 @@ NFSU_SKIN_SWATCHES = [
     (0xBF0000FF, 'PAINT_BRAKE'),
     (0xBFFF00FF, 'PAINT_EXHAUST'),
 ]
+# NFSU2's (speed2.exe 0x611f10): 4 x 4 blocks in the bottom row of DUMMY_SKIN1..6, where the shared parts' and the
+# engine's meshes map; PAINT_AUDIO is the body paint but with a trunk audio layout of level 3
+NFSU2_SKIN_SWATCHES = [
+    *NFSU_SKIN_SWATCHES,
+    (0xBF00FFFF, 'PAINT_AUDIO'),
+    (0xBFFFFF00, 'PAINT_ROOF'),
+    (0xBFFFFFFF, 'PAINT_MIRROR'),
+]
+# NFSU2's vinyl groups by a vinyl part's `index` (speed2.exe 0x546030, the shop's names)
+NFSU2_VINYL_GROUPS = [
+    'Tear',
+    'Tear Set',
+    'Stripes',
+    'Stripe Set',
+    'Splash',
+    'Splash Set',
+    'Modern',
+    'Modern Set',
+    'Flames',
+    'Flames Set',
+    'Lightning',
+    'Lightning Set',
+    'Racing',
+    'Racing Set',
+    'Flag',
+    'Flag Set',
+    'Tribal',
+    'Tribal Set',
+    'Wild',
+    'Wild Set',
+    'Hoods',
+    'After Market',
+    'Sponsor',
+    'Body',
+    'Unique',
+    'Top Layer',
+    'Art Factory',
+    'Contest',
+    'Debug',
+]
+# the colours a vinyl layer starts with (speed2.exe 0x637040; the 4th is never used)
+NFSU2_DEFAULT_VINYL_COLORS = ['VINYL_L1_COLOR09', 'VINYL_L1_COLOR02', 'VINYL_L2_COLOR11']
 
 
 class NfsuCarData:
     """The car data of a GLOBALB bundle (`NfsuChunkBundle` data, also inside its JDLZ wrapper): light materials by name
     hash, car types by name, parts (`NfsuCarPart` fields, `name` the shown name, `attributes` by attribute name or
-    hash)"""
+    hash). NFSU2's part database (`Nfsu2CarPartDatabase`) gives its parts in the same form: `car` the hash of the car or
+    group, `level` and `index` (the group) of `level_group`, `meshes` the mesh ids of its 2 meshes x levels of detail
+    A..D (`nfsu2_part_meshes`); `game` "nfsu" or "nfsu2" """
 
     def __init__(self, bundle: dict):
         from serializers.geometries import bin_hash
 
-        attribute_names = {bin_hash(x): x for x in NFSU_CAR_PART_ATTRIBUTES}
+        attribute_names = {bin_hash(x): x for x in [*NFSU_CAR_PART_ATTRIBUTES, *NFSU2_CAR_PART_ATTRIBUTES]}
+        self.game = 'nfsu'
         self.light_materials: Dict[int, dict] = {}
         self.car_types: Dict[str, dict] = {}
         self.parts: List[dict] = []
         self.names = b''
+        # the texts of the names chunk are found by offset / 4 in NFSU2's database
+        self.name_scale = 1
+        # NFSU2: per car slot the hashes of its two part groups, and those of some cars' slots (car hash, slot)
+        self.slot_groups: List[List[int]] = []
+        self.slot_group_overrides: Dict[Tuple[int, int], List[int]] = {}
+
+        def attribute_values(items):
+            return {attribute_names.get(x['key'], f'0x{x["key"]:08X}'): x['value'] for x in items}
+
+        databases = []
         for chunk in bundle.get('chunks', []):
             data = chunk['data']
             chunk_id = data.get('chunk_id') if isinstance(data, dict) else None
@@ -102,24 +164,73 @@ class NfsuCarData:
             elif chunk_id == 0x00034600 and 'car_types' in data:
                 self.car_types.update({x['name']: x for x in data['car_types']})
             elif chunk_id == 0x80034602 and 'sub_chunks' in data:
-                subs = {x['data'].get('chunk_id'): x['data'] for x in data['sub_chunks']}
-                self.names = subs[0x34606]['names']
-                attributes = subs[0x34605]['attributes']
+                databases.append({x['data'].get('chunk_id'): x['data'] for x in data['sub_chunks']})
+            elif chunk_id == 0x00034607 and 'groups' in data:
+                self.slot_groups = data['groups']
+                self.slot_group_overrides = {(x['car'], x['slot']): x['groups'] for x in data['overrides']}
+        for subs in databases:
+            self.names = subs[0x34606]['names']
+            attributes = subs[0x34605]['attributes']
+            if 0x3460A not in subs:
                 for part in subs[0x34604]['parts']:
                     first, count = part['attributes_index'], part['num_attributes']
                     self.parts.append(
                         {
                             **part,
                             'name': nfsu_car_part_name(self.names, part['name_offset']),
-                            'attributes': {
-                                attribute_names.get(x['key'], f'0x{x["key"]:08X}'): x['value']
-                                for x in attributes[first : first + count]
-                            },
+                            'attributes': attribute_values(attributes[first : first + count]),
                         }
                     )
+                continue
+            self.game = 'nfsu2'
+            self.name_scale = 4
+            lists = subs[0x3460C]['values']
+            car_hashes = subs[0x3460B]['hashes']
+            names_by_hash = {bin_hash(x): x for x in [*self.car_types, *NFSU2_CAR_PART_GROUPS]}
+            for part in subs[0x34604]['parts']:
+                car_hash = car_hashes[part['car']] if part['car'] < len(car_hashes) else 0
+                own = []
+                if part['attributes'] != 0xFFFF and part['attributes'] < len(lists):
+                    count = lists[part['attributes']]
+                    own = [attributes[i] for i in lists[part['attributes'] + 1 : part['attributes'] + 1 + count]]
+                model = subs[0x3460A]['models'][part['model']] if part['model'] != 0xFFFF else None
+                self.parts.append(
+                    {
+                        **part,
+                        'car': car_hash,
+                        'car_name': names_by_hash.get(car_hash),
+                        'level': part['level_group'] >> 5,
+                        'index': part['level_group'] & 0x1F,
+                        'name': self.text(part['name_offset']),
+                        'attributes': attribute_values(own),
+                        'model_entry': model,
+                        'meshes': nfsu2_part_meshes(self, part, model, names_by_hash.get(car_hash)),
+                    }
+                )
 
     def text(self, offset: int) -> Optional[str]:
-        return nfsu_car_part_name(self.names, offset)
+        return nfsu_car_part_name(self.names, offset * self.name_scale)
+
+
+def nfsu2_part_meshes(car_data: NfsuCarData, part: dict, model: Optional[dict], car: Optional[str]) -> List[int]:
+    """The mesh ids of an NFSU2 part (`Nfsu2CarPart`) by its model table entry (`Nfsu2CarPartModel`): 2 meshes x
+    levels of detail A..D, 0 for none; templated: `bin_hash` of `<car>` (the part's `templated`) + the entry's `base`
+    text + the value's text + `_<letter>`"""
+    from serializers.geometries import bin_hash
+
+    if model is None:
+        return [0] * 8
+    meshes = []
+    for i, value in enumerate(model['values']):
+        if value == 0xFFFFFFFF:
+            meshes.append(0)
+        elif model['templated']:
+            prefix = (car or '') if part['templated'] else ''
+            base, end = car_data.text(model['base']) or '', car_data.text(value & 0xFFFF) or ''
+            meshes.append(bin_hash(f'{prefix}{base}{end}_{"ABCD"[i % 4]}'))
+        else:
+            meshes.append(value)
+    return meshes
 
 
 _CAR_DATA: Dict[str, Tuple[tuple, NfsuCarData]] = {}
@@ -189,10 +300,12 @@ def nfsu_paint(part: dict) -> Dict[str, Any]:
 
     categories = {bin_hash(x): x for x in NFSU_PAINT_CATEGORIES}
     attributes = part['attributes']
+    # NFSU2: the category is the BRAND_NAME attribute
+    brand = part['brand'] if 'brand' in part else attributes.get('BRAND_NAME', 0)
     return {
         'name': part['name'],
         'part': f'{part["part"]:08X}',
-        'category': categories.get(part['brand'], f'{part["brand"]:08X}'),
+        'category': categories.get(brand, f'{brand:08X}'),
         'color': [attributes.get(x, 0) for x in ('RED', 'GREEN', 'BLUE')],
         'gloss': attributes.get('GLOSS', 0),
     }
@@ -226,6 +339,8 @@ def nfsu_car_skin(
     paint: Optional[dict],
     layers: List[Tuple[np.ndarray, np.ndarray, bool, List[Optional[dict]]]],
     swatch_paints: Dict[str, Optional[dict]],
+    mask_channel: int = 2,
+    swatches: List[Tuple[int, str]] = NFSU_SKIN_SWATCHES,
 ) -> np.ndarray:
     """The car skin (Speed1.exe 0x5a9ce0 -> 0x5a8a50, the 32-bit composite the PC files take): RGBA of the size of
     `dummy` (DUMMY_SKIN1's texels, (h, w, 4) RGBA), the alpha the gloss. The body paint (`nfsu_paint` values: colour,
@@ -233,7 +348,9 @@ def nfsu_car_skin(
     its colours: 3 paints) in order, the vinyls and the door lines last: with a mask's blue m > 0, a remapped texel is
     first the sum of the 3 colours weighted by its R, G, B / 255 (the alpha their largest gloss, an empty colour pure
     red, green or blue of gloss 0); then m >= 128 puts the texel, a lesser m blends it with m / 128. The swatches of
-    DUMMY_SKIN1 (`NFSU_SKIN_SWATCHES`, where the spoiler, engine... meshes map) take their paint, else the body's"""
+    DUMMY_SKIN1 (`NFSU_SKIN_SWATCHES`, where the spoiler, engine... meshes map) take their paint, else the body's.
+    NFSU2 (speed2.exe 0x61d790 -> 0x611f10, the same blend 0x611b00): the mask's green (`mask_channel` 1), the 7 swatches
+    `NFSU2_SKIN_SWATCHES`"""
     shape = dummy.shape
     dummy_argb = (dummy[..., 3].astype(np.int64) << 24) | (dummy[..., 0].astype(np.int64) << 16)
     dummy_argb |= (dummy[..., 1].astype(np.int64) << 8) | dummy[..., 2].astype(np.int64)
@@ -244,7 +361,7 @@ def nfsu_car_skin(
     defaults = [(255, 0, 0, 0), (0, 255, 0, 0), (0, 0, 255, 0)]
     for colour, mask, remap, colours in layers:
         colour = colour.reshape(-1, 4).astype(np.int64)
-        m = mask.reshape(-1, 4)[:, 2].astype(np.int64)
+        m = mask.reshape(-1, 4)[:, mask_channel].astype(np.int64)
         if remap:
             weights = [colour[:, c].astype(np.float32) * _K255 for c in range(3)]
             paints = [
@@ -255,7 +372,7 @@ def nfsu_car_skin(
         t = np.minimum(m.astype(np.float32) * _K128, np.float32(1))
         mixed = _blend([colour, skin], [t, np.float32(1) - t], False)
         skin = np.where((m > 0x7F)[:, None], colour, np.where((m > 0)[:, None], mixed, skin))
-    for argb, slot in NFSU_SKIN_SWATCHES:
+    for argb, slot in swatches:
         skin[dummy_argb == argb] = _paint_rgba(swatch_paints.get(slot), tuple(body))
     return skin.astype(np.uint8).reshape(shape[0], shape[1], 4)
 
@@ -308,20 +425,336 @@ def nfsu_file_texels(path: Optional[str], name_hashes: set) -> Dict[int, np.ndar
 
 
 def nfsu_car_parts(car_data: NfsuCarData, car: str) -> List[dict]:
-    """The parts of the car `car` (by its name hash), in the database's order"""
+    """The parts of the car `car` (by its name hash), in the database's order; NFSU2's templated by `car` when the
+    database has no car type of that name"""
     from serializers.geometries import bin_hash
 
     car_hash = bin_hash(car)
-    return [x for x in car_data.parts if x['car'] == car_hash]
+    parts = []
+    for part in car_data.parts:
+        if part['car'] != car_hash:
+            continue
+        if car_data.game == 'nfsu2' and part['car_name'] is None:
+            part = {**part, 'car_name': car, 'meshes': nfsu2_part_meshes(car_data, part, part['model_entry'], car)}
+        parts.append(part)
+    return parts
+
+
+# NFSU2's part slots of NFSU's paint and vinyl slots (`NFSU2_CAR_PART_SLOTS`)
+_NFSU2_PART_SLOT_ALIASES = {'BASE_PAINT': 'PAINT', 'VINYL_LAYER0': 'VINYL'}
 
 
 def nfsu_part_by_hash(car_data: Optional[NfsuCarData], slot: str, part_hex: Optional[str]) -> Optional[dict]:
-    """The part of `slot` whose hash is `part_hex` (hex digits), None for none"""
+    """The part of `slot` (a part slot of the database's game; NFSU's BASE_PAINT and VINYL_LAYER0 are NFSU2's PAINT and
+    VINYL) whose hash is `part_hex` (hex digits), None for none"""
+    from resources.blackbox.nfsu_cars import NFSU2_CAR_PART_SLOTS
+
     if not car_data or not part_hex:
         return None
-    slot_index = NFSU_CAR_PART_SLOTS.index(slot)
+    if car_data.game == 'nfsu2':
+        slot_index = NFSU2_CAR_PART_SLOTS.index(_NFSU2_PART_SLOT_ALIASES.get(slot, slot))
+    else:
+        slot_index = NFSU_CAR_PART_SLOTS.index(slot)
     part_hash = int(part_hex, 16)
     return next((x for x in car_data.parts if x['slot'] == slot_index and x['part'] == part_hash), None)
+
+
+# the car slots NFSU2's GUI offers parts of (speed2.exe 0x620ae0 draws them; the rear brakes and wheels follow the front
+# ones, the doors, door panels and sills, hood under and wide body decals the wide body kit and hood, 0x61bcd0)
+NFSU2_OFFERED_SLOTS = [
+    'FRONT_BUMPER',
+    'REAR_BUMPER',
+    'SKIRT',
+    'WIDE_BODY',
+    'HOOD',
+    'ROOF',
+    'SPOILER',
+    'WING_MIRROR',
+    'HEADLIGHT',
+    'BRAKELIGHT',
+    'EXHAUST',
+    'FRONT_WHEEL',
+    'FRONT_BRAKE',
+    'ENGINE',
+    'LICENSE_PLATE',
+]
+# the car slots of geometry drawn as the stock car has them (one part) or set by other slots' parts
+NFSU2_FOLLOWING_SLOTS = [
+    'BASE',
+    'BODY',
+    'TOP',
+    'TRUNK',
+    'DOOR_LEFT',
+    'DOOR_RIGHT',
+    'DOOR_PANEL_LEFT',
+    'DOOR_PANEL_RIGHT',
+    'DOOR_SILL_LEFT',
+    'DOOR_SILL_RIGHT',
+    'HOOD_UNDER',
+    'TRUNK_UNDER',
+    'DECAL_HOOD',
+    'DECAL_FRONT_WINDOW',
+    'DECAL_REAR_WINDOW',
+    'DECAL_LEFT_DOOR',
+    'DECAL_RIGHT_DOOR',
+    'DECAL_LEFT_QUARTER',
+    'DECAL_RIGHT_QUARTER',
+    'WIDEBODY_DECAL_LEFT_DOOR',
+    'WIDEBODY_DECAL_RIGHT_DOOR',
+    'WIDEBODY_DECAL_LEFT_QUARTER',
+    'WIDEBODY_DECAL_RIGHT_QUARTER',
+]
+# the NFSU2 cars whose TOP draws its FULLROOF meshes instead of the ROOF ones with a roof scoop (speed2.exe 0x60c850)
+NFSU2_FULL_ROOF_CARS = ['240SX', 'CIVIC', 'RSX', 'G35']
+# the slots a wide body kit sets to its own parts (`<CAR>_KITW0<n>_<slot>`, the decals `<CAR>_WIDE<n>_DECAL_<place>_RECT_
+# MEDIUM`) and hides (speed2.exe 0x61bcd0)
+NFSU2_WIDE_BODY_SET_SLOTS = [
+    'DOOR_LEFT',
+    'DOOR_RIGHT',
+    'DOOR_PANEL_LEFT',
+    'DOOR_PANEL_RIGHT',
+    'DOOR_SILL_LEFT',
+    'DOOR_SILL_RIGHT',
+]
+NFSU2_WIDE_BODY_DECAL_SLOTS = [
+    'WIDEBODY_DECAL_LEFT_DOOR',
+    'WIDEBODY_DECAL_RIGHT_DOOR',
+    'WIDEBODY_DECAL_LEFT_QUARTER',
+    'WIDEBODY_DECAL_RIGHT_QUARTER',
+]
+NFSU2_WIDE_BODY_HIDDEN_SLOTS = [
+    'FRONT_BUMPER',
+    'REAR_BUMPER',
+    'SKIRT',
+    'BODY',
+    'DECAL_LEFT_DOOR',
+    'DECAL_RIGHT_DOOR',
+    'DECAL_LEFT_QUARTER',
+    'DECAL_RIGHT_QUARTER',
+]
+
+_SHARED_MESH_NAMES: Dict[str, Tuple[tuple, Dict[int, str]]] = {}
+
+
+def nfsu_file_mesh_names(path: str) -> Dict[int, str]:
+    """The full mesh names of a car geometry file (`nfsu_car_mesh_names`) by mesh id, cached until the file changes;
+    empty for none"""
+    from library import require_file
+    from resources.blackbox.geometries.nfsu import nfsu_car_mesh_names
+
+    if not path or not os.path.isfile(path):
+        return {}
+    stat = os.stat(path)
+    key = (stat.st_mtime_ns, stat.st_size)
+    cached = _SHARED_MESH_NAMES.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    try:
+        (_, _, data) = require_file(path)
+        names = nfsu_car_mesh_names(data) if 'chunks' in data else {}
+    except Exception:
+        traceback.print_exc()
+        names = {}
+    _SHARED_MESH_NAMES[path] = (key, names)
+    return names
+
+
+def nfsu2_slot_groups(car_data: NfsuCarData, car: str, slot: str) -> List[int]:
+    """The hashes of the part groups an NFSU2 car slot offers parts of, in order (speed2.exe 0x6101e0): the car's own
+    (its name's hash) and a shared one (SPOILER, WHEELS...), or the override of a car (the hatchbacks' spoilers...)"""
+    from resources.blackbox.nfsu_cars import NFSU2_CAR_SLOTS
+    from serializers.geometries import bin_hash
+
+    index = NFSU2_CAR_SLOTS.index(slot)
+    car_hash = bin_hash(car)
+    groups = car_data.slot_group_overrides.get((car_hash, index))
+    if groups is None:
+        groups = car_data.slot_groups[index] if index < len(car_data.slot_groups) else [0xFFFFFFFF, 0]
+    return [car_hash if x == 0xFFFFFFFF else x for x in groups if x]
+
+
+def nfsu2_slot_parts(car_data: NfsuCarData, car: str, slot: str) -> List[dict]:
+    """The parts an NFSU2 car slot offers for the car (speed2.exe 0x61b980 / 0x61b670): those of its part slot in its
+    groups, in the database's order, but the car's own parts with EXCLUDE_UG1 on a car of NFSU's, EXCLUDE_UG2 on one
+    new in NFSU2, EXCLUDE_SUV on an SUV; the rims (WHEEL) those fitting the car type's tyre and rim sizes (0x632de0).
+    A traffic car (car type `kind` 2) has its own parts only (no shop)"""
+    from resources.blackbox.nfsu_cars import (
+        NFSU2_CAR_SLOTS,
+        NFSU2_CAR_SLOT_PART_SLOTS,
+        NFSU2_SUV_CARS,
+        NFSU2_UG1_CARS,
+        NFSU2_UG2_CARS,
+    )
+    from serializers.geometries import bin_hash
+
+    part_slot = NFSU2_CAR_SLOT_PART_SLOTS[NFSU2_CAR_SLOTS.index(slot)]
+    car_hash = bin_hash(car)
+    excluded = {
+        'EXCLUDE_UG1': car in NFSU2_UG1_CARS,
+        'EXCLUDE_UG2': car in NFSU2_UG2_CARS,
+        'EXCLUDE_SUV': car in NFSU2_SUV_CARS,
+    }
+    car_type = car_data.car_types.get(car)
+    traffic = bool(car_type) and car_type['kind'] == 2
+    parts = []
+    for group in nfsu2_slot_groups(car_data, car, slot):
+        if traffic and group != car_hash:
+            continue
+        for part in nfsu_car_parts_of_group(car_data, group, car if group == car_hash else None):
+            if part['slot'] != part_slot:
+                continue
+            attributes = part['attributes']
+            if group == car_hash and any(attributes.get(k) and v for k, v in excluded.items()):
+                continue
+            if part_slot == 28 and group != car_hash and car_type:
+                size, inner = attributes.get('OUTER_RADIUS'), attributes.get('INNER_RADIUS', 0)
+                if size != car_type['tyre_size'] or not car_type['min_rim_size'] <= inner <= car_type['max_rim_size']:
+                    continue
+            parts.append(part)
+    return parts
+
+
+def nfsu_car_parts_of_group(car_data: NfsuCarData, group: int, car: Optional[str]) -> List[dict]:
+    """The parts of a group (a car's when `car` names it: `nfsu_car_parts`) in the database's order"""
+    if car is not None:
+        return nfsu_car_parts(car_data, car)
+    return [x for x in car_data.parts if x['car'] == group]
+
+
+def nfsu2_wheel_brands(car_data: NfsuCarData) -> Dict[int, str]:
+    """The rim brands (WHEEL_MANUFACTURER parts: BBS, ENKEI...) by name hash: a rim's BRAND_NAME, the start of its mesh
+    names and of its file CARS/WHEELS/GEOMETRY_<brand>.BIN"""
+    from serializers.geometries import bin_hash
+
+    return {bin_hash(x['name']): x['name'] for x in car_data.parts if x['slot'] == 67 and x['name']}
+
+
+def nfsu2_part_file(car_data: NfsuCarData, car: str, part: dict) -> Optional[str]:
+    """The file of a shared NFSU2 part's meshes relative to the CARS folder (`SPOILER/GEOMETRY.BIN`, the rims
+    `WHEELS/GEOMETRY_<brand>.BIN`), None for the car's own"""
+    from resources.blackbox.nfsu_cars import NFSU2_CAR_PART_GROUPS
+    from serializers.geometries import bin_hash
+
+    if part['car'] == bin_hash(car):
+        return None
+    if part['slot'] == 28:
+        brand = nfsu2_wheel_brands(car_data).get(part['attributes'].get('BRAND_NAME'))
+        return f'WHEELS/GEOMETRY_{brand}.BIN' if brand else None
+    group = next((x for x in NFSU2_CAR_PART_GROUPS if bin_hash(x) == part['car']), None)
+    return f'{group}/GEOMETRY.BIN' if group else None
+
+
+def nfsu2_part_mesh_names(car_data: NfsuCarData, part: dict, names: Dict[int, str]) -> List[Optional[str]]:
+    """The mesh names of an NFSU2 part's 2 mesh groups x levels of detail A..D (None for none): the templated names
+    (the group's name or the rim's brand, the model table's texts, the letter), else those of `names` (mesh id ->
+    name of the file holding them)"""
+    model = part.get('model_entry')
+    if model is None:
+        return [None] * 8
+    result = []
+    for i, value in enumerate(model['values']):
+        if value == 0xFFFFFFFF:
+            result.append(None)
+        elif model['templated']:
+            prefix = ''
+            if part['templated'] == 1:
+                prefix = part['car_name'] or ''
+            elif part['templated'] == 2:
+                prefix = nfsu2_wheel_brands(car_data).get(part['attributes'].get('BRAND_NAME'), '')
+            middle = car_data.text(model['base']) if model['base'] != 0xFFFF else ''
+            result.append(f'{prefix}{middle or ""}{car_data.text(value) or ""}_{"ABCD"[i % 4]}')
+        else:
+            result.append(names.get(value))
+    return result
+
+
+def nfsu2_car_slots(car_data: NfsuCarData, car: str, mesh_names: Dict[int, str], cars_folder: str) -> List[dict]:
+    """car.json `slots` of an NFSU2 car: the offered slots (`NFSU2_OFFERED_SLOTS`) and those following them, each
+    `slot` (car slot), `stock` (the first part of level 0, speed2.exe 0x637040; the wide body kit "NO WIDEBODY"), `offered`,
+    `parts` (`name`, `part`, `level`, `index` (the per-slot number), `meshes`: mesh names of mesh groups 0 and 1 x
+    levels of detail A..D, `file` (the shared ones', relative to the CARS folder), `brand` and `size` (rims), `carbon`
+    (a carbon fibre copy), `sets` (slot ->
+    part index: the wide body kit's doors, the hood's hood under), `hides` (slots)). Parts with no meshes in the files
+    are left out, but those of level 0 (no roof scoop, no wide body)"""
+    from serializers.geometries import bin_hash
+
+    from library.utils import path_join
+
+    brands = nfsu2_wheel_brands(car_data)
+    slots = []
+    for slot in NFSU2_OFFERED_SLOTS + NFSU2_FOLLOWING_SLOTS:
+        parts = []
+        for part in nfsu2_slot_parts(car_data, car, slot):
+            file = nfsu2_part_file(car_data, car, part)
+            names = mesh_names if file is None else nfsu_file_mesh_names(path_join(cars_folder, *file.split('/')))
+            meshes = nfsu2_part_mesh_names(car_data, part, names)
+            known = set(names.values())
+            meshes = [x if x in known else None for x in meshes]
+            if not any(meshes) and part['level'] != 0:
+                continue
+            parts.append(
+                {
+                    'name': (part['name'] or '').strip(),
+                    'part': f'{part["part"]:08X}',
+                    'level': part['level'],
+                    'index': part['index'],
+                    'meshes': meshes,
+                    'file': file,
+                    **({'brand': brands.get(part['attributes'].get('BRAND_NAME'))} if part['slot'] == 28 else {}),
+                    **(
+                        {
+                            'size': [part['attributes'].get('INNER_RADIUS'), part['attributes'].get('OUTER_RADIUS')],
+                        }
+                        if part['slot'] == 28
+                        else {}
+                    ),
+                    'hides': [],
+                    'sets': {},
+                    # a carbon fibre copy (the hoods, spoilers, roof scoops, mirrors of the shop's carbon choice)
+                    **({'carbon': True} if part['attributes'].get('CARBONFIBRE') else {}),
+                    **(
+                        {'texture_name': part['attributes'].get('TEXTURE_NAME')}
+                        if slot in NFSU2_LIGHT_SLOTS and part['attributes'].get('TEXTURE_NAME')
+                        else {}
+                    ),
+                    'part_hash': part['part'],
+                    'attributes': part['attributes'],
+                }
+            )
+        if not parts:
+            continue
+        stock = next((i for i, x in enumerate(parts) if x['level'] == 0), None)
+        slots.append({'slot': slot, 'stock': stock, 'offered': slot in NFSU2_OFFERED_SLOTS, 'parts': parts})
+    by_slot = {x['slot']: x for x in slots}
+
+    def index_of(slot: str, part_hash: int) -> Optional[int]:
+        parts = by_slot[slot]['parts'] if slot in by_slot else []
+        return next((i for i, x in enumerate(parts) if x['part_hash'] == part_hash), None)
+
+    for part in by_slot.get('WIDE_BODY', {}).get('parts', []):
+        n = part['index']
+        if part['level'] > 0:
+            part['sets'] = {
+                slot: index_of(slot, bin_hash(f'{car}_KITW0{n}_{slot}'))
+                for slot in NFSU2_WIDE_BODY_SET_SLOTS
+                if slot in by_slot
+            }
+            for slot in NFSU2_WIDE_BODY_DECAL_SLOTS:
+                place = slot[len('WIDEBODY_DECAL_') :]
+                if slot in by_slot:
+                    part['sets'][slot] = index_of(slot, bin_hash(f'{car}_WIDE{n}_DECAL_{place}_RECT_MEDIUM'))
+            part['hides'] = list(NFSU2_WIDE_BODY_HIDDEN_SLOTS)
+        else:
+            part['sets'] = {slot: 0 for slot in NFSU2_WIDE_BODY_SET_SLOTS if slot in by_slot}
+            part['hides'] = ['WIDE_BODY', *NFSU2_WIDE_BODY_DECAL_SLOTS]
+    for part in by_slot.get('HOOD', {}).get('parts', []):
+        under = part['attributes'].get('HOODUNDER')
+        if 'HOOD_UNDER' in by_slot:
+            part['sets'] = {'HOOD_UNDER': index_of('HOOD_UNDER', under) if under else 0}
+    for slot in slots:
+        for part in slot['parts']:
+            del part['part_hash'], part['attributes']
+    return slots
 
 
 def nfsu_car_door_line(car: str, kit: str = '') -> Tuple[str, str]:
@@ -343,7 +776,8 @@ def nfsu_car_skin_image(
     BASE_PAINT part; none: the car type's default), `layers` (up to 4 of {`vinyl`: hash hex of a VINYL_LAYER0 part,
     `colors`: 3 hashes hex of paints or None}), `swatches` (slot name -> paint hash hex: PAINT_ENGINE...), `door_line`
     (`nfsu_car_door_line` kit). A vinyl whose textures VINYLS.BIN lacks is left out, as by the game; None without
-    DUMMY_SKIN1"""
+    DUMMY_SKIN1. NFSU2 (the database's game): its paints, vinyls and vinyl colours (PAINT, VINYL, VINYL_PAINT parts),
+    the mask's green, its swatches"""
     from PIL import Image
 
     from serializers.geometries import bin_hash
@@ -355,6 +789,8 @@ def nfsu_car_skin_image(
     if not paint_hex and car_data and car in car_data.car_types:
         paint_hex = f'{car_data.car_types[car]["default_paint"]:08X}'
     paint = nfsu_part_by_hash(car_data, 'BASE_PAINT', paint_hex)
+    nfsu2 = bool(car_data) and car_data.game == 'nfsu2'
+    colour_slot = 'VINYL_PAINT' if nfsu2 else 'BASE_PAINT'
     layers, used = [], []
     vinyl_textures = {}
     for layer in options.get('layers', [])[:4]:
@@ -367,7 +803,7 @@ def nfsu_car_skin_image(
             names = (bin_hash(f'{car}_{texture}'), bin_hash(f'{car}_{texture}_MASK'))
             vinyl_textures.update(nfsu_file_texels(vinyls_path, set(names)))
             if all(x in vinyl_textures for x in names):
-                colours = [nfsu_part_by_hash(car_data, 'BASE_PAINT', x) for x in (layer.get('colors') or [])[:3]]
+                colours = [nfsu_part_by_hash(car_data, colour_slot, x) for x in (layer.get('colors') or [])[:3]]
                 remap = bool(vinyl['attributes'].get('REMAP', 0))
                 layers.append((vinyl_textures[names[0]], vinyl_textures[names[1]], remap, colours))
     door_line = [bin_hash(x) for x in nfsu_car_door_line(car, options.get('door_line', ''))]
@@ -381,6 +817,8 @@ def nfsu_car_skin_image(
         paint_values,
         [(c, m, r, [nfsu_paint(x) if x else None for x in colours]) for c, m, r, colours in layers],
         {k: nfsu_paint(v) if v else None for k, v in swatches.items()},
+        mask_channel=1 if nfsu2 else 2,
+        swatches=NFSU2_SKIN_SWATCHES if nfsu2 else NFSU_SKIN_SWATCHES,
     )
     return Image.fromarray(skin, 'RGBA')
 
@@ -449,6 +887,200 @@ NFSU_LIGHT_FLARES = {
 }
 
 
+# NFSU2's light slots of the meshes' texture lists (speed2.exe 0x631e20 / 0x60c940): `<light>_<side>` shows
+# `<H>_OFF`, `<light>_GLASS_<side>` `<H>_GLASS_OFF`, `<H>` the TEXTURE_NAME of the HEADLIGHT / BRAKELIGHT part drawing
+# it (a hash continued with the ending; HEADLIGHT / BRAKELIGHT without one), braking or not (no `_ON` textures in the
+# PC files); the centre brake light `<CAR>_CENTRE_BRAKELIGHT_OFF`
+NFSU2_LIGHT_SLOTS = {
+    'HEADLIGHT': ('LEFT', 'RIGHT'),
+    'BRAKELIGHT': ('LEFT', 'RIGHT'),
+}
+
+
+def nfsu2_light_textures(car: str, slots: List[dict]) -> Dict[Optional[str], Dict[int, int]]:
+    """The textures NFSU2's light slots show (`NFSU2_LIGHT_SLOTS`) by mesh name (those of the light parts of `slots`,
+    `nfsu2_car_slots`; None: the meshes of no light part, with the stock parts' textures): slot hash -> texture hash"""
+    from serializers.geometries import bin_hash
+
+    def slot_textures(light: str, base: int) -> Dict[int, int]:
+        textures = {}
+        for side in NFSU2_LIGHT_SLOTS[light]:
+            textures[bin_hash(f'{light}_{side}')] = bin_hash('_OFF', base)
+            textures[bin_hash(f'{light}_GLASS_{side}')] = bin_hash('_GLASS_OFF', base)
+        return textures
+
+    centre = bin_hash(f'{car}_CENTRE_BRAKELIGHT_OFF')
+    stock = {bin_hash('BRAKELIGHT_CENTRE'): centre, bin_hash('BRAKELIGHT_GLASS_CENTRE'): centre}
+    by_mesh: Dict[Optional[str], Dict[int, int]] = {}
+    for slot in slots:
+        light = slot['slot']
+        if light not in NFSU2_LIGHT_SLOTS:
+            continue
+        for i, part in enumerate(slot['parts']):
+            textures = slot_textures(light, part.get('texture_name') or bin_hash(light))
+            if i == slot['stock']:
+                stock.update(textures)
+            for mesh in part['meshes']:
+                if mesh:
+                    by_mesh[mesh] = textures
+    for light in NFSU2_LIGHT_SLOTS:
+        if not any(x['slot'] == light for x in slots):
+            stock.update(slot_textures(light, bin_hash(light)))
+    by_mesh[None] = stock
+    return {mesh: {**stock, **textures} for mesh, textures in by_mesh.items()}
+
+
+# NFSU2's run-time textures showing the car skin `<CAR>_SKIN1` (speed2.exe 0x636840: the painted panels'
+# CARSKIN_GLOBALCARBONFIBRE, the skirts' and wide bodies' CARSKIN_CARBONFIBRE, the shared parts' GLOBAL_SKIN1, the
+# roof scoops' and spoilers' ROOF_SKIN / SPOILER_SKIN; the carbon fibre ones CARBONFIBRE on a carbon kit, not done)
+NFSU2_SKIN_SLOTS = [
+    '{car}_SKIN1B',
+    'CARSKIN_GLOBALCARBONFIBRE',
+    'CARSKIN_CARBONFIBRE',
+    'GLOBAL_SKIN1',
+    'ROOF_SKIN',
+    'SPOILER_SKIN',
+]
+
+
+def nfsu2_runtime_slot_names(car: str) -> List[str]:
+    """The names of NFSU2's run-time texture slots of a car's meshes: the skin (`NFSU2_SKIN_SLOTS`, `<CAR>_SKIN1`), the
+    lights (`NFSU2_LIGHT_SLOTS`, the centre brake light), the windows (`NFSU_WINDOW_SLOTS`)"""
+    lights = [
+        f'{light}{glass}_{side}'
+        for light, sides in NFSU2_LIGHT_SLOTS.items()
+        for glass in ('', '_GLASS')
+        for side in (*sides, 'CENTRE')
+    ]
+    return [f'{car}_SKIN1', *[x.format(car=car) for x in NFSU2_SKIN_SLOTS], *lights, *NFSU_WINDOW_SLOTS]
+
+
+# NFSU2's light flares (speed2.exe 0x6204d0, 0x490920; layers of table 0x7f3cc8): as NFSU's, with `offset` (metres
+# the flare moves to the camera), `span` (the sprite's width: 2 x the size), `alpha` (the alpha's factor: 2 x t x A),
+# `bulb` (the RGB of the HEADLIGHT_BULB part instead of t x the layer's)
+NFSU2_LIGHT_FLARES = {
+    'headlight': [
+        {
+            'texture': 'HEADLIGHTFLAREINNER',
+            'size': [0, 64],
+            'color': [100, 120, 170, 80],
+            'exponent': 1.45,
+            'clamp': [0.01, 0.048],
+            'offset': 0.8,
+            'span': 2,
+            'alpha': 2,
+            'bulb': True,
+        },
+        {
+            'texture': 'HEADLIGHTFLAREOUTER',
+            'size': [28, 28],
+            'color': [100, 120, 140, 20],
+            'exponent': 3.0,
+            'clamp': [0.01, 0.015],
+            'offset': 0.8,
+            'span': 2,
+            'alpha': 2,
+            'bulb': True,
+        },
+    ],
+    'brakelight': [
+        {
+            'texture': 'HEADLIGHTGLOW',
+            'size': [20, 30],
+            'color': [128, 25, 25, 120],
+            'exponent': 0.45,
+            'clamp': [0.01, 0.03],
+            'offset': 0.2,
+            'span': 2,
+            'alpha': 2,
+            'bulb': False,
+        },
+    ],
+}
+# the headlight flares' RGB without a HEADLIGHT_BULB part (speed2.exe 0x6204d0)
+NFSU2_NO_BULB_COLOR = [144, 170, 144]
+# the paints the GUI offers for NFSU2's swatch slots (the shop's: the spoiler, roof and mirror in the body paints, the
+# exhaust in the muffler ones, the engine in the hose ones, the brakes in the calipers)
+NFSU2_SWATCH_PAINTS = {
+    'PAINT_SPOILER': ['GLOSS', 'METAL', 'PEARL'],
+    'PAINT_ROOF': ['GLOSS', 'METAL', 'PEARL'],
+    'PAINT_MIRROR': ['GLOSS', 'METAL', 'PEARL'],
+    'PAINT_EXHAUST': ['MUFFLER'],
+    'PAINT_ENGINE': ['HOSE'],
+    'PAINT_BRAKE': ['CALIPER'],
+}
+
+
+def nfsu2_car_choices(car_data: NfsuCarData, car: str, vinyl_hashes: set) -> Dict[str, Any]:
+    """car.json's paints and lights of an NFSU2 car (`nfsu_car_json`): `paints` (the PAINT parts of the body paint's,
+    the brakes' and rims' groups and the vinyl colours: `nfsu_paint` and `light_material`), `default_paint` (the car
+    type's), `default_vinyl_colors` (`NFSU2_DEFAULT_VINYL_COLORS`), `vinyls` (as NFSU's, groups `NFSU2_VINYL_GROUPS`),
+    `swatch_paints` (`NFSU2_SWATCH_PAINTS`), `window_tints` (`name`, `part`, `light_material`: the windshield's),
+    `default_window_tint`, `bulbs` (the HEADLIGHT_BULB parts: `name`, `part`, `color`), `default_bulb`,
+    `no_bulb_color`; `light_material_names` the light materials they name"""
+    from serializers.geometries import bin_hash
+
+    light_materials = car_data.light_materials
+    material_names = set()
+
+    def material_of(part: dict) -> Optional[str]:
+        material = light_materials.get(part['attributes'].get('LIGHT_MATERIAL_NAME'))
+        if material is None:
+            return None
+        material_names.add(material['name'])
+        return material['name']
+
+    def first_stock(parts: List[dict]) -> Optional[str]:
+        return next((f'{x["part"]:08X}' for x in parts if x['level'] == 0), None)
+
+    paints, seen = [], set()
+    for slot in ('BASE_PAINT', 'PAINT_BRAKE', 'PAINT_RIM', 'VINYL_COLOUR0_0'):
+        for part in nfsu2_slot_parts(car_data, car, slot):
+            if part['part'] not in seen:
+                seen.add(part['part'])
+                paints.append({**nfsu_paint(part), 'light_material': material_of(part)})
+    car_type = car_data.car_types.get(car)
+    by_name = {x['name']: x['part'] for x in paints}
+    vinyls = []
+    for part in nfsu2_slot_parts(car_data, car, 'VINYL_LAYER0'):
+        texture = car_data.text(part['attributes'].get('TEXTURE', -1))
+        if not texture or not {bin_hash(f'{car}_{texture}'), bin_hash(f'{car}_{texture}_MASK')} <= vinyl_hashes:
+            continue
+        vinyls.append(
+            {
+                'name': part['name'],
+                'part': f'{part["part"]:08X}',
+                'group': NFSU2_VINYL_GROUPS[part['index']] if part['index'] < len(NFSU2_VINYL_GROUPS) else None,
+                'remap': bool(part['attributes'].get('REMAP', 0)),
+                'colors': part['attributes'].get('NUMREMAPCOLOURS', 0),
+            }
+        )
+    tints = nfsu2_slot_parts(car_data, car, 'WINDOW_TINT')
+    bulbs = nfsu2_slot_parts(car_data, car, 'HEADLIGHT_BULB')
+    return {
+        'paints': paints,
+        'default_paint': f'{car_type["default_paint"]:08X}' if car_type else None,
+        'default_vinyl_colors': [by_name.get(x) for x in NFSU2_DEFAULT_VINYL_COLORS],
+        'vinyls': vinyls,
+        'swatch_paints': NFSU2_SWATCH_PAINTS,
+        'window_tints': [
+            {'name': x['name'], 'part': f'{x["part"]:08X}', 'light_material': material_of(x)} for x in tints
+        ],
+        'default_window_tint': first_stock(tints),
+        'bulbs': [
+            {
+                'name': x['name'],
+                'part': f'{x["part"]:08X}',
+                'color': [x['attributes'].get(k, 0) for k in ('RED', 'GREEN', 'BLUE')],
+            }
+            for x in bulbs
+        ],
+        'default_bulb': first_stock(bulbs),
+        'no_bulb_color': NFSU2_NO_BULB_COLOR,
+        'light_material_names': material_names,
+    }
+
+
 def nfsu_envmap_mode(flags: int) -> str:
     """The environment map terms of a mesh material of these flags (Speed1.exe 0x40fae0): "both", "none" (no 0x100),
     "only" (0x100 without 0x80: no diffuse and specular terms)"""
@@ -491,29 +1123,134 @@ def nfsu_light_material_name(name_hash: Optional[int], light_materials: Dict[int
     DEFAULT"""
     from serializers.geometries import bin_hash
 
-    if name_hash == bin_hash('CARSKIN'):
+    # NFSU2's CARSKIN_CARBONFIBRE is the paint's too but on a carbon fibre kit (speed2.exe 0x638190)
+    if name_hash in (bin_hash('CARSKIN'), bin_hash('CARSKIN_CARBONFIBRE')):
         return 'CARSKIN'
     material = light_materials.get(name_hash)
     return material['name'] if material else 'DEFAULT'
 
 
+# the endings of NFSU2's car texture names cut to 23 characters in the packs (the light textures)
+NFSU2_TEXTURE_ENDINGS = ['HEADLIGHT_OFF', 'HEADLIGHT_GLASS_OFF', 'BRAKELIGHT_OFF', 'BRAKELIGHT_GLASS_OFF']
+
+
+def nfsu_texture_full_names(textures: dict, endings: List[str]) -> Dict[int, str]:
+    """The full names of the textures (name hash -> (info, ...)) whose stored name is cut: completed by the end of one of
+    `endings` overlapping it, checked against the hash"""
+    from serializers.geometries import bin_hash
+
+    names = {}
+    for texture_id, (info, *_) in textures.items():
+        name = info['name']
+        if not endings or bin_hash(name) == texture_id:
+            continue
+        full = next(
+            (
+                name + ending[k:]
+                for ending in endings
+                for k in range(1, len(ending))
+                if name.endswith(ending[:k]) and bin_hash(name + ending[k:]) == texture_id
+            ),
+            None,
+        )
+        if full:
+            names[texture_id] = full
+    return names
+
+
+class NfsuCarRendering:
+    """What the exports of a car's meshes (`nfsu_car_export`, the shared parts' `nfsu2_shared_part_export`) draw in
+    place of the run-time textures: the light slots shown with their default textures (`nfsu_light_slots`), the window
+    slots (`NFSU_WINDOW_SLOTS`), the car skin `<CAR>_SKIN1` / `GLOBAL_SKIN1` composited for the default paint without
+    vinyls (`nfsu_car_skin_image`; none for a traffic car having its own `<CAR>_SKIN1`)"""
+
+    def __init__(
+        self,
+        car: str,
+        mesh_names: List[str],
+        paths: Dict[str, Optional[str]],
+        textures: dict,
+        slots: Optional[List[dict]] = None,
+    ):
+        from serializers.geometries import bin_hash
+
+        self.car = car
+        self.textures = textures
+        self.car_data = nfsu_car_data(paths.get('global'))
+        self.game = self.car_data.game if self.car_data else 'nfsu'
+        # NFSU2: the light slots' textures by mesh (`nfsu2_light_textures` of the car's slots)
+        self.nfsu2_lights = nfsu2_light_textures(car, slots or []) if self.game == 'nfsu2' else {}
+        self.light_slots = nfsu_light_slots(mesh_names) if self.game == 'nfsu' else {}
+        self.windows = {bin_hash(slot): bin_hash(window) for slot, window in NFSU_WINDOW_SLOTS.items()}
+        if self.game == 'nfsu2':
+            skin = bin_hash(f'{car}_SKIN1')
+            self.windows.update({bin_hash(x.format(car=car)): skin for x in NFSU2_SKIN_SLOTS})
+        # traffic cars have a `<CAR>_SKIN1` texture: the game composites none for them (0x580b00)
+        self.composited = bin_hash(f'{car}_SKIN1') not in textures
+        self.skin = (
+            nfsu_car_skin_image(
+                car,
+                self.car_data,
+                paths.get('car_textures'),
+                paths.get('shared_textures'),
+                paths.get('vinyls'),
+                {},
+            )
+            if self.composited
+            else None
+        )
+        self.images = {}
+        if self.skin is not None:
+            self.images = {bin_hash(f'{car}_SKIN1'): (f'{car}_SKIN1', self.skin, 'opaque')}
+            self.images[bin_hash('GLOBAL_SKIN1')] = self.images[bin_hash(f'{car}_SKIN1')]
+
+    @property
+    def light_materials(self) -> Dict[int, dict]:
+        return self.car_data.light_materials if self.car_data else {}
+
+    def runtime_texture(self, texture_id: int, mesh) -> int:
+        from serializers.geometries import bin_hash
+
+        if texture_id in self.light_slots:
+            shown, other, _ = self.light_slots[texture_id]
+            return next((bin_hash(x) for x in (shown, other) if bin_hash(x) in self.textures), texture_id)
+        if self.nfsu2_lights:
+            lights = self.nfsu2_lights.get(mesh.name, self.nfsu2_lights[None])
+            if texture_id in lights:
+                return lights[texture_id]
+        return self.windows.get(texture_id, texture_id)
+
+    def export(self, meshes: list, path: str, settings, also: List[int] = ()) -> Tuple[List[str], Dict[int, str]]:
+        """`nfsu_meshes_export` of the meshes (split by light material) with the run-time textures, normals"""
+        from serializers.geometries import bin_hash, nfsu_meshes_export
+
+        others = [bin_hash(other) for _, other, _ in self.light_slots.values() if bin_hash(other) in self.textures]
+        return nfsu_meshes_export(
+            meshes,
+            self.textures,
+            path,
+            settings,
+            normals=True,
+            runtime_texture=self.runtime_texture,
+            images=self.images,
+            also=others + list(also),
+            texture_names={
+                **{bin_hash(x): x for names in self.light_slots.values() for x in names[:2]},
+                **nfsu_texture_full_names(self.textures, NFSU2_TEXTURE_ENDINGS if self.game == 'nfsu2' else []),
+            },
+        )
+
+
 def nfsu_car_export(data: dict, path: str, id: str, settings, paths: Dict[str, Optional[str]]) -> List[str]:
-    """The export of an NFS Underground car GEOMETRY.BIN (`data`) to `path`, reading the files of `paths` (keys
-    `car_textures`, `shared_textures`, `global`, `vinyls`): geometry.obj (`nfsu_meshes_export`, the meshes under their
-    full names `nfsu_car_mesh_names`, normals; light and window slots drawn with their default textures,
-    `nfsu_light_slots`, `NFSU_WINDOW_SLOTS`; `<CAR>_SKIN1` the car skin of the default paint without vinyls) and car.json (`nfsu_car_json`)"""
+    """The export of an NFS Underground / NFSU2 car GEOMETRY.BIN (`data`) to `path`, reading the files of `paths` (keys
+    `car_textures`, `shared_textures`, `global`, `vinyls`): geometry.obj (`NfsuCarRendering`, the meshes under their
+    full names `nfsu_car_mesh_names`, split by light material) and car.json (`nfsu_car_json`)"""
     import json
 
     from library.utils import path_join
     from library.utils.id import id_to_path
     from resources.blackbox.geometries.nfsu import nfsu_car_mesh_names
-    from serializers.geometries import (
-        bin_hash,
-        find_nfsu_car_textures,
-        nfsu_bundle_texture_index,
-        nfsu_geometry_meshes,
-        nfsu_meshes_export,
-    )
+    from serializers.geometries import bin_hash, find_nfsu_car_textures, nfsu_bundle_texture_index, nfsu_geometry_meshes
 
     car = os.path.basename(os.path.dirname(id_to_path(id))).upper()
     meshes = nfsu_geometry_meshes(data)
@@ -522,50 +1259,32 @@ def nfsu_car_export(data: dict, path: str, id: str, settings, paths: Dict[str, O
         mesh.name = names.get(mesh.mesh_id, mesh.name)
     textures = find_nfsu_car_textures('', [paths.get(x) for x in ('car_textures', 'shared_textures', 'global')])
     car_data = nfsu_car_data(paths.get('global'))
-    light_slots = nfsu_light_slots([x.name for x in meshes])
-    by_name = {}
-    for texture_id, (info, _, _) in textures.items():
-        by_name.setdefault(info['name'], texture_id)
-
-    windows = {bin_hash(slot): bin_hash(window) for slot, window in NFSU_WINDOW_SLOTS.items()}
-
-    def runtime_texture(texture_id, mesh):
-        if texture_id in light_slots:
-            shown, other, _ = light_slots[texture_id]
-            return next((bin_hash(x) for x in (shown, other) if bin_hash(x) in textures), texture_id)
-        return windows.get(texture_id, texture_id)
-
-    meshes = nfsu_split_by_light_material(meshes, car_data.light_materials if car_data else {})
-    # traffic cars have a `<CAR>_SKIN1` texture: the game composites none for them (0x580b00)
-    composited = bin_hash(f'{car}_SKIN1') not in textures
-    skin = (
-        nfsu_car_skin_image(
-            car, car_data, paths.get('car_textures'), paths.get('shared_textures'), paths.get('vinyls'), {}
-        )
-        if composited
+    cars_folder = os.path.dirname(os.path.dirname(id_to_path(id)))
+    slots = (
+        nfsu2_car_slots(car_data, car, names, cars_folder)
+        if car_data and car_data.game == 'nfsu2' and meshes and meshes[0].game == 'nfsu2'
         else None
     )
-    images = {}
-    if skin is not None:
-        images = {bin_hash(f'{car}_SKIN1'): (f'{car}_SKIN1', skin, 'opaque')}
-        images[bin_hash('GLOBAL_SKIN1')] = images[bin_hash(f'{car}_SKIN1')]
-    others = [bin_hash(other) for _, other, _ in light_slots.values() if bin_hash(other) in textures]
-    flares = [bin_hash(x['texture']) for layers in NFSU_LIGHT_FLARES.values() for x in layers]
-    written, exported = nfsu_meshes_export(
-        meshes,
-        textures,
-        path,
-        settings,
-        normals=True,
-        runtime_texture=runtime_texture,
-        images=images,
-        also=others + [x for x in flares if x in textures],
-        texture_names={bin_hash(x): x for names in light_slots.values() for x in names[:2]},
-    )
+    rendering = NfsuCarRendering(car, [x.name for x in meshes], paths, textures, slots)
+    meshes = nfsu_split_by_light_material(meshes, rendering.light_materials)
+    flare_table = NFSU2_LIGHT_FLARES if slots is not None else NFSU_LIGHT_FLARES
+    flares = [bin_hash(x['texture']) for layers in flare_table.values() for x in layers]
+    written, exported = rendering.export(meshes, path, settings, also=[x for x in flares if x in textures])
     vinyls = paths.get('vinyls')
     vinyl_hashes = set(nfsu_bundle_texture_index(vinyls)) if vinyls and os.path.isfile(vinyls) else set()
     info = nfsu_car_json(
-        car, data, meshes, textures, exported, car_data, light_slots, vinyl_hashes, runtime_texture, skin is not None
+        car,
+        data,
+        meshes,
+        textures,
+        exported,
+        rendering.car_data,
+        rendering.light_slots,
+        vinyl_hashes,
+        rendering.runtime_texture,
+        rendering.skin is not None,
+        cars_folder,
+        slots,
     )
     info_path = path_join(path, 'car.json')
     with open(info_path, 'w') as f:
@@ -573,8 +1292,113 @@ def nfsu_car_export(data: dict, path: str, id: str, settings, paths: Dict[str, O
     return written + [info_path]
 
 
+# a shared part file of NFSU2 (relative to the CARS folder: `SPOILER/GEOMETRY.BIN`, `WHEELS/GEOMETRY_BBS.BIN`)
+_NFSU2_SHARED_PART_FILE = re.compile(r'[A-Z0-9_]+/GEOMETRY(_[A-Z0-9]+)?\.BIN', re.IGNORECASE)
+
+
+def nfsu2_shared_part_export(
+    car: str,
+    cars_folder: str,
+    file: str,
+    meshes_wanted: List[str],
+    path: str,
+    settings,
+    paths: Dict[str, Optional[str]],
+) -> List[str]:
+    """The export of the meshes `meshes_wanted` (full names) of a shared NFSU2 part file `file` (relative to the CARS
+    folder `cars_folder`, `nfsu2_part_file`) to `path`, the car's files `paths`: geometry.obj as the car's (`NfsuCarRendering`, textures
+    also of the TEXTURES.BIN next to the file: the rims') and part.json (`objects` and `light_materials` as car.json's,
+    `markers`: those of the meshes, as car.json's)"""
+    import json
+
+    from library import require_file
+    from library.utils import path_join
+    from library.utils.file_utils import find_files_case_insensitive
+    from resources.blackbox.geometries.nfsu import nfsu_car_markers, nfsu_car_mesh_names
+    from serializers.geometries import find_nfsu_car_textures, nfsu_car_marker_name, nfsu_geometry_meshes
+
+    if not _NFSU2_SHARED_PART_FILE.fullmatch(file):
+        raise ValueError(f'No shared part file {file}')
+    found = find_files_case_insensitive([path_join(cars_folder, *file.split('/'))])
+    if not found:
+        return []
+    (_, _, data) = require_file(found[0])
+    names = nfsu_car_mesh_names(data)
+    wanted = set(meshes_wanted)
+    meshes = []
+    for mesh in nfsu_geometry_meshes(data):
+        mesh.name = names.get(mesh.mesh_id, mesh.name)
+        if mesh.name in wanted:
+            meshes.append(mesh)
+    # most shared folders have an empty TEXTURES.BIN (their textures are in CARS/TEXTURES.BIN), WHEELS the rims'
+    folder_textures = find_files_case_insensitive([path_join(os.path.dirname(found[0]), 'TEXTURES.BIN')])
+    texture_paths = [paths.get('car_textures'), paths.get('shared_textures'), *folder_textures, paths.get('global')]
+    textures = find_nfsu_car_textures('', texture_paths)
+    rendering = NfsuCarRendering(car, [x.name for x in meshes], paths, textures)
+    meshes = nfsu_split_by_light_material(meshes, rendering.light_materials)
+    written, exported = rendering.export(meshes, path, settings)
+    objects, used_materials = nfsu_car_objects(
+        meshes, textures, exported, rendering.light_materials, rendering.runtime_texture
+    )
+    markers = [
+        {'name': nfsu_car_marker_name(marker['name_hash']), 'mesh': names.get(mesh_id), 'matrix': marker['matrix']}
+        for _, mesh_id, marker in nfsu_car_markers(data)
+        if names.get(mesh_id) in wanted
+    ]
+    info = {
+        'objects': objects,
+        'light_materials': {name: nfsu_light_material_params(x, 0x180) for name, x in sorted(used_materials.items())},
+        'markers': markers,
+    }
+    info_path = path_join(path, 'part.json')
+    with open(info_path, 'w') as f:
+        json.dump(info, f)
+    return written + [info_path]
+
+
+def nfsu_car_objects(
+    meshes: list, textures: dict, exported: Dict[int, str], light_materials: Dict[int, dict], runtime_texture
+) -> Tuple[Dict[str, dict], Dict[str, dict]]:
+    """car.json `objects` of exported meshes (`nfsu_car_json`) and the light materials they use by name (DEFAULT too)"""
+    from serializers.geometries import nfsu_object_effect, nfsu_texture_shading
+
+    materials_by_name = {x['name']: x for x in light_materials.values()}
+    used_materials = {}
+    objects = {}
+    for mesh in meshes:
+        for k, (texture_id, _) in enumerate(mesh.parts):
+            if texture_id not in exported:
+                texture_id = runtime_texture(texture_id, mesh)
+            name = exported.get(texture_id, 'untextured')
+            info = textures[texture_id][0] if texture_id in textures else None
+            material = nfsu_light_material_name(mesh.part_light_materials[k], light_materials)
+            if material in materials_by_name:
+                used_materials[material] = materials_by_name[material]
+            objects[f'{mesh.name}__{name}{mesh.object_suffix}'] = {
+                'effect': nfsu_object_effect(mesh, k),
+                **nfsu_texture_shading(info, mesh.game),
+                'light_material': material,
+                'envmap': nfsu_envmap_mode(mesh.part_flags[k]),
+                'render_order': nfsu_render_order(info),
+            }
+    if 'DEFAULT' in materials_by_name:
+        used_materials['DEFAULT'] = materials_by_name['DEFAULT']
+    return objects, used_materials
+
+
 def nfsu_car_json(
-    car, data, meshes, textures, exported, car_data, light_slots, vinyl_hashes, runtime_texture, composited
+    car,
+    data,
+    meshes,
+    textures,
+    exported,
+    car_data,
+    light_slots,
+    vinyl_hashes,
+    runtime_texture,
+    composited,
+    cars_folder: Optional[str] = None,
+    nfsu2_slots: Optional[List[dict]] = None,
 ) -> Dict[str, Any]:
     """car.json of an NFS Underground car export (format_version 1), for the GUI's `NfsuCarMeshController`:
     - `objects`: exported object name ("<mesh>__<texture>__<light material>[__<envmap>]", `nfsu_split_by_light_material`)
@@ -596,42 +1420,25 @@ def nfsu_car_json(
       index of its descriptor among the pack's chunks (the GUI asks for the edit handles of the meshes it draws);
       `texture_names`: name hash -> exported texture name (the polygon properties)"""
     from resources.blackbox.geometries.nfsu import nfsu_car_mesh_names, nfsu_car_markers
-    from serializers.geometries import (
-        bin_hash,
-        nfsu_car_marker_name,
-        nfsu_object_effect,
-        nfsu_texture_shading,
-    )
+    from serializers.geometries import bin_hash, nfsu_car_marker_name
 
     light_materials = car_data.light_materials if car_data else {}
     materials_by_name = {x['name']: x for x in light_materials.values()}
     default_material = materials_by_name.get('DEFAULT')
-    used_materials = {}
-
-    objects = {}
-    for mesh in meshes:
-        for k, (texture_id, _) in enumerate(mesh.parts):
-            if texture_id not in exported:
-                texture_id = runtime_texture(texture_id, mesh)
-            name = exported.get(texture_id, 'untextured')
-            info = textures[texture_id][0] if texture_id in textures else None
-            material = nfsu_light_material_name(mesh.part_light_materials[k], light_materials)
-            if material in materials_by_name:
-                used_materials[material] = materials_by_name[material]
-            objects[f'{mesh.name}__{name}{mesh.object_suffix}'] = {
-                'effect': nfsu_object_effect(mesh, k),
-                **nfsu_texture_shading(info, mesh.game),
-                'light_material': material,
-                'envmap': nfsu_envmap_mode(mesh.part_flags[k]),
-                'render_order': nfsu_render_order(info),
-            }
-    if default_material:
-        used_materials['DEFAULT'] = default_material
+    objects, used_materials = nfsu_car_objects(meshes, textures, exported, light_materials, runtime_texture)
 
     mesh_names = nfsu_car_mesh_names(data)
     slots, paints, vinyls = [], [], []
     default_paint = None
-    if car_data:
+    nfsu2 = {}
+    if car_data and car_data.game == 'nfsu2':
+        slots = nfsu2_slots if nfsu2_slots is not None else []
+        nfsu2 = nfsu2_car_choices(car_data, car, vinyl_hashes)
+        for name in nfsu2.pop('light_material_names'):
+            if name in materials_by_name:
+                used_materials[name] = materials_by_name[name]
+        paints, vinyls, default_paint = nfsu2.pop('paints'), nfsu2.pop('vinyls'), nfsu2.pop('default_paint')
+    elif car_data:
         car_parts = [x for x in nfsu_car_parts(car_data, car) if x['slot'] < len(NFSU_CAR_GEOMETRY_SLOTS)]
         for slot_index, slot in enumerate(NFSU_CAR_GEOMETRY_SLOTS):
             parts = []
@@ -657,6 +1464,7 @@ def nfsu_car_json(
                 slots.append(
                     {'slot': slot, 'stock': None if slot in ('WIDE_BODY', 'ENGINE') else stock, 'parts': parts}
                 )
+    if car_data and car_data.game == 'nfsu':
         for part in car_data.parts:
             if part['slot'] == NFSU_CAR_PART_SLOTS.index('BASE_PAINT'):
                 material = light_materials.get(part['attributes'].get('LIGHT_MATERIAL_NAME'), default_material)
@@ -699,7 +1507,7 @@ def nfsu_car_json(
             for layer in layers
             if bin_hash(layer['texture']) in exported
         ]
-        for kind, layers in NFSU_LIGHT_FLARES.items()
+        for kind, layers in (NFSU2_LIGHT_FLARES if nfsu2 else NFSU_LIGHT_FLARES).items()
     }
     mesh_chunks = {}
     for i, chunk in enumerate(data['chunks']):
@@ -710,12 +1518,19 @@ def nfsu_car_json(
             )
             if header and header['mesh_id'] in mesh_names:
                 mesh_chunks[mesh_names[header['mesh_id']]] = i
+    game = meshes[0].game if meshes else 'nfsu'
     return {
         'format_version': 1,
-        'game': 'nfsu',
+        'game': game,
         'car': car,
+        # NFSU2: the cars drawing the TOP's FULLROOF meshes with a roof scoop (speed2.exe 0x60c850)
+        **({'full_roof': car in NFSU2_FULL_ROOF_CARS} if game == 'nfsu2' else {}),
         'mesh_chunks': mesh_chunks,
-        'texture_names': {str(texture_id): name for texture_id, name in exported.items() if name != 'untextured'},
+        'texture_names': {
+            # NFSU2: the run-time slots' names too (they are no texture of the files)
+            **({str(bin_hash(x)): x for x in nfsu2_runtime_slot_names(car)} if game == 'nfsu2' else {}),
+            **{str(texture_id): name for texture_id, name in exported.items() if name != 'untextured'},
+        },
         'composited_skin': composited,
         'objects': objects,
         'light_materials': {name: nfsu_light_material_params(x, 0x180) for name, x in sorted(used_materials.items())},
@@ -727,4 +1542,5 @@ def nfsu_car_json(
         'markers': markers,
         'light_textures': light_textures,
         'flares': flares,
+        **nfsu2,
     }

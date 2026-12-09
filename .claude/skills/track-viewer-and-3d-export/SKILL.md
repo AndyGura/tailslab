@@ -65,7 +65,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   the model once loaded and keeps the camera and what the outliner hides (`ModelVisibility`, by mesh name / group).
   `ModelVisibility` keeps the meshes the model was loaded with (a copy of the root's children): a controller may move
   them into groups of its own afterwards (FCE4 parts, wheels) or add objects to the root (lights, glares), which the
-  view filters and the outliner leave alone. The outliner lists what the model draws (`listedMeshes` /
+  view filters and the outliner leave alone. `ModelEditorComponent.addModelFile` loads a further OBJ + MTL (the
+  model's texture setup) into the model shown (an NFSU2 car's shared parts: spoilers, rims... of other files; the host
+  puts them under its root), `ModelVisibility.addMeshes` makes the view filters and outliner take them as the model's
+  own; they are not edited. The outliner lists what the model draws (`listedMeshes` /
   `listedGroups`): the view filters' meshes but those the controls hide through groups or materials of their own, or by
   the host's `meshDrawRule` (a controller setting the meshes' `visible` itself, NFS5 cars: `drawn`, and `hide` gets the
   meshes the outliner hides). A view filter (the LOD radio buttons) shows only with meshes in two groups or more

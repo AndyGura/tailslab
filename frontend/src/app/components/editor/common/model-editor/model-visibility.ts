@@ -128,6 +128,15 @@ export class ModelVisibility {
     this.apply();
   }
 
+  // Meshes added to the model loaded (a car's shared parts), the filters' choices kept
+  addMeshes(meshes: Object3D[]) {
+    this.meshes = [...this.meshes, ...meshes];
+    for (const f of this.filters) {
+      f.setMeshes(this.meshes, true);
+    }
+    this.apply();
+  }
+
   setFilters(opts: ViewFilterOpts[]) {
     this.filters = opts.map(o => new ViewFilter(o));
     for (const f of this.filters) {
