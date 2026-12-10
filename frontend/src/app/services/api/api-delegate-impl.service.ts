@@ -172,6 +172,10 @@ export class ApiDelegateImplService {
     return this.wrapCall('serialize_chunks', id, chunks, refresh);
   }
 
+  public async textureSources(id: string): Promise<string[]> {
+    return this.wrapCall('texture_sources', id);
+  }
+
   public async paletteUsage(paletteId: string): Promise<number[]> {
     return this.wrapCall('palette_usage', paletteId);
   }

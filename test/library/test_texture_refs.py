@@ -7,7 +7,7 @@ from api.endpoints.resource_api import ResourceAPI
 from library import require_resource
 from library.texture_refs import TextureRef, archive_textures, exported_resource, unique_textures
 from library.utils.id import join_id, path_to_name
-from serializers.blackbox_textures import blackbox_texture_refs
+from serializers.blackbox_textures import blackbox_texture_packs, blackbox_texture_refs
 from serializers.misc.pack_textures import texture_pack_entries
 
 SAMPLES = os.path.join(os.path.dirname(__file__), '..', 'samples')
@@ -115,6 +115,13 @@ class TestBlackBoxTextures(unittest.TestCase):
         self.assertEqual('00001234', refs[1].name)
         self.assertIsNone(refs[1].resource_id)
         self.assertEqual(pack_id, refs[0].as_dict()['watch_id'])
+
+    def test_texture_packs_of_a_file(self):
+        # the packs a Black Box world's viewer watches (`texture_sources`): the watch ids of the textures found in them
+        file_id = _sample_id('NFSU_CAR_TEXTURES.BIN')
+        self.assertEqual([join_id(file_id, 'chunks/0/data')], blackbox_texture_packs(file_id))
+        self.assertEqual([], blackbox_texture_packs(None))
+        self.assertEqual([], blackbox_texture_packs(_sample_id('NO_SUCH_FILE.BIN')))
 
 
 if __name__ == '__main__':

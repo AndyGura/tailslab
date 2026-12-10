@@ -49,16 +49,18 @@ export interface TrackChunkSource {
   loadChunk(node: MapGraphNodeType): Promise<TrackChunk>;
   // A prop model exported into a folder (`TrackPropsAssets.loadModel`): a new copy, null if it cannot be loaded
   loadModel(dir: string, withMaterials: boolean): Promise<Object3D | null>;
-  // A scene of the export (the race objects of a direction), at its own coordinates
-  loadScene(path: string): Promise<Object3D>;
+  // A scene of the export (the race objects of a direction), at its own coordinates; `version` as a chunk's
+  loadScene(path: string, version?: string): Promise<Object3D>;
 }
 
 // The objects a game draws in races of one direction only (NFS Hot Pursuit 2 PS2: barriers, start lines), a scene of
-// the track export next to the chunks: "<path>" at `position` (viewer coordinates, Z up)
+// the track export next to the chunks: "<path>" at `position` (viewer coordinates, Z up); `version` changes when the
+// scene is written again (a part of its URL, so that the browser does not serve the old one)
 export interface TrackRaceObjects {
   direction: string;
   path: string;
   position: Point3;
+  version?: string;
 }
 
 // The race object scenes of "race_objects.json" written by the track serializer: `{<direction>: {x, y, z} | null}`
@@ -201,8 +203,9 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
   private readonly reloads = new Map<MapGraphNodeType, number>();
   // Chunks whose files could not be loaded (or written: TailsLab's partial export), loaded again by `retryFailedChunks`
   private readonly failedChunks = new Set<MapGraphNodeType>();
-  // The race object scenes by direction, once loaded
+  // The race object scenes by direction, once loaded; the scenes asked for last (`reloadRaceObjects`)
   private readonly raceObjectEntities = new Map<string, TrackEntity>();
+  private raceObjectScenes: TrackRaceObjects[] = [];
   // A chunk was loaded, reloaded or unloaded
   readonly chunksChanged$ = new Subject<MapGraphNodeType>();
   // The animated terrain textures and their frames, made once the texture is loaded
@@ -265,9 +268,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
         entity.visible = entityDirection === direction;
       }
     });
-    for (const scene of this.track.raceObjects || []) {
-      this.loadRaceObjects(scene).catch(err => console.warn(`Could not load ${scene.path}`, err));
-    }
+    this.reloadRaceObjects(this.track.raceObjects || []);
     this.track.textureAnimations
       ?.then(animations => (this.textureAnimations = animations))
       .catch(err => console.warn('Could not load the texture animations', err));
@@ -295,11 +296,22 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     }
   }
 
+  // The race objects drawn instead of those loaded (the export wrote them again: TailsLab's track editor reversed the
+  // race, its barriers and start lines now drawn in the other direction)
+  reloadRaceObjects(scenes: TrackRaceObjects[]) {
+    this.removeChildren([...this.raceObjectEntities.values()], true);
+    this.raceObjectEntities.clear();
+    this.raceObjectScenes = scenes;
+    for (const scene of scenes) {
+      this.loadRaceObjects(scene).catch(err => console.warn(`Could not load ${scene.path}`, err));
+    }
+  }
+
   // A race direction's objects: one scene for the whole track, textured as the chunks
   private async loadRaceObjects(scene: TrackRaceObjects) {
-    const object = await this.track.source.loadScene(scene.path);
-    if (!this.world) {
-      // the map was removed meanwhile
+    const object = await this.track.source.loadScene(scene.path, scene.version);
+    if (!this.world || !this.raceObjectScenes.includes(scene)) {
+      // the map was removed meanwhile, or other scenes asked for
       return;
     }
     object.position.set(scene.position.x, scene.position.y, scene.position.z);

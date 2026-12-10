@@ -73,6 +73,12 @@ class ResourceSerializer(ABC):
         track's or model's MTL names in the folder of its texture archive)"""
         return id if not path else None
 
+    def texture_sources(self, data, block, id: str) -> List[str]:
+        """The resources whose changes (or those of a resource in them) change the textures this resource's export
+        draws, where the GUI's viewer has no other way to know them (a Black Box world's texture packs: the track viewer
+        draws its textures again when one of them is edited in its file's tab); none by default"""
+        return []
+
 
 class DelegateBlockSerializer(ResourceSerializer):
     def is_dir(self, block, data):

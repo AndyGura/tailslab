@@ -44,6 +44,11 @@ def blackbox_texture_refs(name_hashes: Iterable[Optional[int]], file_ids: Iterab
     return refs
 
 
+def blackbox_texture_packs(file_id: Optional[str]) -> List[str]:
+    """The resource ids of the texture packs of a chunk bundle file (none for a file not found)"""
+    return list(_pack_index(file_id)[0].values()) if file_id else []
+
+
 def _pack_index(file_id: str) -> tuple:
     """({top-level chunk index: the resource id of the texture pack}, name hash -> top-level chunk index of the pack
     holding it) of a chunk bundle file, from the packs' hashes chunks (`nfsu_bundle_texture_index`); a compressed file

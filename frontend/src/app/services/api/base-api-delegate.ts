@@ -187,6 +187,11 @@ export abstract class BaseApiDelegateService {
     return (await this.getImpl()).serializeChunks(id, chunks, refresh);
   }
 
+  // The resources whose changes change the textures a track's export draws (a Black Box world's texture packs)
+  public async textureSources(id: string): Promise<string[]> {
+    return (await this.getImpl()).textureSources(id);
+  }
+
   // palette indices the images using the palette hold
   public async paletteUsage(paletteId: string): Promise<number[]> {
     return (await this.getImpl()).paletteUsage(paletteId);

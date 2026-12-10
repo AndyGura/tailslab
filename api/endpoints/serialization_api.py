@@ -82,6 +82,14 @@ class SerializationAPI:
             exported_file_paths = [x[len(self.api.static_path) :] for x in exported_file_paths]
         return exported_file_paths
 
+    def texture_sources(self, id: str) -> List[str]:
+        """
+        The resources whose changes change the textures the export of `id` draws (`ResourceSerializer.texture_sources`:
+        a Black Box world's texture packs): the track viewer draws its textures again when one of them changes.
+        """
+        (_, res_block, res), _ = require_resource(id)
+        return get_serializer(res_block, res).texture_sources(res, res_block, id)
+
     def serialize_chunks(self, id: str, chunks: List[int], refresh: bool = False) -> Dict[str, Any]:
         """
         The track viewer's partial export (serializers/common/chunk_export.py): chunk files of the requested chunks,

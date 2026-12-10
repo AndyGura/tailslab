@@ -130,7 +130,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   change each) and a toggle of the edit toolbar drawing them (`SpatialEditController.showNormals`: lines of 6% of the
   model's size along the normals of the shown vertices, one per split normal, the selected ones orange). The export's
   normals (OBJ `vn`) light the model.
-  The section "Textures" of the selection (`TextureLinksComponent`, `common/texture-links/`, in the model editor and the track viewer): the textures the selected handles draw (`spatialTextures`; of the selected polygons in a polygon mode), each with "Edit texture": `MainService.revealResource` opens its file in a tab (or shows its tab) and the editors on the way select it (the archives their entry, `TexturePackBlockUiComponent` the texture); a texture not found has the button disabled, the reason as tooltip. A model's export follows a change of its textures by itself (`ModelPreviewExport`: its file, its linked files). The track viewer draws its textures again (`refreshTextures`) after a change of its texture archive's file or of a texture shown from its selection (`TextureRef.watch_id`): the archive exported again, or the chunk export written again (`serializeChunks(id, [], refresh)`: the folder dropped, its textures are written once); the textures' URLs then get a query (`TrackMapEntityOptions.textureQuery`, `textureQueryManager`, `ObjTrackChunkSource`'s models too): the browser keeps the images it loaded by URL.
+  The section "Textures" of the selection (`TextureLinksComponent`, `common/texture-links/`, in the model editor and the track viewer): the textures the selected handles draw (`spatialTextures`; of the selected polygons in a polygon mode), each with "Edit texture": `MainService.revealResource` opens its file in a tab (or shows its tab) and the editors on the way select it (the archives their entry, `TexturePackBlockUiComponent` the texture); a texture not found has the button disabled, the reason as tooltip. A model's export follows a change of its textures by itself (`ModelPreviewExport`: its file, its linked files). The track viewer draws its textures again (`refreshTextures`) after a change of its texture archive's file, of a texture shown from its selection (`TextureRef.watch_id`) or of a resource of its export's `texture_sources` (endpoint `texture_sources`, `ResourceSerializer.texture_sources`: a Black Box world's texture packs, of the opened bundle, the stream file and the linked texture packs; asked again with every export of the track), in whichever tab it is edited: the archive exported again, or the chunk export written again (`serializeChunks(id, [], refresh)`: the folder dropped, its textures are written once); the textures' URLs then get a query (`TrackMapEntityOptions.textureQuery`, `textureQueryManager`, `ObjTrackChunkSource`'s models too): the browser keeps the images it loaded by URL.
   The selected polygons' properties are the host's (`customSelectionProperties`, content `[editorSelection]`), else
   the selected handle's fields (`CompactFieldsComponent`, as the track viewer's). A format's polygon properties extend `PolygonPropertiesBase`
   (`polygon-properties/polygon-properties.ts`: the selected polygons' data by their handles' `data_path`, a polygon
@@ -169,7 +169,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   unsaved changes asks), path as tooltip. Every editor stays alive while another tab shows (`FileTabComponent`, hidden
   with `.hidden`): a 3D editor pauses its world then (`FileTabContext.active$`, the model editor and the track viewer)
   and keeps its camera and selection. File → Open, recent files, New, the initial file, an OS open event and a second
-  launch's file (`actions/single_instance.py`) open a tab, or show the file's tab when it is open already. Save, Reload
+  launch's file (`actions/single_instance.py`; the window brought forward: macOS, Windows, Linux X11 with `xdotool` or
+  `wmctrl` installed, `raise_app_window` of `actions/gui_editor_linux.py`) open a tab, or show the file's tab when it is open already. Save, Reload
   and Close act on the active tab; Undo / Redo on the window's history (the tab of the change undone shows). A change
   of a file without a tab opens it beside the active one (`MainService.openedForChange$`, a snack bar names it).
   `MainService.revealResource(id)` opens the file of any resource in a tab and asks the editors on its way to select
@@ -297,7 +298,9 @@ viewer adapter for a new format), the game skills for what each export writes.
 - Race objects: a track export with `race_objects.json` (NFS Hot Pursuit 2 PS2: the objects drawn in races of one
   direction only) gets its `race_objects_<direction>.obj` scenes loaded with the map (`raceObjectScenes`,
   `TrackMapWorldEntity.loadRaceObjects`: whole-track scenes at their pivots, textured as the chunks); the sidebar's
-  "Race objects" radio group in "Scene" picks the direction shown (`raceDirection$`).
+  "Race objects" radio group in "Scene" picks the direction shown (`raceDirection$`). After a change the viewer reads
+  `race_objects.json` again and, when it differs (a reversed race's barriers and start lines), loads the scenes again
+  (`TrackMapEntity.reloadRaceObjects`, a new `TrackRaceObjects.version` in their URLs).
 - Animated textures: an adapter's `textureAnimations` (NFS HP2 PS2: `textures.json` `animation`) gives the animated
   terrain textures by name; `TrackMapWorldEntity.animateTextures` puts each one's frame (`TextureAnimationFrames`, the
   world clock) on its terrain materials every tick, the frames loaded from the same folder once the texture is. A

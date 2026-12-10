@@ -103,7 +103,7 @@ export class ObjTrackChunkSource implements TrackChunkSource {
     return this.models.get(key)!.then(model => (model ? model.clone() : null));
   }
 
-  loadScene(path: string): Promise<Object3D> {
-    return this.objLoader.loadAsync(`${path}.obj`);
+  loadScene(path: string, version?: string): Promise<Object3D> {
+    return this.objLoader.loadAsync(`${path}.obj${version ? `?v=${version}` : ''}`);
   }
 }

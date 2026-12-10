@@ -304,6 +304,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // The objects drawn in races of one direction only ("race_objects.json" of the track serializer) and the direction
   // shown
   raceObjects: TrackRaceObjects[] = [];
+  // the text of the "race_objects.json" loaded, and the times the race objects were loaded again
+  private raceObjectsJson: string | null = null;
+  private raceObjectsVersion = 0;
   raceDirection$: BehaviorSubject<string> = new BehaviorSubject<string>('forward');
 
   // The area: the selected road point (an index of `splinePoints`), the inputs of the sections of its data (the
@@ -401,6 +404,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // the resources of the textures shown for editing from the selection ("Edit texture", `TextureRef.watch_id`): a change
   // of one of them (in its file's tab) draws the track's textures again
   private readonly watchedTextures = new Set<string>();
+  // the resources holding the textures the track's export draws (`texture_sources`: a Black Box world's texture packs):
+  // a change of one of them, in any tab, draws the track's textures again too
+  private textureSources: string[] = [];
   private texturesRefresh: Promise<void> = Promise.resolve();
   // textures written again since the track was opened: their URLs get a query, the browser keeps the images it loaded
   // by URL
@@ -751,7 +757,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     if (archive && isSameFile(id, pathToId(archive))) {
       return true;
     }
-    for (const watched of this.watchedTextures) {
+    for (const watched of [...this.watchedTextures, ...this.textureSources]) {
       if (id === watched || id.startsWith(watched + '/') || watched.startsWith(id + '/')) {
         return true;
       }
@@ -842,6 +848,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   private async loadTerrainChunks(blockId?: string) {
+    this.textureSources = blockId && this.adapter?.bundledTextures ? await this.loadTextureSources(blockId) : [];
     if (blockId && this.adapter?.chunkExport) {
       // chunk files are written when the map loads them, the whole track's files (a layout) now
       const result = await this.mainService.api.serializeChunks(blockId, []);
@@ -900,12 +907,24 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
   }
 
+  private async loadTextureSources(blockId: string): Promise<string[]> {
+    try {
+      return await this.mainService.api.textureSources(blockId);
+    } catch (err) {
+      console.warn('Could not get the texture sources', err);
+      return [];
+    }
+  }
+
   private async loadRaceObjects(path: string | undefined): Promise<TrackRaceObjects[]> {
+    this.raceObjectsJson = null;
     if (!path || !this.terrainChunksObjLocation) {
       return [];
     }
     try {
-      const scenes = raceObjectScenes(await (await fetch(path)).json(), this.terrainChunksObjLocation);
+      const json = await (await fetch(path, { cache: 'no-store' })).text();
+      this.raceObjectsJson = json;
+      const scenes = raceObjectScenes(JSON.parse(json), this.terrainChunksObjLocation);
       if (scenes.length && !scenes.some(x => x.direction === this.raceDirection$.value)) {
         this.raceDirection$.next(scenes[0].direction);
       }
@@ -914,6 +933,26 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       console.warn('Could not load the race objects', err);
       return [];
     }
+  }
+
+  // The race objects loaded again when the export wrote them again (a reversed race: its barriers and start lines drawn
+  // in the other direction), with a new version in their URLs
+  private async refreshRaceObjects(map: TrackMapEntity) {
+    const path = this.serializedFiles.find(x => x.endsWith('race_objects.json'));
+    const before = this.raceObjectsJson;
+    let json: string | null = null;
+    try {
+      json = path ? await (await fetch(path, { cache: 'no-store' })).text() : null;
+    } catch (err) {
+      console.warn('Could not load the race objects', err);
+      return;
+    }
+    if (json === before || map !== this.map) {
+      return;
+    }
+    const version = `${++this.raceObjectsVersion}`;
+    this.raceObjects = (await this.loadRaceObjects(path)).map(scene => ({ ...scene, version }));
+    map.reloadRaceObjects(this.raceObjects);
   }
 
   raceDirectionLabel(direction: string): string {
@@ -1484,6 +1523,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
     this.serializedFiles = result.files || [];
     this.applyLayout(adapter.loadLayout ? await adapter.loadLayout(this.serializedFiles) : this.dataLayout(data));
+    await this.refreshRaceObjects(map);
     this.updateArea(true);
     this.updateSelectionPanels();
     this.refreshOverlays();
