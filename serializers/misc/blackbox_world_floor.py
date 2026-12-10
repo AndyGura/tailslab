@@ -1,8 +1,9 @@
 """Heights of the ground of a Black Box world (`serializers/misc/blackbox_world.py`) for roads stored without any
 (NFSU2's ROUTES<location>/RoutesAll.bin): the floor triangles of the terrain meshes (`NfsuFloorGrid` of
-serializers/maps.py: TRN_*, the road meshes over the rest) placed by the drivable sections' instances, the heights with
-the least climb along a road (`nfsu_ground_heights`). The terrain meshes' positions and triangles are read from the
-stream file's bytes (`raw_mesh_triangles`), without parsing their packs: the world's first export needs them at once."""
+serializers/maps.py: the game's `floor_mesh_prefixes`, NFSU2's TRN_*, NFSU's TRS*; the road meshes over the rest) placed
+by the instances of the drivable sections (NFSU: of every section), the heights with the least climb along a road
+(`nfsu_ground_heights`). The terrain meshes' positions and triangles are read from the stream file's bytes
+(`raw_mesh_triangles`), without parsing their packs: the world's first export needs them at once."""
 
 import struct
 from types import SimpleNamespace
@@ -54,7 +55,6 @@ class _FloorSource:
     triangles) and the drivable sections' sceneries (number, definitions, instances placed by the game's rules)"""
 
     skipped_mesh_prefixes = ('SHD_', 'RFL_', 'SHADOW')
-    floor_mesh_prefixes = ('TRN_',)
     floor_faces_up = True
     road_mesh_marker = '_ROAD'
     road_part_prefixes = None
@@ -66,9 +66,10 @@ class _FloorSource:
         self.meshes = {}
         self.sceneries = []
         self.floor_grid = None
+        self.floor_mesh_prefixes = world.game.floor_mesh_prefixes
         wanted = {}
         for k, chunk in enumerate(world.chunks):
-            if not world.is_drivable_section(chunk.number):
+            if world.game.floor_in_drivable_sections and not world.is_drivable_section(chunk.number):
                 continue
             for number, top in chunk.sceneries.items():
                 infos, instances, _, _ = world.scenery_parts(top)
@@ -119,5 +120,7 @@ def world_floor_heights(world: BlackBoxWorld, roads: list) -> list:
 
     if not roads:
         return []
+    if all(z is not None for road in roads for _, _, z in road.points):
+        return roads
     source = _FloorSource(world)
     return [BlackBoxRoad(blackbox_road_heights(source, road.points), road.closed) for road in roads]

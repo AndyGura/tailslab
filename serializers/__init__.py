@@ -65,10 +65,10 @@ from .maps import (
     FrdMapSerializer,
     Nfs4FrdMapSerializer,
     Nfs6AiPathsSerializer,
-    NfsuTrackBundleSerializer,
     Nfs6Ps2TrackBundleSerializer,
 )
 from .blackbox_world import (
+    NfsuWorldSerializer,
     Nfsu2WorldSerializer,
     NfsmwWorldSerializer,
 )

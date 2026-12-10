@@ -1,0 +1,233 @@
+import json
+import math
+import os
+import struct
+import tempfile
+import unittest
+from io import BytesIO
+
+from library import require_file, require_resource
+from library.changes_service import ChangesService
+from library.loader import clear_file_cache
+from library.spatial_edit import apply_spatial_moves
+from library.utils.id import join_id
+from resources.blackbox.maps.nfsu import NfsuTrackBundle
+from resources.eac.compressions.jdlz import JdlzCompression
+from serializers import get_serializer
+from serializers.misc.blackbox_world import NFSU_WORLD, blackbox_world, instance_matrix
+
+SAMPLES = os.path.join(os.path.dirname(__file__), '..', '..', 'samples')
+# section B36 of NFSU TRACKS/STREAML1RA.BUN: its scenery (22 objects, int16 boxes, a cull tree), the geometry pack of
+# their meshes and a texture pack
+SECTION_SAMPLE = os.path.join(SAMPLES, 'NFSU_B36.BUN')
+
+B1 = 201
+B36 = 236
+X99 = 2499
+# where the stream file's second copy of B36 starts (X99, holding it)
+X99_OFFSET = 0x5000
+
+
+def _chunk(chunk_id: int, payload: bytes) -> bytes:
+    return struct.pack('<II', chunk_id, len(payload)) + payload
+
+
+def _section(name: str, number: int, offset: int, size: int) -> bytes:
+    """A record of the streaming sections table 0x34107 (`NfsuStreamingSection`): file 1, the stream file"""
+    return name.encode().ljust(8, b'\0') + struct.pack('<IIIIIII', number, 0, 1, offset, size, size, 0) + bytes(20)
+
+
+class TestNfsuWorld(unittest.TestCase):
+    """An NFSU race's world of two sections: `TRACKS/STREAML1RA.BUN` holding section B36 twice (once renumbered as the
+    drivable section B1, once held by X99 for its own number, as the game's X99 holds the props of 85 sections) and
+    `TRACKS/TRACKB1001.lzc` made for it (JDLZ: the streaming sections table, B1's boundary and visible list, the
+    race's lists), edited (resources/blackbox/maps/blackbox_world_spatial.py) and exported (`NfsuWorldSerializer`)"""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        tracks = os.path.join(self.temp_dir.name, 'TRACKS')
+        os.makedirs(tracks)
+        with open(SECTION_SAMPLE, 'rb') as f:
+            section = f.read()
+        # the scenery header's number (after the header's 0x11 filler to 16 bytes and 12 run time bytes)
+        renumbered = bytearray(section)
+        struct.pack_into('<i', renumbered, 124, B1)
+        filler = X99_OFFSET - len(section)
+        stream = bytes(renumbered) + _chunk(0, bytes(filler - 8)) + section
+        self.stream_path = os.path.join(tracks, 'STREAML1RA.BUN')
+        with open(self.stream_path, 'wb') as f:
+            f.write(stream)
+        table = _section('B1', B1 | 0x10000, 0, len(section)) + _section('X99', X99, X99_OFFSET, len(section))
+        # B1's boundary: a square of 400 m around the objects
+        self.square = [(900.0, -1600.0), (1300.0, -1600.0), (1300.0, -1200.0), (900.0, -1200.0)]
+        boundary = struct.pack('<IIhh', 11, 11, B1, len(self.square))
+        boundary += b''.join(struct.pack('<2f', *p) for p in self.square) + bytes(8 * (16 - len(self.square)))
+        # its visible list: itself, B36 and a section no table has (X3)
+        sections = [B1, B36, 2403]
+        visible_list = struct.pack('<IIhHIi', 11, 11, B1, 0, 0, len(sections))
+        visible_list += struct.pack('<64h', *sections, *[0] * (64 - len(sections)))
+        race_list = struct.pack('<IIii', 11, 11, 1001, 1) + struct.pack('<128h', B1, *[0] * 127)
+        race_loaded = struct.pack('<IIii', 11, 11, 1001, 1) + struct.pack('<8h', 2601, *[0] * 7)
+        visible = _chunk(
+            0x80034150,
+            _chunk(0x34151, boundary)
+            + _chunk(0x34152, visible_list)
+            + _chunk(0x34153, race_list)
+            + _chunk(0x34154, race_loaded),
+        )
+        self.bundle_bytes = _chunk(0x34107, table) + visible
+        self.bundle_path = os.path.join(tracks, 'TRACKB1001.lzc')
+        with open(self.bundle_path, 'wb') as f:
+            f.write(JdlzCompression().compress(BytesIO(self.bundle_bytes), len(self.bundle_bytes)))
+        self.file_id, _, _ = require_file(self.bundle_path)
+        self.bundle_id = join_id(self.file_id, 'data')
+        (_, self.block, self.data), _ = require_resource(self.bundle_id)
+
+    def tearDown(self):
+        ChangesService.clear()
+        for path in (self.bundle_path, self.stream_path):
+            clear_file_cache(path)
+        self.temp_dir.cleanup()
+
+    def world(self):
+        return blackbox_world(self.data, self.stream_path, NFSU_WORLD)
+
+    def handles(self, kind):
+        self.block.spatial_edit_resource(self.bundle_id, kind)
+        return self.block.spatial_handles(self.data, kind)
+
+    def move(self, kind, handle, position, rotation=None):
+        self.block.spatial_edit_resource(self.bundle_id, kind)
+        changes, handles = apply_spatial_moves(
+            self.bundle_id,
+            self.block,
+            self.data,
+            kind,
+            [{'id': handle['id'], 'position': position, 'rotation': rotation}],
+        )
+        return changes, handles[0]
+
+    def test_race_bundle_should_be_read_with_its_visible_sections_and_remain_the_same(self):
+        self.assertIsInstance(self.block, NfsuTrackBundle)
+        visible = next(c['data'] for c in self.data['chunks'] if c['data'].get('chunk_id') == 0x80034150)
+        sub = {x['data']['chunk_id']: x['data'] for x in visible['sub_chunks']}
+        boundary = sub[0x34151]['boundaries'][0]
+        self.assertEqual((boundary['section_number'], boundary['num_points']), (B1, 4))
+        self.assertEqual(len(boundary['points']), 16)
+        visible_list = sub[0x34152]['lists'][0]
+        self.assertEqual(visible_list['sections'][: visible_list['num_sections']], [B1, B36, 2403])
+        self.assertEqual(sub[0x34153]['lists'][0]['race'], 1001)
+        self.assertEqual(sub[0x34154]['lists'][0]['sections'][0], 2601)
+        self.assertEqual(self.block.pack(self.data), self.bundle_bytes)
+
+    def test_world_should_split_the_scenery_x99_holds_for_another_number(self):
+        world = self.world()
+        self.assertEqual([(c.name, c.number) for c in world.chunks], [('B1', B1), ('B36', B36)])
+        self.assertEqual(world.sections[world.chunks[1].section]['name'], 'X99')
+        self.assertTrue(world.is_drivable_section(B1))
+        self.assertFalse(world.is_drivable_section(B36))
+        for k in range(2):
+            objects = list(world.chunk_objects(k))
+            self.assertEqual(len(objects), 22)
+            # each chunk draws the copy of the meshes in its own section
+            meshes = [m for _, _, _, info in objects for m in world.object_meshes(info, k) if m]
+            self.assertTrue(meshes)
+            self.assertTrue(all(world.section_of_chunk[m.pack] == world.chunks[k].section for m in meshes))
+            # NFSU's definitions have no name: their first mesh's
+            named = [world.definition_name(info, k) for _, _, _, info in objects if any(world.object_meshes(info, k))]
+            self.assertTrue(named and all(named))
+        _, boundaries, lists = world.visible_sections()
+        self.assertEqual(list(boundaries), [B1])
+        self.assertEqual(len(world.boundary_points(boundaries[B1])), 4)
+        # the table has no centre: the objects' boxes
+        position = world.chunk_position(1)
+        self.assertTrue(900 < position[0] < 1300 and -1600 < position[1] < -1200)
+
+    def test_chunk_export_should_write_the_layout_with_the_visible_list_and_the_race(self):
+        serializer = get_serializer(self.block, self.data)
+        with tempfile.TemporaryDirectory() as out:
+            result = serializer.serialize_chunks(self.data, out, self.bundle_id, self.block, [0, 1])
+            self.assertEqual(result['chunk_count'], 2)
+            with open(next(f for f in result['files'] if f.endswith('world_layout.json'))) as f:
+                layout = json.load(f)
+            self.assertEqual(layout['game'], 'nfsu')
+            b1, b36 = layout['chunks']
+            self.assertEqual((b1['name'], b1['drivable'], b1['visible'], len(b1['boundary'])), ('B1', True, [1], 4))
+            self.assertEqual((b36['name'], b36['holder'], b36['drivable']), ('B36', 'X99', False))
+            self.assertIsNone(b1['holder'])
+            self.assertEqual(layout['always'], [])
+            with open(next(f for f in result['files'] if f.endswith('world_roads.json'))) as f:
+                self.assertEqual(json.load(f), {'format_version': 5, 'roads': [], 'route': None})
+            with open(result['chunks'][1]['files'][0]) as f:
+                section = json.load(f)
+            self.assertEqual(len(section['objects']), 22)
+            self.assertTrue(all(len(o['pixels']) == 6 and len(o['meshes']) == 6 for o in section['objects']))
+            keys = sorted({k for o in section['objects'] for k in o['meshes'] if k})
+            files = serializer.serialize_preview_asset(
+                self.data, out, self.bundle_id, self.block, 'meshes', {'keys': keys}
+            )
+            self.assertEqual(len(files), 2 * len(keys))
+            with open(os.path.join(out, 'meshes', f'{keys[0]}.json')) as f:
+                mesh = json.load(f)
+            self.assertEqual(mesh['game'], 'nfsu')
+            self.assertTrue(all({'object', 'effect', 'blend', 'indices'} <= set(p) for p in mesh['parts']))
+
+    def test_moved_object_should_keep_its_int16_box_outward_and_its_cull_tree_holding_it(self):
+        handles = [h for h in self.handles('object') if h['chunk'] == 1]
+        self.assertEqual(len(handles), 22)
+        handle = handles[0]
+        self.assertEqual(handle['details']['slots'][:4], ['Full detail', 'Detail 1', 'Detail 2', 'Detail 3'])
+        world = self.world()
+        (top, i, instance, _) = list(world.chunk_objects(1))[0]
+        old_box = [instance['bounding_box_min'][k] for k in 'xyz'] + [instance['bounding_box_max'][k] for k in 'xyz']
+        changes, back = self.move('object', handle, [handle['position'][0] + 10.4, *handle['position'][1:]])
+        self.assertEqual({c['id'].split('__')[0] for c in changes}, {world.stream_id})
+        self.assertAlmostEqual(back['position'][0], handle['position'][0] + 10.4, places=3)
+        # the box shifted by 10.4, rounded outward to whole metres
+        self.assertEqual(instance['bounding_box_min']['x'], math.floor(old_box[0] + 10.4))
+        self.assertEqual(instance['bounding_box_max']['x'], math.ceil(old_box[3] + 10.4))
+        self.assertIsInstance(instance['bounding_box_min']['x'], int)
+        scenery = world.scenery(top)
+        nodes = next(x['data']['nodes'] for x in scenery['sub_chunks'] if x['data'].get('chunk_id') == 0x34104)
+        self.assertLessEqual(nodes[0]['bounding_box_min']['x'], instance['bounding_box_min']['x'])
+        self.assertGreaterEqual(nodes[0]['bounding_box_max']['x'], instance['bounding_box_max']['x'])
+        # the copy in B1 stays
+        (_, _, other, _) = list(world.chunk_objects(0))[0]
+        self.assertEqual(other['bounding_box_min']['x'], old_box[0])
+
+    def test_moved_drivable_section_should_move_its_boundary_and_the_held_one_not(self):
+        world = self.world()
+        handles = self.handles('section')
+        changes, back = self.move('section', handles[0], [handles[0]['position'][0] + 10, *handles[0]['position'][1:]])
+        self.assertEqual({c['id'].split('__')[0] for c in changes}, {self.file_id, world.stream_id})
+        _, boundaries, _ = world.visible_sections()
+        points = world.boundary_points(boundaries[B1])
+        self.assertEqual([(p['x'], p['y']) for p in points], [(x + 10, y) for x, y in self.square])
+        # the places after the used points stay zero
+        self.assertEqual(boundaries[B1]['points'][4], {'x': 0.0, 'y': 0.0})
+        # the race bundle written compressed again, with the boundary moved
+        (name, file_block, file_data) = require_file(self.bundle_path)
+        written = file_block.pack(file_data, name=name)
+        raw = JdlzCompression().uncompress(BytesIO(written), len(written))
+        at = raw.index(struct.pack('<IIhh', 11, 11, B1, 4)) + 12
+        self.assertEqual(struct.unpack_from('<2f', raw, at), (self.square[0][0] + 10, self.square[0][1]))
+        changes, _ = self.move('section', handles[1], [handles[1]['position'][0] + 10, *handles[1]['position'][1:]])
+        self.assertEqual({c['id'].split('__')[0] for c in changes}, {world.stream_id})
+
+    def test_turned_object_of_a_mesh_in_world_coordinates_should_get_a_matrix(self):
+        world = self.world()
+        objects = list(world.chunk_objects(1))
+        k = next(k for k, (_, _, instance, _) in enumerate(objects) if instance['exclude_flags'] & 0x200)
+        handle = next(h for h in self.handles('object') if h['id'] == f'{objects[k][0]}/{objects[k][1]}')
+        turn = [0.0, 0.0, math.sin(math.pi / 8), math.cos(math.pi / 8)]
+        _, back = self.move('object', handle, handle['position'], turn)
+        instance = objects[k][2]
+        self.assertFalse(instance['exclude_flags'] & 0x200)
+        for axis in range(3):
+            self.assertAlmostEqual(back['position'][axis], handle['position'][axis], places=2)
+        rows, _ = instance_matrix(instance, NFSU_WORLD)
+        self.assertAlmostEqual(rows[0][0], math.cos(math.pi / 4), places=3)
+
+
+if __name__ == '__main__':
+    unittest.main()

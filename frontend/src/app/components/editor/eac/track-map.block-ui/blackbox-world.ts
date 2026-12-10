@@ -9,6 +9,7 @@ import {
   insidePolygon,
   NFSMW_WORLD_RULES,
   NFSU2_WORLD_RULES,
+  NFSU_WORLD_RULES,
 } from '../../../../../nfs-three-lib/blackbox-world-map-entity';
 import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
 import { VIEWER_SKY } from '../../common/model-editor/viewer-sky';
@@ -25,10 +26,12 @@ import {
 import { BlackBoxWorldAreaComponent } from './blackbox-world-area/blackbox-world-area.component';
 import { BlackBoxWorldObjectComponent } from './blackbox-world-object/blackbox-world-object.component';
 
-// What `blackBoxLoadLayout` read besides the layout: the world's layout file, the objects of each chunk ([id, name])
+// What `blackBoxLoadLayout` read besides the layout: the world's layout file, the objects of each chunk ([id, name]),
+// the race route of an NFSU race bundle (null for none)
 export interface BlackBoxLayoutExtra {
   world: BlackBoxWorldLayout;
   objects: [string, string][][];
+  route: TrackRoad | null;
 }
 
 // The files written once (they do not change by an edit of the world), fetched once
@@ -47,9 +50,9 @@ function fetchOnce(path: string): Promise<any> {
 // A world point (z up) in the track viewer's game coordinates (y up)
 const yUp = (p: number[]): Point3 => ({ x: p[0], y: p[2], z: p[1] });
 
-// The layout of an NFSU2 / NFSMW world from the serializer's files ("world_layout.json" written again after each change,
-// "world_objects.json" and "world_roads.json" once): a "road point" per chunk at its node (the minimap shows them as
-// dots), the road network as the roads
+// The layout of an NFSU / NFSU2 / NFSMW world from the serializer's files ("world_layout.json" written again after each
+// change, "world_objects.json" and "world_roads.json" once): a "road point" per chunk at its node (the minimap shows
+// them as dots), the road network as the roads, an NFSU race's route
 export async function blackBoxLoadLayout(serializedPaths: string[]): Promise<TrackLayout> {
   const find = (name: string) => serializedPaths.find(x => x.endsWith(name));
   const layoutPath = find('world_layout.json');
@@ -64,6 +67,7 @@ export async function blackBoxLoadLayout(serializedPaths: string[]): Promise<Tra
     }),
   );
   const positions = world.chunks.map(c => yUp(c.position));
+  const route = roads?.route as { points: number[][]; closed: boolean } | null | undefined;
   return {
     chunkPositions: positions,
     splinePoints: positions.map((position, chunk): TrackSplinePoint => ({ position, orientation: 0, chunk })),
@@ -73,7 +77,11 @@ export async function blackBoxLoadLayout(serializedPaths: string[]): Promise<Tra
       points: road.points.map(yUp),
       closed: road.closed,
     })),
-    extra: { world, objects: objects?.chunks || [] } as BlackBoxLayoutExtra,
+    extra: {
+      world,
+      objects: objects?.chunks || [],
+      route: route ? { points: route.points.map(yUp), closed: route.closed } : null,
+    } as BlackBoxLayoutExtra,
   };
 }
 
@@ -168,8 +176,15 @@ export function blackBoxHomeView(layout: TrackLayout | null): TrackHomeView | nu
   };
 }
 
-// The roads (NFSU2: of ROUTES<location>/RoutesAll.bin, NFSMW: of the road network) and the boundaries of the sections,
-// over the world
+// What the roads of a game's world are
+const ROADS_DESCRIPTIONS: { [game: string]: string } = {
+  nfsu: "The race's roads (its bundle's roads chunk 0x34121): the AI, the traffic and the race drive them",
+  nfsu2: 'The roads of the location (ROUTES<location>/RoutesAll.bin), on the ground of the terrain',
+  nfsmw: 'The road network (L2RA.BUN chunk 0x3b800): the AI, the traffic and the races drive it',
+};
+
+// The roads (NFSU: of the race, NFSU2: of ROUTES<location>/RoutesAll.bin, NFSMW: of the road network), an NFSU race's
+// route and the boundaries of the sections, over the world
 export function blackBoxOverlays(layout: TrackLayout | null): TrackOverlay[] {
   const extra = extraOf(layout);
   if (!extra) {
@@ -179,17 +194,26 @@ export function blackBoxOverlays(layout: TrackLayout | null): TrackOverlay[] {
     .map((_, k) => blackBoxBoundary(extra.world, k))
     .filter(points => points.length)
     .map(points => ({ points, closed: false }));
+  const route: TrackOverlay[] = extra.route
+    ? [
+        {
+          key: 'route',
+          title: 'Race route',
+          description: "The race's route (path 0 of the track paths chunk 0x80034147), at the height of its roads",
+          color: 0xffee58,
+          lines: [extra.route],
+        },
+      ]
+    : [];
   return [
     {
       key: 'roads',
       title: 'Roads',
-      description:
-        extra.world.game === 'nfsu2'
-          ? 'The roads of the location (ROUTES<location>/RoutesAll.bin), on the ground of the terrain'
-          : 'The road network (L2RA.BUN chunk 0x3b800): the AI, the traffic and the races drive it',
+      description: ROADS_DESCRIPTIONS[extra.world.game] || '',
       color: 0x4dd0e1,
       lines: layout?.roads || [],
     },
+    ...route,
     {
       key: 'boundaries',
       title: 'Section boundaries',
@@ -202,8 +226,9 @@ export function blackBoxOverlays(layout: TrackLayout | null): TrackOverlay[] {
   ];
 }
 
-// The world of a Black Box game (`rules`: NFS Underground 2's TRACKS/L4RA.BUN..., `Nfsu2LocationBundle`; NFS Most
-// Wanted's TRACKS/L2RA.BUN, `NfsmwLocationBundle`): an open world of streamed sections. The chunks are the sections
+// The world of a Black Box game (`rules`: an NFS Underground race's TRACKS/TRACKB<race>.lzc, `NfsuTrackBundle`; NFS
+// Underground 2's TRACKS/L4RA.BUN..., `Nfsu2LocationBundle`; NFS Most Wanted's TRACKS/L2RA.BUN, `NfsmwLocationBundle`):
+// an open world of streamed sections. The chunks are the sections
 // holding sceneries, loaded as the game does (`blackBoxSectionGraph`: the camera's drivable section's visible list),
 // their objects drawn by `BlackBoxWorldMapEntity` (the game's levels of detail and effects, the meshes exported one by
 // one as the objects first draw them). The area is a section; edit modes Sections and Objects
@@ -244,6 +269,14 @@ function blackBoxWorldAdapter(
     handleComponent: kind => (kind === 'object' ? BlackBoxWorldObjectComponent : null),
   };
 }
+
+// NFS Underground's world of a race bundle: at night as its races (the sky dome is the game's sky code's)
+export const NFSU_WORLD_ADAPTER = blackBoxWorldAdapter(
+  NFSU_WORLD_RULES,
+  { 0: 'full detail', 1: 'detail 1', 2: 'detail 2', 3: 'detail 3', 4: 'road reflection', 5: 'mirror' },
+  'night',
+  30000,
+);
 
 // NFS Underground 2's worlds: at night as its races (the sky dome is the game's sky code's, not the scenery's); the
 // panoramas PAN_* lie up to 10 km from the city

@@ -572,16 +572,14 @@ and there is no texture archive. NFS6 uses both: a route is `levelNN/aipaths.dat
 Chunks are loaded around the camera along a graph: by default a chain in chunk order (a road), up to
 `loadDepth` (40) hops. A city sets `chunkGraph: proximityChunkGraph` (k nearest chunks, clusters joined)
 and a small `loadDepth`. Without `splinePoints`/`chunkPositions` the spline is the chunk positions from
-`terrain_chunks.json`, drawn as dots on the minimap (as with `minimapPointsOnly` or a layout's `pointsOnly`). NFSU uses
-all of these: a race bundle `TRACKBnnnn.lzc` (NFSU2, NFSMW: location bundle `LxRA.BUN`) lists the streamed sections,
-and `NfsuTrackBundleSerializer` reads every section's scenery from the `STREAM*.BUN` next to it
-(linked file `NFSU_TRACK_STREAM`, `find_nfsu_stream_file`) and writes one chunk per scenery, in game coordinates (Z up), with its textures. Its
-`track_paths(data)` gives the race route and the other roads (`BlackBoxRoad`, a height None = from the world:
-`nfsu_ground_heights`), which `_serialize_route` writes to `track_route.json`; the Black Box adapters read it with
-`loadTrackRouteLayout` (no route: chunk centres as dots). A game keeping its paths elsewhere overrides `track_paths`
-(NFS HP2 PS2 does) or gets a branch of its own in it (NFSMW: `nfsmw_track_paths`, the road network, no route; NFSU2:
-`nfsu2_roads`, the roads of `ROUTES<bundle>/RoutesAll.bin` next to the bundle, the linked file `NFSU2_LOCATION_ROADS`
-in `NfsuWorld.routes_path`, no route).
+`terrain_chunks.json`, drawn as dots on the minimap (as with `minimapPointsOnly` or a layout's `pointsOnly`). NFS HP2
+PS2 uses all of these: `Nfs6Ps2TrackBundleSerializer` (a `BlackBoxTrackBundleSerializer`) writes one chunk per scenery
+of the track bundle, in game coordinates (Z up), with its textures; its `track_paths(data)` gives the race route and the
+other roads (`BlackBoxRoad`, a height None = from the world: `nfsu_ground_heights`), which `_serialize_route` writes to
+`track_route.json`, read by `loadTrackRouteLayout` (no route: chunk centres as dots). The Black Box open worlds (an NFSU
+race bundle `TRACKBnnnn.lzc`, NFSU2 / NFSMW location bundles `LxRA.BUN`: the streamed sections of the `STREAM*.BUN` next
+to them, linked file `NFSU_TRACK_STREAM`, `find_nfsu_stream_file`) have a world editor of their own (skill
+`blackbox-formats`: `BlackBoxWorldSerializer`, the world adapters of `blackbox-world.ts`).
 
 When the block data that reaches the GUI doesn't carry the layout (NFS5 `CrpGeometry` tracks: the
 mesh parts are `io,doc`-only), the adapter implements `loadLayout(serializedPaths)` instead: the

@@ -3410,7 +3410,7 @@ class NfsuWorld:
     # "scenery<section>_<n>_road_<texture>" in the chunk export. None: parts by texture only
     road_part_prefixes = None
     # vertex colour (0xRRGGBBAA) of the meshes without any (`scenery_parts` with colours), and the channel values
-    # exported as 1.0 (`NfsuTrackBundleSerializer`: the chunks' vertex colours, `rgba_floats`)
+    # exported as 1.0 (`BlackBoxTrackBundleSerializer`: the chunks' vertex colours, `rgba_floats`)
     default_vertex_color = 0xFFFFFFFF
     vertex_color_one = (255, 255, 255, 255)
     # instance flags of the objects drawn in races of one direction only (`race_object_scenes`), left out of the world
@@ -3586,6 +3586,18 @@ def nfsu_roads(data: dict) -> List[BlackBoxRoad]:
                 if len(road['nodes']) > 1
             ]
     return []
+
+
+def nfsu_track_paths(data: dict) -> Tuple[Optional[BlackBoxRoad], List[BlackBoxRoad]]:
+    """The race route of an NFSU race bundle (None if it has none) and its roads: path 0 of the track paths
+    (`blackbox_route`) and the roads chunk (`nfsu_roads`), the route's heights from the roads
+    (`nfsu_heights_from_roads`)"""
+    roads = nfsu_roads(data)
+    points, closed = blackbox_route(data)
+    if not points:
+        return None, roads
+    heights = nfsu_heights_from_roads(points, roads)
+    return BlackBoxRoad([(x, y, z) for (x, y), z in zip(points, heights)], closed), roads
 
 
 def nfsu2_routes_path(bundle_path: str) -> Optional[str]:
@@ -3821,46 +3833,26 @@ NFSU2_LOCATION_ROADS = LinkedFile(
 )
 
 
-class NfsuTrackBundleSerializer(BaseFileSerializer):
-    """NFS Underground race world: scenery of every streamed section (from the STREAM*.BUN file next to the race
-    bundle) is a terrain chunk; textures are saved to "textures/<texture id>.png". Chunk positions (centers of
-    bounding boxes, Y up) are saved to "terrain_chunks.json", the race route and the other roads (`track_paths`) to
-    "track_route.json". Game coordinates are Z up, chunk OBJs keep them. The meshes have their vertex colours (the
-    baked lighting of the world: OBJ `v` colours, GLB COLOR_0; RGBA / `NfsuWorld.vertex_color_one`, at most 1)"""
+class BlackBoxTrackBundleSerializer(BaseFileSerializer):
+    """A Black Box track bundle's whole world (NFS Hot Pursuit 2 PS2's, `Nfs6Ps2TrackBundleSerializer`): every scenery
+    of the world (`load_world`) is a terrain chunk; textures are saved to "textures/<texture id>.png". Chunk positions
+    (centers of bounding boxes, Y up) are saved to "terrain_chunks.json", the race route and the other roads
+    (`track_paths`) to "track_route.json". Game coordinates are Z up, chunk OBJs keep them. The meshes have their vertex
+    colours (the baked lighting of the world: OBJ `v` colours, GLB COLOR_0; RGBA / `NfsuWorld.vertex_color_one`, at
+    most 1)"""
 
     ui = MODEL_UI
-
-    linked_files = [NFSU_TRACK_STREAM]
 
     def __init__(self):
         super().__init__(is_dir=True)
 
     def load_world(self, data: dict, id: str) -> NfsuWorld:
-        from library.loader import id_to_path
-        from resources.blackbox.maps.nfsu import NfsuChunkBundle
-
-        world = NfsuWorld()
-        world.bundle_path = id_to_path(id)
-        world.collect(data)
-        sections = nfsu_streaming_sections(data)
-        stream_path = NFSU_TRACK_STREAM.path(id) if sections else None
-        if stream_path is None:
-            raise FileNotFoundError('Cannot find STREAM*.BUN file of the race next to it')
-        bundle_block = NfsuChunkBundle()
-        with open(stream_path, 'rb') as f:
-            for section in nfsu_section_ranges(sections):
-                f.seek(section['offset'])
-                try:
-                    world.collect(bundle_block.unpack_from_bytes(f.read(section['size'])))
-                except Exception:
-                    traceback.print_exc()
-        return world
+        """The meshes, textures and sceneries of the track"""
+        raise NotImplementedError
 
     def texture_image(self, texture):
-        """Image of a texture of `NfsuWorld.textures`, indexed when its pixels are"""
-        from serializers.bitmaps import nfsu_texture_to_image
-
-        return nfsu_texture_to_image(*texture, indexed=True)
+        """Image of a texture of `NfsuWorld.textures`"""
+        raise NotImplementedError
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         import os
@@ -3935,14 +3927,8 @@ class NfsuTrackBundleSerializer(BaseFileSerializer):
         return self._serialize_route(data, world, path)
 
     def track_paths(self, data: dict) -> Tuple[Optional[BlackBoxRoad], List[BlackBoxRoad]]:
-        """The race route of the bundle (None if it has none) and its other roads, for "track_route.json": path 0 of
-        the track paths (`blackbox_route`) and the roads chunk (`nfsu_roads`), the route's heights from the roads"""
-        roads = nfsu_roads(data)
-        points, closed = blackbox_route(data)
-        if not points:
-            return None, roads
-        heights = nfsu_heights_from_roads(points, roads)
-        return BlackBoxRoad([(x, y, z) for (x, y), z in zip(points, heights)], closed), roads
+        """The race route of the bundle (None if it has none) and its other roads, for "track_route.json"; none here"""
+        return None, []
 
     def _serialize_route(self, data: dict, world: NfsuWorld, path: str) -> List[str]:
         """ "track_route.json": the race route (`track_paths`) in game coordinates with Y up and the road heading at
@@ -4121,7 +4107,7 @@ class Nfs6Ps2World(NfsuWorld):
         return res
 
 
-class Nfs6Ps2TrackBundleSerializer(NfsuTrackBundleSerializer):
+class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
     """NFS Hot Pursuit 2 (PS2) track world: one terrain chunk per scenery of TRACKS/TRACKB<track>.LZC (game coordinates,
     Z up), textures from the texture packs of the track (`NFS6_PS2_TRACK_TEXTURE_PACKS`) saved to
     "textures/<texture id>.png" with their render settings in "textures.json" (`serialize_texture_settings`), chunk

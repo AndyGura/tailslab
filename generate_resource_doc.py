@@ -1180,7 +1180,7 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
         'title': 'NFS Underground file specs',
         'file_list': f"""**CARS/\\*/GEOMETRY.BIN** car geometry. {render_type(blackbox.geometries.NfsuBinGeometry())}
 
-**TRACKS/TRACKBnnnn.lzc** race bundle (JDLZ-compressed): streaming sections table and race data. Opened in the track viewer together with the city sections from **TRACKS/STREAM\\*.BUN** next to it. {render_type(blackbox_maps_nfsu.NfsuTrackBundle())}
+**TRACKS/TRACKBnnnn.lzc** race bundle (JDLZ-compressed): streaming sections table, the drivable sections' boundaries and visible lists, race data. Opened in the world editor together with the city sections from **TRACKS/STREAM\\*.BUN** next to it (every circuit and sprint race: all of Olympic City, **TRACKS/STREAML1RA.BUN**). {render_type(blackbox_maps_nfsu.NfsuTrackBundle())}
 
 **TRACKS/STREAM\\*.BUN** streamed city sections (scenery, geometry, textures), each 0x800-aligned. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
 
@@ -1197,6 +1197,15 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
                 blackbox_maps_nfsu.NfsuSceneryInfo(),
                 blackbox_maps_nfsu.NfsuSceneryInstances(),
                 blackbox_maps_nfsu.NfsuSceneryInstance(),
+                blackbox_maps_nfsu.NfsuVisibleSections(),
+                blackbox_maps_nfsu.NfsuSectionBoundaries(),
+                blackbox_maps_nfsu.NfsuSectionBoundary(),
+                blackbox_maps_nfsu.NfsuVisibleSectionLists(),
+                blackbox_maps_nfsu.NfsuVisibleSectionList(),
+                blackbox_maps_nfsu.NfsuRaceDrivableSections(),
+                blackbox_maps_nfsu.NfsuRaceDrivableSectionList(),
+                blackbox_maps_nfsu.NfsuRaceLoadedSections(),
+                blackbox_maps_nfsu.NfsuRaceLoadedSectionList(),
                 blackbox_maps_nfsu.NfsuTrackPath(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPathHeader(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPathRecord(),

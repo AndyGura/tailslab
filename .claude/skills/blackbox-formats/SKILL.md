@@ -1,6 +1,6 @@
 ---
 name: blackbox-formats
-description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground, NFS Underground 2 and NFS Most Wanted cars (`GEOMETRY.BIN` parts by slot, the shared parts of `CARS/<group>/` and rims of `CARS/WHEELS/`, NFSMW's wheels of the attrib database `GLOBAL/attributes.bin`, the car skin with paints and vinyls of `VINYLS.BIN`, light materials and the part database of `GLOBALB.BUN`, lights and flares, markers, the nitrous and damage effects with GLOBALB's particle emitter library), NFS Underground, NFS Underground 2 and NFS Most Wanted props and scenery objects (geometry packs of `INGAMEB.BUN`, `InGameCommon.bun`, `InGameA.bun` and the stream files `STREAML1R*.BUN` / `STREAML4R*.BUN` / `STREAML2RA.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack) and the NFS Underground 2 and NFS Most Wanted worlds (`TRACKS/L4R*.BUN`, `TRACKS/L2RA.BUN` with their stream files: sections, visible lists, the world editor and its streamed export), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
+description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground, NFS Underground 2 and NFS Most Wanted cars (`GEOMETRY.BIN` parts by slot, the shared parts of `CARS/<group>/` and rims of `CARS/WHEELS/`, NFSMW's wheels of the attrib database `GLOBAL/attributes.bin`, the car skin with paints and vinyls of `VINYLS.BIN`, light materials and the part database of `GLOBALB.BUN`, lights and flares, markers, the nitrous and damage effects with GLOBALB's particle emitter library), NFS Underground, NFS Underground 2 and NFS Most Wanted props and scenery objects (geometry packs of `INGAMEB.BUN`, `InGameCommon.bun`, `InGameA.bun` and the stream files `STREAML1R*.BUN` / `STREAML4R*.BUN` / `STREAML2RA.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack) and the NFS Underground, NFS Underground 2 and NFS Most Wanted worlds (`TRACKS/TRACKBnnnn.lzc`, `TRACKS/L4R*.BUN`, `TRACKS/L2RA.BUN` with their stream files: sections, visible lists, the world editor and its streamed export), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
 ---
 
 # Black Box games: NFSU, NFSU2, NFSMW roads, NFS Hot Pursuit 2 PlayStation 2
@@ -318,11 +318,18 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   points, one path, the race route, 2D; 0x3414a not decoded) and the roads chunk 0x34121 (`NfsuRoads`: roads of
   0x27c-byte headers and 136-byte nodes with heights, `road_id` >= 100 = side streets; 0x34122 / 0x34124 not
   decoded). `matches_chunk` (record sizes) leaves other layouts of the two ids raw. All 31 race bundles write back byte-exact.
-- `NfsuTrackBundleSerializer.track_paths` (the hook for other Black Box games: route + `BlackBoxRoad`s, a height None
-  = from the world, `blackbox_road_heights`) gives path 0 (`blackbox_route`) with heights of the nearest road segment
-  (`nfsu_heights_from_roads`, the least distance + height difference to the previous point: bridges) and every road
-  (`nfsu_roads`); `_serialize_route` writes them to `track_route.json`, read by `NFSU_TRACK_ADAPTER`
-  (`loadTrackRouteLayout`, no route: chunk centres as dots). NFSU2 and NFSMW: their own sections below.
+- `nfsu_track_paths` (`BlackBoxRoad`s: a height None = from the world, `blackbox_road_heights`) gives path 0
+  (`blackbox_route`) with heights of the nearest road segment (`nfsu_heights_from_roads`, the least distance + height
+  difference to the previous point: bridges) and every road (`nfsu_roads`): the race bundle's world's "world_roads.json"
+  (`NfsuWorldSerializer`, the worlds below). `BlackBoxTrackBundleSerializer.track_paths` is the hook of the whole-track
+  export (NFS HP2 PS2's), `_serialize_route` writes `track_route.json`. NFSU2 and NFSMW: their own sections below.
+- What Speed1.exe reads of a race (the race id: GLOBALB's track infos 0x34201, 252-byte records, track number at
+  +0x6c, name "CT1 - Market St.", folder "Location1\Track_1001"; 0x442040): the track paths' zones 0x3414a (180-byte
+  records: a box, a polygon, a section number at +0x7c; 0x4436d0) pick a view's section along the route before the
+  boundaries (0x444870), the race's drivable and loaded sections (`NfsuRaceDrivableSections`,
+  `NfsuRaceLoadedSections`: its barrier section Z<n>), the position markers 0x34146 (48-byte records, 0x441ed0), the
+  start grid markers ZPM_<race>_FW_ST / _BW_ST (meshes of the race's Z section; the ZPM_Car<n> marker names of
+  0x47ba30). Not traced: 0x34130..0x34134, 0x35020 / 0x35021, 0x80135000 / 0x80135100, 0x80036000, 0x3b300.
 - Heights the data lacks (`nfsu_ground_heights`): floor triangles of the world in a grid (`NfsuFloorGrid`, made once
   per world). `NfsuWorld` takes them from the terrain and road meshes `TRN_*` only, facing up (down = tunnel and bridge
   ceilings), road meshes (`*_ROAD*`) over the terrain under the same point; trees, lamps, roofs and the panorama
@@ -361,8 +368,31 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   turn, heights from the nodes, rounded to 1 cm (about 1 MB, 4772 roads). Races keep no route: `GLOBAL/gameplay.bin`
   lists their checkpoints and `BARRIER_SPLINE_*` barriers, the game routes them over the network.
 
-## NFS Underground 2 and NFS Most Wanted worlds (`TRACKS/L4R*.BUN`, `TRACKS/L2RA.BUN` + their stream files, the world editor)
+## NFS Underground, NFS Underground 2 and NFS Most Wanted worlds (`TRACKS/TRACKBnnnn.lzc`, `TRACKS/L4R*.BUN`, `TRACKS/L2RA.BUN` + their stream files, the world editor)
 
+- NFSU has no free roam: a race bundle `TRACKBnnnn.lzc` (`NfsuTrackBundle`, JDLZ; loader: chunk 0x34107) is its world
+  (`NFSU_WORLD`, `NfsuWorldSerializer`): its streaming sections table (`NfsuStreamingSections`, no centre) of its stream
+  file. Every circuit and sprint race (10xx, 11xx) lists the same 401 sections of `STREAML1RA.BUN` (all of Olympic
+  City; only the preload flag differs), the drag and drift races 74..112 of `STREAML1RB/RC/RE.BUN` and their Y0 in
+  `STREAM<location>_<race>.BUN` (file 2, the linked texture pack `nfsu_world_race_stream`), the test track 1099
+  `STREAML1RX`. The stream file is shared by the races of a location (an edit of it shows in all), the boundaries are
+  the bundle's own. The visible sections 0x80034150 (`NfsuVisibleSections`, Speed1.exe 0x446db0): boundaries 0x34151
+  (140-byte records, 16 points of which `num_points` used) of the drivable sections A1..T9 (number % 100 in 1..9; their
+  numbers unshifted, `drivable_offset` 0), visible lists 0x34152 (148 bytes, 64 places), the race's drivable sections
+  0x34153 and loaded sections 0x34154 (its Z section). The city: 101 boundaries, 7 of sections without a table record
+  (K7, K9, L8, J8, E9, C7, M2: the camera there takes the nearest boundary's); the terrain and buildings are in the
+  props sections (TRS<sections>_TERRAIN / _ROAD, XB_* buildings in world coordinates), the drivable ones hold props;
+  X99 (always loaded) holds the sceneries of 85 numbers without a section (a chunk each, `holder` X99); Z1..Z17 the
+  barriers and start markers of a race each (Speed1.exe Scenery_GetDrawnSections 0x446400 draws the loaded Z sections:
+  the layout's `always` are Z0 and the race's 0x34154 ones), Z0 one object. Mesh header 176 bytes (no volume, no
+  density), definitions without names (`definition_name`: the first mesh's), instance and cull node boxes int16
+  (`integer_boxes`: moves round them outward). Levels of detail (0x445ec0, the view mask & (flags ^ 0x60)): hidden with
+  0x2, 0x8 (a forward race), 0x10; size K x (radius + 4) / max(d - R, R) (0x445e10), none below 2 pixels; the first of
+  slots 0..3 with a mesh whose `min_pixel_sizes` the size reaches (section JSON `pixels`), none after the last; slot 4
+  the road reflection's, 5 the mirror's. SKYDOME / SKYDOME_ENVMAP get no model (0x4457c0). Textures: the stream file's,
+  `GLOBAL/INGAMEB.BUN`, `GLOBALB`, the race's stream file, `TRACKS/TEX<race>TRACK.BIN` (`NFSU_WORLD_TEXTURE_PACKS`).
+  Roads: the race's (0x34121, with heights) and its route (`route` of "world_roads.json"); the ground for heights the
+  data lacks: TRS* / TRN_* meshes of every section (`floor_mesh_prefixes`, `floor_in_drivable_sections`).
 - The location bundles: NFSU2's `Nfsu2LocationBundle` (loader: chunk 0x34110 without 0x3b800; every `L4R*.BUN`) and
   NFSMW's `NfsmwLocationBundle` (chunks 0x34110 and 0x3b800): the streaming sections table (`Nfsu2StreamingSections`,
   393 sections in L4RA, `NfsmwStreamingSections`, 720; `center` a 2D point), the visible sections 0x80034150 (header
@@ -437,9 +467,10 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   and `details` (definition, meshes and slot names, flags). NFSMW's collision (0x3b801), camera ground (0x34159),
   NFSU2's ground topology (0x80034130), lights and flares (0x80135000 / 0x80135100), the streamer barriers, both games'
   sound triggers, emitters, smackables and the preculler grids stay as they are.
-- GUI: the track viewer with `NFSU2_WORLD_ADAPTER` / `NFSMW_WORLD_ADAPTER` (`blackbox-world.ts`, skill
-  `track-viewer-and-3d-export`; the camera starts on a street at the city's centre, `blackBoxHomeView`), drawn by
-  `BlackBoxWorldMapEntity` (nfs-three-lib).
+- GUI: the track viewer with `NFSU_WORLD_ADAPTER` / `NFSU2_WORLD_ADAPTER` / `NFSMW_WORLD_ADAPTER` (`blackbox-world.ts`,
+  skill `track-viewer-and-3d-export`; the camera starts on a street at the city's centre, `blackBoxHomeView`; NFSU's
+  overlays the race's roads and route), drawn by `BlackBoxWorldMapEntity` (nfs-three-lib; the game's `BlackBoxWorldRules`:
+  `NFSU_WORLD_RULES`, `NFSU2_WORLD_RULES`, `NFSMW_WORLD_RULES`).
 
 ## NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`, SLUS-20362, doc `resources/NFS6_PS2.md`)
 
@@ -462,14 +493,14 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (`v @ rotation + position`, rotation 2.14 fixed point); the mesh header's matrix is the modelling one, not used.
 - Textures (`nfs6_ps2_texture_to_image`, `library/utils/ps2.py`): 4 / 8-bit indexes, GS-swizzled when the level's
   `swizzled` flag is set (whole GS pages), 256-colour palettes in CSM1 order, alpha 0x80 = opaque (doubled).
-- `Nfs6Ps2TrackBundleSerializer` (an `NfsuTrackBundleSerializer`): one chunk per scenery (game axes, Z up), the meshes'
+- `Nfs6Ps2TrackBundleSerializer` (a `BlackBoxTrackBundleSerializer`): one chunk per scenery (game axes, Z up), the meshes'
   vertex colours as COLOR_0 (`vertex_colors`: RGB / 255, alpha / 128 as the cars'; the game draws texel x colour / 128,
   the textures are stored at half brightness: drawn without the colours a track looks twice too dark; nfs-web reads
   them), the road surface's parts apart (`road_part_prefixes`: meshes RD_ / RDDRT_ / TRN_DRV / LI_RD_, chunk meshes
   `scenery<section>_<n>_road_<texture>`; nfs-web snaps its routes onto them), textures of
   `TEX<track>TRACK.BIN`, `TEX<track>LOCATION.BIN`, `GLOBAL/INGAMEB`, `GLOBAL/DRIVTEX.BIN` (the linked files
   `NFS6_PS2_TRACK_TEXTURE_PACKS`).
-  `textures.json` (`serialize_texture_settings`, the hook of `NfsuTrackBundleSerializer.serialize` after the export):
+  `textures.json` (`serialize_texture_settings`, the hook of `BlackBoxTrackBundleSerializer.serialize` after the export):
   the GS settings of every texture written to `textures/`, keyed by its file name without `.png` (`<name_hash:08x>`):
   `name`, `alpha_blend`, `alpha_fix`, `alpha_test`, `vertex_lit_env`, `repeat`, as car.json's
   (`nfs6_ps2_texture_settings` in `serializers/bitmaps.py`, shared with the cars), and for an animated texture

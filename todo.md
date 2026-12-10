@@ -236,9 +236,7 @@ How to work on an item:
     (`Nfs6Ps2SceneryInfo.min_pixel_sizes`) and turns the facades (flowering trees, boats) towards the camera; the visible
     zones chunk 0x34106 (which sections are drawn where) is not decoded. The viewer draws the textures without the GS
     settings of `textures.json` (blending, alpha test 0x30), only their animations
-  - [ ] NFSU: `Tracks/TRACKB<nnnn>.lzc` — `./test.sh nfsu track`. The export draws every scenery instance: the game
-    hides instance flag 0x02 in the main views (copies for the road reflection), 0x04 / 0x08 in reverse / forward
-    races, and picks a level of detail per instance (`NFSU_INSTANCE_FLAGS`, `NfsuSceneryInfo.min_pixel_sizes`)
+  - [x] NFSU: `Tracks/TRACKB<nnnn>.lzc` — `./test.sh nfsu track`: the world editor (below, "## Worlds")
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`, renders the track in `TrackMapBlockUiComponent`)
   - [x] NFS5: `GameData/Track/*.crp` — `./test.sh nfs5 track`. The TNFS editor's layout on a chunked export
     (`CrpGeometrySerializer.serialize_chunks`: a chunk per road piece of the race route, `nfs5_track_chunks` of the
@@ -278,6 +276,13 @@ How to work on an item:
     levels of detail as speed2.exe's (`nfsu2ObjectSlot`: slots full / lower detail, reflections), NFSU2's world
     effects, the roads of `ROUTESL4R<x>/RoutesAll.bin` on the terrain's ground, at night under the procedural night
     sky. The camera of both worlds starts on a street at the city's centre (`blackBoxHomeView`)
+  - [x] NFSU: a race's `TRACKS/TRACKB<nnnn>.lzc` with `STREAML1R<x>.BUN` — `./test.sh nfsu world` (Olympic City:
+    every circuit and sprint race lists all 401 sections of `STREAML1RA.BUN`; drag / drift races and the test track open
+    too). The worlds' editor with NFSU's rules (`NFSU_WORLD`, `NFSU_WORLD_RULES`): the visible sections decoded
+    (`NfsuVisibleSections`: boundaries, visible lists, the race's drivable and loaded sections), X99's sceneries of 85
+    numbers a chunk each, the race's Z section (barriers, start markers) always drawn, levels of detail by
+    `min_pixel_sizes` (Speed1.exe 0x445ec0), int16 boxes kept rounded outward by the edits, the race's roads and route
+    as overlays, at night. Saved to the stream file and the race bundle (JDLZ written back)
 
 ## Later
 

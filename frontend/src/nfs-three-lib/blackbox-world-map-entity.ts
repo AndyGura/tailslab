@@ -29,15 +29,18 @@ import { takeUntil } from 'rxjs';
 import { NfsuMeshController, NfsuObjectShading } from './nfsu-mesh-controller';
 import { BuiltChunk, TrackHandleRef, TrackMapEntity, TrackMapEntityOptions } from './track-map-entity';
 
+/** The Black Box games with an open world of streamed sections */
+export type BlackBoxWorldGame = 'nfsu' | 'nfsu2' | 'nfsmw';
+
 /**
- * "world_layout.json" of TailsLab's BlackBoxWorldSerializer (an NFSU2 or NFSMW world): the chunks of the world (the
- * sections holding sceneries)
+ * "world_layout.json" of TailsLab's BlackBoxWorldSerializer (an NFSU race's, an NFSU2 or NFSMW world): the chunks of
+ * the world (the sections holding sceneries)
  */
 export interface BlackBoxWorldLayout {
   format_version: number;
-  game: 'nfsu2' | 'nfsmw';
+  game: BlackBoxWorldGame;
   chunks: BlackBoxWorldChunkInfo[];
-  // the chunks drawn wherever the camera is (the Z sections)
+  // the chunks drawn wherever the camera is (the Z sections; NFSU: Z0 and the race's)
   always: number[];
 }
 
@@ -46,6 +49,8 @@ export interface BlackBoxWorldChunkInfo {
   number: number;
   // index in the streaming sections table of the location bundle
   section: number;
+  // the section holding it when it is a scenery a section holds for another number (NFSU's X99), else null
+  holder?: string | null;
   // the map graph node, world (z up)
   position: [number, number, number];
   drivable: boolean;
@@ -89,6 +94,8 @@ export interface BlackBoxWorldObject {
   box: number[];
   radius: number;
   flags: number;
+  // NFSU: the least size in pixels each slot is drawn at
+  pixels?: number[];
 }
 
 /**
@@ -102,7 +109,7 @@ export interface BlackBoxWorldMeshInfo {
   mesh_id: number;
   triangles: number;
   density: number;
-  game: 'nfsu2' | 'nfsmw';
+  game: BlackBoxWorldGame;
   vertices: number;
   buffers: { [attribute: string]: [number, number] };
   parts: (NfsuObjectShading & { object: string; texture: string | null; indices: [number, number] })[];
@@ -317,33 +324,97 @@ export function nfsu2SlotMesh(meshes: (string | null)[], slot: number): string |
   return meshes[slot] || null;
 }
 
+// What Speed1.exe draws of the scenery (0x445ec0) in a player's main view, one screen, in a forward race: objects the
+// main view hides (the view mask & (flags ^ 0x60)): 0x2 drawn in the road reflection only, 0x8 hidden in forward races,
+// 0x10 a smackable stands in for it
+const NFSU_HIDDEN_IN_MAIN_VIEWS = 0x2 | 0x8 | 0x10;
+
+/** Whether a player's main view draws an NFSU object of these flags at all (not one of the hidden ones) */
+export function nfsuObjectShown(flags: number): boolean {
+  return !(flags & NFSU_HIDDEN_IN_MAIN_VIEWS);
+}
+
+/**
+ * The level of detail slot Speed1.exe (0x445ec0) draws an NFSU object with in a player's main view, null for none:
+ * hidden by its flags (`NFSU_HIDDEN_IN_MAIN_VIEWS`), behind the camera plane, smaller than 2 pixels, or no slot of 0..3
+ * with a mesh whose least size (`pixels`, the definition's `min_pixel_sizes`) its size reaches. Its size is K x R /
+ * max(d - R, R) pixels (0x445e10: R = radius + 4, d its centre's distance from the camera, K the focal length in
+ * pixels)
+ */
+export function nfsuObjectSlot(
+  flags: number,
+  radius: number,
+  center: Vector3,
+  camera: Vector3,
+  forward: Vector3,
+  focalPixels: number,
+  meshes: (string | null)[],
+  pixels: number[],
+): number | null {
+  if (!nfsuObjectShown(flags)) {
+    return null;
+  }
+  const r = radius + 4;
+  const dx = center.x - camera.x;
+  const dy = center.y - camera.y;
+  const dz = center.z - camera.z;
+  if (dx * forward.x + dy * forward.y + dz * forward.z < -r) {
+    return null;
+  }
+  const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  const size = Math.trunc((focalPixels * r) / Math.max(d - r, r));
+  if (size < 2) {
+    return null;
+  }
+  for (let slot = 0; slot < 4; slot++) {
+    if (meshes[slot] && (pixels[slot] ?? 0) <= size) {
+      return slot;
+    }
+  }
+  return null;
+}
+
+/** An object as the levels of detail see it */
+export interface BlackBoxWorldLodObject {
+  flags: number;
+  radius: number;
+  // the centre of its level of detail
+  center: Vector3;
+  meshes: (string | null)[];
+  // NFSU: the least size in pixels of each slot
+  pixels?: number[];
+  // what its slot 0 mesh's header says (NFSU2, NFSMW)
+  slot0: BlackBoxWorldMeshStats | null;
+}
+
 /** How a game draws its world's objects in a player's main view */
 export interface BlackBoxWorldRules {
-  game: 'nfsu2' | 'nfsmw';
+  game: BlackBoxWorldGame;
   // the levels of detail the viewer offers: -1 as the game, else a slot drawn everywhere
   lodLevels: number[];
   // whether an object of these flags is drawn at all
   shown(flags: number): boolean;
-  // the slot it draws by its size on the screen (`nfsmwObjectSlot`, `nfsu2ObjectSlot`)
-  slot(
-    flags: number,
-    radius: number,
-    center: Vector3,
-    camera: Vector3,
-    forward: Vector3,
-    focalPixels: number,
-    slot0: BlackBoxWorldMeshStats | null,
-  ): number | null;
+  // the slot it draws by its size on the screen (`nfsuObjectSlot`, `nfsmwObjectSlot`, `nfsu2ObjectSlot`)
+  slot(o: BlackBoxWorldLodObject, camera: Vector3, forward: Vector3, focalPixels: number): number | null;
   // the mesh a slot draws
   slotMesh(meshes: (string | null)[], slot: number): string | null;
 }
+
+export const NFSU_WORLD_RULES: BlackBoxWorldRules = {
+  game: 'nfsu',
+  lodLevels: [-1, 0, 1, 2, 3, 4, 5],
+  shown: nfsuObjectShown,
+  slot: (o, camera, forward, focal) =>
+    nfsuObjectSlot(o.flags, o.radius, o.center, camera, forward, focal, o.meshes, o.pixels || []),
+  // a slot without a mesh draws nothing (0x445ec0)
+  slotMesh: nfsu2SlotMesh,
+};
 
 export const NFSU2_WORLD_RULES: BlackBoxWorldRules = {
   game: 'nfsu2',
   lodLevels: [-1, 0, 1, 2],
   shown: nfsu2ObjectShown,
-  slot: (flags, radius, center, camera, forward, focal, slot0) =>
-    nfsu2ObjectSlot(flags, radius, center, camera, forward, focal, slot0),
+  slot: (o, camera, forward, focal) => nfsu2ObjectSlot(o.flags, o.radius, o.center, camera, forward, focal, o.slot0),
   slotMesh: nfsu2SlotMesh,
 };
 
@@ -351,8 +422,7 @@ export const NFSMW_WORLD_RULES: BlackBoxWorldRules = {
   game: 'nfsmw',
   lodLevels: [-1, 0, 2, 3],
   shown: flags => nfsmwObjectShown(flags),
-  slot: (flags, radius, center, camera, forward, focal, slot0) =>
-    nfsmwObjectSlot(flags, radius, center, camera, forward, focal, slot0),
+  slot: (o, camera, forward, focal) => nfsmwObjectSlot(o.flags, o.radius, o.center, camera, forward, focal, o.slot0),
   slotMesh: nfsmwSlotMesh,
 };
 
@@ -387,9 +457,10 @@ function polygonDistance(x: number, y: number, polygon: [number, number][]): num
  * The world's chunks as a gg-web-engine map graph loading what the game loads: the camera's drivable section is the
  * one whose boundary holds its position, else the one of the nearest boundary (VisibleSections_FindDrivableSection,
  * speed.exe 0x72ca00; speed2.exe 0x5e00d0 takes it within 0.1 m only, else draws the loaded sections of number % 100
- * below 10); it loads that section's visible list and the Z sections (speed.exe 0x731870, the track streamer 0x72dd70;
- * speed2.exe Scenery_GetDrawnSections 0x5e96b0). Every node is one of these; a node's `walkRead(1)` is its visible
- * list (the adjacency, undirected, only links the nodes)
+ * below 10; Speed1.exe 0x446fd0 likewise); it loads that section's visible list and the Z sections (speed.exe 0x731870,
+ * the track streamer 0x72dd70; speed2.exe Scenery_GetDrawnSections 0x5e96b0; Speed1.exe 0x446400: the loaded Z
+ * sections). Every node is one of these; a node's `walkRead(1)` is its visible list (the adjacency, undirected, only
+ * links the nodes)
  */
 export class BlackBoxSectionGraph extends MapGraph {
   visible: BlackBoxSectionGraph[] = [];
@@ -491,17 +562,12 @@ export function blackBoxSectionGraph(
 const MESH_ATTEMPTS = 2;
 
 // a chunk's objects as the entity draws them
-interface WorldObject {
+interface WorldObject extends BlackBoxWorldLodObject {
   id: string;
-  meshes: (string | null)[];
   // placed in the world (viewer coordinates)
   matrix: Matrix4;
   mirrored: boolean;
-  center: Vector3;
   box: Box3;
-  radius: number;
-  flags: number;
-  slot0: BlackBoxWorldMeshStats | null;
 }
 
 interface LoadedSection {
@@ -533,12 +599,12 @@ interface SectionChunk {
 }
 
 /**
- * NFS Underground 2's or NFS Most Wanted's world (TailsLab's BlackBoxWorldSerializer export) streamed as the game
- * streams it: the chunks are the sections holding sceneries, loaded by `blackBoxSectionGraph` (the camera's drivable
+ * NFS Underground's (a race's), NFS Underground 2's or NFS Most Wanted's world (TailsLab's BlackBoxWorldSerializer
+ * export) streamed as the game streams it: the chunks are the sections holding sceneries, loaded by `blackBoxSectionGraph` (the camera's drivable
  * section's visible list); each loaded section's objects are drawn instanced (one InstancedMesh per mesh part, filled
  * every frame with the objects drawing it: their slot by the game's `rules`, or the slot of `lod$` when it is one;
  * -1: as the game), the meshes loaded when an object first draws them, shaded with the game's effects
- * (`NfsuMeshController`: NFSU2's baked vertex colours, NFSMW's lighting from the sun, normal and specular maps, alpha
+ * (`NfsuMeshController`: NFSU's and NFSU2's baked vertex colours, NFSMW's lighting from the sun, normal and specular maps, alpha
  * test and blending, scrolling and animated textures). The camera is given each frame (`updateView`)
  */
 export class BlackBoxWorldMapEntity extends TrackMapEntity {
@@ -650,6 +716,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       ),
       radius: o.radius,
       flags: o.flags,
+      pixels: o.pixels,
       slot0: slot0 ? section.meshes[slot0] || null : null,
     };
   }
@@ -681,7 +748,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         if (forced >= 0) {
           slot = this.rules.shown(o.flags) ? forced : null;
         } else {
-          slot = this.rules.slot(o.flags, o.radius, o.center, position, forward, focal, o.slot0);
+          slot = this.rules.slot(o, position, forward, focal);
         }
         const key = slot === null ? null : this.rules.slotMesh(o.meshes, slot);
         if (!key) {

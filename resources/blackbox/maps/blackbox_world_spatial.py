@@ -1,9 +1,9 @@
-"""Spatial edits of an NFS Underground 2 or NFS Most Wanted world (the location bundle TRACKS/L4RA.BUN,
-`Nfsu2LocationBundle`, or TRACKS/L2RA.BUN, `NfsmwLocationBundle`): the kinds `section` (a chunk of the world,
-`serializers/misc/blackbox_world.py`: every object of its sceneries, its centre in the streaming sections table, its
-boundary) and `object` (a placed object, a scenery instance of the stream file). The objects are in the stream file:
-their values are changed through `ResourcePath`s, one change with the location's. Export space is the world's (Z
-up)."""
+"""Spatial edits of an NFS Underground, NFS Underground 2 or NFS Most Wanted world (an NFSU race bundle
+TRACKS/TRACKBnnnn.lzc, `NfsuTrackBundle`; the location bundle TRACKS/L4RA.BUN, `Nfsu2LocationBundle`, or TRACKS/L2RA.BUN,
+`NfsmwLocationBundle`): the kinds `section` (a chunk of the world, `serializers/misc/blackbox_world.py`: every object of
+its sceneries, its centre in the streaming sections table, its boundary) and `object` (a placed object, a scenery
+instance of the stream file). The objects are in the stream file: their values are changed through `ResourcePath`s, one
+change with the bundle's. Export space is the world's (Z up)."""
 
 import math
 from typing import Any, Dict, List, Optional, Tuple
@@ -36,6 +36,11 @@ def world_spatial_edit_kinds(no_matrix_flag: int, unmoved: str) -> List[dict]:
     ]
 
 
+NFSU_WORLD_SPATIAL_EDIT_KINDS = world_spatial_edit_kinds(
+    0x200,
+    "The race's route, roads, markers and zones, the smackables and the boundaries of the other race bundles sharing "
+    'the stream file',
+)
 NFSU2_WORLD_SPATIAL_EDIT_KINDS = world_spatial_edit_kinds(
     0x100, 'Its ground topology, lights, flares, sound triggers, smackables and the streamer barriers'
 )
@@ -127,6 +132,14 @@ def _point(p: dict) -> List[float]:
     return [p['x'], p['y'], p['z']]
 
 
+def _box_value(game, value: float, is_max: bool):
+    """A box corner's value as the game stores it: float32, NFSU's int16 rounded outward (floor of a minimum, ceiling
+    of a maximum)"""
+    if game.integer_boxes:
+        return max(-0x8000, min(0x7FFF, math.ceil(value) if is_max else math.floor(value)))
+    return float32(value)
+
+
 class BlackBoxWorldSpatialEditable(SpatialEditable):
     """Spatial edits of a location bundle and its stream file (`world_spatial_edit_kinds`) of the game `world_game`
     ("nfsu2", "nfsmw": `WORLD_GAMES` of serializers/misc/blackbox_world.py), its instances' block
@@ -174,7 +187,7 @@ class BlackBoxWorldSpatialEditable(SpatialEditable):
         if kind == 'section':
             return self._section_handle(world, int(handle_id))
         top, i = (int(x) for x in handle_id.split('/'))
-        chunk = world.chunk_of_section[world.section_of_chunk[top]]
+        chunk = world.chunk_of_scenery[top]
         infos, instances, _, _ = world.scenery_parts(top)
         instance = instances[i]
         info = infos[instance['info_index']] if instance['info_index'] < len(infos) else None
@@ -196,12 +209,13 @@ class BlackBoxWorldSpatialEditable(SpatialEditable):
         rotation, _ = rows_rotation(rows)
         meshes = world.object_meshes(info, chunk)
         flags = world.instance_flags(instance)
+        name = world.definition_name(info, chunk)
         return {
             'id': f'{top}/{i}',
             'chunk': chunk,
             'position': world.object_pivot(instance, world.pivot_mesh(info, chunk)),
             'rotation': _matrix_quaternion(rotation),
-            'label': info['name'] if info else f'Object {top}/{i}',
+            'label': name or f'Object {top}/{i}',
             'match': {'object': f'{top}/{i}'},
             # the instance in the stream file, for the GUI's section of a selected object
             'resource_id': world.instance_id(top, i),
@@ -209,7 +223,7 @@ class BlackBoxWorldSpatialEditable(SpatialEditable):
                 'section': world.chunks[chunk].name,
                 'scenery': world.scenery_number(top),
                 'instance': i,
-                'definition': info['name'] if info else None,
+                'definition': name or None,
                 'meshes': [m.name if m else None for m in meshes],
                 'slots': list(world.game.slot_names),
                 'radius': info['radius'] if info else None,
@@ -244,7 +258,8 @@ class BlackBoxWorldSpatialEditable(SpatialEditable):
         rotated: bool,
     ) -> Dict[Any, Any]:
         """The new values of an instance: its position, its rows when `rotated` (or when it had no matrix: the game's
-        `no_matrix_flag` cleared), its box (float32, the rows as their 2.13 fixed point values)"""
+        `no_matrix_flag` cleared), its box (float32; NFSU's int16 rounded outward; the rows as their 2.13 fixed point
+        values)"""
         game = world.game
         path = world.instance_path(top, i)
         values = {}
@@ -258,8 +273,12 @@ class BlackBoxWorldSpatialEditable(SpatialEditable):
                 values[ResourcePath(world.stream_id, f'{path}/rotation/{k}')] = stored_value(rotation_block, value)
         for axis, key in enumerate('xyz'):
             values[ResourcePath(world.stream_id, f'{path}/position/{key}')] = float32(position[axis])
-            values[ResourcePath(world.stream_id, f'{path}/bounding_box_min/{key}')] = float32(box[0][axis])
-            values[ResourcePath(world.stream_id, f'{path}/bounding_box_max/{key}')] = float32(box[1][axis])
+            values[ResourcePath(world.stream_id, f'{path}/bounding_box_min/{key}')] = _box_value(
+                game, box[0][axis], False
+            )
+            values[ResourcePath(world.stream_id, f'{path}/bounding_box_max/{key}')] = _box_value(
+                game, box[1][axis], True
+            )
         return values
 
     def _placed_box(self, world, info, chunk, rows, position, old_box, turn, pivot, new_pivot):
@@ -280,7 +299,7 @@ class BlackBoxWorldSpatialEditable(SpatialEditable):
     ) -> Dict[Any, Any]:
         """An object moved: its pivot (`BlackBoxWorld.object_pivot`) to `position`, its axes to `rotation` (the scales
         kept); only moved: its box shifted, its matrix kept"""
-        chunk = world.chunk_of_section[world.section_of_chunk[top]]
+        chunk = world.chunk_of_scenery[top]
         infos, instances, _, _ = world.scenery_parts(top)
         instance = instances[i]
         info = infos[instance['info_index']] if instance['info_index'] < len(infos) else None
@@ -342,8 +361,11 @@ class BlackBoxWorldSpatialEditable(SpatialEditable):
         for top, changed in changed_by_scenery.items():
             values.update(self._refit_tree(world, top, changed))
         section = world.sections[world.chunks[chunk].section]
-        centre = section['center']
-        if centre['x'] or centre['y']:
+        centre = section.get('center') or {'x': 0, 'y': 0}
+        number = section['number'] & 0xFFFF
+        # a scenery the section holds for another number (NFSU's X99) moves without the section's centre
+        own = world.chunks[chunk].number in (number, number - world.game.drivable_offset)
+        if own and (centre['x'] or centre['y']):
             moved_centre = moved([centre['x'], centre['y'], pivot[2]])
             for axis, key in enumerate('xy'):
                 values[f'chunks/{world.sections_chunk}/data/sections/{world.chunks[chunk].section}/center/{key}'] = (
@@ -353,7 +375,8 @@ class BlackBoxWorldSpatialEditable(SpatialEditable):
         return values
 
     def _move_boundary(self, world, chunk: int, moved) -> Dict[str, Any]:
-        """The chunk's boundary polygon (visible sections chunk 0x80034150) moved, its box and centre made again"""
+        """The chunk's boundary polygon (visible sections chunk 0x80034150) moved, its box and centre (NFSU2, NFSMW)
+        made again"""
         index, _, _ = world.visible_sections()
         if index is None:
             return {}
@@ -364,11 +387,11 @@ class BlackBoxWorldSpatialEditable(SpatialEditable):
                     continue
                 path = f'chunks/{index}/data/sub_chunks/{s}/data/boundaries/{b}'
                 values = {}
-                points = [moved([p['x'], p['y'], 0.0]) for p in boundary['points']]
+                points = [moved([p['x'], p['y'], 0.0]) for p in world.boundary_points(boundary)]
                 for j, p in enumerate(points):
                     values[f'{path}/points/{j}/x'] = float32(p[0])
                     values[f'{path}/points/{j}/y'] = float32(p[1])
-                if points:
+                if points and 'centre' in boundary:
                     low = [min(p[k] for p in points) for k in range(2)]
                     high = [max(p[k] for p in points) for k in range(2)]
                     for k, key in enumerate('xy'):

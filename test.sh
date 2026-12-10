@@ -48,6 +48,7 @@ nfs6_ps2 track games/nfs6_ps2/ZZDATA/TRACKS/TRACKB24.BUN
 nfsu     prop  games/nfsu/Tracks/STREAML1RA.BUN
 nfsu     car   games/nfsu/Cars/350Z/GEOMETRY.BIN
 nfsu     track games/nfsu/Tracks/TRACKB1210.lzc
+nfsu     world games/nfsu/Tracks/TRACKB1001.lzc
 nfsu2    prop  games/nfsu2/TRACKS/STREAML4RH.BUN
 nfsu2    car   games/nfsu2/CARS/SKYLINE/GEOMETRY.BIN
 nfsu2    world games/nfsu2/TRACKS/L4RA.BUN

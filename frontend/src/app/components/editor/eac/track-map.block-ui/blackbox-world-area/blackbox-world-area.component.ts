@@ -6,16 +6,25 @@ import { dataPathResource, ensureDataPath } from '../../../common/spatial-edit/s
 import { MainService } from '../../../../../services/main.service';
 import { TrackLayout } from '../track-map-adapters';
 import { BlackBoxLayoutExtra } from '../blackbox-world';
-import { BlackBoxWorldChunkInfo } from '../../../../../../nfs-three-lib/blackbox-world-map-entity';
+import {
+  BlackBoxWorldChunkInfo,
+  BlackBoxWorldGame,
+  BlackBoxWorldLayout,
+} from '../../../../../../nfs-three-lib/blackbox-world-map-entity';
 
-// the streaming sections table of the location bundle (`Nfsu2StreamingSections`, `NfsmwStreamingSections`)
-const STREAMING_SECTIONS_CHUNK = 0x34110;
+// the streaming sections table of the bundle (`NfsuStreamingSections`; `Nfsu2StreamingSections`,
+// `NfsmwStreamingSections`: NFSU2 keeps its scenery overrides under NFSU's id)
+const STREAMING_SECTIONS_CHUNKS: { [game in BlackBoxWorldGame]: number } = {
+  nfsu: 0x34107,
+  nfsu2: 0x34110,
+  nfsmw: 0x34110,
+};
 
 /**
- * The area of an NFSU2 or NFSMW world (the selected chunk: a section holding sceneries): its kind, objects, node, the
- * sections of its visible list, its boundary, and its record of the streaming sections table (`Nfsu2StreamingSection`,
- * `NfsmwStreamingSection`: where the stream file holds it, its centre and radius), a value typed one change of the
- * location bundle
+ * The area of an NFSU, NFSU2 or NFSMW world (the selected chunk: a section holding sceneries): its kind, objects, node,
+ * the sections of its visible list, its boundary, and its record of the streaming sections table
+ * (`NfsuStreamingSection`, `Nfsu2StreamingSection`, `NfsmwStreamingSection`: where the stream file holds it, NFSU2's and
+ * NFSMW's centre and radius), a value typed one change of the bundle
  */
 @Component({
   selector: 'app-blackbox-world-area',
@@ -49,7 +58,7 @@ export class BlackBoxWorldAreaComponent implements OnChanges {
     const extra = this.layout?.extra as BlackBoxLayoutExtra | undefined;
     const chunks = extra?.world.chunks || [];
     this.chunk = chunks[this.splineIndex] || null;
-    this.kind = this.chunk && extra ? blackBoxSectionKind(this.chunk, extra.world.game) : '';
+    this.kind = this.chunk && extra ? blackBoxSectionKind(this.chunk, extra.world, this.splineIndex) : '';
     this.visibleNames = (this.chunk?.visible || []).map(k => chunks[k]?.name || `${k}`);
     this.loadSectionRecord();
   }
@@ -57,7 +66,10 @@ export class BlackBoxWorldAreaComponent implements OnChanges {
   // the record of the streaming sections table, its chunk loaded (the GUI gets unloaded chunks as stubs)
   private async loadSectionRecord() {
     const token = ++this.token;
-    const table = (this.data?.['chunks'] || []).findIndex((x: any) => x?.data?.chunk_id === STREAMING_SECTIONS_CHUNK);
+    const game = (this.layout?.extra as BlackBoxLayoutExtra | undefined)?.world.game || 'nfsu2';
+    const table = (this.data?.['chunks'] || []).findIndex(
+      (x: any) => x?.data?.chunk_id === STREAMING_SECTIONS_CHUNKS[game],
+    );
     const { chunk, resourceId, data, resourceSchema } = this;
     let resource: Resource | null = null;
     if (chunk && table >= 0 && resourceId && data && resourceSchema) {
@@ -80,17 +92,25 @@ export class BlackBoxWorldAreaComponent implements OnChanges {
   }
 }
 
-// What a section is (resources/blackbox/maps/nfsu.py `Nfsu2StreamingSection`, `NfsmwStreamingSection`): drivable
-// (terrain, roads, its props scenery: A..T, number % 100 in 20..39 of NFSU2, 40..79 of NFSMW), Z always drawn, NFSU2's
-// extras and panoramas (number % 100 from 40), the others props
-export function blackBoxSectionKind(chunk: BlackBoxWorldChunkInfo, game: 'nfsu2' | 'nfsmw'): string {
+// What a section (chunk `k` of a world) is (resources/blackbox/maps/nfsu.py `NfsuStreamingSection`,
+// `Nfsu2StreamingSection`, `NfsmwStreamingSection`): drivable (with a boundary and visible list: A..T, number % 100 in
+// 1..9 of NFSU, 20..39 of NFSU2 with its props scenery, 40..79 of NFSMW), Z always drawn (NFSU: Z0 and those the race
+// loads; the city's Z1..Z17 the barriers of a race each), NFSU2's extras and panoramas (number % 100 from 40), the
+// others props (NFSU's X99 holding those of 85 numbers)
+export function blackBoxSectionKind(chunk: BlackBoxWorldChunkInfo, world: BlackBoxWorldLayout, k: number): string {
   if (chunk.drivable) {
     return 'Drivable section';
   }
   if (Math.floor(chunk.number / 100) === 26) {
+    if (world.game === 'nfsu' && chunk.number !== 2600) {
+      return world.always.includes(k) ? 'Always drawn (Z), loaded by the race' : 'Z section of other races, not loaded';
+    }
     return 'Always drawn (Z)';
   }
-  if (game === 'nfsu2' && chunk.number % 100 >= 40) {
+  if (chunk.holder) {
+    return `Props section, held by ${chunk.holder} (always loaded)`;
+  }
+  if (world.game === 'nfsu2' && chunk.number % 100 >= 40) {
     return 'Extras and panoramas';
   }
   return 'Props section';

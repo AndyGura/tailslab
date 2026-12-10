@@ -1,16 +1,17 @@
-"""The open worlds of NFS Underground 2 and NFS Most Wanted as the games stream them: a location bundle (NFSU2
-TRACKS/L4RA.BUN, NFSMW TRACKS/L2RA.BUN: the streaming sections table, the sections' boundaries and visible lists) and
-its stream file (TRACKS/STREAML4RA.BUN, STREAML2RA.BUN: per section its sceneries, geometry packs and texture packs; X /
-Y sections the shared geometry and textures). What the games differ by is a `WorldGame` (`NFSU2_WORLD`,
-`NFSMW_WORLD`).
+"""The worlds of NFS Underground, NFS Underground 2 and NFS Most Wanted as the games stream them: a bundle of the world
+(NFSU a race bundle TRACKS/TRACKBnnnn.lzc, NFSU2 a location bundle TRACKS/L4RA.BUN, NFSMW TRACKS/L2RA.BUN: the streaming
+sections table, the sections' boundaries and visible lists) and its stream file (TRACKS/STREAML1RA.BUN,
+STREAML4RA.BUN, STREAML2RA.BUN: per section its sceneries, geometry packs and texture packs; X / Y sections the shared
+geometry and textures). What the games differ by is a `WorldGame` (`NFSU_WORLD`, `NFSU2_WORLD`, `NFSMW_WORLD`).
 
 The world is read the way the game reads it: a section's sceneries when the section is needed, a mesh when an object
 drawing it is shown. The stream file is read lazily (`require_file`: a chunk is parsed on its first access, the GUI's
 edits change the same data) and indexed once from its chunk headers (`stream_index`: every mesh's place, header
 bounding box, triangle count and density, without parsing a pack). A chunk of the world (`BlackBoxWorld.chunks`, the
-viewer's chunks, a gg-web-engine map graph node each) is a section holding sceneries: a drivable section (number % 100
-in [N, 2N), N the game's `drivable_offset`) with its props scenery (number - N) when it has no section of its own,
-another props section, Z0 (always drawn)."""
+viewer's chunks, a gg-web-engine map graph node each) is a section holding sceneries: a drivable section (the game's
+`drivable_numbers`) with, in NFSU2 / NFSMW, its props scenery (number - `drivable_offset`) when it has no section of its
+own, another props section, Z0 (always drawn); a scenery a section holds for another number (NFSU's X99: the props of
+85 sections without a section of their own, always loaded) is a chunk of its own."""
 
 import math
 import mmap
@@ -29,39 +30,55 @@ SCENERY_INSTANCES_CHUNK = 0x00034103
 GEOMETRY_PACK_CHUNK = 0x80134000
 MESH_DESCRIPTOR_CHUNK = 0x80134010
 MESH_HEADER_CHUNK = 0x00134011
-STREAMING_SECTIONS_CHUNK = 0x00034110
 VISIBLE_SECTIONS_CHUNK = 0x80034150
 
 
 @dataclass(frozen=True)
 class WorldGame:
-    """What a game's world differs by: its scenery's cull tree chunk, the drivable section offset (g_SectionNumberOffset:
-    a drivable section n + it holds the props scenery n, its boundary and visible list are numbered n), the instance
-    field of the flags and the flag of a mesh in world coordinates, the meshes the scenery gives no model, the mesh slots
-    of a definition (the last one the reflections') and what each is, the mesh header's layout (`mesh_header`)"""
+    """What a game's world differs by: its bundle's streaming sections table chunk, its scenery's cull tree chunk, the
+    drivable sections (number % 100 in `drivable_numbers`, letters A..T) and their offset (g_SectionNumberOffset: a
+    drivable section n + it holds the props scenery n, its boundary and visible list are numbered n), the instance field
+    of the flags and the flag of a mesh in world coordinates, the meshes the scenery gives no model, the mesh slots of a
+    definition and what each is (the first `drawn_slots` the main views', the others the reflections' and mirrors'),
+    whether the instances' and cull nodes' boxes are int16 (rounded outward), the meshes of the ground (name prefixes)
+    and whether only the drivable sections have them, the mesh header's layout (`mesh_header`)"""
 
     game: str
+    sections_chunk: int
     tree_chunk: int
     drivable_offset: int
+    drivable_numbers: Tuple[int, int]
     flags_field: str
     no_matrix_flag: int
     undrawn_mesh_ids: FrozenSet[int]
     slot_names: Tuple[str, ...]
+    drawn_slots: int
+    integer_boxes: bool = False
+    floor_mesh_prefixes: Tuple[str, ...] = ('TRN_',)
+    floor_in_drivable_sections: bool = True
 
     @property
     def slots(self) -> int:
         return len(self.slot_names)
 
     def is_drivable_section(self, number: int) -> bool:
-        """A drivable section (A..T, number % 100 in [N, 2N)): terrain, roads, its props scenery number - N"""
-        return self.drivable_offset <= number % 100 < 2 * self.drivable_offset and number // 100 <= 20
+        """A drivable section (A..T, number % 100 in `drivable_numbers`): terrain, roads, its props scenery number - N"""
+        low, high = self.drivable_numbers
+        return low <= number % 100 < high and number // 100 <= 20
 
     def mesh_header(self, data, p: int, end: int) -> Optional[Tuple[int, int, tuple, tuple, float, float, str]]:
         """(mesh id, triangle count, box min, box max, volume, density, name) of the mesh header fields at `p` (16-aligned,
-        after the filler) up to `end`; None when too short. NFSU2 (192 bytes): uint32 triangles at 0x14, the volume of
-        the box and the triangle density at 0x94 / 0x98, 28 name bytes at 0xA4; NFSMW: uint16 triangles, the density at
-        0x9C, the name from 0xA0 (no volume: 0)"""
-        if self.game == 'nfsu2':
+        after the filler) up to `end`; None when too short. NFSU (176 bytes): uint32 triangles at 0x14, 28 name bytes at
+        0x94 (no volume, no density: 0); NFSU2 (192 bytes): uint32 triangles at 0x14, the volume of the box and the
+        triangle density at 0x94 / 0x98, 28 name bytes at 0xA4; NFSMW: uint16 triangles, the density at 0x9C, the name
+        from 0xA0 (no volume: 0)"""
+        if self.game == 'nfsu':
+            if end - p < 0xB0:
+                return None
+            mesh_id, triangles = struct.unpack_from('<II', data, p + 0x10)
+            volume, density = 0.0, 0.0
+            name_bytes = bytes(data[p + 0x94 : p + 0xB0])
+        elif self.game == 'nfsu2':
             if end - p < 0xC0:
                 return None
             mesh_id, triangles = struct.unpack_from('<II', data, p + 0x10)
@@ -79,31 +96,61 @@ class WorldGame:
         return mesh_id, triangles, box_min, box_max, volume, density, name
 
 
+# the sky dome meshes the sceneries give no model (the games' sky code draws the sky): SKYDOME, SKYDOME_ENVMAP
+_SKY_DOMES = frozenset({0xBE43EDBB, 0x72923C81})
+
+# Speed1.exe: the race bundle's sections table 0x34107, cull tree 0x34104 (int16 boxes), the drivable sections A1..T9
+# (number % 100 in 1..9, 0x446db0) their boundaries and visible lists numbered as them, `NfsuSceneryInstance.exclude_flags`
+# 0x200 no matrix, SKYDOME and SKYDOME_ENVMAP get no model (0x4457c0), slots 0..3 levels of detail, 4 the road
+# reflection, 5 the mirror and environment map (0x445ec0)
+NFSU_WORLD = WorldGame(
+    game='nfsu',
+    sections_chunk=0x00034107,
+    tree_chunk=0x00034104,
+    drivable_offset=0,
+    drivable_numbers=(1, 10),
+    flags_field='exclude_flags',
+    no_matrix_flag=0x200,
+    undrawn_mesh_ids=_SKY_DOMES,
+    slot_names=('Full detail', 'Detail 1', 'Detail 2', 'Detail 3', 'Road reflection', 'Mirror'),
+    drawn_slots=4,
+    integer_boxes=True,
+    # the terrain and roads of the props sections: TRS<sections>_TERRAIN..., TRS<sections>_ROAD...
+    floor_mesh_prefixes=('TRS', 'TRN_'),
+    floor_in_drivable_sections=False,
+)
+
 # speed2.exe: cull tree 0x34104, g_SectionNumberOffset 20 (0x800dfc), `Nfsu2SceneryInstance.flags` 0x100 no matrix,
 # SKYDOME and SKYDOME_ENVMAP get no model (drawn by the sky), slots full detail / lower detail / reflections
 NFSU2_WORLD = WorldGame(
     game='nfsu2',
+    sections_chunk=0x00034110,
     tree_chunk=0x00034104,
     drivable_offset=20,
+    drivable_numbers=(20, 40),
     flags_field='flags',
     no_matrix_flag=0x100,
-    undrawn_mesh_ids=frozenset({0xBE43EDBB, 0x72923C81}),
+    undrawn_mesh_ids=_SKY_DOMES,
     slot_names=('Full detail', 'Lower detail', 'Reflections'),
+    drawn_slots=2,
 )
 
 # speed.exe: cull tree 0x34105, g_SectionNumberOffset 40 (0x903164), `NfsmwSceneryInstance.exclude_flags` 0x200 no
 # matrix, SKYDOME and SKY_SPECULAR get no model (0x7311f0), slots full detail / fallback / lower detail / reflections
 NFSMW_WORLD = WorldGame(
     game='nfsmw',
+    sections_chunk=0x00034110,
     tree_chunk=0x00034105,
     drivable_offset=40,
+    drivable_numbers=(40, 80),
     flags_field='exclude_flags',
     no_matrix_flag=0x200,
     undrawn_mesh_ids=frozenset({0xBE43EDBB, 0x90F70174}),
     slot_names=('Full detail', 'Fallback', 'Lower detail', 'Reflections'),
+    drawn_slots=3,
 )
 
-WORLD_GAMES = {x.game: x for x in (NFSU2_WORLD, NFSMW_WORLD)}
+WORLD_GAMES = {x.game: x for x in (NFSU_WORLD, NFSU2_WORLD, NFSMW_WORLD)}
 
 
 @dataclass
@@ -201,7 +248,8 @@ def stream_index(path: str, game: WorldGame) -> StreamIndex:
 @dataclass
 class WorldChunk:
     """A chunk of the world: a section of the streaming sections table holding sceneries (top-level chunks of the
-    stream file, by the scenery number of their header)"""
+    stream file, by the scenery number of their header), or a scenery the section holds for another number (named and
+    numbered by it)"""
 
     section: int
     name: str
@@ -223,49 +271,65 @@ def location_chunk(location_data: dict, chunk_id: int) -> Tuple[Optional[int], O
     return None, None
 
 
+def section_number(section: dict) -> int:
+    """The number of a section of the streaming sections table: letter index (A = 1) x 100 + number (NFSU keeps flags
+    in the upper bytes)"""
+    return section['number'] & 0xFFFF
+
+
 class BlackBoxWorld:
-    """The world of a location bundle (`location_data`) and its stream file (`stream_path`, read lazily: the same data
-    the GUI edits) of a game (`game`). `chunks`: the sections holding sceneries, in the order of the table"""
+    """The world of a bundle with the streaming sections table (`location_data`) and its stream file (`stream_path`,
+    read lazily: the same data the GUI edits) of a game (`game`). `chunks`: the sections holding sceneries, in the order
+    of the table, a scenery a section holds for another number a chunk of its own"""
 
     def __init__(self, location_data: dict, stream_path: str, game: WorldGame):
         from library import require_file
+        from resources.blackbox.maps.nfsu import nfsu_section_name
 
         self.game = game
         self.location = location_data
-        self.sections_chunk, table = location_chunk(location_data, STREAMING_SECTIONS_CHUNK)
+        self.sections_chunk, table = location_chunk(location_data, game.sections_chunk)
         self.sections: List[dict] = table['sections'] if table else []
         self.stream_path = stream_path
         self.stream_id, _, self.stream = require_file(stream_path)
         self.index = stream_index(stream_path, game)
         self.section_of_chunk = self._sections_of_chunks()
         self.chunks: List[WorldChunk] = []
-        self.chunk_of_section: Dict[int, int] = {}
-        # scenery number -> chunk index (a props scenery n is in its drivable section n + N), and the number of each
-        # scenery chunk
+        # scenery top-level chunk -> chunk index, scenery number -> chunk index (a props scenery n is in its drivable
+        # section n + N), and the number of each scenery chunk
+        self.chunk_of_scenery: Dict[int, int] = {}
         self.chunk_of_number: Dict[int, int] = {}
         self.number_of_scenery: Dict[int, int] = {}
+        chunk_of_key: Dict[Tuple[int, Optional[int]], int] = {}
         for top, chunk_id in enumerate(self.index.ids):
             if chunk_id != SCENERY_CHUNK or self.section_of_chunk[top] is None:
                 continue
             section = self.section_of_chunk[top]
-            if section not in self.chunk_of_section:
-                self.chunk_of_section[section] = len(self.chunks)
-                s = self.sections[section]
-                self.chunks.append(WorldChunk(section, s['name'], s['number'], {}))
+            own = section_number(self.sections[section])
             header = _find_chunk(self.scenery(top)['sub_chunks'], SCENERY_HEADER_CHUNK)
-            number = header['section_number'] if header else self.sections[section]['number']
-            chunk = self.chunk_of_section[section]
+            number = header['section_number'] if header else own
+            # the section's own scenery or its props scenery: the section's chunk; another number's: one of its own
+            foreign = number not in (own, own - game.drivable_offset)
+            key = (section, number if foreign else None)
+            if key not in chunk_of_key:
+                chunk_of_key[key] = len(self.chunks)
+                name = nfsu_section_name(number) if foreign else self.sections[section]['name']
+                self.chunks.append(WorldChunk(section, name, number if foreign else own, {}))
+            chunk = chunk_of_key[key]
             self.chunks[chunk].sceneries[number] = top
+            self.chunk_of_scenery[top] = chunk
             self.chunk_of_number.setdefault(number, chunk)
             self.number_of_scenery[top] = number
 
     def _sections_of_chunks(self) -> List[Optional[int]]:
         """The section (index in the table) each top-level chunk of the stream file is in, None for none. A section
-        spanning others (NFSU2's "--") holds none: the chunks are in the sections it spans"""
+        spanning others (NFSU's and NFSU2's "--") holds none: the chunks are in the sections it spans; nor do NFSU's
+        sections of the race's own stream file"""
         ranges = sorted(
             (s['offset'], s['offset'] + s['size'], i)
             for i, s in enumerate(self.sections)
-            if s['size'] and s['name'] != '--'
+            # NFSU's file 1: the stream file (2: the race's own STREAM<location>_<race>.BUN)
+            if s['size'] and s['name'] != '--' and (self.game.game != 'nfsu' or s['unk1'] == 1)
         )
         starts = [r[0] for r in ranges]
         res = []
@@ -340,9 +404,18 @@ class BlackBoxWorld:
         return [self.mesh(mesh_id, chunk) if mesh_id else None for mesh_id in info['mesh_ids']]
 
     def pivot_mesh(self, info: Optional[dict], chunk: int) -> Optional[WorldMeshEntry]:
-        """The mesh whose box centre is an object's pivot: of its first slot having one, the reflections' last"""
+        """The mesh whose box centre is an object's pivot: of its first slot of the main views having one"""
         meshes = self.object_meshes(info, chunk)
-        return next((m for m in meshes[: self.game.slots - 1] if m is not None), None)
+        return next((m for m in meshes[: self.game.drawn_slots] if m is not None), None)
+
+    def definition_name(self, info: Optional[dict], chunk: int) -> str:
+        """The name of an object's definition: its own (NFSU2, NFSMW), else the name of its first mesh (NFSU's have
+        none)"""
+        if info is None:
+            return ''
+        if info.get('name'):
+            return info['name']
+        return next((m.name for m in self.object_meshes(info, chunk) if m is not None), '')
 
     def object_pivot(self, instance: dict, mesh: Optional[WorldMeshEntry]) -> List[float]:
         """Where an object's handle is: the centre of its pivot mesh's box placed by the instance (a mesh in world
@@ -374,11 +447,15 @@ class BlackBoxWorld:
         return (low, high) if low[0] <= high[0] else None
 
     def chunk_position(self, chunk: int) -> List[float]:
-        """The chunk's node: the centre of its section in the table (x, y; its instances' boxes without one) at the
-        median height of its instances' box centres (a props scenery may place a few objects kilometres away)"""
+        """The chunk's node: the centre of its section in the table (x, y; its instances' boxes without one: NFSU's
+        table has none, a scenery of another number's chunk) at the median height of its instances' box centres (a
+        props scenery may place a few objects kilometres away)"""
         box = self.chunk_box(chunk)
-        section = self.sections[self.chunks[chunk].section]
-        centre = section['center']
+        c = self.chunks[chunk]
+        section = self.sections[c.section]
+        own = c.number in (section_number(section), section_number(section) - self.game.drivable_offset)
+        centre = section.get('center') if own else None
+        centre = centre or {'x': 0, 'y': 0}
         if box is None:
             return [centre['x'], centre['y'], 0.0]
         heights = sorted(
@@ -393,15 +470,22 @@ class BlackBoxWorld:
 
     def visible_sections(self) -> Tuple[Optional[int], Dict[int, dict], Dict[int, dict]]:
         """(index of the visible sections chunk, boundaries by section number, visible lists by section number) of the
-        location bundle, the drivable ones lowered by the game's `drivable_offset` as stored"""
+        location bundle, the drivable ones lowered by the game's `drivable_offset` as stored (NFSU's lists of the races
+        left out)"""
         index, visible = location_chunk(self.location, VISIBLE_SECTIONS_CHUNK)
         boundaries, lists = {}, {}
         for sub in (visible or {}).get('sub_chunks', []):
             for boundary in sub['data'].get('boundaries', []):
                 boundaries.setdefault(boundary['section_number'], boundary)
             for visible_list in sub['data'].get('lists', []):
-                lists.setdefault(visible_list['section_number'], visible_list)
+                if 'section_number' in visible_list:
+                    lists.setdefault(visible_list['section_number'], visible_list)
         return index, boundaries, lists
+
+    @staticmethod
+    def boundary_points(boundary: dict) -> List[dict]:
+        """The points of a boundary polygon (NFSU's records keep 16 places, the first `num_points` used)"""
+        return boundary['points'][: boundary.get('num_points', len(boundary['points']))]
 
     def boundary_number(self, chunk: int) -> int:
         """The number a chunk's boundary and visible list have"""

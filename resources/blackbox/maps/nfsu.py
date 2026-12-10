@@ -41,6 +41,7 @@ from resources.blackbox.maps.nfsmw import NfsmwRoadNetwork
 from resources.blackbox.maps.blackbox_world_spatial import (
     NFSMW_WORLD_SPATIAL_EDIT_KINDS,
     NFSU2_WORLD_SPATIAL_EDIT_KINDS,
+    NFSU_WORLD_SPATIAL_EDIT_KINDS,
     BlackBoxWorldSpatialEditable,
 )
 from resources.eac.fields.misc import Point2D, Point3D
@@ -1414,6 +1415,165 @@ class Nfsu2VisibleSections(ChunkBlock):
         return offset == NFSU2_DRIVABLE_SECTION_OFFSET and 8 + 2 * count <= len(header)
 
 
+class NfsuSectionBoundary(DeclarativeCompoundBlock):
+    block_description = (
+        "NFSU boundary of a drivable section: a polygon on the ground plane. The camera's section is the one whose "
+        "boundary holds its position (Speed1.exe 0x446fd0, through the visible lists), unless the race's zones of the "
+        'track paths (0x3414a) give one first (0x444870)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        links = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': _SCENERY_RT + ': list links (11, 11 in the file)'},
+        )
+        section_number = (
+            IntegerBlock(length=2, is_signed=True),
+            {
+                'description': 'Number of the section (101: A1). Those of A..T with number % 100 in 1..9 (the drivable '
+                'sections) are kept in one list, the others in another (Speed1.exe 0x446db0)'
+            },
+        )
+        num_points = (IntegerBlock(length=2), {'description': 'Amount of points used (the first ones), up to 16'})
+        points = (
+            ArrayBlock(child=Point2D(child=DecimalBlock(length=4)), length=16),
+            {'description': 'Points of the polygon, world x, y; 0 in the places after `num_points`'},
+        )
+
+
+class NfsuSectionBoundaries(ChunkBlock):
+    block_description = 'NFSU boundaries of the drivable sections (Speed1.exe 0x446db0)'
+
+    CHUNK_ID = 0x00034151
+
+    class Fields(ChunkBlock.Fields):
+        boundaries = (records_to_chunk_end(NfsuSectionBoundary(), 0x8C), {'description': 'Boundaries'})
+
+
+class NfsuVisibleSectionList(DeclarativeCompoundBlock):
+    block_description = (
+        'NFSU visible list of a drivable section: the sections loaded and drawn while a view is in it, besides the '
+        "always loaded ones (X0, X99, Y0, Z0) and the race's (Speed1.exe 0x444b50)"
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        links = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': _SCENERY_RT + ': list links (11, 11 in the file)'},
+        )
+        section_number = (IntegerBlock(length=2, is_signed=True), {'description': 'Number of the drivable section'})
+        padding = (IntegerBlock(length=2), {'description': '0 in every file, not read'})
+        boundary = (IntegerBlock(length=4), {'description': _SCENERY_RT + ': its boundary'})
+        num_sections = (IntegerBlock(length=4), {'description': 'Amount of sections listed (the first places)'})
+        sections = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=64),
+            {
+                'description': 'Section numbers: the drivable section itself, the props and geometry sections around '
+                'it, the X and Y sections of the shared geometry and textures; numbers no section of the table has '
+                '(A0, X3...) are skipped; 0 in the places after `num_sections`'
+            },
+        )
+
+
+class NfsuVisibleSectionLists(ChunkBlock):
+    block_description = 'NFSU visible lists of the drivable sections (Speed1.exe 0x446db0)'
+
+    CHUNK_ID = 0x00034152
+
+    class Fields(ChunkBlock.Fields):
+        lists = (records_to_chunk_end(NfsuVisibleSectionList(), 0x94), {'description': 'Visible lists'})
+
+
+class NfsuRaceDrivableSectionList(DeclarativeCompoundBlock):
+    block_description = 'NFSU drivable sections of a race'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        links = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': _SCENERY_RT + ': list links (11, 11 in the file)'},
+        )
+        race = (
+            IntegerBlock(length=4),
+            {'description': "Race: the track number of GLOBALB's track infos (0x34201, +0x6c), e.g. 1001"},
+        )
+        num_sections = (IntegerBlock(length=4), {'description': 'Amount of sections listed (the first places)'})
+        sections = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=128),
+            {'description': 'Section numbers; 0 in the places after `num_sections`'},
+        )
+
+
+class NfsuRaceDrivableSections(ChunkBlock):
+    block_description = (
+        "NFSU drivable sections of a race (the bundle's, the sections of its route): a view's look-ahead points "
+        "(0x444870) take a boundary's section only when it is in the race's list (picked by the race at 0x4445c0)"
+    )
+
+    CHUNK_ID = 0x00034153
+
+    class Fields(ChunkBlock.Fields):
+        lists = (records_to_chunk_end(NfsuRaceDrivableSectionList(), 0x110), {'description': 'Lists'})
+
+
+class NfsuRaceLoadedSectionList(DeclarativeCompoundBlock):
+    block_description = 'NFSU sections a race loads'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        links = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': _SCENERY_RT + ': list links (11, 11 in the file)'},
+        )
+        race = (
+            IntegerBlock(length=4),
+            {'description': "Race: the track number of GLOBALB's track infos (0x34201, +0x6c), e.g. 1001"},
+        )
+        num_sections = (IntegerBlock(length=4), {'description': 'Amount of sections listed (the first places)'})
+        sections = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=8),
+            {'description': 'Section numbers; 0 in the places after `num_sections`'},
+        )
+
+
+class NfsuRaceLoadedSections(ChunkBlock):
+    block_description = (
+        "NFSU sections a race loads besides the views' visible lists (Speed1.exe 0x444b50: the race's, then Y0, X0, "
+        "Z0, X99 always): the bundle's race's Z section (the city races' Z1..Z17: its barriers and start markers; "
+        'every loaded Z section is drawn, 0x446400)'
+    )
+
+    CHUNK_ID = 0x00034154
+
+    class Fields(ChunkBlock.Fields):
+        lists = (records_to_chunk_end(NfsuRaceLoadedSectionList(), 0x20), {'description': 'Lists'})
+
+
+class NfsuVisibleSections(ChunkBlock):
+    block_description = (
+        'NFSU visible sections of a race bundle (Speed1.exe 0x446db0): the boundaries of the drivable sections, their '
+        'visible lists, the sections of the races'
+    )
+
+    CHUNK_ID = 0x80034150
+
+    class Fields(ChunkBlock.Fields):
+        sub_chunks = chunks_field(
+            [NfsuSectionBoundaries(), NfsuVisibleSectionLists(), NfsuRaceDrivableSections(), NfsuRaceLoadedSections()],
+            'Boundaries, visible lists, the drivable and the loaded sections of the races',
+        )
+
+    def matches_chunk(self, ctx) -> bool:
+        # NFSU2's and NFSMW's start with a header of the section number offset (20, 40)
+        lengths = _sub_chunk_lengths(ctx)
+        return (
+            bool(lengths)
+            and set(lengths) <= {0x00034151, 0x00034152, 0x00034153, 0x00034154}
+            and lengths.get(0x00034151, 0) % 0x8C == 0
+            and lengths.get(0x00034152, 0) % 0x94 == 0
+            and lengths.get(0x00034153, 0) % 0x110 == 0
+            and lengths.get(0x00034154, 0) % 0x20 == 0
+        )
+
+
 # NFS Underground race paths (TRACKS/TRACKBnnnn.lzc): the race route is path 0 of the track paths chunk 0x80034147,
 # laid out as NFS Hot Pursuit 2 (PS2)'s; the roads of the race (with heights and lanes) are chunk 0x34121
 
@@ -1580,6 +1740,7 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     NfsmwStreamingSections(),
     NfsmwVisibleSections(),
     Nfsu2VisibleSections(),
+    NfsuVisibleSections(),
     Nfsu2StreamingSections(),
     NfsuTrackPath(),
     NfsuRoads(),
@@ -1637,55 +1798,55 @@ class NfsuChunkBundle(DeclarativeCompoundBlock):
         return data
 
 
-class NfsuTrackBundle(NfsuChunkBundle):
-    serializer = 'NfsuTrackBundleSerializer'
+class NfsuTrackBundle(BlackBoxWorldSpatialEditable, NfsuChunkBundle):
+    """A chunk bundle with the streaming sections table of a world: an NFSU race bundle (`world_game` "nfsu"), the
+    NFSU2 and NFSMW location bundles (subclasses); opened in the world editor (`BlackBoxWorldSpatialEditable`, the
+    edit kinds `world_spatial_edit`)"""
+
+    serializer = 'NfsuWorldSerializer'
+    world_game = 'nfsu'
+    world_instance_block = NfsuSceneryInstance()
+    world_instance_flags = NFSU_INSTANCE_FLAGS
+    world_spatial_edit = NFSU_WORLD_SPATIAL_EDIT_KINDS
+    world_description = (
+        'NFSU race bundle (TRACKS/TRACKBnnnn.lzc, uncompressed): the streaming sections table of the world, stored in '
+        "TRACKS/STREAM<location>.BUN (the city's STREAML1RA.BUN, every circuit and sprint race lists all its 401 "
+        "sections), the drivable sections' boundaries and visible lists, the race's route, roads and markers."
+    )
 
     @property
     def schema(self) -> Dict:
+        schema = super().schema
         return {
-            **super().schema,
-            'block_description': 'Race bundle (NFSU TRACKS/TRACKBnnnn.lzc, uncompressed): a chunk bundle with the '
-            'streaming sections table of the world, which is stored in TRACKS/STREAM*.BUN. '
-            + super().schema['block_description'],
+            **schema,
+            'block_description': self.world_description + ' ' + NfsuChunkBundle().schema['block_description'],
+            'spatial_edit': [*schema.get('spatial_edit', []), *self.world_spatial_edit],
+            # the fields of a placed object of the stream file, for the GUI's section of a selected one
+            'world_object_schema': self.world_instance_block.schema,
         }
 
 
-class Nfsu2LocationBundle(BlackBoxWorldSpatialEditable, NfsuTrackBundle):
+class Nfsu2LocationBundle(NfsuTrackBundle):
     serializer = 'Nfsu2WorldSerializer'
     world_game = 'nfsu2'
     world_instance_block = Nfsu2SceneryInstance()
     world_instance_flags = NFSU2_INSTANCE_FLAGS
-
-    @property
-    def schema(self) -> Dict:
-        schema = super().schema
-        return {
-            **schema,
-            'block_description': 'NFSU2 location bundle (TRACKS/L4RA.BUN: Bayview, and the other L4R*.BUN): the '
-            "streaming sections table of the world, stored in TRACKS/STREAM<location>.BUN, the sections' boundaries "
-            'and visible lists, the scenery overrides and groups, the streamer barriers. '
-            + NfsuChunkBundle().schema['block_description'],
-            'spatial_edit': [*schema.get('spatial_edit', []), *NFSU2_WORLD_SPATIAL_EDIT_KINDS],
-            # the fields of a placed object of the stream file, for the GUI's section of a selected one
-            'world_object_schema': Nfsu2SceneryInstance().schema,
-        }
+    world_spatial_edit = NFSU2_WORLD_SPATIAL_EDIT_KINDS
+    world_description = (
+        'NFSU2 location bundle (TRACKS/L4RA.BUN: Bayview, and the other L4R*.BUN): the streaming sections table of the '
+        "world, stored in TRACKS/STREAM<location>.BUN, the sections' boundaries and visible lists, the scenery "
+        'overrides and groups, the streamer barriers.'
+    )
 
 
-class NfsmwLocationBundle(BlackBoxWorldSpatialEditable, NfsuTrackBundle):
+class NfsmwLocationBundle(NfsuTrackBundle):
     serializer = 'NfsmwWorldSerializer'
     world_game = 'nfsmw'
     world_instance_block = NfsmwSceneryInstance()
     world_instance_flags = NFSMW_INSTANCE_FLAGS
-
-    @property
-    def schema(self) -> Dict:
-        schema = super().schema
-        return {
-            **schema,
-            'block_description': 'NFSMW location bundle (TRACKS/L2RA.BUN): the streaming sections table of the world, '
-            "stored in TRACKS/STREAML2RA.BUN, the sections' boundaries and visible lists, the scenery overrides, groups "
-            'and hierarchies, the road network. ' + NfsuChunkBundle().schema['block_description'],
-            'spatial_edit': [*schema.get('spatial_edit', []), *NFSMW_WORLD_SPATIAL_EDIT_KINDS],
-            # the fields of a placed object of the stream file, for the GUI's section of a selected one
-            'world_object_schema': NfsmwSceneryInstance().schema,
-        }
+    world_spatial_edit = NFSMW_WORLD_SPATIAL_EDIT_KINDS
+    world_description = (
+        'NFSMW location bundle (TRACKS/L2RA.BUN): the streaming sections table of the world, stored in '
+        "TRACKS/STREAML2RA.BUN, the sections' boundaries and visible lists, the scenery overrides, groups and "
+        'hierarchies, the road network.'
+    )

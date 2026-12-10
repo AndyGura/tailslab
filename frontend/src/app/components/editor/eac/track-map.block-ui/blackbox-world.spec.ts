@@ -8,6 +8,7 @@ import {
   nfsmwSlotMesh,
   nfsu2ObjectSlot,
   nfsu2SlotMesh,
+  nfsuObjectSlot,
 } from '../../../../../nfs-three-lib/blackbox-world-map-entity';
 import {
   blackBoxAreaShapes,
@@ -172,6 +173,42 @@ describe('Black Box world', () => {
     });
   });
 
+  describe('nfsuObjectSlot (Speed1.exe 0x445ec0)', () => {
+    const camera = new Vector3(0, 0, 0);
+    const forward = new Vector3(0, 1, 0);
+    const focal = 500;
+    const at = (y: number) => new Vector3(0, y, 0);
+    const meshes = ['a', 'b', null, 'd', 'r', 'm'];
+    // the least sizes of slots 0..3 (slot 2 without a mesh)
+    const pixels = [60, 20, 10, 2, 0, 0];
+
+    it('draws the first slot whose least size the object reaches, none below 2 pixels', () => {
+      // R = 9: size = trunc(500 x 9 / max(d - 9, 9)) pixels
+      expect(nfsuObjectSlot(0, 5, at(50), camera, forward, focal, meshes, pixels)).toBe(0);
+      // 78 pixels
+      expect(nfsuObjectSlot(0, 5, at(66), camera, forward, focal, meshes, pixels)).toBe(0);
+      // 40 pixels
+      expect(nfsuObjectSlot(0, 5, at(121), camera, forward, focal, meshes, pixels)).toBe(1);
+      // 15 pixels: slot 2 has no mesh
+      expect(nfsuObjectSlot(0, 5, at(309), camera, forward, focal, meshes, pixels)).toBe(3);
+      // 1 pixel
+      expect(nfsuObjectSlot(0, 5, at(5000), camera, forward, focal, meshes, pixels)).toBeNull();
+    });
+
+    it('draws nothing smaller than the least size of its last slot', () => {
+      expect(nfsuObjectSlot(0, 5, at(121), camera, forward, focal, ['a', null, null, null], [16, 0, 0, 0])).toBe(0);
+      expect(nfsuObjectSlot(0, 5, at(309), camera, forward, focal, ['a', null, null, null], [16, 0, 0, 0])).toBeNull();
+    });
+
+    it('hides the objects of the road reflection, of reverse races and the smackables', () => {
+      for (const flags of [0x2, 0x8, 0x10]) {
+        expect(nfsuObjectSlot(flags, 5, at(50), camera, forward, focal, meshes, pixels)).toBeNull();
+      }
+      expect(nfsuObjectSlot(0x4 | 0x20 | 0x40 | 0x200, 5, at(50), camera, forward, focal, meshes, pixels)).toBe(0);
+      expect(nfsuObjectSlot(0, 5, at(-100), camera, forward, focal, meshes, pixels)).toBeNull();
+    });
+  });
+
   describe('blackBoxSectionGraph', () => {
     it('loads the visible list and the Z sections of the drivable section the camera is in', () => {
       const root = blackBoxSectionGraph(nodes(), LAYOUT) as BlackBoxSectionGraph;
@@ -213,7 +250,7 @@ describe('Black Box world', () => {
           closed: false,
         },
       ],
-      extra: { world: LAYOUT, objects: [] } as BlackBoxLayoutExtra,
+      extra: { world: LAYOUT, objects: [], route: null } as BlackBoxLayoutExtra,
     };
 
     it("draws a section's boundary at its height as its area", () => {
@@ -244,6 +281,16 @@ describe('Black Box world', () => {
         ['boundaries', true],
       ]);
       expect(overlays[1].lines.length).toBe(3);
+    });
+
+    it("overlays an NFSU race's route", () => {
+      const route = { points: [{ x: 0, y: 0, z: 0 }], closed: true };
+      const overlays = blackBoxOverlays({
+        ...layout,
+        extra: { world: { ...LAYOUT, game: 'nfsu' }, objects: [], route } as BlackBoxLayoutExtra,
+      });
+      expect(overlays.map(o => o.key)).toEqual(['roads', 'route', 'boundaries']);
+      expect(overlays[1].lines).toEqual([route]);
     });
   });
 });

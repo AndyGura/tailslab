@@ -11,7 +11,6 @@ from serializers.bitmaps import nfsu_texture_pack_textures, nfsu_texture_to_imag
 from serializers.geometries import nfsu_geometry_meshes
 from serializers.maps import (
     BlackBoxRoad,
-    NfsuTrackBundleSerializer,
     NfsuWorld,
     find_nfsu_stream_file,
     nfsu2_roads,
@@ -20,6 +19,7 @@ from serializers.maps import (
     nfsu_heights_from_roads,
     nfsu_section_ranges,
     nfsu_streaming_sections,
+    nfsu_track_paths,
 )
 
 SECTION = 'test/samples/NFSU_B36.BUN'
@@ -130,7 +130,7 @@ class TestNfsuRacePaths(unittest.TestCase):
 
     def test_route_should_get_heights_of_roads(self):
         (_, _, data) = require_file(PATHS)
-        route, roads = NfsuTrackBundleSerializer().track_paths(data)
+        route, roads = nfsu_track_paths(data)
         self.assertEqual((len(route.points), route.closed), (11, True))
         self.assertEqual([len(x.points) for x in roads], [36, 27])
         # a flat parking lot

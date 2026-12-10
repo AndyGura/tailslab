@@ -1,5 +1,6 @@
-"""The export of an NFS Underground 2 or NFS Most Wanted world (`Nfsu2LocationBundle`: TRACKS/L4RA.BUN,
-`NfsmwLocationBundle`: TRACKS/L2RA.BUN, and their stream files) in the way the game streams it
+"""The export of an NFS Underground, NFS Underground 2 or NFS Most Wanted world (`NfsuTrackBundle`: an NFSU race bundle
+TRACKS/TRACKBnnnn.lzc, `Nfsu2LocationBundle`: TRACKS/L4RA.BUN, `NfsmwLocationBundle`: TRACKS/L2RA.BUN, and their stream
+files) in the way the game streams it
 (`serializers/misc/blackbox_world.py`): a file per section of the objects it places, a file per mesh written when an
 object drawing it is first shown, textures by name hash shared by every mesh. The GUI's world editor asks for the
 sections around the camera (`serialize_chunks`) and for the meshes their objects draw at the level of detail chosen
@@ -19,10 +20,22 @@ from library.utils import path_join
 from library.utils.id import id_to_path, path_to_name
 from serializers.base import MODEL_UI, BaseFileSerializer
 from serializers.maps import NFSU2_LOCATION_ROADS, NFSU_TRACK_STREAM, BlackBoxRoad
-from serializers.misc.blackbox_world import NFSMW_WORLD, NFSU2_WORLD, BlackBoxWorld, WorldGame, blackbox_world
+from serializers.misc.blackbox_world import (
+    NFSMW_WORLD,
+    NFSU2_WORLD,
+    NFSU_WORLD,
+    VISIBLE_SECTIONS_CHUNK,
+    BlackBoxWorld,
+    WorldGame,
+    blackbox_world,
+    location_chunk,
+)
+
+# NFSU's sections a race loads besides the visible lists (`NfsuRaceLoadedSections`)
+RACE_LOADED_SECTIONS_CHUNK = 0x00034154
 
 # the format of the files; bump when it changes
-BLACKBOX_WORLD_FORMAT_VERSION = 4
+BLACKBOX_WORLD_FORMAT_VERSION = 5
 
 
 def _game_dir(id: str) -> str:
@@ -52,6 +65,61 @@ def _nfsu2_location_textures(id: str) -> Optional[str]:
         return None
     return find_file_case_insensitive(path_join(os.path.dirname(id_to_path(id)), f'LOC{match.group(1)}DYNTEX.BIN'))
 
+
+def _nfsu_race(id: str) -> Optional[str]:
+    """The race number of an NFSU race bundle TRACKS/TRACKB<race>.lzc"""
+    import re
+
+    match = re.match(r'TRACKB(\d+)\.', os.path.basename(id_to_path(id)), re.IGNORECASE)
+    return match.group(1) if match else None
+
+
+def _nfsu_race_stream(id: str) -> Optional[str]:
+    """TRACKS/STREAM<location>_<race>.BUN of an NFSU race bundle: its section Y0 (the drag and drift races' textures;
+    the city races' are empty), None when missing or empty"""
+    stream_path, race = NFSU_TRACK_STREAM.path(id), _nfsu_race(id)
+    if not stream_path or not race:
+        return None
+    found = find_file_case_insensitive(f'{os.path.splitext(stream_path)[0]}_{race}.BUN')
+    return found if found and os.path.getsize(found) else None
+
+
+def _nfsu_race_textures(id: str) -> Optional[str]:
+    """TRACKS/TEX<race>TRACK.BIN of an NFSU race bundle"""
+    race = _nfsu_race(id)
+    return (
+        find_file_case_insensitive(path_join(os.path.dirname(id_to_path(id)), f'TEX{race}TRACK.BIN')) if race else None
+    )
+
+
+NFSU_WORLD_TEXTURE_PACKS = [
+    LinkedFile(
+        'nfsu_world_ingame_textures',
+        'In-game textures',
+        '`GLOBAL/INGAMEB.BUN`: textures the world shares with the race props',
+        lambda id: find_file_case_insensitive(path_join(_game_dir(id), 'GLOBAL', 'INGAMEB.BUN')),
+    ),
+    LinkedFile(
+        'nfsu_world_global_textures',
+        'Global textures',
+        '`GLOBAL/GLOBALB.LZC` (or `.BUN`): textures every race loads',
+        _global_textures,
+    ),
+    LinkedFile(
+        'nfsu_world_race_stream',
+        'Race stream file',
+        "`TRACKS/STREAM<location>_<race>.BUN`: section Y0 of the race's own stream file, its textures (drag and drift "
+        'races; the city races keep none)',
+        _nfsu_race_stream,
+        applies=lambda id: _nfsu_race_stream(id) is not None,
+    ),
+    LinkedFile(
+        'nfsu_world_race_textures',
+        'Race textures',
+        "`TRACKS/TEX<race>TRACK.BIN`: the race's own textures (signs, banners, the map)",
+        _nfsu_race_textures,
+    ),
+]
 
 NFSU2_WORLD_TEXTURE_PACKS = [
     LinkedFile(
@@ -144,27 +212,29 @@ class _Fingerprints(Sequence):
 
 
 class BlackBoxWorldSerializer(BaseFileSerializer):
-    """An NFSU2 / NFSMW world (`Nfsu2LocationBundle`, `NfsmwLocationBundle`) of the game `world_game`, world axes (Z
-    up), into the folder:
-    - "world_layout.json" (`format_version`, `game` "nfsu2" / "nfsmw"; `chunks`: per chunk of the world its section
-      `name`, `number`, `section` (index in the streaming sections table), `position` (the map graph node:
+    """An NFSU / NFSU2 / NFSMW world (`NfsuTrackBundle`, `Nfsu2LocationBundle`, `NfsmwLocationBundle`) of the game
+    `world_game`, world axes (Z up), into the folder:
+    - "world_layout.json" (`format_version`, `game` "nfsu" / "nfsu2" / "nfsmw"; `chunks`: per chunk of the world its
+      section `name`, `number`, `section` (index in the streaming sections table), `holder` (the name of the section
+      holding a scenery of another number, NFSU's X99; else null), `position` (the map graph node:
       `BlackBoxWorld.chunk_position`), `drivable`, `objects` (count), `visible` (a drivable section's visible list: the
       chunks of its sceneries), `boundary` (points x, y of its boundary, null for none); `always`: the chunks drawn
-      wherever the camera is, the Z sections);
+      wherever the camera is, `always_chunks`: the Z sections, NFSU's Z0 and the race's loaded ones);
     - "section_<k>.json" per chunk (`format_version`, `name`, `number`, `position`; `meshes`: key -> `name`,
       `triangles`, `density`, `volume` of every mesh its objects draw; `objects`: `id` (scenery chunk / instance, the
-      spatial edit handle), `name` (its definition's), `meshes` (the keys of its definition's slots, null for none),
+      spatial edit handle), `name` (its definition's, NFSU's its first mesh's), `meshes` (the keys of its definition's slots, null for none),
       `matrix` (the rows of its rotation and scale matrix, 9 values: world = v.x row0 + v.y row1 + v.z row2 +
       position), `position` (relative to the chunk's `position`), `center` (the stored position, relative: the level
       of detail's centre), `box` (its bounding box, min x y z then max, relative: the view test), `radius` (its
-      definition's), `flags`);
+      definition's), `flags`, NFSU's `pixels` (its definition's least size in pixels of each slot));
     - "meshes/<key>.bin" + "meshes/<key>.json" per mesh (key: its geometry pack's chunk and its chunk in the pack;
       `_write_mesh`): its vertices in its own coordinates with their normals and RGBA colours, the triangles of each
       part; the JSON `name`, `mesh_id`, `triangles`, `density`, `game`, `vertices`, `buffers`, `parts`: `object`
       "p<part>", `indices`, `texture` and the part's shading (`nfsu_part_shading`: as "model.json" of a prop);
     - "textures/<name hash:08x>.png": the textures of the stream file's packs, then of the game's `texture_packs`;
     - "world_objects.json" (`chunks`: per chunk [id, name] of its objects) and "world_roads.json" (`roads`: `points`
-      [x, y, z], `closed`: `world_roads`), written once: no edit of the world changes them"""
+      [x, y, z], `closed`: `world_roads`; `route`: the race route of an NFSU race bundle, `world_route`, else null),
+      written once: no edit of the world changes them"""
 
     ui = MODEL_UI
 
@@ -187,6 +257,14 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
     def world_roads(self, data: dict, world: BlackBoxWorld, id: str) -> List[BlackBoxRoad]:
         """The roads of the world, heights included"""
         return []
+
+    def world_route(self, data: dict, world: BlackBoxWorld, id: str) -> Optional[BlackBoxRoad]:
+        """The race route of the bundle, heights included (an NFSU race bundle's), None for none"""
+        return None
+
+    def always_chunks(self, world: BlackBoxWorld, id: str) -> List[int]:
+        """The chunks drawn wherever the camera is: the Z sections"""
+        return [k for k, c in enumerate(world.chunks) if c.number // 100 == 26]
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         with _EXPORT_LOCK:
@@ -257,7 +335,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         return _write_atomically(path_join(path, name), write)
 
     def _whole_world_files(self, data: dict, world: BlackBoxWorld, path: str, id: str) -> List[str]:
-        files = [self._write_json(path, 'world_layout.json', self._layout_json(world))]
+        files = [self._write_json(path, 'world_layout.json', self._layout_json(world, id))]
         objects_path = path_join(path, 'world_objects.json')
         if not os.path.isfile(objects_path):
             self._write_json(
@@ -266,7 +344,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
                 {
                     'format_version': BLACKBOX_WORLD_FORMAT_VERSION,
                     'chunks': [
-                        [[f'{top}/{i}', info['name'] if info else ''] for top, i, _, info in world.chunk_objects(k)]
+                        [[f'{top}/{i}', world.definition_name(info, k)] for top, i, _, info in world.chunk_objects(k)]
                         for k in range(len(world.chunks))
                     ],
                 },
@@ -275,21 +353,24 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         roads_path = path_join(path, 'world_roads.json')
         if not os.path.isfile(roads_path):
             roads = self.world_roads(data, world, id)
+            route = self.world_route(data, world, id)
+            road_json = lambda road: {
+                'closed': road.closed,
+                'points': [[round(float(c), 2) for c in p] for p in road.points],
+            }
             self._write_json(
                 path,
                 'world_roads.json',
                 {
                     'format_version': BLACKBOX_WORLD_FORMAT_VERSION,
-                    'roads': [
-                        {'closed': road.closed, 'points': [[round(float(c), 2) for c in p] for p in road.points]}
-                        for road in roads
-                    ],
+                    'roads': [road_json(road) for road in roads],
+                    'route': road_json(route) if route else None,
                 },
             )
         files.append(roads_path)
         return files
 
-    def _layout_json(self, world: BlackBoxWorld) -> dict:
+    def _layout_json(self, world: BlackBoxWorld, id: str) -> dict:
         _, boundaries, lists = world.visible_sections()
         offset = world.game.drivable_offset
         chunks = []
@@ -307,23 +388,25 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
                     if j is not None and j != k and j not in visible:
                         visible.append(j)
             boundary = boundaries.get(number)
+            holder = world.sections[chunk.section]['name']
             chunks.append(
                 {
                     'name': chunk.name,
                     'number': chunk.number,
                     'section': chunk.section,
+                    'holder': holder if holder != chunk.name else None,
                     'position': [round(x, 3) for x in world.chunk_position(k)],
                     'drivable': drivable,
                     'objects': sum(len(world.scenery_parts(top)[1]) for top in chunk.sceneries.values()),
                     'visible': visible,
-                    'boundary': [[p['x'], p['y']] for p in boundary['points']] if boundary else None,
+                    'boundary': [[p['x'], p['y']] for p in world.boundary_points(boundary)] if boundary else None,
                 }
             )
         return {
             'format_version': BLACKBOX_WORLD_FORMAT_VERSION,
             'game': world.game.game,
             'chunks': chunks,
-            'always': [k for k, c in enumerate(world.chunks) if c.number // 100 == 26],
+            'always': self.always_chunks(world, id),
         }
 
     def _section_json(self, world: BlackBoxWorld, k: int) -> dict:
@@ -346,7 +429,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             objects.append(
                 {
                     'id': f'{top}/{i}',
-                    'name': info['name'] if info else '',
+                    'name': world.definition_name(info, k),
                     'meshes': [mesh.key if mesh else None for mesh in slots],
                     'matrix': [v for row in rows for v in row],
                     'position': [round(position[a] - pivot[a], 4) for a in range(3)],
@@ -359,6 +442,8 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
                     ],
                     'radius': info['radius'] if info else 0.0,
                     'flags': world.instance_flags(instance),
+                    # NFSU: the least size in pixels of each slot
+                    **({'pixels': info['min_pixel_sizes']} if info and 'min_pixel_sizes' in info else {}),
                 }
             )
         return {
@@ -409,6 +494,9 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
                 continue
             if meshes:
                 parsed.append((key, entry, meshes[0]))
+            else:
+                # an empty mesh (no vertices: an inverted header box, 0 triangles): drawn as nothing
+                files += self._write_mesh_files(path, key, entry, None, [], {}, [])
         textures = self._textures(world, path, parsed, id)
         animations = self._animations(world)
         for key, entry, mesh in parsed:
@@ -466,7 +554,14 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
                     **nfsu_part_shading(mesh, part, textures, animations, texture_file),
                 }
             )
+        return self._write_mesh_files(path, key, entry, mesh, arrays, buffers, parts)
+
+    def _write_mesh_files(
+        self, path: str, key: str, entry, mesh, arrays: list, buffers: dict, parts: list
+    ) -> List[str]:
+        """ "meshes/<key>.bin" of the arrays and "meshes/<key>.json" of a mesh (None: an empty one)"""
         folder = path_join(path, 'meshes')
+        os.makedirs(folder, exist_ok=True)
         bin_path = path_join(folder, f'{key}.bin')
 
         def write(temporary: str):
@@ -479,12 +574,12 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             f'{key}.json',
             {
                 'format_version': BLACKBOX_WORLD_FORMAT_VERSION,
-                'name': mesh.name,
-                'mesh_id': mesh.mesh_id,
+                'name': mesh.name if mesh else entry.name,
+                'mesh_id': mesh.mesh_id if mesh else None,
                 'triangles': entry.triangles,
                 'density': entry.density,
-                'game': mesh.game,
-                'vertices': count,
+                'game': mesh.game if mesh else self.world_game.game,
+                'vertices': len(mesh.vertices) if mesh else 0,
                 'buffers': buffers,
                 'parts': parts,
             },
@@ -585,6 +680,42 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         if key not in _TEXTURE_CACHE:
             _TEXTURE_CACHE[key] = nfsu_bundle_animations(world.stream_id)
         return _TEXTURE_CACHE[key]
+
+
+class NfsuWorldSerializer(BlackBoxWorldSerializer):
+    """NFS Underground's world of a race bundle (`NfsuTrackBundle`, TRACKS/TRACKB<race>.lzc: the city's races list every
+    section of TRACKS/STREAML1RA.BUN): `BlackBoxWorldSerializer`; the roads of "world_roads.json" are the race's (its
+    roads chunk 0x34121, with heights), its `route` the race route (`nfsu_track_paths`: path 0 of the track paths, the
+    heights of the roads; those missing from the ground of the terrain, `world_floor_heights`)"""
+
+    world_game = NFSU_WORLD
+    texture_packs = NFSU_WORLD_TEXTURE_PACKS
+    linked_files = [NFSU_TRACK_STREAM, *NFSU_WORLD_TEXTURE_PACKS]
+
+    def always_chunks(self, world: BlackBoxWorld, id: str) -> List[int]:
+        """The Z sections the race loads: Z0 and those of the race's list of loaded sections (`NfsuRaceLoadedSections`:
+        the city races' Z1..Z17, a race's barriers and start markers each); Speed1.exe's Scenery_GetDrawnSections
+        (0x446400) draws every loaded Z section"""
+        _, visible = location_chunk(world.location, VISIBLE_SECTIONS_CHUNK)
+        loaded = {2600}
+        for sub in (visible or {}).get('sub_chunks', []):
+            if sub['data'].get('chunk_id') == RACE_LOADED_SECTIONS_CHUNK:
+                for race_list in sub['data'].get('lists', []):
+                    loaded.update(race_list['sections'][: race_list['num_sections']])
+        return [k for k, c in enumerate(world.chunks) if c.number // 100 == 26 and c.number in loaded]
+
+    def world_roads(self, data: dict, world: BlackBoxWorld, id: str) -> List[BlackBoxRoad]:
+        from serializers.maps import nfsu_track_paths
+        from serializers.misc.blackbox_world_floor import world_floor_heights
+
+        return world_floor_heights(world, nfsu_track_paths(data)[1])
+
+    def world_route(self, data: dict, world: BlackBoxWorld, id: str) -> Optional[BlackBoxRoad]:
+        from serializers.maps import nfsu_track_paths
+        from serializers.misc.blackbox_world_floor import world_floor_heights
+
+        route = nfsu_track_paths(data)[0]
+        return world_floor_heights(world, [route])[0] if route else None
 
 
 class Nfsu2WorldSerializer(BlackBoxWorldSerializer):

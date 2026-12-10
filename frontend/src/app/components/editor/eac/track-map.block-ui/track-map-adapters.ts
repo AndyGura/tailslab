@@ -5,7 +5,7 @@ import { NFS2_TRACK_ADAPTER } from './nfs2-track';
 import { NFS3_TRACK_ADAPTER } from './nfs3-track';
 import { NFS4_TRACK_ADAPTER } from './nfs4-track';
 import { NFS5_TRACK_ADAPTER } from './nfs5-track';
-import { NFSMW_WORLD_ADAPTER, NFSU2_WORLD_ADAPTER } from './blackbox-world';
+import { NFSMW_WORLD_ADAPTER, NFSU2_WORLD_ADAPTER, NFSU_WORLD_ADAPTER } from './blackbox-world';
 import { TextureAnimation } from '../../../../../nfs-three-lib/texture-animation';
 import { Type } from '@angular/core';
 import { BlockData, BlockSchema } from '../../types';
@@ -338,9 +338,8 @@ export function proximityChunkGraph(nodes: MapGraphNodeType[], k: number = 8): M
   return graphs[0];
 }
 
-// Layout of a Black Box track (NFSU race bundle, NFS Hot Pursuit 2 PS2 track bundle) from the serializer's files:
-// chunk positions of `terrain_chunks.json`, the race route and the other roads of `track_route.json`. Without a route,
-// the chunk centers, shown as dots
+// Layout of an NFS Hot Pursuit 2 PS2 track bundle from the serializer's files: chunk positions of `terrain_chunks.json`,
+// the race route and the other roads of `track_route.json`. Without a route, the chunk centers, shown as dots
 async function loadTrackRouteLayout(serializedPaths: string[]): Promise<TrackLayout> {
   const load = async (name: string) => {
     const path = serializedPaths.find(x => x.endsWith(name));
@@ -357,17 +356,15 @@ async function loadTrackRouteLayout(serializedPaths: string[]): Promise<TrackLay
   };
 }
 
-// NFS Underground race bundle (TRACKS/TRACKBnnnn.lzc): one chunk per scenery of the streamed world sections, textures
-// come with the chunks. The serializer writes the chunk positions to `terrain_chunks.json` and the race route and the
-// roads of the race (with heights) to `track_route.json`. Also the NFSU2 location bundle (TRACKS/LxRA.BUN): no route
-// (chunk centres as dots), every road of the location's road network
-export const NFSU_TRACK_ADAPTER: TrackMapAdapter = {
+// NFS Hot Pursuit 2 PS2 track bundle (TRACKS/TRACKB<track>.LZC): one chunk per scenery, textures come with the chunks,
+// the sky dome on `spherical.png` next to them. The serializer writes the chunk positions to `terrain_chunks.json`, the
+// race route and the other track paths (`roads`, with heights from the world) to `track_route.json` and the textures'
+// GS settings to `textures.json` (the animated ones' `animation`: water, tunnel and traffic lights, helicopter rotors)
+export const NFS6_PS2_TRACK_ADAPTER: TrackMapAdapter = {
   loadLayout: loadTrackRouteLayout,
   bundledTextures: true,
   terrainAlphaTest: 0.5,
-  hasSkybox: false,
-  // NFSU and NFSU2 race at night
-  defaultSky: () => 'night',
+  hasSkybox: true,
   setupTerrainTexture: (texture: Texture) => {
     texture.wrapS = RepeatWrapping;
     texture.wrapT = RepeatWrapping;
@@ -376,16 +373,6 @@ export const NFSU_TRACK_ADAPTER: TrackMapAdapter = {
   },
   chunkGraph: nodes => proximityChunkGraph(nodes),
   loadDepth: 3,
-};
-
-// NFS Hot Pursuit 2 PS2 track bundle (TRACKS/TRACKB<track>.LZC): one chunk per scenery, textures come with the chunks,
-// the sky dome on `spherical.png` next to them. The serializer writes the chunk positions to `terrain_chunks.json`, the
-// race route and the other track paths (`roads`, with heights from the world) to `track_route.json` and the textures'
-// GS settings to `textures.json` (the animated ones' `animation`: water, tunnel and traffic lights, helicopter rotors)
-export const NFS6_PS2_TRACK_ADAPTER: TrackMapAdapter = {
-  ...NFSU_TRACK_ADAPTER,
-  hasSkybox: true,
-  defaultSky: undefined,
   textureAnimations: async (serializedPaths: string[]) => {
     const path = serializedPaths.find(x => x.endsWith('textures.json'));
     const settings: { [texture: string]: { animation?: TextureAnimation } } = path
@@ -409,7 +396,7 @@ export const TRACK_MAP_ADAPTERS: { [blockClass: string]: TrackMapAdapter } = {
   CrpGeometry: NFS5_TRACK_ADAPTER,
   Nfsu2LocationBundle: NFSU2_WORLD_ADAPTER,
   NfsmwLocationBundle: NFSMW_WORLD_ADAPTER,
-  NfsuTrackBundle: NFSU_TRACK_ADAPTER,
+  NfsuTrackBundle: NFSU_WORLD_ADAPTER,
   Nfs6Ps2TrackBundle: NFS6_PS2_TRACK_ADAPTER,
 };
 
