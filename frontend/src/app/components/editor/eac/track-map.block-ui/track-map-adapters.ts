@@ -4,10 +4,12 @@ import { nfs6Route } from './nfs6-route';
 import { NFS2_TRACK_ADAPTER } from './nfs2-track';
 import { NFS3_TRACK_ADAPTER } from './nfs3-track';
 import { NFS4_TRACK_ADAPTER } from './nfs4-track';
+import { NFS5_TRACK_ADAPTER } from './nfs5-track';
 import { TextureAnimation } from '../../../../../nfs-three-lib/texture-animation';
 import { Type } from '@angular/core';
 import { BlockData, BlockSchema } from '../../types';
 import { LinkedFile } from '../../../../services/api/api-types';
+import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { ViewerSkyTime } from '../../common/model-editor/viewer-sky';
 import { TrackMapEntity, TrackMapEntityOptions } from '../../../../../nfs-three-lib/track-map-entity';
 import { TnfsTrackMapEntity } from '../../../../../nfs-three-lib/tnfs-track-map-entity';
@@ -25,6 +27,11 @@ import { TnfsTrackAreaComponent } from './tnfs-track-area/tnfs-track-area.compon
 export interface TrackSplinePoint {
   position: Point3;
   orientation: number;
+  // the record of the game the point is (NFS5: the road spline slice of a race route point)
+  slice?: number;
+  // the chunk the point belongs to, when the chunks are no fixed number of points (NFS5: the road piece nearest to it);
+  // else the adapter's `pointsPerChunk`
+  chunk?: number;
 }
 
 // The sidebar sections showing the data of the selected road point (the area), given the block and the road point: an
@@ -37,6 +44,8 @@ export interface TrackAreaProperties {
   disabled?: boolean;
   // the track's linked files as picked in the GUI (given again after a pick): what the sections read of them
   linkedFiles?: LinkedFile[];
+  // the layout applied last (`TrackMapAdapter.loadLayout`: its `extra`)
+  layout?: TrackLayout | null;
 }
 
 // The inputs of the adapter's section of a selected handle (`handleComponent`): the block, the edit kind and the
@@ -74,8 +83,8 @@ export interface TrackOverlay {
 // selects one in that edit mode
 export interface TrackAreaHandles {
   kind: string;
-  title: (splineIndex: number) => string;
-  list(data: BlockData, splineIndex: number): { id: string; label: string }[];
+  title: (splineIndex: number, layout?: TrackLayout | null) => string;
+  list(data: BlockData, splineIndex: number, layout?: TrackLayout | null): { id: string; label: string }[];
 }
 
 // A road of the track besides the main road spline (alternative routes, shortcuts, branches, roads of junctions), in
@@ -95,6 +104,9 @@ export interface TrackLayout {
   roads?: TrackRoad[];
   // The spline points are not a road (chunk centers of a track without route data): the minimap shows them as dots
   pointsOnly?: boolean;
+  // what else the adapter's `loadLayout` read of the track (NFS5: the spline's sections, the chunk of each article),
+  // for its area functions
+  extra?: any;
 }
 
 // Per-game differences of the chunked track viewer (`TrackMapBlockUiComponent`). Everything else
@@ -160,10 +172,22 @@ export interface TrackMapAdapter {
   // `TrackAreaProperties`; `commonFields`: the fields of the "Track" section (the whole block is in the "Data" tab)
   areaComponent?: Type<TrackAreaProperties>;
   commonFields?: string[];
-  // The selected area drawn in the viewport. Defaults to a marker at the road point only
-  areaShapes?(data: BlockData, splineIndex: number, splinePoints: TrackSplinePoint[]): TrackAreaShapes | null;
-  // The road point of a selected spatial edit handle: the area follows the selection
-  handleArea?(data: BlockData, kind: string, id: string): number | null;
+  // The selected area drawn in the viewport. Defaults to a marker at the road point only. `layout`: the one applied
+  // last
+  areaShapes?(
+    data: BlockData,
+    splineIndex: number,
+    splinePoints: TrackSplinePoint[],
+    layout?: TrackLayout | null,
+  ): TrackAreaShapes | null;
+  // The road point of a selected spatial edit handle (`handle`: as loaded): the area follows the selection
+  handleArea?(
+    data: BlockData,
+    kind: string,
+    id: string,
+    layout?: TrackLayout | null,
+    handle?: SpatialHandle,
+  ): number | null;
   // The handles of an edit kind in the area, listed in the sidebar
   areaHandles?: TrackAreaHandles;
   // Lines drawn over the track, from the data or the files the serializer wrote (`serializedPaths`: of the whole
@@ -345,27 +369,6 @@ export const NFS6_PS2_TRACK_ADAPTER: TrackMapAdapter = {
         .map(([name, x]) => [name, x.animation!]),
     );
   },
-};
-
-// NFS5 CRP track ("karT"): the backend splits the meshes into chunks, one per road piece of the race route (a chain
-// along it, closed on a circuit), and writes their positions and road headings to `track_layout.json`, with the race
-// route (road spline slices) and the other roads of the track's road network. Textures come from the FSH file,
-// referenced by the CRP
-export const NFS5_TRACK_ADAPTER: TrackMapAdapter = {
-  loadLayout: async (serializedPaths: string[]) => {
-    const layoutPath = serializedPaths.find(x => x.endsWith('track_layout.json'));
-    const layout = layoutPath ? await (await fetch(layoutPath)).json() : { chunks: [], closed: false };
-    return {
-      chunkPositions: layout.chunks.map((c: any) => c.position),
-      splinePoints: layout.route?.length
-        ? layout.route
-        : layout.chunks.map((c: any) => ({ position: c.position, orientation: c.orientation })),
-      isClosed: layout.closed,
-      roads: layout.roads || [],
-    };
-  },
-  textureArchive: 'nfs5_track_textures',
-  hasSkybox: false,
 };
 
 // Keyed by block class name, as found in `BlockSchema.block_class_mro`

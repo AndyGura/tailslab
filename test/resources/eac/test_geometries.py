@@ -129,7 +129,10 @@ class TestCrpSpatialEdits(unittest.TestCase):
         from library.spatial_edit import apply_spatial_moves
         from resources.eac.geometries.nfs5 import crp_transform_point
 
-        self.assertEqual([k['kind'] for k in self.block.schema['spatial_edit']], ['vertex', 'polygon', 'dummy'])
+        # the model's kinds, then a track's (`Nfs5TrackSpatialEditable`: the GUI gives each editor its own)
+        self.assertEqual(
+            [k['kind'] for k in self.block.schema['spatial_edit']][:4], ['vertex', 'polygon', 'dummy', 'prop']
+        )
         handles = self.block.spatial_handles(self.data, 'dummy')
         self.assertEqual(len(handles), 22)
         handle = handles[0]

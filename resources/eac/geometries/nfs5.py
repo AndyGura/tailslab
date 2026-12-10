@@ -24,6 +24,7 @@ from library.read_blocks.strings import NullTerminatedUTF8Block
 from library.spatial_edit import DummySpatialEditable, MeshSpatialEditable, SpatialHandle, stored_value
 from resources.eac.archives.shpi_block import ShpiBlock
 from resources.eac.fields.misc import Point3D
+from resources.eac.maps.nfs5_spatial import Nfs5TrackSpatialEditable
 
 # CRP = an EAGL chunk tree (Porsche.exe, nfs-web `decomp/nfs5/Porsche.exe.gzf`; chunk search 0x59f7c0 / 0x59f5e0,
 # children 0x59f870, leaf data 0x43c6d0). Every chunk is 16 bytes {u32 id, u32 info, u32 count, u32 offset}: TailsLab
@@ -1597,7 +1598,7 @@ class CrpMeshSpatialEditable(DummySpatialEditable, MeshSpatialEditable):
         ]
 
 
-class CrpGeometry(CrpMeshSpatialEditable, DeclarativeCompoundBlock):
+class CrpGeometry(Nfs5TrackSpatialEditable, CrpMeshSpatialEditable, DeclarativeCompoundBlock):
     block_description = (
         'A set of 3D meshes, used for cars and tracks. Materials are parsed only partially. '
         'Contains many part blocks, '

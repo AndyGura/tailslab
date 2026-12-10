@@ -92,18 +92,14 @@
       </div>
       <div class="row">
         <span class="key" [matTooltip]="sliceDescription('open_lanes')">Open lanes</span>
-        <div class="lanes">
-          @for (lane of openLanes; track lane) {
-            <input
-              type="checkbox"
-              [class.outside]="lane < 0 || lane > 13"
-              [class.middle]="lane === 7"
-              [checked]="laneOpen(lane)"
-              [disabled]="disabled"
-              [matTooltip]="laneTitle(lane)"
-              (change)="toggleLane(lane)" />
-          }
-        </div>
+        <app-track-lane-strip
+          [lanes]="openLanes"
+          [centre]="7"
+          [isOpen]="laneOpen"
+          [title]="laneTitle"
+          [outside]="laneOutside"
+          [disabled]="disabled"
+          (toggle)="toggleLane($event)"></app-track-lane-strip>
       </div>
     </div>
     @if (sliceResource) {

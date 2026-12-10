@@ -73,8 +73,10 @@ from .nfs_common import (
     Nfs3MapColFile,
 )
 from .nfs5 import (
+    Nfs5AudioElement,
     Nfs5Junction,
     Nfs5Junctions,
+    Nfs5TrackScene,
     Nfs5WallEdge,
     Nfs5WallEdges,
 )

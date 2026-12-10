@@ -142,12 +142,13 @@ def nfs5_race_route(sections: List[List[int]], junctions: List[List[SectionEnd]]
 def nfs5_track_roads(slices: List[dict], lengths: List[int]) -> dict:
     """The race route and the other roads of a track from the CRP's "DmiS" slices and "TmiS" slice counts:
     `route` the slices of the race route sections in driving order (`position`, `orientation`: heading of the
-    slice's `forward` vector, atan2(x, z)), `closed` whether it is a circuit, `roads` every other section from its
-    start junction's centre through its slices to its end junction's centre, as the HUD map links them (positions in
-    CRP coordinates, Y up)"""
+    slice's `forward` vector, atan2(x, z), `slice`: its index in "DmiS"), `closed` whether it is a circuit, `roads`
+    every other section from its start junction's centre through its slices to its end junction's centre, as the HUD
+    map links them (positions in CRP coordinates, Y up), `sections` the sections [first slice, last slice]
+    (`nfs5_spline_sections`)"""
     positions = [s['position'] for s in slices]
     if not positions:
-        return {'route': [], 'closed': False, 'roads': []}
+        return {'route': [], 'closed': False, 'roads': [], 'sections': []}
     sections = nfs5_spline_sections(positions, lengths)
     junctions = nfs5_spline_junctions(positions, sections)
     route_sections, closed = nfs5_race_route(sections, junctions)
@@ -161,6 +162,7 @@ def nfs5_track_roads(slices: List[dict], lengths: List[int]) -> dict:
         {
             'position': point(positions[s]),
             'orientation': math.atan2(slices[s]['forward']['x'], slices[s]['forward']['z']),
+            'slice': s,
         }
         for m in route_sections
         for s in range(sections[m][0], sections[m][1] + 1)
@@ -177,4 +179,4 @@ def nfs5_track_roads(slices: List[dict], lengths: List[int]) -> dict:
         if end != points[-1]:
             points.append(end)
         roads.append({'closed': False, 'points': points})
-    return {'route': route, 'closed': closed, 'roads': roads}
+    return {'route': route, 'closed': closed, 'roads': roads, 'sections': sections}

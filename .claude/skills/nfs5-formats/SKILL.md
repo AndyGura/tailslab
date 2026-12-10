@@ -1,6 +1,6 @@
 ---
 name: nfs5-formats
-description: "Use when working on NFS5 Porsche Unleashed files: the sky (`Sky/<track>.fsh` + `.txt` + `.bin`), car data (`.sim`, `.ais`, `nfs5.prt`, `nfs5.car`, career and AI files), CRP cars (mesh names, `nfs5Car` meta, damage, materials, `Nfs5CarMeshController`), the front end's 3D rooms (`FEData/Models/*.crp`), CRP vertex / triangle / normal editing and CRP tracks (parts, file layout, road network, `track_layout.json`, `articles.json`). Readers in Porsche.exe, GUI editors, the names nfs-web reads."
+description: "Use when working on NFS5 Porsche Unleashed files: the sky (`Sky/<track>.fsh` + `.txt` + `.bin`), car data (`.sim`, `.ais`, `nfs5.prt`, `nfs5.car`, career and AI files), CRP cars (mesh names, `nfs5Car` meta, damage, materials, `Nfs5CarMeshController`), the front end's 3D rooms (`FEData/Models/*.crp`), CRP vertex / triangle / normal editing and CRP tracks (parts, file layout, road network, chunks, `track_layout.json`, `articles.json`, lights and their flares, the sound sources of the `.scn` audio scene, the racing lines `.lsp`, the track editor and `Nfs5TrackMapEntity`). Readers in Porsche.exe, GUI editors, the names nfs-web reads."
 ---
 
 # NFS5 Porsche Unleashed: sky, car data, CRP cars and tracks
@@ -134,7 +134,8 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   triangle in texels (V from the top). Dummies (the edit kind `dummy`): the light glares (effect parts of type 5, the
   export's `glares`) through their article's `rt` of level 1 (none: as stored), ids `<article>/<glare of the
   article>`, a mirrored glare's copy following; the sprites follow a drag (`Nfs5CarMeshController.moveDummy`). The
-  track viewer gets the schema without the edit kinds.
+  model editor gets the model kinds of the schema (`vertex`, `polygon`, `dummy`), the track viewer the others
+  (`MODEL_EDIT_KINDS` of the component).
 - In the CRP, the track parts `DmiS` / `TmiS` (road spline slices and sections; a slice's lanes, lane bits and widths
   as the AI reads them), `esaB` (`CrpBasePart`: flags, bounds, object tag, levels of detail) and `fd` (colours of the
   triangle corners, by the `fd` rows of the `pr` parts, `idx` = the rows' `level_index`) are parsed. The track export
@@ -159,20 +160,63 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   into sections by the `TmiS` counts, split where another section ends within 16 m, section ends within 16 m joined
   into junctions (as many as the `.jnc` records on every track); the race route is the longest walk from junction 0
   (the game's race length / progress), a circuit when it comes back to junction 0 (Monaco, skidpad). The track
-  viewer's chunked export (`_serialize_track_chunks`) writes it to `track_layout.json`: `route` (the route's slices,
-  heading of `forward`: the minimap spline and "Spline item"), `closed`, `roads` (every other section between its
-  junction centres, as the game's HUD map 0x432230 links them); the chunks (`chunks`) are the terrain streaming: the
-  RD road pieces of the race route in driving order (`nfs5_chunk_road_pieces`: articles `RD<number> (<section> ...)`
-  whose centre is within 16 m of a route slice, whatever their section: a race drives through several; a chain along
-  the route, closed on a circuit, starting with the first piece of the section with the most pieces there). An
-  article goes with the road piece of its section it is numbered in when that is a chunk, else with the nearest
-  chunk. The game has no such unit: Porsche.exe keeps the whole track and draws each article by its own sphere (Base
+  viewer's chunked export (`_serialize_track_chunks`, `serialize_chunks`) writes it to `track_layout.json`
+  (`_write_track_layout`): `route` (the route's slices: `position`, heading of `forward`, `slice` (its `DmiS` index),
+  `chunk`: the minimap spline and the area's road points), `closed`, `roads` (every other section between its junction
+  centres, as the game's HUD map 0x432230 links them), `sections` ([first, last] slice), `article_chunks` (the chunk of
+  every article, null for a template); the chunks (`chunks`) are the terrain streaming (`nfs5_track_chunks`,
+  `serializers/misc/nfs5_track_chunks.py`, made of the articles' spheres and the spline only, not their vertices: cheap
+  enough for every editor call): the RD road pieces of the race route in driving order (`nfs5_chunk_road_pieces`:
+  articles `RD<number> (<section> ...)` whose sphere centre (Base `centre`, through the article's placing `rt`) is
+  within 16 m of a route slice, whatever their section: a race drives through several; a chain along the route,
+  closed on a circuit, starting with the first piece of the section with the most pieces there), each at the mean of
+  its articles' centres. An article goes with the road piece of its section it is numbered in when that is a chunk,
+  else with the nearest chunk; a slice with the chunk nearest to it. The game has no such unit: Porsche.exe keeps the whole track and draws each article by its own sphere (Base
   `centre` / `radius`) each frame (0x47f890: a quadtree over the articles, the view, the occluder lines of the CRP
   part " siV", the far distance of the camera's slice from `<track>_forward.key` / `_backwards.key`, 600 m at most;
   each level of detail up to its `draw_distance`), never reading the article names. Next to each chunk's files, `terrain_chunk_<i>.articles.json`
   (`format_version` 1, `meshes`: mesh name -> `article` index and `name`) names the CRP article of every mesh: nfs-web
   tells a track's closures (`GUARDRAIL1B03`, `SAWHORSE_RIGID14`, `R_ARROW38`...) from the rest by it. Keep it in step
   with the mesh names.
+- Lights and sound sources of a track (the chunks' dummies, `_track_chunk_dummies`, in both exports): a light is an
+  effect part of type 2 of an article but a template (`nfs5_track_lights`: lamp posts, building lights, flashers, the
+  arrows of the bends), 44 bytes: the type, the position (an instance's in its `rt` frame), the up vector and the tag
+  of its flare in `GameData/Render/flare.dat` (records of 0x8c bytes: the tag, the texture `GLAR`, colours, sizes,
+  blink times; read by 0x4522b0), which the effect data reads as `unk2` (`nfs5_light_flare`: the bytes reversed:
+  `stry`, `strg` street lights, `tunb` tunnel, `lmpy`, `bldy` building, `wrna` warning, `arwa`..`arwe` the arrows,
+  `helw` helicopter); 0x450de0 queues a drawn article's effect parts by distance (0x466b60), how type 2 is drawn is
+  not traced; type 3 is a particle emitter (0x450980: hydrants, fountains, the exploding crate), type 4 on farmland's
+  `Shadow` articles. A light dummy: `type` "light", `flare`, `article`, `light_ref`. The sound sources are the
+  `AUDIO_ELEMENT`s of the track's audio scene (`Nfs5TrackScene`, `resources/eac/maps/nfs5.py`: a text block typing
+  them, the rest of the text kept; the linked file `NFS5_TRACK_AUDIO_SCENE`, `<track>_audio.scn`, industrial's
+  `industrial_aud.scn`): `Nfs5AudioElement` (reader 0x4ab6f0; mode, sound, reach and intervals from 0x4aef30 /
+  0x4aeac0), each with the chunk nearest to it; a sound dummy: `type` "sound", the element's values, `sound_ref`.
+  `ai_line.json` / `ai_line_reverse.json` (`_write_track_ai_lines`): the racing lines `racer/work/<track>0.lsp` /
+  `<track>1.lsp` (linked files `NFS5_TRACK_RACING_LINE`, `NFS5_TRACK_RACING_LINE_REVERSE`) along the sections, a point
+  per slice at the slice's height (both files index the points by slice).
+- Track editor (`resources/eac/maps/nfs5_spatial.py`, `Nfs5TrackSpatialEditable`, the first base of `CrpGeometry`;
+  export space = CRP coordinates with y and z swapped): Props (`nfs5_track_props`: the articles with an object tag but
+  the templates; an instance moves and turns by its `rt` parts, any other by its vertices (every level and frame, a
+  damaged part's offsets turned only), its effects and its Base box and centre; turned around the vertical axis),
+  Terrain (the vertices of the other articles, frame 0, handle `lods` its level; the same corner of the articles whose
+  sphere is near it moves along; the Base box and radius grow to hold it; `.edg` walls are not made again), Road (the
+  `DmiS` slices: every slice of the game has its forward vector the unit direction to the next slice of its section
+  (a section's last keeps its own) and its right vector square in x / z to the bisector of the previous slice's
+  forward and its own (a section's first: its own), checked on all 15 tracks; a move makes them again), Lights (an
+  instance's through its `rt`), Sounds (`Nfs5TrackSceneSpatialEditable`: the scene file's positions, written as `%f`
+  over their words), AI line / AI line (reversed) (`Nfs5RacingLineSpatialEditable` of `Nfs5AiRacingLine`: x and z of
+  a point, the height the slice's). The linked files' kinds are edited through `spatial_edit_resource` (`track_id`);
+  saving writes the scene and the `.lsp` files too. The editor's export is `serialize_chunks` (a chunk's fingerprint:
+  its position, the data of its articles and sound sources, the materials). GUI (`frontend/.../track-map.block-ui/`):
+  `nfs5-track.ts` (`NFS5_TRACK_ADAPTER`: the layout's road points carry their slice and chunk, the area is a route
+  point; area shapes: the chunk's road between the edges, the slice, posts at the lane edges and the road edges; props
+  of the area's chunk by `article_chunks`; overlays: the AI lines, the lanes' centres, the road edges),
+  `Nfs5TrackAreaComponent` (the slice: lanes, lane widths, road edges, the AI lanes of `lane_bits` (lane k: bit 22 -
+  k), vectors; its section and chunk; the racing lines' points with their offset across the slice),
+  `Nfs5TrackSoundComponent` (a selected sound source's element: mode, sound, reach, intervals, repeats).
+  `Nfs5TrackMapEntity` (nfs-three-lib): the track's chunks, `lights()` / `sounds()` of the loaded chunks' dummies and
+  `soundsInReach` (0x4aef30: the larger of |dx|, |dz| + 0.25 x the smaller, below the reach + 100 m) for a game's
+  controller; the flares and sounds are not drawn or played.
 - Templates and scene objects of the chunked export: the instance bundle's template articles (`track_templates`: Base
   flags 0x8000 with the `rt` part 0, i.e. level of detail, animation index and damage 0, as the collision builder
   looks it up) are not in the chunks. Each is a scene `template_<tag>` (`_a<article>` added for a repeated tag)

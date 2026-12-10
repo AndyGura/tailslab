@@ -242,7 +242,20 @@ How to work on an item:
   - [ ] NFSU2: `TRACKS/L4R<x>.BUN` — `./test.sh nfsu2 track`
   - [ ] NFSMW: `TRACKS/L2RA.BUN` — `./test.sh nfsmw track`
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`, renders the track in `TrackMapBlockUiComponent`)
-  - [ ] NFS5: `GameData/Track/*.crp` — `./test.sh nfs5 track`
+  - [x] NFS5: `GameData/Track/*.crp` — `./test.sh nfs5 track`. The TNFS editor's layout on a chunked export
+    (`CrpGeometrySerializer.serialize_chunks`: a chunk per road piece of the race route, `nfs5_track_chunks` of the
+    articles' spheres, written again only where a chunk's articles or sound sources changed) drawn by
+    `Nfs5TrackMapEntity` (nfs-three-lib: the loaded chunks' `lights()` / `sounds()` / `soundsInReach` for nfs-web's
+    controller). Edit modes: Props (the tagged articles: an instance by its `rt`, a static one by its vertices, effects
+    and box; move, turn), Terrain (the vertices of the level shown, the same corner of the neighbouring articles along,
+    the boxes and spheres grown), Road (the `DmiS` slices, the forward and right vectors made again as the game's),
+    Lights (type 2 effect parts, named by their `flare.dat` flare) and Sounds (`AUDIO_ELEMENT`s of `<track>_audio.scn`,
+    the new `Nfs5TrackScene` text block) as icons in every mode and as dummies of the chunks, AI line and AI line
+    (reversed) (`racer/work/<track>0.lsp` / `1.lsp`), saved with the track. The area is a route point (each knows its
+    slice and chunk): `Nfs5TrackAreaComponent` (lanes, widths, road edges, the AI lanes of `lane_bits`, vectors, its
+    section and chunk, the racing lines' points and offsets), a sound source's section (`Nfs5TrackSoundComponent`),
+    "Props of chunk n", area shapes (the chunk's road between its edges, the slice, lane edges and road edges).
+    Overlays: AI lines, lanes, road edges. The lane strip of the area panels is one widget (NFS2, NFS4, NFS5)
 
 ## Later
 

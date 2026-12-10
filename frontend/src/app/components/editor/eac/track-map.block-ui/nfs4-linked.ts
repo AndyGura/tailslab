@@ -1,34 +1,8 @@
-import { LinkedFile } from '../../../../services/api/api-types';
-import { MainService } from '../../../../services/main.service';
-import { pathToId } from '../../../../utils/join-id';
-
-// The linked files of an NFS4 track the editor's sections read and change (serializers/maps.py)
+// The linked files of an NFS4 track the editor's sections read and change (serializers/maps.py, loaded by
+// `trackLinkedData`)
 export const NFS4_HEIGHTS_FILE = 'nfs4_track_heights';
 export const NFS4_INI_FILE = 'nfs4_track_ini';
 export const NFS4_SOUNDS_FILE = 'nfs4_track_sounds';
-
-// A linked file of the track: its resource id, name and data, null when the track has none
-export interface Nfs4LinkedData {
-  id: string;
-  name: string;
-  data: any;
-}
-
-// The linked file `key` of the track `resourceId` (as picked: `linkedFiles`, else as the backend reads it), loaded
-export async function nfs4LinkedData(
-  main: MainService,
-  resourceId: string,
-  linkedFiles: LinkedFile[] | undefined,
-  key: string,
-): Promise<Nfs4LinkedData | null> {
-  const files = linkedFiles?.length ? linkedFiles : await main.api.linkedFiles(resourceId);
-  const path = files.find(x => x.key === key)?.path;
-  if (!path) {
-    return null;
-  }
-  const id = pathToId(path);
-  return { id, name: path.split('/').pop()!, data: await main.api.retrieveValue(id) };
-}
 
 // A glow of `[track glows]` (`parse_nfs4_track_glow` of resources/eac/maps/nfs4.py, nfs4.exe 0x4e1a40 / 0x4e1db0)
 export interface Nfs4Glow {

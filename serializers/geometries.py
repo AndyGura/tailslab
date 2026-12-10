@@ -44,7 +44,12 @@ from serializers.misc.nfs5_car_model import (
     nfs5_race_slots,
     nfs5_render_method,
 )
-from serializers.misc.nfs5_road_network import nfs5_track_roads
+from serializers.misc.nfs5_track_chunks import (
+    nfs5_article_transform,
+    nfs5_track_chunks,
+    nfs5_track_spline,
+    nfs5_transform_point,
+)
 from resources.eac.geometries.nfs5 import crp_primitive_triangles, crp_stream_indices, crp_transform_normals
 from resources.eac.geometries.nfs6 import eagl_texture_file_name, is_eagl_car_model
 from serializers.misc.path_utils import escape_chars
@@ -244,6 +249,31 @@ class OripGeometrySerializer(BaseFileSerializer):
             for sub_model, faces in source_faces.items()
         }
         return shpi_id, textures_shpi_block, textures_shpi_data, sub_models
+
+    @staticmethod
+    def _materials(data, block) -> Dict[int, dict]:
+        """The materials (`tm` common parts) by index"""
+        misc_choice = block.field_blocks_map['common_parts'].child
+        material_choice_index = misc_choice.get_choice_index_by_class_name('MaterialPart')
+        return {
+            x['data']['idx']: x['data']['data']
+            for x in data['common_parts']
+            if x['choice_index'] == material_choice_index
+        }
+
+    @staticmethod
+    def _chunk_material_texture(materials: Dict[int, dict]):
+        """The texture of a material in the chunked track export: the FSH alias of the track's texture file (the track
+        viewer exports the file and loads `<alias>.png`), no "_" in it: the viewer takes the material from the last
+        "_"-separated part of a mesh name"""
+
+        def material_texture(material_index):
+            material = materials.get(material_index)
+            if not material:
+                return None
+            return re.sub(r'[^0-9A-Za-z-]', '-', _crp_texture_tag(material['tex_page_index']).strip()) or None
+
+        return material_texture
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path)
@@ -1370,6 +1400,48 @@ NFS5_TRACK_COLLISION_FOLDER = LinkedFile(
 )
 
 
+def _nfs5_track_name(id: str) -> str:
+    """The track's name: its CRP's file name without the extension (`monaco1`)"""
+    return os.path.splitext(os.path.basename(id_to_path(id)))[0]
+
+
+def _nfs5_racing_line_file(reverse: int):
+    def find(id: str) -> Optional[str]:
+        folder = os.path.dirname(id_to_path(id)) or '.'
+        return find_file_case_insensitive(path_join(folder, 'racer', 'work', f'{_nfs5_track_name(id)}{reverse}.lsp'))
+
+    return find
+
+
+NFS5_TRACK_RACING_LINE = LinkedFile(
+    'nfs5_track_racing_line',
+    'Racing line',
+    "`racer/work/<track>0.lsp` next to the track: the AI racers' line of a forward race (the track editor's \"AI "
+    'line", `ai_line.json`)',
+    _nfs5_racing_line_file(0),
+    applies=_is_nfs5_track,
+)
+NFS5_TRACK_RACING_LINE_REVERSE = LinkedFile(
+    'nfs5_track_racing_line_reverse',
+    'Racing line (reversed)',
+    "`racer/work/<track>1.lsp` next to the track: the AI racers' line of a reversed race (the track editor's \"AI "
+    'line (reversed)", `ai_line_reverse.json`)',
+    _nfs5_racing_line_file(1),
+    applies=_is_nfs5_track,
+)
+NFS5_TRACK_AUDIO_SCENE = LinkedFile(
+    'nfs5_track_audio_scene',
+    'Audio scene',
+    "The track's scene file of sound sources next to it, `<track>_audio.scn` (`<track>_aud.scn` of industrial; any "
+    "case): the sound sources of the chunks' dummies and of the track editor",
+    lambda id: [
+        _find_sibling_file(id_to_path(id), f'{_nfs5_track_name(id)}{suffix}.scn') for suffix in ('_audio', '_aud')
+    ],
+    applies=_is_nfs5_track,
+    offer=lambda id: _find_files_next_to(id_to_path(id), f'{_nfs5_track_name(id)}*.scn'),
+)
+
+
 class CrpGeometrySerializer(BaseFileSerializer):
     ui = MODEL_UI
     linked_files = [
@@ -1380,6 +1452,9 @@ class CrpGeometrySerializer(BaseFileSerializer):
         NFS5_GLARE_TEXTURES_FILE,
         NFS5_TRACK_TEXTURES,
         NFS5_TRACK_COLLISION_FOLDER,
+        NFS5_TRACK_RACING_LINE,
+        NFS5_TRACK_RACING_LINE_REVERSE,
+        NFS5_TRACK_AUDIO_SCENE,
     ]
 
     def __init__(self):
@@ -1591,27 +1666,38 @@ class CrpGeometrySerializer(BaseFileSerializer):
             alpha_modes[name] = texture_alpha_mode(image)
         return textures, alpha_modes
 
-    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
-        super().serialize(data, path)
-        os.makedirs(path_join(path, 'textures'), exist_ok=True)
-
+    @staticmethod
+    def _materials(data, block) -> Dict[int, dict]:
+        """The materials (`tm` common parts) by index"""
         misc_choice = block.field_blocks_map['common_parts'].child
         material_choice_index = misc_choice.get_choice_index_by_class_name('MaterialPart')
-        materials = {
+        return {
             x['data']['idx']: x['data']['data']
             for x in data['common_parts']
             if x['choice_index'] == material_choice_index
         }
-        if data['resource_id'] == 'karT' and self.settings.maps__save_as_chunked:
-            # the track viewer textures chunks from the track's FSH file itself: material name is the FSH alias
-            def material_texture(material_index):
-                material = materials.get(material_index)
-                if not material:
-                    return None
-                # no "_" in the name: the track viewer takes the material from the last "_"-separated part of mesh name
-                return re.sub(r'[^0-9A-Za-z-]', '-', _crp_texture_tag(material['tex_page_index']).strip()) or None
 
-            return self._serialize_track_chunks(data, path, block, material_texture, file_id=id)
+    @staticmethod
+    def _chunk_material_texture(materials: Dict[int, dict]):
+        """The texture of a material in the chunked track export: the FSH alias of the track's texture file (the track
+        viewer exports the file and loads `<alias>.png`), no "_" in it: the viewer takes the material from the last
+        "_"-separated part of a mesh name"""
+
+        def material_texture(material_index):
+            material = materials.get(material_index)
+            if not material:
+                return None
+            return re.sub(r'[^0-9A-Za-z-]', '-', _crp_texture_tag(material['tex_page_index']).strip()) or None
+
+        return material_texture
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        super().serialize(data, path)
+        os.makedirs(path_join(path, 'textures'), exist_ok=True)
+
+        materials = self._materials(data, block)
+        if data['resource_id'] == 'karT' and self.settings.maps__save_as_chunked:
+            return self._serialize_track_chunks(data, path, block, self._chunk_material_texture(materials), file_id=id)
 
         if data['resource_id'] == 'karT':
             textures, alpha_modes = self._load_track_textures(
@@ -1863,7 +1949,13 @@ class CrpGeometrySerializer(BaseFileSerializer):
             scene.extras['nfs5GlareTextures'] = written
 
     def _build_article_meshes(
-        self, data, block, material_texture, article_index_in_names: bool = False, car: bool = False
+        self,
+        data,
+        block,
+        material_texture,
+        article_index_in_names: bool = False,
+        car: bool = False,
+        articles: Optional[set] = None,
     ):
         """Yields (article index, article name, vertex part info, sub-mesh, vertex sources) of every vertex part and
         texture of each article: the sub-mesh is in CRP coordinates (Y up), with the article transformation applied;
@@ -1875,7 +1967,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
         methods), turned by the article transformation, and the vertex byte attribute `_NFS5_MATERIAL` (the CRP `tm`
         index of the vertex's triangles, 255 above 254): the corners of triangles of different materials are vertices
         of their own. Tracks: the sub-meshes get the corner colours of the triangle parts' `fd` rows (`vertex_colors`,
-        RGBA / 255 of the `fd` part of the row's level), corners of other colours are vertices of their own"""
+        RGBA / 255 of the `fd` part of the row's level), corners of other colours are vertices of their own. `articles`:
+        the indices of the articles to build, all without"""
         # Identify choice indexes for part types
         choice = block.field_blocks_map['parts'].child
         vertex_choice_index = choice.get_choice_index_by_class_name('VertexPart')
@@ -1924,6 +2017,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
             ]
 
         for i, article in enumerate(data['articles']):
+            if articles is not None and i not in articles:
+                continue
             names = [x['data'] for x in article['parts'] if x['choice_index'] == name_choice_index]
             if len(names) == 0:
                 name = 'article_' + str(i)
@@ -2052,137 +2147,58 @@ class CrpGeometrySerializer(BaseFileSerializer):
                         )
                     yield i, name, vx['part_info'], sub_mesh, [corner_vertices[v] for v in vertex_indices]
 
-    # track article name: <RD|CNK|OBJ><4-digit road piece number><L|C|R> (<section> <description>)
-    _TRACK_ARTICLE_NAME_REGEX = re.compile(r'^(RD|CNK|OBJ)(\d{4})[LCR]\s*\((\d+)\s')
+    # the values of an `AUDIO_ELEMENT` (`Nfs5AudioElement`) its dummy carries
+    _SOUND_DUMMY_KEYS = (
+        'mode',
+        'sound',
+        'distance',
+        'inner_distance',
+        'interval',
+        'interval_random',
+        'repeats',
+        'repeats_random',
+    )
+
+    # change it when the chunk files change for the same data, so that the GUI's files are written again
+    TRACK_CHUNK_EXPORT_VERSION = 1
 
     def _serialize_track_chunks(self, data, path, block, material_texture, file_id=None) -> List[str]:
-        """Track viewer output: one `terrain_chunk_<i>.obj` per road piece of the race route (`nfs5_chunk_road_pieces`:
-        a chain along the route), pivoted at the road piece center, plus `track_layout.json` with chunk positions (in
-        CRP coordinates, Y up) and road headings, the race route (`route`, slices of the road spline), whether it is a
-        circuit (`closed`) and the other roads (`roads`), see `nfs5_track_roads`. Only not animated, not damaged
+        """Track viewer output: one `terrain_chunk_<i>.obj` per chunk of `nfs5_track_chunks` (a road piece of the race
+        route, a chain along it), pivoted at its road piece's centre, with its lights and sound sources as dummies
+        (`_track_chunk_scenes`), plus `track_layout.json` (`_write_track_layout`). Only not animated, not damaged
         meshes of LOD 0 (every LOD with the setting maps__save_all_lods, mesh names
-        "terrain_chunk_<i>_<j>_lod<level>_<texture>") are exported. An article named with a road piece number goes to
-        the chunk of the road piece of its section it is numbered in, when that piece is a chunk; every other article
-        (the roads off the route, unnamed objects) to the chunk with the nearest center. The game itself has no such
-        units: Porsche.exe draws each article by its own distance (0x47f890, up to the far distance of the camera's
-        slice, 600 m at most), so a consumer loading the chunks around the camera has what the game draws there.
-        With the track's file (`file_id`) the game's collision world goes along (`_serialize_track_collision`). The
-        instance bundle's template articles (`track_templates`: drawn by the game only as scene instances or knocked
-        objects' pieces, never where their `rt` puts them) are left out of the chunks: each is a `template_<tag>` scene
-        of its own, pivoted at its `rt` position, listed in `track_layout.json` `templates` (`name`, `tag`, `article`,
-        the `rt` `position` and `rows` in CRP coordinates; the same as `template` in the scene's `.meta`). The race's
-        scene objects (the GEOM_ELEMENTs of the track's scene files, `Nfs5CollisionWorld.scene_instances`: the finish
-        banners `FNSH` in the game's tracks) are
-        `track_layout.json` `scene_objects`: per race direction (`forward`, `backward`) a list of `template` (the
-        template scene's name, null when it has no exported mesh), `article`, `tag`, `position` and `rows` (CRP
-        coordinates, the scale in the rows): the game draws the template's vertices as stored through them, v' = v
-        `rows` + `position` (the exported template scene has its own `rt` applied: undo its `rows` first). Each chunk's
-        `terrain_chunk_<i>.articles.json` names the CRP article of every mesh of the chunk: `{"format_version": 1,
-        "meshes": {<mesh name>: {"article": <article index>, "name": <article name>}}}` (a track's closures, barriers
-        and signs are articles of their own: `GUARDRAIL1B03`, `SAWHORSE_RIGID14`, `R_ARROW38`...)"""
-        import bisect
-        import json
-        import math
-
-        all_lods = self.settings.maps__save_all_lods
-        templates = track_templates(data)
-        articles = defaultdict(list)
-        template_meshes = defaultdict(list)
-        names = {}
-        # sub-mesh -> its level of detail, its article index
-        mesh_lods = {}
-        mesh_articles = {}
-        for article_index, name, part_info, sub_mesh, _ in self._build_article_meshes(data, block, material_texture):
-            if part_info['animation_index'] != 0 or part_info['damage'] != 0:
-                continue
-            if part_info['lod'] != 0 and not all_lods:
-                continue
-            (template_meshes if article_index in templates else articles)[article_index].append(sub_mesh)
-            names[article_index] = name
-            mesh_lods[id(sub_mesh)] = part_info['lod']
-            mesh_articles[id(sub_mesh)] = article_index
-
-        def center(meshes):
-            # of LOD 0, so that chunks are where they are without the lower levels
-            vertices = [v for m in meshes if mesh_lods[id(m)] == 0 for v in m.vertices] or [
-                v for m in meshes for v in m.vertices
-            ]
-            return tuple(sum(v[k] for v in vertices) / len(vertices) for k in range(3))
-
-        parsed = {i: self._TRACK_ARTICLE_NAME_REGEX.match(names[i]) for i in articles}
-        # the race route and the other roads, from the road spline
-        spline_parts = {
-            x['data']['identifier']: x['data']['data']
-            for x in data['common_parts']
-            if isinstance(x['data'], dict) and x['data'].get('identifier') in ('DmiS', 'TmiS')
-        }
-        roads = nfs5_track_roads(spline_parts.get('DmiS') or [], spline_parts.get('TmiS') or [])
-        # the road pieces (section, number): several articles of the same road piece are merged into one chunk
-        pieces = defaultdict(list)
-        for i, m in parsed.items():
-            if m and m.group(1) == 'RD':
-                pieces[(m.group(3), int(m.group(2)))].extend(articles[i])
-        piece_centers = {key: center(meshes) for key, meshes in pieces.items()}
-        chunk_pieces = nfs5_chunk_road_pieces(
-            piece_centers, [(p['position']['x'], p['position']['z']) for p in roads['route']], roads['closed']
+        "terrain_chunk_<i>_<j>_lod<level>_<texture>") are exported. With the track's file (`file_id`) the game's
+        collision world goes along (`_serialize_track_collision`). The instance bundle's template articles
+        (`track_templates`: drawn by the game only as scene instances or knocked objects' pieces, never where their
+        `rt` puts them) are left out of the chunks: each is a `template_<tag>` scene of its own, pivoted at its `rt`
+        position, listed in `track_layout.json` `templates` (`name`, `tag`, `article`, the `rt` `position` and `rows`
+        in CRP coordinates; the same as `template` in the scene's `.meta`). The race's scene objects (the
+        GEOM_ELEMENTs of the track's scene files, `Nfs5CollisionWorld.scene_instances`: the finish banners `FNSH` in
+        the game's tracks) are `track_layout.json` `scene_objects`: per race direction (`forward`, `backward`) a list
+        of `template` (the template scene's name, null when it has no exported mesh), `article`, `tag`, `position` and
+        `rows` (CRP coordinates, the scale in the rows): the game draws the template's vertices as stored through
+        them, v' = v `rows` + `position` (the exported template scene has its own `rt` applied: undo its `rows`
+        first)"""
+        layout = nfs5_track_chunks(data)
+        scenes, chunk_articles = self._track_chunk_scenes(
+            data, block, material_texture, layout, range(len(layout.positions)), file_id
         )
-        chunk_positions = [piece_centers[key] for key in chunk_pieces]
-        if not chunk_positions:
-            chunk_positions = [center([sm for meshes in articles.values() for sm in meshes])] if articles else []
-        chunk_of_piece = {key: k for k, key in enumerate(chunk_pieces)}
-        section_numbers = defaultdict(list)
-        for section, number in sorted(pieces):
-            section_numbers[section].append(number)
-        chunks = [[] for _ in chunk_positions]
-        for i, meshes in articles.items():
-            m = parsed[i]
-            chunk_index = None
-            if m and m.group(3) in section_numbers:
-                # with the road piece of its section it is numbered in, when that one is a chunk
-                numbers = section_numbers[m.group(3)]
-                number = numbers[max(bisect.bisect_right(numbers, int(m.group(2))) - 1, 0)]
-                chunk_index = chunk_of_piece.get((m.group(3), number))
-            if chunk_index is None:
-                c = center(meshes)
-                chunk_index = min(range(len(chunk_positions)), key=lambda k: math.dist(chunk_positions[k], c))
-            chunks[chunk_index].extend(meshes)
-
-        def heading(k):
-            if len(chunk_positions) < 2:
-                return 0
-            a, b = (
-                (chunk_positions[k], chunk_positions[k + 1]) if k < len(chunk_positions) - 1 else chunk_positions[-2:]
-            )
-            return math.atan2(b[0] - a[0], b[2] - a[2])
-
-        steps = [math.dist(chunk_positions[k], chunk_positions[k + 1]) for k in range(len(chunk_positions) - 1)]
-        is_closed = bool(steps) and math.dist(chunk_positions[0], chunk_positions[-1]) < 2 * max(steps)
-
-        worlds = self._track_collision_worlds(file_id) if chunk_positions else {}
-        scenes = []
-        # per chunk: mesh name -> the article it came from
-        chunk_articles = []
-        for k, meshes in enumerate(chunks):
-            position = chunk_positions[k]
-            mesh_article_names = {}
-            for j, sub_mesh in enumerate(meshes):
-                sub_mesh.change_axes(new_y='z', new_z='y')
-                sub_mesh.pivot_offset = (position[0], position[2], position[1])
-                lod = f'lod{mesh_lods[id(sub_mesh)]}_' if all_lods else ''
-                sub_mesh.name = f'terrain_chunk_{k}_{j}_{lod}{sub_mesh.texture_id}'
-                article_index = mesh_articles[id(sub_mesh)]
-                mesh_article_names[sub_mesh.name] = {'article': article_index, 'name': names[article_index]}
-            chunk_articles.append(mesh_article_names)
-            scenes.append(terrain_chunk_scene(f'terrain_chunk_{k}', meshes, mtl_name=None, skip_mtl_export=False))
-        exported_templates = {i: templates[i] for i in sorted(template_meshes)}
+        all_lods = self.settings.maps__save_all_lods
+        template_meshes = defaultdict(list)
+        for article_index, _, part_info, sub_mesh, _ in self._build_article_meshes(
+            data, block, material_texture, articles=set(layout.templates)
+        ):
+            if part_info['animation_index'] == 0 and part_info['damage'] == 0 and (part_info['lod'] == 0 or all_lods):
+                template_meshes[article_index].append((part_info['lod'], sub_mesh))
+        exported_templates = {i: layout.templates[i] for i in sorted(template_meshes)}
         for i, template in exported_templates.items():
-            meshes = template_meshes[i]
             pivot = template['position']
-            for j, sub_mesh in enumerate(meshes):
+            meshes = []
+            for j, (lod, sub_mesh) in enumerate(template_meshes[i]):
                 sub_mesh.change_axes(new_y='z', new_z='y')
                 sub_mesh.pivot_offset = (pivot[0], pivot[2], pivot[1])
-                lod = f'lod{mesh_lods[id(sub_mesh)]}_' if all_lods else ''
-                sub_mesh.name = f'{template["name"]}_{j}_{lod}{sub_mesh.texture_id}'
+                sub_mesh.name = f'{template["name"]}_{j}_' + (f'lod{lod}_' if all_lods else '') + sub_mesh.texture_id
+                meshes.append(sub_mesh)
             scenes.append(
                 terrain_chunk_scene(
                     template['name'],
@@ -2193,42 +2209,265 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 )
             )
         exported = export_scenes(scenes, path, self.settings)
-        for k, mesh_article_names in enumerate(chunk_articles):
+        exported += self._write_chunk_articles(path, chunk_articles)
+        worlds = self._track_collision_worlds(file_id) if layout.positions else {}
+        scene_objects = {
+            direction: [
+                {
+                    'template': exported_templates[article]['name'] if article in exported_templates else None,
+                    'article': article,
+                    'tag': struct.pack('<i', tag).rstrip(b'\x00').decode('latin-1'),
+                    'position': [float(x) for x in position],
+                    'rows': [float(x) for x in rows],
+                }
+                for article, tag, rows, position in world.scene_instances
+            ]
+            for direction, world in worlds.items()
+        }
+        layout_path = self._write_track_layout(
+            path, layout, templates=list(exported_templates.values()), scene_objects=scene_objects
+        )
+        return (
+            exported
+            + [layout_path]
+            + self._write_track_ai_lines(path, data, layout, file_id)
+            + self._serialize_track_collision(worlds, path, layout.positions)
+        )
+
+    def serialize_chunks(self, data: dict, path: str, id=None, block=None, chunks: List[int] = ()) -> Dict:
+        """The GUI track editor's export of a track CRP (serializers/common/chunk_export.py): per chunk of
+        `nfs5_track_chunks` "terrain_chunk_<i>.obj" (every level of detail, its lights and sound sources as dummies of
+        its "_extra.json", "terrain_chunk_<i>.articles.json"), written for the requested chunks when out of date (a
+        chunk's fingerprint: its position, the data of its articles and sound sources, the materials); `files`:
+        "track_layout.json" (`_write_track_layout`, without the templates and scene objects), "ai_line.json" /
+        "ai_line_reverse.json" (`_write_track_ai_lines`), written on every call. Returns {'chunk_count', 'chunks': {i:
+        {'fingerprint', 'files', 'position'}}, 'files'}, positions in export axes"""
+        import config
+        from serializers.common.chunk_export import export_chunks, fingerprint
+
+        # the viewer's settings (the class's are shared): OBJ only, every level of detail
+        self.settings = config.conversion_config(
+            {
+                'geometry__save_obj': True,
+                'geometry__save_blend': False,
+                'geometry__export_to_gg_web_engine': False,
+                'maps__save_as_chunked': True,
+                'maps__save_all_lods': True,
+            }
+        )
+        materials = self._materials(data, block)
+        material_texture = self._chunk_material_texture(materials)
+        layout = nfs5_track_chunks(data)
+        members = [[] for _ in layout.positions]
+        for i, k in enumerate(layout.article_chunks):
+            if k is not None:
+                members[k].append(i)
+        sounds = [[] for _ in layout.positions]
+        for element in self._track_audio_elements(id) if layout.positions else []:
+            sounds[layout.nearest(element['position']['x'], element['position']['z'])].append(element)
+        common = fingerprint(self.TRACK_CHUNK_EXPORT_VERSION, {str(k): v for k, v in materials.items()})
+        fingerprints = [
+            fingerprint(common, layout.positions[k], members[k], [data['articles'][i] for i in members[k]], sounds[k])
+            for k in range(len(layout.positions))
+        ]
+
+        def write_chunks(indices: List[int]) -> Dict[int, List[str]]:
+            scenes, chunk_articles = self._track_chunk_scenes(data, block, material_texture, layout, indices, id)
+            return {
+                k: export_scenes([scene], path, self.settings)
+                + self._write_chunk_articles(path, {k: chunk_articles[k]})
+                for k, scene in zip(indices, scenes)
+            }
+
+        states = export_chunks(path, fingerprints, chunks, write_chunks)
+        os.makedirs(path, exist_ok=True)
+        files = [self._write_track_layout(path, layout)] + self._write_track_ai_lines(path, data, layout, id)
+        return {
+            'chunk_count': len(layout.positions),
+            'chunks': {
+                i: {**state, 'position': [layout.positions[i][0], layout.positions[i][2], layout.positions[i][1]]}
+                for i, state in states.items()
+            },
+            'files': files,
+        }
+
+    def _track_chunk_scenes(
+        self, data, block, material_texture, layout, indices, file_id
+    ) -> Tuple[List[Scene], Dict[int, dict]]:
+        """The scenes `terrain_chunk_<k>` of the chunks `indices` of `layout` (`nfs5_track_chunks`): the meshes of
+        their articles (not animated, not damaged, of LOD 0 or every LOD with maps__save_all_lods: "terrain_chunk_<k>_
+        <j>[_lod<level>]_<texture>"), pivoted at the chunk's position, and their dummies (`_track_chunk_dummies`). Also
+        per chunk its mesh names -> {'article', 'name'} (`_write_chunk_articles`)"""
+        all_lods = self.settings.maps__save_all_lods
+        wanted = set(indices)
+        meshes = {k: [] for k in indices}
+        names = {k: {} for k in indices}
+        articles = {i for i, k in enumerate(layout.article_chunks) if k in wanted}
+        for article_index, name, part_info, sub_mesh, _ in self._build_article_meshes(
+            data, block, material_texture, articles=articles
+        ):
+            if part_info['animation_index'] != 0 or part_info['damage'] != 0:
+                continue
+            if part_info['lod'] != 0 and not all_lods:
+                continue
+            k = layout.article_chunks[article_index]
+            position = layout.positions[k]
+            sub_mesh.change_axes(new_y='z', new_z='y')
+            sub_mesh.pivot_offset = (position[0], position[2], position[1])
+            lod = f'lod{part_info["lod"]}_' if all_lods else ''
+            sub_mesh.name = f'terrain_chunk_{k}_{len(meshes[k])}_{lod}{sub_mesh.texture_id}'
+            meshes[k].append(sub_mesh)
+            names[k][sub_mesh.name] = {'article': article_index, 'name': name}
+        dummies = self._track_chunk_dummies(data, layout, wanted, file_id)
+        scenes = [
+            terrain_chunk_scene(
+                f'terrain_chunk_{k}', meshes[k], mtl_name=None, skip_mtl_export=False, dummies=dummies.get(k, [])
+            )
+            for k in indices
+        ]
+        return scenes, names
+
+    def _track_chunk_dummies(self, data, layout, wanted: set, file_id) -> Dict[int, List[dict]]:
+        """The dummies of the chunks `wanted`, export axes relative to the chunk's position: its lights (`nfs5_track_lights`:
+        `type` "light", `flare` the tag of the flare of `GameData/Render/flare.dat` the game draws it with
+        (`nfs5_light_flare`), `article`, `light_ref` its handle of the track editor's "Lights") and the sound sources
+        of the track's audio scene nearest to it (`NFS5_TRACK_AUDIO_SCENE`: `type` "sound", the values of its
+        `AUDIO_ELEMENT` of `_SOUND_DUMMY_KEYS`, `sound_ref` its handle of "Sounds")"""
+        from resources.eac.maps.nfs5_spatial import nfs5_light_flare, nfs5_track_lights
+
+        dummies = defaultdict(list)
+
+        def relative(k, p):
+            pivot = layout.positions[k]
+            return [p[0] - pivot[0], p[2] - pivot[2], p[1] - pivot[1]]
+
+        for i, j, n in nfs5_track_lights(data):
+            k = layout.article_chunks[i]
+            if k not in wanted:
+                continue
+            effect = data['articles'][i]['parts'][j]['data']['data']
+            position = nfs5_transform_point(
+                nfs5_article_transform(data['articles'][i])[1], _point_list(effect['position'])
+            )
+            dummies[k].append(
+                {
+                    'name': f'light_{i}_{n}',
+                    'position': relative(k, position),
+                    'properties': {
+                        'type': 'light',
+                        'flare': nfs5_light_flare(effect),
+                        'article': i,
+                        'light_ref': f'{i}/{n}',
+                    },
+                }
+            )
+        for n, element in enumerate(self._track_audio_elements(file_id) if layout.positions else []):
+            position = _point_list(element['position'])
+            k = layout.nearest(position[0], position[2])
+            if k in wanted:
+                dummies[k].append(
+                    {
+                        'name': f'sound_{n}',
+                        'position': relative(k, position),
+                        'properties': {
+                            'type': 'sound',
+                            'sound_ref': str(n),
+                            **{key: element[key] for key in self._SOUND_DUMMY_KEYS},
+                        },
+                    }
+                )
+        return dummies
+
+    @staticmethod
+    def _track_audio_elements(file_id) -> List[dict]:
+        """The sound sources of the track's audio scene (`NFS5_TRACK_AUDIO_SCENE`, `Nfs5TrackScene`), none without it"""
+        from library import require_resource
+
+        scene_path = NFS5_TRACK_AUDIO_SCENE.path(file_id) if file_id else None
+        if not scene_path:
+            return []
+        try:
+            (_, _, scene), _ = require_resource(path_to_name(scene_path))
+        except Exception:
+            traceback.print_exc()
+            return []
+        return scene.get('audio_elements', []) if isinstance(scene, dict) else []
+
+    @staticmethod
+    def _write_chunk_articles(path: str, chunk_articles: Dict[int, dict]) -> List[str]:
+        """Next to each chunk's files, `terrain_chunk_<i>.articles.json` (`format_version` 1, `meshes`: mesh name ->
+        `article` index and `name`) names the CRP article of every mesh: nfs-web tells a track's closures, barriers
+        and signs (`GUARDRAIL1B03`, `SAWHORSE_RIGID14`, `R_ARROW38`...) from the rest by it"""
+        import json
+
+        files = []
+        for k, meshes in sorted(chunk_articles.items()):
             articles_path = path_join(path, f'terrain_chunk_{k}.articles.json')
             with open(articles_path, 'w') as f:
-                json.dump({'format_version': 1, 'meshes': mesh_article_names}, f)
-            exported.append(articles_path)
+                json.dump({'format_version': 1, 'meshes': meshes}, f)
+            files.append(articles_path)
+        return files
+
+    @staticmethod
+    def _write_track_layout(path: str, layout, **extra) -> str:
+        """`track_layout.json` of the chunks of `layout` (`nfs5_track_chunks`), CRP coordinates (Y up): `chunks` (their
+        `position` and `orientation`: the road's heading to the next chunk), `route` (the race route's slices,
+        `nfs5_track_roads`: `position`, `orientation`, `slice`, its `chunk`), `closed`, `roads` (every other section
+        between its junction centres), `sections` ([first slice, last slice] of the spline's sections),
+        `article_chunks` (the chunk of every article, null for a template), and the keys of `extra`"""
+        import json
+
         layout_path = path_join(path, 'track_layout.json')
         with open(layout_path, 'w') as f:
             json.dump(
                 {
-                    'closed': roads['closed'] if roads['route'] else is_closed,
+                    'closed': layout.closed,
                     'chunks': [
-                        {'position': {'x': p[0], 'y': p[1], 'z': p[2]}, 'orientation': heading(k)}
-                        for k, p in enumerate(chunk_positions)
+                        {'position': {'x': p[0], 'y': p[1], 'z': p[2]}, 'orientation': o}
+                        for p, o in zip(layout.positions, layout.orientations)
                     ],
-                    'route': roads['route'],
-                    'roads': roads['roads'],
-                    'templates': list(exported_templates.values()),
-                    'scene_objects': {
-                        direction: [
-                            {
-                                'template': exported_templates[article]['name']
-                                if article in exported_templates
-                                else None,
-                                'article': article,
-                                'tag': struct.pack('<i', tag).rstrip(b'\x00').decode('latin-1'),
-                                'position': [float(x) for x in position],
-                                'rows': [float(x) for x in rows],
-                            }
-                            for article, tag, rows, position in world.scene_instances
-                        ]
-                        for direction, world in worlds.items()
-                    },
+                    'route': layout.route,
+                    'roads': layout.roads,
+                    'sections': layout.sections,
+                    'article_chunks': layout.article_chunks,
+                    **extra,
                 },
                 f,
             )
-        return exported + [layout_path] + self._serialize_track_collision(worlds, path, chunk_positions)
+        return layout_path
+
+    @staticmethod
+    def _write_track_ai_lines(path: str, data, layout, file_id) -> List[str]:
+        """`ai_line.json` / `ai_line_reverse.json`: the racing lines of `NFS5_TRACK_RACING_LINE` /
+        `NFS5_TRACK_RACING_LINE_REVERSE` (`Nfs5AiRacingLine`) along the sections of the road spline, `lines`: [{`points`,
+        `closed`}], a point per slice at the slice's height, CRP coordinates (Y up); no lines without the file"""
+        import json
+        from library import require_resource
+
+        _, slices, _ = nfs5_track_spline(data)
+        files = []
+        for name, linked in (('ai_line', NFS5_TRACK_RACING_LINE), ('ai_line_reverse', NFS5_TRACK_RACING_LINE_REVERSE)):
+            line_path = linked.path(file_id) if file_id else None
+            points = []
+            if line_path:
+                try:
+                    (_, _, line), _ = require_resource(path_to_name(line_path))
+                    points = line['points']
+                except Exception:
+                    traceback.print_exc()
+            lines = []
+            for first, last in layout.sections if points else []:
+                run = [
+                    {'x': points[s]['x'], 'y': slices[s]['position']['y'], 'z': points[s]['z']}
+                    for s in range(first, min(last + 1, len(points), len(slices)))
+                ]
+                if len(run) > 1:
+                    lines.append({'points': run, 'closed': layout.closed and len(layout.sections) == 1})
+            files.append(path_join(path, f'{name}.json'))
+            os.makedirs(path, exist_ok=True)
+            with open(files[-1], 'w') as f:
+                json.dump({'lines': lines}, f)
+        return files
 
     @staticmethod
     def _track_collision_worlds(file_id) -> dict:
@@ -2293,79 +2532,6 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 json.dump(content, f, separators=(',', ':'))
             files.append(file_path)
         return files
-
-
-# How far from the race route (m, in x / z) the centre of a road piece of it may lie: the pieces of the route are
-# within 15 m of a slice on every track of the game, the nearest pieces of the roads leaving it 18 m and more away
-NFS5_ROUTE_PIECE_REACH = 16.0
-
-
-def nfs5_chunk_road_pieces(piece_centers: Dict[tuple, tuple], route: List[tuple], closed: bool) -> List[tuple]:
-    """The road pieces of an NFS5 track that make its terrain chunks, in chunk order. `piece_centers`: the centre (x,
-    y, z) of every road piece (section, number) of the track (articles named `RD<number> (<section> ...)`: 8 slices,
-    48 m of a road each); `route`: x, z of the slices of the race route in driving order (`nfs5_track_roads`). The
-    chunks are the pieces of the route (within `NFS5_ROUTE_PIECE_REACH` of a slice), in the order of their slices: a
-    race drives through sections of several numbers (11 on Autobahn, the Monte Carlo circuits partly against the
-    piece numbers). A circuit (`closed`) starts with the first piece of the section with the most pieces on it.
-    Without a route, or with no piece on it: the pieces of the section with the most pieces, by number"""
-    import numpy as np
-
-    def largest_section(keys):
-        counts = defaultdict(int)
-        for section, _ in keys:
-            counts[section] += 1
-        return max(counts, key=lambda section: (counts[section], section))
-
-    keys = sorted(piece_centers)
-    if not keys:
-        return []
-    on_route = []
-    if route:
-        slices = np.array(route, dtype=np.float64)
-        for key in keys:
-            distances = np.hypot(slices[:, 0] - piece_centers[key][0], slices[:, 1] - piece_centers[key][2])
-            nearest = int(distances.argmin())
-            if distances[nearest] <= NFS5_ROUTE_PIECE_REACH:
-                on_route.append((nearest, key))
-    if not on_route:
-        section = largest_section(keys)
-        return [key for key in keys if key[0] == section]
-    pieces = [key for _, key in sorted(on_route)]
-    if closed:
-        section = largest_section(pieces)
-        start = pieces.index(min(key for key in pieces if key[0] == section))
-        pieces = pieces[start:] + pieces[:start]
-    return pieces
-
-
-def track_templates(data: dict) -> Dict[int, dict]:
-    """The template articles of an NFS5 track CRP by article index: Base flags 0x8000 on an article with a `rt` part 0
-    (level of detail, animation index and damage 0: the part id 0x74720000 the game looks up; Porsche.exe 0x4781a0: the instance bundle's templates, drawn only as scene instances or as pieces of a knocked
-    object, e.g. the exploding crate's planks BX01..BX15). Each: `name` (`template_<tag>`, `_a<index>` added for a tag
-    that repeats), `tag`, `article`, `position` (the `rt` translation) and `rows` (its 3x3 part, rows: v' = v M) in CRP
-    coordinates (Y up)"""
-    found = {}
-    for i, article in enumerate(data['articles']):
-        parts = [x['data'] for x in article['parts'] if isinstance(x['data'], dict)]
-        base = next((p['data'] for p in parts if p.get('identifier') == 'esaB'), None)
-        rt = next((p['data'] for p in parts if p.get('identifier') == 'rt' and not any(p['part_info'].values())), None)
-        if not base or not (base['flags'] & 0x8000) or rt is None:
-            continue
-        tag = base['tag']
-        tag = (tag.decode('latin-1') if isinstance(tag, bytes) else str(tag)).rstrip('\x00')
-        found[i] = {
-            'tag': tag,
-            'article': i,
-            'position': [rt[12], rt[13], rt[14]],
-            'rows': [rt[0], rt[1], rt[2], rt[4], rt[5], rt[6], rt[8], rt[9], rt[10]],
-        }
-    tag_counts = defaultdict(int)
-    for t in found.values():
-        tag_counts[t['tag']] += 1
-    for t in found.values():
-        safe = re.sub(r'[^0-9A-Za-z-]', '-', t['tag']) or 'none'
-        t['name'] = f'template_{safe}' + (f'_a{t["article"]}' if tag_counts[t['tag']] > 1 else '')
-    return found
 
 
 def nfsu_car_texture_files(geometry_path: str) -> List[List[str]]:
@@ -3329,6 +3495,31 @@ class FceArtTexturesSerializer(BaseFileSerializer):
     def __init__(self):
         super().__init__(is_dir=True)
 
+    @staticmethod
+    def _materials(data, block) -> Dict[int, dict]:
+        """The materials (`tm` common parts) by index"""
+        misc_choice = block.field_blocks_map['common_parts'].child
+        material_choice_index = misc_choice.get_choice_index_by_class_name('MaterialPart')
+        return {
+            x['data']['idx']: x['data']['data']
+            for x in data['common_parts']
+            if x['choice_index'] == material_choice_index
+        }
+
+    @staticmethod
+    def _chunk_material_texture(materials: Dict[int, dict]):
+        """The texture of a material in the chunked track export: the FSH alias of the track's texture file (the track
+        viewer exports the file and loads `<alias>.png`), no "_" in it: the viewer takes the material from the last
+        "_"-separated part of a mesh name"""
+
+        def material_texture(material_index):
+            material = materials.get(material_index)
+            if not material:
+                return None
+            return re.sub(r'[^0-9A-Za-z-]', '-', _crp_texture_tag(material['tex_page_index']).strip()) or None
+
+        return material_texture
+
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path)
         output = []
@@ -3504,6 +3695,31 @@ class Fce3GeometrySerializer(BaseFileSerializer):
                     item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data')
                 )
                 ImageSerializer.save_png(image, path_join(path, f'assets/{child["alias"]}.png'))
+
+    @staticmethod
+    def _materials(data, block) -> Dict[int, dict]:
+        """The materials (`tm` common parts) by index"""
+        misc_choice = block.field_blocks_map['common_parts'].child
+        material_choice_index = misc_choice.get_choice_index_by_class_name('MaterialPart')
+        return {
+            x['data']['idx']: x['data']['data']
+            for x in data['common_parts']
+            if x['choice_index'] == material_choice_index
+        }
+
+    @staticmethod
+    def _chunk_material_texture(materials: Dict[int, dict]):
+        """The texture of a material in the chunked track export: the FSH alias of the track's texture file (the track
+        viewer exports the file and loads `<alias>.png`), no "_" in it: the viewer takes the material from the last
+        "_"-separated part of a mesh name"""
+
+        def material_texture(material_index):
+            material = materials.get(material_index)
+            if not material:
+                return None
+            return re.sub(r'[^0-9A-Za-z-]', '-', _crp_texture_tag(material['tex_page_index']).strip()) or None
+
+        return material_texture
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path)

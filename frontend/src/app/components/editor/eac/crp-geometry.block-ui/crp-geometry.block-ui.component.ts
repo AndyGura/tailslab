@@ -80,6 +80,9 @@ const REFLECTIONS_RACE = "Game's (race: SPC1..3)";
 const REFLECTIONS_FRONT_END = "Game's (front end: FEDU, FE, FESH)";
 const REFLECTIONS_SKY = 'Sky (dimmed to the game)';
 
+// the edit kinds of a CRP model (`CrpMeshSpatialEditable`); the others are a track's (`Nfs5TrackSpatialEditable`)
+const MODEL_EDIT_KINDS = ['vertex', 'polygon', 'dummy'];
+
 // a model of the front end's 3D rooms (`FEData/Models/*.crp`: dealerships, factory, garage, victory room, track), as
 // the export tells them (`is_nfs5_front_end_model`)
 const isFrontEndModelPath = (path: string): boolean => /(^|[\\/])fedata[\\/]models[\\/][^\\/]*$/i.test(path);
@@ -106,8 +109,10 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
   );
 
   isTrack = false;
-  // the schema the track viewer gets: without the model's edit kinds (its vertices and triangles are no track handles)
+  // the schemas the track viewer and the model editor get, each with its edit kinds: a track's (props, terrain, road,
+  // lights, sounds, AI lines) and a model's (vertices, polygons, dummies)
   trackSchema: BlockSchema | undefined;
+  modelSchema: BlockSchema | undefined;
 
   customControls: EditorControlGroup[] = [];
   customControlTabs: EditorControlTabs | null = null;
@@ -129,9 +134,16 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes.hasOwnProperty('resourceSchema')) {
-      this.trackSchema = this.resourceSchema
-        ? ({ ...this.resourceSchema, spatial_edit: undefined } as BlockSchema)
-        : undefined;
+      const kinds: any[] = this.resourceSchema?.['spatial_edit'] || [];
+      const withKinds = (track: boolean) =>
+        this.resourceSchema
+          ? ({
+              ...this.resourceSchema,
+              spatial_edit: kinds.filter(k => MODEL_EDIT_KINDS.includes(k.kind) !== track),
+            } as BlockSchema)
+          : undefined;
+      this.trackSchema = withKinds(true);
+      this.modelSchema = withKinds(false);
     }
     if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
       this.isTrack = this.resourceData?.resource_id === 'karT';

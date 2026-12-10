@@ -314,7 +314,7 @@ class Fce4Geometry(FceMeshSpatialEditable, DeclarativeCompoundBlock):
                 'red, "B": blue, "O": orange, "Y": yellow; others white), 3rd: not "N" for a reflection on a wet road '
                 '(Car_DamageVisual breaks the lights but sirens whatever it is), 4th (name[3]) is the blink pattern '
                 '("O": shining in the first half of each period, "E": in the second, "N" or no letter: always), 5th '
-                '(name[4]) a digit k: the glow\'s size x k / 5 (5 when not a digit), 6th (name[5]) a digit '
+                "(name[4]) a digit k: the glow's size x k / 5 (5 when not a digit), 6th (name[5]) a digit "
                 'd: the blink period, 2^d sim ticks (5 when not a digit: 32 ticks, half a second), 7th (name[6]) a '
                 'digit: the phase, x 3 ticks (0 when not a digit). The light shines while (tick + 3 x phase) % '
                 'period / period <= 0.5 for "O", above it for "E". nfs4.exe 0x44e620 blinks the head lights of police '

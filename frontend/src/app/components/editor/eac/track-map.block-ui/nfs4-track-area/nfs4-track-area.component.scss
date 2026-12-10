@@ -62,37 +62,3 @@
     }
   }
 }
-
-// the lanes 0..13 across the road, open ones lit; a gap at the centre (between lanes 6 and 7)
-.laneStrip {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  column-gap: 1px;
-
-  .lane {
-    flex: 1;
-    min-width: 0;
-    padding: 2px 0;
-    border: none;
-    border-radius: 2px;
-    background-color: editor-3d.$field-background;
-    color: editor-3d.$text-dim;
-    font: inherit;
-    font-size: 10px;
-    cursor: pointer;
-
-    &.open {
-      background-color: editor-3d.$accent;
-      color: editor-3d.$text;
-    }
-
-    &.centre {
-      margin-left: 4px;
-    }
-
-    &:disabled {
-      cursor: default;
-    }
-  }
-}

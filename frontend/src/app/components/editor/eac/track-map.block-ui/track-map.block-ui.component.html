@@ -65,8 +65,8 @@
         (splinePick)="selectArea($event, true)"></app-minimap>
       @if (splinePoints.length) {
         <div class="areaNav">
-          @if (adapter?.pointsPerChunk; as perChunk) {
-            <button class="iconButton" (click)="stepArea(-perChunk)" matTooltip="Previous chunk (Shift+[)">
+          @if (hasChunks) {
+            <button class="iconButton" (click)="stepChunk(-1)" matTooltip="Previous chunk (Shift+[)">
               <mat-icon>keyboard_double_arrow_left</mat-icon>
             </button>
           }
@@ -85,15 +85,15 @@
           <button class="iconButton" (click)="stepArea(1)" matTooltip="Next road point (])">
             <mat-icon>chevron_right</mat-icon>
           </button>
-          @if (adapter?.pointsPerChunk; as perChunk) {
-            <button class="iconButton" (click)="stepArea(perChunk)" matTooltip="Next chunk (Shift+])">
+          @if (hasChunks) {
+            <button class="iconButton" (click)="stepChunk(1)" matTooltip="Next chunk (Shift+])">
               <mat-icon>keyboard_double_arrow_right</mat-icon>
             </button>
           }
         </div>
       }
       <div class="info">
-        @if (adapter?.pointsPerChunk; as perChunk) {
+        @if (hasChunks) {
           <span>Chunk {{ areaChunk }} of {{ chunkCount }}</span>
         }
         @if (!minimapPointsOnly && trackLength) {

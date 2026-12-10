@@ -15,7 +15,9 @@ import { ChangesService } from '../../../../../services/changes.service';
 import { MainService } from '../../../../../services/main.service';
 import { joinId } from '../../../../../utils/join-id';
 import { BlockData, BlockSchema } from '../../../types';
-import { NFS4_HEIGHTS_FILE, Nfs4LinkedData, nfs4LinkedData } from '../nfs4-linked';
+import { NFS4_HEIGHTS_FILE } from '../nfs4-linked';
+import { TrackLinkedData, trackLinkedData } from '../track-linked-data';
+import { TrackLaneStripComponent } from '../track-lane-strip/track-lane-strip.component';
 
 // Slices per block (`NFS4_SLICES_PER_BLOCK` of nfs4-track.ts, which shows this component: not imported from there)
 const SLICES_PER_BLOCK = 8;
@@ -41,7 +43,7 @@ function laneBit(lane: number): number {
   templateUrl: './nfs4-track-area.component.html',
   styleUrls: ['./nfs4-track-area.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatTooltip],
+  imports: [MatTooltip, TrackLaneStripComponent],
 })
 export class Nfs4TrackAreaComponent implements OnChanges, OnDestroy {
   @Input() resourceId?: string;
@@ -55,7 +57,7 @@ export class Nfs4TrackAreaComponent implements OnChanges, OnDestroy {
 
   readonly lanes = LANES;
   // heights.sim, null while loading or without one
-  heights: Nfs4LinkedData | null = null;
+  heights: TrackLinkedData | null = null;
 
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly changes = inject(ChangesService);
@@ -90,7 +92,7 @@ export class Nfs4TrackAreaComponent implements OnChanges, OnDestroy {
     const token = ++this.heightsToken;
     try {
       const heights = this.resourceId
-        ? await nfs4LinkedData(this.main, this.resourceId, this.linkedFiles, NFS4_HEIGHTS_FILE)
+        ? await trackLinkedData(this.main, this.resourceId, this.linkedFiles, NFS4_HEIGHTS_FILE)
         : null;
       if (token === this.heightsToken) {
         this.heights = heights;
@@ -191,9 +193,10 @@ export class Nfs4TrackAreaComponent implements OnChanges, OnDestroy {
     return Math.round((value ?? 0) * 10 ** decimals) / 10 ** decimals;
   }
 
-  isLaneOpen(lane: number): boolean {
-    return !!((this.slice?.['lane_open_bits'] ?? 0) & laneBit(lane));
-  }
+  readonly isLaneOpen = (lane: number): boolean => !!((this.slice?.['lane_open_bits'] ?? 0) & laneBit(lane));
+
+  readonly laneTitle = (lane: number): string =>
+    `Lane ${lane}` + (lane === 6 || lane === 7 ? ' (next to the centre)' : '');
 
   toggleLane(lane: number) {
     const bits = this.slice?.['lane_open_bits'] ?? 0;

@@ -76,26 +76,13 @@
       }
       <div class="row">
         <span class="key" [matTooltip]="description('vroad', 'lane_open_bits')">Open lanes</span>
-        <div class="laneStrip">
-          @for (lane of lanes; track lane) {
-            <button
-              class="lane"
-              type="button"
-              [class.open]="isLaneOpen(lane)"
-              [class.centre]="lane === 7"
-              [disabled]="disabled"
-              (click)="toggleLane(lane)"
-              [matTooltip]="
-                'Lane ' +
-                lane +
-                (lane === 6 || lane === 7 ? ' (next to the centre)' : '') +
-                ': ' +
-                (isLaneOpen(lane) ? 'open' : 'closed')
-              ">
-              {{ lane }}
-            </button>
-          }
-        </div>
+        <app-track-lane-strip
+          [lanes]="lanes"
+          [centre]="7"
+          [isOpen]="isLaneOpen"
+          [title]="laneTitle"
+          [disabled]="disabled"
+          (toggle)="toggleLane($event)"></app-track-lane-strip>
       </div>
       <div class="row">
         <span class="key" [matTooltip]="description('vroad', 'unk1')">Unknown</span>

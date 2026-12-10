@@ -5,6 +5,7 @@ import {
   MapGraph,
   MapGraph3dEntity,
   MapGraphNodeType,
+  Pnt3,
   Point3,
 } from '@gg-web-engine/core';
 import { BehaviorSubject, distinctUntilChanged, Observable, Subject, takeUntil } from 'rxjs';
@@ -131,7 +132,15 @@ interface BuiltChunk {
   terrain: Object3D;
   lodMeshes: Mesh[];
   props: TrackProp[];
+  dummies: GgDummy[];
   version: string;
+}
+
+// A dummy of a loaded chunk (`TrackMapEntity.loadedDummies`): its chunk, the dummy, its position in the world
+export interface TrackChunkDummy {
+  node: MapGraphNodeType;
+  dummy: GgDummy;
+  position: Point3;
 }
 
 /**
@@ -155,6 +164,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
   private readonly lodMeshes = new Map<MapGraphNodeType, Mesh[]>();
   private readonly terrains = new Map<MapGraphNodeType, Object3D>();
   private readonly props = new Map<MapGraphNodeType, TrackProp[]>();
+  private readonly dummies = new Map<MapGraphNodeType, GgDummy[]>();
   private readonly versions = new Map<MapGraphNodeType, string>();
   private readonly reloads = new Map<MapGraphNodeType, number>();
   // Chunks whose files could not be loaded (or written: TailsLab's partial export), loaded again by `retryFailedChunks`
@@ -348,6 +358,20 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     return this.terrains.get(node) || null;
   }
 
+  // The dummies of the loaded chunks (of a `type`: the lights, sound sources... a game's controller handles), placed in
+  // the world
+  loadedDummies(type?: string): TrackChunkDummy[] {
+    const found: TrackChunkDummy[] = [];
+    for (const [node, dummies] of this.dummies) {
+      for (const dummy of dummies) {
+        if (type === undefined || dummy.type === type) {
+          found.push({ node, dummy, position: Pnt3.add(node.position, dummy.position) });
+        }
+      }
+    }
+    return found;
+  }
+
   // Loaded props whose dummy has these property values
   findProps(match: { [key: string]: any }): TrackProp[] {
     const found: TrackProp[] = [];
@@ -383,6 +407,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
       terrain: object,
       lodMeshes,
       props,
+      dummies: chunk.dummies,
       version: chunk.version,
     };
   }
@@ -399,6 +424,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     this.lodMeshes.set(node, built.lodMeshes);
     this.terrains.set(node, built.terrain);
     this.props.set(node, built.props);
+    this.dummies.set(node, built.dummies);
     this.versions.set(node, built.version);
     for (const prop of built.props) {
       if (prop.isUnknown) {
@@ -459,6 +485,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     this.lodMeshes.delete(node);
     this.terrains.delete(node);
     this.props.delete(node);
+    this.dummies.delete(node);
     this.versions.delete(node);
     for (const c of this.loaded.get(node) || []) {
       this.unknownEntities.delete(c as TrackEntity);

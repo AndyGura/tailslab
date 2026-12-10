@@ -405,6 +405,11 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
 
             if is_nfs5_wall_edges_size(length):
                 return Nfs5WallEdges
+        elif length is not None and file_path.lower().endswith('.scn'):
+            # NFS5 track scenes GameData/Track/<track>*.scn (text)
+            from resources.eac.maps.nfs5 import Nfs5TrackScene
+
+            return Nfs5TrackScene
         elif file_path.upper().endswith('.RPL'):
             from resources.eac.replays import TnfsReplay
 

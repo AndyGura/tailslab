@@ -283,19 +283,19 @@ def nfs4_grown_rectangle(rectangle: List[Dict], points: List[Dict]) -> List[Dict
     return [corner(lo_u, lo_v), corner(hi_u, lo_v), corner(hi_u, hi_v), corner(lo_u, hi_v)]
 
 
-def _rotate_export_yaw(v: Dict, angle: float) -> Dict:
+def rotate_export_yaw(v: Dict, angle: float) -> Dict:
     """A game vector turned by `angle` around the export's vertical axis (z = the game's y)"""
     x, y, z = v['x'], v['z'], v['y']
     cos, sin = math.cos(angle), math.sin(angle)
     return {'x': x * cos - y * sin, 'y': z, 'z': x * sin + y * cos}
 
 
-def _yaw_of(rotation: List[float]) -> float:
+def yaw_of(rotation: List[float]) -> float:
     qx, qy, qz, qw = rotation
     return math.atan2(2 * (qx * qy + qw * qz), 1 - 2 * (qy * qy + qz * qz))
 
 
-def _matrix_rotation(m: List[float]) -> List[float]:
+def matrix_export_rotation(m: List[float]) -> List[float]:
     """The export space quaternion [x, y, z, w] of a physics object's transform (rotating row vectors: v' = v M)"""
     from serializers.maps import _matrix_to_quaternion, _quaternion_to_export_axes
 
@@ -392,7 +392,9 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
             path, b, i, header, obj = self._object(read_data, handle_id)
             special = obj.get('special_data')
             rotation = (
-                _matrix_rotation(special['transform']) if header['type'] == 6 and special else [0.0, 0.0, 0.0, 1.0]
+                matrix_export_rotation(special['transform'])
+                if header['type'] == 6 and special
+                else [0.0, 0.0, 0.0, 1.0]
             )
             where = f'block {b}, chunk {handle_id.split("/")[1]}' if b is not None else f'global chunk {handle_id[1]}'
             type_name = _OBJECT_TYPE_NAMES.get(header['type'], str(header['type']))
@@ -564,7 +566,7 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
                     changes[ref_path] = stored_value(ref_block, _add(refs[header['index']]['pt'], delta))
         if rotation is not None and header['type'] != 2:
             current = self.spatial_handle(read_data, 'prop', handle_id)['rotation']
-            angle = _yaw_of(rotation) - _yaw_of(current)
+            angle = yaw_of(rotation) - yaw_of(current)
             if abs(angle) > 1e-9:
                 changes.update(self._turn_object(read_data, path, i, header, obj, angle, changes))
         return changes
@@ -579,7 +581,7 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
             # M' = M G^T: the row vectors turned after the transform (G: the turn in the game's axes)
             m = obj['special_data']['transform']
             rows = [{'x': m[r * 3], 'y': m[r * 3 + 1], 'z': m[r * 3 + 2]} for r in range(3)]
-            turned = [_rotate_export_yaw(row, angle) for row in rows]
+            turned = [rotate_export_yaw(row, angle) for row in rows]
             matrix_block = self._field_block(*_OBJECTS, 'special_data', '*', 'transform')
             return {
                 f'{object_path}/special_data/transform': stored_value(
@@ -590,9 +592,9 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
         vertices = [changes.get(f'{object_path}/vertices/{j}', v) for j, v in enumerate(obj['vertices'])]
         if header['type'] == 1:
             pivot = {c: sum(v[c] for v in vertices) / max(len(vertices), 1) for c in 'xyz'}
-            turned = [_add(pivot, _rotate_export_yaw(_sub(v, pivot), angle)) for v in vertices]
+            turned = [_add(pivot, rotate_export_yaw(_sub(v, pivot), angle)) for v in vertices]
         else:
-            turned = [_rotate_export_yaw(v, angle) for v in vertices]
+            turned = [rotate_export_yaw(v, angle) for v in vertices]
         return self._object_vertices(object_path, turned)
 
 

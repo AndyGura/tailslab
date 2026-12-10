@@ -1,0 +1,377 @@
+import json
+import math
+import os
+import shutil
+import struct
+import tempfile
+import unittest
+from unittest import mock
+
+from api.endpoints.file_api import FileAPI
+from library import require_resource
+from library.changes_service import ChangesService
+from library.loader import clear_file_cache, require_resource_as
+from library.spatial_edit import apply_spatial_moves
+from library.utils.id import path_to_name
+from resources.eac.geometries.nfs5 import CrpGeometry
+from resources.eac.maps.nfs5 import Nfs5TrackScene
+from resources.eac.maps.nfs5_spatial import nfs5_light_flare, nfs5_track_lights, nfs5_track_props
+from serializers import get_serializer
+from serializers.misc.nfs5_track_chunks import (
+    nfs5_article_base,
+    nfs5_article_transform,
+    nfs5_parts,
+    nfs5_track_chunks,
+    nfs5_track_spline,
+)
+
+SAMPLES = os.path.join(os.path.dirname(__file__), '..', '..', 'samples')
+TRACK_SAMPLES = os.path.join(SAMPLES, 'nfs5_track')
+
+
+def _read_json(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def _xyz(d):
+    return [d['x'], d['y'], d['z']]
+
+
+class TestNfs5TrackEdits(unittest.TestCase):
+    """The NFS5 track editor's spatial edits (resources/eac/maps/nfs5_spatial.py) and chunked export
+    (`CrpGeometrySerializer.serialize_chunks`) on the skid pad sample, as `GameData/Track/skidpad.crp` with its
+    `skidpad_audio.scn`, `animdefs.txt` and the racing lines `racer/work/skidpad0.lsp` (the game's) and
+    `skidpad1.lsp` (made for it: 2 m left of the slices)"""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        folder = os.path.join(self.temp_dir.name, 'GameData', 'Track')
+        os.makedirs(os.path.join(folder, 'racer', 'work'))
+        for name in ('skidpad.crp', 'skidpad.edg', 'animdefs.txt', 'skidpad_audio.scn'):
+            shutil.copy(os.path.join(TRACK_SAMPLES, name), folder)
+        self.track_path = os.path.join(folder, 'skidpad.crp')
+        self.scene_path = os.path.join(folder, 'skidpad_audio.scn')
+        self.line_path = os.path.join(folder, 'racer', 'work', 'skidpad0.lsp')
+        shutil.copy(os.path.join(SAMPLES, 'nfs5', 'skidpad0.lsp'), self.line_path)
+        self.name, self.block, self.data = require_resource_as(path_to_name(self.track_path), CrpGeometry)
+        _, self.slices, _ = nfs5_track_spline(self.data)
+        self.reverse_path = os.path.join(folder, 'racer', 'work', 'skidpad1.lsp')
+        points = []
+        for s in self.slices:
+            right = s['right']
+            points += [s['position']['x'] - 2 * right['x'], s['position']['z'] - 2 * right['z']]
+        with open(self.reverse_path, 'wb') as f:
+            f.write(struct.pack(f'<I{len(points)}f', 1, *points))
+
+    def tearDown(self):
+        ChangesService.clear()
+        for path in (self.track_path, self.scene_path, self.line_path, self.reverse_path):
+            clear_file_cache(path)
+        self.temp_dir.cleanup()
+
+    def move(self, kind, handle, delta=(0, 0, 0), rotation=None, resource=None):
+        name, block, data = resource or (self.name, self.block, self.data)
+        position = [handle['position'][k] + delta[k] for k in range(3)]
+        changes, handles = apply_spatial_moves(
+            name, block, data, kind, [{'id': handle['id'], 'position': position, 'rotation': rotation}]
+        )
+        # change ids: the resource's id, then the path in its data
+        return {c['id'][len(name) :].lstrip('_/'): c['newValue'] for c in changes}, handles[0]
+
+    def linked(self, kind):
+        """(id, block, data) of the file the handles of `kind` are of"""
+        linked_id = self.block.spatial_edit_resource(self.name, kind)
+        (_, block, data), _ = require_resource(linked_id)
+        return linked_id, block, data
+
+    def instance_with_lights(self) -> int:
+        """A template with lights (a sawhorse) placed on the track as an instance: its Base flag 0x8000 cleared"""
+        for i, article in enumerate(self.data['articles']):
+            _, base = nfs5_article_base(article)
+            lights = [p for _, p in nfs5_parts(article, 'fe') if p['data']['unk0'] == 2]
+            if base and base['flags'] & 0x8000 and nfs5_article_transform(article)[1] is not None and len(lights) > 1:
+                base['flags'] &= ~0x8000
+                return i
+        self.fail('No template with lights')
+
+    def test_the_track_kinds_follow_the_models(self):
+        kinds = [k['kind'] for k in self.block.schema['spatial_edit']]
+        self.assertEqual(
+            kinds,
+            [
+                'vertex',
+                'polygon',
+                'dummy',
+                'prop',
+                'terrain_vertex',
+                'road_point',
+                'light',
+                'sound',
+                'ai_line',
+                'ai_line_reverse',
+            ],
+        )
+        icons = {k['kind']: k.get('icon') for k in self.block.schema['spatial_edit']}
+        self.assertEqual((icons['light'], icons['sound']), ('lightbulb', 'volume_up'))
+
+    def test_the_props_are_the_tagged_articles_but_the_templates(self):
+        layout = nfs5_track_chunks(self.data)
+        props = nfs5_track_props(self.data)
+        self.assertEqual(len(props), 19)
+        self.assertFalse(set(props) & set(layout.templates))
+        handles = self.block.spatial_handles(self.data, 'prop', None)
+        self.assertEqual([h['id'] for h in handles], [str(i) for i in props])
+        self.assertEqual([h['chunk'] for h in handles], [layout.article_chunks[i] for i in props])
+        self.assertEqual(handles[0]['label'], 'TIREWALL01 #1 (SBOX)')
+        # a chunk's only
+        chunk = handles[0]['chunk']
+        self.assertTrue(all(h['chunk'] == chunk for h in self.block.spatial_handles(self.data, 'prop', [chunk])))
+
+    def test_a_prop_moves_and_turns_its_vertices_and_box(self):
+        i = nfs5_track_props(self.data)[0]
+        handle = self.block.spatial_handle(self.data, 'prop', str(i))
+        _, base = nfs5_article_base(self.data['articles'][i])
+        # at the centre of its sphere, export axes
+        self.assertEqual(handle['position'], [base['centre']['x'], base['centre']['z'], base['centre']['y']])
+        vertices = [(j, part) for j, part in nfs5_parts(self.data['articles'][i], 'tv')]
+        before = [_xyz(v['position']) for v in vertices[0][1]['data']]
+        box_min = _xyz(base['box_min'])
+        changes, moved = self.move('prop', handle, (2, -1, 0.5))
+        after = [_xyz(v['position']) for v in vertices[0][1]['data']]
+        for b, a in zip(before, after):
+            for k, d in enumerate((2, 0.5, -1)):
+                self.assertAlmostEqual(a[k], b[k] + d, places=3)
+        for k, d in enumerate((2, 0.5, -1)):
+            self.assertAlmostEqual(base['box_min'][('x', 'y', 'z')[k]], box_min[k] + d, places=3)
+        self.assertAlmostEqual(moved['position'][0], handle['position'][0] + 2, places=3)
+        # a quarter turn around the vertical axis through the sphere's centre: the box made again around it
+        centre = _xyz(base['centre'])
+        turn = [0.0, 0.0, math.sin(math.pi / 4), math.cos(math.pi / 4)]
+        self.move('prop', moved, rotation=turn)
+        turned = [_xyz(v['position']) for v in vertices[0][1]['data']]
+        for a, t in zip(after, turned):
+            # export (x, y) turns: the CRP's (x, z)
+            self.assertAlmostEqual(t[0] - centre[0], -(a[2] - centre[2]), places=2)
+            self.assertAlmostEqual(t[2] - centre[2], a[0] - centre[0], places=2)
+            self.assertAlmostEqual(t[1], a[1], places=3)
+        every = [_xyz(v['position']) for _, part in vertices if not part['part_info']['damage'] for v in part['data']]
+        self.assertAlmostEqual(base['box_min']['x'], min(t[0] for t in every), places=3)
+        self.assertEqual(self.block.spatial_handle(self.data, 'prop', str(i))['rotation'], [0.0, 0.0, 0.0, 1.0])
+
+    def test_an_instance_moves_and_turns_by_its_transforms_with_its_lights(self):
+        i = self.instance_with_lights()
+        self.assertIn(i, nfs5_track_props(self.data))
+        handle = self.block.spatial_handle(self.data, 'prop', str(i))
+        _, m = nfs5_article_transform(self.data['articles'][i])
+        self.assertEqual(handle['position'], [m[12], m[14], m[13]])
+        lights = [x for x in nfs5_track_lights(self.data) if x[0] == i]
+        self.assertGreater(len(lights), 1)
+        light = self.block.spatial_handle(self.data, 'light', f'{i}/0')
+        effect = self.data['articles'][i]['parts'][lights[0][1]]['data']['data']
+        local = _xyz(effect['position'])
+        changes, moved = self.move('prop', handle, (1, 2, 0))
+        # the transforms only: the vertices and the lights stay in the instance's frame
+        self.assertTrue(changes)
+        self.assertTrue(all(path.endswith('/data/data') and '/parts/' in path for path in changes))
+        self.assertEqual(_xyz(effect['position']), local)
+        moved_light = self.block.spatial_handle(self.data, 'light', f'{i}/0')
+        for k, d in enumerate((1, 2, 0)):
+            self.assertAlmostEqual(moved_light['position'][k], light['position'][k] + d, places=3)
+        # a turn of the transform's rows: the light turns around the instance's origin
+        turn = [0.0, 0.0, math.sin(math.pi / 4), math.cos(math.pi / 4)]
+        _, turned = self.move('prop', moved, rotation=turn)
+        self.assertAlmostEqual(abs(turned['rotation'][2]), math.sin(math.pi / 4), places=3)
+        turned_light = self.block.spatial_handle(self.data, 'light', f'{i}/0')
+        origin = turned['position']
+        before = [moved_light['position'][k] - origin[k] for k in range(2)]
+        after = [turned_light['position'][k] - origin[k] for k in range(2)]
+        self.assertAlmostEqual(after[0], -before[1], places=2)
+        self.assertAlmostEqual(after[1], before[0], places=2)
+
+    def test_a_light_moves_in_its_articles_frame(self):
+        i = self.instance_with_lights()
+        handle = self.block.spatial_handle(self.data, 'light', f'{i}/1')
+        _, article_part, _ = [x for x in nfs5_track_lights(self.data) if x[0] == i][1]
+        effect = self.data['articles'][i]['parts'][article_part]['data']['data']
+        self.assertIn(f'(flare {nfs5_light_flare(effect)})', handle['label'])
+        self.assertEqual(len(nfs5_light_flare(effect)), 4)
+        changes, moved = self.move('light', handle, (0, 0, 1.5))
+        self.assertEqual(list(changes), [f'articles/{i}/parts/{article_part}/data/data/position'])
+        self.assertAlmostEqual(moved['position'][2], handle['position'][2] + 1.5, places=3)
+
+    def test_a_moved_slice_keeps_the_vectors_as_the_game_has_them(self):
+        n = 10
+        handle = self.block.spatial_handle(self.data, 'road_point', str(n))
+        self.assertEqual(handle['position'], [self.slices[n]['position'][c] for c in 'xzy'])
+        self.assertIn('section 0', handle['label'])
+        self.move('road_point', handle, (1.5, -2, 0.3))
+
+        def unit(v):
+            length = math.sqrt(sum(x * x for x in v))
+            return [x / length for x in v]
+
+        for m in (n - 1, n):
+            direction = unit([self.slices[m + 1]['position'][c] - self.slices[m]['position'][c] for c in 'xyz'])
+            for k, c in enumerate('xyz'):
+                self.assertAlmostEqual(self.slices[m]['forward'][c], direction[k], places=5)
+        for m in (n - 1, n, n + 1):
+            before, own = self.slices[m - 1]['forward'], self.slices[m]['forward']
+            bisector = unit([before['x'] + own['x'], before['z'] + own['z']])
+            right = self.slices[m]['right']
+            self.assertAlmostEqual(right['x'], bisector[1], places=5)
+            self.assertAlmostEqual(right['z'], -bisector[0], places=5)
+            self.assertEqual(right['y'], 0)
+
+    def test_a_moved_terrain_vertex_takes_the_same_corner_of_the_articles_next_to_it_along(self):
+        layout = nfs5_track_chunks(self.data)
+        handles = self.block.spatial_handles(self.data, 'terrain_vertex', [5])
+        self.assertTrue(handles)
+        self.assertTrue(all(h['chunk'] == 5 and h['lods'] for h in handles))
+        mesh = self.block._layout(self.data)
+        by_place = {}
+        for h in handles:
+            by_place.setdefault(tuple(round(c, 3) for c in h['position']), []).append(h)
+        shared = next(
+            hs
+            for hs in by_place.values()
+            if len({mesh.vertex(int(h['id']))[0] for h in hs}) > 1 and hs[0]['lods'] == [0]
+        )
+        changes, _ = self.move('terrain_vertex', shared[0], (0, 0, 3))
+        for h in shared:
+            moved = self.block.spatial_handle(self.data, 'terrain_vertex', h['id'])
+            self.assertAlmostEqual(moved['position'][2], h['position'][2] + 3, places=3)
+        # the boxes of the articles hold the vertex now
+        for article in {mesh.vertex(int(h['id']))[0] for h in shared}:
+            _, base = nfs5_article_base(self.data['articles'][article])
+            self.assertGreaterEqual(base['box_max']['y'], shared[0]['position'][2] + 3 - 1e-3)
+        self.assertTrue(any(path.endswith('/box_max') for path in changes))
+        self.assertEqual(layout.article_chunks, nfs5_track_chunks(self.data).article_chunks)
+
+    def test_the_racing_lines_are_the_lsp_points_at_the_slices(self):
+        line_id, line_block, line = self.linked('ai_line')
+        self.assertEqual(line_id, path_to_name(self.line_path))
+        handles = line_block.spatial_handles(line, 'ai_line', [3])
+        self.assertTrue(handles)
+        s = int(handles[0]['id'])
+        self.assertEqual(
+            handles[0]['position'], [line['points'][s]['x'], line['points'][s]['z'], self.slices[s]['position']['y']]
+        )
+        changes, moved = self.move('ai_line', handles[0], (1, -0.5, 4), resource=(line_id, line_block, line))
+        self.assertEqual(list(changes), [f'points/{s}'])
+        self.assertAlmostEqual(moved['position'][0], handles[0]['position'][0] + 1, places=4)
+        # the height is the slice's
+        self.assertEqual(moved['position'][2], self.slices[s]['position']['y'])
+        reverse_id, reverse_block, reverse = self.linked('ai_line_reverse')
+        self.assertEqual(reverse_id, path_to_name(self.reverse_path))
+        handle = reverse_block.spatial_handle(reverse, 'ai_line_reverse', '7')
+        right = self.slices[7]['right']
+        self.assertAlmostEqual(handle['position'][0], self.slices[7]['position']['x'] - 2 * right['x'], places=4)
+
+    def test_the_sound_sources_are_the_audio_elements_of_the_audio_scene(self):
+        scene_id, scene_block, scene = self.linked('sound')
+        self.assertEqual(scene_id, path_to_name(self.scene_path))
+        self.assertIsInstance(scene_block, Nfs5TrackScene)
+        handles = scene_block.spatial_handles(scene, 'sound', None)
+        self.assertEqual(len(handles), len(scene['audio_elements']))
+        element = scene['audio_elements'][0]
+        self.assertEqual(handles[0]['position'], [element['position'][c] for c in 'xzy'])
+        layout = nfs5_track_chunks(self.data)
+        self.assertEqual(handles[0]['chunk'], layout.nearest(element['position']['x'], element['position']['z']))
+        changes, moved = self.move('sound', handles[0], (1.25, 0, 0), resource=(scene_id, scene_block, scene))
+        self.assertEqual(list(changes), ['audio_elements/0/position'])
+        self.assertAlmostEqual(moved['position'][0], handles[0]['position'][0] + 1.25, places=5)
+        # written over its words as `%f`, the rest of the text as read
+        text = scene_block.write(scene).decode('latin-1')
+        self.assertIn(f'{element["position"]["x"]:f} ', text)
+        self.assertEqual(
+            text.replace(f'{element["position"]["x"]:f}', 'X'),
+            scene['source_text'].replace(f'{handles[0]["position"][0]:f}', 'X'),
+        )
+
+    def test_the_scene_reads_its_audio_elements_and_writes_back_byte_exact(self):
+        with open(self.scene_path, 'rb') as f:
+            raw = f.read()
+        block = Nfs5TrackScene()
+        data = block.unpack_from_bytes(raw)
+        self.assertEqual(block.write(data), raw)
+        first = data['audio_elements'][0]
+        self.assertEqual(first['version'], 4)
+        self.assertEqual((first['sound'], first['distance'], first['inner_distance']), (256, 100.0, 50.0))
+        first['interval'] = 120
+        first['distance'] = 75.5
+        written = block.write(data)
+        self.assertIn(b' 75.500000 ', written)
+        self.assertEqual(block.unpack_from_bytes(written)['audio_elements'][0]['interval'], 120)
+        # 100.000000 -> 75.500000, 50 -> 120
+        self.assertEqual(len(written), len(raw))
+
+    def test_the_chunks_hold_the_lights_and_sound_sources_and_are_written_again_only_where_they_changed(self):
+        i = self.instance_with_lights()
+        layout = nfs5_track_chunks(self.data)
+        chunk = layout.article_chunks[i]
+        scene = require_resource(path_to_name(self.scene_path))[0][2]
+        sound_chunk = layout.nearest(
+            scene['audio_elements'][0]['position']['x'], scene['audio_elements'][0]['position']['z']
+        )
+        serializer = get_serializer(self.block, self.data)
+        out = os.path.join(self.temp_dir.name, 'out')
+        with mock.patch('traceback.print_exc'):
+            result = serializer.serialize_chunks(self.data, out, self.name, self.block, [chunk, sound_chunk, 5])
+            self.assertEqual(result['chunk_count'], len(layout.positions))
+            extras = {}
+            for k in {chunk, sound_chunk}:
+                extra = next(f for f in result['chunks'][k]['files'] if f.endswith(f'terrain_chunk_{k}_extra.json'))
+                extras[k] = _read_json(extra)['dummies']
+            lights = [d for d in extras[chunk] if d['properties']['type'] == 'light']
+            self.assertEqual({d['properties']['light_ref'] for d in lights} >= {f'{i}/0', f'{i}/1'}, True)
+            self.assertEqual(len(lights[0]['properties']['flare']), 4)
+            sounds = [d for d in extras[sound_chunk] if d['properties']['type'] == 'sound']
+            self.assertIn('0', {d['properties']['sound_ref'] for d in sounds})
+            self.assertEqual(
+                sounds[0]['properties']['distance'],
+                scene['audio_elements'][int(sounds[0]['properties']['sound_ref'])]['distance'],
+            )
+            track_layout = _read_json(next(f for f in result['files'] if f.endswith('track_layout.json')))
+            self.assertEqual({'position', 'orientation', 'slice', 'chunk'}, set(track_layout['route'][0]))
+            self.assertEqual(len(track_layout['article_chunks']), len(self.data['articles']))
+            ai_line = _read_json(next(f for f in result['files'] if f.endswith('/ai_line.json')))
+            self.assertEqual(sum(len(line['points']) for line in ai_line['lines']), len(self.slices))
+            fingerprints = {k: c['fingerprint'] for k, c in result['chunks'].items()}
+            vertex = self.block.spatial_handles(self.data, 'terrain_vertex', [5])[0]
+            self.move('terrain_vertex', vertex, (0, 0, 0.5))
+            again = serializer.serialize_chunks(self.data, out, self.name, self.block, [chunk, sound_chunk, 5])
+        self.assertNotEqual(again['chunks'][5]['fingerprint'], fingerprints[5])
+        for k in {chunk, sound_chunk} - {5}:
+            self.assertEqual(again['chunks'][k]['fingerprint'], fingerprints[k])
+
+    def test_saving_the_track_writes_the_audio_scene_and_the_racing_line_its_sounds_and_lines_changed(self):
+        file_api = FileAPI(api=None)
+        opened = file_api.open_file(self.track_path, update_recent_files=False)
+        track_id = opened['name'] + '__data'
+        for kind in ('sound', 'ai_line'):
+            linked_id = self.block.spatial_edit_resource(track_id, kind)
+            (_, block, data), _ = require_resource(linked_id)
+            handle = block.spatial_handle(data, kind, '0')
+            position = [handle['position'][0] + 1, handle['position'][1], handle['position'][2]]
+            changes, _ = apply_spatial_moves(
+                linked_id, block, data, kind, [{'id': '0', 'position': position, 'rotation': None}]
+            )
+            with mock.patch.object(ChangesService, 'ws_instance', mock.Mock()):
+                ChangesService.append_changes(changes)
+        file_api.save_file(self.track_path)
+        with open(self.scene_path, 'rb') as f:
+            scene = Nfs5TrackScene().unpack_from_bytes(f.read())
+        with open(os.path.join(TRACK_SAMPLES, 'skidpad_audio.scn'), 'rb') as f:
+            original = Nfs5TrackScene().unpack_from_bytes(f.read())
+        self.assertAlmostEqual(
+            scene['audio_elements'][0]['position']['x'], original['audio_elements'][0]['position']['x'] + 1, places=5
+        )
+        with open(self.line_path, 'rb') as f:
+            x = struct.unpack_from('<f', f.read(), 4)[0]
+        with open(os.path.join(SAMPLES, 'nfs5', 'skidpad0.lsp'), 'rb') as f:
+            self.assertAlmostEqual(x, struct.unpack_from('<f', f.read(), 4)[0] + 1, places=4)
+
+
+if __name__ == '__main__':
+    unittest.main()

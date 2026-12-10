@@ -17,6 +17,7 @@ import { BlockData, BlockSchema, Resource } from '../../../types';
 import { LinkedFile } from '../../../../../services/api/api-types';
 import { CompactFieldsComponent } from '../../../common/compact-fields/compact-fields.component';
 import { NFS2_SLICES_PER_BLOCK, nfs2Blocks } from '../nfs2-track';
+import { TrackLaneStripComponent } from '../track-lane-strip/track-lane-strip.component';
 
 // the linked file of the track serializer holding the slices (serializers/maps.py NFS2_TRACK_COL), the AI files of
 // the block (resources/eac/maps/nfs2.py NFS2_AI_SPEEDS, NFS2_AI_LANES)
@@ -63,7 +64,7 @@ const OPEN_LANES = Array.from({ length: 16 }, (_, k) => k - 1);
   templateUrl: './nfs2-track-area.component.html',
   styleUrls: ['../tnfs-track-area/tnfs-track-area.component.scss', './nfs2-track-area.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatTooltip, CompactFieldsComponent],
+  imports: [MatTooltip, CompactFieldsComponent, TrackLaneStripComponent],
 })
 export class Nfs2TrackAreaComponent implements OnChanges, OnDestroy {
   @Input() resourceId?: string;
@@ -336,16 +337,16 @@ export class Nfs2TrackAreaComponent implements OnChanges, OnDestroy {
     return side === 'left' ? (flags >> 4) & 0xf : flags & 0xf;
   }
 
-  laneOpen(lane: number): boolean {
-    return !!((this.slice?.['open_lanes'] ?? 0) & (1 << (14 - lane)));
-  }
+  readonly laneOpen = (lane: number): boolean => !!((this.slice?.['open_lanes'] ?? 0) & (1 << (14 - lane)));
 
-  laneTitle(lane: number): string {
+  readonly laneOutside = (lane: number): boolean => lane < 0 || lane > 13;
+
+  readonly laneTitle = (lane: number): string => {
     if (lane < 0 || lane > 13) {
-      return `Lane ${lane}: just outside the road`;
+      return `Lane ${lane}, just outside the road`;
     }
-    return lane <= 6 ? `Lane ${lane}: left of the slice line` : `Lane ${lane}: right of the slice line`;
-  }
+    return lane <= 6 ? `Lane ${lane}, left of the slice line` : `Lane ${lane}, right of the slice line`;
+  };
 
   rounded(value: number, decimals: number): number {
     return Math.round((value ?? 0) * 10 ** decimals) / 10 ** decimals;

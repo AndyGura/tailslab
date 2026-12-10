@@ -1,0 +1,642 @@
+"""Spatial edits of NFS5 tracks (library/spatial_edit.py): the GUI's track editor moves the objects (props), the terrain
+vertices, the slices of the road spline and the lights of a track CRP (`CrpGeometry`, "karT"), the racing lines of
+`racer/work/<track>0.lsp` / `<track>1.lsp` (`Nfs5AiRacingLine`, the linked files `NFS5_TRACK_RACING_LINE`,
+`NFS5_TRACK_RACING_LINE_REVERSE` of serializers/geometries.py) and the sound sources of the track's audio scene
+(`Nfs5TrackScene`, the linked file `NFS5_TRACK_AUDIO_SCENE`).
+
+Export space = the files the track serializer writes for the viewer: CRP coordinates (metres) with y and z swapped,
+[x, z, y]. A handle's chunk is the chunk of the track's layout (`nfs5_track_chunks`, serializers/misc/nfs5_track_chunks.py)
+its article or slice is in, a sound source's the chunk nearest to it."""
+
+import math
+from typing import Dict, List, Optional, Tuple
+
+from library.spatial_edit import SpatialEditable, SpatialHandle, stored_value
+from resources.eac.maps.nfs4_spatial import matrix_export_rotation, rotate_export_yaw, yaw_of
+
+NFS5_TRACK_SPATIAL_EDIT_KINDS = [
+    {
+        'kind': 'prop',
+        'title': 'Props',
+        'description': 'Move the objects (the articles with an object tag: signs, lamp posts, sawhorses, bushes...; '
+        'not the templates of the instance bundle) and turn them around the vertical axis. An instance (an article '
+        'with a `rt` part) moves and turns by its transformations; any other one by its vertices (every level of '
+        'detail and frame), its effects (lights, particles) and its bounding box and sphere',
+        'translate_axes': 'xyz',
+        'rotate_axes': 'z',
+    },
+    {
+        'kind': 'terrain_vertex',
+        'title': 'Terrain',
+        'description': 'Move the vertices of the terrain (the articles without an object tag: road pieces, the '
+        'chunks beside them...) of the level of detail shown. The same corner of the articles next to it (at the same '
+        'place, of the same level) moves along; the bounding box and sphere of a changed article grow to hold the '
+        'vertex (Porsche.exe draws an article by its sphere, a cylinder object collides at the centre of its box). The '
+        'collision faces follow (the game builds them from the triangles), the wall edges of `<track>.edg` do not',
+        'translate_axes': 'xyz',
+        'rotate_axes': '',
+        'deforms_mesh': True,
+    },
+    {
+        'kind': 'road_point',
+        'title': 'Road',
+        'description': 'Move the slices of the road spline ("DmiS"): the forward vectors of the slice and of the one '
+        'before it follow (the direction to the next slice of the section), the right vectors of the slices next to '
+        'them (square in x / z to the bisector of the forward vectors before and at the slice), as every slice of '
+        'the game has them; the up vector stays',
+        'translate_axes': 'xyz',
+        'rotate_axes': '',
+    },
+    {
+        'kind': 'light',
+        'title': 'Lights',
+        'description': 'Move the lights: the effect parts of type 2 (lamp posts, building lights, flashers, the '
+        "arrows of the bends), each named by its flare of `GameData/Render/flare.dat`; an instance's in its own "
+        'frame',
+        'translate_axes': 'xyz',
+        'rotate_axes': '',
+        'icon': 'lightbulb',
+    },
+    {
+        'kind': 'sound',
+        'title': 'Sounds',
+        'description': "Move the sound sources of the track's audio scene (`<track>_audio.scn` next to the track, its "
+        '`AUDIO_ELEMENT`s); saved with the track',
+        'translate_axes': 'xyz',
+        'rotate_axes': '',
+        'icon': 'volume_up',
+    },
+    {
+        'kind': 'ai_line',
+        'title': 'AI line',
+        'description': "Move the racing line of `racer/work/<track>0.lsp` (the AI racers' line of a forward race): a "
+        "point per slice of the road spline, x and z (the AI aims at the slice centre's height + 1 m); saved with "
+        'the track',
+        'translate_axes': 'xy',
+        'rotate_axes': '',
+    },
+    {
+        'kind': 'ai_line_reverse',
+        'title': 'AI line (reversed)',
+        'description': "Move the racing line of `racer/work/<track>1.lsp` (the AI racers' line of a reversed race), "
+        'as the AI line; saved with the track',
+        'translate_axes': 'xy',
+        'rotate_axes': '',
+    },
+]
+
+NFS5_TRACK_SPATIAL_EDIT_KIND_NAMES = {kind['kind'] for kind in NFS5_TRACK_SPATIAL_EDIT_KINDS}
+
+# the kinds and the linked file (serializers/geometries.py) each one edits
+_LINKED_KINDS = {
+    'ai_line': 'NFS5_TRACK_RACING_LINE',
+    'ai_line_reverse': 'NFS5_TRACK_RACING_LINE_REVERSE',
+    'sound': 'NFS5_TRACK_AUDIO_SCENE',
+}
+
+# the effect type of a track light (`EffectPartData.unk0`)
+NFS5_LIGHT_EFFECT = 2
+
+# a vertex of an article this close (m) to a moved one is the same corner of the terrain: it moves along
+_SHARED_VERTEX_DISTANCE = 1e-3
+# the margin (m) around an article's sphere within which its vertices are looked at for corners of a moved one (the
+# sphere holds the first level of detail)
+_SHARED_VERTEX_REACH = 1.0
+
+Point = Tuple[float, float, float]
+
+
+def _to_export(p) -> List[float]:
+    return [p[0], p[2], p[1]]
+
+
+def _from_export(v) -> Point:
+    return float(v[0]), float(v[2]), float(v[1])
+
+
+def _xyz(d: Dict) -> Point:
+    return d['x'], d['y'], d['z']
+
+
+def _dict(p) -> Dict:
+    return {'x': p[0], 'y': p[1], 'z': p[2]}
+
+
+def _sub(a, b) -> Point:
+    return a[0] - b[0], a[1] - b[1], a[2] - b[2]
+
+
+def _add(a, b) -> Point:
+    return a[0] + b[0], a[1] + b[1], a[2] + b[2]
+
+
+def _turn(v, angle: float) -> Point:
+    """A CRP vector turned by `angle` around the export's vertical axis (the CRP's y)"""
+    return _xyz(rotate_export_yaw(_dict(v), angle))
+
+
+def _track_chunks(read_data):
+    from serializers.misc.nfs5_track_chunks import nfs5_track_chunks
+
+    return nfs5_track_chunks(read_data)
+
+
+def _tag_text(tag) -> str:
+    return (tag.decode('latin-1') if isinstance(tag, bytes) else str(tag)).rstrip('\x00')
+
+
+def nfs5_track_props(read_data) -> List[int]:
+    """The articles of the track's objects: an object tag (Base `tag`, its `animdefs.txt` definition) and not a template
+    of the instance bundle (`track_templates`)"""
+    from serializers.misc.nfs5_track_chunks import nfs5_article_base, track_templates
+
+    templates = track_templates(read_data)
+    props = []
+    for i, article in enumerate(read_data['articles']):
+        _, base = nfs5_article_base(article)
+        if base is not None and i not in templates and _tag_text(base['tag']):
+            props.append(i)
+    return props
+
+
+def nfs5_track_lights(read_data) -> List[Tuple[int, int, int]]:
+    """(article, part, light of the article) of every light of the track: the effect parts of type 2, but in the
+    templates"""
+    from serializers.misc.nfs5_track_chunks import nfs5_parts, track_templates
+
+    templates = track_templates(read_data)
+    lights = []
+    for i, article in enumerate(read_data['articles']):
+        if i in templates:
+            continue
+        n = 0
+        for j, part in nfs5_parts(article, 'fe'):
+            if part['data']['unk0'] == NFS5_LIGHT_EFFECT:
+                lights.append((i, j, n))
+                n += 1
+    return lights
+
+
+def nfs5_light_flare(effect: Dict) -> str:
+    """The flare of a light (effect part of type 2: 44 bytes, its last 8 the flare's tag of `flare.dat` and a value of
+    the tool; the effect data reads them as `unk2` and `height.x`): the tag as the game's files spell it, the bytes
+    reversed (`stry`, a yellow street light; `tunb` a tunnel light; `arwa`..`arwe` the arrows of a bend)"""
+    import struct
+
+    return struct.pack('<f', effect['unk2'])[::-1].decode('latin-1').rstrip('\x00')
+
+
+class Nfs5TrackSpatialEditable(SpatialEditable):
+    """The spatial edit kinds of an NFS5 track CRP (`NFS5_TRACK_SPATIAL_EDIT_KINDS`), besides the model kinds of
+    `CrpMeshSpatialEditable` (cars and the front end's models; the GUI offers each its kinds); the AI lines are
+    `Nfs5AiRacingLine`'s, the sounds `Nfs5TrackScene`'s. Listed first in the bases of `CrpGeometry`"""
+
+    @property
+    def schema(self) -> Dict:
+        schema = super().schema
+        return {**schema, 'spatial_edit': [*schema.get('spatial_edit', []), *NFS5_TRACK_SPATIAL_EDIT_KINDS]}
+
+    def spatial_edit_resource(self, resource_id: str, kind: str) -> str:
+        if kind not in _LINKED_KINDS:
+            return super().spatial_edit_resource(resource_id, kind)
+        import serializers.geometries
+        from library import require_resource
+        from library.utils.id import path_to_name
+
+        path = getattr(serializers.geometries, _LINKED_KINDS[kind]).path(resource_id)
+        if not path:
+            return resource_id
+        linked_id = path_to_name(path)
+        (_, linked_block, _), _ = require_resource(linked_id)
+        # the slices the AI line lies along, the chunks of the sound sources
+        linked_block.track_id = resource_id
+        return linked_id
+
+    # the block's parts
+
+    def _part_block(self, class_name: str):
+        choice = self.field_blocks_map['parts'].child
+        return choice.possible_blocks[choice.get_choice_index_by_class_name(class_name)].field_blocks_map['data']
+
+    def _slice_block(self, field: str):
+        choice = self.field_blocks_map['common_parts'].child
+        part = choice.possible_blocks[choice.get_choice_index_by_class_name('CrpSimDPart')]
+        return part.field_blocks_map['data'].child.field_blocks_map[field]
+
+    # handles
+
+    def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
+        if kind not in NFS5_TRACK_SPATIAL_EDIT_KIND_NAMES:
+            return super().spatial_handles(read_data, kind, chunks)
+        if kind in _LINKED_KINDS:
+            # no linked file next to the track
+            return []
+        layout = _track_chunks(read_data)
+        wanted = lambda chunk: chunks is None or chunk in chunks
+        if kind == 'prop':
+            return [
+                self._prop_handle(read_data, layout, i)
+                for i in nfs5_track_props(read_data)
+                if wanted(layout.article_chunks[i] or 0)
+            ]
+        if kind == 'light':
+            return [
+                self._light_handle(read_data, layout, i, j, n)
+                for i, j, n in nfs5_track_lights(read_data)
+                if wanted(layout.article_chunks[i] or 0)
+            ]
+        if kind == 'road_point':
+            return [
+                self._slice_handle(read_data, layout, n) for n, chunk in enumerate(layout.slice_chunks) if wanted(chunk)
+            ]
+        mesh = self._layout(read_data)
+        terrain = self._terrain_articles(read_data, layout)
+        handles = []
+        for i, j, _, frame, first in mesh.vertex_parts:
+            if frame != 0 or i not in terrain or not wanted(layout.article_chunks[i] or 0):
+                continue
+            count = len(self._part(read_data, i, j)['data'])
+            handles += [self._vertex_handle_of(read_data, mesh, layout, first + k) for k in range(count)]
+        return handles
+
+    def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
+        if kind not in NFS5_TRACK_SPATIAL_EDIT_KIND_NAMES:
+            return super().spatial_handle(read_data, kind, handle_id)
+        layout = _track_chunks(read_data)
+        if kind == 'prop':
+            return self._prop_handle(read_data, layout, int(handle_id))
+        if kind == 'light':
+            i, n = (int(x) for x in handle_id.split('/'))
+            _, j, _ = next(x for x in nfs5_track_lights(read_data) if x[0] == i and x[2] == n)
+            return self._light_handle(read_data, layout, i, j, n)
+        if kind == 'road_point':
+            return self._slice_handle(read_data, layout, int(handle_id))
+        if kind == 'terrain_vertex':
+            return self._vertex_handle_of(read_data, self._layout(read_data), layout, int(handle_id))
+        raise ValueError(f'Unknown spatial edit kind {kind}')
+
+    def _terrain_articles(self, read_data, layout) -> set:
+        """The articles of the terrain: every placed article but the objects"""
+        props = set(nfs5_track_props(read_data))
+        return {i for i, chunk in enumerate(layout.article_chunks) if chunk is not None and i not in props}
+
+    def _prop_place(self, read_data, i: int) -> Tuple[Point, List[float]]:
+        """Where an object is (CRP coordinates) and its turn (export space quaternion): its placing `rt` (an instance),
+        else the centre of its sphere, not turned"""
+        from serializers.misc.nfs5_track_chunks import nfs5_article_base, nfs5_article_transform
+
+        article = read_data['articles'][i]
+        _, m = nfs5_article_transform(article)
+        if m is not None:
+            return (m[12], m[13], m[14]), matrix_export_rotation(
+                [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]
+            )
+        _, base = nfs5_article_base(article)
+        return _xyz(base['centre']), [0.0, 0.0, 0.0, 1.0]
+
+    def _prop_handle(self, read_data, layout, i: int) -> SpatialHandle:
+        from serializers.misc.nfs5_track_chunks import nfs5_article_base
+
+        base_j, base = nfs5_article_base(read_data['articles'][i])
+        position, rotation = self._prop_place(read_data, i)
+        return {
+            'id': str(i),
+            'chunk': layout.article_chunks[i] or 0,
+            'position': _to_export(position),
+            'rotation': rotation,
+            'label': f'{layout.names[i].strip()} #{i} ({_tag_text(base["tag"])})',
+            'data_path': f'articles/{i}/parts/{base_j}/data/data',
+        }
+
+    def _light_handle(self, read_data, layout, i: int, j: int, n: int) -> SpatialHandle:
+        from serializers.misc.nfs5_track_chunks import nfs5_article_transform, nfs5_transform_point
+
+        effect = self._part(read_data, i, j)['data']
+        _, m = nfs5_article_transform(read_data['articles'][i])
+        return {
+            'id': f'{i}/{n}',
+            'chunk': layout.article_chunks[i] or 0,
+            'position': _to_export(nfs5_transform_point(m, _xyz(effect['position']))),
+            'rotation': None,
+            'label': f'Light {n} of {layout.names[i].strip()} #{i} (flare {nfs5_light_flare(effect)})',
+            'data_path': f'articles/{i}/parts/{j}/data/data',
+        }
+
+    def _slice_handle(self, read_data, layout, n: int) -> SpatialHandle:
+        from serializers.misc.nfs5_track_chunks import nfs5_track_spline
+
+        k, slices, _ = nfs5_track_spline(read_data)
+        section = next((m for m, (first, last) in enumerate(layout.sections) if first <= n <= last), None)
+        return {
+            'id': str(n),
+            'chunk': layout.slice_chunks[n],
+            'position': _to_export(_xyz(slices[n]['position'])),
+            'rotation': None,
+            'label': f'Slice {n}' + (f' (section {section})' if section is not None else ''),
+            'data_path': f'common_parts/{k}/data/data/{n}',
+        }
+
+    def _vertex_handle_of(self, read_data, mesh, layout, index: int) -> SpatialHandle:
+        i, _, lod, _, _ = mesh.vertex(index)
+        return {
+            'id': str(index),
+            'chunk': layout.article_chunks[i] or 0,
+            'position': self._vertex_position(read_data, mesh, index),
+            'rotation': None,
+            'label': self.mesh_vertex_label(read_data, index),
+            'data_path': self.mesh_vertex_data_path(read_data, index),
+            'lods': [lod],
+        }
+
+    # moves
+
+    def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict:
+        if kind not in NFS5_TRACK_SPATIAL_EDIT_KIND_NAMES:
+            return super().spatial_move(read_data, kind, handle_id, position, rotation)
+        target = _from_export(position)
+        if kind == 'prop':
+            return self._move_prop(read_data, int(handle_id), target, rotation)
+        if kind == 'light':
+            return self._move_light(read_data, handle_id, target)
+        if kind == 'road_point':
+            return self._move_slice(read_data, int(handle_id), target)
+        if kind == 'terrain_vertex':
+            return self._move_vertex(read_data, int(handle_id), [float(x) for x in position])
+        raise ValueError(f'Unknown spatial edit kind {kind}')
+
+    def _move_light(self, read_data, handle_id: str, target: Point) -> Dict:
+        from resources.eac.geometries.nfs5 import crp_inverse_transform_point
+        from serializers.misc.nfs5_track_chunks import nfs5_article_transform
+
+        i, n = (int(x) for x in handle_id.split('/'))
+        _, j, _ = next(x for x in nfs5_track_lights(read_data) if x[0] == i and x[2] == n)
+        _, m = nfs5_article_transform(read_data['articles'][i])
+        point = crp_inverse_transform_point(m, list(target)) if m is not None else target
+        position_block = self._part_block('EffectPart').field_blocks_map['position']
+        return {f'articles/{i}/parts/{j}/data/data/position': stored_value(position_block, _dict(point))}
+
+    def _move_prop(self, read_data, i: int, target: Point, rotation) -> Dict:
+        from serializers.misc.nfs5_track_chunks import nfs5_article_base, nfs5_article_transform, nfs5_parts
+
+        article = read_data['articles'][i]
+        position, current = self._prop_place(read_data, i)
+        delta = _sub(target, position)
+        moved = any(abs(c) > 1e-9 for c in delta)
+        angle = yaw_of(rotation) - yaw_of(current) if rotation is not None else 0.0
+        turned = abs(angle) > 1e-9
+        if not moved and not turned:
+            return {}
+        changes = {}
+        if nfs5_article_transform(article)[1] is not None:
+            # an instance: its transformations (each level's) move and turn, around their own origin
+            matrix_block = self._part_block('TransformationPart')
+            for j, part in nfs5_parts(article, 'rt'):
+                m = list(part['data'])
+                if turned:
+                    rows = [_turn((m[r], m[r + 1], m[r + 2]), angle) for r in (0, 4, 8)]
+                    for r, row in zip((0, 4, 8), rows):
+                        m[r : r + 3] = row
+                m[12:15] = _add(m[12:15], delta)
+                changes[f'articles/{i}/parts/{j}/data/data'] = stored_value(matrix_block, m)
+            return changes
+        # vertices where they are drawn: every one moves, turned around the sphere's centre
+        base_j, base = nfs5_article_base(article)
+        centre = _add(_xyz(base['centre']), delta)
+
+        def place(p: Point) -> Point:
+            q = _add(p, delta)
+            return _add(centre, _turn(_sub(q, centre), angle)) if turned else q
+
+        vertex_block = self._part_block('VertexPart').child.field_blocks_map['position']
+        placed = []
+        for j, part in nfs5_parts(article, 'tv'):
+            damaged = part['part_info']['damage'] != 0
+            for k, v in enumerate(part['data']):
+                p = _xyz(v['position'])
+                # a damaged part holds offsets: they only turn
+                q = (_turn(p, angle) if turned else p) if damaged else place(p)
+                if q != p:
+                    changes[f'articles/{i}/parts/{j}/data/data/{k}/position'] = stored_value(vertex_block, _dict(q))
+                if not damaged:
+                    placed.append(q)
+        effect_block = self._part_block('EffectPart').field_blocks_map['position']
+        for j, part in nfs5_parts(article, 'fe'):
+            changes[f'articles/{i}/parts/{j}/data/data/position'] = stored_value(
+                effect_block, _dict(place(_xyz(part['data']['position'])))
+            )
+        base_block = self._part_block('CrpBasePart')
+        base_path = f'articles/{i}/parts/{base_j}/data/data'
+        if turned and placed:
+            box = [
+                tuple(min(p[c] for p in placed) for c in range(3)),
+                tuple(max(p[c] for p in placed) for c in range(3)),
+            ]
+        else:
+            box = [_add(_xyz(base['box_min']), delta), _add(_xyz(base['box_max']), delta)]
+        for field, value in zip(('box_min', 'box_max', 'centre'), (*box, centre)):
+            changes[f'{base_path}/{field}'] = stored_value(base_block.field_blocks_map[field], _dict(value))
+        return changes
+
+    def _move_slice(self, read_data, n: int, target: Point) -> Dict:
+        """A slice moved, the vectors of the slices next to it made again as every slice of the game has them: the
+        forward vector the unit direction to the next slice of the section (a section's last slice keeps its own), the
+        right vector square in x / z to the bisector of the previous slice's forward vector and its own (a section's
+        first slice: its own)"""
+        from serializers.misc.nfs5_track_chunks import nfs5_track_spline
+
+        k, slices, lengths = nfs5_track_spline(read_data)
+        point_block = self._slice_block('position')
+        new_point = stored_value(point_block, _dict(target))
+        if new_point == slices[n]['position']:
+            return {}
+        path = f'common_parts/{k}/data/data'
+        changes = {f'{path}/{n}/position': new_point}
+        # the sections of "TmiS" (one without)
+        firsts, ends = set(), set()
+        at = 0
+        for length in lengths if len(lengths or []) >= 2 else [len(slices)]:
+            firsts.add(at)
+            at += length
+            ends.add(at - 1)
+        position = lambda m: _xyz(new_point) if m == n else _xyz(slices[m]['position'])
+        vector_block = self._slice_block('forward')
+        forwards = {}
+        for m in (n - 1, n):
+            if m < 0 or m + 1 >= len(slices) or m in ends:
+                continue
+            direction = _sub(position(m + 1), position(m))
+            length = math.sqrt(sum(c * c for c in direction))
+            if length > 1e-6:
+                forwards[m] = stored_value(vector_block, _dict(tuple(c / length for c in direction)))
+                changes[f'{path}/{m}/forward'] = forwards[m]
+        forward = lambda m: forwards.get(m, slices[m]['forward'])
+        for m in (n - 1, n, n + 1):
+            if m < 0 or m >= len(slices):
+                continue
+            before = forward(m) if m in firsts else forward(m - 1)
+            bisector = (before['x'] + forward(m)['x'], before['z'] + forward(m)['z'])
+            length = math.hypot(*bisector)
+            if length > 1e-6:
+                right = (bisector[1] / length, 0.0, -bisector[0] / length)
+                value = stored_value(vector_block, _dict(right))
+                if value != slices[m]['right']:
+                    changes[f'{path}/{m}/right'] = value
+        return changes
+
+    def _move_vertex(self, read_data, index: int, target: List[float]) -> Dict:
+        """A terrain vertex (export space target) and the same corner of the articles next to it, the bounding boxes
+        and spheres of the articles grown to hold them"""
+        from resources.eac.geometries.nfs5 import crp_inverse_transform_point
+        from serializers.misc.nfs5_track_chunks import nfs5_article_base, nfs5_article_transform
+
+        mesh = self._layout(read_data)
+        i, _, lod, _, _ = mesh.vertex(index)
+        old = self._vertex_position(read_data, mesh, index)
+        if max(abs(old[c] - target[c]) for c in range(3)) < 1e-9:
+            return {}
+        corners = [index]
+        old_crp = _from_export(old)
+        for other in self._articles_near(read_data, old_crp):
+            for start, count in self._vertex_ranges(read_data, mesh, other, lod):
+                for v in range(start, start + count):
+                    if v == index:
+                        continue
+                    p = self._vertex_position(read_data, mesh, v)
+                    if max(abs(p[c] - old[c]) for c in range(3)) < _SHARED_VERTEX_DISTANCE:
+                        corners.append(v)
+        changes = {}
+        grown = {}
+        for v in corners:
+            changes.update(self.mesh_vertex_values(read_data, v, target))
+            grown.setdefault(mesh.vertex(v)[0], []).append(v)
+        base_block = self._part_block('CrpBasePart')
+        new_crp = _from_export(target)
+        for article_index in grown:
+            article = read_data['articles'][article_index]
+            base_j, base = nfs5_article_base(article)
+            if base is None:
+                continue
+            _, m = nfs5_article_transform(article)
+            # the box and sphere are in the article's frame
+            p = tuple(crp_inverse_transform_point(m, list(new_crp))) if m is not None else new_crp
+            path = f'articles/{article_index}/parts/{base_j}/data/data'
+            low, high = _xyz(base['box_min']), _xyz(base['box_max'])
+            new_low = tuple(min(low[c], p[c]) for c in range(3))
+            new_high = tuple(max(high[c], p[c]) for c in range(3))
+            if new_low != low:
+                changes[f'{path}/box_min'] = stored_value(base_block.field_blocks_map['box_min'], _dict(new_low))
+            if new_high != high:
+                changes[f'{path}/box_max'] = stored_value(base_block.field_blocks_map['box_max'], _dict(new_high))
+            reach = math.dist(_xyz(base['centre']), p)
+            if reach > base['radius'][0]:
+                changes[f'{path}/radius'] = stored_value(base_block.field_blocks_map['radius'], [reach, reach])
+        return changes
+
+    def _articles_near(self, read_data, point: Point) -> List[int]:
+        """The articles whose sphere (and a margin) holds a point (CRP coordinates)"""
+        from serializers.misc.nfs5_track_chunks import nfs5_article_base, nfs5_article_centre
+
+        near = []
+        for i, article in enumerate(read_data['articles']):
+            _, base = nfs5_article_base(article)
+            centre = nfs5_article_centre(article)
+            if base is not None and math.dist(centre, point) <= base['radius'][0] + _SHARED_VERTEX_REACH:
+                near.append(i)
+        return near
+
+    def _vertex_ranges(self, read_data, mesh, article: int, lod: int) -> List[Tuple[int, int]]:
+        """(first vertex, count) of the article's first-frame vertex parts of a level"""
+        return [
+            (first, len(self._part(read_data, i, j)['data']))
+            for i, j, part_lod, frame, first in mesh.vertex_parts
+            if i == article and part_lod == lod and frame == 0
+        ]
+
+
+class _LinkedTrackSpatialEditable(SpatialEditable):
+    """A file of a track whose handles lie on it (the racing lines, the audio scene): `Nfs5TrackSpatialEditable`
+    hands the track's resource id over as `track_id`"""
+
+    track_id: Optional[str] = None
+
+    def _track(self):
+        from library import require_resource
+
+        if not self.track_id:
+            raise ValueError('Edited through its track')
+        (_, _, track), _ = require_resource(self.track_id)
+        return track
+
+
+class Nfs5RacingLineSpatialEditable(_LinkedTrackSpatialEditable):
+    """The racing line of `<track>0.lsp` / `<track>1.lsp` (`Nfs5AiRacingLine`), the kinds `ai_line` /
+    `ai_line_reverse` of its track: a point per slice, its x and z, at the height of the slice; a move keeps x and z"""
+
+    def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
+        from serializers.misc.nfs5_track_chunks import nfs5_track_spline
+
+        track = self._track()
+        _, slices, _ = nfs5_track_spline(track)
+        layout = _track_chunks(track)
+        count = min(len(read_data['points']), len(slices))
+        return [
+            self._handle(read_data, slices, layout, s)
+            for s in range(count)
+            if chunks is None or layout.slice_chunks[s] in chunks
+        ]
+
+    @staticmethod
+    def _handle(read_data, slices, layout, s: int) -> SpatialHandle:
+        point = read_data['points'][s]
+        return {
+            'id': str(s),
+            'chunk': layout.slice_chunks[s],
+            'position': [point['x'], point['z'], slices[s]['position']['y']],
+            'rotation': None,
+            'label': f'AI line at slice {s}',
+            'data_path': f'points/{s}',
+        }
+
+    def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
+        from serializers.misc.nfs5_track_chunks import nfs5_track_spline
+
+        track = self._track()
+        return self._handle(read_data, nfs5_track_spline(track)[1], _track_chunks(track), int(handle_id))
+
+    def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict:
+        s = int(handle_id)
+        point_block = self.field_blocks_map['points'].child
+        value = stored_value(point_block, {'x': float(position[0]), 'z': float(position[1])})
+        return {f'points/{s}': value} if value != read_data['points'][s] else {}
+
+
+class Nfs5TrackSceneSpatialEditable(_LinkedTrackSpatialEditable):
+    """The sound sources of a track scene (`Nfs5TrackScene`), the kind `sound` of its track: an `AUDIO_ELEMENT`'s
+    position"""
+
+    def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
+        layout = _track_chunks(self._track())
+        handles = [self._handle(read_data, layout, n) for n in range(len(read_data['audio_elements']))]
+        return [h for h in handles if chunks is None or h['chunk'] in chunks]
+
+    @staticmethod
+    def _handle(read_data, layout, n: int) -> SpatialHandle:
+        element = read_data['audio_elements'][n]
+        p = _xyz(element['position'])
+        return {
+            'id': str(n),
+            'chunk': layout.nearest(p[0], p[2]),
+            'position': _to_export(p),
+            'rotation': None,
+            'label': f'Sound source {n} (sound {element["sound"]}, reach {element["distance"]:g} m)',
+            'data_path': f'audio_elements/{n}',
+        }
+
+    def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
+        return self._handle(read_data, _track_chunks(self._track()), int(handle_id))
+
+    def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict:
+        n = int(handle_id)
+        # the text holds 6 decimals (`%f`)
+        value = {axis: round(v, 6) for axis, v in zip('xyz', _from_export(position))}
+        return {f'audio_elements/{n}/position': value} if value != read_data['audio_elements'][n]['position'] else {}

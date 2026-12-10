@@ -32,10 +32,12 @@ viewer adapter for a new format), the game skills for what each export writes.
   gg-web-engine's `MapGraph3dEntity`, terrain materials and textures, vertex shading, LOD, race objects, texture
   animations, a chunk reloaded after an edit, a chunk whose files fail to load left out and loaded again by
   `retryFailedChunks` (the viewer calls it after every change, and asks for a failed batch of chunk files one chunk
-  at a time: one record the export cannot write keeps only its chunk out); the chunk files' format a `TrackChunkSource`: `ObjTrackChunkSource` for
+  at a time: one record the export cannot write keeps only its chunk out), the loaded chunks' dummies placed in the
+  world (`loadedDummies(type)`: lights, sound sources for a game's controller); the chunk files' format a `TrackChunkSource`: `ObjTrackChunkSource` for
   the converter's OBJ chunks, TailsLab's editor; nfs-web adds a GLB one for the gg-web-engine export), the games'
   entities on it (`TnfsTrackMapEntity`, `EacTrackMapEntity`: NFS2-NFS4 props, under it `Nfs2TrackMapEntity`,
-  `Nfs3TrackMapEntity`, `Nfs4TrackMapEntity`; skills `nfs2-formats`, `nfs3-nfs4-formats`) with their props controllers
+  `Nfs3TrackMapEntity`, `Nfs4TrackMapEntity`; skills `nfs2-formats`, `nfs3-nfs4-formats`; `Nfs5TrackMapEntity`: its
+  lights and sound sources, skill `nfs5-formats`) with their props controllers
   (`TrackPropsController`, `TnfsTrackPropsController`): nfs-web is to play its tracks with them; the other car mesh
   controllers (`*-car-mesh-controller.ts`) in `frontend/.../editor/eac/` are copied into nfs-web too,
   with their import paths changed: keep them free of GUI services, depending on three.js, gg-web-engine and rxjs only.
@@ -175,15 +177,24 @@ viewer adapter for a new format), the game skills for what each export writes.
   (`syncIconHandles`), a switch each in "Shown".
 - The area: the selected road point (`area$`, an index of the spline points). Picked by a left click on the terrain
   in the view mode (the nearest road point to the point hit), on the minimap (also dragging along the track), by its
-  number, previous / next ([ / ], with Shift a chunk: the adapter's `pointsPerChunk`), and by a selected handle of an
-  edit mode (`handleArea`: a TNFS road point, its terrain row, a prop's anchor). The minimap highlights its chunk and
+  number, previous / next ([ / ], with Shift a chunk: the adapter's `pointsPerChunk`, or the `chunk` of each road point
+  of the layout, NFS5's, whose chunks are no fixed number of points: `stepChunk`), and by a selected handle of an
+  edit mode (`handleArea`, given the layout and the handle: a TNFS road point, its terrain row, a prop's anchor; NFS5:
+  a slice's road point, else the one nearest to the handle). A road point may name its record (`slice`: NFS5's
+  `DmiS` slice of a route point); the layout's `extra` is what the adapter's `loadLayout` read besides (NFS5: the
+  sections, the chunk of each article), given to `areaShapes`, `handleArea`, `areaHandles` and the area component
+  (`layout`). The minimap highlights its chunk and
   marks it; the viewport marks the road point (sphere) and draws the adapter's `areaShapes` (given the layout's spline
   points too: NFS2's slices carry their borders and lanes; TNFS: the chunk's outline
   and the road point's terrain row, depth tested 15 cm over the terrain; posts at the verges, yellow, and barriers,
   red, drawn through). Its data: the adapter's `areaComponent` (inputs `TrackAreaProperties`; TNFS
   `TnfsTrackAreaComponent`: road point, terrain chunk, AI speeds as compact rows, left / right side by side) and
   `areaHandles` (TNFS: "Props of chunk n", a click selects the prop in the Props mode, frames it and scrolls to the
-  selection).
+  selection). Shared by the area components: `TrackLaneStripComponent` (`track-lane-strip/`: a slice's lanes as
+  numbered toggles, a gap at the centre, the game's bits written by the panel: NFS2 `open_lanes`, NFS4
+  `lane_open_bits`, NFS5 `lane_bits`) and `trackLinkedData` (`track-linked-data.ts`: a linked file of the track as
+  picked, loaded with its resource id, for a section reading or changing it: NFS4 heights / ini / sound bank, NFS5
+  racing lines and audio scene).
 - Track viewer editing (`TrackMapBlockUiComponent` + `common/spatial-edit/`): the edit modes are the `spatial_edit`
   kinds of the block (View, then e.g. Props / Terrain / Road for TNFS; Tab toggles View and the last mode, 1 / 2 /
   3...); left click selects, a left drag

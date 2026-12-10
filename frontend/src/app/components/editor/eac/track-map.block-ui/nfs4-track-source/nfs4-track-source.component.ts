@@ -16,15 +16,8 @@ import { ChangesService } from '../../../../../services/changes.service';
 import { MainService } from '../../../../../services/main.service';
 import { joinId } from '../../../../../utils/join-id';
 import { BlockData } from '../../../types';
-import {
-  NFS4_INI_FILE,
-  NFS4_SOUNDS_FILE,
-  Nfs4Glow,
-  Nfs4LinkedData,
-  nfs4LinkedData,
-  parseNfs4Glows,
-  setNfs4Glow,
-} from '../nfs4-linked';
+import { NFS4_INI_FILE, NFS4_SOUNDS_FILE, Nfs4Glow, parseNfs4Glows, setNfs4Glow } from '../nfs4-linked';
+import { TrackLinkedData, trackLinkedData } from '../track-linked-data';
 
 // A sound of the track sound bank: its patch index, length and loop
 export interface Nfs4BankSound {
@@ -91,9 +84,9 @@ export class Nfs4TrackSourceComponent implements OnChanges, OnDestroy {
   readonly blinkBits = BLINK_BITS;
   readonly glowIndices = Array.from({ length: 32 }, (_, i) => i);
   // the track's ini (its glows) and sound bank, null while loading or without one
-  ini: Nfs4LinkedData | null = null;
+  ini: TrackLinkedData | null = null;
   glows: Nfs4Glow[] = parseNfs4Glows(null);
-  bank: Nfs4LinkedData | null = null;
+  bank: TrackLinkedData | null = null;
   sounds: Nfs4BankSound[] = [];
   playing: number | null = null;
 
@@ -139,7 +132,7 @@ export class Nfs4TrackSourceComponent implements OnChanges, OnDestroy {
     const token = ++this.loadToken;
     try {
       const ini = this.resourceId
-        ? await nfs4LinkedData(this.main, this.resourceId, this.linkedFiles, NFS4_INI_FILE)
+        ? await trackLinkedData(this.main, this.resourceId, this.linkedFiles, NFS4_INI_FILE)
         : null;
       if (token === this.loadToken) {
         this.ini = ini;
@@ -155,7 +148,7 @@ export class Nfs4TrackSourceComponent implements OnChanges, OnDestroy {
     const token = ++this.loadToken;
     try {
       const bank = this.resourceId
-        ? await nfs4LinkedData(this.main, this.resourceId, this.linkedFiles, NFS4_SOUNDS_FILE)
+        ? await trackLinkedData(this.main, this.resourceId, this.linkedFiles, NFS4_SOUNDS_FILE)
         : null;
       if (token === this.loadToken) {
         this.bank = bank;

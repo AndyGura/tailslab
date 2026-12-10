@@ -256,6 +256,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   selectionOrbit: SelectionOrbit | null = null;
   chunkPositions: Point3[] | null = null;
   splinePoints: TrackSplinePoint[] = [];
+  // the layout applied last (the adapter's area functions get it)
+  private layout: TrackLayout | null = null;
   minimapSpline: Point3[] = [];
   minimapRoads: MinimapRoad[] = [];
   // the minimap shows the spline points as dots: they are not a road
@@ -528,6 +530,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   private applyLayout(layout: TrackLayout | null) {
+    this.layout = layout;
     this.chunkPositions = layout?.chunkPositions ? layout.chunkPositions.map(toViewer) : null;
     this.splinePoints = layout ? layout.splinePoints : [];
     this.minimapSpline = this.splinePoints.map(p => toViewer(p.position));
@@ -775,13 +778,25 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
 
   // the area
 
-  // the chunk of the area and how many the track has (adapters with `pointsPerChunk`)
+  // the road points belong to chunks: the adapter's `pointsPerChunk`, or the `chunk` of each point (NFS5)
+  get hasChunks(): boolean {
+    return !!this.adapter?.pointsPerChunk || this.splinePoints[0]?.chunk !== undefined;
+  }
+
+  // the chunk of road point `n`
+  private pointChunk(n: number): number {
+    return this.splinePoints[n]?.chunk ?? Math.floor(n / (this.adapter?.pointsPerChunk || 1));
+  }
+
+  // the chunk of the area and how many the track has
   get areaChunk(): number {
-    return Math.floor(this.area$.value / (this.adapter?.pointsPerChunk || 1));
+    return this.pointChunk(this.area$.value);
   }
 
   get chunkCount(): number {
-    return Math.ceil(this.splinePoints.length / (this.adapter?.pointsPerChunk || 1));
+    return this.splinePoints[0]?.chunk !== undefined
+      ? this.chunkPositions?.length || 0
+      : Math.ceil(this.splinePoints.length / (this.adapter?.pointsPerChunk || 1));
   }
 
   get areaSummary(): string {
@@ -789,7 +804,37 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       return '';
     }
     const point = `Road point ${this.area$.value}`;
-    return this.adapter?.pointsPerChunk ? `${point}, chunk ${this.areaChunk}` : point;
+    return this.hasChunks ? `${point}, chunk ${this.areaChunk}` : point;
+  }
+
+  // The first road point of the previous / next chunk (`delta` < 0 / > 0) along the road, around the end of a circuit
+  stepChunk(delta: number) {
+    const perChunk = this.adapter?.pointsPerChunk;
+    const count = this.splinePoints.length;
+    if (perChunk || !count) {
+      this.stepArea(delta * (perChunk || 1));
+      return;
+    }
+    const step = (i: number, d: number) => (this.isClosed ? (((i + d) % count) + count) % count : i + d);
+    const inRange = (i: number) => i >= 0 && i < count;
+    // the start of the area's run of its chunk, then the start of the run before or after it
+    const startOf = (i: number) => {
+      let at = i;
+      for (let k = 0; k < count && inRange(step(at, -1)) && this.pointChunk(step(at, -1)) === this.pointChunk(i); k++) {
+        at = step(at, -1);
+      }
+      return at;
+    };
+    let at = startOf(this.area$.value);
+    if (delta > 0) {
+      for (let k = 0; k < count && inRange(at) && this.pointChunk(at) === this.areaChunk; k++) {
+        at = step(at, 1);
+      }
+    } else {
+      at = step(at, -1);
+      at = inRange(at) ? startOf(at) : at;
+    }
+    this.selectArea(at, true);
   }
 
   // Selects road point `index` as the area; `fly`: the camera flies to it (picked on the map or by its number)
@@ -843,9 +888,13 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     const splinePoint = this.splinePoints[n];
     const perChunk = this.adapter?.pointsPerChunk || 0;
     const first = perChunk ? Math.floor(n / perChunk) * perChunk : n;
-    const highlight = perChunk ? this.splinePoints.slice(first, first + perChunk + 1) : [];
+    let highlight = perChunk ? this.splinePoints.slice(first, first + perChunk + 1) : [];
     if (perChunk && first + perChunk >= this.splinePoints.length && this.isClosed && this.splinePoints.length) {
       highlight.push(this.splinePoints[0]);
+    }
+    if (!perChunk && splinePoint?.chunk !== undefined) {
+      // the road points of the area's chunk
+      highlight = this.splinePoints.filter(p => p.chunk === splinePoint.chunk);
     }
     this.minimapHighlight = highlight.map(p => toViewer(p.position));
     this.minimapMarker = splinePoint ? toViewer(splinePoint.position) : null;
@@ -853,7 +902,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       this.selectionSphere.position = this.minimapMarker || { x: 0, y: 0, z: -10000 };
     }
     this.drawAreaShapes(
-      data && splinePoint && this.adapter?.areaShapes ? this.adapter.areaShapes(data, n, this.splinePoints) : null,
+      data && splinePoint && this.adapter?.areaShapes
+        ? this.adapter.areaShapes(data, n, this.splinePoints, this.layout)
+        : null,
     );
     clearTimeout(this.areaPanelsTimer);
     if (now) {
@@ -874,6 +925,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       splineIndex: n,
       disabled: this.disabled,
       linkedFiles: this.linkedFiles,
+      layout: this.layout,
     };
     // the ones the area component declares (setting another one is an error)
     const component = this.adapter?.areaComponent;
@@ -889,7 +941,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     const handles = this.adapter?.areaHandles;
     this.areaHandleList =
       handles && this.spatialKinds.some(k => k.kind === handles.kind)
-        ? { title: handles.title(n), items: handles.list(data, n) }
+        ? { title: handles.title(n, this.layout), items: handles.list(data, n, this.layout) }
         : null;
     this.cdr.markForCheck();
   }
@@ -1444,7 +1496,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       const kind = this.editKind$.value;
       const area =
         selection.length === 1 && kind && this.resourceData
-          ? this.adapter?.handleArea?.(this.resourceData, kind.kind, selection[0].id)
+          ? this.adapter?.handleArea?.(this.resourceData, kind.kind, selection[0].id, this.layout, selection[0])
           : null;
       if (area != null && area >= 0) {
         this.selectArea(area, false);
@@ -1590,8 +1642,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     } else if (key === 'n') {
       this.shell?.toggleSidebar();
     } else if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
-      const step = e.shiftKey ? this.adapter?.pointsPerChunk || 1 : 1;
-      this.stepArea(e.code === 'BracketLeft' ? -step : step);
+      const delta = e.code === 'BracketLeft' ? -1 : 1;
+      if (e.shiftKey) {
+        this.stepChunk(delta);
+      } else {
+        this.stepArea(delta);
+      }
     } else if (key === 'f') {
       if (selected) {
         this.focusSelection();

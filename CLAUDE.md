@@ -37,7 +37,7 @@ needs (never leave a feature undone to keep them), the skill noting the new ones
 | TNFS PlayStation (PSH, ORIX, VSM / WSM, VH / VB), Over Drivin' Skyline Memorial (C0FB, GRO), Over Drivin' GT-R (Sega Saturn) | `tnfs-console-formats` |
 | NFS2 / NFS2 SE: sky, track editor (TRK / COL edits, sound sources, AI files), GEO car models, car physics and AI data, `.DES`, `replay.rpy`, TRK `collision.json` | `nfs2-formats` |
 | NFS3 / NFS4: skies, FCE car models, `carp.txt`, `fedata`, FRD tracks and their data files | `nfs3-nfs4-formats` |
-| NFS5: sky, car data files (`.sim`, `.ais`, `nfs5.car`...), CRP cars and tracks | `nfs5-formats` |
+| NFS5: sky, car data files (`.sim`, `.ais`, `nfs5.car`...), CRP cars and tracks (the track editor, its lights, sound sources and racing lines) | `nfs5-formats` |
 | NFS Hot Pursuit 2 PC: sky, EAGL cars and their shaders, actors, the editing of EAGL models, car INI files | `nfs6-pc-formats` |
 | Black Box: NFSU, NFSU2 and NFSMW cars (parts by slot, shared parts and rims, NFSMW's wheels of `attributes.bin`, nitrous and damage effects, the car skin with paints and vinyls, `GLOBALB` part database and light materials, lights and flares), NFSU, NFSU2 and NFSMW props and scenery objects (geometry, texture packs, effects, streaming), NFSU / NFSU2 / NFSMW race paths and roads, NFS Hot Pursuit 2 PlayStation 2 (everything) | `blackbox-formats` |
 | SHPI / FSH images (export, import, palettes), `BNKl` sound banks, music streams and maps | `eac-images-and-audio` |

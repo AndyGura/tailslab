@@ -13,7 +13,6 @@ from configparser import ConfigParser
 from PIL import Image
 
 from serializers.geometries import (
-    track_templates,
     compose_texture_page,
     crp_car_texture_page_sources,
     crp_image_atlas_position,
@@ -2509,6 +2508,8 @@ class TestNfs5TrackTemplates(unittest.TestCase):
                 self._article(0x8000, b'DMGD', (0, 0, 0), damage=8),
             ]
         }
+        from serializers.misc.nfs5_track_chunks import track_templates
+
         templates = track_templates(data)
         self.assertEqual(sorted(templates), [1, 2, 3, 4])
         self.assertEqual(templates[1]['name'], 'template_BX01')
@@ -2523,7 +2524,7 @@ class TestNfs5ChunkRoadPieces(unittest.TestCase):
     """The road pieces that make the chunks of an NFS5 track: those of the race route, in driving order"""
 
     def test_pieces_of_every_section_on_the_route_in_driving_order(self):
-        from serializers.geometries import nfs5_chunk_road_pieces
+        from serializers.misc.nfs5_track_chunks import nfs5_chunk_road_pieces
 
         # the route drives section 9 first, then section 1 against its piece numbers; section 2 leaves the route
         route = [(0, 6.0 * k) for k in range(40)]
