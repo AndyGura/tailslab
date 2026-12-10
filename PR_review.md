@@ -81,9 +81,13 @@ The user goes through the checklist below by hand, plays with each sample and re
 
 ## Cars
 
-Every car: the lights as the game draws them, with controls for the car's state; the dummies (the points the lights are
-drawn at) moved in the Dummies mode, the lights following the drag; wheel speed and steering where the game has them;
-vertex / polygon / normal editing.
+Every car:
+- "Car features" first, the same section for every game (`CarMeshController`, `carFeatureControls`): wheel speed,
+  steering, headlights, brake and reverse lights, siren, nitrous and damage, each where the game has it. The game's
+  own controls follow in sections of their own.
+- The lights as the game draws them.
+- The dummies (the points the lights are drawn at) moved in the Dummies mode, the lights following the drag.
+- Vertex / polygon / normal editing.
 
 - [ ] `tnfs car` (`P911.CFM`), `tnfs_psx car` (`ZP911.VSM`, open `p911.por`), `skyline car`, `saturn car`. Brake lights,
   siren of the cops. The PSX traffic cars show no car controls, as in the game.
