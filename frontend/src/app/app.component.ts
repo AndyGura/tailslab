@@ -15,6 +15,7 @@ import { Title } from '@angular/platform-browser';
 import { HotkeyAction, hotkeyAction, hotkeyLabels, isTextField } from './utils/hotkeys';
 import { splitId } from './utils/join-id';
 import { GITHUB_REPOSITORY_URL, newGithubIssueUrl } from './utils/github';
+import { OpenFilesService } from './services/open-files.service';
 
 @Component({
   selector: 'app-root',
@@ -34,6 +35,7 @@ export class AppComponent implements OnInit {
     readonly mainService: MainService,
     readonly api: ApiDelegateService,
     readonly changes: ChangesService,
+    readonly files: OpenFilesService,
     readonly dialog: MatDialog,
     private readonly snackBar: MatSnackBar,
     private readonly cdr: ChangeDetectorRef,
@@ -41,14 +43,31 @@ export class AppComponent implements OnInit {
   ) {}
 
   ngOnInit() {
-    this.api.openedResourcePath$.subscribe(path => {
+    this.mainService.activePath$.subscribe(path => {
       if (path) {
         this.titleService.setTitle(`${this.getFileName(path)} | TailsLab`);
       } else {
         this.titleService.setTitle('TailsLab');
       }
     });
+    // the tab bar under the toolbar with several files open: the editors' height leaves room for it
+    this.files.tabs$.subscribe(tabs => {
+      document.documentElement.style.setProperty('--app-header-height', tabs.length > 1 ? '96px' : '64px');
+    });
+    this.mainService.openedForChange$.subscribe(tabs => {
+      const names = tabs.map(t => this.getFileName(t.path)).join(', ');
+      this.snackBar.open(`The edit changed ${names}: opened in a tab, saved from there`, 'OK', { duration: 6000 });
+    });
     this.autoDetectExecutablesOnFirstRun().then();
+  }
+
+  // closing the browser window (Linux) asks while a file has unsaved changes; the native windows ask themselves
+  @HostListener('window:beforeunload', ['$event'])
+  onBeforeUnload(e: BeforeUnloadEvent) {
+    if (this.changes.unsavedFiles$.value.size > 0) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
   }
 
   private async autoDetectExecutablesOnFirstRun() {
@@ -101,7 +120,7 @@ export class AppComponent implements OnInit {
   }
 
   private async runHotkey(action: HotkeyAction) {
-    const fileOpened = !!this.mainService.api.openedResourcePath$.getValue();
+    const fileOpened = !!this.files.activeTab;
     if (action === 'undo') {
       if (fileOpened && this.changes.isUndoAvailable$.value && !this.isUndoing && !this.isRedoing) await this.undo();
     } else if (action === 'redo') {
@@ -126,19 +145,28 @@ export class AppComponent implements OnInit {
   async openFile() {
     const fileNames = await this.mainService.api.openFileDialog();
     if (fileNames.length > 0) {
-      await this.mainService.api.openFile(fileNames[0], true);
+      await this.mainService.openFile(fileNames[0]);
     }
   }
 
   async createNewFile() {
-    await NewFileDialogComponent.createNewFile(this.dialog, this.mainService.api);
+    const path = await NewFileDialogComponent.createNewFile(this.dialog, this.mainService.api, async path => {
+      // a file open in a tab is not written over
+      const open = this.files.tabOfPath(path);
+      if (open && !(await this.closeTab(open.id))) return false;
+      return true;
+    });
+    if (path) {
+      await this.mainService.openFile(path, { forceReload: true });
+    }
   }
 
   async openRecentFile(path: string) {
-    if (this.mainService.api.openedResourcePath$.getValue() === path) {
-      return;
-    }
-    await this.mainService.api.openFile(path, true);
+    await this.mainService.openFile(path);
+  }
+
+  activeFileName(): string {
+    return this.getFileName(this.files.activeTab?.path || '');
   }
 
   getFileName(path: string): string {
@@ -149,15 +177,34 @@ export class AppComponent implements OnInit {
   }
 
   closeFile() {
-    this.mainService.api.closeFile().then();
-    this.changes.clear();
+    const tab = this.files.activeTab;
+    if (tab) this.closeTab(tab.id).then();
+  }
+
+  // closes a tab, asking first when its file has unsaved changes: false when the user kept it
+  async closeTab(id: string): Promise<boolean> {
+    const tab = this.files.tab(id);
+    if (!tab) return true;
+    await this.changes.settled();
+    if (this.changes.isUnsaved(id)) {
+      const dialogRef = this.dialog.open(ConfirmDialogComponent, {
+        data: { text: `${this.getFileName(tab.path)} has unsaved changes, which will be lost. Close it anyway?` },
+      });
+      if (!(await firstValueFrom(dialogRef.afterClosed()))) {
+        return false;
+      }
+    }
+    await this.mainService.closeTab(id);
+    this.cdr.markForCheck();
+    return true;
   }
 
   async saveResource() {
+    const tab = this.files.activeTab;
+    if (!tab) return;
     try {
-      const size = await this.mainService.saveResource();
-      const path = this.mainService.api.openedResourcePath$.getValue() || '';
-      const fileName = path.split(/[\\/]/).pop();
+      const size = await this.mainService.saveResource(tab.id);
+      const fileName = this.getFileName(tab.path);
       // the size the backend found on disk after writing: a save which did not reach the file fails instead
       this.snackBar.open(size !== null ? `Saved ${fileName} (${size.toLocaleString()} bytes)` : 'File Saved!', 'OK', {
         duration: 3000,
@@ -167,11 +214,12 @@ export class AppComponent implements OnInit {
     }
   }
 
+  // the one history of the window: the tab of the change undone / redone shows (it may be another tab's file)
   async undo() {
     this.isUndoing = true;
     this.cdr.markForCheck();
     try {
-      await this.changes.undo();
+      this.showTabOf(await this.changes.undo());
     } finally {
       this.isUndoing = false;
       this.cdr.markForCheck();
@@ -182,10 +230,18 @@ export class AppComponent implements OnInit {
     this.isRedoing = true;
     this.cdr.markForCheck();
     try {
-      await this.changes.redo();
+      this.showTabOf(await this.changes.redo());
     } finally {
       this.isRedoing = false;
       this.cdr.markForCheck();
+    }
+  }
+
+  private showTabOf(fileIds: string[]) {
+    const active = this.files.activeId$.value;
+    if (fileIds.length && !fileIds.includes(active || '')) {
+      const tab = fileIds.map(id => this.files.tab(id)).find(t => !!t);
+      if (tab) this.files.activate(tab.id);
     }
   }
 
@@ -196,7 +252,9 @@ export class AppComponent implements OnInit {
   async reloadResource() {
     if (this.changes.hasUnsavedChanges$.value) {
       let dialogRef = this.dialog.open(ConfirmDialogComponent, {
-        data: { text: 'There are unsaved changes, which will be lost. Are you sure you want to reload file?' },
+        data: {
+          text: `${this.activeFileName()} has unsaved changes, which will be lost. Are you sure you want to reload it?`,
+        },
       });
       if (!(await firstValueFrom(dialogRef.afterClosed()))) {
         return;

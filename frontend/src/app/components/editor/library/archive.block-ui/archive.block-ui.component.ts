@@ -123,6 +123,15 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
     }
   }
 
+  override get resourceId(): string | undefined {
+    return super.resourceId;
+  }
+
+  override set resourceId(value: string | undefined) {
+    super.resourceId = value;
+    this.reveal();
+  }
+
   override get resourceData(): { [key: string]: any } | undefined {
     return super.resourceData;
   }
@@ -131,6 +140,7 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
     super.resourceData = value;
     this.invalidateEntries();
     this.updateSelectionOnDataChange();
+    this.reveal();
   }
 
   // every entry of the block's list
@@ -371,6 +381,34 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
         }
         this.cdr.markForCheck();
       });
+    // a resource of an entry shown (`MainService.revealResource`: from another file's editor): the entry selected,
+    // the entry's own editor then selects its part of it
+    this.mainService.reveal$.pipe(takeUntil(this.destroyed$)).subscribe(id => {
+      if (!id) this.revealed = null;
+      this.reveal();
+    });
+  }
+
+  // the resource revealed already: once per reveal (the data replaced after a save keeps the user's selection)
+  private revealed: string | null = null;
+
+  private reveal() {
+    const id = this.mainService.reveal$.value;
+    if (id && id !== this.revealed && this.revealEntry(id)) {
+      this.revealed = id;
+      this.cdr.markForCheck();
+    }
+  }
+
+  // selects the entry holding the resource `id`: false when it is none of this list's
+  revealEntry(id: string): boolean {
+    if (!this.resourceId) return false;
+    const prefix = joinId(this.resourceId, this.entriesField) + '/';
+    if (!id.startsWith(prefix)) return false;
+    const index = parseInt(id.slice(prefix.length), 10);
+    if (!(index >= 0 && index < this.allEntries.length)) return false;
+    if (this.selectedKey !== index) this.selectEntry(index);
+    return true;
   }
 
   override ngOnDestroy(): void {
@@ -551,7 +589,7 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
   // the compression of a compressed file (QFS) whose content is this archive
   get compressionLabel(): string | null {
     if (!this.resourceId?.endsWith('__data')) return null;
-    const opened: any = this.mainService.api.openedResource$.getValue();
+    const opened: any = this.mainService.fileResource(this.resourceId);
     if (!opened?.schema?.block_class_mro?.includes('EacCompressedBlock')) return null;
     const flags = opened.data?.compression_flags;
     if (typeof flags !== 'number') return null;

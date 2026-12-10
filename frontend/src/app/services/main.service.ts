@@ -1,30 +1,51 @@
 import { Injectable } from '@angular/core';
-import { BehaviorSubject } from 'rxjs';
+import { BehaviorSubject, map, Observable, Subject } from 'rxjs';
 import { ApiDelegateService } from './api/api-delegate.service';
 import { CustomAction, Resource, ResourceError } from '../components/editor/types';
 import { ChangesService } from './changes.service';
 import { isLazyStub, keepLazyLabel, LAZY_MARKER } from '../utils/lazy';
 import { getChildResource } from '../utils/get-child-resource';
+import { FileTab, OpenFilesService } from './open-files.service';
+import { idToPath, pathToId, splitId } from '../utils/join-id';
+
+export type OpenFileOptions = {
+  // read it from the disk again: its changes are dropped
+  forceReload?: boolean;
+  // made the active tab (a file a change of another tab changed opens beside it)
+  activate?: boolean;
+  // listed in the recent files
+  recent?: boolean;
+};
 
 @Injectable({
   providedIn: 'root',
 })
 export class MainService {
+  // the active tab's file: its data, or why it could not be read
   resource$: BehaviorSubject<Resource | null> = new BehaviorSubject<Resource | null>(null);
   error$: BehaviorSubject<ResourceError | null> = new BehaviorSubject<ResourceError | null>(null);
+  // the active tab's file path
+  activePath$: Observable<string | null>;
 
   customActionRunning$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(false);
   isSaving$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(false);
 
   public hideHiddenFields$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(true);
   public focusedResourceId$: BehaviorSubject<string | null> = new BehaviorSubject<string | null>(null);
+  // a resource to show (`revealResource`): the editors on its way select it (an archive its entry)
+  public reveal$: BehaviorSubject<string | null> = new BehaviorSubject<string | null>(null);
+  // files opened in a tab because a change of another tab changed them (the user is told)
+  public openedForChange$: Subject<FileTab[]> = new Subject();
 
   // lazy parts being loaded, by id: one backend call per part however many components show it
   private readonly lazyLoads: Map<string, Promise<void>> = new Map();
+  // tabs being opened, by file id
+  private readonly opening: Map<string, Promise<FileTab>> = new Map();
 
   constructor(
     public readonly api: ApiDelegateService,
     public readonly changes: ChangesService,
+    public readonly files: OpenFilesService,
   ) {
     this.api.getGeneralConfig().then(config => {
       this.hideHiddenFields$.next(!config.show_hidden_fields);
@@ -35,19 +56,104 @@ export class MainService {
         }
       });
     });
-    this.api.openedResource$.subscribe(value => {
-      this.changes.syncState().then();
-      if (value?.data.error_class) {
-        this.error$.next(value);
-        this.resource$.next(null);
-      } else if (!value?.schema) {
-        this.resource$.next(null);
-        this.error$.next(null);
-      } else {
-        this.resource$.next(value);
-        this.error$.next(null);
-      }
+    this.activePath$ = this.files.activeTab$.pipe(map(tab => tab?.path || null));
+    this.files.activeTab$.subscribe(tab => {
+      if (this.resource$.value !== (tab?.resource || null)) this.resource$.next(tab?.resource || null);
+      if (this.error$.value !== (tab?.error || null)) this.error$.next(tab?.error || null);
     });
+    // the OS or another launch opens a file: a new tab
+    this.api.openArgFile$.subscribe(path => this.openFile(path).then());
+    this.changes.filesToOpen$.subscribe(ids => this.openForChange(ids).then());
+  }
+
+  get activeTab(): FileTab | null {
+    return this.files.activeTab;
+  }
+
+  // the tab of the file holding a resource (its file's data)
+  public fileResource(resourceId: string): Resource | null {
+    return this.files.tabOfResource(resourceId)?.resource || null;
+  }
+
+  /**
+   * Opens a file in a tab, or makes its tab the active one when it is open already (with `forceReload` its data is
+   * read from the disk again, its changes dropped)
+   */
+  public async openFile(path: string, options: OpenFileOptions = {}): Promise<FileTab> {
+    const { forceReload = false, activate = true, recent = true } = options;
+    const id = pathToId(path);
+    const existing = this.files.tab(id);
+    if (existing && !forceReload) {
+      if (activate) this.files.activate(id);
+      return existing;
+    }
+    const pending = this.opening.get(id);
+    if (pending) {
+      const tab = await pending;
+      if (activate) this.files.activate(id);
+      return tab;
+    }
+    const open = (async () => {
+      if (!existing) {
+        this.files.add({ id, path, resource: null, error: null }, activate);
+      } else if (activate) {
+        this.files.activate(id);
+      }
+      const res = await this.api.openFile(path, forceReload, recent);
+      const patch = res.schema
+        ? { resource: res as Resource, error: null }
+        : { resource: null, error: res as ResourceError };
+      this.files.update(id, patch);
+      if (forceReload) {
+        await this.changes.syncState();
+      }
+      return this.files.tab(id)!;
+    })();
+    this.opening.set(id, open);
+    try {
+      return await open;
+    } catch (err) {
+      this.files.remove(id);
+      throw err;
+    } finally {
+      this.opening.delete(id);
+    }
+  }
+
+  // files a change changed (a track editor's linked files) open in tabs beside the active one, their data with it
+  private async openForChange(ids: string[]) {
+    const opened: FileTab[] = [];
+    for (const id of ids) {
+      if (!this.files.tab(id)) {
+        opened.push(await this.openFile(idToPath(id), { activate: false, recent: false }));
+      }
+    }
+    if (opened.length) {
+      await this.changes.syncState();
+      this.openedForChange$.next(opened);
+    }
+  }
+
+  /**
+   * Shows a resource of any file: its file opened in a tab (or its tab made active), and the editors on its way select
+   * it (`reveal$`: an archive its entry)
+   */
+  public async revealResource(resourceId: string): Promise<FileTab> {
+    const tab = await this.openFile(idToPath(splitId(resourceId)[0]), { recent: false });
+    // shown again even when it was the last one revealed
+    this.reveal$.next(null);
+    this.reveal$.next(resourceId);
+    return tab;
+  }
+
+  // the tab of a file closed: its changes dropped (the caller asked the user about unsaved ones)
+  public async closeTab(id: string) {
+    const tab = this.files.tab(id);
+    if (!tab) return;
+    await this.changes.settled();
+    await this.api.closeFile(tab.path);
+    this.files.remove(id);
+    await this.changes.syncState();
   }
 
   /**
@@ -98,20 +204,24 @@ export class MainService {
     return result?.report ?? null;
   }
 
+  // the active tab's file read from the disk again, its changes dropped
   public async reloadResource() {
-    const path = this.api.openedResourcePath$.getValue();
-    if (path) {
-      await this.api.openFile(path, true);
-      this.changes.syncState().then();
+    const tab = this.activeTab;
+    if (tab) {
+      await this.changes.settled();
+      await this.openFile(tab.path, { forceReload: true });
     }
   }
 
-  // the size of the saved file in bytes
-  public async saveResource(): Promise<number | null> {
+  // the size of the saved file in bytes: the active tab's file, or another tab's
+  public async saveResource(id: string | null = null): Promise<number | null> {
+    const tab = id ? this.files.tab(id) : this.activeTab;
+    if (!tab?.resource) return null;
     this.isSaving$.next(true);
     try {
       await this.changes.settled();
-      const size = await this.api.saveFile();
+      const { data, size } = await this.api.saveFile(tab.path);
+      this.files.update(tab.id, { resource: { ...tab.resource, data } });
       await this.changes.syncState();
       return size;
     } finally {

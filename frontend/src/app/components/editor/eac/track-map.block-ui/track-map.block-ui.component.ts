@@ -13,6 +13,7 @@ import {
   Type,
   ViewChild,
 } from '@angular/core';
+import { FileTabContext } from '../../../../services/file-tab-context';
 import { GuiComponent } from '../../gui.component';
 import {
   createInlineTickController,
@@ -399,6 +400,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   private pointerOverViewport = false;
 
   private readonly destroyed$: Subject<void> = new Subject<void>();
+  // of the tab the editor is in: hidden while another tab shows
+  private readonly tabContext = inject(FileTabContext, { optional: true });
   // Resolves once the 3D world is set up; inputs can arrive before that
   private markViewReady!: () => void;
   private readonly viewReady: Promise<void> = new Promise(resolve => (this.markViewReady = resolve));
@@ -528,6 +531,14 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     new ResizeObserver(updateSize).observe(this.previewCanvasContainer.nativeElement);
     updateSize();
     this.world.start();
+    // the world stands still while another tab shows: this editor stays, hidden, for the user's return
+    this.tabContext?.active$.pipe(takeUntil(this.destroyed$)).subscribe(active => {
+      if (!active) {
+        this.world.pauseWorld();
+      } else if (this.world.isPaused) {
+        this.world.resumeWorld();
+      }
+    });
     // tracks exported per chunk reload the chunks a change made outdated (any change: one of a linked file is in their
     // fingerprints too), the others are exported again
     this.changes.change$

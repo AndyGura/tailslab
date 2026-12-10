@@ -253,7 +253,7 @@ class TestNfsmwWorld(unittest.TestCase):
         for (box_min, position), (_, _, instance, _) in zip(objects, world.chunk_objects(0)):
             self.assertAlmostEqual(instance['bounding_box_min']['x'], box_min[0] + 10, places=3)
 
-    def test_saving_the_location_should_write_the_stream_file_its_objects_changed(self):
+    def test_the_stream_file_its_objects_changed_is_saved_from_its_own_tab(self):
         file_api = FileAPI(api=None)
         opened = file_api.open_file(self.location_path, update_recent_files=False)
         (_, block, data), _ = require_resource(opened['name'])
@@ -268,7 +268,14 @@ class TestNfsmwWorld(unittest.TestCase):
         )
         with mock.patch.object(ChangesService, 'ws_instance', mock.Mock()):
             ChangesService.append_changes(changes)
+        with open(self.stream_path, 'rb') as f:
+            stream_bytes = f.read()
         file_api.save_file(self.location_path)
+        # saving the location writes the location only
+        with open(self.stream_path, 'rb') as f:
+            self.assertEqual(f.read(), stream_bytes)
+        file_api.open_file(self.stream_path, update_recent_files=False)
+        file_api.save_file(self.stream_path)
         with open(self.stream_path, 'rb') as f:
             stream = NfsuChunkBundle().unpack_from_bytes(f.read())
         scenery = next(c['data'] for c in stream['chunks'] if c['data'].get('chunk_id') == 0x80034100)

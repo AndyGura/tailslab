@@ -1,6 +1,6 @@
 import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
+import { BehaviorSubject, Subject } from 'rxjs';
 import { byteSize, chunkKind, chunkName, ChunkBundleBlockUiComponent } from './chunk-bundle.block-ui.component';
 import { MainService } from '../../../../services/main.service';
 import { keepLazyLabel } from '../../../../utils/lazy';
@@ -54,7 +54,14 @@ describe('ChunkBundleBlockUiComponent', () => {
     await TestBed.configureTestingModule({
       imports: [ChunkBundleBlockUiComponent],
       providers: [
-        { provide: MainService, useValue: { ensureLoaded: () => Promise.resolve(), api: {} } },
+        {
+          provide: MainService,
+          useValue: {
+            ensureLoaded: () => Promise.resolve(),
+            api: {},
+            reveal$: new BehaviorSubject<string | null>(null),
+          },
+        },
         {
           provide: ChangesService,
           useValue: {

@@ -14,6 +14,7 @@ import {
   SimpleChanges,
   ViewChild,
 } from '@angular/core';
+import { FileTabContext } from '../../../../services/file-tab-context';
 import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import {
   Entity3d,
@@ -349,6 +350,8 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   private readonly changes = inject(ChangesService);
   private readonly elementRef = inject(ElementRef<HTMLElement>);
   private readonly destroyed$ = new Subject<void>();
+  // of the tab the editor is in: hidden while another tab shows
+  private readonly tabContext = inject(FileTabContext, { optional: true });
   private readonly paths$ = new BehaviorSubject<[string, string] | null>(null);
   private world!: ThreeGgWorld;
   private renderer!: Renderer3dEntity<ThreeVisualTypeDocRepo>;
@@ -441,6 +444,14 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     this.setupSpatialEdit();
     this.setupInput();
     this.world.start();
+    // the world stands still while another tab shows: this editor stays, hidden, for the user's return
+    this.tabContext?.active$.pipe(takeUntil(this.destroyed$)).subscribe(active => {
+      if (!active) {
+        this.world.pauseWorld();
+      } else if (this.world.isPaused) {
+        this.world.resumeWorld();
+      }
+    });
 
     this.paths$.pipe(takeUntil(this.destroyed$)).subscribe(paths => this.loadModel(paths));
     // the handles follow the data: an edit, undo / redo, a value typed in a panel; of the file (a kind's handles may

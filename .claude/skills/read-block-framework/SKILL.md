@@ -160,8 +160,21 @@ the context tree (`unpack_from_bytes` and bare `ReadContext`s are eager).
   over any other buffer is read eagerly.
 - File cache (`library/loader.py`): `files_cache` keeps at most `file_cache_size` (General settings,
   default 16) least recently required files; `pin_file` / `unpin_file` exempt a file (the GUI pins the
-  open file, `FileAPI.open_file` drops the previous one). `clear_file_cache` forgets a file and closes
-  its source.
+  files open in its tabs, `FileAPI.open_files`, and the files with unsaved changes; `FileAPI.close_file` drops one).
+  `clear_file_cache` forgets a file and closes its source. A write of a file besides the GUI's save ("Save as race /
+  track") goes through `write_game_file` / `copy_game_file`: never over a file open in a tab, a copy of one open in a
+  tab is its data in memory.
+- Changes (`library/changes_service.py`, frontend `services/changes.service.ts`): one history for the window, of every
+  file open in a tab. A change is the edit of one or several files (a bundle: an NFSU2 / NFSMW world's section and its
+  stream file); Undo / Redo take the last one whatever its file (the GUI then shows the tab of its file). Each file
+  has a saved point (`saved_revisions`: the revision its disk data is; None after a new change dropped the redo
+  changes it was saved with): it has unsaved changes while a change of it lies between that point and the revision in
+  memory (`unsaved_files`, endpoint `changes_state`). `FileAPI.save_file` writes one file, its tree in the cache;
+  `close_file` and a reload (`open_file(force_reload)`) drop the file's changes (`forget_file`: a bundle keeps the
+  other files' parts, still undoable). The GUI opens a tab for every file a change changes (`filesToOpen$`), beside
+  the active one: a file is never saved by another tab's save. The native windows ask before quitting while a file has
+  unsaved changes (`ChangesService.unsaved_listener` sets pywebview's `confirm_close`), the browser window (Linux) by
+  `beforeunload`.
 - GUI: `convert_bytes` (`serializers/misc/json_utils.py`) renders an unloaded part as its seeded values
   plus `"__lazy__": true` (`LAZY_MARKER`, `unloaded_items`), so `open_file` sends no parsed entries or
   chunks. The frontend (`utils/lazy.ts`, `MainService.ensureLoaded`) calls `load_lazy_part(id)`

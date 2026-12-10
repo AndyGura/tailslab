@@ -98,6 +98,26 @@
   background-color: rgba(74, 144, 226, 0.25);
 }
 
+// where the file's data comes from: the disk, a tab, a tab with unsaved changes
+.sourceMark {
+  font-size: 11px;
+  padding: 0 4px;
+  margin-left: 4px;
+  border-radius: 3px;
+  opacity: 0.7;
+  background-color: rgba(255, 255, 255, 0.1);
+
+  &.tab {
+    opacity: 1;
+    background-color: rgba(76, 175, 80, 0.3);
+  }
+
+  &.unsaved {
+    opacity: 1;
+    background-color: rgba(255, 171, 64, 0.35);
+  }
+}
+
 .controls {
   display: flex;
   align-items: center;

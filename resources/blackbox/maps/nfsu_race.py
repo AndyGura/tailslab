@@ -762,19 +762,10 @@ def with_values(data, values: Dict[str, Any]):
 
 
 def write_file(path: str, data: bytes):
-    """Writes a game file the GUI may have read (its cached tree dropped first: its unloaded parts read the file)"""
-    import logging
-    import os
-    from library.lazy import close_file_source
-    from library.loader import clear_file_cache
+    """Writes a game file "Save as race" makes, never one open in a tab of the GUI (`write_game_file`)"""
+    from library.loader import write_game_file
 
-    clear_file_cache(path)
-    close_file_source(path)
-    with open(path, 'wb') as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    logging.getLogger(__name__).info('Saved %s (%d bytes)', path, len(data))
+    write_game_file(path, data)
 
 
 class UncompressedFile:
@@ -794,7 +785,6 @@ def save_race(
     the race `race` to `path`: its race lists made the race's (`race_number_values`); with `textures_path` (the
     opened race's TRACKS/TEX<race>TRACK.BIN) also its textures as TEX<race>TRACK.BIN next to it. The files written"""
     import os
-    import shutil
     from library.utils.file_utils import find_file_case_insensitive
 
     bundle = with_values(read_data, race_number_values(read_data, race))
@@ -805,12 +795,9 @@ def save_race(
             os.path.dirname(path), f'TEX{race}TRACK.BIN'
         )
         if os.path.abspath(target) != os.path.abspath(textures_path):
-            from library.lazy import close_file_source
-            from library.loader import clear_file_cache
+            from library.loader import copy_game_file
 
-            clear_file_cache(target)
-            close_file_source(target)
-            shutil.copyfile(textures_path, target)
+            copy_game_file(textures_path, target)
             files.append(target)
     return files
 

@@ -1,5 +1,6 @@
 from collections import OrderedDict
 from io import BufferedReader, BytesIO, SEEK_CUR
+import os
 from os.path import getsize
 from typing import Optional, Set, Tuple
 
@@ -870,6 +871,46 @@ def clear_file_cache(path: str):
     be read anymore (the file is about to be overwritten, or is closed)"""
     unpin_file(path)
     _drop_cached_file(path_to_name(path), close_source=True)
+
+
+def refuse_open_file(path: str):
+    """Raises when the file is open in a tab of the GUI (or holds changes): a write of it besides the tab's own save
+    would lose them, or leave the tab showing other data than the disk"""
+    if path_to_name(path) in pinned_files:
+        raise Exception(f'{path} is open in a tab: close it first')
+
+
+def write_game_file(path: str, data: bytes):
+    """Writes a game file besides the one the GUI saves ("Save as race / track"), never one open in a tab: its cached
+    tree dropped first (its unloaded parts read the file)"""
+    import logging
+    from library.lazy import close_file_source
+
+    refuse_open_file(path)
+    clear_file_cache(path)
+    close_file_source(path)
+    with open(path, 'wb') as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    logging.getLogger(__name__).info('Saved %s (%d bytes)', path, len(data))
+
+
+def copy_game_file(source: str, target: str):
+    """Copies a game file to another one ("Save as race / track": a race's textures), never over one open in a tab. A
+    source open in a tab is copied as it is in memory, with its unsaved changes"""
+    import shutil
+
+    if path_to_name(source) in pinned_files:
+        _, block, data = require_file(source)
+        write_game_file(target, block.pack(data))
+        return
+    refuse_open_file(target)
+    from library.lazy import close_file_source
+
+    clear_file_cache(target)
+    close_file_source(target)
+    shutil.copyfile(source, target)
 
 
 def require_file(path: str, lazy: bool = None) -> Tuple[str, 'DataBlock', dict]:

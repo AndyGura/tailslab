@@ -1,7 +1,7 @@
 import { Injectable, NgZone } from '@angular/core';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { BlockData, BlockSchema, CustomAction, Resource, ResourceError } from '../../components/editor/types';
-import { ChangeEntry, ChangesFeUpdate } from '../changes.service';
+import { ChangeEntry, ChangesFeUpdate, ChangesState } from '../changes.service';
 import {
   ChunkExportResult,
   SpatialHandle,
@@ -28,13 +28,8 @@ declare const eel: { expose: (func: Function, alias: string) => void } & { [key:
 @Injectable()
 export class ApiDelegateImplService {
   // public state and events
-  public readonly openedResource$: BehaviorSubject<Resource | ResourceError | null> = new BehaviorSubject<
-    Resource | ResourceError | null
-  >(null);
-  public readonly openedResourcePath$: BehaviorSubject<string | null> = new BehaviorSubject<string | null>(null);
   public readonly recentFiles$: BehaviorSubject<string[]> = new BehaviorSubject<string[]>([]);
   public readonly version$: BehaviorSubject<string> = new BehaviorSubject<string>('');
-  public readonly onFileOpened$: Subject<void> = new Subject<void>();
   public readonly apiError$: Subject<string> = new Subject<string>();
 
   // incoming calls handlers
@@ -48,8 +43,6 @@ export class ApiDelegateImplService {
     eel.expose(this.wrapHandler(this.openArgFile$), 'open_arg_file');
     eel.expose(this.wrapHandler(this.conversionProgress$), 'update_conversion_progress');
     eel.expose(this.wrapHandler(this.onAppendChanges$), 'on_append_changes');
-
-    this.openArgFile$.subscribe(async ([path]) => this.openFile(path));
 
     this.wrapCall('on_angular_ready').then();
     this.syncRecentFiles().then();
@@ -68,19 +61,24 @@ export class ApiDelegateImplService {
   }
 
   // File API
-  public async openFile(path: string, forceReload: boolean = false) {
-    if (!path) {
-      return;
-    }
-    this.openedResource$.next(null);
-    this.openedResourcePath$.next(path);
-    const res: Omit<Resource, 'id'> | Omit<ResourceError, 'id'> = await this.wrapCall('open_file', path, forceReload);
+  public async openFile(
+    path: string,
+    forceReload: boolean = false,
+    updateRecentFiles: boolean = true,
+  ): Promise<Resource | ResourceError> {
+    const res: Omit<Resource, 'id'> | Omit<ResourceError, 'id'> = await this.wrapCall(
+      'open_file',
+      path,
+      forceReload,
+      updateRecentFiles,
+    );
     if (res.schema) {
       this.fixRecursiveSchema(res.schema);
     }
-    this.openedResource$.next({ ...res, id: res['name'] });
-    this.onFileOpened$.next();
-    await this.syncRecentFiles();
+    if (updateRecentFiles) {
+      await this.syncRecentFiles();
+    }
+    return { ...res, id: res['name'] } as Resource | ResourceError;
   }
 
   public async openFileWithSystemApp(path: string) {
@@ -95,44 +93,20 @@ export class ApiDelegateImplService {
     return this.wrapCall('find_files', patterns);
   }
 
-  // the size of the saved file in bytes
-  public async saveFile(): Promise<number | null> {
-    const current = this.openedResource$.getValue();
-    if (!current) return null;
-    const { data, size } = await this.wrapCall('save_file', this.openedResourcePath$.getValue());
-    this.openedResource$.next({
-      id: current.id,
-      name: current.name,
-      schema: current.schema,
-      data,
-    });
-    return size;
+  public async saveFile(path: string): Promise<{ data: BlockData; size: number }> {
+    return this.wrapCall('save_file', path);
   }
 
   public async newFileFormats(): Promise<NewFileFormats> {
     return this.wrapCall('new_file_formats');
   }
 
-  public async createNewFile(path: string, format: string) {
+  public async createNewFile(path: string, format: string): Promise<void> {
     await this.wrapCall('create_new_file', path, format);
-    this.openedResource$.next(null);
-    this.openedResourcePath$.next(path);
-    const res: Omit<Resource, 'id'> | Omit<ResourceError, 'id'> = await this.wrapCall('open_file', path, true);
-    if (res.schema) {
-      this.fixRecursiveSchema(res.schema);
-    }
-    this.openedResource$.next({ ...res, id: res['name'] });
-    this.onFileOpened$.next();
-    await this.syncRecentFiles();
   }
 
-  public async closeFile(): Promise<{ success: boolean; message: string }> {
-    const result = await this.wrapCall('close_file');
-    if (result.success) {
-      this.openedResource$.next(null);
-      this.openedResourcePath$.next(null);
-    }
-    return result;
+  public async closeFile(path: string): Promise<{ success: boolean; message: string }> {
+    return this.wrapCall('close_file', path);
   }
 
   // Resource API
@@ -308,8 +282,8 @@ export class ApiDelegateImplService {
   }
 
   // Changes API
-  public async getRevisions(): Promise<[number, number]> {
-    return this.wrapCall('get_revisions');
+  public async changesState(): Promise<ChangesState> {
+    return this.wrapCall('changes_state');
   }
 
   public async getChanges(): Promise<ChangeEntry[]> {

@@ -7,6 +7,7 @@ import unittest
 
 from library import require_file, require_resource
 from library.loader import clear_file_cache
+from library.utils.id import path_to_name
 from library.spatial_edit import apply_spatial_moves
 from serializers import get_serializer
 
@@ -332,6 +333,19 @@ class TestNfs3TrackSave(unittest.TestCase):
         files.save_file(frd_path)
         with open(frd_path, 'rb') as f:
             self.assertEqual(f.read(), frd_bytes)
+        # the COL and SPEEDSF.BIN changed: each saved from its own tab only
+        speeds_path = os.path.join(folder, 'SPEEDSF.BIN')
+        with open(speeds_path, 'rb') as f:
+            speeds_bytes = f.read()
+        with open(col_path, 'rb') as f:
+            self.assertEqual(f.read(), col_bytes)
+        self.assertEqual(ChangesService.unsaved_files(), {path_to_name(col_path), path_to_name(speeds_path)})
+        for path in (col_path, speeds_path):
+            files.open_file(path, update_recent_files=False)
+            files.save_file(path)
+        self.assertEqual(ChangesService.unsaved_files(), set())
+        with open(speeds_path, 'rb') as f:
+            self.assertNotEqual(f.read(), speeds_bytes)
         with open(col_path, 'rb') as f:
             saved = f.read()
         self.assertEqual(len(saved), len(col_bytes))

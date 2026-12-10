@@ -49,7 +49,7 @@ class TestLazyPartsInGui(unittest.TestCase):
         self.assertTrue(child[LAZY_MARKER])
         self.assertIsInstance(child['alias'], str)
         self.assertNotIn('item', child)
-        self.assertFalse(any(is_loaded(c) for c in self.file_api.current_file_data['children']))
+        self.assertFalse(any(is_loaded(c) for c in require_file(self.path)[2]['children']))
 
     def test_load_lazy_part_parses_one_entry(self):
         res = self.file_api.open_file(self.path, update_recent_files=False)
@@ -57,11 +57,11 @@ class TestLazyPartsInGui(unittest.TestCase):
         self.assertNotIn(LAZY_MARKER, loaded)
         self.assertEqual(list(loaded.keys()), ['item', 'alias', 'post_offset_payload'])
         self.assertIn('width', loaded['item']['data'])
-        children = self.file_api.current_file_data['children']
+        children = require_file(self.path)[2]['children']
         self.assertTrue(is_loaded(children[1]))
         self.assertFalse(any(is_loaded(c) for i, c in enumerate(children) if i != 1))
         # the next render of the file shows it loaded
-        rendered = self.file_api.render_data(self.file_api.current_file_data)
+        rendered = self.file_api.render_data(require_file(self.path)[2])
         self.assertNotIn(LAZY_MARKER, rendered['children'][1])
         self.assertTrue(rendered['children'][2][LAZY_MARKER])
 
@@ -69,7 +69,7 @@ class TestLazyPartsInGui(unittest.TestCase):
         res = self.file_api.open_file(self.path, update_recent_files=False)
         value = self.resource_api.retrieve_value(res['name'])
         self.assertFalse(_has_marker(value))
-        self.assertTrue(all(is_loaded(c) for c in self.file_api.current_file_data['children']))
+        self.assertTrue(all(is_loaded(c) for c in require_file(self.path)[2]['children']))
 
     def test_change_of_unloaded_entry_and_save(self):
         res = self.file_api.open_file(self.path, update_recent_files=False)
@@ -88,7 +88,7 @@ class TestLazyPartsInGui(unittest.TestCase):
                 ],
             }
         )
-        children = self.file_api.current_file_data['children']
+        children = require_file(self.path)[2]['children']
         self.assertTrue(is_loaded(children[2]))
         self.assertEqual(children[2]['alias'], 'abcd')
         self.assertFalse(is_loaded(children[3]))
@@ -123,7 +123,7 @@ class TestFileCacheBound(unittest.TestCase):
             clear_file_cache(path)
         shutil.rmtree(self.tmp_dir)
 
-    def test_least_recently_required_file_is_dropped_but_not_the_open_one(self):
+    def test_least_recently_required_file_is_dropped_but_not_the_open_ones(self):
         with mock.patch.dict(os.environ, {'NFS_RESOURCES_CONVERTER_GENERAL_FILE_CACHE_SIZE': '2'}):
             self.file_api.open_file(self.paths[0], update_recent_files=False)
             self.assertIn(path_to_name(self.paths[0]), pinned_files)
@@ -135,10 +135,12 @@ class TestFileCacheBound(unittest.TestCase):
         self.assertIn(path_to_name(self.paths[2]), cached)
         # the dropped tree is still usable by whoever holds it
         self.assertIn('width', second['children'][0]['item']['data'])
-        # the next file open drops the previous one from the cache and pins the new one
+        # another file opens in a tab of its own: both stay pinned, until each tab is closed
         self.file_api.open_file(self.paths[1], update_recent_files=False)
+        self.assertIn(path_to_name(self.paths[0]), pinned_files)
+        self.assertIn(path_to_name(self.paths[1]), pinned_files)
+        self.file_api.close_file(self.paths[0])
         self.assertNotIn(path_to_name(self.paths[0]), files_cache)
         self.assertNotIn(path_to_name(self.paths[0]), pinned_files)
-        self.assertIn(path_to_name(self.paths[1]), pinned_files)
-        self.file_api.close_file()
+        self.file_api.close_file(self.paths[1])
         self.assertNotIn(path_to_name(self.paths[1]), pinned_files)

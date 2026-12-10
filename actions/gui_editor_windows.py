@@ -13,8 +13,10 @@ import webbrowser
 
 import webview
 
+from actions.single_instance import serve_gui_instance
 from api.api import API
 from api.bridge import bridge
+from library.changes_service import ChangesService
 from library.utils.logging_setup import setup_logging
 
 # Port of the auxiliary static HTTP server used only in development mode (see
@@ -275,7 +277,10 @@ def run_gui_editor(file_path=None, dev_server_url=None):
         width=1280,
         height=800,
         min_size=(800, 600),
+        localization={'global.quitConfirmation': 'Some open files have unsaved changes. Quit without saving them?'},
     )
+    # closing the window asks first while a file open in a tab has unsaved changes
+    ChangesService.unsaved_listener = lambda unsaved: setattr(window, 'confirm_close', bool(unsaved))
 
     # Allow the frontend to drive the native window title (it updates
     # ``document.title`` whenever the opened file/tab changes). The eel.js shim
@@ -288,11 +293,27 @@ def run_gui_editor(file_path=None, dev_server_url=None):
     bridge.set_window(window)
     window.expose(set_window_title, *bridge.get_exposed_functions())
 
+    def open_in_tabs(paths):
+        # files later launches hand over open in new tabs, the window brought to the front
+        api.open_paths(paths)
+        try:
+            window.restore()
+            window.show()
+            # the foreground lock lets a window come forward from another process only this way
+            window.on_top = True
+            window.on_top = False
+        except Exception:
+            logging.exception('Could not bring the window to the front')
+
+    stop_serving = serve_gui_instance(open_in_tabs, dev=dev_mode)
+
     try:
         # Developer tools in dev mode open on demand only (right click -> Inspect).
         webview.settings['OPEN_DEVTOOLS_IN_DEBUG'] = False
         webview.start(debug=dev_mode)
     finally:
+        if stop_serving:
+            stop_serving()
         if httpd is not None:
             httpd.shutdown()
         static_dir.cleanup()

@@ -499,7 +499,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - Edits (`BlackBoxWorldSpatialEditable`, `resources/blackbox/maps/blackbox_world_spatial.py`; the bundle's
   `world_game`, `world_instance_block`, `world_instance_flags`): kinds `section` (every object of its sceneries moved
   and turned about z around its node, the cull trees refitted, its table centre and boundary moved: values of both
-  files, the stream file's by `ResourcePath`) and `object` (a scenery instance: its pivot the centre of its first slot
+  files, the stream file's by `ResourcePath`: the stream file opens in a tab of its own, saved from there) and `object` (a scenery instance: its pivot the centre of its first slot
   mesh's header box placed by the instance; moved: position and box shifted, matrix kept; turned: rows of the new
   axes with the old signed scales, stored as 2.13 fixed point first so the pivot lands where asked, box of the mesh
   box's corners; an object of the no-matrix flag gets a matrix; its scenery's cull tree refitted: the stored node boxes

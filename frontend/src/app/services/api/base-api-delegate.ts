@@ -2,7 +2,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { BlockData, CustomAction, Resource, ResourceError } from '../../components/editor/types';
 import { ErrorDialogComponent } from '../../components/error.dialog/error.dialog.component';
-import { ChangeEntry, ChangesFeUpdate } from '../changes.service';
+import { ChangeEntry, ChangesFeUpdate, ChangesState } from '../changes.service';
 import {
   ChunkExportResult,
   SpatialHandle,
@@ -28,15 +28,12 @@ export abstract class BaseApiDelegateService {
   protected _impl: any = null;
 
   // public state and events
-  public readonly openedResource$: BehaviorSubject<Resource | ResourceError | null> = new BehaviorSubject<
-    Resource | ResourceError | null
-  >(null);
-  public readonly openedResourcePath$: BehaviorSubject<string | null> = new BehaviorSubject<string | null>(null);
   public readonly recentFiles$: BehaviorSubject<string[]> = new BehaviorSubject<string[]>([]);
   public readonly version$: BehaviorSubject<string> = new BehaviorSubject<string>('');
-  public readonly onFileOpened$: Subject<void> = new Subject<void>();
 
   // incoming calls handlers
+  // a file the OS or another launch asks to open (the initial file too): in a new tab
+  public readonly openArgFile$: Subject<string> = new Subject<string>();
   public readonly onAppendChanges$: Subject<[ChangeEntry[]]> = new Subject<[ChangeEntry[]]>();
   public readonly conversionProgress$: BehaviorSubject<[number, number]> = new BehaviorSubject<[number, number]>([
     0, 0,
@@ -54,20 +51,11 @@ export abstract class BaseApiDelegateService {
         this._impl = impl;
         this._implPromise = null;
         // public state and events
-        this._impl.openedResource$.subscribe((v: any) => {
-          if (this.openedResource$.getValue() !== v) this.openedResource$.next(v);
-        });
-        this._impl.openedResourcePath$.subscribe((v: any) => {
-          if (this.openedResourcePath$.getValue() !== v) this.openedResourcePath$.next(v);
-        });
         this._impl.recentFiles$.subscribe((v: any) => {
           if (this.recentFiles$.getValue() !== v) this.recentFiles$.next(v);
         });
         this._impl.version$.subscribe((v: any) => {
           if (this.version$.getValue() !== v) this.version$.next(v);
-        });
-        this._impl.onFileOpened$.subscribe(() => {
-          this.onFileOpened$.next();
         });
         this._impl.apiError$.subscribe((message: string) => {
           this.dialog.open(ErrorDialogComponent, {
@@ -76,6 +64,7 @@ export abstract class BaseApiDelegateService {
         });
 
         // incoming calls handlers
+        this._impl.openArgFile$.subscribe(([path]: [string]) => this.openArgFile$.next(path));
         this._impl.onAppendChanges$.subscribe((v: any) => {
           this.onAppendChanges$.next(v);
         });
@@ -88,8 +77,13 @@ export abstract class BaseApiDelegateService {
   }
 
   // File API
-  public async openFile(path: string, forceReload: boolean = false) {
-    return (await this.getImpl()).openFile(path, forceReload);
+  // the data of a file opened in a tab (the one in memory, with its unsaved changes, when it is open already)
+  public async openFile(
+    path: string,
+    forceReload: boolean = false,
+    updateRecentFiles: boolean = true,
+  ): Promise<Resource | ResourceError> {
+    return (await this.getImpl()).openFile(path, forceReload, updateRecentFiles);
   }
 
   public async openFileWithSystemApp(path: string) {
@@ -104,20 +98,22 @@ export abstract class BaseApiDelegateService {
     return (await this.getImpl()).findFiles(patterns);
   }
 
-  public async saveFile(): Promise<number | null> {
-    return (await this.getImpl()).saveFile();
+  // writes a file open in a tab, only it: its data read back and the size of the saved file in bytes
+  public async saveFile(path: string): Promise<{ data: BlockData; size: number }> {
+    return (await this.getImpl()).saveFile(path);
   }
 
   public async newFileFormats(): Promise<NewFileFormats> {
     return (await this.getImpl()).newFileFormats();
   }
 
-  public async createNewFile(path: string, format: string): Promise<Resource | ResourceError> {
+  public async createNewFile(path: string, format: string): Promise<void> {
     return (await this.getImpl()).createNewFile(path, format);
   }
 
-  public async closeFile(): Promise<{ success: boolean; message: string }> {
-    return (await this.getImpl()).closeFile();
+  // the file of a tab closed: its changes dropped
+  public async closeFile(path: string): Promise<{ success: boolean; message: string }> {
+    return (await this.getImpl()).closeFile(path);
   }
 
   // Resource API
@@ -307,8 +303,8 @@ export abstract class BaseApiDelegateService {
   }
 
   // Changes API
-  public async getRevisions(): Promise<[number, number]> {
-    return (await this.getImpl()).getRevisions();
+  public async changesState(): Promise<ChangesState> {
+    return (await this.getImpl()).changesState();
   }
 
   public async getChanges(): Promise<ChangeEntry[]> {

@@ -33,7 +33,7 @@ mat-toolbar {
   left: 0;
   right: 0;
   z-index: 1000;
-  height: variables.$header-height !important;
+  height: variables.$toolbar-height !important;
 }
 
 #content-wrapper {
@@ -48,4 +48,82 @@ mat-toolbar {
   min-height: variables.$viewport-height;
   display: flex;
   flex-direction: column;
+}
+
+// the files open in the window, under the toolbar: shown with two or more
+.file-tabs {
+  position: fixed;
+  top: variables.$toolbar-height;
+  left: 0;
+  right: 0;
+  z-index: 999;
+  height: variables.$tab-bar-height;
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: #2b2b2b;
+  border-bottom: 1px solid #444;
+  scrollbar-width: thin;
+}
+
+.file-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  padding: 0 4px 0 12px;
+  border-right: 1px solid #444;
+  color: #bbb;
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+
+  &:hover {
+    background: #353535;
+    color: #eee;
+  }
+
+  &.active {
+    background: #424242;
+    color: #fff;
+    box-shadow: inset 0 -2px 0 #ffab40;
+  }
+
+  .file-tab-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .file-tab-unsaved {
+    color: #ffab40;
+    font-size: 11px;
+  }
+
+  .file-tab-close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: 3px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    opacity: 0.6;
+
+    mat-icon {
+      font-size: 16px;
+      width: 16px;
+      height: 16px;
+    }
+
+    &:hover {
+      opacity: 1;
+      background: rgba(255, 255, 255, 0.12);
+    }
+  }
 }

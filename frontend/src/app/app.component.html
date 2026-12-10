@@ -1,82 +1,105 @@
-@if (mainService.api.openedResourcePath$ | async) {
-  <mat-toolbar color="primary">
-    <ng-container *ngTemplateOutlet="appMenu"></ng-container>
-    <span class="flex-spacer"></span>
-    <mat-divider vertical></mat-divider>
-    @if (!isProduction) {
-      <button mat-button [matMenuTriggerFor]="stagedChangesMenu">
-        Changes ({{
-          changes.localRevision > changes.fileRevision
-            ? changes.localRevision - changes.fileRevision
-            : changes.fileRevision - changes.localRevision
-        }})
-      </button>
-      <mat-menu #stagedChangesMenu="matMenu">
-        @for (change of changes.changes; track change; let i = $index) {
-          <button mat-menu-item [disabled]="true" style="opacity: 1; cursor: default">
-            <span [style]="{ opacity: i > changes.localRevision ? 0.5 : 1 }">
-              {{ formatChange(change) }}
-            </span>
-          </button>
-        }
-      </mat-menu>
-    }
-    <button
-      mat-icon-button
-      (click)="undo()"
-      [disabled]="!(changes.isUndoAvailable$ | async) || isUndoing"
-      [matTooltip]="'Undo (' + hotkeys.undo + ')'">
-      @if (!isUndoing) {
-        <mat-icon fontIcon="undo"></mat-icon>
-      } @else {
-        <mat-spinner mode="indeterminate" [diameter]="24" color="accent"></mat-spinner>
-      }
-    </button>
-    <button
-      mat-icon-button
-      (click)="redo()"
-      [disabled]="!(changes.isRedoAvailable$ | async) || isRedoing"
-      [matTooltip]="'Redo (' + hotkeys.redo + ')'">
-      @if (!isRedoing) {
-        <mat-icon fontIcon="redo"></mat-icon>
-      } @else {
-        <mat-spinner mode="indeterminate" [diameter]="24" color="accent"></mat-spinner>
-      }
-    </button>
-    <button
-      mat-icon-button
-      (click)="saveResource()"
-      [disabled]="
-        !(mainService.resource$ | async) || !(changes.hasUnsavedChanges$ | async) || (mainService.isSaving$ | async)
-      "
-      [matTooltip]="'Save changes to file (' + hotkeys.save + ')'">
-      @if (!(mainService.isSaving$ | async)) {
-        <mat-icon fontIcon="save"></mat-icon>
-      }
-      @if (mainService.isSaving$ | async) {
-        <mat-spinner mode="indeterminate" [diameter]="24" color="accent"></mat-spinner>
-      }
-    </button>
-  </mat-toolbar>
-  <div id="viewport">
-    <div id="content-wrapper">
-      <div class="scroll-bounds-snapper"></div>
-      <app-editor
-        [resourceOrError]="(mainService.resource$ | async) || (mainService.error$ | async)"
-        [hideName]="true"></app-editor>
-      <div class="scroll-bounds-snapper"></div>
-    </div>
-  </div>
-} @else {
-  <div class="top-bar-container">
+@if (files.tabs$ | async; as tabs) {
+  @if (tabs.length) {
     <mat-toolbar color="primary">
       <ng-container *ngTemplateOutlet="appMenu"></ng-container>
       <span class="flex-spacer"></span>
-      <img class="toolbar-logo" src="assets/logo.png" alt="" />
-      <span>TailsLab</span>
+      <mat-divider vertical></mat-divider>
+      @if (!isProduction) {
+        <button mat-button [matMenuTriggerFor]="stagedChangesMenu">Changes ({{ changes.localRevision }})</button>
+        <mat-menu #stagedChangesMenu="matMenu">
+          @for (change of changes.changes; track change; let i = $index) {
+            <button mat-menu-item [disabled]="true" style="opacity: 1; cursor: default">
+              <span [style]="{ opacity: i >= changes.localRevision ? 0.5 : 1 }">
+                {{ formatChange(change) }}
+              </span>
+            </button>
+          }
+        </mat-menu>
+      }
+      <button
+        mat-icon-button
+        (click)="undo()"
+        [disabled]="!(changes.isUndoAvailable$ | async) || isUndoing"
+        [matTooltip]="'Undo (' + hotkeys.undo + ')'">
+        @if (!isUndoing) {
+          <mat-icon fontIcon="undo"></mat-icon>
+        } @else {
+          <mat-spinner mode="indeterminate" [diameter]="24" color="accent"></mat-spinner>
+        }
+      </button>
+      <button
+        mat-icon-button
+        (click)="redo()"
+        [disabled]="!(changes.isRedoAvailable$ | async) || isRedoing"
+        [matTooltip]="'Redo (' + hotkeys.redo + ')'">
+        @if (!isRedoing) {
+          <mat-icon fontIcon="redo"></mat-icon>
+        } @else {
+          <mat-spinner mode="indeterminate" [diameter]="24" color="accent"></mat-spinner>
+        }
+      </button>
+      <button
+        mat-icon-button
+        (click)="saveResource()"
+        [disabled]="
+          !(mainService.resource$ | async) || !(changes.hasUnsavedChanges$ | async) || (mainService.isSaving$ | async)
+        "
+        [matTooltip]="'Save changes to ' + activeFileName() + ' (' + hotkeys.save + ')'">
+        @if (!(mainService.isSaving$ | async)) {
+          <mat-icon fontIcon="save"></mat-icon>
+        }
+        @if (mainService.isSaving$ | async) {
+          <mat-spinner mode="indeterminate" [diameter]="24" color="accent"></mat-spinner>
+        }
+      </button>
     </mat-toolbar>
-  </div>
-  <app-landing-page></app-landing-page>
+    @if (tabs.length > 1) {
+      <nav class="file-tabs" role="tablist">
+        @for (tab of tabs; track tab.id) {
+          <div
+            class="file-tab"
+            role="tab"
+            [class.active]="tab.id === (files.activeId$ | async)"
+            [class.unsaved]="(changes.unsavedFiles$ | async)?.has(tab.id)"
+            [attr.aria-selected]="tab.id === (files.activeId$ | async)"
+            [matTooltip]="tab.path"
+            (click)="files.activate(tab.id)"
+            (auxclick)="$event.button === 1 && closeTab(tab.id)">
+            <span class="file-tab-name">{{ getFileName(tab.path) }}</span>
+            @if ((changes.unsavedFiles$ | async)?.has(tab.id)) {
+              <span class="file-tab-unsaved" matTooltip="Unsaved changes">●</span>
+            }
+            <button
+              class="file-tab-close"
+              (click)="$event.stopPropagation(); closeTab(tab.id)"
+              [attr.aria-label]="'Close ' + getFileName(tab.path)">
+              <mat-icon>close</mat-icon>
+            </button>
+          </div>
+        }
+      </nav>
+    }
+    <div id="viewport">
+      <div id="content-wrapper">
+        @for (tab of tabs; track tab.id) {
+          <app-file-tab
+            [tab]="tab"
+            [active]="tab.id === (files.activeId$ | async)"
+            [class.hidden]="tab.id !== (files.activeId$ | async)"></app-file-tab>
+        }
+      </div>
+    </div>
+  } @else {
+    <div class="top-bar-container">
+      <mat-toolbar color="primary">
+        <ng-container *ngTemplateOutlet="appMenu"></ng-container>
+        <span class="flex-spacer"></span>
+        <img class="toolbar-logo" src="assets/logo.png" alt="" />
+        <span>TailsLab</span>
+      </mat-toolbar>
+    </div>
+    <app-landing-page></app-landing-page>
+  }
 }
 
 <ng-template #appMenu>
@@ -106,7 +129,7 @@
         </button>
       }
     </mat-menu>
-    <button mat-menu-item (click)="closeFile()" [disabled]="!(mainService.api.openedResourcePath$ | async)">
+    <button mat-menu-item (click)="closeFile()" [disabled]="!(mainService.activePath$ | async)">
       <mat-icon>close</mat-icon>
       <span>Close</span>
     </button>
@@ -129,7 +152,7 @@
       <span>Save</span>
       <span class="menu-hotkey">{{ hotkeys.save }}</span>
     </button>
-    <button mat-menu-item (click)="reloadResource()" [disabled]="!(this.mainService.api.openedResourcePath$ | async)">
+    <button mat-menu-item (click)="reloadResource()" [disabled]="!(mainService.activePath$ | async)">
       <mat-icon>refresh</mat-icon>
       <span>Reload from disk</span>
     </button>

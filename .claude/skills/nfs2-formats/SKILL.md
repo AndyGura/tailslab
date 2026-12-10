@@ -154,8 +154,8 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   it and of the previous one to the next slice, their right vector kept perpendicular with its bank, normal = forward
   x right, stored x 127 / 128 (the game's slices are orthonormal frames 126..127 / 128 long); a COL prop's chunk is the
   block of its nearest slice, it moves and turns as a TRK prop. A move under 1 mm leaves a 16.16 position alone
-  (float32 noise). Saving writes the COL
-  too (`FileAPI.save_file`: every file with changes).
+  (float32 noise). An edit of the COL opens it in a
+  tab of its own, saved from there (saving the TRK writes the TRK only).
 - `TrkMapSerializer.serialize_chunks`: a chunk per block ("terrain_chunk_<i>", every level of detail and the road
   lines; props as dummies with `prop_id` / `col_prop_id`, the handles' ids, their models in "props/<model>/"; the
   `lin` textures in "textures/"), fingerprints of the block, its and the next block's positions, its slices, the COL

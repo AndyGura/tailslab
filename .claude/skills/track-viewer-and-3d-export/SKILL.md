@@ -156,7 +156,23 @@ viewer adapter for a new format), the game skills for what each export writes.
   unfolding it holds for the next editor; the model editor puts it first and emits `linkedFilesChange`: each model
   component exports its model again),
   `variant="panel"` a box over another editor (track viewer, image, audio, NFS5 data editors); `changed` after a
-  pick, `loaded` with the list.
+  pick, `loaded` with the list. Each file read has a mark of where its data comes from (`source`: "disk"; "tab": open
+  in a tab, read as it is there; "tab ●": with unsaved changes, read with them) and an Open button (`openInTab`: its
+  tab, opened or shown). A model export reads a linked file open in a tab as it is there and is made again after an
+  edit of it (`ModelPreviewExport`: a change of a file among its linked files' paths).
+
+## Tabs (several files in one window)
+
+- `app.component` shows one tab per open file (`OpenFilesService.tabs$`; the tab bar under the toolbar with two or
+  more, `--app-header-height` making room for it): name, unsaved dot, close button (middle click too; a file with
+  unsaved changes asks), path as tooltip. Every editor stays alive while another tab shows (`FileTabComponent`, hidden
+  with `.hidden`): a 3D editor pauses its world then (`FileTabContext.active$`, the model editor and the track viewer)
+  and keeps its camera and selection. File → Open, recent files, New, the initial file, an OS open event and a second
+  launch's file (`actions/single_instance.py`) open a tab, or show the file's tab when it is open already. Save, Reload
+  and Close act on the active tab; Undo / Redo on the window's history (the tab of the change undone shows). A change
+  of a file without a tab opens it beside the active one (`MainService.openedForChange$`, a snack bar names it).
+  `MainService.revealResource(id)` opens the file of any resource in a tab and asks the editors on its way to select
+  it (`reveal$`: `ArchiveBlockUiComponent.revealEntry` selects the entry holding it, once per reveal).
 
 ## Track viewer (`TrackMapBlockUiComponent`)
 
@@ -229,8 +245,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   centre of the selection, one change, nothing merged. A kind with `pick_entities` whose objects the map's entity draws
   itself (instances) is picked through `SpatialEditHost.handleAt` (`TrackMapEntity.handleAt` of the occluders' hit),
   dragged with `previewMove`. A kind may edit another resource, of another file too
-  (`SpatialEditable.spatial_edit_resource`: a track's road or props in its COL file): saving writes every file with
-  changes (`ChangesService.unsaved_files`, such files kept in the file cache meanwhile), and the viewer reloads the
+  (`SpatialEditable.spatial_edit_resource`: a track's road or props in its COL file): that file opens in a tab of its
+  own beside the track (marked unsaved, saved from there; skill `read-block-framework`), and the viewer reloads the
   chunks on any change (`chunkExport`: their fingerprints cover the linked data they are made of). A kind with `route`
   (a race route: an NFSU world's, an NFS HP2 PS2 track's) is edited as a route: a double-click on the ground adds a
   point after the selected one (the one the double-click's first click unselected), else where it lengthens the route

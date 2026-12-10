@@ -1215,10 +1215,8 @@ class Nfs6Race:
     def save_as_level(self, level: int) -> List[str]:
         """Writes the race, as edited, as the level `level` of the location (`track_slots`): its aipaths.dat,
         level.dat and drvpath.ini, the opened level's other files (props, their textures, lighting) copied"""
-        import shutil
         from library import require_file
-        from library.lazy import close_file_source
-        from library.loader import clear_file_cache
+        from library.loader import copy_game_file
         from resources.blackbox.maps.nfsu_race import write_file
 
         slot = next((s for s in self.track_slots() if s['race'] == level), None)
@@ -1243,9 +1241,7 @@ class Nfs6Race:
             if name.lower() in own or not os.path.isfile(src):
                 continue
             out = os.path.join(target, _file_name_in(target, name))
-            clear_file_cache(out)
-            close_file_source(out)
-            shutil.copyfile(src, out)
+            copy_game_file(src, out)
             written.append(out)
         return written
 

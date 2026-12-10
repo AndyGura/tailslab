@@ -35,6 +35,11 @@
           @if (file.picked !== null) {
             <span class="pickedMark">picked</span>
           }
+          @if (source(file); as src) {
+            <span class="sourceMark" [class]="'sourceMark ' + src" [matTooltip]="sourceTooltip(file)">
+              {{ src === 'disk' ? 'disk' : src === 'tab' ? 'tab' : 'tab ●' }}
+            </span>
+          }
         </span>
         <div class="controls">
           <select
@@ -56,6 +61,11 @@
             [matTooltip]="file.folder ? 'Pick another folder' : 'Pick another file'">
             <mat-icon>{{ file.folder ? 'folder_open' : 'file_open' }}</mat-icon>
           </button>
+          @if (file.path && !file.folder) {
+            <button class="iconButton openButton" (click)="openInTab(file)" matTooltip="Open in a tab, to edit it">
+              <mat-icon>open_in_new</mat-icon>
+            </button>
+          }
         </div>
       </div>
     }

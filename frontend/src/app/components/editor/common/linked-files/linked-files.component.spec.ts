@@ -3,6 +3,7 @@ import { SimpleChange } from '@angular/core';
 import { LINKED_FILE_AUTO, LINKED_FILE_NONE, LinkedFilesComponent, relativePath } from './linked-files.component';
 import { MainService } from '../../../../services/main.service';
 import { LinkedFile } from '../../../../services/api/api-types';
+import { OpenFilesService } from '../../../../services/open-files.service';
 
 const textures = (patch: Partial<LinkedFile> = {}): LinkedFile => ({
   key: 'nfs2_track_textures',
@@ -32,6 +33,8 @@ describe('LinkedFilesComponent', () => {
   let fixture: ComponentFixture<LinkedFilesComponent>;
   let component: LinkedFilesComponent;
   let api: { linkedFiles: jasmine.Spy; pickLinkedFile: jasmine.Spy; openFileDialog: jasmine.Spy };
+  let openFile: jasmine.Spy;
+  let files: OpenFilesService;
 
   beforeEach(async () => {
     api = {
@@ -45,9 +48,14 @@ describe('LinkedFilesComponent', () => {
         .createSpy('openFileDialog')
         .and.returnValue(Promise.resolve(['C:\\games\\nfs2\\TRACKS\\PC\\TR050.QFS'])),
     };
+    openFile = jasmine.createSpy('openFile').and.returnValue(Promise.resolve());
+    files = new OpenFilesService();
     await TestBed.configureTestingModule({
       imports: [LinkedFilesComponent],
-      providers: [{ provide: MainService, useValue: { api } }],
+      providers: [
+        { provide: MainService, useValue: { api, openFile } },
+        { provide: OpenFilesService, useValue: files },
+      ],
     }).compileComponents();
     fixture = TestBed.createComponent(LinkedFilesComponent);
     component = fixture.componentInstance;
@@ -122,5 +130,20 @@ describe('LinkedFilesComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.rows')).toBeNull();
+  });
+
+  it('marks where the data of a file comes from and opens it in a tab', async () => {
+    const file = component.files[0];
+    const id = 'games/nfs2/TRACKS/PC/TR020.QFS';
+    expect(component.source(file)).toBe('disk');
+    files.add({ id, path: file.path!, resource: null, error: null }, false);
+    expect(component.source(file)).toBe('tab');
+    files.unsaved$.next(new Set([id]));
+    expect(component.source(file)).toBe('unsaved');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.sourceMark').textContent.trim()).toBe('tab ●');
+    expect(component.source(textures({ folder: true }))).toBeNull();
+    fixture.nativeElement.querySelector('.openButton').click();
+    expect(openFile).toHaveBeenCalledWith('games/nfs2/TRACKS/PC/TR020.QFS', { recent: false });
   });
 });

@@ -1,26 +1,32 @@
 import { NgZone } from '@angular/core';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { ChangesService } from './changes.service';
+import { OpenFilesService } from './open-files.service';
 
 describe('ChangesService', () => {
   let service: ChangesService;
   let resolveFeUpdate: (() => void)[];
-  let revisions: [number, number];
+  let state: { local_revision: number; unsaved_files: string[] };
   let api: any;
+  let files: OpenFilesService;
+
+  const openTab = (id: string, data: any) =>
+    files.add({ id, path: id, resource: { id, name: id, schema: {}, data }, error: null }, true);
 
   beforeEach(() => {
     resolveFeUpdate = [];
-    revisions = [0, 0];
+    state = { local_revision: 0, unsaved_files: [] };
     api = {
-      openedResource$: new BehaviorSubject<any>({ id: 'f', name: 'f', schema: {}, data: { b: { a: 1 } } }),
       onAppendChanges$: new Subject(),
-      onFileOpened$: new Subject(),
       onFeUpdate: jasmine
         .createSpy('onFeUpdate')
         .and.callFake(() => new Promise<void>(resolve => resolveFeUpdate.push(resolve))),
-      getRevisions: jasmine.createSpy('getRevisions').and.callFake(() => Promise.resolve(revisions)),
+      changesState: jasmine.createSpy('changesState').and.callFake(() => Promise.resolve(state)),
+      getChanges: () => Promise.resolve([]),
     };
-    service = new ChangesService(api, { run: (fn: () => void) => fn() } as NgZone);
+    files = new OpenFilesService();
+    openTab('f', { b: { a: 1 } });
+    service = new ChangesService(api, { run: (fn: () => void) => fn() } as NgZone, files);
   });
 
   it('settles once the backend has every change', async () => {
@@ -30,11 +36,12 @@ describe('ChangesService', () => {
     await Promise.resolve();
     expect(settled).toBeFalse();
 
-    revisions = [0, 1];
+    state = { local_revision: 1, unsaved_files: ['f'] };
     resolveFeUpdate.forEach(r => r());
     await service.settled();
     expect(settled).toBeTrue();
     expect(service.hasUnsavedChanges$.value).toBeTrue();
+    expect(service.isUnsaved('f')).toBeTrue();
   });
 
   it('settles at once without pending calls', async () => {
@@ -49,7 +56,8 @@ describe('ChangesService', () => {
         { alias: 'horz', item: { data: { width: 1 } } },
       ],
     };
-    api.openedResource$.next({ id: 'f', name: 'f', schema: {}, data });
+    files.remove('f');
+    openTab('f', data);
     api.onAppendChanges$.next([
       [
         {
@@ -69,5 +77,53 @@ describe('ChangesService', () => {
     expect(data.children[0]).toEqual({ alias: '!PAL', __lazy__: true });
     expect(data.children[1].item!.data.width).toBe(3);
     expect(data.children.map(c => c.alias)).toEqual(['!PAL', 'horz', 'sun']);
+  });
+
+  it('applies a change to the data of the tab of its file and asks a tab for a file without one', () => {
+    const other = { text: 'x' };
+    openTab('g', other);
+    files.activate('f');
+    const asked = jasmine.createSpy('filesToOpen');
+    service.filesToOpen$.subscribe(asked);
+    api.onAppendChanges$.next([
+      [
+        {
+          id: '',
+          timestamp: 0,
+          op: 'bundle',
+          changes: [
+            { id: 'g__text', timestamp: 0, op: 'set', oldValue: 'x', newValue: 'y' },
+            { id: 'h__text', timestamp: 0, op: 'set', oldValue: 'a', newValue: 'b' },
+          ],
+        },
+      ],
+    ]);
+    expect(other.text).toBe('y');
+    expect(asked).toHaveBeenCalledOnceWith(['h']);
+  });
+
+  it('tells the unsaved state of the active tab', async () => {
+    openTab('g', {});
+    state = { local_revision: 0, unsaved_files: ['g'] };
+    await service.syncState();
+    expect(service.hasUnsavedChanges$.value).toBeTrue();
+    files.activate('f');
+    expect(service.hasUnsavedChanges$.value).toBeFalse();
+  });
+
+  it('undoes the last change whatever its file, telling its files', async () => {
+    const other = { text: 'x' };
+    openTab('g', other);
+    files.activate('f');
+    service.appendChanges({ id: 'g__text', timestamp: 0, op: 'set', oldValue: 'x', newValue: 'y' }).then();
+    state = { local_revision: 1, unsaved_files: ['g'] };
+    resolveFeUpdate.forEach(r => r());
+    await service.settled();
+    const undo = service.undo();
+    await Promise.resolve();
+    state = { local_revision: 0, unsaved_files: [] };
+    resolveFeUpdate.forEach(r => r());
+    expect(await undo).toEqual(['g']);
+    expect(other.text).toBe('x');
   });
 });

@@ -1,4 +1,4 @@
-from typing import List, Dict, Any, Set
+from typing import Any, Callable, Dict, List, Optional, Set
 
 from library import require_resource
 from library.utils.id import split_id, split_last_id_part
@@ -105,25 +105,57 @@ def change_files(change) -> Set[str]:
     return {split_id(change['id'])[0]}
 
 
+def _without_file(change, name: str):
+    """`change` without its changes of the file `name` (a bundle's), None when nothing is left"""
+    if change['op'] != 'bundle':
+        return None if split_id(change['id'])[0] == name else change
+    kept = [x for x in (_without_file(c, name) for c in change['changes']) if x is not None]
+    if not kept:
+        return None
+    return change if len(kept) == len(change['changes']) else {**change, 'changes': kept}
+
+
 def _pin_unsaved_files():
-    """A file with changes stays in the file cache (library/loader.py): its tree holds them until it is saved. A track
-    editor changes its linked files too (the props of a COL file)"""
+    """A file with changes stays in the file cache (library/loader.py): its tree holds them until it is saved or its
+    tab is closed. The GUI opens a tab for every file a change changes (a track editor's linked files: the props of a
+    COL file), and saves each file from its own tab only"""
     from library.loader import pin_file
     from library.utils.id import id_to_path
 
-    for name in ChangesService.unsaved_files():
+    unsaved = ChangesService.unsaved_files()
+    for name in unsaved:
         pin_file(id_to_path(name))
+    if ChangesService.unsaved_listener:
+        ChangesService.unsaved_listener(unsaved)
 
 
 class ChangesService:
+    """The GUI's one history of changes, of every file open in a tab (a change may change several files: a world's
+    section and its stream file). The changes up to `local_revision` are applied to the files' trees in the file cache.
+    Each file has its saved point, the revision its data on disk is: it has unsaved changes while a change of it lies
+    between that point and `local_revision` (after an undo too)"""
+
     ### list of all changes that have been applied, in the order they were applied
     changes: List[Dict[str, Any]] = []
     ### an index in changes list, that is currently being applied to the data in memory
     local_revision: int = 0
-    ### an index in changes list, that is currently being applied to the data on disk
-    file_revision: int = 0
+    ### the revision each file's data on disk is (missing: 0, it was read before any change of it), None: none of the
+    ### history's (the redo changes it was saved with are dropped)
+    saved_revisions: Dict[str, Optional[int]] = {}
 
     ws_instance = None
+    ### called with the files having unsaved changes after each change of them (the native window asks before quitting)
+    unsaved_listener: Optional[Callable[[Set[str]], None]] = None
+
+    @classmethod
+    def _truncate(cls, length: int):
+        """Drops the changes from `length` on (not applied: a new change after an undo). A file saved with some of them
+        keeps no saved point in the history"""
+        for name, saved in list(cls.saved_revisions.items()):
+            if saved is not None and saved > length:
+                dropped = cls.changes[length:saved]
+                cls.saved_revisions[name] = None if any(name in change_files(c) for c in dropped) else length
+        cls.changes = cls.changes[:length]
 
     # To be called from web-socket
     @classmethod
@@ -136,7 +168,7 @@ class ChangesService:
             while new_changes_len < cls.local_revision:
                 ChangeExecutor.revert_change(cls.changes[cls.local_revision - 1])
                 cls.local_revision -= 1
-            cls.changes = cls.changes[:-popped_changes]
+            cls._truncate(new_changes_len)
         cls.changes.extend(new_changes)
         while new_local_rev < cls.local_revision:
             ChangeExecutor.revert_change(cls.changes[cls.local_revision - 1])
@@ -150,26 +182,58 @@ class ChangesService:
     def append_changes(cls, changes):
         # here we expect appended changes to be already applied to the data
         if cls.local_revision < len(cls.changes):
-            cls.changes = cls.changes[: cls.local_revision]
+            cls._truncate(cls.local_revision)
         cls.changes.extend(changes)
         cls.local_revision = len(cls.changes)
         _pin_unsaved_files()
         cls.ws_instance.on_append_changes(convert_bytes(changes))
 
     @classmethod
-    def unsaved_files(cls) -> Set[str]:
-        """The ids of the files whose data differs from the disk: changed by the changes between the saved revision and
-        the one in memory (made since the save, or undone after it)"""
-        lo, hi = sorted((cls.file_revision, cls.local_revision))
-        return set().union(*(change_files(c) for c in cls.changes[lo:hi]))
+    def is_unsaved(cls, name: str) -> bool:
+        """Whether the data of the file `name` in memory differs from its disk: a change of it between its saved point
+        and the revision in memory (made since the save, or undone after it)"""
+        saved = cls.saved_revisions.get(name, 0)
+        if saved is None:
+            return True
+        lo, hi = sorted((saved, cls.local_revision))
+        return any(name in change_files(c) for c in cls.changes[lo:hi])
 
     @classmethod
-    def on_file_saved(cls):
-        cls.file_revision = cls.local_revision
+    def unsaved_files(cls) -> Set[str]:
+        """The ids of the files whose data in memory differs from the disk"""
+        names = set(cls.saved_revisions).union(*(change_files(c) for c in cls.changes))
+        return {name for name in names if cls.is_unsaved(name)}
+
+    @classmethod
+    def on_file_saved(cls, name: str):
+        """The file `name` written as it is in memory"""
+        cls.saved_revisions[name] = cls.local_revision
+        _pin_unsaved_files()
+
+    @classmethod
+    def forget_file(cls, name: str):
+        """Drops every change of the file `name` from the history (its tab closed, or its file read again from the
+        disk): its tree is dropped too. A change of it and of other files keeps the other files' part, which stays
+        undoable"""
+        kept = []
+        removed_before = [0] * (len(cls.changes) + 1)
+        for i, change in enumerate(cls.changes):
+            rest = _without_file(change, name)
+            removed_before[i + 1] = removed_before[i] + (rest is None)
+            if rest is not None:
+                kept.append(rest)
+        cls.changes = kept
+        cls.local_revision -= removed_before[cls.local_revision]
+        cls.saved_revisions = {
+            other: saved if saved is None else saved - removed_before[saved]
+            for other, saved in cls.saved_revisions.items()
+            if other != name
+        }
+        _pin_unsaved_files()
 
     @classmethod
     def clear(cls):
         print('clearing changes')
         cls.changes = []
         cls.local_revision = 0
-        cls.file_revision = 0
+        cls.saved_revisions = {}

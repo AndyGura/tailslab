@@ -334,4 +334,14 @@ How to work on an item:
 - [ ] Have mesh controller classes have the same (or very similar) interface, all functions, no-op if does not exist in correspinding game. Skip features that are showcase only, for example opening doors in NFS5
 - [ ] in tracks editor now can change linked files. Think how to do it properly, transparently to user
 - [ ] when selected prop - some shortuct to edit it's data in another file. TNFS props whould be able to open FAM editor
-- [ ] mulitple opened files in one window. Should be integrated with Linked Files. Every linked file should have button to open this file, use file state from memory if opened (if we edit FAM for instance) and show some icon that indicates whether we use version from disk (or from editor unchanged), or we show changes in that file that were not saved yet
+- [x] mulitple opened files in one window. Should be integrated with Linked Files. Every linked file should have button to open this file, use file state from memory if opened (if we edit FAM for instance) and show some icon that indicates whether we use version from disk (or from editor unchanged), or we show changes in that file that were not saved yet
+  - [x] Tabs: one per open file (the tab bar under the toolbar with two or more), each editor kept while another tab
+    shows (3D worlds paused). Save writes the active tab's file only: an edit of another file (NFS2 / NFS3 COL,
+    SPEEDSF.BIN, NFS4 spdFA / spdRA, NFS5 `.scn` / `.lsp`, NFSU2 / NFSMW stream files, NFS HP2 PC `skeleton.o`,
+    `level.dat`, `drvpath.ini`) opens it in a tab of its own, marked unsaved, saved from there. One undo history for
+    the window (the tab of the change undone shows). Closing a tab or the window with unsaved changes asks. Linked
+    files: an Open button and a mark (disk / tab / tab with unsaved changes). A GUI launch with a file while TailsLab
+    runs hands it to the running window (a new tab; macOS Finder's open events too). "Save as race / track" never
+    writes over a file open in a tab
+  - [ ] "Edit texture" from a selected prop or polygon: the texture in the file holding it (TNFS FAM, Black Box stream
+    files and texture packs...) opened in its tab and selected (`MainService.revealResource`)

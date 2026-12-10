@@ -4,6 +4,9 @@ This class initializes and manages all API endpoints.
 """
 
 import logging
+import os
+import threading
+from typing import List
 
 from api.bridge import bridge
 from .endpoints.conversion_api import ConversionAPI
@@ -32,7 +35,10 @@ class API:
             initial_file_path: Optional path to a file to open when the GUI starts
         """
         self.static_path = static_path
-        self.initial_file_path = initial_file_path
+        # files to open in tabs once the frontend is ready (the initial file, OS open events meanwhile)
+        # (absolute: a file's tab and the ids of its resources are by its path, the same file opened another way meets it)
+        self._pending_paths: List[str] = [os.path.abspath(initial_file_path)] if initial_file_path else []
+        self._pending_lock = threading.Lock()
 
         # Initialize endpoints
         self.file_api = FileAPI(self)
@@ -99,7 +105,7 @@ class API:
         bridge.expose(self.conversion_api.is_first_run)
 
         # Changes API
-        bridge.expose(self.changes_api.get_revisions)
+        bridge.expose(self.changes_api.changes_state)
         bridge.expose(self.changes_api.get_changes)
         bridge.expose(self.changes_api.on_fe_update)
 
@@ -113,6 +119,25 @@ class API:
         bridge.expose(self.file_dialog_api.open_file_dialog)
         bridge.expose(self.file_dialog_api.save_file_dialog)
         bridge.expose(self.file_dialog_api.select_directory_dialog)
+
+    def open_paths(self, paths: List[str]):
+        """Opens files in tabs of the GUI (OS open events, a second launch handing its file over): at once when the
+        frontend is ready, else once it is"""
+        paths = [os.path.abspath(path) for path in paths]
+        with self._pending_lock:
+            if not bridge.frontend_ready.is_set():
+                self._pending_paths.extend(paths)
+                return
+        for path in paths:
+            bridge.open_arg_file(path)
+
+    def frontend_ready(self):
+        """The frontend can receive Python -> JS calls: the files handed to the app before open, each in a tab"""
+        with self._pending_lock:
+            paths, self._pending_paths = self._pending_paths, []
+            bridge.frontend_ready.set()
+        for path in paths:
+            bridge.open_arg_file(path)
 
     def get_version(self) -> str:
         """Return the current application version."""

@@ -213,7 +213,7 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   instance's through its `rt`), Sounds (`Nfs5TrackSceneSpatialEditable`: the scene file's positions, written as `%f`
   over their words), AI line / AI line (reversed) (`Nfs5RacingLineSpatialEditable` of `Nfs5AiRacingLine`: x and z of
   a point, the height the slice's). The linked files' kinds are edited through `spatial_edit_resource` (`track_id`);
-  saving writes the scene and the `.lsp` files too. The editor's export is `serialize_chunks` (a chunk's fingerprint:
+  an edit of the scene or a `.lsp` file opens it in a tab of its own, saved from there (saving the CRP writes the CRP only). The editor's export is `serialize_chunks` (a chunk's fingerprint:
   its position, the data of its articles and sound sources, the materials). GUI (`frontend/.../track-map.block-ui/`):
   `nfs5-track.ts` (`NFS5_TRACK_ADAPTER`: the layout's road points carry their slice and chunk, the area is a route
   point; area shapes: the chunk's road between the edges, the slice, posts at the lane edges and the road edges; props

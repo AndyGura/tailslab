@@ -345,7 +345,7 @@ class TestNfs5TrackEdits(unittest.TestCase):
         for k in {chunk, sound_chunk} - {5}:
             self.assertEqual(again['chunks'][k]['fingerprint'], fingerprints[k])
 
-    def test_saving_the_track_writes_the_audio_scene_and_the_racing_line_its_sounds_and_lines_changed(self):
+    def test_the_audio_scene_and_racing_line_its_sounds_and_lines_changed_are_saved_from_their_own_tabs(self):
         file_api = FileAPI(api=None)
         opened = file_api.open_file(self.track_path, update_recent_files=False)
         track_id = opened['name'] + '__data'
@@ -359,7 +359,15 @@ class TestNfs5TrackEdits(unittest.TestCase):
             )
             with mock.patch.object(ChangesService, 'ws_instance', mock.Mock()):
                 ChangesService.append_changes(changes)
+        with open(self.scene_path, 'rb') as f:
+            scene_bytes = f.read()
         file_api.save_file(self.track_path)
+        # saving the track writes the track only
+        with open(self.scene_path, 'rb') as f:
+            self.assertEqual(f.read(), scene_bytes)
+        for path in (self.scene_path, self.line_path):
+            file_api.open_file(path, update_recent_files=False)
+            file_api.save_file(path)
         with open(self.scene_path, 'rb') as f:
             scene = Nfs5TrackScene().unpack_from_bytes(f.read())
         with open(os.path.join(TRACK_SAMPLES, 'skidpad_audio.scn'), 'rb') as f:

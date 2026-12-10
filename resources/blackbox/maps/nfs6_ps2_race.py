@@ -839,9 +839,7 @@ def save_track(
     the track `track` to `path`: its copy of its settings (0x34200) the track's record of GLOBALB `info` (else its
     number made `track`'s); with `textures_folder` and `from_track` also the opened track's textures
     (TEX<track>TRACK.BIN, TEX<track>LOCATION.BIN of that folder) as the track's. The files written"""
-    import shutil
-    from library.lazy import close_file_source
-    from library.loader import clear_file_cache
+    from library.loader import copy_game_file
     from library.utils.file_utils import find_file_case_insensitive
 
     values = {}
@@ -865,9 +863,7 @@ def save_track(
             )
             if os.path.abspath(target) == os.path.abspath(source):
                 continue
-            clear_file_cache(target)
-            close_file_source(target)
-            shutil.copyfile(source, target)
+            copy_game_file(source, target)
             files.append(target)
     return files
 

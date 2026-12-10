@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
+  DestroyRef,
   EventEmitter,
   inject,
   Input,
@@ -9,12 +10,19 @@ import {
   Output,
   SimpleChanges,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { merge } from 'rxjs';
 import { NgTemplateOutlet } from '@angular/common';
 import { MatIcon } from '@angular/material/icon';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MainService } from '../../../../services/main.service';
 import { LinkedFile } from '../../../../services/api/api-types';
-import { idToPath } from '../../../../utils/join-id';
+import { idToPath, pathToId } from '../../../../utils/join-id';
+import { OpenFilesService } from '../../../../services/open-files.service';
+
+// where a linked file's data comes from: the disk, or the tab it is open in (its data in memory), with or without
+// unsaved changes
+export type LinkedFileSource = 'disk' | 'tab' | 'unsaved';
 
 // select values of the panel's two choices that are no path
 export const LINKED_FILE_AUTO = '__auto__';
@@ -50,7 +58,9 @@ export function relativePath(path: string, dir: string): string {
  * The linked files of a resource (library/linked_files.py): the files besides its own one its export and editor read,
  * such as the textures of a model kept in another file. Each row shows the file read (found automatically, or picked)
  * and lets the user pick another one of those found, one from a file dialog, or none; the backend then reads it for
- * every resource of the same file, preview and GUI export alike. Shown only when the resource has linked files.
+ * every resource of the same file, preview and GUI export alike. Shown only when the resource has linked files. A
+ * file opens in a tab of its own (Open): the backend then reads its data there, with its unsaved changes (the mark
+ * of each row: disk, tab, unsaved).
  * `variant`: `sidebar` = a section of a 3D editor's sidebar, `panel` = a box over another editor. After a pick it emits
  * `changed`: the host exports its resource again
  */
@@ -86,8 +96,40 @@ export class LinkedFilesComponent implements OnChanges {
   readonly NONE = LINKED_FILE_NONE;
 
   private readonly mainService = inject(MainService);
+  private readonly openFiles = inject(OpenFilesService);
   private readonly cdr = inject(ChangeDetectorRef);
   private loadToken = 0;
+
+  constructor() {
+    // the marks follow the tabs and their unsaved changes
+    merge(this.openFiles.tabs$, this.openFiles.unsaved$)
+      .pipe(takeUntilDestroyed(inject(DestroyRef)))
+      .subscribe(() => this.cdr.markForCheck());
+  }
+
+  // where the data of the file read comes from, null: none read (or a folder)
+  source(file: LinkedFile): LinkedFileSource | null {
+    if (!file.path || file.folder) return null;
+    const id = pathToId(file.path);
+    if (!this.openFiles.tab(id)) return 'disk';
+    return this.openFiles.isUnsaved(id) ? 'unsaved' : 'tab';
+  }
+
+  sourceTooltip(file: LinkedFile): string {
+    const source = this.source(file);
+    return source === 'unsaved'
+      ? 'Open in a tab with unsaved changes: read with them. Save them in its tab'
+      : source === 'tab'
+        ? 'Open in a tab: read as it is there, the same as on disk'
+        : 'Read from the disk: not open in a tab';
+  }
+
+  // the file read opened in a tab of its own (or its tab shown), to change it there
+  async openInTab(file: LinkedFile) {
+    if (file.path && !file.folder) {
+      await this.mainService.openFile(file.path, { recent: false });
+    }
+  }
 
   get sectionOpen(): boolean {
     return LinkedFilesComponent.sectionOpen;

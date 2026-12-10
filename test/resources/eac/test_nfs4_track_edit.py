@@ -396,16 +396,16 @@ class TestNfs4TrackEdits(unittest.TestCase):
         self.assertEqual(again['chunks'][3]['fingerprint'], fingerprints[3])
         self.assertNotEqual(again['chunks'][4]['fingerprint'], fingerprints[4])
 
-    def test_saving_the_track_writes_the_speed_files_the_ai_lines_changed(self):
+    def test_the_speed_files_the_ai_lines_changed_are_saved_from_their_own_tabs(self):
         file_api = FileAPI(api=None)
         opened = file_api.open_file(self.track_path, update_recent_files=False)
-        self.data = file_api.current_file_data
+        _, _, self.data = require_file(self.track_path)
         moved = {}
         for kind, path in (('ai_line', self.speeds_path), ('ai_line_reverse', self.reverse_path)):
             speeds_id = self.block.spatial_edit_resource(opened['name'], kind)
             (_, speeds_block, speeds), _ = require_resource(speeds_id)
             handle = speeds_block.spatial_handle(speeds, kind, '5')
-            v = file_api.current_file_data['vroad'][5]
+            v = self.data['vroad'][5]
             position = [
                 handle['position'][0] + v['right']['x'] * 1.3,
                 handle['position'][1] + v['right']['z'] * 1.3,
@@ -417,7 +417,17 @@ class TestNfs4TrackEdits(unittest.TestCase):
             with mock.patch.object(ChangesService, 'ws_instance', mock.Mock()):
                 ChangesService.append_changes(changes)
             moved[path] = speeds['line_offsets'][5]
+        speed_bytes = {}
+        for path in moved:
+            with open(path, 'rb') as f:
+                speed_bytes[path] = f.read()
         file_api.save_file(self.track_path)
+        # saving the track writes the track only
+        for path in moved:
+            with open(path, 'rb') as f:
+                self.assertEqual(f.read(), speed_bytes[path])
+            file_api.open_file(path, update_recent_files=False)
+            file_api.save_file(path)
         n = len(self.data['vroad'])
         for path, (offset, before) in zip(moved, ((moved[self.speeds_path], 1.5), (moved[self.reverse_path], -2.0))):
             with open(path, 'rb') as f:

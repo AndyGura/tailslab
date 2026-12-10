@@ -113,7 +113,8 @@ vertex colours), `eac-images-and-audio`.
   grid, the level's own compartments first, then the one the route stays on longest; each node's fog the level's node
   of the same compartment's, the cop players' start nodes from their positions). Reverse turns the other paths too
   (points reversed, widths swapped, the third distance negated). The values of `level.dat` and `drvpath.ini` are
-  `ResourcePath`s of those files: Save writes them with `aipaths.dat` (`ChangesService.unsaved_files`). "Save as
+  `ResourcePath`s of those files: an edit changing them opens them in tabs of their own, saved from there (Save of
+  `aipaths.dat` writes it only). "Save as
   track…" (`track_slots`, `save_as_level`):
   the other levels 0..5 of the location of the route's kind (Tracks.ini `loop` of the track id % 3), the three files
   written and the level's other files copied. An unchanged route writes only the road paths on all 24 levels.
@@ -148,7 +149,8 @@ vertex colours), `eac-images-and-audio`.
   `EaglPolygonPropertiesComponent` (`eagl-polygon-properties/`): the meshes of the selected triangles (one shader and
   texture each), the UVs of one triangle in texels (a byte change of its records' floats, `float32Bytes`).
   Dummies (`EaglSkeletonSpatialEditable`, the edit kind `dummy`): a car model's are the bones of the skeleton.o of its
-  car.viv (else next to it; `spatial_edit_resource`, `nfs6_car_skeleton_id`), the export's dummies
+  car.viv (else next to it, then opened in a tab of its own by a move; `spatial_edit_resource`,
+  `nfs6_car_skeleton_id`), the export's dummies
   (`is_eagl_dummy_bone`), ids the bone names, car export axes; a model with meshes has none (an actor's skeleton skins
   them). A move writes the bone's local translation (record +0x20, in the parent's axes) and its inverse bind pose
   translation (+0x60), and the inverse bind poses of the bones under it (they move along: the cop lights under

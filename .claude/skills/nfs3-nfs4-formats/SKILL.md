@@ -293,8 +293,8 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   `Nfs3SpeedsSpatialEditable`, which the FRD hands its id as `track_id`: a point per slice in the middle of its lane,
   `nfs3_lane_offset` against the edges; a move stores the lane nearest to it in the byte nfs3.exe reads,
   `nfs3_lane_place`), `col_prop` (the COL's props_7 records, a move shifts all keyframes), `light` / `sound` (the
-  blocks' `lightsrc` / `soundsrc`, icons). The kinds of another file name it with `spatial_edit_resource`; saving writes
-  the FRD, the COL and SPEEDSF.BIN. The area is a slice: `Nfs3TrackAreaComponent` (`nfs3-track-area/`) edits the COL
+  blocks' `lightsrc` / `soundsrc`, icons). The kinds of another file name it with `spatial_edit_resource`; an edit of the
+  COL or SPEEDSF.BIN opens it in a tab of its own, saved from there (saving the FRD writes the FRD only). The area is a slice: `Nfs3TrackAreaComponent` (`nfs3-track-area/`) edits the COL
   slice (position, borders, walls, lanes, lane widths, open lanes, vectors) and the AI lane / speed of SPEEDSF.BIN
   through `retrieve_value`, the block's light sources (a select of the 16 types with their colour, size and blinking:
   `FrdMap` schema `light_types` from `NFS3_TRACK_LIGHT_TYPES`) and sound sources (a select of the sounds of the bank,
@@ -423,7 +423,7 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   forward vector of it and of the slice before points at the next slice, normal and right made square to it, their
   63 / 64 lengths kept, right = normal x forward as in the files), `light` / `sound` (icons), `ai_line` /
   `ai_line_reverse` (on `Nfs4SpeedFile` of `spdFA.bin` / `spdRA.bin` through `spatial_edit_resource`, the track
-  handing its id over as `track_id`: a point per slice, ref_point + right x `line_offsets`, spdRA's slices in the
+  handing its id over as `track_id`; an edit opens the file in a tab of its own, saved from there: a point per slice, ref_point + right x `line_offsets`, spdRA's slices in the
   file's order (0x41c590 reads both alike); a move keeps the part along the stored right vector). The area is a slice
   (`pointsPerChunk` 8), `Nfs4TrackAreaComponent` (`nfs4-track-area/`) edits it, its ceiling of `heights.sim` (linked
   file) and its block header; a selected light or sound source gets `Nfs4TrackSourceComponent` (`nfs4-track-source/`,

@@ -28,6 +28,7 @@ import { LandingPageComponent } from './components/landing-page/landing-page.com
 import { ConverterComponent } from './components/converter/converter.component';
 import { ConfigComponent } from './components/config/config.component';
 import { NewFileDialogComponent } from './components/new-file.dialog/new-file.dialog.component';
+import { FileTabComponent } from './components/file-tab/file-tab.component';
 
 @NgModule({
   declarations: [
@@ -37,6 +38,7 @@ import { NewFileDialogComponent } from './components/new-file.dialog/new-file.di
     ErrorDialogComponent,
     LandingPageComponent,
     NewFileDialogComponent,
+    FileTabComponent,
   ],
   imports: [
     CommonModule,

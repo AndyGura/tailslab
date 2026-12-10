@@ -1,7 +1,7 @@
-import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
+import { BehaviorSubject, buffer, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import { ChangesService } from '../../../../services/changes.service';
 import { MainService } from '../../../../services/main.service';
-import { isSameFile } from '../../../../utils/join-id';
+import { isSameFile, pathToId, splitId } from '../../../../utils/join-id';
 
 // what the model editor loads: OBJ + MTL, without the other formats of the conversion settings
 const MODEL_PREVIEW_SETTINGS = {
@@ -22,7 +22,7 @@ export function mtlMaterialNames(mtl: string): string[] {
  * The model a model component shows in the model editor (`paths$`: OBJ, MTL), exported by the block's serializer, one
  * export at a time, after the edits made so far reached the backend. `load(true)` (another model) shows none until it
  * is exported, `load(false)` (the same model) keeps showing it while it is exported again; an edit of its file
- * exports it again. Also the exported files, the folder of the exported textures next to the OBJ (`texturesFolder`),
+ * exports it again, so does an edit of one of its linked files open in another tab (its textures in another file). Also the exported files, the folder of the exported textures next to the OBJ (`texturesFolder`),
  * the OBJ's extra JSON and the MTL's material names. `exporting$`: an export is running (the model editor shows its
  * spinner instead of an empty scene)
  */
@@ -50,17 +50,27 @@ export class ModelPreviewExport {
     // the folder next to the OBJ the serializer writes the textures to
     private readonly texturesFolder = 'assets',
   ) {
-    this.changes.change$
-      .pipe(
-        takeUntil(this.destroyed$),
-        // the export may read other resources of the file (an NFS6 car's skeleton.o)
-        filter(id => {
-          const resourceId = this.resourceId();
-          return !!resourceId && isSameFile(id, resourceId);
-        }),
-        debounceTime(150),
-      )
-      .subscribe(() => this.load(false));
+    const changed$ = this.changes.change$.pipe(
+      takeUntil(this.destroyed$),
+      filter(() => !!this.resourceId()),
+    );
+    changed$.pipe(buffer(changed$.pipe(debounceTime(150)))).subscribe(ids => this.onChanges(ids).then());
+  }
+
+  // the export may read other resources of the file (an NFS6 car's skeleton.o) and its linked files, whose tabs hold
+  // their data in memory
+  private async onChanges(ids: string[]) {
+    const resourceId = this.resourceId();
+    if (!resourceId) return;
+    if (ids.some(id => isSameFile(id, resourceId))) {
+      await this.load(false);
+      return;
+    }
+    const files = new Set(ids.map(id => splitId(id)[0]));
+    const linked = await this.mainService.api.linkedFiles(resourceId).catch(() => []);
+    if (resourceId === this.resourceId() && linked.some(f => !!f.path && files.has(pathToId(f.path)))) {
+      await this.load(false);
+    }
   }
 
   load(cleared: boolean): Promise<void> {

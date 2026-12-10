@@ -6,6 +6,7 @@ import tempfile
 
 import eel
 
+from actions.single_instance import serve_gui_instance
 from api.api import API
 from api.bridge import bridge
 from library.utils.logging_setup import setup_logging
@@ -99,6 +100,8 @@ def run_gui_editor(file_path=None, dev_server_url=None):
     # endpoint exposed via ``bridge.expose`` with ``eel.expose`` and routes all
     # Python -> JS calls (``bridge.some_js_func(...)``) through Eel.
     bridge.enable_eel_backend()
+    # files later launches hand over open in new tabs (the Chrome app window is not brought forward)
+    stop_serving = serve_gui_instance(api.open_paths, dev=dev_mode)
 
     eel.init(static_path)
 
@@ -114,6 +117,8 @@ def run_gui_editor(file_path=None, dev_server_url=None):
         shutil.copytree(src, static_path, dirs_exist_ok=True)
 
         def on_close(page, sockets):
+            if stop_serving:
+                stop_serving()
             os.system("pkill -f 'eel_chrome_profile'")
             sys.exit(0)
 
@@ -128,4 +133,6 @@ def run_gui_editor(file_path=None, dev_server_url=None):
             ],
         )
 
+    if stop_serving:
+        stop_serving()
     static_dir.cleanup()

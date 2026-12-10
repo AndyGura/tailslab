@@ -26,16 +26,23 @@ export class NewFileDialogComponent implements OnInit {
   private kinds: string[] = [];
   private formats: NewFileFormat[] = [];
 
-  // picks a format, then where to save the new file, and opens it
-  static async createNewFile(dialog: MatDialog, api: BaseApiDelegateService) {
+  // picks a format, then where to save the new file, and writes it: its path (the caller opens it), null when none.
+  // `canWrite` may refuse the path (a file open in a tab is not written over)
+  static async createNewFile(
+    dialog: MatDialog,
+    api: BaseApiDelegateService,
+    canWrite: (path: string) => Promise<boolean> = async () => true,
+  ): Promise<string | null> {
     const dialogRef = dialog.open(NewFileDialogComponent, { width: '900px', maxWidth: '95vw' });
     const format: NewFileFormat | undefined = await firstValueFrom(dialogRef.afterClosed());
     if (format) {
       const path = await api.saveFileDialog(format.file_name);
-      if (path) {
+      if (path && (await canWrite(path))) {
         await api.createNewFile(path, format.id);
+        return path;
       }
     }
+    return null;
   }
 
   constructor(
