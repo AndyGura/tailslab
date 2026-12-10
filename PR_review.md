@@ -1,0 +1,147 @@
+# PR review: the 3D editors (branch `improve-3d-editors`)
+
+The branch makes every GUI 3D editor work the same way, for props, cars, tracks and worlds of every game. A user who has
+learned one editor can work in any other. It also adds:
+
+- track editors: a race route edited over the whole map and saved as another race;
+- several files open as tabs in one window, with linked files opened, edited and saved in their own tabs;
+- "Edit texture" / "Edit model" from a selection to the file holding it;
+- files dropped on the window opening in tabs.
+
+The user goes through the checklist below by hand, plays with each sample and reports findings one at a time.
+
+## For the agent fixing a finding
+
+1. **Reproduce it.** `./test.sh <game> <kind>` opens a sample (see the checklist) in the GUI in dev mode: `run.py --dev`
+   on the Angular dev server at port 4200, started when it isn't running. `./test.sh` alone lists the samples. The dev
+   server on 4200 is the user's: never stop or restart it. For your own GUI checks, run a browser-automated instance
+   on other ports (`QA/TEST_ENVIRONMENT.md`, e.g. 4300 / 8001) and look at screenshots.
+2. **Load the skill of the area** before changing code (CLAUDE.md, "Game and format notes"). The 3D editors and
+   `nfs-three-lib` are in `track-viewer-and-3d-export`, spatial edits in `read-block-framework`.
+3. **Fix it where it lives.** What every 3D editor shares is written once (`frontend/src/app/components/editor/`):
+   - `common/model-editor`: `Editor3dShellComponent` is the layout, `ModelEditorComponent` the model editor,
+     `ModelPreviewExport` the export, plus `polygon-properties/` and `car-preview-controls.ts`;
+   - `common/spatial-edit`: handles, picking, the gizmo, `SelectionOrbit`;
+   - `common/minimap`, `common/compact-fields`, `common/linked-files`, `common/asset-links`;
+   - `eac/track-map.block-ui`: the track viewer, with per-game adapters in `track-map-adapters.ts` and the files next
+     to it;
+   - backend: `library/spatial_edit.py`.
+   A component holds only what is specific to its format. A fix to a shared piece is checked on every sample it
+   touches.
+4. **Tests:** both suites green (`./.venv/bin/python -m unittest`; in `frontend/`:
+   `npm run test -- --watch=false --no-progress --browsers=ChromeHeadless`). Unit tests never read `games/`: a test
+   needing a real file uses a small copy in `test/samples/`.
+5. **Docs:**
+   - update the skill to the current state (no change-log prose);
+   - regenerate `resources/*.md` with `generate_resource_doc.py` when block descriptions change;
+   - update this file's checklist entry when what it describes changes.
+6. **Decompilation:** notes, Ghidra annotations and probe scripts go to `../nfs-web/decomp/<game>/port-work/`. Leave
+   them uncommitted there. TailsLab gets format findings only.
+7. **nfs-web:** `frontend/src/nfs-three-lib/` and the car mesh controllers are copied into nfs-web as they are: keep
+   them free of GUI services. nfs-web runs only TNFS live; the other games' export names may change.
+8. **Commit** each fix on its own once the user confirms it: a short message, no Co-Authored-By / Claude-Session
+   lines. Validation of game files ("data left out of date" warnings) is an add-on in its own module and component:
+   nothing else may depend on it.
+
+## Everywhere
+
+- [ ] **Tabs:**
+  - open a second file (File → Open, Recent files, drag and drop from the file manager): a tab bar appears, and the
+    first editor keeps its camera and selection when you come back;
+  - Save, Reload and Close act on the active tab, and closing with unsaved changes asks;
+  - Undo goes back through the window's one history and shows the tab of the change.
+- [ ] **Edits of other files:** an edit that changes another file opens it in a tab marked unsaved, and saving the
+  first file never writes it. Try it with an NFS2 COL road edit (`nfs2 track`, mode Road).
+- [ ] **Linked files panel:**
+  - each file has an Open button and a mark (disk / tab / tab ●);
+  - another file can be picked, and the view and the export follow the pick.
+- [ ] **Edit texture / Edit model:** from a selected prop, terrain vertex or polygon, the button opens the file
+  holding the texture or model and selects it there. An edit there redraws the track or model.
+- [ ] **Opening from the OS:** open a file from the OS while TailsLab runs. It opens in a new tab of the running
+  window (macOS Finder; `run.py <file>` on every platform).
+- [ ] **Drag and drop (macOS, Windows):** drop files on the window. "Drop to open" shows while dragging, and each file
+  opens in a tab.
+
+## Props
+
+- [ ] `tnfs prop`: ORIP props of `AL1_001.FAM`. Vertex and polygon modes, polygon properties (material, flags, UVs
+  on the image).
+- [ ] `tnfs_psx prop`, `skyline prop`: ORIX props of `ZAL1_POR.FAM`. The same, with the PSX flags and per-polygon
+  images.
+- [ ] `nfs2 prop`: `LOG.GEO`.
+- [ ] `nfs3 prop`: `CONE.FCE`.
+- [ ] `nfs4 prop`: `HayBale.fce`.
+- [ ] `nfs5 prop`: the showroom `dealer2a.crp`. Level 0 only, no level of detail slider, the glares.
+- [ ] `nfs6 prop`: actor `Tr00/Model1/model.o`.
+- [ ] `nfs6_ps2 prop`: `TRACKB11.LZC`, the chunk list under the track viewer: FIRETRUCK_00, TRACK_HELICOPTER, signs. The
+  game's shading, and the texture packs as linked files.
+- [ ] `nfsu prop`: `STREAML1RA.BUN`, a start / finish line. The game's effects.
+- [ ] `nfsu2 prop`: `STREAML4RH.BUN`, a traffic cone (`STREAML4RB.BUN`: runway lights blinking, alpha-tested trees).
+- [ ] `nfsmw prop`: `STREAML2RA.BUN`, a normal-mapped barrier (`College_Trees`, `Objects_PART0`).
+
+## Cars
+
+Every car: the lights as the game draws them, with controls for the car's state; the dummies (the points the lights are
+drawn at) moved in the Dummies mode, the lights following the drag; wheel speed and steering where the game has them;
+vertex / polygon / normal editing.
+
+- [ ] `tnfs car` (`P911.CFM`), `tnfs_psx car` (`ZP911.VSM`, open `p911.por`), `skyline car`, `saturn car`. Brake lights,
+  siren of the cops. The PSX traffic cars show no car controls, as in the game.
+- [ ] `nfs2 car`: `MCF1.GEO`. Levels of detail sharing vertex positions.
+- [ ] `nfs3 car`: `Diab/car.viv`. Headlights off / low / high with the pop-up lights, braking, the cops' siren, fog
+  density.
+- [ ] `nfs4 car`: `Elni/car.viv`. Headlights, braking, reverse, siren, damage (a moved vertex keeps its dent), window
+  flags.
+- [ ] `nfs5 car`: `356_1.crp`.
+  - Showroom tab: level 0, convertible top, doors, hood, trunk, spoiler.
+  - Race tab: driver, view, level of detail without the showroom's level, replay, lights, damage, night.
+  - "NFS5 part variants", glares.
+- [ ] `nfs6 car`: `911t/car.viv`. Glows at the skeleton's bones (braking, reverse, siren); the bones as dummies.
+- [ ] `nfs6_ps2 car`: `911TURBO/GEOMETRY.BIN`. Flares and `_ON` textures (headlights, night, braking, reverse, siren).
+- [ ] `nfsu car`: `350Z/GEOMETRY.BIN`. Parts per slot, paint and 4 vinyls, brake lights and flares, nitrous and damage,
+  day / night.
+- [ ] `nfsu2 car`: `SKYLINE/GEOMETRY.BIN`. Parts by car slot (wide body kits, shared spoilers, rims by brand), skin with
+  swatch paints, window tint, headlight bulb, hood open.
+- [ ] `nfsmw car`: `RX8/GEOMETRY.BIN`. Body kits, spoilers, rims, wheels of `attributes.bin`, skin, flares with reverse
+  lights, cops' sirens, nitrous, damage.
+
+## Tracks
+
+Every track: the 3D editor layout, "Map" (minimap: click / drag picks a road point), "Scene" (LOD, race objects,
+overlays), "Selection" with the area's sections. The camera flies with WASD.
+
+- [ ] `tnfs track`: `AL1.TRI`. The area (a road point: chunk outline, terrain row, verge and barrier posts), edit modes
+  Props / Terrain / Road, "Props of chunk n", "Edit texture" / "Edit model" into the FAM.
+- [ ] `tnfs_psx track`, `skyline track`: `ZAL1.TRI`. As TNFS, with the console's files: time of day A / B / C and the
+  rally textures picked in Linked files, model props of `_POR.FAM`.
+- [ ] `nfs2 track`: `TR02.TRK`.
+  - Edit modes: Props, Terrain, Road (COL), Track props (COL), Sounds, Points.
+  - The slice area: lanes, walls, AI speed; overlays: lanes, AI racers' lane.
+  - The sky.
+- [ ] `nfs2se track`: `TR08.TRK`. As NFS2; "Textures" also offers the software renderer's `TRACKS/PC` set.
+- [ ] `nfs3 track`: `TRK000/TR00.FRD`. Props, Terrain, Road, AI line, COL props, Lights and Sounds (played); light
+  glows, animated textures.
+- [ ] `nfs4 track`: `Redrock/Tr.frd`. Props, Terrain, Road, Lights and Sounds, AI lines forward / reversed; glows,
+  billboards.
+- [ ] `nfs5 track`: `monaco5.crp`. Props, Terrain, Road, Lights, Sounds, AI lines; the route point area.
+- [ ] `nfs6 track`: Parkland `level00/aipaths.dat`.
+  - Every compartment of the location, and the level's props.
+  - Edit modes: Route (Save as track…), Props (`level.dat` opens in its tab), Terrain (`compNN.o` opens in its tab).
+- [ ] `nfs6_ps2 track`: `TRACKB41.LZC`.
+  - Levels of detail by size on the screen (Scene can force one), boats and trees facing the camera.
+  - Sections switching with the camera's zone ("Every section" loads all).
+  - Blended water, race objects per direction.
+  - Mode Route: move, double-click insert, delete, loop, Reverse, Start here, Save as track….
+- [ ] `nfsu track`: `TRACKB1210.lzc`, a drag race in the world editor.
+
+## Worlds
+
+Every world: sections streamed as the game loads them, edit modes Sections and Objects (saved to the location bundle
+and the stream file), the section area, the object panel, overlays (roads, boundaries).
+
+- [ ] `nfsu world`: `TRACKB1001.lzc` in Olympic City.
+  - Mode Route: points moved, inserted by a double-click snapped to the roads, deleted; loop, Reverse, Start here.
+  - The route panel: points off the race's ground, "Save as race…".
+  - Overlays: route, grids and lines, the race's ground.
+- [ ] `nfsu2 world`: `L4RA.BUN`, at night. Levels of detail, the roads of `ROUTESL4RA`.
+- [ ] `nfsmw world`: `L2RA.BUN`. The sun, normal and specular maps, levels of detail ("As the game" or a slot).
