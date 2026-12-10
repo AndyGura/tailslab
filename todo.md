@@ -310,8 +310,8 @@ How to work on an item:
     `TRACKB<track>.LZC` (COMP) of a track of its location and kind (GLOBALB's settings) with the track's settings copy
     and this track's `TEX<track>TRACK.BIN` / `TEX<track>LOCATION.BIN`. One track: its own ground, AI routes and
     barriers. Not run in the game here
-  - [ ] NFSU2: `TRACKS/L4R<x>.BUN` with `ROUTESL4R<x>/` (Routes, Paths, TrackPosMarkers) and the race definitions
-  - [ ] NFSMW: `TRACKS/L2RA.BUN` with the races of `GLOBAL/gameplay.bin` (start, checkpoints, finish, barriers)
+  - [x] NFSU2: `TRACKS/L4R<x>.BUN` with `ROUTESL4R<x>/` (Routes, Paths, TrackPosMarkers) and the race definitions
+  - [x] NFSMW: `TRACKS/L2RA.BUN` with the races of `GLOBAL/gameplay.bin` (start, checkpoints, finish, barriers)
 
 ## Later
 
