@@ -2055,12 +2055,84 @@ class Nfs6Ps2ThisTrackInfo(ChunkBlock):
         track = (Nfs6Ps2TrackInfo(), {'description': 'The track'})
 
 
+class Nfs6Ps2VisibleZone(DeclarativeCompoundBlock):
+    block_description = (
+        'Visible zone (VisibleZone): a polygon on the ground and the sections drawn while the camera is over it. The '
+        'loader (LoaderScenery SLUS_203.62 0x14ecd0) lists the records in place (0x3302c0); '
+        "GrandSceneryCullInfo::WhatSectionsShouldWeDraw (0x150950) takes the camera's zone (FindVisibleZone 0x14f2b0: "
+        "the first zone whose polygon holds the camera's x, y, then moved to the front of the list) and draws the "
+        "loaded sections 90..99 and the loaded sections of the zone's list; with the camera in no zone, every loaded "
+        'section below 100'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        runtime_links = (
+            BytesBlock(length=8),
+            {
+                'description': 'Run time slots: the links of the list of zones (0x3302c0), set by the loader; values '
+                'of the tool that wrote the files',
+                'is_unknown': True,
+            },
+        )
+        number = (
+            IntegerBlock(length=4, is_signed=True),
+            {
+                'description': "The zone's number, a section number below 100 (the section it covers: most zones "
+                "list it); the camera's zone's is kept at 0x3302b0 (no other reader found)"
+            },
+        )
+        center = (
+            Point2D(child=DecimalBlock(length=4)),
+            {'description': 'A point in the zone (x, y; no reader found)', 'is_unknown': True},
+        )
+        debug_object = (
+            BytesBlock(length=4),
+            {
+                'description': 'Run time slot: the object of the debug tool showing the zone (VisibleZone::UpdateCaffeine '
+                '0x14f3d8), set to 0 by the loader; values of the tool that wrote the files',
+                'is_unknown': True,
+            },
+        )
+        num_sections = (
+            IntegerBlock(length=4),
+            {'description': 'How many of `sections` the zone draws (VisibleZone::FindIndexTo 0x14f340)'},
+        )
+        sections = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=64),
+            {
+                'description': 'The sections drawn in the zone besides 90..99 (the first `num_sections`; a negative '
+                'one or a section not loaded: none), the rest 0'
+            },
+        )
+        num_points = (IntegerBlock(length=4), {'description': 'How many of `points` the polygon has'})
+        points = (
+            ArrayBlock(child=Point2D(child=DecimalBlock(length=4)), length=16),
+            {
+                'description': 'The polygon (x, y in world coordinates; IsPointInPoly), the first `num_points`, the rest 0'
+            },
+        )
+
+
+class Nfs6Ps2VisibleZones(ChunkBlock):
+    block_description = (
+        "Visible zones of a track: which sections are drawn where the camera is (`Nfs6Ps2VisibleZone`); the zones' "
+        'numbers are sections below 100, their lists sections below 100 and the sections 1xx and 2xx near them (some '
+        'lists are empty: only the sections 90..99 drawn there)'
+    )
+
+    CHUNK_ID = 0x00034106
+
+    class Fields(ChunkBlock.Fields):
+        zones = (records_to_chunk_end(Nfs6Ps2VisibleZone(), 0x120), {'description': 'Zones'})
+
+
 NFS6_PS2_BUNDLE_CHUNK_BLOCKS = [
     ZeroChunk(),
     Nfs6Ps2SolidPack(),
     Nfs6Ps2TexturePack(),
     TextureAnimPack(),
     Nfs6Ps2Scenery(),
+    Nfs6Ps2VisibleZones(),
     Nfs6Ps2TrackPath(),
     Nfs6Ps2TrackPositionMarkers(),
     Nfs6Ps2TrackRoutes(),

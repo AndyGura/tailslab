@@ -13,11 +13,13 @@ import {
 } from '../../../../../../nfs-three-lib/blackbox-world-map-entity';
 
 // the streaming sections table of the bundle (`NfsuStreamingSections`; `Nfsu2StreamingSections`,
-// `NfsmwStreamingSections`: NFSU2 keeps its scenery overrides under NFSU's id)
-const STREAMING_SECTIONS_CHUNKS: { [game in BlackBoxWorldGame]: number } = {
+// `NfsmwStreamingSections`: NFSU2 keeps its scenery overrides under NFSU's id); NFS HP2 PS2's tracks have none (its
+// area is a route point, not this component's)
+const STREAMING_SECTIONS_CHUNKS: { [game in BlackBoxWorldGame]: number | null } = {
   nfsu: 0x34107,
   nfsu2: 0x34110,
   nfsmw: 0x34110,
+  nfs6_ps2: null,
 };
 
 /**

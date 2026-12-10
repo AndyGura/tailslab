@@ -105,12 +105,24 @@
       </div>
     </details>
 
-    @if (((lodLevels$ | async)?.length || 0) > 1 || raceObjects.length || overlays.length || iconKinds.length) {
+    @if (
+      ((lodLevels$ | async)?.length || 0) > 1 ||
+      raceObjects.length ||
+      overlays.length ||
+      iconKinds.length ||
+      adapter?.allChunksSwitch
+    ) {
       <details class="section" open>
         <summary><span class="title">Scene</span></summary>
-        @if (overlays.length || iconKinds.length) {
+        @if (overlays.length || iconKinds.length || adapter?.allChunksSwitch) {
           <div class="filter">
             <div class="filterName">Shown</div>
+            @if (adapter?.allChunksSwitch; as allChunksSwitch) {
+              <label class="row" [matTooltip]="allChunksSwitch.description">
+                <input type="checkbox" [checked]="allChunks" (change)="toggleAllChunks()" />
+                <span class="name">{{ allChunksSwitch.title }}</span>
+              </label>
+            }
             @for (overlay of overlays; track overlay.key) {
               <label class="row" [matTooltip]="overlay.description">
                 <input type="checkbox" [checked]="overlay.visible" (change)="toggleOverlay(overlay.key)" />

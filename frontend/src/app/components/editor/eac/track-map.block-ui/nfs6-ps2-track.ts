@@ -1,6 +1,10 @@
-import { Point3 } from '@gg-web-engine/core';
-import { RepeatWrapping, Texture } from 'three';
-import { TextureAnimation } from '../../../../../nfs-three-lib/texture-animation';
+import { MapGraph } from '@gg-web-engine/core';
+import {
+  BlackBoxWorldLayout,
+  BlackBoxWorldMapEntity,
+  blackBoxZoneGraph,
+  NFS6_PS2_WORLD_RULES,
+} from '../../../../../nfs-three-lib/blackbox-world-map-entity';
 import {
   BlackBoxRouteFile,
   RaceOverlayTexts,
@@ -9,14 +13,7 @@ import {
   raceRouteOverlays,
   yUp,
 } from './blackbox-world';
-import {
-  proximityChunkGraph,
-  TrackLayout,
-  TrackMapAdapter,
-  TrackOverlay,
-  TrackRoad,
-  TrackRouteTexts,
-} from './track-map-adapters';
+import { TrackLayout, TrackMapAdapter, TrackOverlay, TrackRoad, TrackRouteTexts } from './track-map-adapters';
 
 // The race route of an NFS Hot Pursuit 2 PS2 track bundle as the serializer writes it ("race_route.json",
 // `nfs6_ps2_route_json`): NFSU's route file and the routes of chunk 0x34121 (`lanes`: the AI racers' racing lines,
@@ -25,9 +22,10 @@ export interface Nfs6Ps2RouteFile extends BlackBoxRouteFile {
   lanes: { number: number; traffic: boolean; points: number[][] }[];
 }
 
-// What `nfs6Ps2LoadLayout` read besides the layout: the race route (null for none), the edges of the track's ground,
-// the AI racers' routes and the traffic's lanes
+// What `nfs6Ps2LoadLayout` read besides the layout: the world's chunks and visible zones ("world_layout.json"), the race
+// route (null for none), the edges of the track's ground, the AI racers' routes and the traffic's lanes
 export interface Nfs6Ps2LayoutExtra {
+  world: BlackBoxWorldLayout | null;
   route: Nfs6Ps2RouteFile | null;
   ground: TrackRoad[];
   racingLines: TrackRoad[];
@@ -71,8 +69,8 @@ function extraOf(layout: TrackLayout | null | undefined): Nfs6Ps2LayoutExtra | n
   return (layout?.extra as Nfs6Ps2LayoutExtra) || null;
 }
 
-// The layout of an NFS Hot Pursuit 2 PS2 track bundle from the serializer's files: chunk positions of
-// `terrain_chunks.json`, the race route and the other track paths of `track_route.json`, the race route as the editor
+// The layout of an NFS Hot Pursuit 2 PS2 track bundle from the serializer's files: the chunks and visible zones of
+// `world_layout.json`, the race route and the other track paths of `track_route.json`, the race route as the editor
 // draws it (`race_route.json`, written again after each change) and the track's ground (`race_ground.json`). Without
 // a route, the chunk centers, shown as dots. A new route point snaps to the AI and traffic routes
 export async function nfs6Ps2LoadLayout(serializedPaths: string[]): Promise<TrackLayout> {
@@ -80,13 +78,14 @@ export async function nfs6Ps2LoadLayout(serializedPaths: string[]): Promise<Trac
     const path = serializedPaths.find(x => x.endsWith(name));
     return path ? await (await fetch(path, { cache: 'no-store' })).json() : null;
   };
-  const [chunks, trackRoute, route, ground]: [Point3[] | null, any, Nfs6Ps2RouteFile | null, any] = await Promise.all([
-    load('terrain_chunks.json'),
-    load('track_route.json'),
-    load('race_route.json'),
-    load('race_ground.json'),
-  ]);
-  const positions = chunks || [];
+  const [world, trackRoute, route, ground]: [BlackBoxWorldLayout | null, any, Nfs6Ps2RouteFile | null, any] =
+    await Promise.all([
+      load('world_layout.json'),
+      load('track_route.json'),
+      load('race_route.json'),
+      load('race_ground.json'),
+    ]);
+  const positions = (world?.chunks || []).map(c => yUp(c.position));
   const trackPath = trackRoute || { points: [], closed: false };
   const lanes = (traffic: boolean): TrackRoad[] =>
     (route?.lanes || [])
@@ -94,12 +93,12 @@ export async function nfs6Ps2LoadLayout(serializedPaths: string[]): Promise<Trac
       .map(lane => ({ points: lane.points.map(yUp), closed: false }));
   const racingLines = lanes(false);
   const trafficLanes = lanes(true);
-  const extra: Nfs6Ps2LayoutExtra = { route, ground: raceGroundEdges(ground), racingLines, trafficLanes };
+  const extra: Nfs6Ps2LayoutExtra = { world, route, ground: raceGroundEdges(ground), racingLines, trafficLanes };
   return {
     chunkPositions: positions,
     splinePoints: trackPath.points.length
       ? trackPath.points
-      : positions.map((position: Point3) => ({ position, orientation: 0 })),
+      : positions.map(position => ({ position, orientation: 0 })),
     isClosed: trackPath.closed,
     roads: trackPath.roads || [],
     snapRoads: [...racingLines, ...trafficLanes],
@@ -144,36 +143,33 @@ export function nfs6Ps2Overlays(layout: TrackLayout | null): TrackOverlay[] {
   ];
 }
 
-// NFS Hot Pursuit 2 PS2 track bundle (TRACKS/TRACKB<track>.LZC): one chunk per scenery (`Nfs6Ps2TrackChunks`), written
-// when the map loads it and again when the bundle's world changed (an edit of the race writes none), textures come
-// with the chunks, the sky dome on `spherical.png` next to them; the textures' GS settings in `textures.json` (the
-// animated ones' `animation`: water, tunnel and traffic lights, helicopter rotors). Its race route is edited in the
-// mode "Route" and saved as another track of its location
+// NFS Hot Pursuit 2 PS2 track bundle (TRACKS/TRACKB<track>.LZC) in the Black Box worlds' format
+// (`serializers/misc/nfs6_ps2_world.py`): one chunk per scenery (`Nfs6Ps2TrackChunks`), written when the map loads it
+// and again when it changed (an edit of the race writes none), loaded by the track's visible zones as the game draws
+// them (`blackBoxZoneGraph`; a switch in "Scene" loads every one); its objects drawn by `BlackBoxWorldMapEntity` at the
+// game's levels of detail, its facades (flowering trees, boats) turned towards the camera, the race objects of the race
+// direction picked, each mesh part with its texture's GS settings (alpha test, blending, the textures drawn late after
+// the others, clamping, animations); the sky dome on `spherical.png`. Its race route is edited in the mode "Route" and
+// saved as another track of its location
 export const NFS6_PS2_TRACK_ADAPTER: TrackMapAdapter = {
   loadLayout: nfs6Ps2LoadLayout,
   chunkExport: true,
   bundledTextures: true,
-  terrainAlphaTest: 0.5,
   hasSkybox: true,
-  setupTerrainTexture: (texture: Texture) => {
-    texture.wrapS = RepeatWrapping;
-    texture.wrapT = RepeatWrapping;
-    texture.colorSpace = 'srgb';
-    texture.anisotropy = 8;
+  chunkGraph: (nodes, layout, allChunks) => {
+    const world = extraOf(layout)?.world;
+    return world ? blackBoxZoneGraph(nodes, world, allChunks) : new MapGraph(nodes[0]);
   },
-  chunkGraph: nodes => proximityChunkGraph(nodes),
-  loadDepth: 3,
-  textureAnimations: async (serializedPaths: string[]) => {
-    const path = serializedPaths.find(x => x.endsWith('textures.json'));
-    const settings: { [texture: string]: { animation?: TextureAnimation } } = path
-      ? await (await fetch(path)).json()
-      : {};
-    return Object.fromEntries(
-      Object.entries(settings)
-        .filter(([, x]) => x.animation)
-        .map(([name, x]) => [name, x.animation!]),
-    );
+  allChunksSwitch: {
+    title: 'Every section',
+    description:
+      'Every section of the track wherever the camera is, not only those its visible zones (chunk 0x34106) draw ' +
+      'there: in a zone its list and the sections 90..99, in none the sections below 100',
   },
+  mapEntity: (mapGraph, options) => new BlackBoxWorldMapEntity(mapGraph, options, NFS6_PS2_WORLD_RULES),
+  defaultLod: -1,
+  lodLabel: lod =>
+    lod < 0 ? 'As the game (by distance)' : `Slot ${lod} (${['full detail', 'detail 1', 'detail 2'][lod] || 'detail'})`,
   overlays: (data, files, layout) => nfs6Ps2Overlays(layout || null),
   route: layout => raceRouteInfo(extraOf(layout)?.route, NFS6_PS2_ROUTE_TEXTS),
 };

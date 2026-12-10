@@ -11,7 +11,7 @@ from library.loader import clear_file_cache
 from library.spatial_edit import apply_spatial_action, apply_spatial_moves
 from library.utils.id import join_id
 from resources.blackbox.maps import nfs6_ps2_race as race
-from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2TrackBundle
+from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2TrackBundle, Nfs6Ps2VisibleZones
 from resources.blackbox.maps.nfsu_race import RouteSpline, top_chunk
 from resources.eac.compressions.comp import CompCompression
 from serializers import get_serializer
@@ -126,6 +126,18 @@ def _track_info(record: bytes) -> bytes:
     return _chunk(0x34200, record)
 
 
+def _visible_zone(number: int, sections, points) -> bytes:
+    """A 0x120-byte `Nfs6Ps2VisibleZone`: run time links and debug slot as the files have them, `sections` and the
+    polygon `points` ((x, y)), the rest 0"""
+    return (
+        struct.pack('<IIiffI', 0x899400, 0x12F47C, number, 1.5, 2.5, 55)
+        + struct.pack('<I64h', len(sections), *sections, *[0] * (64 - len(sections)))
+        + struct.pack('<I', len(points))
+        + b''.join(struct.pack('<ff', x, y) for x, y in points)
+        + bytes(8 * (16 - len(points)))
+    )
+
+
 class TestNfs6Ps2Race(unittest.TestCase):
     """An NFS Hot Pursuit 2 PS2 track TRACKS/TRACKB11.LZC (COMP) made of the TRACKB99 sample's mesh and scenery (an
     instance drawn in forward races only), a loop route of 12 points around a circle with a branch, an AI racer's route
@@ -183,6 +195,12 @@ class TestNfs6Ps2Race(unittest.TestCase):
                 _ground_polygon([-400.0, 10.0, 10.0, -400.0], [-1200.0, -1200.0, -400.0, -400.0], 2.0),
             )
             + _track_info(record_11)
+            # the visible zone of section 7 (the sample's scenery) around the origin, another one far away listing none
+            + _chunk(
+                0x34106,
+                _visible_zone(7, [7, 120], [(-50.0, -50.0), (50.0, -50.0), (50.0, 50.0), (-50.0, 50.0)])
+                + _visible_zone(8, [], [(1000.0, 1000.0), (1100.0, 1000.0), (1100.0, 1100.0)]),
+            )
         )
         self.bundle_raw = bundle
         compressed = CompCompression().compress(BytesIO(bundle), len(bundle))
@@ -412,10 +430,16 @@ class TestNfs6Ps2Race(unittest.TestCase):
         result = serializer.serialize_chunks(self.data, out, self.bundle_id, self.block, [0])
         self.assertEqual(result['chunk_count'], 1)
         names = [os.path.basename(f) for f in result['files']]
-        for name in ('terrain_chunks.json', 'race_route.json', 'track_route.json', 'race_ground.json'):
+        for name in (
+            'world_layout.json',
+            'race_objects.json',
+            'race_route.json',
+            'track_route.json',
+            'race_ground.json',
+        ):
             self.assertIn(name, names)
         fingerprint = result['chunks'][0]['fingerprint']
-        obj = next(f for f in result['chunks'][0]['files'] if f.endswith('.obj'))
+        obj = next(f for f in result['chunks'][0]['files'] if f.endswith('section_0.json'))
         written = os.path.getmtime(obj)
         handle = self.block.spatial_handle(self.data, 'route_point', '7')
         apply_spatial_moves(
@@ -431,6 +455,63 @@ class TestNfs6Ps2Race(unittest.TestCase):
         with open(next(f for f in result['files'] if f.endswith('race_route.json'))) as f:
             route = json.load(f)
         self.assertAlmostEqual(route['points'][7][0], handle['position'][0] - 30.0, delta=0.01)
+
+    def test_visible_zones_should_be_read_and_written_back(self):
+        chunk = next(c['data'] for c in self.data['chunks'] if c['data'].get('chunk_id') == 0x34106)
+        zones = chunk['zones']
+        self.assertEqual([z['number'] for z in zones], [7, 8])
+        self.assertEqual(zones[0]['sections'][: zones[0]['num_sections']], [7, 120])
+        self.assertEqual(zones[1]['num_points'], 3)
+        raw = next(
+            self.bundle_raw[start:end] for chunk_id, start, end in _top_chunks(self.bundle_raw) if chunk_id == 0x34106
+        )
+        self.assertEqual(Nfs6Ps2VisibleZones().pack(chunk), raw)
+
+    def test_viewer_export_should_be_the_worlds_format_with_the_zones_levels_and_facades(self):
+        serializer = get_serializer(self.block, self.data)
+        out = os.path.join(self.temp_dir.name, 'out')
+        result = serializer.serialize_chunks(self.data, out, self.bundle_id, self.block, [0])
+        with open(os.path.join(out, 'world_layout.json')) as f:
+            layout = json.load(f)
+        self.assertEqual(layout['game'], 'nfs6_ps2')
+        self.assertEqual([c['name'] for c in layout['chunks']], ['Section 7'])
+        # the zone of section 7 lists its chunk (section 120 has none), the other one none; section 7 is drawn outside
+        # every zone (below 100), none in every zone (90..99)
+        self.assertEqual(
+            [(z['number'], z['visible'], len(z['boundary'])) for z in layout['zones']], [(7, [0], 4), (8, [], 3)]
+        )
+        self.assertEqual((layout['outside'], layout['always']), ([0], []))
+        with open(result['chunks'][0]['files'][0]) as f:
+            section = json.load(f)
+        objects = section['objects']
+        self.assertEqual([o['meshes'] for o in objects], [['0d33644b', None, None]] * 2)
+        self.assertEqual(objects[0]['pixels'], [16, 0, 0])
+        self.assertEqual(objects[0]['facades'], [0, 0, 0])
+        # the first instance drawn in forward races only, the race objects' directions
+        self.assertEqual([o['flags'] & race.FORWARD_ONLY for o in objects], [race.FORWARD_ONLY, 0])
+        with open(os.path.join(out, 'race_objects.json')) as f:
+            directions = json.load(f)
+        self.assertEqual(len(directions['forward']['objects']), 1)
+        self.assertIsNone(directions['backward'])
+        # the instances 5 m apart, relative to the chunk's centre
+        self.assertAlmostEqual(objects[1]['position'][0] - objects[0]['position'][0], 5.0)
+        self.assertEqual(section['meshes']['0d33644b']['name'], 'XS_15FT_S1_00')
+        files = serializer.serialize_preview_asset(
+            self.data, out, self.bundle_id, self.block, 'meshes', {'keys': ['0d33644b', 'nothing']}
+        )
+        self.assertEqual(sorted(os.path.basename(f) for f in files), ['0d33644b.bin', '0d33644b.json'])
+        with open(next(f for f in files if f.endswith('.json'))) as f:
+            mesh = json.load(f)
+        self.assertEqual(mesh['game'], 'nfs6_ps2')
+        self.assertEqual(sorted(mesh['buffers']), ['color', 'position', 'uv'])
+        self.assertTrue(mesh['parts'])
+        for part in mesh['parts']:
+            self.assertEqual(part['effect'], 'world')
+            self.assertIn(part['blend'], ('none', 'alpha', 'additive'))
+        self.assertEqual(
+            os.path.getsize(next(f for f in files if f.endswith('.bin'))),
+            mesh['parts'][-1]['indices'][0] + mesh['parts'][-1]['indices'][1] * 4,
+        )
 
 
 if __name__ == '__main__':

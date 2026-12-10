@@ -54,6 +54,8 @@ export type NfsuObjectShading = {
   // NFSMW worldnormalmap / worldreflect: the exported names of the material's normal and specular maps ("textures/")
   normal_map?: string;
   specular_map?: string;
+  // NFS HP2 PS2: 1 for a texture drawn after the others (`drawn_late`, sorted by depth: Solid_DrawGroups 0x10dd58)
+  render_order?: number;
 };
 
 /**
@@ -75,8 +77,8 @@ export const nfsuScrollOffset = (scroll: NonNullable<NfsuObjectShading['scroll']
 /** "model.json" of TailsLab's NfsuSolidSerializer */
 export type NfsuModelInfo = {
   format_version: number;
-  // the game of the meshes, "nfsu" when absent
-  game?: 'nfsu' | 'nfsu2' | 'nfsmw';
+  // the game of the meshes, "nfsu" when absent (NFS HP2 PS2's track sceneries: "nfs6_ps2")
+  game?: 'nfsu' | 'nfsu2' | 'nfsmw' | 'nfs6_ps2';
   // exported object name ("<mesh>__<texture>") -> its shading
   objects: { [name: string]: NfsuObjectShading };
   texture_names?: { [hash: string]: string };
@@ -86,12 +88,16 @@ export type NfsuModelInfo = {
  * What differs in the games' effects: the factor of the alpha (texel alpha x vertex alpha x it), 2 in NFSU's world
  * effects (as the colour), 1 in NFSU2's and NFSMW's (`mul r0, t0, v0` + `add r0.xyz, r0, r0` of IDI_WORLD_FX,
  * IDI_RUNWAYLIGHT_FX, IDI_WORLDREFLECT_FX); the alpha test passes alpha above 0xAA in NFSU (Speed1.exe 0x408b20), above
- * 0x5f in NFSU2 and NFSMW (speed2.exe 0x5bcc30, speed.exe 0x6c68b0)
+ * 0x5f in NFSU2 and NFSMW (speed2.exe 0x5bcc30, speed.exe 0x6c68b0). NFS HP2 PS2's GS draws texel x vertex colour / 128
+ * (the vertex colours' 1.0 is 0x80, the texel alpha doubled by the export): the factor 2 as the colour's, its alpha
+ * test passing texel alpha x vertex alpha / 128 of 0x30 or more (0x30 / 128 of 255: above 0x5f)
  */
 export const nfsuGameRules = (game: NfsuModelInfo['game']) =>
   game === 'nfsu2' || game === 'nfsmw'
     ? { alphaFactor: 1, alphaReference: 0x5f }
-    : { alphaFactor: 2, alphaReference: 0xaa };
+    : game === 'nfs6_ps2'
+      ? { alphaFactor: 2, alphaReference: 0x5f }
+      : { alphaFactor: 2, alphaReference: 0xaa };
 
 /**
  * The lighting NFS Most Wanted gives its world effects (speed.exe: the sun object 0x9b392c, Sun_BlendLighting 0x769580,

@@ -37,17 +37,24 @@ viewer adapter for a new format), the game skills for what each export writes.
   the converter's OBJ chunks, TailsLab's editor; nfs-web adds a GLB one for the gg-web-engine export), the games'
   entities on it (`TnfsTrackMapEntity`, `EacTrackMapEntity`: NFS2-NFS4 and NFS HP2 PC props, under it `Nfs2TrackMapEntity`,
   `Nfs3TrackMapEntity`, `Nfs4TrackMapEntity`; skills `nfs2-formats`, `nfs3-nfs4-formats`; `Nfs5TrackMapEntity`: its
-  lights and sound sources, skill `nfs5-formats`; `BlackBoxWorldMapEntity`, `blackbox-world-map-entity.ts`: an NFSU2 or
-  NFSMW world streamed by sections as the game does, `blackBoxSectionGraph` (a `MapGraph` whose nearest node is the
-  drivable section whose boundary holds the camera and whose walk is its visible list, the drivable sections within
-  `BLACKBOX_NEAR_SECTIONS` m of it and the Z sections), every
+  lights and sound sources, skill `nfs5-formats`; `BlackBoxWorldMapEntity`, `blackbox-world-map-entity.ts`: an NFSU,
+  NFSU2 or NFSMW world or an NFS HP2 PS2 track streamed by sections as the game does, `blackBoxSectionGraph` (a
+  `MapGraph` whose nearest node is the drivable section whose boundary holds the camera and whose walk is its visible
+  list, the drivable sections within `BLACKBOX_NEAR_SECTIONS` m of it and the Z sections) or, with the layout's `zones`
+  (NFS HP2 PS2), `blackBoxZoneGraph` (the nearest node a place that is no chunk: the zone holding the camera, walking
+  its chunks and `always`, else `outside`'s; `all`: every chunk), every
   loaded section's objects drawn instanced (an InstancedMesh per mesh part, mirrored objects apart for culling parts,
   filled again when the camera moved with the objects whose bounding box is in the view: the slot of the game's
-  level of detail rule, `BlackBoxWorldRules` `NFSU2_WORLD_RULES` / `NFSMW_WORLD_RULES` (`nfsu2ObjectSlot`,
-  `nfsmwObjectSlot`), or the slot of `lod$`; -1 the game's), each mesh loaded when an object first draws it
+  level of detail rule, `BlackBoxWorldRules` `NFSU_WORLD_RULES` / `NFSU2_WORLD_RULES` / `NFSMW_WORLD_RULES` /
+  `NFS6_PS2_WORLD_RULES` (`nfsuObjectSlot` and `minPixelSizeSlot`, `nfsu2ObjectSlot`, `nfsmwObjectSlot`; `shown` and
+  `slot` given the viewer's race direction: NFS HP2 PS2's objects of one direction), or the slot of `lod$`; -1 the
+  game's; an object with `facades` drawn at a facade slot turned about z towards the camera, `nfs6Ps2FacadeMatrix`;
+  its race objects are objects of the sections, `reloadRaceObjects` loads no scenes), each mesh loaded when an object
+  first draws it
   (`BlackBoxWorldSource`: section and mesh files, by default the export's on disk, TailsLab's written on request; a
   mesh's geometries straight from its binary arrays, `blackBoxMeshGeometries`) and shaded by `NfsuMeshController`
-  (its game's effects; NFSMW's normal and specular maps loaded as data, not sRGB: its `texture` option), skill
+  (its game's effects; NFSMW's normal and specular maps loaded as data, not sRGB: its `texture` option; NFS HP2 PS2's
+  world effect with its alpha factor and test, `nfsuGameRules`; a part's `render_order` drawn after the others), skill
   `blackbox-formats`) with their props controllers
   (`TrackPropsController`, `TnfsTrackPropsController`): nfs-web is to play its tracks with them; the other car mesh
   controllers (`*-car-mesh-controller.ts`) in `frontend/.../editor/eac/` are copied into nfs-web too,
@@ -298,14 +305,17 @@ viewer adapter for a new format), the game skills for what each export writes.
   NFSU2 cars and meshes: night, as their races), a track adapter's `defaultSky(data)` (NFSU races and NFSU2
   worlds: night, NFSMW's: day). Components lighting a model by the sky's sun (NFS6 PC cars, NFS HP2 PS2 models,
   NFSMW meshes) take the sky from the editor's `skyChange`.
-- Race objects: a track export with `race_objects.json` (NFS Hot Pursuit 2 PS2: the objects drawn in races of one
-  direction only) gets its `race_objects_<direction>.obj` scenes loaded with the map (`raceObjectScenes`,
-  `TrackMapWorldEntity.loadRaceObjects`: whole-track scenes at their pivots, textured as the chunks); the sidebar's
-  "Race objects" radio group in "Scene" picks the direction shown (`raceDirection$`). After a change the viewer reads
+- Race objects: a track export with `race_objects.json` (the objects drawn in races of one direction only) gets its
+  `race_objects_<direction>.obj` scenes loaded with the map (`raceObjectScenes`, `TrackMapWorldEntity.loadRaceObjects`:
+  whole-track scenes at their pivots, textured as the chunks; a `BlackBoxWorldMapEntity`, NFS HP2 PS2's tracks, draws
+  them with the other objects of their sections instead); the sidebar's "Race objects" radio group in "Scene" picks the
+  direction shown (`raceDirection$`). After a change the viewer reads
   `race_objects.json` again and, when it differs (a reversed race's barriers and start lines), loads the scenes again
   (`TrackMapEntity.reloadRaceObjects`, a new `TrackRaceObjects.version` in their URLs).
-- Animated textures: an adapter's `textureAnimations` (NFS HP2 PS2: `textures.json` `animation`) gives the animated
-  terrain textures by name; `TrackMapWorldEntity.animateTextures` puts each one's frame (`TextureAnimationFrames`, the
+- "Scene" > "Shown" has the adapter's `allChunksSwitch` (NFS HP2 PS2: "Every section"): on, `chunkGraph` gets
+  `allChunks` and the map is made again (`toggleAllChunks`), every chunk loaded wherever the camera is.
+- Animated textures: an adapter's `textureAnimations` gives the animated terrain textures by name (a
+  `BlackBoxWorldMapEntity` takes them from its meshes' parts instead); `TrackMapWorldEntity.animateTextures` puts each one's frame (`TextureAnimationFrames`, the
   world clock) on its terrain materials every tick, the frames loaded from the same folder once the texture is. A
   texture drawn with several animations has a material per animation, `<texture>@<animation>` (NFS3), which loads
   `<texture>.png` (`material_texture` in the export's MTL files).

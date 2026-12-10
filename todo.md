@@ -254,11 +254,17 @@ How to work on an item:
     prop's levelG.o, a vertex's compartment; "Edit texture": level.fsh images, track.fsh images of the polygons at a
     vertex. Not done: the compartments' light glows (`lightglow.dat` not read), the floor following moved vertices,
     the props in the conversion export
-  - [ ] NFS HP2 PS2: `ZZDATA/TRACKS/TRACKB<nn>.BUN` / `.LZC` — `./test.sh nfs6_ps2 track`. The export draws slot 0
-    of every definition with the instance rotation: the game picks a level of detail per instance
-    (`Nfs6Ps2SceneryInfo.min_pixel_sizes`) and turns the facades (flowering trees, boats) towards the camera; the visible
-    zones chunk 0x34106 (which sections are drawn where) is not decoded. The viewer draws the textures without the GS
-    settings of `textures.json` (blending, alpha test 0x30), only their animations
+  - [x] NFS HP2 PS2: `ZZDATA/TRACKS/TRACKB<nn>.BUN` / `.LZC` — `./test.sh nfs6_ps2 track`. Drawn as SLUS_203.62 draws
+    the sceneries, by the Black Box worlds' entity (`BlackBoxWorldMapEntity`, `NFS6_PS2_WORLD_RULES`) on the viewer's
+    export in the worlds' format (`serializers/misc/nfs6_ps2_world.py`: a section file per scenery, a mesh file per
+    mesh when first drawn): each object at the slot of its size on the screen (`min_pixel_sizes`, DrawAScenery
+    0x14fe18; "Level of detail" forces one), the facades (boats, flowering trees) turned towards the camera, the
+    race objects of the race direction picked; the sections loaded by the decoded visible zones (chunk 0x34106,
+    `Nfs6Ps2VisibleZones`: the camera's zone's list and 90..99, outside every zone the sections below 100; "Every
+    section" in Scene loads all); each texture with its GS settings (opaque / blended / added, alpha test 0x30,
+    clamping, the textures drawn late after the others, animations) and the vertex colours x 2 as the GS. Checked in
+    the GUI on TRACKB11 (screenshots before and after); not in the game. The conversion's export for nfs-web is as
+    it was (slot 0, race object scenes)
   - [x] NFSU: `Tracks/TRACKB<nnnn>.lzc` — `./test.sh nfsu track`: the world editor (below, "## Worlds")
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`, renders the track in `TrackMapBlockUiComponent`)
   - [x] NFS5: `GameData/Track/*.crp` — `./test.sh nfs5 track`. The TNFS editor's layout on a chunked export

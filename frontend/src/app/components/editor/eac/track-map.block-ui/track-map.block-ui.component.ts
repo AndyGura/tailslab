@@ -304,6 +304,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // The objects drawn in races of one direction only ("race_objects.json" of the track serializer) and the direction
   // shown
   raceObjects: TrackRaceObjects[] = [];
+  // every chunk drawn wherever the camera is (the adapter's `allChunksSwitch`)
+  allChunks = false;
   // the text of the "race_objects.json" loaded, and the times the race objects were loaded again
   private raceObjectsJson: string | null = null;
   private raceObjectsVersion = 0;
@@ -986,6 +988,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     map.reloadRaceObjects(this.raceObjects);
   }
 
+  // the adapter's `allChunksSwitch`: the chunks loaded by another graph
+  async toggleAllChunks() {
+    this.allChunks = !this.allChunks;
+    await this.loadPreview();
+  }
+
   raceDirectionLabel(direction: string): string {
     return direction.charAt(0).toUpperCase() + direction.slice(1);
   }
@@ -1421,7 +1429,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       loadOptions: {},
     }));
     const chunksGraph = this.adapter.chunkGraph
-      ? this.adapter.chunkGraph(chunkNodes, this.layout)
+      ? this.adapter.chunkGraph(chunkNodes, this.layout, this.allChunks)
       : MapGraph.fromMapArray(chunkNodes, this.isClosed);
     this.unloadPreview();
     this.chunkNodes = chunkNodes;

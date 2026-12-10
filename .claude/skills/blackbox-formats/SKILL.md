@@ -575,17 +575,31 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (`nfs6_ps2_route_json`: NFSU's "world_route.json" keys, the markers' `heading` from the route, and `lanes`: every
   route of 0x34121, `number`, `traffic`, `points` [x, y, z]) and "race_ground.json" (`edges` of the ground polygons:
   `ground_outline`) for the track editor below, written by every export.
-  GUI: `NFS6_PS2_TRACK_ADAPTER` (`nfs6-ps2-track.ts`: `chunkExport`; a bundled-textures adapter with `hasSkybox` takes
-  `spherical.png` from the export's files, `loadBundledSky`; `textureAnimations` from `textures.json`). The track
-  viewer's export (`serialize_chunks`): the chunks are the sceneries with geometry (`Nfs6Ps2TrackChunks`, the last
-  track's kept in the process: `nfs6_ps2_track_chunks`), written when the map loads them; their fingerprint is the
-  bundle's world (`nfs6_ps2_world_key`: every chunk but the race's, `NFS6_PS2_RACE_CHUNK_IDS`) and the texture packs
-  read, so an edit of the race writes no chunk again; the textures of every chunk, the race objects,
-  "terrain_chunks.json", "textures.json", the sky and "race_ground.json" once per world ("track_state.json"),
-  "track_route.json" and "race_route.json" on every call (about 0.4 s; the first call about 4 s). The viewer shows the
-  race objects of one direction and animates the textures (skill `track-viewer-and-3d-export`); under it the bundle's
-  chunks as a chunk list (as NFSU's race bundles): the mesh packs `eLabScenery0` .. `eLabScenery99` (their meshes in
-  the model editor), the sceneries named `Section <n>` (`Nfs6Ps2Scenery.peek_label`).
+  GUI: `NFS6_PS2_TRACK_ADAPTER` (`nfs6-ps2-track.ts`: `chunkExport`, `hasSkybox`: `spherical.png` from the export's
+  files, `loadBundledSky`) draws the track with the Black Box worlds' entity (`BlackBoxWorldMapEntity`,
+  `NFS6_PS2_WORLD_RULES`) as SLUS_203.62 draws it. The track viewer's export (`serialize_chunks`,
+  `serializers/misc/nfs6_ps2_world.py`) is in the worlds' format (`BlackBoxWorldSerializer`'s files): the chunks are the
+  sceneries with an instance drawing a mesh (`Nfs6Ps2TrackChunks`, the last track's kept in the process:
+  `nfs6_ps2_track_chunks`; the sky dome left out, the shadows SHD_ / SHADOW drawn), "section_<k>.json" written when the
+  map loads them (their objects: the instance's slot meshes, matrix, position, box, radius, flags, `pixels` =
+  `min_pixel_sizes`, `facades`; fingerprint the world's key and the JSON, so an edit of the race writes none again),
+  "meshes/<mesh id:08x>.bin / .json" when an object first draws them (`serialize_preview_asset` "meshes",
+  `write_nfs6_ps2_meshes`: vertex colours as stored, each part's shading `nfs6_ps2_part_shading`: NFSU's world effect
+  with game "nfs6_ps2", GS ALPHA 0x0a / 0x44 / 0x48 = none / alpha / additive, the alpha test, clamping, the
+  animation, `render_order` 1 for a texture `drawn_late`), "world_layout.json" (the chunks, `zones` with their
+  polygons and chunk lists, `always` = sections 90..99, `outside` = sections below 100) and "race_objects.json" (the
+  directions with objects: the viewer's "Race objects") on every call; the textures of every slot's mesh,
+  "textures.json", the sky and "race_ground.json" once per world ("track_state.json", its key the world's
+  (`nfs6_ps2_world_key`: every chunk but the race's, `NFS6_PS2_RACE_CHUNK_IDS`), the texture packs read and
+  `NFS6_PS2_WORLD_FORMAT_VERSION`; a new key drops the sections and meshes written), "track_route.json" and
+  "race_route.json" on every call (about 0.6 s; the first call about 5 s). The viewer loads the chunks by the visible
+  zones (`blackBoxZoneGraph`; "Scene" > "Every section" loads all), each object at the slot of its size on the screen
+  (`minPixelSizeSlot`, NFSU's rule; "Level of detail" forces a slot), the facades turned towards the camera
+  (`nfs6Ps2FacadeMatrix`), the race objects of the direction picked (`nfs6Ps2ObjectShown`: 0x10 never), each mesh part
+  shaded as above (skill `track-viewer-and-3d-export`); under it the bundle's chunks as a chunk list (as NFSU's race
+  bundles): the mesh packs `eLabScenery0` .. `eLabScenery99` (their meshes in the model editor), the sceneries named
+  `Section <n>` (`Nfs6Ps2Scenery.peek_label`), the visible zones `Nfs6Ps2VisibleZones`. The conversion (`serialize`,
+  for nfs-web) keeps its OBJ / GLB chunks of slot 0 with the race object scenes above.
 - Track editor (`resources/blackbox/maps/nfs6_ps2_race.py`, `Nfs6Ps2TrackBundle` a `RouteSpatialEditable`; rules checked
   on the 30 tracks with nfs-web's port of the race code, src/nfs6/nfs6-physics, probes and notes in nfs-web
   `decomp/nfs6_ps2/port-work/track-editor/`): the kind `route_point` (`NFS6_PS2_ROUTE_SPATIAL_EDIT_KIND`; a handle's
@@ -621,13 +635,18 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   back; in the game: not run here (the disc's ZZDATA.BIN is built from the unpacked files elsewhere).
 - Sceneries (SLUS_203.62 LoaderScenery 0x14ecd0, ScenerySectionHeader::DrawAScenery 0x14fe18, the cull functions;
   `probe_scenery.py` and plates in nfs-web `decomp/nfs6_ps2/port-work/formats/`): the header is the section's run time
-  record (section number, most below 100; outside every visible zone (chunk 0x34106, not decoded) the sections below 100 are drawn,
-  in a zone the sections 90..99 and the zone's list); a definition (`Nfs6Ps2SceneryInfo`, 40 bytes) has 3 levels of
+  record (section number, most below 100); the visible zones (chunk 0x34106, `Nfs6Ps2VisibleZones`, 0x120-byte records
+  listed in place: a section number below 100, a polygon of up to 16 points, a list of up to 64 sections;
+  FindVisibleZone 0x14f2b0, GrandSceneryCullInfo::WhatSectionsShouldWeDraw 0x150950; notes in nfs-web
+  `decomp/nfs6_ps2/port-work/track-viewer/`): with the camera in a zone the loaded sections 90..99 and those of its
+  list are drawn, in none the sections below 100 (23..52 zones a track, all 30 write back byte-exact); a definition (`Nfs6Ps2SceneryInfo`, 40 bytes) has 3 levels of
   detail (mesh ids, `min_pixel_sizes` against K x R / (d - R), R = radius + 4: the first slot whose size is reached
   and has a mesh), `facades` (slot drawn turned about z towards the camera instead of the instance rotation:
   XT_FLOWERINGTREEA_*, COH_BOAT*); the cull tree 0x34104 is NFSU's (`SceneryTreeNodes`: every instance reached once,
-  checked on all 4324 sceneries). The track export draws slot 0 with the instance rotation (no level of detail, no
-  facade turning).
+  checked on all 4324 sceneries). Instances of flag 0x200 (terrain, roads) have the identity rotation and position 0
+  (world coordinates) and a large radius. Texture draw order (Solid_DrawGroups 0x10dd58): a texture `drawn_late` is
+  drawn after the others, sorted by its box's depth (eNewAlphaSortKey); the others in the render list's order. The
+  conversion's chunks draw slot 0 with the instance rotation; the viewer draws the game's slots and facades (above).
 - Animated textures (0xB0300100, `TextureAnimPack`, NFSU's layout; LoaderTexturePack 0x100820,
   UpdateTextureAnimations 0x1abd80): GLOBAL/INGAMEB (BULB, TRACK_BARRIER_NEON; SMOKE at 0 fps: never animated) and
   every `TEX<track>LOCATION.BIN` (water, creek beds, tunnel lights, barrier flashes, traffic lights, HELI_ROTOR); the

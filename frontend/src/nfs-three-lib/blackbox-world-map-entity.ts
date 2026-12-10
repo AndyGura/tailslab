@@ -35,8 +35,11 @@ import {
   TrackMapEntityOptions,
 } from './track-map-entity';
 
-/** The Black Box games with an open world of streamed sections */
-export type BlackBoxWorldGame = 'nfsu' | 'nfsu2' | 'nfsmw';
+/**
+ * The Black Box games with an open world of streamed sections, and NFS Hot Pursuit 2 PS2's tracks (a track bundle's
+ * sceneries in the same files: TailsLab's Nfs6Ps2TrackBundleSerializer)
+ */
+export type BlackBoxWorldGame = 'nfsu' | 'nfsu2' | 'nfsmw' | 'nfs6_ps2';
 
 /**
  * "world_layout.json" of TailsLab's BlackBoxWorldSerializer (an NFSU race's, an NFSU2 or NFSMW world): the chunks of
@@ -46,8 +49,20 @@ export interface BlackBoxWorldLayout {
   format_version: number;
   game: BlackBoxWorldGame;
   chunks: BlackBoxWorldChunkInfo[];
-  // the chunks drawn wherever the camera is (the Z sections; NFSU: Z0 and the race's)
+  // the chunks drawn wherever the camera is (the Z sections; NFSU: Z0 and the race's; NFS HP2 PS2: the sections
+  // 90..99)
   always: number[];
+  // NFS HP2 PS2: the visible zones (chunk 0x34106) loading the chunks instead of the drivable sections
+  // (`blackBoxZoneGraph`), and the chunks drawn with the camera in no zone (the sections below 100)
+  zones?: BlackBoxVisibleZone[];
+  outside?: number[];
+}
+
+/** An NFS HP2 PS2 visible zone: a polygon on the ground (x, y) and the chunks drawn with the camera over it */
+export interface BlackBoxVisibleZone {
+  number: number;
+  boundary: [number, number][];
+  visible: number[];
 }
 
 export interface BlackBoxWorldChunkInfo {
@@ -100,8 +115,10 @@ export interface BlackBoxWorldObject {
   box: number[];
   radius: number;
   flags: number;
-  // NFSU: the least size in pixels each slot is drawn at
+  // NFSU, NFS HP2 PS2: the least size in pixels each slot is drawn at
   pixels?: number[];
+  // NFS HP2 PS2: per slot 1 for a facade, turned about z towards the camera instead of its matrix
+  facades?: number[];
 }
 
 /**
@@ -342,10 +359,7 @@ export function nfsuObjectShown(flags: number): boolean {
 
 /**
  * The level of detail slot Speed1.exe (0x445ec0) draws an NFSU object with in a player's main view, null for none:
- * hidden by its flags (`NFSU_HIDDEN_IN_MAIN_VIEWS`), behind the camera plane, smaller than 2 pixels, or no slot of 0..3
- * with a mesh whose least size (`pixels`, the definition's `min_pixel_sizes`) its size reaches. Its size is K x R /
- * max(d - R, R) pixels (0x445e10: R = radius + 4, d its centre's distance from the camera, K the focal length in
- * pixels)
+ * hidden by its flags (`NFSU_HIDDEN_IN_MAIN_VIEWS`), else `minPixelSizeSlot`
  */
 export function nfsuObjectSlot(
   flags: number,
@@ -357,9 +371,25 @@ export function nfsuObjectSlot(
   meshes: (string | null)[],
   pixels: number[],
 ): number | null {
-  if (!nfsuObjectShown(flags)) {
-    return null;
-  }
+  return nfsuObjectShown(flags) ? minPixelSizeSlot(radius, center, camera, forward, focalPixels, meshes, pixels) : null;
+}
+
+/**
+ * The slot of an object drawn by the least size of each slot (NFSU's Speed1.exe 0x445ec0, NFS HP2 PS2's
+ * ScenerySectionHeader::DrawAScenery SLUS_203.62 0x14fe18), null for none: behind the camera plane, smaller than 2
+ * pixels, or no slot of 0..3 with a mesh whose least size (`pixels`, the definition's `min_pixel_sizes`) its size
+ * reaches. Its size is K x R / max(d - R, R) pixels (R = radius + 4, d its centre's distance from the camera, K the
+ * focal length in pixels: Speed1.exe 0x445e10, eView::GetPixelSize 0x1075b8)
+ */
+export function minPixelSizeSlot(
+  radius: number,
+  center: Vector3,
+  camera: Vector3,
+  forward: Vector3,
+  focalPixels: number,
+  meshes: (string | null)[],
+  pixels: number[],
+): number | null {
   const r = radius + 4;
   const dx = center.x - camera.x;
   const dy = center.y - camera.y;
@@ -380,6 +410,32 @@ export function nfsuObjectSlot(
   return null;
 }
 
+// NFS HP2 PS2 objects drawn in races of one direction only (SetupSceneryCullInfo SLUS_203.62 0x10f858: the barriers
+// closing the roads the race does not drive, the start lines), and those drawn in no view (0x10)
+const NFS6_PS2_DIRECTION_FLAGS: { [direction: string]: number } = { forward: 0x4, backward: 0x8 };
+const NFS6_PS2_NEVER_DRAWN = 0x10;
+
+/**
+ * Whether NFS HP2 PS2's main view draws an object of these flags (ScenerySectionHeader::DrawAScenery 0x14fe18: flags &
+ * the view's cull mask): never with 0x10, one of a race direction (0x4 forward, 0x8 backward) in races of that
+ * `direction` only (forward without one); 0x1 and 0x2 (not in the view modes 3 and 4, not in views 4..9) are drawn
+ */
+export function nfs6Ps2ObjectShown(flags: number, direction: string = 'forward'): boolean {
+  if (flags & NFS6_PS2_NEVER_DRAWN) {
+    return false;
+  }
+  const own = NFS6_PS2_DIRECTION_FLAGS[direction] ?? 0x4;
+  return !(flags & (0x4 | 0x8) & ~own);
+}
+
+/**
+ * The matrix of an NFS HP2 PS2 facade (CreateFacadeMatrix SLUS_203.62 0x14fda8): turned about z by the heading from
+ * the camera to its position (bATan(dx, dy) = atan2(dy, dx)), at its position; `into` is set and returned
+ */
+export function nfs6Ps2FacadeMatrix(position: Vector3, camera: Vector3, into: Matrix4 = new Matrix4()): Matrix4 {
+  return into.makeRotationZ(Math.atan2(position.y - camera.y, position.x - camera.x)).setPosition(position);
+}
+
 /** An object as the levels of detail see it */
 export interface BlackBoxWorldLodObject {
   flags: number;
@@ -398,10 +454,18 @@ export interface BlackBoxWorldRules {
   game: BlackBoxWorldGame;
   // the levels of detail the viewer offers: -1 as the game, else a slot drawn everywhere
   lodLevels: number[];
-  // whether an object of these flags is drawn at all
-  shown(flags: number): boolean;
-  // the slot it draws by its size on the screen (`nfsuObjectSlot`, `nfsmwObjectSlot`, `nfsu2ObjectSlot`)
-  slot(o: BlackBoxWorldLodObject, camera: Vector3, forward: Vector3, focalPixels: number): number | null;
+  // whether an object of these flags is drawn at all, in a race of `direction` (the viewer's "Race objects": NFS HP2
+  // PS2's objects of one direction)
+  shown(flags: number, direction?: string): boolean;
+  // the slot it draws by its size on the screen (`nfsuObjectSlot`, `nfsmwObjectSlot`, `nfsu2ObjectSlot`,
+  // `minPixelSizeSlot`)
+  slot(
+    o: BlackBoxWorldLodObject,
+    camera: Vector3,
+    forward: Vector3,
+    focalPixels: number,
+    direction?: string,
+  ): number | null;
   // the mesh a slot draws
   slotMesh(meshes: (string | null)[], slot: number): string | null;
 }
@@ -430,6 +494,20 @@ export const NFSMW_WORLD_RULES: BlackBoxWorldRules = {
   shown: flags => nfsmwObjectShown(flags),
   slot: (o, camera, forward, focal) => nfsmwObjectSlot(o.flags, o.radius, o.center, camera, forward, focal, o.slot0),
   slotMesh: nfsmwSlotMesh,
+};
+
+// What SLUS_203.62 draws of an NFS HP2 PS2 track's sceneries (ScenerySectionHeader::DrawAScenery 0x14fe18): the
+// objects of the race direction, each at the first of its 3 slots whose least size its size on the screen reaches,
+// its facades turned towards the camera
+export const NFS6_PS2_WORLD_RULES: BlackBoxWorldRules = {
+  game: 'nfs6_ps2',
+  lodLevels: [-1, 0, 1, 2],
+  shown: nfs6Ps2ObjectShown,
+  slot: (o, camera, forward, focal, direction) =>
+    nfs6Ps2ObjectShown(o.flags, direction)
+      ? minPixelSizeSlot(o.radius, o.center, camera, forward, focal, o.meshes, o.pixels || [])
+      : null,
+  slotMesh: nfsu2SlotMesh,
 };
 
 /** Whether a point (x, y) is inside a polygon (even-odd rule) */
@@ -564,6 +642,63 @@ export function blackBoxSectionGraph(
   return root;
 }
 
+/**
+ * A camera place of NFS HP2 PS2's visible zones: the chunks drawn there (GrandSceneryCullInfo::WhatSectionsShouldWeDraw
+ * SLUS_203.62 0x150950: in a zone its list and the sections 90..99, in none the sections below 100). Not a chunk: its
+ * `walkRead` gives the chunks only
+ */
+class VisibleZoneGraph extends MapGraph {
+  constructor(
+    data: MapGraphNodeType,
+    readonly boundary: [number, number][] | null,
+    readonly chunks: MapGraph[],
+  ) {
+    super(data);
+  }
+
+  override walkRead(depth: number): Set<any> {
+    return new Set<any>(this.chunks);
+  }
+
+  override walkReadPreserveDepth(depth: number): Set<any>[] {
+    return [new Set<any>(this.chunks)];
+  }
+}
+
+/**
+ * The map graph of an NFS HP2 PS2 track's chunk nodes loading what the game draws by its visible zones (`layout.zones`,
+ * chunk 0x34106; FindVisibleZone 0x14f2b0: the first zone whose polygon holds the camera's x, y, the zone of the last
+ * time tried first): the zone's chunks and `always`, with the camera in no zone the `outside` chunks; `all`: every
+ * chunk wherever the camera is. The root is a chunk node, every chunk node linked to it (`nodes()`)
+ */
+export function blackBoxZoneGraph(nodes: MapGraphNodeType[], layout: BlackBoxWorldLayout, all = false): MapGraph {
+  const graphs = nodes.map(n => new MapGraph(n));
+  const root = graphs[0] || new MapGraph(nodes[0] || { path: '', position: { x: 0, y: 0, z: 0 }, loadOptions: {} });
+  graphs.slice(1).forEach(g => root.addAdjacent(g));
+  const chunksOf = (indices: number[]) => [...new Set(indices)].filter(k => graphs[k]).map(k => graphs[k]);
+  const place = (name: string, boundary: [number, number][] | null, indices: number[]) =>
+    new VisibleZoneGraph({ path: name, position: { x: 0, y: 0, z: 0 }, loadOptions: {} }, boundary, chunksOf(indices));
+  const everywhere = place(
+    'all',
+    null,
+    graphs.map((_, k) => k),
+  );
+  const outside = place('outside', null, layout.outside || []);
+  const zones = (layout.zones || []).map(z => place(`zone_${z.number}`, z.boundary, [...z.visible, ...layout.always]));
+  let last: VisibleZoneGraph | null = null;
+  root.getNearestDummy = (thisNodes: MapGraph[], cursor: Point3): MapGraph => {
+    if (all) {
+      return everywhere;
+    }
+    if (last && insidePolygon(cursor.x, cursor.y, last.boundary!)) {
+      return last;
+    }
+    last = zones.find(z => insidePolygon(cursor.x, cursor.y, z.boundary!)) || null;
+    return last || outside;
+  };
+  return root;
+}
+
 // how often a mesh is asked for before it is left out
 const MESH_ATTEMPTS = 2;
 
@@ -574,6 +709,11 @@ interface WorldObject extends BlackBoxWorldLodObject {
   matrix: Matrix4;
   mirrored: boolean;
   box: Box3;
+  // its position (NFS HP2 PS2's facades: turned about it), the slots drawn as facades and the matrix it is drawn with
+  // this frame (a facade's towards the camera, else `matrix`)
+  position: Vector3;
+  facades?: number[];
+  drawMatrix: Matrix4;
 }
 
 interface LoadedSection {
@@ -658,6 +798,13 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.group) }));
     this.tick$.pipe(takeUntil(this._onRemoved$)).subscribe(() => this.drawObjects());
     this.track.lod$?.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
+    this.track.raceDirection$?.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
+  }
+
+  // the race objects are objects of the sections (NFS HP2 PS2's barriers and start lines, drawn by the race direction:
+  // `rules.shown`), no scenes of their own
+  override reloadRaceObjects() {
+    this.dirty = true;
   }
 
   // NFSMW's sun of the world effects (towards it, world z up; NFSU2's are lit by their vertex colours)
@@ -721,6 +868,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       id: o.id,
       meshes: o.meshes,
       matrix,
+      drawMatrix: matrix,
+      position: p,
+      facades: o.facades?.some(x => x) ? o.facades : undefined,
       mirrored: matrix.determinant() < 0,
       center: origin.clone().add(new Vector3(...o.center)),
       box: new Box3(
@@ -754,18 +904,28 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     );
     const forced = this.track.lod$?.value ?? -1;
+    const direction = this.track.raceDirection$?.value;
     const drawn = new Map<string, [WorldObject[], WorldObject[]]>();
     for (const { objects } of this.sections.values()) {
       for (const o of objects) {
         let slot: number | null;
         if (forced >= 0) {
-          slot = this.rules.shown(o.flags) ? forced : null;
+          slot = this.rules.shown(o.flags, direction) ? forced : null;
         } else {
-          slot = this.rules.slot(o, position, forward, focal);
+          slot = this.rules.slot(o, position, forward, focal, direction);
         }
         const key = slot === null ? null : this.rules.slotMesh(o.meshes, slot);
         if (!key) {
           continue;
+        }
+        if (o.facades?.[slot!]) {
+          o.drawMatrix = nfs6Ps2FacadeMatrix(
+            o.position,
+            position,
+            o.drawMatrix === o.matrix ? new Matrix4() : o.drawMatrix,
+          );
+        } else {
+          o.drawMatrix = o.matrix;
         }
         // the view test of the game: the object's box (its level of detail sphere need not hold the mesh); an object
         // dragged elsewhere is not tested
@@ -836,7 +996,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         }
         const ids: string[] = [];
         objects.forEach((o, n) => {
-          batch!.setMatrixAt(n, this.overrides.get(o.id) || o.matrix);
+          batch!.setMatrixAt(n, this.overrides.get(o.id) || o.drawMatrix);
           ids.push(o.id);
         });
         part.ids[side] = ids;
@@ -974,6 +1134,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         new MeshBasicMaterial({ map: part.texture ? this.texture(part.texture, true) : null }),
       );
       source.name = object;
+      // drawn after the others (NFS HP2 PS2's textures drawn late, Solid_DrawGroups 0x10dd58)
+      source.renderOrder = part.render_order ?? 0;
       root.add(source);
       return source;
     });

@@ -1117,6 +1117,8 @@ The race of a level (what the track viewer's route editing writes): `resources/e
                 blackbox_maps_nfs6_ps2.Nfs6Ps2SceneryInfo(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2SceneryInstances(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2SceneryInstance(),
+                blackbox_maps_nfs6_ps2.Nfs6Ps2VisibleZones(),
+                blackbox_maps_nfs6_ps2.Nfs6Ps2VisibleZone(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPath(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPathHeader(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPathRecord(),

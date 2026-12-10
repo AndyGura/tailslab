@@ -215,8 +215,11 @@ export interface TrackMapAdapter {
   // again by the map itself, true when done (a Black Box world's meshes); else the track's assets are exported again
   reloadModels?(map: TrackMapEntity, modelIds: string[]): boolean;
   // Graph of terrain chunks (viewer coordinates), loaded around the camera up to `loadDepth` hops; `layout`: the one
-  // applied last. Defaults to a chain in chunk order, as a road goes
-  chunkGraph?(nodes: MapGraphNodeType[], layout?: TrackLayout | null): MapGraph;
+  // applied last; `allChunks`: the switch of `allChunksSwitch` on. Defaults to a chain in chunk order, as a road goes
+  chunkGraph?(nodes: MapGraphNodeType[], layout?: TrackLayout | null, allChunks?: boolean): MapGraph;
+  // A switch in "Scene" drawing every chunk wherever the camera is instead of those the game draws there (`chunkGraph`'s
+  // `allChunks`: NFS HP2 PS2's visible zones), off at first
+  allChunksSwitch?: { title: string; description: string };
   // How many graph hops around the camera are loaded. Defaults to 40
   loadDepth?: number;
   // The camera's far plane, metres (default 10 km): a world drawing a sky dome farther away (NFSMW's)
