@@ -21,7 +21,8 @@ import {
   Vector4,
 } from 'three';
 import { NfsuCarEmitter, NfsuCarParticles, NfsuEmitterPlace, NfsuParticleSource } from './nfsu-car-particles';
-import { SCENE_SKY_MEAN_GLSL, sceneSkyCube } from './scene-sky';
+import { SCENE_SKY_MEAN_GLSL, SceneSun, sceneSkyCube } from './scene-sky';
+import { CarMeshController } from './car-mesh-controller';
 
 /** The car effect's parameters of a light material (TailsLab's nfsu_light_material_params, Speed1.exe 0x40fae0) */
 export type NfsuLightMaterialParams = {
@@ -588,12 +589,15 @@ export type NfsuCarOptions = {
  * car, 0x5437f0; a render of the world at the car): here the mean of the scene's sky above and below the horizon by
  * the direction's height (grey 0.5 without a sky) and the scene's sky; the brakes, rims, exhaust tips and license
  * plates of the shared files (Cars/BRAKES, WHEELS, EXHAUST, PLATES), the paints of the rims, spoiler, brakes and exhaust,
- * window tints, neon, decals, broken lights. Depends only on three.js, so it can be reused outside the GUI
+ * window tints, neon, decals, broken lights. Depends only on three.js, so it can be reused outside the GUI.
+ * CarMeshController: brake lights, NFSMW's reverse lights and sirens, nitrous, the damage; the headlights are always
+ * lit (the games have no switch); lit by the scene's sky (the harmonics), not by a sun. Parts, paints, vinyls, window
+ * tints and bulbs set the car up; NFSU2's hood open shows it off
  */
-export class NfsuCarMeshController {
+export class NfsuCarMeshController implements CarMeshController {
   /** The slots the viewer offers parts of (not the decals) */
   readonly slots: NfsuCarSlot[];
-  braking = false;
+  private _braking = false;
 
   private readonly choice = new Map<string, number | null>();
   private readonly entries: { mesh: Mesh; name: string }[] = [];
@@ -701,7 +705,7 @@ export class NfsuCarMeshController {
     this.particleDriver.onBeforeRender = (renderer, scene, camera) => this.tickParticles(camera);
     this.particles.object.add(this.particleDriver);
     this.setPaint(info.paints.find(x => x.part === info.default_paint) ?? null);
-    this.update();
+    this.refresh();
   }
 
   /** The part chosen in a slot (an index of its `parts`), null for none */
@@ -719,7 +723,7 @@ export class NfsuCarMeshController {
   setPart(slot: string, part: number | null) {
     this.choice.set(slot, part);
     this.applySets(slot);
-    this.update();
+    this.refresh();
   }
 
   /** The parts of the shared part files the parts chosen draw (NFSU2), to load with `addSharedPart` */
@@ -749,7 +753,7 @@ export class NfsuCarMeshController {
         this.root.add(object);
       }
     }
-    this.update();
+    this.refresh();
   }
 
   /** The door lines the car skin takes with the parts chosen (Speed1.exe 0x5a96b0): "wide_body", "kit" or "".
@@ -775,7 +779,7 @@ export class NfsuCarMeshController {
 
   set hoodOpen(value: boolean) {
     this._hoodOpen = value;
-    this.update();
+    this.refresh();
   }
 
   get windowTint(): NfsuCarWindowTint | null {
@@ -855,8 +859,18 @@ export class NfsuCarMeshController {
     this.skin = texture;
   }
 
-  setBraking(braking: boolean) {
-    this.braking = braking;
+  /** The brake lights' textures and flares (`brakeLightsOn`) */
+  get hasBrakeLights(): boolean {
+    return this.brakeMaterials.length > 0 || this.info.markers.some(x => /BRAKELIGHT/.test(x.name));
+  }
+
+  get brakeLightsOn(): boolean {
+    return this._braking;
+  }
+
+  /** Braking: the brake lights' `_ON` textures and their flares at full intensity */
+  set brakeLightsOn(braking: boolean) {
+    this._braking = braking;
     this.brakeMaterials.forEach(entry => {
       if (braking && !entry.material.userData['nfsuOn']) {
         const on = this.textureLoader.load(`${this.baseUrl}textures/${entry.on}.png`);
@@ -908,17 +922,17 @@ export class NfsuCarMeshController {
    */
   setHiddenMeshes(hidden: ReadonlySet<Object3D>) {
     this.hiddenMeshes = new Set(hidden);
-    this.update();
+    this.refresh();
   }
 
-  /** A marker (the dummy `index` of `info.markers`) moved to `position` (export space): its flares and exhaust follow */
-  moveDummy(index: number, position: [number, number, number]) {
-    const marker = this.info.markers[index];
+  /** A marker (the dummy of index `id` of `info.markers`) moved to `position` (export space): its flares and exhaust follow */
+  moveDummy(id: string, position: [number, number, number]) {
+    const marker = this.info.markers[+id];
     if (marker) {
       marker.matrix[12] = position[0];
       marker.matrix[13] = position[1];
       marker.matrix[14] = position[2];
-      this.update();
+      this.refresh();
     }
   }
 
@@ -1000,7 +1014,7 @@ export class NfsuCarMeshController {
     return this.partsOfMesh.get(name)?.[0]?.slot ?? null;
   }
 
-  private update() {
+  private refresh() {
     // the markers of the meshes drawn (NFSU2: of every slot's), of a level of detail (none: A)
     const markersOf = (names: string[], lod: string) => {
       const of = (l: string) =>
@@ -1613,9 +1627,9 @@ export class NfsuCarMeshController {
       }
       const wigwag =
         marker === 'LEFT_HEADLIGHT' ? sirens.wigwag[0] : marker === 'RIGHT_HEADLIGHT' ? sirens.wigwag[1] : 1;
-      return nfsuFlareIntensity(marker, this.braking, this.info.game) * wigwag;
+      return nfsuFlareIntensity(marker, this._braking, this.info.game) * wigwag;
     }
-    return nfsuFlareIntensity(marker, this.braking, this.info.game, this._reversing);
+    return nfsuFlareIntensity(marker, this._braking, this.info.game, this._reversing);
   }
 
   // NFSMW's siren intensities of this frame (`nfsmwSirenIntensities`), computed once per frame
@@ -1632,24 +1646,39 @@ export class NfsuCarMeshController {
     return this.info.markers.some(x => x.name.endsWith('_REVERSE'));
   }
 
-  get hasSirens(): boolean {
+  get hasSiren(): boolean {
     return this.info.markers.some(x => NFSMW_COP_LIGHTS[x.name] && x.name !== 'COPLIGHTORANGE');
   }
 
-  get reversing(): boolean {
+  get reverseLightsOn(): boolean {
     return this._reversing;
   }
 
-  set reversing(value: boolean) {
+  set reverseLightsOn(value: boolean) {
     this._reversing = value;
   }
 
-  get sirens(): boolean {
+  get sirenActive(): boolean {
     return this._sirens;
   }
 
-  set sirens(value: boolean) {
+  set sirenActive(value: boolean) {
     this._sirens = value;
+  }
+
+  /** The headlights are always lit: the games have no switch */
+  readonly hasHeadlights = false;
+  headlightsOn = true;
+
+  /** Lit by the scene's sky (the car effect's harmonics), not by a sun */
+  sceneLighting: SceneSun | null = null;
+
+  /** The wheels, flares and particles change by their own clocks */
+  update(_deltaMs: number): void {}
+
+  /** Damage zones (`info.damage_zones`) */
+  get hasDamage(): boolean {
+    return !!this.info.damage_zones?.length;
   }
 
   /** Whether the car has a nitrous effect: emitters of CARFX_NITRO, or NFSU2's NOS purge parts */
@@ -1687,7 +1716,7 @@ export class NfsuCarMeshController {
    * The car's damage (0..1, every zone the same): each zone's level, the window textures of the levels, the slots
    * the levels hide or show, the DAMAGE1 parts (NFSMW's cops); a zone reaching a new level fires its break effect once
    */
-  setDamage(value: number) {
+  set damage(value: number) {
     this._damage = value;
     const markers = new Set(this.info.markers.map(x => x.name));
     const windows = new Map<string, string>();
@@ -1709,7 +1738,7 @@ export class NfsuCarMeshController {
     }
     this.showWindows(windows);
     if (parts || this.info.damage_zones?.some(x => x.hides || x.shows)) {
-      this.update();
+      this.refresh();
     }
   }
 

@@ -356,7 +356,13 @@ How to work on an item:
 
 ## Later
 
-- [ ] Have mesh controller classes have the same (or very similar) interface, all functions, no-op if does not exist in correspinding game. Skip features that are showcase only, for example opening doors in NFS5
+- [x] Have mesh controller classes have the same (or very similar) interface, all functions, no-op if does not exist in correspinding game. Skip features that are showcase only, for example opening doors in NFS5
+  - [x] `CarMeshController` (`nfs-three-lib/car-mesh-controller.ts`), implemented by the TNFS, NFS2, FCE, NFS5, NFS6
+    PC, NFS6 PS2 and NFSU controllers: wheels (`speed`, `steeringAngle`), head / brake / reverse lights and the siren
+    (`has*` + on), nitrous, the damage of the whole car, `sceneLighting`, `moveDummy(id)`, `update(deltaMs)`, `dispose`;
+    a feature a game lacks is a no-op. Every car's "Car features" are `carFeatureControls`; the games' own controls
+    (TNFS's light bar, FCE's beams, NFS5's indicators, the PS2 siren modes...) in sections of their own. nfs-web's copy
+    synced and its call sites moved (uncommitted there)
 - [x] in tracks editor now can change linked files. Think how to do it properly, transparently to user
 - [x] when selected prop - some shortuct to edit it's data in another file. TNFS props whould be able to open FAM editor
   - [x] "Edit model" in the selection's "Models" (next to "Textures": `AssetLinksComponent`, `spatial_models`): TNFS PC

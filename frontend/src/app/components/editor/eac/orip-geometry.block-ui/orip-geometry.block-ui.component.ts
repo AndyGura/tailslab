@@ -15,7 +15,7 @@ import {
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
-import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
+import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import {
   TnfsCarColors,
   TnfsCarMeshController,
@@ -179,64 +179,40 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
         // the preview shows indices 250..253 black, as the game draws them on cars (PSX, Saturn: as in the textures)
         const meshController = createTnfsCarMeshController(obj, carColors, assetsPath, !isConsoleCar);
         this.meshController = meshController;
-        // the tyre textures animate as if the car drove along x at the wheel speed, as nfs-web's /car-tex-debug
-        let speed = 0;
-        let x = 0;
+        // the tyre textures and the siren by the controller's update (the tyres as if the car drove at the wheel speed)
         const dt = 1000 / 30;
-        this.tyresTimer = setInterval(() => {
-          x += (speed * 1.25 * dt) / 1000;
-          meshController.updateTyres(dt, speed, 0, 0, { x, y: 0, z: 0 });
-          meshController.updateLights(dt);
-        }, dt) as any as number;
+        this.tyresTimer = setInterval(() => meshController.update(dt), dt) as any as number;
+        // the light bar's modes are TNFS's own: not the shared siren switch
+        const lightBar: EditorControl[] = isConsoleCar
+          ? carColors?.light_bar
+            ? [
+                {
+                  label: 'Siren flashing (cop)',
+                  type: 'checkbox',
+                  value: false,
+                  change: (v: boolean) => {
+                    meshController.lightBar = v ? 'siren' : 'black';
+                    meshController.sirenActive = v;
+                  },
+                },
+              ]
+            : []
+          : [
+              {
+                label: 'Colors 250-253 (light bar)',
+                type: 'radio',
+                options: Object.keys(LIGHT_BAR_OPTIONS),
+                value: 'Black (car)',
+                change: (v: string) => {
+                  const [mode, sirenActive] = LIGHT_BAR_OPTIONS[v];
+                  meshController.lightBar = mode;
+                  meshController.sirenActive = sirenActive;
+                },
+              },
+            ];
         this.customControls = [
-          {
-            title: 'TNFS car features',
-            controls: [
-              // PSX, Saturn: only the models with such colours have the lights
-              ...(!isConsoleCar || carColors?.tail_lights
-                ? [
-                    {
-                      label: 'Brake lights on',
-                      type: 'checkbox',
-                      value: false,
-                      change: (v: boolean) => {
-                        meshController.tailLightsOn = v;
-                      },
-                    } as EditorControl,
-                  ]
-                : []),
-              ...(isConsoleCar
-                ? carColors?.light_bar
-                  ? [
-                      {
-                        label: 'Siren flashing (cop)',
-                        type: 'checkbox',
-                        value: false,
-                        change: (v: boolean) => {
-                          meshController.lightBar = v ? 'siren' : 'black';
-                          meshController.sirenActive = v;
-                        },
-                      } as EditorControl,
-                    ]
-                  : []
-                : [
-                    {
-                      label: 'Colors 250-253 (light bar)',
-                      type: 'radio',
-                      options: Object.keys(LIGHT_BAR_OPTIONS),
-                      value: 'Black (car)',
-                      change: (v: string) => {
-                        const [mode, sirenActive] = LIGHT_BAR_OPTIONS[v];
-                        meshController.lightBar = mode;
-                        meshController.sirenActive = sirenActive;
-                      },
-                    } as EditorControl,
-                  ]),
-              ...(meshController.hasWheels
-                ? [wheelSpeedControl(v => (speed = v)), steeringControl(v => (meshController.steeringAngle = v))]
-                : []),
-            ],
-          },
+          { title: CAR_FEATURES_TITLE, controls: carFeatureControls(meshController, ['siren']) },
+          { title: 'TNFS light bar', controls: lightBar },
         ].filter(group => group.controls.length > 0);
         this.cdr.markForCheck();
       } catch (err) {

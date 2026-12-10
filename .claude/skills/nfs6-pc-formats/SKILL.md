@@ -65,8 +65,9 @@ vertex colours), `eac-images-and-audio`.
   frame counter / 60), from when its group was switched on (0x431090). The export: `lighting.json` `light_glows`
   (`shape`, `texture`: `textures/glows/<shape>.png` or null, `size`, `color` RGBA, `flash_frequency`) and
   `light_groups` (`brake`, `cop`, `head`, `reverse`: `bone`, `glow`), `nfs6_car_light_glows`. `Nfs6CarMeshController`
-  draws them (`setLightGroupOn`, `glowTextures`; a bone missing from the dummies: the origin); the GUI's "NFS6 lights"
-  (Braking, Reverse gear, Siren, the headlights noted as never on). The glows sit at the bones' bind pose positions
+  draws them (`setLightGroupOn`, `glowTextures`; a bone missing from the dummies: the origin; its `CarMeshController`
+  lights are the groups); the GUI's "Car features" (braking, reverse gear, siren) and "NFS6 lights" (the headlights,
+  noted as never on). The glows sit at the bones' bind pose positions
   (0x430eb0: the pose's bone matrix, 0x42f010, through the car's matrix).
 - `Nfs6CarMeshController` (`nfs-three-lib`) replaces the materials' lighting with these shaders (helpers
   `nfs6Lit`, `nfs6PixelColor`... tested in `eagl-model.block-ui/nfs6-car-mesh-controller.spec.ts`, also by rendering),

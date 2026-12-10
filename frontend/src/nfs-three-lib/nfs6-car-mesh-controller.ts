@@ -19,6 +19,7 @@ import {
   Vector3,
 } from 'three';
 import { SCENE_SKY_MEAN_GLSL, SceneSun, sceneSkyCube } from './scene-sky';
+import { CarMeshController } from './car-mesh-controller';
 
 export type Nfs6CarDummy = { name: string; position: [number, number, number] };
 
@@ -554,9 +555,11 @@ function vehicleShaderInMaterial(material: Material, uniforms: Nfs6CarUniforms, 
  * EaglModelSerializer for a car: "<lod>_<index>_<geometry name>", X right, Y forward, Z up, game normals (`normal` of
  * an OBJ, `_game_normal` of a GLB), glass vertex colors (`color`). The paint is the texture "textures/skin.png", every
  * skin has its own texture. Materials are cloned per microcode and blend (an OBJ's are shared per texture). Depends
- * only on three.js, so it can be reused outside the GUI
+ * only on three.js, so it can be reused outside the GUI.
+ * CarMeshController: the lights are the light groups' glows (head, brake, reverse, cop: the siren); no nitrous or
+ * damage (the PC game's car models have no damaged parts); lit by `sceneLighting`
  */
-export class Nfs6CarMeshController {
+export class Nfs6CarMeshController implements CarMeshController {
   private wheels: { meshes: Mesh[]; isFront: boolean; spins: boolean }[] = [];
   private lights: Group | null = null;
   // the light groups' glows (setupGlows) at their bones' positions, the groups switched on, the flashing of each glow of
@@ -756,6 +759,64 @@ export class Nfs6CarMeshController {
       x.mesh.visible = this.groupsOn.has(x.group);
     }
   }
+
+  // CarMeshController: the light groups
+
+  get hasHeadlights(): boolean {
+    return this.lightGroups.includes('head');
+  }
+
+  get headlightsOn(): boolean {
+    return this.isLightGroupOn('head');
+  }
+
+  set headlightsOn(value: boolean) {
+    this.setLightGroupOn('head', value);
+  }
+
+  get hasBrakeLights(): boolean {
+    return this.lightGroups.includes('brake');
+  }
+
+  get brakeLightsOn(): boolean {
+    return this.isLightGroupOn('brake');
+  }
+
+  set brakeLightsOn(value: boolean) {
+    this.setLightGroupOn('brake', value);
+  }
+
+  get hasReverseLights(): boolean {
+    return this.lightGroups.includes('reverse');
+  }
+
+  get reverseLightsOn(): boolean {
+    return this.isLightGroupOn('reverse');
+  }
+
+  set reverseLightsOn(value: boolean) {
+    this.setLightGroupOn('reverse', value);
+  }
+
+  get hasSiren(): boolean {
+    return this.lightGroups.includes('cop');
+  }
+
+  get sirenActive(): boolean {
+    return this.isLightGroupOn('cop');
+  }
+
+  set sirenActive(value: boolean) {
+    this.setLightGroupOn('cop', value);
+  }
+
+  readonly hasNitrous = false;
+  nitrous = false;
+  readonly hasDamage = false;
+  damage = 0;
+
+  /** The wheels and the glows' flashing change by their own clocks */
+  update(_deltaMs: number): void {}
 
   /**
    * A dummy (a skeleton bone, by name) shown at `position` (the model's axes) while the model editor drags it: its

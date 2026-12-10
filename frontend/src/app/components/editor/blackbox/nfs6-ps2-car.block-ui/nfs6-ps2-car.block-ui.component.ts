@@ -15,7 +15,7 @@ import {
   ViewFilterOpts,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
-import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
+import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
 import {
   Nfs6Ps2CarInfo,
@@ -108,15 +108,12 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChange
       if (meshController.hasGameShading) {
         controls.push(...nfs6Ps2ShadingControls(meshController, () => this.sky));
       }
-      if (meshController.hasWheels) {
-        controls.push(
-          wheelSpeedControl(v => (meshController.speed = v)),
-          steeringControl(v => (meshController.steeringAngle = v)),
-        );
-      }
+      // the siren's modes are the PS2 game's own
+      const features = carFeatureControls(meshController, ['siren']);
       const lights = this.lightControls(meshController);
       this.customControls = [
-        ...(controls.length > 0 ? [{ title: 'Car features', controls }] : []),
+        ...(features.length > 0 ? [{ title: CAR_FEATURES_TITLE, controls: features }] : []),
+        ...(controls.length > 0 ? [{ title: 'NFS6 PS2 car', controls }] : []),
         ...(lights.length > 0 ? [{ title: 'NFS6 PS2 lights', controls: lights }] : []),
       ];
     } catch (err) {
@@ -127,29 +124,24 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChange
 
   /**
    * The car's state the game draws the lights by (CarModel_Draw: the flares, UpdateLightStateTextures: the "on"
-   * textures): the headlights, a night race, a traffic car (tail lights on), braking, reverse gear, the siren of a
-   * police car (a car with siren flares)
+   * textures) that is the PS2 game's own: a night race, a traffic car (tail lights on), the siren's modes of a police
+   * car (a car with siren flares); the headlights, braking and reverse gear are the car features (`carFeatureControls`)
    */
   private lightControls(c: Nfs6Ps2CarMeshController): EditorControlGroup['controls'] {
-    const flares = c.flareLights;
-    const has = (prefix: string) => flares.some(x => x.startsWith(prefix));
-    const checkbox = (label: string, key: 'headlights' | 'night' | 'traffic' | 'braking' | 'reversing') => ({
+    const checkbox = (label: string, key: 'night' | 'traffic') => ({
       label,
       type: 'checkbox' as const,
       value: c.lights[key],
       change: (v: boolean) => c.setLights({ [key]: v }),
     });
     const controls: EditorControlGroup['controls'] = [];
-    if (c.hasLights || has('headlight_')) {
-      controls.push(checkbox('Headlights', 'headlights'), checkbox('Night race (headlights at 0.75)', 'night'));
+    if (c.hasHeadlights) {
+      controls.push(checkbox('Night race (headlights at 0.75)', 'night'));
     }
-    if (c.hasLights || has('brakelight_')) {
-      controls.push(checkbox('Braking', 'braking'), checkbox('Traffic car (tail lights at 0.7)', 'traffic'));
+    if (c.hasBrakeLights) {
+      controls.push(checkbox('Traffic car (tail lights at 0.7)', 'traffic'));
     }
-    if (has('reverse_')) {
-      controls.push(checkbox('Reverse gear', 'reversing'));
-    }
-    if (has('siren_')) {
+    if (c.hasSiren) {
       const modes = ['Off', 'Pursuit', "Player's police car"];
       controls.push({
         label: 'Siren',
@@ -186,7 +178,7 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChange
    * again */
   onHandlesPreview(preview: HandlesPreview) {
     if (preview.kind === 'dummy') {
-      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(+id, position));
+      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(id, position));
     }
   }
 

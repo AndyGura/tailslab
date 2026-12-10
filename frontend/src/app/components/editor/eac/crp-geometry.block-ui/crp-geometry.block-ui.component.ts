@@ -16,7 +16,7 @@ import {
   MeshDrawRule,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
-import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
+import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import { Object3D, SRGBColorSpace, Texture, TextureLoader, Vector3 } from 'three';
 import {
   NFS5_ANIMATIONS,
@@ -413,14 +413,8 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
   /** The controls of every state Porsche.exe changes on a car (Nfs5CarMeshController) */
   private controls(c: Nfs5CarMeshController): EditorControlGroup[] {
     if (!c.hasModelData) {
-      return c.hasWheels
-        ? [
-            {
-              title: 'NFS5 car features',
-              controls: [wheelSpeedControl(v => (c.speed = v)), steeringControl(v => (c.steeringAngle = v))],
-            },
-          ]
-        : [];
+      const features = carFeatureControls(c);
+      return features.length ? [{ title: CAR_FEATURES_TITLE, controls: features }] : [];
     }
     const s = this.state;
     const drivers = ['None', ...Array.from({ length: 8 }, (_, i) => `Driver ${i}`)];
@@ -504,8 +498,6 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
 
     const motion = () => c.setDriverMotion(s.lateral, s.longitudinal, s.reverse);
     const driving: EditorControl[] = [
-      wheelSpeedControl(v => (c.speed = v)),
-      steeringControl(v => (c.steeringAngle = v)),
       slider(
         'Rev counter needle',
         -0.5,
@@ -566,10 +558,8 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
       slider('Moving spoiler raised', 0, 1, 0.05, c.moveSpoiler, v => (c.moveSpoiler = v)),
     ];
 
+    // the headlights, braking and reverse gear are the car features (`carFeatureControls`)
     const lights: EditorControl[] = [
-      checkbox('Headlights', false, v => c.setLights({ headlights: v })),
-      checkbox('Braking', false, v => c.setLights({ brake: v })),
-      checkbox('Reverse gear', false, v => c.setLights({ reverse: v })),
       checkbox('Left indicator', false, v => c.setLights({ left: v })),
       checkbox('Right indicator', false, v => c.setLights({ right: v })),
       checkbox('Hazard lights (out of the race)', false, v => c.setLights({ hazard: v })),
@@ -609,7 +599,9 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
       },
     ];
 
+    const features = carFeatureControls(c);
     const result: EditorControlGroup[] = [
+      ...(!this.showroom && features.length ? [{ title: CAR_FEATURES_TITLE, controls: features }] : []),
       { title: 'NFS5 car', controls: car },
       this.showroom
         ? { title: 'NFS5 doors, hood, trunk, spoiler', controls: parts }

@@ -1,4 +1,5 @@
 import { EditorControl } from './model-editor.types';
+import { CarMeshController } from '../../../../../nfs-three-lib/car-mesh-controller';
 
 // wheel speed slider, as nfs-web's /car-tex-debug: exponential, fine at low speeds (the TNFS tyre textures change at
 // 0.1, 10 and 30 m/s), up to a bit over the fastest cars' top speed
@@ -34,3 +35,60 @@ export const steeringControl = (change: (angle: number) => void): EditorControl 
   value: 0,
   change,
 });
+
+/** The title of the section of `carFeatureControls` */
+export const CAR_FEATURES_TITLE = 'Car features';
+
+/** A feature of `carFeatureControls` a component shows its own way instead */
+export type CarFeature = 'wheels' | 'headlights' | 'brakeLights' | 'reverseLights' | 'siren' | 'nitrous' | 'damage';
+
+/**
+ * Every car's "Car features" (CarMeshController): what the game's car has of what a race drives, the same controls for
+ * every game: the wheels' speed and steering, the headlights, braking, reverse gear, the siren, nitrous, the damage of
+ * the whole car. `except`: the features the component shows its own way (TNFS's light bar modes, FCE's low and high
+ * beams)
+ */
+export function carFeatureControls(c: CarMeshController, except: CarFeature[] = []): EditorControl[] {
+  const shown = (feature: CarFeature, has: boolean) => has && !except.includes(feature);
+  const checkbox = (label: string, value: boolean, change: (value: boolean) => void): EditorControl => ({
+    label,
+    type: 'checkbox',
+    value,
+    change,
+  });
+  const controls: EditorControl[] = [];
+  if (shown('wheels', c.hasWheels)) {
+    controls.push(
+      wheelSpeedControl(v => (c.speed = v)),
+      steeringControl(v => (c.steeringAngle = v)),
+    );
+  }
+  if (shown('headlights', c.hasHeadlights)) {
+    controls.push(checkbox('Headlights', c.headlightsOn, v => (c.headlightsOn = v)));
+  }
+  if (shown('brakeLights', c.hasBrakeLights)) {
+    controls.push(checkbox('Braking', c.brakeLightsOn, v => (c.brakeLightsOn = v)));
+  }
+  if (shown('reverseLights', c.hasReverseLights)) {
+    controls.push(checkbox('Reverse gear', c.reverseLightsOn, v => (c.reverseLightsOn = v)));
+  }
+  if (shown('siren', c.hasSiren)) {
+    controls.push(checkbox('Siren (cop)', c.sirenActive, v => (c.sirenActive = v)));
+  }
+  if (shown('nitrous', c.hasNitrous)) {
+    controls.push(checkbox('Nitrous', c.nitrous, v => (c.nitrous = v)));
+  }
+  if (shown('damage', c.hasDamage)) {
+    controls.push({
+      label: 'Damage (whole car)',
+      type: 'slider',
+      minValue: 0,
+      maxValue: 1,
+      valueStep: 0.01,
+      value: c.damage,
+      format: v => `${Math.round(v * 100)} %`,
+      change: v => (c.damage = v),
+    });
+  }
+  return controls;
+}

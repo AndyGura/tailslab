@@ -21,6 +21,8 @@ import {
 } from 'three';
 import { Point3 } from '@gg-web-engine/core';
 import { setupNfs1Texture } from './nfs1-model-utils';
+import { CarMeshController } from './car-mesh-controller';
+import { SceneSun } from './scene-sky';
 
 /*
  * How NFS2 SE draws a car (nfs2sen.exe, names and comments in the Ghidra DB `decomp/nfs2/nfs2sen.exe.gzf` of
@@ -684,7 +686,7 @@ export const frameTextureName = (name: string, frame: number): string =>
  * parts drawn at the body object's position (MACH's parts 6, 8, 10 by 1..5 cm), the software renderer's paint
  * quantised to the screen palette (Pal_NewCarPalette 0x46d5d0).
  */
-export class Nfs2CarMeshController {
+export class Nfs2CarMeshController implements CarMeshController {
   /** car type (NFS2_MODEL_NAMES index), -1 when unknown */
   readonly model: number;
   private readonly layout: number;
@@ -1162,7 +1164,7 @@ export class Nfs2CarMeshController {
    * wheelspin blurs the rear (3), front wheelspin the front; locked wheels stand (0), both once the race is finished
    * and the car below 2 m/s. Brake lights: frame 1 while the ramped brake is not 0.
    */
-  update(state: Nfs2CarDrawState, simTick: number) {
+  applyDrawState(state: Nfs2CarDrawState, simTick: number) {
     this.state = state;
     const ticked = simTick !== this.lastTick;
     this.lastTick = simTick;
@@ -1376,11 +1378,29 @@ export class Nfs2CarMeshController {
     return this.previewSteering;
   }
 
+  // CarMeshController: the game draws no headlights, reverse lights, sirens, nitrous or damage and has no dummies; the
+  // preview (speed, steering, brake lights) runs on its own timer; the cars are drawn unlit
+  readonly hasHeadlights = false;
+  headlightsOn = false;
+  readonly hasReverseLights = false;
+  reverseLightsOn = false;
+  readonly hasSiren = false;
+  sirenActive = false;
+  readonly hasNitrous = false;
+  nitrous = false;
+  readonly hasDamage = false;
+  damage = 0;
+  sceneLighting: SceneSun | null = null;
+
+  moveDummy(_id: string, _position: [number, number, number]): void {}
+
+  update(_deltaMs: number): void {}
+
   private startPreview() {
     if (!this.previewTimer) {
       this.previewTimer = setInterval(
         () =>
-          this.update(
+          this.applyDrawState(
             nfs2DrawStateOf(this.previewSpeed, -this.previewSteering / 0.5, this.previewBrake),
             this.previewTick++,
           ),

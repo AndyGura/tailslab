@@ -20,6 +20,7 @@ import {
   Vector4,
 } from 'three';
 import { SCENE_SKY_MEAN_GLSL, SceneSun, sceneSkyCube } from './scene-sky';
+import { CarMeshController } from './car-mesh-controller';
 import { TextureAnimation, TextureAnimationFrames } from './texture-animation';
 
 /** A paint of the car: "skins.json" of the TailsLab export */
@@ -661,9 +662,11 @@ export type Nfs6Ps2CarMeshOptions = {
  * the light flares of car.json "flares" are drawn as the game does, setupFlares), spins
  * and steers the wheels (tyres and blur discs spin, brakes steer only), shows the animated textures' frames by the
  * time (car.json "textures" `animation`: the props' neon barriers and bulbs). An export without "meshes" (older) shows
- * its vertex colours. Depends only on three.js, so it can be reused outside the GUI
+ * its vertex colours. Depends only on three.js, so it can be reused outside the GUI.
+ * CarMeshController: the lights' state (`setLights`; the siren of a pursuit), no nitrous or damage (the scuffs are a
+ * level of detail's meshes); lit by `sceneLighting`
  */
-export class Nfs6Ps2CarMeshController {
+export class Nfs6Ps2CarMeshController implements CarMeshController {
   private wheels: { mesh: Mesh; isFront: boolean; spins: boolean }[] = [];
   private spinAngle = 0;
   private readonly materials: { [name: string]: Material[] } = {};
@@ -806,6 +809,56 @@ export class Nfs6Ps2CarMeshController {
   set brakeLightsOn(value: boolean) {
     this.setLights({ braking: value });
   }
+
+  // CarMeshController
+
+  // whether a flare of the car is a light of this kind
+  private hasFlare(prefix: string): boolean {
+    return this.flareLights.some(x => x.startsWith(prefix));
+  }
+
+  /** Light slots with an "on" texture, or headlight flares */
+  get hasHeadlights(): boolean {
+    return this.hasLights || this.hasFlare('headlight_');
+  }
+
+  /** Light slots with an "on" texture, or brake light flares */
+  get hasBrakeLights(): boolean {
+    return this.hasLights || this.hasFlare('brakelight_');
+  }
+
+  get hasReverseLights(): boolean {
+    return this.hasFlare('reverse_');
+  }
+
+  get reverseLightsOn(): boolean {
+    return this._lights.reversing;
+  }
+
+  set reverseLightsOn(value: boolean) {
+    this.setLights({ reversing: value });
+  }
+
+  get hasSiren(): boolean {
+    return this.hasFlare('siren_');
+  }
+
+  get sirenActive(): boolean {
+    return this._lights.siren !== 0;
+  }
+
+  /** On: a pursuit's siren unless the player's police car's is on (`setLights` `siren`) */
+  set sirenActive(value: boolean) {
+    this.setLights({ siren: value ? this._lights.siren || 1 : 0 });
+  }
+
+  readonly hasNitrous = false;
+  nitrous = false;
+  readonly hasDamage = false;
+  damage = 0;
+
+  /** The wheels, flares and animated textures change by their own clocks */
+  update(_deltaMs: number): void {}
 
   /** The lights of the car's flares (none without "flares" in car.json) */
   get flareLights(): Nfs6Ps2FlareLight[] {
@@ -1019,7 +1072,8 @@ export class Nfs6Ps2CarMeshController {
    * A dummy (a position marker, by its index: "marker" of the flares) shown at `position` (the model's axes) while the
    * model editor drags it: its flare follows
    */
-  moveDummy(marker: number, position: [number, number, number]) {
+  moveDummy(id: string, position: [number, number, number]) {
+    const marker = +id;
     for (const x of this.flares) {
       if (x.flare.marker === marker) {
         x.position.set(...position);

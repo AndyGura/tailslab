@@ -15,10 +15,9 @@ import {
   ViewFilterOpts,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
-import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
+import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import {
   Nfs6CarDummy,
-  Nfs6CarLightGroup,
   Nfs6CarLighting,
   Nfs6CarMeshController,
   Nfs6CarMeshProperties,
@@ -198,12 +197,6 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
           change: v => (meshController.showLights = v),
         });
       }
-      if (meshController.hasWheels) {
-        controls.push(
-          wheelSpeedControl(v => (meshController.speed = v)),
-          steeringControl(v => (meshController.steeringAngle = v)),
-        );
-      }
       const glowTextures: { [path: string]: Texture } = {};
       for (const glow of lighting?.light_glows ?? []) {
         if (glow.texture && !glowTextures[glow.texture]) {
@@ -211,24 +204,21 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
         }
       }
       meshController.glowTextures = glowTextures;
-      const groups = meshController.lightGroups;
-      const lights: EditorControlGroup['controls'] = (
-        [
-          ['brake', 'Braking'],
-          ['reverse', 'Reverse gear'],
-          ['cop', 'Siren (cop)'],
-          ['head', 'Headlights (never on in NFSHP2.exe)'],
-        ] as [Nfs6CarLightGroup, string][]
-      )
-        .filter(([group]) => groups.includes(group))
-        .map(([group, label]) => ({
-          label,
-          type: 'checkbox' as const,
-          value: meshController.isLightGroupOn(group),
-          change: (v: boolean) => meshController.setLightGroupOn(group, v),
-        }));
+      // the head light group's glows are the car's, which the game never switches on
+      const features = carFeatureControls(meshController, ['headlights']);
+      const lights: EditorControlGroup['controls'] = meshController.hasHeadlights
+        ? [
+            {
+              label: 'Headlights (never on in NFSHP2.exe)',
+              type: 'checkbox',
+              value: meshController.headlightsOn,
+              change: v => (meshController.headlightsOn = v),
+            },
+          ]
+        : [];
       this.customControls = [
-        ...(controls.length > 0 ? [{ title: 'NFS6 car features', controls }] : []),
+        ...(features.length > 0 ? [{ title: CAR_FEATURES_TITLE, controls: features }] : []),
+        ...(controls.length > 0 ? [{ title: 'NFS6 car', controls }] : []),
         ...(lights.length > 0 ? [{ title: 'NFS6 lights', controls: lights }] : []),
       ];
     } catch (err) {

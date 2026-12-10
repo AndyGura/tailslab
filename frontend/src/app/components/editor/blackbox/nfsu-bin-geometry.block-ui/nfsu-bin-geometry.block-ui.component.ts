@@ -20,7 +20,7 @@ import {
   ViewFilterOpts,
 } from '../../common/model-editor/model-editor.component';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
-import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
+import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import { ViewerSkyTime } from '../../common/model-editor/viewer-sky';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { NfsuPolygonPropertiesComponent } from '../nfsu-solid.block-ui/nfsu-polygon-properties/nfsu-polygon-properties.component';
@@ -405,94 +405,39 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
       });
     }
     const bulbs = info.bulbs ?? [];
-    this.customControls = [
-      ...(controller.hasWheels
+    // the wheels, the lights (NFSMW: the reverse lights, a cop car's sirens: flares only), the nitrous effects (NFSU2:
+    // flames from 5 mph on, the purge standing), the damage looks
+    const features = carFeatureControls(controller);
+    // NFSU2: the engine shop's view, the hood off (the game opens it by PARTS_ANIMATIONS.BIN, not read)
+    const showcase: EditorControl[] =
+      info.game === 'nfsu2' && controller.hasEngine
         ? [
             {
-              title: 'Car features',
-              controls: [
-                wheelSpeedControl(v => (controller.speed = v)),
-                steeringControl(v => (controller.steeringAngle = v)),
-                // the nitrous effects (NFSU2: flames from 5 mph on, the purge standing) and the damage looks
-                ...(controller.hasNitrous
-                  ? [
-                      {
-                        label: 'Nitrous',
-                        type: 'checkbox' as const,
-                        value: controller.nitrous,
-                        change: (v: boolean) => (controller.nitrous = v),
-                      },
-                    ]
-                  : []),
-                ...(info.damage_zones?.length
-                  ? [
-                      {
-                        label: 'Damage',
-                        type: 'slider' as const,
-                        minValue: 0,
-                        maxValue: 1,
-                        valueStep: 0.05,
-                        value: controller.damage,
-                        format: (v: number) => `${Math.round(v * 100)} %`,
-                        change: (v: number) => controller.setDamage(v),
-                      },
-                    ]
-                  : []),
-                // NFSU2: the engine shop's view, the hood off (the game opens it by PARTS_ANIMATIONS.BIN, not read)
-                ...(info.game === 'nfsu2' && controller.hasEngine
-                  ? [
-                      {
-                        label: 'Hood open',
-                        type: 'checkbox' as const,
-                        value: controller.hoodOpen,
-                        change: (v: boolean) => (controller.hoodOpen = v),
-                      },
-                    ]
-                  : []),
-              ],
+              label: 'Hood open',
+              type: 'checkbox',
+              value: controller.hoodOpen,
+              change: (v: boolean) => (controller.hoodOpen = v),
             },
           ]
-        : []),
+        : [];
+    const lights: EditorControl[] =
+      bulbs.length > 1
+        ? [
+            {
+              label: 'Headlight bulb',
+              type: 'select',
+              options: bulbs.map(x => x.name),
+              value: controller.bulb?.name ?? '',
+              change: (v: string) => controller.setBulb(bulbs.find(x => x.name === v) ?? null),
+            },
+          ]
+        : [];
+    this.customControls = [
+      ...(features.length ? [{ title: CAR_FEATURES_TITLE, controls: features }] : []),
+      ...(showcase.length ? [{ title: `${game} car`, controls: showcase }] : []),
       ...(parts.length ? [{ title: `${game} car parts`, controls: parts }] : []),
       ...(info.composited_skin ? [{ title: `${game} paint and vinyls`, controls: skin }] : []),
-      {
-        title: `${game} lights`,
-        controls: [
-          { label: 'Braking', type: 'checkbox', value: controller.braking, change: v => controller.setBraking(v) },
-          // NFSMW: the reverse lights, a cop car's sirens (flares only)
-          ...(controller.hasReverseLights
-            ? [
-                {
-                  label: 'Reversing',
-                  type: 'checkbox' as const,
-                  value: controller.reversing,
-                  change: (v: boolean) => (controller.reversing = v),
-                },
-              ]
-            : []),
-          ...(controller.hasSirens
-            ? [
-                {
-                  label: 'Sirens',
-                  type: 'checkbox' as const,
-                  value: controller.sirens,
-                  change: (v: boolean) => (controller.sirens = v),
-                },
-              ]
-            : []),
-          ...(bulbs.length > 1
-            ? [
-                {
-                  label: 'Headlight bulb',
-                  type: 'select' as const,
-                  options: bulbs.map(x => x.name),
-                  value: controller.bulb?.name ?? '',
-                  change: (v: string) => controller.setBulb(bulbs.find(x => x.name === v) ?? null),
-                },
-              ]
-            : []),
-        ],
-      },
+      ...(lights.length ? [{ title: `${game} lights`, controls: lights }] : []),
     ];
     this.cdr.markForCheck();
   }
@@ -580,7 +525,7 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
    * again */
   onHandlesPreview(preview: HandlesPreview) {
     if (preview.kind === 'dummy') {
-      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(+id, position));
+      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(id, position));
     }
   }
 

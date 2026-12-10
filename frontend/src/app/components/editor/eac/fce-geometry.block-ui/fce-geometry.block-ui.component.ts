@@ -15,7 +15,7 @@ import {
   ViewFilterOpts,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
-import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
+import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import { Box3, BufferAttribute, Mesh, Object3D, SRGBColorSpace, Texture, TextureLoader, Vector3 } from 'three';
 import {
   FceCarMeshController,
@@ -178,18 +178,19 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
         });
       }
       if (meshController.hasWheels) {
-        controls.push(
-          wheelSpeedControl(v => (meshController.speed = v)),
-          steeringControl(v => (meshController.steeringAngle = v)),
-          {
-            label: 'Handbrake',
-            type: 'checkbox',
-            value: meshController.handbrake,
-            change: v => (meshController.handbrake = v),
-          },
-        );
+        controls.push({
+          label: 'Handbrake',
+          type: 'checkbox',
+          value: meshController.handbrake,
+          change: v => (meshController.handbrake = v),
+        });
       }
-      this.customControls = controls.length > 0 ? [{ title: `NFS${this.version} car features`, controls }] : [];
+      // the headlights: FCE's low and high beams (`lightControls`), FCE4's pop-ups (`fce4Controls`)
+      const features = carFeatureControls(meshController, ['headlights']);
+      this.customControls = [
+        ...(features.length > 0 ? [{ title: CAR_FEATURES_TITLE, controls: features }] : []),
+        ...(controls.length > 0 ? [{ title: `NFS${this.version} car`, controls }] : []),
+      ];
       if (meshController.parts) {
         this.customControls.push(...this.fce4Controls(meshController, meshController.parts, obj));
       }
@@ -218,11 +219,14 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
   /** A dragged dummy (the spatial edit kind `dummy`) takes its light along until the model is loaded again */
   onHandlesPreview(preview: HandlesPreview) {
     if (preview.kind === 'dummy') {
-      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(+id, position));
+      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(id, position));
     }
   }
 
-  /** The car's state the game draws the lights by (CarDraw_Lights), and the parts they show */
+  /**
+   * The car's state the game draws the lights by (CarDraw_Lights) that is FCE's own: the low and high beams, the fog the
+   * beams show in; braking, reverse gear and the siren are the car features (`carFeatureControls`)
+   */
   private lightControls(lights: FceCarLights): EditorControlGroup {
     const controls: EditorControl[] = [
       {
@@ -232,19 +236,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
         value: HEADLIGHTS.find(([, value]) => value === lights.headlights)![0],
         change: v => (lights.headlights = HEADLIGHTS.find(([label]) => label === v)?.[1] ?? 0),
       },
-      { label: 'Braking', type: 'checkbox', value: lights.braking, change: v => (lights.braking = v) },
     ];
-    if (lights.hasReverse) {
-      controls.push({
-        label: 'Reverse gear',
-        type: 'checkbox',
-        value: lights.reversing,
-        change: v => (lights.reversing = v),
-      });
-    }
-    if (lights.hasSiren) {
-      controls.push({ label: 'Siren (cop)', type: 'checkbox', value: lights.siren, change: v => (lights.siren = v) });
-    }
     controls.push({
       // NFS3: the track's HRZ fogDensity, the night tracks 50..80, the day tracks 20 at most
       label: 'Fog density (beams above 30)',
@@ -370,7 +362,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
           hitButton('Hit left', new Vector3(box.min.x, c.y, c.z)),
           hitButton('Hit right', new Vector3(box.max.x, c.y, c.z)),
           hitButton('Hit top', new Vector3(c.x, c.y, box.max.z)),
-          { label: 'Repair', type: 'button', click: () => parts.repair() },
+          { label: 'Repair', type: 'button', click: () => (controller.damage = 0) },
         ],
       });
     }

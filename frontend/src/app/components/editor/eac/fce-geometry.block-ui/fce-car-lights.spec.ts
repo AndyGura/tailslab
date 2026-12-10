@@ -288,7 +288,7 @@ describe('FceCarLights', () => {
     camera.position.set(0, 12, 0.5);
     camera.lookAt(0, 0, 0.5);
     // dummy 1: HFRE, its beam starts 0.1 m about the lamp
-    controller.moveDummy(1, [0.9, 2.3, 0.4]);
+    controller.moveDummy('1', [0.9, 2.3, 0.4]);
     draw(root, camera, 1);
     const group = meshes['mp_5_medium_body__car00'].children.find(c => c.name === 'fce_lights')!;
     const beam = group.children.find(c => c.name === 'HFRE_beam') as Mesh<BufferGeometry>;

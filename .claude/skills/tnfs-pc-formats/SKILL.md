@@ -151,7 +151,9 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
   name. Exported PNGs + JSON re-import to the same PNGs + JSON (all shipped CFMs). `TnfsCarMeshController` (`tailLightsOn`, `lightBar` 'black' / 'siren'
   / 'texture', `sirenActive` + `updateLights`) replaces those colours in the fragment shader of the materials drawing
   these textures (not in a canvas copy: anti-fingerprinting browsers add noise to canvas reads), also in models without the wheel labels
-  (COPMUST, low-poly: `hasWheels` false, no tyres / steering); the GUI shows the light controls for every CFM model.
+  (COPMUST, low-poly: `hasWheels` false, no tyres / steering); its `CarMeshController` part (`brakeLightsOn` =
+  `tailLightsOn`, `speed` + `update(deltaMs)`: the tyre textures as if the car drove at that speed) is what the GUI's
+  "Car features" drive, the light bar modes are "TNFS light bar".
   nfs-web reads these keys: keep them stable.
 - The game draws a partition's polygons sorted by the depth of their first two corners (Shell sort from list order),
   and its quad / triangle painters depend on the corner order. So the export writes a quad as one face (split along

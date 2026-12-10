@@ -101,9 +101,10 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (`NFSU_CAR_VINYLS`). `serialize_preview_asset` "skin" (endpoint `serialize_preview_asset`) composites the skin of
   the GUI's paint, vinyls and colours, decoding only those textures (`nfsu_texture_pack_textures(name_hashes=)`).
 - GUI: `NfsuBinGeometryBlockUiComponent` with `NfsuCarMeshController` (`nfs-three-lib`): "Car features" (wheel speed
-  and steering: the wheels roll by speed / the car type's radius, the front ones turn), "NFSU car parts" (a select per
-  slot, by upgrade level), "NFSU paint and vinyls" (paint, 4 vinyl layers by group, their colours: the skin asked from
-  the backend), "NFSU lights" (braking; the flares of 0x5447c0 at the head and brake light markers); the car effect
+  and steering: the wheels roll by speed / the car type's radius, the front ones turn; braking: the flares of 0x5447c0
+  at the head and brake light markers, the headlights always lit; NFSMW's reverse gear and sirens), "NFSU car parts" (a
+  select per slot, by upgrade level), "NFSU paint and vinyls" (paint, 4 vinyl layers by group, their colours: the skin
+  asked from the backend), "NFSU2 lights" (the headlight bulb); the car effect
   (fx\car.efx) with the light materials, the harmonic lighting and environment map from the viewer's sky, the
   objects in the game's buckets (`render_order`: `rendering_order`, + 8 with `apply_alpha_sorting`, drawn after all
   the others, 0x40f0f0: the driver's silhouette DRIVER before the windows); shown at night at first (NFSU and NFSU2
@@ -168,8 +169,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   objects, light materials, markers), "skin" as NFSU's.
 - GUI (`NfsuBinGeometryBlockUiComponent`, `NfsuCarMeshController` game "nfsu2"): "NFSU2 car parts" (the offered slots,
   rims by brand and size; a shared part picked is exported and added with the model editor's `addModelFile`), "NFSU2
-  paint and vinyls" (paint, 4 vinyls and their colours, the swatch paints, window tint), "NFSU2 lights" (braking,
-  headlight bulb), "Car features" (wheel speed, steering, hood open). Edit modes on the car's own meshes as NFSU's (the
+  paint and vinyls" (paint, 4 vinyls and their colours, the swatch paints, window tint), "NFSU2 lights" (headlight
+  bulb), "Car features" (wheel speed, steering, braking, nitrous, damage), "NFSU2 car" (hood open). Edit modes on the car's own meshes as NFSU's (the
   shared parts are not edited here: their own files). Nitrous (with the "NOS purge" part) and damage: "Car effects"
   below. Not done: carbon fibre kits, decals, the rim and spinner paints (DUMMY_WHEEL composite) and spinners' offset,
   neon, hydraulics, trunk audio, the doors / hood / trunk animations, the stock rear brakes' lower level of detail.
@@ -253,7 +254,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   marker's axes: out of the pipe), 12..17 / 20..23 the window / light markers, 28 the BASE's NOS_PURGE_LEFT / _RIGHT
   (mirrored), 29 the front tyres' front edges. "Nitrous": NFSU CARFX_NITRO at the exhausts + CARFX_NOS_BLOWOFF at the
   front axle (Speed1.exe 0x4286a0); NFSU2 CARFX_NITRO from 5 mph, below it the "NOS purge" part's hood then wheel
-  emitters (speed2.exe 0x5f5730); NFSMW `fxcar_nos` (0x7561c0). "Damage" (0..1, the same for every zone; `setDamage`):
+  emitters (speed2.exe 0x5f5730); NFSMW `fxcar_nos` (0x7561c0). "Damage" (0..1, the same for every zone; `damage`):
   a zone's level counts its thresholds reached (zones whose marker the car lacks stay 0), a new level fires its CARFX
   break group once (glass, amounts 0.1 / 0.4 / 1.0); NFSU / NFSU2 windows WINDOW_DAMAGE0..2 (NFSU2's REAR_DEFROSTER with
   the rear window; NFSU's WINDOW2 damage textures equal WINDOW2), NFSU's side mirrors and license plate gone from level
@@ -688,7 +689,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   of its position marker, `light`, `type`, `position`, `direction`; X right, Y forward, Z up, `nfs6_ps2_car_flares`) and
   `flare_texture` (`textures/lights/HEADLIGHTFLAREINNER.png`, its GS settings in `textures`); `Nfs6Ps2CarMeshController`
   draws them (`setLights`: headlights, night, traffic, braking, reversing, siren; `nfs6Ps2LightSlotsOn`, the siren's
-  headlight textures switched as their meshes are drawn), the GUI's "NFS6 PS2 lights". The position markers are the
+  headlight textures switched as their meshes are drawn), the GUI's "Car features" (headlights, braking, reverse gear)
+  and "NFS6 PS2 lights" (night race, traffic car, the siren's modes). The position markers are the
   car's dummies (`Nfs6Ps2CarGeometry` a `DummySpatialEditable`, `nfs6_ps2_car_markers`: ids the markers' indices,
   labels their names, `NFS6_PS2_CAR_FLARES` / `NFS6_PS2_MARKER_NAMES` from the executable's strings; the body
   translation of the marker's owner `<model>_A` taken off), the flares following a drag (`moveDummy`).

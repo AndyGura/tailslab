@@ -149,14 +149,14 @@ describe('NFSU car particles', () => {
     });
     const controller = new NfsuCarMeshController(root, info);
     const map = () => (meshes[0].material as MeshBasicMaterial).map;
-    controller.setDamage(0.3);
+    controller.damage = 0.3;
     expect(map()).not.toBe(original);
     expect(meshes[1].visible).toBeTrue();
     // the windshield's burst: 1 + 40 x 0.1 shards at level 1
     expect((controller as any).particles.count).toBe(5);
-    controller.setDamage(0.6);
+    controller.damage = 0.6;
     expect(meshes[1].visible).toBeFalse();
-    controller.setDamage(0);
+    controller.damage = 0;
     expect(map()).toBe(original);
     expect(meshes[1].visible).toBeTrue();
     controller.dispose();

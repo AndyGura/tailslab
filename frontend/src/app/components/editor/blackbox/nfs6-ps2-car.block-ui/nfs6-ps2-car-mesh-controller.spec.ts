@@ -135,7 +135,7 @@ describe('Nfs6Ps2CarMeshController', () => {
     expect(siren.visible).toBeTrue();
     expect(controller.lights.siren).toBe(1);
     // a dragged position marker takes its flare along
-    controller.moveDummy(2, [-0.7, 2.3, 0.6]);
+    controller.moveDummy('2', [-0.7, 2.3, 0.6]);
     expect((controller as any).flares[0].position.toArray()).toEqual([-0.7, 2.3, 0.6]);
     controller.dispose();
     expect(siren.parent).toBeNull();

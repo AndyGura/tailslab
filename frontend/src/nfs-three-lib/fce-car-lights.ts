@@ -374,6 +374,12 @@ export class FceCarLights {
   /** FCE4: whether the model has reverse lights (R) */
   readonly hasReverse: boolean;
 
+  /** Whether the model has headlights (H) */
+  readonly hasHeadlights: boolean;
+
+  /** Whether the model has lights braking lights up (FCE3 T, FCE4 B and T) */
+  readonly hasBrakeLights: boolean;
+
   /**
    * The headlights (nfs3 car+0x660, nfs4 car+0x5f4): 0 off, 1 low beams, 2 high beams (1.5 x the glow, beams twice
    * as bright); FCE4 also the tail and parking lights
@@ -457,6 +463,8 @@ export class FceCarLights {
     this.lights = lights;
     this.hasSiren = lights.some(l => /^S/i.test(l.name) || (version === 4 && /^H..[A-MO-Z]/i.test(l.name)));
     this.hasReverse = version === 4 && lights.some(l => /^R/i.test(l.name));
+    this.hasHeadlights = lights.some(l => /^H/i.test(l.name));
+    this.hasBrakeLights = lights.some(l => (version === 3 ? /^T/i : /^[BT]/i).test(l.name));
     this.glowTexture = null;
     this.beamTexture = null;
     if (lights.length > 0) {

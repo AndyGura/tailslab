@@ -19,6 +19,8 @@ import {
 import { sceneSkyCube, sceneSkyTopColor, sceneTrackLight } from './scene-sky';
 import { Fce4CarParts, Fce4CarPartsOptions, fce4PartOf } from './fce4-car-parts';
 import { FceCarLights, FceHeadlights } from './fce-car-lights';
+import { CarMeshController } from './car-mesh-controller';
+import { SceneSun } from './scene-sky';
 
 export type FceDummy = { name: string; position: [number, number, number] };
 
@@ -725,8 +727,10 @@ type Wheel = {
  * damage), the wheels tilt when damaged (setWheelDamage), hide (setWheelHidden), stop while sliding.
  * Chrome (hasChrome): the exe's environment mapped second pass (chromeInShader), FCE3 on the body, FCE4 on the
  * FCE4_CHROME_PARTS with nfs4.exe's colours (fce4ChromeColors: the track light, the sky top colour, the paint)
+ * CarMeshController: the lights' state goes to `lights` (and `parts`); FCE4's damage of the whole car is a hit of every
+ * vertex (Fce4CarParts.hit); no nitrous; lit by the scene's sky (chrome), not by a sun
  */
-export class FceCarMeshController {
+export class FceCarMeshController implements CarMeshController {
   private wheels: Wheel[] = [];
 
   /**
@@ -905,10 +909,109 @@ export class FceCarMeshController {
     this.updateWheels();
   }
 
-  /** Draws a dummy's light at `position`: an edit of the model, its dummy `index` moved (export axes) */
-  moveDummy(index: number, position: [number, number, number]) {
-    this.lights?.moveDummy(index, position);
+  /** Draws a dummy's light at `position`: an edit of the model, its dummy of index `id` moved (export axes) */
+  moveDummy(id: string, position: [number, number, number]) {
+    this.lights?.moveDummy(+id, position);
   }
+
+  // CarMeshController
+
+  /** The headlights (FCE3: the pop-ups of part 12; FCE4: the pop-ups and the lit dashboard of `parts` too) */
+  get hasHeadlights(): boolean {
+    return !!this.lights?.hasHeadlights || !!(this.parts && (this.parts.has('OL') || this.parts.has('ODL')));
+  }
+
+  /** On: the low beams (`lights.headlights` 1) unless the high beams are on */
+  get headlightsOn(): boolean {
+    return this.lights ? this.lights.headlights !== 0 : !!this.parts?.headlights;
+  }
+
+  set headlightsOn(value: boolean) {
+    if (this.lights) {
+      this.lights.headlights = value ? this.lights.headlights || 1 : 0;
+    } else if (this.parts) {
+      this.parts.headlights = value;
+    }
+  }
+
+  get hasBrakeLights(): boolean {
+    return !!this.lights?.hasBrakeLights;
+  }
+
+  get brakeLightsOn(): boolean {
+    return !!this.lights?.braking;
+  }
+
+  set brakeLightsOn(value: boolean) {
+    if (this.lights) {
+      this.lights.braking = value;
+    }
+  }
+
+  get hasReverseLights(): boolean {
+    return !!this.lights?.hasReverse;
+  }
+
+  get reverseLightsOn(): boolean {
+    return !!this.lights?.reversing;
+  }
+
+  set reverseLightsOn(value: boolean) {
+    if (this.lights) {
+      this.lights.reversing = value;
+    }
+  }
+
+  /** A cop's siren lights, FCE4 also its siren part (`parts`) */
+  get hasSiren(): boolean {
+    return !!this.lights?.hasSiren || !!this.parts?.has('OS');
+  }
+
+  get sirenActive(): boolean {
+    return this.lights ? this.lights.siren : !!this.parts?.siren;
+  }
+
+  set sirenActive(value: boolean) {
+    if (this.lights) {
+      this.lights.siren = value;
+    } else if (this.parts) {
+      this.parts.siren = value;
+    }
+  }
+
+  readonly hasNitrous = false;
+  nitrous = false;
+
+  /** FCE4: the parts' damage (`parts`) */
+  get hasDamage(): boolean {
+    return !!this.parts?.hasDamage;
+  }
+
+  private _damage = 0;
+  get damage(): number {
+    return this._damage;
+  }
+
+  /**
+   * FCE4: every vertex of the bodies damaged by `value` (a hit of that amount everywhere, Fce4CarParts.hit: the windows
+   * crack, the mirrors and above FCE4_LIGHT_BREAK_AMOUNT the lights break off as such a hit breaks them); 0 repairs
+   */
+  set damage(value: number) {
+    if (!this.parts?.hasDamage) {
+      return;
+    }
+    this._damage = value;
+    this.parts.repair();
+    if (value > 0) {
+      this.parts.hit({ x: 0, y: 0, z: 0 }, Math.min(value, 1), Infinity);
+    }
+  }
+
+  /** Lit by the scene's sky (the chrome), not by a sun */
+  sceneLighting: SceneSun | null = null;
+
+  /** The wheels spin and the lights flash by their own clocks */
+  update(_deltaMs: number): void {}
 
   get hasWheels(): boolean {
     return this.wheels.length > 0;

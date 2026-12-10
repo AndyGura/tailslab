@@ -17,7 +17,15 @@ viewer adapter for a new format), the game skills for what each export writes.
 
 - `frontend/src/nfs-three-lib/` (README there) is copied into the nfs-web game as it is: its files import only each
   other and `three`, `@gg-web-engine/core`, `rxjs`, nothing else of the frontend (a part they need is brought into it),
-  and hold no specs (they are tested next to the GUI components using them). It has `TnfsCarMeshController` (and
+  and hold no specs (they are tested next to the GUI components using them). Every car mesh controller implements
+  `CarMeshController` (`car-mesh-controller.ts`): what a race drives, the same for every game: `hasWheels`, `speed`,
+  `steeringAngle`, the head / brake / reverse lights and the siren (`has*` + `headlightsOn`, `brakeLightsOn`,
+  `reverseLightsOn`, `sirenActive`), `nitrous`, `damage` (the whole car alike 0..1, 0 repairs), `sceneLighting` (a
+  scene's sun), `moveDummy(id: string, position)`, `update(deltaMs)` once per frame (TNFS: its tyre textures by
+  `speed` and the siren; the others animate by their own clocks), `dispose`; a feature the game's car lacks is a no-op,
+  its `has*` false; set up (parts, paints, skins, levels of detail) and showcase features (NFS5's doors, hood, trunk,
+  spoiler, convertible top; NFSU2's hood open) are each controller's own (spec `car-mesh-controller.spec.ts` next to
+  `car-preview-controls.ts`). It has `TnfsCarMeshController` (and
   `TnfsSkylineMemorialCarMeshController`, the Japanese PSX cars' Gouraud colours; `createTnfsCarMeshController` picks one),
   `Nfs2CarMeshController`, `NfsuMeshController` (NFSU props and scenery objects), `FceCarMeshController` (NFS3 / NFS4 paint in the fragment shader, by the paint mask's
   alpha; NFS3 / NFS4 chrome; FCE3 lit by the game's normals, `_game_normal`; the lights `FceCarLights` in
@@ -78,7 +86,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   right), the
   viewport, a resizable sidebar on the right (sections "Linked files" (folded at first), the tabs of the preview
   controls (`customControlTabs`: a pick asks the host for that tab's controls, e.g. NFS5 cars' Showroom / Race),
-  "Scene" = the outliner, "Selection", the format's preview controls `customControls`: a change of one refreshes
+  "Scene" = the outliner, "Selection", the format's preview controls `customControls` (a car's first section "Car
+  features": `carFeatureControls` of `car-preview-controls.ts` from its `CarMeshController`, the features it has, but
+  those the component shows its own way: TNFS's light bar modes, FCE's low / high beams, NFS6 PC's headlights, NFS HP2
+  PS2's siren modes; the game's own controls in sections of their own): a change of one refreshes
   which handles show and what the outliner lists, as the controls show other meshes; the host builds them again for
   each load of its model, the values set are given to them again while the same model loads, `PreviewControlValues`
   (a button's click forgets the values of its section that the host's controls built again in it show otherwise: a

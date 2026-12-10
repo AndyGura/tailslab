@@ -21,7 +21,8 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
-import { sceneSkyCube } from './scene-sky';
+import { SceneSun, sceneSkyCube } from './scene-sky';
+import { CarMeshController } from './car-mesh-controller';
 import {
   Nfs5CarData,
   Nfs5CarArticle,
@@ -205,8 +206,11 @@ const enum ReflectionMode {
  * - The animations blend the frames (GLB morph targets "frame<n>", the OBJ's frame meshes), the damage blends the
  *   damaged offsets (GLB morph target "damaged", the OBJ's copies) by the zone of each vertex.
  * Without the model data the controller only spins and steers the wheels, and `defaultExteriorFilter` guesses a look.
+ * CarMeshController: the lights' inputs (`setLights`), the damage of every zone alike; no sirens (a cop's roof lights
+ * are always on), no nitrous; lit by the scene's sky (the specular pass), not by a sun. The showroom's doors, hood,
+ * trunk, moving spoiler and convertible top are its own.
  */
-export class Nfs5CarMeshController {
+export class Nfs5CarMeshController implements CarMeshController {
   private readonly entries: MeshEntry[] = [];
   private readonly entryByMesh = new Map<Object3D, MeshEntry>();
   // the meshes the app hides (`setHiddenMeshes`)
@@ -324,7 +328,7 @@ export class Nfs5CarMeshController {
     this.applySlots();
     // the driver sits straight, the arms on a straight steering wheel
     this.updateAnimations();
-    this.update();
+    this.refresh();
   }
 
   // ---- mesh names
@@ -393,7 +397,7 @@ export class Nfs5CarMeshController {
    */
   setHiddenMeshes(hidden: ReadonlySet<Object3D>) {
     this.hiddenMeshes = new Set(hidden);
-    this.update();
+    this.refresh();
   }
 
   /** Whether the model data came with the model: every state below works, else only the wheels */
@@ -550,7 +554,7 @@ export class Nfs5CarMeshController {
     }
     this.applyPaint();
     this.composePages();
-    this.update();
+    this.refresh();
   }
 
   // ---- view and level of detail
@@ -569,7 +573,7 @@ export class Nfs5CarMeshController {
   set view(value: Nfs5View) {
     this._view = value;
     this.applyDamage();
-    this.update();
+    this.refresh();
   }
 
   private _lod = 0;
@@ -583,7 +587,7 @@ export class Nfs5CarMeshController {
 
   set lod(value: number) {
     this._lod = Math.max(0, Math.min(6, Math.round(value)));
-    this.update();
+    this.refresh();
   }
 
   private _detail = 2;
@@ -596,7 +600,7 @@ export class Nfs5CarMeshController {
     this._detail = Math.max(0, Math.min(2, Math.round(value)));
     this.updateAnimations();
     this.applyDamage();
-    this.update();
+    this.refresh();
   }
 
   /** The CRP levels (1..7) the draw passes take for an article (R3DCar_Draw 0x444e00, R3DCarLOD_Draw 0x43c830) */
@@ -705,7 +709,7 @@ export class Nfs5CarMeshController {
   setNeedles(tachometer: number, speedometer: number) {
     this.pivots[0xb][2] = tachometer;
     this.pivots[0xc][2] = speedometer;
-    this.update();
+    this.refresh();
   }
 
   private updateWheels() {
@@ -732,7 +736,7 @@ export class Nfs5CarMeshController {
       Math.min(NFS5_STEERING_WHEEL_LIMIT, this.pivots[1][1] + this.pivots[2][1]),
     );
     this.updateArms();
-    this.update();
+    this.refresh();
   }
 
   // ---- lids, doors, spoiler
@@ -746,7 +750,7 @@ export class Nfs5CarMeshController {
   set hoodOpen(value: number) {
     this._hoodOpen = value;
     this.pivots[8][0] = (this.car?.header.hoodExtent ?? 0) * value;
-    this.update();
+    this.refresh();
   }
 
   private _trunkOpen = 0;
@@ -758,7 +762,7 @@ export class Nfs5CarMeshController {
   set trunkOpen(value: number) {
     this._trunkOpen = value;
     this.pivots[9][0] = (this.car?.header.trunkExtent ?? 0) * value;
-    this.update();
+    this.refresh();
   }
 
   private readonly doorsOpen = { left: 0, right: 0 };
@@ -769,7 +773,7 @@ export class Nfs5CarMeshController {
   setDoorOpen(side: 'left' | 'right', open: number) {
     this.doorsOpen[side] = open;
     this.pivots[side === 'left' ? 6 : 7][1] = (side === 'left' ? 1 : -1) * DOOR_OPEN_TURNS * open;
-    this.update();
+    this.refresh();
   }
 
   doorOpen(side: 'left' | 'right'): number {
@@ -788,7 +792,7 @@ export class Nfs5CarMeshController {
   set moveSpoiler(value: number) {
     this._moveSpoiler = value;
     this.pivots[0x10][0] = (this.car?.header.moveSpoilerExtent ?? 0) * value;
-    this.update();
+    this.refresh();
   }
 
   private _wing = 0;
@@ -952,7 +956,7 @@ export class Nfs5CarMeshController {
    */
   setAllLightsOn() {
     this.lights = { on: new Array(20).fill(true), intensity: new Array(20).fill(1) };
-    this.update();
+    this.refresh();
   }
 
   /** Light flags and intensities (R3DCar+0x2d4, +0x2d8), 14 lights: `nfs5Lights` */
@@ -975,6 +979,74 @@ export class Nfs5CarMeshController {
     return this.glares.length > 0;
   }
 
+  // CarMeshController
+
+  // whether a glare of the car is one of these lights (nfs5Lights)
+  private hasLight(...lights: number[]): boolean {
+    return this.glares.some(g => lights.includes(g.light));
+  }
+
+  /** Lights 0 / 1 (or pop-up headlights) */
+  get hasHeadlights(): boolean {
+    return this.hasLight(0, 1) || this.hasPopUpHeadlights;
+  }
+
+  get headlightsOn(): boolean {
+    return this.lightInput.headlights;
+  }
+
+  /** The pop-up headlights raised at once (`setLights` `popUp`: the game raises them over 1000 ms) */
+  set headlightsOn(value: boolean) {
+    this.setLights({ headlights: value, popUp: this.hasPopUpHeadlights ? (value ? 1 : 0) : this.lightInput.popUp });
+  }
+
+  /** Lights 2 / 3, 10 / 11 */
+  get hasBrakeLights(): boolean {
+    return this.hasLight(2, 3, 10, 11);
+  }
+
+  get brakeLightsOn(): boolean {
+    return this.lightInput.brake;
+  }
+
+  set brakeLightsOn(value: boolean) {
+    this.setLights({ brake: value });
+  }
+
+  /** Light 8 */
+  get hasReverseLights(): boolean {
+    return this.hasLight(8);
+  }
+
+  get reverseLightsOn(): boolean {
+    return this.lightInput.reverse;
+  }
+
+  set reverseLightsOn(value: boolean) {
+    this.setLights({ reverse: value });
+  }
+
+  readonly hasSiren = false;
+  sirenActive = false;
+  readonly hasNitrous = false;
+  nitrous = false;
+
+  /** The most damaged zone, 0..1 (zone damage 0..100) */
+  get damage(): number {
+    return Math.max(0, ...this.zoneDamage) / 100;
+  }
+
+  /** Every zone damaged alike (x 100, `setDamage`): the dents, the lights above 30; 0 repairs */
+  set damage(value: number) {
+    this.setDamage(new Array(NFS5_ZONES).fill(Math.max(0, Math.min(1, value)) * 100));
+  }
+
+  /** Lit by the scene's sky (the specular pass), not by a sun */
+  sceneLighting: SceneSun | null = null;
+
+  /** The wheels, animations and glares change by their own clocks */
+  update(_deltaMs: number): void {}
+
   get hasPopUpHeadlights(): boolean {
     return (this.car?.header.headlightExtent ?? 0) !== 0;
   }
@@ -993,7 +1065,7 @@ export class Nfs5CarMeshController {
       },
       this.zoneDamage,
     );
-    this.update();
+    this.refresh();
   }
 
   // ---- damage
@@ -1817,7 +1889,7 @@ export class Nfs5CarMeshController {
       .multiply(base);
   }
 
-  private update() {
+  private refresh() {
     if (this.disposed || !this.car) {
       return;
     }

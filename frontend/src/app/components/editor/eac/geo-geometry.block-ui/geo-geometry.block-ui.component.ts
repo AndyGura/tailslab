@@ -13,7 +13,7 @@ import {
   ViewFilterOpts,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
-import { steeringControl, wheelSpeedControl } from '../../common/model-editor/car-preview-controls';
+import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import { Object3D } from 'three';
 import { Nfs2CarMeshController } from '../../../../../nfs-three-lib/nfs2-car-mesh-controller';
 import { AsyncPipe } from '@angular/common';
@@ -73,9 +73,10 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements OnChang
         }
         timeout = setTimeout(() => (meshController.color = color), 50) as any as number;
       };
-      this.customControls = [
+      const groups: EditorControlGroup[] = [
+        { title: CAR_FEATURES_TITLE, controls: carFeatureControls(meshController) },
         {
-          title: 'NFS2 car features',
+          title: 'NFS2 paint',
           controls: [
             {
               label: 'Car color',
@@ -86,20 +87,7 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements OnChang
           ],
         },
       ];
-      if (meshController.hasBrakeLights) {
-        this.customControls[0].controls.push({
-          label: 'Brake lights on',
-          type: 'checkbox',
-          value: false,
-          change: v => (meshController.brakeLightsOn = v),
-        });
-      }
-      if (meshController.hasWheels) {
-        this.customControls[0].controls.push(
-          wheelSpeedControl(v => (meshController.speed = v)),
-          steeringControl(v => (meshController.steeringAngle = v)),
-        );
-      }
+      this.customControls = groups.filter(group => group.controls.length > 0);
       this.cdr.markForCheck();
     } catch (err) {
       console.error(err);

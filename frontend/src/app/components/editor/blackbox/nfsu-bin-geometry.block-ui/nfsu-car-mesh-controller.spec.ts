@@ -182,7 +182,7 @@ describe('NfsuCarMeshController', () => {
       [-2, 0.4, 0.1],
       [-2, -0.4, 0.1],
     ]);
-    controller.moveDummy(1, [-2.1, -0.5, 0.2]);
+    controller.moveDummy('1', [-2.1, -0.5, 0.2]);
     expect(places()).toEqual([
       [-2, 0.4, 0.1],
       [-2.1, -0.5, 0.2],
@@ -199,9 +199,9 @@ describe('NfsuCarMeshController', () => {
     const { controller, meshes } = car();
     const material = meshes.get('TEST_KIT00_BRAKELIGHT_A')!.material as MeshBasicMaterial;
     const off = material.map;
-    controller.setBraking(true);
+    controller.brakeLightsOn = true;
     expect(material.map).not.toBe(off);
-    controller.setBraking(false);
+    controller.brakeLightsOn = false;
     expect(material.map).toBe(off);
     controller.dispose();
   });

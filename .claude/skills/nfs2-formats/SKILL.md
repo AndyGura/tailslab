@@ -51,8 +51,10 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   the selected polygons, of any parts, in one change: texture (the images of the QFS, from the export's MTL),
   animation frames (1 stored as 0), `double_sided`, `flip_normal`, `color_keyed`; it shows the texture with the
   corners where the export maps them (by `uv_flip`; `uv_flip` and `is_triangle` stay in the fields) and the
-  frames' texture names (`frameTextureName` of `Nfs2CarMeshController`). The "NFS2 car features" controls are a car's
-  only (racers and traffic: polygons outside the medium poly parts), a track object's model has none.
+  frames' texture names (`frameTextureName` of `Nfs2CarMeshController`). The "Car features" and "NFS2 paint" controls
+  are a car's only (racers and traffic: polygons outside the medium poly parts), a track object's model has none.
+  `Nfs2CarMeshController.applyDrawState(state, simTick)` draws the game's car state once per frame (nfs-web); its
+  `speed`, `steeringAngle` and `brakeLightsOn` drive a preview of their own clock (TailsLab).
 - "Fixing Wheels" (nfs2sen.exe `R3DCar_LoadGeo` 0x45b860: the tyre quads of IDGO's front wheels and of every race
   car's rear wheels 5/256 m outward, rules in `GeoGeometry`'s description) is not applied by the export: the GEO's
   vertices are exported as stored, `Nfs2CarMeshController` (GUI viewer, nfs-web) moves those wheel parts at draw time
