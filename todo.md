@@ -356,7 +356,6 @@ How to work on an item:
 
 ## Later
 
-- [ ] Export the levels of detail of a model as separate files
 - [ ] The night sky's ground projection: switch the model editor's three.js `GroundedSkybox` (`ViewerGroundedSky` in
   `viewer-sky.ts`) to gg-web-engine's ground projection once it has one (planned there)
 - [ ] Have mesh controller classes have the same (or very similar) interface, all functions, no-op if does not exist in correspinding game. Skip features that are showcase only, for example opening doors in NFS5
