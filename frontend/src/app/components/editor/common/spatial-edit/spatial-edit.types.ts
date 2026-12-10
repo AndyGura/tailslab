@@ -28,6 +28,9 @@ export interface SpatialEditKind {
   // a Material icon name: the handles are points nothing else draws (light sources, sound sources...), drawn as that
   // icon at a fixed size on the screen, over everything; the track viewer shows them in every mode
   icon?: string;
+  // the handles are the points of a route (a world's race route): the track viewer adds (double-click), inserts and
+  // deletes them and changes the route (`spatialAction`)
+  route?: boolean;
 }
 
 export interface SpatialHandle {
@@ -91,6 +94,24 @@ export interface SpatialMoveResult {
   // the handles as the file holds them, in the order of the moves
   handles: SpatialHandle[];
   changed: boolean;
+}
+
+// What an action of a kind (`spatialAction`: a route's point added, deleted...) did: the handles to select
+export interface SpatialActionResult {
+  changed: boolean;
+  ids?: string[];
+}
+
+// A race a world's race can be saved as (`trackSlots`)
+export interface TrackSlot {
+  race: number;
+  name: string;
+  kind: string;
+  // its file, written by `saveTrack`
+  path: string;
+  exists: boolean;
+  // the opened race (saved with Save)
+  current: boolean;
 }
 
 // A vertex's new normal, export space, sent to the backend (made a unit vector there); a vertex with split normals may

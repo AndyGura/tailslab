@@ -187,6 +187,17 @@
       @if (handleSection; as section) {
         <ng-container *ngComponentOutlet="section.component; inputs: section.inputs"></ng-container>
       }
+      @if (kind.route) {
+        <app-track-route-panel
+          [resourceId]="resourceId"
+          [kind]="kind"
+          [info]="routeInfo"
+          [selectedIds]="routeSelectedIds"
+          [disabled]="disabled"
+          [snap]="snapToRoads"
+          (snapChange)="snapToRoads = $event"
+          (selectIds)="selectRoutePoints($event)"></app-track-route-panel>
+      }
     }
 
     @if (adapter?.areaComponent; as areaComponent) {

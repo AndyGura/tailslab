@@ -7,7 +7,9 @@ import {
   SpatialHandle,
   SpatialMoveRequest,
   MeshNormalRequest,
+  SpatialActionResult,
   SpatialMoveResult,
+  TrackSlot,
 } from '../../components/editor/common/spatial-edit/spatial-edit.types';
 import {
   ConversionConfig,
@@ -156,6 +158,23 @@ export class ApiDelegateImplService {
 
   public async spatialMove(id: string, kind: string, moves: SpatialMoveRequest[]): Promise<SpatialMoveResult> {
     return this.wrapCall('spatial_move', id, kind, moves);
+  }
+
+  public async spatialAction(
+    id: string,
+    kind: string,
+    action: string,
+    args: { [key: string]: any },
+  ): Promise<SpatialActionResult> {
+    return this.wrapCall('spatial_action', id, kind, action, args);
+  }
+
+  public async trackSlots(id: string): Promise<TrackSlot[]> {
+    return this.wrapCall('track_slots', id);
+  }
+
+  public async saveTrack(id: string, race: number): Promise<{ files: string[] }> {
+    return this.wrapCall('save_track', id, race);
   }
 
   public async meshNormals(id: string, normals: MeshNormalRequest[]): Promise<{ changed: boolean }> {

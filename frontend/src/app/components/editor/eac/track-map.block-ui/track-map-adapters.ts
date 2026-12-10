@@ -114,6 +114,16 @@ export interface TrackLayout {
   extra?: any;
 }
 
+// A race route the viewer edits (an edit kind with `route`): its points (game coordinates, Y up), whether it is a loop,
+// its length (m), the points off the race's ground (indexes) and the race's number; the route panel shows it
+export interface TrackRouteInfo {
+  race: number | null;
+  points: Point3[];
+  closed: boolean;
+  length: number;
+  offGround: number[];
+}
+
 // Per-game differences of the chunked track viewer (`TrackMapBlockUiComponent`). Everything else
 // (world, camera, sky, chunk streaming, fly-to, linked files panel) is shared.
 // A camera place of the viewer (`TrackMapAdapter.homeView`): its position and the point it looks at (game
@@ -228,6 +238,10 @@ export interface TrackMapAdapter {
   // The data shown for a selected handle (paths relative to the block; `fields`: those shown of it, all without).
   // Defaults to the handle's `data_path`
   handlePanels?(data: BlockData, kind: string, id: string): { title: string; path: string; fields?: string[] }[];
+  // The race route of the track (from the layout applied last) for the route panel of an edit kind with `route`
+  // (`SpatialEditKind.route`: its points added by a double-click, deleted, the route closed, reversed, saved as another
+  // race); null for none
+  route?(layout: TrackLayout | null): TrackRouteInfo | null;
   // A section after those of a selected handle with more of it (NFS4: a light's glow, a sound source's sound), a
   // component with the inputs of `TrackHandleProperties`; null for a kind without one
   handleComponent?(kind: string): Type<TrackHandleProperties> | null;

@@ -1180,7 +1180,7 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
         'title': 'NFS Underground file specs',
         'file_list': f"""**CARS/\\*/GEOMETRY.BIN** car geometry. {render_type(blackbox.geometries.NfsuBinGeometry())}
 
-**TRACKS/TRACKBnnnn.lzc** race bundle (JDLZ-compressed): streaming sections table, the drivable sections' boundaries and visible lists, race data. Opened in the world editor together with the city sections from **TRACKS/STREAM\\*.BUN** next to it (every circuit and sprint race: all of Olympic City, **TRACKS/STREAML1RA.BUN**). {render_type(blackbox_maps_nfsu.NfsuTrackBundle())}
+**TRACKS/TRACKBnnnn.lzc** race bundle (JDLZ-compressed): streaming sections table, the drivable sections' boundaries and visible lists, race data (route, start grids and timing lines, roads, the ground for the physics). Opened in the world editor together with the city sections from **TRACKS/STREAM\\*.BUN** next to it (every circuit and sprint race: all of Olympic City, **TRACKS/STREAML1RA.BUN**); its route edited there and saved as another race of its kind. {render_type(blackbox_maps_nfsu.NfsuTrackBundle())}
 
 **TRACKS/STREAM\\*.BUN** streamed city sections (scenery, geometry, textures), each 0x800-aligned. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
 
@@ -1211,10 +1211,23 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPathRecord(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPathPoints(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPathPoint(),
+                blackbox_maps_nfsu.NfsuTrackPathZones(),
+                blackbox_maps_nfsu.NfsuTrackPathZone(),
+                blackbox_maps_nfsu.NfsuPositionMarkers(),
+                blackbox_maps_nfsu.NfsuPositionMarker(),
                 blackbox_maps_nfsu.NfsuRoads(),
                 blackbox_maps_nfsu.NfsuRoad(),
                 blackbox_maps_nfsu.NfsuRoadLane(),
                 blackbox_maps_nfsu.NfsuRoadNode(),
+                blackbox_maps_nfsu.NfsuTopologyTreeNodes(),
+                blackbox_maps_nfs6_ps2.Nfs6Ps2TopologyTreeNode(),
+                blackbox_maps_nfsu.NfsuTopologyTreeSquares(),
+                blackbox_maps_nfsu.NfsuTopologyTreeSquare(),
+                blackbox_maps_nfsu.NfsuTopologyTreePolygons(),
+                blackbox_maps_nfsu.NfsuTopologyTreePolygon(),
+                blackbox_maps_nfsu.NfsuTopologyTreeIndexes(),
+                blackbox_maps_nfsu.NfsuTrackInfos(),
+                blackbox_maps_nfsu.NfsuTrackInfo(),
             ],
             'Images': [
                 blackbox_bitmaps_nfsu.NfsuTexturePack(),

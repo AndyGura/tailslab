@@ -4,6 +4,7 @@ from typing import Dict, Optional
 from library.read_blocks import (
     REMAINING,
     ArrayBlock,
+    BitFlagsBlock,
     BytesBlock,
     DeclarativeCompoundBlock,
     DecimalBlock,
@@ -34,7 +35,12 @@ from resources.blackbox.nfsu_cars import (
     NfsuCarTypeInfos,
     NfsuLightMaterial,
 )
-from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2TrackPathHeader, Nfs6Ps2TrackPathPoints
+from resources.blackbox.maps.nfs6_ps2 import (
+    Nfs6Ps2TopologyTreeIndexes,
+    Nfs6Ps2TopologyTreeNodes,
+    Nfs6Ps2TrackPathHeader,
+    Nfs6Ps2TrackPathPoints,
+)
 from resources.blackbox.maps.scenery import SceneryTreeNodes
 from resources.blackbox.maps.nfsu2 import Nfsu2Roads
 from resources.blackbox.maps.nfsmw import NfsmwRoadNetwork
@@ -45,6 +51,7 @@ from resources.blackbox.maps.blackbox_world_spatial import (
     BlackBoxWorldSpatialEditable,
 )
 from resources.eac.fields.misc import Point2D, Point3D
+from resources.eac.fields.numbers import IntegerAngleBlock
 from resources.blackbox.chunks import (
     ChunkBlock,
     RecordsChunk,
@@ -1588,18 +1595,92 @@ def _sub_chunk_lengths(ctx) -> Dict[int, int]:
     return {chunk.id: chunk.length for chunk in chunks}
 
 
+class NfsuTrackPathZone(DeclarativeCompoundBlock):
+    block_description = (
+        "NFSU zone of the race's track paths (0xb4 bytes, used in place): a polygon on the ground plane with route "
+        'distances, looked up by kind at a point (Speed1.exe 0x4436d0: the zones of the kind whose direction is the '
+        "race's or both, the point in the box, then in the polygon)"
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        kind = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Kind (the records sorted by it, 0..10; the loader 0x4434d0 indexes the first record of '
+                'each): 10 the sections to stream ahead along the route (0x444870, before the boundaries), 2 / 3 '
+                'where a car put back on the road faces (0x430e00), 5 read by 0x52b2d0 and the cameras (0x538360), '
+                '9 one-shot triggers (0x43fb50); 4 and 8 not traced'
+            },
+        )
+        position = (Point2D(child=DecimalBlock(length=4)), {'description': 'A point of the zone, world x, y'})
+        direction = (
+            Point2D(child=DecimalBlock(length=4)),
+            {'description': 'Unit direction (kind 1 at 0x430e00: the heading a car is put back with)'},
+        )
+        value = (DecimalBlock(length=4), {'description': '40 on the kind 3 zones, else 0'})
+        race_direction = (
+            IntegerBlock(length=1, is_signed=True),
+            {'description': 'The race direction it applies in: 0 forward, 1 backward, -1 both'},
+        )
+        padding = (IntegerBlock(length=1), {'description': '0 in every file'})
+        triggered = (
+            IntegerBlock(length=2),
+            {'description': 'Run time slot: a kind 9 zone already triggered (0x43fb50), 0 in the files'},
+        )
+        route_distances = (
+            ArrayBlock(child=DecimalBlock(length=4), length=3),
+            {
+                'description': 'Distances along the race route (the backward races take the route length minus them, '
+                '0x4435e0)'
+            },
+        )
+        bounding_box_min = (Point2D(child=DecimalBlock(length=4)), {'description': 'Minimum x, y of the polygon'})
+        bounding_box_max = (Point2D(child=DecimalBlock(length=4)), {'description': 'Maximum x, y of the polygon'})
+        num_points = (IntegerBlock(length=4), {'description': 'Amount of points of the polygon (the first places)'})
+        points = (
+            ArrayBlock(child=Point2D(child=DecimalBlock(length=4)), length=8),
+            {'description': 'Points of the polygon, world x, y; 0 in the places after `num_points`'},
+        )
+        number = (
+            IntegerBlock(length=4),
+            {'description': 'Kind 10: the section number to stream; kind 5: read by 0x52b2d0; else 0 or a hash'},
+        )
+        values = (
+            ArrayBlock(child=IntegerBlock(length=4), length=13),
+            {
+                'description': 'Kind 10: the races it applies to (track numbers, 0 after the last); kind 4 five values '
+                '(95, 50, 65, 35, 45); else 0',
+                'is_unknown': True,
+            },
+        )
+
+
+class NfsuTrackPathZones(ChunkBlock):
+    block_description = 'NFSU zones of the track paths (Speed1.exe 0x4434d0)'
+
+    CHUNK_ID = 0x0003414A
+
+    class Fields(ChunkBlock.Fields):
+        zones = (records_to_chunk_end(NfsuTrackPathZone(), 0xB4), {'description': 'Zones'})
+
+    def matches_chunk(self, ctx) -> bool:
+        # NFSMW's zones have another size
+        return peek_chunk_length(ctx) % 0xB4 == 0
+
+
 class NfsuTrackPath(ChunkBlock):
     block_description = (
         'Track paths of a race: the race route (path 0) on the ground plane, a point every '
-        '20..300 m, in the layout of NFS Hot Pursuit 2 (PS2). Sub-chunk 0x3414a (180-byte records with '
-        'positions, directions and quads, one per race checkpoint or zone?) is not decoded'
+        '20..300 m, in the layout of NFS Hot Pursuit 2 (PS2), and its zones (Speed1.exe 0x4434d0: the points of the '
+        'race route made a Catmull-Rom spline, 0x4432a0, which the race progress, the laps and the timing lines '
+        'follow)'
     )
 
     CHUNK_ID = 0x80034147
 
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field(
-            [Nfs6Ps2TrackPathHeader(), Nfs6Ps2TrackPathPoints()], 'Header, points and chunk 0x3414a (unknown)'
+            [Nfs6Ps2TrackPathHeader(), Nfs6Ps2TrackPathPoints(), NfsuTrackPathZones()], 'Header, points and zones'
         )
 
     def matches_chunk(self, ctx) -> bool:
@@ -1722,6 +1803,228 @@ class NfsuRoads(RecordsChunk):
         roads = (records_to_chunk_end(NfsuRoad()), {'description': 'Roads'})
 
 
+# The names of the position markers the game looks up (bStringHash), by hash
+NFSU_POSITION_MARKER_NAMES = {
+    0x8E55C895: 'ForwardStartingPosition',
+    0x8F90F7BF: 'BackwardStartingPosition',
+    0x6A56B90A: 'ForwardStartLine',
+    0xEEC70374: 'BackwardStartLine',
+    0xC96CD7FD: 'ForwardFinishLine',
+    0xDBE66FA7: 'BackwardFinishLine',
+    0xE5FAE1CF: 'SplitTimeBoundary1',
+    0xE5FAE1D0: 'SplitTimeBoundary2',
+}
+
+
+class NfsuPositionMarker(DeclarativeCompoundBlock):
+    block_description = (
+        'A named position of a race (48 bytes, used in place: a list of the markers, Speed1.exe 0x441ed0)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        links = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': _SCENERY_RT + ': list links (11, 11 in the file)'},
+        )
+        name_hash = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Name hash (bStringHash: h = -1, h = h x 33 + byte): "ForwardStartingPosition" '
+                '(0x8e55c895) and "BackwardStartingPosition" (0x8f90f7bf) indexes 0..7, the grid of the race direction '
+                '(0x422580: car i starts at the marker of index i; with fewer markers than cars every car is put on '
+                'the route instead, 100 + 17 x (i / 2) m along it, 3 m to the left or right); the timing lines '
+                '(0x434640: a line is its route distance, the marker projected on the race route; a missing one is '
+                'put at a share of the lap: start 5 %, splits start + 33 % and + 66 %): "ForwardStartLine" '
+                '(0x6a56b90a), "BackwardStartLine" (0xeec70374), "SplitTimeBoundary1" (0xe5fae1cf), '
+                '"SplitTimeBoundary2" (0xe5fae1d0), the sprints\' "ForwardFinishLine" (0xc96cd7fd) and '
+                '"BackwardFinishLine" (0xdbe66fa7)'
+            },
+        )
+        index = (
+            IntegerBlock(length=4),
+            {'description': "Index of the marker of its name: a starting position's grid place; 1 on finish lines"},
+        )
+        position = (
+            Point3D(child=DecimalBlock(length=4)),
+            {'description': 'Position, world coordinates (z up; the game puts a starting car on the ground under it)'},
+        )
+        unk = (DecimalBlock(length=4), {'description': '0 in every file', 'is_unknown': True})
+        heading = (
+            IntegerAngleBlock(full_turn=0x10000, length=2),
+            {
+                'description': "Heading, 0x10000 a full turn counter-clockwise from +x (0x564db0): a starting car's; "
+                "a line's is its car's heading - 90 degrees"
+            },
+        )
+        leftovers = (BytesBlock(length=14), {'description': 'Leftover bytes of the tool that wrote it, not read'})
+
+
+class NfsuPositionMarkers(ChunkBlock):
+    block_description = (
+        'Named positions of a race (NFSU races, NFSU2 TrackPosMarkers*.bin, the NFSMW location): its start grids and '
+        'timing lines (Speed1.exe 0x441ed0)'
+    )
+
+    CHUNK_ID = 0x00034146
+    ALIGNMENT = 0x10
+
+    class Fields(ChunkBlock.Fields):
+        markers = (records_to_chunk_end(NfsuPositionMarker(), 48), {'description': 'Markers'})
+
+    def matches_chunk(self, ctx) -> bool:
+        start = ctx.buffer.tell() + 8
+        return (peek_chunk_length(ctx) - (-start % 0x10)) % 48 == 0
+
+
+class NfsuTopologyTreeNodes(Nfs6Ps2TopologyTreeNodes):
+    block_description = (
+        "NFSU nodes of the quad tree over the race's ground (Speed1.exe 0x441380, 0x441530: node 0 the root over "
+        '-16384..16384 m in x and y, 10 levels down to 32 m squares)'
+    )
+
+    def matches_chunk(self, ctx) -> bool:
+        start = ctx.buffer.tell() + 8
+        return (peek_chunk_length(ctx) - (-start % 0x10)) % 8 == 0
+
+
+class NfsuTopologyTreeSquare(DeclarativeCompoundBlock):
+    block_description = "A 32 m square of the race's ground, a leaf of the quad tree: the polygons over it"
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        centre = (
+            Point2D(child=DecimalBlock(length=4)),
+            {'description': "The square's centre (its corner + 16 m). Square 0 is a dummy at (999999, 999999)"},
+        )
+        first_index = (
+            IntegerBlock(length=4),
+            {'description': 'First of its entries in the polygon indexes chunk 0x34133 (0x441660)'},
+        )
+        num_indexes = (IntegerBlock(length=4), {'description': 'Amount of its polygon indexes'})
+
+
+class NfsuTopologyTreeSquares(ChunkBlock):
+    block_description = "NFSU squares of the quad tree over the race's ground (Speed1.exe 0x441380)"
+
+    CHUNK_ID = 0x00034131
+    ALIGNMENT = 0x10
+
+    class Fields(ChunkBlock.Fields):
+        squares = (records_to_chunk_end(NfsuTopologyTreeSquare(), 16), {'description': 'Squares'})
+
+    def matches_chunk(self, ctx) -> bool:
+        start = ctx.buffer.tell() + 8
+        payload = peek_chunk_payload(ctx, 16 + (-start % 0x10))[-start % 0x10 :]
+        return (
+            (peek_chunk_length(ctx) - (-start % 0x10)) % 16 == 0
+            and len(payload) == 16
+            and struct.unpack_from('<f', payload)[0] == 999999
+        )
+
+
+class NfsuTopologyTreePolygon(DeclarativeCompoundBlock):
+    block_description = (
+        'A polygon of the ground or of a wall for the physics (TrackPolygon, 32 bytes, laid out as NFS Hot Pursuit 2 '
+        "PS2's `Nfs6Ps2TopologyTreePolygon`; Speed1.exe 0x441660 tests its box, the height query 0x440a40 its plane). "
+        'Vertex i = (x[i], y[i], z_base + z[i]), the height times 4 with `heights_x4`'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        visited = (
+            IntegerBlock(length=1),
+            {'description': 'Written by the game while gathering the polygons of several squares once, 0 in the files'},
+        )
+        bbox_select = (
+            IntegerBlock(length=1),
+            {
+                'description': 'Vertex indexes of the bounding box: bits 0-1 the vertex of the smallest x, 2-3 smallest '
+                'y, 4-5 largest x, 6-7 largest y (0x441660)'
+            },
+        )
+        terrain = (
+            IntegerBlock(length=1),
+            {'description': "Terrain type: index of the game's terrain types (not named)"},
+        )
+        flags = (
+            BitFlagsBlock(
+                length=1,
+                flag_names=[(0, 'not_last_ground'), (1, 'wall'), (2, 'heights_x4'), (3, 'ceiling'), (4, 'quad')],
+            ),
+            {
+                'description': "As NFS Hot Pursuit 2 PS2's: wall (a quad standing over every height), heights_x4, "
+                'ceiling (a tunnel or bridge deck over the ground), quad (4 vertices, else 3)'
+            },
+        )
+        z_base = (IntegerBlock(length=2, is_signed=True), {'description': 'Height base, m'})
+        slot = (
+            IntegerBlock(length=2, is_signed=True),
+            {'description': 'Written by the game: its TrackPolygon slot, -1 none (set to -1 by the loader 0x441380)'},
+        )
+        x = (
+            ArrayBlock(child=FixedPointBlock(length=2, fraction_bits=3, is_signed=True), length=4),
+            {'description': 'X of the vertices, m (stored in 1/8 m)'},
+        )
+        y = (
+            ArrayBlock(child=FixedPointBlock(length=2, fraction_bits=3, is_signed=True), length=4),
+            {'description': 'Y of the vertices, m (stored in 1/8 m)'},
+        )
+        z = (
+            ArrayBlock(child=FixedPointBlock(length=2, fraction_bits=8, is_signed=True), length=4),
+            {'description': 'Heights of the vertices above z_base, m (stored in 1/256 m)'},
+        )
+
+
+class NfsuTopologyTreePolygons(ChunkBlock):
+    block_description = (
+        "NFSU polygons of the race's ground and walls for the physics (Speed1.exe 0x441380). A race's polygons cover "
+        'the ground around its own streets only: its cars drive nowhere else'
+    )
+
+    CHUNK_ID = 0x00034132
+
+    class Fields(ChunkBlock.Fields):
+        polygons = (records_to_chunk_end(NfsuTopologyTreePolygon(), 32), {'description': 'Polygons'})
+
+    def matches_chunk(self, ctx) -> bool:
+        return peek_chunk_length(ctx) % 32 == 0
+
+
+class NfsuTopologyTreeIndexes(Nfs6Ps2TopologyTreeIndexes):
+    block_description = "NFSU polygon indexes of the squares of the race's ground (Speed1.exe 0x441660)"
+
+
+class NfsuTrackInfo(DeclarativeCompoundBlock):
+    block_description = 'NFSU settings of a race (0xfc bytes, used in place; Speed1.exe 0x441fe0 finds one by number)'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        name = (UTF8Block(length=32), {'description': 'Name, e.g. "CT1 - Market St."'})
+        folder = (
+            UTF8Block(length=76),
+            {'description': 'Folder, e.g. "Location1\\Track_1001" (the race bundle is TRACKS\\TRACKB<number>.lzc)'},
+        )
+        number = (
+            IntegerBlock(length=2),
+            {
+                'description': 'Race number: 10xx circuits, 11xx sprints, 12xx drag, 13xx drift races, 1099 the test '
+                'track'
+            },
+        )
+        rest = (BytesBlock(length=0xFC - 0x6E), {'description': 'The rest of the settings, not decoded'})
+
+
+class NfsuTrackInfos(ChunkBlock):
+    block_description = "NFSU races' settings (GLOBAL/GLOBALB, Speed1.exe 0x442040)"
+
+    CHUNK_ID = 0x00034201
+
+    class Fields(ChunkBlock.Fields):
+        tracks = (records_to_chunk_end(NfsuTrackInfo(), 0xFC), {'description': 'Races'})
+
+    def matches_chunk(self, ctx) -> bool:
+        # NFSU2's and NFSMW's records are of other sizes
+        payload = peek_chunk_payload(ctx, 0x30)
+        return peek_chunk_length(ctx) % 0xFC == 0 and payload[0x20:0x28] == b'Location'
+
+
 NFSU_BUNDLE_CHUNK_BLOCKS = [
     ZeroChunk(),
     NfsuSolidPack(),
@@ -1744,6 +2047,12 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     Nfsu2StreamingSections(),
     NfsuTrackPath(),
     NfsuRoads(),
+    NfsuPositionMarkers(),
+    NfsuTopologyTreeNodes(),
+    NfsuTopologyTreeSquares(),
+    NfsuTopologyTreePolygons(),
+    NfsuTopologyTreeIndexes(),
+    NfsuTrackInfos(),
     Nfsu2Roads(),
     NfsmwRoadNetwork(),
     NfsuLightMaterial(),
@@ -1824,6 +2133,70 @@ class NfsuTrackBundle(BlackBoxWorldSpatialEditable, NfsuChunkBundle):
             # the fields of a placed object of the stream file, for the GUI's section of a selected one
             'world_object_schema': self.world_instance_block.schema,
         }
+
+    # an NFSU race's route (`resources/blackbox/maps/nfsu_race.py`); the NFSU2 and NFSMW locations keep none
+
+    def world_route(self, read_data):
+        from resources.blackbox.maps.nfsu_race import has_route, nfsu_route
+
+        return nfsu_route(read_data) if self.world_game == 'nfsu' and has_route(read_data) else None
+
+    def world_route_values(self, read_data, points, closed, start=None):
+        from resources.blackbox.maps.nfsu_race import nfsu_route_values, race_height
+
+        return nfsu_route_values(read_data, points, closed, start, race_height(read_data))
+
+    def world_route_heights(self, read_data, points):
+        from resources.blackbox.maps.nfsu_race import route_heights
+
+        return route_heights(read_data, points)
+
+    def world_route_distances(self, read_data, points, closed):
+        from resources.blackbox.maps.nfsu_race import route_distances
+
+        return route_distances(points, closed)[0]
+
+    def track_slots(self, read_data, resource_id: str):
+        from library.linked_files import linked_file
+        from library.utils.id import id_to_path
+        from resources.blackbox.maps.nfsu_race import race_slots
+
+        if self.world_route(read_data) is None:
+            return []
+        return race_slots(
+            read_data, id_to_path(resource_id), linked_file('nfsu_world_global_textures').path(resource_id)
+        )
+
+    def save_track(self, read_data, resource_id: str, race: int):
+        """The race as `race` (`race_slots`): its bundle TRACKB<race>.lzc written with this one's compression, the
+        race's lists made `race`'s, and this race's textures TEX<race>TRACK.BIN"""
+        import os
+        from library import require_file
+        from library.linked_files import linked_file
+        from library.utils.id import id_to_path
+        from resources.blackbox.maps.nfsu_race import save_race
+
+        slot = next((s for s in self.track_slots(read_data, resource_id) if s['race'] == race), None)
+        if slot is None:
+            raise ValueError(f'The race cannot be saved as race {race}: not a race of its kind in the city')
+        if slot['current'] or os.path.abspath(slot['path']) == os.path.abspath(id_to_path(resource_id)):
+            raise ValueError('This is the opened race: save it with Save')
+        _, root_block, root_data = require_file(id_to_path(resource_id))
+        if root_data is read_data:
+            # an uncompressed bundle
+            return save_race(_Uncompressed(root_block), {'data': read_data}, read_data, race, slot['path'], None)
+        textures = linked_file('nfsu_world_race_textures').path(resource_id)
+        return save_race(root_block, root_data, read_data, race, slot['path'], textures)
+
+
+class _Uncompressed:
+    """The block of an uncompressed race bundle as `save_race` writes a compressed one's"""
+
+    def __init__(self, block):
+        self.block = block
+
+    def pack(self, data):
+        return self.block.pack(data['data'])
 
 
 class Nfsu2LocationBundle(NfsuTrackBundle):

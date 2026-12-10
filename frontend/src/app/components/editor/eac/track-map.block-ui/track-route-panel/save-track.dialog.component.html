@@ -1,0 +1,32 @@
+<h1 mat-dialog-title>Save as race</h1>
+<div mat-dialog-content>
+  @if (slots.length) {
+    <p class="hint">
+      The edited race replaces a {{ data.closed ? 'circuit' : 'sprint' }} of the game: its TRACKB file is written with
+      this race's route, grid and timing lines, ground, roads and barriers, and this race's textures as its
+      TEX&lt;race&gt;TRACK.BIN. The race keeps its name and settings (GLOBALB). Back up the game's files first.
+    </p>
+    <div class="slots">
+      @for (slot of slots; track slot.race) {
+        <label class="slot" [class.selected]="selected === slot">
+          <input type="radio" name="track_slot" [checked]="selected === slot" (change)="pick(slot)" />
+          <span class="race">{{ slot.race }}</span>
+          <span class="name">{{ slot.name }}</span>
+          <span class="file">{{ fileName(slot.path) }}{{ slot.exists ? '' : ' (new)' }}</span>
+        </label>
+      }
+    </div>
+    @if (selected?.exists && confirmed) {
+      <p class="warning">Overwrite {{ selected!.path }} and its textures? Click Save again.</p>
+    }
+  } @else {
+    <p>
+      No race to save as: a city circuit (a loop) is saved as a circuit 10xx, a sprint as a sprint 11xx; the drag and
+      drift races and the test track have tracks of their own.
+    </p>
+  }
+</div>
+<div mat-dialog-actions>
+  <button mat-button (click)="dialogRef.close()">Cancel</button>
+  <button mat-button [disabled]="!selected" (click)="save()">{{ confirmed ? 'Overwrite' : 'Save' }}</button>
+</div>

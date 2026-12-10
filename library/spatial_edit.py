@@ -43,6 +43,9 @@ from library.utils.id import join_id
 #     'see_through': True,            # (optional) points inside a model (its dummies, `DummySpatialEditable`): markers
 #                                     # show through it, picks ignore it, every handle is shown whatever meshes are
 #                                     # hidden
+#     'route': True,                  # (optional) the handles are the points of a route (a race route of a world):
+#                                     # the GUI adds, inserts and deletes them and changes the route
+#                                     # (`SpatialEditable.spatial_action`)
 # }
 SpatialEditKind = Dict[str, Any]
 
@@ -121,6 +124,14 @@ class SpatialEditable:
         resource of the file declaring the kind too (an NFS6 car.o's dummies are the bones of the car's skeleton.o).
         Its handles have no `data_path` of this block"""
         return resource_id
+
+    def spatial_action(
+        self, read_data, kind: str, action: str, args: Dict[str, Any]
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """An edit of a kind's handles other than a move (a `route` kind's: a point added, inserted or deleted, the
+        route closed or reversed): (new values as `spatial_move` returns them, without changing `read_data`; what the GUI
+        gets back, e.g. the ids of the handles to select)"""
+        raise NotImplementedError(f'No action {action} of {kind}')
 
 
 class DummySpatialEditable(SpatialEditable):
@@ -677,6 +688,17 @@ def apply_spatial_moves(
         changes.apply(block.spatial_move(read_data, kind, move['id'], move['position'], move.get('rotation')))
     handles = [block.spatial_handle(read_data, kind, move['id']) for move in moves]
     return changes.list(), handles
+
+
+def apply_spatial_action(
+    resource_id: str, block: SpatialEditable, read_data, kind: str, action: str, args: Dict[str, Any]
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Applies an action of a kind (`SpatialEditable.spatial_action`) to `read_data` as one change: its 'set' changes
+    (old values included, for undo) and the result of the action"""
+    changes = _ValueChanges(resource_id, read_data)
+    values, result = block.spatial_action(read_data, kind, action, args)
+    changes.apply(values)
+    return changes.list(), result
 
 
 def apply_mesh_normals(

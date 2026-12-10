@@ -231,7 +231,15 @@ viewer adapter for a new format), the game skills for what each export writes.
   dragged with `previewMove`. A kind may edit another resource, of another file too
   (`SpatialEditable.spatial_edit_resource`: a track's road or props in its COL file): saving writes every file with
   changes (`ChangesService.unsaved_files`, such files kept in the file cache meanwhile), and the viewer reloads the
-  chunks on any change (`chunkExport`: their fingerprints cover the linked data they are made of). G / R / F / A / Esc (Alt+A) = move / rotate / frame / all /
+  chunks on any change (`chunkExport`: their fingerprints cover the linked data they are made of). A kind with `route`
+  (a world's race route, NFSU's) is edited as a route: a double-click on the ground adds a point after the selected
+  one (the one the double-click's first click unselected), else where it lengthens the route least
+  (`routeInsertAfter`), snapped to the nearest road within 12 m (`nearestRoadPoint`, switch in the panel); Delete / X
+  deletes the selected points (`spatialAction`); every change loads all its handles again (numbered along the
+  route); the sidebar's "Route" section (`TrackRoutePanelComponent`, `track-route-panel/`, the adapter's `route`
+  hook: `TrackRouteInfo`) shows its points and length, the loop switch, Reverse, Start here, Delete, the points off
+  the race's ground and "Save as race…" (`SaveTrackDialogComponent`: the block's `trackSlots`, `saveTrack`; an
+  existing race's file overwritten after a second click). G / R / F / A / Esc (Alt+A) = move / rotate / frame / all /
   deselect; F without a selection flies to the area, N toggles the sidebar, Home goes to the start. Camera:
   while something is selected, `SelectionOrbit` as in Blender (right drag, middle drag, Alt + left drag or a two
   finger touchpad swipe turns around the selection from where the camera is; the mouse wheel or a pinch for the

@@ -10,7 +10,7 @@ from typing import Dict, Any, List, Optional
 from library import require_resource
 from library.changes_service import ChangesService
 from library.lazy import LazyDict, load_all
-from library.spatial_edit import apply_mesh_normals, apply_spatial_moves
+from library.spatial_edit import apply_mesh_normals, apply_spatial_action, apply_spatial_moves
 from library.read_blocks.optional import OptionalBlock, TrailingOptionalBlock
 from library.utils import path_join
 from library.utils.file_utils import remove_file_or_directory
@@ -152,6 +152,41 @@ class ResourceAPI:
         )
         self._append_bundle(changes)
         return self.render_data({'handles': handles, 'changed': bool(changes)})
+
+    def spatial_action(self, resource_id: str, kind: str, action: str, args: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        An edit of a spatial edit kind's handles other than a move (`SpatialEditable.spatial_action`: a route's point
+        added, inserted or deleted, the route closed or reversed), one undoable change.
+
+        Returns:
+            {'changed': whether any value changed, ...: what the action tells, e.g. 'ids' of the handles to select}
+        """
+        resource_id, res_block, read_data = self._spatial_edit_resource(resource_id, kind)
+        changes, result = apply_spatial_action(resource_id, res_block, read_data, kind, action, args or {})
+        print(f'✏️ {kind} {action}: {len(changes)} values')
+        self._append_bundle(changes)
+        return self.render_data({**result, 'changed': bool(changes)})
+
+    def track_slots(self, resource_id: str) -> List[Dict[str, Any]]:
+        """
+        The races a world's edited race can be saved as (the block's `track_slots`: an NFSU race bundle's races of the
+        same kind and city).
+
+        Returns:
+            [{'race', 'name', 'kind', 'path', 'exists', 'current'}]
+        """
+        (_, res_block, read_data), _ = require_resource(resource_id)
+        return self.render_data(res_block.track_slots(read_data, resource_id))
+
+    def save_track(self, resource_id: str, race: int) -> Dict[str, Any]:
+        """
+        Writes the world's race, as edited, as the race `race` (the block's `save_track`), besides the opened file.
+
+        Returns:
+            {'files': the files written}
+        """
+        (_, res_block, read_data), _ = require_resource(resource_id)
+        return self.render_data({'files': res_block.save_track(read_data, resource_id, int(race))})
 
     @staticmethod
     def _spatial_edit_resource(resource_id: str, kind: str):

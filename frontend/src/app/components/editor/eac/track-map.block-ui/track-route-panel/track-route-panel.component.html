@@ -1,0 +1,68 @@
+@if (info; as route) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Route{{ route.race ? ' of race ' + route.race : '' }}</span>
+    </summary>
+    <div class="properties">
+      <div class="row">
+        <span class="key" matTooltip="The route's points: the game makes a spline through them">Points</span>
+        <span class="text">{{ route.points.length }}, {{ lengthText }}</span>
+      </div>
+      <label
+        class="row check"
+        matTooltip="A loop is a circuit's route (raced in laps), an open route a sprint's: it can only be saved as a race of its kind">
+        <input
+          type="checkbox"
+          [checked]="route.closed"
+          [disabled]="disabled || busy"
+          (change)="setClosed($any($event.target).checked)" />
+        <span>Loop (circuit)</span>
+      </label>
+      <label class="row check" matTooltip="A point added with a double-click goes to the nearest road within 12 m">
+        <input type="checkbox" [checked]="snap" (change)="snapChange.emit($any($event.target).checked)" />
+        <span>Snap new points to the roads</span>
+      </label>
+    </div>
+    <div class="buttons">
+      <button
+        (click)="reverse()"
+        [disabled]="disabled || busy"
+        matTooltip="Drive the route the other way (a loop keeps its first point)">
+        <mat-icon>swap_horiz</mat-icon>Reverse
+      </button>
+      <button
+        (click)="startAtSelected()"
+        [disabled]="disabled || busy || selectedIds.length !== 1"
+        matTooltip="Put the start line at the selected point: the grids and timing lines move with it">
+        <mat-icon>flag</mat-icon>Start here
+      </button>
+      <button
+        (click)="deleteSelected()"
+        [disabled]="disabled || busy || !selectedIds.length"
+        matTooltip="Delete the selected points (Delete)">
+        <mat-icon>delete</mat-icon>Delete
+      </button>
+    </div>
+    @if (route.offGround.length) {
+      <div class="warning">
+        {{ route.offGround.length }} point{{ route.offGround.length > 1 ? 's' : '' }} off the race's ground (red
+        crosses): no car of this race gets there. The game's own routes cut between streets at shortcuts too: what
+        matters is that the cars can drive along the route.
+      </div>
+    }
+    <div class="hint">
+      Double-click the ground to add a point after the selected one (none selected: where it lengthens the route least).
+      The race keeps this race's ground, roads and barriers: a route leaving them has no ground for the cars and no AI
+      roads there (see "Race's ground" and "Roads" in Scene).
+    </div>
+    <div class="buttons">
+      <button
+        class="primary"
+        (click)="saveAsRace()"
+        [disabled]="busy"
+        matTooltip="Write this race, as edited, as another race of the same kind (its TRACKB file); Save writes the opened race">
+        <mat-icon>save_as</mat-icon>Save as race…
+      </button>
+    </div>
+  </details>
+}

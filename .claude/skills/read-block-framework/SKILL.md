@@ -284,7 +284,12 @@ registry.
   `ResourceAPI.spatial_move` takes the moves of all selected handles and applies them as one undoable bundle
   (`apply_spatial_moves`: each move on the data the earlier ones left, a value changed twice is one change) and returns
   the handles read back; the GUI snaps to them and shows the difference. A block implements single moves only.
-  Example: `TriMap` (props, terrain vertices, road points).
+  Example: `TriMap` (props, terrain vertices, road points). An edit other than a move (a `route` kind's point added,
+  inserted, deleted, the route closed or reversed) is `SpatialEditable.spatial_action(data, kind, action, args)`:
+  (values as a move's, what the GUI gets back: the `ids` to select), applied by `apply_spatial_action` as one change
+  (endpoint `spatial_action`; a list of another length is one 'set' value). A world's race saved as another race of the
+  game: the block's `track_slots` / `save_track` (endpoints of the same names; NFSU's race bundle, skill
+  `blackbox-formats`).
 - A model (vertices and polygons) mixes in `MeshSpatialEditable` instead, listed before the block class (its `schema`
   adds `mesh_spatial_edit_kinds` as `spatial_edit`): kinds `vertex` (moved, several turned around their centre) and `polygon` (`polygons_of: 'vertex'`: its
   handles carry `corners` in the drawn side's counter-clockwise order, `vertices` = the vertex handle ids,

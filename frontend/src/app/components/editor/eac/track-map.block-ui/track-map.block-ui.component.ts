@@ -67,10 +67,13 @@ import {
   TrackAreaShapes,
   TrackHandleProperties,
   TrackOverlay,
+  TrackRoad,
   TrackLayout,
   TrackMapAdapter,
+  TrackRouteInfo,
   TrackSplinePoint,
 } from './track-map-adapters';
+import { TrackRoutePanelComponent } from './track-route-panel/track-route-panel.component';
 import {
   raceObjectScenes,
   TrackEntity,
@@ -127,6 +130,11 @@ const MODE_KEYS = ['1', '2', '3', '4', '5'];
 // a left press in the view mode moving this far (px) turns the camera, a shorter one is a click picking the area
 const LOOK_DRAG_THRESHOLD = 4;
 
+// a route point added by a double-click goes to the nearest road within this distance (m)
+const ROUTE_SNAP_DISTANCE = 12;
+// the selection a double-click's first click cleared, taken back within this time (ms)
+const DOUBLE_CLICK_TIME = 600;
+
 // the sidebar's sections of the area follow it after this pause (ms): stepping or dragging along the track stays fluid
 const AREA_PANELS_DELAY = 150;
 
@@ -159,6 +167,56 @@ interface DataPanel {
 // Game coordinates (Y up) -> viewer coordinates (Z up)
 function toViewer(p: Point3): Point3 {
   return { x: p.x, y: p.z, z: p.y };
+}
+
+// The nearest point (game coordinates, Y up) of the roads to a point of the ground (viewer x, y) within `reach`, null
+// for none
+export function nearestRoadPoint(roads: TrackRoad[], x: number, y: number, reach: number): Point3 | null {
+  let best: Point3 | null = null;
+  let bestDistance = reach * reach;
+  for (const road of roads) {
+    const points = road.closed && road.points.length > 2 ? [...road.points, road.points[0]] : road.points;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const squared = dx * dx + dz * dz;
+      const t = squared > 0 ? Math.min(Math.max(((x - a.x) * dx + (y - a.z) * dz) / squared, 0), 1) : 0;
+      const p = { x: a.x + dx * t, y: a.y + (b.y - a.y) * t, z: a.z + dz * t };
+      const distance = (p.x - x) ** 2 + (p.z - y) ** 2;
+      if (distance < bestDistance) {
+        best = p;
+        bestDistance = distance;
+      }
+    }
+  }
+  return best;
+}
+
+// Where a new point (viewer x, y) goes into a route when no point is selected: after the point (an index, -1 before the
+// first one) where it lengthens the route least; at the end of an empty route
+export function routeInsertAfter(route: TrackRouteInfo | null, x: number, y: number): number | null {
+  const points = route?.points || [];
+  if (points.length < 2) {
+    return null;
+  }
+  const distance = (a: Point3, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+  const p = { x, z: y };
+  const segments = route!.closed ? points.length : points.length - 1;
+  let best = { after: points.length - 1, added: distance(points[points.length - 1], p) };
+  if (!route!.closed && distance(points[0], p) < best.added) {
+    best = { after: -1, added: distance(points[0], p) };
+  }
+  for (let i = 0; i < segments; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    const added = distance(a, p) + distance(b, p) - Math.hypot(a.x - b.x, a.z - b.z);
+    if (added < best.added) {
+      best = { after: i, added };
+    }
+  }
+  return best.after;
 }
 
 // The files of a chunk the partial export wrote (its OBJ, extra JSON, or other files: an NFSMW world's section), null
@@ -205,6 +263,7 @@ function chunkFilesOf(chunk: { fingerprint: string; files: string[] } | undefine
     NgComponentOutlet,
     LinkedFilesComponent,
     BlockActionsComponent,
+    TrackRoutePanelComponent,
   ],
   host: { class: 'full-screen-editor' },
 })
@@ -293,6 +352,14 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   skySphere!: TrackEntity;
   // the road point of the area
   selectionSphere!: TrackEntity;
+
+  // The race route of an edit kind with `route` (the adapter's `route`), whether a point added by a double-click is
+  // snapped to the roads, the selection before the last change (a double-click's first click clears it) and the route
+  // points to select once their handles are loaded again
+  routeInfo: TrackRouteInfo | null = null;
+  snapToRoads = true;
+  private previousSelection: { ids: string[]; at: number } = { ids: [], at: 0 };
+  private pendingRouteSelection: string[] | null = null;
 
   // Spatial edits (library/spatial_edit.py): the kinds the block declares, the active one (null = view only)
   spatialKinds: SpatialEditKind[] = [];
@@ -571,6 +638,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       (length, p, i, all) => (i ? length + Pnt3.dist(p, all[i - 1]) : 0),
       0,
     );
+    this.routeInfo = this.adapter?.route ? this.adapter.route(layout) : null;
     this.cdr.markForCheck();
   }
 
@@ -1059,6 +1127,87 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.ngZone.run(() => this.selectArea(nearest, false));
   }
 
+  // the race route of an edit kind with `route`
+
+  // Adds a route point where the ground is double-clicked (snapped to the nearest road within `ROUTE_SNAP_DISTANCE`
+  // while `snapToRoads`): after the selected point (or the one a double-click's first click unselected), else where
+  // it lengthens the route least; then selects it
+  private async addRoutePoint(clientX: number, clientY: number) {
+    const kind = this.editKind$.value;
+    const hit = this.terrainHit(clientX, clientY);
+    if (!kind?.route || !hit || !this.resourceId || this.disabled) {
+      return;
+    }
+    // viewer coordinates are the world's (export space)
+    let position = [hit.x, hit.y, hit.z];
+    if (this.snapToRoads) {
+      const snapped = nearestRoadPoint(this.layout?.roads || [], hit.x, hit.y, ROUTE_SNAP_DISTANCE);
+      if (snapped) {
+        position = [snapped.x, snapped.z, snapped.y];
+      }
+    }
+    let selected = this.selection.map(h => h.id);
+    if (!selected.length && performance.now() - this.previousSelection.at < DOUBLE_CLICK_TIME) {
+      selected = this.previousSelection.ids;
+    }
+    const after = selected.length === 1 ? +selected[0] : routeInsertAfter(this.routeInfo, position[0], position[1]);
+    const result = await this.mainService.api.spatialAction(this.resourceId, kind.kind, 'insert', {
+      after,
+      position,
+    });
+    this.selectRoutePoints(result.ids || []);
+  }
+
+  private async deleteRoutePoints(ids: string[]) {
+    const kind = this.editKind$.value;
+    if (!kind?.route || !ids.length || !this.resourceId || this.disabled) {
+      return;
+    }
+    try {
+      await this.mainService.api.spatialAction(this.resourceId, kind.kind, 'delete', { ids });
+      this.spatialEdit?.select([]);
+    } catch (err: any) {
+      console.warn('Could not delete the route points', err);
+    }
+  }
+
+  // Selects route points once their handles are loaded again (after the change an action made)
+  selectRoutePoints(ids: string[]) {
+    this.pendingRouteSelection = ids.length ? ids : null;
+    this.applyPendingRouteSelection();
+  }
+
+  private applyPendingRouteSelection() {
+    const ids = this.pendingRouteSelection;
+    if (!ids || !this.spatialEdit || !this.editKind$.value?.route) {
+      return;
+    }
+    this.spatialEdit.selectById(...ids);
+    if (ids.every(id => this.spatialEdit!.selection$.value.some(h => h.id === id))) {
+      this.pendingRouteSelection = null;
+    }
+  }
+
+  get routeSelectedIds(): string[] {
+    return this.editKind$.value?.route ? this.selection.map(h => h.id) : [];
+  }
+
+  // The point of the terrain under a point of the canvas (viewer coordinates), null for none
+  private terrainHit(clientX: number, clientY: number): Vector3 | null {
+    const map = this.map;
+    const camera = (this.renderer?.camera as any)?.nativeCamera as Camera | undefined;
+    if (!map || !camera) {
+      return null;
+    }
+    const rect = this.previewCanvas.nativeElement.getBoundingClientRect();
+    const raycaster = new Raycaster();
+    raycaster.setFromCamera(
+      new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1),
+      camera,
+    );
+    return raycaster.intersectObjects(map.terrainObjects(), true)[0]?.point || null;
+  }
+
   // the area's handles listed in the sidebar (TNFS: the chunk's props)
 
   isHandleSelected(id: string): boolean {
@@ -1252,9 +1401,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     // nodes are moved in place: a chunk is placed at its node when it loads
     this.chunkNodes.forEach((node, i) => (node.position = positions[i]));
     // the selected handles hold what the last move stored, which an undo right after it changes back without changing
-    // the chunks loaded since
+    // the chunks loaded since; a route's points are numbered along it: all of them again
     for (const handle of this.spatialEdit?.selection$.value || []) {
       this.staleHandleChunks.add(handle.chunk);
+    }
+    if (this.editKind$.value?.route) {
+      this.handlesByChunk.forEach((_, chunk) => this.staleHandleChunks.add(chunk));
     }
     this.scheduleHandleSync();
     // chunks the export could not write before may be written now
@@ -1455,8 +1607,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       const view = ['Click: pick the area', 'Drag: look around', 'WASD: fly', `[ ]: ${this.areaNoun.toLowerCase()}`];
       return this.spatialKinds.length ? [...view, 'Tab: edit'] : view;
     }
+    const route = this.editKind$.value?.route ? ['Double-click: add a point'] : [];
     if (!this.selection.length) {
-      return [`Click: select a ${this.selectNoun}`, 'Drag: box (Shift adds, Ctrl removes)', 'A: all', fly];
+      return [`Click: select a ${this.selectNoun}`, ...route, 'Drag: box (Shift adds, Ctrl removes)', 'A: all', fly];
+    }
+    if (route.length) {
+      return ['G: move', ...route, 'Delete: remove', 'F: frame', 'Esc: deselect', 'Right drag: orbit'];
     }
     return ['G: move', 'R: rotate', 'M: to centre', 'F: frame', 'Esc: deselect', 'Right drag: orbit', 'Wheel: zoom'];
   }
@@ -1503,7 +1659,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     // a handle with levels of detail is shown while one of them is
     const lod = this.lod$.value;
     this.spatialEdit.setHandles([...this.handlesByChunk.values()].flat().filter(h => !h.lods || h.lods.includes(lod)));
-    this.ngZone.run(() => this.applyPendingSelection());
+    this.ngZone.run(() => {
+      this.applyPendingSelection();
+      this.applyPendingRouteSelection();
+    });
   }
 
   private setupSpatialEdit() {
@@ -1524,6 +1683,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       .subscribe(() => this.scheduleHandleSync());
     this.selectionOrbit = new SelectionOrbit(this.renderer!, canvas, () => spatialEdit.pointerCaptured$.value);
     spatialEdit.selection$.pipe(takeUntil(this.destroyed$)).subscribe(selection => {
+      if (this.selection.length) {
+        this.previousSelection = { ids: this.selection.map(h => h.id), at: performance.now() };
+      }
       this.selection = selection;
       // also after a move: the orbit turns around where the selection is now
       this.selectionOrbit!.pivot = selection.length ? spatialEdit.pivotPosition : null;
@@ -1552,6 +1714,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     const host = this.elementRef.nativeElement as HTMLElement;
     // the free camera locks the pointer on a click of its own: never, the buttons decide
     container.addEventListener('click', e => e.target === canvas && e.stopPropagation(), true);
+    // a route's point added where the ground is double-clicked
+    container.addEventListener('dblclick', e => {
+      if (e.target === canvas && this.editKind$.value?.route && e.button === 0) {
+        this.ngZone.run(() => this.addRoutePoint(e.clientX, e.clientY));
+      }
+    });
     container.addEventListener('contextmenu', e => e.target === canvas && e.preventDefault());
     host.addEventListener('pointerenter', () => (this.pointerOver = true));
     host.addEventListener('pointerleave', () => (this.pointerOver = false));
@@ -1700,6 +1868,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       edit.selectAll();
     } else if (key === 'm' && selected) {
       edit.moveSelectionToCentre();
+    } else if (kind.route && selected && (e.key === 'Delete' || e.key === 'Backspace' || key === 'x')) {
+      this.deleteRoutePoints(this.selection.map(h => h.id));
     } else if (e.key === 'Escape') {
       edit.select([]);
     } else {

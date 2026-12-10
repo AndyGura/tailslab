@@ -1,14 +1,33 @@
 """Spatial edits of an NFS Underground, NFS Underground 2 or NFS Most Wanted world (an NFSU race bundle
 TRACKS/TRACKBnnnn.lzc, `NfsuTrackBundle`; the location bundle TRACKS/L4RA.BUN, `Nfsu2LocationBundle`, or TRACKS/L2RA.BUN,
 `NfsmwLocationBundle`): the kinds `section` (a chunk of the world, `serializers/misc/blackbox_world.py`: every object of
-its sceneries, its centre in the streaming sections table, its boundary) and `object` (a placed object, a scenery
-instance of the stream file). The objects are in the stream file: their values are changed through `ResourcePath`s, one
-change with the bundle's. Export space is the world's (Z up)."""
+its sceneries, its centre in the streaming sections table, its boundary), `object` (a placed object, a scenery
+instance of the stream file) and, for a world with a race route of its own (`world_route`), `route_point` (a `route`
+kind: points moved, added, inserted, deleted, the route closed, reversed, its start set: `spatial_action`) with the race
+saved as another race of the game (`track_slots`, `save_track`). The objects are in the stream file: their values are
+changed through `ResourcePath`s, one change with the bundle's. Export space is the world's (Z up)."""
 
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from library.spatial_edit import ResourcePath, SpatialEditable, SpatialHandle, float32, stored_value
+
+
+# route points are shown this far (m) over the ground under them
+ROUTE_HANDLE_LIFT = 0.5
+
+ROUTE_SPATIAL_EDIT_KIND = {
+    'kind': 'route_point',
+    'title': 'Route',
+    'description': 'Edit the race route: move its points, double-click the ground to add one after the selected point '
+    '(snapped to the nearest road), Delete removes the selected points. The race progress, laps and timing lines follow '
+    'it; the start grids, timing lines and the route distances of the AI roads are made again with it',
+    'translate_axes': 'xy',
+    'rotate_axes': '',
+    'route': True,
+    # the points show through the buildings and the ground: a route is followed from far
+    'see_through': True,
+}
 
 
 def world_spatial_edit_kinds(no_matrix_flag: int, unmoved: str) -> List[dict]:
@@ -36,11 +55,14 @@ def world_spatial_edit_kinds(no_matrix_flag: int, unmoved: str) -> List[dict]:
     ]
 
 
-NFSU_WORLD_SPATIAL_EDIT_KINDS = world_spatial_edit_kinds(
-    0x200,
-    "The race's route, roads, markers and zones, the smackables and the boundaries of the other race bundles sharing "
-    'the stream file',
-)
+NFSU_WORLD_SPATIAL_EDIT_KINDS = [
+    *world_spatial_edit_kinds(
+        0x200,
+        "The race's route, roads, markers and zones, the smackables and the boundaries of the other race bundles "
+        'sharing the stream file',
+    ),
+    ROUTE_SPATIAL_EDIT_KIND,
+]
 NFSU2_WORLD_SPATIAL_EDIT_KINDS = world_spatial_edit_kinds(
     0x100, 'Its ground topology, lights, flares, sound triggers, smackables and the streamer barriers'
 )
@@ -128,6 +150,17 @@ def _corners(low, high) -> List[List[float]]:
     return [[(low, high)[i >> k & 1][k] for k in range(3)] for i in range(8)]
 
 
+def _inside(x: float, y: float, polygon) -> bool:
+    inside = False
+    j = len(polygon) - 1
+    for i in range(len(polygon)):
+        (xi, yi), (xj, yj) = polygon[i], polygon[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
 def _point(p: dict) -> List[float]:
     return [p['x'], p['y'], p['z']]
 
@@ -156,6 +189,35 @@ class BlackBoxWorldSpatialEditable(SpatialEditable):
         self.location_id = resource_id
         return resource_id
 
+    # the race route of a world with one (an NFSU race bundle)
+
+    def world_route(self, read_data) -> Optional[Tuple[List[List[float]], bool]]:
+        """The race route of the bundle: points [x, y] and whether it is a loop; None for a world without one"""
+        return None
+
+    def world_route_values(
+        self, read_data, points: List[List[float]], closed: bool, start: Optional[float] = None
+    ) -> Dict[Any, Any]:
+        """New values of the data for the race route `points` (`closed`: a loop; `start`: the route distance of the start
+        line, None: where it is), and of what the game derives from it"""
+        raise NotImplementedError
+
+    def world_route_heights(self, read_data, points: List[List[float]]) -> List[float]:
+        """Heights of route points (for their handles)"""
+        return [0.0] * len(points)
+
+    def world_route_distances(self, read_data, points: List[List[float]], closed: bool) -> List[float]:
+        """The route distance of each point"""
+        return [0.0] * len(points)
+
+    def track_slots(self, read_data, resource_id: str) -> List[Dict[str, Any]]:
+        """The races the bundle's race can be saved as: {'race', 'name', 'kind', 'path', 'exists', 'current'}"""
+        return []
+
+    def save_track(self, read_data, resource_id: str, race: int) -> List[str]:
+        """Writes the bundle's race, as edited, as the race `race`; the files written"""
+        raise NotImplementedError('This world keeps no race of its own')
+
     def _world(self, read_data):
         from serializers.maps import NFSU_TRACK_STREAM
         from serializers.misc.blackbox_world import WORLD_GAMES, blackbox_world
@@ -172,6 +234,9 @@ class BlackBoxWorldSpatialEditable(SpatialEditable):
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
         world = self._world(read_data)
         indices = range(len(world.chunks)) if chunks is None else [k for k in chunks if 0 <= k < len(world.chunks)]
+        if kind == 'route_point':
+            wanted = set(indices)
+            return [h for h in self._route_handles(world, read_data) if h['chunk'] in wanted]
         if kind == 'section':
             return [self._section_handle(world, k) for k in indices]
         if kind == 'object':
@@ -184,6 +249,8 @@ class BlackBoxWorldSpatialEditable(SpatialEditable):
 
     def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
         world = self._world(read_data)
+        if kind == 'route_point':
+            return self._route_handles(world, read_data)[int(handle_id)]
         if kind == 'section':
             return self._section_handle(world, int(handle_id))
         top, i = (int(x) for x in handle_id.split('/'))
@@ -231,11 +298,89 @@ class BlackBoxWorldSpatialEditable(SpatialEditable):
             },
         }
 
+    def _route(self, read_data) -> Tuple[List[List[float]], bool]:
+        route = self.world_route(read_data)
+        if route is None:
+            raise ValueError('This world keeps no race route')
+        return route
+
+    def _route_handles(self, world, read_data) -> List[SpatialHandle]:
+        """The route's points, in the chunk whose boundary holds them (else the nearest chunk's node)"""
+        points, closed = self._route(read_data)
+        heights = self.world_route_heights(read_data, points)
+        distances = self.world_route_distances(read_data, points, closed)
+        _, boundaries, _ = world.visible_sections()
+        drivable = []
+        for k in range(len(world.chunks)):
+            boundary = (
+                boundaries.get(world.boundary_number(k)) if world.is_drivable_section(world.chunks[k].number) else None
+            )
+            if boundary:
+                drivable.append((k, [(p['x'], p['y']) for p in world.boundary_points(boundary)]))
+        positions = [world.chunk_position(k) for k in range(len(world.chunks))]
+        handles = []
+        for i, (point, z, distance) in enumerate(zip(points, heights, distances)):
+            chunk = next((k for k, polygon in drivable if _inside(point[0], point[1], polygon)), None)
+            if chunk is None:
+                chunk = min(
+                    range(len(positions)),
+                    key=lambda k: (positions[k][0] - point[0]) ** 2 + (positions[k][1] - point[1]) ** 2,
+                )
+            handles.append(
+                {
+                    'id': str(i),
+                    'chunk': chunk,
+                    'position': [point[0], point[1], z + ROUTE_HANDLE_LIFT],
+                    'rotation': None,
+                    'label': f'Route point {i}' + (' (first)' if i == 0 else ''),
+                    'details': {'distance': round(distance, 1), 'closed': closed, 'points': len(points)},
+                }
+            )
+        return handles
+
+    def spatial_action(self, read_data, kind: str, action: str, args: Dict[str, Any]):
+        """The route's actions: 'insert' (`position` [x, y, ...] after the point `after`, -1: before the first one,
+        None: after the last one), 'delete' (the points `ids`), 'close' (`closed`), 'reverse', 'start' (the start line
+        at the point `id`). The result's `ids`: the points to select"""
+        if kind != 'route_point':
+            return super().spatial_action(read_data, kind, action, args)
+        points, closed = self._route(read_data)
+        points = [list(p) for p in points]
+        start = None
+        ids: List[str] = []
+        if action == 'insert':
+            after = args.get('after')
+            index = len(points) if after is None else int(after) + 1
+            points.insert(index, [float(args['position'][0]), float(args['position'][1])])
+            ids = [str(index)]
+        elif action == 'delete':
+            removed = {int(x) for x in args.get('ids', [])}
+            points = [p for i, p in enumerate(points) if i not in removed]
+            if len(points) < 2:
+                raise ValueError('A race route keeps 2 points at least')
+        elif action == 'close':
+            closed = bool(args.get('closed'))
+        elif action == 'reverse':
+            # a loop keeps its first point
+            points = [points[0], *points[:0:-1]] if closed else points[::-1]
+        elif action == 'start':
+            index = int(args['id'])
+            start = self.world_route_distances(read_data, points, closed)[index]
+            ids = [str(index)]
+        else:
+            raise ValueError(f'No route action {action}')
+        return self.world_route_values(read_data, points, closed, start), {'ids': ids}
+
     # moves
 
     def spatial_move(
         self, read_data, kind: str, handle_id: str, position: List[float], rotation: Optional[List[float]]
     ) -> Dict[Any, Any]:
+        if kind == 'route_point':
+            points, closed = self._route(read_data)
+            points = [list(p) for p in points]
+            points[int(handle_id)] = [position[0], position[1]]
+            return self.world_route_values(read_data, points, closed)
         world = self._world(read_data)
         if kind == 'section':
             return self._move_section(world, int(handle_id), position, rotation)

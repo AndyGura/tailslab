@@ -35,7 +35,7 @@ from serializers.misc.blackbox_world import (
 RACE_LOADED_SECTIONS_CHUNK = 0x00034154
 
 # the format of the files; bump when it changes
-BLACKBOX_WORLD_FORMAT_VERSION = 5
+BLACKBOX_WORLD_FORMAT_VERSION = 6
 
 
 def _game_dir(id: str) -> str:
@@ -233,8 +233,12 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
       "p<part>", `indices`, `texture` and the part's shading (`nfsu_part_shading`: as "model.json" of a prop);
     - "textures/<name hash:08x>.png": the textures of the stream file's packs, then of the game's `texture_packs`;
     - "world_objects.json" (`chunks`: per chunk [id, name] of its objects) and "world_roads.json" (`roads`: `points`
-      [x, y, z], `closed`: `world_roads`; `route`: the race route of an NFSU race bundle, `world_route`, else null),
-      written once: no edit of the world changes them"""
+      [x, y, z], `closed`: `world_roads`), written once: no edit of the world changes them;
+    - a world with a race route of its own (an NFSU race bundle's): "world_route.json" (`world_route`, written on every
+      call: `closed`, `length`, `points` [x, y, z] the route points, `spline` [x, y, z] the game's spline through them
+      every `ROUTE_SPLINE_SPACING` m, `markers` (`name`, `index`, `position`, `heading` in radians: the start grids and
+      timing lines), `off_ground` (the points off the race's ground)) and "world_ground.json" (`world_ground`, once:
+      `edges` [x0, y0, z0, x1, y1, z1], the edges of the race's ground)"""
 
     ui = MODEL_UI
 
@@ -258,8 +262,12 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         """The roads of the world, heights included"""
         return []
 
-    def world_route(self, data: dict, world: BlackBoxWorld, id: str) -> Optional[BlackBoxRoad]:
-        """The race route of the bundle, heights included (an NFSU race bundle's), None for none"""
+    def world_route(self, data: dict, world: BlackBoxWorld, id: str) -> Optional[dict]:
+        """ "world_route.json" of a world with a race route of its own (an NFSU race bundle's), None for none"""
+        return None
+
+    def world_ground(self, data: dict, world: BlackBoxWorld, id: str) -> Optional[List[List[float]]]:
+        """The edges of the ground of a world's race ([x0, y0, z0, x1, y1, z1]: where its cars drive), None for none"""
         return None
 
     def always_chunks(self, world: BlackBoxWorld, id: str) -> List[int]:
@@ -288,7 +296,8 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
     def serialize_chunks(self, data: dict, path: str, id=None, block=None, chunks: List[int] = ()) -> Dict:
         """The GUI world editor's export (serializers/common/chunk_export.py): "section_<k>.json" of the requested
         chunks when out of date (a chunk's fingerprint: its section JSON); `files`: "world_layout.json" (written on
-        every call), "world_objects.json" and "world_roads.json" (once). The meshes are asked for apart
+        every call, and "world_route.json"), "world_objects.json", "world_roads.json" and "world_ground.json" (once). The
+        meshes are asked for apart
         (`serialize_preview_asset`)"""
         with _EXPORT_LOCK:
             return self._serialize_chunks(data, path, id, chunks)
@@ -353,21 +362,35 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         roads_path = path_join(path, 'world_roads.json')
         if not os.path.isfile(roads_path):
             roads = self.world_roads(data, world, id)
-            route = self.world_route(data, world, id)
-            road_json = lambda road: {
-                'closed': road.closed,
-                'points': [[round(float(c), 2) for c in p] for p in road.points],
-            }
             self._write_json(
                 path,
                 'world_roads.json',
                 {
                     'format_version': BLACKBOX_WORLD_FORMAT_VERSION,
-                    'roads': [road_json(road) for road in roads],
-                    'route': road_json(route) if route else None,
+                    'roads': [
+                        {'closed': road.closed, 'points': [[round(float(c), 2) for c in p] for p in road.points]}
+                        for road in roads
+                    ],
                 },
             )
         files.append(roads_path)
+        route = self.world_route(data, world, id)
+        if route is not None:
+            files.append(
+                self._write_json(path, 'world_route.json', {'format_version': BLACKBOX_WORLD_FORMAT_VERSION, **route})
+            )
+            ground_path = path_join(path, 'world_ground.json')
+            if not os.path.isfile(ground_path):
+                edges = self.world_ground(data, world, id) or []
+                self._write_json(
+                    path,
+                    'world_ground.json',
+                    {
+                        'format_version': BLACKBOX_WORLD_FORMAT_VERSION,
+                        'edges': [[round(float(c), 2) for c in e] for e in edges],
+                    },
+                )
+            files.append(ground_path)
         return files
 
     def _layout_json(self, world: BlackBoxWorld, id: str) -> dict:
@@ -685,8 +708,8 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
 class NfsuWorldSerializer(BlackBoxWorldSerializer):
     """NFS Underground's world of a race bundle (`NfsuTrackBundle`, TRACKS/TRACKB<race>.lzc: the city's races list every
     section of TRACKS/STREAML1RA.BUN): `BlackBoxWorldSerializer`; the roads of "world_roads.json" are the race's (its
-    roads chunk 0x34121, with heights), its `route` the race route (`nfsu_track_paths`: path 0 of the track paths, the
-    heights of the roads; those missing from the ground of the terrain, `world_floor_heights`)"""
+    roads chunk 0x34121, with heights), "world_route.json" its race route (`nfsu_route_json`), "world_ground.json" the
+    edges of its ground (`ground_outline`)"""
 
     world_game = NFSU_WORLD
     texture_packs = NFSU_WORLD_TEXTURE_PACKS
@@ -710,12 +733,15 @@ class NfsuWorldSerializer(BlackBoxWorldSerializer):
 
         return world_floor_heights(world, nfsu_track_paths(data)[1])
 
-    def world_route(self, data: dict, world: BlackBoxWorld, id: str) -> Optional[BlackBoxRoad]:
-        from serializers.maps import nfsu_track_paths
-        from serializers.misc.blackbox_world_floor import world_floor_heights
+    def world_route(self, data: dict, world: BlackBoxWorld, id: str) -> Optional[dict]:
+        from resources.blackbox.maps.nfsu_race import nfsu_route_json
 
-        route = nfsu_track_paths(data)[0]
-        return world_floor_heights(world, [route])[0] if route else None
+        return nfsu_route_json(data)
+
+    def world_ground(self, data: dict, world: BlackBoxWorld, id: str) -> Optional[List[List[float]]]:
+        from resources.blackbox.maps.nfsu_race import ground_outline
+
+        return [[*a, *b] for a, b in ground_outline(data)]
 
 
 class Nfsu2WorldSerializer(BlackBoxWorldSerializer):

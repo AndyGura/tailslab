@@ -285,6 +285,23 @@ How to work on an item:
     `min_pixel_sizes` (Speed1.exe 0x445ec0), int16 boxes kept rounded outward by the edits, the race's roads and route
     as overlays, at night. Saved to the stream file and the race bundle (JDLZ written back)
 
+## Track editors
+
+- [ ] A world's race route edited in its world editor (an edit kind with `route`: points moved, added by a double-click
+  snapped to the roads, deleted, the route a loop or not, reversed, its start set; the "Route" panel) and saved as a
+  race of the game ("Save as race…")
+  - [x] NFSU: a city race's `TRACKS/TRACKB<nnnn>.lzc` — `./test.sh nfsu world`, mode Route. Each edit makes the race
+    again as the game's files have it (Speed1.exe, nfs-web `decomp/nfsu/port-work/race-data.md`;
+    `resources/blackbox/maps/nfsu_race.py`): path 0 and its spline distances, the zones' and the AI roads' route
+    distances (their projections on the route), the start grids, start / finish and split lines (position markers
+    0x34146), the race's drivable sections. Overlays: the route's spline, the grids and lines, points off the race's
+    ground, the race's ground. "Save as race…" writes `TRACKB<race>.lzc` (JDLZ) of a circuit (a loop) or a sprint of
+    the city and the race's `TEX<race>TRACK.BIN`; Save the opened race. One race: its own ground, roads and barriers
+    (no other race's bundle is read): a route away from its streets has no ground or AI roads there. Not run in the
+    game here
+  - [ ] NFSU2: `TRACKS/L4R<x>.BUN` with `ROUTESL4R<x>/` (Routes, Paths, TrackPosMarkers) and the race definitions
+  - [ ] NFSMW: `TRACKS/L2RA.BUN` with the races of `GLOBAL/gameplay.bin` (start, checkpoints, finish, barriers)
+
 ## Later
 
 - [ ] Export the levels of detail of a model as separate files

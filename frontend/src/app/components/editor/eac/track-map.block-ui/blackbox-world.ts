@@ -21,17 +21,32 @@ import {
   TrackMapAdapter,
   TrackOverlay,
   TrackRoad,
+  TrackRouteInfo,
   TrackSplinePoint,
 } from './track-map-adapters';
 import { BlackBoxWorldAreaComponent } from './blackbox-world-area/blackbox-world-area.component';
 import { BlackBoxWorldObjectComponent } from './blackbox-world-object/blackbox-world-object.component';
 
+// A world's race route as the serializer writes it ("world_route.json", an NFSU race bundle's): its points and the
+// game's spline through them ([x, y, z], world axes), the start grids and timing lines, the points off the race's
+// ground, the race's number
+export interface BlackBoxRouteFile {
+  race: number | null;
+  closed: boolean;
+  length: number;
+  points: number[][];
+  spline: number[][];
+  markers: { name: string; index: number; position: number[]; heading: number }[];
+  off_ground: number[];
+}
+
 // What `blackBoxLoadLayout` read besides the layout: the world's layout file, the objects of each chunk ([id, name]),
-// the race route of an NFSU race bundle (null for none)
+// the race route of a world with one (null for none) and the edges of its race's ground
 export interface BlackBoxLayoutExtra {
   world: BlackBoxWorldLayout;
   objects: [string, string][][];
-  route: TrackRoad | null;
+  route: BlackBoxRouteFile | null;
+  ground: TrackRoad[];
 }
 
 // The files written once (they do not change by an edit of the world), fetched once
@@ -50,24 +65,28 @@ function fetchOnce(path: string): Promise<any> {
 // A world point (z up) in the track viewer's game coordinates (y up)
 const yUp = (p: number[]): Point3 => ({ x: p[0], y: p[2], z: p[1] });
 
-// The layout of an NFSU / NFSU2 / NFSMW world from the serializer's files ("world_layout.json" written again after each
-// change, "world_objects.json" and "world_roads.json" once): a "road point" per chunk at its node (the minimap shows
-// them as dots), the road network as the roads, an NFSU race's route
+// The layout of an NFSU / NFSU2 / NFSMW world from the serializer's files ("world_layout.json" and "world_route.json"
+// written again after each change, "world_objects.json", "world_roads.json" and "world_ground.json" once): a "road
+// point" per chunk at its node (the minimap shows them as dots), the road network as the roads, an NFSU race's route
+// and the edges of its ground
 export async function blackBoxLoadLayout(serializedPaths: string[]): Promise<TrackLayout> {
   const find = (name: string) => serializedPaths.find(x => x.endsWith(name));
   const layoutPath = find('world_layout.json');
   if (!layoutPath) {
     return { chunkPositions: [], splinePoints: [], isClosed: false, pointsOnly: true };
   }
-  const world: BlackBoxWorldLayout = await (await fetch(layoutPath, { cache: 'no-store' })).json();
-  const [objects, roads] = await Promise.all(
-    ['world_objects.json', 'world_roads.json'].map(name => {
+  const routePath = find('world_route.json');
+  const [world, route]: [BlackBoxWorldLayout, BlackBoxRouteFile | null] = await Promise.all([
+    fetch(layoutPath, { cache: 'no-store' }).then(r => r.json()),
+    routePath ? fetch(routePath, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)) : Promise.resolve(null),
+  ]);
+  const [objects, roads, ground] = await Promise.all(
+    ['world_objects.json', 'world_roads.json', 'world_ground.json'].map(name => {
       const path = find(name);
       return path ? fetchOnce(path).catch(() => null) : Promise.resolve(null);
     }),
   );
   const positions = world.chunks.map(c => yUp(c.position));
-  const route = roads?.route as { points: number[][]; closed: boolean } | null | undefined;
   return {
     chunkPositions: positions,
     splinePoints: positions.map((position, chunk): TrackSplinePoint => ({ position, orientation: 0, chunk })),
@@ -80,7 +99,11 @@ export async function blackBoxLoadLayout(serializedPaths: string[]): Promise<Tra
     extra: {
       world,
       objects: objects?.chunks || [],
-      route: route ? { points: route.points.map(yUp), closed: route.closed } : null,
+      route,
+      ground: ((ground?.edges || []) as number[][]).map(e => ({
+        points: [yUp(e.slice(0, 3)), yUp(e.slice(3, 6))],
+        closed: false,
+      })),
     } as BlackBoxLayoutExtra,
   };
 }
@@ -183,8 +206,45 @@ const ROADS_DESCRIPTIONS: { [game: string]: string } = {
   nfsmw: 'The road network (L2RA.BUN chunk 0x3b800): the AI, the traffic and the races drive it',
 };
 
-// The roads (NFSU: of the race, NFSU2: of ROUTES<location>/RoutesAll.bin, NFSMW: of the road network), an NFSU race's
-// route and the boundaries of the sections, over the world
+// how long the lines of the route's markers are drawn (m): a timing line across the road, a grid place along its car
+const MARKER_LINE_LENGTH = 12;
+const GRID_PLACE_LENGTH = 4;
+// the size of the cross at a route point off the race's ground (m)
+const OFF_GROUND_CROSS = 3;
+
+// A segment of `length` through a point (world axes) along a heading (radians from +x, counter-clockwise), game
+// coordinates (y up)
+function headingSegment(position: number[], heading: number, length: number): TrackRoad {
+  const dx = (Math.cos(heading) * length) / 2;
+  const dy = (Math.sin(heading) * length) / 2;
+  const [x, y, z] = position;
+  return { points: [yUp([x - dx, y - dy, z]), yUp([x + dx, y + dy, z])], closed: false };
+}
+
+// The lines of the race's start grids and timing lines of one race direction: a timing line across the road (its
+// heading), a grid place along its car (a split's height is 0 as stored: drawn at the route's)
+export function blackBoxRouteMarkerLines(route: BlackBoxRouteFile, backward: boolean): TrackRoad[] {
+  const height = (p: number[]) => {
+    if (p[2] !== 0 || !route.spline.length) {
+      return p;
+    }
+    const nearest = route.spline.reduce((a, q) =>
+      (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 < (a[0] - p[0]) ** 2 + (a[1] - p[1]) ** 2 ? q : a,
+    );
+    return [p[0], p[1], nearest[2]];
+  };
+  return route.markers
+    .filter(m => m.name.startsWith(backward ? 'Backward' : 'Forward') || (!backward && m.name.startsWith('Split')))
+    .map(m =>
+      m.name.endsWith('StartingPosition')
+        ? headingSegment(m.position, m.heading, GRID_PLACE_LENGTH)
+        : headingSegment(height(m.position), m.heading, MARKER_LINE_LENGTH),
+    );
+}
+
+// The roads (NFSU: of the race, NFSU2: of ROUTES<location>/RoutesAll.bin, NFSMW: of the road network), the race's
+// route (the game's spline through its points), start grids and timing lines, its points off the race's ground, the
+// edges of the ground and the boundaries of the sections, over the world
 export function blackBoxOverlays(layout: TrackLayout | null): TrackOverlay[] {
   const extra = extraOf(layout);
   if (!extra) {
@@ -194,14 +254,58 @@ export function blackBoxOverlays(layout: TrackLayout | null): TrackOverlay[] {
     .map((_, k) => blackBoxBoundary(extra.world, k))
     .filter(points => points.length)
     .map(points => ({ points, closed: false }));
-  const route: TrackOverlay[] = extra.route
+  const route = extra.route;
+  const raceOverlays: TrackOverlay[] = route
     ? [
         {
           key: 'route',
           title: 'Race route',
-          description: "The race's route (path 0 of the track paths chunk 0x80034147), at the height of its roads",
+          description:
+            "The race's route (path 0 of the track paths chunk 0x80034147): the game's spline through its points, " +
+            'which the race progress, the laps and the timing lines follow (it may cut between streets)',
           color: 0xffee58,
-          lines: [extra.route],
+          lines: [{ points: route.spline.map(yUp), closed: false }],
+        },
+        {
+          key: 'route_markers',
+          title: 'Start grid and timing lines',
+          description:
+            'The position markers (0x34146) of the forward race: the grid places of the 8 cars, the start line, a ' +
+            "sprint's finish line, the two split lines",
+          color: 0xffffff,
+          lines: blackBoxRouteMarkerLines(route, false),
+        },
+        {
+          key: 'route_markers_backward',
+          title: 'Backward race grid and lines',
+          description: 'The position markers of the race run backward: its grid, its start and finish lines',
+          color: 0xb39ddb,
+          lines: blackBoxRouteMarkerLines(route, true),
+          hidden: true,
+        },
+        {
+          key: 'off_ground',
+          title: 'Route points off the ground',
+          description:
+            "Route points over none of the race's ground polygons (0x34132): no car of this race can get there",
+          color: 0xff5252,
+          lines: route.off_ground
+            .map(i => route.points[i])
+            .filter(p => !!p)
+            .flatMap(p => [
+              headingSegment(p, Math.PI / 4, OFF_GROUND_CROSS * 2),
+              headingSegment(p, -Math.PI / 4, OFF_GROUND_CROSS * 2),
+            ]),
+        },
+        {
+          key: 'ground',
+          title: "Race's ground",
+          description:
+            "The edges of the race's ground and walls for the physics (0x34130..0x34133): its cars drive on it only, " +
+            'the ground around its own streets',
+          color: 0x81c784,
+          lines: extra.ground,
+          hidden: true,
         },
       ]
     : [];
@@ -213,7 +317,7 @@ export function blackBoxOverlays(layout: TrackLayout | null): TrackOverlay[] {
       color: 0x4dd0e1,
       lines: layout?.roads || [],
     },
-    ...route,
+    ...raceOverlays,
     {
       key: 'boundaries',
       title: 'Section boundaries',
@@ -224,6 +328,21 @@ export function blackBoxOverlays(layout: TrackLayout | null): TrackOverlay[] {
       hidden: true,
     },
   ];
+}
+
+// The race route of the world for the track viewer's route panel (`TrackMapAdapter.route`), null without one
+export function blackBoxRouteInfo(layout: TrackLayout | null): TrackRouteInfo | null {
+  const route = extraOf(layout)?.route;
+  if (!route) {
+    return null;
+  }
+  return {
+    race: route.race,
+    points: route.points.map(yUp),
+    closed: route.closed,
+    length: route.length,
+    offGround: route.off_ground,
+  };
 }
 
 // The world of a Black Box game (`rules`: an NFS Underground race's TRACKS/TRACKB<race>.lzc, `NfsuTrackBundle`; NFS
@@ -266,6 +385,7 @@ function blackBoxWorldAdapter(
       list: (data, n, layout) => (extraOf(layout)?.objects[n] || []).map(([id, label]) => ({ id, label })),
     },
     overlays: (data, files, layout) => blackBoxOverlays(layout || null),
+    route: layout => blackBoxRouteInfo(layout),
     handleComponent: kind => (kind === 'object' ? BlackBoxWorldObjectComponent : null),
   };
 }

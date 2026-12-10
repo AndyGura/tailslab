@@ -8,7 +8,9 @@ import {
   SpatialHandle,
   SpatialMoveRequest,
   MeshNormalRequest,
+  SpatialActionResult,
   SpatialMoveResult,
+  TrackSlot,
 } from '../../components/editor/common/spatial-edit/spatial-edit.types';
 import {
   ConversionConfig,
@@ -143,6 +145,25 @@ export abstract class BaseApiDelegateService {
   // moves of several handles, one change
   public async spatialMove(id: string, kind: string, moves: SpatialMoveRequest[]): Promise<SpatialMoveResult> {
     return (await this.getImpl()).spatialMove(id, kind, moves);
+  }
+
+  // an edit of a kind's handles other than a move (a route's point added, deleted...), one change
+  public async spatialAction(
+    id: string,
+    kind: string,
+    action: string,
+    args: { [key: string]: any },
+  ): Promise<SpatialActionResult> {
+    return (await this.getImpl()).spatialAction(id, kind, action, args);
+  }
+
+  // the races a world's race can be saved as, and saving it as one of them
+  public async trackSlots(id: string): Promise<TrackSlot[]> {
+    return (await this.getImpl()).trackSlots(id);
+  }
+
+  public async saveTrack(id: string, race: number): Promise<{ files: string[] }> {
+    return (await this.getImpl()).saveTrack(id, race);
   }
 
   // vertex normals of a model, one change: set (export space) / recalculated from the polygons (null: every vertex)

@@ -157,7 +157,9 @@ class TestNfsuWorld(unittest.TestCase):
             self.assertIsNone(b1['holder'])
             self.assertEqual(layout['always'], [])
             with open(next(f for f in result['files'] if f.endswith('world_roads.json'))) as f:
-                self.assertEqual(json.load(f), {'format_version': 5, 'roads': [], 'route': None})
+                self.assertEqual(json.load(f), {'format_version': 6, 'roads': []})
+            # a bundle without track paths has no route to edit
+            self.assertFalse(any(f.endswith('world_route.json') for f in result['files']))
             with open(result['chunks'][1]['files'][0]) as f:
                 section = json.load(f)
             self.assertEqual(len(section['objects']), 22)

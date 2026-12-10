@@ -16,8 +16,12 @@ import {
   blackBoxHandleArea,
   BlackBoxLayoutExtra,
   blackBoxOverlays,
+  BlackBoxRouteFile,
+  blackBoxRouteInfo,
+  blackBoxRouteMarkerLines,
 } from './blackbox-world';
 import { TrackLayout } from './track-map-adapters';
+import { nearestRoadPoint, routeInsertAfter } from './track-map.block-ui.component';
 
 const square = (cx: number, cy: number, half: number): [number, number][] => [
   [cx - half, cy - half],
@@ -250,7 +254,7 @@ describe('Black Box world', () => {
           closed: false,
         },
       ],
-      extra: { world: LAYOUT, objects: [], route: null } as BlackBoxLayoutExtra,
+      extra: { world: LAYOUT, objects: [], route: null, ground: [] } as BlackBoxLayoutExtra,
     };
 
     it("draws a section's boundary at its height as its area", () => {
@@ -283,14 +287,103 @@ describe('Black Box world', () => {
       expect(overlays[1].lines.length).toBe(3);
     });
 
-    it("overlays an NFSU race's route", () => {
-      const route = { points: [{ x: 0, y: 0, z: 0 }], closed: true };
+    // a loop of 4 points 100 m apart, its start line and grid places, a split, a point off the ground
+    const route: BlackBoxRouteFile = {
+      race: 1001,
+      closed: true,
+      length: 400,
+      points: [
+        [0, 0, 5],
+        [100, 0, 5],
+        [100, 100, 5],
+        [0, 100, 5],
+      ],
+      spline: [
+        [0, 0, 5],
+        [50, -5, 5],
+        [100, 0, 5],
+      ],
+      markers: [
+        { name: 'ForwardStartLine', index: 0, position: [12, 0, 5], heading: -Math.PI / 2 },
+        { name: 'ForwardStartingPosition', index: 0, position: [9, 1.75, 5], heading: 0 },
+        { name: 'BackwardStartingPosition', index: 0, position: [30, -1.75, 5], heading: Math.PI },
+        { name: 'SplitTimeBoundary1', index: 0, position: [52, -5, 0], heading: -Math.PI / 2 },
+      ],
+      off_ground: [2],
+    };
+
+    it("overlays an NFSU race's route, its markers, its points off the ground and its ground", () => {
+      const ground = [
+        {
+          points: [
+            { x: 0, y: 5, z: 0 },
+            { x: 1, y: 5, z: 0 },
+          ],
+          closed: false,
+        },
+      ];
       const overlays = blackBoxOverlays({
         ...layout,
-        extra: { world: { ...LAYOUT, game: 'nfsu' }, objects: [], route } as BlackBoxLayoutExtra,
+        extra: { world: { ...LAYOUT, game: 'nfsu' }, objects: [], route, ground } as BlackBoxLayoutExtra,
       });
-      expect(overlays.map(o => o.key)).toEqual(['roads', 'route', 'boundaries']);
-      expect(overlays[1].lines).toEqual([route]);
+      expect(overlays.map(o => [o.key, !!o.hidden])).toEqual([
+        ['roads', false],
+        ['route', false],
+        ['route_markers', false],
+        ['route_markers_backward', true],
+        ['off_ground', false],
+        ['ground', true],
+        ['boundaries', true],
+      ]);
+      // the spline, y up
+      expect(overlays[1].lines[0].points[1]).toEqual({ x: 50, y: 5, z: -5 });
+      // a cross of two lines at the point off the ground
+      expect(overlays[4].lines.length).toBe(2);
+      expect(overlays[5].lines).toEqual(ground);
+    });
+
+    it("draws a race's start line across the road and its grid places along their cars", () => {
+      const [line, place, split] = blackBoxRouteMarkerLines(route, false);
+      // the line's heading is across the road (its cars' - 90 degrees): from y = 6 to y = -6 at x = 12
+      expect(line.points[0].x).toBeCloseTo(12);
+      expect(line.points[0].z).toBeCloseTo(6);
+      expect(line.points[1].z).toBeCloseTo(-6);
+      expect(place.points.map(p => p.x)).toEqual([7, 11]);
+      // a split stored at height 0 is drawn at the route's height
+      expect(split.points[0].y).toBe(5);
+      expect(blackBoxRouteMarkerLines(route, true).length).toBe(1);
+    });
+
+    it('gives the route panel the route, y up', () => {
+      const info = blackBoxRouteInfo({ ...layout, extra: { world: LAYOUT, objects: [], route, ground: [] } });
+      expect(info?.points[1]).toEqual({ x: 100, y: 5, z: 0 });
+      expect([info?.race, info?.closed, info?.length, info?.offGround]).toEqual([1001, true, 400, [2]]);
+      expect(blackBoxRouteInfo(layout)).toBeNull();
+    });
+
+    it('snaps a new route point to the nearest road within reach', () => {
+      const roads = [
+        {
+          points: [
+            { x: 0, y: 3, z: 0 },
+            { x: 10, y: 5, z: 0 },
+          ],
+          closed: false,
+        },
+      ];
+      expect(nearestRoadPoint(roads, 5, 2, 12)).toEqual({ x: 5, y: 4, z: 0 });
+      expect(nearestRoadPoint(roads, 5, 20, 12)).toBeNull();
+    });
+
+    it('inserts a new route point where it lengthens the route least', () => {
+      const info = blackBoxRouteInfo({ ...layout, extra: { world: LAYOUT, objects: [], route, ground: [] } })!;
+      // near the segment from point 1 to point 2
+      expect(routeInsertAfter(info, 110, 50)).toBe(1);
+      // near the closing segment
+      expect(routeInsertAfter(info, -10, 50)).toBe(3);
+      // an open route: before its first point
+      expect(routeInsertAfter({ ...info, closed: false }, -20, -5)).toBe(-1);
+      expect(routeInsertAfter(null, 0, 0)).toBeNull();
     });
   });
 });
