@@ -340,7 +340,7 @@ How to work on an item:
 - [ ] The night sky's ground projection: switch the model editor's three.js `GroundedSkybox` (`ViewerGroundedSky` in
   `viewer-sky.ts`) to gg-web-engine's ground projection once it has one (planned there)
 - [ ] Have mesh controller classes have the same (or very similar) interface, all functions, no-op if does not exist in correspinding game. Skip features that are showcase only, for example opening doors in NFS5
-- [ ] in tracks editor now can change linked files. Think how to do it properly, transparently to user
+- [x] in tracks editor now can change linked files. Think how to do it properly, transparently to user
 - [ ] when selected prop - some shortuct to edit it's data in another file. TNFS props whould be able to open FAM editor
 - [x] mulitple opened files in one window. Should be integrated with Linked Files. Every linked file should have button to open this file, use file state from memory if opened (if we edit FAM for instance) and show some icon that indicates whether we use version from disk (or from editor unchanged), or we show changes in that file that were not saved yet
   - [x] Tabs: one per open file (the tab bar under the toolbar with two or more), each editor kept while another tab
