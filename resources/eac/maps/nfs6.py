@@ -160,6 +160,13 @@ NFS6_LEVEL_DATA = LinkedFile(
     'the route editing writes them',
     _level_file('level.dat'),
 )
+NFS6_LEVEL_PROPS = LinkedFile(
+    'nfs6_level_props',
+    'Prop models',
+    '"levelG.o" next to "aipaths.dat": the models of the level\'s props (EAGL, textures of "level.fsh"), placed by the '
+    'game objects of level.dat',
+    _level_file('levelG.o'),
+)
 NFS6_ROUTE_TRACK_FOLDER = LinkedFile(
     'nfs6_route_track_folder',
     'Track folder',
@@ -190,7 +197,7 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         'level.dat and drvpath.ini, or as another level of the location'
     )
     serializer = 'Nfs6AiPathsSerializer'
-    linked_files = [NFS6_LEVEL_DATA, NFS6_LEVEL_DRVPATH, NFS6_ROUTE_TRACK_FOLDER, NFS6_TRACKS_INI]
+    linked_files = [NFS6_LEVEL_DATA, NFS6_LEVEL_DRVPATH, NFS6_LEVEL_PROPS, NFS6_ROUTE_TRACK_FOLDER, NFS6_TRACKS_INI]
 
     class Fields(DeclarativeCompoundBlock.Fields):
         version = (IntegerBlock(length=4), {'is_unknown': True, 'description': 'Always 1'})
@@ -199,8 +206,11 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
 
     @property
     def schema(self) -> Dict:
+        from resources.eac.maps.nfs6_level import NFS6_PROP_SPATIAL_EDIT_KIND, NFS6_TERRAIN_SPATIAL_EDIT_KIND
+
         schema = super().schema
-        return {**schema, 'spatial_edit': [*schema.get('spatial_edit', []), NFS6_ROUTE_SPATIAL_EDIT_KIND]}
+        kinds = [NFS6_ROUTE_SPATIAL_EDIT_KIND, NFS6_PROP_SPATIAL_EDIT_KIND, NFS6_TERRAIN_SPATIAL_EDIT_KIND]
+        return {**schema, 'spatial_edit': [*schema.get('spatial_edit', []), *kinds]}
 
     # the race route (resources/eac/maps/nfs6_race.py): the level's other files are found by the resource id, which the
     # API gives `spatial_edit_resource` before every spatial call (a block is read per file)
@@ -239,17 +249,138 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         return self._race(read_data).chunks_of(points)
 
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
-        if kind != 'route_point':
-            raise ValueError(f'Unknown spatial edit kind {kind}')
-        return self.route_handles(read_data, chunks)
+        if kind == 'route_point':
+            return self.route_handles(read_data, chunks)
+        if kind == 'prop':
+            return self._prop_handles(read_data, chunks)
+        if kind == 'terrain':
+            return self._terrain_handles(read_data, chunks)
+        raise ValueError(f'Unknown spatial edit kind {kind}')
 
     def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
+        if kind == 'terrain':
+            return next(
+                h for h in self._terrain_handles(read_data, [int(handle_id.split('/')[0])]) if h['id'] == handle_id
+            )
         return next(h for h in self.spatial_handles(read_data, kind) if h['id'] == handle_id)
 
     def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict[Any, Any]:
-        if kind != 'route_point':
-            raise ValueError(f'Unknown spatial edit kind {kind}')
-        return self.route_move_values(read_data, handle_id, position)
+        from resources.eac.maps import nfs6_level
+
+        if kind == 'route_point':
+            return self.route_move_values(read_data, handle_id, position)
+        if kind == 'prop':
+            race = self._race(read_data)
+            level_id, level_data = race.level_data()
+            prop = nfs6_level.level_props(level_data)[int(handle_id)]
+            return nfs6_level.prop_move_values(race, prop, level_id, position, rotation)
+        if kind == 'terrain':
+            chunk, vertex = handle_id.split('/')
+            return nfs6_level.terrain_move_values(self._compartment_id(read_data, int(chunk)), vertex, position)
+        raise ValueError(f'Unknown spatial edit kind {kind}')
+
+    # the level's props (level.dat, their models in levelG.o) and the compartments' vertices
+    # (resources/eac/maps/nfs6_level.py)
+
+    def _prop_handles(self, read_data, chunks: Optional[List[int]]) -> List[SpatialHandle]:
+        from resources.eac.maps import nfs6_level
+
+        race = self._race(read_data)
+        level_id, level_data = race.level_data()
+        props = nfs6_level.level_props(level_data)
+        wanted = None if chunks is None else set(chunks)
+        return [
+            nfs6_level.prop_handle(race, prop, chunk, level_id)
+            for prop, chunk in zip(props, nfs6_level.prop_chunks(race, props))
+            if wanted is None or chunk in wanted
+        ]
+
+    def _compartment_id(self, read_data, chunk: int) -> str:
+        from library.utils.id import path_to_name
+        from resources.eac.maps.nfs6_level import chunk_compartments
+
+        return path_to_name(chunk_compartments(self._race(read_data))[chunk])
+
+    def _terrain_handles(self, read_data, chunks: Optional[List[int]]) -> List[SpatialHandle]:
+        import os
+
+        from library.utils.id import id_to_path
+        from resources.eac.maps.nfs6_level import chunk_compartments, terrain_handles
+
+        files = chunk_compartments(self._race(read_data))
+        handles = []
+        for k in range(len(files)) if chunks is None else chunks:
+            if 0 <= k < len(files):
+                compartment_id = self._compartment_id(read_data, k)
+                handles += terrain_handles(compartment_id, k, os.path.basename(id_to_path(compartment_id)))
+        return handles
+
+    def spatial_models(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        from library.texture_refs import ModelRef, unique_textures
+        from library.utils.id import path_to_name
+        from resources.eac.maps import nfs6_level
+        from resources.eac.maps.nfs6_race import _file_data
+
+        if kind == 'terrain':
+            # the compartments of the vertices
+            ids = [self._compartment_id(read_data, k) for k in dict.fromkeys(int(x.split('/')[0]) for x in handle_ids)]
+            return [ModelRef(os.path.basename(id_to_path(x)), x) for x in ids]
+        if kind != 'prop':
+            return super().spatial_models(read_data, kind, handle_ids, resource_id)
+        race = self._race(read_data)
+        _, level_data = race.level_data()
+        props = nfs6_level.level_props(level_data)
+        levelg = NFS6_LEVEL_PROPS.path(resource_id)
+        names, _ = nfs6_level.level_models(_file_data(levelg)[1]) if levelg else ([], {})
+        refs = []
+        for handle_id in handle_ids:
+            prop = props[int(handle_id)]
+            model = nfs6_level.find_level_model(names, prop.model)
+            if not levelg:
+                refs.append(ModelRef(prop.model or 'model', missing='No levelG.o next to aipaths.dat'))
+            elif model is None:
+                refs.append(ModelRef(prop.model or 'model', missing=f'levelG.o has no model holding "{prop.model}"'))
+            else:
+                refs.append(ModelRef(f'{model} (levelG.o)', path_to_name(levelg)))
+        return unique_textures(refs)
+
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        from library import require_resource
+        from library.texture_refs import unique_textures
+        from library.utils.id import path_to_name
+        from resources.eac.maps import nfs6_level
+
+        if kind == 'terrain':
+            refs = []
+            by_chunk: Dict[int, List[str]] = {}
+            for handle_id in handle_ids:
+                chunk, vertex = handle_id.split('/')
+                by_chunk.setdefault(int(chunk), []).append(vertex)
+            for chunk, vertices in by_chunk.items():
+                (model_id, block, data), _ = require_resource(self._compartment_id(read_data, chunk))
+                refs += block.spatial_textures(data, 'vertex', vertices, model_id)
+            return unique_textures(refs)
+        if kind != 'prop':
+            return super().spatial_textures(read_data, kind, handle_ids, resource_id)
+        levelg = NFS6_LEVEL_PROPS.path(resource_id)
+        if not levelg:
+            return []
+        (levelg_id, levelg_block, levelg_data), _ = require_resource(path_to_name(levelg))
+        names, _ = nfs6_level.level_models(levelg_data)
+        _, level_data = self._race(read_data).level_data()
+        props = nfs6_level.level_props(level_data)
+        wanted = {nfs6_level.find_level_model(names, props[int(x)].model) for x in handle_ids}
+        # the polygons of the models' meshes: their main textures in level.fsh (`EaglModel.mesh_polygon_textures`)
+        layout = levelg_block._layout(levelg_data)
+        mesh_names = [m.name for m in layout.meshes]
+        own = {
+            i
+            for i, name in enumerate(mesh_names)
+            for model in wanted
+            if model and name.startswith(f'__GPRenderMethod_{model}_')
+        }
+        polygons = [i for i, polygon in enumerate(layout.polygons) if polygon[0] in own]
+        return unique_textures(levelg_block.mesh_polygon_textures(levelg_data, polygons, levelg_id)) if polygons else []
 
     def spatial_action(self, read_data, kind: str, action: str, args: Dict[str, Any]):
         if kind != 'route_point':
@@ -272,35 +403,113 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
 # levelNN/level.dat: the level's game objects (GOBManager 0x4d8080) and what LevelManager reads after them (0x4d90f0)
 
 
+class Nfs6LevelGob(DeclarativeCompoundBlock):
+    block_description = (
+        'A game object of the level (a prop: a sign, a cone, a barrier; GOBManager 0x433f40): its model of levelG.o '
+        'turned and placed in the world'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        rotation = (
+            ArrayBlock(child=DecimalBlock(length=4), length=4),
+            {
+                'description': 'Quaternion x, y, z, w (0x5ffa30 makes its rotation matrix R, the model is drawn by its '
+                "transpose: turned by -a about the quaternion's axis); in the game's files a turn about the vertical, "
+                'tilted on slopes'
+            },
+        )
+        position = (
+            Point3D(child=DecimalBlock(length=4)),
+            {
+                'description': "Position, Y up, in the AI paths' coordinates: the floor under it (compNN.viv mesh.sim, "
+                "0x43acc0) + its physics record's height (`table_78` +0x3c), where the game puts it when the level "
+                'loads (kind 0)'
+            },
+        )
+        kind = (
+            IntegerBlock(length=2, is_signed=True),
+            {
+                'description': "0: put on the floor under it when the level loads (every object of the game's files); "
+                '2: `reference` is no index of a reference record'
+            },
+        )
+        unk = (IntegerBlock(length=2, is_signed=True), {'is_unknown': True, 'description': "-1 in the game's files"})
+        reference = (
+            IntegerBlock(length=4, is_signed=True),
+            {'description': 'Index of its reference record (`references`): its model and physics, -1 none'},
+        )
+
+
+class Nfs6LevelGobReference(DeclarativeCompoundBlock):
+    block_description = 'What a game object is made of: indexes of records of the tables below, -1 none'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        physics = (
+            IntegerBlock(length=4, is_signed=True),
+            {'description': 'Its physics record (`table_78`: mass, size, the height over the floor at +0x3c...)'},
+        )
+        model = (
+            IntegerBlock(length=4, is_signed=True),
+            {'description': 'Its model record (`models`): the model of levelG.o drawing it'},
+        )
+        table_44 = (
+            IntegerBlock(length=4, is_signed=True),
+            {'description': 'A record of `table_44`, none in the files'},
+        )
+        table_74 = (
+            IntegerBlock(length=4, is_signed=True),
+            {'description': 'A record of `table_74`, none in the files'},
+        )
+        table_10 = (
+            IntegerBlock(length=4, is_signed=True),
+            {'description': 'A record of `table_10`, none in the files'},
+        )
+
+
+class Nfs6LevelGobModel(DeclarativeCompoundBlock):
+    block_description = 'The model of game objects (56 bytes)'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        name = (
+            UTF8Block(length=44),
+            {
+                'description': 'The model\'s name: the EAGL model "levelft.<name>" of levelG.o (0x4d9830 finds the '
+                'first model whose name holds it; none in one level of each Mediterranean race: such objects are drawn '
+                'by nothing)'
+            },
+        )
+        unk = (
+            ArrayBlock(child=IntegerBlock(length=4, is_signed=True), length=3),
+            {'is_unknown': True, 'description': "-1 in the game's files"},
+        )
+
+
 class Nfs6LevelGobDefinitions(DeclarativeCompoundBlock):
     block_description = (
-        'The game objects of the level (signs, smoke bars, spike strips: GOBDefs, read by 0x4d8080), each table a '
-        'count and its records; records refer to each other by index (-1 none)'
+        'The game objects of the level (signs, cones, barriers: GOBDefs, read by GobDefs_Parse 0x4d8080), each table '
+        'a count and its records; records refer to each other by index (-1 none)'
     )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         objects = (
-            LengthPrefixedArrayBlock(length_block=IntegerBlock(length=4), child=BytesBlock(length=36)),
-            {
-                'is_unknown': True,
-                'description': 'Objects (36 bytes): a 16-bit kind at +0x1c, at +0x20 the index of a reference '
-                'record (kind 2: another meaning)',
-            },
+            LengthPrefixedArrayBlock(length_block=IntegerBlock(length=4), child=Nfs6LevelGob()),
+            {'description': 'The game objects: the props of the level'},
         )
         references = (
-            LengthPrefixedArrayBlock(length_block=IntegerBlock(length=4), child=BytesBlock(length=20)),
-            {
-                'is_unknown': True,
-                'description': 'Reference records (20 bytes): indexes into the five tables below, -1 for none',
-            },
+            LengthPrefixedArrayBlock(length_block=IntegerBlock(length=4), child=Nfs6LevelGobReference()),
+            {'description': 'Reference records of the objects'},
         )
         table_78 = (
             LengthPrefixedArrayBlock(length_block=IntegerBlock(length=4), child=BytesBlock(length=0x78)),
-            {'is_unknown': True, 'description': 'Records of 0x78 bytes'},
+            {
+                'is_unknown': True,
+                'description': 'Physics records of 0x78 bytes (0x433f40): +0x28 a mass (at least a minimum), +0x2c a '
+                'size, +0x3c the height of the object over the floor (float), +0x50 more',
+            },
         )
-        table_38 = (
-            LengthPrefixedArrayBlock(length_block=IntegerBlock(length=4), child=BytesBlock(length=0x38)),
-            {'is_unknown': True, 'description': 'Records of 0x38 bytes'},
+        models = (
+            LengthPrefixedArrayBlock(length_block=IntegerBlock(length=4), child=Nfs6LevelGobModel()),
+            {'description': 'Model records'},
         )
         table_44 = (
             LengthPrefixedArrayBlock(length_block=IntegerBlock(length=4), child=BytesBlock(length=0x44)),

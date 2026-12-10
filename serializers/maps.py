@@ -3814,6 +3814,49 @@ def _nfs6_pivot(meshes) -> Tuple[float, float, float]:
     return tuple((min(v[k] for v in vertices) + max(v[k] for v in vertices)) / 2 for k in range(3))
 
 
+def _nfs6_prop_dummy(prop, model_id: str, pivot) -> dict:
+    """The dummy of an NFS HP2 PC level's prop (`Nfs6LevelProp`) in the chunk at `pivot` (game axes): position
+    relative to it and its drawn rotation in export axes, `gob` the game object's index (its handles' `match`)"""
+    from resources.eac.maps.nfs6_level import dummy_quaternion
+
+    return {
+        'name': f'prop_{prop.index}',
+        'position': _to_export_axes([prop.position[k] - pivot[k] for k in range(3)]),
+        'quaternion': dummy_quaternion(prop.rotation),
+        'properties': {'is_prop': True, 'type': 'model', 'model_ref_id': model_id, 'gob': prop.index},
+    }
+
+
+def _nfs6_export_prop_models(path: str, models: Dict[str, list], texture_names: Dict[str, str]) -> List[str]:
+    """The levelG.o models `models` (model id -> EAGL meshes, in the model's coordinates) as "props/<model id>/"
+    geometry.obj + material.mtl: meshes named "<model>_<i>_<texture>" (the track's textures of "textures/": the props
+    controller gives them the terrain's materials)"""
+    from serializers.geometries import eagl_sub_meshes
+
+    if not models:
+        return []
+    scenes = []
+    for model_id in sorted(models):
+        meshes = eagl_sub_meshes(models[model_id], texture_names, f'{model_id.split("-")[1]}_')
+        for mesh in meshes:
+            mesh.change_axes(new_z='y', new_y='z')
+        scenes.append(
+            Scene(
+                name='body',
+                sub_meshes=meshes,
+                obj_name='geometry',
+                mtl_name='material',
+                mtl_texture_names=sorted({m.texture_id for m in meshes if m.texture_id}),
+                mtl_texture_path_func=lambda x: f'../../textures/{x}.png',
+                bake_textures=False,
+                directory=f'{model_id}/',
+            )
+        )
+    props_path = path_join(path, 'props/')
+    os.makedirs(props_path, exist_ok=True)
+    return export_scenes(scenes, props_path, _GUI_CHUNK_EXPORT_SETTINGS)
+
+
 class Nfs6AiPathsSerializer(BaseFileSerializer):
     """NFS6 race route: geometry of route compartments, one terrain chunk per compartment. Chunk
     positions (centers of model bounding boxes, in game coordinates) are saved to "terrain_chunks.json". The GUI's
@@ -3904,22 +3947,34 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
     def serialize_chunks(self, data: dict, path: str, id=None, block=None, chunks: List[int] = ()) -> Dict:
         """The GUI track viewer's export (serializers/common/chunk_export.py): one chunk per compartment the viewer
         shows (`Nfs6Race.shown_compartments`: every one of the location, one of overlapping variants),
-        "terrain_chunk_<k>.obj" when out of date: a chunk's fingerprint covers its model file and the textures read,
-        so an edit of the race writes no chunk again; `files`: "terrain_chunks.json" and the textures (written when
-        the compartments changed, `_whole_track_files`), "race_route.json" and "race_ground.json" (every call).
-        Returns {'chunk_count', 'chunks': {k: {'fingerprint', 'files', 'position'}}, 'files'}, positions in game
-        coordinates (Y up)"""
-        from resources.eac.maps.nfs6_race import Nfs6Race, location_compartments
+        "terrain_chunk_<k>.obj" when out of date, with the level's props over its floor as dummies of its
+        "_extra.json" (`model_ref_id` their levelG.o model in "props/<model>-<digest of levelG.o>/", `gob` the game
+        object's index; resources/eac/maps/nfs6_level.py): a chunk's fingerprint covers its model (the file, its data
+        in memory while edited in a tab) and its props, so an edit of the race writes no chunk again; `files`:
+        "terrain_chunks.json" and the textures (written when the compartments changed, `_whole_track_files`),
+        "race_route.json" and "race_ground.json" (every call). Returns {'chunk_count', 'chunks': {k: {'fingerprint',
+        'files', 'position'}}, 'files'}, positions in game coordinates (Y up)"""
+        from resources.eac.maps import nfs6_level
+        from resources.eac.maps.nfs6 import NFS6_LEVEL_PROPS
+        from resources.eac.maps.nfs6_race import Nfs6Race, _file_data
 
         with _NFS6_TRACK_LOCK:
             race = Nfs6Race.of(data, id)
-            folder = NFS6_ROUTE_TRACK_FOLDER.path(id)
-            models = location_compartments(folder) if folder else {}
-            files_of = [models[n][0] for n in race.shown_compartments() if n in models and models[n][0]]
-            stats = [[p, os.stat(p).st_mtime_ns, os.stat(p).st_size] for p in files_of]
-            world_key = fingerprint(NFS6_TRACK_EXPORT_VERSION, stats)
+            files_of = nfs6_level.chunk_compartments(race)
+            levelg_path = NFS6_LEVEL_PROPS.path(id)
+            levelg_id, levelg_data = _file_data(levelg_path)
+            world_key = fingerprint(NFS6_TRACK_EXPORT_VERSION, files_of, levelg_path)
             os.makedirs(path, exist_ok=True)
-            files, state = self._whole_track_files(files_of, path, world_key)
+            files, state = self._whole_track_files(files_of, path, world_key, levelg_id)
+            # the props: the game objects of level.dat over each chunk's floor, their models of levelG.o
+            props = nfs6_level.level_props(race.level_data()[1])
+            model_names, model_meshes = nfs6_level.level_models(levelg_data)
+            digest = nfs6_level.model_digest(levelg_data)
+            chunk_props: Dict[int, list] = {}
+            for prop, chunk in zip(props, nfs6_level.prop_chunks(race, props)):
+                model = nfs6_level.find_level_model(model_names, prop.model)
+                if model in model_meshes:
+                    chunk_props.setdefault(chunk, []).append((prop, f'{model.replace(".", "-")}-{digest}', model))
 
             def write_chunks(indices: List[int]) -> Dict[int, List[str]]:
                 from serializers.geometries import eagl_sub_meshes, eagl_texture_archive_name
@@ -3929,14 +3984,29 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
                     file_name = os.path.basename(files_of[k])
                     _, meshes = _nfs6_eagl_model(files_of[k])
                     names = state['textures'].get(eagl_texture_archive_name(file_name), {})
-                    sub_meshes = eagl_sub_meshes(meshes, names, f'{file_name.split(".")[0]}_', state['pivots'][k])
+                    pivot = state['pivots'][k]
+                    sub_meshes = eagl_sub_meshes(meshes, names, f'{file_name.split(".")[0]}_', pivot)
                     for mesh in sub_meshes:
                         mesh.change_axes(new_z='y', new_y='z')
-                    scene = terrain_chunk_scene(f'terrain_chunk_{k}', sub_meshes)
-                    written[k] = export_scenes([scene], path, _GUI_CHUNK_EXPORT_SETTINGS)
+                    dummies, models = [], {}
+                    for prop, model_id, model in chunk_props.get(k, []):
+                        models[model_id] = model_meshes[model]
+                        dummies.append(_nfs6_prop_dummy(prop, model_id, pivot))
+                    scene = terrain_chunk_scene(f'terrain_chunk_{k}', sub_meshes, dummies=dummies)
+                    written[k] = export_scenes([scene], path, _GUI_CHUNK_EXPORT_SETTINGS) + _nfs6_export_prop_models(
+                        path, models, state['textures'].get('level.fsh', {})
+                    )
                 return written
 
-            fingerprints = [fingerprint(world_key, k) for k in range(len(files_of))]
+            fingerprints = [
+                fingerprint(
+                    world_key,
+                    k,
+                    nfs6_level.compartment_file_digest(files_of[k]),
+                    [(p.index, model_id, p.position, p.rotation) for p, model_id, _ in chunk_props.get(k, [])],
+                )
+                for k in range(len(files_of))
+            ]
             states = export_chunks(path, fingerprints, chunks, write_chunks)
             files = files + self._race_files(race, path)
             return {
@@ -3948,11 +4018,27 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
                 'files': files,
             }
 
+    def asset_sources(self, data, block, id: str) -> List[str]:
+        """The FSH archives of the compartments' textures ("track.fsh" of "persist.viv") and of the props' ("level.fsh"):
+        the viewer draws the textures again when one of them changes in its tab (an edited compartment or prop model is
+        in the chunks' fingerprints)"""
+        from resources.eac.maps.nfs6 import NFS6_LEVEL_PROPS
+        from resources.eac.maps.nfs6_level import chunk_compartments
+        from resources.eac.maps.nfs6_race import Nfs6Race
+        from serializers.geometries import find_eagl_texture_archive
+
+        files = chunk_compartments(Nfs6Race.of(data, id))[:1] + [NFS6_LEVEL_PROPS.path(id)]
+        archives = [find_eagl_texture_archive(path_to_name(p)) for p in files if p]
+        return list(dict.fromkeys(a[0] for a in archives if a))
+
     @staticmethod
-    def _whole_track_files(files_of: List[str], path: str, key: str) -> Tuple[List[str], dict]:
+    def _whole_track_files(
+        files_of: List[str], path: str, key: str, levelg_id: Optional[str] = None
+    ) -> Tuple[List[str], dict]:
         """The files of the track viewer's export besides the chunks, written once per set of compartments (`key`,
         kept in "track_state.json" with the chunks' pivots and the textures' names): the textures of every compartment
-        shown ("textures/", those of another set deleted first) and "terrain_chunks.json" """
+        shown and of the level's props (levelG.o `levelg_id`: "level.fsh", its texture names prefixed "l"; "textures/",
+        those of another set deleted first) and "terrain_chunks.json" """
         import glob
         from serializers.geometries import export_fsh_textures, find_eagl_texture_archive, eagl_texture_archive_name
 
@@ -3979,6 +4065,15 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
                 archives[archive_name] = (find_eagl_texture_archive(model_id), set())
             if archive_name in archives:
                 archives[archive_name][1].update(m.main_texture for m in meshes if m.main_texture)
+        if levelg_id:
+            try:
+                _, levelg_meshes = _nfs6_eagl_model(id_to_path(levelg_id))
+                archives['level.fsh'] = (
+                    find_eagl_texture_archive(levelg_id),
+                    {m.main_texture for m in levelg_meshes if m.main_texture},
+                )
+            except Exception:
+                traceback.print_exc()
         textures, alpha_modes = {}, {}
         for archive_name, (archive, aliases) in archives.items():
             # images of different archives have the same names ("0000", "0001", ...)

@@ -1,5 +1,6 @@
 import { Point3 } from '@gg-web-engine/core';
 import { RepeatWrapping, Texture } from 'three';
+import { EacTrackMapEntity } from '../../../../../nfs-three-lib/eac-track-map-entity';
 import {
   BlackBoxRouteFile,
   RaceOverlayTexts,
@@ -136,9 +137,12 @@ export function nfs6Overlays(layout: TrackLayout | null): TrackOverlay[] {
 
 // NFS Hot Pursuit 2 PC level (tracks/<location>/levelNN/aipaths.dat): one chunk per compartment of the location (the
 // level's own where compartments overlap, `Nfs6AiPathsSerializer.serialize_chunks`), written when the map loads it
-// (an edit of the race writes none), textures come with the chunks. Its race route is edited in the mode "Route" and
-// saved as another level of its location
+// (an edit of the race writes none), textures come with the chunks; the level's props (level.dat's game objects) are
+// dummies of the chunks with their levelG.o models in "props/" (`EacTrackMapEntity`). Its race route is edited in the
+// mode "Route" and saved as another level of its location, the props in "Props", the compartments' vertices in
+// "Terrain"
 export const NFS6_TRACK_ADAPTER: TrackMapAdapter = {
+  mapEntity: (mapGraph, options) => new EacTrackMapEntity(mapGraph, options),
   loadLayout: nfs6LoadLayout,
   chunkExport: true,
   bundledTextures: true,

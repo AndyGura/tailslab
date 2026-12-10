@@ -244,7 +244,16 @@ How to work on an item:
     saved with the track). The area is a slice: `Nfs4TrackAreaComponent` (centre, frame vectors, walls, lane widths
     and counts, links, side types left / right, the open lanes, the ceiling height of `heights.sim`, its block's
     position, bounds, slices, neighbours, counts), "Props of block n". Overlays: AI lines, lanes, road borders
-  - [ ] NFS HP2 PC: AI routes `tracks/<track>/level<nn>/aipaths.dat` — `./test.sh nfs6 track`
+  - [x] NFS HP2 PC: a level `tracks/<location>/level<nn>/aipaths.dat` — `./test.sh nfs6 track`. Every compartment of
+    the location as a chunk (`Nfs6AiPathsSerializer.serialize_chunks`), the level's props (level.dat's game objects
+    with their levelG.o models, placed as NFSHP2.exe does: the first model holding the model record's name, turned by
+    the transpose of the quaternion's matrix; `resources/eac/maps/nfs6_level.py`) as chunk dummies drawn by
+    `EacTrackMapEntity`. Edit modes Route (the race route, saved as another level), Props (moved over the ground: on
+    the floor under them + their physics height, turned about the vertical; level.dat opens in its tab) and Terrain
+    (the compartments' vertices, `EaglModel`'s; compNN.o opens in its tab, its floor mesh.sim stays). "Edit model": a
+    prop's levelG.o, a vertex's compartment; "Edit texture": level.fsh images, track.fsh images of the polygons at a
+    vertex. Not done: the compartments' light glows (`lightglow.dat` not read), the floor following moved vertices,
+    the props in the conversion export
   - [ ] NFS HP2 PS2: `ZZDATA/TRACKS/TRACKB<nn>.BUN` / `.LZC` — `./test.sh nfs6_ps2 track`. The export draws slot 0
     of every definition with the instance rotation: the game picks a level of detail per instance
     (`Nfs6Ps2SceneryInfo.min_pixel_sizes`) and turns the facades (flowering trees, boats) towards the camera; the visible

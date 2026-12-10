@@ -407,3 +407,152 @@ class TestNfs6RouteEdits(unittest.TestCase):
         self.assertEqual(len(route['roads']), 1)
         self.assertEqual(route['compartments'], [1, 2])
         self.assertEqual(route['off_ground'], [])
+
+
+# an EAGL model ("temp3", one mesh of the texture "0000") and its FSH, standing in for the level's levelG.o and
+# level.fsh and for the compartments
+EAGL_SAMPLE = os.path.join(SAMPLES, 'nfs6_actors', 'actors', 'Camera', 'Model1')
+PROP_HEIGHT = 0.63
+
+
+def _props_level_data() -> dict:
+    """`_level_data` with two game objects of the model record "temp3": at (50, 0) turned 90 degrees and at (300, 400)"""
+    data = _level_data()
+    s = math.sin(math.pi / 4)
+    gobs = data['gob_definitions']
+    gobs['objects'] = [
+        {
+            'rotation': [0.0, s, 0.0, s],
+            'position': {'x': 50.0, 'y': HEIGHT + PROP_HEIGHT, 'z': 0.0},
+            'kind': 0,
+            'unk': -1,
+            'reference': 0,
+        },
+        {
+            'rotation': [0.0, 0.0, 0.0, 1.0],
+            'position': {'x': 300.0, 'y': HEIGHT + PROP_HEIGHT, 'z': 400.0},
+            'kind': 0,
+            'unk': -1,
+            'reference': 0,
+        },
+    ]
+    gobs['references'] = [{'physics': 0, 'model': 0, 'table_44': -1, 'table_74': -1, 'table_10': -1}]
+    gobs['models'] = [{'name': 'temp3', 'unk': [-1, -1, -1]}]
+    physics = bytearray(0x78)
+    struct.pack_into('<f', physics, 0x3C, PROP_HEIGHT)
+    gobs['table_78'] = [bytes(physics)]
+    return data
+
+
+class TestNfs6LevelPropsAndTerrain(unittest.TestCase):
+    """The props (level.dat's game objects, models of levelG.o) and the compartments' vertices of a synthetic level"""
+
+    def setUp(self):
+        import shutil
+
+        TestNfs6RouteEdits.setUp(self)
+        location = os.path.dirname(self.level)
+        for name in ('comp01.o', 'comp02.o'):
+            shutil.copy(os.path.join(EAGL_SAMPLE, 'model.o'), os.path.join(location, name))
+        shutil.copy(os.path.join(EAGL_SAMPLE, 'model.o'), os.path.join(self.level, 'levelG.o'))
+        shutil.copy(os.path.join(EAGL_SAMPLE, 'Tex1.fsh'), os.path.join(self.level, 'level.fsh'))
+        with open(os.path.join(self.level, 'level.dat'), 'wb') as f:
+            f.write(Nfs6LevelData().pack(_props_level_data()))
+        self.files = [
+            os.path.join(self.level, x) for x in ('level.dat', 'levelG.o', 'level.fsh', '../comp01.o', '../comp02.o')
+        ]
+        for path in self.files:
+            clear_file_cache(path)
+
+    def tearDown(self):
+        for path in self.files:
+            clear_file_cache(path)
+        TestNfs6RouteEdits.tearDown(self)
+
+    def _file(self, name):
+        return require_file(os.path.join(self.level, name))[2]
+
+    def _handles(self, kind, chunks=None):
+        self.block.spatial_edit_resource(self.id, kind)
+        return self.block.spatial_handles(self.data, kind, chunks)
+
+    def test_props_should_be_the_game_objects_on_their_compartments(self):
+        handles = self._handles('prop')
+        self.assertEqual([h['id'] for h in handles], ['0', '1'])
+        self.assertEqual([h['chunk'] for h in handles], [0, 1])
+        self.assertEqual(handles[0]['position'][:2], [50.0, 0.0])
+        self.assertAlmostEqual(handles[0]['position'][2], HEIGHT + PROP_HEIGHT, places=5)
+        # the file's (x, y, z, w) turn about y, drawn by its transpose: the export's turn about z, (x, z, y, w)
+        s = math.sin(math.pi / 4)
+        self.assertEqual(handles[0]['rotation'][:2], [0.0, 0.0])
+        self.assertEqual([round(v, 6) for v in handles[0]['rotation'][2:]], [round(s, 6)] * 2)
+        self.assertEqual(handles[0]['label'], 'Prop 0 (model temp3)')
+        self.assertEqual(handles[0]['match'], {'gob': 0})
+        self.assertEqual(self._handles('prop', [1])[0]['id'], '1')
+
+    def test_moved_prop_should_stand_on_the_floor(self):
+        handle = self._handles('prop')[0]
+        s = math.sin(math.pi / 8)
+        changes, handles = apply_spatial_moves(
+            self.id,
+            self.block,
+            self.data,
+            'prop',
+            [{'id': '0', 'position': [120.0, 30.0, 99.0], 'rotation': [0.0, 0.0, s, math.cos(math.pi / 8)]}],
+        )
+        level_id = path_to_name(os.path.join(self.level, 'level.dat'))
+        self.assertTrue(all(c['id'].startswith(level_id + '__gob_definitions/objects/0/') for c in changes))
+        gob = self._file('level.dat')['gob_definitions']['objects'][0]
+        self.assertEqual((gob['position']['x'], gob['position']['z']), (120.0, 30.0))
+        self.assertAlmostEqual(gob['position']['y'], HEIGHT + PROP_HEIGHT, places=4)
+        self.assertEqual(gob['rotation'][0], 0.0)
+        self.assertAlmostEqual(gob['rotation'][1], s, places=6)
+        self.assertNotEqual(handles[0]['position'], handle['position'])
+
+    def test_prop_should_open_its_model_and_textures(self):
+        self.block.spatial_edit_resource(self.id, 'prop')
+        models = [m.as_dict() for m in self.block.spatial_models(self.data, 'prop', ['0', '1'], self.id)]
+        levelg_id = path_to_name(os.path.join(self.level, 'levelG.o'))
+        self.assertEqual(
+            models, [{'name': 'temp3 (levelG.o)', 'resource_id': levelg_id, 'missing': None, 'watch_id': levelg_id}]
+        )
+        textures = self.block.spatial_textures(self.data, 'prop', ['0'], self.id)
+        self.assertEqual([t.name for t in textures], ['0000'])
+        self.assertTrue(textures[0].resource_id.startswith(path_to_name(os.path.join(self.level, 'level.fsh'))))
+
+    def test_terrain_vertex_should_move_in_its_compartment(self):
+        handles = self._handles('terrain', [1])
+        self.assertTrue(handles and all(h['id'].startswith('1/') and h['chunk'] == 1 for h in handles))
+        moved = handles[0]
+        target = [moved['position'][0] + 1.0, moved['position'][1], moved['position'][2] + 2.0]
+        changes, read_back = apply_spatial_moves(
+            self.id, self.block, self.data, 'terrain', [{'id': moved['id'], 'position': target, 'rotation': None}]
+        )
+        compartment = path_to_name(os.path.join(os.path.dirname(self.level), 'comp02.o'))
+        self.assertTrue(changes and all(c['id'] == compartment + '__sections_data' for c in changes))
+        self.assertEqual([round(v, 4) for v in read_back[0]['position']], [round(v, 4) for v in target])
+        # the other compartment keeps its vertex
+        self.assertEqual(self._handles('terrain', [0])[0]['position'], moved['position'])
+        models = self.block.spatial_models(self.data, 'terrain', [moved['id']], self.id)
+        self.assertEqual([(m.name, m.resource_id) for m in models], [('comp02.o', compartment)])
+
+    def test_viewer_chunks_should_hold_the_props(self):
+        from serializers import get_serializer
+
+        out = os.path.join(self.tmp.name, 'export')
+        serializer = get_serializer(self.block, self.data)
+        result = serializer.serialize_chunks(self.data, out, self.id, self.block, [0, 1])
+        self.assertEqual(result['chunk_count'], 2)
+        with open(os.path.join(out, 'terrain_chunk_0_extra.json')) as f:
+            dummies = json.load(f)['dummies']
+        self.assertEqual([d['properties']['gob'] for d in dummies], [0])
+        model = dummies[0]['properties']['model_ref_id']
+        self.assertTrue(model.startswith('temp3-'))
+        self.assertTrue(os.path.isfile(os.path.join(out, 'props', model, 'geometry.obj')))
+        before = {k: c['fingerprint'] for k, c in result['chunks'].items()}
+        apply_spatial_moves(
+            self.id, self.block, self.data, 'prop', [{'id': '1', 'position': [310.0, 400.0, 0.0], 'rotation': None}]
+        )
+        after = serializer.serialize_chunks(self.data, out, self.id, self.block, [0, 1])['chunks']
+        self.assertEqual(after[0]['fingerprint'], before[0])
+        self.assertNotEqual(after[1]['fingerprint'], before[1])

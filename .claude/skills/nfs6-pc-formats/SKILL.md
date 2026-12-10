@@ -118,13 +118,35 @@ vertex colours), `eac-images-and-audio`.
   track…" (`track_slots`, `save_as_level`):
   the other levels 0..5 of the location of the route's kind (Tracks.ini `loop` of the track id % 3), the three files
   written and the level's other files copied. An unchanged route writes only the road paths on all 24 levels.
+- The level's props (`resources/eac/maps/nfs6_level.py`, decompiled functions and probes in nfs-web
+  `decomp/nfs6/port-work/track-editor/props/`): LevelManager_Load 0x4d90f0 reads level.dat's game objects
+  (GobDefs_Parse 0x4d8080: `Nfs6LevelGob` objects of 36 bytes, `Nfs6LevelGobReference` records, physics records
+  `table_78`, `Nfs6LevelGobModel` model records), then dlopens `levelG.o` (textures `level.fsh`). An object (GOBManager
+  0x433f40) draws the first EAGL model of levelG.o whose name holds its model record's name (strstr, 0x4d6fa0:
+  "000287" -> `levelft.000287`, the render methods `__GPRenderMethod_levelft.000287_<i>`; one name of every
+  Mediterranean level has none) turned by the transpose of its quaternion's matrix (0x5ffa30; signs face along their
+  roads so: `probe_turn.py`), at its position: a kind 0 object (all of them) is put on the floor under it raised by its
+  physics record's height (+0x3c), which the files hold already. Positions are the AI paths' (z not negated).
+- The editor's other kinds (`Nfs6AiPaths`): `prop` (`NFS6_PROP_SPATIAL_EDIT_KIND`: the game objects, in the chunk
+  whose floor holds them; moved over the ground, put on the floor under them + their height as the game does, turned
+  about the vertical; export rotation (x, z, y, w) of the file's (x, y, z, w); `ResourcePath`s of level.dat, which
+  opens in its tab; `match` `gob`), `terrain` (`NFS6_TERRAIN_SPATIAL_EDIT_KIND`: the vertices of the chunk's
+  compartment, its `EaglModel` kind `vertex` through `ResourcePath`s of `compNN.o`, which opens in its tab; ids
+  `<chunk>/<vertex>`; the floor `mesh.sim` the car drives on stays as it is). "Edit model": a prop's levelG.o (the
+  whole file, its models are no entries an editor selects), a vertex's compartment; "Edit texture": a prop model's
+  images of `level.fsh`, a vertex's polygons' of `track.fsh` (`persist.viv`).
 - The track viewer's export (`Nfs6AiPathsSerializer.serialize_chunks`, adapter `NFS6_TRACK_ADAPTER` of
-  `frontend/.../track-map.block-ui/nfs6-track.ts`): chunks of the shown compartments (fingerprints: their files),
-  textures and `terrain_chunks.json` once per set of compartments (`track_state.json`), `race_route.json`
-  (`Nfs6Race.route_json`: route, grid and line markers, other road paths, helicopter paths, off-floor points, the
-  chain) and `race_ground.json` (the chain's floor outlines) every call. The conversion (`serialize`) exports the
-  chain's compartments only. Not traced: what the AI places of `level.dat` (`places_1..3`) are, the game objects'
-  records, `boxes`, `spheres`; the AI's use of the paths' third distance and speed.
+  `frontend/.../track-map.block-ui/nfs6-track.ts`, drawn by `EacTrackMapEntity`): chunks of the shown compartments
+  (`chunk_compartments`) with the props over their floors as dummies of `_extra.json` (`model_ref_id`
+  `levelft-<name>-<digest of levelG.o>`: "props/<id>/", an edited levelG.o gives new folders; `gob` the object's
+  index); a chunk's fingerprint covers its compartment (the file, its data in memory while it has unsaved changes,
+  `compartment_file_digest`) and its props; textures (the props' prefixed `l`) and `terrain_chunks.json` once per set
+  of compartments (`track_state.json`), `race_route.json` (`Nfs6Race.route_json`: route, grid and line markers, other
+  road paths, helicopter paths, off-floor points, the chain) and `race_ground.json` (the chain's floor outlines) every
+  call; `asset_sources`: `track.fsh` and `level.fsh` (the textures drawn again when one changes in its tab). The
+  conversion (`serialize`) exports the chain's compartments only, without props. Not traced: what the AI places of
+  `level.dat` (`places_1..3`) are, the physics records but their height, `boxes`, `spheres`, the moving objects'
+  `paths`; `lightglow.dat` of `compNN.viv` (not read); the AI's use of the paths' third distance and speed.
 
 ## NFS Hot Pursuit 2 PC actors and the editing of EAGL models (`resources/eac/geometries/nfs6.py`)
 

@@ -35,7 +35,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   at a time: one record the export cannot write keeps only its chunk out), the loaded chunks' dummies placed in the
   world (`loadedDummies(type)`: lights, sound sources for a game's controller); the chunk files' format a `TrackChunkSource`: `ObjTrackChunkSource` for
   the converter's OBJ chunks, TailsLab's editor; nfs-web adds a GLB one for the gg-web-engine export), the games'
-  entities on it (`TnfsTrackMapEntity`, `EacTrackMapEntity`: NFS2-NFS4 props, under it `Nfs2TrackMapEntity`,
+  entities on it (`TnfsTrackMapEntity`, `EacTrackMapEntity`: NFS2-NFS4 and NFS HP2 PC props, under it `Nfs2TrackMapEntity`,
   `Nfs3TrackMapEntity`, `Nfs4TrackMapEntity`; skills `nfs2-formats`, `nfs3-nfs4-formats`; `Nfs5TrackMapEntity`: its
   lights and sound sources, skill `nfs5-formats`; `BlackBoxWorldMapEntity`, `blackbox-world-map-entity.ts`: an NFSU2 or
   NFSMW world streamed by sections as the game does, `blackBoxSectionGraph` (a `MapGraph` whose nearest node is the
