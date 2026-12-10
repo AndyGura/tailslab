@@ -2136,22 +2136,22 @@ class NfsuTrackBundle(BlackBoxWorldSpatialEditable, NfsuChunkBundle):
 
     # an NFSU race's route (`resources/blackbox/maps/nfsu_race.py`); the NFSU2 and NFSMW locations keep none
 
-    def world_route(self, read_data):
+    def race_route(self, read_data):
         from resources.blackbox.maps.nfsu_race import has_route, nfsu_route
 
         return nfsu_route(read_data) if self.world_game == 'nfsu' and has_route(read_data) else None
 
-    def world_route_values(self, read_data, points, closed, start=None):
+    def race_route_values(self, read_data, points, closed, start=None):
         from resources.blackbox.maps.nfsu_race import nfsu_route_values, race_height
 
         return nfsu_route_values(read_data, points, closed, start, race_height(read_data))
 
-    def world_route_heights(self, read_data, points):
+    def race_route_heights(self, read_data, points):
         from resources.blackbox.maps.nfsu_race import route_heights
 
         return route_heights(read_data, points)
 
-    def world_route_distances(self, read_data, points, closed):
+    def race_route_distances(self, read_data, points, closed):
         from resources.blackbox.maps.nfsu_race import route_distances
 
         return route_distances(points, closed)[0]
@@ -2161,7 +2161,7 @@ class NfsuTrackBundle(BlackBoxWorldSpatialEditable, NfsuChunkBundle):
         from library.utils.id import id_to_path
         from resources.blackbox.maps.nfsu_race import race_slots
 
-        if self.world_route(read_data) is None:
+        if self.race_route(read_data) is None:
             return []
         return race_slots(
             read_data, id_to_path(resource_id), linked_file('nfsu_world_global_textures').path(resource_id)
@@ -2174,7 +2174,7 @@ class NfsuTrackBundle(BlackBoxWorldSpatialEditable, NfsuChunkBundle):
         from library import require_file
         from library.linked_files import linked_file
         from library.utils.id import id_to_path
-        from resources.blackbox.maps.nfsu_race import save_race
+        from resources.blackbox.maps.nfsu_race import UncompressedFile, save_race
 
         slot = next((s for s in self.track_slots(read_data, resource_id) if s['race'] == race), None)
         if slot is None:
@@ -2184,19 +2184,9 @@ class NfsuTrackBundle(BlackBoxWorldSpatialEditable, NfsuChunkBundle):
         _, root_block, root_data = require_file(id_to_path(resource_id))
         if root_data is read_data:
             # an uncompressed bundle
-            return save_race(_Uncompressed(root_block), {'data': read_data}, read_data, race, slot['path'], None)
+            return save_race(UncompressedFile(root_block), {'data': read_data}, read_data, race, slot['path'], None)
         textures = linked_file('nfsu_world_race_textures').path(resource_id)
         return save_race(root_block, root_data, read_data, race, slot['path'], textures)
-
-
-class _Uncompressed:
-    """The block of an uncompressed race bundle as `save_race` writes a compressed one's"""
-
-    def __init__(self, block):
-        self.block = block
-
-    def pack(self, data):
-        return self.block.pack(data['data'])
 
 
 class Nfsu2LocationBundle(NfsuTrackBundle):

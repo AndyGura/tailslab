@@ -1,6 +1,6 @@
 ---
 name: blackbox-formats
-description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground, NFS Underground 2 and NFS Most Wanted cars (`GEOMETRY.BIN` parts by slot, the shared parts of `CARS/<group>/` and rims of `CARS/WHEELS/`, NFSMW's wheels of the attrib database `GLOBAL/attributes.bin`, the car skin with paints and vinyls of `VINYLS.BIN`, light materials and the part database of `GLOBALB.BUN`, lights and flares, markers, the nitrous and damage effects with GLOBALB's particle emitter library), NFS Underground, NFS Underground 2 and NFS Most Wanted props and scenery objects (geometry packs of `INGAMEB.BUN`, `InGameCommon.bun`, `InGameA.bun` and the stream files `STREAML1R*.BUN` / `STREAML4R*.BUN` / `STREAML2RA.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, ground heights, the track editor: the race route edited in the world editor and saved as another race), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack) and the NFS Underground, NFS Underground 2 and NFS Most Wanted worlds (`TRACKS/TRACKBnnnn.lzc`, `TRACKS/L4R*.BUN`, `TRACKS/L2RA.BUN` with their stream files: sections, visible lists, the world editor and its streamed export), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
+description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground, NFS Underground 2 and NFS Most Wanted cars (`GEOMETRY.BIN` parts by slot, the shared parts of `CARS/<group>/` and rims of `CARS/WHEELS/`, NFSMW's wheels of the attrib database `GLOBAL/attributes.bin`, the car skin with paints and vinyls of `VINYLS.BIN`, light materials and the part database of `GLOBALB.BUN`, lights and flares, markers, the nitrous and damage effects with GLOBALB's particle emitter library), NFS Underground, NFS Underground 2 and NFS Most Wanted props and scenery objects (geometry packs of `INGAMEB.BUN`, `InGameCommon.bun`, `InGameA.bun` and the stream files `STREAML1R*.BUN` / `STREAML4R*.BUN` / `STREAML2RA.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, ground heights, the track editor: the race route edited in the world editor and saved as another race), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack) and the NFS Underground, NFS Underground 2 and NFS Most Wanted worlds (`TRACKS/TRACKBnnnn.lzc`, `TRACKS/L4R*.BUN`, `TRACKS/L2RA.BUN` with their stream files: sections, visible lists, the world editor and its streamed export), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks and their track editor (the race route saved as another track), cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
 ---
 
 # Black Box games: NFSU, NFSU2, NFSMW roads, NFS Hot Pursuit 2 PlayStation 2
@@ -346,8 +346,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 ## NFS Underground track editor (the race route of the world editor, "Save as race")
 
 - The world editor of a race bundle (below) has the edit kind `route_point` (`ROUTE_SPATIAL_EDIT_KIND`: a `route`
-  kind, `see_through`, handles lifted 0.5 m; `BlackBoxWorldSpatialEditable`'s `world_route*` hooks, NFSU's on
-  `NfsuTrackBundle`): points moved, added (`spatial_action` 'insert' after a point), deleted, the route made a loop or
+  kind, `see_through`, handles lifted 0.5 m; `RouteSpatialEditable` of library/spatial_edit.py under
+  `BlackBoxWorldSpatialEditable`, its `race_route*` hooks NFSU's on `NfsuTrackBundle`, a point's chunk the section whose
+  boundary holds it): points moved, added (`spatial_action` 'insert' after a point), deleted, the route made a loop or
   not, reversed (a loop keeps its first point), its start line put at a point ('start'). Each edit is one change of the
   bundle making the race again (`nfsu_route_values`): the path record and points (a loop's closing point a copy of its
   first one), the zones' and the roads' route distances, the markers (`route_markers`: the files' grid of 2 rows of 4
@@ -560,12 +561,54 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (`library/utils/nfs6_ps2_sky_to_spherical.py`). `track_route.json`: path 0 of the track paths chunk 0x80034147 (the
   race route, 2D) with heights from the world's floor triangles (`nfsu_ground_heights`), and the other paths as
   `roads` (`nfs6_ps2_roads`: branches, their open ends joined to the nearest of their `near_points` on another path);
-  `Nfs6Ps2TrackBundleSerializer.track_paths`, written by NFSU's `_serialize_route`. GUI:
-  `NFS6_PS2_TRACK_ADAPTER` (NFSU's `loadTrackRouteLayout`; a bundled-textures adapter with `hasSkybox` takes `spherical.png` from the
-  chunk export, `loadBundledSky`; `textureAnimations` from `textures.json`). The viewer shows the race objects of one
-  direction and animates the textures (skill `track-viewer-and-3d-export`); under it the bundle's chunks as a chunk
-  list (as NFSU's race bundles): the mesh packs `eLabScenery0` .. `eLabScenery99` (their meshes in the model editor),
-  the sceneries named `Section <n>` (`Nfs6Ps2Scenery.peek_label`).
+  `Nfs6Ps2TrackBundleSerializer.track_paths`, written by NFSU's `_serialize_route`. "race_route.json"
+  (`nfs6_ps2_route_json`: NFSU's "world_route.json" keys, the markers' `heading` from the route, and `lanes`: every
+  route of 0x34121, `number`, `traffic`, `points` [x, y, z]) and "race_ground.json" (`edges` of the ground polygons:
+  `ground_outline`) for the track editor below, written by every export.
+  GUI: `NFS6_PS2_TRACK_ADAPTER` (`nfs6-ps2-track.ts`: `chunkExport`; a bundled-textures adapter with `hasSkybox` takes
+  `spherical.png` from the export's files, `loadBundledSky`; `textureAnimations` from `textures.json`). The track
+  viewer's export (`serialize_chunks`): the chunks are the sceneries with geometry (`Nfs6Ps2TrackChunks`, the last
+  track's kept in the process: `nfs6_ps2_track_chunks`), written when the map loads them; their fingerprint is the
+  bundle's world (`nfs6_ps2_world_key`: every chunk but the race's, `NFS6_PS2_RACE_CHUNK_IDS`) and the texture packs
+  read, so an edit of the race writes no chunk again; the textures of every chunk, the race objects,
+  "terrain_chunks.json", "textures.json", the sky and "race_ground.json" once per world ("track_state.json"),
+  "track_route.json" and "race_route.json" on every call (about 0.4 s; the first call about 4 s). The viewer shows the
+  race objects of one direction and animates the textures (skill `track-viewer-and-3d-export`); under it the bundle's
+  chunks as a chunk list (as NFSU's race bundles): the mesh packs `eLabScenery0` .. `eLabScenery99` (their meshes in
+  the model editor), the sceneries named `Section <n>` (`Nfs6Ps2Scenery.peek_label`).
+- Track editor (`resources/blackbox/maps/nfs6_ps2_race.py`, `Nfs6Ps2TrackBundle` a `RouteSpatialEditable`; rules checked
+  on the 30 tracks with nfs-web's port of the race code, src/nfs6/nfs6-physics, probes and notes in nfs-web
+  `decomp/nfs6_ps2/port-work/track-editor/`): the kind `route_point` (`NFS6_PS2_ROUTE_SPATIAL_EDIT_KIND`; a handle's
+  chunk the nearest chunk's pivot, its height the ground under it nearest to the AI routes' there, else the world's
+  floor) edits path 0 of the track paths as NFSU's editor does (move, insert, delete, loop, reverse, start here). The
+  game makes each path a QuickSpline (Catmull-Rom, a loop wrapped, an open path's ends extrapolated: it goes one
+  segment past the last point), its control points' arc lengths of 16 chords a segment (CalibrateLength 0x23dc00):
+  the stored distances and `end_distance` (within 0.02 m on every track; `route_spline`, NFSU's `RouteSpline` with
+  `ends='extrapolated'`). A car's route distance is a TrackPathCoordinate (UpdatePosition 0x208048, ported as
+  `Coordinate`: nearest point, its neighbours and near points, Newton on the spline's parameter), the race's progress,
+  laps, timing lines (the lap fraction of a marker's coordinate) and the grid's headings follow it. Each edit makes
+  again (`nfs6_ps2_route_values`): the path records and points (a loop's closing point a copy of the first one), the
+  branches after them (start / end keep the files' offsets from their first / last points' projections, scale =
+  span / spline length, their point distances start + arc x scale: exact on every branch), every point's near points
+  (the three nearest points of other paths, 0x100 points none; the files' are near ones, not always the nearest), the
+  distance of every point of the routes 0x34121 (the coordinate walked along each route from its first point, as
+  SetFirstAndLast 0x1c2600 walks it: within 0.06 m on all 30 tracks), the markers (`route_markers`: grids of car i 10 +
+  7.5 i m behind the start line, columns 2.5 m left / right; a loop's backward start line 72.5 m before the forward
+  one, both grids between them; a point to point race's start at least 65 m after the first point, its finish 80 m
+  before the end, its finish lines the other direction's start lines; the start lines and splits kept where their
+  markers project (splits within 250 m, in order), else 80 m after the first point / at thirds (quarters with a third
+  split); markers of other names kept). The routes' ranges and the signposts' distances are the game's
+  (InitTrackRoutes 0x1c3250 at load). Reverse bakes the backward race in (`reversed_route`: the AI racers' routes 1..49
+  as ReverseRoutes 0x1c2ab8 turns them, the traffic's lanes kept; the signposts onto them `ReverseSigns`; the branches
+  turned; the Forward / Backward markers swapped; scenery instance flags 0x4 / 0x8 swapped). A move changes thousands
+  of route point distances (one change). The rest stays the bundle's: ground and walls (the ground around its own
+  roads: `route_off_ground`), the routes' points and driving lines and the signposts (no AI away from them), barriers,
+  the settings of GLOBALB (name, point to point, the AI's start route). "Save as track" (`track_slots`, `save_track`):
+  the tracks of its location (track = location x 10 + variant) of the route's kind by GLOBALB's `point_to_point`
+  (linked file `NFS6_PS2_TRACK_SETTINGS`, the block's; without it the variants 3 and 6 are the point to point ones),
+  named by it: TRACKB<track> with the opened file's extension and compression (COMP), its 0x34200 the track's GLOBALB
+  record, the opened track's TEX<track>TRACK.BIN / TEX<track>LOCATION.BIN copied. Checked by reading the saved files
+  back; in the game: not run here (the disc's ZZDATA.BIN is built from the unpacked files elsewhere).
 - Sceneries (SLUS_203.62 LoaderScenery 0x14ecd0, ScenerySectionHeader::DrawAScenery 0x14fe18, the cull functions;
   `probe_scenery.py` and plates in nfs-web `decomp/nfs6_ps2/port-work/formats/`): the header is the section's run time
   record (section number, most below 100; outside every visible zone (chunk 0x34106, not decoded) the sections below 100 are drawn,

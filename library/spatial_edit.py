@@ -43,9 +43,9 @@ from library.utils.id import join_id
 #     'see_through': True,            # (optional) points inside a model (its dummies, `DummySpatialEditable`): markers
 #                                     # show through it, picks ignore it, every handle is shown whatever meshes are
 #                                     # hidden
-#     'route': True,                  # (optional) the handles are the points of a route (a race route of a world):
-#                                     # the GUI adds, inserts and deletes them and changes the route
-#                                     # (`SpatialEditable.spatial_action`)
+#     'route': True,                  # (optional) the handles are the points of a route (a race route of a world,
+#                                     # `RouteSpatialEditable`): the GUI adds, inserts and deletes them and changes the
+#                                     # route (`SpatialEditable.spatial_action`)
 # }
 SpatialEditKind = Dict[str, Any]
 
@@ -132,6 +132,137 @@ class SpatialEditable:
         route closed or reversed): (new values as `spatial_move` returns them, without changing `read_data`; what the GUI
         gets back, e.g. the ids of the handles to select)"""
         raise NotImplementedError(f'No action {action} of {kind}')
+
+
+# route points are shown this far (m) over the ground under them
+ROUTE_HANDLE_LIFT = 0.5
+
+
+def route_spatial_edit_kind(description: str) -> dict:
+    """The kind `route_point` of a block with a race route (`RouteSpatialEditable`), `description` telling what the game
+    derives from the route"""
+    return {
+        'kind': 'route_point',
+        'title': 'Route',
+        'description': 'Edit the race route: move its points, double-click the ground to add one after the selected '
+        f'point (snapped to the nearest road), Delete removes the selected points. {description}',
+        'translate_axes': 'xy',
+        'rotate_axes': '',
+        'route': True,
+        # the points show through the buildings and the ground: a route is followed from far
+        'see_through': True,
+    }
+
+
+class RouteSpatialEditable(SpatialEditable):
+    """Spatial edits of a block keeping a race route (an NFSU race bundle, an NFS HP2 PS2 track bundle): the kind
+    `route_point` (`route_spatial_edit_kind`, a `route` kind) of the route's points, moved, added, inserted, deleted,
+    the route closed, reversed, its start line put at a point (`spatial_action`), each edit one change making again
+    what the game derives from the route (`race_route_values`); the race saved as another race of the game
+    (`track_slots`, `save_track`). The block gives the route and its values through the `race_route*` hooks, and the
+    chunk of the viewer each point's handle belongs to (`race_route_chunks`)"""
+
+    def race_route(self, read_data) -> Optional[Tuple[List[List[float]], bool]]:
+        """The race route of the block: points [x, y] (export space) and whether it is a loop; None without one"""
+        return None
+
+    def race_route_values(
+        self, read_data, points: List[List[float]], closed: bool, start: Optional[float] = None
+    ) -> Dict[Any, Any]:
+        """New values of the data for the race route `points` (`closed`: a loop; `start`: the route distance of the start
+        line, None: where it is), and of what the game derives from it"""
+        raise NotImplementedError
+
+    def race_route_reversed_values(self, read_data, points: List[List[float]], closed: bool) -> Dict[Any, Any]:
+        """New values of the data for the race route driven the other way (a loop keeps its first point)"""
+        return self.race_route_values(read_data, [points[0], *points[:0:-1]] if closed else points[::-1], closed)
+
+    def race_route_heights(self, read_data, points: List[List[float]]) -> List[float]:
+        """Heights of route points (for their handles)"""
+        return [0.0] * len(points)
+
+    def race_route_distances(self, read_data, points: List[List[float]], closed: bool) -> List[float]:
+        """The route distance of each point"""
+        return [0.0] * len(points)
+
+    def race_route_chunks(self, read_data, points: List[List[float]]) -> List[int]:
+        """The chunk of the viewer of each point's handle"""
+        return [0] * len(points)
+
+    def track_slots(self, read_data, resource_id: str) -> List[Dict[str, Any]]:
+        """The races the block's race can be saved as: {'race', 'name', 'kind', 'path', 'exists', 'current'}"""
+        return []
+
+    def save_track(self, read_data, resource_id: str, race: int) -> List[str]:
+        """Writes the block's race, as edited, as the race `race`; the files written"""
+        raise NotImplementedError('This block keeps no race of its own')
+
+    def _route(self, read_data) -> Tuple[List[List[float]], bool]:
+        route = self.race_route(read_data)
+        if route is None:
+            raise ValueError('No race route here')
+        return route
+
+    def route_handles(self, read_data, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
+        """The route's points (in the given chunks), numbered along the route, lifted `ROUTE_HANDLE_LIFT` over the
+        ground"""
+        points, closed = self._route(read_data)
+        heights = self.race_route_heights(read_data, points)
+        distances = self.race_route_distances(read_data, points, closed)
+        wanted = None if chunks is None else set(chunks)
+        handles = []
+        for i, (point, z, distance, chunk) in enumerate(
+            zip(points, heights, distances, self.race_route_chunks(read_data, points))
+        ):
+            if wanted is not None and chunk not in wanted:
+                continue
+            handles.append(
+                {
+                    'id': str(i),
+                    'chunk': chunk,
+                    'position': [point[0], point[1], z + ROUTE_HANDLE_LIFT],
+                    'rotation': None,
+                    'label': f'Route point {i}' + (' (first)' if i == 0 else ''),
+                    'details': {'distance': round(distance, 1), 'closed': closed, 'points': len(points)},
+                }
+            )
+        return handles
+
+    def route_move_values(self, read_data, handle_id: str, position: List[float]) -> Dict[Any, Any]:
+        points, closed = self._route(read_data)
+        points = [list(p) for p in points]
+        points[int(handle_id)] = [position[0], position[1]]
+        return self.race_route_values(read_data, points, closed)
+
+    def route_action(self, read_data, action: str, args: Dict[str, Any]) -> Tuple[Dict[Any, Any], Dict[str, Any]]:
+        """The route's actions: 'insert' (`position` [x, y, ...] after the point `after`, -1: before the first one,
+        None: after the last one), 'delete' (the points `ids`), 'close' (`closed`), 'reverse', 'start' (the start line
+        at the point `id`). The result's `ids`: the points to select"""
+        points, closed = self._route(read_data)
+        points = [list(p) for p in points]
+        start = None
+        ids: List[str] = []
+        if action == 'insert':
+            after = args.get('after')
+            index = len(points) if after is None else int(after) + 1
+            points.insert(index, [float(args['position'][0]), float(args['position'][1])])
+            ids = [str(index)]
+        elif action == 'delete':
+            removed = {int(x) for x in args.get('ids', [])}
+            points = [p for i, p in enumerate(points) if i not in removed]
+            if len(points) < 2:
+                raise ValueError('A race route keeps 2 points at least')
+        elif action == 'close':
+            closed = bool(args.get('closed'))
+        elif action == 'reverse':
+            return self.race_route_reversed_values(read_data, points, closed), {'ids': ids}
+        elif action == 'start':
+            index = int(args['id'])
+            start = self.race_route_distances(read_data, points, closed)[index]
+            ids = [str(index)]
+        else:
+            raise ValueError(f'No route action {action}')
+        return self.race_route_values(read_data, points, closed, start), {'ids': ids}
 
 
 class DummySpatialEditable(SpatialEditable):

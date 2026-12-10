@@ -299,6 +299,17 @@ How to work on an item:
     the city and the race's `TEX<race>TRACK.BIN`; Save the opened race. One race: its own ground, roads and barriers
     (no other race's bundle is read): a route away from its streets has no ground or AI roads there. Not run in the
     game here
+  - [x] NFS HP2 PS2: a track's `TRACKS/TRACKB<track>.LZC` — `./test.sh nfs6_ps2 track`, mode Route. The track viewer's
+    export made a chunked one (`serialize_chunks`: an edit of the race writes no chunk again). Each edit makes the race
+    again as SLUS_203.62 reads it (nfs-web's port, `decomp/nfs6_ps2/port-work/track-editor/`;
+    `resources/blackbox/maps/nfs6_ps2_race.py`): path 0 with its QuickSpline distances, the branches mapped onto it,
+    every point's near points, the route distances of every AI and traffic route point (the game's coordinate walked
+    along them), the grids, start / finish and split lines; Reverse bakes the backward race in (the AI routes,
+    signposts and direction objects turned as the game turns them). Overlays: route, grids and lines, points off the
+    ground, the track's ground, AI racing lines, traffic lanes (new points snap to them). "Save as track…" writes
+    `TRACKB<track>.LZC` (COMP) of a track of its location and kind (GLOBALB's settings) with the track's settings copy
+    and this track's `TEX<track>TRACK.BIN` / `TEX<track>LOCATION.BIN`. One track: its own ground, AI routes and
+    barriers. Not run in the game here
   - [ ] NFSU2: `TRACKS/L4R<x>.BUN` with `ROUTESL4R<x>/` (Routes, Paths, TrackPosMarkers) and the race definitions
   - [ ] NFSMW: `TRACKS/L2RA.BUN` with the races of `GLOBAL/gameplay.bin` (start, checkpoints, finish, barriers)
 

@@ -44,7 +44,7 @@ nfs6     car   games/nfs6/Cars/911t/car.viv
 nfs6     track games/nfs6/tracks/Parkland/level00/aipaths.dat
 nfs6_ps2 prop  games/nfs6_ps2/ZZDATA/TRACKS/TRACKB11.LZC
 nfs6_ps2 car   games/nfs6_ps2/ZZDATA/CARS/911TURBO/GEOMETRY.BIN
-nfs6_ps2 track games/nfs6_ps2/ZZDATA/TRACKS/TRACKB24.BUN
+nfs6_ps2 track games/nfs6_ps2/ZZDATA/TRACKS/TRACKB41.LZC
 nfsu     prop  games/nfsu/Tracks/STREAML1RA.BUN
 nfsu     car   games/nfsu/Cars/350Z/GEOMETRY.BIN
 nfsu     track games/nfsu/Tracks/TRACKB1210.lzc

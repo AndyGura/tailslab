@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from library.read_blocks import (
     REMAINING,
@@ -13,7 +13,15 @@ from library.read_blocks import (
     CountOf,
 )
 from library.read_blocks.strings import UTF8Block
-from library.spatial_edit import DummySpatialEditable, SpatialHandle, stored_value
+from library.linked_files import LinkedFile
+from library.spatial_edit import (
+    DummySpatialEditable,
+    RouteSpatialEditable,
+    SpatialHandle,
+    route_spatial_edit_kind,
+    stored_value,
+)
+from library.utils.id import id_to_path
 from resources.blackbox.bitmaps.nfs6_ps2 import Nfs6Ps2TexturePack
 from resources.blackbox.geometries.nfs6_ps2 import (
     Nfs6Ps2CollisionVolumes,
@@ -218,20 +226,28 @@ class Nfs6Ps2TrackPathRecord(DeclarativeCompoundBlock):
         num_points = (IntegerBlock(length=2), {'description': 'Amount of points: end_point - first_point'})
         start_distance = (
             DecimalBlock(length=4),
-            {'description': 'Distance along the race route at the start of the path (0 for the race route)'},
+            {
+                'description': 'Distance along the race route at the start of the path (0 for the race route). NFS HP2 '
+                "PS2: a branch's start and end lie a few to 30 m from its first and last points' projections on the "
+                'route; its track editor keeps these offsets when the route changes '
+                '(resources/blackbox/maps/nfs6_ps2_race.py)'
+            },
         )
         end_distance = (
             DecimalBlock(length=4),
             {
                 'description': 'Distance along the race route at the end of the path; of path 0: the length of the '
-                'race route (TrackPathManager::Init 0x2078e8)'
+                'race route (TrackPathManager::Init 0x2078e8), the arc length of its spline (NFS HP2 PS2: 16 chords a '
+                "segment, CalibrateLength 0x23dc00, an open path's spline going one segment past its last point: within "
+                '0.02 m on every track)'
             },
         )
         scale = (
             DecimalBlock(length=4),
             {
                 'description': "Metres of the race route per metre of the path (1 for the race route): a car's "
-                "route distance = start_distance + distance along the path's spline x scale"
+                "route distance = start_distance + distance along the path's spline x scale; a branch's (end_distance "
+                "- start_distance) / its spline's length on every NFS HP2 PS2 track"
             },
         )
         first_position = (
@@ -281,14 +297,16 @@ class Nfs6Ps2TrackPathPoint(DeclarativeCompoundBlock):
             ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=3),
             {
                 'description': 'Indexes of near points of other paths, -1 for none (TrackPathManager::UpdatePosition '
-                '0x208048)'
+                "0x208048: a car's coordinate goes over to one nearer than its point). NFS HP2 PS2: none on the "
+                'points flagged 0x100 nor on the tracks of one path; near ones, not always the nearest: its track '
+                'editor makes them the three nearest points of other paths (those without 0x100)'
             },
         )
         distance = (
             DecimalBlock(length=4),
             {
-                'description': 'Distance along the race route (a branch: of the route where it starts; 0 at the closing '
-                'point of a loop)'
+                'description': "Distance along the race route: the arc length of its path's spline (a branch's: "
+                'start_distance + its arc length x scale; 0 at the closing point of a loop)'
             },
         )
 
@@ -530,7 +548,9 @@ class Nfs6Ps2TrackPositionMarker(DeclarativeCompoundBlock):
                 '"SplitTimeBoundary2" on every track, "SplitTimeBoundary3" on tracks 13, 16, 33, 36, 41..46, 63, 66, '
                 '"ForwardFinishLine" and "BackwardFinishLine" on the point to point tracks (x3, x6). A boundary '
                 'without its marker is put at a percentage of the lap (start 5 %, splits start + 33 % / + 66 %, no '
-                'third split, finish start + 95 %); a marker gives the lap percentage of its track path coordinate'
+                'third split, finish start + 95 %); a marker gives the lap percentage of its track path coordinate. '
+                "The tracks' grids: car i 10 + 7.5 i m behind its start line, two columns about 5 m apart; a loop's "
+                'backward start line 72.5 m before the forward one (both grids between them)'
             },
         )
         index = (
@@ -599,7 +619,11 @@ class Nfs6Ps2TrackRoutePoint(DeclarativeCompoundBlock):
         )
         distance = (
             DecimalBlock(length=4),
-            {'description': 'Distance along the race route (TrackRoute::GetDistanceAway 0x1c16a0)'},
+            {
+                'description': 'Distance along the race route (TrackRoute::GetDistanceAway 0x1c16a0): a '
+                'TrackPathCoordinate walked along the route from its first point (as TrackRoute::SetFirstAndLast '
+                "0x1c2600 walks it), within 0.06 m of the files' on every track; made again by the track editor"
+            },
         )
         flags = (
             IntegerBlock(length=4),
@@ -2073,19 +2097,147 @@ class Nfs6Ps2ChunkBundle(DeclarativeCompoundBlock):
         chunks = chunks_field(NFS6_PS2_BUNDLE_CHUNK_BLOCKS, 'Chunks', byte_length=(REMAINING, 'until the end of file'))
 
 
-class Nfs6Ps2TrackBundle(Nfs6Ps2ChunkBundle):
+def _nfs6_ps2_track_settings(id: str) -> Optional[str]:
+    from resources.blackbox.maps.nfs6_ps2_race import nfs6_ps2_globalb_path
+
+    return nfs6_ps2_globalb_path(id_to_path(id))
+
+
+NFS6_PS2_TRACK_SETTINGS = LinkedFile(
+    'nfs6_ps2_track_settings',
+    'Track settings',
+    '"GLOBAL/GLOBALB.LZC" (or ".BUN") of the game folder: the settings of every track (chunk 0x34201): the tracks the '
+    'edited track can be saved as ("Save as track…": those of its location and kind, by name) and the copy of its '
+    'settings the saved bundle gets',
+    _nfs6_ps2_track_settings,
+)
+
+NFS6_PS2_ROUTE_SPATIAL_EDIT_KIND = route_spatial_edit_kind(
+    "The race progress, laps, timing lines and the grid follow it (the game's spline through its points); the track "
+    'path branches, the start grids and timing lines and the route distances of the AI and traffic routes are made '
+    'again with it. Reverse makes the backward race the forward one (the AI routes, signposts and direction objects '
+    'too)'
+)
+
+
+class Nfs6Ps2TrackBundle(RouteSpatialEditable, Nfs6Ps2ChunkBundle):
+    """A track bundle; its race route edited in the track viewer (`RouteSpatialEditable`, the kind `route_point`:
+    resources/blackbox/maps/nfs6_ps2_race.py) and saved as another track of its location (`track_slots`,
+    `save_track`). The route's handles are in the chunks of the viewer's export (`nfs6_ps2_track_chunks`), the
+    nearest one's"""
+
     serializer = 'Nfs6Ps2TrackBundleSerializer'
+    linked_files = [NFS6_PS2_TRACK_SETTINGS]
 
     @property
     def schema(self) -> Dict:
+        schema = super().schema
         return {
-            **super().schema,
+            **schema,
             'block_description': 'Track bundle (TRACKS/TRACKB<track>.LZC, uncompressed; TRACKB<track>.BUN): '
             'sceneries and meshes of the world of the track, with its race data (track paths, routes, start grid, '
             'the ground and wall polygons of the physics, collision volumes of the props, ...). '
-            'Textures are in TRACKS/TEX<track>LOCATION.BIN and TEX<track>TRACK.BIN. '
-            + super().schema['block_description'],
+            'Textures are in TRACKS/TEX<track>LOCATION.BIN and TEX<track>TRACK.BIN. ' + schema['block_description'],
+            'spatial_edit': [*schema.get('spatial_edit', []), NFS6_PS2_ROUTE_SPATIAL_EDIT_KIND],
         }
+
+    # the race route (resources/blackbox/maps/nfs6_ps2_race.py)
+
+    def race_route(self, read_data):
+        from resources.blackbox.maps.nfs6_ps2_race import nfs6_ps2_route
+
+        points, closed = nfs6_ps2_route(read_data)
+        return (points, closed) if len(points) > 1 else None
+
+    def race_route_values(self, read_data, points, closed, start=None):
+        from resources.blackbox.maps.nfs6_ps2_race import nfs6_ps2_route_values
+
+        return nfs6_ps2_route_values(read_data, points, closed, start)
+
+    def race_route_reversed_values(self, read_data, points, closed):
+        from resources.blackbox.maps.nfs6_ps2_race import nfs6_ps2_route_values
+
+        reversed_points = [points[0], *points[:0:-1]] if closed else points[::-1]
+        return nfs6_ps2_route_values(read_data, reversed_points, closed, reverse=True)
+
+    def race_route_heights(self, read_data, points):
+        from resources.blackbox.maps.nfs6_ps2_race import route_heights
+        from serializers.maps import nfs6_ps2_floor_heights
+
+        return route_heights(read_data, points, lambda xy: nfs6_ps2_floor_heights(read_data, xy))
+
+    def race_route_distances(self, read_data, points, closed):
+        from resources.blackbox.maps.nfs6_ps2_race import route_spline
+
+        return route_spline(points, closed).distances
+
+    def race_route_chunks(self, read_data, points):
+        from serializers.maps import nfs6_ps2_track_chunks
+
+        pivots = nfs6_ps2_track_chunks(read_data).pivots
+        if not pivots:
+            return [0] * len(points)
+        return [
+            min(range(len(pivots)), key=lambda k: (pivots[k][0] - p[0]) ** 2 + (pivots[k][1] - p[1]) ** 2)
+            for p in points
+        ]
+
+    def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
+        if kind != 'route_point':
+            raise ValueError(f'Unknown spatial edit kind {kind}')
+        return self.route_handles(read_data, chunks)
+
+    def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
+        return next(h for h in self.spatial_handles(read_data, kind) if h['id'] == handle_id)
+
+    def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict[Any, Any]:
+        if kind != 'route_point':
+            raise ValueError(f'Unknown spatial edit kind {kind}')
+        return self.route_move_values(read_data, handle_id, position)
+
+    def spatial_action(self, read_data, kind: str, action: str, args: Dict[str, Any]):
+        if kind != 'route_point':
+            return super().spatial_action(read_data, kind, action, args)
+        return self.route_action(read_data, action, args)
+
+    # saving as another track
+
+    def track_slots(self, read_data, resource_id: str):
+        from resources.blackbox.maps.nfs6_ps2_race import track_slots
+
+        if self.race_route(read_data) is None:
+            return []
+        return track_slots(read_data, id_to_path(resource_id), NFS6_PS2_TRACK_SETTINGS.path(resource_id))
+
+    def save_track(self, read_data, resource_id: str, race: int):
+        """The track as `race` (`track_slots`): its bundle TRACKB<race> written with this one's compression, its copy
+        of its settings the track's of GLOBALB, and this track's textures TEX<race>TRACK.BIN, TEX<race>LOCATION.BIN"""
+        import os
+        from library import require_file
+        from resources.blackbox.maps.nfs6_ps2_race import save_track, track_infos, track_number
+        from resources.blackbox.maps.nfsu_race import UncompressedFile
+
+        slot = next((s for s in self.track_slots(read_data, resource_id) if s['race'] == race), None)
+        if slot is None:
+            raise ValueError(f'The track cannot be saved as track {race}: not a track of its kind and location')
+        path = id_to_path(resource_id)
+        if slot['current'] or os.path.abspath(slot['path']) == os.path.abspath(path):
+            raise ValueError('This is the opened track: save it with Save')
+        infos = track_infos(NFS6_PS2_TRACK_SETTINGS.path(resource_id))
+        info = infos[race - 1] if 0 < race <= len(infos) else None
+        _, root_block, root_data = require_file(path)
+        if root_data is read_data:
+            root_block, root_data = UncompressedFile(root_block), {'data': read_data}
+        return save_track(
+            root_block,
+            root_data,
+            read_data,
+            race,
+            slot['path'],
+            os.path.dirname(path),
+            track_number(read_data, path),
+            info,
+        )
 
 
 def is_nfs6_ps2_bundle(chunk_ids) -> bool:

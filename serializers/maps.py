@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import threading
 import traceback
 from copy import deepcopy
 from types import SimpleNamespace
@@ -3878,22 +3879,8 @@ class BlackBoxTrackBundleSerializer(BaseFileSerializer):
             parts = world.scenery_parts(infos, instances, with_colors=True)
             if not parts:
                 continue
-            all_vertices = np.concatenate([part[0] for part in parts.values()])
-            pivot = (all_vertices.min(axis=0) + all_vertices.max(axis=0)) / 2 if chunked else np.zeros(3)
-            sub_meshes = []
-            for k, (key, (vertices, uvs, polygons, *colors)) in enumerate(parts.items()):
-                texture_id, road = key if world.road_part_prefixes else (key, False)
-                sm = SubMesh()
-                sm.texture_id = exporter.name(texture_id)
-                # the texture last: readers take the texture name after the last "_"
-                sm.name = f'scenery{section_number}_{k}_{"road_" if road else ""}{sm.texture_id}'
-                # numpy arrays rather than lists: much less memory for a whole city
-                sm.vertices = (vertices - pivot).round(3)
-                sm.vertex_uvs = uvs.round(5)
-                sm.polygons = polygons
-                if colors:
-                    sm.vertex_colors = rgba_floats(colors[0], world.vertex_color_one)
-                sub_meshes.append(sm)
+            pivot = _parts_pivot(parts) if chunked else np.zeros(3)
+            sub_meshes = self.chunk_sub_meshes(world, exporter, section_number, parts, pivot)
             if chunked:
                 chunk_positions.append({'x': pivot[0], 'y': pivot[2], 'z': pivot[1]})
                 scenes.append(terrain_chunk_scene(f'terrain_chunk_{len(chunk_positions) - 1}', sub_meshes))
@@ -3912,6 +3899,26 @@ class BlackBoxTrackBundleSerializer(BaseFileSerializer):
             + self.serialize_extras(data, world, path)
             + self.serialize_texture_settings(world, exporter, path)
         )
+
+    @staticmethod
+    def chunk_sub_meshes(world: NfsuWorld, exporter, section_number: int, parts: dict, pivot) -> List[SubMesh]:
+        """The meshes of a chunk (a scenery's `scenery_parts`), relative to `pivot`: one per part, named
+        "scenery<section>_<k>_[road_]<texture>"""
+        sub_meshes = []
+        for k, (key, (vertices, uvs, polygons, *colors)) in enumerate(parts.items()):
+            texture_id, road = key if world.road_part_prefixes else (key, False)
+            sm = SubMesh()
+            sm.texture_id = exporter.name(texture_id)
+            # the texture last: readers take the texture name after the last "_"
+            sm.name = f'scenery{section_number}_{k}_{"road_" if road else ""}{sm.texture_id}'
+            # numpy arrays rather than lists: much less memory for a whole city
+            sm.vertices = (vertices - pivot).round(3)
+            sm.vertex_uvs = uvs.round(5)
+            sm.polygons = polygons
+            if colors:
+                sm.vertex_colors = rgba_floats(colors[0], world.vertex_color_one)
+            sub_meshes.append(sm)
+        return sub_meshes
 
     def serialize_texture_settings(self, world: NfsuWorld, exporter, path: str) -> List[str]:
         """Files describing how the game draws the textures written to "textures/" (`exporter.names`); none here"""
@@ -3963,11 +3970,24 @@ class BlackBoxTrackBundleSerializer(BaseFileSerializer):
         return [route_path]
 
 
+def _parts_pivot(parts: dict):
+    """The centre of the bounding box of `scenery_parts`"""
+    import numpy as np
+
+    all_vertices = np.concatenate([part[0] for part in parts.values()])
+    return (all_vertices.min(axis=0) + all_vertices.max(axis=0)) / 2
+
+
+def nfs6_ps2_bundle_data(data: dict) -> dict:
+    """The data of an NFS Hot Pursuit 2 (PS2) chunk bundle, also of a COMP-compressed one"""
+    if 'chunks' not in data and isinstance(data.get('data'), dict):
+        return data['data']
+    return data
+
+
 def nfs6_ps2_bundle_chunks(data: dict) -> list:
     """Chunks of an NFS Hot Pursuit 2 (PS2) chunk bundle, also of a COMP-compressed one"""
-    if 'chunks' not in data and isinstance(data.get('data'), dict):
-        data = data['data']
-    return data.get('chunks', [])
+    return nfs6_ps2_bundle_data(data).get('chunks', [])
 
 
 def _nfs6_ps2_track_pack(name, global_folder: bool = False):
@@ -4107,6 +4127,96 @@ class Nfs6Ps2World(NfsuWorld):
         return res
 
 
+# the chunks of an NFS Hot Pursuit 2 (PS2) track bundle its race is made of (track paths, markers, routes, signposts,
+# the track's settings): an edit of the race changes no chunk of the world's export
+NFS6_PS2_RACE_CHUNK_IDS = frozenset({0x80034147, 0x00034146, 0x00034121, 0x00034122, 0x00034200})
+# a change of what the track viewer's export writes of a track makes every file of it again
+NFS6_PS2_TRACK_EXPORT_VERSION = 1
+# one export of a track at a time: the GUI asks for chunks and handles from several threads at once (pywebview runs each
+# call in a thread of its own)
+_NFS6_PS2_TRACK_LOCK = threading.RLock()
+_NFS6_PS2_TRACK_CACHE: Dict[str, 'Nfs6Ps2TrackChunks'] = {}
+
+
+def nfs6_ps2_world_key(data: dict) -> str:
+    """A fingerprint of the world of an NFS Hot Pursuit 2 (PS2) track bundle: every chunk but its race's
+    (`NFS6_PS2_RACE_CHUNK_IDS`), parsed"""
+    from library.lazy import load_all
+
+    world_chunks = [
+        c['data']
+        for c in nfs6_ps2_bundle_chunks(data)
+        if not (isinstance(c['data'], dict) and c['data'].get('chunk_id') in NFS6_PS2_RACE_CHUNK_IDS)
+    ]
+    return fingerprint(NFS6_PS2_TRACK_EXPORT_VERSION, load_all(world_chunks))
+
+
+class Nfs6Ps2TrackChunks:
+    """The world of an NFS Hot Pursuit 2 (PS2) track bundle (`key`: `nfs6_ps2_world_key`) as its export cuts it into
+    chunks: the sceneries with geometry, in order (`sceneries`: their indexes in `world.sceneries`), the centre of each
+    (`pivots`, game axes: its chunk's pivot); the textures of the bundle and of the linked texture packs
+    (`load_textures`), the names of those written to "textures/" (`texture_names`)"""
+
+    def __init__(self, key: str, data: dict):
+        self.key = key
+        self.world = Nfs6Ps2World()
+        self.world.collect(data)
+        self.bundle_textures = dict(self.world.textures)
+        self.bundle_animations = dict(self.world.animations)
+        self.textures_key = None
+        self.texture_names: Dict[int, str] = {}
+        self.sceneries: List[int] = []
+        self.pivots = []
+        for i, (_, infos, instances) in enumerate(self.world.sceneries):
+            parts = self.world.scenery_parts(infos, instances)
+            if parts:
+                self.sceneries.append(i)
+                self.pivots.append(_parts_pivot(parts))
+
+    def parts(self, k: int) -> Tuple[int, dict]:
+        """The section number and the `scenery_parts` (vertex colours too) of chunk `k`"""
+        section_number, infos, instances = self.world.sceneries[self.sceneries[k]]
+        return section_number, self.world.scenery_parts(infos, instances, with_colors=True)
+
+    def load_textures(self, id: Optional[str]) -> list:
+        """The world's textures made the bundle's and those of its linked texture packs (`NFS6_PS2_TRACK_TEXTURE_PACKS`
+        of the resource `id`), read again when another pack is picked or a pack changed on disk; returns the packs'
+        key (path, time, size)"""
+        from library import require_resource
+
+        paths = [x.path(id) for x in NFS6_PS2_TRACK_TEXTURE_PACKS] if id else []
+        key = [[p, os.stat(p).st_mtime_ns, os.stat(p).st_size] if p and os.path.isfile(p) else None for p in paths]
+        if key != self.textures_key:
+            self.world.textures = dict(self.bundle_textures)
+            self.world.animations = dict(self.bundle_animations)
+            for path in paths:
+                if not path:
+                    continue
+                try:
+                    (_, _, pack_data), _ = require_resource(path_to_name(path))
+                    self.world.collect(pack_data)
+                except Exception:
+                    traceback.print_exc()
+            self.textures_key = key
+        return key
+
+
+def nfs6_ps2_track_chunks(data: dict) -> Nfs6Ps2TrackChunks:
+    """The chunks of an NFS Hot Pursuit 2 (PS2) track bundle's export, made again when its world changed (the last
+    track's kept: the viewer asks for them on every change of its race)"""
+    with _NFS6_PS2_TRACK_LOCK:
+        key = nfs6_ps2_world_key(data)
+        cached = _NFS6_PS2_TRACK_CACHE.get('track')
+        if cached is None or cached.key != key:
+            cached = _NFS6_PS2_TRACK_CACHE['track'] = Nfs6Ps2TrackChunks(key, data)
+        return cached
+
+
+def nfs6_ps2_floor_heights(data: dict, points: List[List[float]]) -> List[float]:
+    """Heights of the floor of an NFS Hot Pursuit 2 (PS2) track bundle's world under points (`nfsu_ground_heights`)"""
+    return nfsu_ground_heights(nfs6_ps2_track_chunks(data).world, [(p[0], p[1]) for p in points])
+
+
 class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
     """NFS Hot Pursuit 2 (PS2) track world: one terrain chunk per scenery of TRACKS/TRACKB<track>.LZC (game coordinates,
     Z up), textures from the texture packs of the track (`NFS6_PS2_TRACK_TEXTURE_PACKS`) saved to
@@ -4238,9 +4348,129 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
     def serialize_extras(self, data: dict, world: NfsuWorld, path: str) -> List[str]:
         return (
             super().serialize_extras(data, world, path)
-            + self._serialize_sky(world, path)
+            + self._serialize_race(data, path)
+            + self._serialize_race_ground(data, path)
+            + (self._write_sky(world, path) if self.settings.maps__save_spherical_skybox_texture else [])
             + self._serialize_collision(data, world, path)
         )
+
+    def serialize_chunks(self, data: dict, path: str, id=None, block=None, chunks: List[int] = ()) -> Dict:
+        """The GUI track viewer's export (serializers/common/chunk_export.py): "terrain_chunk_<k>.obj" of the requested
+        chunks (the sceneries with geometry, `Nfs6Ps2TrackChunks`) when out of date: a chunk's fingerprint covers the
+        bundle's world (`nfs6_ps2_world_key`: every chunk but the race's) and the texture packs read, so an edit of the
+        race writes no chunk again; `files`: the whole track's files of that world (`_whole_track_files`: written when
+        it changed) and "track_route.json", "race_route.json" (written on every call). Returns {'chunk_count',
+        'chunks': {k: {'fingerprint', 'files', 'position'}}, 'files'}, positions in game axes (Z up)"""
+        with _NFS6_PS2_TRACK_LOCK:
+            track = nfs6_ps2_track_chunks(data)
+            world_key = fingerprint(track.key, track.load_textures(id))
+            os.makedirs(path, exist_ok=True)
+            files = self._whole_track_files(data, track, path, world_key)
+
+            def write_chunks(indices: List[int]) -> Dict[int, List[str]]:
+                exporter = self._chunk_texture_exporter(track, path)
+                written = {}
+                for k in indices:
+                    section_number, parts = track.parts(k)
+                    sub_meshes = self.chunk_sub_meshes(track.world, exporter, section_number, parts, track.pivots[k])
+                    scene = terrain_chunk_scene(f'terrain_chunk_{k}', sub_meshes)
+                    written[k] = export_scenes([scene], path, _GUI_CHUNK_EXPORT_SETTINGS)
+                return written
+
+            fingerprints = [fingerprint(world_key, k) for k in range(len(track.sceneries))]
+            states = export_chunks(path, fingerprints, chunks, write_chunks)
+            files = files + self._serialize_route(data, track.world, path) + self._serialize_race(data, path)
+            return {
+                'chunk_count': len(track.sceneries),
+                'chunks': {
+                    k: {**state, 'position': [float(v) for v in track.pivots[k]]} for k, state in states.items()
+                },
+                'files': files,
+            }
+
+    def _chunk_texture_exporter(self, track: Nfs6Ps2TrackChunks, path: str):
+        """The texture exporter of the track viewer's chunks: the textures written with the whole track's files
+        (`track.texture_names`) are not written again"""
+        from serializers.geometries import TextureExporter
+
+        world = track.world
+        exporter = TextureExporter(
+            path,
+            lambda texture_id: self.texture_image(world.textures[texture_id]) if texture_id in world.textures else None,
+            lambda texture_id, taken: f'{texture_id:08x}',
+        )
+        exporter.names.update(track.texture_names)
+        return exporter
+
+    def _whole_track_files(self, data: dict, track: Nfs6Ps2TrackChunks, path: str, key: str) -> List[str]:
+        """The files of the track viewer's export besides the chunks, written once per world (`key`, kept in
+        "track_state.json" with the files and the textures' names): the textures of every chunk ("textures/", those of
+        another world deleted first), the race objects (`race_object_scenes`), "terrain_chunks.json",
+        "textures.json", the sky ("spherical.png") and "race_ground.json"
+        """
+        import glob
+        from serializers.geometries import TextureExporter
+
+        state_path = path_join(path, 'track_state.json')
+        try:
+            with open(state_path) as f:
+                state = json.load(f)
+        except OSError, ValueError:
+            state = {}
+        if state.get('key') == key and all(os.path.isfile(f) for f in state.get('files', [])):
+            track.texture_names = {int(k): v for k, v in state.get('textures', {}).items()}
+            return state['files']
+        for old in glob.glob(path_join(path, 'textures', '*.png')):
+            os.remove(old)
+        world = track.world
+        exporter = TextureExporter(
+            path,
+            lambda texture_id: self.texture_image(world.textures[texture_id]) if texture_id in world.textures else None,
+            lambda texture_id, taken: f'{texture_id:08x}',
+        )
+        for k in range(len(track.sceneries)):
+            for key_of_part in track.parts(k)[1]:
+                exporter.name(key_of_part[0] if world.road_part_prefixes else key_of_part)
+        race_scenes, files = self.race_object_scenes(world, exporter, path, True)
+        files = export_scenes(race_scenes, path, _GUI_CHUNK_EXPORT_SETTINGS) + files
+        files.append(write_terrain_chunks_json(path, [{'x': p[0], 'y': p[2], 'z': p[1]} for p in track.pivots]))
+        files += self.serialize_texture_settings(world, exporter, path)
+        files += self._write_sky(world, path)
+        files += self._serialize_race_ground(data, path)
+        track.texture_names = dict(exporter.names)
+        with open(state_path, 'w') as f:
+            json.dump({'key': key, 'files': files, 'textures': {str(k): v for k, v in exporter.names.items()}}, f)
+        return files
+
+    @staticmethod
+    def _serialize_race(data: dict, path: str) -> List[str]:
+        """ "race_route.json": the race route as the track editor draws it (`nfs6_ps2_route_json`: its points, the
+        game's spline, the start grids and timing lines, the points off the ground, the routes of the AI and the
+        traffic); none without a route"""
+        from resources.blackbox.maps.nfs6_ps2_race import nfs6_ps2_route_json
+
+        bundle = nfs6_ps2_bundle_data(data)
+        route = nfs6_ps2_route_json(bundle, lambda points: nfs6_ps2_floor_heights(bundle, points))
+        if route is None:
+            return []
+        out_path = path_join(path, 'race_route.json')
+        with open(out_path, 'w') as f:
+            json.dump(route, f, separators=(',', ':'))
+        return [out_path]
+
+    @staticmethod
+    def _serialize_race_ground(data: dict, path: str) -> List[str]:
+        """ "race_ground.json": `edges` [x0, y0, z0, x1, y1, z1], the edges of the track's ground and walls for the
+        physics (0x34132): where its cars drive"""
+        from resources.blackbox.maps.nfsu_race import ground_outline
+
+        edges = ground_outline(nfs6_ps2_bundle_data(data))
+        if not edges:
+            return []
+        out_path = path_join(path, 'race_ground.json')
+        with open(out_path, 'w') as f:
+            json.dump({'edges': [[round(float(v), 2) for v in [*a, *b]] for a, b in edges]}, f, separators=(',', ':'))
+        return [out_path]
 
     def _serialize_collision(self, data: dict, world: NfsuWorld, path: str) -> List[str]:
         """The track's topology polygons for other physics engines (`serializers/nfs6_ps2_collision.py`): with
@@ -4269,9 +4499,8 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
         route = BlackBoxRoad([(x, y, None) for x, y in points], closed) if points else None
         return route, nfs6_ps2_roads(data)
 
-    def _serialize_sky(self, world: NfsuWorld, path: str) -> List[str]:
-        if not self.settings.maps__save_spherical_skybox_texture:
-            return []
+    def _write_sky(self, world: NfsuWorld, path: str) -> List[str]:
+        """ "spherical.png": the sky dome SKYDOME (`nfs6_ps2_sky_to_spherical.py`); none without one"""
         import numpy as np
         from serializers.bitmaps import nfs6_ps2_texture_to_image
         from library.utils.nfs6_ps2_sky_to_spherical import nfs6_ps2_sky_to_spherical

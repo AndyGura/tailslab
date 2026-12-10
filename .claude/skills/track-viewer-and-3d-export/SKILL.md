@@ -232,14 +232,18 @@ viewer adapter for a new format), the game skills for what each export writes.
   (`SpatialEditable.spatial_edit_resource`: a track's road or props in its COL file): saving writes every file with
   changes (`ChangesService.unsaved_files`, such files kept in the file cache meanwhile), and the viewer reloads the
   chunks on any change (`chunkExport`: their fingerprints cover the linked data they are made of). A kind with `route`
-  (a world's race route, NFSU's) is edited as a route: a double-click on the ground adds a point after the selected
-  one (the one the double-click's first click unselected), else where it lengthens the route least
-  (`routeInsertAfter`), snapped to the nearest road within 12 m (`nearestRoadPoint`, switch in the panel); Delete / X
+  (a race route: an NFSU world's, an NFS HP2 PS2 track's) is edited as a route: a double-click on the ground adds a
+  point after the selected one (the one the double-click's first click unselected), else where it lengthens the route
+  least (`routeInsertAfter`), snapped to the nearest road within 12 m (`nearestRoadPoint`: the layout's `snapRoads`,
+  else its `roads`; the PS2's AI and traffic routes; switch in the panel); Delete / X
   deletes the selected points (`spatialAction`); every change loads all its handles again (numbered along the
   route); the sidebar's "Route" section (`TrackRoutePanelComponent`, `track-route-panel/`, the adapter's `route`
   hook: `TrackRouteInfo`) shows its points and length, the loop switch, Reverse, Start here, Delete, the points off
   the race's ground and "Save as race…" (`SaveTrackDialogComponent`: the block's `trackSlots`, `saveTrack`; an
-  existing race's file overwritten after a second click). G / R / F / A / Esc (Alt+A) = move / rotate / frame / all /
+  existing race's file overwritten after a second click), in the game's words (`TrackRouteInfo.texts`:
+  `NFSU_ROUTE_TEXTS` by default, `NFS6_PS2_ROUTE_TEXTS` "track"). The race's overlays (route spline, both directions'
+  grids and lines, points off the ground, the ground's edges) are `raceRouteOverlays` of `blackbox-world.ts`, of a
+  route file of NFSU's "world_route.json" form. G / R / F / A / Esc (Alt+A) = move / rotate / frame / all /
   deselect; F without a selection flies to the area, N toggles the sidebar, Home goes to the start. Camera:
   while something is selected, `SelectionOrbit` as in Blender (right drag, middle drag, Alt + left drag or a two
   finger touchpad swipe turns around the selection from where the camera is; the mouse wheel or a pinch for the
@@ -249,7 +253,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   `ignoreMouseUnlessPointerLocked`: WebKit, the macOS GUI, locks the pointer in a click only), and WASD flies while the
   pointer is over the viewport (`ignoreKeyboardUnlessPointerLocked`; in an edit mode A, G, R... are the editor's keys);
   a left click without a drag picks the area; the free camera never locks the pointer on a click of its own; the
-  field of view is fixed. Adapters with `chunkExport` (TNFS) get chunk files from `serialize_chunks`
+  field of view is fixed. Adapters with `chunkExport` (all but NFS6 PC's; NFS HP2 PS2 tracks' race
+  objects from the export's `race_objects.json`) get chunk files from `serialize_chunks`
   (`serializers/common/chunk_export.py`): only the chunks the viewer loads are written, and after a change only the
   loaded chunks whose data fingerprint changed are written and reloaded.
   Textures: the adapter's `textureArchive` names the track serializer's linked file whose archive the viewer exports

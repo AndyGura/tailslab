@@ -6,6 +6,7 @@ import { NFS3_TRACK_ADAPTER } from './nfs3-track';
 import { NFS4_TRACK_ADAPTER } from './nfs4-track';
 import { NFS5_TRACK_ADAPTER } from './nfs5-track';
 import { NFSMW_WORLD_ADAPTER, NFSU2_WORLD_ADAPTER, NFSU_WORLD_ADAPTER } from './blackbox-world';
+import { NFS6_PS2_TRACK_ADAPTER } from './nfs6-ps2-track';
 import { TextureAnimation } from '../../../../../nfs-three-lib/texture-animation';
 import { Type } from '@angular/core';
 import { BlockData, BlockSchema } from '../../types';
@@ -107,6 +108,8 @@ export interface TrackLayout {
   isClosed: boolean;
   // drawn on the minimap with the road spline. Defaults to none
   roads?: TrackRoad[];
+  // the roads a race route's new point snaps to (an edit kind with `route`); defaults to `roads`
+  snapRoads?: TrackRoad[];
   // The spline points are not a road (chunk centers of a track without route data): the minimap shows them as dots
   pointsOnly?: boolean;
   // what else the adapter's `loadLayout` read of the track (NFS5: the spline's sections, the chunk of each article),
@@ -115,14 +118,47 @@ export interface TrackLayout {
 }
 
 // A race route the viewer edits (an edit kind with `route`): its points (game coordinates, Y up), whether it is a loop,
-// its length (m), the points off the race's ground (indexes) and the race's number; the route panel shows it
+// its length (m), the points off the race's ground (indexes) and the race's number; the route panel shows it, with the
+// game's words (`texts`, NFSU's without)
 export interface TrackRouteInfo {
   race: number | null;
   points: Point3[];
   closed: boolean;
   length: number;
   offGround: number[];
+  texts?: TrackRouteTexts;
 }
+
+// What the route panel and its "Save as" dialog call a game's races and tell about them
+export interface TrackRouteTexts {
+  // "race", "track": what is saved
+  noun: string;
+  // the kinds of a loop and of an open route ("circuit", "sprint")
+  loopKind: string;
+  openKind: string;
+  // the panel's hint under the route's buttons
+  hint: string;
+  // the dialog's hint over the slots ("{kind}": the route's kind), and its text without one
+  saveHint: string;
+  noSlots: string;
+}
+
+export const NFSU_ROUTE_TEXTS: TrackRouteTexts = {
+  noun: 'race',
+  loopKind: 'circuit',
+  openKind: 'sprint',
+  hint:
+    'Double-click the ground to add a point after the selected one (none selected: where it lengthens the route ' +
+    "least). The race keeps this race's ground, roads and barriers: a route leaving them has no ground for the cars " +
+    'and no AI roads there (see "Race\'s ground" and "Roads" in Scene).',
+  saveHint:
+    "The edited race replaces a {kind} of the game: its TRACKB file is written with this race's route, grid " +
+    "and timing lines, ground, roads and barriers, and this race's textures as its TEX<race>TRACK.BIN. The race keeps " +
+    "its name and settings (GLOBALB). Back up the game's files first.",
+  noSlots:
+    'No race to save as: a city circuit (a loop) is saved as a circuit 10xx, a sprint as a sprint 11xx; the drag and ' +
+    'drift races and the test track have tracks of their own.',
+};
 
 // Per-game differences of the chunked track viewer (`TrackMapBlockUiComponent`). Everything else
 // (world, camera, sky, chunk streaming, fly-to, linked files panel) is shared.
@@ -351,54 +387,6 @@ export function proximityChunkGraph(nodes: MapGraphNodeType[], k: number = 8): M
   }
   return graphs[0];
 }
-
-// Layout of an NFS Hot Pursuit 2 PS2 track bundle from the serializer's files: chunk positions of `terrain_chunks.json`,
-// the race route and the other roads of `track_route.json`. Without a route, the chunk centers, shown as dots
-async function loadTrackRouteLayout(serializedPaths: string[]): Promise<TrackLayout> {
-  const load = async (name: string) => {
-    const path = serializedPaths.find(x => x.endsWith(name));
-    return path ? await (await fetch(path)).json() : null;
-  };
-  const chunks: Point3[] = (await load('terrain_chunks.json')) || [];
-  const route = (await load('track_route.json')) || { points: [], closed: false };
-  return {
-    chunkPositions: chunks,
-    splinePoints: route.points.length ? route.points : chunks.map((position: Point3) => ({ position, orientation: 0 })),
-    isClosed: route.closed,
-    roads: route.roads || [],
-    pointsOnly: !route.points.length,
-  };
-}
-
-// NFS Hot Pursuit 2 PS2 track bundle (TRACKS/TRACKB<track>.LZC): one chunk per scenery, textures come with the chunks,
-// the sky dome on `spherical.png` next to them. The serializer writes the chunk positions to `terrain_chunks.json`, the
-// race route and the other track paths (`roads`, with heights from the world) to `track_route.json` and the textures'
-// GS settings to `textures.json` (the animated ones' `animation`: water, tunnel and traffic lights, helicopter rotors)
-export const NFS6_PS2_TRACK_ADAPTER: TrackMapAdapter = {
-  loadLayout: loadTrackRouteLayout,
-  bundledTextures: true,
-  terrainAlphaTest: 0.5,
-  hasSkybox: true,
-  setupTerrainTexture: (texture: Texture) => {
-    texture.wrapS = RepeatWrapping;
-    texture.wrapT = RepeatWrapping;
-    texture.colorSpace = 'srgb';
-    texture.anisotropy = 8;
-  },
-  chunkGraph: nodes => proximityChunkGraph(nodes),
-  loadDepth: 3,
-  textureAnimations: async (serializedPaths: string[]) => {
-    const path = serializedPaths.find(x => x.endsWith('textures.json'));
-    const settings: { [texture: string]: { animation?: TextureAnimation } } = path
-      ? await (await fetch(path)).json()
-      : {};
-    return Object.fromEntries(
-      Object.entries(settings)
-        .filter(([, x]) => x.animation)
-        .map(([name, x]) => [name, x.animation!]),
-    );
-  },
-};
 
 // Keyed by block class name, as found in `BlockSchema.block_class_mro`
 export const TRACK_MAP_ADAPTERS: { [blockClass: string]: TrackMapAdapter } = {

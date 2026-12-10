@@ -287,9 +287,12 @@ registry.
   Example: `TriMap` (props, terrain vertices, road points). An edit other than a move (a `route` kind's point added,
   inserted, deleted, the route closed or reversed) is `SpatialEditable.spatial_action(data, kind, action, args)`:
   (values as a move's, what the GUI gets back: the `ids` to select), applied by `apply_spatial_action` as one change
-  (endpoint `spatial_action`; a list of another length is one 'set' value). A world's race saved as another race of the
-  game: the block's `track_slots` / `save_track` (endpoints of the same names; NFSU's race bundle, skill
-  `blackbox-formats`).
+  (endpoint `spatial_action`; a list of another length is one 'set' value). A block keeping a race route mixes in
+  `RouteSpatialEditable` (library/spatial_edit.py: the kind `route_point` of `route_spatial_edit_kind`, its handles,
+  moves and actions from the hooks `race_route`, `race_route_values`, `race_route_reversed_values`,
+  `race_route_heights`, `race_route_distances`, `race_route_chunks`) and saves its race as another race of the game:
+  the block's `track_slots` / `save_track` (endpoints of the same names; NFSU's race bundle, NFS HP2 PS2's track
+  bundle, skill `blackbox-formats`).
 - A model (vertices and polygons) mixes in `MeshSpatialEditable` instead, listed before the block class (its `schema`
   adds `mesh_spatial_edit_kinds` as `spatial_edit`): kinds `vertex` (moved, several turned around their centre) and `polygon` (`polygons_of: 'vertex'`: its
   handles carry `corners` in the drawn side's counter-clockwise order, `vertices` = the vertex handle ids,

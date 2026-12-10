@@ -14,7 +14,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { firstValueFrom } from 'rxjs';
 import { MainService } from '../../../../../services/main.service';
 import { SpatialEditKind } from '../../../common/spatial-edit/spatial-edit.types';
-import { TrackRouteInfo } from '../track-map-adapters';
+import { NFSU_ROUTE_TEXTS, TrackRouteInfo, TrackRouteTexts } from '../track-map-adapters';
 import { SaveTrackDialogComponent } from './save-track.dialog.component';
 
 /**
@@ -48,6 +48,10 @@ export class TrackRoutePanelComponent {
   private readonly dialog = inject(MatDialog);
   private readonly snackBar = inject(MatSnackBar);
   private readonly cdr = inject(ChangeDetectorRef);
+
+  get texts(): TrackRouteTexts {
+    return this.info?.texts || NFSU_ROUTE_TEXTS;
+  }
 
   get lengthText(): string {
     const length = this.info?.length || 0;
@@ -100,10 +104,11 @@ export class TrackRoutePanelComponent {
       return;
     }
     const slots = await this.mainService.api.trackSlots(this.resourceId);
+    const noun = this.texts.noun;
     const race: number | undefined = await firstValueFrom(
       this.dialog
         .open(SaveTrackDialogComponent, {
-          data: { slots, closed: !!this.info?.closed },
+          data: { slots, closed: !!this.info?.closed, texts: this.texts },
           width: '560px',
           maxWidth: '95vw',
         })
@@ -114,11 +119,11 @@ export class TrackRoutePanelComponent {
     }
     try {
       const result = await this.mainService.api.saveTrack(this.resourceId, race);
-      this.snackBar.open(`Saved race ${race}: ${result.files.map(f => f.split(/[\\/]/).pop()).join(', ')}`, 'OK', {
+      this.snackBar.open(`Saved ${noun} ${race}: ${result.files.map(f => f.split(/[\\/]/).pop()).join(', ')}`, 'OK', {
         duration: 5000,
       });
     } catch (err: any) {
-      this.snackBar.open(`Could not save race ${race}: ${err?.errorText || err?.message || err}`, 'OK', {
+      this.snackBar.open(`Could not save ${noun} ${race}: ${err?.errorText || err?.message || err}`, 'OK', {
         duration: 8000,
       });
     }

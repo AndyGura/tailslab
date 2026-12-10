@@ -759,6 +759,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       const result = await this.mainService.api.serializeChunks(blockId, []);
       this.serializedFiles = result.files || [];
       this.terrainChunksObjLocation = result.path;
+      this.raceObjects = await this.loadRaceObjects(this.serializedFiles.find(x => x.endsWith('race_objects.json')));
       if (this.adapter.loadLayout) {
         const hadSpline = this.splinePoints.length > 0;
         this.applyLayout(await this.adapter.loadLayout(this.serializedFiles));
@@ -1141,7 +1142,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     // viewer coordinates are the world's (export space)
     let position = [hit.x, hit.y, hit.z];
     if (this.snapToRoads) {
-      const snapped = nearestRoadPoint(this.layout?.roads || [], hit.x, hit.y, ROUTE_SNAP_DISTANCE);
+      const snapped = nearestRoadPoint(
+        this.layout?.snapRoads || this.layout?.roads || [],
+        hit.x,
+        hit.y,
+        ROUTE_SNAP_DISTANCE,
+      );
       if (snapped) {
         position = [snapped.x, snapped.z, snapped.y];
       }

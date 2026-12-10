@@ -19,6 +19,7 @@ file), lights, emitters and sound triggers. A race is one bundle: nothing of the
 
 import math
 import struct
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 TRACK_PATHS_CHUNK = 0x80034147
@@ -121,11 +122,16 @@ def nfsu_route(read_data: dict) -> Tuple[List[List[float]], bool]:
 # the route's spline
 
 
-def _control_points(points: List[List[float]], closed: bool) -> List[List[float]]:
+def _control_points(points: List[List[float]], closed: bool, ends: str = 'repeated') -> List[List[float]]:
     """The Catmull-Rom control points of the route: n + 3 of them (0x4432a0), a loop wrapped around, an open route's
-    ends repeated"""
+    ends repeated; `ends` 'extrapolated': the end segments continued (NFS HP2 PS2's QuickSpline of end type 2,
+    FixupEndpoints 0x23d368, GenerateExtrapolatedControlPoints 0x23d600: one before the first point, two after the last)"""
     if closed:
         return [points[-1], *points, points[0], points[1 % len(points)]]
+    if ends == 'extrapolated':
+        (ax, ay), (bx, by) = points[0], points[1]
+        (cx, cy), (dx, dy) = points[-2], points[-1]
+        return [[2 * ax - bx, 2 * ay - by], *points, [2 * dx - cx, 2 * dy - cy], [3 * dx - 2 * cx, 3 * dy - 2 * cy]]
     return [points[0], *points, points[-1], points[-1]]
 
 
@@ -146,26 +152,29 @@ class RouteSpline:
     """The race route as the game's spline, sampled: `samples` (x, y) with their arc lengths `lengths` (a loop's up to
     its first point again, `spline_length`); `distances`: the arc length at each route point (`route_distances`),
     `length` the race route's length (the stored `end_distance`: a loop's `spline_length`; an open route's the last
-    point's plus its last segment, as the files have it)"""
+    point's plus its last segment, as the files have it). `ends` 'extrapolated' (NFS HP2 PS2, `_control_points`): an
+    open route's spline goes on one segment past its last point, `length` its `spline_length`; `steps`: chords per
+    segment of the arc lengths (the PS2 game's CalibrateLength 0x23dc00 takes 16)"""
 
-    def __init__(self, points: List[List[float]], closed: bool):
+    def __init__(self, points: List[List[float]], closed: bool, ends: str = 'repeated', steps: int = SPLINE_STEPS):
         self.points = points
         self.closed = closed
-        control = _control_points(points, closed)
-        segments = len(points) if closed else len(points) - 1
+        control = _control_points(points, closed, ends)
+        extended = closed or ends == 'extrapolated'
+        segments = len(points) if extended else len(points) - 1
         self.samples: List[Tuple[float, float]] = [tuple(points[0])]
         self.lengths: List[float] = [0.0]
         self.distances: List[float] = [0.0]
         for i in range(max(segments, 0)):
             a, b, c, d = control[i : i + 4]
-            for step in range(1, SPLINE_STEPS + 1):
-                p = _segment(a, b, c, d, step / SPLINE_STEPS)
+            for step in range(1, steps + 1):
+                p = _segment(a, b, c, d, step / steps)
                 q = self.samples[-1]
                 self.lengths.append(self.lengths[-1] + math.hypot(p[0] - q[0], p[1] - q[1]))
                 self.samples.append(p)
             self.distances.append(self.lengths[-1])
         self.spline_length = self.lengths[-1]
-        if closed:
+        if extended:
             self.length = self.distances.pop()
         elif len(points) > 1:
             self.length = self.distances[-1] + math.dist(points[-1], points[-2])
@@ -251,6 +260,23 @@ def _marker(name_hash: int, index: int, x: float, y: float, z: float, heading: i
     }
 
 
+@dataclass(frozen=True)
+class RaceLineRules:
+    """Where a game's races have their timing lines: a new route's start line `start_distance` after its first point
+    (at most a quarter of the route), a loop's backward start line `backward_offset` from the forward one along the
+    route, an open route's finish line `finish_margin` before its end and its start line `min_open_start` after its
+    first point at least (its grid behind it on the route)"""
+
+    start_distance: float
+    backward_offset: float
+    finish_margin: float
+    min_open_start: float = 0.0
+
+
+# NFSU's races (TRACKB1001...): the backward start line 13.5 m after the forward one
+NFSU_LINE_RULES = RaceLineRules(START_LINE_DISTANCE, BACKWARD_START_OFFSET, START_LINE_DISTANCE)
+
+
 class RouteLines:
     """Route distances of the timing lines: the forward `start`, an open route's `finish`, the backward start
     (`backward_start`; an open route's: its finish)"""
@@ -261,10 +287,12 @@ class RouteLines:
         self.backward_start = backward_start
 
     @staticmethod
-    def of(spline: RouteSpline, markers: List[dict], start: Optional[float] = None) -> 'RouteLines':
+    def of(
+        spline: RouteSpline, markers: List[dict], start: Optional[float] = None, rules: RaceLineRules = NFSU_LINE_RULES
+    ) -> 'RouteLines':
         """The lines of a route: `start` when given, else where the route's start lines are now (the arc length their
-        markers project to, when within `MARKER_KEPT_DISTANCE`), else `START_LINE_DISTANCE` after the first point; an
-        open route's finish `START_LINE_DISTANCE` before its end unless its marker projects on it"""
+        markers project to, when within `MARKER_KEPT_DISTANCE`), else `rules.start_distance` after the first point; an
+        open route's finish `rules.finish_margin` before its end unless its marker projects on it"""
         length = spline.spline_length
 
         def kept(name_hash: int) -> Optional[float]:
@@ -277,15 +305,18 @@ class RouteLines:
         if start is None:
             start = kept(FORWARD_START_LINE)
         if start is None:
-            start = min(START_LINE_DISTANCE, length / 4)
+            start = min(rules.start_distance, length / 4)
         if spline.closed:
             backward = kept(BACKWARD_START_LINE)
-            if backward is None or (backward - start) % length > length / 2:
-                backward = (start + BACKWARD_START_OFFSET) % length
+            # on the side of the forward start line the rules put it
+            side = ((backward - start + length / 2) % length - length / 2) if backward is not None else 0.0
+            if backward is None or side * rules.backward_offset <= 0:
+                backward = (start + rules.backward_offset) % length
             return RouteLines(spline, start, None, backward)
+        start = max(start, min(rules.min_open_start, length / 4))
         finish = kept(FORWARD_FINISH_LINE)
         if finish is None or finish <= start:
-            finish = max(length - START_LINE_DISTANCE, start)
+            finish = max(length - rules.finish_margin, start)
         return RouteLines(spline, start, finish, finish)
 
 
@@ -744,6 +775,16 @@ def write_file(path: str, data: bytes):
         f.flush()
         os.fsync(f.fileno())
     logging.getLogger(__name__).info('Saved %s (%d bytes)', path, len(data))
+
+
+class UncompressedFile:
+    """The block of an uncompressed bundle as `save_race` writes a compressed one's: its data under 'data'"""
+
+    def __init__(self, block):
+        self.block = block
+
+    def pack(self, data):
+        return self.block.pack(data['data'])
 
 
 def save_race(
