@@ -28,6 +28,7 @@ import {
   nfs5Lights,
   nfs5PaintBand,
   nfs5GeometrySlots,
+  nfs5RaceLodRange,
   nfs5RenderCaps,
   nfs5SkySpecularAlpha,
   nfs5SpecularBlend,
@@ -328,6 +329,20 @@ describe('Nfs5CarMeshController', () => {
     controller.lod = 1;
     expect(shown(root)).toContain('Body_a0_LOD2_ai0_page_0');
     controller.dispose();
+  });
+
+  it('draws a race car from the levels of the car detail, never the front end one', () => {
+    // 0x439f90: from table 0x5cd5b8 by the detail, a replay one more detailed at medium / high, at most 6 (5 at high)
+    expect([0, 1, 2].map(detail => nfs5RaceLodRange(detail, false))).toEqual([
+      [3, 6],
+      [3, 6],
+      [2, 5],
+    ]);
+    expect([0, 1, 2].map(detail => nfs5RaceLodRange(detail, true))).toEqual([
+      [3, 6],
+      [2, 6],
+      [1, 5],
+    ]);
   });
 
   it('turns the wheels and the steering wheel about their origins', () => {

@@ -24,6 +24,7 @@ import {
   NFS5_ZONES,
   Nfs5CarData,
   Nfs5CarMeshController,
+  nfs5RaceLodRange,
 } from '../../../../../nfs-three-lib/nfs5-car-mesh-controller';
 import { TrackMapBlockUiComponent } from '../track-map.block-ui/track-map.block-ui.component';
 import { AsyncPipe } from '@angular/common';
@@ -120,6 +121,8 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
   meshDrawRule: MeshDrawRule | null = null;
   // the Showroom tab picked (kept for the next models)
   private showroom = false;
+  // the Race tab's replay (kept for the next models)
+  private replay = false;
   // the polygons selected in the editor
   selectedPolygons: SpatialHandle[] = [];
   // the texture of each material (`nfs5MaterialTextures` of the export's extra JSON)
@@ -225,6 +228,9 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
         return;
       }
       controller.frontEnd = this.showroom && controller.hasModelData;
+      if (!controller.frontEnd) {
+        this.fitRaceLod(controller);
+      }
       controller.setPageTexels(pageTexels);
       this.disposeSpecularTextures();
       const specularTextures = await this.loadSpecularTextures(extra.nfs5SpecularTextures);
@@ -393,9 +399,17 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
       c.setDoorOpen('right', 0);
       c.moveSpoiler = 0;
       c.cabrioAnimation = 0;
+      this.fitRaceLod(c);
     }
     c.frontEnd = showroom;
     this.refreshControls(c);
+  }
+
+  /** The levels of detail a race draws the car at (`nfs5RaceLodRange`), its `lod` put in them */
+  private fitRaceLod(c: Nfs5CarMeshController): [number, number] {
+    const range = nfs5RaceLodRange(c.detail, this.replay);
+    c.lod = Math.min(Math.max(c.lod, range[0]), range[1]);
+    return range;
   }
 
   private refreshControls(c: Nfs5CarMeshController) {
@@ -432,6 +446,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
       });
     }
     if (!this.showroom) {
+      const [nearest, farthest] = this.fitRaceLod(c);
       car.push(
         {
           label: 'Driver (the front end draws 0..7)',
@@ -447,8 +462,12 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
           value: c.view === 'cockpit' ? 'In-car' : 'Outside',
           change: v => (c.view = v === 'In-car' ? 'cockpit' : 'outside'),
         },
-        // the showroom draws the most detailed level only (0x439f90)
-        slider('Level of detail (by distance)', 0, 6, 1, c.lod, v => (c.lod = v)),
+        // the race's levels by the car detail; the most detailed one is the showroom's only (0x439f90)
+        slider('Level of detail (by distance)', nearest, farthest, 1, c.lod, v => (c.lod = v)),
+        checkbox('Replay (one level more detailed at medium / high detail)', this.replay, v => {
+          this.replay = v;
+          this.refreshControls(c);
+        }),
       );
     }
     car.push({
@@ -456,7 +475,13 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
       type: 'radio',
       options: DETAILS,
       value: DETAILS[c.detail],
-      change: v => (c.detail = DETAILS.indexOf(v)),
+      change: v => {
+        c.detail = DETAILS.indexOf(v);
+        if (!this.showroom) {
+          // the race's levels of detail change with it
+          this.refreshControls(c);
+        }
+      },
     });
     if (this.showroom) {
       if (c.hasCabrio && c.animationFrames(1)) {

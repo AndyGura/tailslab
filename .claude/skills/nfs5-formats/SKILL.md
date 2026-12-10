@@ -108,8 +108,13 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   outliner the articles drawn (`meshDrawRule`: `isShown`, `setHiddenMeshes`: a mesh's `visible` is the car's rules and
   the outliner's together) and plays the animation frames (sliders with `playStep`); its controls are in two tabs (`customControlTabs`): Showroom (the front
   end flag: the convertible top's animation, doors (`setDoorOpen`: open 0..1 = 0.15 turns, the right door's
-  negative, FUN_004c0520), hood, trunk, moving spoiler) and Race (driver, view, level of detail (the front end draws level 0 only, 0x439f90), driving,
-  lights, damage, a night track's images), the state of the other tab back at rest on a switch. SKIPPED: the night
+  negative, FUN_004c0520), hood, trunk, moving spoiler; the most detailed level only, the front end's `lod` 0) and Race
+  (driver, view, level of detail by distance with a replay switch, driving, lights, damage, a night track's images), the
+  state of the other tab back at rest on a switch. The race's levels (0x439f90, `nfs5RaceLodRange`): `lod` from table
+  0x5cd5b8 by the car detail (low / medium 3, high 2; a replay one more detailed at medium / high), the distance adding
+  up to 6 (5 at high detail): a racing car never draws the front end's `lod` 0 nor, outside replays, `lod` 1 (the
+  tiny car cheat's antenna `Ant`, slot 58 value 1, has CRP levels 3 and 4 only: `lod` 2 and 3, 2..4 on the 356_1 and
+  935, none on the GT1); traffic cars (car flag 0x10) start from 0 (not offered: no file tells a traffic car). SKIPPED: the night
   flares on the road (0x43d4f0) and the sun's lens flare of a glare (0x451d60).
 - Front-end models (`FEData/Models/*.crp`: `dealer2a`..`c`, `factory`, `garage`, `victory`, `track`, `trackwall`;
   `is_nfs5_front_end_model`): the 3D rooms of the menus, " raC" CRPs with a `.tpg` as the cars. Porsche.exe loads them

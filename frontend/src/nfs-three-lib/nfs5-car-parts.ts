@@ -192,6 +192,18 @@ export const NFS5_WHEEL_LODS = [
   [0, 0, 0, 0, 1, 5, 6],
   [0, 0, 0, 0, 1, 5, 6],
 ];
+/** 0x439f90: the race's most detailed `lod` by the car detail (table 0x5cd5b8), the distance adding to it */
+export const NFS5_RACE_LOD_MIN = [3, 3, 2];
+
+/**
+ * The `lod` (R3DCar+0x2c0) a race draws a car at by the car detail, from the nearest to the farthest (0x439f90): from
+ * `NFS5_RACE_LOD_MIN`, one more detailed in a replay at medium / high detail (Game_Replay >= 2), at most 6, 5 at high
+ * detail. Never 0, the front end's: a traffic car (car flag 0x10) starts from 0, an opponent at low detail (flag 8)
+ * from 4, a machine with less than 40 MB of memory one less detailed
+ */
+export function nfs5RaceLodRange(detail: number, replay: boolean): [number, number] {
+  return [NFS5_RACE_LOD_MIN[detail] - (replay && detail > 0 ? 1 : 0), detail < 2 ? 6 : 5];
+}
 
 /** 0x438440: the steering wheel turns by the front wheels' angles summed, at most 4.5 / 23 turn (0x5b369c / 0x5b3590) */
 export const NFS5_STEERING_WHEEL_LIMIT = 4.5 / 23;

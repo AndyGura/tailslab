@@ -118,7 +118,8 @@ How to work on an item:
     Wheels / wheel wells no longer show through the body (the draw order's polygon offset has no slope factor now: it
     pulled edge-on tyre treads and door edges through the fender, the thin dark lines). Controls in two tabs: Showroom
     (front end flag: the animated convertible top `Cabrio*` of slot 37, doors / hood / trunk / spoiler, front end
-    images) and Race (driver, view, level of detail, driving, lights, damage), above "Scene", which lists the
+    images) and Race (driver, view, level of detail from the race's nearest one by the car detail, replay, driving,
+    lights, damage; the most detailed level is the showroom's only, 0x439f90), above "Scene", which lists the
     drawn articles only (any 3D model: what its controls leave drawn; "Linked files" folded at first); Repair resets the
     zone sliders; the right door opens outwards (the showroom's angle is negative for it); the top slider and the speed wing stop at the last frame. Glares
     as Porsche.exe's sprites (0x43cdd0: facing the camera, `common.fsh` CARG + SPIK / GLNT, depth bias). Texture pages
