@@ -46,6 +46,7 @@
       variant="sidebar"
       [resourceId]="resourceId"
       [disabled]="disabled"
+      (loaded)="onLinkedFilesLoaded($event)"
       (changed)="onLinkedFilesChanged($event)"></app-linked-files>
 
     <details class="section" open>
@@ -101,9 +102,31 @@
       </div>
     </details>
 
-    @if (((lodLevels$ | async)?.length || 0) > 1 || raceObjects.length) {
+    @if (((lodLevels$ | async)?.length || 0) > 1 || raceObjects.length || overlays.length || iconKinds.length) {
       <details class="section" open>
         <summary><span class="title">Scene</span></summary>
+        @if (overlays.length || iconKinds.length) {
+          <div class="filter">
+            <div class="filterName">Shown</div>
+            @for (overlay of overlays; track overlay.key) {
+              <label class="row" [matTooltip]="overlay.description">
+                <input type="checkbox" [checked]="overlay.visible" (change)="toggleOverlay(overlay.key)" />
+                <span class="swatch" [style.background-color]="colorHex(overlay.color)"></span>
+                <span class="name">{{ overlay.title }}</span>
+              </label>
+            }
+            @for (kind of iconKinds; track kind.kind) {
+              <label class="row" [matTooltip]="kind.description || ''">
+                <input
+                  type="checkbox"
+                  [checked]="!hiddenIconKinds.has(kind.kind)"
+                  (change)="toggleIconKind(kind.kind)" />
+                <mat-icon class="kindIcon">{{ kind.icon }}</mat-icon>
+                <span class="name">{{ kind.title }}</span>
+              </label>
+            }
+          </div>
+        }
         @if (((lodLevels$ | async)?.length || 0) > 1) {
           <div class="filter">
             <div class="filterName">Level of detail</div>
@@ -151,9 +174,15 @@
             <span class="title">{{ panel.title }}</span>
           </summary>
           @if (panel.resource.schema) {
-            <app-compact-fields [resource]="panel.resource" [disabled]="disabled"></app-compact-fields>
+            <app-compact-fields
+              [resource]="panel.resource"
+              [fieldNames]="panel.fields || null"
+              [disabled]="disabled"></app-compact-fields>
           }
         </details>
+      }
+      @if (handleSection; as section) {
+        <ng-container *ngComponentOutlet="section.component; inputs: section.inputs"></ng-container>
       }
     }
 

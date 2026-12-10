@@ -7,6 +7,7 @@ import numpy as np
 
 from library.utils.eac_horizon_to_spherical import (
     horizon_archive_kind,
+    nfs2_sky,
     nfs2se_sky,
     nfs3_sky,
     nfs4_sky,
@@ -15,6 +16,7 @@ from library.utils.eac_horizon_to_spherical import (
     ring_colors,
 )
 from resources.eac.horizons import (
+    parse_nfs2_horizon_settings,
     parse_nfs2se_horizon_settings,
     parse_nfs3_horizon_settings,
     parse_nfs4_sky_settings,
@@ -113,6 +115,39 @@ class TestNfs2SeSky(unittest.TestCase):
         self.assertEqual(list(out[0, 10, :3]), expected)
 
 
+class TestNfs2Sky(unittest.TestCase):
+    def setUp(self):
+        # TR02.HRZ (software renderer): angle 300 degrees, mirror, flat projection 1000, base -700, height 1000, pixmap
+        # base 40 %, sky colour (56, 80, 131), base colour (45, 72, 94)
+        self.settings = parse_nfs2_horizon_settings(read_sample('NFS2_TR02.HRZ'))
+        self.out = render_horizon_sky(nfs2_sky(self.settings, strips()), WIDTH, HEIGHT).astype(int)
+
+    def test_sector_k_from_heading_angle_plus_k_sixteenths(self):
+        rotation = ((300 << 16) // 360) / 65536
+        eye = HEIGHT // 2
+        for k in range(16):
+            strip = k if k < 8 else 15 - k
+            self.assertEqual(self.out[eye, column(rotation + (k + 0.5) / 16), 0], 20 * strip + 10, k)
+
+    def test_strips_stretched_from_the_pixmap_base_to_the_top(self):
+        bottom = -700 + 1000 * ((40 << 16) // 100) / 65536
+        c = column(0.4)
+        strip = self.out[HEIGHT // 2, c, 0]
+        self.assertEqual(self.out[row(math.atan(300 / 1000)) + 2, c, 0], strip)
+        self.assertEqual(self.out[row(math.atan(bottom / 1000)) - 2, c, 0], strip)
+        self.assertEqual(list(self.out[row(math.atan(300 / 1000)) - 2, c, :3]), [56, 80, 131])
+        self.assertEqual(list(self.out[row(math.atan(bottom / 1000)) + 2, c, :3]), [45, 72, 94])
+
+    def test_sky_colour_up_to_the_top_base_colour_down_to_the_bottom(self):
+        for c in (0, WIDTH // 3, WIDTH - 1):
+            self.assertEqual(list(self.out[0, c, :3]), [56, 80, 131])
+            self.assertEqual(list(self.out[HEIGHT - 1, c, :3]), [45, 72, 94])
+
+    def test_black_horizon(self):
+        out = render_horizon_sky(nfs2_sky(self.settings._replace(black_horizon=1), strips()), 64, 32)
+        self.assertEqual(out[..., :3].max(), 0)
+
+
 class TestNfs3Sky(unittest.TestCase):
     def setUp(self):
         self.settings = parse_nfs3_horizon_settings(read_sample('NFS3_3TR00.HRZ'))
@@ -204,7 +239,7 @@ class TestArchiveKind(unittest.TestCase):
                 for name in files:
                     open(os.path.join(tmp, directory, name), 'w').close()
             self.assertEqual(horizon_archive_kind(f'{tmp}/GAMEDATA/TRACKS/SE/TR020.QFS__data'), 'nfs2se')
-            self.assertIsNone(horizon_archive_kind(f'{tmp}/GAMEDATA/TRACKS/PC/TR020.QFS'))
+            self.assertEqual(horizon_archive_kind(f'{tmp}/GAMEDATA/TRACKS/PC/TR020.QFS'), 'nfs2')
             self.assertEqual(horizon_archive_kind(f'{tmp}/GameData/Tracks/TRK001/TR010.QFS'), 'nfs3')
             self.assertIsNone(horizon_archive_kind(f'{tmp}/GameData/Tracks/TRK001/TR011.QFS'))
             self.assertEqual(horizon_archive_kind(f'{tmp}/Data/Tracks/Hometown/sky.qfs'), 'nfs4')

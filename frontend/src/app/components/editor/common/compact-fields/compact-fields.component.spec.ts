@@ -99,6 +99,19 @@ describe('compact fields', () => {
     expect(fields[2].children!.map(c => c.path)).toEqual([['data', 'data', 'width']]);
   });
 
+  it("shows the field picking a delegate's block read-only: changed alone it would leave the data in another layout", () => {
+    const lookup: BlockSchema = {
+      ...description,
+      fields: description.fields.map((f: any) =>
+        f.name === 'data' ? { ...f, schema: { ...f.schema, enum_field: 'type' } } : f,
+      ),
+    };
+    const fields = compactFields(lookup, { data: { choice_index: 0, data: { resource_id: 1 } } }, [], true);
+    expect(fields.find(f => f.key === 'type')!.readonly).toBeTrue();
+    expect(fields.find(f => f.key === 'type')!.description).toContain('picks the layout of data');
+    expect(fields.find(f => f.key === 'flags')!.readonly).toBeFalse();
+  });
+
   it('shows a point resource as one row', () => {
     const fields = compactResourceFields(point, { x: 1, y: 2, z: 3 }, true);
     expect(fields.length).toBe(1);

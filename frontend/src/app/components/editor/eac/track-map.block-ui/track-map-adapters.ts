@@ -1,16 +1,24 @@
 import { MapGraph, MapGraphNodeType, Point3 } from '@gg-web-engine/core';
-import { ClampToEdgeWrapping, RepeatWrapping, Texture } from 'three';
+import { RepeatWrapping, Texture } from 'three';
 import { nfs6Route } from './nfs6-route';
-import { NFS4_TRACK_SCALE, nfs4Roads, nfs4SplinePoints } from './nfs4-track';
-import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
+import { NFS2_TRACK_ADAPTER } from './nfs2-track';
+import { NFS3_TRACK_ADAPTER } from './nfs3-track';
+import { NFS4_TRACK_ADAPTER } from './nfs4-track';
 import { TextureAnimation } from '../../../../../nfs-three-lib/texture-animation';
 import { Type } from '@angular/core';
 import { BlockData, BlockSchema } from '../../types';
+import { LinkedFile } from '../../../../services/api/api-types';
 import { ViewerSkyTime } from '../../common/model-editor/viewer-sky';
-import type { TrackMapWorldEntity } from './track-map-world.entity';
-import { TrackPropsController } from './track-props-controller';
-import { TnfsTrackPropsController } from './tnfs-track-props-controller';
-import { TNFS_POINTS_PER_CHUNK, tnfsAreaShapes, tnfsChunkProps, tnfsHandleArea, tnfsHandlePanels } from './tnfs-track';
+import { TrackMapEntity, TrackMapEntityOptions } from '../../../../../nfs-three-lib/track-map-entity';
+import { TnfsTrackMapEntity } from '../../../../../nfs-three-lib/tnfs-track-map-entity';
+import {
+  TNFS_POINTS_PER_CHUNK,
+  tnfsAreaShapes,
+  tnfsChunkProps,
+  tnfsHandleArea,
+  tnfsHandlePanels,
+  tnfsLaneOverlays,
+} from './tnfs-track';
 import { TnfsTrackAreaComponent } from './tnfs-track-area/tnfs-track-area.component';
 
 // A road spline point in game coordinates (Y up); orientation is the heading in radians
@@ -19,13 +27,28 @@ export interface TrackSplinePoint {
   orientation: number;
 }
 
-// The sidebar sections showing the data of the selected road point (the area), given the block and the road point
+// The sidebar sections showing the data of the selected road point (the area), given the block and the road point: an
+// area component gets the ones it declares as inputs
 export interface TrackAreaProperties {
   resourceId?: string;
   resourceSchema?: BlockSchema;
   data?: BlockData;
   splineIndex: number;
   disabled?: boolean;
+  // the track's linked files as picked in the GUI (given again after a pick): what the sections read of them
+  linkedFiles?: LinkedFile[];
+}
+
+// The inputs of the adapter's section of a selected handle (`handleComponent`): the block, the edit kind and the
+// handle; a component gets the ones it declares
+export interface TrackHandleProperties {
+  resourceId?: string;
+  resourceSchema?: BlockSchema;
+  data?: BlockData;
+  kind?: string;
+  handleId?: string;
+  disabled?: boolean;
+  linkedFiles?: LinkedFile[];
 }
 
 // What the viewport draws for the selected area, in game coordinates (Y up): a closed line around it (a terrain
@@ -34,6 +57,17 @@ export interface TrackAreaShapes {
   outline: Point3[];
   slice: Point3[];
   posts: { position: Point3; kind: 'verge' | 'barrier' }[];
+}
+
+// Lines drawn over the track, in game coordinates (Y up): what the viewer shows but nothing draws (TNFS: the lanes the
+// AI drives; an AI path whose points an edit kind moves). Each one is a "Scene" switch
+export interface TrackOverlay {
+  key: string;
+  title: string;
+  // tooltip of its switch
+  description?: string;
+  color: number;
+  lines: TrackRoad[];
 }
 
 // Handles of an edit kind in the selected area (the props of a TNFS chunk), listed in a sidebar section: a click
@@ -103,9 +137,9 @@ export interface TrackMapAdapter {
   // Animated terrain textures by texture name, read from the files the track serializer wrote (the frames' textures
   // are next to the others): the world shows their frames by the time. Defaults to none
   textureAnimations?(serializedPaths: string[]): Promise<{ [texture: string]: TextureAnimation }>;
-  // Spawns the props of terrain chunks: dummies of "terrain_chunk_<i>_extra.json" written by the serializer (with
-  // maps__add_props_to_obj off). The controllers are shared with nfs-web, the map entity is their `TrackPropsAssets`
-  propsController?(map: TrackMapWorldEntity): TrackPropsController | null;
+  // The game's track entity (nfs-three-lib, shared with nfs-web: what the game draws, its props from the chunks'
+  // dummies); the viewer gives it the OBJ chunks of the converter. Defaults to `TrackMapEntity` (no props)
+  mapEntity?(mapGraph: MapGraph, options: TrackMapEntityOptions): TrackMapEntity;
   // Graph of terrain chunks (viewer coordinates), loaded around the camera up to `loadDepth` hops. Defaults to a
   // chain in chunk order, as a road goes
   chunkGraph?(nodes: MapGraphNodeType[]): MapGraph;
@@ -115,7 +149,9 @@ export interface TrackMapAdapter {
   minimapPointsOnly?: boolean;
   // The track serializer writes the files of single chunks when the viewer loads them, and again only when their
   // data changed (`serialize_chunks`, serializers/common/chunk_export.py): edits reload only the chunks they changed.
-  // Chunk positions come from `chunkPositions`
+  // Chunk positions come from `chunkPositions`, or with `loadLayout` from the whole-track `files` `serialize_chunks`
+  // returns (written again after every change: a road kept in a linked file). Any change reloads the chunks it changed
+  // (a change of a linked file too: its data is in their fingerprints)
   chunkExport?: boolean;
   // Road spline points per terrain chunk: the area's chunk, stepped by in the sidebar. Without it the track has no
   // chunks of road points
@@ -125,69 +161,21 @@ export interface TrackMapAdapter {
   areaComponent?: Type<TrackAreaProperties>;
   commonFields?: string[];
   // The selected area drawn in the viewport. Defaults to a marker at the road point only
-  areaShapes?(data: BlockData, splineIndex: number): TrackAreaShapes | null;
+  areaShapes?(data: BlockData, splineIndex: number, splinePoints: TrackSplinePoint[]): TrackAreaShapes | null;
   // The road point of a selected spatial edit handle: the area follows the selection
   handleArea?(data: BlockData, kind: string, id: string): number | null;
   // The handles of an edit kind in the area, listed in the sidebar
   areaHandles?: TrackAreaHandles;
-  // The data shown for a selected handle (paths relative to the block). Defaults to the handle's `data_path`
-  handlePanels?(data: BlockData, kind: string, id: string): { title: string; path: string }[];
+  // Lines drawn over the track, from the data or the files the serializer wrote (`serializedPaths`: of the whole
+  // export, or the whole-track `files` of a chunked one); asked again after every change
+  overlays?(data: BlockData, serializedPaths: string[]): TrackOverlay[] | Promise<TrackOverlay[]>;
+  // The data shown for a selected handle (paths relative to the block; `fields`: those shown of it, all without).
+  // Defaults to the handle's `data_path`
+  handlePanels?(data: BlockData, kind: string, id: string): { title: string; path: string; fields?: string[] }[];
+  // A section after those of a selected handle with more of it (NFS4: a light's glow, a sound source's sound), a
+  // component with the inputs of `TrackHandleProperties`; null for a kind without one
+  handleComponent?(kind: string): Type<TrackHandleProperties> | null;
 }
-
-// Props of NFS2-NFS4 tracks: models exported to "props/<model>/" next to the chunks, textured with track textures
-function eacTrackPropsController(map: TrackMapWorldEntity): TrackPropsController {
-  return new TrackPropsController(map, `${map.chunksLocation}props`);
-}
-
-// NFS2 TRK and NFS3 FRD: props come from the track file and the COL file next to it
-export const NFS2_TRACK_ADAPTER: TrackMapAdapter = {
-  chunkPositions: data => data['block_positions'] || [],
-  textureArchive: 'nfs2_track_textures',
-  hasSkybox: true,
-  terrainAlphaTest: 0.5,
-  propsController: eacTrackPropsController,
-};
-
-// The serializer writes the block positions (`chunks`), the slices of the COL file (`points`: the road centre line
-// nfs3.exe walks, 8 per block) and the shortcuts (`roads`, straight lines between the slices they join) to
-// `track_route.json`
-export const NFS3_TRACK_ADAPTER: TrackMapAdapter = {
-  loadLayout: async (serializedPaths: string[]) => {
-    const path = serializedPaths.find(x => x.endsWith('track_route.json'));
-    const route = path ? await (await fetch(path)).json() : { chunks: [], points: [], closed: true };
-    return {
-      chunkPositions: route.chunks,
-      splinePoints: route.points,
-      isClosed: route.closed,
-      roads: route.roads || [],
-    };
-  },
-  textureArchive: 'nfs3_track_textures',
-  hasSkybox: true,
-  terrainAlphaTest: 0.5,
-  terrainVertexShading: true,
-  propsController: eacTrackPropsController,
-};
-
-// NFS4's FRD track blocks store their position in `blocks_headers[i].position` (a separate array
-// from the block bodies in `blocks`), unlike NFS3 where each block carries its own `position` inline.
-// The road spline is the virtual road's slice centres, the other roads its shortcuts (`nfs4-track.ts`)
-export const NFS4_TRACK_ADAPTER: TrackMapAdapter = {
-  chunkPositions: data =>
-    (data['blocks_headers'] || []).map((h: any) => ({
-      x: h.position.x * NFS4_TRACK_SCALE,
-      y: h.position.y * NFS4_TRACK_SCALE,
-      z: h.position.z * NFS4_TRACK_SCALE,
-    })),
-  splinePoints: nfs4SplinePoints,
-  roads: nfs4Roads,
-  // `Tr0.QFS`, the night track's own or the day one (Nfs4FrdMapSerializer)
-  textureArchive: 'nfs4_track_textures',
-  hasSkybox: false,
-  terrainAlphaTest: 0.5,
-  terrainVertexShading: true,
-  propsController: eacTrackPropsController,
-};
 
 // TNFS TRI: 4 road spline points per terrain chunk; props and textures come from a FAM file in
 // SIMDATA/{E,G,N}TRACKFM next to SIMDATA/MISC where the TRI lives
@@ -210,13 +198,7 @@ export const TNFS_TRACK_ADAPTER: TrackMapAdapter = {
   },
   hasSkybox: true,
   chunkExport: true,
-  setupTerrainTexture: (texture: Texture) => {
-    texture.wrapS = RepeatWrapping;
-    texture.wrapT = ClampToEdgeWrapping;
-    setupNfs1Texture(texture);
-    texture.flipY = true;
-  },
-  propsController: map => new TnfsTrackPropsController(map, map.textureArchivePath || ''),
+  mapEntity: (mapGraph, options) => new TnfsTrackMapEntity(mapGraph, options),
   pointsPerChunk: TNFS_POINTS_PER_CHUNK,
   areaComponent: TnfsTrackAreaComponent,
   // the props are reached by the area and the selection
@@ -235,6 +217,7 @@ export const TNFS_TRACK_ADAPTER: TrackMapAdapter = {
     'prop_descr',
   ],
   areaShapes: tnfsAreaShapes,
+  overlays: data => tnfsLaneOverlays(data),
   handleArea: tnfsHandleArea,
   areaHandles: {
     kind: 'prop',

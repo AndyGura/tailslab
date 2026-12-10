@@ -1,4 +1,12 @@
-import { tnfsAreaShapes, tnfsChunkProps, tnfsHandleArea, tnfsHandlePanels, tnfsTerrainRow } from './tnfs-track';
+import {
+  tnfsAreaShapes,
+  tnfsChunkProps,
+  tnfsHandleArea,
+  tnfsHandlePanels,
+  tnfsLaneOverlays,
+  tnfsLanePositions,
+  tnfsTerrainRow,
+} from './tnfs-track';
 
 // A straight open track of 2 chunks along +z, road points 6.25 apart, heading 0 (the right side is +x). Every terrain
 // row: A0 on the road point, A1..A5 1 m apart to the right, A6..A10 2 m apart to the left
@@ -14,6 +22,7 @@ function tri(loopChunk = 0) {
       right_verge: 5,
       left_barrier: 7,
       right_barrier: 8,
+      num_lanes: [1, 1],
     })),
     terrain: [0, 1].map(() => ({ rows: [row, row, row, row] })),
     prop_descr: [{ type: 'model' }, { type: 'two_sided_bitmap' }],
@@ -88,5 +97,23 @@ describe('TNFS track', () => {
       { title: 'Terrain vertex A10', path: 'terrain/1/rows/3/10' },
     ]);
     expect(tnfsHandlePanels(tri(), 'road_point', '3')).toEqual([]);
+  });
+
+  it('places the lanes as ReNFS: the right verge / the lanes on the right wide, the edge lanes outside the road', () => {
+    // 1 lane each way, a right verge of 5 m: lanes 2..5, 5 m wide, 2 and 5 at the edges
+    expect(tnfsLanePositions(tri(), 3).map(l => [l.lane, l.position.x, l.edge])).toEqual([
+      [2, -7.5, true],
+      [3, -2.5, false],
+      [4, 2.5, false],
+      [5, 7.5, true],
+    ]);
+    const [lanes, edges] = tnfsLaneOverlays(tri());
+    expect(lanes.lines.map(l => [l.points.length, l.closed])).toEqual([
+      [8, false],
+      [8, false],
+    ]);
+    expect(edges.lines.length).toBe(2);
+    // a circuit's lanes go all around
+    expect(tnfsLaneOverlays(tri(2))[0].lines.every(l => l.closed)).toBeTrue();
   });
 });

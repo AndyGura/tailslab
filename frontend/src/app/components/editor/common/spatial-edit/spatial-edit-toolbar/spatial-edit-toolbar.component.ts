@@ -77,7 +77,7 @@ export class SpatialEditToolbarComponent implements OnChanges, OnDestroy {
   }
 
   kindIcon(kind: SpatialEditKind): string {
-    return KIND_ICONS[kind.kind] || 'control_camera';
+    return kind.icon || KIND_ICONS[kind.kind] || 'control_camera';
   }
 
   modeTooltip(text: string, index: number): string {

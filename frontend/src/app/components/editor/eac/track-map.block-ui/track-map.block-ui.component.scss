@@ -82,6 +82,25 @@ app-minimap {
   }
 }
 
+// an overlay's colour, a kind's icon in the "Shown" switches
+.swatch {
+  width: 14px;
+  height: 3px;
+  flex-shrink: 0;
+  border-radius: 1px;
+}
+
+.kindIcon {
+  font-size: 16px;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.filter + .filter {
+  margin-top: 6px;
+}
+
 .filter .filterName {
   color: editor-3d.$text-dim;
   margin-bottom: 2px;

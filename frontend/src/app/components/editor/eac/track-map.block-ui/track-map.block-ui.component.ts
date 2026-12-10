@@ -8,7 +8,9 @@ import {
   NgZone,
   OnChanges,
   OnDestroy,
+  reflectComponentType,
   SimpleChanges,
+  Type,
   ViewChild,
 } from '@angular/core';
 import { GuiComponent } from '../../gui.component';
@@ -25,7 +27,7 @@ import {
   Qtrn,
   Renderer3dEntity,
 } from '@gg-web-engine/core';
-import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
+import { BehaviorSubject, debounceTime, distinctUntilChanged, filter, skip, Subject, takeUntil } from 'rxjs';
 import {
   AmbientLight,
   BufferGeometry,
@@ -42,6 +44,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   Object3D,
+  Points,
   Quaternion,
   Raycaster,
   Texture,
@@ -50,7 +53,7 @@ import {
   Vector3,
 } from 'three';
 import { ThreeGgWorld, ThreeSceneComponent, ThreeVisualTypeDocRepo } from '@gg-web-engine/three';
-import { Resource } from '../../types';
+import { BlockData, Resource } from '../../types';
 import {
   VIEW_MODE_IGNORE,
   ViewMode,
@@ -61,18 +64,21 @@ import {
   findTrackMapAdapter,
   TrackAreaProperties,
   TrackAreaShapes,
+  TrackHandleProperties,
+  TrackOverlay,
   TrackLayout,
   TrackMapAdapter,
   TrackSplinePoint,
 } from './track-map-adapters';
 import {
   raceObjectScenes,
-  TrackChunkFiles,
   TrackEntity,
-  TrackMapWorldEntity,
+  TrackMapEntity,
   TrackRaceObjects,
-} from './track-map-world.entity';
-import { TrackProp } from './track-props-controller';
+} from '../../../../../nfs-three-lib/track-map-entity';
+import { ObjTrackChunkSource, TrackChunkFiles } from '../../../../../nfs-three-lib/obj-track-chunk-source';
+import { TrackMapEntityOptions } from '../../../../../nfs-three-lib/track-map-entity';
+import { TrackProp } from '../../../../../nfs-three-lib/track-props-controller';
 import { SpatialEditController, SpatialEditHost, SpatialMove } from '../../common/spatial-edit/spatial-edit.controller';
 import {
   dataPathResource,
@@ -82,6 +88,7 @@ import {
   spatialEditKinds,
 } from '../../common/spatial-edit/spatial-edit.types';
 import { SelectionOrbit } from '../../common/spatial-edit/selection-orbit';
+import { iconPoints, setPointPositions } from '../../common/spatial-edit/spatial-icons';
 import { MeshVertexLookup, MeshVertexRef, moveMeshVertices } from '../../common/spatial-edit/mesh-vertex-lookup';
 import { MinimapRoad, MinimapComponent } from '../../common/minimap/minimap.component';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
@@ -125,6 +132,8 @@ const AREA_POST_COLORS = { verge: 0xffeb3b, barrier: 0xff5252 };
 const AREA_POST_HEIGHT = 1.5;
 // the lines lie this far (m) over the terrain
 const AREA_LINE_LIFT = 0.15;
+// the overlays' lines (AI paths) lie this far (m) over the road
+const OVERLAY_LINE_LIFT = 0.3;
 
 // What a drag moves before the files are written again, per selected handle: copies of a terrain vertex in the loaded
 // meshes, props
@@ -137,6 +146,8 @@ interface SpatialPreview {
 interface DataPanel {
   title: string;
   resource: Resource;
+  // the fields shown, all without
+  fields?: string[];
 }
 
 // Game coordinates (Y up) -> viewer coordinates (Z up)
@@ -215,15 +226,30 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // adapter's `areaComponent`), the handles in it
   area$: BehaviorSubject<number> = new BehaviorSubject<number>(0);
   areaInputs: TrackAreaProperties & Record<string, unknown> = { splineIndex: 0 };
+  // the track's linked files as picked (the area's sections read some of them)
+  private linkedFiles: LinkedFile[] = [];
   areaHandleList: { title: string; items: { id: string; label: string }[] } | null = null;
   minimapHighlight: Point3[] = [];
   minimapMarker: Point3 | null = null;
   private areaPanelsTimer: any = null;
   private readonly areaOverlay = new Group();
 
+  // The adapter's overlays (AI paths...): their lines, shown unless switched off in "Scene" (kept by key)
+  overlays: { key: string; title: string; description: string; color: number; visible: boolean }[] = [];
+  private readonly overlayGroup = new Group();
+  private readonly hiddenOverlays = new Set<string>();
+  private overlayToken = 0;
+
+  // The handles of the kinds with an icon (lights, sound sources) shown in every mode as their icons, by kind and
+  // chunk (the active kind's are the edit controller's); switched off in "Scene" by kind
+  iconKinds: SpatialEditKind[] = [];
+  readonly hiddenIconKinds = new Set<string>();
+  private readonly iconHandles = new Map<string, Map<number, SpatialHandle[]>>();
+  private readonly iconLayers = new Map<string, Points>();
+
   world!: ThreeGgWorld;
   renderer: Renderer3dEntity<ThreeVisualTypeDocRepo> | null = null;
-  map: TrackMapWorldEntity | null = null;
+  map: TrackMapEntity | null = null;
   adapter: TrackMapAdapter | null = null;
   controller!: FreeCameraController;
   // the camera while spatial edit handles are selected: it turns around them
@@ -251,6 +277,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   selection: SpatialHandle[] = [];
   // the data of the selected handle
   selectionPanels: DataPanel[] = [];
+  // the adapter's section of the selected handle (`handleComponent`)
+  handleSection: { component: Type<TrackHandleProperties>; inputs: Record<string, unknown> } | null = null;
   readonly modeKeys = ['Tab', ...MODE_KEYS];
   // chunks being written again / reloaded after a change
   rebuilding$: BehaviorSubject<number> = new BehaviorSubject<number>(0);
@@ -344,6 +372,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.world.addEntity(this.selectionSphere);
     this.areaOverlay.userData[VIEW_MODE_IGNORE] = true;
     this.world.visualScene.nativeScene!.add(this.areaOverlay);
+    this.overlayGroup.userData[VIEW_MODE_IGNORE] = true;
+    this.world.visualScene.nativeScene!.add(this.overlayGroup);
 
     let rendererSize$: BehaviorSubject<Point2> = new BehaviorSubject<Point2>({ x: 1, y: 1 });
     this.renderer = this.world.addRenderer(
@@ -401,11 +431,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     new ResizeObserver(updateSize).observe(this.previewCanvasContainer.nativeElement);
     updateSize();
     this.world.start();
-    // tracks exported per chunk reload the chunks a change made outdated, the others are exported again
+    // tracks exported per chunk reload the chunks a change made outdated (any change: one of a linked file is in their
+    // fingerprints too), the others are exported again
     this.changes.change$
       .pipe(
         takeUntil(this.destroyed$),
-        filter(x => !!(this.resourceId && x.startsWith(this.resourceId) && this.adapter?.chunkExport)),
+        filter(() => !!(this.resourceId && this.adapter?.chunkExport)),
         debounceTime(100),
       )
       .subscribe(() => {
@@ -421,6 +452,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         this.previewLoading$.next(true);
         await this.loadTerrainChunks(this.resourceId);
         await this.loadPreview();
+        this.refreshOverlays();
         this.previewLoading$.next(false);
       });
     this.markViewReady();
@@ -437,11 +469,13 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     if (changes.hasOwnProperty('resourceSchema')) {
       this.adapter = findTrackMapAdapter(this.resourceSchema?.block_class_mro);
       this.spatialKinds = spatialEditKinds(this.resourceSchema);
+      this.iconKinds = this.spatialKinds.filter(k => !!k.icon);
     }
     if (changes.hasOwnProperty('resourceId')) {
       this.setSkyTime(this.adapter?.defaultSky?.(this.resourceData) ?? 'day');
       this.lastEditKind = null;
       this.setEditKind(null);
+      this.linkedFiles = [];
     }
     if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
       const data = this.resourceData;
@@ -487,6 +521,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
           }
           await this.loadPreview();
         }
+        this.refreshOverlays();
         this.previewLoading$.next(false);
       });
     }
@@ -526,6 +561,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   async onLinkedFilesChanged(files: LinkedFile[]) {
     const adapter = this.adapter;
     this.previewLoading$.next(true);
+    // the area's sections read the files picked
+    this.linkedFiles = files;
+    this.updateAreaPanels();
     try {
       await this.loadTerrainChunks(adapter ? this.resourceId : undefined);
       await this.viewReady;
@@ -537,9 +575,18 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         }
         await this.loadPreview();
       }
+      // the overlays drawn from the files picked (an AI file)
+      this.refreshOverlays();
     } finally {
       this.previewLoading$.next(false);
     }
+  }
+
+  // The track's linked files as the panel loaded them, for the area's sections
+  onLinkedFilesLoaded(files: LinkedFile[]) {
+    this.linkedFiles = files;
+    this.updateAreaPanels();
+    this.updateSelectionPanels();
   }
 
   private setSkyTexture(texture: Texture | null) {
@@ -578,7 +625,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         return;
       }
       // Serializes the archive's textures (and, for FAM, props) to disk under `resources/<path>`,
-      // where `TrackMapWorldEntity` loads them from
+      // where `TrackMapEntity` loads them from
       const files = await this.mainService.api.serializeResource(
         path,
         null,
@@ -608,10 +655,18 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
 
   private async loadTerrainChunks(blockId?: string) {
     if (blockId && this.adapter?.chunkExport) {
-      // chunk files are written when the map loads them
+      // chunk files are written when the map loads them, the whole track's files (a layout) now
       const result = await this.mainService.api.serializeChunks(blockId, []);
-      this.serializedFiles = [];
+      this.serializedFiles = result.files || [];
       this.terrainChunksObjLocation = result.path;
+      if (this.adapter.loadLayout) {
+        const hadSpline = this.splinePoints.length > 0;
+        this.applyLayout(await this.adapter.loadLayout(this.serializedFiles));
+        this.updateArea(true);
+        if (!hadSpline) {
+          this.flyToArea();
+        }
+      }
     } else if (blockId) {
       const paths = await this.mainService.api.serializeResource(blockId, null, {
         geometry__save_obj: true,
@@ -797,7 +852,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     if (this.selectionSphere) {
       this.selectionSphere.position = this.minimapMarker || { x: 0, y: 0, z: -10000 };
     }
-    this.drawAreaShapes(data && splinePoint && this.adapter?.areaShapes ? this.adapter.areaShapes(data, n) : null);
+    this.drawAreaShapes(
+      data && splinePoint && this.adapter?.areaShapes ? this.adapter.areaShapes(data, n, this.splinePoints) : null,
+    );
     clearTimeout(this.areaPanelsTimer);
     if (now) {
       this.updateAreaPanels();
@@ -810,13 +867,20 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   private updateAreaPanels() {
     const data = this.resourceData;
     const n = this.area$.value;
-    this.areaInputs = {
+    const inputs: TrackAreaProperties & Record<string, unknown> = {
       resourceId: this.resourceId,
       resourceSchema: this.resourceSchema,
       data,
       splineIndex: n,
       disabled: this.disabled,
+      linkedFiles: this.linkedFiles,
     };
+    // the ones the area component declares (setting another one is an error)
+    const component = this.adapter?.areaComponent;
+    const declared = component ? reflectComponentType(component)?.inputs.map(x => x.templateName) : undefined;
+    this.areaInputs = declared
+      ? { ...Object.fromEntries(Object.entries(inputs).filter(([key]) => declared.includes(key))), splineIndex: n }
+      : inputs;
     if (!this.resourceId || !data || !this.splinePoints.length) {
       this.areaHandleList = null;
       this.cdr.markForCheck();
@@ -958,23 +1022,34 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.unloadPreview();
     this.chunkNodes = chunkNodes;
     chunkNodes.forEach((node, i) => this.chunkIndices.set(node, i));
-    const map = new TrackMapWorldEntity(
-      chunksGraph,
-      this.terrainTexturesPath,
-      this.mainService.hideHiddenFields$,
-      this.lod$,
-      this.lodLevels$,
-      this.adapter,
-      this.terrainChunksObjLocation,
-      this.serializedFiles,
-      this.adapter.chunkExport ? node => this.requestChunkFiles(node) : null,
-      this.raceObjects,
-      this.raceDirection$,
-    );
+    const adapter = this.adapter;
+    const options: TrackMapEntityOptions = {
+      source: new ObjTrackChunkSource(
+        adapter.chunkExport ? node => this.requestChunkFiles(node) : null,
+        this.serializedFiles,
+      ),
+      texturesPath: this.terrainTexturesPath,
+      // textures the track serializer adds to the archive's (the NFS2 road lines' lin<n>) are next to the chunks
+      extraTexturesPath: `${this.terrainChunksObjLocation}textures`,
+      exportPath: this.terrainChunksObjLocation,
+      loadDepth: adapter.loadDepth,
+      alphaTest: adapter.terrainAlphaTest,
+      vertexShading: adapter.terrainVertexShading,
+      setupTexture: adapter.setupTerrainTexture,
+      textureAnimations: adapter.textureAnimations?.(this.serializedFiles),
+      lod$: this.lod$,
+      lodLevels$: this.lodLevels$,
+      raceObjects: this.raceObjects,
+      raceDirection$: this.raceDirection$,
+      hideUnknown$: this.mainService.hideHiddenFields$,
+    };
+    const map = adapter.mapEntity ? adapter.mapEntity(chunksGraph, options) : new TrackMapEntity(chunksGraph, options);
     this.map = map;
     map.chunksChanged$.pipe(takeUntil(this.destroyed$)).subscribe(node => {
       if (this.map === map) {
-        this.staleHandleChunks.add(this.chunkIndices.get(node)!);
+        const index = this.chunkIndices.get(node)!;
+        this.staleHandleChunks.add(index);
+        this.iconHandles.forEach(byChunk => byChunk.delete(index));
         this.scheduleHandleSync();
       }
     });
@@ -986,6 +1061,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.chunkNodes = [];
     this.chunkIndices.clear();
     this.handlesByChunk.clear();
+    this.iconHandles.clear();
+    this.updateIconLayers();
     this.spatialEdit?.setHandles([]);
     if (this.map) {
       this.world.removeEntity(this.map);
@@ -1028,27 +1105,61 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         }
       }
     } catch (err) {
-      requests.forEach(waiting => waiting.forEach(w => w.reject(err)));
+      if (requests.size === 1) {
+        requests.forEach(waiting => waiting.forEach(w => w.reject(err)));
+        return;
+      }
+      // one chunk whose data the export cannot write (a record left in another type's layout) must not keep the others
+      // out: each one alone
+      for (const [i, waiting] of requests) {
+        this.serializeChunkAlone(i, waiting);
+      }
     }
   }
 
-  // After a change (an edit, undo / redo, a value typed in a panel): the layout from the data, then the loaded chunks
-  // whose files were written again are reloaded. Chunks not loaded are exported when the map loads them
+  private async serializeChunkAlone(
+    i: number,
+    waiting: { resolve: (f: TrackChunkFiles) => void; reject: (e: any) => void }[],
+  ) {
+    try {
+      const chunk = (await this.mainService.api.serializeChunks(this.resourceId!, [i])).chunks[i];
+      const obj = chunk?.files.find(f => f.endsWith('.obj'));
+      if (!obj) {
+        throw new Error(`Chunk ${i} was not exported`);
+      }
+      const files = {
+        obj,
+        extra: chunk.files.find(f => f.endsWith('_extra.json')) || null,
+        version: chunk.fingerprint,
+      };
+      waiting.forEach(w => w.resolve(files));
+    } catch (err) {
+      waiting.forEach(w => w.reject(err));
+    }
+  }
+
+  // After a change (an edit, undo / redo, a value typed in a panel, a change of a linked file): the loaded chunks' files
+  // written again where out of date, the layout from the data (or from the whole-track files written with them), then
+  // the chunks whose files changed are reloaded. Chunks not loaded are exported when the map loads them
   private async refreshChangedChunks() {
     const map = this.map;
     const adapter = this.adapter;
     const data = this.resourceData;
-    if (!map || !adapter?.chunkPositions || !data || !this.resourceId) {
+    if (!map || !adapter || !data || !this.resourceId) {
       return;
     }
-    this.applyLayout({
-      chunkPositions: adapter.chunkPositions(data),
-      splinePoints: adapter.splinePoints ? adapter.splinePoints(data) : [],
-      isClosed: !adapter.isClosed || adapter.isClosed(data),
-      roads: adapter.roads ? adapter.roads(data) : [],
-    });
+    const loaded = map.loadedChunks;
+    const indices = [...loaded.keys()].map(node => this.chunkIndices.get(node)!);
+    const result = await this.mainService.api.serializeChunks(this.resourceId, indices);
+    if (map !== this.map) {
+      return;
+    }
+    this.serializedFiles = result.files || [];
+    this.applyLayout(adapter.loadLayout ? await adapter.loadLayout(this.serializedFiles) : this.dataLayout(data));
     this.updateArea(true);
     this.updateSelectionPanels();
+    this.refreshOverlays();
+    this.iconHandles.clear();
     const positions = this.chunkPositions || [];
     if (positions.length !== this.chunkNodes.length) {
       // chunks added or removed: a new map graph
@@ -1063,13 +1174,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       this.staleHandleChunks.add(handle.chunk);
     }
     this.scheduleHandleSync();
-    const loaded = map.loadedChunks;
-    const indices = [...loaded.keys()].map(node => this.chunkIndices.get(node)!);
-    const result = await this.mainService.api.serializeChunks(this.resourceId, indices);
+    // chunks the export could not write before may be written now
+    map.retryFailedChunks();
     const outdated = indices.filter(
       i => result.chunks[i] && result.chunks[i].fingerprint !== loaded.get(this.chunkNodes[i]),
     );
-    if (!outdated.length || map !== this.map) {
+    if (!outdated.length) {
       return;
     }
     this.rebuilding$.next(outdated.length);
@@ -1078,6 +1188,147 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     } finally {
       this.rebuilding$.next(0);
     }
+  }
+
+  // The layout from the block's data (adapters without `loadLayout`)
+  private dataLayout(data: BlockData): TrackLayout {
+    const adapter = this.adapter!;
+    const chunkPositions = adapter.chunkPositions ? adapter.chunkPositions(data) : null;
+    return {
+      chunkPositions,
+      splinePoints: adapter.splinePoints
+        ? adapter.splinePoints(data)
+        : (chunkPositions || []).map(position => ({ position, orientation: 0 })),
+      isClosed: !adapter.isClosed || adapter.isClosed(data),
+      roads: adapter.roads ? adapter.roads(data) : [],
+    };
+  }
+
+  // overlays
+
+  // The adapter's overlays again, from the data and the files written for the viewer
+  private async refreshOverlays() {
+    const token = ++this.overlayToken;
+    const data = this.resourceData;
+    let overlays: TrackOverlay[] = [];
+    try {
+      overlays = data && this.adapter?.overlays ? await this.adapter.overlays(data, this.serializedFiles) : [];
+    } catch (err) {
+      console.warn('Could not load the overlays', err);
+    }
+    if (token !== this.overlayToken) {
+      return;
+    }
+    for (const child of [...this.overlayGroup.children]) {
+      this.overlayGroup.remove(child);
+      (child as LineSegments).geometry.dispose();
+      ((child as LineSegments).material as Material).dispose();
+    }
+    for (const overlay of overlays) {
+      const positions: number[] = [];
+      for (const line of overlay.lines) {
+        const points = line.closed && line.points.length > 2 ? [...line.points, line.points[0]] : line.points;
+        for (let i = 1; i < points.length; i++) {
+          for (const p of [points[i - 1], points[i]]) {
+            positions.push(p.x, p.z, p.y + OVERLAY_LINE_LIFT);
+          }
+        }
+      }
+      const lines = new LineSegments(
+        new BufferGeometry().setAttribute('position', new Float32BufferAttribute(positions, 3)),
+        new LineBasicMaterial({ color: overlay.color, transparent: true, opacity: 0.9 }),
+      );
+      lines.name = overlay.key;
+      lines.visible = !this.hiddenOverlays.has(overlay.key);
+      lines.userData[VIEW_MODE_IGNORE] = true;
+      this.overlayGroup.add(lines);
+    }
+    this.overlays = overlays.map(o => ({
+      key: o.key,
+      title: o.title,
+      description: o.description || '',
+      color: o.color,
+      visible: !this.hiddenOverlays.has(o.key),
+    }));
+    this.cdr.markForCheck();
+  }
+
+  toggleOverlay(key: string) {
+    if (this.hiddenOverlays.has(key)) {
+      this.hiddenOverlays.delete(key);
+    } else {
+      this.hiddenOverlays.add(key);
+    }
+    for (const child of this.overlayGroup.children) {
+      child.visible = !this.hiddenOverlays.has(child.name);
+    }
+    this.overlays = this.overlays.map(o => ({ ...o, visible: !this.hiddenOverlays.has(o.key) }));
+  }
+
+  colorHex(color: number): string {
+    return '#' + color.toString(16).padStart(6, '0');
+  }
+
+  // the icons of the kinds with one
+
+  toggleIconKind(kind: string) {
+    if (this.hiddenIconKinds.has(kind)) {
+      this.hiddenIconKinds.delete(kind);
+    } else {
+      this.hiddenIconKinds.add(kind);
+    }
+    this.updateIconLayers();
+  }
+
+  // The icons of the loaded chunks' handles of every kind with an icon but the active one
+  private async syncIconHandles(map: TrackMapEntity) {
+    if (!this.resourceId || !this.iconKinds.length) {
+      return;
+    }
+    const loaded = new Set([...map.loadedChunks.keys()].map(node => this.chunkIndices.get(node)!));
+    for (const kind of this.iconKinds) {
+      const byChunk = this.iconHandles.get(kind.kind) ?? new Map<number, SpatialHandle[]>();
+      this.iconHandles.set(kind.kind, byChunk);
+      for (const i of [...byChunk.keys()]) {
+        if (!loaded.has(i)) {
+          byChunk.delete(i);
+        }
+      }
+      const missing = [...loaded].filter(i => !byChunk.has(i));
+      if (missing.length && kind !== this.editKind$.value && !this.hiddenIconKinds.has(kind.kind)) {
+        const handles = await this.mainService.api.spatialHandles(this.resourceId, kind.kind, missing);
+        if (map !== this.map || this.iconHandles.get(kind.kind) !== byChunk) {
+          return;
+        }
+        missing.forEach(i => byChunk.set(i, []));
+        handles.forEach(h => byChunk.get(h.chunk)?.push(h));
+      }
+    }
+    this.updateIconLayers();
+  }
+
+  private updateIconLayers() {
+    const scene = this.world?.visualScene.nativeScene;
+    if (!scene) {
+      return;
+    }
+    for (const kind of this.iconKinds) {
+      let layer = this.iconLayers.get(kind.kind);
+      if (!layer) {
+        layer = iconPoints(kind.icon!, 0xffffff);
+        layer.userData[VIEW_MODE_IGNORE] = true;
+        this.iconLayers.set(kind.kind, layer);
+        scene.add(layer);
+      }
+      const shown = kind !== this.editKind$.value && !this.hiddenIconKinds.has(kind.kind);
+      layer.visible = shown;
+      const handles = shown ? [...(this.iconHandles.get(kind.kind)?.values() || [])].flat() : [];
+      setPointPositions(
+        layer,
+        handles.map(h => h.position),
+      );
+    }
+    this.cdr.markForCheck();
   }
 
   // editing
@@ -1094,6 +1345,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.spatialEdit?.setKind(kind);
     this.exitLook();
     this.updateCameraKeys();
+    this.updateIconLayers();
     this.scheduleHandleSync();
     this.cdr.markForCheck();
   }
@@ -1131,10 +1383,14 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }, 50);
   }
 
-  // Handles of the active kind in the loaded chunks: asked for the chunks loaded or reloaded since the last time
+  // Handles of the active kind in the loaded chunks: asked for the chunks loaded or reloaded since the last time; the
+  // icons of the other kinds with one
   private async syncHandles() {
     const kind = this.editKind$.value;
     const map = this.map;
+    if (map) {
+      await this.syncIconHandles(map);
+    }
     if (!kind || !map || !this.resourceId || !this.spatialEdit) {
       return;
     }
@@ -1156,7 +1412,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         this.handlesByChunk.get(handle.chunk)?.push(handle);
       }
     }
-    this.spatialEdit.setHandles([...this.handlesByChunk.values()].flat());
+    // a handle with levels of detail is shown while one of them is
+    const lod = this.lod$.value;
+    this.spatialEdit.setHandles([...this.handlesByChunk.values()].flat().filter(h => !h.lods || h.lods.includes(lod)));
     this.ngZone.run(() => this.applyPendingSelection());
   }
 
@@ -1172,6 +1430,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     // While handles are selected the camera turns around them (right drag, the wheel for the distance), else it is the
     // free camera. The gizmo and the selection box are dragged with the left button: the orbit then holds still
     const spatialEdit = this.spatialEdit;
+    // the handles of the level of detail shown
+    this.lod$
+      .pipe(distinctUntilChanged(), skip(1), takeUntil(this.destroyed$))
+      .subscribe(() => this.scheduleHandleSync());
     this.selectionOrbit = new SelectionOrbit(this.renderer!, canvas, () => spatialEdit.pointerCaptured$.value);
     spatialEdit.selection$.pipe(takeUntil(this.destroyed$)).subscribe(selection => {
       this.selection = selection;
@@ -1466,12 +1728,37 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         : handle.data_path
           ? [{ title: handle.label, path: handle.data_path }]
           : [];
-      this.selectionPanels = panels.map(panel => ({
+      this.selectionPanels = panels.map((panel: { title: string; path: string; fields?: string[] }) => ({
         title: panel.title,
         resource: dataPathResource(this.resourceId!, data, this.resourceSchema!, panel.path),
+        fields: panel.fields,
       }));
     }
+    this.updateHandleSection(kind?.kind ?? null, handle?.id ?? null);
     this.cdr.markForCheck();
+  }
+
+  // The adapter's section of the selected handle (`handleComponent`), with the inputs it declares
+  private updateHandleSection(kind: string | null, handleId: string | null) {
+    const component = kind && handleId && this.resourceId ? this.adapter?.handleComponent?.(kind) : null;
+    if (!component) {
+      this.handleSection = null;
+      return;
+    }
+    const inputs: TrackHandleProperties & Record<string, unknown> = {
+      resourceId: this.resourceId,
+      resourceSchema: this.resourceSchema,
+      data: this.resourceData,
+      kind: kind!,
+      handleId: handleId!,
+      disabled: this.disabled,
+      linkedFiles: this.linkedFiles,
+    };
+    const declared = reflectComponentType(component)?.inputs.map(x => x.templateName) || [];
+    this.handleSection = {
+      component,
+      inputs: Object.fromEntries(Object.entries(inputs).filter(([key]) => declared.includes(key))),
+    };
   }
 
   public placeRendererAtHome(): void {

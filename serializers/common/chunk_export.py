@@ -1,8 +1,10 @@
 """Partial export of a chunked track for the GUI's track viewer: only the chunks it shows are written, and only when
 the data they are made of changed.
 
-A serializer supporting it implements `serialize_chunks(data, path, id, block, chunks)` with `export_chunks`: it
-gives a fingerprint of every chunk (a hash of the data the chunk's files are made of, so an edit changes the
+A serializer supporting it implements `serialize_chunks(data, path, id, block, chunks)` with `export_chunks`, returning
+{'chunk_count', 'chunks': {i: {'fingerprint', 'files', 'position'}}, 'files'}: `files` are the files of the whole
+track the viewer reads besides the chunks (the layout of a track whose road is in a linked file: `track_route.json`;
+overlays), written again on every call, cheaply. It gives a fingerprint of every chunk (a hash of the data the chunk's files are made of, so an edit changes the
 fingerprints of the chunks it shows in only) and a function writing some chunks. `<path>/chunks_state.json` keeps
 the fingerprint and the files of every chunk on disk. A requested chunk is written when its fingerprint differs (or a
 file is missing); a chunk not requested keeps its files, unless its fingerprint changed: then they are deleted, and it

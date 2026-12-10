@@ -329,7 +329,8 @@ registry.
   as the files store).
 - `serializers/common/chunk_export.py`: a track serializer may add `serialize_chunks(data, path, id, block, chunks)`
   (via `export_chunks`: per-chunk fingerprints of the data a chunk's files are made of, `chunks_state.json` in the
-  output folder). The track viewer then asks for the chunks it loads only and, after any change, reloads the loaded
+  output folder; `files`: the whole track's files besides the chunks, written on every call: the layout of a track
+  whose road is in a linked file). The track viewer then asks for the chunks it loads only and, after any change, reloads the loaded
   chunks whose fingerprint changed; changed chunks not loaded get their files deleted. The adapter opts in with
   `chunkExport` (`track-map-adapters.ts`). Example: `TriMapSerializer`.
 - GUI: `frontend/.../editor/common/spatial-edit/` (`SpatialEditController`: markers, picking, multi-selection,

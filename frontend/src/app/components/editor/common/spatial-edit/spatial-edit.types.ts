@@ -25,6 +25,9 @@ export interface SpatialEditKind {
   // points inside a model (an FCE's dummies): markers show through it, picks ignore it, every handle is shown whatever
   // meshes are hidden
   see_through?: boolean;
+  // a Material icon name: the handles are points nothing else draws (light sources, sound sources...), drawn as that
+  // icon at a fixed size on the screen, over everything; the track viewer shows them in every mode
+  icon?: string;
 }
 
 export interface SpatialHandle {
@@ -56,6 +59,8 @@ export interface SpatialHandle {
   // values of a polygon without data of its own (a triangle of a strip), for the format's polygon properties
   // (`mesh_polygon_properties`)
   properties?: { [key: string]: any } | null;
+  // the levels of detail drawing it (a track's terrain vertex): the track viewer shows it while one of them is
+  lods?: number[] | null;
 }
 
 // A polygon corner's texture coordinate: the data path of its {u, v} item, or, for a model keeping its vertices in raw
@@ -103,6 +108,8 @@ export interface ChunkExportResult {
   path: string;
   chunk_count: number;
   chunks: { [index: string]: { fingerprint: string; files: string[]; position: [number, number, number] } };
+  // the files of the whole track (layout, overlays), written again on every call
+  files?: string[];
 }
 
 export function spatialEditKinds(schema: any): SpatialEditKind[] {

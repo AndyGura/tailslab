@@ -34,7 +34,7 @@ class TestFrontendChangesWorkflow(unittest.TestCase):
         self.original_probe_block_class = library.loader.probe_block_class
 
         def patched_probe_block_class(binary_file, file_path=None, resources_to_pick=None):
-            if file_path and file_path.endswith('test.txt'):
+            if file_path and file_path.endswith('.txt'):
                 return TestText
             return self.original_probe_block_class(binary_file, file_path, resources_to_pick)
 
@@ -86,3 +86,39 @@ class TestFrontendChangesWorkflow(unittest.TestCase):
         with open(self.test_file_path, 'r', encoding='utf-8') as f:
             saved_content2 = f.read()
         self.assertEqual(saved_content2, 'Second Change')
+
+    def test_save_writes_the_other_files_changed(self):
+        # a track editor changes a linked file (the props of a COL file) besides the one open
+        linked_path = os.path.join(self.temp_dir.name, 'linked.txt')
+        with open(linked_path, 'w', encoding='utf-8') as f:
+            f.write('Linked')
+        open_res = self.file_api.open_file(self.test_file_path, update_recent_files=False)
+        linked_name, _, _ = library.loader.require_file(linked_path)
+        try:
+            changes = [
+                {
+                    'id': f'{open_res["name"]}__text',
+                    'op': 'set',
+                    'oldValue': 'Initial Content',
+                    'newValue': 'Open Changed',
+                },
+                {'id': f'{linked_name}__text', 'op': 'set', 'oldValue': 'Linked', 'newValue': 'Linked Changed'},
+            ]
+            self.changes_api.on_fe_update({'newLocalRevision': 2, 'newChanges': changes, 'poppedChanges': 0})
+            self.assertEqual(ChangesService.unsaved_files(), {open_res['name'], linked_name})
+            # the linked file's tree with the change stays cached whatever other files are read meanwhile
+            self.assertIn(linked_name, library.loader.pinned_files)
+
+            self.file_api.save_file(self.test_file_path)
+            for path, text in ((self.test_file_path, 'Open Changed'), (linked_path, 'Linked Changed')):
+                with open(path, 'r', encoding='utf-8') as f:
+                    self.assertEqual(f.read(), text)
+            self.assertEqual(ChangesService.unsaved_files(), set())
+            self.assertNotIn(linked_name, library.loader.pinned_files)
+
+            # an undo after the save makes both differ from the disk again
+            self.changes_api.on_fe_update({'newLocalRevision': 1, 'newChanges': [], 'poppedChanges': 0})
+            self.assertEqual(ChangesService.unsaved_files(), {linked_name})
+            self.assertIn(linked_name, library.loader.pinned_files)
+        finally:
+            clear_file_cache(linked_path)

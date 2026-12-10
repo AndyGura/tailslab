@@ -1,0 +1,33 @@
+@use '../../../common/model-editor/editor-3d';
+
+// the open lanes of a slice: a checkbox per lane across the road, the ones just outside it dim, a gap at the slice line
+.lanes {
+  flex: 1;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  column-gap: 0;
+  min-width: 0;
+
+  input {
+    margin: 0;
+    width: 10px;
+    height: 10px;
+
+    &.outside {
+      opacity: 0.5;
+    }
+
+    &.middle {
+      margin-left: 3px;
+    }
+  }
+}
+
+.info {
+  color: editor-3d.$text-dim;
+}
+
+app-compact-fields {
+  margin: 6px 8px;
+}

@@ -1,0 +1,225 @@
+@if (kind === 'light' && source; as light) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Glow</span>
+    </summary>
+    <div class="properties">
+      <div class="row">
+        <span
+          class="key"
+          matTooltip="The light's glow, one of the 32 of [track glows] in the track's .ini; above 31 the light is off (nfs4.exe 0x4e1db0)"
+          >Glow</span
+        >
+        @if (glow; as g) {
+          <span class="swatch" [style.background-color]="color(g)" [style.opacity]="g.alpha / 255"></span>
+        }
+        <div class="values">
+          <label>
+            <select
+              [disabled]="disabled"
+              [value]="glowIndex < 32 ? glowIndex : 'off'"
+              (change)="setGlowIndex($any($event.target).value)">
+              @for (i of glowIndices; track i) {
+                <option [value]="i" [selected]="i === glowIndex">{{ glowLabel(i) }}</option>
+              }
+              <option value="off" [selected]="glowIndex >= 32">
+                Off ({{ glowIndex >= 32 ? glowIndex : 100 }}: no glow, no light)
+              </option>
+            </select>
+          </label>
+        </div>
+      </div>
+      @if (glow; as g) {
+        <div class="row">
+          <span class="key" matTooltip="The colour of the glow and of the light it adds to the cars near it at night"
+            >Colour</span
+          >
+          <div class="values">
+            <label class="colorField">
+              <input
+                type="color"
+                [value]="color(g)"
+                [disabled]="disabled || !ini"
+                (change)="setGlowColor($any($event.target).value)" />
+            </label>
+            <label matTooltip="Alpha 0..255: the glow's opacity (additive)">
+              <span class="axis">A</span>
+              <input
+                type="number"
+                min="0"
+                max="255"
+                step="1"
+                [value]="g.alpha"
+                [disabled]="disabled || !ini"
+                (change)="setGlow('alpha', typed($any($event.target)))" />
+            </label>
+          </div>
+        </div>
+        <div class="row">
+          <span
+            class="key"
+            matTooltip="Half diagonal of the glow on the screen: 0.025 x size of the focal length, at any distance; it fades out by 256 file units (nfs4.exe 0x4e1f10)"
+            >Size</span
+          >
+          <div class="values">
+            <label>
+              <input
+                type="number"
+                step="0.25"
+                [value]="g.size"
+                [disabled]="disabled || !ini"
+                (change)="setGlow('size', typed($any($event.target), false))" />
+            </label>
+          </div>
+        </div>
+        <div class="row">
+          <span
+            class="key"
+            matTooltip="Blinking: off while bit n of (sim tick + phase) is 1, 64 ticks per second; the phase shifts it (0..255 ticks)"
+            >Blinks</span
+          >
+          <div class="values">
+            <label class="check">
+              <input
+                type="checkbox"
+                [checked]="!!g.blinks"
+                [disabled]="disabled || !ini"
+                (change)="setGlow('blinks', $any($event.target).checked ? 1 : 0)" />
+            </label>
+            <label>
+              <select
+                [disabled]="disabled || !ini || !g.blinks"
+                (change)="setGlow('blink_shift', +$any($event.target).value)">
+                @for (b of blinkBits; track b.bit) {
+                  <option [value]="b.bit" [selected]="b.bit === g.blink_shift">every {{ b.seconds }} s</option>
+                }
+              </select>
+            </label>
+            <label matTooltip="Phase, ticks">
+              <span class="axis">+</span>
+              <input
+                type="number"
+                min="0"
+                max="255"
+                step="1"
+                [value]="g.blink_phase"
+                [disabled]="disabled || !ini || !g.blinks"
+                (change)="setGlow('blink_phase', typed($any($event.target)))" />
+            </label>
+          </div>
+        </div>
+        <div class="row">
+          <span class="key" matTooltip="With both above 0: lit for 'on' seconds, then off for 'off' seconds"
+            >On / off</span
+          >
+          <div class="values">
+            <label>
+              <span class="axis">On</span>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                [value]="g.on_seconds"
+                [disabled]="disabled || !ini"
+                (change)="setGlow('on_seconds', typed($any($event.target)))" />
+            </label>
+            <label>
+              <span class="axis">Off</span>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                [value]="g.off_seconds"
+                [disabled]="disabled || !ini"
+                (change)="setGlow('off_seconds', typed($any($event.target)))" />
+            </label>
+          </div>
+        </div>
+        <div class="row">
+          <span
+            class="key"
+            matTooltip="T of the glow: the start lights. 'From the start': lit in the race only; 'n s before': only in that second of the countdown (nfs4.exe 0x5aebf0)"
+            >Lit</span
+          >
+          <div class="values">
+            <label>
+              <select [disabled]="disabled || !ini" (change)="setGlow('start_stage', +$any($event.target).value)">
+                @for (s of startStages; track s.value) {
+                  <option [value]="s.value" [selected]="s.value === g.start_stage">{{ s.label }}</option>
+                }
+                @if (g.start_stage > 4 || g.start_stage < 0) {
+                  <option [value]="g.start_stage" selected>T{{ g.start_stage }} (never)</option>
+                }
+              </select>
+            </label>
+          </div>
+        </div>
+        <div class="hint">
+          @if (ini) {
+            glow{{ glowIndex }} of [track glows] in {{ ini.name }}: every light of the glow has it; saved with the track
+          } @else {
+            No track .ini: the game's glow (nfs4.exe 0x5bcaf8), not editable
+          }
+        </div>
+      }
+    </div>
+  </details>
+}
+
+@if (kind === 'sound' && source; as sound) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Sound</span>
+    </summary>
+    <div class="properties">
+      <div class="row">
+        <span class="key" matTooltip="The sound: a patch of the track sound bank (nfs4.exe 0x42b920 loads it)"
+          >Sound</span
+        >
+        <div class="values">
+          <label>
+            <select [disabled]="disabled" (change)="setSource('sound', +$any($event.target).value)">
+              @for (s of sounds; track s.index) {
+                <option [value]="s.index" [selected]="s.index === soundIndex">{{ soundLabel(s) }}</option>
+              }
+              @if (!inBank) {
+                <option [value]="soundIndex" selected>
+                  Sound {{ soundIndex }} ({{ bank ? 'not in ' + bank.name + ': silent' : 'no sound bank' }})
+                </option>
+              }
+            </select>
+          </label>
+        </div>
+        <button
+          class="play"
+          type="button"
+          [disabled]="!bank || !inBank"
+          [matTooltip]="playing === soundIndex ? 'Stop' : 'Play the sound'"
+          (click)="playing === soundIndex ? stop() : play(soundIndex)">
+          <mat-icon>{{ playing === soundIndex ? 'stop' : 'play_arrow' }}</mat-icon>
+        </button>
+      </div>
+      <div class="row">
+        <span class="key" matTooltip="nfs4.exe 0x437d00: 1 plays the sound at random moments, else it loops">Mode</span>
+        <div class="values">
+          <label>
+            <select [disabled]="disabled" (change)="setSource('mode', +$any($event.target).value)">
+              <option [value]="0" [selected]="sound['mode'] === 0">Loop</option>
+              <option [value]="1" [selected]="sound['mode'] === 1">At random moments</option>
+              @if (sound['mode'] !== 0 && sound['mode'] !== 1) {
+                <option [value]="sound['mode']" selected>{{ sound['mode'] }} (loop)</option>
+              }
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="hint">
+        {{ bank ? bank.name : 'No sound bank' }}: full volume within 45 file units (59 m), a quarter at 90 (117 m), by 1
+        / distance² (nfs4.exe 0x437d00)
+      </div>
+      @if (!isHeard) {
+        <div class="hint warning">Silent: nfs4.exe plays only the first sound source of a block (0x435180)</div>
+      }
+    </div>
+  </details>
+}

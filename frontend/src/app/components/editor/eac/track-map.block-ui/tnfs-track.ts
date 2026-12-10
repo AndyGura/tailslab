@@ -1,6 +1,6 @@
 import { Pnt3, Point3 } from '@gg-web-engine/core';
 import { BlockData } from '../../types';
-import type { TrackAreaShapes } from './track-map-adapters';
+import type { TrackAreaShapes, TrackOverlay, TrackRoad } from './track-map-adapters';
 
 // TNFS TRI (resources/eac/maps/tnfs.py `TriMap`): 4 road points per terrain chunk, each with a terrain row of 11
 // vertices A0..A10, stored as offsets: A0 from the road point, A1 and A6 from A0, A2..A5 and A7..A10 from the previous
@@ -123,4 +123,97 @@ export function tnfsHandlePanels(data: BlockData, kind: string, id: string): { t
     return [{ title: `Terrain vertex A${column}`, path: `terrain/${chunk}/rows/${row}/${column}` }];
   }
   return [];
+}
+
+// The lanes are 0..7 across the road, 4 the first right of the road point
+const LANE_COUNT = 8;
+const FIRST_RIGHT_LANE = 4;
+
+// The width of a road point's lanes (ReNFS `lane_width`, port/src/car.c, the DOS table of i / n in 8.8): the right
+// verge's whole metres / the lanes on the right; 0 without 1..3 lanes on the right or a verge from 40 m
+function laneWidth(point: BlockData): number {
+  const lanes = point['num_lanes']?.[1] ?? 0;
+  const verge = Math.floor(point['right_verge'] ?? 0);
+  return lanes < 1 || lanes > 3 || verge >= 40 ? 0 : Math.floor((verge / lanes) * 256) / 256;
+}
+
+// The lanes the computer's cars drive at road point `n` (ReNFS port/src/opponent.c `lane_first`, `lane_last`,
+// `lane_middle`): from 3 - the lanes on the left to 4 + the lanes on the right, the first and the last at the road's
+// edges; lane l's middle (l - 4) * w + w / 2 to the right of the road point. Positions in game coordinates
+export function tnfsLanePositions(data: BlockData, n: number): { lane: number; position: Point3; edge: boolean }[] {
+  const point = data['road_spline'][n];
+  const [left, right] = point['num_lanes'] || [0, 0];
+  const first = 3 - left;
+  const last = right + FIRST_RIGHT_LANE;
+  const w = laneWidth(point);
+  const dir = Pnt3.scalarMult(point['side_normal'], 2);
+  const lanes = [];
+  for (let lane = Math.max(first, 0); lane <= Math.min(last, LANE_COUNT - 1); lane++) {
+    const across = (lane - FIRST_RIGHT_LANE) * w + w / 2;
+    lanes.push({
+      lane,
+      position: Pnt3.add(point['position'], Pnt3.scalarMult(dir, across)),
+      edge: lane === first || lane === last,
+    });
+  }
+  return lanes;
+}
+
+// The lanes along the track as lines (one per run of road points having the lane), the road's own lanes and its edge
+// lanes as two overlays
+export function tnfsLaneOverlays(data: BlockData): TrackOverlay[] {
+  const length = roadLength(data);
+  const closed = data['loop_chunk'] !== 0;
+  const roads: { [edge: string]: TrackRoad[] } = { lanes: [], edges: [] };
+  const runs: (Point3[] | null)[][] = [Array(LANE_COUNT).fill(null), Array(LANE_COUNT).fill(null)];
+  const end = (edge: number, lane: number) => {
+    const run = runs[edge][lane];
+    if (run && run.length > 1) {
+      roads[edge ? 'edges' : 'lanes'].push({ points: run, closed: false });
+    }
+    runs[edge][lane] = null;
+  };
+  for (let n = 0; n < length; n++) {
+    const here = tnfsLanePositions(data, n);
+    for (let lane = 0; lane < LANE_COUNT; lane++) {
+      const at = here.find(l => l.lane === lane);
+      for (const edge of [0, 1]) {
+        if (at && +at.edge === edge) {
+          (runs[edge][lane] ??= []).push(at.position);
+        } else {
+          end(edge, lane);
+        }
+      }
+    }
+  }
+  for (const edge of [0, 1]) {
+    for (let lane = 0; lane < LANE_COUNT; lane++) {
+      const run = runs[edge][lane];
+      // a lane all around a circuit
+      if (closed && run && run.length === length) {
+        roads[edge ? 'edges' : 'lanes'].push({ points: run, closed: true });
+        runs[edge][lane] = null;
+      } else {
+        end(edge, lane);
+      }
+    }
+  }
+  return [
+    {
+      key: 'ai_lanes',
+      title: 'AI lanes',
+      description:
+        "The middles of the road's lanes the computer's cars drive in (each car adds an offset of its own): the " +
+        "right verge's whole metres / the lanes on the right wide, by the road points' num_lanes",
+      color: 0x66bb6a,
+      lines: roads['lanes'],
+    },
+    {
+      key: 'ai_edge_lanes',
+      title: 'AI edge lanes',
+      description: "The middles of the road's first and last lanes, at its edges",
+      color: 0xd4c25a,
+      lines: roads['edges'],
+    },
+  ];
 }

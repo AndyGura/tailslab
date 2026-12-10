@@ -283,6 +283,11 @@ class EnumLookupDelegateBlock(DelegateBlock):
         )
         self.enum_field = enum_field
 
+    @property
+    def schema(self) -> Dict:
+        # the sibling field picking the block: a GUI changing it alone would leave this data in another block's layout
+        return {**super().schema, 'enum_field': self.enum_field}
+
     def estimate_packed_size(self, data, ctx: WriteContext = None):
         data['choice_index'] = _enum_lookup(ctx, self.enum_field, len(self.possible_blocks) - 1)
         return super().estimate_packed_size(data, ctx)

@@ -1,3 +1,5 @@
+from typing import List, Optional
+
 from library.read_blocks import (
     REMAINING,
     DeclarativeCompoundBlock,
@@ -12,6 +14,11 @@ from library.read_blocks import (
     CountOf,
 )
 from resources.eac.fields.misc import Point3D, Quaternion
+from resources.eac.maps.nfs4_spatial import (
+    NFS4_SPATIAL_EDIT_KINDS,
+    Nfs4SpeedFileSpatialEditable,
+    Nfs4TrackSpatialEditable,
+)
 
 # NFS4 (High Stakes) uses the same overall "TRK" family of formats as NFS3, but the file layout
 # differs in several places: virtual road (vroad) data moved from per-block to a single global
@@ -503,6 +510,192 @@ class Nfs4RefExtraObject2(DeclarativeCompoundBlock):
         unk1 = (BytesBlock(length=3), {'is_unknown': True})
 
 
+class Nfs4SoundSource(DeclarativeCompoundBlock):
+    block_description = (
+        'A sound source placed in the track block, 0x10 bytes (nfs4.exe block +0x5bc). nfs4.exe plays only the first '
+        "sound source of a block (0x435180): of each block of the listener's block's neighbour list that has one, it "
+        'plays `sound` of the track sound bank at the volume min(127, 262144 / d²) (d: the distance in file units, '
+        'about 45 at full volume) x the ambient volume of the track and of the options, panned by the direction '
+        '(0x437d00)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        position = (
+            Point3D(child=FixedPointBlock(length=4, fraction_bits=16, is_signed=True)),
+            {'description': 'Position of the sound source, file units (see [Nfs4FrdMap](#nfs4frdmap))'},
+        )
+        sound = (
+            IntegerBlock(length=2, is_signed=False),
+            {
+                'description': 'The sound: a patch index of the track sound bank `Data/Audio/SFX/tram<nn>.bnk` (by '
+                'night `tram<nn>N.bnk`, with weather `W`, both `NW`; nn by the track, table 0x5aed20: Hometown 00, '
+                'Redrock 01 .. Empire 08, Coastal 10, Snowy 11, Hills 12, Park 13, Uk 14, Germany 15, France 16, the '
+                'GT tracks 17), loaded as bank slot 3 (0x42b920) and played on the sound channels 0x12 / 0x13 '
+                "(0x42ce90). An index the loaded bank lacks plays nothing: the banks of a track's conditions hold "
+                'different sounds'
+            },
+        )
+        mode = (
+            IntegerBlock(length=2, is_signed=False),
+            {
+                'description': '1: the sound is played once at random moments (channel 0x13: when (frame & 0x3f) >> 3 '
+                'is a random 0..7); else it loops (channel 0x12, one loop at a time: of the first block in the '
+                'neighbour list with a looping source) (nfs4.exe 0x437d00). 0 or 1 in the NFS4 tracks'
+            },
+        )
+
+
+class Nfs4LightSource(DeclarativeCompoundBlock):
+    block_description = (
+        'A light source placed in the track block, 0x10 bytes (nfs4.exe block +0x5c4). nfs4.exe draws a glow at it '
+        '(0x436980 from Render_TrackBlocks 0x437770, every visible block, day and night: 0x4e1f10) and at night adds to '
+        "a car's ambient light the mean colour of the lit light sources within 16 of the car, each x (1 - distance / "
+        '16), of the blocks 3 slices back and forward (CarDraw_TrackLightsNear 0x50c200). The glow: an additive '
+        'square of `glw0` of `Data/GameArt/SFX.FSH` (flags 0x81, no z write) of half diagonal 0.025 x size x the focal '
+        'length on the screen at any distance, turned by -(vx / vz + vy / vz) / 8 turns (v: the view position), its '
+        'colour (alpha too) x (256 - z) / 256 (z: the view depth in file units, drawn for 1 < z <= 256, with the centre '
+        'on the screen)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        position = (
+            Point3D(child=FixedPointBlock(length=4, fraction_bits=16, is_signed=True)),
+            {'description': 'Position of the light source, file units (see [Nfs4FrdMap](#nfs4frdmap))'},
+        )
+        glow = (
+            IntegerBlock(length=2, is_signed=False),
+            {
+                'description': "The light's glow: `glow<n>` of the `[track glows]` section of the track's `.ini` "
+                '([Nfs4TrackIni](#nfs4trackini), read by 0x4e1a40 over the defaults of 0x5bcaf8): colour, size, '
+                'blinking (`parse_nfs4_track_glows`). Above 31 the light is off: no glow, no car light (0x4e1db0; '
+                '100 in some NFS4 tracks)'
+            },
+        )
+        unk = (
+            IntegerBlock(length=2, is_signed=False),
+            {
+                'description': 'Not read by nfs4.exe (0x50c200 and 0x4e1f10 read the position and `glow` only): 0xffff, '
+                '0x19, 0x1d, 0x5a, 0x64... in the NFS4 tracks',
+                'is_unknown': True,
+            },
+        )
+
+
+# the sim ticks per second of nfs4.exe (Sim_Tick 0x51bbe0 at 64 Hz): the glows blink by them
+NFS4_SIM_TICKS_PER_SECOND = 64
+
+# nfs4.exe's glows before the `[track glows]` of the track's .ini (0x5bcaf8, 32 entries of 0x18 bytes): alpha, red,
+# green, blue, blinks, blink shift, blink phase, size, on seconds, off seconds, start light stage
+NFS4_DEFAULT_TRACK_GLOWS = [
+    (255, 222, 234, 235, 0, 0, 0, 5.0, 0, 0, 0),
+    (185, 255, 255, 255, 0, 0, 0, 4.5, 0, 0, 0),
+    (255, 255, 255, 210, 0, 0, 0, 5.0, 0, 0, 0),
+    (255, 128, 229, 240, 0, 0, 0, 4.5, 0, 0, 0),
+    (255, 217, 196, 94, 0, 0, 0, 5.0, 0, 0, 0),
+    (255, 223, 22, 22, 1, 6, 0, 5.0, 0, 0, 0),
+    (255, 223, 22, 22, 1, 5, 27, 5.0, 0, 0, 0),
+    (255, 255, 0, 0, 1, 6, 0, 3.125, 0, 0, 0),
+    (255, 163, 177, 190, 0, 0, 0, 3.75, 0, 0, 0),
+    (255, 223, 22, 22, 0, 0, 0, 3.125, 0, 0, 0),
+    (186, 223, 22, 22, 0, 0, 0, 2.5, 0, 0, 0),
+    (255, 30, 149, 227, 0, 0, 0, 2.5, 0, 0, 0),
+    (255, 30, 149, 227, 1, 6, 0, 3.125, 0, 0, 0),
+    (255, 224, 224, 39, 0, 0, 0, 3.75, 0, 0, 0),
+    (255, 222, 234, 235, 0, 0, 0, 5.0, 0, 0, 0),
+    (255, 222, 234, 235, 0, 0, 0, 5.0, 0, 0, 0),
+    (255, 222, 234, 235, 0, 0, 0, 5.0, 0, 0, 0),
+    (185, 255, 255, 255, 0, 0, 0, 4.5, 0, 0, 0),
+    (255, 255, 255, 210, 0, 0, 0, 5.0, 0, 0, 0),
+    (255, 128, 229, 240, 0, 0, 0, 4.5, 0, 0, 0),
+    (255, 217, 196, 94, 0, 0, 0, 5.0, 0, 0, 0),
+    (255, 223, 22, 22, 1, 6, 0, 5.0, 0, 0, 0),
+    (255, 223, 22, 22, 1, 5, 27, 5.0, 0, 0, 0),
+    (255, 255, 0, 0, 1, 6, 0, 3.125, 0, 0, 0),
+    (255, 163, 177, 190, 0, 0, 0, 3.75, 0, 0, 0),
+    (255, 223, 22, 22, 0, 0, 0, 3.125, 0, 0, 0),
+    (186, 223, 22, 22, 0, 0, 0, 2.5, 0, 0, 0),
+    (255, 30, 149, 227, 0, 0, 0, 2.5, 0, 0, 0),
+    (255, 30, 149, 227, 1, 6, 0, 3.125, 0, 0, 0),
+    (255, 224, 224, 39, 0, 0, 0, 3.75, 0, 0, 0),
+    (255, 222, 234, 235, 0, 0, 0, 5.0, 0, 0, 0),
+    (255, 222, 234, 235, 0, 0, 0, 5.0, 0, 0, 0),
+]
+
+NFS4_TRACK_GLOW_KEYS = (
+    'alpha',
+    'red',
+    'green',
+    'blue',
+    'blinks',
+    'blink_shift',
+    'blink_phase',
+    'size',
+    'on_seconds',
+    'off_seconds',
+    'start_stage',
+)
+
+# `glow<n>=[a,r,g,b], blinks, shift, phase, size, (on, off), T<stage>` as sscanf reads it (0x599f66): the values
+# before the first one that does not match are read, the others keep the defaults
+_GLOW_LINE_PARTS = [
+    r'\s*\[\s*([-+]?\d+)',
+    r'\s*,\s*([-+]?\d+)',
+    r'\s*,\s*([-+]?\d+)',
+    r'\s*,\s*([-+]?\d+)',
+    r'\s*\]\s*,\s*([-+]?\d+)',
+    r'\s*,\s*([-+]?\d+)',
+    r'\s*,\s*([-+]?\d+)',
+    r'\s*,\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)',
+    r'\s*,\s*\(\s*([-+]?\d+)',
+    r'\s*,\s*([-+]?\d+)',
+    r'\s*\)\s*,\s*T([-+]?\d+)',
+]
+
+
+def parse_nfs4_track_glow(value: str, default: tuple) -> dict:
+    """A `glow<n>` value of `[track glows]` (nfs4.exe 0x4e1a40) over the glow's `default`: a dict of
+    `NFS4_TRACK_GLOW_KEYS`. nfs4.exe 0x4e1db0 lights it (its colour, else 0: off) unless `blinks` is not 0 and bit
+    `blink_shift` of (sim tick + `blink_phase`) is 1, or `on_seconds` and `off_seconds` are both above 0 and the tick %
+    (on + off) is at least on (x 64 ticks), or `start_stage` n is 1..4 and the start light stage is not n - 1 (0x5aebf0,
+    Sim_Tick 0x51bc50: 3, 2, 1 the last 3, 2, 1 seconds before the start, 0 from the start: 1 is lit in the race)"""
+    import re
+
+    values = list(default)
+    position = 0
+    for i, part in enumerate(_GLOW_LINE_PARTS):
+        match = re.compile(part).match(value, position)
+        if not match:
+            break
+        values[i] = float(match.group(1)) if i == 7 else int(match.group(1))
+        position = match.end()
+    return dict(zip(NFS4_TRACK_GLOW_KEYS, values))
+
+
+def parse_nfs4_track_glows(ini_text: Optional[str]) -> List[dict]:
+    """The 32 glows of the light sources (`Nfs4LightSource.glow`): `[track glows]` of the track's .ini over the
+    defaults (`NFS4_DEFAULT_TRACK_GLOWS`), see `parse_nfs4_track_glow`. The game reads the section with
+    GetPrivateProfileString (case-insensitive names, the first line of a key)"""
+    import re
+
+    lines = {}
+    section = None
+    for line in (ini_text or '').splitlines():
+        stripped = line.strip()
+        header = re.match(r'\[([^\]]*)\]', stripped)
+        if header:
+            section = header.group(1).strip().lower()
+            continue
+        if section == 'track glows' and '=' in stripped:
+            key, _, value = stripped.partition('=')
+            lines.setdefault(key.strip().lower(), value.strip())
+    return [
+        parse_nfs4_track_glow(lines[f'glow{i}'], default)
+        if f'glow{i}' in lines
+        else dict(zip(NFS4_TRACK_GLOW_KEYS, default))
+        for i, default in enumerate(NFS4_DEFAULT_TRACK_GLOWS)
+    ]
+
+
 class Nfs4XObjHeader(DeclarativeCompoundBlock):
     block_description = (
         'Header of an extra object: type, position and the counts which define the '
@@ -895,18 +1088,12 @@ class Nfs4TrkBlock(DeclarativeCompoundBlock):
             {'description': 'References to per-block objects placed in this block'},
         )
         soundsrc = (
-            ArrayBlock(child=BytesBlock(length=16), length=_block_header_field('num_soundsrc/num')),
-            {
-                'description': 'Sound sources. Each 16-byte item: position (3 x 32-bit fixed point with 16 '
-                'fraction bits) + 32-bit sound type'
-            },
+            ArrayBlock(child=Nfs4SoundSource(), length=_block_header_field('num_soundsrc/num')),
+            {'description': 'Sound sources of the block'},
         )
         lightsrc = (
-            ArrayBlock(child=BytesBlock(length=16), length=_block_header_field('num_lightsrc/num')),
-            {
-                'description': 'Light sources. Each 16-byte item: position (3 x 32-bit fixed point with 16 '
-                'fraction bits) + 32-bit light type'
-            },
+            ArrayBlock(child=Nfs4LightSource(), length=_block_header_field('num_lightsrc/num')),
+            {'description': 'Light sources of the block (the ambient light of the cars near them at night)'},
         )
         polygons_low_res_track = (
             ArrayBlock(child=Nfs4Polygon(), length=_block_header_field('polygon_chunk_sizes/0')),
@@ -997,7 +1184,7 @@ class Nfs4TrkBlock(DeclarativeCompoundBlock):
         )
 
 
-class Nfs4FrdMap(DeclarativeCompoundBlock):
+class Nfs4FrdMap(DeclarativeCompoundBlock, Nfs4TrackSpatialEditable):
     block_description = (
         'Main track file (NFS4 High Stakes). The track is split into blocks (segments): '
         'block headers with all counts come first, then block bodies with vertices, '
@@ -1011,6 +1198,10 @@ class Nfs4FrdMap(DeclarativeCompoundBlock):
         'scaled: their FCE models have real sizes in both games'
     )
     serializer = 'Nfs4FrdMapSerializer'
+
+    @property
+    def schema(self):
+        return {**super().schema, 'spatial_edit': NFS4_SPATIAL_EDIT_KINDS}
 
     class Fields(DeclarativeCompoundBlock.Fields):
         unk = (
@@ -1098,7 +1289,7 @@ def is_nfs4_speed_file_size(size: int) -> bool:
     return n > 0 and (n + 1) // 2 + 5 * n == size
 
 
-class Nfs4SpeedFile(DeclarativeCompoundBlock):
+class Nfs4SpeedFile(DeclarativeCompoundBlock, Nfs4SpeedFileSpatialEditable):
     block_description = (
         'AI line of the track (Data/Tracks/<track>/spdFA.bin forward, spdRA.bin reversed '
         'track; any case on disk), loaded by nfs4.exe 0x41c360 (0x41c4c0 picks the file): three arrays over the '

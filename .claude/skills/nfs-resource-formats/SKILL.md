@@ -95,7 +95,8 @@ new parsing primitives. Skim the cheat-sheet below before reaching for `read-blo
   several block types, storing `{'choice_index', 'data'}`. With `part_length(ctx)` (exact byte length
   known before parsing) `data` is a lazy part in lazy read context, seeded by `part_seed(ctx, block)`. `AutoDetectBlock(possible_blocks)` — auto-detect via
   `library.probe_block_class` (used e.g. inside `ShpiBlock` item slots).
-  `EnumLookupDelegateBlock(enum_field, blocks)` — picks by looking up a sibling enum field's value.
+  `EnumLookupDelegateBlock(enum_field, blocks)` — picks by looking up a sibling enum field's value (its schema's
+  `enum_field`: the GUI's compact fields show that enum read-only, a code changing it converts the data too).
   `MagicDispatchBlock(possible_blocks, field='identifier', fallback=None)` — picks by a magic id: the first block in
   order whose `field` (an `Eq` / `Or` validator on it, after fixed-size fields only) accepts the bytes at its offset;
   `fallback` = index of an unknown-record block (it needs no such field), else an unknown id raises. NFS5 CRP parts

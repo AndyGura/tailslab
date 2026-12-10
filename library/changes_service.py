@@ -1,4 +1,4 @@
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Set
 
 from library import require_resource
 from library.utils.id import split_id, split_last_id_part
@@ -98,6 +98,23 @@ class ChangeExecutor:
             raise Exception(f'Unsupported operation: {change["op"]}')
 
 
+def change_files(change) -> Set[str]:
+    """The ids of the files a change changes (of every change of a bundle)"""
+    if change['op'] == 'bundle':
+        return set().union(*(change_files(c) for c in change['changes']))
+    return {split_id(change['id'])[0]}
+
+
+def _pin_unsaved_files():
+    """A file with changes stays in the file cache (library/loader.py): its tree holds them until it is saved. A track
+    editor changes its linked files too (the props of a COL file)"""
+    from library.loader import pin_file
+    from library.utils.id import id_to_path
+
+    for name in ChangesService.unsaved_files():
+        pin_file(id_to_path(name))
+
+
 class ChangesService:
     ### list of all changes that have been applied, in the order they were applied
     changes: List[Dict[str, Any]] = []
@@ -127,6 +144,7 @@ class ChangesService:
         while new_local_rev > cls.local_revision:
             ChangeExecutor.apply_change(cls.changes[cls.local_revision])
             cls.local_revision += 1
+        _pin_unsaved_files()
 
     @classmethod
     def append_changes(cls, changes):
@@ -135,7 +153,15 @@ class ChangesService:
             cls.changes = cls.changes[: cls.local_revision]
         cls.changes.extend(changes)
         cls.local_revision = len(cls.changes)
+        _pin_unsaved_files()
         cls.ws_instance.on_append_changes(convert_bytes(changes))
+
+    @classmethod
+    def unsaved_files(cls) -> Set[str]:
+        """The ids of the files whose data differs from the disk: changed by the changes between the saved revision and
+        the one in memory (made since the save, or undone after it)"""
+        lo, hi = sorted((cls.file_revision, cls.local_revision))
+        return set().union(*(change_files(c) for c in cls.changes[lo:hi]))
 
     @classmethod
     def on_file_saved(cls):

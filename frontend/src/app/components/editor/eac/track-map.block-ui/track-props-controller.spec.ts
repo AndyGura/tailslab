@@ -1,7 +1,7 @@
 import { Group, Material, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, Texture } from 'three';
 import { GgDummy } from '@gg-web-engine/core';
-import { TrackPropsAssets, TrackPropsController } from './track-props-controller';
-import { TnfsTrackPropsController } from './tnfs-track-props-controller';
+import { TrackPropsAssets, TrackPropsController } from '../../../../../nfs-three-lib/track-props-controller';
+import { TnfsTrackPropsController } from '../../../../../nfs-three-lib/tnfs-track-props-controller';
 
 class FakeAssets implements TrackPropsAssets {
   loadedModels: string[] = [];

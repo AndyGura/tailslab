@@ -123,12 +123,29 @@ function field(
 
 // The fields of a compound block's schema (those with a GUI use), without the hidden ones when `hide`
 export function compactFields(schema: BlockSchema, data: BlockData, path: string[], hide: boolean): CompactField[] {
+  // the fields picking the block of a sibling delegate (`EnumLookupDelegateBlock.enum_field`): changed alone they
+  // would leave its data in another block's layout, so they are shown, not edited
+  const pickers = new Map<string, string>(
+    (schema?.fields || [])
+      .filter((f: { schema: BlockSchema }) => f.schema?.enum_field)
+      .map((f: { name: string; schema: BlockSchema }) => [f.schema.enum_field, f.name]),
+  );
   return (schema?.fields || [])
     .filter((f: { usage?: string }) => !f.usage || f.usage === 'everywhere' || f.usage.includes('ui'))
     .filter((f: { is_unknown?: boolean; schema: BlockSchema }) => !hide || !isHiddenField(f))
-    .map((f: { name: string; schema: BlockSchema; description?: string }) =>
-      field(f.name, f.schema, f.description || '', [...path, f.name], data?.[f.name], hide),
-    );
+    .map((f: { name: string; schema: BlockSchema; description?: string }) => {
+      const compact = field(f.name, f.schema, f.description || '', [...path, f.name], data?.[f.name], hide);
+      const picked = pickers.get(f.name);
+      return picked
+        ? {
+            ...compact,
+            readonly: true,
+            description: `${compact.description}${compact.description ? '. ' : ''}It picks the layout of ${fieldLabel(
+              picked,
+            ).toLowerCase()}: not changed here, that data would not follow`,
+          }
+        : compact;
+    });
 }
 
 // The fields of a resource: a point (x / y / z) as one row of them, labelled `pointLabel`

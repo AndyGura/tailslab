@@ -22,6 +22,7 @@ import {
 } from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { handleNormals, SpatialEditKind, SpatialHandle } from './spatial-edit.types';
+import { ICON_SIZE, iconTexture } from './spatial-icons';
 import { VIEW_MODE_IGNORE } from '../model-editor/view-mode-toolbar/view-mode.controller';
 
 export type GizmoMode = 'translate' | 'rotate';
@@ -313,8 +314,9 @@ export class SpatialEditController {
     this.updateThrough();
   }
 
+  // icons show through too: the points they mark are inside things (a lamp's bulb) or in the air (a sound source)
   private updateThrough() {
-    const value = this.throughSelected || !!this.kind?.see_through;
+    const value = this.throughSelected || !!this.kind?.see_through || !!this.kind?.icon;
     this.through = value;
     const material = this.markers.material as PointsMaterial;
     material.depthTest = !value;
@@ -340,6 +342,7 @@ export class SpatialEditController {
     }
     this.kind = kind;
     this.updateThrough();
+    this.updateMarkerStyle();
     this.select([]);
     this.setHandles([]);
     if (kind && !kind.rotate_axes && this.gizmoMode$.value === 'rotate') {
@@ -607,6 +610,24 @@ export class SpatialEditController {
   private listen(target: EventTarget, type: string, listener: (e: any) => void) {
     target.addEventListener(type, listener);
     this.listeners.push([target, type, listener]);
+  }
+
+  // The markers of a kind with an `icon` (lights, sound sources...) are that icon, a bit larger when hovered and
+  // selected, over everything (points nothing else draws); else dots
+  private updateMarkerStyle() {
+    const icon = this.kind?.icon;
+    const styles: [Points, number, number][] = [
+      [this.markers, 7, ICON_SIZE],
+      [this.hoverMarker, 12, ICON_SIZE + 4],
+      [this.selectedMarkers, 13, ICON_SIZE + 4],
+    ];
+    for (const [points, dotSize, iconSize] of styles) {
+      const material = points.material as PointsMaterial;
+      material.map = icon ? iconTexture(icon) : this.texture;
+      material.size = icon ? iconSize : dotSize;
+      material.alphaTest = icon ? 0.1 : 0.5;
+      material.needsUpdate = true;
+    }
   }
 
   private createPoints(size: number, color: number, depthTest: boolean): Points {

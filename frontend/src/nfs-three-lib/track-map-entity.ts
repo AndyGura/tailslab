@@ -1,57 +1,54 @@
 import {
   Entity3d,
   GgDummy,
-  TypeDocOf,
   LoadResultWithProps,
   MapGraph,
   MapGraph3dEntity,
   MapGraphNodeType,
   Point3,
-  Qtrn,
 } from '@gg-web-engine/core';
-import { BehaviorSubject, distinctUntilChanged, Subject, takeUntil } from 'rxjs';
+import { BehaviorSubject, distinctUntilChanged, Observable, Subject, takeUntil } from 'rxjs';
 import {
   DoubleSide,
-  Euler,
   Material,
   Mesh,
   MeshBasicMaterial,
   Object3D,
-  Quaternion,
   RepeatWrapping,
   SphereGeometry,
   Texture,
   TextureLoader,
 } from 'three';
-import { ThreeDisplayObjectComponent, ThreeGgWorld } from '@gg-web-engine/three';
-import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
-import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
-import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
-import { TextureAnimation, TextureAnimationFrames } from '../../../../../nfs-three-lib/texture-animation';
-import { TrackMapAdapter } from './track-map-adapters';
+import { ThreeDisplayObjectComponent, ThreeGgWorld, ThreeTypeDoc } from '@gg-web-engine/three';
+import { setupNfs1Texture } from './nfs1-model-utils';
+import { TextureAnimation, TextureAnimationFrames } from './texture-animation';
 import { meshTextureName, TrackProp, TrackPropsAssets, TrackPropsController } from './track-props-controller';
 
-export type TrackEntity = Entity3d<TypeDocOf<ThreeGgWorld>>;
+// The entities of a track: three.js objects in a gg-web-engine world
+export type TrackEntity = Entity3d<ThreeTypeDoc>;
 
-// Files of a terrain chunk: "<name>.obj" and its "_extra.json" (props), null when it has none. `version` changes
-// when the files are written again (a part of the URL, so that the browser does not serve the old ones)
-export interface TrackChunkFiles {
-  obj: string;
-  extra: string | null;
+// A terrain chunk as its source loads it: its object (at the chunk's own coordinates: the entity puts it at its node's
+// position), its dummies (props, lights...: gg-web-engine meta dummies, positions relative to the chunk) and the
+// version of its files (changes when they are written again)
+export interface TrackChunk {
+  object: Object3D;
+  dummies: GgDummy[];
   version: string;
 }
 
-// A loaded chunk, made before it is added to the map (a reload makes the new one before the old one goes)
-interface BuiltChunk {
-  entities: TrackEntity[];
-  terrain: Object3D;
-  lodMeshes: Mesh[];
-  props: TrackProp[];
-  version: string;
+// Where the chunks of a track come from, in which format: OBJ files of the converter (TailsLab's editor, written as the
+// map asks for them: `ObjTrackChunkSource`), GLB blocks of its gg-web-engine export (nfs-web). Models and scenes of the
+// export are in the same format
+export interface TrackChunkSource {
+  loadChunk(node: MapGraphNodeType): Promise<TrackChunk>;
+  // A prop model exported into a folder (`TrackPropsAssets.loadModel`): a new copy, null if it cannot be loaded
+  loadModel(dir: string, withMaterials: boolean): Promise<Object3D | null>;
+  // A scene of the export (the race objects of a direction), at its own coordinates
+  loadScene(path: string): Promise<Object3D>;
 }
 
 // The objects a game draws in races of one direction only (NFS Hot Pursuit 2 PS2: barriers, start lines), a scene of
-// the track export next to the chunks: "<path>.obj" at `position` (viewer coordinates)
+// the track export next to the chunks: "<path>" at `position` (viewer coordinates, Z up)
 export interface TrackRaceObjects {
   direction: string;
   path: string;
@@ -59,7 +56,7 @@ export interface TrackRaceObjects {
 }
 
 // The race object scenes of "race_objects.json" written by the track serializer: `{<direction>: {x, y, z} | null}`
-// (the pivot in game coordinates, Y up) for the scenes "<location>race_objects_<direction>.obj"
+// (the pivot in game coordinates, Y up) for the scenes "<location>race_objects_<direction>"
 export function raceObjectScenes(layout: any, location: string): TrackRaceObjects[] {
   return Object.entries(layout || {})
     .filter(([, scene]: [string, any]) => scene && typeof scene === 'object' && typeof scene.x === 'number')
@@ -77,27 +74,9 @@ export function meshLod(mesh: Object3D): number | null {
   return match ? +match[1] : null;
 }
 
-// A dummy of "<scene>_extra.json" written by the converter next to an OBJ, in the format of gg-web-engine meta
-// dummies (what the game gets from the ".meta" of the same scene exported to gg-web-engine)
-function extraJsonDummyToGgDummy(dummy: any): GgDummy {
-  const [x, y, z] = dummy.position || [0, 0, 0];
-  let rotation;
-  if (dummy.quaternion) {
-    const [qw, qx, qy, qz] = dummy.quaternion;
-    rotation = { x: qx, y: qy, z: qz, w: qw };
-  } else if (dummy.rotation) {
-    // Blender "XYZ" Euler angles, which is three.js "ZYX" order
-    const q = new Quaternion().setFromEuler(new Euler(dummy.rotation[0], dummy.rotation[1], dummy.rotation[2], 'ZYX'));
-    rotation = { x: q.x, y: q.y, z: q.z, w: q.w };
-  } else {
-    rotation = Qtrn.O;
-  }
-  return { ...(dummy.properties || {}), name: dummy.name, position: { x, y, z }, rotation };
-}
-
-// The game's vertex shading in a terrain material (the OBJ's vertex colours, which OBJLoader decodes from sRGB: turned
+// The game's vertex shading in a terrain material (the vertex colours, which three.js' loaders decode from sRGB: turned
 // back into the game's values): NFS3 / NFS4 draw texel x colour (Direct3D modulate) on 8-bit values, in three's linear
-// space texel x pow(colour, 2.2), as nfs-web draws the GLB's COLOR_0
+// space texel x pow(colour, 2.2)
 export const TRACK_VERTEX_SHADING_FRAGMENT = `
 #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
 	diffuseColor.rgb *= pow( sRGBTransferOETF( vec4( vColor.rgb, 1.0 ) ).rgb, vec3( 2.2 ) );
@@ -115,71 +94,116 @@ export function vertexShadingMaterial(material: MeshBasicMaterial): MeshBasicMat
   return shaded;
 }
 
-function setupTerrainTextureDefault(texture: Texture) {
-  texture.wrapS = RepeatWrapping;
-  texture.wrapT = RepeatWrapping;
-  setupNfs1Texture(texture);
+export interface TrackMapEntityOptions {
+  // the chunks' files and their format
+  source: TrackChunkSource;
+  // folder of the terrain textures "<name>.png", null: placeholder textures; then `extraTexturesPath` is looked in
+  // (textures the track serializer adds to the archive's: the NFS2 road lines)
+  texturesPath: string | null;
+  extraTexturesPath?: string | null;
+  // folder of the track export: its "props/" (NFS2-NFS4 prop models)
+  exportPath?: string;
+  // the texture standing in for one that cannot be loaded
+  placeholderTexturePath?: string;
+  // graph hops around the loader cursor loaded (default 40)
+  loadDepth?: number;
+  // alpha test of the terrain materials (textures with alpha masks: foliage, fences)
+  alphaTest?: number;
+  // meshes with vertex colours draw them as the game (`vertexShadingMaterial`: NFS3 / NFS4)
+  vertexShading?: boolean;
+  // the terrain textures' wrapping and orientation (default: repeat both ways, `setupNfs1Texture`)
+  setupTexture?: (texture: Texture) => void;
+  // the animated terrain textures by name: their frames are shown by the time (frames loaded from `texturesPath`)
+  textureAnimations?: Promise<{ [texture: string]: TextureAnimation }>;
+  // the level of detail drawn (default 0), and the levels found in the loaded chunks
+  lod$?: BehaviorSubject<number>;
+  lodLevels$?: BehaviorSubject<number[]>;
+  // the race objects of each direction, those of `raceDirection$` shown
+  raceObjects?: TrackRaceObjects[];
+  raceDirection$?: BehaviorSubject<string>;
+  // props reported unknown (a file of them missing) are hidden while it is true
+  hideUnknown$?: Observable<boolean>;
 }
 
-// Track terrain streamed as OBJ chunks along a MapGraph, textured from `<textureArchivePath>/<name>.png`: a texture
-// archive (QFS/FAM) serialized there, or textures the track serializer wrote next to the chunks. Props of a chunk are
-// the dummies of its "_extra.json", spawned by the adapter's props controller (the same controllers render tracks in
-// nfs-web, see `track-props-controller.ts`), with this entity as their `TrackPropsAssets`.
-export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld>> implements TrackPropsAssets {
+// A loaded chunk, made before it is added to the map (a reload makes the new one before the old one goes)
+interface BuiltChunk {
+  entities: TrackEntity[];
+  terrain: Object3D;
+  lodMeshes: Mesh[];
+  props: TrackProp[];
+  version: string;
+}
+
+/**
+ * A track streamed in chunks along gg-web-engine's map graph (`MapGraph3dEntity`): the chunks around the loader cursor
+ * are loaded from the `TrackChunkSource` (the files' format), textured with the terrain textures "<name>.png" (meshes
+ * named "<name>_<texture>"), their props spawned from their dummies by the game's props controller
+ * (`createPropsController`, this entity being its `TrackPropsAssets`). The games' track entities extend it with what
+ * they draw otherwise (`TnfsTrackMapEntity`...); TailsLab's track editor and nfs-web use the same ones. A chunk can be
+ * loaded again (`reloadChunk`: its files were written again after an edit), the old one shown until the new one is
+ * ready
+ */
+export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements TrackPropsAssets {
   public readonly textureLoader = new TextureLoader();
   private readonly terrainMaterials: { [key: string]: MeshBasicMaterial } = {};
   // The same drawing the vertex shading (`vertexShadingMaterial`), for meshes with vertex colours
   private readonly shadedTerrainMaterials: { [key: string]: MeshBasicMaterial } = {};
-  private readonly objLoader = new OBJLoader();
-  private readonly models = new Map<string, Promise<Object3D | null>>();
-  private readonly propsController: TrackPropsController | null;
-  // Terrain meshes with a level of detail, by chunk
+  private propsController: TrackPropsController | null = null;
+  private readonly lod$: BehaviorSubject<number>;
+  private readonly lodLevels$: BehaviorSubject<number[]>;
+  // Terrain meshes with a level of detail, terrain object, props and files version of each loaded chunk
   private readonly lodMeshes = new Map<MapGraphNodeType, Mesh[]>();
-  // Terrain object, props and files version of each loaded chunk
   private readonly terrains = new Map<MapGraphNodeType, Object3D>();
   private readonly props = new Map<MapGraphNodeType, TrackProp[]>();
   private readonly versions = new Map<MapGraphNodeType, string>();
   private readonly reloads = new Map<MapGraphNodeType, number>();
+  // Chunks whose files could not be loaded (or written: TailsLab's partial export), loaded again by `retryFailedChunks`
+  private readonly failedChunks = new Set<MapGraphNodeType>();
   // The race object scenes by direction, once loaded
   private readonly raceObjectEntities = new Map<string, TrackEntity>();
   // A chunk was loaded, reloaded or unloaded
   readonly chunksChanged$ = new Subject<MapGraphNodeType>();
-  // The animated terrain textures (`TrackMapAdapter.textureAnimations`) and their frames, made once the texture is
-  // loaded
+  // The animated terrain textures and their frames, made once the texture is loaded
   private textureAnimations: { [matId: string]: TextureAnimation } = {};
   private readonly animationFrames: { [matId: string]: TextureAnimationFrames } = {};
+  readonly unknownEntities = new Set<TrackEntity>();
+  private hideUnknown = false;
 
   constructor(
-    public override readonly mapGraph: MapGraph,
-    public readonly textureArchivePath: string | null,
-    private readonly hideUnknownEntities$: BehaviorSubject<boolean>,
-    // The level of detail shown, and the levels found in the loaded chunks so far
-    private readonly lod$: BehaviorSubject<number>,
-    private readonly lodLevels$: BehaviorSubject<number[]>,
-    public readonly adapter: TrackMapAdapter,
-    // Folder of the serialized chunks: "<chunksLocation>terrain_chunk_<i>.obj"
-    public readonly chunksLocation: string,
-    // Files written by the track serializer (chunks and what comes with them)
-    public readonly serializedFiles: string[] = [],
-    // Files of a chunk, written on demand (the partial export of serializers/common/chunk_export.py). Default: the
-    // chunk files are among `serializedFiles`
-    private readonly chunkSource: ((node: MapGraphNodeType) => Promise<TrackChunkFiles>) | null = null,
-    // The objects of each race direction, loaded with the map; those of `raceDirection$` are shown
-    private readonly raceObjects: TrackRaceObjects[] = [],
-    private readonly raceDirection$: BehaviorSubject<string> | null = null,
+    mapGraph: MapGraph,
+    public readonly track: TrackMapEntityOptions,
   ) {
-    super(mapGraph, { loadDepth: adapter.loadDepth ?? 40, inertia: 2 });
-    this.propsController = adapter.propsController ? adapter.propsController(this) : null;
+    super(mapGraph, { loadDepth: track.loadDepth ?? 40, inertia: 2 });
+    this.lod$ = track.lod$ ?? new BehaviorSubject(0);
+    this.lodLevels$ = track.lodLevels$ ?? new BehaviorSubject<number[]>([]);
   }
 
-  private _placeholder: Texture | null = null;
-  private _placeholderPromise: Promise<Texture> | null = null;
+  // folder of the terrain textures, null for placeholders
+  get texturesPath(): string | null {
+    return this.track.texturesPath;
+  }
 
-  unknownEntities: Set<Entity3d> = new Set<Entity3d>();
+  // The game's props controller (none: the chunks' dummies are not drawn)
+  protected createPropsController(): TrackPropsController | null {
+    return null;
+  }
+
+  // The wrapping and orientation of a terrain texture
+  protected setupTerrainTexture(texture: Texture) {
+    if (this.track.setupTexture) {
+      this.track.setupTexture(texture);
+      return;
+    }
+    texture.wrapS = RepeatWrapping;
+    texture.wrapT = RepeatWrapping;
+    setupNfs1Texture(texture);
+  }
 
   override onSpawned(world: ThreeGgWorld) {
     super.onSpawned(world);
-    this.hideUnknownEntities$.pipe(distinctUntilChanged(), takeUntil(this._onRemoved$)).subscribe(hide => {
+    this.propsController = this.createPropsController();
+    this.track.hideUnknown$?.pipe(distinctUntilChanged(), takeUntil(this._onRemoved$)).subscribe(hide => {
+      this.hideUnknown = hide;
       for (const e of this.unknownEntities) {
         e.visible = !hide;
       }
@@ -191,17 +215,16 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
         }
       }
     });
-    this.raceDirection$?.pipe(distinctUntilChanged(), takeUntil(this._onRemoved$)).subscribe(direction => {
+    this.track.raceDirection$?.pipe(distinctUntilChanged(), takeUntil(this._onRemoved$)).subscribe(direction => {
       for (const [entityDirection, entity] of this.raceObjectEntities) {
         entity.visible = entityDirection === direction;
       }
     });
-    for (const scene of this.raceObjects) {
+    for (const scene of this.track.raceObjects || []) {
       this.loadRaceObjects(scene).catch(err => console.warn(`Could not load ${scene.path}`, err));
     }
-    this.adapter
-      .textureAnimations?.(this.serializedFiles)
-      .then(animations => (this.textureAnimations = animations))
+    this.track.textureAnimations
+      ?.then(animations => (this.textureAnimations = animations))
       .catch(err => console.warn('Could not load the texture animations', err));
     this.tick$.pipe(takeUntil(this._onRemoved$)).subscribe(([elapsed]) => this.animateTextures(elapsed / 1000));
   }
@@ -214,7 +237,7 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
         continue;
       }
       const frames = (this.animationFrames[matId] ||= new TextureAnimationFrames(material.map, animation, name =>
-        this.textureLoader.loadAsync(`${this.textureArchivePath}/${name}.png`),
+        this.textureLoader.loadAsync(`${this.texturesPath}/${name}.png`),
       ));
       const frame = frames.at(time);
       if (frame) {
@@ -229,7 +252,7 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
 
   // A race direction's objects: one scene for the whole track, textured as the chunks
   private async loadRaceObjects(scene: TrackRaceObjects) {
-    const object = await this.objLoader.loadAsync(`${scene.path}.obj`);
+    const object = await this.track.source.loadScene(scene.path);
     if (!this.world) {
       // the map was removed meanwhile
       return;
@@ -243,48 +266,56 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
     const entity: TrackEntity = new Entity3d({ object3D: new ThreeDisplayObjectComponent(object) });
     this.raceObjectEntities.set(scene.direction, entity);
     this.addChildren(entity);
-    entity.visible = !this.raceDirection$ || this.raceDirection$.value === scene.direction;
+    entity.visible = !this.track.raceDirection$ || this.track.raceDirection$.value === scene.direction;
   }
 
-  // Marks an entity as "unknown" (e.g. a prop whose model/texture couldn't be loaded): it follows the
-  // global "hide hidden fields" toggle
+  // Marks an entity as "unknown" (a prop whose model or texture could not be loaded): hidden with `hideUnknown$`
   markUnknown(entity: TrackEntity) {
-    this.unknownEntities.add(entity as Entity3d);
-    entity.visible = !this.hideUnknownEntities$.getValue();
+    this.unknownEntities.add(entity);
+    entity.visible = !this.hideUnknown;
   }
 
-  async getPlaceholderTexture(): Promise<Texture> {
-    if (this._placeholder) return this._placeholder;
-    if (!this._placeholderPromise) {
-      this._placeholderPromise = this.textureLoader.loadAsync('assets/placeholder_texture.png');
-    }
-    return this._placeholderPromise;
+  private placeholderPromise: Promise<Texture> | null = null;
+  private terrainPlaceholderPromise: Promise<Texture> | null = null;
+
+  private getPlaceholderTexture(): Promise<Texture> {
+    return (this.placeholderPromise ??= this.textureLoader.loadAsync(
+      this.track.placeholderTexturePath ?? 'assets/placeholder_texture.png',
+    ));
   }
 
-  private _placeholderTerrain: Texture | null = null;
-  private _placeholderTerrainPromise: Promise<Texture> | null = null;
-
-  async getPlaceholderTerrainTexture(): Promise<Texture> {
-    if (this._placeholderTerrain) return this._placeholderTerrain;
-    if (!this._placeholderTerrainPromise) {
-      this._placeholderTerrainPromise = this.textureLoader.loadAsync('assets/placeholder_texture.png').then(texture => {
-        this.setupTerrainTexture(texture);
-        return texture;
-      });
-    }
-    return this._placeholderTerrainPromise;
+  private getPlaceholderTerrainTexture(): Promise<Texture> {
+    return (this.terrainPlaceholderPromise ??= this.getPlaceholderTexture().then(texture => {
+      const copy = texture.clone();
+      this.setupTerrainTexture(copy);
+      copy.needsUpdate = true;
+      return copy;
+    }));
   }
 
-  private setupTerrainTexture(texture: Texture) {
-    (this.adapter.setupTerrainTexture || setupTerrainTextureDefault)(texture);
-  }
-
+  // A chunk that fails to load is left out (the map asks for it again when the cursor reaches another node), not the
+  // other chunks loaded with it
   protected override async loadChunk(
     node: MapGraphNodeType,
-  ): Promise<[TrackEntity[], LoadResultWithProps<TypeDocOf<ThreeGgWorld>>]> {
-    const built = await this.buildChunk(node);
-    this.addChunk(node, built);
+  ): Promise<[TrackEntity[], LoadResultWithProps<ThreeTypeDoc>]> {
+    let built: BuiltChunk;
+    try {
+      built = await this.buildChunk(node);
+    } catch (err) {
+      this.failedChunks.add(node);
+      console.warn(`Could not load the chunk ${node.path}`, err);
+      return [[], null!];
+    }
+    this.failedChunks.delete(node);
+    if (!this.loaded.has(node)) {
+      this.addChunk(node, built);
+    }
     return [built.entities, null!];
+  }
+
+  // Loads the chunks whose loading failed again (their files may be written now: after an edit fixing the data)
+  async retryFailedChunks() {
+    await Promise.all([...this.failedChunks].filter(node => !this.loaded.has(node)).map(node => this.loadChunk(node)));
   }
 
   // Loads the chunk's files again (written again after an edit), if it is loaded. The old version stays shown until
@@ -330,18 +361,9 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
     return found;
   }
 
-  private async chunkFiles(node: MapGraphNodeType): Promise<TrackChunkFiles> {
-    if (this.chunkSource) {
-      return this.chunkSource(node);
-    }
-    const extra = `${node.path}_extra.json`;
-    return { obj: `${node.path}.obj`, extra: this.serializedFiles.includes(extra) ? extra : null, version: '' };
-  }
-
   private async buildChunk(node: MapGraphNodeType): Promise<BuiltChunk> {
-    const files = await this.chunkFiles(node);
-    const query = files.version ? `?v=${files.version}` : '';
-    const object = await this.objLoader.loadAsync(files.obj + query);
+    const chunk = await this.track.source.loadChunk(node);
+    const object = chunk.object;
     object.position.set(node.position.x, node.position.y, node.position.z);
     const lodMeshes: Mesh[] = [];
     object.traverse((child: any) => {
@@ -354,16 +376,14 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
         }
       }
     });
-    const props = files.extra ? await this.loadChunkProps(node, files.extra + query) : [];
-    const entity: TrackEntity = new Entity3d({
-      object3D: new ThreeDisplayObjectComponent(object),
-    });
+    const props = await this.spawnChunkProps(node, chunk.dummies);
+    const entity: TrackEntity = new Entity3d({ object3D: new ThreeDisplayObjectComponent(object) });
     return {
       entities: [entity, ...props.map(p => p.entity as TrackEntity)],
       terrain: object,
       lodMeshes,
       props,
-      version: files.version,
+      version: chunk.version,
     };
   }
 
@@ -391,15 +411,8 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
     this.chunksChanged$.next(node);
   }
 
-  private async loadChunkProps(node: MapGraphNodeType, extraPath: string): Promise<TrackProp[]> {
-    if (!this.propsController) {
-      return [];
-    }
-    let dummies: GgDummy[];
-    try {
-      dummies = ((await (await fetch(extraPath)).json()).dummies || []).map(extraJsonDummyToGgDummy);
-    } catch (err) {
-      console.warn(`Could not load props of ${node.path}`, err);
+  private async spawnChunkProps(node: MapGraphNodeType, dummies: GgDummy[]): Promise<TrackProp[]> {
+    if (!this.propsController || !dummies.length) {
       return [];
     }
     const props = await this.propsController.spawnChunkProps(dummies, node.position);
@@ -414,36 +427,14 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
     return props;
   }
 
-  // The adapter's tracks have vertex shading and the mesh has vertex colours
+  // The track draws vertex shading and the mesh has vertex colours
   private drawsVertexShading(mesh: Mesh): boolean {
-    return !!this.adapter.terrainVertexShading && !!mesh.geometry.getAttribute('color');
+    return !!this.track.vertexShading && !!mesh.geometry.getAttribute('color');
   }
 
-  // `TrackPropsAssets`: models are the OBJ files of the converter
+  // `TrackPropsAssets`: models of the source's format
   loadModel(dir: string, withMaterials: boolean): Promise<Object3D | null> {
-    const key = `${dir}|${withMaterials}`;
-    if (!this.models.has(key)) {
-      this.models.set(
-        key,
-        (async () => {
-          const loader = new OBJLoader();
-          if (withMaterials) {
-            try {
-              const materials = await new MTLLoader().loadAsync(`${dir}/material.mtl`);
-              materials.preload();
-              loader.setMaterials(materials);
-            } catch (err) {
-              // a model without materials
-            }
-          }
-          return loader.loadAsync(`${dir}/geometry.obj`);
-        })().catch(err => {
-          console.warn(`Could not load model ${dir}`, err);
-          return null;
-        }),
-      );
-    }
-    return this.models.get(key)!.then(model => (model ? model.clone() : null));
+    return this.track.source.loadModel(dir, withMaterials);
   }
 
   async loadTexture(path: string): Promise<Texture | null> {
@@ -470,7 +461,7 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
     this.props.delete(node);
     this.versions.delete(node);
     for (const c of this.loaded.get(node) || []) {
-      this.unknownEntities.delete(c as Entity3d);
+      this.unknownEntities.delete(c as TrackEntity);
     }
     super.disposeChunk(node);
     if (wasLoaded) {
@@ -478,14 +469,16 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
     }
   }
 
-  // `vertexShading`: the material drawing the vertex colours as the game does (`vertexShadingMaterial`)
+  // The material of a terrain texture; `vertexShading`: the one drawing the vertex colours as the game does. An
+  // animated texture's own material `<texture>@<animation>` (one texture drawn with several animations: NFS3) shows
+  // `<texture>.png` until its animation (`textureAnimations`) is loaded
   getTerrainMaterial(matId: string, vertexShading = false): Material {
     if (!this.terrainMaterials[matId]) {
       this.terrainMaterials[matId] = new MeshBasicMaterial({
         side: DoubleSide,
         transparent: true,
         visible: false,
-        alphaTest: this.adapter.terrainAlphaTest || 0,
+        alphaTest: this.track.alphaTest || 0,
       });
       const applyTexture = (texture: Texture) => {
         for (const material of [this.terrainMaterials[matId], this.shadedTerrainMaterials[matId]]) {
@@ -496,12 +489,12 @@ export class TrackMapWorldEntity extends MapGraph3dEntity<TypeDocOf<ThreeGgWorld
           }
         }
       };
-      if (this.textureArchivePath) {
+      if (this.texturesPath) {
+        const extra = this.track.extraTexturesPath;
+        const file = matId.split('@')[0];
         this.textureLoader
-          .loadAsync(`${this.textureArchivePath}/${matId}.png`)
-          // textures the track serializer adds to the archive's (the NFS2 road lines' lin<n>) are in "textures/"
-          // next to the chunks
-          .catch(() => this.textureLoader.loadAsync(`${this.chunksLocation}textures/${matId}.png`))
+          .loadAsync(`${this.texturesPath}/${file}.png`)
+          .catch(err => (extra ? this.textureLoader.loadAsync(`${extra}/${file}.png`) : Promise.reject(err)))
           .then(texture => {
             this.setupTerrainTexture(texture);
             applyTexture(texture);

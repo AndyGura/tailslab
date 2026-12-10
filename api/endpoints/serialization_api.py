@@ -91,14 +91,17 @@ class SerializationAPI:
 
         Returns:
             {'path': the folder of the chunk files, 'chunk_count': n, 'chunks': {index: {'fingerprint', 'files',
-            'position'}}}, paths relative to the static folder
+            'position'}}, 'files': the files of the whole track (layout, overlays: `track_route.json`...)}, paths
+            relative to the static folder
         """
         (_, res_block, res), _ = require_resource(id)
         serializer = get_serializer(res_block, res)
         path = path_join(self.api.static_path, 'resources', *id.split('/')).replace('\\', '/')
         result = serializer.serialize_chunks(res, path, id, res_block, chunks)
+        relative = lambda files: [x.replace('\\', '/')[len(self.api.static_path) :] for x in files]
         for chunk in result['chunks'].values():
-            chunk['files'] = [x.replace('\\', '/')[len(self.api.static_path) :] for x in chunk['files']]
+            chunk['files'] = relative(chunk['files'])
+        result['files'] = relative(result.get('files', []))
         result['path'] = path[len(self.api.static_path) :] + '/'
         return result
 

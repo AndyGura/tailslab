@@ -1,5 +1,9 @@
 import { MeshBasicMaterial, ShaderLib } from 'three';
-import { raceObjectScenes, TRACK_VERTEX_SHADING_FRAGMENT, vertexShadingMaterial } from './track-map-world.entity';
+import {
+  raceObjectScenes,
+  TRACK_VERTEX_SHADING_FRAGMENT,
+  vertexShadingMaterial,
+} from '../../../../../nfs-three-lib/track-map-entity';
 
 describe('raceObjectScenes', () => {
   it('should list the scenes of race_objects.json at their pivots in viewer coordinates', () => {

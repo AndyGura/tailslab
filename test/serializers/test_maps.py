@@ -115,16 +115,16 @@ class TestEacTrackSerializers(unittest.TestCase):
             self.assertEqual(animation['frame_duration'], 6 / 64)
             self.assertEqual(len(animation['frames']), 17)
             self.assertEqual(animation['frames'][0]['position'], windmill['position'])
-            # COL objects of NFS3 don't have known textures
-            col_dummies = []
+            # the COL props are copies of the global extra objects: not exported; the 22 light sources are dummies
+            dummies = []
             for name in os.listdir(out):
                 if name.endswith('_extra.json'):
                     with open(os.path.join(out, name)) as f:
-                        col_dummies += [
-                            d for d in json.load(f)['dummies'] if d['properties']['model_ref_id'].startswith('col_')
-                        ]
-            self.assertEqual(len(col_dummies), 2)
-            self.assertTrue(all(d['properties']['is_unknown'] for d in col_dummies))
+                        dummies += json.load(f)['dummies']
+            self.assertFalse([d for d in dummies if d['properties'].get('model_ref_id', '').startswith('col_')])
+            self.assertEqual(len([d for d in dummies if d['properties']['type'] == 'light']), 22)
+            with open(os.path.join(out, 'texture_animations.json')) as f:
+                self.assertEqual(list(json.load(f)), ['0168@4x3'])
 
     def test_frd_route_should_be_the_col_slices(self):
         import json
@@ -462,6 +462,10 @@ class TestEacTrackSerializers(unittest.TestCase):
                 if name.endswith('_extra.json'):
                     with open(os.path.join(out, name)) as f:
                         dummies += json.load(f)['dummies']
+            # the 242 light sources (`nfs4_light_dummy`), the props
+            lights = [d for d in dummies if d['properties']['type'] == 'light']
+            self.assertEqual(len(lights), 242)
+            dummies = [d for d in dummies if d['properties']['type'] == 'model']
             # 350 tree billboards of the blocks and 95 physics props of the global chunk
             self.assertEqual(len(dummies), 445)
             models = {d['properties']['model_ref_id'] for d in dummies}
@@ -750,9 +754,6 @@ class TestEacTrackSerializers(unittest.TestCase):
             }
             expected = {tuple(round((s >> k & 0xFF) / 255, 4) for k in (16, 8, 0)) for s in xobj['vertex_shading']}
             self.assertTrue(prop_colors and prop_colors <= expected)
-            # COL props have no shading
-            for v in self._obj_colored_vertices(os.path.join(out, 'props', 'col_0', 'geometry.obj')):
-                self.assertEqual(len(v), 3)
 
     def _obj_face_corners(self, path):
         """Faces of an OBJ as lists of ((x, y, z), (u, v)) corners"""

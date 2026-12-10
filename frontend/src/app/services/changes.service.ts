@@ -53,11 +53,18 @@ class ChangeExecutor {
   // null when the id lies in a lazy part this window has not loaded: the backend has the change, and the part comes
   // from it, with the change, when it is shown (changes the backend makes, e.g. a folder import, reach such parts).
   // With `stubEnd`, an unloaded part itself is returned (its known values, like an archive entry's alias, can change)
+  // Changes of another file (a linked file a track editor changes: the props of a COL file) are the backend's only:
+  // this window holds the opened file's data
+  private static isOfResource(resource: Resource, id: string): boolean {
+    return !!resource && id.startsWith(resource.id + '__');
+  }
+
   private static locateId(resource: Resource, id: string, stubEnd: boolean = false): any {
     if (!resource) throw new Error('No resource opened');
     if (resource.id === id) {
       throw new Error('Cannot apply change to the top-level resource');
     }
+    if (!ChangeExecutor.isOfResource(resource, id)) return null;
     let dataPath = id
       .substring(resource.id.length)
       .replace('__', '/')
@@ -72,6 +79,7 @@ class ChangeExecutor {
   }
 
   private static setResourceValue(resource: Resource, id: string, value: any) {
+    if (!ChangeExecutor.isOfResource(resource, id)) return;
     const [superId, lastKey] = splitLastIdPart(id);
     const data = superId === resource.id ? resource.data : ChangeExecutor.locateId(resource, superId, true);
     if (data === null || (isLazyStub(data) && !(lastKey in data))) return;

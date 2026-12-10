@@ -5,8 +5,8 @@ can immediately work in any other.
 
 Open a sample of a game: `./test.sh <game> <prop|car|track>` (e.g. `./test.sh nfsu car`). It runs the GUI in dev mode
 (`run.py --dev`, starting the Angular dev server if it isn't running), so frontend edits show without a build.
-`./test.sh` lists the samples, `./test.sh stop` stops the dev server. `todo.md` and `test.sh` are temporary files of this
-task. Some samples open on a container and the model is an item inside it: TNFS `.FAM` / `.CFM`, NFS3 / NFS4 / NFS HP2
+`./test.sh` lists the samples, `./test.sh stop` stops the dev server. `todo.md`, `known-issues.md` (what the items left
+undone or unverified) and `test.sh` are temporary files of this task. Some samples open on a container and the model is an item inside it: TNFS `.FAM` / `.CFM`, NFS3 / NFS4 / NFS HP2
 `car.viv`, compressed NFS5 `.crp` and NFSU `.lzc`. The Black Box prop samples are files of a map (the NFS HP2 PS2 track
 bundle `TRACKB11.LZC`, the NFSU / NFSU2 / NFSMW stream files `STREAML*.BUN`): they open on their first mesh pack and its
 first prop (the PS2 one in the chunk list under the track viewer), not on the global bundles' `DEBUG_*` meshes.
@@ -198,10 +198,38 @@ How to work on an item:
     and the model editor's "Fields" in `CompactFieldsComponent`
   - [ ] TNFS PlayStation: `Z<track>.TRI` — `./test.sh tnfs_psx track`
   - [ ] Over Drivin' Skyline Memorial: `Z<track>.TRI` — `./test.sh skyline track`
-  - [ ] NFS2: `GAMEDATA/TRACKS/PC/*.TRK` — `./test.sh nfs2 track`
-  - [ ] NFS2 SE: `GAMEDATA/TRACKS/SE/*.TRK` — `./test.sh nfs2se track`
-  - [ ] NFS3: `GameData/Tracks/TRK<nnn>/TR<nn>.FRD` — `./test.sh nfs3 track`
-  - [ ] NFS4: `Data/Tracks/<track>/Tr.frd` — `./test.sh nfs4 track`
+  - [ ] NFS2: `GAMEDATA/TRACKS/PC/*.TRK` — `./test.sh nfs2 track`. The TNFS editor's layout and area: chunked export per
+    block (`serialize_chunks`, fingerprints, `track_route.json` of the COL's slices), edit modes Props (TRK props moved
+    and turned, a special prop's track object along), Terrain (own vertices, the previous block's copy along), Road
+    (the COL's slices, vectors recomputed), Track props (the COL's props, moved and turned), Sounds (sound_sources,
+    type 17) and Points (type 10); the area is a slice: `Nfs2TrackAreaComponent` (the COL slice: borders, walls,
+    lanes, open lanes...; the AI speed and racers' lane of the AI files picked in "Linked files"; the block); overlays
+    lanes left / right and the AI racers' lane (naming its file and races); saving writes the COL and AI files too.
+    The sky of `TR<nn>.HRZ` as the software renderer draws it. `Nfs2TrackMapEntity` in nfs-three-lib
+  - [ ] NFS2 SE: `GAMEDATA/TRACKS/SE/*.TRK` — `./test.sh nfs2se track`. As NFS2 (the same `TrkMap`, COL and AI files)
+  - [ ] NFS3: `GameData/Tracks/TRK<nnn>/TR<nn>.FRD` — `./test.sh nfs3 track`. Chunked export (a block per chunk,
+    `FrdMapSerializer.serialize_chunks`, `track_route.json` / `collision.json` / `track_ai.json` /
+    `texture_animations.json` / `glw0.png` as the whole-track files, light sources as chunk dummies). Edit modes Props
+    (extra objects: move, a static one turned around the vertical axis with its `facing`, with its block's
+    references), Terrain (block objects and the terrain of the LOD shown, the copies of a vertex in the next blocks
+    along), Road (the COL slices, their vectors recomputed), AI line (SPEEDSF.BIN: the nearest lane stored), COL props
+    (the global objects' sound paths), Lights and Sounds (icons in every mode); saving writes the FRD, COL and
+    SPEEDSF.BIN. The area is a slice: `Nfs3TrackAreaComponent` (COL slice: borders, walls, lanes, widths, open lanes,
+    vectors; AI lane and speed of SPEEDSF.BIN; the block's light sources (nfs3.exe's 16 types) and sound sources (the
+    sounds of `TR3D<nn>.BNK`, played); the FRD slice record, the block), the block drawn between the borders, overlays
+    "AI lanes" and "AI line" (nfs3.exe's lane offsets). `Nfs3TrackMapEntity` in nfs-three-lib draws the light glows
+    and the animated textures as nfs3.exe
+  - [ ] NFS4: `Data/Tracks/<track>/Tr.frd` — `./test.sh nfs4 track`. The TNFS editor's layout on a chunked export
+    (`Nfs4FrdMapSerializer.serialize_chunks`: a chunk per block, written again only where a block changed) drawn by
+    `Nfs4TrackMapEntity` (nfs-three-lib: vertex shading, alpha test, billboards facing the camera, the light sources'
+    glows). Edit modes: Props (extra objects: knockable signs, billboards, physics props, animated and static objects;
+    move, turn), Terrain (block vertices, the same corner of the neighbouring blocks along; the road records and block
+    bounds made again), Road (vroad slices, the frame vectors follow), Lights and Sounds (icons, also in the other
+    modes; their sections: a light's glow of `[track glows]` with its settings, a sound source's sound of the track
+    sound bank with a play button, its mode), AI line and AI line (reversed) (the offsets of `spdFA.bin` / `spdRA.bin`,
+    saved with the track). The area is a slice: `Nfs4TrackAreaComponent` (centre, frame vectors, walls, lane widths
+    and counts, links, side types left / right, the open lanes, the ceiling height of `heights.sim`, its block's
+    position, bounds, slices, neighbours, counts), "Props of block n". Overlays: AI lines, lanes, road borders
   - [ ] NFS HP2 PC: AI routes `tracks/<track>/level<nn>/aipaths.dat` — `./test.sh nfs6 track`
   - [ ] NFS HP2 PS2: `ZZDATA/TRACKS/TRACKB<nn>.BUN` / `.LZC` — `./test.sh nfs6_ps2 track`. The export draws slot 0
     of every definition with the instance rotation: the game picks a level of detail per instance
@@ -222,3 +250,4 @@ How to work on an item:
 - [ ] The night sky's ground projection: switch the model editor's three.js `GroundedSkybox` (`ViewerGroundedSky` in
   `viewer-sky.ts`) to gg-web-engine's ground projection once it has one (planned there)
 - [ ] Have mesh controller classes have the same (or very similar) interface, all functions, no-op if does not exist in correspinding game. Skip features that are showcase only, for example opening doors in NFS5
+- [ ] in tracks editor now can change linked files. Think how to do it properly, transparently to user

@@ -1,5 +1,5 @@
 """
-The skies of NFS2 SE (3D accelerated version), NFS3 and NFS4 on an equirectangular sky sphere texture `spherical.png`,
+The skies of NFS2 / NFS2 SE (both renderers), NFS3 and NFS4 on an equirectangular sky sphere texture `spherical.png`,
 placed as the games draw them. Same output as `nfs1_panorama_to_spherical` (TNFS): 2048x1024 RGBA, eye level on the
 middle row, top row straight up, bottom row straight down; the centre column looks along the game's +Z axis, a quarter
 width right of it along +X, a quarter width left of it along -X (game axes X right, Y up, Z forward; `sky_spherical.py`,
@@ -49,6 +49,16 @@ How each game places the ring:
 - Sun (NFS3 0x47a970 / 0x479ed0, NFS4 0x4c9c30): a square sprite at `3000 * (cos A, cos B, sin A)` (A, B in degrees
   in NFS3, from the text `A<a> B<b> R<r>` of the `SUN*` image; in turns in NFS4 `Tr.ini` `[sun]`), corners `size`
   from its centre (size = 10 * R, NFS4 `radius`), upright, additive unless `NOADD` / `additive=0`.
+
+The software renderer of NFS2 / NFS2 SE (nfs2sen.exe `hrzsku.c`: `TRACKS/PC/TR<nn>.HRZ` read by 0x473560, ring
+0x4733b0, drawn by 0x472a70; `nfs2_sky`) has no SKY / EARTH gradients: the ring points k at heading `angle + k / 16`,
+(R sin, y, R cos), y = base (B) and base + height (T), projected at the flat projection distance as NFS2 SE does;
+per sector it draws, in this order, a triangle of the flat sky colour from the ring at 0xfae1 / 0x10000 of the height
+(98 %) up to the point 10 heights above the base, a triangle of the flat horizon base colour from the pixmap base ring
+(B + (T - B) * `(percent << 16) / 100`) down to the point 10 heights below the base, and the strip (k % 8, mirrored as
+in NFS2 SE) stretched from the pixmap base ring to T. With the black horizon flag one quad of black covers the screen
+(TR08, the night track). Beyond the apexes of the two triangles (about 83 degrees up and down) the game draws nothing:
+the converter carries their colours on to the poles, and draws the strips' transparent texels over the sky colour.
 
 Not verified, converter choices (marked in the report too):
 - Blend modes of the NFS3 / NFS4 clouds (their Direct3D states are in the driver DLL): additive read as NFS2 SE's
@@ -498,6 +508,42 @@ def nfs2se_sky(settings, strips, cloud_texture, track: int) -> HorizonSky:
     )
 
 
+# a height beyond every row of the texture (the flat projection's heights at the poles)
+_BEYOND = 1e9
+
+
+def nfs2_sky(settings, strips) -> HorizonSky:
+    """NFS2 / NFS2 SE software renderer sky of a `TRACKS/PC/TR<nn>.HRZ` (`Nfs2HorizonSettings`) and the strips (first 8
+    images of `TR<nn>0.QFS`), see the module docstring"""
+    s = settings
+    color = s.flat_sky_color
+    # the pixmap base: `(percent << 16) / 100` of the height above the base
+    pixmap_bottom = s.base_y + s.horizon_height * _c_div(s.pixmap_base_percent << 16, 100) / 65536
+    top = s.base_y + s.horizon_height
+    black = bool(s.black_horizon)
+    return HorizonSky(
+        sector_at=lambda psi: (psi - _c_div(s.angle_degrees << 16, 360) / 65536) * SECTORS,
+        distance=s.flat_projection_distance or 1,
+        # above the sky's triangles (their apex, the point 10 heights above the base, seen at ~83 degrees) the
+        # game draws nothing: the sky colour carries on to the top here
+        clear_color=(0, 0, 0) if black else color,
+        sky_top_color=color,
+        ring=[color] * (SECTORS + 1),
+        earth_top_color=s.horizon_base_color,
+        earth_bottom_color=s.horizon_base_color,
+        # the base colour's triangles reach the point 10 heights below the base: down to the bottom here
+        base_y=-_BEYOND,
+        middle_y=pixmap_bottom,
+        top_y=_BEYOND,
+        strips=strips if len(strips) == STRIPS else None,
+        mirror=bool(s.mirror),
+        pixmap_bottom_y=pixmap_bottom,
+        # every strip stretched over the whole quad
+        pixmap_top_y=[top] * STRIPS,
+        draw_band=not black,
+    )
+
+
 def _turns_in_0_1(value: float) -> float:
     # NFS3 0x478340, NFS4 0x4c9c30: while < 0 add 1, while > 1.0 subtract 1
     while value < 0:
@@ -621,6 +667,7 @@ def save_spherical(image, out_file_name: str):
 
 
 # Archives with a horizon, by path (upper case, '/' separators)
+NFS2_TEXTURES = re.compile(r'/TRACKS/PC/TR(\d\d)0M?\.QFS$')
 NFS2SE_TEXTURES = re.compile(r'/TRACKS/SE/TR(\d\d)0M?\.QFS$')
 NFS3_TEXTURES = re.compile(r'/TRK\d{3}/TR(\d\d)0\.QFS$')
 NFS4_SKY = re.compile(r'/SKY\.QFS$')
@@ -638,15 +685,19 @@ def _sibling(path: str, name: str) -> Optional[str]:
 
 
 def horizon_archive_kind(id: str) -> Optional[str]:
-    """'nfs2se', 'nfs3' or 'nfs4' for the texture archive of a track whose sky this module draws (by the archive's
-    path in `id`), None otherwise. NFS2 SE: the `GAMEDATA/TRACKS/SE/TR<nn>0.QFS` / `TR<nn>0M.QFS` with a
-    `3TR<nn>.HRZ` next to it; NFS3: `TRK<nnn>/TR<nn>0.QFS` with `3TR<nn>.HRZ`; NFS4: `sky.qfs` with `Tr.ini`"""
+    """'nfs2', 'nfs2se', 'nfs3' or 'nfs4' for the texture archive of a track whose sky this module draws (by the
+    archive's path in `id`), None otherwise. NFS2 / NFS2 SE software renderer: `GAMEDATA/TRACKS/PC/TR<nn>0.QFS` /
+    `TR<nn>0M.QFS` with a `TR<nn>.HRZ` next to it; NFS2 SE: the `GAMEDATA/TRACKS/SE/TR<nn>0.QFS` / `TR<nn>0M.QFS`
+    with a `3TR<nn>.HRZ` next to it; NFS3: `TRK<nnn>/TR<nn>0.QFS` with `3TR<nn>.HRZ`; NFS4: `sky.qfs` with `Tr.ini`"""
     if not id:
         return None
     from library.loader import id_to_path
 
     path = id_to_path(id)
     upper = path.replace('\\', '/').upper()
+    match = NFS2_TEXTURES.search(upper)
+    if match and _sibling(path, f'TR{match.group(1)}.HRZ'):
+        return 'nfs2'
     match = NFS2SE_TEXTURES.search(upper)
     if match and _sibling(path, f'3TR{match.group(1)}.HRZ'):
         return 'nfs2se'
@@ -717,7 +768,8 @@ def serialize_horizon_sky(items, path: str, id: str) -> List[str]:
         strips = [entries[name][0] for name in names] if all(name in entries for name in names) else []
     else:
         # nfs2sea.exe 0x42e8f0, nfs3.exe 0x478b70: the first 8 textures of the track's texture archive, whatever
-        # their names (`0000`..`0007`, NFS3 TRK004 / TRK006 `HOR1`..`HOR8`, NFS2 SE TR08 `MONO`)
+        # their names (`0000`..`0007`, NFS3 TRK004 / TRK006 `HOR1`..`HOR8`, NFS2 SE TR08 `MONO`); nfs2sen.exe draws
+        # strip k % 8 from its table 0x51b790 the same way
         strips = list(entry[0] for entry in _image_entries(items[:STRIPS], id, keep_repeated=True).values())
         if len(strips) < STRIPS:
             strips = []
@@ -726,7 +778,13 @@ def serialize_horizon_sky(items, path: str, id: str) -> List[str]:
         with open(file_path, 'rb') as f:
             return f.read().decode('utf-8', errors='replace')
 
-    if kind == 'nfs2se':
+    if kind == 'nfs2':
+        track = int(NFS2_TEXTURES.search(upper).group(1))
+        settings = horizons.parse_nfs2_horizon_settings(read_text(_sibling(archive_path, f'TR{track:02}.HRZ')))
+        if settings is None:
+            return []
+        sky = nfs2_sky(settings, strips)
+    elif kind == 'nfs2se':
         track = int(NFS2SE_TEXTURES.search(upper).group(1))
         settings = horizons.parse_nfs2se_horizon_settings(read_text(_sibling(archive_path, f'3TR{track:02}.HRZ')))
         if settings is None:

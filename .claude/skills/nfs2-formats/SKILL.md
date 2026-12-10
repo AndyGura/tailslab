@@ -1,6 +1,6 @@
 ---
 name: nfs2-formats
-description: "Use when working on NFS2 / NFS2 SE files: the SE sky (`.HRZ`, `spherical.png`), GEO car and prop models (node extras, 3Dfx normals, the wheel fix, vertex and polygon editing), car physics and AI data (`P*.DAT`, `SIMTUNE.DAT`, car AI, `TRAFCFG.DAT`, `PRSONAL.DAT`, `.QDA`, AI speeds / lanes, `replay.rpy`, the `.DES` field descriptions), the TRK export's `collision.json`. Readers in nfs2sen.exe / nfs2sea.exe, GUI editors, the keys nfs-web reads."
+description: "Use when working on NFS2 / NFS2 SE files: the skies (`.HRZ`, `spherical.png`), the track editor (TRK / COL spatial edits, sound sources, AI files), GEO car and prop models (node extras, 3Dfx normals, the wheel fix, vertex and polygon editing), car physics and AI data (`P*.DAT`, `SIMTUNE.DAT`, car AI, `TRAFCFG.DAT`, `PRSONAL.DAT`, `.QDA`, AI speeds / lanes, `replay.rpy`, the `.DES` field descriptions), the TRK export's `collision.json`. Readers in nfs2sen.exe / nfs2sea.exe, GUI editors, the keys nfs-web reads."
 ---
 
 # NFS2 / NFS2 SE: sky, car models, car physics and AI
@@ -13,7 +13,7 @@ description: "Use when working on NFS2 / NFS2 SE files: the SE sky (`.HRZ`, `sph
 Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, texture names and UVs),
 `eac-images-and-audio` (SHPI images, BNKl banks, music).
 
-## NFS2 SE sky (`GAMEDATA/TRACKS/SE/3TR<nn>.HRZ`, the first 8 images of `TR<nn>0.QFS`, `SKY.FSH`)
+## NFS2 / NFS2 SE sky (`TRACKS/SE/3TR<nn>.HRZ`, `TRACKS/PC/TR<nn>.HRZ`, the first 8 images of `TR<nn>0.QFS`, `SKY.FSH`)
 
 - `serialize_sky` writes `spherical.png` (TNFS layout) next to the PNGs of `TRACKS/SE/TR<nn>0.QFS` / `TR<nn>0M.QFS`,
   so also into `TR<nn>.TRK/textures/` (nfs-web loads that one), with `library/utils/eac_horizon_to_spherical.py`
@@ -23,8 +23,10 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   `decomp/nfs2/nfs2sea.exe.gzf`, `Hrz_*` names): ring point k at heading angle + k * 22.5 deg (clockwise from +Z),
   every point projected at the flat projection distance D (a height h at elevation atan(h / D) in the texture),
   heights as 16.16 fractions of the Gouraud height, the cloud dome `CLD<track>` (tracks 2..7; one tile per grid cell,
-  added with Glide (source alpha, one), track 7 alpha blended at 0x7f). `TRACKS/PC` (`TR<nn>.HRZ`, `Nfs2HorizonInfo`, nfs2sen.exe
-  software renderer, other code) keeps the strips pasted side by side (not ported).
+  added with Glide (source alpha, one), track 7 alpha blended at 0x7f). `TRACKS/PC` (`TR<nn>.HRZ`, `Nfs2HorizonInfo`,
+  the software renderer of nfs2sen.exe, `nfs2_sky`, kind 'nfs2'): flat sky colour above the band, flat horizon base
+  colour below the pixmap base, the strips stretched from the pixmap base to the top (hrzsku.c 0x472a70, the module
+  docstring); the black horizon flag (TR08) makes it all black, as NFS2 SE's 3TR08.HRZ.
 
 ## NFS2 / NFS2 SE car models (`CARMODEL/PC/*.GEO`, `<model>.geo` items of `SIM/CARDATA/CARDATA.VIV`)
 
@@ -135,6 +137,51 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   imports back byte-exact; `serializers/misc/ea_field_descriptions.py`). GUI: `EaFieldDescriptionsBlockUiComponent`
   (`frontend/.../editor/eac/ea-field-descriptions.block-ui/`): the fields with their values and the TailsLab fields
   at the same offsets.
+
+## NFS2 / NFS2 SE track editing (GUI's track editor)
+
+- `TrkMap` is spatially editable (`resources/eac/maps/nfs2_spatial.py`, export space [x, z, y] as the chunks):
+  `prop` (the props_7 / props_18 / props_19 records of a block, `PROP_LISTS`, the three lists BWorld_DrawProps 0x435d10
+  draws; global 16.16 positions: a special prop's track_objects record moves with it, an animated prop's keyframes
+  move and turn around the first one; turning, `prop_changes`: a static prop becomes an animated prop of two equal
+  keyframes with the quaternion (the game plays keyframe 0 to 1), a special prop (drawn unrotated while it stands)
+  gets its prop description's vertices turned, a copy appended when other props use it; handle rotation = the first
+  keyframe's quaternion in export axes, (-x, -z, -y, w)), `sound` / `point_10` (the records of the extrablocks
+  sound_sources (17) / points_10 (10), ids `<block>/<extrablock>/<record>`, icons), `terrain_vertex` (a block's own
+  vertices, id `<block>/<vertex>`, 8.8 relative to the block; the copy among the previous block's first `nv8`, stored
+  relative to this block, moves along: every one coincides in the game's tracks), `road_point` and `col_prop` the COL
+  file's (`spatial_edit_resource`: `MapColFile` is `Nfs2ColSpatialEditable`): a slice moved turns the forward vector of
+  it and of the previous one to the next slice, their right vector kept perpendicular with its bank, normal = forward
+  x right, stored x 127 / 128 (the game's slices are orthonormal frames 126..127 / 128 long); a COL prop's chunk is the
+  block of its nearest slice, it moves and turns as a TRK prop. A move under 1 mm leaves a 16.16 position alone
+  (float32 noise). Saving writes the COL
+  too (`FileAPI.save_file`: every file with changes).
+- `TrkMapSerializer.serialize_chunks`: a chunk per block ("terrain_chunk_<i>", every level of detail and the road
+  lines; props as dummies with `prop_id` / `col_prop_id`, the handles' ids, their models in "props/<model>/"; the
+  `lin` textures in "textures/"), fingerprints of the block, its and the next block's positions, its slices, the COL
+  props drawn in it, the texture map and QFS names (`chunk_fingerprints`); `files`: "track_route.json"
+  (`nfs2_track_route`: block positions, the slices with their right vector, borders, lanes, block and `ai_lane`;
+  `ai_lanes_file` the lanes file read).
+  The full export (`serialize`) builds its blocks with the same helpers (`_track_inputs`, `_block_meshes`,
+  `_block_props`).
+- `TrkMap.linked_files` (the editor's, not the export's): `nfs2_ai_speeds` (`SPEEDS/<track>.QAS`, the others offered)
+  and `nfs2_ai_lanes` (`.QAL`): nfs2sen.exe AiSpeeds_Init 0x42f070 reads `.QPS` / `.QPL` in the simulation style
+  (g_gs_style 0), `.QAS` / `.QAL` in the others (arcade 1), `TR<nn>B.*` backward; a lanes byte 0 is no preference
+  (AI_VoteFileLane 0x42a9d0 skips it; TR02.QAL is all 0). The TRK schema carries the linked records' schemas (`linked_schemas`: `col_slice`,
+  `ai_speed`, `ai_lanes`) for their descriptions.
+- Frontend (`nfs2-track.ts`, `NFS2_TRACK_ADAPTER`): the area is a slice (8 per block); `Nfs2TrackAreaComponent`
+  (`nfs2-track-area/`) edits the slice (the COL record, read with `retrieveValue`, changed by its id: position, borders,
+  walls (named by the crash handler's sound sets, `flags`' description), lanes, lane widths, open lanes, vectors;
+  fixed-point values rounded), its AI speed and racers' lane (the AI files of its `linkedFiles` input: the viewer
+  passes the files picked, the section reads them again after a pick) and its block (position, first slice, counts);
+  overlays: the lanes left / right (traffic lanes) and the AI racers' lane (its title names the file and the races
+  reading it, `nfs2AiLanesRaces`); areaShapes: the block between the borders, posts at the borders and the lanes'
+  edges. The track entity: `Nfs2TrackMapEntity` (nfs-three-lib). No light sources in the track files.
+- Extrablocks of the TRK blocks (`ColExtraBlock`, `resources/eac/maps/nfs_common.py`): `sound_sources` (17,
+  `SoundSourceExtraDataRecord`: position, sample of `AUDIO/SFX/PC/TRAMB<nn>.BNK`, mode 1 now and then / else all the
+  time; read by 0x436980 / 0x435b40 for the blocks near the view), `points_10` (10, `PointExtraDataRecord`: loaded at
+  slot +0x480 by 0x437420, never read by nfs2sen.exe / nfs2sea.exe), `unknown_14` (14, NFS2 TR07 only, no lookup asks
+  for it). The extrablock lookups (Stm_Extrablock 0x461b50) are of types 4..13 and 17..19.
 
 ## NFS2 TRK road physics data (`collision.json`)
 

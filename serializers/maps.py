@@ -1218,11 +1218,38 @@ NFS3_TRACK_HORIZON = LinkedFile(
     '`3<track>.HRZ` next to the track (the day one): the ambient light tinting the vertex shading',
     _track_siblings(lambda track: [f'3{track}.HRZ']),
 )
+NFS3_TRACK_SPEEDS = LinkedFile(
+    'nfs3_track_speeds',
+    'AI speeds and lanes',
+    '`SPEEDSF.BIN` next to the track: the lane the AI drives on each slice (`track_ai.json`)',
+    _track_siblings(lambda track: ['SPEEDSF.BIN']),
+)
+
+
+def _nfs3_sfx_file(id: str) -> Optional[str]:
+    from serializers.geometries import _game_file_above
+
+    return _game_file_above('Render', 'Pc', 'SFX.FSH')(id)
+
+
+NFS3_TRACK_GLOW = LinkedFile(
+    'nfs3_track_glow',
+    'Light glow (SFX.FSH)',
+    "The game's `GameData/Render/Pc/SFX.FSH`: its image `glw0`, the glow nfs3.exe draws the light sources with "
+    '(0x491190), exported as `glw0.png`',
+    _nfs3_sfx_file,
+)
 
 
 def qfs_texture_name(names: List[Optional[str]], index: int) -> str:
     """The texture name of a track QFS image by index (`shpi_texture_names`), `<index:04>` for one the QFS lacks"""
     return names[index] if index < len(names) and names[index] is not None else f'{index:04}'
+
+
+def material_texture(material: str) -> str:
+    """The texture (`textures/<name>.png`) of a track material: the material's name, an animated texture's own material
+    `<texture>@<animation>` (NFS3: one texture drawn with several animations) its first part"""
+    return material.split('@')[0]
 
 
 def shpi_texture_names(shpi_block, shpi_data: dict, save_palettes: bool) -> List[Optional[str]]:
@@ -1287,6 +1314,12 @@ def _prop_records(
             continue
         model_id = f'{model_prefix}{descr_idx}'
         position = record['position']['data']
+        # a record whose `type` was changed alone keeps the position of its old type's block: left out
+        if (
+            not isinstance(position, dict)
+            or {'static_prop': 'x', 'special_prop': 'position'}.get(record['type'], 'frames') not in position
+        ):
+            continue
         if record['type'] in ['static_prop', 'special_prop']:
             point = position['position'] if record['type'] == 'special_prop' else position
             prop = TrackProp(model_id, [(_point(point), None)], chunk_index=chunk_index)
@@ -1323,13 +1356,15 @@ class EacTrackSerializer(BaseFileSerializer):
         get_texture,
         pivot_offset=(0, 0, 0),
         colors: Optional[list] = None,
+        all_lods: Optional[bool] = None,
         **quad_options,
     ):
         """Terrain sub-meshes of a track block from its polygon lists by level of detail, the highest first: only the
-        highest one, or every level with the setting maps__save_all_lods, then named "<name>_lod<level>" (the GUI's
-        track viewer shows one level at a time). Polygons are quads, see `_add_quads` (`colors`: of `vertices`,
-        `quad_options`: its `mirrored` and `two_sided`)"""
-        all_lods = self.settings.maps__save_all_lods
+        highest one, or every level with the setting maps__save_all_lods (`all_lods` given: that), then named
+        "<name>_lod<level>" (the GUI's track viewer shows one level at a time). Polygons are quads, see `_add_quads`
+        (`colors`: of `vertices`, `quad_options`: its `mirrored` and `two_sided`)"""
+        if all_lods is None:
+            all_lods = self.settings.maps__save_all_lods
         meshes = []
         for lod, polygon_lists in enumerate(lods if all_lods else lods[:1]):
             model = Mesh()
@@ -1364,11 +1399,12 @@ class EacTrackSerializer(BaseFileSerializer):
         mesh.pivot_offset = (-position[0], -position[1], -position[2])
         return mesh.sub_meshes()
 
-    def _export_prop_models(self, path: str, models: Dict[str, Mesh]) -> List[str]:
+    def _export_prop_models(self, path: str, models: Dict[str, Mesh], settings=None) -> List[str]:
         """Exports every prop model in its own folder "props/<model id>/", like any other single model exported by the
         converter: "geometry.obj" + "material.mtl" (textures from "textures/" of the track), "body.glb" + "body.meta"
         for gg-web-engine (without materials: the game assigns track textures by mesh name "<model>__<texture>",
-        like for terrain chunks)"""
+        like for terrain chunks). `settings`: of the export (default the serializer's: the GUI's partial export
+        writes OBJ only)"""
         if not models:
             return []
         scenes = []
@@ -1383,14 +1419,45 @@ class EacTrackSerializer(BaseFileSerializer):
                     obj_name='geometry',
                     mtl_name='material',
                     mtl_texture_names=sorted({m.texture_id for m in meshes if m.texture_id}),
-                    mtl_texture_path_func=lambda x: f'../../textures/{x}.png',
+                    mtl_texture_path_func=lambda x: f'../../textures/{material_texture(x)}.png',
                     bake_textures=False,
                     directory=f'{model_id}/',
                 )
             )
         props_path = path_join(path, 'props/')
         os.makedirs(props_path, exist_ok=True)
-        return export_scenes(scenes, props_path, self.settings)
+        return export_scenes(scenes, props_path, settings or self.settings)
+
+    @staticmethod
+    def _prop_dummy(name: str, prop: TrackProp, model_id: str, pivot: tuple) -> dict:
+        """The dummy of a prop exported as one ("props/<model id>/" its model), its keyframes relative to `pivot` (the
+        chunk's position in a chunked export), in export axes"""
+        position, orientation = prop.keyframes[0]
+        properties = {'is_prop': True, 'type': 'model', 'model_ref_id': model_id, **prop.properties}
+        if prop.is_unknown:
+            properties['is_unknown'] = True
+        if prop.is_animated:
+            # positions are in the same coordinates as the dummy/mesh position: relative to the chunk position
+            # when the track is saved as chunks
+            properties['animation'] = json.dumps(
+                {
+                    'delay': prop.delay,
+                    'frame_duration': max(prop.delay, 1) / ANIMATION_DELAY_UNITS_PER_SECOND,
+                    'frames': [
+                        {
+                            'position': _to_export_axes([p[k] - pivot[k] for k in range(3)]),
+                            'quaternion': _quaternion_to_export_axes(q),
+                        }
+                        for p, q in prop.keyframes
+                    ],
+                }
+            )
+        return {
+            'name': name,
+            'position': _to_export_axes([position[k] - pivot[k] for k in range(3)]),
+            'quaternion': _quaternion_to_export_axes(orientation),
+            'properties': properties,
+        }
 
     def _export_track(
         self,
@@ -1400,12 +1467,14 @@ class EacTrackSerializer(BaseFileSerializer):
         props: List[TrackProp],
         prop_models: Dict[str, Mesh],
         texture_archive,
+        extra_dummies=None,
     ) -> List[str]:
         """
         chunks: (terrain meshes, chunk position) in game coordinates (Y up): world position of a vertex is
         `vertex - mesh.pivot_offset`. Props are baked into the chunk meshes (setting maps__add_props_to_obj), or else
         exported as dummies referencing models in "props/<model id>/" (see `_export_prop_models`). texture_archive is
-        a function, which returns the QFS resource (id, block, data), exported to "textures/"
+        a function, which returns the QFS resource (id, block, data), exported to "textures/". `extra_dummies(chunk
+        index, pivot)`: more dummies of a chunk, positions relative to the pivot (the NFS3 light sources)
         """
         chunked = self.settings.maps__save_as_chunked
         pivots = [pivot for _, pivot in chunks]
@@ -1424,28 +1493,10 @@ class EacTrackSerializer(BaseFileSerializer):
             if model is None or not pivots:
                 continue
             model_id = canonical_model_ids[prop.model_id]
-            position, orientation = prop.keyframes[0]
-            chunk_i = prop.chunk_index if prop.chunk_index is not None else nearest_chunk(position)
+            chunk_i = prop.chunk_index if prop.chunk_index is not None else nearest_chunk(prop.keyframes[0][0])
             pivot = pivots[chunk_i] if chunked else (0, 0, 0)
-            properties = {'is_prop': True, 'type': 'model', 'model_ref_id': model_id, **prop.properties}
-            if prop.is_unknown:
-                properties['is_unknown'] = True
-            if prop.is_animated:
-                # positions are in the same coordinates as the dummy/mesh position: relative to the chunk position
-                # when the track is saved as chunks
-                properties['animation'] = json.dumps(
-                    {
-                        'delay': prop.delay,
-                        'frame_duration': max(prop.delay, 1) / ANIMATION_DELAY_UNITS_PER_SECOND,
-                        'frames': [
-                            {
-                                'position': _to_export_axes([p[k] - pivot[k] for k in range(3)]),
-                                'quaternion': _quaternion_to_export_axes(q),
-                            }
-                            for p, q in prop.keyframes
-                        ],
-                    }
-                )
+            dummy = self._prop_dummy(f'prop_{prop_i}', prop, model_id, pivot)
+            properties = dummy['properties']
             if self.settings.maps__add_props_to_obj:
                 meshes = self._prop_meshes(model, f'prop_{prop_i}', prop.keyframes[0])
                 prop_meshes[chunk_i].extend(meshes)
@@ -1453,15 +1504,11 @@ class EacTrackSerializer(BaseFileSerializer):
                     for mesh in meshes:
                         object_properties[chunk_i][mesh.name] = properties
             else:
-                dummies[chunk_i].append(
-                    {
-                        'name': f'prop_{prop_i}',
-                        'position': _to_export_axes([position[k] - pivot[k] for k in range(3)]),
-                        'quaternion': _quaternion_to_export_axes(orientation),
-                        'properties': properties,
-                    }
-                )
+                dummies[chunk_i].append(dummy)
                 used_models.add(model_id)
+        if extra_dummies:
+            for i, pivot in enumerate(pivots):
+                dummies[i] += extra_dummies(i, pivot if chunked else (0, 0, 0))
 
         for i in range(len(chunks)):
             for mesh in terrain[i] + prop_meshes[i]:
@@ -1592,12 +1639,64 @@ def nfs2_collision_json(data: dict) -> dict:
     return {'format_version': NFS2_COLLISION_FORMAT_VERSION, 'blocks': result}
 
 
+def _nfs2_ai_lanes(id) -> Tuple[Optional[str], Optional[list]]:
+    """The file name and the records of the AI lanes file of a NFS2 track (its linked file `nfs2_ai_lanes`: packed or
+    raw), (None, None) without"""
+    from library import require_resource
+    from resources.eac.maps.nfs2 import NFS2_AI_LANES
+
+    try:
+        path = NFS2_AI_LANES.path(id)
+        if not path:
+            return None, None
+        (_, _, lanes_data), _ = require_resource(path_to_name(path.replace('\\', '/')))
+        return os.path.basename(path), (lanes_data.get('data') if 'lanes' not in lanes_data else lanes_data)['lanes']
+    except Exception:
+        traceback.print_exc()
+        return None, None
+
+
+def nfs2_track_route(
+    data: dict, slices: list, ai_lanes: Optional[list] = None, ai_lanes_file: Optional[str] = None
+) -> dict:
+    """The layout of a NFS2 track for the GUI's track editor ("track_route.json", game coordinates, Y up): `chunks` the
+    block positions (the pivots of the chunk files), `points` the slices of the COL file (collision_data: the road
+    centre line nfs2sen.exe walks, 8 per block), headed along their forward vector, with what the editor draws of
+    them: `right` (unit vector to the right), `left_border` / `right_border`, the lanes (`left_count`, `right_count`,
+    `left_lane_width`, `right_lane_width`), `block` and `ai_lane` (the lane the AI racers prefer there, `ai_lanes`:
+    the records of the AI lanes file, `Nfs2AiLanes`; 0 none); `ai_lanes_file` the name of that file. The tracks are
+    loops"""
+    ai_lanes = ai_lanes or []
+    return {
+        'ai_lanes_file': ai_lanes_file,
+        'chunks': [{c: p[c] for c in 'xyz'} for p in data['block_positions']],
+        'points': [
+            {
+                'position': {c: s['position'][c] for c in 'xyz'},
+                'orientation': math.atan2(s['forward']['x'], s['forward']['z']),
+                'right': {c: s['right'][c] for c in 'xyz'},
+                'left_border': s['left_border'],
+                'right_border': s['right_border'],
+                'left_count': s['lanes']['left_count'],
+                'right_count': s['lanes']['right_count'],
+                'left_lane_width': s['left_lane_width'],
+                'right_lane_width': s['right_lane_width'],
+                'block': s['block_idx'],
+                'ai_lane': ai_lanes[n] if n < len(ai_lanes) else 0,
+            }
+            for n, s in enumerate(slices)
+        ],
+        'closed': True,
+        'roads': [],
+    }
+
+
 class TrkMapSerializer(EacTrackSerializer):
     linked_files = [NFS2_TRACK_TEXTURES, NFS2_TRACK_COL, NFS2_ROAD_LINE_FSH]
 
-    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
-        super().serialize(data, path, id, block, **kwargs)
-
+    def _track_inputs(self, data: dict, id) -> SimpleNamespace:
+        """What the blocks' export reads besides the TRK: the COL (its texture map, slices, track-wide props), the QFS
+        image names, the blocks in order"""
         col_data = None
         try:
             (_, _, col_data), _ = _require_linked(id, NFS2_TRACK_COL)
@@ -1624,16 +1723,6 @@ class TrkMapSerializer(EacTrackSerializer):
                     return texture_names[number], nfs2_texture_uvs(record['alignment'])
             return f'{tex:04}', DEFAULT_QUAD_UVS
 
-        blocks = []
-        for sb in data['superblocks']:
-            blocks += sb['blocks']
-
-        map_scene = track_map_scene(self.settings.maps__save_as_chunked)
-        map_scene.curves.append(road_path_curve([_point(p) for p in data['block_positions']]))
-
-        def polygon_texture(p):
-            return get_texture(p['texture'])
-
         # COL slices: the road lines are placed by their vectors
         slices = next(
             (
@@ -1643,64 +1732,228 @@ class TrkMapSerializer(EacTrackSerializer):
             ),
             [],
         )
-        line_textures = set()
+        return SimpleNamespace(
+            col_data=col_data,
+            texture_archive=texture_archive,
+            texture_map=texture_map,
+            texture_names=texture_names,
+            get_texture=get_texture,
+            slices=slices,
+            blocks=[b for sb in data['superblocks'] for b in sb['blocks']],
+        )
 
+    def _block_meshes(self, inputs, data: dict, block_i: int, all_lods: bool) -> Tuple[List[SubMesh], tuple, set]:
+        """Terrain sub-meshes of a block (game coordinates, pivot offset at its position), with its road lines; its
+        position; the names of the road line textures it uses"""
+        blocks = inputs.blocks
+        block = blocks[block_i]
+        pivot = data['block_positions'][block['block_idx']]
+        next_pivot = data['block_positions'][block['block_idx'] + 1 if block['block_idx'] < len(blocks) - 1 else 0]
+        vertices = [[v['x'], v['y'], v['z']] for v in block['vertices']]
+        for v in vertices[: block['nv8']]:
+            v[0] += next_pivot['x'] - pivot['x']
+            v[1] += next_pivot['y'] - pivot['y']
+            v[2] += next_pivot['z'] - pivot['z']
+        # each level of detail is its terrain and its extra set (rails, fences), as nfs2sen.exe draws a block
+        # (0x4361a0), the highest first
+        lods = [[block[f'{level}_polygons'], block[f'{level}_extra_polygons']] for level in TRK_LODS]
+        meshes = self._terrain_meshes(
+            f'block_{block_i}',
+            lods,
+            vertices,
+            lambda p: inputs.get_texture(p['texture']),
+            (-pivot['x'], -pivot['y'], -pivot['z']),
+            all_lods=all_lods,
+        )
+        # road lines, painted over the highest level of detail
+        line_records = [
+            r for eb in block['extrablocks'] if eb['type'] == 'road_lines' for r in eb['data_records']['data']
+        ]
+        lines = nfs2_road_lines(
+            line_records, vertices, block['vertices'], inputs.slices, block['first_slice'], NFS2_ROAD_LINE_LIFT
+        )
+        line_textures = set()
+        if lines:
+            line_model = Mesh()
+            line_model.name = f'block_{block_i}_lod0' if all_lods else f'block_{block_i}'
+            line_model.pivot_offset = (-pivot['x'], -pivot['y'], -pivot['z'])
+            _add_slot_quads(line_model, lines)
+            meshes += line_model.sub_meshes()
+            line_textures.update(texture for texture, _ in lines)
+        return meshes, _point(pivot), line_textures
+
+    def _block_props(self, inputs, block_i: int, ids: bool = False) -> Tuple[List[TrackProp], Dict[str, Mesh]]:
+        """The props of a block's props_7 / props_18 / props_19 with their models; `ids`: each with the property
+        `prop_id`, "<block>/<extrablock>/<record>", the handle of the GUI's prop edits
+        (resources/eac/maps/nfs2_spatial.py)"""
+        from resources.eac.maps.nfs2_spatial import PROP_LISTS as NFS2_PROP_LISTS
+        from resources.eac.maps.nfs2_spatial import prop_records as nfs2_prop_records
+
+        block = inputs.blocks[block_i]
+        descriptions = next(
+            (eb['data_records']['data'] for eb in block['extrablocks'] if eb['type'] == 'prop_descriptions'), []
+        )
+        if not ids:
+            records = [
+                r for eb in block['extrablocks'] if eb['type'] in NFS2_PROP_LISTS for r in eb['data_records']['data']
+            ]
+            return _prop_records(records, descriptions, f'block_{block_i}_', inputs.get_texture, block_i)
+        props, models = [], {}
+        for e, r, record in nfs2_prop_records(block):
+            record_props, record_models = _prop_records(
+                [record], descriptions, f'block_{block_i}_', inputs.get_texture, block_i
+            )
+            for prop in record_props:
+                prop.properties['prop_id'] = f'{block_i}/{e}/{r}'
+            props += record_props
+            models.update(record_models)
+        return props, models
+
+    def _col_props_by_block(self, inputs) -> Dict[int, Tuple[List[TrackProp], Dict[str, Mesh]]]:
+        """The track-wide props of the COL by the block of the slice nearest to them (where the GUI's track editor
+        draws and edits them), each with the property `col_prop_id`: "<extrablock>/<record>" of the COL"""
+        from resources.eac.maps.nfs2_spatial import prop_position as nfs2_prop_position
+        from resources.eac.maps.nfs2_spatial import prop_records as nfs2_prop_records
+
+        result = {}
+        col_data = inputs.col_data
+        if not col_data:
+            return result
+        descriptions = next(
+            (x['data_records']['data'] for x in col_data['extrablocks'] if x['type'] == 'prop_descriptions'), []
+        )
+        for e, r, record in nfs2_prop_records(col_data):
+            position = nfs2_prop_position(record)
+            nearest = min(
+                inputs.slices,
+                key=lambda s: sum((s['position'][c] - position[c]) ** 2 for c in 'xyz'),
+                default=None,
+            )
+            block_i = nearest['block_idx'] if nearest else 0
+            record_props, record_models = _prop_records([record], descriptions, 'col_', inputs.get_texture, block_i)
+            for prop in record_props:
+                prop.properties['col_prop_id'] = f'{e}/{r}'
+            props, models = result.setdefault(block_i, ([], {}))
+            props += record_props
+            models.update(record_models)
+        return result
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        super().serialize(data, path, id, block, **kwargs)
+        inputs = self._track_inputs(data, id)
+
+        map_scene = track_map_scene(self.settings.maps__save_as_chunked)
+        map_scene.curves.append(road_path_curve([_point(p) for p in data['block_positions']]))
+
+        line_textures = set()
         chunks = []
         props = []
         prop_models = {}
-        for block_i, block in enumerate(blocks):
-            pivot = data['block_positions'][block['block_idx']]
-            next_pivot = data['block_positions'][block['block_idx'] + 1 if block['block_idx'] < len(blocks) - 1 else 0]
-            vertices = [[v['x'], v['y'], v['z']] for v in block['vertices']]
-            for v in vertices[: block['nv8']]:
-                v[0] += next_pivot['x'] - pivot['x']
-                v[1] += next_pivot['y'] - pivot['y']
-                v[2] += next_pivot['z'] - pivot['z']
-            # each level of detail is its terrain and its extra set (rails, fences), as nfs2sen.exe draws a block
-            # (0x4361a0), the highest first
-            lods = [[block[f'{level}_polygons'], block[f'{level}_extra_polygons']] for level in TRK_LODS]
-            meshes = self._terrain_meshes(
-                f'block_{block_i}', lods, vertices, polygon_texture, (-pivot['x'], -pivot['y'], -pivot['z'])
-            )
-            # road lines, painted over the highest level of detail
-            line_records = [
-                r for eb in block['extrablocks'] if eb['type'] == 'road_lines' for r in eb['data_records']['data']
-            ]
-            lines = nfs2_road_lines(
-                line_records, vertices, block['vertices'], slices, block['first_slice'], NFS2_ROAD_LINE_LIFT
-            )
-            if lines:
-                line_model = Mesh()
-                line_model.name = f'block_{block_i}_lod0' if self.settings.maps__save_all_lods else f'block_{block_i}'
-                line_model.pivot_offset = (-pivot['x'], -pivot['y'], -pivot['z'])
-                _add_slot_quads(line_model, lines)
-                meshes += line_model.sub_meshes()
-                line_textures.update(texture for texture, _ in lines)
-            chunks.append((meshes, _point(pivot)))
-
-            descriptions = next(
-                (eb['data_records']['data'] for eb in block['extrablocks'] if eb['type'] == 'prop_descriptions'), []
-            )
-            records = [
-                r
-                for eb in block['extrablocks']
-                if eb['type'] in ['props_7', 'props_18']
-                for r in eb['data_records']['data']
-            ]
-            block_props, block_models = _prop_records(records, descriptions, f'block_{block_i}_', get_texture, block_i)
+        for block_i in range(len(inputs.blocks)):
+            meshes, pivot, block_lines = self._block_meshes(inputs, data, block_i, self.settings.maps__save_all_lods)
+            chunks.append((meshes, pivot))
+            line_textures |= block_lines
+            block_props, block_models = self._block_props(inputs, block_i)
             props += block_props
             prop_models.update(block_models)
 
-        if col_data:
-            col_track_props, col_models = col_props(col_data, get_texture)
+        if inputs.col_data:
+            col_track_props, col_models = col_props(inputs.col_data, inputs.get_texture)
             props += col_track_props
             prop_models.update(col_models)
 
-        files = self._export_track(path, map_scene, chunks, props, prop_models, texture_archive)
+        files = self._export_track(path, map_scene, chunks, props, prop_models, inputs.texture_archive)
         collision_path = path_join(path, 'collision.json')
         with open(collision_path, 'w') as f:
             json.dump(nfs2_collision_json(data), f, separators=(',', ':'))
         return files + [collision_path] + _export_nfs2_line_textures(id, path, sorted(line_textures))
+
+    # change it when the chunk files change for the same data, so that the GUI's files are written again
+    CHUNK_EXPORT_VERSION = 1
+
+    def chunk_fingerprints(self, data, id, inputs=None) -> List[str]:
+        """Per block: hash of the data its chunk file is made of: the block (its vertices, polygons, extrablocks), its
+        position and the next block's (its first `nv8` vertices are relative to it), its slices (the road lines lie
+        on their vectors), the COL props drawn in it, the COL texture map and the QFS image names"""
+        inputs = inputs or self._track_inputs(data, id)
+        common = fingerprint(self.CHUNK_EXPORT_VERSION, inputs.texture_map, inputs.texture_names)
+        col_props_by_block = self._col_props_by_block(inputs)
+        positions = data['block_positions']
+        slices_by_block = {}
+        for s in inputs.slices:
+            slices_by_block.setdefault(s['block_idx'], []).append(s)
+        result = []
+        for i, block in enumerate(inputs.blocks):
+            next_i = block['block_idx'] + 1 if block['block_idx'] < len(inputs.blocks) - 1 else 0
+            col_props_of_block = col_props_by_block.get(i, ([], {}))
+            result.append(
+                fingerprint(
+                    common,
+                    {k: v for k, v in block.items() if k not in ('extrablocks_bytes', 'extrablock_offsets')},
+                    positions[block['block_idx']],
+                    positions[next_i],
+                    slices_by_block.get(i, []),
+                    [(p.model_id, p.keyframes, p.properties) for p in col_props_of_block[0]],
+                    sorted(col_props_of_block[1]),
+                )
+            )
+        return result
+
+    def serialize_chunks(self, data: dict, path: str, id=None, block=None, chunks: List[int] = ()) -> Dict:
+        """The GUI track editor's export (serializers/common/chunk_export.py): OBJ file "terrain_chunk_<i>" per block
+        (every level of detail, the road lines), props as dummies of its "_extra.json" with their models in
+        "props/<model>/", the road line textures in "textures/", written for the requested blocks when out of date;
+        `files`: "track_route.json" (`nfs2_track_route`), written on every call. Returns {'chunk_count': n,
+        'chunks': {i: {'fingerprint', 'files', 'position'}}, 'files'}, position in export axes"""
+        inputs = self._track_inputs(data, id)
+        count = len(inputs.blocks)
+        os.makedirs(path, exist_ok=True)
+
+        def write_chunks(indices: List[int]) -> Dict[int, List[str]]:
+            col_props_by_block = self._col_props_by_block(inputs)
+            written = {}
+            line_textures = set()
+            for i in indices:
+                meshes, pivot, block_lines = self._block_meshes(inputs, data, i, True)
+                line_textures |= block_lines
+                props, models = self._block_props(inputs, i, ids=True)
+                col_props_of_block, col_models = col_props_by_block.get(i, ([], {}))
+                props = props + col_props_of_block
+                models = {**models, **col_models}
+                dummies = [
+                    self._prop_dummy(f'prop_{k}', prop, prop.model_id, pivot)
+                    for k, prop in enumerate(props)
+                    if prop.model_id in models
+                ]
+                chunk_position = _to_export_axes(pivot)
+                for mesh in meshes:
+                    mesh.change_axes(new_z='y', new_y='z', pivot=True)
+                    mesh.pivot_offset = tuple(mesh.pivot_offset[k] + chunk_position[k] for k in range(3))
+                scene = terrain_chunk_scene(f'terrain_chunk_{i}', _with_white_vertex_colors(meshes), dummies=dummies)
+                written[i] = export_scenes([scene], path, _GUI_CHUNK_EXPORT_SETTINGS)
+                # models shared by blocks (the COL's) are not a chunk's files: kept when a chunk's are deleted
+                self._export_prop_models(
+                    path,
+                    {model_id: models[model_id] for model_id in {p.model_id for p in props}},
+                    _GUI_CHUNK_EXPORT_SETTINGS,
+                )
+            missing = [x for x in sorted(line_textures) if not os.path.isfile(path_join(path, f'textures/{x}.png'))]
+            _export_nfs2_line_textures(id, path, missing)
+            return written
+
+        states = export_chunks(path, self.chunk_fingerprints(data, id, inputs), chunks, write_chunks)
+        route_path = path_join(path, 'track_route.json')
+        with open(route_path, 'w') as f:
+            lanes_file, lanes = _nfs2_ai_lanes(id)
+            json.dump(nfs2_track_route(data, inputs.slices, lanes, lanes_file), f, separators=(',', ':'))
+        return {
+            'chunk_count': count,
+            'chunks': {
+                i: {**state, 'position': _to_export_axes(_point(data['block_positions'][i]))}
+                for i, state in states.items()
+            },
+            'files': [route_path],
+        }
 
 
 def _export_nfs2_line_textures(id: str, path: str, names: List[str]) -> List[str]:
@@ -1777,7 +2030,16 @@ def nfs3_track_route(data: dict, col_data: Optional[dict]) -> dict:
         }
     centres = [{'x': r['position']['x'], 'y': r['position']['y'], 'z': r['position']['z']} for r in slices]
     points = [
-        {'position': c, 'orientation': math.atan2(r['forward']['x'], r['forward']['z'])}
+        {
+            'position': c,
+            'orientation': math.atan2(r['forward']['x'], r['forward']['z']),
+            # the slice across the road: its right vector, the borders' distances, its lanes
+            **{
+                k: r[k]
+                for k in ('right', 'left_border', 'right_border', 'lanes', 'left_lane_width', 'right_lane_width')
+                if k in r
+            },
+        }
         for c, r in zip(centres, slices)
     ]
     links = []
@@ -1871,6 +2133,84 @@ def nfs3_collision_json(data: dict) -> dict:
     return {'format_version': NFS3_COLLISION_FORMAT_VERSION, 'blocks': result}
 
 
+def nfs3_lane_offset(record: dict, lane: int, against_edges: bool = False) -> float:
+    """The lateral offset (metres to the slice's `right`, negative to the left) of lane `lane` (0..13: 0..6 left of
+    the slice centre, 6 the nearest, 7..13 right of it) of a COL slice, as nfs3.exe's AiLanes_TargetOffset (0x40daf0)
+    places a car of no width: the middle of a lane, (lane - 6.5) x the side's lane width; with `against_edges` the edge
+    lanes (6 - left lanes, right lanes + 7, one beyond the road's lanes) at the side's last lane's outer edge. Then
+    within the borders"""
+    lanes = record.get('lanes') or {'left': 0, 'right': 0}
+    if lane < 7:
+        width = record.get('left_lane_width', 0)
+        offset = (lane - 6) * width if against_edges and lane == 6 - lanes['left'] else (lane - 6.5) * width
+    else:
+        width = record.get('right_lane_width', 0)
+        offset = (lane - 7) * width if against_edges and lane == lanes['right'] + 7 else (lane - 6.5) * width
+    if 'right_border' in record:
+        offset = min(offset, record['right_border'])
+    if 'left_border' in record:
+        offset = max(offset, -record['left_border'])
+    return offset
+
+
+def _nfs3_slice_point(record: dict, offset: float) -> dict:
+    """The point `offset` metres along the slice's `right` vector from its centre, game axes"""
+    right = record['right']
+    length = math.sqrt(sum(right[c] ** 2 for c in 'xyz')) or 1
+    return {c: record['position'][c] + right[c] / length * offset for c in 'xyz'}
+
+
+NFS3_TRACK_AI_FORMAT_VERSION = 1
+
+
+def nfs3_track_ai(col_data: Optional[dict], speeds_data: Optional[dict], slice_count: Optional[int] = None) -> dict:
+    """What the AI of a NFS3 track drives ("track_ai.json", game axes, Y up, metres), from the COL slices and SPEEDSF.BIN:
+    - `lanes`: the middles of the road's lanes (lane t of a slice from 7 - its left lanes to its right lanes + 6), one
+      line per run of consecutive slices having the lane (`closed` around a whole circuit)
+    - `line`: the lane the AI is told to drive on each slice (SPEEDSF.BIN `lanes`, the lane nfs3.exe reads for slice s:
+      the file's `lanes` byte s for an odd slice count, byte s - 1 and the last `speeds` byte for slice 0 for an even
+      one, `Nfs3SpeedsFile`), its middle, an edge lane against the road's border (`nfs3_lane_offset`)
+    - `speeds`: the AI's target speed of each slice in m/s (SPEEDSF.BIN `speeds` byte s / 2)
+    Without the speeds file the game takes lane 7 and 64 m/s everywhere. No slices for a COL whose slices are not the
+    track's (`slice_count`: the FRD's) or not NFS3's (another game's COL)"""
+    slices = []
+    if col_data:
+        slices = [
+            r for x in col_data['extrablocks'] if x['type'] == 'collision_data' for r in x['data_records']['data']
+        ]
+    if (slice_count is not None and len(slices) != slice_count) or not all(
+        isinstance(r.get('lanes'), dict) and 'right' in r for r in slices
+    ):
+        slices = []
+    n = len(slices)
+    lane_bytes = [x['lane'] for x in (speeds_data or {}).get('lanes', [])]
+    speed_bytes = list((speeds_data or {}).get('speeds', []))
+    if speeds_data is not None and n % 2 == 0 and speed_bytes:
+        # nfs3.exe reads the lanes from (n + 1) / 2: one byte early
+        lane_bytes = [speed_bytes[-1] >> 4] + lane_bytes
+    lane_of = [lane_bytes[s] if speeds_data is not None and s < len(lane_bytes) else 7 for s in range(n)]
+    speeds = [speed_bytes[s // 2] if speeds_data is not None and s // 2 < len(speed_bytes) else 64 for s in range(n)]
+    lanes = []
+    for lane in range(14):
+        run = []
+        for record in slices:
+            counts = record['lanes']
+            if 7 - counts['left'] <= lane <= counts['right'] + 6:
+                run.append(_nfs3_slice_point(record, nfs3_lane_offset(record, lane)))
+            elif run:
+                lanes.append({'closed': False, 'points': run})
+                run = []
+        if run:
+            lanes.append({'closed': len(run) == n, 'points': run})
+    line = [_nfs3_slice_point(r, nfs3_lane_offset(r, lane_of[s], against_edges=True)) for s, r in enumerate(slices)]
+    return {
+        'format_version': NFS3_TRACK_AI_FORMAT_VERSION,
+        'lanes': lanes,
+        'line': {'closed': True, 'points': line} if line else None,
+        'speeds': speeds,
+    }
+
+
 def nfs3_ambient_percent(id: str) -> Tuple[int, int, int]:
     """The ambient light percentages (R, G, B) of the NFS3 track `id` (`TR<nn>.FRD`): of its day `3TR<nn>.HRZ`, 100
     without one"""
@@ -1881,29 +2221,78 @@ def nfs3_ambient_percent(id: str) -> Tuple[int, int, int]:
     return tuple(settings.ambient_percent) if settings else (100, 100, 100)
 
 
+class _Nfs3TrackPainter(NamedTuple):
+    """How the polygons of a NFS3 track are drawn: material name and corner UVs of a polygon (an animated texture's
+    material `<first frame>@<frames>x<ticks>`, its animation put in `animations`), colours of vertex shading, names of
+    the track QFS images"""
+
+    polygon_texture: object
+    shading_colors: object
+    texture_names: List[Optional[str]]
+    animations: Dict[str, dict]
+
+
+# the sim ticks per second of nfs3.exe, which times the texture animations and the light blinking
+NFS3_SIM_TICKS_PER_SECOND = 64
+
+
+def nfs3_light_dummy(name: str, light: dict, pivot: tuple) -> dict:
+    """The dummy of a light source of a NFS3 track (export axes, relative to `pivot`), with the settings of its type
+    (`NFS3_TRACK_LIGHT_TYPES`): properties `is_prop`, `type` "light", `light_type` (the name), `color` "#rrggbb",
+    `alpha` (0..1), `size` (the glow's half diagonal: 0.025 x size of the focal length), `blink_bit` (-1: steady; else lit
+    while bit `blink_bit` of the sim tick + `blink_phase` is 0, at `NFS3_SIM_TICKS_PER_SECOND`). nfs-web and the GUI
+    draw it with `Nfs3TrackMapEntity`"""
+    from resources.eac.maps.nfs3 import NFS3_TRACK_LIGHT_TYPES
+
+    type_name = light['type']
+    index = next((i for i, t in enumerate(NFS3_TRACK_LIGHT_TYPES) if t[0] == type_name), None)
+    if index is None:
+        index = int(type_name) & 15
+    light_type, color, size, blink = NFS3_TRACK_LIGHT_TYPES[index]
+    position = _point(light['position'])
+    return {
+        'name': name,
+        'position': _to_export_axes([position[k] - pivot[k] for k in range(3)]),
+        'properties': {
+            'is_prop': True,
+            'type': 'light',
+            'light_type': light_type,
+            'color': f'#{color & 0xFFFFFF:06x}',
+            'alpha': round((color >> 24) / 255, 4),
+            'size': size,
+            'blink_bit': blink[0] if blink else -1,
+            'blink_phase': blink[1] if blink else 0,
+        },
+    }
+
+
 class FrdMapSerializer(EacTrackSerializer):
-    """NFS3 track: terrain chunks (a block each), the block objects (POLYOBJ) with them, extra objects (XOBJ) and the
-    COL file's objects as props, textures of `TR<nn>0.QFS`. Meshes of block and XOBJ vertices have the vertex
-    shading as vertex colours (OBJ `v` colours, GLB COLOR_0), tinted by the day HRZ's ambient light
-    (`track_shading_colors`); the COL props have none"""
+    """NFS3 track: terrain chunks (a block each), the block objects (POLYOBJ) with them, the extra objects (XOBJ) as
+    props and the light sources as dummies (`nfs3_light_dummy`), textures of `TR<nn>0.QFS`. Meshes of block and XOBJ
+    vertices have the vertex shading as vertex colours (OBJ `v` colours, GLB COLOR_0), tinted by the day HRZ's ambient
+    light (`track_shading_colors`). The COL file's props are copies of the global extra objects (`Nfs3MapColFile`), not
+    exported. Also `track_route.json`, `collision.json`, `track_ai.json`, `texture_animations.json` (the animated
+    textures' materials: `TextureAnimation` of nfs-three-lib) and `glw0.png` (the lights' glow). The GUI's track viewer
+    exports the blocks it shows only (`serialize_chunks`)"""
 
-    linked_files = [NFS3_TRACK_TEXTURES, NFS3_TRACK_COL, NFS3_TRACK_HORIZON]
+    linked_files = [NFS3_TRACK_TEXTURES, NFS3_TRACK_COL, NFS3_TRACK_HORIZON, NFS3_TRACK_SPEEDS, NFS3_TRACK_GLOW]
 
-    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
-        super().serialize(data, path, id, block, **kwargs)
+    @staticmethod
+    def _texture_archive(id):
+        return _require_linked_textures(id, NFS3_TRACK_TEXTURES)
+
+    def _painter(self, data: dict, id) -> _Nfs3TrackPainter:
         ambient = nfs3_ambient_percent(id)
 
         def shading_colors(shading):
             return track_shading_colors(shading, ambient, nfs3_shading_tint)
 
-        def texture_archive():
-            return _require_linked_textures(id, NFS3_TRACK_TEXTURES)
-
         # Unlike NFS2 (TRK/COL), terrain polygon "tex_id" in FRD is not an index into the COL
         # texture map: it directly indexes the FRD file's own "texture_blocks" table, which in
         # turn stores the real index of the texture in the QFS/SHPI archive and UV-s of polygon corners
         texture_blocks = data['texture_blocks']
-        texture_names = self._qfs_texture_names(texture_archive)
+        texture_names = self._qfs_texture_names(lambda: self._texture_archive(id))
+        animations = {}
 
         def polygon_texture(p):
             if p['tex_id'] >= len(texture_blocks):
@@ -1911,112 +2300,302 @@ class FrdMapSerializer(EacTrackSerializer):
             texture_block = texture_blocks[p['tex_id']]
             corners = texture_block['corners']
             uvs = [[corners[i * 2], corners[i * 2 + 1]] for i in range(4)]
-            return qfs_texture_name(texture_names, texture_block['texture_id']), uvs
+            name = qfs_texture_name(texture_names, texture_block['texture_id'])
+            # an animated texture (nfs3.exe 0x41b300, 0x41b640): `texture_blocks` item tex_flags + (sim tick / ticks
+            # per frame) % frames
+            frames, ticks, first = p['animation'] & 7, p['animation'] >> 3, p['tex_flags']
+            if p['flags'] & 4 and frames and ticks and first + frames <= len(texture_blocks):
+                names = [
+                    qfs_texture_name(texture_names, texture_blocks[first + k]['texture_id']) for k in range(frames)
+                ]
+                name = f'{names[0]}@{frames}x{ticks}'
+                animations[name] = {'fps': NFS3_SIM_TICKS_PER_SECOND / ticks, 'frames': names}
+            return name, uvs
 
+        return _Nfs3TrackPainter(polygon_texture, shading_colors, texture_names, animations)
+
+    @staticmethod
+    def _texture_animations(data: dict, painter: _Nfs3TrackPainter) -> Dict[str, dict]:
+        """The animated textures of every polygon of the track (block objects, extra objects; the terrain has none in
+        the NFS3 tracks) by material, as `painter.animations` gets them"""
+        polygon_lists = [
+            chunk['data']['data']
+            for polygon_block in data['polygon_blocks']
+            for chunk in polygon_block['polygons']
+            if chunk['sz'] != 0
+        ]
+        polygon_lists += [
+            obj['data']['data']
+            for polygon_block in data['polygon_blocks']
+            for chunk in polygon_block['polyobj']
+            if chunk['sz'] > 0
+            for obj in chunk['data']['data']
+            if obj['type'] == 1
+        ]
+        polygon_lists += [xobj['polygons'] for chunk in data['extraobject_blocks'] for xobj in chunk]
+        for polygons in polygon_lists:
+            for polygon in polygons:
+                if polygon['flags'] & 4:
+                    painter.polygon_texture(polygon)
+        return dict(sorted(painter.animations.items()))
+
+    @staticmethod
+    def _light_dummies(data: dict, block_i: int, pivot: tuple) -> List[dict]:
+        return [
+            nfs3_light_dummy(f'light_{block_i}_{k}', light, pivot)
+            for k, light in enumerate(data['blocks'][block_i]['lightsrc'])
+        ]
+
+    def _block_meshes(self, data: dict, block_i: int, painter: _Nfs3TrackPainter) -> List[SubMesh]:
+        """The terrain (every level, `_terrain_meshes`) and the block objects (POLYOBJ, their vertices in the block's
+        vertex table) of block `block_i`, game axes, world positions"""
+        block = data['blocks'][block_i]
+        polygon_block = data['polygon_blocks'][block_i]
+        vertices = [_point(v) for v in block['vertices']]
+        colors = painter.shading_colors(block['vertex_shading'])
+        lods = [
+            [
+                polygon_block['polygons'][chunk_i]['data']['data']
+                for chunk_i in lod_chunks
+                if polygon_block['polygons'][chunk_i]['sz'] != 0
+            ]
+            for lod_chunks in FRD_LOD_POLYGON_CHUNKS
+        ]
+        meshes = self._terrain_meshes(
+            f'block_{block_i}', lods, vertices, painter.polygon_texture, colors=colors, **NFS3_QUAD_SIDES
+        )
+        objects = Mesh()
+        objects.name = f'block_{block_i}_objects'
+        for chunk in polygon_block['polyobj']:
+            if chunk['sz'] > 0:
+                for obj in chunk['data']['data']:
+                    if obj['type'] == 1:
+                        _add_quads(
+                            objects, obj['data']['data'], vertices, painter.polygon_texture, colors, **NFS3_QUAD_SIDES
+                        )
+        if objects.polygons:
+            meshes += objects.sub_meshes()
+        return meshes
+
+    def _xobj_model(self, xobj: dict, painter: _Nfs3TrackPainter) -> Mesh:
+        # drawn with the vertices in another order than the block's (`NFS3_XOBJ_VERTEX_ORDER`)
+        model = Mesh()
+        _add_quads(
+            model,
+            xobj['polygons'],
+            [_point(v) for v in xobj['vertices']],
+            painter.polygon_texture,
+            painter.shading_colors(xobj['vertex_shading']),
+            NFS3_XOBJ_VERTEX_ORDER,
+            **NFS3_QUAD_SIDES,
+        )
+        return model
+
+    @staticmethod
+    def _xobj_prop(data: dict, chunk_i: int, xobj_i: int, model_id: str) -> Optional[TrackProp]:
+        """The prop of an extra object (XOBJ) of chunk `chunk_i` (4 per block, then one of the whole track): in its
+        block's chunk; dummy property `xobj` "<chunk>/<index>" (the GUI finds it by it)"""
+        xobj = data['extraobject_blocks'][chunk_i][xobj_i]
+        blocks = data['blocks']
+        block_i = chunk_i // 4 if chunk_i // 4 < len(blocks) else None
+        xobj_data = xobj['data']['data']
+        if xobj['cross_type'] == 4:
+            prop = TrackProp(model_id, [(_point(xobj_data['pt_ref']), None)], chunk_index=block_i)
+        elif xobj_data['animdata']:
+            prop = TrackProp(
+                model_id,
+                [(_point(f['pt']), _quaternion(f['orientation'])) for f in xobj_data['animdata']],
+                delay=xobj_data['anim_delay'],
+                chunk_index=block_i,
+            )
+        else:
+            return None
+        prop.properties['xobj'] = f'{chunk_i}/{xobj_i}'
+        return prop
+
+    def _col_data(self, id) -> Optional[dict]:
+        try:
+            (_, _, col_data), _ = _require_linked(id, NFS3_TRACK_COL)
+            return col_data
+        except Exception:
+            traceback.print_exc()
+            return None
+
+    @staticmethod
+    def _speeds_data(id) -> Optional[dict]:
+        try:
+            (_, _, speeds), _ = _require_linked(id, NFS3_TRACK_SPEEDS)
+            return speeds
+        except Exception:
+            return None
+
+    @staticmethod
+    def _write_glow_texture(path: str, id) -> List[str]:
+        """`glw0.png`: the `SFX.FSH` image the game draws the light sources with (`NFS3_TRACK_GLOW`), as it is"""
+        from library import require_resource_as
+        from resources.eac.bitmaps import EacImage
+        from resources.eac.archives import ShpiBlock
+        from serializers import ImageSerializer
+
+        sfx_path = NFS3_TRACK_GLOW.path(id) if id else None
+        shpi = require_resource_as(path_to_name(sfx_path), ShpiBlock) if sfx_path else None
+        if shpi is None:
+            return []
+        fsh_id, block, data = shpi
+        for index, child, item_block, item_data in block.items(data, EacImage):
+            if child['alias'] == 'glw0':
+                image = ImageSerializer().to_image(
+                    item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data')
+                )
+                file_path = path_join(path, 'glw0.png')
+                ImageSerializer.save_png(image, file_path)
+                return [file_path]
+        return []
+
+    def _write_track_files(self, data: dict, path: str, id, col_data: Optional[dict], painter) -> List[str]:
+        """`track_route.json`, `collision.json`, `track_ai.json`, `texture_animations.json` and `glw0.png` (written
+        whole on every call: cheap)"""
+        os.makedirs(path, exist_ok=True)
+        written = []
+        for name, value, separators in (
+            ('track_route.json', nfs3_track_route(data, col_data), None),
+            ('collision.json', nfs3_collision_json(data), (',', ':')),
+            (
+                'track_ai.json',
+                nfs3_track_ai(col_data, self._speeds_data(id), sum(len(b['positions']) for b in data['blocks'])),
+                (',', ':'),
+            ),
+            ('texture_animations.json', self._texture_animations(data, painter), None),
+        ):
+            file_path = path_join(path, name)
+            with open(file_path, 'w') as f:
+                json.dump(value, f, separators=separators)
+            written.append(file_path)
+        try:
+            written += self._write_glow_texture(path, id)
+        except Exception:
+            traceback.print_exc()
+        return written
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        super().serialize(data, path, id, block, **kwargs)
+        painter = self._painter(data, id)
         blocks = data['blocks']
         map_scene = track_map_scene(self.settings.maps__save_as_chunked)
         map_scene.curves.append(road_path_curve([_point(x['position']) for x in blocks]))
-
-        chunks = []
-        for block_i, block in enumerate(blocks):
-            polygon_block = data['polygon_blocks'][block_i]
-            vertices = [_point(v) for v in block['vertices']]
-            colors = shading_colors(block['vertex_shading'])
-            lods = [
-                [
-                    polygon_block['polygons'][chunk_i]['data']['data']
-                    for chunk_i in lod_chunks
-                    if polygon_block['polygons'][chunk_i]['sz'] != 0
-                ]
-                for lod_chunks in FRD_LOD_POLYGON_CHUNKS
-            ]
-            meshes = self._terrain_meshes(
-                f'block_{block_i}', lods, vertices, polygon_texture, colors=colors, **NFS3_QUAD_SIDES
-            )
-            # static objects of the block (POLYOBJ), their vertices are in the block's vertex table
-            objects = Mesh()
-            objects.name = f'block_{block_i}_objects'
-            for chunk in polygon_block['polyobj']:
-                if chunk['sz'] > 0:
-                    for obj in chunk['data']['data']:
-                        if obj['type'] == 1:
-                            _add_quads(
-                                objects, obj['data']['data'], vertices, polygon_texture, colors, **NFS3_QUAD_SIDES
-                            )
-            if objects.polygons:
-                meshes += objects.sub_meshes()
-            chunks.append((meshes, _point(block['position'])))
-
-        # extra objects (XOBJ): 4 chunks per block, then one with objects not attached to any block. Their polygons
-        # are drawn with the vertices in another order than the block's (`NFS3_XOBJ_VERTEX_ORDER`)
+        chunks = [(self._block_meshes(data, i, painter), _point(b['position'])) for i, b in enumerate(blocks)]
+        # extra objects (XOBJ): 4 chunks per block, then one with objects not attached to any block
         props = []
         prop_models = {}
         for xobj_chunk_i, xobj_chunk in enumerate(data['extraobject_blocks']):
-            block_i = xobj_chunk_i // 4 if xobj_chunk_i // 4 < len(blocks) else None
             for xobj_i, xobj in enumerate(xobj_chunk):
                 model_id = f'xobj_{xobj_chunk_i}_{xobj_i}'
-                model = Mesh()
-                _add_quads(
-                    model,
-                    xobj['polygons'],
-                    [_point(v) for v in xobj['vertices']],
-                    polygon_texture,
-                    shading_colors(xobj['vertex_shading']),
-                    NFS3_XOBJ_VERTEX_ORDER,
-                    **NFS3_QUAD_SIDES,
-                )
-                prop_models[model_id] = model
-                xobj_data = xobj['data']['data']
-                if xobj['cross_type'] == 4:
-                    props.append(TrackProp(model_id, [(_point(xobj_data['pt_ref']), None)], chunk_index=block_i))
-                elif xobj_data['animdata']:
-                    props.append(
-                        TrackProp(
-                            model_id,
-                            [(_point(f['pt']), _quaternion(f['orientation'])) for f in xobj_data['animdata']],
-                            delay=xobj_data['anim_delay'],
-                            chunk_index=block_i,
-                        )
-                    )
+                prop_models[model_id] = self._xobj_model(xobj, painter)
+                prop = self._xobj_prop(data, xobj_chunk_i, xobj_i, model_id)
+                if prop:
+                    props.append(prop)
+        map_scene.mtl_texture_path_func = lambda x: f'textures/{material_texture(x)}.png'
+        files = self._export_track(
+            path,
+            map_scene,
+            chunks,
+            props,
+            prop_models,
+            lambda: self._texture_archive(id),
+            extra_dummies=lambda i, pivot: self._light_dummies(data, i, pivot),
+        )
+        return files + self._write_track_files(data, path, id, self._col_data(id), painter)
 
-        # track-wide objects from the COL file
-        col_data = None
-        try:
-            (_, _, col_data), _ = _require_linked(id, NFS3_TRACK_COL)
-            texture_map = col_data['extrablocks'][0]['data_records']['data']
+    # change it when the chunk files change for the same data, so that the GUI's files are written again
+    CHUNK_EXPORT_VERSION = 2
 
-            def col_texture(tex):
-                if tex >= len(texture_map):
-                    return f'{tex:04}', DEFAULT_QUAD_UVS
-                record = texture_map[tex]
-                return qfs_texture_name(texture_names, record['texture_number']), nfs3_col_alignment_uvs(
-                    record['alignment']
-                )
+    def _chunk_props(self, data: dict) -> List[List[Tuple[int, int, dict]]]:
+        """Per block: (chunk, index, data) of its extra objects: its own and those of the track-wide chunk in the block
+        nearest to them"""
+        blocks = data['blocks']
+        positions = [_point(b['position']) for b in blocks]
 
-            col_track_props, col_models = col_props(col_data, col_texture)
-            # Texture numbers of COL models don't match the track QFS in NFS3 (e.g. TR00.COL has an airliner, which
-            # gets brick textures), the archive they come from is not known
-            for prop in col_track_props:
-                prop.is_unknown = True
-            props += col_track_props
-            prop_models.update(col_models)
-        except Exception:
-            traceback.print_exc()
+        def nearest(p):
+            return min(range(len(positions)), key=lambda i: sum((positions[i][k] - p[k]) ** 2 for k in range(3)))
 
-        files = self._export_track(path, map_scene, chunks, props, prop_models, texture_archive)
-        route_path = path_join(path, 'track_route.json')
-        with open(route_path, 'w') as f:
-            json.dump(nfs3_track_route(data, col_data), f)
-        collision_path = path_join(path, 'collision.json')
-        with open(collision_path, 'w') as f:
-            json.dump(nfs3_collision_json(data), f, separators=(',', ':'))
-        return files + [route_path, collision_path]
+        result = [[] for _ in blocks]
+        for chunk_i, chunk in enumerate(data['extraobject_blocks']):
+            for xobj_i, xobj in enumerate(chunk):
+                block_i = chunk_i // 4
+                if block_i >= len(blocks):
+                    xobj_data = xobj['data']['data']
+                    point = xobj_data['pt_ref'] if xobj['cross_type'] == 4 else (xobj_data['animdata'] or [{}])[0]
+                    if not point:
+                        continue
+                    block_i = nearest(_point(point.get('pt', point)))
+                result[block_i].append((chunk_i, xobj_i, xobj))
+        return result
+
+    def chunk_fingerprints(self, data: dict, id, painter=None) -> List[str]:
+        """Per block: hash of the data its file (one block per file, props and lights as dummies) is made of: the
+        block, its polygons, its props (`_chunk_props`), the texture table, the QFS image names and the ambient
+        light"""
+        texture_names = painter.texture_names if painter else self._qfs_texture_names(lambda: self._texture_archive(id))
+        common = fingerprint(self.CHUNK_EXPORT_VERSION, data['texture_blocks'], texture_names, nfs3_ambient_percent(id))
+        props = self._chunk_props(data)
+        return [
+            fingerprint(common, block, data['polygon_blocks'][i], props[i]) for i, block in enumerate(data['blocks'])
+        ]
+
+    def serialize_chunks(self, data: dict, path: str, id=None, block=None, chunks: List[int] = ()) -> Dict:
+        """The GUI track viewer's export (serializers/common/chunk_export.py): an OBJ file "terrain_chunk_<i>" per FRD
+        block (every level of detail), its props as dummies of its "_extra.json" with their models in "props/" (a
+        model's folder named by the hash of its data: edited, it is a new folder), written for the requested blocks
+        when out of date. Returns {'chunk_count', 'chunks': {i: {'fingerprint', 'files', 'position'}}, 'files': the
+        whole track's files (`_write_track_files`)}"""
+        from library.utils.class_dict import ClassDict
+
+        # every level of detail (the viewer's switch), OBJ files only
+        self.settings = ClassDict.wrap(
+            {**self.settings, 'maps__save_all_lods': True, **vars(_GUI_CHUNK_EXPORT_SETTINGS)}
+        )
+        painter = self._painter(data, id)
+        blocks = data['blocks']
+
+        def write_chunks(indices: List[int]) -> Dict[int, List[str]]:
+            chunk_props = self._chunk_props(data)
+            written = {}
+            for i in indices:
+                pivot = _point(blocks[i]['position'])
+                chunk_pos = _to_export_axes(pivot)
+                meshes = self._block_meshes(data, i, painter)
+                for mesh in meshes:
+                    mesh.change_axes(new_z='y', new_y='z', pivot=True)
+                    mesh.pivot_offset = tuple(mesh.pivot_offset[k] + chunk_pos[k] for k in range(3))
+                dummies = self._light_dummies(data, i, pivot)
+                models = {}
+                for chunk_i, xobj_i, xobj in chunk_props[i]:
+                    model_id = f'xobj_{chunk_i}_{xobj_i}_{fingerprint(xobj)[:10]}'
+                    prop = self._xobj_prop(data, chunk_i, xobj_i, model_id)
+                    if prop is None:
+                        continue
+                    models[model_id] = self._xobj_model(xobj, painter)
+                    dummies.append(self._prop_dummy(f'prop_xobj_{chunk_i}_{xobj_i}', prop, model_id, pivot))
+                scene = terrain_chunk_scene(f'terrain_chunk_{i}', _with_white_vertex_colors(meshes), dummies=dummies)
+                files = export_scenes([scene], path, _GUI_CHUNK_EXPORT_SETTINGS)
+                # the chunk's models with it: written again, listed (the files of its last version not listed go)
+                written[i] = files + self._export_prop_models(path, models)
+            return written
+
+        states = export_chunks(path, self.chunk_fingerprints(data, id, painter), chunks, write_chunks)
+        return {
+            'chunk_count': len(blocks),
+            'chunks': {
+                i: {**state, 'position': _to_export_axes(_point(blocks[i]['position']))} for i, state in states.items()
+            },
+            'files': self._write_track_files(data, path, id, self._col_data(id), painter),
+        }
 
 
 # NFS4 tracks are 1 / 1.3 of their real size in the files (the nine tracks NFS4 shares with NFS3 are exactly the NFS3
 # ones / 1.3, slices lie 6.0 / 1.3 apart), while nfs4.exe simulates the file units as meters with real-size cars. The
 # export is in meters: every position and distance of the file times this. Cars are not scaled
-NFS4_TRACK_SCALE = 1.3
+from resources.eac.maps.nfs4_spatial import NFS4_TRACK_SCALE  # noqa: E402
 
 # Polygon chunks of a NFS4 track block by level of detail (highest first), as nfs4.exe draws a block (0x437770, LOD
 # table 0x5aef48): track and misc polygons of high, medium and low resolution
@@ -2122,93 +2701,290 @@ def nfs4_ambient_percent(id: str) -> Tuple[int, int, int]:
 NFS4_TRACK_HEIGHTS = LinkedFile(
     'nfs4_track_heights',
     'Heights',
-    '`heights.sim` next to the track: the ground heights of `collision.json` (the export only, the viewer does not '
-    'draw them)',
+    "`heights.sim` next to the track: the slices' ceiling heights (`collision.json`; the track editor's slice panel "
+    'edits them)',
     _track_siblings(lambda track: ['heights.sim']),
 )
 NFS4_TRACK_SPEEDS = LinkedFile(
     'nfs4_track_speeds',
     'AI speeds',
-    '`spdFA.bin` next to the track: the AI speeds of `collision.json` (the export only, the viewer does not draw them)',
+    '`spdFA.bin` next to the track: the AI line, speeds and lanes of `collision.json` and of the track editor',
     _track_siblings(lambda track: ['spdFA.bin']),
 )
+NFS4_TRACK_SPEEDS_REVERSE = LinkedFile(
+    'nfs4_track_speeds_reverse',
+    'AI speeds (reversed)',
+    "`spdRA.bin` next to the track: the AI line, speeds and lanes of the reversed race (the track editor's "
+    '`ai_line_reverse.json`)',
+    _track_siblings(lambda track: ['spdRA.bin']),
+)
+
+# the track sound bank `Data/Audio/SFX/tram<nn>.bnk` of each track folder: nfs4.exe's track index (the folder names
+# 0x5ba21c, 0x4c6bf0) picks nn in the table 0x5aed20 (0x42b920)
+NFS4_TRACK_SOUND_BANKS = {
+    'hills': 12,
+    'germany': 15,
+    'coastal': 10,
+    'park': 13,
+    'france': 16,
+    'uk': 14,
+    'snowy': 11,
+    'gt1': 17,
+    'gt2': 17,
+    'gt3': 17,
+    'hometown': 0,
+    'redrock': 1,
+    'atlantic': 2,
+    'rockypas': 3,
+    'country': 4,
+    'lostcany': 5,
+    'aquatica': 6,
+    'summit': 7,
+    'empire': 8,
+}
+
+
+def _nfs4_track_sound_banks(id: str) -> List[str]:
+    """The sound banks of the NFS4 track file `id` (`NFS4_TRACK_SOUND_BANKS`) that are on disk: the one of its time of
+    day first (`tram<nn>.bnk`, the night track `Trn.frd`'s `tram<nn>N.bnk`; nfs4.exe 0x42b920 adds N at night, W with
+    weather, NW with both), then the others"""
+    from library.utils.file_utils import find_file_case_insensitive
+
+    folder = os.path.dirname(id_to_path(id))
+    number = NFS4_TRACK_SOUND_BANKS.get(os.path.basename(folder).lower())
+    if number is None:
+        return []
+    suffixes = ['', 'N', 'W', 'NW']
+    if _track_file_name(id)[-1:].lower() == 'n':
+        suffixes = ['N', 'NW', '', 'W']
+    sfx = os.path.join(os.path.dirname(os.path.dirname(folder)), 'Audio', 'SFX')
+    found = [find_file_case_insensitive(os.path.join(sfx, f'tram{number:02d}{suffix}.bnk')) for suffix in suffixes]
+    return [x for x in found if x]
+
+
+NFS4_TRACK_SOUNDS = LinkedFile(
+    'nfs4_track_sounds',
+    'Sound bank',
+    "`Data/Audio/SFX/tram<nn>.bnk` of the track (nn by the track, the night track's `tram<nn>N.bnk`; `W` / `NW`: the "
+    "weather's): the sounds of the sound sources, picked and played in the track editor's sound panel",
+    lambda id: _nfs4_track_sound_banks(id)[:1],
+    offer=lambda id: _nfs4_track_sound_banks(id)[1:],
+)
+
+
+def _nfs4_sfx_file(id: str) -> Optional[str]:
+    from serializers.geometries import _game_file_above
+
+    return _game_file_above('GameArt', 'SFX.FSH')(id)
+
+
+NFS4_TRACK_GLOW = LinkedFile(
+    'nfs4_track_glow',
+    'Light glow (SFX.FSH)',
+    "The game's `Data/GameArt/SFX.FSH`: its image `glw0`, the glow nfs4.exe draws the light sources with (0x4e1f10), "
+    'exported as `glw0.png`',
+    _nfs4_sfx_file,
+)
+
+
+def nfs4_track_glows(id) -> List[dict]:
+    """The glows of the light sources of the NFS4 track file `id`: `[track glows]` of its `.ini` (`NFS4_TRACK_INI`, as
+    loaded: with the GUI's unsaved edits) over nfs4.exe's defaults (`parse_nfs4_track_glows`)"""
+    from resources.eac.maps.nfs4 import parse_nfs4_track_glows
+
+    ini = _nfs4_sibling_data(id, NFS4_TRACK_INI)
+    return parse_nfs4_track_glows(ini.get('text') if isinstance(ini, dict) else None)
+
+
+def nfs4_light_dummy(name: str, light: dict, glows: List[dict], pivot: tuple, scale: float = NFS4_TRACK_SCALE):
+    """The dummy of a light source of an NFS4 track (export axes, relative to `pivot`, positions x `scale`) with the
+    settings of its glow (`nfs4_track_glows`), None for a light that is off (glow above 31): the properties of
+    `nfs3_light_dummy` (`color`, `alpha`, `size`, `blink_bit` -1 or the bit lit while 0, `blink_phase`) and `glow`,
+    `on_ticks` / `off_ticks` (lit for on, off for off ticks when both are above 0), `start_stage` (0: always lit; n: lit
+    in the start light stage n - 1, 0 being the race). Ticks of `NFS4_SIM_TICKS_PER_SECOND`. nfs-web and the GUI draw it
+    with `Nfs4TrackMapEntity`"""
+    from resources.eac.maps.nfs4 import NFS4_SIM_TICKS_PER_SECOND
+
+    if light['glow'] >= len(glows):
+        return None
+    glow = glows[light['glow']]
+    position = _scaled(_point(light['position']), scale)
+    return {
+        'name': name,
+        'position': _to_export_axes([position[k] - pivot[k] for k in range(3)]),
+        'properties': {
+            'is_prop': True,
+            'type': 'light',
+            'glow': light['glow'],
+            'color': f'#{glow["red"] & 255:02x}{glow["green"] & 255:02x}{glow["blue"] & 255:02x}',
+            'alpha': round((glow['alpha'] & 255) / 255, 4),
+            'size': glow['size'],
+            'blink_bit': glow['blink_shift'] & 31 if glow['blinks'] else -1,
+            'blink_phase': glow['blink_phase'] & 255,
+            'on_ticks': glow['on_seconds'] * NFS4_SIM_TICKS_PER_SECOND,
+            'off_ticks': glow['off_seconds'] * NFS4_SIM_TICKS_PER_SECOND,
+            'start_stage': glow['start_stage'],
+        },
+    }
+
+
+def _nfs4_light_dummies(data: dict, block_i: int, pivot: tuple, glows: List[dict]) -> List[dict]:
+    dummies = [
+        nfs4_light_dummy(f'light_{block_i}_{k}', light, glows, pivot)
+        for k, light in enumerate(data['blocks'][block_i]['lightsrc'])
+    ]
+    return [d for d in dummies if d]
+
+
+def _nfs4_write_glow_texture(path: str, id) -> List[str]:
+    """`glw0.png`: the `SFX.FSH` image nfs4.exe draws the light sources with (`NFS4_TRACK_GLOW`), as it is"""
+    from library import require_resource_as
+    from resources.eac.archives import ShpiBlock
+    from resources.eac.bitmaps import EacImage
+    from serializers import ImageSerializer
+
+    sfx_path = NFS4_TRACK_GLOW.path(id) if id else None
+    shpi = require_resource_as(path_to_name(sfx_path), ShpiBlock) if sfx_path else None
+    if shpi is None:
+        return []
+    fsh_id, block, data = shpi
+    for index, child, item_block, item_data in block.items(data, EacImage):
+        if child['alias'] == 'glw0':
+            image = ImageSerializer().to_image(
+                item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data')
+            )
+            file_path = path_join(path, 'glw0.png')
+            os.makedirs(path, exist_ok=True)
+            ImageSerializer.save_png(image, file_path)
+            return [file_path]
+    return []
 
 
 class Nfs4FrdMapSerializer(EacTrackSerializer):
     """NFS4 track in meters (`NFS4_TRACK_SCALE`): terrain chunks (a block each, with its objects), extra objects as
-    props, textures of `Tr0.QFS`, `vroad.json`. Every mesh has the vertex shading as vertex colours (OBJ `v` colours,
-    GLB COLOR_0), tinted by the ambient light of the track's `.ini` (`nfs4_ambient_percent`, `track_shading_colors`)"""
+    props, the light sources as dummies (`nfs4_light_dummy`), textures of `Tr0.QFS`, `glw0.png` (the lights' glow),
+    `vroad.json`, `collision.json`. Every mesh has the vertex shading as vertex colours (OBJ `v` colours, GLB COLOR_0),
+    tinted by the ambient light of the track's `.ini` (`nfs4_ambient_percent`, `track_shading_colors`). The GUI's track
+    editor takes the chunks one at a time (`serialize_chunks`)"""
 
-    linked_files = [NFS4_TRACK_TEXTURES, NFS4_TRACK_INI, NFS4_TRACK_HEIGHTS, NFS4_TRACK_SPEEDS]
+    linked_files = [
+        NFS4_TRACK_TEXTURES,
+        NFS4_TRACK_INI,
+        NFS4_TRACK_HEIGHTS,
+        NFS4_TRACK_SPEEDS,
+        NFS4_TRACK_SPEEDS_REVERSE,
+        NFS4_TRACK_SOUNDS,
+        NFS4_TRACK_GLOW,
+    ]
 
-    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
-        super().serialize(data, path, id, block, **kwargs)
-        scale = NFS4_TRACK_SCALE
+    def _track_texturing(self, id):
+        """(polygon_texture, shading_colors, texture_names, ambient) of the track `id`: a polygon's texture name and
+        UVs, the colours of vertex shading values, the QFS texture names, the ini's ambient light"""
         ambient = nfs4_ambient_percent(id)
 
         def shading_colors(shading):
             return track_shading_colors(shading, ambient, nfs4_shading_tint)
 
-        def texture_archive():
-            return _require_nfs4_texture_archive(id)
-
         # Unlike NFS3, a NFS4 FRD polygon's texture field indexes the track's QFS/SHPI archive
         # (no local texture table in the FRD itself), and no per-polygon UV corners are
         # stored anywhere: the polygon flags pick them from a table of the executable
         # the polygons' texture numbers don't count the mirrored copies
-        texture_names = self._qfs_texture_names(texture_archive, keep=lambda x: not _is_mirrored_copy(x))
+        texture_names = self._qfs_texture_names(
+            lambda: _require_nfs4_texture_archive(id), keep=lambda x: not _is_mirrored_copy(x)
+        )
 
         def polygon_texture(p):
             return qfs_texture_name(texture_names, p['texture']), nfs4_polygon_uvs(p['tex_flags'])
+
+        return polygon_texture, shading_colors, texture_names, ambient
+
+    def _block_meshes(self, trk_block: dict, block_i: int, polygon_texture, shading_colors) -> List[SubMesh]:
+        """The terrain (every level the settings ask for) and the block objects of a block, game axes in metres"""
+        scale = NFS4_TRACK_SCALE
+        vertices = [_scaled(_point(v), scale) for v in trk_block['vertices']]
+        colors = shading_colors(trk_block['vertex_shading'])
+        lods = [[trk_block[name] for name in lod_chunks] for lod_chunks in NFS4_LOD_POLYGON_CHUNKS]
+        meshes = self._terrain_meshes(
+            f'block_{block_i}', lods, vertices, polygon_texture, colors=colors, **NFS4_QUAD_SIDES
+        )
+        # the block objects, drawn at every level of detail
+        objects = Mesh()
+        objects.name = f'block_{block_i}_objects'
+        for name in NFS4_OBJECT_POLYGON_CHUNKS:
+            _add_quads(objects, trk_block[name], vertices, polygon_texture, colors, **NFS4_QUAD_SIDES)
+        if objects.polygons:
+            meshes += objects.sub_meshes()
+        return meshes
+
+    @staticmethod
+    def _extra_objects(data: dict):
+        """(model id, object ref, block index or None, header, object) of every extra object: the props, `object_ref`
+        is their spatial edit handle id (resources/eac/maps/nfs4_spatial.py)"""
+        for block_i, trk_block in enumerate(data['blocks']):
+            for chunk_i in range(4):
+                chunk = trk_block[f'extra_objects_{chunk_i}']
+                for i, (header, xobj) in enumerate(zip(chunk['object_headers'], chunk['objects'])):
+                    yield f'xobj_{block_i}_{chunk_i}_{i}', f'{block_i}/{chunk_i}/{i}', block_i, header, xobj
+        # objects not attached to any block
+        for chunk_i in range(2):
+            chunk = data[f'global_objects_{chunk_i}']
+            for i, (header, xobj) in enumerate(zip(chunk['object_headers'], chunk['objects'])):
+                yield f'xobj_global_{chunk_i}_{i}', f'g{chunk_i}/{i}', None, header, xobj
+
+    def _extra_object_prop(self, model_id, object_ref, block_i, header, xobj, polygon_texture, shading_colors):
+        """The model and the prop of an extra object, None for one without polygons"""
+        scale = NFS4_TRACK_SCALE
+        model = Mesh()
+        _add_quads(
+            model,
+            xobj['polygons'],
+            [_scaled(_point(v), scale) for v in xobj['vertices']],
+            polygon_texture,
+            shading_colors(xobj['vertex_shading']),
+            **NFS4_QUAD_SIDES,
+        )
+        prop = nfs4_extra_object_prop(model_id, header, xobj, block_i, scale)
+        if not prop or not model.polygons:
+            return None
+        prop.properties['object_ref'] = object_ref
+        return model, prop
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        super().serialize(data, path, id, block, **kwargs)
+        scale = NFS4_TRACK_SCALE
+        polygon_texture, shading_colors, _, _ = self._track_texturing(id)
+
+        def texture_archive():
+            return _require_nfs4_texture_archive(id)
 
         # the exported coordinates are the file's times this
         map_scene = track_map_scene(self.settings.maps__save_as_chunked, meta_extras={'trackScale': scale})
         positions = [_scaled(_point(h['position']), scale) for h in data['blocks_headers']]
         map_scene.curves.append(road_path_curve(positions))
 
-        chunks = []
+        chunks = [
+            (self._block_meshes(trk_block, block_i, polygon_texture, shading_colors), position)
+            for block_i, (position, trk_block) in enumerate(zip(positions, data['blocks']))
+        ]
         props = []
         prop_models = {}
+        for model_id, object_ref, block_i, header, xobj in self._extra_objects(data):
+            made = self._extra_object_prop(model_id, object_ref, block_i, header, xobj, polygon_texture, shading_colors)
+            if made:
+                prop_models[model_id], prop = made
+                props.append(prop)
 
-        def add_extra_objects(chunk, model_prefix, chunk_index):
-            for i, (header, xobj) in enumerate(zip(chunk['object_headers'], chunk['objects'])):
-                model_id = f'{model_prefix}{i}'
-                model = Mesh()
-                _add_quads(
-                    model,
-                    xobj['polygons'],
-                    [_scaled(_point(v), scale) for v in xobj['vertices']],
-                    polygon_texture,
-                    shading_colors(xobj['vertex_shading']),
-                    **NFS4_QUAD_SIDES,
-                )
-                prop = nfs4_extra_object_prop(model_id, header, xobj, chunk_index, scale)
-                if prop and model.polygons:
-                    prop_models[model_id] = model
-                    props.append(prop)
-
-        for block_i, (position, trk_block) in enumerate(zip(positions, data['blocks'])):
-            vertices = [_scaled(_point(v), scale) for v in trk_block['vertices']]
-            colors = shading_colors(trk_block['vertex_shading'])
-            lods = [[trk_block[name] for name in lod_chunks] for lod_chunks in NFS4_LOD_POLYGON_CHUNKS]
-            meshes = self._terrain_meshes(
-                f'block_{block_i}', lods, vertices, polygon_texture, colors=colors, **NFS4_QUAD_SIDES
-            )
-            # the block objects, drawn at every level of detail
-            objects = Mesh()
-            objects.name = f'block_{block_i}_objects'
-            for name in NFS4_OBJECT_POLYGON_CHUNKS:
-                _add_quads(objects, trk_block[name], vertices, polygon_texture, colors, **NFS4_QUAD_SIDES)
-            if objects.polygons:
-                meshes += objects.sub_meshes()
-            chunks.append((meshes, position))
-            for chunk_i in range(4):
-                add_extra_objects(trk_block[f'extra_objects_{chunk_i}'], f'xobj_{block_i}_{chunk_i}_', block_i)
-        # objects not attached to any block
-        for chunk_i in range(2):
-            add_extra_objects(data[f'global_objects_{chunk_i}'], f'xobj_global_{chunk_i}_', None)
-
-        exported = self._export_track(path, map_scene, chunks, props, prop_models, texture_archive)
+        glows = nfs4_track_glows(id)
+        exported = self._export_track(
+            path,
+            map_scene,
+            chunks,
+            props,
+            prop_models,
+            texture_archive,
+            extra_dummies=lambda i, pivot: _nfs4_light_dummies(data, i, pivot, glows),
+        )
+        exported += _nfs4_write_glow_texture(path, id)
         # the virtual road (road centre line points with road orientation vectors and wall distances, the data of
         # NFS3 COL "collision_data"), as parsed (game axes, Y up), positions and distances in meters as the map
         vroad = deepcopy(data['vroad'])
@@ -2229,22 +3005,164 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
         exported.append(collision_file)
         return exported
 
+    # change it when the chunk files change for the same data, so that the GUI's files are written again
+    CHUNK_EXPORT_VERSION = 2
+
+    def chunk_fingerprints(self, data: dict, id, texture_names, ambient, glows=()) -> List[str]:
+        """Per block: a hash of the data its chunk file and its props' models are made of: its header and body, the
+        global extra objects nearest to it, the glows of its light sources, the texture names and the ambient light
+        of the track"""
+        from resources.eac.maps.nfs4_spatial import nfs4_object_chunk
+
+        common = fingerprint(self.CHUNK_EXPORT_VERSION, NFS4_TRACK_SCALE, list(ambient), texture_names)
+        global_objects = [[] for _ in data['blocks']]
+        for _, object_ref, block_i, header, xobj in self._extra_objects(data):
+            if block_i is None:
+                global_objects[nfs4_object_chunk(data, None, header, xobj)].append([object_ref, header, xobj])
+        light_glows = [
+            [glows[light['glow']] for light in trk_block['lightsrc'] if light['glow'] < len(glows)]
+            for trk_block in data['blocks']
+        ]
+        return [
+            fingerprint(common, header, trk_block, global_objects[i], light_glows[i])
+            for i, (header, trk_block) in enumerate(zip(data['blocks_headers'], data['blocks']))
+        ]
+
+    def serialize_chunks(self, data: dict, path: str, id=None, block=None, chunks: List[int] = ()) -> Dict:
+        """The GUI track editor's export (serializers/common/chunk_export.py): per block "terrain_chunk_<i>.obj" (every
+        level of detail, the block objects) with its props as dummies of its "_extra.json" (`object_ref`: the spatial
+        edit handle of the object) and its light sources (`nfs4_light_dummy`), and their models in
+        "props/<model>_<hash of its data>", written for the requested blocks when out of date;
+        `files`: "ai_line.json" / "ai_line_reverse.json" (`nfs4_ai_line_json` of spdFA.bin / spdRA.bin), written on
+        every call, and "glw0.png" (`_nfs4_write_glow_texture`). Returns {'chunk_count', 'chunks': {i: {'fingerprint',
+        'files', 'position'}}, 'files'}, positions in export axes"""
+        from resources.eac.maps.nfs4_spatial import nfs4_object_chunk
+
+        # the viewer's settings (the class's are shared): OBJ only, every level of detail, props as dummies
+        self.settings = config.conversion_config(
+            {
+                'geometry__save_obj': True,
+                'geometry__save_blend': False,
+                'geometry__export_to_gg_web_engine': False,
+                'maps__save_as_chunked': True,
+                'maps__add_props_to_obj': False,
+                'maps__save_all_lods': True,
+            }
+        )
+        scale = NFS4_TRACK_SCALE
+        polygon_texture, shading_colors, texture_names, ambient = self._track_texturing(id)
+        glows = nfs4_track_glows(id)
+        positions = [_scaled(_point(h['position']), scale) for h in data['blocks_headers']]
+
+        def write_chunks(indices: List[int]) -> Dict[int, List[str]]:
+            wanted = set(indices)
+            props_by_chunk = {i: [] for i in indices}
+            for model_id, object_ref, block_i, header, xobj in self._extra_objects(data):
+                chunk_i = nfs4_object_chunk(data, block_i, header, xobj)
+                if chunk_i in wanted:
+                    # a changed model gets a folder of its own: the viewer keeps the models it loaded by folder
+                    model_id = f'{model_id}_{fingerprint(header, xobj)[:8]}'
+                    made = self._extra_object_prop(
+                        model_id, object_ref, block_i, header, xobj, polygon_texture, shading_colors
+                    )
+                    if made:
+                        props_by_chunk[chunk_i].append((model_id, *made))
+            written = {}
+            for i in indices:
+                pivot = positions[i]
+                chunk_pos = _to_export_axes(pivot)
+                meshes = self._block_meshes(data['blocks'][i], i, polygon_texture, shading_colors)
+                for mesh in meshes:
+                    mesh.change_axes(new_z='y', new_y='z', pivot=True)
+                    mesh.pivot_offset = tuple(mesh.pivot_offset[k] + chunk_pos[k] for k in range(3))
+                dummies = [
+                    _nfs4_prop_dummy(f'prop_{k}', model_id, prop, pivot)
+                    for k, (model_id, _, prop) in enumerate(props_by_chunk[i])
+                ] + _nfs4_light_dummies(data, i, pivot, glows)
+                scene = terrain_chunk_scene(f'terrain_chunk_{i}', _with_white_vertex_colors(meshes), dummies=dummies)
+                files = export_scenes([scene], path, self.settings)
+                files += self._export_prop_models(path, {model_id: model for model_id, model, _ in props_by_chunk[i]})
+                written[i] = files
+            return written
+
+        states = export_chunks(
+            path, self.chunk_fingerprints(data, id, texture_names, ambient, glows), chunks, write_chunks
+        )
+        os.makedirs(path, exist_ok=True)
+        files = []
+        for name, linked in (('ai_line', NFS4_TRACK_SPEEDS), ('ai_line_reverse', NFS4_TRACK_SPEEDS_REVERSE)):
+            files.append(path_join(path, f'{name}.json'))
+            with open(files[-1], 'w') as f:
+                json.dump(nfs4_ai_line_json(data, _nfs4_sibling_data(id, linked)), f)
+        files += _nfs4_write_glow_texture(path, id)
+        return {
+            'chunk_count': len(data['blocks']),
+            'chunks': {i: {**state, 'position': _to_export_axes(positions[i])} for i, state in states.items()},
+            'files': files,
+        }
+
+
+def _nfs4_prop_dummy(name: str, model_id: str, prop: TrackProp, pivot: tuple) -> dict:
+    """The dummy of an NFS4 prop in a chunk at `pivot` (as `EacTrackSerializer._export_track` writes them): position
+    relative to the chunk, export axes; an animated prop's keyframes in the same coordinates"""
+    position, orientation = prop.keyframes[0]
+    properties = {'is_prop': True, 'type': 'model', 'model_ref_id': model_id, **prop.properties}
+    if prop.is_animated:
+        properties['animation'] = json.dumps(
+            {
+                'delay': prop.delay,
+                'frame_duration': max(prop.delay, 1) / ANIMATION_DELAY_UNITS_PER_SECOND,
+                'frames': [
+                    {
+                        'position': _to_export_axes([p[k] - pivot[k] for k in range(3)]),
+                        'quaternion': _quaternion_to_export_axes(q),
+                    }
+                    for p, q in prop.keyframes
+                ],
+            }
+        )
+    return {
+        'name': name,
+        'position': _to_export_axes([position[k] - pivot[k] for k in range(3)]),
+        'quaternion': _quaternion_to_export_axes(orientation),
+        'properties': properties,
+    }
+
+
+def nfs4_ai_line_json(data: dict, speeds: Optional[dict]) -> dict:
+    """The AI line of spdFA.bin or spdRA.bin (`Nfs4SpeedFile`) over the slices of the track `data` (game axes, metres):
+    a point per slice (`nfs4_ai_line_point`), its target speed (m/s) and lane; no points without the speed file"""
+    from resources.eac.maps.nfs4_spatial import nfs4_ai_line_point, nfs4_is_closed
+
+    if not speeds:
+        return {'closed': False, 'points': [], 'speeds': [], 'lanes': []}
+    count = min(len(speeds['line_offsets']), len(data['vroad']))
+    points = [nfs4_ai_line_point(data['vroad'][s], speeds['line_offsets'][s]) for s in range(count)]
+    return {
+        'closed': nfs4_is_closed(data),
+        'points': [{c: p[c] * NFS4_TRACK_SCALE for c in 'xyz'} for p in points],
+        'speeds': [speeds['speeds'][s // 2] if s // 2 < len(speeds['speeds']) else None for s in range(count)],
+        'lanes': [speeds['lanes'][s]['lane'] if s < len(speeds['lanes']) else None for s in range(count)],
+    }
+
+
+def _nfs4_sibling_data(id, linked: LinkedFile) -> Optional[dict]:
+    """The parsed linked file of the NFS4 track file `id`, None when it is missing or unreadable (its error is
+    printed)"""
+    if not id or not linked.path(id):
+        return None
+    try:
+        (_, _, sibling_data), _ = _require_linked(id, linked)
+        return sibling_data
+    except Exception:
+        traceback.print_exc()
+        return None
+
 
 def _nfs4_collision_siblings(id) -> Tuple[Optional[dict], Optional[dict]]:
     """The parsed heights.sim and spdFA.bin next to the NFS4 track file `id` (`NFS4_TRACK_HEIGHTS`,
     `NFS4_TRACK_SPEEDS`), None for one missing or unreadable (its error is printed)"""
-
-    def sibling(linked):
-        if not id or not linked.path(id):
-            return None
-        try:
-            (_, _, sibling_data), _ = _require_linked(id, linked)
-            return sibling_data
-        except Exception:
-            traceback.print_exc()
-            return None
-
-    return sibling(NFS4_TRACK_HEIGHTS), sibling(NFS4_TRACK_SPEEDS)
+    return _nfs4_sibling_data(id, NFS4_TRACK_HEIGHTS), _nfs4_sibling_data(id, NFS4_TRACK_SPEEDS)
 
 
 def nfs4_extra_object_prop(

@@ -1,6 +1,6 @@
 ---
 name: nfs3-nfs4-formats
-description: "Use when working on NFS3 Hot Pursuit / NFS4 High Stakes files: skies (`.HRZ`, `Tr.ini`, `sky.qfs`), FCE3 / FCE4 car models (mesh names, chrome, windows, damage morph targets), FCE3 / FCE4 props (the cones' levels of detail, `.art` texture pages) and FCE vertex / triangle / normal editing, `carp.txt` car physics, `fedata.<lang>` showroom data, NFS3 track data (`SIMHTS.DAT`, `SPEEDSF.BIN`, FRD vertex shading, `track_route.json`), NFS4 `Tr.frd` tracks (scale 1.3, shortcuts, `heights.sim`, `spdFA.bin`). Readers in nfs3.exe / nfs4.exe, GUI editors, the names nfs-web reads."
+description: "Use when working on NFS3 Hot Pursuit / NFS4 High Stakes files: skies (`.HRZ`, `Tr.ini`, `sky.qfs`), FCE3 / FCE4 car models (mesh names, chrome, windows, damage morph targets), FCE3 / FCE4 props (the cones' levels of detail, `.art` texture pages) and FCE vertex / triangle / normal editing, `carp.txt` car physics, `fedata.<lang>` showroom data, NFS3 track data (`SIMHTS.DAT`, `SPEEDSF.BIN`, FRD vertex shading, `track_route.json`), NFS4 `Tr.frd` tracks (scale 1.3, shortcuts, `heights.sim`, `spdFA.bin` / `spdRA.bin`, light sources and their glows, sound sources and the track sound banks `tram<nn>.bnk`, the road records after vertex moves). Readers in nfs3.exe / nfs4.exe, GUI editors, the names nfs-web reads."
 ---
 
 # NFS3 Hot Pursuit / NFS4 High Stakes: skies, cars, tracks
@@ -247,8 +247,7 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   never changed: alpha included), each channel tinted at load by the day
   `3TR<nn>.HRZ` ambient light (0x419750 -> 0x419660: c * p / 100; 100 in every day HRZ). `FrdMapSerializer` gives
   the terrain (every exported level), POLYOBJ and XOBJ meshes these colours (`track_shading_colors`,
-  `nfs3_ambient_percent`; RGB / 255, the alpha left out): OBJ `v` colours, GLB COLOR_0 float VEC3. The COL props have
-  none (white when baked into the chunks: every mesh of a GLB has COLOR_0). Prop models of the same geometry are one
+  `nfs3_ambient_percent`; RGB / 255, the alpha left out): OBJ `v` colours, GLB COLOR_0 float VEC3. Prop models of the same geometry are one
   model only with the same colours too (`_deduplicate_models`). The GUI track viewer draws them (`terrainVertexShading`
   of the adapter: texel x pow(colour, 2.2), as nfs-web).
 - Texture corners (`texture_blocks` `corners`: UV k on the k-th drawn vertex, quad drawing 0x433bb0): nfs3.exe draws
@@ -263,19 +262,79 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   swapped), so a quad is written the other way round than drawn (`mirrored`; NFS4's stored order is that already):
   the side the game draws is the front (counter-clockwise) of the exported face, the ground faces up
   (`test_frd_ground_should_face_up_as_the_games_draw_it`), and a two-sided polygon has a back face on vertices of its
-  own. The COL props keep their stored order (their drawing is not traced).
+  own.
 - `FrdMapSerializer` writes `track_route.json` (`nfs3_track_route`, game axes, Y up): `chunks` the block positions
-  (chunk pivots), `points` the slice centres with headings, `roads` one straight line per shortcut (middle pair of
-  its run); the block positions without a fitting COL (golden corpus `TR00.COL` is NFS2's: NFS3's is
+  (chunk pivots), `points` the slice centres with headings (and the slice's `right`, `left_border`, `right_border`,
+  `lanes`, `left_lane_width`, `right_lane_width`: the GUI's area), `roads` one straight line per shortcut (middle pair
+  of its run); the block positions without a fitting COL (golden corpus `TR00.COL` is NFS2's: NFS3's is
   `test/samples/NFS3_TR00.COL`). `NFS3_TRACK_ADAPTER.loadLayout` reads it. The map's `road_path` curve stays the
   block positions.
+- `FrdMapSerializer` writes `track_ai.json` (`nfs3_track_ai`, `format_version` 1, game axes) from the COL slices and
+  `SPEEDSF.BIN` (the linked file `NFS3_TRACK_SPEEDS`): `lanes` the middles of the slices' road lanes (lane t of
+  7 - left lanes .. right lanes + 6, a line per run of slices having it), `line` the lane SPEEDSF.BIN gives the AI on
+  each slice (the byte nfs3.exe reads: `Nfs3SpeedsFile`), `speeds` the target speed per slice; lane offsets as
+  nfs3.exe's AiLanes_TargetOffset 0x40daf0 places a car of no width (`nfs3_lane_offset`: (t - 6.5) x the side's lane
+  width, an edge lane at the side's last lane's outer edge, within the borders; nfs-web `ai_lanes.c`). Lane 7 and
+  64 m/s without the file; no slices for a COL not of the track.
+- GUI editing (the track viewer, skill `track-viewer-and-3d-export`; `NFS3_TRACK_ADAPTER` in `nfs3-track.ts`,
+  `Nfs3TrackMapEntity` of nfs-three-lib): chunked (`FrdMapSerializer.serialize_chunks`: a block per chunk, every level
+  of detail, its extra objects as dummies with their models in `props/xobj_<chunk>_<index>_<data hash>/` and its light
+  sources as dummies, the fingerprint of a block its data, polygons, props, the texture table, QFS names and ambient
+  light; the whole-track `files` `track_route.json`, `collision.json`, `track_ai.json`, `texture_animations.json`,
+  `glw0.png`). Spatial kinds of `FrdMap` (`resources/eac/maps/nfs3_spatial.py`, export space [x, z, y], chunk = block,
+  slice s in block s >> 3): `prop` the extra objects (a static one's `pt_ref` with its block reference
+  `xobj[cross_no]` and its POLYOBJ reference, turned around the vertical axis by turning its vertices and `facing` -=
+  yaw x 256 / 2π; an animated one's keyframes shifted; dummy property `xobj` "<chunk>/<index>"), `terrain_vertex` (the
+  POLYOBJ vertices and the terrain vertices up to `num_vertices_high`, each handle with `lods`: the levels whose
+  polygons use it, vertices from `num_vertices_obj` to `num_vertices_high` / `_med` / `_low` for LOD 0 / 1 / 2; the
+  viewer shows the handles of the level of "Scene"; the vertices at the same place in the block and the blocks next to
+  it moved along), `road_point` (the COL slices, `Nfs3ColSpatialEditable`; a move recomputes forward, right (normal x
+  forward) and normal (forward x right) of the slice and the one before it), `ai_line` (SPEEDSF.BIN,
+  `Nfs3SpeedsSpatialEditable`, which the FRD hands its id as `track_id`: a point per slice in the middle of its lane,
+  `nfs3_lane_offset` against the edges; a move stores the lane nearest to it in the byte nfs3.exe reads,
+  `nfs3_lane_place`), `col_prop` (the COL's props_7 records, a move shifts all keyframes), `light` / `sound` (the
+  blocks' `lightsrc` / `soundsrc`, icons). The kinds of another file name it with `spatial_edit_resource`; saving writes
+  the FRD, the COL and SPEEDSF.BIN. The area is a slice: `Nfs3TrackAreaComponent` (`nfs3-track-area/`) edits the COL
+  slice (position, borders, walls, lanes, lane widths, open lanes, vectors) and the AI lane / speed of SPEEDSF.BIN
+  through `retrieve_value`, the block's light sources (a select of the 16 types with their colour, size and blinking:
+  `FrdMap` schema `light_types` from `NFS3_TRACK_LIGHT_TYPES`) and sound sources (a select of the sounds of the bank,
+  `NFS3_TRACK_SOUNDS`, exported with `serializeResourceSilent` to `<slot hex>.wav` + `.meta.json` for the lengths, a
+  play button; the mode), the FRD slice record and block fields; the viewport draws the block between the borders,
+  the slice and posts at the lane edges and borders; the overlays "AI lanes" and "AI line" of `track_ai.json`.
+- COL props: every NFS3 COL's props_7 record i (all animated) is a copy of the FRD global extra object i (the last
+  chunk of `extraobject_blocks`): its model (`prop_descr_idx` -> `Nfs3PropDescriptionExtraDataRecord`: float vertices
+  + shading, polygons of a textures_map index and 4 vertex bytes, the same QFS images), keyframes and delay; TR02 has
+  two models no record uses. nfs3.exe loads extrablocks 7 and 8 (0x41dcc0) and never reads 8; with 7 present it draws
+  the FRD global chunk (0x41cdc0) and plays the sounds of the two nearest animated records along their keyframes
+  (0x410e30, sounds by object of the per-track table 0x552744). `FrdMapSerializer` exports the FRD objects only.
+- Light sources (`FrdLightSource`): `type` & 15 picks the table at nfs3.exe 0x55e3dc (12 bytes: colour 0xAARRGGBB,
+  u16 blinking, u8 bit, u8 phase, float size; `NFS3_TRACK_LIGHT_TYPES`). Every block drawn draws its lights day and
+  night unless the effects detail is off (0x41c9f0 -> 0x491190): a sprite of `SFX.FSH` `glw0` (`NFS3_TRACK_GLOW`,
+  exported as `glw0.png`), additive, a fixed size on the screen (half diagonal 0.025 x size of the focal length,
+  turned (x / z + 1) / 4 turns), colour x (256 - z) / 256 from 1 to 256 m, lit while bit `bit` of sim tick + phase is
+  0 (64 ticks per second). A car within 16 m of the lights of the slices around it adds their colour to its ambient
+  light (0x4b9550). The export writes them as chunk dummies (`nfs3_light_dummy`: `color`, `alpha`, `size`,
+  `blink_bit`, `blink_phase`), `Nfs3TrackPropsController` draws them (`nfs3LightGlow`).
+- Sound sources (`FrdSoundSource`): `sound` a slot of bank slot 3, `GameData/Audio/SFX/TR3D<nn>.BNK` (0x413bc0:
+  `TRAM<nn>` without 3D sound, `TRAMB<nn>` from track 9, suffix `N` / `W` / `NW` at night / in the rain / both; the
+  night banks lack some day slots, TR00's 6 / 7 and TR08's 12 are in none of their banks); `mode` 1 random moments
+  (voice 0x13, about once every 64 frames), else continuous (voice 0x12, one at a time). Each frame 0x41bb50 plays the
+  FIRST sound source of each block visible from the car's block (0x41d210; TR04 has a block with two) at the volume
+  min(127, 262144 / d²). `NFS3_TRACK_SOUNDS` is a block linked file of `FrdMap` (the GUI's area panel reads it).
+- Animated textures: a polygon with `flags` 0x04 (only block objects and extra objects in the NFS3 tracks) shows the
+  `texture_blocks` item `tex_flags` + (sim tick / ticks per frame) % frames (0x41b300, 0x41b640). The painter gives it
+  its own material `<first frame>@<frames>x<ticks>` (one image animates at several rates: TR05, TR08), its `map_Kd`
+  the first frame (`material_texture`), and `texture_animations.json` maps the material to `{fps: 64 / ticks,
+  frames}`; `Nfs3TrackMapEntity` loads it from the export by default (`TrackMapEntity` loads `<texture>.png` of a
+  `<texture>@...` material).
 - `FrdMapSerializer` also writes `collision.json` (`nfs3_collision_json`, `format_version` 1, meters, game axes): per
   block what nfs3.exe's road physics reads (polygon search 0x41e990, road frame 0x420230, walls 0x4304b0, objects
   0x430da0): `first_slice`, `vertices`, `polygons` (chunk 4, stored corner order), `surfaces`, `vectors`,
   `road_vectors`, `rows` (the slices' polygon rows and their `alt_slice`s), `objects` (xobj references: position,
   radius as the game takes it, state index, type). Written for other physics engines (nfs-web): keep the keys, bump the version on a change.
 - Named by what nfs3.exe does with them: `FrdPolygonRecord.animation` (frames and ticks per frame of a polygon with
-  `flags` 0x04), `ExtraObjectBlock.facing` (a knocked object's turn, signed 1/256 turns), the COL slice's `open_lanes`.
+  `flags` 0x04), `ExtraObjectBlock.facing` (the yaw a knocked object is laid down by, signed 1/256 turns), the COL
+  slice's `open_lanes`, the light and sound sources.
   `FrdPolygonRecord` `flags` (0x20 / 0x40 not known) and `tex_flags` (its lane chunk values) stay unknown fields.
 
 ## NFS4 tracks (`Data/Tracks/<track>/`, nfs4.exe)
@@ -324,3 +383,52 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   none in the NFS4-only tracks and Hometown). GUI (`NFS4_TRACK_ADAPTER`, `nfs4-track.ts`): the road spline is the
   vroad slice centres (headed by `forward`; chunks stay at the block positions, near the middle of their slices), the
   other roads one straight line per linked run, from its middle slice to its link (mirrored runs once).
+- `heights.sim` is authored, no function of the geometry (7.69 = 10 / 1.3 on most slices, other values where covered,
+  not the roof height there); nfs4.exe only reads it (0x439c10, newton 0x4f5fd0).
+- Light sources (`lightsrc`, `Nfs4LightSource`): a 16.16 position and `glow` (u16 at +0xc; the u16 at +0xe, `unk`,
+  is not read): glow n of `[track glows]` of the race's ini (`Tr_ReadIni` -> 0x4e1a40, `glow<n>=[a,r,g,b], blinks,
+  shift, phase, size, (on, off), T<stage>` over the defaults 0x5bcaf8; `parse_nfs4_track_glows`). 0x4e1db0 lights it
+  (above 31: off): blinking (bit `shift` of tick + phase), on / off seconds x 64 ticks, start light stage T1..T4 (lit in
+  0x5aebf0 stage n - 1: 3, 2, 1 the last seconds before the start, 0 from it). nfs4.exe draws each visible block's
+  glows day and night (0x436980 from Render_TrackBlocks, 0x4e1f10: `glw0` of `Data/GameArt/SFX.FSH`, additive,
+  constant screen size 0.025 x size x focal length, faded by (256 - z) / 256) and at night adds the lit colours near a
+  car to its ambient (CarDraw_TrackLightsNear 0x50c200). Export: dummies `type` "light" (`nfs4_light_dummy`, the keys
+  of NFS3's light dummies plus `on_ticks`, `off_ticks`, `start_stage`) and `glw0.png` (linked file `NFS4_TRACK_GLOW`);
+  `Nfs4TrackMapEntity` draws them with nfs-three-lib's `spawnTrackLightGlows` (`track-light-glows.ts`).
+- Sound sources (`soundsrc`, `Nfs4SoundSource`): `sound` (u16 at +0xc) is a patch of the track sound bank
+  `Data/Audio/SFX/tram<nn>.bnk` (+ `N` at night, `W` weather, `NW`; nn of the track index, table 0x5aed20,
+  `NFS4_TRACK_SOUND_BANKS`; bank slot 3, 0x42b920), `mode` (u16 at +0xe) 1 = played at random moments (channel 0x13),
+  else looped (0x12, one at a time) (0x437d00). Only the first source of a block is played (0x435180, the listener
+  block's neighbour list); volume min(127, 262144 / d²). The banks of a track's conditions hold different patches: a
+  source of a patch the loaded bank lacks is silent. Linked file `NFS4_TRACK_SOUNDS` (the variants offered).
+- GUI editing (`NFS4_TRACK_ADAPTER` with `chunkExport`, `Nfs4TrackMapEntity` of nfs-three-lib; skill
+  `track-viewer-and-3d-export`): `Nfs4FrdMapSerializer.serialize_chunks` writes a chunk per block (every level of
+  detail, the block objects; its extra objects as dummies with `object_ref` = their handle id, their models in
+  `props/<model>_<hash of its data>`: a changed model is a new folder; its light dummies), and on every call
+  `ai_line.json` / `ai_line_reverse.json` (`nfs4_ai_line_json` of the linked `spdFA.bin` / `spdRA.bin`, metres) and
+  `glw0.png`; a block's fingerprint covers its header, body, the global objects nearest to it, its lights' glows (the
+  loaded ini: unsaved edits count), the ini's ambient light and the texture names. `Nfs4TrackMapEntity`
+  (`Nfs4TrackPropsController`) turns billboards (dummy `billboard`) to the camera they are drawn for, about the
+  vertical axis (`nfs4BillboardTurn`: 0x436a20 turns the quad, in its object's xy plane, by atan2(dx, dz) of camera ->
+  object, rows v' = v R) and draws the glows (`startStage$`: the start lights, default 0 = the race). Spatial edits (`resources/eac/maps/nfs4_spatial.py`,
+  export space [x, z, y] x 1.3): `prop` (extra objects: a move moves `pt` and a knockable's `xobj` reference, a physics
+  object's `special_data.location`, an animated one's keyframes, a static one's (type 1) vertices; a turn turns the
+  vertices, a physics object's `transform`, not a billboard), `terrain_vertex` (the first `num_vertices_high` of a
+  block, the same corner of the neighbouring blocks along; `nfs4_road_records` makes the road data again as the tracks
+  have it: `bounds_min` / `bounds_max` = the box of the vertices of the polygons with a record (all 29 tracks), a
+  record's cells those of its corners (trunc((p - min) x 255.0 / (max - min)), x87 as 0x439fe0; for every record when
+  the box changed), its normal -(c1 - c0) x (c3 - c0) signed as the stored one and its forward c3 -> c0 in that plane
+  (85-95 % of the stored ones, the rest other corners' normals); the header `bounds` rectangle (block visibility,
+  0x435280) grows to hold a moved vertex), `road_point` (a slice; the
+  forward vector of it and of the slice before points at the next slice, normal and right made square to it, their
+  63 / 64 lengths kept, right = normal x forward as in the files), `light` / `sound` (icons), `ai_line` /
+  `ai_line_reverse` (on `Nfs4SpeedFile` of `spdFA.bin` / `spdRA.bin` through `spatial_edit_resource`, the track
+  handing its id over as `track_id`: a point per slice, ref_point + right x `line_offsets`, spdRA's slices in the
+  file's order (0x41c590 reads both alike); a move keeps the part along the stored right vector). The area is a slice
+  (`pointsPerChunk` 8), `Nfs4TrackAreaComponent` (`nfs4-track-area/`) edits it, its ceiling of `heights.sim` (linked
+  file) and its block header; a selected light or sound source gets `Nfs4TrackSourceComponent` (`nfs4-track-source/`,
+  the adapter's `handleComponent`): the glow select and the glow's settings, written into the ini's `[track glows]`
+  line (`setNfs4Glow`, `nfs4-linked.ts`), the bank's sounds with a play button (the bank's WAV export), the mode. A
+  prop's panel leaves its `type` out (it picks the layout of `anim_data` / `special_data`). Overlays: the AI lines,
+  the lanes' centres, the walls (`nfs4Overlays`). Tests: `test/resources/eac/test_nfs4_track_edit.py` (the GT1.FRD
+  sample with a made `spdFA.bin`, `spdRA.bin` and `Tr.ini`).

@@ -163,17 +163,8 @@ class FileAPI:
         else:
             return {'success': False, 'message': 'No file is currently open'}
 
-    def save_file(self, path: str) -> Dict:
-        """
-        Save changes to a file.
-
-        Args:
-            path: Path to the file
-
-        Returns:
-            {'data': the file data read back, 'size': bytes written}
-        """
-        bts = self.current_file_block.pack(self.current_file_data)
+    @staticmethod
+    def _write_file(path: str, bts: bytes):
         # unloaded parts of the old tree must not read the file being overwritten
         close_file_source(path)
         with open(path, 'wb') as file:
@@ -185,6 +176,26 @@ class FileAPI:
         if written != len(bts):
             raise IOError(f'{path} holds {written} bytes after saving {len(bts)}')
         logging.getLogger(__name__).info('Saved %s (%d bytes)', path, len(bts))
+
+    def save_file(self, path: str) -> Dict:
+        """
+        Save changes to a file, and to the other files changed with it (a track editor changes its linked files).
+
+        Args:
+            path: Path to the file
+
+        Returns:
+            {'data': the file data read back, 'size': bytes written}
+        """
+        # the other files with changes first (a track editor changes its linked files: the props of a COL file), each
+        # from its tree in the file cache, which holds them (pinned while they have changes)
+        for name in sorted(ChangesService.unsaved_files() - {path_to_name(path)}):
+            other_path = id_to_path(name)
+            (_, block, data) = require_file(other_path)
+            self._write_file(other_path, block.pack(data))
+            clear_file_cache(other_path)
+        bts = self.current_file_block.pack(self.current_file_data)
+        self._write_file(path, bts)
         ChangesService.on_file_saved()
         clear_file_cache(path)
         (name, block, data) = require_file(path)
