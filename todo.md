@@ -198,7 +198,7 @@ How to work on an item:
     and the model editor's "Fields" in `CompactFieldsComponent`
   - [ ] TNFS PlayStation: `Z<track>.TRI` — `./test.sh tnfs_psx track`
   - [ ] Over Drivin' Skyline Memorial: `Z<track>.TRI` — `./test.sh skyline track`
-  - [ ] NFS2: `GAMEDATA/TRACKS/PC/*.TRK` — `./test.sh nfs2 track`. The TNFS editor's layout and area: chunked export per
+  - [x] NFS2: `GAMEDATA/TRACKS/PC/*.TRK` — `./test.sh nfs2 track`. The TNFS editor's layout and area: chunked export per
     block (`serialize_chunks`, fingerprints, `track_route.json` of the COL's slices), edit modes Props (TRK props moved
     and turned, a special prop's track object along), Terrain (own vertices, the previous block's copy along), Road
     (the COL's slices, vectors recomputed), Track props (the COL's props, moved and turned), Sounds (sound_sources,
@@ -207,7 +207,7 @@ How to work on an item:
     lanes left / right and the AI racers' lane (naming its file and races); saving writes the COL and AI files too.
     The sky of `TR<nn>.HRZ` as the software renderer draws it. `Nfs2TrackMapEntity` in nfs-three-lib
   - [ ] NFS2 SE: `GAMEDATA/TRACKS/SE/*.TRK` — `./test.sh nfs2se track`. As NFS2 (the same `TrkMap`, COL and AI files)
-  - [ ] NFS3: `GameData/Tracks/TRK<nnn>/TR<nn>.FRD` — `./test.sh nfs3 track`. Chunked export (a block per chunk,
+  - [x] NFS3: `GameData/Tracks/TRK<nnn>/TR<nn>.FRD` — `./test.sh nfs3 track`. Chunked export (a block per chunk,
     `FrdMapSerializer.serialize_chunks`, `track_route.json` / `collision.json` / `track_ai.json` /
     `texture_animations.json` / `glw0.png` as the whole-track files, light sources as chunk dummies). Edit modes Props
     (extra objects: move, a static one turned around the vertical axis with its `facing`, with its block's
@@ -219,7 +219,7 @@ How to work on an item:
     sounds of `TR3D<nn>.BNK`, played); the FRD slice record, the block), the block drawn between the borders, overlays
     "AI lanes" and "AI line" (nfs3.exe's lane offsets). `Nfs3TrackMapEntity` in nfs-three-lib draws the light glows
     and the animated textures as nfs3.exe
-  - [ ] NFS4: `Data/Tracks/<track>/Tr.frd` — `./test.sh nfs4 track`. The TNFS editor's layout on a chunked export
+  - [x] NFS4: `Data/Tracks/<track>/Tr.frd` — `./test.sh nfs4 track`. The TNFS editor's layout on a chunked export
     (`Nfs4FrdMapSerializer.serialize_chunks`: a chunk per block, written again only where a block changed) drawn by
     `Nfs4TrackMapEntity` (nfs-three-lib: vertex shading, alpha test, billboards facing the camera, the light sources'
     glows). Edit modes: Props (extra objects: knockable signs, billboards, physics props, animated and static objects;
