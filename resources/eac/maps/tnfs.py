@@ -14,11 +14,13 @@ from library.read_blocks import (
     FixedPointBlock,
     SubByteCompoundBlock,
     CountOf,
+    SizeOf,
 )
-from library.read_blocks.misc.value_validators import Eq
+from library.read_blocks.misc.value_validators import Eq, Or
 from library.spatial_edit import SpatialEditable, stored_value
 from resources.eac.fields.misc import Point3D
 from resources.eac.fields.numbers import Nfs1Angle14, Nfs1Angle8, Nfs1TimeField
+from resources.eac.psx import PsxCrcFooterMixin, crc_footer_field
 
 
 class RoadSplinePoint(DeclarativeCompoundBlock):
@@ -197,22 +199,29 @@ class ModelPropDescrData(DeclarativeCompoundBlock):
     block_description = 'Map prop settings if it is a 3D model'
 
     class Fields(DeclarativeCompoundBlock.Fields):
-        resource_id = (IntegerBlock(length=1), {'description': 'An index of prop in the track FAM file'})
-        resource_id_2 = (
-            IntegerBlock(length=1, programmatic_value=lambda ctx: ctx.data('resource_id')),
+        resource_id = (
+            IntegerBlock(length=1),
             {
-                'description': 'Seems to always be equal to `resource_id`, except for one prop on map CL1, '
-                'which is not used on map'
+                'description': 'An index of prop in the track FAM file; in the PlayStation games the item of '
+                '`Z<track>_POR.FAM` (and of `Z<track>_PSH.FAM`, its textures: SLUS_002.04 0x8004f040)'
+            },
+        )
+        resource_id_2 = (
+            IntegerBlock(length=1),
+            {
+                'description': 'Equals `resource_id` in most descriptions; 0 in unused ones of CL1, 128 / 132 in '
+                "some of AL2, AL3 and CY3 (used on the PlayStation games' AL3 and CY3). The "
+                'PlayStation games draw the model of `resource_id` (gfx_track_draw_objects 0x80046618)',
+                'is_unknown': True,
             },
         )
         unk0 = (FixedPointBlock(length=4, fraction_bits=16, value_validator=Eq(1.5)), {'is_unknown': True})
         unk1 = (
-            FixedPointBlock(length=4, fraction_bits=16, programmatic_value=lambda _: 1.5),
+            FixedPointBlock(length=4, fraction_bits=16),
             {
                 'is_unknown': True,
-                'description': 'The purpose is unknown. Every single entry in TNFS files equals to 1.5 '
-                '(0x00_80_01_00) just like `unk0`, except for one prop on CL1, which has broken '
-                'texture palette and which is not used on the map anyways',
+                'description': 'The purpose is unknown. 1.5 (0x00_80_01_00) just like `unk0`, but 0 in unused '
+                'descriptions of CL1',
             },
         )
         unk2 = (FixedPointBlock(length=4, fraction_bits=16, value_validator=Eq(3)), {'is_unknown': True})
@@ -502,7 +511,9 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
                 'description': "The texture id of the track's fence (`fence.texture_id` + 32 of the terrain chunks "
                 'with a fence, or of most of them). The texture loader (Win95 SE `tnfs_render_load_track_textures` '
                 '0x44c36c, reading the low 16 bits) uses it on closed tracks only: it gives the ids '
-                '(value // 3) * 3 + 0, 1 and 2 the FAM bitmaps `ga00`, `ga10` and `ga20` instead of `%02d%c0`'
+                '(value // 3) * 3 + 0, 1 and 2 the FAM bitmaps `ga00`, `ga10` and `ga20` instead of `%02d%c0`. The '
+                'PlayStation games do not read it: their loader (SLUS_002.04 0x80044e5c) gives the PSH image `ga00` '
+                'to the 3 ids after those of the last track texture found and `ga01` to the 3 after them'
             },
         )
         lookup_table = (
@@ -538,8 +549,22 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
             IntegerBlock(length=4, is_signed=False, programmatic_value=CountOf('props')),
             {'description': 'Amount of props'},
         )
-        objs_hdr = (UTF8Block(length=4, value_validator=Eq('SJBO')), {'description': 'Header of the props section'})
-        unk1 = (IntegerBlock(length=4, value_validator=Eq(0x428C)), {'is_unknown': True})
+        objs_hdr = (
+            UTF8Block(length=4, value_validator=Or(['SJBO', 'OBJS'])),
+            {
+                'description': 'Header of the props section: "SJBO", "OBJS" in the PlayStation games\' ZAL3, ZTR5 and '
+                'ZTR6. No game checks it (PSX tnfs_track_InitRoad 0x80037058 reads the 12 header bytes for '
+                '`objs_size`)'
+            },
+        )
+        objs_size = (
+            IntegerBlock(length=4, programmatic_value=SizeOf('prop_descr', 'props', add=12)),
+            {
+                'description': 'Size of the props section with its 12 header bytes: 12 + 16 x (`num_prop_descr` + '
+                '`num_props`), 0x428C in every game file. The PlayStation games read the props section with it '
+                '(tnfs_track_InitRoad 0x80037058)'
+            },
+        )
         unk2 = (IntegerBlock(length=4, value_validator=Eq(0)), {'is_unknown': True})
         prop_descr = (
             ArrayBlock(child=PropDescr(), length='num_prop_descr'),
@@ -936,3 +961,36 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
                 )
             return changes
         raise ValueError(f'Unknown spatial edit kind {kind}')
+
+
+class TnfsPsxTriMap(PsxCrcFooterMixin, TriMap):
+    """The TRI of the PlayStation games (`Z<track>.TRI` of SLUS-00204 and of Over Drivin' Skyline Memorial,
+    SLPS-01024): the PC layout (`TriMap`) followed by the `CRCF` footer of the PSX files. Its textures, props and horizon
+    are in files of their own next to it (the console track viewer, `TnfsPsxTriMapSerializer`): `Z<track><A|B|C>.PSH`
+    (the times of day; `Z<track>R.PSH` before it in rally mode), `Z<track>_POR.FAM` (the prop models) and
+    `Z<track>_PSH.FAM` (their textures)"""
+
+    serializer = 'TnfsPsxTriMapSerializer'
+
+    @classmethod
+    def declared_fields(cls):
+        return [*TriMap.declared_fields(), ('crc_footer', *crc_footer_field())]
+
+    @property
+    def schema(self) -> Dict:
+        return {
+            **super().schema,
+            'block_description': 'Map TRI file of the PlayStation games, represents terrain mesh, road itself, props '
+            'locations etc. as the PC one, followed by a CRC footer',
+        }
+
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        # the textures are in the PSH of the time of day (and the rally one, when picked), the models' in the PSH of
+        # the same index of `Z<track>_PSH.FAM`
+        from serializers.maps import TnfsPsxTriMapSerializer
+
+        serializer = TnfsPsxTriMapSerializer()
+        names = serializer.texture_names(read_data, resource_id, kind, handle_ids)
+        if names is None:
+            return super(TriMap, self).spatial_textures(read_data, kind, handle_ids, resource_id)
+        return serializer.texture_refs(resource_id, names)

@@ -221,6 +221,18 @@ def _is_nfsu_bundle_of_geometry(buffer, length) -> bool:
     return bool(chunk_ids) and any(x not in (0x80134000, 0, 0x80034020) for x in chunk_ids)
 
 
+def _ends_with_crc_footer(buffer, length) -> bool:
+    """Whether the `length` bytes from the buffer position end with the `CRCF` footer of the PlayStation TNFS files"""
+    if length is None or length < 12:
+        return False
+    position = buffer.tell()
+    try:
+        buffer.seek(position + length - 12)
+        return buffer.read(4) == b'CRCF'
+    finally:
+        buffer.seek(position)
+
+
 def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=None):
     header_bytes = buffer.read(4)
     buffer.seek(-len(header_bytes), SEEK_CUR)
@@ -688,6 +700,11 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
 
             return EacCompressedBlock
         elif resource_id == 0x11:
+            if _ends_with_crc_footer(buffer, length):
+                # the PlayStation games' `Z<track>.TRI`
+                from resources.eac.maps import TnfsPsxTriMap
+
+                return TnfsPsxTriMap
             from resources.eac.maps import TriMap
 
             return TriMap

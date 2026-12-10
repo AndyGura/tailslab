@@ -220,6 +220,8 @@ EXPORT_RESOURCES = {
 
 **\\*.INF** horizon settings of a track at a time of day, plain text. {render_type(eac_psx.TnfsPsxHorizonInfo())}
 
+**Z<track>.TRI** the track: the PC TRI ([TNFS_SE.md](TNFS_SE.md#trimap)) followed by a CRC footer, {render_type(eac.maps.TnfsPsxTriMap())}. Its textures are images of `Z<track><A|B|C>.PSH` of the time of day: the texture id i * 3 + v (v = 0, 1, 2: A, B, C) is the image `%02d%c0` (else `%02d%c1`), a prop bitmap of `resource_id` r the image `%02d00` of r / 4, `ga00` / `ga01` the fence textures after the last texture found (SLUS_002.04 0x80044e5c); in rally mode `Z<track>R.PSH` is read first, its images taking their places. A model prop of `resource_id` r is the item r of `Z<track>_POR.FAM`
+
 **Z<track>_PSH.FAM** {render_type(eac.archives.WwwwBlock())} of {render_type(eac.archives.ShppBlock())} items. The CRC footer follows its last item
 
 **Z<track>_POR.FAM** track props. {render_type(eac.archives.WwwwBlock())} of {render_type(eac.geometries.OrixGeometry())} items, the textures of each are the item of the same index of `Z<track>_PSH.FAM`. The CRC footer follows its last item
@@ -263,6 +265,17 @@ EXPORT_RESOURCES = {
                 eac_psx_audios.TnfsPsxPatch(),
                 eac_psx_audios.TnfsPsxVagBank(),
                 eac_psx_audios.TnfsPsxVagSample(),
+            ],
+            'Maps': [
+                eac.maps.TnfsPsxTriMap(),
+                eac.maps.RoadSplinePoint(),
+                eac.maps.PropDescr(),
+                eac.maps.MapProp(),
+                eac.maps.TerrainEntry(),
+                eac.maps.AIEntry(),
+                eac.maps.ModelPropDescrData(),
+                eac.maps.BitmapPropDescrData(),
+                eac.maps.TwoSidedBitmapPropDescrData(),
             ],
             'Misc': [
                 eac_psx.TnfsPsxHorizonInfo(),

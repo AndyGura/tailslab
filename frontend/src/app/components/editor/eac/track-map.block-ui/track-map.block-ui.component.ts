@@ -109,7 +109,7 @@ import {
 import { SpatialEditToolbarComponent } from '../../common/spatial-edit/spatial-edit-toolbar/spatial-edit-toolbar.component';
 import { SpatialSelectionPanelComponent } from '../../common/spatial-edit/spatial-selection-panel/spatial-selection-panel.component';
 import { TextureLinksComponent } from '../../common/texture-links/texture-links.component';
-import { isSameFile, pathToId } from '../../../../utils/join-id';
+import { isFileId, isSameFile, pathToId } from '../../../../utils/join-id';
 import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
 import { LinkedFile } from '../../../../services/api/api-types';
@@ -404,7 +404,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // the resources of the textures shown for editing from the selection ("Edit texture", `TextureRef.watch_id`): a change
   // of one of them (in its file's tab) draws the track's textures again
   private readonly watchedTextures = new Set<string>();
-  // the resources holding the textures the track's export draws (`texture_sources`: a Black Box world's texture packs):
+  // the resources holding the textures the track's export draws (`texture_sources`: a Black Box world's texture packs,
+  // a PlayStation TNFS track's files):
   // a change of one of them, in any tab, draws the track's textures again too
   private textureSources: string[] = [];
   private texturesRefresh: Promise<void> = Promise.resolve();
@@ -758,7 +759,13 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       return true;
     }
     for (const watched of [...this.watchedTextures, ...this.textureSources]) {
-      if (id === watched || id.startsWith(watched + '/') || watched.startsWith(id + '/')) {
+      if (
+        id === watched ||
+        id.startsWith(watched + '/') ||
+        watched.startsWith(id + '/') ||
+        // a whole file (the PSH of a PlayStation TNFS track)
+        (isFileId(watched) && isSameFile(id, watched))
+      ) {
         return true;
       }
     }
@@ -800,7 +807,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       return;
     }
     try {
-      const tex = await new TextureLoader().loadAsync(skyPath);
+      // drawn again after its texture changed in another tab (`textureQuery`)
+      const tex = await new TextureLoader().loadAsync(skyPath + this.textureQuery);
       tex.colorSpace = 'srgb';
       tex.mapping = CubeReflectionMapping;
       this.setSkyTexture(tex);

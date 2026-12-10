@@ -7,6 +7,7 @@ import {
   tnfsLanePositions,
   tnfsTerrainRow,
 } from './tnfs-track';
+import { findTrackMapAdapter, TNFS_PSX_TRACK_ADAPTER, TNFS_TRACK_ADAPTER } from './track-map-adapters';
 
 // A straight open track of 2 chunks along +z, road points 6.25 apart, heading 0 (the right side is +x). Every terrain
 // row: A0 on the road point, A1..A5 1 m apart to the right, A6..A10 2 m apart to the left
@@ -115,5 +116,18 @@ describe('TNFS track', () => {
     expect(edges.lines.length).toBe(2);
     // a circuit's lanes go all around
     expect(tnfsLaneOverlays(tri(2))[0].lines.every(l => l.closed)).toBeTrue();
+  });
+
+  it('opens a PlayStation track with the textures its serializer writes next to the chunks, a PC one with its FAM', () => {
+    const psx = findTrackMapAdapter('TnfsPsxTriMap__PsxCrcFooterMixin__TriMap__DeclarativeCompoundBlock');
+    expect(psx).toBe(TNFS_PSX_TRACK_ADAPTER);
+    expect(psx!.bundledTextures).toBeTrue();
+    expect(psx!.textureArchive).toBeUndefined();
+    // the PC track's editor otherwise
+    expect(psx!.areaComponent).toBe(TNFS_TRACK_ADAPTER.areaComponent);
+    expect(psx!.mapEntity).toBe(TNFS_TRACK_ADAPTER.mapEntity);
+    const pc = findTrackMapAdapter('TriMap__DeclarativeCompoundBlock');
+    expect(pc).toBe(TNFS_TRACK_ADAPTER);
+    expect(pc!.textureArchive).toBe('tnfs_track_fam');
   });
 });

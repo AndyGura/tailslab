@@ -74,6 +74,12 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
   in the TRI `props` array, the game's road object index for `get_sign_status`) and `object_rotation` (raw 8-bit
   `rotation` byte; a knocked-down bitmap sign falls the other way when > 64), plus the model / texture keys of the
   prop type. nfs-web reads them: keep them stable.
+- Layout notes shared with the PlayStation TRI (`TnfsPsxTriMap`, skill `tnfs-console-formats`): `objs_size` (after
+  `objs_hdr`) is the props section's size with its 12 header bytes (`SizeOf('prop_descr', 'props', add=12)`, 0x428C);
+  a model description's `resource_id_2` and `unk1` are stored as read (unused descriptions of CL1 and some of AL2 / AL3
+  / CY3 differ from `resource_id` / 1.5), so every TRI writes back byte-exact. The console serializer replaces the FAM
+  through `TriMapSerializer`'s hooks (`_terrain_texture_name`, `_prop_model`, `_prop_model_textures`,
+  `_prop_model_images`, `_mtl_texture_path_func`).
 - "Edit texture" (`TriMap.spatial_textures`, `TriMapSerializer.texture_names`: names in the export of the track's FAM,
   `TNFS_TRACK_FAM`): a prop's bitmaps (every frame of an animated one, `foreground/<n>/<alias>`) or its model's textures
   (`props/<n>/0/assets/<alias>`: the SHPI after the ORIP), a terrain vertex's strips (`background/<n>/<alias>`, strip i

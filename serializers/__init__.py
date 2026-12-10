@@ -61,6 +61,7 @@ from .ini import IniFileSerializer
 from .misc.ea_field_descriptions import EaFieldDescriptionsSerializer
 from .maps import (
     TriMapSerializer,
+    TnfsPsxTriMapSerializer,
     TrkMapSerializer,
     FrdMapSerializer,
     Nfs4FrdMapSerializer,

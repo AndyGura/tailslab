@@ -10,7 +10,8 @@ from typing import List, Dict, NamedTuple, Optional, Sequence, Tuple
 import config
 from library.linked_files import LinkedFile
 from library.utils import path_join
-from library.utils.id import id_to_path, join_id, path_to_name
+from library.utils.file_utils import find_file_case_insensitive, find_files_case_insensitive
+from library.utils.id import id_to_path, join_id, path_to_name, split_id
 from library.utils.colors import decode_colors, rgba_channels, rgba_floats
 from resources.blackbox.chunks import find_chunk, find_chunks
 from resources.eac.maps import RoadSplinePoint
@@ -330,6 +331,10 @@ class TriMapSerializer(BaseFileSerializer):
                 '0/' + str(math.floor(texture_id / 3)).zfill(2) + hex(10 + texture_id % 3)[2:].upper() + '0'
             )  # zero scale is the biggest and always presented in FAM file
 
+    def _terrain_texture_name(self, id, is_opened_track, texture_id) -> str:
+        """The name of the terrain texture `texture_id` in the export of the track's textures (without "background/")"""
+        return self._get_texture_name_from_id(is_opened_track, texture_id)
+
     def _background_texture_names(self, id) -> Optional[Dict[str, str]]:
         """Lower case -> on-disk case of the `<resource>/<alias>` names of the track's FAM (`TNFS_TRACK_FAM`)
         background bitmaps, None if the FAM can't be read"""
@@ -452,7 +457,7 @@ class TriMapSerializer(BaseFileSerializer):
                 for strip in (m - 1, m):
                     if 0 <= strip <= 9:
                         tid = texture_ids[strip - 5 if strip >= 5 else 9 - strip]
-                        names.append('background/' + self._get_texture_name_from_id(is_opened, tid))
+                        names.append('background/' + self._terrain_texture_name(id, is_opened, tid))
                 if chunks is None:
                     chunks = self._terrain_chunks(data, id, None, is_opened, [])
                 chunk = chunks[i]
@@ -476,27 +481,36 @@ class TriMapSerializer(BaseFileSerializer):
                 'foreground/' + self._texture_ids(d['resource_id'], 1, is_opened)[0],
                 'foreground/' + self._texture_ids(d['resource_id_2'], 1, is_opened)[0],
             ]
-        # a model of the FAM's props: the textures of its polygons, in the SHPI after it (its export's "assets")
+        return [f'props/{d["resource_id"]}/0/assets/{t}' for t in self._prop_model_textures(id, d['resource_id'])]
+
+    def _prop_model(self, id, model_index: int):
+        """(resource id, block, data, serializer) of the model of a prop description's `resource_id`: the ORIP of the
+        track's FAM (its export "props/<model_index>/0")"""
         from library import require_resource
         from serializers import OripGeometrySerializer
-        from serializers.geometries import orip_material_names, orip_material_texture
 
         fam_path = TNFS_TRACK_FAM.path(id)
         if fam_path is None:
-            return []
-        try:
-            (prop_id, _, prop_data), _ = require_resource(
-                join_id(
-                    path_to_name(fam_path),
-                    f'children/3/item/data/children/{d["resource_id"]}/item/data/children/0/item/data',
-                )
+            raise FileNotFoundError('The FAM of the track with its props is not found')
+        (prop_id, prop_block, prop_data), _ = require_resource(
+            join_id(
+                path_to_name(fam_path),
+                f'children/3/item/data/children/{model_index}/item/data/children/0/item/data',
             )
-            _, _, shpi = OripGeometrySerializer().require_shpi(prop_id)
+        )
+        return prop_id, prop_block, prop_data, OripGeometrySerializer()
+
+    def _prop_model_textures(self, id, model_index: int) -> List[str]:
+        """The textures a model prop draws: of its polygons, in the SHPI after it (its export's "assets")"""
+        from serializers.geometries import orip_material_names, orip_material_texture
+
+        try:
+            prop_id, _, prop_data, serializer = self._prop_model(id, model_index)
+            _, _, shpi = serializer.require_shpi(prop_id)
         except Exception:
             return []
         materials = orip_material_names(prop_data, [x['alias'] for x in shpi['children']])
-        textures = dict.fromkeys(orip_material_texture(x) for x in materials)
-        return [f'props/{d["resource_id"]}/0/assets/{t}' for t in textures if t]
+        return [t for t in dict.fromkeys(orip_material_texture(x) for x in materials) if t]
 
     def render_tnfs_props(self, id, data, is_opened_track, min_id, max_id, pivot=(0, 0, 0)):
         meshes = []
@@ -554,35 +568,36 @@ class TriMapSerializer(BaseFileSerializer):
                     )
                     meshes.append(mesh)
             else:
-                from library import require_resource
-
-                fam_path = TNFS_TRACK_FAM.path(id)
-                if fam_path is None:
-                    raise FileNotFoundError('The FAM of the track with its props is not found')
-                (prop_id, prop_block, prop_data), _ = require_resource(
-                    join_id(
-                        path_to_name(fam_path),
-                        f'children/3/item/data/children/{descr["data"]["data"]["resource_id"]}/item/data/children/0'
-                        f'/item/data',
-                    )
-                )
-                from serializers import OripGeometrySerializer
                 from serializers.geometries import orip_material_texture
 
-                _, shpi_block, shpi_data, sub_models = OripGeometrySerializer().build_mesh(prop_data, prop_id)
+                prop_id, _, prop_data, serializer = self._prop_model(id, descr['data']['data']['resource_id'])
+                _, shpi_block, shpi_data, sub_models = serializer.build_mesh(prop_data, prop_id)
                 for mesh in sub_models.values():
                     mesh.name = f'prop_{i}_' + mesh.name
                     texture = orip_material_texture(mesh.texture_id) or ''
                     mesh.texture_id = f'props/{descr["data"]["data"]["resource_id"]}/0/assets/' + texture
                     position_mesh(mesh)
                     meshes.append(mesh)
-                from resources.eac.bitmaps import EacImage
-
-                for _, child, _, _ in shpi_block.items(shpi_data, EacImage):
-                    additional_textures.append(
-                        f'props/{descr["data"]["data"]["resource_id"]}/0/assets/{child["alias"]}'
-                    )
+                for alias in self._prop_model_images(shpi_block, shpi_data):
+                    additional_textures.append(f'props/{descr["data"]["data"]["resource_id"]}/0/assets/{alias}')
         return (meshes, additional_textures)
+
+    @staticmethod
+    def _prop_model_images(shpi_block, shpi_data) -> List[str]:
+        """The names of the images of a model prop's textures (an ORIP's SHPI)"""
+        from resources.eac.bitmaps import EacImage
+
+        return [child['alias'] for _, child, _, _ in shpi_block.items(shpi_data, EacImage)]
+
+    def _mtl_texture_path_func(self, data: dict, path: str, id: str):
+        """The path of a texture of the whole export's MTL: the FAM's textures as the converter exports the game
+        folder, from the folder of the TRI's own export"""
+        fam_path = TNFS_TRACK_FAM.path(id)
+        try:
+            fam_dir = os.path.relpath(fam_path, os.path.dirname(id_to_path(id)) or '.').replace('\\', '/')
+        except TypeError, ValueError:
+            fam_dir = f'../ETRACKFM/{id.split("/")[-1][:3]}_001.FAM'
+        return lambda x: f'../{fam_dir}/{x}.png'
 
     def _terrain_chunks(self, data, id, block, is_opened, texture_names: list) -> List['TriMapSerializer.TerrainChunk']:
         """Terrain chunks of the track, with their matrices read and linked; fence textures go to `texture_names`"""
@@ -612,7 +627,7 @@ class TriMapSerializer(BaseFileSerializer):
         """Terrain meshes of chunk `i` (export axes). Chunks must be built in ascending order, each one once: a lane
         merge chunk changes the first row of the next one"""
         terrain_entry = data['terrain'][i]
-        names = [self._get_texture_name_from_id(is_opened, tid) for tid in terrain_entry['texture_ids']]
+        names = [self._terrain_texture_name(chunks[i].tri_id, is_opened, tid) for tid in terrain_entry['texture_ids']]
         texture_names.extend([f'background/{x}' for x in names])
         meshes = chunks[i].build_models(i, names)
         for mesh in meshes:
@@ -736,16 +751,8 @@ class TriMapSerializer(BaseFileSerializer):
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path)
         is_opened = data['loop_chunk'] == 0
-
-        # the FAM's textures as the converter exports the game folder: from the folder of the TRI's own export
-        fam_path = TNFS_TRACK_FAM.path(id)
-        try:
-            fam_dir = os.path.relpath(fam_path, os.path.dirname(id_to_path(id)) or '.').replace('\\', '/')
-        except TypeError, ValueError:
-            fam_dir = f'../ETRACKFM/{id.split("/")[-1][:3]}_001.FAM'
         map_scene = track_map_scene(
-            self.settings.maps__save_as_chunked,
-            mtl_texture_path_func=lambda x: f'../{fam_dir}/{x}.png',
+            self.settings.maps__save_as_chunked, mtl_texture_path_func=self._mtl_texture_path_func(data, path, id)
         )
         scenes = [map_scene]
 
@@ -852,6 +859,317 @@ class TriMapSerializer(BaseFileSerializer):
 
         # export scenes
         return export_scenes(scenes, path, self.settings)
+
+
+def _tnfs_psx_track_file(id: str, suffix: str) -> Optional[str]:
+    """The file `Z<track><suffix>` next to the PlayStation TNFS track `Z<track>.TRI`, None without one"""
+    path = id_to_path(id)
+    return find_file_case_insensitive(f'{path[:-4]}{suffix}')
+
+
+def _tnfs_psx_time_of_day_files(id: str) -> List[str]:
+    return [p for p in (_tnfs_psx_track_file(id, f'{x}.PSH') for x in 'ABC') if p]
+
+
+def _tnfs_psx_other_texture_files(id: str) -> List[str]:
+    """The other discs' and versions' PSH files of the track's times of day next to it (`ZGAL1A.PSH` of `ZAL1.TRI`)"""
+    path = id_to_path(id)
+    code = os.path.basename(path)[1:-4]
+    return find_files_case_insensitive([path_join(os.path.dirname(path) or '.', f'Z?{code}[ABC].PSH')])
+
+
+TNFS_PSX_TRACK_TEXTURES = LinkedFile(
+    'tnfs_psx_track_textures',
+    'Track textures',
+    '`Z<track>A.PSH` (`B`, `C`: the times of day of the race menu, morning, midday and evening; A at first, B in '
+    'rally mode): the textures of the terrain and fences, the prop bitmaps and the horizon (with `Z<track><A|B|C>.INF` '
+    'next to it)',
+    _tnfs_psx_time_of_day_files,
+    offer=_tnfs_psx_other_texture_files,
+)
+TNFS_PSX_TRACK_RALLY_TEXTURES = LinkedFile(
+    'tnfs_psx_track_rally_textures',
+    'Rally textures',
+    "`Z<track>R.PSH`, read in rally mode before the time of day's (SLUS_002.04 0x800485d0): its images take their "
+    'places first. Read only when picked',
+    lambda id: None,
+    offer=lambda id: _tnfs_psx_track_file(id, 'R.PSH'),
+    optional=True,
+)
+TNFS_PSX_TRACK_PROPS = LinkedFile(
+    'tnfs_psx_track_props',
+    'Prop models',
+    "`Z<track>_POR.FAM`: the models of the props (item `resource_id` of a model's description), their textures in "
+    'the item of the same index of `Z<track>_PSH.FAM` next to it',
+    lambda id: _tnfs_psx_track_file(id, '_POR.FAM'),
+)
+
+
+class TnfsPsxTriMapSerializer(TriMapSerializer):
+    """The PlayStation games' TRI (`TnfsPsxTriMap`), exported as the PC one (`TriMapSerializer`) with the textures of
+    its own files: the images the game finds in the track's PSH files (`tnfs_psx_track_textures`: the time of day's,
+    after the rally one when picked) as "background/<PSH name>/<image>" (terrain, fences) and "foreground/<PSH
+    name>/<image>" (prop bitmaps), the prop models (ORIX of `Z<track>_POR.FAM`, `OrixGeometrySerializer`) as
+    "props/<model>/0/", and the horizon of the time of day as "spherical.png" (`ShppArchiveSerializer.serialize_sky`).
+    The GUI's chunked export writes them into its folder ("textures/", `_write_textures`), the whole export next to the
+    TRI's files"""
+
+    linked_files = [TNFS_PSX_TRACK_TEXTURES, TNFS_PSX_TRACK_RALLY_TEXTURES, TNFS_PSX_TRACK_PROPS]
+
+    def __init__(self):
+        super().__init__()
+        # the track whose textures were found last (`_textures`): its PSH files and the images the game draws
+        self._textures_of = None
+        self._psh_files: List[Tuple[str, dict]] = []
+        self._found = None
+
+    def _textures(self, id: str):
+        """The PSH files the track reads ([(path, data)]: the rally one when picked, the time of day's) and the images
+        the game draws (`TnfsPsxTrackTextures`, PSH indexes in that list), found once per serializer"""
+        from library import require_file
+        from serializers.misc.tnfs_psx_track import psh_image_names, tnfs_psx_track_textures
+
+        if self._textures_of != id:
+            files = []
+            for linked in (TNFS_PSX_TRACK_RALLY_TEXTURES, TNFS_PSX_TRACK_TEXTURES):
+                psh_path = linked.path(id)
+                if psh_path:
+                    try:
+                        files.append((psh_path, require_file(psh_path)[2]))
+                    except Exception:
+                        traceback.print_exc()
+            self._psh_files = files
+            self._found = tnfs_psx_track_textures([psh_image_names(psh) for _, psh in files])
+            self._textures_of = id
+        return self._psh_files, self._found
+
+    def _image_name(self, id: str, image: Optional[Tuple[int, str]]) -> Optional[str]:
+        """'<PSH name>/<image>' of an image found (`TnfsPsxTrackTextures`), None for none"""
+        if image is None:
+            return None
+        files, _ = self._textures(id)
+        stem = os.path.splitext(os.path.basename(files[image[0]][0]))[0].replace('_', '-')
+        return f'{stem}/{image[1]}'
+
+    def _terrain_texture_name(self, id, is_opened_track, texture_id) -> str:
+        _, found = self._textures(id)
+        # an id without an image: a texture the export has not, the viewer's placeholder
+        return self._image_name(id, found.terrain.get(texture_id)) or f'missing/{texture_id}'
+
+    def _background_texture_names(self, id) -> Optional[Dict]:
+        """The names of the images the game draws (`_image_name`): 'terrain' by texture id, 'bitmaps' by prop bitmap
+        (the chunks' fingerprints cover them)"""
+        _, found = self._textures(id)
+        return {
+            'terrain': {k: self._image_name(id, v) for k, v in sorted(found.terrain.items())},
+            'bitmaps': {k: self._image_name(id, v) for k, v in sorted(found.bitmaps.items())},
+        }
+
+    def _fence_texture_name(self, data, is_opened, texture_id, background_names) -> Optional[str]:
+        # the image of the id (`ga00` / `ga01` of the ids after the last texture found, `tnfs_psx_track_textures`); a
+        # fence without one is not drawn
+        return (background_names or {}).get('terrain', {}).get(texture_id)
+
+    def _texture_ids(self, tex_id, frame_count, is_opened_track):
+        from serializers.misc.tnfs_psx_track import tnfs_psx_bitmap_index
+
+        if self._textures_of is None:
+            raise ValueError('The textures of the track are not found yet')
+        _, found = self._textures(self._textures_of)
+        names = []
+        for frame in range(max(frame_count, 1)):
+            index = tnfs_psx_bitmap_index(tex_id, frame)
+            names.append(self._image_name(self._textures_of, found.bitmaps.get(index)) or f'missing/{index:02}00')
+        return names
+
+    def _prop_model(self, id, model_index: int):
+        """The ORIX of item `model_index` of `Z<track>_POR.FAM` (SLUS_002.04 0x8004f040 loads the items in order, the
+        textures of each from the item of the same index of `Z<track>_PSH.FAM`)"""
+        from library import require_resource
+        from serializers import OrixGeometrySerializer
+
+        por_path = TNFS_PSX_TRACK_PROPS.path(id)
+        if por_path is None:
+            raise FileNotFoundError('Z<track>_POR.FAM of the track with its prop models is not found')
+        (prop_id, prop_block, prop_data), _ = require_resource(
+            join_id(path_to_name(por_path), f'children/{model_index}/item/data')
+        )
+        if not prop_data:
+            raise FileNotFoundError(f'Z<track>_POR.FAM has no model {model_index}')
+        return prop_id, prop_block, prop_data, OrixGeometrySerializer()
+
+    def _prop_model_textures(self, id, model_index: int) -> List[str]:
+        """The images an ORIX prop draws (`orix_polygon_textures`), in its PSH"""
+        from serializers.geometries import orix_polygon_textures
+
+        try:
+            prop_id, _, prop_data, serializer = self._prop_model(id, model_index)
+            _, _, psh = serializer.require_shpi(prop_id)
+        except Exception:
+            return []
+        names = {x['alias'] for x in psh['children']}
+        return [t for t in dict.fromkeys(orix_polygon_textures(prop_data)) if t in names]
+
+    @staticmethod
+    def _prop_model_images(shpi_block, shpi_data) -> List[str]:
+        return [c['alias'] for c in shpi_data['children'] if isinstance(c['item']['data'], dict)]
+
+    def texture_names(self, data: dict, id: str, kind: str, handle_ids: List[str]) -> Optional[List[str]]:
+        self._textures(id)
+        return super().texture_names(data, id, kind, handle_ids)
+
+    def texture_refs(self, id: str, names: List[str]) -> list:
+        """The textures `names` (paths in the export, `texture_names`) as the resources holding them: an image of the
+        track's PSH files, or of the PSH of a prop model in `Z<track>_PSH.FAM`"""
+        from library.texture_refs import TextureRef, exported_resource
+        from serializers.geometries import TNFS_PSX_PROP_TEXTURES
+
+        files, _ = self._textures(id)
+        by_stem = {os.path.splitext(os.path.basename(p))[0].replace('_', '-'): p for p, _ in files}
+        refs = []
+        for name in dict.fromkeys(names):
+            parts = name.split('/')
+            resource_id = None
+            missing = "Not in the track's PSH files"
+            if parts[0] in ('background', 'foreground') and len(parts) == 3 and parts[1] in by_stem:
+                resource_id = exported_resource(path_to_name(by_stem[parts[1]]), parts[2])
+            elif parts[0] == 'props' and len(parts) == 5:
+                missing = 'Not in Z<track>_PSH.FAM'
+                try:
+                    prop_id = self._prop_model(id, int(parts[1]))[0]
+                    psh_path = TNFS_PSX_PROP_TEXTURES.path(prop_id)
+                    if psh_path:
+                        psh_id = join_id(path_to_name(psh_path), split_id(prop_id)[1])
+                        resource_id = exported_resource(psh_id, parts[4])
+                except Exception:
+                    resource_id = None
+            refs.append(TextureRef(name, resource_id) if resource_id else TextureRef(name, missing=missing))
+        return refs
+
+    def texture_sources(self, data, block, id: str) -> List[str]:
+        """The track's PSH files, `Z<track>_POR.FAM` and the `Z<track>_PSH.FAM` next to it (the viewer draws the
+        textures again when one of them changes in its tab)"""
+        from serializers.geometries import TNFS_PSX_PROP_TEXTURES
+
+        files, _ = self._textures(id)
+        paths = [p for p, _ in files]
+        por_path = TNFS_PSX_TRACK_PROPS.path(id)
+        if por_path:
+            paths.append(por_path)
+            psh_fam = TNFS_PSX_PROP_TEXTURES.path(join_id(path_to_name(por_path), 'children/0/item/data'))
+            if psh_fam:
+                paths.append(psh_fam)
+        return [path_to_name(p) for p in dict.fromkeys(paths)]
+
+    def _write_textures(self, data: dict, path: str, id: str) -> List[str]:
+        """Writes the images the game draws (terrain and fences into "background/<PSH name>/", prop bitmaps into
+        "foreground/<PSH name>/"), the models of the props placed ("props/<model>/0/") and the horizon ("spherical.png")
+        into the folder `path`; returns the files written"""
+        from serializers import ShppArchiveSerializer
+        from serializers.bitmaps import PsxImageSerializer
+
+        files, found = self._textures(id)
+        written = []
+        images = {}
+        for psh_index, psh in enumerate(data_psh for _, data_psh in files):
+            for child in psh['children']:
+                if isinstance(child['item']['data'], dict) and 'width' in child['item']['data']:
+                    images.setdefault((psh_index, child['alias']), child['item']['data'])
+        for folder, table in (('background', found.terrain), ('foreground', found.bitmaps)):
+            for image in dict.fromkeys(table.values()):
+                if image not in images:
+                    continue
+                out_path = path_join(path, folder, f'{self._image_name(id, image)}.png')
+                os.makedirs(os.path.dirname(out_path), exist_ok=True)
+                PsxImageSerializer().to_image(images[image]).save(out_path)
+                written.append(out_path)
+        models = sorted(
+            {
+                d['data']['data']['resource_id']
+                for d in (data['prop_descr'][p['prop_descr_idx'] % len(data['prop_descr'])] for p in data['props'])
+                if d['type'] == 'model'
+            }
+        )
+        for model_index in models:
+            try:
+                prop_id, prop_block, prop_data, serializer = self._prop_model(id, model_index)
+            except Exception:
+                continue
+            serializer.settings = _GUI_CHUNK_EXPORT_SETTINGS
+            try:
+                written += serializer.serialize(
+                    prop_data, path_join(path, 'props', str(model_index), '0') + '/', id=prop_id, block=prop_block
+                )
+            except Exception:
+                traceback.print_exc()
+        time_of_day = TNFS_PSX_TRACK_TEXTURES.path(id)
+        sky = next((psh for p, psh in files if p == time_of_day), None)
+        if sky is not None:
+            from library import require_file
+
+            psh_block = require_file(time_of_day)[1]
+            written += ShppArchiveSerializer().serialize_sky(
+                ShppArchiveSerializer.items(sky, psh_block), path, path_to_name(time_of_day)
+            )
+        return written
+
+    # change it when the files of `_write_textures` change for the same data
+    TEXTURES_EXPORT_VERSION = 1
+
+    def serialize_chunks(self, data: dict, path: str, id=None, block=None, chunks: List[int] = ()) -> Dict:
+        """The PC TRI's chunks (`TriMapSerializer.serialize_chunks`) with the track's textures (`_write_textures`) in
+        "textures/" next to them, written again when the files read changed (on disk or picked; the GUI drops the
+        folder when one of them changes in its tab); `files`: the sky ("spherical.png")"""
+        self._textures(id)
+        result = super().serialize_chunks(data, path, id, block, chunks)
+        result['files'] = self._textures_once(data, path, id)
+        return result
+
+    def _textures_once(self, data: dict, path: str, id: str) -> List[str]:
+        """`_write_textures` into "<path>/textures" when the files read changed since it was written there (kept in
+        "textures_state.json"), the sky into "<path>/sky/<PSH name>/spherical.png"; returns the sky"""
+        import shutil
+
+        files, _ = self._textures(id)
+        paths = [p for p, _ in files] + [TNFS_PSX_TRACK_PROPS.path(id)]
+        key = fingerprint(
+            self.TEXTURES_EXPORT_VERSION,
+            [[p, os.stat(p).st_mtime_ns, os.stat(p).st_size] if p and os.path.isfile(p) else None for p in paths],
+            self._background_texture_names(id),
+        )
+        state_path = path_join(path, 'textures_state.json')
+        try:
+            with open(state_path) as f:
+                state = json.load(f)
+        except OSError, ValueError:
+            state = {}
+        if state.get('key') == key and all(os.path.isfile(x) for x in state.get('sky', [])):
+            return state['sky']
+        textures_path = path_join(path, 'textures')
+        shutil.rmtree(textures_path, ignore_errors=True)
+        shutil.rmtree(path_join(path, 'sky'), ignore_errors=True)
+        written = self._write_textures(data, textures_path, id)
+        sky = []
+        for x in written:
+            if os.path.basename(x) == 'spherical.png':
+                # in a folder of the PSH's name: another time of day is another URL to the viewer
+                time_of_day = os.path.splitext(os.path.basename(TNFS_PSX_TRACK_TEXTURES.path(id)))[0]
+                sky.append(path_join(path, 'sky', time_of_day, 'spherical.png'))
+                os.makedirs(os.path.dirname(sky[-1]), exist_ok=True)
+                shutil.move(x, sky[-1])
+        os.makedirs(path, exist_ok=True)
+        with open(state_path, 'w') as f:
+            json.dump({'key': key, 'sky': sky}, f)
+        return sky
+
+    def _mtl_texture_path_func(self, data: dict, path: str, id: str):
+        # the textures written next to the TRI's files
+        self._write_textures(data, path_join(path, 'textures'), id)
+        return lambda x: f'textures/{x}.png'
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        self._textures(id)
+        return super().serialize(data, path, id, block, **kwargs)
 
 
 def _merge_meshes_by_texture(meshes: List[SubMesh], name_prefix: str) -> List[SubMesh]:

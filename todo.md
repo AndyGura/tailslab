@@ -197,8 +197,16 @@ How to work on an item:
     flies while the pointer is over the viewport (no pointer lock: WebKit grants it in a click only); the right button
     held looks around with WASD flying in every mode. The selected handle's data (a prop with its description, a terrain vertex)
     and the model editor's "Fields" in `CompactFieldsComponent`
-  - [ ] TNFS PlayStation: `Z<track>.TRI` — `./test.sh tnfs_psx track`
-  - [ ] Over Drivin' Skyline Memorial: `Z<track>.TRI` — `./test.sh skyline track`
+  - [x] TNFS PlayStation: `Z<track>.TRI` — `./test.sh tnfs_psx track`. The PC TRI's editor (layout, area, edit modes
+    Props / Terrain / Road, "Edit texture") on `TnfsPsxTriMap` (the PC layout + CRC footer, recomputed on save; every
+    TRI of every game written back byte-exact). The textures are the console's files, as SLUS_002.04 finds them
+    (`gfx_track_load_textures` 0x80044e5c): the PSH of the time of day (`Z<track>A.PSH`, B / C / the German `ZG*`
+    picked in "Linked files"), the rally one first when picked (`Z<track>R.PSH`), `ga00` / `ga01` the fences after the
+    last texture; model props of `Z<track>_POR.FAM` with `Z<track>_PSH.FAM`; the sky of the PSH and its `.INF`. The
+    serializer writes them next to the chunks (`bundledTextures`); "Edit texture" opens the PSH (or the `_PSH.FAM`
+    item) at the image, a change there redraws the track. CY2's texture id 14 is in no PSH (placeholder)
+  - [x] Over Drivin' Skyline Memorial: `Z<track>.TRI` — `./test.sh skyline track`. As the PlayStation one (the same
+    TRI, PSH and FAM layouts, SLPS_010.24 the same loaders)
   - [x] NFS2: `GAMEDATA/TRACKS/PC/*.TRK` — `./test.sh nfs2 track`. The TNFS editor's layout and area: chunked export per
     block (`serialize_chunks`, fingerprints, `track_route.json` of the COL's slices), edit modes Props (TRK props moved
     and turned, a special prop's track object along), Terrain (own vertices, the previous block's copy along), Road

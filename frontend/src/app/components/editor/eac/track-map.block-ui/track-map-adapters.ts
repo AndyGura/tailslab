@@ -312,7 +312,7 @@ export const TNFS_TRACK_ADAPTER: TrackMapAdapter = {
     'loop_chunk',
     'num_chunks',
     'unk0',
-    'unk1',
+    'objs_size',
     'position',
     'unknowns0',
     'chunks_size',
@@ -331,6 +331,16 @@ export const TNFS_TRACK_ADAPTER: TrackMapAdapter = {
     list: tnfsChunkProps,
   },
   handlePanels: tnfsHandlePanels,
+};
+
+// TNFS PlayStation and Over Drivin' Skyline Memorial TRI (`Z<track>.TRI`): the PC TRI's editor; the serializer writes its
+// textures, prop models and horizon (of the PSH of the time of day and the rally one, `Z<track>_POR.FAM`, picked in the
+// linked files) next to the chunks in the folders of a PC FAM's export
+export const TNFS_PSX_TRACK_ADAPTER: TrackMapAdapter = {
+  ...TNFS_TRACK_ADAPTER,
+  textureArchive: undefined,
+  textureArchiveSettings: undefined,
+  bundledTextures: true,
 };
 
 // Every node is connected to `k` nearest ones, so the camera loads chunks around it in every direction (a city).
@@ -374,6 +384,7 @@ export function proximityChunkGraph(nodes: MapGraphNodeType[], k: number = 8): M
 // Keyed by block class name, as found in `BlockSchema.block_class_mro`
 export const TRACK_MAP_ADAPTERS: { [blockClass: string]: TrackMapAdapter } = {
   TriMap: TNFS_TRACK_ADAPTER,
+  TnfsPsxTriMap: TNFS_PSX_TRACK_ADAPTER,
   TrkMap: NFS2_TRACK_ADAPTER,
   FrdMap: NFS3_TRACK_ADAPTER,
   Nfs4FrdMap: NFS4_TRACK_ADAPTER,
