@@ -1,12 +1,14 @@
-"""The export of an NFS Most Wanted world (`NfsmwLocationBundle`: TRACKS/L2RA.BUN and its stream file) in the way the
-game streams it (`serializers/misc/nfsmw_world.py`): a file per section of the objects it places, a file per mesh
-written when an object drawing it is first shown, textures by name hash shared by every mesh. The GUI's world editor
-asks for the sections around the camera (`serialize_chunks`) and for the meshes their objects draw at the level of
-detail chosen (`serialize_preview_asset` "meshes"); a whole export writes everything. nfs-web draws the same files
-with `NfsmwWorldMapEntity` (nfs-three-lib)."""
+"""The export of an NFS Underground 2 or NFS Most Wanted world (`Nfsu2LocationBundle`: TRACKS/L4RA.BUN,
+`NfsmwLocationBundle`: TRACKS/L2RA.BUN, and their stream files) in the way the game streams it
+(`serializers/misc/blackbox_world.py`): a file per section of the objects it places, a file per mesh written when an
+object drawing it is first shown, textures by name hash shared by every mesh. The GUI's world editor asks for the
+sections around the camera (`serialize_chunks`) and for the meshes their objects draw at the level of detail chosen
+(`serialize_preview_asset` "meshes"); a whole export writes everything. nfs-web draws the same files with
+`BlackBoxWorldMapEntity` (nfs-three-lib)."""
 
 import json
 import os
+import threading
 import traceback
 from collections.abc import Sequence
 from typing import Dict, List, Optional
@@ -16,22 +18,61 @@ from library.utils.file_utils import find_file_case_insensitive, find_files_case
 from library.utils import path_join
 from library.utils.id import id_to_path, path_to_name
 from serializers.base import MODEL_UI, BaseFileSerializer
-from serializers.maps import NFSU_TRACK_STREAM
-from serializers.misc.nfsmw_world import (
-    DRIVABLE_SECTION_OFFSET,
-    NfsmwWorld,
-    instance_matrix,
-    is_drivable_section,
-    nfsmw_world,
-)
+from serializers.maps import NFSU2_LOCATION_ROADS, NFSU_TRACK_STREAM, BlackBoxRoad
+from serializers.misc.blackbox_world import NFSMW_WORLD, NFSU2_WORLD, BlackBoxWorld, WorldGame, blackbox_world
 
 # the format of the files; bump when it changes
-NFSMW_WORLD_FORMAT_VERSION = 3
+BLACKBOX_WORLD_FORMAT_VERSION = 4
 
 
 def _game_dir(id: str) -> str:
     return os.path.dirname(os.path.dirname(id_to_path(id)))
 
+
+def _global_textures(id: str) -> Optional[str]:
+    return next(
+        iter(
+            find_files_case_insensitive(
+                [
+                    path_join(_game_dir(id), 'GLOBAL', 'GLOBALB.BUN'),
+                    path_join(_game_dir(id), 'GLOBAL', 'GLOBALB.LZC'),
+                ]
+            )
+        ),
+        None,
+    )
+
+
+def _nfsu2_location_textures(id: str) -> Optional[str]:
+    """TRACKS/LOC<n>DYNTEX.BIN of a location bundle TRACKS/L<n>R<x>.BUN"""
+    import re
+
+    match = re.match(r'L(\d+)R', os.path.basename(id_to_path(id)), re.IGNORECASE)
+    if not match:
+        return None
+    return find_file_case_insensitive(path_join(os.path.dirname(id_to_path(id)), f'LOC{match.group(1)}DYNTEX.BIN'))
+
+
+NFSU2_WORLD_TEXTURE_PACKS = [
+    LinkedFile(
+        'nfsu2_world_ingame_textures',
+        'In-game textures',
+        '`GLOBAL/InGameCommon.bun`: textures the world shares with the race props',
+        lambda id: find_file_case_insensitive(path_join(_game_dir(id), 'GLOBAL', 'InGameCommon.bun')),
+    ),
+    LinkedFile(
+        'nfsu2_world_global_textures',
+        'Global textures',
+        '`GLOBAL/GLOBALB.BUN`: textures every race loads',
+        _global_textures,
+    ),
+    LinkedFile(
+        'nfsu2_world_location_textures',
+        'Location textures',
+        '`TRACKS/LOC<n>DYNTEX.BIN` of the location `TRACKS/L<n>R<x>.BUN`: its dynamic textures (signs, the race map)',
+        _nfsu2_location_textures,
+    ),
+]
 
 NFSMW_WORLD_TEXTURE_PACKS = [
     LinkedFile(
@@ -44,19 +85,26 @@ NFSMW_WORLD_TEXTURE_PACKS = [
         'nfsmw_world_global_textures',
         'Global textures',
         '`GLOBAL/GLOBALB.BUN` (or `.LZC`): textures every race loads',
-        lambda id: next(
-            iter(
-                find_files_case_insensitive(
-                    [
-                        path_join(_game_dir(id), 'GLOBAL', 'GLOBALB.BUN'),
-                        path_join(_game_dir(id), 'GLOBAL', 'GLOBALB.LZC'),
-                    ]
-                )
-            ),
-            None,
-        ),
+        _global_textures,
     ),
 ]
+
+# one export at a time: the GUI asks for sections and meshes from several threads at once (pywebview runs each call in
+# a thread of its own), which would parse and unload the same lazily read packs and write the same files together
+_EXPORT_LOCK = threading.RLock()
+
+
+def _write_atomically(file_path: str, write) -> str:
+    """`write(temporary path)`, then the file moved to `file_path` at once: the GUI never reads a file half written"""
+    temporary = f'{file_path}.{os.getpid()}.{threading.get_ident()}.tmp'
+    try:
+        write(temporary)
+        os.replace(temporary, file_path)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+    return file_path
+
 
 # texture infos read from the packs (name hash -> (texture info, Direct3D format)), by file and its state on disk: a
 # texture whose PNG is written is drawn again without parsing its pack; the animated textures of a stream file
@@ -71,7 +119,7 @@ def _file_key(path: str) -> tuple:
 class _SectionJsons:
     """The section JSON of a chunk, made on first access"""
 
-    def __init__(self, serializer: 'NfsmwWorldSerializer', world: NfsmwWorld):
+    def __init__(self, serializer: 'BlackBoxWorldSerializer', world: BlackBoxWorld):
         self.serializer, self.world, self.made = serializer, world, {}
 
     def __getitem__(self, k: int) -> dict:
@@ -95,28 +143,28 @@ class _Fingerprints(Sequence):
         return self.compute(k)
 
 
-class NfsmwWorldSerializer(BaseFileSerializer):
-    """NFS Most Wanted world (`NfsmwLocationBundle`), world axes (Z up), into the folder:
-    - "world_layout.json" (`format_version`; `chunks`: per chunk of the world its section `name`, `number`, `section`
-      (index in the streaming sections table), `position` (the map graph node: `NfsmwWorld.chunk_position`),
-      `drivable`, `objects` (count), `visible` (a drivable section's visible list: the chunks of its sceneries),
-      `boundary` (points x, y of its boundary, null for none); `always`: the chunks drawn wherever the camera is, the Z
-      sections);
+class BlackBoxWorldSerializer(BaseFileSerializer):
+    """An NFSU2 / NFSMW world (`Nfsu2LocationBundle`, `NfsmwLocationBundle`) of the game `world_game`, world axes (Z
+    up), into the folder:
+    - "world_layout.json" (`format_version`, `game` "nfsu2" / "nfsmw"; `chunks`: per chunk of the world its section
+      `name`, `number`, `section` (index in the streaming sections table), `position` (the map graph node:
+      `BlackBoxWorld.chunk_position`), `drivable`, `objects` (count), `visible` (a drivable section's visible list: the
+      chunks of its sceneries), `boundary` (points x, y of its boundary, null for none); `always`: the chunks drawn
+      wherever the camera is, the Z sections);
     - "section_<k>.json" per chunk (`format_version`, `name`, `number`, `position`; `meshes`: key -> `name`,
-      `triangles`, `density` of every mesh its objects draw; `objects`: `id` (scenery chunk / instance, the spatial
-      edit handle), `name` (its definition's), `meshes` (the keys of its definition's 4 slots, null for none), `matrix`
-      (the rows of its rotation and scale matrix, 9 values: world = v.x row0 + v.y row1 + v.z row2 + position),
-      `position` (relative to the chunk's `position`), `center` (the stored position, relative: the level of detail's
-      centre), `box` (its bounding box, min x y z then max, relative: the view test), `radius` (its definition's),
-      `flags`);
+      `triangles`, `density`, `volume` of every mesh its objects draw; `objects`: `id` (scenery chunk / instance, the
+      spatial edit handle), `name` (its definition's), `meshes` (the keys of its definition's slots, null for none),
+      `matrix` (the rows of its rotation and scale matrix, 9 values: world = v.x row0 + v.y row1 + v.z row2 +
+      position), `position` (relative to the chunk's `position`), `center` (the stored position, relative: the level
+      of detail's centre), `box` (its bounding box, min x y z then max, relative: the view test), `radius` (its
+      definition's), `flags`);
     - "meshes/<key>.bin" + "meshes/<key>.json" per mesh (key: its geometry pack's chunk and its chunk in the pack;
       `_write_mesh`): its vertices in its own coordinates with their normals and RGBA colours, the triangles of each
-      part; the JSON `name`, `mesh_id`, `triangles`, `density`, `game` "nfsmw", `vertices`, `buffers`, `parts`:
-      `object` "p<part>", `indices`, `texture` and the part's shading (`nfsu_part_shading`: as "model.json" of a
-      prop);
-    - "textures/<name hash:08x>.png": the textures of the stream file's packs, then of `NFSMW_WORLD_TEXTURE_PACKS`;
+      part; the JSON `name`, `mesh_id`, `triangles`, `density`, `game`, `vertices`, `buffers`, `parts`: `object`
+      "p<part>", `indices`, `texture` and the part's shading (`nfsu_part_shading`: as "model.json" of a prop);
+    - "textures/<name hash:08x>.png": the textures of the stream file's packs, then of the game's `texture_packs`;
     - "world_objects.json" (`chunks`: per chunk [id, name] of its objects) and "world_roads.json" (`roads`: `points`
-      [x, y, z], `closed`: the road network, `nfsmw_track_paths`), written once: no edit of the world changes them"""
+      [x, y, z], `closed`: `world_roads`), written once: no edit of the world changes them"""
 
     ui = MODEL_UI
 
@@ -126,18 +174,28 @@ class NfsmwWorldSerializer(BaseFileSerializer):
     def __init__(self):
         super().__init__(is_dir=True)
 
-    linked_files = [NFSU_TRACK_STREAM, *NFSMW_WORLD_TEXTURE_PACKS]
+    world_game: WorldGame = None
+    # the texture packs read after the stream file's
+    texture_packs: List[LinkedFile] = []
 
-    def _world(self, data: dict, id: str) -> NfsmwWorld:
+    def _world(self, data: dict, id: str) -> BlackBoxWorld:
         stream_path = NFSU_TRACK_STREAM.path(id)
         if not stream_path:
             raise FileNotFoundError('Cannot find the stream file STREAM<location>.BUN next to the location bundle')
-        return nfsmw_world(data, stream_path)
+        return blackbox_world(data, stream_path, self.world_game)
+
+    def world_roads(self, data: dict, world: BlackBoxWorld, id: str) -> List[BlackBoxRoad]:
+        """The roads of the world, heights included"""
+        return []
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        with _EXPORT_LOCK:
+            return self._serialize(data, path, id, block, **kwargs)
+
+    def _serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path, id, block, **kwargs)
         world = self._world(data, id)
-        files = self._whole_world_files(data, world, path)
+        files = self._whole_world_files(data, world, path, id)
         keys = set()
         for k in range(len(world.chunks)):
             section = self._section_json(world, k)
@@ -154,11 +212,17 @@ class NfsmwWorldSerializer(BaseFileSerializer):
         chunks when out of date (a chunk's fingerprint: its section JSON); `files`: "world_layout.json" (written on
         every call), "world_objects.json" and "world_roads.json" (once). The meshes are asked for apart
         (`serialize_preview_asset`)"""
+        with _EXPORT_LOCK:
+            return self._serialize_chunks(data, path, id, chunks)
+
+    def _serialize_chunks(self, data: dict, path: str, id, chunks: List[int]) -> Dict:
         from serializers.common.chunk_export import export_chunks, fingerprint
 
         world = self._world(data, id)
         sections = _SectionJsons(self, world)
-        fingerprints = _Fingerprints(len(world.chunks), lambda k: fingerprint(NFSMW_WORLD_FORMAT_VERSION, sections[k]))
+        fingerprints = _Fingerprints(
+            len(world.chunks), lambda k: fingerprint(BLACKBOX_WORLD_FORMAT_VERSION, sections[k])
+        )
 
         def write_chunks(indices: List[int]) -> Dict[int, List[str]]:
             return {k: [self._write_json(path, f'section_{k}.json', sections[k])] for k in indices}
@@ -168,7 +232,7 @@ class NfsmwWorldSerializer(BaseFileSerializer):
         return {
             'chunk_count': len(world.chunks),
             'chunks': {k: {**state, 'position': sections[k]['position']} for k, state in states.items()},
-            'files': self._whole_world_files(data, world, path),
+            'files': self._whole_world_files(data, world, path, id),
         }
 
     def serialize_preview_asset(self, data: dict, path: str, id: str, block, asset: str, options: dict) -> List[str]:
@@ -176,30 +240,31 @@ class NfsmwWorldSerializer(BaseFileSerializer):
         when their data is loaded and changed)"""
         if asset != 'meshes':
             raise ValueError(f'No preview asset {asset}')
-        world = self._world(data, id)
-        return self._write_meshes(world, path, [str(x) for x in options.get('keys') or []], id)
+        with _EXPORT_LOCK:
+            world = self._world(data, id)
+            return self._write_meshes(world, path, [str(x) for x in options.get('keys') or []], id)
 
     # the whole world's files
 
     @staticmethod
     def _write_json(path: str, name: str, value) -> str:
         os.makedirs(path, exist_ok=True)
-        file_path = path_join(path, name)
-        with open(file_path, 'w') as f:
-            json.dump(value, f, separators=(',', ':'))
-        return file_path
 
-    def _whole_world_files(
-        self, data: dict, world: NfsmwWorld, path: str, positions: Optional[List[List[float]]] = None
-    ) -> List[str]:
-        files = [self._write_json(path, 'world_layout.json', self._layout_json(world, positions))]
+        def write(temporary: str):
+            with open(temporary, 'w') as f:
+                json.dump(value, f, separators=(',', ':'))
+
+        return _write_atomically(path_join(path, name), write)
+
+    def _whole_world_files(self, data: dict, world: BlackBoxWorld, path: str, id: str) -> List[str]:
+        files = [self._write_json(path, 'world_layout.json', self._layout_json(world))]
         objects_path = path_join(path, 'world_objects.json')
         if not os.path.isfile(objects_path):
             self._write_json(
                 path,
                 'world_objects.json',
                 {
-                    'format_version': NFSMW_WORLD_FORMAT_VERSION,
+                    'format_version': BLACKBOX_WORLD_FORMAT_VERSION,
                     'chunks': [
                         [[f'{top}/{i}', info['name'] if info else ''] for top, i, _, info in world.chunk_objects(k)]
                         for k in range(len(world.chunks))
@@ -209,14 +274,12 @@ class NfsmwWorldSerializer(BaseFileSerializer):
         files.append(objects_path)
         roads_path = path_join(path, 'world_roads.json')
         if not os.path.isfile(roads_path):
-            from serializers.maps import nfsmw_track_paths
-
-            roads = nfsmw_track_paths(data) or []
+            roads = self.world_roads(data, world, id)
             self._write_json(
                 path,
                 'world_roads.json',
                 {
-                    'format_version': NFSMW_WORLD_FORMAT_VERSION,
+                    'format_version': BLACKBOX_WORLD_FORMAT_VERSION,
                     'roads': [
                         {'closed': road.closed, 'points': [[round(float(c), 2) for c in p] for p in road.points]}
                         for road in roads
@@ -226,19 +289,21 @@ class NfsmwWorldSerializer(BaseFileSerializer):
         files.append(roads_path)
         return files
 
-    def _layout_json(self, world: NfsmwWorld, positions: Optional[List[List[float]]] = None) -> dict:
+    def _layout_json(self, world: BlackBoxWorld) -> dict:
         _, boundaries, lists = world.visible_sections()
+        offset = world.game.drivable_offset
         chunks = []
         for k, chunk in enumerate(world.chunks):
             number = world.boundary_number(k)
-            visible_list = lists.get(number) if is_drivable_section(chunk.number) else None
+            drivable = world.is_drivable_section(chunk.number)
+            visible_list = lists.get(number) if drivable else None
             visible = []
             if visible_list:
                 for n in visible_list['sections'][: visible_list['num_sections']]:
                     j = world.chunk_of_number.get(n)
-                    if j is None and n + DRIVABLE_SECTION_OFFSET in world.chunk_of_number:
+                    if j is None and n + offset in world.chunk_of_number:
                         # a props scenery is in its drivable section
-                        j = world.chunk_of_number[n + DRIVABLE_SECTION_OFFSET]
+                        j = world.chunk_of_number[n + offset]
                     if j is not None and j != k and j not in visible:
                         visible.append(j)
             boundary = boundaries.get(number)
@@ -247,20 +312,21 @@ class NfsmwWorldSerializer(BaseFileSerializer):
                     'name': chunk.name,
                     'number': chunk.number,
                     'section': chunk.section,
-                    'position': [round(x, 3) for x in (positions[k] if positions else world.chunk_position(k))],
-                    'drivable': is_drivable_section(chunk.number),
+                    'position': [round(x, 3) for x in world.chunk_position(k)],
+                    'drivable': drivable,
                     'objects': sum(len(world.scenery_parts(top)[1]) for top in chunk.sceneries.values()),
                     'visible': visible,
                     'boundary': [[p['x'], p['y']] for p in boundary['points']] if boundary else None,
                 }
             )
         return {
-            'format_version': NFSMW_WORLD_FORMAT_VERSION,
+            'format_version': BLACKBOX_WORLD_FORMAT_VERSION,
+            'game': world.game.game,
             'chunks': chunks,
             'always': [k for k, c in enumerate(world.chunks) if c.number // 100 == 26],
         }
 
-    def _section_json(self, world: NfsmwWorld, k: int) -> dict:
+    def _section_json(self, world: BlackBoxWorld, k: int) -> dict:
         chunk = world.chunks[k]
         pivot = world.chunk_position(k)
         meshes = {}
@@ -269,8 +335,13 @@ class NfsmwWorldSerializer(BaseFileSerializer):
             slots = world.object_meshes(info, k)
             for mesh in slots:
                 if mesh is not None and mesh.key not in meshes:
-                    meshes[mesh.key] = {'name': mesh.name, 'triangles': mesh.triangles, 'density': mesh.density}
-            rows, position = instance_matrix(instance)
+                    meshes[mesh.key] = {
+                        'name': mesh.name,
+                        'triangles': mesh.triangles,
+                        'density': mesh.density,
+                        'volume': mesh.volume,
+                    }
+            rows, position = world.instance_matrix(instance)
             stored = [instance['position'][axis] for axis in 'xyz']
             objects.append(
                 {
@@ -280,18 +351,18 @@ class NfsmwWorldSerializer(BaseFileSerializer):
                     'matrix': [v for row in rows for v in row],
                     'position': [round(position[a] - pivot[a], 4) for a in range(3)],
                     'center': [round(stored[a] - pivot[a], 4) for a in range(3)],
-                    # the view test's box (speed.exe View_TestBBox), relative
+                    # the view test's box (View_TestBBox), relative
                     'box': [
                         round(instance[corner][axis] - pivot[a], 3)
                         for corner in ('bounding_box_min', 'bounding_box_max')
                         for a, axis in enumerate('xyz')
                     ],
                     'radius': info['radius'] if info else 0.0,
-                    'flags': instance['exclude_flags'],
+                    'flags': world.instance_flags(instance),
                 }
             )
         return {
-            'format_version': NFSMW_WORLD_FORMAT_VERSION,
+            'format_version': BLACKBOX_WORLD_FORMAT_VERSION,
             'name': chunk.name,
             'number': chunk.number,
             'position': [round(x, 4) for x in pivot],
@@ -301,7 +372,7 @@ class NfsmwWorldSerializer(BaseFileSerializer):
 
     # meshes
 
-    def _write_meshes(self, world: NfsmwWorld, path: str, keys: List[str], id: str) -> List[str]:
+    def _write_meshes(self, world: BlackBoxWorld, path: str, keys: List[str], id: str) -> List[str]:
         """The files of the meshes `keys` ("meshes/<key>.bin" + ".json", `_write_mesh`), written when missing or when their data is
         loaded (it may have been edited): the meshes parsed one by one, their packs unloaded again when they were not
         loaded before"""
@@ -397,13 +468,17 @@ class NfsmwWorldSerializer(BaseFileSerializer):
             )
         folder = path_join(path, 'meshes')
         bin_path = path_join(folder, f'{key}.bin')
-        with open(bin_path, 'wb') as f:
-            f.write(b''.join(arrays))
+
+        def write(temporary: str):
+            with open(temporary, 'wb') as f:
+                f.write(b''.join(arrays))
+
+        _write_atomically(bin_path, write)
         json_path = self._write_json(
             folder,
             f'{key}.json',
             {
-                'format_version': NFSMW_WORLD_FORMAT_VERSION,
+                'format_version': BLACKBOX_WORLD_FORMAT_VERSION,
                 'name': mesh.name,
                 'mesh_id': mesh.mesh_id,
                 'triangles': entry.triangles,
@@ -432,16 +507,17 @@ class NfsmwWorldSerializer(BaseFileSerializer):
             os.makedirs(path_join(path, 'textures'), exist_ok=True)
             try:
                 # the fastest compression: thousands of textures written as the editor shows them
-                nfsu_texture_to_image(*textures[texture_id], indexed=True).save(file_path, compress_level=1)
+                image = nfsu_texture_to_image(*textures[texture_id], indexed=True)
+                _write_atomically(file_path, lambda temporary: image.save(temporary, format='PNG', compress_level=1))
             except Exception:
                 traceback.print_exc()
                 return None
         return name
 
-    def _textures(self, world: NfsmwWorld, path: str, parsed: list, id: str) -> Dict[int, tuple]:
+    def _textures(self, world: BlackBoxWorld, path: str, parsed: list, id: str) -> Dict[int, tuple]:
         """The textures the meshes draw (their parts', their materials' maps, the frames of their animations): name
         hash -> (texture info, Direct3D format, data), from the stream file's packs (the packs holding them parsed and
-        unloaded again), then `NFSMW_WORLD_TEXTURE_PACKS`"""
+        unloaded again), then the game's `texture_packs`"""
         from library.lazy import is_loaded
         from serializers.bitmaps import nfsu_texture_pack_textures
         from serializers.geometries import nfsmw_material_maps, nfsu_bundle_texture_index, nfsu_bundle_textures
@@ -483,7 +559,7 @@ class NfsmwWorldSerializer(BaseFileSerializer):
                 traceback.print_exc()
             if not was_loaded:
                 pack.unload()
-        for linked in NFSMW_WORLD_TEXTURE_PACKS:
+        for linked in self.texture_packs:
             missing = wanted - set(found)
             linked_path = linked.path(id) if missing else None
             if not linked_path:
@@ -501,7 +577,7 @@ class NfsmwWorldSerializer(BaseFileSerializer):
         return found
 
     @staticmethod
-    def _animations(world: NfsmwWorld) -> Dict[int, tuple]:
+    def _animations(world: BlackBoxWorld) -> Dict[int, tuple]:
         """The animated textures of the stream file (`nfsu_bundle_animations`), read once per file state"""
         from serializers.geometries import nfsu_bundle_animations
 
@@ -509,3 +585,35 @@ class NfsmwWorldSerializer(BaseFileSerializer):
         if key not in _TEXTURE_CACHE:
             _TEXTURE_CACHE[key] = nfsu_bundle_animations(world.stream_id)
         return _TEXTURE_CACHE[key]
+
+
+class Nfsu2WorldSerializer(BlackBoxWorldSerializer):
+    """NFS Underground 2's world (`Nfsu2LocationBundle`, TRACKS/L4RA.BUN...): `BlackBoxWorldSerializer`; the roads of
+    "world_roads.json" are every road of the location's ROUTES<location>/RoutesAll.bin (`nfsu2_roads`), on the ground
+    of its terrain meshes (`world_floor_heights`)"""
+
+    world_game = NFSU2_WORLD
+    texture_packs = NFSU2_WORLD_TEXTURE_PACKS
+    linked_files = [NFSU_TRACK_STREAM, *NFSU2_WORLD_TEXTURE_PACKS, NFSU2_LOCATION_ROADS]
+
+    def world_roads(self, data: dict, world: BlackBoxWorld, id: str) -> List[BlackBoxRoad]:
+        from serializers.maps import nfsu2_roads
+        from serializers.misc.blackbox_world_floor import world_floor_heights
+
+        routes_path = NFSU2_LOCATION_ROADS.path(id)
+        roads = nfsu2_roads(routes_path) if routes_path else []
+        return world_floor_heights(world, roads)
+
+
+class NfsmwWorldSerializer(BlackBoxWorldSerializer):
+    """NFS Most Wanted's world (`NfsmwLocationBundle`, TRACKS/L2RA.BUN): `BlackBoxWorldSerializer`; the roads of
+    "world_roads.json" are the road network's (`nfsmw_track_paths`)"""
+
+    world_game = NFSMW_WORLD
+    texture_packs = NFSMW_WORLD_TEXTURE_PACKS
+    linked_files = [NFSU_TRACK_STREAM, *NFSMW_WORLD_TEXTURE_PACKS]
+
+    def world_roads(self, data: dict, world: BlackBoxWorld, id: str) -> List[BlackBoxRoad]:
+        from serializers.maps import nfsmw_track_paths
+
+        return nfsmw_track_paths(data) or []

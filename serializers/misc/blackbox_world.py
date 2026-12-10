@@ -1,0 +1,436 @@
+"""The open worlds of NFS Underground 2 and NFS Most Wanted as the games stream them: a location bundle (NFSU2
+TRACKS/L4RA.BUN, NFSMW TRACKS/L2RA.BUN: the streaming sections table, the sections' boundaries and visible lists) and
+its stream file (TRACKS/STREAML4RA.BUN, STREAML2RA.BUN: per section its sceneries, geometry packs and texture packs; X /
+Y sections the shared geometry and textures). What the games differ by is a `WorldGame` (`NFSU2_WORLD`,
+`NFSMW_WORLD`).
+
+The world is read the way the game reads it: a section's sceneries when the section is needed, a mesh when an object
+drawing it is shown. The stream file is read lazily (`require_file`: a chunk is parsed on its first access, the GUI's
+edits change the same data) and indexed once from its chunk headers (`stream_index`: every mesh's place, header
+bounding box, triangle count and density, without parsing a pack). A chunk of the world (`BlackBoxWorld.chunks`, the
+viewer's chunks, a gg-web-engine map graph node each) is a section holding sceneries: a drivable section (number % 100
+in [N, 2N), N the game's `drivable_offset`) with its props scenery (number - N) when it has no section of its own,
+another props section, Z0 (always drawn)."""
+
+import math
+import mmap
+import os
+import struct
+from bisect import bisect_right
+from dataclasses import dataclass, field
+from typing import Dict, FrozenSet, List, Optional, Tuple
+
+from library.utils.id import join_id
+
+SCENERY_CHUNK = 0x80034100
+SCENERY_HEADER_CHUNK = 0x00034101
+SCENERY_INFOS_CHUNK = 0x00034102
+SCENERY_INSTANCES_CHUNK = 0x00034103
+GEOMETRY_PACK_CHUNK = 0x80134000
+MESH_DESCRIPTOR_CHUNK = 0x80134010
+MESH_HEADER_CHUNK = 0x00134011
+STREAMING_SECTIONS_CHUNK = 0x00034110
+VISIBLE_SECTIONS_CHUNK = 0x80034150
+
+
+@dataclass(frozen=True)
+class WorldGame:
+    """What a game's world differs by: its scenery's cull tree chunk, the drivable section offset (g_SectionNumberOffset:
+    a drivable section n + it holds the props scenery n, its boundary and visible list are numbered n), the instance
+    field of the flags and the flag of a mesh in world coordinates, the meshes the scenery gives no model, the mesh slots
+    of a definition (the last one the reflections') and what each is, the mesh header's layout (`mesh_header`)"""
+
+    game: str
+    tree_chunk: int
+    drivable_offset: int
+    flags_field: str
+    no_matrix_flag: int
+    undrawn_mesh_ids: FrozenSet[int]
+    slot_names: Tuple[str, ...]
+
+    @property
+    def slots(self) -> int:
+        return len(self.slot_names)
+
+    def is_drivable_section(self, number: int) -> bool:
+        """A drivable section (A..T, number % 100 in [N, 2N)): terrain, roads, its props scenery number - N"""
+        return self.drivable_offset <= number % 100 < 2 * self.drivable_offset and number // 100 <= 20
+
+    def mesh_header(self, data, p: int, end: int) -> Optional[Tuple[int, int, tuple, tuple, float, float, str]]:
+        """(mesh id, triangle count, box min, box max, volume, density, name) of the mesh header fields at `p` (16-aligned,
+        after the filler) up to `end`; None when too short. NFSU2 (192 bytes): uint32 triangles at 0x14, the volume of
+        the box and the triangle density at 0x94 / 0x98, 28 name bytes at 0xA4; NFSMW: uint16 triangles, the density at
+        0x9C, the name from 0xA0 (no volume: 0)"""
+        if self.game == 'nfsu2':
+            if end - p < 0xC0:
+                return None
+            mesh_id, triangles = struct.unpack_from('<II', data, p + 0x10)
+            volume, density = struct.unpack_from('<2f', data, p + 0x94)
+            name_bytes = bytes(data[p + 0xA4 : p + 0xC0])
+        else:
+            if end - p < 0xA1:
+                return None
+            mesh_id, triangles = struct.unpack_from('<IH', data, p + 0x10)
+            volume, density = 0.0, struct.unpack_from('<f', data, p + 0x9C)[0]
+            name_bytes = bytes(data[p + 0xA0 : end])
+        box_min = struct.unpack_from('<3f', data, p + 0x20)
+        box_max = struct.unpack_from('<3f', data, p + 0x30)
+        name = name_bytes.split(b'\0')[0].decode('latin-1')
+        return mesh_id, triangles, box_min, box_max, volume, density, name
+
+
+# speed2.exe: cull tree 0x34104, g_SectionNumberOffset 20 (0x800dfc), `Nfsu2SceneryInstance.flags` 0x100 no matrix,
+# SKYDOME and SKYDOME_ENVMAP get no model (drawn by the sky), slots full detail / lower detail / reflections
+NFSU2_WORLD = WorldGame(
+    game='nfsu2',
+    tree_chunk=0x00034104,
+    drivable_offset=20,
+    flags_field='flags',
+    no_matrix_flag=0x100,
+    undrawn_mesh_ids=frozenset({0xBE43EDBB, 0x72923C81}),
+    slot_names=('Full detail', 'Lower detail', 'Reflections'),
+)
+
+# speed.exe: cull tree 0x34105, g_SectionNumberOffset 40 (0x903164), `NfsmwSceneryInstance.exclude_flags` 0x200 no
+# matrix, SKYDOME and SKY_SPECULAR get no model (0x7311f0), slots full detail / fallback / lower detail / reflections
+NFSMW_WORLD = WorldGame(
+    game='nfsmw',
+    tree_chunk=0x00034105,
+    drivable_offset=40,
+    flags_field='exclude_flags',
+    no_matrix_flag=0x200,
+    undrawn_mesh_ids=frozenset({0xBE43EDBB, 0x90F70174}),
+    slot_names=('Full detail', 'Fallback', 'Lower detail', 'Reflections'),
+)
+
+WORLD_GAMES = {x.game: x for x in (NFSU2_WORLD, NFSMW_WORLD)}
+
+
+@dataclass
+class WorldMeshEntry:
+    """A mesh of the stream file: its place (top-level chunk of the geometry pack, chunk of the pack), name, header
+    bounding box (local coordinates), triangle count, volume of the box and triangle density (the scenery's level of
+    detail reads them)"""
+
+    pack: int
+    index: int
+    name: str
+    box_min: Tuple[float, float, float]
+    box_max: Tuple[float, float, float]
+    triangles: int
+    density: float
+    volume: float = 0.0
+
+    @property
+    def key(self) -> str:
+        return f'{self.pack}_{self.index}'
+
+
+@dataclass
+class StreamIndex:
+    """Chunk headers of a stream file: offset and id of every top-level chunk, the meshes by mesh id (every copy: NFSMW
+    has 564 ids in two packs, NFSU2 1794)"""
+
+    offsets: List[int]
+    ids: List[int]
+    meshes: Dict[int, List[WorldMeshEntry]] = field(default_factory=dict)
+
+    def mesh(self, key: str) -> Optional[WorldMeshEntry]:
+        pack, index = (int(x) for x in key.split('_'))
+        return self._by_key().get((pack, index))
+
+    def _by_key(self) -> Dict[Tuple[int, int], WorldMeshEntry]:
+        if not hasattr(self, '_keys'):
+            self._keys = {(e.pack, e.index): e for entries in self.meshes.values() for e in entries}
+        return self._keys
+
+
+_STREAM_INDEX_CACHE: Dict[Tuple[str, str], Tuple[tuple, StreamIndex]] = {}
+
+
+def chunk_headers(data, start: int, end: int):
+    """(id, payload start, payload end) of the chunks from `start` to `end`"""
+    while start + 8 <= end:
+        chunk_id, length = struct.unpack_from('<II', data, start)
+        yield chunk_id, start + 8, min(start + 8 + length, end)
+        start += 8 + length
+
+
+def mapped_file(path: str):
+    """The bytes of a file, mapped (a stream file is up to half a gigabyte); b'' for an empty one"""
+    with open(path, 'rb') as f:
+        return mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) if os.path.getsize(path) else b''
+
+
+def stream_index(path: str, game: WorldGame) -> StreamIndex:
+    """`StreamIndex` of a stream file, read from its chunk headers and mesh headers only; cached until the file changes"""
+    stat = os.stat(path)
+    key = (stat.st_mtime_ns, stat.st_size)
+    cached = _STREAM_INDEX_CACHE.get((path, game.game))
+    if cached and cached[0] == key:
+        return cached[1]
+    data = mapped_file(path)
+    index = StreamIndex([], [])
+    for top, (chunk_id, start, end) in enumerate(chunk_headers(data, 0, len(data))):
+        index.offsets.append(start - 8)
+        index.ids.append(chunk_id)
+        if chunk_id != GEOMETRY_PACK_CHUNK:
+            continue
+        for k, (sub_id, sub_start, sub_end) in enumerate(chunk_headers(data, start, end)):
+            if sub_id != MESH_DESCRIPTOR_CHUNK:
+                continue
+            for header_id, header_start, header_end in chunk_headers(data, sub_start, sub_end):
+                if header_id != MESH_HEADER_CHUNK:
+                    continue
+                # the header's fields start 16-aligned from the beginning of the file (0x11 filler before)
+                header = game.mesh_header(data, header_start + (-header_start % 0x10), header_end)
+                if header is not None:
+                    mesh_id, triangles, box_min, box_max, volume, density, name = header
+                    # an empty mesh has a volume of -inf (NFSU2): none
+                    volume, density = (x if math.isfinite(x) else 0.0 for x in (volume, density))
+                    index.meshes.setdefault(mesh_id, []).append(
+                        WorldMeshEntry(top, k, name, box_min, box_max, triangles, density, volume)
+                    )
+                break
+    if isinstance(data, mmap.mmap):
+        data.close()
+    _STREAM_INDEX_CACHE[(path, game.game)] = (key, index)
+    return index
+
+
+@dataclass
+class WorldChunk:
+    """A chunk of the world: a section of the streaming sections table holding sceneries (top-level chunks of the
+    stream file, by the scenery number of their header)"""
+
+    section: int
+    name: str
+    number: int
+    sceneries: Dict[int, int]
+
+
+def _find_chunk(chunks: list, chunk_id: int) -> Optional[dict]:
+    return next(
+        (x['data'] for x in chunks if isinstance(x['data'], dict) and x['data'].get('chunk_id') == chunk_id), None
+    )
+
+
+def location_chunk(location_data: dict, chunk_id: int) -> Tuple[Optional[int], Optional[dict]]:
+    """(index, data) of the first chunk `chunk_id` of a location bundle, (None, None) without one"""
+    for i, chunk in enumerate(location_data.get('chunks', [])):
+        if isinstance(chunk['data'], dict) and chunk['data'].get('chunk_id') == chunk_id:
+            return i, chunk['data']
+    return None, None
+
+
+class BlackBoxWorld:
+    """The world of a location bundle (`location_data`) and its stream file (`stream_path`, read lazily: the same data
+    the GUI edits) of a game (`game`). `chunks`: the sections holding sceneries, in the order of the table"""
+
+    def __init__(self, location_data: dict, stream_path: str, game: WorldGame):
+        from library import require_file
+
+        self.game = game
+        self.location = location_data
+        self.sections_chunk, table = location_chunk(location_data, STREAMING_SECTIONS_CHUNK)
+        self.sections: List[dict] = table['sections'] if table else []
+        self.stream_path = stream_path
+        self.stream_id, _, self.stream = require_file(stream_path)
+        self.index = stream_index(stream_path, game)
+        self.section_of_chunk = self._sections_of_chunks()
+        self.chunks: List[WorldChunk] = []
+        self.chunk_of_section: Dict[int, int] = {}
+        # scenery number -> chunk index (a props scenery n is in its drivable section n + N), and the number of each
+        # scenery chunk
+        self.chunk_of_number: Dict[int, int] = {}
+        self.number_of_scenery: Dict[int, int] = {}
+        for top, chunk_id in enumerate(self.index.ids):
+            if chunk_id != SCENERY_CHUNK or self.section_of_chunk[top] is None:
+                continue
+            section = self.section_of_chunk[top]
+            if section not in self.chunk_of_section:
+                self.chunk_of_section[section] = len(self.chunks)
+                s = self.sections[section]
+                self.chunks.append(WorldChunk(section, s['name'], s['number'], {}))
+            header = _find_chunk(self.scenery(top)['sub_chunks'], SCENERY_HEADER_CHUNK)
+            number = header['section_number'] if header else self.sections[section]['number']
+            chunk = self.chunk_of_section[section]
+            self.chunks[chunk].sceneries[number] = top
+            self.chunk_of_number.setdefault(number, chunk)
+            self.number_of_scenery[top] = number
+
+    def _sections_of_chunks(self) -> List[Optional[int]]:
+        """The section (index in the table) each top-level chunk of the stream file is in, None for none. A section
+        spanning others (NFSU2's "--") holds none: the chunks are in the sections it spans"""
+        ranges = sorted(
+            (s['offset'], s['offset'] + s['size'], i)
+            for i, s in enumerate(self.sections)
+            if s['size'] and s['name'] != '--'
+        )
+        starts = [r[0] for r in ranges]
+        res = []
+        for offset in self.index.offsets:
+            k = bisect_right(starts, offset) - 1
+            res.append(ranges[k][2] if k >= 0 and offset < ranges[k][1] else None)
+        return res
+
+    def is_drivable_section(self, number: int) -> bool:
+        return self.game.is_drivable_section(number)
+
+    def scenery(self, top: int) -> dict:
+        """The data of the scenery chunk `top` of the stream file (parsed on first access)"""
+        return self.stream['chunks'][top]['data']
+
+    def scenery_number(self, top: int) -> Optional[int]:
+        """The scenery number of the header of a scenery chunk"""
+        return self.number_of_scenery.get(top)
+
+    def scenery_parts(self, top: int) -> Tuple[List[dict], List[dict], Optional[int], Optional[int]]:
+        """(definitions, instances, index of the instances sub-chunk, index of the cull tree sub-chunk) of a scenery"""
+        sub_chunks = self.scenery(top)['sub_chunks']
+        infos, instances, instances_index, tree_index = [], [], None, None
+        for i, chunk in enumerate(sub_chunks):
+            chunk_id = chunk['data'].get('chunk_id') if isinstance(chunk['data'], dict) else None
+            if chunk_id == SCENERY_INFOS_CHUNK:
+                infos = chunk['data'].get('infos', [])
+            elif chunk_id == SCENERY_INSTANCES_CHUNK:
+                instances, instances_index = chunk['data'].get('instances', []), i
+            elif chunk_id == self.game.tree_chunk:
+                tree_index = i
+        return infos, instances, instances_index, tree_index
+
+    def instance_path(self, top: int, instance: int) -> str:
+        """Path of an instance in the stream file's data"""
+        _, _, instances_index, _ = self.scenery_parts(top)
+        return f'chunks/{top}/data/sub_chunks/{instances_index}/data/instances/{instance}'
+
+    def instance_id(self, top: int, instance: int) -> str:
+        return join_id(self.stream_id, *self.instance_path(top, instance).split('/'))
+
+    def instance_flags(self, instance: dict) -> int:
+        return instance[self.game.flags_field]
+
+    def instance_matrix(self, instance: dict) -> Tuple[List[List[float]], List[float]]:
+        return instance_matrix(instance, self.game)
+
+    def chunk_objects(self, chunk: int):
+        """(scenery top-level chunk, instance index, instance, its definition) of every instance of the chunk"""
+        for number, top in sorted(self.chunks[chunk].sceneries.items(), key=lambda x: x[1]):
+            infos, instances, _, _ = self.scenery_parts(top)
+            for i, instance in enumerate(instances):
+                info = infos[instance['info_index']] if instance['info_index'] < len(infos) else None
+                yield top, i, instance, info
+
+    def mesh(self, mesh_id: int, chunk: Optional[int] = None) -> Optional[WorldMeshEntry]:
+        """The copy of a mesh an object of the chunk draws: the one in its own section, else the first one"""
+        entries = self.index.meshes.get(mesh_id)
+        if not entries or mesh_id in self.game.undrawn_mesh_ids:
+            return None
+        if chunk is not None and len(entries) > 1:
+            section = self.chunks[chunk].section
+            own = [e for e in entries if self.section_of_chunk[e.pack] == section]
+            if own:
+                return own[0]
+        return entries[0]
+
+    def object_meshes(self, info: Optional[dict], chunk: int) -> List[Optional[WorldMeshEntry]]:
+        """The meshes of a definition's slots (None for none)"""
+        if info is None:
+            return [None] * self.game.slots
+        return [self.mesh(mesh_id, chunk) if mesh_id else None for mesh_id in info['mesh_ids']]
+
+    def pivot_mesh(self, info: Optional[dict], chunk: int) -> Optional[WorldMeshEntry]:
+        """The mesh whose box centre is an object's pivot: of its first slot having one, the reflections' last"""
+        meshes = self.object_meshes(info, chunk)
+        return next((m for m in meshes[: self.game.slots - 1] if m is not None), None)
+
+    def object_pivot(self, instance: dict, mesh: Optional[WorldMeshEntry]) -> List[float]:
+        """Where an object's handle is: the centre of its pivot mesh's box placed by the instance (a mesh in world
+        coordinates: the centre of its box), else its position"""
+        rows, position = self.instance_matrix(instance)
+        if mesh is None:
+            return position
+        centre = [(a + b) / 2 for a, b in zip(mesh.box_min, mesh.box_max)]
+        return [sum(centre[k] * rows[k][axis] for k in range(3)) + position[axis] for axis in range(3)]
+
+    def chunk_box(self, chunk: int) -> Optional[Tuple[List[float], List[float]]]:
+        """The union of the bounding boxes of the chunk's instances: of its sceneries' cull tree roots (node 0 holds
+        every instance, its box the union of theirs in every file; the edits keep it so), else of the instances"""
+        low, high = [math.inf] * 3, [-math.inf] * 3
+
+        def take(box_min: dict, box_max: dict):
+            for axis, key in enumerate('xyz'):
+                low[axis] = min(low[axis], box_min[key])
+                high[axis] = max(high[axis], box_max[key])
+
+        for top in self.chunks[chunk].sceneries.values():
+            _, instances, _, tree_index = self.scenery_parts(top)
+            nodes = self.scenery(top)['sub_chunks'][tree_index]['data'].get('nodes') if tree_index is not None else None
+            if nodes:
+                take(nodes[0]['bounding_box_min'], nodes[0]['bounding_box_max'])
+            else:
+                for instance in instances:
+                    take(instance['bounding_box_min'], instance['bounding_box_max'])
+        return (low, high) if low[0] <= high[0] else None
+
+    def chunk_position(self, chunk: int) -> List[float]:
+        """The chunk's node: the centre of its section in the table (x, y; its instances' boxes without one) at the
+        median height of its instances' box centres (a props scenery may place a few objects kilometres away)"""
+        box = self.chunk_box(chunk)
+        section = self.sections[self.chunks[chunk].section]
+        centre = section['center']
+        if box is None:
+            return [centre['x'], centre['y'], 0.0]
+        heights = sorted(
+            (instance['bounding_box_min']['z'] + instance['bounding_box_max']['z']) / 2
+            for top in self.chunks[chunk].sceneries.values()
+            for instance in self.scenery_parts(top)[1]
+        )
+        z = heights[len(heights) // 2] if heights else (box[0][2] + box[1][2]) / 2
+        if centre['x'] == 0 and centre['y'] == 0:
+            return [(box[0][0] + box[1][0]) / 2, (box[0][1] + box[1][1]) / 2, z]
+        return [centre['x'], centre['y'], z]
+
+    def visible_sections(self) -> Tuple[Optional[int], Dict[int, dict], Dict[int, dict]]:
+        """(index of the visible sections chunk, boundaries by section number, visible lists by section number) of the
+        location bundle, the drivable ones lowered by the game's `drivable_offset` as stored"""
+        index, visible = location_chunk(self.location, VISIBLE_SECTIONS_CHUNK)
+        boundaries, lists = {}, {}
+        for sub in (visible or {}).get('sub_chunks', []):
+            for boundary in sub['data'].get('boundaries', []):
+                boundaries.setdefault(boundary['section_number'], boundary)
+            for visible_list in sub['data'].get('lists', []):
+                lists.setdefault(visible_list['section_number'], visible_list)
+        return index, boundaries, lists
+
+    def boundary_number(self, chunk: int) -> int:
+        """The number a chunk's boundary and visible list have"""
+        number = self.chunks[chunk].number
+        return number - self.game.drivable_offset if self.is_drivable_section(number) else number
+
+
+_WORLD_CACHE: Dict[tuple, BlackBoxWorld] = {}
+
+
+def blackbox_world(location_data: dict, stream_path: str, game: WorldGame) -> BlackBoxWorld:
+    """The `BlackBoxWorld` of a location bundle's data and its stream file, made again only when either was read again
+    (another data object) or the stream file changed on disk: its chunks and their sceneries do not change with the
+    values edited"""
+    from library import require_file
+
+    _, _, stream = require_file(stream_path)
+    key = (id(location_data), stream_path, id(stream), id(stream_index(stream_path, game)), game.game)
+    world = _WORLD_CACHE.get(key)
+    if world is None or world.stream is not stream or world.location is not location_data:
+        _WORLD_CACHE.clear()
+        world = _WORLD_CACHE[key] = BlackBoxWorld(location_data, stream_path, game)
+    return world
+
+
+def instance_matrix(instance: dict, game: WorldGame) -> Tuple[List[List[float]], List[float]]:
+    """Rows of the rotation and scale matrix and the position of an instance: world = v.x row0 + v.y row1 + v.z row2 +
+    position (a mesh in world coordinates, the game's `no_matrix_flag`: identity and 0)"""
+    if instance[game.flags_field] & game.no_matrix_flag:
+        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [0.0, 0.0, 0.0]
+    m = instance['rotation']
+    return [m[0:3], m[3:6], m[6:9]], [instance['position'][k] for k in 'xyz']

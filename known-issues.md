@@ -41,10 +41,32 @@ is not verified in the game, what looks inconsistent. Tick one when it is fixed 
   traced; SKYDOME_XENON (world detail 3) is drawn as an object
 - [ ] The object panel shows the instance's rotation only as the selection's RX / RY / RZ (the 2.13 fixed point
   values not listed); the streaming record's run time slots are left out of the section panel
-- [ ] NFSU2's location bundles (`TRACKS/L4R<x>.BUN`) still open in the track export (`NfsuTrackBundleSerializer`)
+- [x] NFSU2's location bundles (`TRACKS/L4R<x>.BUN`) still open in the track export (`NfsuTrackBundleSerializer`):
+  they open in the world editor (`Nfsu2LocationBundle`, `NFSU2_WORLD_ADAPTER`)
 - [ ] One process exports the world's meshes and textures as the sections are first shown (parallel export not done)
 - [ ] The prop editor's NFSU / NFSU2 / NFSMW meshes are OBJ files, without vertex alpha: a part blended by it (NFSMW's
   College terrain, alpha 0) shows opaque there, not in the world editor
+
+### NFSU2 world
+
+- [ ] A moved section or object leaves what the game reads elsewhere as it is: the ground topology (0x80034130),
+  lights and flares (0x80135000 / 0x80135100), sound triggers, smackables, effects, the streamer barriers, the
+  preculler grids, the roads of `ROUTES<location>/`
+- [ ] The sky is the viewer's procedural night: the game's sky code draws SKYDOME with SKY_NIGHT_A / SUNRISE / SUNSET
+  textures of `LOC4DYNTEX.BIN` through IDI_SKYMORPH_FX (0x60f690, 0x60faa0: which textures in free roam not traced)
+- [ ] What the main view of free roam draws only: the reflections (slot 2, flags 0x20 / 0x40), the headlights'
+  effects, the per-instance lighting of the world lights (`Lights_GatherAt` 0x48e3d0, mesh header flag 0x40), the
+  light flares (0x80135100), the run-time fog and the overbright filter are not drawn; flag 0x10 objects (race
+  barriers, smackables, the FREE_ROAM groups' spotlights and shop beams) stay hidden
+- [x] Black patches of single parts in the macOS app, not reproduced since the exports run one at a time and write
+  whole files (the GUI's calls run in threads of their own); the cause is not confirmed: the exported files of a session
+  showing one were exact. A texture or mesh failing to load is logged as an error (the GUI log)
+- [x] Black holes in the roads seen from above: the visible lists leave out the sections a car on the section's roads
+  does not see; the viewer loads the drivable sections within 100 m too (`BLACKBOX_NEAR_SECTIONS`)
+- [ ] Some freeway decks are dark (TRN_CN_ROADA_CHOP_G6 / G12 of G26, G32: vertex colours about 11 / 255, vertex alpha
+  5): the stored colours x 2 x texel, as IDI_WORLDREFLECT_FX; whether the game lifts them (fog, the world lights,
+  overbright) is not verified in the game
+- [ ] The animated plane meshes ANM_JumboPlane_* (flag 0x10) have vertices of no known size: not exported
 
 ### NFS5
 

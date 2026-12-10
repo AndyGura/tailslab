@@ -29,15 +29,19 @@ import { takeUntil } from 'rxjs';
 import { NfsuMeshController, NfsuObjectShading } from './nfsu-mesh-controller';
 import { BuiltChunk, TrackHandleRef, TrackMapEntity, TrackMapEntityOptions } from './track-map-entity';
 
-/** "world_layout.json" of TailsLab's NfsmwWorldSerializer: the chunks of the world (the sections holding sceneries) */
-export interface NfsmwWorldLayout {
+/**
+ * "world_layout.json" of TailsLab's BlackBoxWorldSerializer (an NFSU2 or NFSMW world): the chunks of the world (the
+ * sections holding sceneries)
+ */
+export interface BlackBoxWorldLayout {
   format_version: number;
-  chunks: NfsmwWorldChunkInfo[];
+  game: 'nfsu2' | 'nfsmw';
+  chunks: BlackBoxWorldChunkInfo[];
   // the chunks drawn wherever the camera is (the Z sections)
   always: number[];
 }
 
-export interface NfsmwWorldChunkInfo {
+export interface BlackBoxWorldChunkInfo {
   name: string;
   number: number;
   // index in the streaming sections table of the location bundle
@@ -53,27 +57,35 @@ export interface NfsmwWorldChunkInfo {
 }
 
 /** "section_<k>.json": the objects of a chunk */
-export interface NfsmwWorldSection {
+export interface BlackBoxWorldSection {
   format_version: number;
   name: string;
   number: number;
   position: [number, number, number];
-  meshes: { [key: string]: { name: string; triangles: number; density: number } };
-  objects: NfsmwWorldObject[];
+  meshes: { [key: string]: BlackBoxWorldMeshStats & { name: string } };
+  objects: BlackBoxWorldObject[];
+}
+
+/** What the levels of detail read of a mesh: its header's triangle count, box volume (NFSU2) and triangle density */
+export interface BlackBoxWorldMeshStats {
+  triangles: number;
+  density: number;
+  volume?: number;
 }
 
 /** A placed object (a scenery instance): world = v.x row0 + v.y row1 + v.z row2 + position (`matrix`: the rows) */
-export interface NfsmwWorldObject {
+export interface BlackBoxWorldObject {
   id: string;
   name: string;
-  // its definition's meshes of the 4 slots: 0 full detail, 1 the fallback, 2 low detail, 3 the reflections
+  // its definition's meshes by slot (NFSU2: 0 full detail, 1 lower detail, 2 the reflections; NFSMW: 0 full detail,
+  // 1 the fallback, 2 lower detail, 3 the reflections)
   meshes: (string | null)[];
   matrix: number[];
   // relative to the section's position
   position: [number, number, number];
   // the stored position, relative: the centre of the level of detail
   center: [number, number, number];
-  // its bounding box (min x y z, max x y z), relative: what the view tests (speed.exe View_TestBBox)
+  // its bounding box (min x y z, max x y z), relative: what the view tests (View_TestBBox)
   box: number[];
   radius: number;
   flags: number;
@@ -84,26 +96,26 @@ export interface NfsmwWorldObject {
  * components]: position, normal, uv float32, color uint8 RGBA) and how each of its parts is drawn (`indices`: [byte
  * offset, count] of its triangles, uint32)
  */
-export interface NfsmwWorldMeshInfo {
+export interface BlackBoxWorldMeshInfo {
   format_version: number;
   name: string;
   mesh_id: number;
   triangles: number;
   density: number;
-  game: 'nfsmw';
+  game: 'nfsu2' | 'nfsmw';
   vertices: number;
   buffers: { [attribute: string]: [number, number] };
   parts: (NfsuObjectShading & { object: string; texture: string | null; indices: [number, number] })[];
 }
 
 /** A loaded mesh: a geometry per part (sharing the vertex arrays) and its JSON */
-export interface NfsmwWorldMesh {
+export interface BlackBoxWorldMesh {
   parts: { object: string; geometry: BufferGeometry }[];
-  info: NfsmwWorldMeshInfo;
+  info: BlackBoxWorldMeshInfo;
 }
 
 /** The geometries of a mesh's parts from its JSON and "meshes/<key>.bin" */
-export function nfsmwMeshGeometries(info: NfsmwWorldMeshInfo, buffer: ArrayBuffer): NfsmwWorldMesh['parts'] {
+export function blackBoxMeshGeometries(info: BlackBoxWorldMeshInfo, buffer: ArrayBuffer): BlackBoxWorldMesh['parts'] {
   const attributes: [string, BufferAttribute][] = Object.entries(info.buffers).map(([name, [offset, size]]) => [
     name,
     name === 'color'
@@ -123,13 +135,13 @@ export function nfsmwMeshGeometries(info: NfsmwWorldMeshInfo, buffer: ArrayBuffe
  * "textures/"). By default the files are there (nfs-web, a whole export); TailsLab's editor writes a section's file and
  * the meshes when they are asked for (`TrackMapEntityOptions.chunkFiles` / `exportAssets`)
  */
-export class NfsmwWorldSource {
+export class BlackBoxWorldSource {
   constructor(
     readonly baseUrl: string,
     private readonly options: Pick<TrackMapEntityOptions, 'chunkFiles' | 'exportAssets'> = {},
   ) {}
 
-  async loadSection(node: MapGraphNodeType): Promise<{ section: NfsmwWorldSection; version: string }> {
+  async loadSection(node: MapGraphNodeType): Promise<{ section: BlackBoxWorldSection; version: string }> {
     let url = `${node.path}.json`;
     let version = '';
     if (this.options.chunkFiles) {
@@ -145,7 +157,7 @@ export class NfsmwWorldSource {
   }
 
   // The meshes of `keys` (null: one that cannot be loaded)
-  async loadMeshes(keys: string[]): Promise<{ [key: string]: NfsmwWorldMesh | null }> {
+  async loadMeshes(keys: string[]): Promise<{ [key: string]: BlackBoxWorldMesh | null }> {
     if (this.options.exportAssets) {
       await this.options.exportAssets('meshes', { keys });
     }
@@ -162,9 +174,9 @@ export class NfsmwWorldSource {
             fetch(`${this.baseUrl}meshes/${key}.bin`).then(r => ok(r).arrayBuffer()),
             fetch(`${this.baseUrl}meshes/${key}.json`).then(r => ok(r).json()),
           ]);
-          return [key, { parts: nfsmwMeshGeometries(info, buffer), info }] as const;
+          return [key, { parts: blackBoxMeshGeometries(info, buffer), info }] as const;
         } catch (err) {
-          console.warn(`Could not load the mesh ${key}`, err);
+          console.error(`Could not load the mesh ${key}`, err);
           return [key, null] as const;
         }
       }),
@@ -249,8 +261,103 @@ export function nfsmwSlotMesh(meshes: (string | null)[], slot: number): string |
   return meshes[slot] || (slot === 0 || slot === 2 ? meshes[1] || null : null);
 }
 
+// What speed2.exe draws of the scenery (Scenery_CullInstance 0x5d6570) in a player's main view, one screen, in free
+// roam (a forward race), at the highest world detail (Render_GetWorldDetail 0x5be1c0: 2)
+export const NFSU2_WORLD_DETAIL = 2;
+// objects the main views hide (View_SetupCull 0x4888a0: the view mask & (flags ^ 0x60)): 0x2 drawn in the reflections
+// only, 0x8 hidden in forward races, 0x10 shown at run time by the scenery overrides (race barriers, smackables)
+const NFSU2_HIDDEN_IN_MAIN_VIEWS = 0x2 | 0x8 | 0x10;
+
+/** Whether a player's main view draws an NFSU2 object of these flags at all (not one of the hidden ones) */
+export function nfsu2ObjectShown(flags: number): boolean {
+  return !(flags & NFSU2_HIDDEN_IN_MAIN_VIEWS);
+}
+
+/**
+ * The level of detail slot speed2.exe's Scenery_CullInstance (0x5d6570) draws an NFSU2 object with in a player's main
+ * view, null for none: hidden by its flags (`NFSU2_HIDDEN_IN_MAIN_VIEWS`), behind the camera plane, or smaller than 17
+ * pixels. Its size is K x R / max(d - R, R) pixels (View_GetPixelSize 0x5d64d0: R = radius + 6, d its centre's distance
+ * from the camera, K the focal length in pixels); slot 0 at world detail 2 when its mesh has fewer than 40 triangles
+ * or a box volume and size / max(its triangle density, 6) of 4 or more, else slot 1
+ */
+export function nfsu2ObjectSlot(
+  flags: number,
+  radius: number,
+  center: Vector3,
+  camera: Vector3,
+  forward: Vector3,
+  focalPixels: number,
+  slot0: BlackBoxWorldMeshStats | null,
+  worldDetail: number = NFSU2_WORLD_DETAIL,
+): 0 | 1 | null {
+  if (!nfsu2ObjectShown(flags)) {
+    return null;
+  }
+  const r = radius + 6;
+  const dx = center.x - camera.x;
+  const dy = center.y - camera.y;
+  const dz = center.z - camera.z;
+  if (dx * forward.x + dy * forward.y + dz * forward.z < -r) {
+    return null;
+  }
+  const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  const size = Math.trunc((focalPixels * r) / Math.max(d - r, r));
+  if (size < 17) {
+    return null;
+  }
+  const fullDetail =
+    worldDetail >= 2 &&
+    !!slot0 &&
+    (slot0.triangles < 40 || ((slot0.volume ?? 0) > 0 && size / Math.max(slot0.density, 6) >= 4));
+  return fullDetail ? 0 : 1;
+}
+
+/** The mesh a slot of an NFSU2 object draws: its own (none: not drawn, speed2.exe 0x5d6570) */
+export function nfsu2SlotMesh(meshes: (string | null)[], slot: number): string | null {
+  return meshes[slot] || null;
+}
+
+/** How a game draws its world's objects in a player's main view */
+export interface BlackBoxWorldRules {
+  game: 'nfsu2' | 'nfsmw';
+  // the levels of detail the viewer offers: -1 as the game, else a slot drawn everywhere
+  lodLevels: number[];
+  // whether an object of these flags is drawn at all
+  shown(flags: number): boolean;
+  // the slot it draws by its size on the screen (`nfsmwObjectSlot`, `nfsu2ObjectSlot`)
+  slot(
+    flags: number,
+    radius: number,
+    center: Vector3,
+    camera: Vector3,
+    forward: Vector3,
+    focalPixels: number,
+    slot0: BlackBoxWorldMeshStats | null,
+  ): number | null;
+  // the mesh a slot draws
+  slotMesh(meshes: (string | null)[], slot: number): string | null;
+}
+
+export const NFSU2_WORLD_RULES: BlackBoxWorldRules = {
+  game: 'nfsu2',
+  lodLevels: [-1, 0, 1, 2],
+  shown: nfsu2ObjectShown,
+  slot: (flags, radius, center, camera, forward, focal, slot0) =>
+    nfsu2ObjectSlot(flags, radius, center, camera, forward, focal, slot0),
+  slotMesh: nfsu2SlotMesh,
+};
+
+export const NFSMW_WORLD_RULES: BlackBoxWorldRules = {
+  game: 'nfsmw',
+  lodLevels: [-1, 0, 2, 3],
+  shown: flags => nfsmwObjectShown(flags),
+  slot: (flags, radius, center, camera, forward, focal, slot0) =>
+    nfsmwObjectSlot(flags, radius, center, camera, forward, focal, slot0),
+  slotMesh: nfsmwSlotMesh,
+};
+
 /** Whether a point (x, y) is inside a polygon (even-odd rule) */
-function insidePolygon(x: number, y: number, polygon: [number, number][]): boolean {
+export function insidePolygon(x: number, y: number, polygon: [number, number][]): boolean {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
     const [xi, yi] = polygon[i];
@@ -277,23 +384,25 @@ function polygonDistance(x: number, y: number, polygon: [number, number][]): num
 }
 
 /**
- * The world's chunks as a gg-web-engine map graph loading what speed.exe loads: the camera's drivable section is the
- * one whose boundary holds its position, else the one of the nearest boundary (VisibleSections_FindDrivableSection
- * 0x72ca00); it loads that section's visible list and the Z sections (0x731870, the track streamer 0x72dd70). Every
- * node is one of these; a node's `walkRead(1)` is its visible list (the adjacency, undirected, only links the nodes)
+ * The world's chunks as a gg-web-engine map graph loading what the game loads: the camera's drivable section is the
+ * one whose boundary holds its position, else the one of the nearest boundary (VisibleSections_FindDrivableSection,
+ * speed.exe 0x72ca00; speed2.exe 0x5e00d0 takes it within 0.1 m only, else draws the loaded sections of number % 100
+ * below 10); it loads that section's visible list and the Z sections (speed.exe 0x731870, the track streamer 0x72dd70;
+ * speed2.exe Scenery_GetDrawnSections 0x5e96b0). Every node is one of these; a node's `walkRead(1)` is its visible
+ * list (the adjacency, undirected, only links the nodes)
  */
-export class NfsmwSectionGraph extends MapGraph {
-  visible: NfsmwSectionGraph[] = [];
+export class BlackBoxSectionGraph extends MapGraph {
+  visible: BlackBoxSectionGraph[] = [];
   boundary: [number, number][] | null = null;
   drivable = false;
-  private lastNearest: NfsmwSectionGraph | null = null;
+  private lastNearest: BlackBoxSectionGraph | null = null;
 
   override getNearestDummy(thisNodes: MapGraph[], cursor: Point3): MapGraph {
     const last = this.lastNearest;
     if (last?.boundary && insidePolygon(cursor.x, cursor.y, last.boundary)) {
       return last;
     }
-    const drivable = (thisNodes as NfsmwSectionGraph[]).filter(n => n.drivable && n.boundary);
+    const drivable = (thisNodes as BlackBoxSectionGraph[]).filter(n => n.drivable && n.boundary);
     let nearest = drivable.find(n => insidePolygon(cursor.x, cursor.y, n.boundary!)) || null;
     if (!nearest && drivable.length) {
       nearest = drivable.reduce((a, b) =>
@@ -322,12 +431,35 @@ export class NfsmwSectionGraph extends MapGraph {
   }
 }
 
+// How near (m, between the boxes of their boundaries) the drivable sections a drivable section loads besides its
+// visible list are: the game's lists leave out what a car on its roads does not see (behind the buildings), which a
+// camera over the streets does (about 4 sections more than the lists' 22)
+export const BLACKBOX_NEAR_SECTIONS = 100;
+
+/** The box of a boundary (min x, min y, max x, max y) */
+function boundaryBox(points: [number, number][]): [number, number, number, number] {
+  const xs = points.map(p => p[0]);
+  const ys = points.map(p => p[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
 /**
  * The map graph of a world's chunk nodes (viewer coordinates: the world's, z up) and its layout: each drivable
- * chunk sees its visible list and the `always` chunks; the root is the first drivable chunk
+ * chunk sees its visible list, the drivable chunks within `near` metres of its boundary (`BLACKBOX_NEAR_SECTIONS`)
+ * and the `always` chunks; the root is the first drivable chunk
  */
-export function nfsmwSectionGraph(nodes: MapGraphNodeType[], layout: NfsmwWorldLayout): MapGraph {
-  const graphs = nodes.map(n => new NfsmwSectionGraph(n));
+export function blackBoxSectionGraph(
+  nodes: MapGraphNodeType[],
+  layout: BlackBoxWorldLayout,
+  near: number = BLACKBOX_NEAR_SECTIONS,
+): MapGraph {
+  const graphs = nodes.map(n => new BlackBoxSectionGraph(n));
+  const boxes = layout.chunks.map(c => (c.drivable && c.boundary?.length ? boundaryBox(c.boundary) : null));
+  const gap = (a: number[], b: number[]) =>
+    Math.hypot(
+      Math.max(0, Math.max(a[0], b[0]) - Math.min(a[2], b[2])),
+      Math.max(0, Math.max(a[1], b[1]) - Math.min(a[3], b[3])),
+    );
   layout.chunks.forEach((chunk, i) => {
     const graph = graphs[i];
     if (!graph) {
@@ -336,14 +468,16 @@ export function nfsmwSectionGraph(nodes: MapGraphNodeType[], layout: NfsmwWorldL
     graph.drivable = chunk.drivable && !!chunk.boundary;
     graph.boundary = chunk.boundary;
     if (graph.drivable) {
-      graph.visible = [...new Set([...chunk.visible, ...layout.always])]
+      const box = boxes[i];
+      const nearby = box ? boxes.flatMap((other, j) => (other && gap(box, other) <= near ? [j] : [])) : [];
+      graph.visible = [...new Set([...chunk.visible, ...nearby, ...layout.always])]
         .filter(j => j !== i && graphs[j])
         .map(j => graphs[j]);
     }
   });
   // every node reachable from the root (for `nodes()`): each one linked to the drivable chunks seeing it, the rest to
   // the root
-  const root = graphs.find(g => g.drivable) || graphs[0] || new NfsmwSectionGraph(nodes[0]);
+  const root = graphs.find(g => g.drivable) || graphs[0] || new BlackBoxSectionGraph(nodes[0]);
   for (const graph of graphs) {
     graph.visible.forEach(v => graph.addAdjacent(v));
     if (graph !== root) {
@@ -352,6 +486,9 @@ export function nfsmwSectionGraph(nodes: MapGraphNodeType[], layout: NfsmwWorldL
   }
   return root;
 }
+
+// how often a mesh is asked for before it is left out
+const MESH_ATTEMPTS = 2;
 
 // a chunk's objects as the entity draws them
 interface WorldObject {
@@ -364,12 +501,12 @@ interface WorldObject {
   box: Box3;
   radius: number;
   flags: number;
-  slot0: { triangles: number; density: number } | null;
+  slot0: BlackBoxWorldMeshStats | null;
 }
 
 interface LoadedSection {
   node: MapGraphNodeType;
-  section: NfsmwWorldSection;
+  section: BlackBoxWorldSection;
   objects: WorldObject[];
 }
 
@@ -392,24 +529,26 @@ interface WorldMeshEntry {
 
 // a chunk whose section is being added: kept in `BuiltChunk.extra`
 interface SectionChunk {
-  section: NfsmwWorldSection;
+  section: BlackBoxWorldSection;
 }
 
 /**
- * NFS Most Wanted's world (TailsLab's NfsmwWorldSerializer export) streamed as the game streams it: the chunks are the
- * sections holding sceneries, loaded by `nfsmwSectionGraph` (the camera's drivable section's visible list); each
- * loaded section's objects are drawn instanced (one InstancedMesh per mesh part, filled every frame with the objects
- * drawing it: their slot by `nfsmwObjectSlot`, or the slot of `lod$` when it is 0, 2 or 3; -1: as the game), the
- * meshes loaded when an object first draws them, shaded with the game's effects (`NfsuMeshController`: NFSMW's
- * lighting from the sun, normal and specular maps, alpha test and blending, scrolling and animated textures). The
- * camera is given each frame (`updateView`)
+ * NFS Underground 2's or NFS Most Wanted's world (TailsLab's BlackBoxWorldSerializer export) streamed as the game
+ * streams it: the chunks are the sections holding sceneries, loaded by `blackBoxSectionGraph` (the camera's drivable
+ * section's visible list); each loaded section's objects are drawn instanced (one InstancedMesh per mesh part, filled
+ * every frame with the objects drawing it: their slot by the game's `rules`, or the slot of `lod$` when it is one;
+ * -1: as the game), the meshes loaded when an object first draws them, shaded with the game's effects
+ * (`NfsuMeshController`: NFSU2's baked vertex colours, NFSMW's lighting from the sun, normal and specular maps, alpha
+ * test and blending, scrolling and animated textures). The camera is given each frame (`updateView`)
  */
-export class NfsmwWorldMapEntity extends TrackMapEntity {
-  readonly source: NfsmwWorldSource;
+export class BlackBoxWorldMapEntity extends TrackMapEntity {
+  readonly source: BlackBoxWorldSource;
   private readonly group = new Group();
   private readonly sections = new Map<MapGraphNodeType, LoadedSection>();
   private readonly meshes = new Map<string, WorldMeshEntry>();
   private readonly requested = new Set<string>();
+  // the meshes that could not be loaded and how often: asked for again once more (an export error of their batch)
+  private readonly failures = new Map<string, number>();
   private requestTimer: any = null;
   // the textures by name: a part's colours ("map:<name>", sRGB) and its normal and specular maps (raw data)
   private readonly textures = new Map<string, Texture>();
@@ -422,12 +561,17 @@ export class NfsmwWorldMapEntity extends TrackMapEntity {
   private dirty = true;
   private readonly lastView = new Matrix4();
 
-  constructor(mapGraph: MapGraph, options: TrackMapEntityOptions, sunDirection?: [number, number, number]) {
+  constructor(
+    mapGraph: MapGraph,
+    options: TrackMapEntityOptions,
+    readonly rules: BlackBoxWorldRules,
+    sunDirection?: [number, number, number],
+  ) {
     super(mapGraph, { ...options, loadDepth: 1, inertia: 0 });
-    this.source = new NfsmwWorldSource(options.exportPath || '', options);
+    this.source = new BlackBoxWorldSource(options.exportPath || '', options);
     this.sunDirection = sunDirection;
     // -1: as the game
-    this.track.lodLevels$?.next([-1, 0, 2, 3]);
+    this.track.lodLevels$?.next(rules.lodLevels);
   }
 
   override onSpawned(world: ThreeGgWorld) {
@@ -437,7 +581,7 @@ export class NfsmwWorldMapEntity extends TrackMapEntity {
     this.track.lod$?.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
   }
 
-  // NFSMW's sun of the world effects (towards it, world z up)
+  // NFSMW's sun of the world effects (towards it, world z up; NFSU2's are lit by their vertex colours)
   setSunDirection(direction: [number, number, number]) {
     this.sunDirection = direction;
     for (const entry of this.meshes.values()) {
@@ -489,11 +633,11 @@ export class NfsmwWorldMapEntity extends TrackMapEntity {
     super.disposeChunk(node);
   }
 
-  private worldObject(o: NfsmwWorldObject, origin: Vector3, section: NfsmwWorldSection): WorldObject {
+  private worldObject(o: BlackBoxWorldObject, origin: Vector3, section: BlackBoxWorldSection): WorldObject {
     const [a, b, c, d, e, f, g, h, i] = o.matrix;
     const p = origin.clone().add(new Vector3(...o.position));
     const matrix = new Matrix4().set(a, d, g, p.x, b, e, h, p.y, c, f, i, p.z, 0, 0, 0, 1);
-    const slot0 = nfsmwSlotMesh(o.meshes, 0);
+    const slot0 = this.rules.slotMesh(o.meshes, 0);
     return {
       id: o.id,
       meshes: o.meshes,
@@ -535,11 +679,11 @@ export class NfsmwWorldMapEntity extends TrackMapEntity {
       for (const o of objects) {
         let slot: number | null;
         if (forced >= 0) {
-          slot = nfsmwObjectShown(o.flags) ? forced : null;
+          slot = this.rules.shown(o.flags) ? forced : null;
         } else {
-          slot = nfsmwObjectSlot(o.flags, o.radius, o.center, position, forward, focal, o.slot0);
+          slot = this.rules.slot(o.flags, o.radius, o.center, position, forward, focal, o.slot0);
         }
-        const key = slot === null ? null : nfsmwSlotMesh(o.meshes, slot);
+        const key = slot === null ? null : this.rules.slotMesh(o.meshes, slot);
         if (!key) {
           continue;
         }
@@ -639,18 +783,29 @@ export class NfsmwWorldMapEntity extends TrackMapEntity {
     this.requestTimer = null;
     const keys = [...this.requested];
     this.requested.clear();
-    let loaded: { [key: string]: NfsmwWorldMesh | null } = {};
+    let loaded: { [key: string]: BlackBoxWorldMesh | null } = {};
     try {
       loaded = await this.source.loadMeshes(keys);
     } catch (err) {
-      console.warn('Could not load the meshes', err);
+      console.error('Could not load the meshes', err);
     }
     if (!this.world) {
       return;
     }
     for (const key of keys) {
       const mesh = loaded[key];
-      this.meshes.set(key, mesh ? this.readyMesh(mesh) : { state: 'failed', parts: [], controller: null });
+      if (mesh) {
+        this.meshes.set(key, this.readyMesh(mesh));
+        continue;
+      }
+      const failures = (this.failures.get(key) || 0) + 1;
+      this.failures.set(key, failures);
+      if (failures < MESH_ATTEMPTS) {
+        // the next frame drawing it asks for it again
+        this.meshes.delete(key);
+      } else {
+        this.meshes.set(key, { state: 'failed', parts: [], controller: null });
+      }
     }
     this.dirty = true;
   }
@@ -660,7 +815,11 @@ export class NfsmwWorldMapEntity extends TrackMapEntity {
     const key = `${colors ? 'map' : 'data'}:${name}`;
     let texture = this.textures.get(key);
     if (!texture) {
-      texture = this.loader.load(`${this.source.baseUrl}textures/${name}.png`);
+      // one that fails to load (black) is asked for again by the next mesh drawing it
+      texture = this.loader.load(`${this.source.baseUrl}textures/${name}.png`, undefined, undefined, err => {
+        console.error(`Could not load the texture ${name}`, err);
+        this.textures.delete(key);
+      });
       if (colors) {
         texture.colorSpace = SRGBColorSpace;
       }
@@ -673,7 +832,7 @@ export class NfsmwWorldMapEntity extends TrackMapEntity {
   }
 
   // A loaded mesh shaded as the game: a material per part with its texture, the game's effect in its shader
-  private readyMesh(mesh: NfsmwWorldMesh): WorldMeshEntry {
+  private readyMesh(mesh: BlackBoxWorldMesh): WorldMeshEntry {
     const parts = new Map(mesh.info.parts.map(p => [p.object, p]));
     const root = new Group();
     const sources: Mesh[] = mesh.parts.map(({ object, geometry }) => {
@@ -689,7 +848,7 @@ export class NfsmwWorldMapEntity extends TrackMapEntity {
     // the vertex colours as stored (not decoded from sRGB as an OBJ's)
     const controller = new NfsuMeshController(
       root,
-      { format_version: 1, game: 'nfsmw', objects: Object.fromEntries(mesh.info.parts.map(p => [p.object, p])) },
+      { format_version: 1, game: mesh.info.game, objects: Object.fromEntries(mesh.info.parts.map(p => [p.object, p])) },
       this.source.baseUrl,
       { srgbVertexColors: false, sunDirection: this.sunDirection, texture: name => this.texture(name, false) },
     );

@@ -5,25 +5,26 @@ import { CompactFieldsComponent } from '../../../common/compact-fields/compact-f
 import { dataPathResource, ensureDataPath } from '../../../common/spatial-edit/spatial-edit.types';
 import { MainService } from '../../../../../services/main.service';
 import { TrackLayout } from '../track-map-adapters';
-import { NfsmwLayoutExtra } from '../nfsmw-world';
-import { NfsmwWorldChunkInfo } from '../../../../../../nfs-three-lib/nfsmw-world-map-entity';
+import { BlackBoxLayoutExtra } from '../blackbox-world';
+import { BlackBoxWorldChunkInfo } from '../../../../../../nfs-three-lib/blackbox-world-map-entity';
 
-// the streaming sections table of the location bundle (`NfsmwStreamingSections`)
+// the streaming sections table of the location bundle (`Nfsu2StreamingSections`, `NfsmwStreamingSections`)
 const STREAMING_SECTIONS_CHUNK = 0x34110;
 
 /**
- * The area of an NFSMW world (the selected chunk: a section holding sceneries): its kind, objects, node, the sections
- * of its visible list, its boundary, and its record of the streaming sections table (`NfsmwStreamingSection`: where
- * the stream file holds it, its centre and radius), a value typed one change of the location bundle
+ * The area of an NFSU2 or NFSMW world (the selected chunk: a section holding sceneries): its kind, objects, node, the
+ * sections of its visible list, its boundary, and its record of the streaming sections table (`Nfsu2StreamingSection`,
+ * `NfsmwStreamingSection`: where the stream file holds it, its centre and radius), a value typed one change of the
+ * location bundle
  */
 @Component({
-  selector: 'app-nfsmw-world-area',
-  templateUrl: './nfsmw-world-area.component.html',
-  styleUrls: ['./nfsmw-world-area.component.scss'],
+  selector: 'app-blackbox-world-area',
+  templateUrl: './blackbox-world-area.component.html',
+  styleUrls: ['./blackbox-world-area.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [MatTooltip, CompactFieldsComponent],
 })
-export class NfsmwWorldAreaComponent implements OnChanges {
+export class BlackBoxWorldAreaComponent implements OnChanges {
   @Input() resourceId?: string;
   @Input() resourceSchema?: BlockSchema;
   @Input() data?: BlockData;
@@ -32,22 +33,23 @@ export class NfsmwWorldAreaComponent implements OnChanges {
   @Input() disabled?: boolean;
   @Input() layout?: TrackLayout | null;
 
-  chunk: NfsmwWorldChunkInfo | null = null;
+  chunk: BlackBoxWorldChunkInfo | null = null;
   kind = '';
   visibleNames: string[] = [];
   sectionResource: Resource | null = null;
-  // the fields of its streaming record shown (the name: the section's title; the run time slots left out)
-  readonly sectionFields = ['number', 'center', 'radius', 'offset', 'size', 'size2', 'size3', 'unk1', 'unk2'];
+  // the fields of its streaming record shown (the name: the section's title; the run time slots left out; NFSU2's and
+  // NFSMW's records)
+  readonly sectionFields = ['number', 'center', 'radius', 'offset', 'size', 'size2', 'size3', 'unk1', 'unk2', 'hash'];
 
   private readonly main = inject(MainService);
   private readonly cdr = inject(ChangeDetectorRef);
   private token = 0;
 
   ngOnChanges(): void {
-    const extra = this.layout?.extra as NfsmwLayoutExtra | undefined;
+    const extra = this.layout?.extra as BlackBoxLayoutExtra | undefined;
     const chunks = extra?.world.chunks || [];
     this.chunk = chunks[this.splineIndex] || null;
-    this.kind = this.chunk ? nfsmwSectionKind(this.chunk) : '';
+    this.kind = this.chunk && extra ? blackBoxSectionKind(this.chunk, extra.world.game) : '';
     this.visibleNames = (this.chunk?.visible || []).map(k => chunks[k]?.name || `${k}`);
     this.loadSectionRecord();
   }
@@ -78,14 +80,18 @@ export class NfsmwWorldAreaComponent implements OnChanges {
   }
 }
 
-// What a section is (resources/blackbox/maps/nfsu.py `NfsmwStreamingSection`): A..T 40..79 drivable (terrain, roads,
-// its props scenery number - 40), Z always drawn, the others props
-export function nfsmwSectionKind(chunk: NfsmwWorldChunkInfo): string {
+// What a section is (resources/blackbox/maps/nfsu.py `Nfsu2StreamingSection`, `NfsmwStreamingSection`): drivable
+// (terrain, roads, its props scenery: A..T, number % 100 in 20..39 of NFSU2, 40..79 of NFSMW), Z always drawn, NFSU2's
+// extras and panoramas (number % 100 from 40), the others props
+export function blackBoxSectionKind(chunk: BlackBoxWorldChunkInfo, game: 'nfsu2' | 'nfsmw'): string {
   if (chunk.drivable) {
     return 'Drivable section';
   }
   if (Math.floor(chunk.number / 100) === 26) {
     return 'Always drawn (Z)';
+  }
+  if (game === 'nfsu2' && chunk.number % 100 >= 40) {
+    return 'Extras and panoramas';
   }
   return 'Props section';
 }

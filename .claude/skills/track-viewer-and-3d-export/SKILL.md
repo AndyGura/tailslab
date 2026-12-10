@@ -37,15 +37,18 @@ viewer adapter for a new format), the game skills for what each export writes.
   the converter's OBJ chunks, TailsLab's editor; nfs-web adds a GLB one for the gg-web-engine export), the games'
   entities on it (`TnfsTrackMapEntity`, `EacTrackMapEntity`: NFS2-NFS4 props, under it `Nfs2TrackMapEntity`,
   `Nfs3TrackMapEntity`, `Nfs4TrackMapEntity`; skills `nfs2-formats`, `nfs3-nfs4-formats`; `Nfs5TrackMapEntity`: its
-  lights and sound sources, skill `nfs5-formats`; `NfsmwWorldMapEntity`, `nfsmw-world-map-entity.ts`: an NFSMW world
-  streamed by sections as the game does, `nfsmwSectionGraph` (a `MapGraph` whose nearest node is the drivable section
-  whose boundary holds the camera and whose walk is its visible list and the Z sections), every loaded section's
-  objects drawn instanced (an InstancedMesh per mesh part, mirrored objects apart for culling parts, filled again
-  when the camera moved with the objects whose bounding box is in the view: the slot of `nfsmwObjectSlot`, the game's level of detail rule, or the one of `lod$` 0 / 2 /
-  3; -1 the game's), each mesh loaded when an object first draws it (`NfsmwWorldSource`: section and mesh files, by
-  default the export's on disk, TailsLab's written on request; a mesh's geometries straight from its binary arrays,
-  `nfsmwMeshGeometries`) and shaded by `NfsuMeshController` (normal and specular maps loaded as data, not sRGB: its
-  `texture` option), skill `blackbox-formats`) with their props controllers
+  lights and sound sources, skill `nfs5-formats`; `BlackBoxWorldMapEntity`, `blackbox-world-map-entity.ts`: an NFSU2 or
+  NFSMW world streamed by sections as the game does, `blackBoxSectionGraph` (a `MapGraph` whose nearest node is the
+  drivable section whose boundary holds the camera and whose walk is its visible list, the drivable sections within
+  `BLACKBOX_NEAR_SECTIONS` m of it and the Z sections), every
+  loaded section's objects drawn instanced (an InstancedMesh per mesh part, mirrored objects apart for culling parts,
+  filled again when the camera moved with the objects whose bounding box is in the view: the slot of the game's
+  level of detail rule, `BlackBoxWorldRules` `NFSU2_WORLD_RULES` / `NFSMW_WORLD_RULES` (`nfsu2ObjectSlot`,
+  `nfsmwObjectSlot`), or the slot of `lod$`; -1 the game's), each mesh loaded when an object first draws it
+  (`BlackBoxWorldSource`: section and mesh files, by default the export's on disk, TailsLab's written on request; a
+  mesh's geometries straight from its binary arrays, `blackBoxMeshGeometries`) and shaded by `NfsuMeshController`
+  (its game's effects; NFSMW's normal and specular maps loaded as data, not sRGB: its `texture` option), skill
+  `blackbox-formats`) with their props controllers
   (`TrackPropsController`, `TnfsTrackPropsController`): nfs-web is to play its tracks with them; the other car mesh
   controllers (`*-car-mesh-controller.ts`) in `frontend/.../editor/eac/` are copied into nfs-web too,
   with their import paths changed: keep them free of GUI services, depending on three.js, gg-web-engine and rxjs only.
@@ -170,11 +173,12 @@ viewer adapter for a new format), the game skills for what each export writes.
   `ChunkBundleBlockUiComponent`) and the block's actions; view header with the edit modes (`app-spatial-edit-toolbar`,
   "Rebuilding n" while chunks reload) and the view modes; sidebar sections "Linked files", "Map" (the minimap, the
   selected road point's number with previous / next road point and chunk, chunk count, track length), "Scene" (LOD
-  and race object radio groups; the adapter's `defaultLod` and `lodLabel`: an NFSMW world's "As the game" (-1) and
+  and race object radio groups; the adapter's `defaultLod` and `lodLabel`: an NFSU2 / NFSMW world's "As the game" (-1) and
   its slots), "Selection" (the selected handles' transform, `app-spatial-selection-panel`) with the
   selected handle's data (the adapter's `handlePanels`, else its `data_path`: a TNFS prop and its description; the lazy
   chunks on the way loaded first, `ensureDataPath`), the adapter's `handleComponent` (inputs `TrackHandleProperties`,
-  the handle as loaded too: an NFSMW world's object, its instance of the stream file by the handle's `resource_id`), the
+  the handle as loaded too: an NFSU2 / NFSMW world's object, its instance of the stream file by the handle's
+  `resource_id`), the
   area's sections, "Track" (the adapter's `commonFields`, folded); status bar with the keys, the selection and the
   area. The data in the sidebar is `CompactFieldsComponent` (`common/compact-fields/`, also the model editor's "Fields"
   and the polygon panel's): a row per field (dim key with the description as tooltip), points as X / Y / Z, angles in
@@ -199,9 +203,12 @@ viewer adapter for a new format), the game skills for what each export writes.
   a slice's road point, else the one nearest to the handle). A road point may name its record (`slice`: NFS5's
   `DmiS` slice of a route point); the layout's `extra` is what the adapter's `loadLayout` read besides (NFS5: the
   sections, the chunk of each article), given to `areaShapes`, `handleArea`, `areaHandles` and the area component
-  (`layout`). An NFSMW world's road points are its chunks (sections, `areaNoun` "Section": the sidebar and status bar
-  name them so; `chunkGraph` gets the layout too; `cameraFar`: the camera's far plane, 10 km by default). The minimap highlights its chunk (with `minimapAreaOutline`: the
-  outline of its `areaShapes`, an NFSMW section's boundary) and
+  (`layout`). An NFSU2 / NFSMW world's road points are its chunks (sections, `areaNoun` "Section": the sidebar and status
+  bar name them so; `chunkGraph` gets the layout too; `cameraFar`: the camera's far plane, 10 km by default;
+  `homeView`: where the camera starts once the layout is loaded and where Home takes it, with its area: a world's
+  street nearest the medians of its drivable sections' nodes, 2.5 m over the road looking along it; without one the
+  view flies to the area's road point). The minimap highlights its chunk (with `minimapAreaOutline`: the
+  outline of its `areaShapes`, a world section's boundary) and
   marks it; the viewport marks the road point (sphere) and draws the adapter's `areaShapes` (given the layout's spline
   points too: NFS2's slices carry their borders and lanes; TNFS: the chunk's outline
   and the road point's terrain row, depth tested 15 cm over the terrain; posts at the verges, yellow, and barriers,
@@ -244,16 +251,18 @@ viewer adapter for a new format), the game skills for what each export writes.
   (`VIEW_MODE_IGNORE`): the shading modes (`ViewModeController`) leave them alone; an edge line on a gizmo picking mesh
   would take the gizmo's hits.
 - Day and night: the view mode toolbar of the model editor and of the track viewer toggles the viewers' sky
-  (`viewer-sky.ts`: `VIEWER_SKY`, a baked procedural afternoon; at night the cube texture `VIEWER_NIGHT_SKY_FACES`, a
-  city street at night: Poly Haven's CC0 panorama "Hansaplatz" (an open square around the camera) made into `frontend/src/assets/editor/sky/night_*.jpg` by
-  `generate_viewer_night_sky.py`, run by hand; its lights light and are reflected by the game shaders, which read the
-  scene's sky cube; `VIEWER_NIGHT_SKY`: the procedural night's sun and moon for the viewers lit by the sky's sun) and
-  the ambient light of the plain materials (`VIEWER_AMBIENT_SHARE`, `ViewModeController.ambientShare`). In the model
-  editor the night panorama (`night_panorama.jpg`) is also projected onto a ground under the model (`ViewerGroundedSky`:
-  three.js' `GroundedSkybox`, its ground at the model's lowest point, the panorama camera 1.7 m above it; to become
-  gg-web-engine's ground projection, planned); the track viewer keeps the plain background. Day at first; a model component's `defaultSky` input (NFSU and
+  (`viewer-sky.ts`, `setViewerSky`: `VIEWER_SKY`, a baked procedural afternoon; at night a car's (the model editor's
+  `car` input: the car components set it) is the cube texture `VIEWER_NIGHT_SKY_FACES`, a city street at night: Poly
+  Haven's CC0 panorama "Hansaplatz" (an open square around the camera) made into
+  `frontend/src/assets/editor/sky/night_*.jpg` by `generate_viewer_night_sky.py`, run by hand; its lights light and
+  are reflected by the game shaders, which read the scene's sky cube; every other model's and the track viewer's
+  (props, tracks, worlds) is the procedural night `VIEWER_NIGHT_SKY`, stars and moon, also the sun and moon of the
+  viewers lit by the sky's sun) and the ambient light of the plain materials (`VIEWER_AMBIENT_SHARE`,
+  `ViewModeController.ambientShare`). A car's night panorama (`night_panorama.jpg`) is also projected onto a ground
+  under it (`ViewerGroundedSky`: three.js' `GroundedSkybox`, its ground at the model's lowest point, the panorama camera
+  1.7 m above it; to become gg-web-engine's ground projection, planned). Day at first; a model component's `defaultSky` input (NFSU and
   NFSU2 cars and meshes: night, as their races), a track adapter's `defaultSky(data)` (NFSU races and NFSU2
-  locations: night, NFSMW's: day). Components lighting a model by the sky's sun (NFS6 PC cars, NFS HP2 PS2 models,
+  worlds: night, NFSMW's: day). Components lighting a model by the sky's sun (NFS6 PC cars, NFS HP2 PS2 models,
   NFSMW meshes) take the sky from the editor's `skyChange`.
 - Race objects: a track export with `race_objects.json` (NFS Hot Pursuit 2 PS2: the objects drawn in races of one
   direction only) gets its `race_objects_<direction>.obj` scenes loaded with the map (`raceObjectScenes`,
@@ -280,8 +289,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   with the setting `maps__save_all_lods`, the mesh names then carrying `_lod<n>_` (`block_<i>_lod<n>__<texture>`,
   NFS5 `terrain_chunk_<i>_<j>_lod<n>_<texture>`; meshes drawn at every level have none). The GUI's track viewer
   exports with it and shows one level at a time (LOD radio group in its sidebar's "Scene", `meshLod` in
-  `track-map-entity.ts`). An NFSMW world picks the level of every object by the game's rule instead (`nfsmwObjectSlot`
-  of `NfsmwWorldMapEntity`, skill `blackbox-formats`), or shows one slot. An NFS2 TRK block's level is its main set and its extra set (rails, trusses, fences),
+  `track-map-entity.ts`). An NFSU2 / NFSMW world picks the level of every object by the game's rule instead
+  (`BlackBoxWorldRules` of `BlackBoxWorldMapEntity`, skill `blackbox-formats`), or shows one slot. An NFS2 TRK block's level is its main set and its extra set (rails, trusses, fences),
   as nfs2sen.exe draws it (0x4361a0): `high_polygons` + `high_extra_polygons`, then `medium_*`, `low_*` (`TRK_LODS`).
   The highest level also carries the road lines of the block's `road_lines` extrablock (type 9), ported from
   0x436d70 / 0x44a510 and its five shape handlers (`nfs2_road_lines`, `nfs2_road_line_quads`): meshes

@@ -68,7 +68,8 @@ from .maps import (
     NfsuTrackBundleSerializer,
     Nfs6Ps2TrackBundleSerializer,
 )
-from .nfsmw_world import (
+from .blackbox_world import (
+    Nfsu2WorldSerializer,
     NfsmwWorldSerializer,
 )
 from .videos import FfmpegSupportedVideoSerializer

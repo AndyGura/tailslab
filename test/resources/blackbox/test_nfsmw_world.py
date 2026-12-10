@@ -15,7 +15,7 @@ from library.spatial_edit import apply_spatial_moves
 from library.utils.id import path_to_name
 from resources.blackbox.maps.nfsu import NfsmwLocationBundle, NfsuChunkBundle
 from serializers import get_serializer
-from serializers.misc.nfsmw_world import instance_matrix, nfsmw_stream_index, nfsmw_world
+from serializers.misc.blackbox_world import NFSMW_WORLD, blackbox_world, instance_matrix, stream_index
 
 SAMPLES = os.path.join(os.path.dirname(__file__), '..', '..', 'samples')
 # section C52 of NFSMW TRACKS/STREAML2RA.BUN: its geometry pack (2 meshes in world coordinates), its scenery (4
@@ -40,7 +40,7 @@ def _xyz(d):
 class TestNfsmwWorld(unittest.TestCase):
     """An NFSMW world of one section: `TRACKS/STREAML2RA.BUN` (section C52) and `TRACKS/L2RA.BUN` made for it (the
     road network sample, the streaming sections table with C52, its boundary and visible list), edited
-    (resources/blackbox/maps/nfsmw_world_spatial.py) and exported (`NfsmwWorldSerializer`)"""
+    (resources/blackbox/maps/blackbox_world_spatial.py) and exported (`NfsmwWorldSerializer`)"""
 
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -91,7 +91,7 @@ class TestNfsmwWorld(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def world(self):
-        return nfsmw_world(self.data, self.stream_path)
+        return blackbox_world(self.data, self.stream_path, NFSMW_WORLD)
 
     def handles(self, kind):
         self.block.spatial_edit_resource(self.location_id, kind)
@@ -121,7 +121,7 @@ class TestNfsmwWorld(unittest.TestCase):
         self.assertEqual(block.pack(data, name=name), self.location_bytes)
 
     def test_stream_index_should_list_the_meshes_with_their_headers(self):
-        index = nfsmw_stream_index(self.stream_path)
+        index = stream_index(self.stream_path, NFSMW_WORLD)
         self.assertEqual(len(index.offsets), 5)
         (_, _, stream) = require_file(self.stream_path)
         for mesh_id, entries in index.meshes.items():
@@ -220,7 +220,7 @@ class TestNfsmwWorld(unittest.TestCase):
             self.assertAlmostEqual(back['position'][k], handle['position'][k], places=2)
         for k in range(4):
             self.assertAlmostEqual(back['rotation'][k], turn[k], places=3)
-        rows, _ = instance_matrix(instance)
+        rows, _ = instance_matrix(instance, NFSMW_WORLD)
         self.assertAlmostEqual(rows[0][0], math.cos(math.pi / 4), places=3)
         self.assertAlmostEqual(rows[0][1], math.sin(math.pi / 4), places=3)
 

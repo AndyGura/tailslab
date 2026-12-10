@@ -1,4 +1,5 @@
 <app-model-editor
+  [car]="isCar"
   [fill]="true"
   [paths]="preview.paths$ | async"
   [exporting]="!!(preview.exporting$ | async)"

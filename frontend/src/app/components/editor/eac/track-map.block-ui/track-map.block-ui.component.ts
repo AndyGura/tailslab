@@ -696,7 +696,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         this.applyLayout(await this.adapter.loadLayout(this.serializedFiles));
         this.updateArea(true);
         if (!hadSpline) {
-          this.flyToArea();
+          this.goHomeOrToArea();
         }
       }
     } else if (blockId) {
@@ -722,7 +722,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         this.updateArea(true);
         if (!hadSpline) {
           // the layout wasn't known when the view was set up: fly to the area now
-          this.flyToArea();
+          this.goHomeOrToArea();
         }
       } else if (this.adapter && !this.adapter.chunkPositions) {
         this.chunkPositions = await this.loadChunkPositionsFile(paths.find(x => x.endsWith('terrain_chunks.json')));
@@ -1881,8 +1881,28 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
   }
 
+  // The adapter's home view once the layout is known (its area selected), else a flight to the area
+  private goHomeOrToArea() {
+    if (this.adapter?.homeView?.(this.layout)) {
+      this.placeRendererAtHome();
+    } else {
+      this.flyToArea();
+    }
+  }
+
   public placeRendererAtHome(): void {
     this.spatialEdit?.select([]);
+    const home = this.adapter?.homeView?.(this.layout);
+    if (home && this.renderer) {
+      if (home.area !== this.area$.value && home.area < this.splinePoints.length) {
+        this.area$.next(home.area);
+        this.updateArea(true);
+      }
+      this.renderer.position = toViewer(home.position);
+      this.renderer.rotation = Qtrn.lookAt(this.renderer.position, toViewer(home.target), { x: 0, y: 0, z: 1 });
+      this.controller?.reset();
+      return;
+    }
     if (this.renderer) {
       this.renderer.camera.position = { x: 0, y: 0, z: 2.5 };
       this.renderer.camera.rotation = Qtrn.lookAt(

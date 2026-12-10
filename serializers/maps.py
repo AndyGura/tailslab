@@ -3424,8 +3424,6 @@ class NfsuWorld:
         self.animations = {}
         self.sceneries = []
         self.bundle_path = None
-        # the NFSU2 location's roads file (`NFSU2_LOCATION_ROADS`), None for none
-        self.routes_path = None
         self.floor_grid = None
 
     def collect(self, bundle_data: dict):
@@ -3599,17 +3597,10 @@ def nfsu2_routes_path(bundle_path: str) -> Optional[str]:
     return find_file_case_insensitive(path_join(os.path.dirname(bundle_path) or '.', f'ROUTES{stem}', 'RoutesAll.bin'))
 
 
-def nfsu2_track_paths(bundle_path: str) -> Optional[List[BlackBoxRoad]]:
-    """`nfsu2_roads` of the `nfsu2_routes_path` of an NFS Underground 2 location bundle, None without one (not an NFSU2
-    location)"""
-    routes_path = nfsu2_routes_path(bundle_path)
-    return nfsu2_roads(routes_path) if routes_path else None
-
-
 def nfsu2_roads(routes_path: str) -> List[BlackBoxRoad]:
     """Roads of an NFS Underground 2 location: every road of its TRACKS/ROUTESLxRy/RoutesAll.bin (roads chunk 0x34121,
-    `Nfsu2Roads`), on the ground plane: heights from the world. A location hosts many races, each with paths of its
-    own (ROUTESLxRy/Paths<race>.bin): no race route"""
+    `Nfsu2Roads`), on the ground plane: heights from the world (`world_floor_heights`). A location hosts many races,
+    each with paths of its own (ROUTESLxRy/Paths<race>.bin): no race route"""
     from resources.blackbox.maps.nfsu import NfsuChunkBundle
 
     with open(routes_path, 'rb') as f:
@@ -3823,7 +3814,8 @@ NFSU_TRACK_STREAM = LinkedFile(
 NFSU2_LOCATION_ROADS = LinkedFile(
     'nfsu2_location_roads',
     'Roads',
-    '`ROUTES<location>/RoutesAll.bin` next to an NFSU2 location bundle `<location>.BUN`: the roads of the minimap',
+    '`ROUTES<location>/RoutesAll.bin` next to an NFSU2 location bundle `<location>.BUN`: the roads drawn over the '
+    'world and on the minimap',
     lambda id: nfsu2_routes_path(id_to_path(id)),
     applies=lambda id: nfsu2_routes_path(id_to_path(id)) is not None,
 )
@@ -3838,7 +3830,7 @@ class NfsuTrackBundleSerializer(BaseFileSerializer):
 
     ui = MODEL_UI
 
-    linked_files = [NFSU_TRACK_STREAM, NFSU2_LOCATION_ROADS]
+    linked_files = [NFSU_TRACK_STREAM]
 
     def __init__(self):
         super().__init__(is_dir=True)
@@ -3849,7 +3841,6 @@ class NfsuTrackBundleSerializer(BaseFileSerializer):
 
         world = NfsuWorld()
         world.bundle_path = id_to_path(id)
-        world.routes_path = NFSU2_LOCATION_ROADS.path(id)
         world.collect(data)
         sections = nfsu_streaming_sections(data)
         stream_path = NFSU_TRACK_STREAM.path(id) if sections else None
@@ -3943,17 +3934,9 @@ class NfsuTrackBundleSerializer(BaseFileSerializer):
         """More files of the world, written after the chunks"""
         return self._serialize_route(data, world, path)
 
-    def track_paths(
-        self, data: dict, bundle_path: Optional[str] = None, routes_path: Optional[str] = None
-    ) -> Tuple[Optional[BlackBoxRoad], List[BlackBoxRoad]]:
-        """The race route of the bundle (None if it has none) and its other roads, for "track_route.json". NFSU race
-        bundles: path 0 of the track paths (`blackbox_route`) and the roads chunk (`nfsu_roads`), the route's heights
-        from the roads. NFSU2 location bundles: no route, the roads of the location (`nfsu2_roads`) of `routes_path`,
-        else of the file next to the bundle `bundle_path` (`nfsu2_routes_path`)"""
-        if routes_path is None and bundle_path:
-            routes_path = nfsu2_routes_path(bundle_path)
-        if routes_path:
-            return None, nfsu2_roads(routes_path)
+    def track_paths(self, data: dict) -> Tuple[Optional[BlackBoxRoad], List[BlackBoxRoad]]:
+        """The race route of the bundle (None if it has none) and its other roads, for "track_route.json": path 0 of
+        the track paths (`blackbox_route`) and the roads chunk (`nfsu_roads`), the route's heights from the roads"""
         roads = nfsu_roads(data)
         points, closed = blackbox_route(data)
         if not points:
@@ -3965,7 +3948,7 @@ class NfsuTrackBundleSerializer(BaseFileSerializer):
         """ "track_route.json": the race route (`track_paths`) in game coordinates with Y up and the road heading at
         every point; `roads`: the other roads, positions only. Heights the data lacks come from the world
         (`nfsu_ground_heights`)"""
-        route, roads = self.track_paths(data, routes_path=world.routes_path)
+        route, roads = self.track_paths(data)
         if route is None and not roads:
             return []
         route_points = blackbox_road_heights(world, route.points) if route else []
@@ -4293,9 +4276,7 @@ class Nfs6Ps2TrackBundleSerializer(NfsuTrackBundleSerializer):
                     )
         return write_nfs6_ps2_collision(nfs6_ps2_bundle_chunks(data), path, chunk_triangles)
 
-    def track_paths(
-        self, data: dict, bundle_path: Optional[str] = None, routes_path: Optional[str] = None
-    ) -> Tuple[Optional[BlackBoxRoad], List[BlackBoxRoad]]:
+    def track_paths(self, data: dict) -> Tuple[Optional[BlackBoxRoad], List[BlackBoxRoad]]:
         """Path 0 of the track paths (the race route) and the other paths (`nfs6_ps2_roads`), 2D: heights from the
         world"""
         points, closed = blackbox_route(data)

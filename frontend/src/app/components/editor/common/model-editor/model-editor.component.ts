@@ -259,10 +259,21 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     this.setSkyTime(value);
   }
 
+  // the model is a car: its night is the city panorama, projected onto a ground under it (`ViewerGroundedSky`); a
+  // prop's night is the procedural night sky
+  @Input()
+  set car(value: boolean) {
+    if (value !== this.isCar) {
+      this.isCar = value;
+      this.setSkyTime(this.skyTime);
+    }
+  }
+  isCar = false;
+
   setSkyTime(time: ViewerSkyTime) {
     this.skyTime = time;
     if (this.world) {
-      setViewerSky(this.world, time);
+      setViewerSky(this.world, time, this.isCar);
     }
     if (this.viewModeController) {
       this.viewModeController.ambientShare = VIEWER_AMBIENT_SHARE[time];
@@ -409,7 +420,7 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   async ngAfterViewInit() {
     this.world = new Gg3dWorld({ visualScene: new ThreeSceneComponent() });
     await this.world.init();
-    setViewerSky(this.world, this.skyTime);
+    setViewerSky(this.world, this.skyTime, this.isCar);
     const scene = this.world.visualScene.nativeScene!;
     this.groundedSky = new ViewerGroundedSky(scene);
     this.viewModeController = new ViewModeController(scene, this.ambientLight);
@@ -651,7 +662,7 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     if (!this.groundedSky) {
       return;
     }
-    const shown = this.skyTime === 'night' && !!this.entity;
+    const shown = this.skyTime === 'night' && this.isCar && !!this.entity;
     const drawn = shown ? this.visibility.meshes.filter(isObjectShown) : [];
     const same =
       !!this.groundedMeshes &&

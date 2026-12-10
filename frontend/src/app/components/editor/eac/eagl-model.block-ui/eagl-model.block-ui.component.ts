@@ -73,6 +73,11 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
   // environment maps by URL, owned by the component
   private readonly environmentMaps = new Map<string, Texture>();
 
+  // a car model (exported with skins.json: `is_eagl_car_model`), else an actor, a track compartment or a sky
+  get isCar(): boolean {
+    return !!this.exported('/skins.json');
+  }
+
   ngOnChanges(changes: SimpleChanges): void {
     if (changes.hasOwnProperty('resourceId')) {
       this.selectedPolygons = [];

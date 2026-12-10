@@ -10,7 +10,7 @@
       </div>
       @for (mesh of d.meshes; track $index) {
         <div class="row">
-          <span class="key">{{ slotNames[$index] }}</span>
+          <span class="key">{{ d.slots[$index] || 'Slot ' + $index }}</span>
           <span class="text" [title]="mesh || ''">{{ mesh || 'none' }}</span>
         </div>
       }

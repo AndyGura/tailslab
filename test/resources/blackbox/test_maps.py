@@ -14,7 +14,8 @@ from serializers.maps import (
     NfsuTrackBundleSerializer,
     NfsuWorld,
     find_nfsu_stream_file,
-    nfsu2_track_paths,
+    nfsu2_roads,
+    nfsu2_routes_path,
     nfsu_ground_heights,
     nfsu_heights_from_roads,
     nfsu_section_ranges,
@@ -194,11 +195,10 @@ class TestNfsu2Roads(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             os.makedirs(os.path.join(directory, 'ROUTESL4RB'))
             shutil.copy(NFSU2_ROUTES, os.path.join(directory, 'ROUTESL4RB', 'RoutesAll.bin'))
-            route, roads = NfsuTrackBundleSerializer().track_paths({'chunks': []}, os.path.join(directory, 'L4RB.BUN'))
-            self.assertIsNone(route)
+            roads = nfsu2_roads(nfsu2_routes_path(os.path.join(directory, 'L4RB.BUN')))
             self.assertEqual([len(x.points) for x in roads], [28, 22, 22, 8, 30, 25, 25, 10])
             self.assertTrue(all(z is None for road in roads for _, _, z in road.points))
-            self.assertIsNone(nfsu2_track_paths(os.path.join(directory, 'L4RC.BUN')))
+            self.assertIsNone(nfsu2_routes_path(os.path.join(directory, 'L4RC.BUN')))
 
     def test_ground_heights_should_follow_the_roads(self):
         world = _world(

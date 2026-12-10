@@ -239,7 +239,6 @@ How to work on an item:
   - [ ] NFSU: `Tracks/TRACKB<nnnn>.lzc` — `./test.sh nfsu track`. The export draws every scenery instance: the game
     hides instance flag 0x02 in the main views (copies for the road reflection), 0x04 / 0x08 in reverse / forward
     races, and picks a level of detail per instance (`NFSU_INSTANCE_FLAGS`, `NfsuSceneryInfo.min_pixel_sizes`)
-  - [ ] NFSU2: `TRACKS/L4R<x>.BUN` — `./test.sh nfsu2 track`
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`, renders the track in `TrackMapBlockUiComponent`)
   - [x] NFS5: `GameData/Track/*.crp` — `./test.sh nfs5 track`. The TNFS editor's layout on a chunked export
     (`CrpGeometrySerializer.serialize_chunks`: a chunk per road piece of the race route, `nfs5_track_chunks` of the
@@ -262,18 +261,23 @@ How to work on an item:
   area is a section)
   - [x] NFSMW: `TRACKS/L2RA.BUN` with `STREAML2RA.BUN` — `./test.sh nfsmw world`. The track editor's layout on
     `NFSMW_WORLD_ADAPTER`: the chunks are the 606 sections holding sceneries, loaded as the game loads them (a
-    gg-web-engine map graph, `nfsmwSectionGraph`: the drivable section whose boundary holds the camera, its visible
+    gg-web-engine map graph, `blackBoxSectionGraph`: the drivable section whose boundary holds the camera, its visible
     list of chunk 0x80034150 and the Z sections); the stream file used as one: a section's objects written when the
     map loads it, a mesh when an object first draws it, textures by name hash once (`NfsmwWorldSerializer`). Drawn by
-    `NfsmwWorldMapEntity` (nfs-three-lib, for nfs-web too): every object instanced, its level of detail by the game's
+    `BlackBoxWorldMapEntity` (nfs-three-lib, for nfs-web too): every object instanced, its level of detail by the game's
     rule (Scene: "As the game" or a slot), shaded as the props (`NfsuMeshController`: NFSMW's sun, normal and specular
     maps, blending, scrolling and animated textures). Edit modes Sections (move / turn a whole section: its objects,
     cull trees, table centre and boundary) and Objects (move / turn a scenery instance, picked by clicking it too; a
     mesh in world coordinates gets a matrix), previews while dragging, saved to both files. The area is a section
-    (`NfsmwWorldAreaComponent`: kind, objects, node, visible list, its streaming record), "Objects of section n",
-    an object's section (`NfsmwWorldObjectComponent`: definition, meshes of its slots, flags, its instance fields).
+    (`BlackBoxWorldAreaComponent`: kind, objects, node, visible list, its streaming record), "Objects of section n",
+    an object's section (`BlackBoxWorldObjectComponent`: definition, meshes of its slots, flags, its instance fields).
     Overlays: the road network, the section boundaries
-  - [ ] NFSU2: `TRACKS/L4R<x>.BUN` — the location bundle of an open world too (the track export draws every scenery)
+  - [x] NFSU2: `TRACKS/L4R<x>.BUN` with `STREAML4R<x>.BUN` — `./test.sh nfsu2 world`. NFSMW's world editor made the
+    Black Box worlds' (`BlackBoxWorldSerializer`, `BlackBoxWorldSpatialEditable`, `BlackBoxWorldMapEntity` with the
+    game's rules: `WorldGame`, `BlackBoxWorldRules`): NFSU2's visible sections decoded (`Nfsu2VisibleSections`), its
+    levels of detail as speed2.exe's (`nfsu2ObjectSlot`: slots full / lower detail, reflections), NFSU2's world
+    effects, the roads of `ROUTESL4R<x>/RoutesAll.bin` on the terrain's ground, at night under the procedural night
+    sky. The camera of both worlds starts on a street at the city's centre (`blackBoxHomeView`)
 
 ## Later
 
@@ -282,3 +286,5 @@ How to work on an item:
   `viewer-sky.ts`) to gg-web-engine's ground projection once it has one (planned there)
 - [ ] Have mesh controller classes have the same (or very similar) interface, all functions, no-op if does not exist in correspinding game. Skip features that are showcase only, for example opening doors in NFS5
 - [ ] in tracks editor now can change linked files. Think how to do it properly, transparently to user
+- [ ] when selected prop - some shortuct to edit it's data in another file. TNFS props whould be able to open FAM editor
+- [ ] mulitple opened files in one window. Should be integrated with Linked Files. Every linked file should have button to open this file, use file state from memory if opened (if we edit FAM for instance) and show some icon that indicates whether we use version from disk (or from editor unchanged), or we show changes in that file that were not saved yet

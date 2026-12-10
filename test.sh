@@ -50,7 +50,7 @@ nfsu     car   games/nfsu/Cars/350Z/GEOMETRY.BIN
 nfsu     track games/nfsu/Tracks/TRACKB1210.lzc
 nfsu2    prop  games/nfsu2/TRACKS/STREAML4RH.BUN
 nfsu2    car   games/nfsu2/CARS/SKYLINE/GEOMETRY.BIN
-nfsu2    track games/nfsu2/TRACKS/L4RA.BUN
+nfsu2    world games/nfsu2/TRACKS/L4RA.BUN
 nfsmw    prop  games/nfsmw/TRACKS/STREAML2RA.BUN
 nfsmw    car   games/nfsmw/CARS/RX8/GEOMETRY.BIN
 nfsmw    world games/nfsmw/TRACKS/L2RA.BUN

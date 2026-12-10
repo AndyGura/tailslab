@@ -15,45 +15,46 @@ import { MainService } from '../../../../../services/main.service';
 import { CompactFieldsComponent } from '../../../common/compact-fields/compact-fields.component';
 import { SpatialHandle } from '../../../common/spatial-edit/spatial-edit.types';
 
-// what an object handle of an NFSMW world tells about it (resources/blackbox/maps/nfsmw_world_spatial.py)
+// what an object handle of an NFSU2 or NFSMW world tells about it (resources/blackbox/maps/blackbox_world_spatial.py)
 interface ObjectDetails {
   section: string;
   scenery: number | null;
   instance: number;
   definition: string | null;
   meshes: (string | null)[];
+  // the names of the definition's slots (`Nfsu2SceneryInfo.mesh_ids`, `NfsmwSceneryInfo.mesh_ids`)
+  slots: string[];
   radius: number | null;
   flags: string[];
 }
 
-// the slots of a definition's meshes (`NfsmwSceneryInfo.mesh_ids`)
-const SLOT_NAMES = ['Full detail', 'Fallback', 'Low detail', 'Reflections'];
-
 /**
- * The section of a selected object of an NFSMW world (the edit kind "object"): its definition, the meshes of its slots,
- * its flags, and its scenery instance of the stream file (`NfsmwSceneryInstance`, the location's `world_object_schema`)
- * as compact fields: a value typed is one change of the stream file, saved with the location
+ * The section of a selected object of an NFSU2 or NFSMW world (the edit kind "object"): its definition, the meshes of
+ * its slots, its flags, and its scenery instance of the stream file (`Nfsu2SceneryInstance`, `NfsmwSceneryInstance`:
+ * the location's `world_object_schema`) as compact fields: a value typed is one change of the stream file, saved with
+ * the location
  */
 @Component({
-  selector: 'app-nfsmw-world-object',
-  templateUrl: './nfsmw-world-object.component.html',
-  styleUrls: ['../nfsmw-world-area/nfsmw-world-area.component.scss'],
+  selector: 'app-blackbox-world-object',
+  templateUrl: './blackbox-world-object.component.html',
+  styleUrls: ['../blackbox-world-area/blackbox-world-area.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CompactFieldsComponent],
 })
-export class NfsmwWorldObjectComponent implements OnChanges, OnDestroy {
+export class BlackBoxWorldObjectComponent implements OnChanges, OnDestroy {
   @Input() resourceSchema?: BlockSchema;
   @Input() handle?: SpatialHandle;
   @Input() disabled?: boolean;
 
-  readonly slotNames = SLOT_NAMES;
-  // the instance's fields shown (its rotation: the selection's RX / RY / RZ)
+  // the instance's fields shown (its rotation: the selection's RX / RY / RZ; NFSU2's and NFSMW's names)
   readonly instanceFields = [
     'position',
     'bounding_box_min',
     'bounding_box_max',
+    'flags',
     'exclude_flags',
     'info_index',
+    'preculler_index',
     'preculler_info_index',
     'lighting_context_number',
   ];

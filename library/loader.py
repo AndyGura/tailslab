@@ -724,8 +724,13 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
                 from resources.blackbox.maps.nfsu import NfsmwLocationBundle
 
                 return NfsmwLocationBundle
-            # streaming sections table: NFSU race bundle (0x00034107) or NFSU2 location bundle (0x00034110)
-            if 0x00034107 in chunk_ids or 0x00034110 in chunk_ids:
+            # streaming sections table without a road network: NFSU2 location bundle
+            if 0x00034110 in chunk_ids:
+                from resources.blackbox.maps.nfsu import Nfsu2LocationBundle
+
+                return Nfsu2LocationBundle
+            # streaming sections table: NFSU race bundle
+            if 0x00034107 in chunk_ids:
                 from resources.blackbox.maps.nfsu import NfsuTrackBundle
 
                 return NfsuTrackBundle

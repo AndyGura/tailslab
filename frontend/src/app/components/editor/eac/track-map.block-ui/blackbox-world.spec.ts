@@ -1,13 +1,21 @@
 import { MapGraphNodeType } from '@gg-web-engine/core';
 import { Vector3 } from 'three';
 import {
-  NfsmwSectionGraph,
+  BlackBoxSectionGraph,
+  blackBoxSectionGraph,
+  BlackBoxWorldLayout,
   nfsmwObjectSlot,
-  nfsmwSectionGraph,
   nfsmwSlotMesh,
-  NfsmwWorldLayout,
-} from '../../../../../nfs-three-lib/nfsmw-world-map-entity';
-import { nfsmwAreaShapes, nfsmwBoundary, nfsmwHandleArea, NfsmwLayoutExtra, nfsmwOverlays } from './nfsmw-world';
+  nfsu2ObjectSlot,
+  nfsu2SlotMesh,
+} from '../../../../../nfs-three-lib/blackbox-world-map-entity';
+import {
+  blackBoxAreaShapes,
+  blackBoxBoundary,
+  blackBoxHandleArea,
+  BlackBoxLayoutExtra,
+  blackBoxOverlays,
+} from './blackbox-world';
 import { TrackLayout } from './track-map-adapters';
 
 const square = (cx: number, cy: number, half: number): [number, number][] => [
@@ -18,8 +26,9 @@ const square = (cx: number, cy: number, half: number): [number, number][] => [
 ];
 
 // three drivable sections side by side along x (A41 sees A42, A42 sees both, A43 sees A42), a props section and Z0
-const LAYOUT: NfsmwWorldLayout = {
-  format_version: 1,
+const LAYOUT: BlackBoxWorldLayout = {
+  format_version: 4,
+  game: 'nfsmw',
   always: [4],
   chunks: [
     {
@@ -82,7 +91,7 @@ const nodes = (): MapGraphNodeType[] =>
     loadOptions: {},
   }));
 
-describe('NFSMW world', () => {
+describe('Black Box world', () => {
   describe('nfsmwObjectSlot (speed.exe Scenery_CullInstance)', () => {
     const camera = new Vector3(0, 0, 0);
     const forward = new Vector3(0, 1, 0);
@@ -124,20 +133,67 @@ describe('NFSMW world', () => {
     });
   });
 
-  describe('nfsmwSectionGraph', () => {
+  describe('nfsu2ObjectSlot (speed2.exe Scenery_CullInstance)', () => {
+    const camera = new Vector3(0, 0, 0);
+    const forward = new Vector3(0, 1, 0);
+    const focal = 500;
+    const at = (y: number) => new Vector3(0, y, 0);
+    // a mesh with a box volume and a low triangle density: full detail from size 24 (size / 6 >= 4)
+    const mesh = { triangles: 100, density: 0.01, volume: 1000 };
+
+    it('draws a near object at full detail, a farther one at lower detail, none below 17 pixels', () => {
+      // R = 11: size = trunc(500 x 11 / (d - 11)) pixels
+      expect(nfsu2ObjectSlot(0, 5, at(100), camera, forward, focal, mesh)).toBe(0);
+      // 27 pixels
+      expect(nfsu2ObjectSlot(0, 5, at(211), camera, forward, focal, mesh)).toBe(0);
+      // 20 pixels
+      expect(nfsu2ObjectSlot(0, 5, at(280), camera, forward, focal, mesh)).toBe(1);
+      // 13 pixels
+      expect(nfsu2ObjectSlot(0, 5, at(430), camera, forward, focal, mesh)).toBeNull();
+    });
+
+    it('draws a mesh of fewer than 40 triangles or without a volume as its full or lower detail one', () => {
+      expect(nfsu2ObjectSlot(0, 5, at(280), camera, forward, focal, { ...mesh, triangles: 30 })).toBe(0);
+      expect(nfsu2ObjectSlot(0, 5, at(100), camera, forward, focal, { ...mesh, volume: 0 })).toBe(1);
+      expect(nfsu2ObjectSlot(0, 5, at(100), camera, forward, focal, null)).toBe(1);
+    });
+
+    it('hides the objects of the reflections, of reverse races only and of the overrides', () => {
+      for (const flags of [0x2, 0x8, 0x10]) {
+        expect(nfsu2ObjectSlot(flags, 5, at(20), camera, forward, focal, mesh)).toBeNull();
+      }
+      expect(nfsu2ObjectSlot(0x4 | 0x40 | 0x100, 5, at(20), camera, forward, focal, mesh)).toBe(0);
+      expect(nfsu2ObjectSlot(0, 5, at(-100), camera, forward, focal, mesh)).toBeNull();
+    });
+
+    it('draws no mesh for a slot without one', () => {
+      expect(nfsu2SlotMesh(['a', null, 'z'], 1)).toBeNull();
+      expect(nfsu2SlotMesh(['a', null, 'z'], 2)).toBe('z');
+    });
+  });
+
+  describe('blackBoxSectionGraph', () => {
     it('loads the visible list and the Z sections of the drivable section the camera is in', () => {
-      const root = nfsmwSectionGraph(nodes(), LAYOUT) as NfsmwSectionGraph;
+      const root = blackBoxSectionGraph(nodes(), LAYOUT) as BlackBoxSectionGraph;
       const all = root.nodes();
       expect(all.length).toBe(5);
-      const current = root.getNearestDummy(all, { x: 205, y: 10, z: 0 }) as NfsmwSectionGraph;
+      const current = root.getNearestDummy(all, { x: 205, y: 10, z: 0 }) as BlackBoxSectionGraph;
       expect(current.data.path).toBe('terrain_chunk_2');
+      // A41 (100 m away) is not in its list: near enough to load with the default margin, not without one
       const loaded = [...current.walkRead(1)].map(n => n.data.path).sort();
-      expect(loaded).toEqual(['terrain_chunk_1', 'terrain_chunk_2', 'terrain_chunk_4']);
+      expect(loaded).toEqual(['terrain_chunk_0', 'terrain_chunk_1', 'terrain_chunk_2', 'terrain_chunk_4']);
       expect([...current.walkReadPreserveDepth(3)].length).toBe(2);
+      const listed = blackBoxSectionGraph(nodes(), LAYOUT, 0) as BlackBoxSectionGraph;
+      const own = listed.getNearestDummy(listed.nodes(), { x: 205, y: 10, z: 0 }) as BlackBoxSectionGraph;
+      expect([...own.walkRead(1)].map(n => n.data.path).sort()).toEqual([
+        'terrain_chunk_1',
+        'terrain_chunk_2',
+        'terrain_chunk_4',
+      ]);
     });
 
     it('takes the nearest boundary outside every boundary', () => {
-      const root = nfsmwSectionGraph(nodes(), LAYOUT) as NfsmwSectionGraph;
+      const root = blackBoxSectionGraph(nodes(), LAYOUT) as BlackBoxSectionGraph;
       const current = root.getNearestDummy(root.nodes(), { x: -300, y: 0, z: 0 });
       expect(current.data.path).toBe('terrain_chunk_0');
     });
@@ -157,21 +213,21 @@ describe('NFSMW world', () => {
           closed: false,
         },
       ],
-      extra: { world: LAYOUT, objects: [] } as NfsmwLayoutExtra,
+      extra: { world: LAYOUT, objects: [] } as BlackBoxLayoutExtra,
     };
 
     it("draws a section's boundary at its height as its area", () => {
-      const outline = nfsmwBoundary(LAYOUT, 1);
+      const outline = blackBoxBoundary(LAYOUT, 1);
       expect(outline.length).toBe(5);
       expect(outline[0]).toEqual({ x: 50, y: 10, z: -50 });
-      expect(nfsmwAreaShapes({}, 1, [], layout)?.outline).toEqual(outline);
-      expect(nfsmwBoundary(LAYOUT, 3)).toEqual([]);
+      expect(blackBoxAreaShapes({}, 1, [], layout)?.outline).toEqual(outline);
+      expect(blackBoxBoundary(LAYOUT, 3)).toEqual([]);
     });
 
     it('selects the chunk of a section or an object', () => {
-      expect(nfsmwHandleArea({}, 'section', '2', layout)).toBe(2);
+      expect(blackBoxHandleArea({}, 'section', '2', layout)).toBe(2);
       expect(
-        nfsmwHandleArea({}, 'object', '488/3', layout, {
+        blackBoxHandleArea({}, 'object', '488/3', layout, {
           id: '488/3',
           chunk: 1,
           position: [0, 0, 0],
@@ -182,7 +238,7 @@ describe('NFSMW world', () => {
     });
 
     it('overlays the roads and the boundaries, these switched off at first', () => {
-      const overlays = nfsmwOverlays(layout);
+      const overlays = blackBoxOverlays(layout);
       expect(overlays.map(o => [o.key, !!o.hidden])).toEqual([
         ['roads', false],
         ['boundaries', true],

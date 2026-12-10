@@ -1,35 +1,47 @@
-"""Spatial edits of an NFS Most Wanted world (the location bundle TRACKS/L2RA.BUN, `NfsmwLocationBundle`): the kinds
-`section` (a chunk of the world, `serializers/misc/nfsmw_world.py`: every object of its sceneries, its centre in the
-streaming sections table, its boundary) and `object` (a placed object, a scenery instance of the stream file). The
-objects are in the stream file: their values are changed through `ResourcePath`s, one change with the location's.
-Export space is the world's (Z up)."""
+"""Spatial edits of an NFS Underground 2 or NFS Most Wanted world (the location bundle TRACKS/L4RA.BUN,
+`Nfsu2LocationBundle`, or TRACKS/L2RA.BUN, `NfsmwLocationBundle`): the kinds `section` (a chunk of the world,
+`serializers/misc/blackbox_world.py`: every object of its sceneries, its centre in the streaming sections table, its
+boundary) and `object` (a placed object, a scenery instance of the stream file). The objects are in the stream file:
+their values are changed through `ResourcePath`s, one change with the location's. Export space is the world's (Z
+up)."""
 
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from library.spatial_edit import ResourcePath, SpatialEditable, SpatialHandle, float32, stored_value
 
-NFSMW_WORLD_SPATIAL_EDIT_KINDS = [
-    {
-        'kind': 'section',
-        'title': 'Sections',
-        'description': 'Move or turn a whole section: every object of its sceneries (their cull trees refitted), its '
-        'centre in the streaming sections table and its boundary. Its collision, camera ground, sound triggers and the '
-        'road network stay where they are',
-        'translate_axes': 'xyz',
-        'rotate_axes': 'z',
-    },
-    {
-        'kind': 'object',
-        'title': 'Objects',
-        'description': 'Move or turn a placed object (a scenery instance): its position, matrix and bounding box, its '
-        'cull tree refitted; an object of a mesh in world coordinates (flag 0x200) gets a matrix. Click an object to '
-        'select it',
-        'translate_axes': 'xyz',
-        'rotate_axes': 'xyz',
-        'pick_entities': True,
-    },
-]
+
+def world_spatial_edit_kinds(no_matrix_flag: int, unmoved: str) -> List[dict]:
+    """The edit kinds of a world whose instances of a mesh in world coordinates have flag `no_matrix_flag`; `unmoved`:
+    what a section move leaves where it is"""
+    return [
+        {
+            'kind': 'section',
+            'title': 'Sections',
+            'description': 'Move or turn a whole section: every object of its sceneries (their cull trees refitted), its '
+            f'centre in the streaming sections table and its boundary. {unmoved} stay where they are',
+            'translate_axes': 'xyz',
+            'rotate_axes': 'z',
+        },
+        {
+            'kind': 'object',
+            'title': 'Objects',
+            'description': 'Move or turn a placed object (a scenery instance): its position, matrix and bounding box, '
+            f'its cull tree refitted; an object of a mesh in world coordinates (flag 0x{no_matrix_flag:x}) gets a '
+            'matrix. Click an object to select it',
+            'translate_axes': 'xyz',
+            'rotate_axes': 'xyz',
+            'pick_entities': True,
+        },
+    ]
+
+
+NFSU2_WORLD_SPATIAL_EDIT_KINDS = world_spatial_edit_kinds(
+    0x100, 'Its ground topology, lights, flares, sound triggers, smackables and the streamer barriers'
+)
+NFSMW_WORLD_SPATIAL_EDIT_KINDS = world_spatial_edit_kinds(
+    0x200, 'Its collision, camera ground, sound triggers and the road network'
+)
 
 Matrix = List[List[float]]
 
@@ -115,12 +127,17 @@ def _point(p: dict) -> List[float]:
     return [p['x'], p['y'], p['z']]
 
 
-class NfsmwWorldSpatialEditable(SpatialEditable):
-    """Spatial edits of an NFSMW location bundle and its stream file (`NFSMW_WORLD_SPATIAL_EDIT_KINDS`). The GUI asks for
-    the kinds through the location's resource (`spatial_edit_resource` keeps its id: the stream file is its linked file
+class BlackBoxWorldSpatialEditable(SpatialEditable):
+    """Spatial edits of a location bundle and its stream file (`world_spatial_edit_kinds`) of the game `world_game`
+    ("nfsu2", "nfsmw": `WORLD_GAMES` of serializers/misc/blackbox_world.py), its instances' block
+    `world_instance_block` and their flags `world_instance_flags` ((bit, meaning)). The GUI asks for the kinds through
+    the location's resource (`spatial_edit_resource` keeps its id: the stream file is its linked file
     `NFSU_TRACK_STREAM`)"""
 
     location_id: Optional[str] = None
+    world_game: str = ''
+    world_instance_block = None
+    world_instance_flags: List[Tuple[int, str]] = []
 
     def spatial_edit_resource(self, resource_id: str, kind: str) -> str:
         self.location_id = resource_id
@@ -128,14 +145,14 @@ class NfsmwWorldSpatialEditable(SpatialEditable):
 
     def _world(self, read_data):
         from serializers.maps import NFSU_TRACK_STREAM
-        from serializers.misc.nfsmw_world import nfsmw_world
+        from serializers.misc.blackbox_world import WORLD_GAMES, blackbox_world
 
         if not self.location_id:
             raise ValueError('Edited through its location bundle')
         stream_path = NFSU_TRACK_STREAM.path(self.location_id)
         if not stream_path:
             raise FileNotFoundError('No stream file of the location')
-        return nfsmw_world(read_data, stream_path)
+        return blackbox_world(read_data, stream_path, WORLD_GAMES[self.world_game])
 
     # handles
 
@@ -175,16 +192,14 @@ class NfsmwWorldSpatialEditable(SpatialEditable):
         }
 
     def _object_handle(self, world, chunk: int, top: int, i: int, instance: dict, info) -> SpatialHandle:
-        from serializers.misc.nfsmw_world import instance_matrix
-
-        rows, _ = instance_matrix(instance)
+        rows, _ = world.instance_matrix(instance)
         rotation, _ = rows_rotation(rows)
         meshes = world.object_meshes(info, chunk)
-        mesh = next((m for m in meshes[:3] if m is not None), None)
+        flags = world.instance_flags(instance)
         return {
             'id': f'{top}/{i}',
             'chunk': chunk,
-            'position': world.object_pivot(instance, mesh),
+            'position': world.object_pivot(instance, world.pivot_mesh(info, chunk)),
             'rotation': _matrix_quaternion(rotation),
             'label': info['name'] if info else f'Object {top}/{i}',
             'match': {'object': f'{top}/{i}'},
@@ -196,18 +211,11 @@ class NfsmwWorldSpatialEditable(SpatialEditable):
                 'instance': i,
                 'definition': info['name'] if info else None,
                 'meshes': [m.name if m else None for m in meshes],
+                'slots': list(world.game.slot_names),
                 'radius': info['radius'] if info else None,
-                'flags': [
-                    f'0x{bit:x}: {meaning}' for bit, meaning in _instance_flags() if instance['exclude_flags'] & bit
-                ],
+                'flags': [f'0x{bit:x}: {meaning}' for bit, meaning in self.world_instance_flags if flags & bit],
             },
         }
-
-    @staticmethod
-    def _pivot_mesh(world, info, chunk: int):
-        """The mesh whose box centre is an object's pivot: of slot 0, else 1, else 2"""
-        meshes = world.object_meshes(info, chunk)
-        return next((m for m in meshes[:3] if m is not None), None)
 
     # moves
 
@@ -235,18 +243,17 @@ class NfsmwWorldSpatialEditable(SpatialEditable):
         box: Tuple[List[float], List[float]],
         rotated: bool,
     ) -> Dict[Any, Any]:
-        """The new values of an instance: its position, its rows when `rotated` (or when it had no matrix: flag 0x200
-        cleared), its box (float32, the rows as their 2.13 fixed point values)"""
-        from serializers.misc.nfsmw_world import NO_MATRIX_FLAG
-
-        block = _instance_block()
+        """The new values of an instance: its position, its rows when `rotated` (or when it had no matrix: the game's
+        `no_matrix_flag` cleared), its box (float32, the rows as their 2.13 fixed point values)"""
+        game = world.game
         path = world.instance_path(top, i)
         values = {}
-        no_matrix = bool(instance['exclude_flags'] & NO_MATRIX_FLAG)
+        flags = world.instance_flags(instance)
+        no_matrix = bool(flags & game.no_matrix_flag)
         if no_matrix:
-            values[ResourcePath(world.stream_id, f'{path}/exclude_flags')] = instance['exclude_flags'] & ~NO_MATRIX_FLAG
+            values[ResourcePath(world.stream_id, f'{path}/{game.flags_field}')] = flags & ~game.no_matrix_flag
         if rotated or no_matrix:
-            rotation_block = block.field_blocks_map['rotation'].child
+            rotation_block = self.world_instance_block.field_blocks_map['rotation'].child
             for k, value in enumerate(v for row in rows for v in row):
                 values[ResourcePath(world.stream_id, f'{path}/rotation/{k}')] = stored_value(rotation_block, value)
         for axis, key in enumerate('xyz'):
@@ -258,7 +265,7 @@ class NfsmwWorldSpatialEditable(SpatialEditable):
     def _placed_box(self, world, info, chunk, rows, position, old_box, turn, pivot, new_pivot):
         """The world box of an instance placed by `rows` / `position`: its pivot mesh's header box placed, else its old
         box turned by `turn` about `pivot` and moved to `new_pivot`"""
-        mesh = self._pivot_mesh(world, info, chunk)
+        mesh = world.pivot_mesh(info, chunk)
         if mesh is not None:
             return _box_of([_place(rows, position, c) for c in _corners(mesh.box_min, mesh.box_max)])
         return _box_of(
@@ -271,17 +278,15 @@ class NfsmwWorldSpatialEditable(SpatialEditable):
     def _move_object(
         self, world, top: int, i: int, position: List[float], rotation: Optional[List[float]]
     ) -> Dict[Any, Any]:
-        """An object moved: its pivot (`NfsmwWorld.object_pivot`) to `position`, its axes to `rotation` (the scales
+        """An object moved: its pivot (`BlackBoxWorld.object_pivot`) to `position`, its axes to `rotation` (the scales
         kept); only moved: its box shifted, its matrix kept"""
-        from serializers.misc.nfsmw_world import instance_matrix
-
         chunk = world.chunk_of_section[world.section_of_chunk[top]]
         infos, instances, _, _ = world.scenery_parts(top)
         instance = instances[i]
         info = infos[instance['info_index']] if instance['info_index'] < len(infos) else None
-        rows, stored_position = instance_matrix(instance)
+        rows, stored_position = world.instance_matrix(instance)
         old_rotation, scales = rows_rotation(rows)
-        mesh = self._pivot_mesh(world, info, chunk)
+        mesh = world.pivot_mesh(info, chunk)
         pivot = world.object_pivot(instance, mesh)
         old_box = (_point(instance['bounding_box_min']), _point(instance['bounding_box_max']))
         new_rotation = _quaternion_matrix(rotation) if rotation else old_rotation
@@ -295,7 +300,7 @@ class NfsmwWorldSpatialEditable(SpatialEditable):
             box = ([old_box[0][k] + delta[k] for k in range(3)], [old_box[1][k] + delta[k] for k in range(3)])
             return self._instance_values(world, top, i, instance, rows, new_position, box, False)
         # the rows as stored (2.13 fixed point): the position puts the pivot where it was asked for with them
-        new_rows = _stored_rows(rotation_rows(new_rotation, scales))
+        new_rows = self._stored_rows(rotation_rows(new_rotation, scales))
         centre = [(a + b) / 2 for a, b in zip(mesh.box_min, mesh.box_max)] if mesh else [0.0, 0.0, 0.0]
         placed_centre = _place(new_rows, [0.0, 0.0, 0.0], centre)
         new_position = [position[k] - placed_centre[k] for k in range(3)]
@@ -309,8 +314,6 @@ class NfsmwWorldSpatialEditable(SpatialEditable):
     ) -> Dict[Any, Any]:
         """A section moved and turned about z: every object of its sceneries about its node, their cull trees, its
         centre in the streaming sections table and its boundary"""
-        from serializers.misc.nfsmw_world import instance_matrix
-
         pivot = world.chunk_position(chunk)
         turn = _quaternion_matrix(rotation) if rotation else [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]
         rotated = max(abs(turn[r][c] - (r == c)) for r in range(3) for c in range(3)) > 1e-6
@@ -322,10 +325,10 @@ class NfsmwWorldSpatialEditable(SpatialEditable):
         values: Dict[Any, Any] = {}
         changed_by_scenery: Dict[int, Dict[int, Dict[Any, Any]]] = {}
         for top, i, instance, info in world.chunk_objects(chunk):
-            rows, stored_position = instance_matrix(instance)
+            rows, stored_position = world.instance_matrix(instance)
             old_box = (_point(instance['bounding_box_min']), _point(instance['bounding_box_max']))
             if rotated:
-                new_rows = _stored_rows([_apply(turn, row) for row in rows])
+                new_rows = self._stored_rows([_apply(turn, row) for row in rows])
                 new_position = moved(stored_position)
                 box = self._placed_box(world, info, chunk, new_rows, new_position, old_box, turn, pivot, position)
             else:
@@ -435,26 +438,7 @@ class NfsmwWorldSpatialEditable(SpatialEditable):
                         values[ResourcePath(world.stream_id, f'{tree_path}/{n}/{corner}/{key}')] = value
         return values
 
-
-_INSTANCE_BLOCK = None
-
-
-def _instance_flags():
-    from resources.blackbox.maps.nfsu import NFSMW_INSTANCE_FLAGS
-
-    return NFSMW_INSTANCE_FLAGS
-
-
-def _stored_rows(rows: Matrix) -> Matrix:
-    """The rows of an instance matrix as the file holds them (2.13 fixed point)"""
-    block = _instance_block().field_blocks_map['rotation'].child
-    return [[stored_value(block, v) for v in row] for row in rows]
-
-
-def _instance_block():
-    global _INSTANCE_BLOCK
-    if _INSTANCE_BLOCK is None:
-        from resources.blackbox.maps.nfsu import NfsmwSceneryInstance
-
-        _INSTANCE_BLOCK = NfsmwSceneryInstance()
-    return _INSTANCE_BLOCK
+    def _stored_rows(self, rows: Matrix) -> Matrix:
+        """The rows of an instance matrix as the file holds them (2.13 fixed point)"""
+        block = self.world_instance_block.field_blocks_map['rotation'].child
+        return [[stored_value(block, v) for v in row] for row in rows]

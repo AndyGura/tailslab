@@ -5,7 +5,7 @@ import { NFS2_TRACK_ADAPTER } from './nfs2-track';
 import { NFS3_TRACK_ADAPTER } from './nfs3-track';
 import { NFS4_TRACK_ADAPTER } from './nfs4-track';
 import { NFS5_TRACK_ADAPTER } from './nfs5-track';
-import { NFSMW_WORLD_ADAPTER } from './nfsmw-world';
+import { NFSMW_WORLD_ADAPTER, NFSU2_WORLD_ADAPTER } from './blackbox-world';
 import { TextureAnimation } from '../../../../../nfs-three-lib/texture-animation';
 import { Type } from '@angular/core';
 import { BlockData, BlockSchema } from '../../types';
@@ -116,6 +116,14 @@ export interface TrackLayout {
 
 // Per-game differences of the chunked track viewer (`TrackMapBlockUiComponent`). Everything else
 // (world, camera, sky, chunk streaming, fly-to, linked files panel) is shared.
+// A camera place of the viewer (`TrackMapAdapter.homeView`): its position and the point it looks at (game
+// coordinates, Y up), the area (road point index) selected
+export interface TrackHomeView {
+  position: Point3;
+  target: Point3;
+  area: number;
+}
+
 export interface TrackMapAdapter {
   // Terrain chunk positions, in game coordinates (Y up). One serialized `terrain_chunk_<i>.obj` per item. When not
   // set, positions are read from `terrain_chunks.json`, written by the serializer next to the chunks
@@ -164,6 +172,9 @@ export interface TrackMapAdapter {
   loadDepth?: number;
   // The camera's far plane, metres (default 10 km): a world drawing a sky dome farther away (NFSMW's)
   cameraFar?: number;
+  // Where the camera starts once the layout is loaded and where Home takes it (game coordinates, Y up), and the area
+  // picked there (an open world: a street near its centre); default: flying to the area's road point
+  homeView?(layout: TrackLayout | null): TrackHomeView | null;
   // Minimap shows spline points as dots instead of a road line
   minimapPointsOnly?: boolean;
   // The minimap highlights the area by the outline of its `areaShapes` (an NFSMW section's boundary), not by the road
@@ -396,6 +407,7 @@ export const TRACK_MAP_ADAPTERS: { [blockClass: string]: TrackMapAdapter } = {
   Nfs4FrdMap: NFS4_TRACK_ADAPTER,
   Nfs6AiPaths: NFS6_TRACK_ADAPTER,
   CrpGeometry: NFS5_TRACK_ADAPTER,
+  Nfsu2LocationBundle: NFSU2_WORLD_ADAPTER,
   NfsmwLocationBundle: NFSMW_WORLD_ADAPTER,
   NfsuTrackBundle: NFSU_TRACK_ADAPTER,
   Nfs6Ps2TrackBundle: NFS6_PS2_TRACK_ADAPTER,

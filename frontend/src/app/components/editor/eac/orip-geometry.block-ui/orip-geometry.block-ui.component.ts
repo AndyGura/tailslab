@@ -109,6 +109,22 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
   private tyresTimer: number | undefined = undefined;
 
   // the polygons of an ORIP and of a PSX ORIX have the properties panel
+  // a PSX car model (ORIX of a VSM / WSM car archive): no palette, the game writes over CLUT entries
+  get isPsxCar(): boolean {
+    return !!this.resourceId && /\.(VSM|WSM)__/i.test(this.resourceId);
+  }
+
+  // a Saturn model (`MODELS/<car>/high.orix` / `low.orix`, every one a car's): no palette, the game writes over colour
+  // 0 of a texture
+  get isSaturnCar(): boolean {
+    return !!this.resourceSchema?.block_class_mro?.startsWith('TnfsSaturnOrixGeometry');
+  }
+
+  // a car (an ORIP of a CFM, a console car), else a prop (an ORIP of a FAM)
+  get isCar(): boolean {
+    return !!this.resourceId && (this.resourceId.includes('.CFM__') || this.isPsxCar || this.isSaturnCar);
+  }
+
   get hasPolygonProperties(): boolean {
     const mro = this.resourceSchema?.block_class_mro;
     return !!mro && (mro.startsWith('OripGeometry') || mro.startsWith('OrixGeometry'));
@@ -143,13 +159,8 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
         }
       }
     });
-    // a PSX car model (ORIX of a VSM / WSM car archive): no palette, the game writes over CLUT entries
-    const isPsxCar = !!this.resourceId && /\.(VSM|WSM)__/i.test(this.resourceId);
-    // a Saturn model (`MODELS/<car>/high.orix` / `low.orix`, every one a car's): no palette, the game writes over
-    // colour 0 of a texture
-    const isSaturnCar = !!this.resourceSchema?.block_class_mro?.startsWith('TnfsSaturnOrixGeometry');
-    const isConsoleCar = isPsxCar || isSaturnCar;
-    if (this.resourceId && (this.resourceId.includes('.CFM__') || isConsoleCar)) {
+    const isConsoleCar = this.isPsxCar || this.isSaturnCar;
+    if (this.isCar) {
       try {
         const objPath = this.preview.paths$.value![0];
         const assetsPath = objPath.substring(0, objPath.lastIndexOf('/')) + `/assets`;
@@ -161,7 +172,7 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
         } catch {
           carColors = null;
         }
-        if (isPsxCar) {
+        if (this.isPsxCar) {
           await addPsxGouraudColors(obj, objPath.substring(0, objPath.lastIndexOf('/')) + '/geometry_extra.json');
         }
         this.disposeMeshController();

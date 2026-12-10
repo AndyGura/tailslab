@@ -10,6 +10,7 @@
     [disabled]="disabled"></app-track-map-block-ui>
 } @else {
   <app-model-editor
+    [car]="!isFrontEndModel"
     [fill]="true"
     [paths]="preview.paths$ | async"
     [exporting]="!!(preview.exporting$ | async)"

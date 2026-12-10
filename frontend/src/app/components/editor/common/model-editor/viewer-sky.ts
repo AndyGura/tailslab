@@ -19,8 +19,8 @@ export const VIEWER_SKY: ProceduralSky3dOpts = {
   groundColor: 0x77726a,
 };
 
-// The viewers' night: a city street at night (the panorama "Hansaplatz" of Poly Haven, CC0, made into these cube faces by
-// generate_viewer_night_sky.py), its street and shop lights lighting and reflected by the models
+// The car viewers' night: a city street at night (the panorama "Hansaplatz" of Poly Haven, CC0, made into these cube
+// faces by generate_viewer_night_sky.py), its street and shop lights lighting and reflected by the cars
 export const VIEWER_NIGHT_SKY_FACES: CubeTextureFaces = {
   px: 'assets/editor/sky/night_px.jpg',
   nx: 'assets/editor/sky/night_nx.jpg',
@@ -30,7 +30,8 @@ export const VIEWER_NIGHT_SKY_FACES: CubeTextureFaces = {
   nz: 'assets/editor/sky/night_nz.jpg',
 };
 
-// The sun and moon of the night, for the viewers lighting a model by the sky's sun (`proceduralSkySun`): the sun under
+// The night of the other viewers (props, tracks, worlds: background and environment), and its sun and moon for the
+// viewers lighting a model by the sky's sun (`proceduralSkySun`): the sun under
 // the horizon, no sun light
 export const VIEWER_NIGHT_SKY: ProceduralSky3dOpts = { ...VIEWER_SKY, timeOfDay: 22, stars: 1, moon: 1 };
 
@@ -47,19 +48,26 @@ export const VIEWER_AMBIENT_SHARE: { [time in ViewerSkyTime]: number } = { day: 
 
 // the night's cube texture, loaded once for every viewer
 let nightCube: Promise<Texture> | null = null;
-// the time of day each world shows last: a night loaded after a switch back to the day is not shown
-const worldTimes = new WeakMap<ThreeGgWorld, ViewerSkyTime>();
+// the sky each world shows last: a city night loaded after a switch to another sky is not shown
+const worldSkies = new WeakMap<ThreeGgWorld, ViewerSkyTime | 'city'>();
 
-export function setViewerSky(world: ThreeGgWorld, time: ViewerSkyTime = 'day') {
-  worldTimes.set(world, time);
-  if (time === 'day') {
-    world.visualScene.setEnvironment({ background: VIEWER_SKY, environmentMap: VIEWER_SKY });
+/**
+ * The background and environment light of a viewer's world: the day sky, or at night the city panorama of a car
+ * (`car`: `VIEWER_NIGHT_SKY_FACES`, the model editor projects it onto a ground too, `ViewerGroundedSky`), else the
+ * procedural night sky (`VIEWER_NIGHT_SKY`: props, tracks, worlds)
+ */
+export function setViewerSky(world: ThreeGgWorld, time: ViewerSkyTime = 'day', car = false) {
+  const city = time === 'night' && car;
+  worldSkies.set(world, city ? 'city' : time);
+  if (!city) {
+    const sky = viewerSky(time);
+    world.visualScene.setEnvironment({ background: sky, environmentMap: sky });
     return;
   }
   nightCube ??= world.visualScene.loader.loadCubeTexture(VIEWER_NIGHT_SKY_FACES);
   nightCube
     .then(cube => {
-      if (worldTimes.get(world) === 'night') {
+      if (worldSkies.get(world) === 'city') {
         world.visualScene.setEnvironment({ background: cube, environmentMap: cube });
       }
     })
@@ -72,7 +80,7 @@ export const VIEWER_NIGHT_PANORAMA = 'assets/editor/sky/night_panorama.jpg';
 const NIGHT_PANORAMA_CAMERA_HEIGHT = 1.7;
 
 /**
- * The model editor's night sky projected onto a ground under the model (three.js' GroundedSkybox: a sphere whose lower
+ * The model editor's night sky of a car projected onto a ground under the model (three.js' GroundedSkybox: a sphere whose lower
  * half is flattened at the panorama camera's height), the model standing on the city's pavement instead of floating
  * over it; drawn over the scene's background (the cube, which still lights and is reflected by the models), left alone
  * by the view modes. TODO: gg-web-engine's ground projection once it has one (planned)
