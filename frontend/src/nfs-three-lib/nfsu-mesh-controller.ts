@@ -10,6 +10,7 @@ import {
   MeshBasicMaterial,
   NormalBlending,
   Object3D,
+  OneFactor,
   OneMinusSrcColorFactor,
   Scene,
   SRGBColorSpace,
@@ -129,6 +130,8 @@ type EffectSetup = {
   clamp: [boolean, boolean];
   normalMap: Texture | null;
   specularMap: Texture | null;
+  // drawn without blending: the alpha only tests (the canvas is composited with the alpha written)
+  opaque: boolean;
 };
 
 /**
@@ -213,7 +216,8 @@ const nfsmwColorGlsl = (effect: NfsuEffect) => {
  *   x texel x 2);
  * - NFSU2 runwaylight (IDI_RUNWAYLIGHT_FX): world with the texture's U clamped (AddressU CLAMP);
  * - NFSMW: `nfsmwColorGlsl` (its worldbone and car drawn as world).
- * The alpha test discards alpha <= `alphaReference`. Drawn from both sides (the effects' CullMode NONE; NFSMW culls the
+ * The alpha test discards alpha <= `alphaReference`; a part drawn without blending writes alpha 1 (the game's alpha
+ * only tests there, the canvas is composited with it). Drawn from both sides (the effects' CullMode NONE; NFSMW culls the
  * back faces of some textures: `NfsuObjectShading.cull`). Scrolling textures move their texture coordinates by
  * `nfsuScrollOffset` (the uniform nfsuUvOffset).
  * SKIPPED: the reflection is the game's render of the scene mirrored about the road (ReflectedTex; NFSMW's glossy
@@ -233,7 +237,7 @@ function nfsuEffectInShader(
   uvOffset: { value: Vector2 },
   setup: EffectSetup,
 ) {
-  const { effect, alphaTest, srgb, clamp } = setup;
+  const { effect, alphaTest, srgb, clamp, opaque } = setup;
   const { alphaFactor, alphaReference } = nfsuGameRules(setup.game);
   const nfsmw = setup.game === 'nfsmw';
   const nfsuLit = !nfsmw && (effect === 'worldbone' || effect === 'car');
@@ -274,7 +278,13 @@ function nfsuEffectInShader(
         '#include <fog_vertex>',
         `#include <fog_vertex>
         {
-          vNfsuWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+          // an instance of an InstancedMesh (NFSMW's world objects) placed by its instance matrix
+          #ifdef USE_INSTANCING
+          mat4 nfsuModel = modelMatrix * instanceMatrix;
+          #else
+          mat4 nfsuModel = modelMatrix;
+          #endif
+          vNfsuWorld = ( nfsuModel * vec4( transformed, 1.0 ) ).xyz;
           // the vertex colour as stored, 0..1 (OBJ colours are sRGB to three.js)
           #if defined( USE_COLOR_ALPHA )
           vec4 c = color;
@@ -288,7 +298,7 @@ function nfsuEffectInShader(
             nfsuLit
               ? `{
             // lit: the sky above and below the horizon by the normal's height, 0.5 without a sky
-            vec3 n = mat3( modelMatrix ) * normal;
+            vec3 n = mat3( nfsuModel ) * normal;
             float up = length( n ) > 0.0 ? normalize( n ).z * 0.5 + 0.5 : 0.5;
             vec3 light = nfsuHasSky > 0.5
               ? mix( sceneSkyMean( nfsuCube, nfsuCubeMatrix, -1.0 ), sceneSkyMean( nfsuCube, nfsuCubeMatrix, 1.0 ), up )
@@ -303,7 +313,7 @@ function nfsuEffectInShader(
             nfsmw
               ? `{
             // NFSMW's lighting per vertex: the vertex colour x the ambient, the sun by the normal
-            vec3 n = mat3( modelMatrix ) * normal;
+            vec3 n = mat3( nfsuModel ) * normal;
             vNfsmwNormal = length( n ) > 0.0 ? normalize( n ) : vec3( 0.0, 0.0, 1.0 );
             vec3 L = nfsmwSunDirection;
             float nl = dot( vNfsmwNormal, L );
@@ -383,13 +393,15 @@ function nfsuEffectInShader(
           }`
               : ''
           }
-          gl_FragColor = vec4( sRGBTransferEOTF( vec4( nfsuOut.rgb, 1.0 ) ).rgb, nfsuOut.a );
+          // without blending the game's alpha tests only: a pixel written opaque (the vertex alpha of NFSMW's terrain and
+          // walls is a mask, 0..127 on many)
+          gl_FragColor = vec4( sRGBTransferEOTF( vec4( nfsuOut.rgb, 1.0 ) ).rgb, ${setup.opaque ? '1.0' : 'nfsuOut.a'} );
         }`,
       );
   };
   material.customProgramCacheKey = () =>
     `${previousKey.call(material)}|nfsu-${setup.game ?? 'nfsu'}-${effect}-${alphaTest ? 'test' : 'none'}-` +
-    `${srgb ? 'srgb' : 'linear'}-${clamp[0] ? 'u' : ''}${clamp[1] ? 'v' : ''}`;
+    `${srgb ? 'srgb' : 'linear'}-${clamp[0] ? 'u' : ''}${clamp[1] ? 'v' : ''}-${opaque ? 'opaque' : 'alpha'}`;
   material.needsUpdate = true;
 }
 
@@ -399,6 +411,9 @@ export type NfsuMeshOptions = {
   srgbVertexColors?: boolean;
   // NFSMW: towards the sun in the world (z up), the game's (`NFSMW_SUNNY_LIGHTING`) when absent
   sunDirection?: [number, number, number];
+  // the texture of "textures/<name>.png" (NFSMW's normal and specular maps), shared by the meshes of a world: by
+  // default each controller loads its own
+  texture?: (name: string) => Texture;
 };
 
 /**
@@ -423,7 +438,7 @@ export class NfsuMeshController {
     mesh: Object3D,
     readonly info: NfsuModelInfo,
     private readonly baseUrl: string = '',
-    options: NfsuMeshOptions = {},
+    private readonly options: NfsuMeshOptions = {},
   ) {
     if (options.sunDirection) {
       this.scene.sunDirection.value.set(...options.sunDirection).normalize();
@@ -447,6 +462,9 @@ export class NfsuMeshController {
     if (!name) {
       return null;
     }
+    if (this.options.texture) {
+      return this.options.texture(name);
+    }
     const texture = this.textureLoader.load(`${this.baseUrl}textures/${name}.png`);
     this.textures.push(texture);
     return texture;
@@ -462,6 +480,9 @@ export class NfsuMeshController {
       material.blending = CustomBlending;
       material.blendSrc = ZeroFactor;
       material.blendDst = OneMinusSrcColorFactor;
+      // the colours only: the canvas's alpha kept (three's canvas is composited with it)
+      material.blendSrcAlpha = ZeroFactor;
+      material.blendDstAlpha = OneFactor;
     } else {
       material.blending = shading.blend === 'additive' ? AdditiveBlending : NormalBlending;
     }
@@ -484,6 +505,7 @@ export class NfsuMeshController {
       clamp: shading.clamp ?? [shading.effect === 'runwaylight', false],
       normalMap,
       specularMap,
+      opaque: shading.blend === 'none',
     });
     const map = (material as MeshBasicMaterial).map;
     const frames =

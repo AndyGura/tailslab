@@ -1,13 +1,14 @@
 import gzip
 import logging
 import math
+import mmap
 import os
 import re
 import struct
 import traceback
 from collections import defaultdict
 from configparser import ConfigParser, Error as ConfigParserError
-from typing import Any, List, Tuple, Dict, Optional
+from typing import Any, Callable, List, Tuple, Dict, Optional
 
 from PIL import Image
 
@@ -2953,7 +2954,8 @@ def nfsu_bundle_texture_index(path: str) -> Dict[int, int]:
         return cached[1]
     index = {}
     with open(path, 'rb') as f:
-        data = f.read()
+        # mapped, not read: a stream file is hundreds of megabytes
+        data = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) if stat.st_size else b''
 
     def chunks(start: int, end: int):
         while start + 8 <= end:
@@ -2970,6 +2972,8 @@ def nfsu_bundle_texture_index(path: str) -> Dict[int, int]:
                     if info_id == 0x33310002:
                         for offset in range(info_start, info_end - 7, 8):
                             index.setdefault(struct.unpack_from('<I', data, offset)[0], i)
+    if isinstance(data, mmap.mmap):
+        data.close()
     _NFSU_PACK_INDEX_CACHE[path] = (key, index)
     return index
 
@@ -3256,6 +3260,38 @@ def _nfsu_texture_file(path: str, textures: dict, names: dict, texture_id: int) 
     return names[texture_id]
 
 
+def nfsu_part_shading(
+    mesh: 'NfsuMesh',
+    part: int,
+    textures: dict,
+    animations: Dict[int, Tuple[int, List[int]]],
+    texture_file: Callable[[int], Optional[str]],
+) -> dict:
+    """How the game draws part `part` of a mesh, for `NfsuMeshController` ("model.json" `objects`): `effect`
+    (`nfsu_object_effect`); `alpha_test`, `blend` and for NFSMW `cull` and `clamp` (`nfsu_texture_shading` of its
+    texture's info, `textures`: name hash -> (texture info, ...)); `scroll` (`nfsu_texture_scroll`) of a texture of an
+    effect that scrolls; NFSMW `normal_map` / `specular_map`: the exported names of the material's maps
+    (`nfsmw_material_maps`); `animation` (`animations`: name hash -> (fps, frame hashes)): `fps` and the exported names
+    of its `frames`. `texture_file(name hash)`: the exported name of a texture (written if it was not), None when no
+    pack holds it"""
+    texture_id = mesh.parts[part][0]
+    effect = nfsu_object_effect(mesh, part)
+    info = textures[texture_id][0] if texture_id in textures else None
+    shading = {'effect': effect, **nfsu_texture_shading(info, mesh.game)}
+    scrolled = NFSMW_SCROLLED_EFFECTS if mesh.game == 'nfsmw' else ('world', 'runwaylight')
+    scroll = nfsu_texture_scroll(info, mesh.game) if info and effect in scrolled else None
+    if scroll:
+        shading['scroll'] = scroll
+    for key, x in nfsmw_material_maps(mesh, part).items():
+        name = texture_file(x)
+        if name:
+            shading[f'{key}_map'] = name
+    if texture_id in animations and texture_id in textures:
+        fps, hashes = animations[texture_id]
+        shading['animation'] = {'fps': fps, 'frames': [texture_file(x) for x in hashes]}
+    return shading
+
+
 class NfsuSolidSerializer(BaseFileSerializer):
     """NFS Underground mesh descriptor (`NfsuMeshDescriptorChunk`, a prop or scenery object of a geometry pack in a
     chunk bundle) in its own coordinates (`nfsu_meshes_export`), textured from the texture packs of the bundle holding
@@ -3294,24 +3330,9 @@ class NfsuSolidSerializer(BaseFileSerializer):
         objects = {}
         for mesh in meshes:
             for part, (texture_id, _) in enumerate(mesh.parts):
-                effect = nfsu_object_effect(mesh, part)
-                info = textures[texture_id][0] if texture_id in textures else None
-                shading = {'effect': effect, **nfsu_texture_shading(info, mesh.game)}
-                scrolled = NFSMW_SCROLLED_EFFECTS if mesh.game == 'nfsmw' else ('world', 'runwaylight')
-                scroll = nfsu_texture_scroll(info, mesh.game) if info and effect in scrolled else None
-                if scroll:
-                    shading['scroll'] = scroll
-                for key, x in nfsmw_material_maps(mesh, part).items():
-                    name = _nfsu_texture_file(path, textures, exporter_names, x)
-                    if name:
-                        shading[f'{key}_map'] = name
-                if texture_id in animations and texture_id in textures:
-                    fps, hashes = animations[texture_id]
-                    shading['animation'] = {
-                        'fps': fps,
-                        'frames': [_nfsu_texture_file(path, textures, exporter_names, x) for x in hashes],
-                    }
-                objects[f'{mesh.name}__{names.get(texture_id, "untextured")}'] = shading
+                objects[f'{mesh.name}__{names.get(texture_id, "untextured")}'] = nfsu_part_shading(
+                    mesh, part, textures, animations, lambda x: _nfsu_texture_file(path, textures, exporter_names, x)
+                )
         names = exporter_names
         model_path = path_join(path, 'model.json')
         with open(model_path, 'w') as f:

@@ -1338,7 +1338,7 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
 
 **CARS/\\*/TEXTURES.BIN**, **CARS/TEXTURES.BIN** car texture packs, every texture compressed separately (JDLZ or HUFF). {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
 
-**TRACKS/L2RA.BUN** location bundle (Rockport): streaming sections table, textures shared by the city and its road network. Opened in the track viewer together with the city sections from **TRACKS/STREAML2RA.BUN** next to it. {render_type(blackbox_maps_nfsu.NfsuTrackBundle())}
+**TRACKS/L2RA.BUN** location bundle (Rockport): streaming sections table, the sections' boundaries and visible lists, scenery overrides, groups and hierarchies, its road network. Opened in the world editor together with the city sections from **TRACKS/STREAML2RA.BUN** next to it. {render_type(blackbox_maps_nfsu.NfsmwLocationBundle())}
 
 **TRACKS/STREAML2RA.BUN** streamed city sections (scenery, geometry, textures), each 0x800-aligned. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
 
@@ -1347,10 +1347,16 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
 **GLOBAL/\\*.BUN**, **GLOBAL/\\*.BIN** texture packs and other chunk bundles. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}""",
         'blocks': {
             'Maps': [
-                blackbox_maps_nfsu.NfsuTrackBundle(),
+                blackbox_maps_nfsu.NfsmwLocationBundle(),
                 blackbox_maps_nfsu.NfsuChunkBundle(),
                 blackbox_maps_nfsu.NfsmwStreamingSections(),
                 blackbox_maps_nfsu.NfsmwStreamingSection(),
+                blackbox_maps_nfsu.NfsmwVisibleSections(),
+                blackbox_maps_nfsu.NfsmwVisibleSectionsHeader(),
+                blackbox_maps_nfsu.NfsmwSectionBoundaries(),
+                blackbox_maps_nfsu.NfsmwSectionBoundary(),
+                blackbox_maps_nfsu.NfsmwVisibleSectionLists(),
+                blackbox_maps_nfsu.NfsmwVisibleSectionList(),
                 blackbox_maps_nfsu.NfsmwScenery(),
                 blackbox_maps_nfsu.NfsuScenerySectionHeader(),
                 blackbox_maps_nfsu.NfsmwSceneryInfos(),

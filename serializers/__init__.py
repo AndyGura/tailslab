@@ -68,6 +68,9 @@ from .maps import (
     NfsuTrackBundleSerializer,
     Nfs6Ps2TrackBundleSerializer,
 )
+from .nfsmw_world import (
+    NfsmwWorldSerializer,
+)
 from .videos import FfmpegSupportedVideoSerializer
 from .tnfs_saturn import (
     TnfsSaturnCarBundleSerializer,

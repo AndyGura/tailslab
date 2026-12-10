@@ -65,16 +65,19 @@
         (splinePick)="selectArea($event, true)"></app-minimap>
       @if (splinePoints.length) {
         <div class="areaNav">
-          @if (hasChunks) {
+          @if (hasChunks && !adapter?.areaNoun) {
             <button class="iconButton" (click)="stepChunk(-1)" matTooltip="Previous chunk (Shift+[)">
               <mat-icon>keyboard_double_arrow_left</mat-icon>
             </button>
           }
-          <button class="iconButton" (click)="stepArea(-1)" matTooltip="Previous road point ([)">
+          <button
+            class="iconButton"
+            (click)="stepArea(-1)"
+            [matTooltip]="'Previous ' + areaNoun.toLowerCase() + ' ([)'">
             <mat-icon>chevron_left</mat-icon>
           </button>
-          <label class="field" matTooltip="The selected road point: the camera flies to it">
-            <span class="key">Road point</span>
+          <label class="field" [matTooltip]="'The selected ' + areaNoun.toLowerCase() + ': the camera flies to it'">
+            <span class="key">{{ areaNoun }}</span>
             <input
               type="number"
               [min]="0"
@@ -82,10 +85,10 @@
               [value]="area$ | async"
               (change)="selectArea(+$any($event.currentTarget).value, true)" />
           </label>
-          <button class="iconButton" (click)="stepArea(1)" matTooltip="Next road point (])">
+          <button class="iconButton" (click)="stepArea(1)" [matTooltip]="'Next ' + areaNoun.toLowerCase() + ' (])'">
             <mat-icon>chevron_right</mat-icon>
           </button>
-          @if (hasChunks) {
+          @if (hasChunks && !adapter?.areaNoun) {
             <button class="iconButton" (click)="stepChunk(1)" matTooltip="Next chunk (Shift+])">
               <mat-icon>keyboard_double_arrow_right</mat-icon>
             </button>

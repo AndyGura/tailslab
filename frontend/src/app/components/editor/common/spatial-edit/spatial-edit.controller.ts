@@ -6,6 +6,7 @@ import {
   CanvasTexture,
   Color,
   DoubleSide,
+  Intersection,
   LineBasicMaterial,
   LineSegments,
   Mesh,
@@ -49,6 +50,9 @@ export interface SpatialMove {
 export interface SpatialEditHost {
   // objects drawing a handle (kinds with `pick_entities`): clicking them selects the handle
   handleObjects?(handle: SpatialHandle): Object3D[];
+  // the id of the handle drawn where a ray hit the occluders (kinds with `pick_entities` whose objects are no objects
+  // of their own: instances of an instanced mesh), null for none
+  handleAt?(hit: Intersection): string | null;
   // objects hiding handles behind them (terrain, the model): a handle behind them is not picked. A polygon is picked
   // only where they draw it
   occluders?(): Object3D[];
@@ -872,7 +876,7 @@ export class SpatialEditController {
       best = handle;
       bestScreenDistance = screenDistance;
     }
-    if (best || !this.pickObjects.size) {
+    if (best) {
       return best;
     }
     for (const hit of this.raycaster.intersectObjects([...this.pickObjects.keys()], true)) {
@@ -880,6 +884,16 @@ export class SpatialEditController {
       for (let o: Object3D | null = hit.object; o; o = o.parent) {
         const handle = this.pickObjects.get(o);
         if (handle) return handle;
+      }
+    }
+    if (this.kind.pick_entities && this.host.handleAt && this.host.occluders) {
+      const hit = this.raycaster
+        .intersectObjects(this.host.occluders(), true)
+        .find(h => isShown(h.object) && !(h.object as any).isPoints && !(h.object as any).isLine);
+      const id = hit ? this.host.handleAt(hit) : null;
+      const handle = id !== null ? this.handles.find(h => h.id === id) : undefined;
+      if (handle && this.isShown(handle, false)) {
+        return handle;
       }
     }
     return null;

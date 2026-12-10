@@ -37,10 +37,23 @@ viewer adapter for a new format), the game skills for what each export writes.
   the converter's OBJ chunks, TailsLab's editor; nfs-web adds a GLB one for the gg-web-engine export), the games'
   entities on it (`TnfsTrackMapEntity`, `EacTrackMapEntity`: NFS2-NFS4 props, under it `Nfs2TrackMapEntity`,
   `Nfs3TrackMapEntity`, `Nfs4TrackMapEntity`; skills `nfs2-formats`, `nfs3-nfs4-formats`; `Nfs5TrackMapEntity`: its
-  lights and sound sources, skill `nfs5-formats`) with their props controllers
+  lights and sound sources, skill `nfs5-formats`; `NfsmwWorldMapEntity`, `nfsmw-world-map-entity.ts`: an NFSMW world
+  streamed by sections as the game does, `nfsmwSectionGraph` (a `MapGraph` whose nearest node is the drivable section
+  whose boundary holds the camera and whose walk is its visible list and the Z sections), every loaded section's
+  objects drawn instanced (an InstancedMesh per mesh part, mirrored objects apart for culling parts, filled again
+  when the camera moved with the objects whose bounding box is in the view: the slot of `nfsmwObjectSlot`, the game's level of detail rule, or the one of `lod$` 0 / 2 /
+  3; -1 the game's), each mesh loaded when an object first draws it (`NfsmwWorldSource`: section and mesh files, by
+  default the export's on disk, TailsLab's written on request; a mesh's geometries straight from its binary arrays,
+  `nfsmwMeshGeometries`) and shaded by `NfsuMeshController` (normal and specular maps loaded as data, not sRGB: its
+  `texture` option), skill `blackbox-formats`) with their props controllers
   (`TrackPropsController`, `TnfsTrackPropsController`): nfs-web is to play its tracks with them; the other car mesh
   controllers (`*-car-mesh-controller.ts`) in `frontend/.../editor/eac/` are copied into nfs-web too,
   with their import paths changed: keep them free of GUI services, depending on three.js, gg-web-engine and rxjs only.
+  A game's entity drawing its chunks itself overrides `buildChunk` / `addChunk` (`BuiltChunk.extra`: what it read) and
+  the hooks `updateView` (the camera and the view's height in pixels, every frame), `handleAt` (the handle drawn where
+  a ray hit `terrainObjects`) and `previewMove` (a drag's handle drawn where it is moved to, until its chunk is loaded
+  again); its options `inertia`, `chunkFiles` (the partial export's files of a chunk) and `exportAssets` (other files
+  written on request).
   Meshes of the GUI's OBJ models share a material per MTL material, nfs-web's GLB ones don't: code changing a
   material's shader must change each material once. nfs-web loads the converter's gg-web-engine export with "Add props
   to obj" off, so a track's props must reach it as dummies.
@@ -157,8 +170,11 @@ viewer adapter for a new format), the game skills for what each export writes.
   `ChunkBundleBlockUiComponent`) and the block's actions; view header with the edit modes (`app-spatial-edit-toolbar`,
   "Rebuilding n" while chunks reload) and the view modes; sidebar sections "Linked files", "Map" (the minimap, the
   selected road point's number with previous / next road point and chunk, chunk count, track length), "Scene" (LOD
-  and race object radio groups), "Selection" (the selected handles' transform, `app-spatial-selection-panel`) with the
-  selected handle's data (the adapter's `handlePanels`, else its `data_path`: a TNFS prop and its description), the
+  and race object radio groups; the adapter's `defaultLod` and `lodLabel`: an NFSMW world's "As the game" (-1) and
+  its slots), "Selection" (the selected handles' transform, `app-spatial-selection-panel`) with the
+  selected handle's data (the adapter's `handlePanels`, else its `data_path`: a TNFS prop and its description; the lazy
+  chunks on the way loaded first, `ensureDataPath`), the adapter's `handleComponent` (inputs `TrackHandleProperties`,
+  the handle as loaded too: an NFSMW world's object, its instance of the stream file by the handle's `resource_id`), the
   area's sections, "Track" (the adapter's `commonFields`, folded); status bar with the keys, the selection and the
   area. The data in the sidebar is `CompactFieldsComponent` (`common/compact-fields/`, also the model editor's "Fields"
   and the polygon panel's): a row per field (dim key with the description as tooltip), points as X / Y / Z, angles in
@@ -169,9 +185,9 @@ viewer adapter for a new format), the game skills for what each export writes.
 - The viewer's track entity: the adapter's `mapEntity` (a game's `TrackMapEntity` of nfs-three-lib), given the OBJ
   chunks (`ObjTrackChunkSource`: of the whole export, or of the partial one with `chunkExport`) and the adapter's
   rendering options (textures folder, alpha test, vertex shading, texture setup, animations, LOD, race objects).
-- Overlays: the adapter's `overlays(data, files)` (`TrackOverlay`: lines in game coordinates, a colour; TNFS: the AI
-  lanes, `tnfsLaneOverlays`, as ReNFS `opponent.c` places them), drawn 30 cm over the track, asked again after every
-  change, each one a switch of "Scene" > "Shown". Kinds with an `icon` (a Material icon name: lights, sound sources)
+- Overlays: the adapter's `overlays(data, files, layout)` (`TrackOverlay`: lines in game coordinates, a colour,
+  `hidden`: switched off at first; TNFS: the AI lanes, `tnfsLaneOverlays`, as ReNFS `opponent.c` places them), drawn
+  30 cm over the track, asked again after every change, each one a switch of "Scene" > "Shown". Kinds with an `icon` (a Material icon name: lights, sound sources)
   are drawn as that icon at a fixed size on the screen, over everything (`spatial-icons.ts`): in their edit mode as
   the handles (hovered, selected: tinted), in every other mode the loaded chunks' handles of every such kind
   (`syncIconHandles`), a switch each in "Shown".
@@ -183,7 +199,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   a slice's road point, else the one nearest to the handle). A road point may name its record (`slice`: NFS5's
   `DmiS` slice of a route point); the layout's `extra` is what the adapter's `loadLayout` read besides (NFS5: the
   sections, the chunk of each article), given to `areaShapes`, `handleArea`, `areaHandles` and the area component
-  (`layout`). The minimap highlights its chunk and
+  (`layout`). An NFSMW world's road points are its chunks (sections, `areaNoun` "Section": the sidebar and status bar
+  name them so; `chunkGraph` gets the layout too; `cameraFar`: the camera's far plane, 10 km by default). The minimap highlights its chunk (with `minimapAreaOutline`: the
+  outline of its `areaShapes`, an NFSMW section's boundary) and
   marks it; the viewport marks the road point (sphere) and draws the adapter's `areaShapes` (given the layout's spline
   points too: NFS2's slices carry their borders and lanes; TNFS: the chunk's outline
   and the road point's terrain row, depth tested 15 cm over the terrain; posts at the verges, yellow, and barriers,
@@ -201,7 +219,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   on empty space selects the visible handles in a box (Shift adds, Ctrl / Cmd removes, for clicks too); the gizmo
   (only the declared axes) sits at the centre of the selection and moves / turns all of it, committed as one change
   (`spatial_move` takes the moves of every selected handle). "To centre" (M) moves every selected handle to the
-  centre of the selection, one change, nothing merged. A kind may edit another resource, of another file too
+  centre of the selection, one change, nothing merged. A kind with `pick_entities` whose objects the map's entity draws
+  itself (instances) is picked through `SpatialEditHost.handleAt` (`TrackMapEntity.handleAt` of the occluders' hit),
+  dragged with `previewMove`. A kind may edit another resource, of another file too
   (`SpatialEditable.spatial_edit_resource`: a track's road or props in its COL file): saving writes every file with
   changes (`ChangesService.unsaved_files`, such files kept in the file cache meanwhile), and the viewer reloads the
   chunks on any change (`chunkExport`: their fingerprints cover the linked data they are made of). G / R / F / A / Esc (Alt+A) = move / rotate / frame / all /
@@ -260,7 +280,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   with the setting `maps__save_all_lods`, the mesh names then carrying `_lod<n>_` (`block_<i>_lod<n>__<texture>`,
   NFS5 `terrain_chunk_<i>_<j>_lod<n>_<texture>`; meshes drawn at every level have none). The GUI's track viewer
   exports with it and shows one level at a time (LOD radio group in its sidebar's "Scene", `meshLod` in
-  `track-map-world.entity.ts`). An NFS2 TRK block's level is its main set and its extra set (rails, trusses, fences),
+  `track-map-entity.ts`). An NFSMW world picks the level of every object by the game's rule instead (`nfsmwObjectSlot`
+  of `NfsmwWorldMapEntity`, skill `blackbox-formats`), or shows one slot. An NFS2 TRK block's level is its main set and its extra set (rails, trusses, fences),
   as nfs2sen.exe draws it (0x4361a0): `high_polygons` + `high_extra_polygons`, then `medium_*`, `low_*` (`TRK_LODS`).
   The highest level also carries the road lines of the block's `road_lines` extrablock (type 9), ported from
   0x436d70 / 0x44a510 and its five shape handlers (`nfs2_road_lines`, `nfs2_road_line_quads`): meshes

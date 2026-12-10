@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Opens a sample prop / car / track of a game from the gitignored games/ folder in the GUI, in dev mode: the window
+# Opens a sample prop / car / track / world of a game from the gitignored games/ folder in the GUI, in dev mode: the window
 # loads the Angular dev server, so frontend edits show without a build. Starts the dev server when it isn't running
 # and leaves it running after the window closes, so the next file opens at once.
 #
-#   ./test.sh <game> <prop|car|track>   open the sample, e.g. ./test.sh nfsu car
+#   ./test.sh <game> <prop|car|track|world>   open the sample, e.g. ./test.sh nfsu car
 #   ./test.sh                           list the samples
 #   ./test.sh stop                      stop the dev server
 set -euo pipefail
@@ -53,11 +53,11 @@ nfsu2    car   games/nfsu2/CARS/SKYLINE/GEOMETRY.BIN
 nfsu2    track games/nfsu2/TRACKS/L4RA.BUN
 nfsmw    prop  games/nfsmw/TRACKS/STREAML2RA.BUN
 nfsmw    car   games/nfsmw/CARS/RX8/GEOMETRY.BIN
-nfsmw    track games/nfsmw/TRACKS/L2RA.BUN
+nfsmw    world games/nfsmw/TRACKS/L2RA.BUN
 "
 
 usage() {
-  echo "Usage: $0 <game> <prop|car|track> | stop"
+  echo "Usage: $0 <game> <prop|car|track|world> | stop"
   echo
   echo "Samples:"
   echo "$SAMPLES" | sed '/^$/d; s/^/  /'

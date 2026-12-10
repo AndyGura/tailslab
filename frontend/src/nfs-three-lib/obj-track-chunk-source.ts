@@ -4,12 +4,14 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
 import { TrackChunk, TrackChunkSource } from './track-map-entity';
 
-// Files of a terrain chunk: "<name>.obj" and its "_extra.json" (props), null when it has none. `version` changes
-// when the files are written again (a part of the URL, so that the browser does not serve the old ones)
+// Files of a terrain chunk: "<name>.obj" and its "_extra.json" (props), null when it has none; `files`: every file
+// written for it (a chunk of other files than an OBJ: an NFSMW world's section). `version` changes when the files are
+// written again (a part of the URL, so that the browser does not serve the old ones)
 export interface TrackChunkFiles {
-  obj: string;
+  obj: string | null;
   extra: string | null;
   version: string;
+  files?: string[];
 }
 
 // A dummy of "<scene>_extra.json" written by the converter next to an OBJ, in the format of gg-web-engine meta
@@ -55,6 +57,9 @@ export class ObjTrackChunkSource implements TrackChunkSource {
 
   async loadChunk(node: MapGraphNodeType): Promise<TrackChunk> {
     const files = await this.chunkFiles(node);
+    if (!files.obj) {
+      throw new Error(`Chunk ${node.path} has no OBJ`);
+    }
     const query = files.version ? `?v=${files.version}` : '';
     const object = await this.objLoader.loadAsync(files.obj + query);
     let dummies: GgDummy[] = [];

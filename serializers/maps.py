@@ -3563,9 +3563,10 @@ def blackbox_route(data: dict) -> Tuple[List[Tuple[float, float]], bool]:
 
 
 def nfsmw_track_paths(data: dict) -> Optional[List[BlackBoxRoad]]:
-    """Roads of an NFS Most Wanted location bundle TRACKS/L2RA.BUN: every road of its road network (chunk 0x3b800,
-    `NfsmwRoadNetwork`; `nfsmw_roads`), with the heights of the road surface. None without one. Races keep no route of
-    their own (the game routes them over the network between their checkpoints of GLOBAL/gameplay.bin)"""
+    """Roads of an NFS Most Wanted location bundle TRACKS/L2RA.BUN (the world's "world_roads.json",
+    `NfsmwWorldSerializer`): every road of its road network (chunk 0x3b800, `NfsmwRoadNetwork`; `nfsmw_roads`), with
+    the heights of the road surface. None without one. Races keep no route of their own (the game routes them over the
+    network between their checkpoints of GLOBAL/gameplay.bin)"""
     from serializers.misc.nfsmw_road_network import nfsmw_road_network, nfsmw_roads
 
     network = nfsmw_road_network(data)
@@ -3948,15 +3949,11 @@ class NfsuTrackBundleSerializer(BaseFileSerializer):
         """The race route of the bundle (None if it has none) and its other roads, for "track_route.json". NFSU race
         bundles: path 0 of the track paths (`blackbox_route`) and the roads chunk (`nfsu_roads`), the route's heights
         from the roads. NFSU2 location bundles: no route, the roads of the location (`nfsu2_roads`) of `routes_path`,
-        else of the file next to the bundle `bundle_path` (`nfsu2_routes_path`). NFSMW location bundles: no route, the
-        roads of the road network (`nfsmw_track_paths`)"""
+        else of the file next to the bundle `bundle_path` (`nfsu2_routes_path`)"""
         if routes_path is None and bundle_path:
             routes_path = nfsu2_routes_path(bundle_path)
         if routes_path:
             return None, nfsu2_roads(routes_path)
-        nfsmw_roads = nfsmw_track_paths(data)
-        if nfsmw_roads is not None:
-            return None, nfsmw_roads
         roads = nfsu_roads(data)
         points, closed = blackbox_route(data)
         if not points:

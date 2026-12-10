@@ -61,6 +61,10 @@ export interface SpatialHandle {
   properties?: { [key: string]: any } | null;
   // the levels of detail drawing it (a track's terrain vertex): the track viewer shows it while one of them is
   lods?: number[] | null;
+  // its data in another resource than the block (an NFSMW world's object: a scenery instance of the stream file)
+  resource_id?: string | null;
+  // what the GUI shows about it besides its data (an NFSMW world's object: its definition, meshes, flags)
+  details?: { [key: string]: any } | null;
 }
 
 // A polygon corner's texture coordinate: the data path of its {u, v} item, or, for a model keeping its vertices in raw
@@ -140,6 +144,23 @@ export function dataPathResource(blockId: string, data: BlockData, schema: Block
     data = data?.[key] ?? data?.[+key];
   }
   return { id: joinId(blockId, path), data, schema, name: '' };
+}
+
+// Loads the lazy parts (unloaded archive entries, bundle chunks: `__lazy__` stubs, `MainService.ensureLoaded`) on the
+// way to `path` (relative to the block) of the block's data, so that `dataPathResource` finds its values
+export async function ensureDataPath(
+  main: { ensureLoaded(id: string, stub: any): Promise<void> },
+  blockId: string,
+  data: BlockData,
+  path: string,
+): Promise<void> {
+  let value: any = data;
+  const keys: string[] = [];
+  for (const key of path.split('/')) {
+    keys.push(key);
+    value = value?.[key] ?? value?.[+key];
+    await main.ensureLoaded(joinId(blockId, ...keys), value);
+  }
 }
 
 // The data of a handle (its `data_path`, relative to the block) as a resource for a block UI, with its schema

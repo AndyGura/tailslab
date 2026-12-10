@@ -3,7 +3,7 @@
 Goal: every GUI component with a 3D editor (props, cars, tracks) works the same way, so a user who learned one of them
 can immediately work in any other.
 
-Open a sample of a game: `./test.sh <game> <prop|car|track>` (e.g. `./test.sh nfsu car`). It runs the GUI in dev mode
+Open a sample of a game: `./test.sh <game> <prop|car|track|world>` (e.g. `./test.sh nfsu car`). It runs the GUI in dev mode
 (`run.py --dev`, starting the Angular dev server if it isn't running), so frontend edits show without a build.
 `./test.sh` lists the samples, `./test.sh stop` stops the dev server. `todo.md`, `known-issues.md` (what the items left
 undone or unverified) and `test.sh` are temporary files of this task. Some samples open on a container and the model is an item inside it: TNFS `.FAM` / `.CFM`, NFS3 / NFS4 / NFS HP2
@@ -240,7 +240,6 @@ How to work on an item:
     hides instance flag 0x02 in the main views (copies for the road reflection), 0x04 / 0x08 in reverse / forward
     races, and picks a level of detail per instance (`NFSU_INSTANCE_FLAGS`, `NfsuSceneryInfo.min_pixel_sizes`)
   - [ ] NFSU2: `TRACKS/L4R<x>.BUN` — `./test.sh nfsu2 track`
-  - [ ] NFSMW: `TRACKS/L2RA.BUN` — `./test.sh nfsmw track`
 - [ ] `CrpGeometryBlockUiComponent` (`eac/crp-geometry.block-ui`, renders the track in `TrackMapBlockUiComponent`)
   - [x] NFS5: `GameData/Track/*.crp` — `./test.sh nfs5 track`. The TNFS editor's layout on a chunked export
     (`CrpGeometrySerializer.serialize_chunks`: a chunk per road piece of the race route, `nfs5_track_chunks` of the
@@ -256,6 +255,25 @@ How to work on an item:
     section and chunk, the racing lines' points and offsets), a sound source's section (`Nfs5TrackSoundComponent`),
     "Props of chunk n", area shapes (the chunk's road between its edges, the slice, lane edges and road edges).
     Overlays: AI lines, lanes, road edges. The lane strip of the area panels is one widget (NFS2, NFS4, NFS5)
+
+## Worlds
+
+- [ ] `TrackMapBlockUiComponent` with a world adapter (an open world: the chunks are the game's streamed sections, the
+  area is a section)
+  - [x] NFSMW: `TRACKS/L2RA.BUN` with `STREAML2RA.BUN` — `./test.sh nfsmw world`. The track editor's layout on
+    `NFSMW_WORLD_ADAPTER`: the chunks are the 606 sections holding sceneries, loaded as the game loads them (a
+    gg-web-engine map graph, `nfsmwSectionGraph`: the drivable section whose boundary holds the camera, its visible
+    list of chunk 0x80034150 and the Z sections); the stream file used as one: a section's objects written when the
+    map loads it, a mesh when an object first draws it, textures by name hash once (`NfsmwWorldSerializer`). Drawn by
+    `NfsmwWorldMapEntity` (nfs-three-lib, for nfs-web too): every object instanced, its level of detail by the game's
+    rule (Scene: "As the game" or a slot), shaded as the props (`NfsuMeshController`: NFSMW's sun, normal and specular
+    maps, blending, scrolling and animated textures). Edit modes Sections (move / turn a whole section: its objects,
+    cull trees, table centre and boundary) and Objects (move / turn a scenery instance, picked by clicking it too; a
+    mesh in world coordinates gets a matrix), previews while dragging, saved to both files. The area is a section
+    (`NfsmwWorldAreaComponent`: kind, objects, node, visible list, its streaming record), "Objects of section n",
+    an object's section (`NfsmwWorldObjectComponent`: definition, meshes of its slots, flags, its instance fields).
+    Overlays: the road network, the section boundaries
+  - [ ] NFSU2: `TRACKS/L4R<x>.BUN` — the location bundle of an open world too (the track export draws every scenery)
 
 ## Later
 

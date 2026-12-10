@@ -1,0 +1,804 @@
+import { Entity3d, MapGraph, MapGraphNodeType, Point3 } from '@gg-web-engine/core';
+import { ThreeDisplayObjectComponent, ThreeGgWorld } from '@gg-web-engine/three';
+import {
+  BackSide,
+  Box3,
+  BufferAttribute,
+  BufferGeometry,
+  Camera,
+  DynamicDrawUsage,
+  FrontSide,
+  Frustum,
+  Group,
+  InstancedMesh,
+  Intersection,
+  Material,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  Object3D,
+  PerspectiveCamera,
+  Quaternion,
+  RepeatWrapping,
+  SRGBColorSpace,
+  Texture,
+  TextureLoader,
+  Vector3,
+} from 'three';
+import { takeUntil } from 'rxjs';
+import { NfsuMeshController, NfsuObjectShading } from './nfsu-mesh-controller';
+import { BuiltChunk, TrackHandleRef, TrackMapEntity, TrackMapEntityOptions } from './track-map-entity';
+
+/** "world_layout.json" of TailsLab's NfsmwWorldSerializer: the chunks of the world (the sections holding sceneries) */
+export interface NfsmwWorldLayout {
+  format_version: number;
+  chunks: NfsmwWorldChunkInfo[];
+  // the chunks drawn wherever the camera is (the Z sections)
+  always: number[];
+}
+
+export interface NfsmwWorldChunkInfo {
+  name: string;
+  number: number;
+  // index in the streaming sections table of the location bundle
+  section: number;
+  // the map graph node, world (z up)
+  position: [number, number, number];
+  drivable: boolean;
+  objects: number;
+  // a drivable section's visible list: the chunks drawn while the camera is in it
+  visible: number[];
+  // its boundary polygon on the ground (x, y), null for none
+  boundary: [number, number][] | null;
+}
+
+/** "section_<k>.json": the objects of a chunk */
+export interface NfsmwWorldSection {
+  format_version: number;
+  name: string;
+  number: number;
+  position: [number, number, number];
+  meshes: { [key: string]: { name: string; triangles: number; density: number } };
+  objects: NfsmwWorldObject[];
+}
+
+/** A placed object (a scenery instance): world = v.x row0 + v.y row1 + v.z row2 + position (`matrix`: the rows) */
+export interface NfsmwWorldObject {
+  id: string;
+  name: string;
+  // its definition's meshes of the 4 slots: 0 full detail, 1 the fallback, 2 low detail, 3 the reflections
+  meshes: (string | null)[];
+  matrix: number[];
+  // relative to the section's position
+  position: [number, number, number];
+  // the stored position, relative: the centre of the level of detail
+  center: [number, number, number];
+  // its bounding box (min x y z, max x y z), relative: what the view tests (speed.exe View_TestBBox)
+  box: number[];
+  radius: number;
+  flags: number;
+}
+
+/**
+ * "meshes/<key>.json": a mesh, where its arrays are in "meshes/<key>.bin" (`buffers`: attribute -> [byte offset,
+ * components]: position, normal, uv float32, color uint8 RGBA) and how each of its parts is drawn (`indices`: [byte
+ * offset, count] of its triangles, uint32)
+ */
+export interface NfsmwWorldMeshInfo {
+  format_version: number;
+  name: string;
+  mesh_id: number;
+  triangles: number;
+  density: number;
+  game: 'nfsmw';
+  vertices: number;
+  buffers: { [attribute: string]: [number, number] };
+  parts: (NfsuObjectShading & { object: string; texture: string | null; indices: [number, number] })[];
+}
+
+/** A loaded mesh: a geometry per part (sharing the vertex arrays) and its JSON */
+export interface NfsmwWorldMesh {
+  parts: { object: string; geometry: BufferGeometry }[];
+  info: NfsmwWorldMeshInfo;
+}
+
+/** The geometries of a mesh's parts from its JSON and "meshes/<key>.bin" */
+export function nfsmwMeshGeometries(info: NfsmwWorldMeshInfo, buffer: ArrayBuffer): NfsmwWorldMesh['parts'] {
+  const attributes: [string, BufferAttribute][] = Object.entries(info.buffers).map(([name, [offset, size]]) => [
+    name,
+    name === 'color'
+      ? new BufferAttribute(new Uint8Array(buffer, offset, info.vertices * size), size, true)
+      : new BufferAttribute(new Float32Array(buffer, offset, info.vertices * size), size),
+  ]);
+  return info.parts.map(part => {
+    const geometry = new BufferGeometry();
+    attributes.forEach(([name, attribute]) => geometry.setAttribute(name, attribute));
+    geometry.setIndex(new BufferAttribute(new Uint32Array(buffer, part.indices[0], part.indices[1]), 1));
+    return { object: part.object, geometry };
+  });
+}
+
+/**
+ * Where the world's files come from: `baseUrl` the folder of the export (its "section_<k>.json", "meshes/",
+ * "textures/"). By default the files are there (nfs-web, a whole export); TailsLab's editor writes a section's file and
+ * the meshes when they are asked for (`TrackMapEntityOptions.chunkFiles` / `exportAssets`)
+ */
+export class NfsmwWorldSource {
+  constructor(
+    readonly baseUrl: string,
+    private readonly options: Pick<TrackMapEntityOptions, 'chunkFiles' | 'exportAssets'> = {},
+  ) {}
+
+  async loadSection(node: MapGraphNodeType): Promise<{ section: NfsmwWorldSection; version: string }> {
+    let url = `${node.path}.json`;
+    let version = '';
+    if (this.options.chunkFiles) {
+      const files = await this.options.chunkFiles(node);
+      url = files.files?.find(f => f.endsWith('.json')) || url;
+      version = files.version;
+    }
+    const response = await fetch(version ? `${url}?v=${version}` : url);
+    if (!response.ok) {
+      throw new Error(`Could not load ${url}`);
+    }
+    return { section: await response.json(), version };
+  }
+
+  // The meshes of `keys` (null: one that cannot be loaded)
+  async loadMeshes(keys: string[]): Promise<{ [key: string]: NfsmwWorldMesh | null }> {
+    if (this.options.exportAssets) {
+      await this.options.exportAssets('meshes', { keys });
+    }
+    const loaded = await Promise.all(
+      keys.map(async key => {
+        try {
+          const ok = (r: Response): Response => {
+            if (!r.ok) {
+              throw new Error(r.statusText);
+            }
+            return r;
+          };
+          const [buffer, info] = await Promise.all([
+            fetch(`${this.baseUrl}meshes/${key}.bin`).then(r => ok(r).arrayBuffer()),
+            fetch(`${this.baseUrl}meshes/${key}.json`).then(r => ok(r).json()),
+          ]);
+          return [key, { parts: nfsmwMeshGeometries(info, buffer), info }] as const;
+        } catch (err) {
+          console.warn(`Could not load the mesh ${key}`, err);
+          return [key, null] as const;
+        }
+      }),
+    );
+    return Object.fromEntries(loaded);
+  }
+}
+
+// What speed.exe draws of the scenery (Scenery_CullInstance 0x729120) in the players' main views at the PC game's
+// highest settings: world detail 3 (g_WorldLodLevel, 0x9017f4), shadow detail 0 (the baked shadow meshes drawn)
+export const NFSMW_WORLD_DETAIL = 3;
+const NFSMW_SHADOW_DETAIL = 0;
+// objects the main views hide: 0x2 drawn in the road reflection only, 0x10 shown at run time by the scenery overrides
+// (race barriers, smackables)
+const HIDDEN_IN_MAIN_VIEWS = 0x2 | 0x10;
+
+/**
+ * Whether the players' main views draw an object of these flags at all (Scenery_CullInstance 0x729120): not one of
+ * the hidden ones (0x2, 0x10), not one of another world detail (0x40000 hidden at world detail 3, 0x80000 drawn at 3 only:
+ * alternates of each other), not a baked shadow mesh (0x100) from shadow detail 2
+ */
+export function nfsmwObjectShown(flags: number, worldDetail: number = NFSMW_WORLD_DETAIL): boolean {
+  if (flags & HIDDEN_IN_MAIN_VIEWS) {
+    return false;
+  }
+  if (worldDetail === 3 ? flags & 0x40000 : flags & 0x80000) {
+    return false;
+  }
+  return !(flags & 0x100 && NFSMW_SHADOW_DETAIL >= 2);
+}
+
+/**
+ * The level of detail slot speed.exe's Scenery_CullInstance (0x729120) draws an object with in a player's main view,
+ * null for none: hidden by its flags (`HIDDEN_IN_MAIN_VIEWS`; 0x40000 at world detail 3, 0x80000 below it; a baked
+ * shadow mesh 0x100 from shadow detail 2), behind the camera plane, or smaller than 18 pixels. Its size is K x R /
+ * max(d - R, R) pixels (View_GetPixelSize 0x729060: R = radius + 6, d its centre's distance from the camera, K the focal
+ * length in pixels), + 10 with flag 0x2000000; slot 0 at world detail 2 and 3 unless its mesh has 40 triangles or
+ * more, is 25 m away or more and size / max(its triangle density, 6) < 8.7, else slot 2 (slot 1 is never chosen)
+ */
+export function nfsmwObjectSlot(
+  flags: number,
+  radius: number,
+  center: Vector3,
+  camera: Vector3,
+  forward: Vector3,
+  focalPixels: number,
+  slot0: { triangles: number; density: number } | null,
+  worldDetail: number = NFSMW_WORLD_DETAIL,
+): 0 | 2 | null {
+  if (!nfsmwObjectShown(flags, worldDetail)) {
+    return null;
+  }
+  const r = radius + 6;
+  const dx = center.x - camera.x;
+  const dy = center.y - camera.y;
+  const dz = center.z - camera.z;
+  if (dx * forward.x + dy * forward.y + dz * forward.z < -r) {
+    return null;
+  }
+  const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  let size = Math.trunc((focalPixels * r) / Math.max(d - r, r));
+  if (size < 2) {
+    return null;
+  }
+  if (flags & 0x2000000) {
+    size += 10;
+  }
+  if (size < 18) {
+    return null;
+  }
+  if (worldDetail < 2) {
+    return 2;
+  }
+  const lowDetail = !!slot0 && slot0.triangles >= 40 && d >= 25 && size / Math.max(slot0.density, 6) < 8.7;
+  return lowDetail ? 2 : 0;
+}
+
+/**
+ * The mesh a slot draws: the scenery loader (0x7311f0) gives slots 0 and 2 the model of slot 1 when they have none
+ */
+export function nfsmwSlotMesh(meshes: (string | null)[], slot: number): string | null {
+  return meshes[slot] || (slot === 0 || slot === 2 ? meshes[1] || null : null);
+}
+
+/** Whether a point (x, y) is inside a polygon (even-odd rule) */
+function insidePolygon(x: number, y: number, polygon: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, yi] = polygon[i];
+    const [xj, yj] = polygon[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/** The distance from a point (x, y) to a polygon's edges */
+function polygonDistance(x: number, y: number, polygon: [number, number][]): number {
+  let best = Infinity;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [ax, ay] = polygon[j];
+    const [bx, by] = polygon[i];
+    const lx = bx - ax;
+    const ly = by - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * lx + (y - ay) * ly) / (lx * lx + ly * ly || 1)));
+    best = Math.min(best, Math.hypot(ax + lx * t - x, ay + ly * t - y));
+  }
+  return best;
+}
+
+/**
+ * The world's chunks as a gg-web-engine map graph loading what speed.exe loads: the camera's drivable section is the
+ * one whose boundary holds its position, else the one of the nearest boundary (VisibleSections_FindDrivableSection
+ * 0x72ca00); it loads that section's visible list and the Z sections (0x731870, the track streamer 0x72dd70). Every
+ * node is one of these; a node's `walkRead(1)` is its visible list (the adjacency, undirected, only links the nodes)
+ */
+export class NfsmwSectionGraph extends MapGraph {
+  visible: NfsmwSectionGraph[] = [];
+  boundary: [number, number][] | null = null;
+  drivable = false;
+  private lastNearest: NfsmwSectionGraph | null = null;
+
+  override getNearestDummy(thisNodes: MapGraph[], cursor: Point3): MapGraph {
+    const last = this.lastNearest;
+    if (last?.boundary && insidePolygon(cursor.x, cursor.y, last.boundary)) {
+      return last;
+    }
+    const drivable = (thisNodes as NfsmwSectionGraph[]).filter(n => n.drivable && n.boundary);
+    let nearest = drivable.find(n => insidePolygon(cursor.x, cursor.y, n.boundary!)) || null;
+    if (!nearest && drivable.length) {
+      nearest = drivable.reduce((a, b) =>
+        polygonDistance(cursor.x, cursor.y, a.boundary!) <= polygonDistance(cursor.x, cursor.y, b.boundary!) ? a : b,
+      );
+    }
+    if (!nearest) {
+      return super.getNearestDummy(thisNodes, cursor) as MapGraph;
+    }
+    this.lastNearest = nearest;
+    return nearest;
+  }
+
+  override walkRead(depth: number): Set<any> {
+    if (depth < 0 || !this.drivable) {
+      return super.walkRead(depth);
+    }
+    return new Set<any>([this, ...(depth > 0 ? this.visible : [])]);
+  }
+
+  override walkReadPreserveDepth(depth: number): Set<any>[] {
+    if (depth < 0 || !this.drivable) {
+      return super.walkReadPreserveDepth(depth);
+    }
+    return depth > 0 ? [new Set<any>([this]), new Set<any>(this.visible.filter(n => n !== this))] : [new Set([this])];
+  }
+}
+
+/**
+ * The map graph of a world's chunk nodes (viewer coordinates: the world's, z up) and its layout: each drivable
+ * chunk sees its visible list and the `always` chunks; the root is the first drivable chunk
+ */
+export function nfsmwSectionGraph(nodes: MapGraphNodeType[], layout: NfsmwWorldLayout): MapGraph {
+  const graphs = nodes.map(n => new NfsmwSectionGraph(n));
+  layout.chunks.forEach((chunk, i) => {
+    const graph = graphs[i];
+    if (!graph) {
+      return;
+    }
+    graph.drivable = chunk.drivable && !!chunk.boundary;
+    graph.boundary = chunk.boundary;
+    if (graph.drivable) {
+      graph.visible = [...new Set([...chunk.visible, ...layout.always])]
+        .filter(j => j !== i && graphs[j])
+        .map(j => graphs[j]);
+    }
+  });
+  // every node reachable from the root (for `nodes()`): each one linked to the drivable chunks seeing it, the rest to
+  // the root
+  const root = graphs.find(g => g.drivable) || graphs[0] || new NfsmwSectionGraph(nodes[0]);
+  for (const graph of graphs) {
+    graph.visible.forEach(v => graph.addAdjacent(v));
+    if (graph !== root) {
+      graph.addAdjacent(root);
+    }
+  }
+  return root;
+}
+
+// a chunk's objects as the entity draws them
+interface WorldObject {
+  id: string;
+  meshes: (string | null)[];
+  // placed in the world (viewer coordinates)
+  matrix: Matrix4;
+  mirrored: boolean;
+  center: Vector3;
+  box: Box3;
+  radius: number;
+  flags: number;
+  slot0: { triangles: number; density: number } | null;
+}
+
+interface LoadedSection {
+  node: MapGraphNodeType;
+  section: NfsmwWorldSection;
+  objects: WorldObject[];
+}
+
+// A part of a loaded mesh drawn instanced: its material, the one of mirrored objects (back faces when it culls), and
+// the instanced meshes filled each frame with the objects drawing it
+interface MeshPart {
+  geometry: Mesh['geometry'];
+  material: Material;
+  mirroredMaterial: Material;
+  source: Mesh;
+  batches: [InstancedMesh | null, InstancedMesh | null];
+  ids: [string[], string[]];
+}
+
+interface WorldMeshEntry {
+  state: 'loading' | 'ready' | 'failed';
+  parts: MeshPart[];
+  controller: NfsuMeshController | null;
+}
+
+// a chunk whose section is being added: kept in `BuiltChunk.extra`
+interface SectionChunk {
+  section: NfsmwWorldSection;
+}
+
+/**
+ * NFS Most Wanted's world (TailsLab's NfsmwWorldSerializer export) streamed as the game streams it: the chunks are the
+ * sections holding sceneries, loaded by `nfsmwSectionGraph` (the camera's drivable section's visible list); each
+ * loaded section's objects are drawn instanced (one InstancedMesh per mesh part, filled every frame with the objects
+ * drawing it: their slot by `nfsmwObjectSlot`, or the slot of `lod$` when it is 0, 2 or 3; -1: as the game), the
+ * meshes loaded when an object first draws them, shaded with the game's effects (`NfsuMeshController`: NFSMW's
+ * lighting from the sun, normal and specular maps, alpha test and blending, scrolling and animated textures). The
+ * camera is given each frame (`updateView`)
+ */
+export class NfsmwWorldMapEntity extends TrackMapEntity {
+  readonly source: NfsmwWorldSource;
+  private readonly group = new Group();
+  private readonly sections = new Map<MapGraphNodeType, LoadedSection>();
+  private readonly meshes = new Map<string, WorldMeshEntry>();
+  private readonly requested = new Set<string>();
+  private requestTimer: any = null;
+  // the textures by name: a part's colours ("map:<name>", sRGB) and its normal and specular maps (raw data)
+  private readonly textures = new Map<string, Texture>();
+  private readonly loader = new TextureLoader();
+  // objects placed elsewhere while a drag previews their move, until their section is loaded again
+  private readonly overrides = new Map<string, Matrix4>();
+  private camera: Camera | null = null;
+  private viewportHeight = 1;
+  private sunDirection: [number, number, number] | undefined;
+  private dirty = true;
+  private readonly lastView = new Matrix4();
+
+  constructor(mapGraph: MapGraph, options: TrackMapEntityOptions, sunDirection?: [number, number, number]) {
+    super(mapGraph, { ...options, loadDepth: 1, inertia: 0 });
+    this.source = new NfsmwWorldSource(options.exportPath || '', options);
+    this.sunDirection = sunDirection;
+    // -1: as the game
+    this.track.lodLevels$?.next([-1, 0, 2, 3]);
+  }
+
+  override onSpawned(world: ThreeGgWorld) {
+    super.onSpawned(world);
+    this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.group) }));
+    this.tick$.pipe(takeUntil(this._onRemoved$)).subscribe(() => this.drawObjects());
+    this.track.lod$?.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
+  }
+
+  // NFSMW's sun of the world effects (towards it, world z up)
+  setSunDirection(direction: [number, number, number]) {
+    this.sunDirection = direction;
+    for (const entry of this.meshes.values()) {
+      if (entry.controller) {
+        entry.controller.sunDirection = direction;
+      }
+    }
+  }
+
+  override updateView(camera: Camera, viewportHeight: number) {
+    this.camera = camera;
+    this.viewportHeight = viewportHeight;
+  }
+
+  override terrainObjects(): Object3D[] {
+    return [this.group];
+  }
+
+  protected override async buildChunk(node: MapGraphNodeType): Promise<BuiltChunk> {
+    const { section, version } = await this.source.loadSection(node);
+    const object = new Group();
+    return {
+      entities: [new Entity3d({ object3D: new ThreeDisplayObjectComponent(object) })],
+      terrain: object,
+      lodMeshes: [],
+      props: [],
+      dummies: [],
+      version,
+      extra: { section } as SectionChunk,
+    };
+  }
+
+  protected override addChunk(node: MapGraphNodeType, built: BuiltChunk) {
+    const { section } = built.extra as SectionChunk;
+    const origin = new Vector3(section.position[0], section.position[1], section.position[2]);
+    const objects = section.objects.map(o => this.worldObject(o, origin, section));
+    for (const o of objects) {
+      this.overrides.delete(o.id);
+    }
+    this.sections.set(node, { node, section, objects });
+    this.dirty = true;
+    super.addChunk(node, built);
+  }
+
+  protected override disposeChunk(node: MapGraphNodeType) {
+    if (this.sections.delete(node)) {
+      this.dirty = true;
+    }
+    super.disposeChunk(node);
+  }
+
+  private worldObject(o: NfsmwWorldObject, origin: Vector3, section: NfsmwWorldSection): WorldObject {
+    const [a, b, c, d, e, f, g, h, i] = o.matrix;
+    const p = origin.clone().add(new Vector3(...o.position));
+    const matrix = new Matrix4().set(a, d, g, p.x, b, e, h, p.y, c, f, i, p.z, 0, 0, 0, 1);
+    const slot0 = nfsmwSlotMesh(o.meshes, 0);
+    return {
+      id: o.id,
+      meshes: o.meshes,
+      matrix,
+      mirrored: matrix.determinant() < 0,
+      center: origin.clone().add(new Vector3(...o.center)),
+      box: new Box3(
+        origin.clone().add(new Vector3(o.box[0], o.box[1], o.box[2])),
+        origin.clone().add(new Vector3(o.box[3], o.box[4], o.box[5])),
+      ),
+      radius: o.radius,
+      flags: o.flags,
+      slot0: slot0 ? section.meshes[slot0] || null : null,
+    };
+  }
+
+  // the objects of the loaded sections and the slot each one draws, into the instanced meshes of their meshes
+  private drawObjects() {
+    const camera = this.camera as PerspectiveCamera | null;
+    if (!camera) {
+      return;
+    }
+    camera.updateMatrixWorld();
+    if (!this.dirty && camera.matrixWorld.equals(this.lastView)) {
+      return;
+    }
+    this.lastView.copy(camera.matrixWorld);
+    this.dirty = false;
+    const position = new Vector3().setFromMatrixPosition(camera.matrixWorld);
+    const forward = new Vector3(0, 0, -1).transformDirection(camera.matrixWorld);
+    const fov = (camera.fov ?? 60) * (Math.PI / 180);
+    const focal = this.viewportHeight / 2 / Math.tan(fov / 2);
+    const frustum = new Frustum().setFromProjectionMatrix(
+      new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    );
+    const forced = this.track.lod$?.value ?? -1;
+    const drawn = new Map<string, [WorldObject[], WorldObject[]]>();
+    for (const { objects } of this.sections.values()) {
+      for (const o of objects) {
+        let slot: number | null;
+        if (forced >= 0) {
+          slot = nfsmwObjectShown(o.flags) ? forced : null;
+        } else {
+          slot = nfsmwObjectSlot(o.flags, o.radius, o.center, position, forward, focal, o.slot0);
+        }
+        const key = slot === null ? null : nfsmwSlotMesh(o.meshes, slot);
+        if (!key) {
+          continue;
+        }
+        // the view test of the game: the object's box (its level of detail sphere need not hold the mesh); an object
+        // dragged elsewhere is not tested
+        if (!this.overrides.has(o.id) && !frustum.intersectsBox(o.box)) {
+          continue;
+        }
+        const entry = this.meshes.get(key);
+        if (!entry) {
+          this.requestMesh(key);
+          continue;
+        }
+        if (entry.state !== 'ready') {
+          continue;
+        }
+        let lists = drawn.get(key);
+        if (!lists) {
+          drawn.set(key, (lists = [[], []]));
+        }
+        lists[o.mirrored ? 1 : 0].push(o);
+      }
+    }
+    for (const [key, entry] of this.meshes) {
+      if (entry.state === 'ready') {
+        this.fill(entry, drawn.get(key) || [[], []]);
+      }
+    }
+  }
+
+  private fill(entry: WorldMeshEntry, lists: [WorldObject[], WorldObject[]]) {
+    for (const part of entry.parts) {
+      for (const side of [0, 1] as const) {
+        // a part drawn from both sides draws its mirrored objects with the others
+        const objects =
+          side === 1 && part.mirroredMaterial === part.material
+            ? []
+            : side === 0 && part.mirroredMaterial === part.material
+              ? [...lists[0], ...lists[1]]
+              : lists[side];
+        let batch = part.batches[side];
+        if (!objects.length) {
+          if (batch) {
+            batch.count = 0;
+            batch.visible = false;
+          }
+          continue;
+        }
+        if (!batch || batch.instanceMatrix.count < objects.length) {
+          if (batch) {
+            this.group.remove(batch);
+            batch.dispose();
+          }
+          const capacity = Math.max(4, 2 ** Math.ceil(Math.log2(objects.length)));
+          batch = new InstancedMesh(part.geometry, side ? part.mirroredMaterial : part.material, capacity);
+          batch.instanceMatrix.setUsage(DynamicDrawUsage);
+          batch.frustumCulled = false;
+          batch.onBeforeRender = part.source.onBeforeRender;
+          if (side && part.mirroredMaterial !== part.material) {
+            const source = part.source;
+            batch.onBeforeRender = (...args) => {
+              source.onBeforeRender(...args);
+              // an animated texture's frame
+              (part.mirroredMaterial as MeshBasicMaterial).map = (part.material as MeshBasicMaterial).map;
+            };
+          }
+          batch.renderOrder = part.source.renderOrder;
+          part.batches[side] = batch;
+          this.group.add(batch);
+        }
+        const ids: string[] = [];
+        objects.forEach((o, n) => {
+          batch!.setMatrixAt(n, this.overrides.get(o.id) || o.matrix);
+          ids.push(o.id);
+        });
+        part.ids[side] = ids;
+        batch.count = objects.length;
+        batch.visible = true;
+        batch.instanceMatrix.needsUpdate = true;
+        // raycasts measure the instances again
+        batch.boundingSphere = null;
+        batch.boundingBox = null;
+      }
+    }
+  }
+
+  private requestMesh(key: string) {
+    this.meshes.set(key, { state: 'loading', parts: [], controller: null });
+    this.requested.add(key);
+    if (this.requestTimer === null) {
+      // the meshes asked for within a few ms in one request
+      this.requestTimer = setTimeout(() => this.loadRequested(), 20);
+    }
+  }
+
+  private async loadRequested() {
+    this.requestTimer = null;
+    const keys = [...this.requested];
+    this.requested.clear();
+    let loaded: { [key: string]: NfsmwWorldMesh | null } = {};
+    try {
+      loaded = await this.source.loadMeshes(keys);
+    } catch (err) {
+      console.warn('Could not load the meshes', err);
+    }
+    if (!this.world) {
+      return;
+    }
+    for (const key of keys) {
+      const mesh = loaded[key];
+      this.meshes.set(key, mesh ? this.readyMesh(mesh) : { state: 'failed', parts: [], controller: null });
+    }
+    this.dirty = true;
+  }
+
+  // `colors`: a part's colours (decoded from sRGB), else a normal or specular map (its values as stored)
+  private texture(name: string, colors: boolean): Texture {
+    const key = `${colors ? 'map' : 'data'}:${name}`;
+    let texture = this.textures.get(key);
+    if (!texture) {
+      texture = this.loader.load(`${this.source.baseUrl}textures/${name}.png`);
+      if (colors) {
+        texture.colorSpace = SRGBColorSpace;
+      }
+      texture.wrapS = RepeatWrapping;
+      texture.wrapT = RepeatWrapping;
+      texture.anisotropy = 8;
+      this.textures.set(key, texture);
+    }
+    return texture;
+  }
+
+  // A loaded mesh shaded as the game: a material per part with its texture, the game's effect in its shader
+  private readyMesh(mesh: NfsmwWorldMesh): WorldMeshEntry {
+    const parts = new Map(mesh.info.parts.map(p => [p.object, p]));
+    const root = new Group();
+    const sources: Mesh[] = mesh.parts.map(({ object, geometry }) => {
+      const part = parts.get(object)!;
+      const source = new Mesh(
+        geometry,
+        new MeshBasicMaterial({ map: part.texture ? this.texture(part.texture, true) : null }),
+      );
+      source.name = object;
+      root.add(source);
+      return source;
+    });
+    // the vertex colours as stored (not decoded from sRGB as an OBJ's)
+    const controller = new NfsuMeshController(
+      root,
+      { format_version: 1, game: 'nfsmw', objects: Object.fromEntries(mesh.info.parts.map(p => [p.object, p])) },
+      this.source.baseUrl,
+      { srgbVertexColors: false, sunDirection: this.sunDirection, texture: name => this.texture(name, false) },
+    );
+    return {
+      state: 'ready',
+      controller,
+      parts: sources.map(source => {
+        const material = source.material as Material;
+        let mirroredMaterial = material;
+        if (material.side === FrontSide) {
+          // a mirrored object's front faces wind the other way
+          mirroredMaterial = material.clone();
+          mirroredMaterial.onBeforeCompile = material.onBeforeCompile;
+          mirroredMaterial.customProgramCacheKey = material.customProgramCacheKey;
+          mirroredMaterial.side = BackSide;
+        }
+        return {
+          geometry: source.geometry,
+          material,
+          mirroredMaterial,
+          source,
+          batches: [null, null],
+          ids: [[], []],
+        } as MeshPart;
+      }),
+    };
+  }
+
+  // the object drawn where a ray hit (an instance of an instanced mesh), for the kinds "object" and "section"
+  override handleAt(hit: Intersection, kind: string): string | null {
+    if (!(hit.object instanceof InstancedMesh) || hit.instanceId === undefined) {
+      return null;
+    }
+    for (const entry of this.meshes.values()) {
+      for (const part of entry.parts) {
+        const side = part.batches.indexOf(hit.object);
+        if (side >= 0) {
+          const id = part.ids[side][hit.instanceId];
+          if (!id) {
+            return null;
+          }
+          if (kind === 'object') {
+            return id;
+          }
+          return kind === 'section' ? this.chunkOfObject(id) : null;
+        }
+      }
+    }
+    return null;
+  }
+
+  // the chunk (index of the graph's nodes in layout order, as `chunkIndex` gives it) of a loaded object
+  private chunkOfObject(id: string): string | null {
+    for (const loaded of this.sections.values()) {
+      if (loaded.objects.some(o => o.id === id)) {
+        return this.chunkIndex(loaded.node);
+      }
+    }
+    return null;
+  }
+
+  // The index of a chunk node as the host numbers them: set by the host (TailsLab's viewer), the path's number by
+  // default ("section_<k>")
+  chunkIndex = (node: MapGraphNodeType): string | null => {
+    const match = /(\d+)$/.exec(node.path);
+    return match ? match[1] : null;
+  };
+
+  // a drag of an object (its pivot: `position`) or a section (all its objects about its node) shows them moved
+  override previewMove(handle: TrackHandleRef): ((position: Point3, rotation: Quaternion | null) => void) | null {
+    const objectId = handle.match?.['object'] as string | undefined;
+    const sectionIndex = handle.match?.['section'] as number | undefined;
+    const objects: WorldObject[] = [];
+    for (const loaded of this.sections.values()) {
+      if (objectId !== undefined) {
+        objects.push(...loaded.objects.filter(o => o.id === objectId));
+      } else if (sectionIndex !== undefined && this.chunkIndex(loaded.node) === String(sectionIndex)) {
+        objects.push(...loaded.objects);
+      }
+    }
+    if (!objects.length) {
+      return null;
+    }
+    // the handle's place when the drag began: the moves are relative to it
+    const start = new Vector3().fromArray(handle.position);
+    const startRotation = handle.rotation ? new Quaternion().fromArray(handle.rotation) : new Quaternion();
+    return (position, rotation) => {
+      const turn = rotation ? rotation.clone().multiply(startRotation.clone().invert()) : new Quaternion();
+      const transform = new Matrix4()
+        .makeTranslation(position.x, position.y, position.z)
+        .multiply(new Matrix4().makeRotationFromQuaternion(turn))
+        .multiply(new Matrix4().makeTranslation(-start.x, -start.y, -start.z));
+      for (const o of objects) {
+        this.overrides.set(o.id, transform.clone().multiply(o.matrix));
+      }
+      this.dirty = true;
+    };
+  }
+
+  override dispose() {
+    super.dispose();
+    clearTimeout(this.requestTimer);
+    for (const entry of this.meshes.values()) {
+      entry.controller?.dispose();
+      for (const part of entry.parts) {
+        part.batches.forEach(b => b?.dispose());
+        part.geometry.dispose();
+      }
+    }
+    this.textures.forEach(t => t.dispose());
+  }
+}

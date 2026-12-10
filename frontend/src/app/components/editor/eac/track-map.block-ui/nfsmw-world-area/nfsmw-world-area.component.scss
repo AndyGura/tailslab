@@ -1,0 +1,44 @@
+@use '../../../common/model-editor/editor-3d';
+
+:host {
+  display: block;
+}
+
+.section {
+  @include editor-3d.section;
+}
+
+.properties {
+  @include editor-3d.properties;
+  row-gap: 4px;
+}
+
+// a property: a dim key, then its value
+.row {
+  display: flex;
+  align-items: baseline;
+  column-gap: 4px;
+  min-height: 20px;
+
+  > .key {
+    width: 4.8rem;
+    flex-shrink: 0;
+    color: editor-3d.$text-dim;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  > .text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &.wrap {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+}

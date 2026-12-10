@@ -273,7 +273,9 @@ registry.
   optional `deforms_mesh`, `pick_entities`, `polygons_of`, `see_through`: points inside a model, markers drawn and
   picked through it, never hidden with meshes) and mixes in `SpatialEditable`: `spatial_handles(data, kind, chunks)`,
   `spatial_handle(data, kind, id)`, `spatial_move(data, kind, id, position, rotation)` returning
-  `{relative data path: new value}` without changing the data. Everything is in the serializer's export space (the
+  `{relative data path: new value}` without changing the data; a key `ResourcePath(resource_id, path)` changes another
+  resource (of another file) in the same change (an NFSMW world's section: its objects in the stream file, its centre
+  in the location bundle). Everything is in the serializer's export space (the
   axes / units of the files the viewer loads). `stored_value(block, value)` = the value as the file holds it (write +
   read back): use it so the handle read back after the move is what the file will contain. A block keeping its
   positions in raw bytes returns `BytesAt(offset, data)` values (a list of them per bytes field): `_ValueChanges`

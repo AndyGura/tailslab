@@ -44,6 +44,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   Object3D,
+  PerspectiveCamera,
   Points,
   Quaternion,
   Raycaster,
@@ -82,6 +83,7 @@ import { TrackProp } from '../../../../../nfs-three-lib/track-props-controller';
 import { SpatialEditController, SpatialEditHost, SpatialMove } from '../../common/spatial-edit/spatial-edit.controller';
 import {
   dataPathResource,
+  ensureDataPath,
   handleNoun,
   SpatialEditKind,
   SpatialHandle,
@@ -112,6 +114,9 @@ import { AsyncPipe, NgComponentOutlet } from '@angular/common';
 // Focus brings the camera this close to the selection
 const FOCUS_DISTANCE = 15;
 
+// the camera's far plane (m) of a track without its own (`TrackMapAdapter.cameraFar`), gg-web-engine's default
+const DEFAULT_CAMERA_FAR = 10000;
+
 // Mesh vertices at a terrain handle's position (the OBJ splits the terrain by texture, so a vertex has copies) are
 // within this distance of it
 const VERTEX_MATCH_DISTANCE = 0.005;
@@ -136,10 +141,11 @@ const AREA_LINE_LIFT = 0.15;
 const OVERLAY_LINE_LIFT = 0.3;
 
 // What a drag moves before the files are written again, per selected handle: copies of a terrain vertex in the loaded
-// meshes, props
+// meshes, props, what the map's entity draws of it itself (`TrackMapEntity.previewMove`)
 interface SpatialPreview {
   vertices: MeshVertexRef[];
   props: TrackProp[];
+  move: ((position: Point3, rotation: Quaternion | null) => void) | null;
 }
 
 // A sidebar section with data of the block (of the selection)
@@ -153,6 +159,20 @@ interface DataPanel {
 // Game coordinates (Y up) -> viewer coordinates (Z up)
 function toViewer(p: Point3): Point3 {
   return { x: p.x, y: p.z, z: p.y };
+}
+
+// The files of a chunk the partial export wrote (its OBJ, extra JSON, or other files: an NFSMW world's section), null
+// when it wrote none
+function chunkFilesOf(chunk: { fingerprint: string; files: string[] } | undefined): TrackChunkFiles | null {
+  if (!chunk?.files.length) {
+    return null;
+  }
+  return {
+    obj: chunk.files.find(f => f.endsWith('.obj')) || null,
+    extra: chunk.files.find(f => f.endsWith('_extra.json')) || null,
+    version: chunk.fingerprint,
+    files: chunk.files,
+  };
 }
 
 /**
@@ -238,6 +258,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   overlays: { key: string; title: string; description: string; color: number; visible: boolean }[] = [];
   private readonly overlayGroup = new Group();
   private readonly hiddenOverlays = new Set<string>();
+  // the overlays shown once (an overlay `hidden` at first is switched off the first time only)
+  private readonly knownOverlays = new Set<string>();
   private overlayToken = 0;
 
   // The handles of the kinds with an icon (lights, sound sources) shown in every mode as their icons, by kind and
@@ -279,6 +301,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   selection: SpatialHandle[] = [];
   // the data of the selected handle
   selectionPanels: DataPanel[] = [];
+  private selectionPanelsToken = 0;
   // the adapter's section of the selected handle (`handleComponent`)
   handleSection: { component: Type<TrackHandleProperties>; inputs: Record<string, unknown> } | null = null;
   readonly modeKeys = ['Tab', ...MODE_KEYS];
@@ -387,6 +410,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       },
     );
     this.placeRendererAtHome();
+    this.applyCameraFar();
     const look = new Vector3();
     createInlineTickController(this.world)
       .pipe(takeUntil(this.destroyed$))
@@ -402,6 +426,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
           }
           if (this.map) {
             this.map.loaderCursor$.next(this.renderer.position);
+            this.map.updateView(
+              (this.renderer.camera as any).nativeCamera as Camera,
+              this.previewCanvasContainer.nativeElement.clientHeight || 1,
+            );
           }
         }
       });
@@ -472,6 +500,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       this.adapter = findTrackMapAdapter(this.resourceSchema?.block_class_mro);
       this.spatialKinds = spatialEditKinds(this.resourceSchema);
       this.iconKinds = this.spatialKinds.filter(k => !!k.icon);
+      this.applyCameraFar();
     }
     if (changes.hasOwnProperty('resourceId')) {
       this.setSkyTime(this.adapter?.defaultSky?.(this.resourceData) ?? 'day');
@@ -511,7 +540,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       this.previewLoading$.next(true);
       if (resourceIdChanged) {
         this.lodLevels$.next([]);
-        this.lod$.next(0);
+        this.lod$.next(adapter?.defaultLod ?? 0);
       }
       this.loadTerrainChunks(adapter ? this.resourceId : undefined).then(async () => {
         await this.viewReady;
@@ -764,7 +793,15 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   lodLabel(lod: number): string {
+    if (this.adapter?.lodLabel) {
+      return this.adapter.lodLabel(lod);
+    }
     return lod === 0 ? 'LOD 0 (highest)' : `LOD ${lod}`;
+  }
+
+  // what a road point of the area is called (an NFSMW world's points are its sections)
+  get areaNoun(): string {
+    return this.adapter?.areaNoun || 'Road point';
   }
 
   // The minimap's camera dragged
@@ -803,8 +840,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     if (!this.splinePoints.length) {
       return '';
     }
-    const point = `Road point ${this.area$.value}`;
-    return this.hasChunks ? `${point}, chunk ${this.areaChunk}` : point;
+    const point = `${this.areaNoun} ${this.area$.value}`;
+    return this.hasChunks && !this.adapter?.areaNoun ? `${point}, chunk ${this.areaChunk}` : point;
   }
 
   // The first road point of the previous / next chunk (`delta` < 0 / > 0) along the road, around the end of a circuit
@@ -896,16 +933,18 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       // the road points of the area's chunk
       highlight = this.splinePoints.filter(p => p.chunk === splinePoint.chunk);
     }
-    this.minimapHighlight = highlight.map(p => toViewer(p.position));
+    const shapes =
+      data && splinePoint && this.adapter?.areaShapes
+        ? this.adapter.areaShapes(data, n, this.splinePoints, this.layout)
+        : null;
+    this.minimapHighlight = this.adapter?.minimapAreaOutline
+      ? (shapes?.outline || []).map(toViewer)
+      : highlight.map(p => toViewer(p.position));
     this.minimapMarker = splinePoint ? toViewer(splinePoint.position) : null;
     if (this.selectionSphere) {
       this.selectionSphere.position = this.minimapMarker || { x: 0, y: 0, z: -10000 };
     }
-    this.drawAreaShapes(
-      data && splinePoint && this.adapter?.areaShapes
-        ? this.adapter.areaShapes(data, n, this.splinePoints, this.layout)
-        : null,
-    );
+    this.drawAreaShapes(shapes);
     clearTimeout(this.areaPanelsTimer);
     if (now) {
       this.updateAreaPanels();
@@ -1069,7 +1108,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       loadOptions: {},
     }));
     const chunksGraph = this.adapter.chunkGraph
-      ? this.adapter.chunkGraph(chunkNodes)
+      ? this.adapter.chunkGraph(chunkNodes, this.layout)
       : MapGraph.fromMapArray(chunkNodes, this.isClosed);
     this.unloadPreview();
     this.chunkNodes = chunkNodes;
@@ -1094,6 +1133,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       raceObjects: this.raceObjects,
       raceDirection$: this.raceDirection$,
       hideUnknown$: this.mainService.hideHiddenFields$,
+      chunkFiles: adapter.chunkExport ? node => this.requestChunkFiles(node) : undefined,
+      exportAssets: (asset, assetOptions) =>
+        this.mainService.api.serializePreviewAsset(this.resourceId!, asset, assetOptions),
     };
     const map = adapter.mapEntity ? adapter.mapEntity(chunksGraph, options) : new TrackMapEntity(chunksGraph, options);
     this.map = map;
@@ -1142,15 +1184,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     try {
       const result = await this.mainService.api.serializeChunks(this.resourceId!, [...requests.keys()]);
       for (const [i, waiting] of requests) {
-        const chunk = result.chunks[i];
-        const obj = chunk?.files.find(f => f.endsWith('.obj'));
+        const files = chunkFilesOf(result.chunks[i]);
         for (const w of waiting) {
-          if (obj) {
-            w.resolve({
-              obj,
-              extra: chunk.files.find(f => f.endsWith('_extra.json')) || null,
-              version: chunk.fingerprint,
-            });
+          if (files) {
+            w.resolve(files);
           } else {
             w.reject(new Error(`Chunk ${i} was not exported`));
           }
@@ -1174,16 +1211,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     waiting: { resolve: (f: TrackChunkFiles) => void; reject: (e: any) => void }[],
   ) {
     try {
-      const chunk = (await this.mainService.api.serializeChunks(this.resourceId!, [i])).chunks[i];
-      const obj = chunk?.files.find(f => f.endsWith('.obj'));
-      if (!obj) {
+      const files = chunkFilesOf((await this.mainService.api.serializeChunks(this.resourceId!, [i])).chunks[i]);
+      if (!files) {
         throw new Error(`Chunk ${i} was not exported`);
       }
-      const files = {
-        obj,
-        extra: chunk.files.find(f => f.endsWith('_extra.json')) || null,
-        version: chunk.fingerprint,
-      };
       waiting.forEach(w => w.resolve(files));
     } catch (err) {
       waiting.forEach(w => w.reject(err));
@@ -1264,7 +1295,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     const data = this.resourceData;
     let overlays: TrackOverlay[] = [];
     try {
-      overlays = data && this.adapter?.overlays ? await this.adapter.overlays(data, this.serializedFiles) : [];
+      overlays =
+        data && this.adapter?.overlays ? await this.adapter.overlays(data, this.serializedFiles, this.layout) : [];
     } catch (err) {
       console.warn('Could not load the overlays', err);
     }
@@ -1277,6 +1309,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       ((child as LineSegments).material as Material).dispose();
     }
     for (const overlay of overlays) {
+      if (overlay.hidden && !this.knownOverlays.has(overlay.key)) {
+        this.hiddenOverlays.add(overlay.key);
+      }
+      this.knownOverlays.add(overlay.key);
       const positions: number[] = [];
       for (const line of overlay.lines) {
         const points = line.closed && line.points.length > 2 ? [...line.points, line.points[0]] : line.points;
@@ -1416,7 +1452,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   get statusHints(): string[] {
     const fly = 'Right drag: look around, with WASD: fly';
     if (!this.editKind$.value) {
-      const view = ['Click: pick the area', 'Drag: look around', 'WASD: fly', '[ ]: road point'];
+      const view = ['Click: pick the area', 'Drag: look around', 'WASD: fly', `[ ]: ${this.areaNoun.toLowerCase()}`];
       return this.spatialKinds.length ? [...view, 'Tab: edit'] : view;
     }
     if (!this.selection.length) {
@@ -1687,6 +1723,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
           ? this.map.findProps(handle.match).map(p => p.entity.object3D!.nativeMesh as Object3D)
           : [],
       occluders: () => this.map?.terrainObjects() || [],
+      handleAt: hit => {
+        const kind = this.editKind$.value;
+        return this.map && kind ? this.map.handleAt(hit, kind.kind) : null;
+      },
       previewStart: handles => this.startSpatialPreview(handles),
       preview: moves => this.updateSpatialPreview(moves),
       previewEnd: () => this.spatialPreview.clear(),
@@ -1727,6 +1767,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       const preview: SpatialPreview = {
         vertices: deforms ? lookup.find(new Vector3().fromArray(handle.position)) : [],
         props: map && handle.match ? map.findProps(handle.match) : [],
+        move: map && handle.match ? map.previewMove(handle) : null,
       };
       this.spatialPreview.set(handle.id, preview);
     }
@@ -1740,6 +1781,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         continue;
       }
       moveMeshVertices(preview.vertices, position, meshes);
+      preview.move?.(position, rotation);
       for (const prop of preview.props) {
         prop.entity.position = { x: position.x, y: position.y, z: position.z };
         if (rotation) {
@@ -1771,31 +1813,43 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.controller.active = !orbiting;
   }
 
-  // The data of the selected handle (the adapter's `handlePanels`, else its `data_path`), in the sidebar
-  private updateSelectionPanels() {
+  // The data of the selected handle (the adapter's `handlePanels`, else its `data_path`), in the sidebar; the lazy
+  // parts on the way loaded first (a chunk of a bundle the GUI has as a stub)
+  private async updateSelectionPanels() {
+    const token = ++this.selectionPanelsToken;
     const kind = this.editKind$.value;
     const handle = this.selection.length === 1 ? this.selection[0] : null;
     const data = this.resourceData;
-    if (!kind || !handle || !this.resourceId || !data) {
-      this.selectionPanels = [];
-    } else {
+    let selectionPanels: DataPanel[] = [];
+    if (kind && handle && this.resourceId && data) {
       const panels = this.adapter?.handlePanels
         ? this.adapter.handlePanels(data, kind.kind, handle.id)
         : handle.data_path
           ? [{ title: handle.label, path: handle.data_path }]
           : [];
-      this.selectionPanels = panels.map((panel: { title: string; path: string; fields?: string[] }) => ({
+      const resourceId = this.resourceId;
+      try {
+        await Promise.all(panels.map(panel => ensureDataPath(this.mainService, resourceId, data, panel.path)));
+      } catch (err) {
+        console.warn('Could not load the data of the selection', err);
+      }
+      selectionPanels = panels.map((panel: { title: string; path: string; fields?: string[] }) => ({
         title: panel.title,
-        resource: dataPathResource(this.resourceId!, data, this.resourceSchema!, panel.path),
+        resource: dataPathResource(resourceId, data, this.resourceSchema!, panel.path),
         fields: panel.fields,
       }));
     }
-    this.updateHandleSection(kind?.kind ?? null, handle?.id ?? null);
+    if (token !== this.selectionPanelsToken) {
+      return;
+    }
+    this.selectionPanels = selectionPanels;
+    this.updateHandleSection(kind?.kind ?? null, handle);
     this.cdr.markForCheck();
   }
 
   // The adapter's section of the selected handle (`handleComponent`), with the inputs it declares
-  private updateHandleSection(kind: string | null, handleId: string | null) {
+  private updateHandleSection(kind: string | null, handle: SpatialHandle | null) {
+    const handleId = handle?.id ?? null;
     const component = kind && handleId && this.resourceId ? this.adapter?.handleComponent?.(kind) : null;
     if (!component) {
       this.handleSection = null;
@@ -1809,12 +1863,22 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       handleId: handleId!,
       disabled: this.disabled,
       linkedFiles: this.linkedFiles,
+      handle: handle!,
     };
     const declared = reflectComponentType(component)?.inputs.map(x => x.templateName) || [];
     this.handleSection = {
       component,
       inputs: Object.fromEntries(Object.entries(inputs).filter(([key]) => declared.includes(key))),
     };
+  }
+
+  // The adapter's far plane of the camera
+  private applyCameraFar() {
+    const camera = (this.renderer?.camera as any)?.nativeCamera as PerspectiveCamera | undefined;
+    if (camera) {
+      camera.far = this.adapter?.cameraFar ?? DEFAULT_CAMERA_FAR;
+      camera.updateProjectionMatrix();
+    }
   }
 
   public placeRendererAtHome(): void {

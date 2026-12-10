@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from library import require_file
 from resources.blackbox.maps.nfsmw import NFSMW_ROAD_NETWORK_TAGS, NFSMW_ROAD_SEGMENT_LENGTH_UNIT
-from serializers.maps import NfsuTrackBundleSerializer
+from serializers.maps import nfsmw_track_paths
 from serializers.misc.nfsmw_road_network import (
     nfsmw_road_network,
     nfsmw_roads,
@@ -64,11 +64,10 @@ class TestNfsmwRoadNetwork(unittest.TestCase):
                 length = sum(math.dist(a, b) for a, b in zip(points, points[1:]))
                 self.assertAlmostEqual(length / (segment['length'] / NFSMW_ROAD_SEGMENT_LENGTH_UNIT), 1, delta=0.01)
 
-    def test_track_paths_should_be_every_segment_without_route(self):
+    def test_track_paths_should_be_every_segment(self):
         (_, _, data) = require_file(SAMPLE)
         network = nfsmw_road_network(data)
-        route, roads = NfsuTrackBundleSerializer().track_paths(data)
-        self.assertIsNone(route)
+        roads = nfsmw_track_paths(data)
         ends = [nfsmw_world_point(n['position']) for n in network['nodes']]
         for road in roads:
             self.assertTrue(all(z is not None for _, _, z in road.points))

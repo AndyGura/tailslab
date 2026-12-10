@@ -1,0 +1,41 @@
+@if (details; as d) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Object {{ d.definition || '' }}</span>
+    </summary>
+    <div class="properties">
+      <div class="row">
+        <span class="key">Section</span>
+        <span class="text">{{ d.section }}, scenery {{ d.scenery }}, instance {{ d.instance }}</span>
+      </div>
+      @for (mesh of d.meshes; track $index) {
+        <div class="row">
+          <span class="key">{{ slotNames[$index] }}</span>
+          <span class="text" [title]="mesh || ''">{{ mesh || 'none' }}</span>
+        </div>
+      }
+      @if (d.radius !== null) {
+        <div class="row">
+          <span class="key">Radius</span>
+          <span class="text">{{ d.radius.toFixed(2) }} m (level of detail)</span>
+        </div>
+      }
+      <div class="row">
+        <span class="key">Flags</span>
+        <span class="text wrap">
+          @for (flag of d.flags; track flag) {
+            <div>{{ flag }}</div>
+          } @empty {
+            none
+          }
+        </span>
+      </div>
+    </div>
+    @if (instance) {
+      <app-compact-fields
+        [resource]="instance"
+        [fieldNames]="instanceFields"
+        [disabled]="disabled"></app-compact-fields>
+    }
+  </details>
+}

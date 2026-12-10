@@ -1,3 +1,4 @@
+import struct
 from typing import Dict, Optional
 
 from library.read_blocks import (
@@ -37,11 +38,13 @@ from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2TrackPathHeader, Nfs6Ps2Trac
 from resources.blackbox.maps.scenery import SceneryTreeNodes
 from resources.blackbox.maps.nfsu2 import Nfsu2Roads
 from resources.blackbox.maps.nfsmw import NfsmwRoadNetwork
+from resources.blackbox.maps.nfsmw_world_spatial import NFSMW_WORLD_SPATIAL_EDIT_KINDS, NfsmwWorldSpatialEditable
 from resources.eac.fields.misc import Point2D, Point3D
 from resources.blackbox.chunks import (
     ChunkBlock,
     RecordsChunk,
     ZeroChunk,
+    chunk_rest,
     chunks_field,
     is_name_bytes,
     peek_chunk_length,
@@ -1088,7 +1091,7 @@ class NfsmwStreamingSection(DeclarativeCompoundBlock):
             },
         )
         center = (
-            ArrayBlock(child=DecimalBlock(length=4), length=2),
+            Point2D(child=DecimalBlock(length=4)),
             {'description': 'Centre (X, Y) of the section, for its distance class; 0 for U..Z sections'},
         )
         radius = (DecimalBlock(length=4), {'description': 'Radius of the section, not read'})
@@ -1117,6 +1120,158 @@ class NfsmwStreamingSections(ChunkBlock):
 
     def matches_chunk(self, ctx) -> bool:
         return _section_names_ok(ctx, 92) and not _section_names_ok(ctx, 80)
+
+
+# a scenery of a drivable section number n + this also holds the props scenery n (NFSMW: the first value of the
+# visible sections header, g_SectionNumberOffset 0x903164)
+NFSMW_DRIVABLE_SECTION_OFFSET = 40
+
+
+class NfsmwVisibleSectionsHeader(ChunkBlock):
+    block_description = 'NFSMW header of the visible sections (speed.exe 0x731e70)'
+
+    CHUNK_ID = 0x00034151
+
+    class Fields(ChunkBlock.Fields):
+        section_number_offset = (
+            IntegerBlock(length=4),
+            {
+                'description': 'g_SectionNumberOffset (40): a drivable section n + it also holds the props scenery n, '
+                'its boundary and visible list are numbered n'
+            },
+        )
+        num_sections = (
+            IntegerBlock(length=4, programmatic_value=CountOf('sections')),
+            {'usage': 'io,doc', 'description': 'Amount of section numbers'},
+        )
+        sections = (
+            ArrayBlock(child=IntegerBlock(length=2), length='num_sections'),
+            {'description': 'Section numbers of the props sceneries (no reader found)'},
+        )
+        padding = (chunk_rest(), {'usage': 'io,doc', 'description': 'Zero bytes up to the end of chunk'})
+
+
+class NfsmwSectionBoundary(DeclarativeCompoundBlock):
+    block_description = (
+        "NFSMW boundary of a section: a polygon on the ground plane; the camera's drivable section is the one whose "
+        'boundary holds its position, else the one of the nearest boundary (speed.exe VisibleSections_FindDrivableSection '
+        '0x72ca00)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        links = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': _SCENERY_RT + ': list links (11, 11 in the file)'},
+        )
+        section_number = (
+            IntegerBlock(length=2, is_signed=True),
+            {
+                'description': "Number of the section, a drivable one lowered by the header's `section_number_offset`"
+                ' (101: A41)'
+            },
+        )
+        num_points = (
+            IntegerBlock(length=1, programmatic_value=CountOf('points')),
+            {'usage': 'io,doc', 'description': 'Amount of points'},
+        )
+        unk = (
+            IntegerBlock(length=1),
+            {'description': '1 on 49 of 515 boundaries, no reader found', 'is_unknown': True},
+        )
+        bounding_box_min = (Point2D(child=DecimalBlock(length=4)), {'description': 'Minimum x, y of the points'})
+        bounding_box_max = (Point2D(child=DecimalBlock(length=4)), {'description': 'Maximum x, y of the points'})
+        centre = (Point2D(child=DecimalBlock(length=4)), {'description': 'Centre of the bounding box'})
+        points = (
+            ArrayBlock(child=Point2D(child=DecimalBlock(length=4)), length='num_points'),
+            {'description': 'Points of the polygon, world x, y'},
+        )
+
+
+class NfsmwSectionBoundaries(RecordsChunk):
+    block_description = 'NFSMW boundaries of the sections (speed.exe 0x731e70)'
+
+    CHUNK_ID = 0x00034152
+    RECORD_HEADER_SIZE = 0x24
+
+    @staticmethod
+    def record_size(payload: bytes, pos: int) -> Optional[int]:
+        return 0x24 + 8 * payload[pos + 0xA]
+
+    class Fields(RecordsChunk.Fields):
+        boundaries = (records_to_chunk_end(NfsmwSectionBoundary()), {'description': 'Boundaries'})
+
+
+class NfsmwVisibleSectionList(DeclarativeCompoundBlock):
+    block_description = (
+        'NFSMW visible list of a drivable section: the sceneries drawn and the sections loaded while the camera is in '
+        'it, besides the Z sections (speed.exe 0x731870, the track streamer 0x72dd70)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        links = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': _SCENERY_RT + ': list links (11, 11 in the file)'},
+        )
+        boundary = (IntegerBlock(length=4), {'description': _SCENERY_RT + ': its boundary'})
+        section_number = (
+            IntegerBlock(length=2, is_signed=True),
+            {'description': "Number of the drivable section, lowered by the header's `section_number_offset`"},
+        )
+        unk = (
+            IntegerBlock(length=1),
+            {'description': '`num_sections` in 421 of 435 lists, no reader found', 'is_unknown': True},
+        )
+        capacity = (
+            IntegerBlock(length=1, programmatic_value=CountOf('sections')),
+            {'usage': 'io,doc', 'description': 'Amount of places of the list'},
+        )
+        num_sections = (IntegerBlock(length=2), {'description': 'Amount of sections listed (the first places)'})
+        sections = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length='capacity'),
+            {
+                'description': 'Scenery numbers (a props one n is in the drivable section n + 40) and the X, Y and V '
+                'sections of the shared geometry and textures; 0 in the places after `num_sections`'
+            },
+        )
+        padding = (IntegerBlock(length=2), {'description': '0'})
+
+
+class NfsmwVisibleSectionLists(RecordsChunk):
+    block_description = 'NFSMW visible lists of the drivable sections (speed.exe 0x731e70)'
+
+    CHUNK_ID = 0x00034153
+    RECORD_HEADER_SIZE = 0x14
+
+    @staticmethod
+    def record_size(payload: bytes, pos: int) -> Optional[int]:
+        return 0x14 + 2 * payload[pos + 0xF]
+
+    class Fields(RecordsChunk.Fields):
+        lists = (records_to_chunk_end(NfsmwVisibleSectionList()), {'description': 'Visible lists'})
+
+
+class NfsmwVisibleSections(ChunkBlock):
+    block_description = (
+        'NFSMW visible sections of the location bundle (TRACKS/L2RA.BUN, speed.exe VisibleSections_LoadInto '
+        '0x731e70): the boundaries of the sections and the visible list of each drivable one. Chunk 0x00034155 (named '
+        'section sets, "CP1"...) is not decoded'
+    )
+
+    CHUNK_ID = 0x80034150
+
+    class Fields(ChunkBlock.Fields):
+        sub_chunks = chunks_field(
+            [NfsmwVisibleSectionsHeader(), NfsmwSectionBoundaries(), NfsmwVisibleSectionLists()],
+            'Header, boundaries, section sets (0x00034155), visible lists',
+        )
+
+    def matches_chunk(self, ctx) -> bool:
+        # NFSU2's (offset 20) lays its records out otherwise
+        header = peek_sub_chunk_payload(ctx, 0x00034151)
+        if header is None or len(header) < 8:
+            return False
+        offset, count = struct.unpack_from('<II', header)
+        return offset == NFSMW_DRIVABLE_SECTION_OFFSET and 8 + 2 * count <= len(header)
 
 
 # NFS Underground race paths (TRACKS/TRACKBnnnn.lzc): the race route is path 0 of the track paths chunk 0x80034147,
@@ -1283,6 +1438,7 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     NfsmwSceneryGroups(),
     NfsmwSceneryHierarchies(),
     NfsmwStreamingSections(),
+    NfsmwVisibleSections(),
     Nfsu2StreamingSections(),
     NfsuTrackPath(),
     NfsuRoads(),
@@ -1348,6 +1504,23 @@ class NfsuTrackBundle(NfsuChunkBundle):
         return {
             **super().schema,
             'block_description': 'Race bundle (NFSU TRACKS/TRACKBnnnn.lzc, uncompressed) or location bundle (NFSU2 '
-            'TRACKS/L4RA.BUN, NFSMW TRACKS/L2RA.BUN): a chunk bundle with the streaming sections table of the world, which is stored in '
+            'TRACKS/L4RA.BUN): a chunk bundle with the streaming sections table of the world, which is stored in '
             'TRACKS/STREAM*.BUN. ' + super().schema['block_description'],
+        }
+
+
+class NfsmwLocationBundle(NfsmwWorldSpatialEditable, NfsuTrackBundle):
+    serializer = 'NfsmwWorldSerializer'
+
+    @property
+    def schema(self) -> Dict:
+        schema = super().schema
+        return {
+            **schema,
+            'block_description': 'NFSMW location bundle (TRACKS/L2RA.BUN): the streaming sections table of the world, '
+            "stored in TRACKS/STREAML2RA.BUN, the sections' boundaries and visible lists, the scenery overrides, groups "
+            'and hierarchies, the road network. ' + NfsuChunkBundle().schema['block_description'],
+            'spatial_edit': [*schema.get('spatial_edit', []), *NFSMW_WORLD_SPATIAL_EDIT_KINDS],
+            # the fields of a placed object of the stream file, for the GUI's section of a selected one
+            'world_object_schema': NfsmwSceneryInstance().schema,
         }

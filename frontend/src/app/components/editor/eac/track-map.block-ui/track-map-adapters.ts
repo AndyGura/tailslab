@@ -5,6 +5,7 @@ import { NFS2_TRACK_ADAPTER } from './nfs2-track';
 import { NFS3_TRACK_ADAPTER } from './nfs3-track';
 import { NFS4_TRACK_ADAPTER } from './nfs4-track';
 import { NFS5_TRACK_ADAPTER } from './nfs5-track';
+import { NFSMW_WORLD_ADAPTER } from './nfsmw-world';
 import { TextureAnimation } from '../../../../../nfs-three-lib/texture-animation';
 import { Type } from '@angular/core';
 import { BlockData, BlockSchema } from '../../types';
@@ -58,6 +59,8 @@ export interface TrackHandleProperties {
   handleId?: string;
   disabled?: boolean;
   linkedFiles?: LinkedFile[];
+  // the selected handle as loaded
+  handle?: SpatialHandle;
 }
 
 // What the viewport draws for the selected area, in game coordinates (Y up): a closed line around it (a terrain
@@ -77,6 +80,8 @@ export interface TrackOverlay {
   description?: string;
   color: number;
   lines: TrackRoad[];
+  // switched off at first
+  hidden?: boolean;
 }
 
 // Handles of an edit kind in the selected area (the props of a TNFS chunk), listed in a sidebar section: a click
@@ -152,13 +157,24 @@ export interface TrackMapAdapter {
   // The game's track entity (nfs-three-lib, shared with nfs-web: what the game draws, its props from the chunks'
   // dummies); the viewer gives it the OBJ chunks of the converter. Defaults to `TrackMapEntity` (no props)
   mapEntity?(mapGraph: MapGraph, options: TrackMapEntityOptions): TrackMapEntity;
-  // Graph of terrain chunks (viewer coordinates), loaded around the camera up to `loadDepth` hops. Defaults to a
-  // chain in chunk order, as a road goes
-  chunkGraph?(nodes: MapGraphNodeType[]): MapGraph;
+  // Graph of terrain chunks (viewer coordinates), loaded around the camera up to `loadDepth` hops; `layout`: the one
+  // applied last. Defaults to a chain in chunk order, as a road goes
+  chunkGraph?(nodes: MapGraphNodeType[], layout?: TrackLayout | null): MapGraph;
   // How many graph hops around the camera are loaded. Defaults to 40
   loadDepth?: number;
+  // The camera's far plane, metres (default 10 km): a world drawing a sky dome farther away (NFSMW's)
+  cameraFar?: number;
   // Minimap shows spline points as dots instead of a road line
   minimapPointsOnly?: boolean;
+  // The minimap highlights the area by the outline of its `areaShapes` (an NFSMW section's boundary), not by the road
+  // points of its chunk
+  minimapAreaOutline?: boolean;
+  // The level of detail shown first (default 0) and the names of the levels in "Scene" (default "LOD <n>")
+  defaultLod?: number;
+  lodLabel?(lod: number): string;
+  // What a road point of the area is called in the sidebar and the status bar (default "Road point"; an NFSMW world's
+  // points are its sections)
+  areaNoun?: string;
   // The track serializer writes the files of single chunks when the viewer loads them, and again only when their
   // data changed (`serialize_chunks`, serializers/common/chunk_export.py): edits reload only the chunks they changed.
   // Chunk positions come from `chunkPositions`, or with `loadLayout` from the whole-track `files` `serialize_chunks`
@@ -191,8 +207,13 @@ export interface TrackMapAdapter {
   // The handles of an edit kind in the area, listed in the sidebar
   areaHandles?: TrackAreaHandles;
   // Lines drawn over the track, from the data or the files the serializer wrote (`serializedPaths`: of the whole
-  // export, or the whole-track `files` of a chunked one); asked again after every change
-  overlays?(data: BlockData, serializedPaths: string[]): TrackOverlay[] | Promise<TrackOverlay[]>;
+  // export, or the whole-track `files` of a chunked one; `layout`: the one applied last); asked again after every
+  // change
+  overlays?(
+    data: BlockData,
+    serializedPaths: string[],
+    layout?: TrackLayout | null,
+  ): TrackOverlay[] | Promise<TrackOverlay[]>;
   // The data shown for a selected handle (paths relative to the block; `fields`: those shown of it, all without).
   // Defaults to the handle's `data_path`
   handlePanels?(data: BlockData, kind: string, id: string): { title: string; path: string; fields?: string[] }[];
@@ -325,9 +346,6 @@ async function loadTrackRouteLayout(serializedPaths: string[]): Promise<TrackLay
   };
 }
 
-// the chunk of the road network of an NFSMW location bundle
-const NFSMW_ROAD_NETWORK_CHUNK = 0x3b800;
-
 // NFS Underground race bundle (TRACKS/TRACKBnnnn.lzc): one chunk per scenery of the streamed world sections, textures
 // come with the chunks. The serializer writes the chunk positions to `terrain_chunks.json` and the race route and the
 // roads of the race (with heights) to `track_route.json`. Also the NFSU2 location bundle (TRACKS/LxRA.BUN): no route
@@ -337,9 +355,8 @@ export const NFSU_TRACK_ADAPTER: TrackMapAdapter = {
   bundledTextures: true,
   terrainAlphaTest: 0.5,
   hasSkybox: false,
-  // NFSU and NFSU2 race at night; NFSMW's location (its road network chunk 0x3b800) by day
-  defaultSky: data =>
-    (data?.['chunks'] || []).some((x: any) => x?.data?.chunk_id === NFSMW_ROAD_NETWORK_CHUNK) ? 'day' : 'night',
+  // NFSU and NFSU2 race at night
+  defaultSky: () => 'night',
   setupTerrainTexture: (texture: Texture) => {
     texture.wrapS = RepeatWrapping;
     texture.wrapT = RepeatWrapping;
@@ -379,6 +396,7 @@ export const TRACK_MAP_ADAPTERS: { [blockClass: string]: TrackMapAdapter } = {
   Nfs4FrdMap: NFS4_TRACK_ADAPTER,
   Nfs6AiPaths: NFS6_TRACK_ADAPTER,
   CrpGeometry: NFS5_TRACK_ADAPTER,
+  NfsmwLocationBundle: NFSMW_WORLD_ADAPTER,
   NfsuTrackBundle: NFSU_TRACK_ADAPTER,
   Nfs6Ps2TrackBundle: NFS6_PS2_TRACK_ADAPTER,
 };

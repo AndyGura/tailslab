@@ -1,6 +1,6 @@
 ---
 name: blackbox-formats
-description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground, NFS Underground 2 and NFS Most Wanted cars (`GEOMETRY.BIN` parts by slot, the shared parts of `CARS/<group>/` and rims of `CARS/WHEELS/`, NFSMW's wheels of the attrib database `GLOBAL/attributes.bin`, the car skin with paints and vinyls of `VINYLS.BIN`, light materials and the part database of `GLOBALB.BUN`, lights and flares, markers, the nitrous and damage effects with GLOBALB's particle emitter library), NFS Underground, NFS Underground 2 and NFS Most Wanted props and scenery objects (geometry packs of `INGAMEB.BUN`, `InGameCommon.bun`, `InGameA.bun` and the stream files `STREAML1R*.BUN` / `STREAML4R*.BUN` / `STREAML2RA.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
+description: "Use when working on Black Box files (`resources/blackbox/`): NFS Underground, NFS Underground 2 and NFS Most Wanted cars (`GEOMETRY.BIN` parts by slot, the shared parts of `CARS/<group>/` and rims of `CARS/WHEELS/`, NFSMW's wheels of the attrib database `GLOBAL/attributes.bin`, the car skin with paints and vinyls of `VINYLS.BIN`, light materials and the part database of `GLOBALB.BUN`, lights and flares, markers, the nitrous and damage effects with GLOBALB's particle emitter library), NFS Underground, NFS Underground 2 and NFS Most Wanted props and scenery objects (geometry packs of `INGAMEB.BUN`, `InGameCommon.bun`, `InGameA.bun` and the stream files `STREAML1R*.BUN` / `STREAML4R*.BUN` / `STREAML2RA.BUN`, their effects, texture packs, scenery, streaming sections, the model editor), NFS Underground race paths and roads (`TRACKBnnnn.lzc`, `track_route.json`, ground heights), NFS Underground 2 `ROUTES*/Routes*.bin`, the NFS Most Wanted road network (CARP pack) and world (`TRACKS/L2RA.BUN` with its stream file: sections, visible lists, the world editor and its streamed export), and NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`: COMP `.LZC`, chunk bundles, VIF meshes, textures, tracks, cars and their VU1 shading, the bundles of models (INGAMEB props, drivers, FRONTB, dashboards), the car types table, jukebox music, physics and AI data)."
 ---
 
 # Black Box games: NFSU, NFSU2, NFSMW roads, NFS Hot Pursuit 2 PlayStation 2
@@ -354,11 +354,62 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   Positions are simulation axes (Y up): world / scenery axes are (z, -x, y) (checked against the ground under the
   nodes). `matches_chunk` wants this exact 12-tag table; L2RA.BUN writes back byte-exact. Other CARP packs (0x3b811,
   NIS bundles) stay raw.
-- `track_paths` of an NFSMW location (`nfsmw_track_paths`, `serializers/misc/nfsmw_road_network.py`): no route (chunk
-  centres as dots), every road as `roads`: segments chained through nodes with two segments, sampled every 10 m / 15
-  degrees of turn, heights from the nodes, rounded to 1 cm (`track_route.json` about 1.8 MB, 4772 roads). Races keep
-  no route: `GLOBAL/gameplay.bin` lists their checkpoints and `BARRIER_SPLINE_*` barriers, the game routes them over
-  the network.
+- The roads of the network (`nfsmw_track_paths`, `serializers/misc/nfsmw_road_network.py`; the world's
+  "world_roads.json", below): segments chained through nodes with two segments, sampled every 10 m / 15 degrees of
+  turn, heights from the nodes, rounded to 1 cm (about 1 MB, 4772 roads). Races keep no route: `GLOBAL/gameplay.bin`
+  lists their checkpoints and `BARRIER_SPLINE_*` barriers, the game routes them over the network.
+
+## NFS Most Wanted world (`TRACKS/L2RA.BUN` + `TRACKS/STREAML2RA.BUN`, the world editor)
+
+- The location bundle is `NfsmwLocationBundle` (loader: chunks 0x34110 and 0x3b800): the streaming sections table
+  (`NfsmwStreamingSections`, 720 sections, `center` a 2D point), the visible sections 0x80034150
+  (`NfsmwVisibleSections`, speed.exe VisibleSections_LoadInto 0x731e70: header 0x34151 with g_SectionNumberOffset 40,
+  515 boundary polygons 0x34152 `NfsmwSectionBoundary`, 435 visible lists 0x34153 `NfsmwVisibleSectionList`; 0x34155
+  named section sets raw; a drivable section n + 40 has boundary and list number n), the scenery overrides, groups,
+  hierarchies, the road network. The camera's drivable section is the one whose boundary holds it, else the nearest
+  boundary (0x72ca00); the game draws and loads its visible list (scenery numbers: a props scenery n lives in the
+  drivable section n + 40; X / Y / V entries are the shared geometry and texture sections) and every Z section.
+  NFSU2's 0x80034150 (offset 20, other record layouts) stays raw. L2RA.BUN writes back byte-exact.
+- The world (`serializers/misc/nfsmw_world.py`, `NfsmwWorld`, cached by `nfsmw_world`): the stream file read lazily
+  (the GUI's edits change the same data) and indexed once from its chunk headers (`nfsmw_stream_index`, mapped, 60 ms:
+  every mesh's pack chunk and chunk in the pack, header box, triangle count, density; 564 mesh ids are in two packs:
+  an object takes its own section's copy). The chunks are the 606 sections holding sceneries (435 drivable, Z0
+  always drawn); a chunk's node is its table centre at the middle height of its objects' boxes. Scenery levels of
+  detail (Scenery_CullInstance 0x729120, View_GetPixelSize 0x729060): size = K x (radius + 6) / max(d - R, R) from the
+  stored position, slot 0 at world detail 2 / 3 unless the mesh has 40 triangles or more, d >= 25 m and size /
+  max(density, 6) < 8.7, else slot 2; none below 18 pixels; slots 0 and 2 take slot 1's mesh when they have none;
+  SKYDOME and SKY_SPECULAR (mesh ids 0xBE43EDBB, 0x90F70174) get no model (0x7311f0); SKYDOME_XENON (world detail 3)
+  is drawn, 15 km from the centre (the viewer's far plane 50 km, the adapter's `cameraFar`). Every baked shadow mesh
+  SHD_* has flag 0x40000: none is drawn at world detail 3. Objects of meshes in world
+  coordinates (flag 0x200, 10911 of 77783) have position 0 and a radius reaching the origin.
+- Export (`NfsmwWorldSerializer`, `serializers/nfsmw_world.py`): "world_layout.json" (chunks: name, number, node,
+  drivable, objects, visible chunks, boundary; `always`), "section_<k>.json" per chunk (objects: id, name, mesh keys of
+  the 4 slots, matrix rows, position and LOD centre relative to the node, bounding box (the view test, View_TestBBox:
+  4730 objects reach beyond their LOD sphere), radius, flags; the meshes' triangles and
+  density), "meshes/<pack>_<index>.bin" + ".json" per mesh (little endian arrays: positions, game normals, texture
+  coordinates, RGBA colours as stored, then each part's triangles; the JSON their byte offsets and the parts "p<n>"
+  with the props' shading, `nfsu_part_shading`; an OBJ would drop the vertex alpha, which the world effect multiplies
+  the texel's by (IDI_WORLD_FX: oD0.w = the vertex colour's alpha, oC0.w = texel alpha x it): a mask of 0, 127 or 255
+  on most meshes, so the College district's alpha blended graffiti of vertex alpha 0 is drawn by no one, and an
+  unblended part's alpha only tests: `NfsuMeshController` writes it opaque and its inverse multiply blend (the oil
+  stains) keeps the destination alpha, three.js's canvas being composited with the alpha),
+  "textures/<name hash:08x>.png" (PNG compression level 1; the stream file's packs, then
+  `GLOBAL/InGameA.bun` and `GLOBALB.BUN`: `NFSMW_WORLD_TEXTURE_PACKS`), "world_objects.json" and "world_roads.json"
+  (once). The GUI's partial export writes a section's JSON when the map loads it (`serialize_chunks`, fingerprint: the
+  section's JSON, made for the requested sections only: `export_chunks` without pruning; a section's height from its
+  sceneries' cull tree roots) and a mesh when an object first draws it (`serialize_preview_asset` "meshes"); a mesh's pack and
+  the texture packs are parsed for it and unloaded again. A whole export writes everything (meshes 256 at a time).
+- Edits (`NfsmwWorldSpatialEditable`, `resources/blackbox/maps/nfsmw_world_spatial.py`): kinds `section` (every object
+  of its sceneries moved and turned about z around its node, the cull trees refitted, its table centre and boundary
+  moved: values of both files, the stream file's by `ResourcePath`) and `object` (a scenery instance: its pivot the
+  centre of its slot 0 mesh's header box placed by the instance; moved: position and box shifted, matrix kept; turned:
+  rows of the new axes with the old signed scales, stored as 2.13 fixed point first so the pivot lands where asked,
+  box of the mesh box's corners; an object of flag 0x200 gets a matrix; its scenery's cull tree refitted: the stored
+  node boxes are exactly the unions of their children). The handles carry the instance's id in the stream file
+  (`resource_id`) and `details` (definition, meshes, flags). Collision (0x3b801), camera ground (0x34159), sound
+  triggers, emitters, smackables and the preculler grids stay as they are.
+- GUI: the track viewer with `NFSMW_WORLD_ADAPTER` (skill `track-viewer-and-3d-export`), drawn by
+  `NfsmwWorldMapEntity` (nfs-three-lib).
 
 ## NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`, SLUS-20362, doc `resources/NFS6_PS2.md`)
 

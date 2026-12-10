@@ -10,11 +10,14 @@ import {
 } from '@gg-web-engine/core';
 import { BehaviorSubject, distinctUntilChanged, Observable, Subject, takeUntil } from 'rxjs';
 import {
+  Camera,
   DoubleSide,
+  Intersection,
   Material,
   Mesh,
   MeshBasicMaterial,
   Object3D,
+  Quaternion,
   RepeatWrapping,
   SphereGeometry,
   Texture,
@@ -24,6 +27,7 @@ import { ThreeDisplayObjectComponent, ThreeGgWorld, ThreeTypeDoc } from '@gg-web
 import { setupNfs1Texture } from './nfs1-model-utils';
 import { TextureAnimation, TextureAnimationFrames } from './texture-animation';
 import { meshTextureName, TrackProp, TrackPropsAssets, TrackPropsController } from './track-props-controller';
+import type { TrackChunkFiles } from './obj-track-chunk-source';
 
 // The entities of a track: three.js objects in a gg-web-engine world
 export type TrackEntity = Entity3d<ThreeTypeDoc>;
@@ -124,16 +128,33 @@ export interface TrackMapEntityOptions {
   raceDirection$?: BehaviorSubject<string>;
   // props reported unknown (a file of them missing) are hidden while it is true
   hideUnknown$?: Observable<boolean>;
+  // graph hops past `loadDepth` a chunk stays loaded (default 2)
+  inertia?: number;
+  // the files of a chunk written when the map asks for them (TailsLab's partial export), and other files of the export
+  // written on request (`asset`: what, `options`: which): for an entity reading other files than OBJ chunks
+  chunkFiles?: (node: MapGraphNodeType) => Promise<TrackChunkFiles>;
+  exportAssets?: (asset: string, options: { [key: string]: any }) => Promise<string[]>;
 }
 
-// A loaded chunk, made before it is added to the map (a reload makes the new one before the old one goes)
-interface BuiltChunk {
+// A loaded chunk, made before it is added to the map (a reload makes the new one before the old one goes); `extra`:
+// what a game's entity read of it besides
+export interface BuiltChunk {
   entities: TrackEntity[];
   terrain: Object3D;
   lodMeshes: Mesh[];
   props: TrackProp[];
   dummies: GgDummy[];
   version: string;
+  extra?: unknown;
+}
+
+// A spatial edit handle the viewer moves (TailsLab's track editor): its `match` names what draws it; its position and
+// rotation (viewer coordinates, a quaternion [x, y, z, w]) when the drag began
+export interface TrackHandleRef {
+  id: string;
+  match?: { [key: string]: any };
+  position: number[];
+  rotation?: number[] | null;
 }
 
 // A dummy of a loaded chunk (`TrackMapEntity.loadedDummies`): its chunk, the dummy, its position in the world
@@ -183,7 +204,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     mapGraph: MapGraph,
     public readonly track: TrackMapEntityOptions,
   ) {
-    super(mapGraph, { loadDepth: track.loadDepth ?? 40, inertia: 2 });
+    super(mapGraph, { loadDepth: track.loadDepth ?? 40, inertia: track.inertia ?? 2 });
     this.lod$ = track.lod$ ?? new BehaviorSubject(0);
     this.lodLevels$ = track.lodLevels$ ?? new BehaviorSubject<number[]>([]);
   }
@@ -385,7 +406,23 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     return found;
   }
 
-  private async buildChunk(node: MapGraphNodeType): Promise<BuiltChunk> {
+  // The camera drawing the map and the height of its view in pixels, every frame: an entity choosing what it draws by
+  // it (the levels of detail of NFSMW's objects) reads them
+  updateView(camera: Camera, viewportHeight: number) {}
+
+  // The handle of an edit kind drawn where a ray hit the map (`hit` of a raycast of `terrainObjects`), null for none:
+  // the objects an entity draws itself are picked by it
+  handleAt(hit: Intersection, kind: string): string | null {
+    return null;
+  }
+
+  // A drag of a handle drawn by the entity itself: a function placing what draws it at the handle's position and
+  // rotation (viewer coordinates) until its chunk is loaded again, null for one the entity does not draw
+  previewMove(handle: TrackHandleRef): ((position: Point3, rotation: Quaternion | null) => void) | null {
+    return null;
+  }
+
+  protected async buildChunk(node: MapGraphNodeType): Promise<BuiltChunk> {
     const chunk = await this.track.source.loadChunk(node);
     const object = chunk.object;
     object.position.set(node.position.x, node.position.y, node.position.z);
@@ -412,7 +449,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     };
   }
 
-  private addChunk(node: MapGraphNodeType, built: BuiltChunk) {
+  protected addChunk(node: MapGraphNodeType, built: BuiltChunk) {
     const levels = new Set(this.lodLevels$.value);
     for (const mesh of built.lodMeshes) {
       levels.add(meshLod(mesh)!);

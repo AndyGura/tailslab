@@ -1,0 +1,47 @@
+@if (chunk; as c) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Section {{ c.name }}</span>
+    </summary>
+    <div class="properties">
+      <div class="row">
+        <span class="key">Kind</span>
+        <span class="text">{{ kind }}, number {{ c.number }}</span>
+      </div>
+      <div class="row">
+        <span class="key" matTooltip="Placed objects (scenery instances) of its sceneries">Objects</span>
+        <span class="text">{{ c.objects }}</span>
+      </div>
+      <div class="row">
+        <span
+          class="key"
+          matTooltip="The chunk's place: its centre in the streaming sections table at the middle height of its objects"
+          >Node</span
+        >
+        <span class="text">{{ position }}</span>
+      </div>
+      @if (c.boundary) {
+        <div class="row">
+          <span class="key" matTooltip="The polygon of the ground the camera is in this section in">Boundary</span>
+          <span class="text">{{ c.boundary.length }} points</span>
+        </div>
+      }
+      @if (c.drivable) {
+        <div class="row">
+          <span
+            class="key"
+            matTooltip="The sections drawn while the camera is in this one (its visible list, besides the Z sections)"
+            >Visible</span
+          >
+          <span class="text wrap">{{ visibleNames.join(', ') || 'none' }}</span>
+        </div>
+      }
+    </div>
+    @if (sectionResource) {
+      <app-compact-fields
+        [resource]="sectionResource"
+        [fieldNames]="sectionFields"
+        [disabled]="disabled"></app-compact-fields>
+    }
+  </details>
+}

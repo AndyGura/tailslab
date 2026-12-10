@@ -6,7 +6,7 @@ declares in its `schema` under `spatial_edit` the kinds of things which can be m
 gizmo. A model made of vertices and polygons implements `MeshSpatialEditable` instead, which declares the kinds
 `vertex` and `polygon` from a few methods describing the mesh, and a model with dummies (the points a game draws its
 lights at) `DummySpatialEditable`, the kind `dummy`. A kind may be another resource's of the same file
-(`SpatialEditable.spatial_edit_resource`).
+(`SpatialEditable.spatial_edit_resource`), and a move may change another resource too (`ResourcePath`).
 
 Positions and rotations are in the coordinates of the files the block's serializer writes for the viewer (the
 "export space": the OBJ chunks and their dummies), so the GUI needs no knowledge of the game's axes or units. A move
@@ -67,11 +67,24 @@ SpatialEditKind = Dict[str, Any]
 #                                     # ({'u', 'v'}), whether other polygons' corners use it (`mesh_polygon_uvs`)
 #     'properties': {...},            # (optional) values of a polygon without data of its own, for the format's
 #                                     # polygon properties (`mesh_polygon_properties`)
+#     'resource_id': '...',           # (optional) its data in another resource than the block (an NFSMW world's
+#                                     # object: a scenery instance of the stream file)
+#     'details': {...},               # (optional) what the GUI shows about it besides its data
 # }
 SpatialHandle = Dict[str, Any]
 
 # A vector, export space
 Vector = List[float]
+
+
+@dataclass(frozen=True)
+class ResourcePath:
+    """The key of a new value of another resource than the block's (`spatial_move`): a move changing two files at once
+    (an NFSMW world's section: its objects in the stream file, its centre in the location bundle). `path` is relative
+    to the data of `resource_id`; its change is undone and saved with the others"""
+
+    resource_id: str
+    path: str
 
 
 @dataclass(frozen=True)
@@ -99,8 +112,8 @@ class SpatialEditable:
         self, read_data, kind: str, handle_id: str, position: List[float], rotation: Optional[List[float]]
     ) -> Dict[str, Any]:
         """New values of the data for the handle moved to `position` / `rotation` (export space), keyed by their path
-        relative to the block ('props/12/position'). Must not change `read_data`: the caller applies them as one
-        undoable change"""
+        relative to the block ('props/12/position'), or by a `ResourcePath` of another resource. Must not change
+        `read_data`: the caller applies them as one undoable change"""
         raise NotImplementedError
 
     def spatial_edit_resource(self, resource_id: str, kind: str) -> str:
@@ -703,14 +716,17 @@ class _ValueChanges:
         self.timestamp = int(time.time() * 1000)
         self.changes: Dict[Any, Dict[str, Any]] = {}
 
-    def apply(self, new_values: Dict[str, Any]):
+    def apply(self, new_values: Dict[Union[str, ResourcePath], Any]):
         import copy
 
         for path, new_value in new_values.items():
+            resource_id, data = self.resource_id, self.read_data
+            if isinstance(path, ResourcePath):
+                resource_id, data, path = path.resource_id, self._resource_data(path.resource_id), path.path
             parent_path, _, key = path.rpartition('/')
-            parent = data_at_path(self.read_data, parent_path) if parent_path else self.read_data
+            parent = data_at_path(data, parent_path) if parent_path else data
             index = int(key) if isinstance(parent, list) else key
-            change_id = join_id(self.resource_id, *path.split('/'))
+            change_id = join_id(resource_id, *path.split('/'))
             if _is_bytes_value(new_value):
                 self._apply_bytes(parent, index, change_id, _as_list(new_value))
                 continue
@@ -726,6 +742,12 @@ class _ValueChanges:
                 }
             self.changes[change_id]['newValue'] = copy.deepcopy(new_value)
             parent[index] = new_value
+
+    def _resource_data(self, resource_id: str):
+        from library import require_resource
+
+        (_, _, data), _ = require_resource(resource_id)
+        return data
 
     def _apply_bytes(self, parent, index, change_id: str, patches: List[BytesAt]):
         if not isinstance(parent[index], bytearray):
