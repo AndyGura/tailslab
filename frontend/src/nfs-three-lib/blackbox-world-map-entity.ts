@@ -169,8 +169,8 @@ export class BlackBoxWorldSource {
     return { section: await response.json(), version };
   }
 
-  // The meshes of `keys` (null: one that cannot be loaded)
-  async loadMeshes(keys: string[]): Promise<{ [key: string]: BlackBoxWorldMesh | null }> {
+  // The meshes of `keys` (null: one that cannot be loaded); `query` added to their files' URLs (written again)
+  async loadMeshes(keys: string[], query: string = ''): Promise<{ [key: string]: BlackBoxWorldMesh | null }> {
     if (this.options.exportAssets) {
       await this.options.exportAssets('meshes', { keys });
     }
@@ -184,8 +184,8 @@ export class BlackBoxWorldSource {
             return r;
           };
           const [buffer, info] = await Promise.all([
-            fetch(`${this.baseUrl}meshes/${key}.bin`).then(r => ok(r).arrayBuffer()),
-            fetch(`${this.baseUrl}meshes/${key}.json`).then(r => ok(r).json()),
+            fetch(`${this.baseUrl}meshes/${key}.bin${query}`).then(r => ok(r).arrayBuffer()),
+            fetch(`${this.baseUrl}meshes/${key}.json${query}`).then(r => ok(r).json()),
           ]);
           return [key, { parts: blackBoxMeshGeometries(info, buffer), info }] as const;
         } catch (err) {
@@ -622,6 +622,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   // the meshes that could not be loaded and how often: asked for again once more (an export error of their batch)
   private readonly failures = new Map<string, number>();
   private requestTimer: any = null;
+  // the meshes edited in their file's tab while being loaded: asked for again once loaded (`reloadMeshes`), and how
+  // often meshes were loaded again (a query of their files' URLs)
+  private readonly staleMeshes = new Set<string>();
+  private meshReloads = 0;
   // the textures by name: a part's colours ("map:<name>", sRGB) and its normal and specular maps (raw data)
   private readonly textures = new Map<string, Texture>();
   private readonly loader = new TextureLoader();
@@ -640,8 +644,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     sunDirection?: [number, number, number],
   ) {
     super(mapGraph, { ...options, loadDepth: 1, inertia: 0 });
-    if (options.textureQuery) {
-      this.loader.manager = textureQueryManager(options.textureQuery);
+    if (options.assetQuery) {
+      this.loader.manager = textureQueryManager(options.assetQuery);
     }
     this.source = new BlackBoxWorldSource(options.exportPath || '', options);
     this.sunDirection = sunDirection;
@@ -860,8 +864,11 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     const keys = [...this.requested];
     this.requested.clear();
     let loaded: { [key: string]: BlackBoxWorldMesh | null } = {};
+    const query = [this.track.assetQuery?.slice(1), this.meshReloads ? `m=${this.meshReloads}` : '']
+      .filter(x => x)
+      .join('&');
     try {
-      loaded = await this.source.loadMeshes(keys);
+      loaded = await this.source.loadMeshes(keys, query ? `?${query}` : '');
     } catch (err) {
       console.error('Could not load the meshes', err);
     }
@@ -870,6 +877,11 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     }
     for (const key of keys) {
       const mesh = loaded[key];
+      if (this.staleMeshes.delete(key)) {
+        // edited meanwhile: the next frame drawing it asks for it again
+        this.meshes.delete(key);
+        continue;
+      }
       if (mesh) {
         this.meshes.set(key, this.readyMesh(mesh));
         continue;
@@ -884,6 +896,50 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       }
     }
     this.dirty = true;
+  }
+
+  /**
+   * The meshes of `keys` drawn again from their files, written again (edited in their file's tab, TailsLab's "Edit
+   * model"): a loaded one dropped, the next frame drawing it asks for it again; one being loaded asked for again once
+   * loaded. True when every key is a mesh of the loaded sections' objects (false: nothing done)
+   */
+  reloadMeshes(keys: string[]): boolean {
+    const known = new Set<string>();
+    for (const { section } of this.sections.values()) {
+      Object.keys(section.meshes).forEach(key => known.add(key));
+    }
+    if (!keys.length || keys.some(key => !known.has(key))) {
+      return false;
+    }
+    this.meshReloads++;
+    for (const key of keys) {
+      const entry = this.meshes.get(key);
+      this.failures.delete(key);
+      if (!entry) {
+        continue;
+      }
+      if (entry.state === 'loading') {
+        this.staleMeshes.add(key);
+        continue;
+      }
+      this.disposeMesh(entry);
+      this.meshes.delete(key);
+    }
+    this.dirty = true;
+    return true;
+  }
+
+  private disposeMesh(entry: WorldMeshEntry) {
+    entry.controller?.dispose();
+    for (const part of entry.parts) {
+      part.batches.forEach(b => {
+        if (b) {
+          this.group.remove(b);
+          b.dispose();
+        }
+      });
+      part.geometry.dispose();
+    }
   }
 
   // `colors`: a part's colours (decoded from sRGB), else a normal or specular map (its values as stored)
@@ -1028,11 +1084,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     super.dispose();
     clearTimeout(this.requestTimer);
     for (const entry of this.meshes.values()) {
-      entry.controller?.dispose();
-      for (const part of entry.parts) {
-        part.batches.forEach(b => b?.dispose());
-        part.geometry.dispose();
-      }
+      this.disposeMesh(entry);
     }
     this.textures.forEach(t => t.dispose());
   }

@@ -10,7 +10,7 @@ import {
   MeshNormalRequest,
   SpatialActionResult,
   SpatialMoveResult,
-  TextureRef,
+  AssetRef,
   TrackSlot,
 } from '../../components/editor/common/spatial-edit/spatial-edit.types';
 import {
@@ -145,8 +145,12 @@ export abstract class BaseApiDelegateService {
   }
 
   // an edit of a kind's handles other than a move (a route's point added, deleted...), one change
-  public async spatialTextures(id: string, kind: string, handleIds: string[]): Promise<TextureRef[]> {
+  public async spatialTextures(id: string, kind: string, handleIds: string[]): Promise<AssetRef[]> {
     return (await this.getImpl()).spatialTextures(id, kind, handleIds);
+  }
+
+  public async spatialModels(id: string, kind: string, handleIds: string[]): Promise<AssetRef[]> {
+    return (await this.getImpl()).spatialModels(id, kind, handleIds);
   }
 
   public async spatialAction(
@@ -187,9 +191,10 @@ export abstract class BaseApiDelegateService {
     return (await this.getImpl()).serializeChunks(id, chunks, refresh);
   }
 
-  // The resources whose changes change the textures a track's export draws (a Black Box world's texture packs)
-  public async textureSources(id: string): Promise<string[]> {
-    return (await this.getImpl()).textureSources(id);
+  // The resources whose changes change the textures or models a track's export draws (a Black Box world's texture and
+  // geometry packs)
+  public async assetSources(id: string): Promise<string[]> {
+    return (await this.getImpl()).assetSources(id);
   }
 
   // palette indices the images using the palette hold

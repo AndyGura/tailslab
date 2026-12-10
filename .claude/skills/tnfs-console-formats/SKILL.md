@@ -100,8 +100,9 @@ Related skills: `tnfs-pc-formats` (the PC files these ports derive from: ORIP, P
   writes them (the chunked GUI export into its `textures/` folder once per state of the files read,
   `textures_state.json`, the sky into `sky/<PSH name>/spherical.png`; the whole export into `textures/` next to the
   TRI's files, the MTL pointing there). "Edit texture": `texture_refs` (the image of the PSH it came from, a model's
-  in its `_PSH.FAM` item); `texture_sources` (the PSH files, the POR and PSH FAM files) make the viewer draw the
-  textures again when one changes in its tab.
+  in its `_PSH.FAM` item); "Edit model": the ORIX of `Z<track>_POR.FAM` (`_prop_model`, `PROP_MODELS_FILE`);
+  `asset_sources` (the PSH files, the POR and PSH FAM files) make the viewer draw the textures and prop models again
+  when one changes in its tab.
 - GUI: `TNFS_PSX_TRACK_ADAPTER` (`track-map-adapters.ts`): the PC TRI's editor (`TNFS_TRACK_ADAPTER`: area, edit
   modes, `TnfsTrackMapEntity`) with `bundledTextures` instead of the FAM's texture archive; the time of day and the
   rally textures are picked in the linked files panel.

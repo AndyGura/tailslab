@@ -28,7 +28,7 @@ import {
   Qtrn,
   Renderer3dEntity,
 } from '@gg-web-engine/core';
-import { BehaviorSubject, debounceTime, distinctUntilChanged, filter, skip, Subject, takeUntil } from 'rxjs';
+import { BehaviorSubject, debounceTime, distinctUntilChanged, filter, skip, Subject, takeUntil, tap } from 'rxjs';
 import {
   AmbientLight,
   BufferGeometry,
@@ -92,7 +92,7 @@ import {
   SpatialEditKind,
   SpatialHandle,
   spatialEditKinds,
-  TextureRef,
+  AssetRef,
 } from '../../common/spatial-edit/spatial-edit.types';
 import { SelectionOrbit } from '../../common/spatial-edit/selection-orbit';
 import { iconPoints, setPointPositions } from '../../common/spatial-edit/spatial-icons';
@@ -108,7 +108,7 @@ import {
 } from '../../common/model-editor/editor-3d-shell/editor-3d-shell.component';
 import { SpatialEditToolbarComponent } from '../../common/spatial-edit/spatial-edit-toolbar/spatial-edit-toolbar.component';
 import { SpatialSelectionPanelComponent } from '../../common/spatial-edit/spatial-selection-panel/spatial-selection-panel.component';
-import { TextureLinksComponent } from '../../common/texture-links/texture-links.component';
+import { AssetLinksComponent } from '../../common/asset-links/asset-links.component';
 import { isFileId, isSameFile, pathToId } from '../../../../utils/join-id';
 import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
@@ -259,7 +259,7 @@ function chunkFilesOf(chunk: { fingerprint: string; files: string[] } | undefine
     ViewModeToolbarComponent,
     SpatialEditToolbarComponent,
     SpatialSelectionPanelComponent,
-    TextureLinksComponent,
+    AssetLinksComponent,
     MinimapComponent,
     CompoundBlockUiComponent,
     CompactFieldsComponent,
@@ -401,17 +401,20 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   private handleSyncTimer: any = null;
   private handleSync: Promise<void> = Promise.resolve();
   private chunkRefresh: Promise<void> = Promise.resolve();
-  // the resources of the textures shown for editing from the selection ("Edit texture", `TextureRef.watch_id`): a change
-  // of one of them (in its file's tab) draws the track's textures again
+  // the resources of the textures and models shown for editing from the selection ("Edit texture" / "Edit model",
+  // `AssetRef.watch_id`): a change of one of them (in its file's tab) draws the track's textures and models again
   private readonly watchedTextures = new Set<string>();
-  // the resources holding the textures the track's export draws (`texture_sources`: a Black Box world's texture packs,
-  // a PlayStation TNFS track's files):
-  // a change of one of them, in any tab, draws the track's textures again too
-  private textureSources: string[] = [];
-  private texturesRefresh: Promise<void> = Promise.resolve();
-  // textures written again since the track was opened: their URLs get a query, the browser keeps the images it loaded
-  // by URL
-  private texturesVersion = 0;
+  private readonly watchedModels = new Set<string>();
+  // the resources holding the textures and models the track's export draws (`asset_sources`: a Black Box world's
+  // texture and geometry packs, a PlayStation TNFS track's files): a change of one of them, in any tab, draws them
+  // again too
+  private assetSources: string[] = [];
+  // the resources changed since the assets were drawn again
+  private readonly changedAssets = new Set<string>();
+  private assetsRefresh: Promise<void> = Promise.resolve();
+  // textures and models written again since the track was opened: their URLs get a query, the browser keeps what it
+  // loaded by URL
+  private assetsVersion = 0;
   // by handle id
   private readonly spatialPreview = new Map<string, SpatialPreview>();
   private pointerOver = false;
@@ -568,15 +571,17 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       .subscribe(() => {
         this.chunkRefresh = this.chunkRefresh.then(() => this.refreshChangedChunks()).catch(err => console.error(err));
       });
-    // a texture changed in another file's tab: the texture archive's, or one shown for editing from the selection
+    // a texture or model changed in another file's tab: the texture archive's, one of the export's sources, or one
+    // shown for editing from the selection
     this.changes.change$
       .pipe(
         takeUntil(this.destroyed$),
-        filter(id => this.changesTextures(id)),
+        filter(id => this.changesAssets(id)),
+        tap(id => this.changedAssets.add(id)),
         debounceTime(300),
       )
       .subscribe(() => {
-        this.texturesRefresh = this.texturesRefresh.then(() => this.refreshTextures()).catch(err => console.error(err));
+        this.assetsRefresh = this.assetsRefresh.then(() => this.refreshAssets()).catch(err => console.error(err));
       });
     this.changes.change$
       .pipe(
@@ -738,19 +743,35 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   // The sky of a track whose serializer writes `spherical.png` next to the chunks
-  private get textureQuery(): string {
-    return this.texturesVersion ? `?t=${this.texturesVersion}` : '';
+  private get assetQuery(): string {
+    return this.assetsVersion ? `?t=${this.assetsVersion}` : '';
   }
 
-  // a texture of the selection shown for editing in its file's tab
-  onTextureRevealed(texture: TextureRef) {
-    if (texture.watch_id) {
-      this.watchedTextures.add(texture.watch_id);
+  // a texture or model of the selection shown for editing in its file's tab
+  onAssetRevealed(asset: AssetRef, kind: 'texture' | 'model') {
+    if (asset.watch_id) {
+      (kind === 'model' ? this.watchedModels : this.watchedTextures).add(asset.watch_id);
     }
   }
 
-  // whether the change of the resource `id` changes textures the track draws
-  private changesTextures(id: string): boolean {
+  // the resource of `watched` whose change the change of the resource `id` is, null for none
+  private static watchOf(id: string, watched: Iterable<string>): string | null {
+    for (const w of watched) {
+      if (
+        id === w ||
+        id.startsWith(w + '/') ||
+        w.startsWith(id + '/') ||
+        // a whole file (the PSH of a PlayStation TNFS track)
+        (isFileId(w) && isSameFile(id, w))
+      ) {
+        return w;
+      }
+    }
+    return null;
+  }
+
+  // whether the change of the resource `id` changes textures or models the track draws
+  private changesAssets(id: string): boolean {
     if (!this.resourceId || !this.adapter) {
       return false;
     }
@@ -758,29 +779,31 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     if (archive && isSameFile(id, pathToId(archive))) {
       return true;
     }
-    for (const watched of [...this.watchedTextures, ...this.textureSources]) {
-      if (
-        id === watched ||
-        id.startsWith(watched + '/') ||
-        watched.startsWith(id + '/') ||
-        // a whole file (the PSH of a PlayStation TNFS track)
-        (isFileId(watched) && isSameFile(id, watched))
-      ) {
-        return true;
-      }
-    }
-    return false;
+    const watch = TrackMapBlockUiComponent.watchOf;
+    return !!(watch(id, this.watchedTextures) || watch(id, this.watchedModels) || watch(id, this.assetSources));
   }
 
-  // the textures written again from the data in memory (their files' tabs) and the track drawn again with them: the
-  // texture archive exported again, or the chunk export written again (its textures are written once per export)
-  private async refreshTextures() {
+  // the textures and models written again from the data in memory (their files' tabs) and the track drawn again with
+  // them: models of the selection the map draws again itself (`TrackMapAdapter.reloadModels`), else the texture
+  // archive exported again, or the chunk export written again (its textures and models are written once per export)
+  private async refreshAssets() {
     const adapter = this.adapter;
+    const changed = [...this.changedAssets];
+    this.changedAssets.clear();
     if (!adapter || !this.resourceId) {
       return;
     }
+    const models = changed.map(id => TrackMapBlockUiComponent.watchOf(id, this.watchedModels));
+    if (
+      adapter.reloadModels &&
+      this.map &&
+      models.every(x => x !== null) &&
+      adapter.reloadModels(this.map, [...new Set(models as string[])])
+    ) {
+      return;
+    }
     this.previewLoading$.next(true);
-    this.texturesVersion++;
+    this.assetsVersion++;
     try {
       if (adapter.textureArchive) {
         await this.loadTextureArchive(this.textureArchivePath$.value);
@@ -807,8 +830,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       return;
     }
     try {
-      // drawn again after its texture changed in another tab (`textureQuery`)
-      const tex = await new TextureLoader().loadAsync(skyPath + this.textureQuery);
+      // drawn again after its texture changed in another tab (`assetQuery`)
+      const tex = await new TextureLoader().loadAsync(skyPath + this.assetQuery);
       tex.colorSpace = 'srgb';
       tex.mapping = CubeReflectionMapping;
       this.setSkyTexture(tex);
@@ -856,7 +879,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   private async loadTerrainChunks(blockId?: string) {
-    this.textureSources = blockId && this.adapter?.bundledTextures ? await this.loadTextureSources(blockId) : [];
+    this.assetSources = blockId && this.adapter?.bundledTextures ? await this.loadAssetSources(blockId) : [];
     if (blockId && this.adapter?.chunkExport) {
       // chunk files are written when the map loads them, the whole track's files (a layout) now
       const result = await this.mainService.api.serializeChunks(blockId, []);
@@ -915,11 +938,11 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
   }
 
-  private async loadTextureSources(blockId: string): Promise<string[]> {
+  private async loadAssetSources(blockId: string): Promise<string[]> {
     try {
-      return await this.mainService.api.textureSources(blockId);
+      return await this.mainService.api.assetSources(blockId);
     } catch (err) {
-      console.warn('Could not get the texture sources', err);
+      console.warn('Could not get the asset sources', err);
       return [];
     }
   }
@@ -1408,10 +1431,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       source: new ObjTrackChunkSource(
         adapter.chunkExport ? node => this.requestChunkFiles(node) : null,
         this.serializedFiles,
-        this.textureQuery,
+        this.assetQuery,
       ),
       texturesPath: this.terrainTexturesPath,
-      textureQuery: this.textureQuery,
+      assetQuery: this.assetQuery,
       // textures the track serializer adds to the archive's (the NFS2 road lines' lin<n>) are next to the chunks
       extraTexturesPath: `${this.terrainChunksObjLocation}textures`,
       exportPath: this.terrainChunksObjLocation,

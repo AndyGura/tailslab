@@ -511,6 +511,10 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   skill `track-viewer-and-3d-export`; the camera starts on a street at the city's centre, `blackBoxHomeView`; NFSU's
   overlays the race's roads and route), drawn by `BlackBoxWorldMapEntity` (nfs-three-lib; the game's `BlackBoxWorldRules`:
   `NFSU_WORLD_RULES`, `NFSU2_WORLD_RULES`, `NFSMW_WORLD_RULES`).
+- "Edit model" of a world's object (`BlackBoxWorldSpatialEditable.spatial_models`): its definition's meshes (every slot),
+  each the mesh chunk of the stream file's geometry pack (`<stream>__chunks/<pack>/data/chunks/<index>/data`), opened in
+  the stream file's tab in `NfsuSolidBlockUiComponent`. An edit there redraws only that mesh in the world
+  (`blackBoxMeshKey`, `BlackBoxWorldMapEntity.reloadMeshes`: the export writes a loaded mesh again when asked for).
 - "Edit texture" of a world's object (`BlackBoxWorldSpatialEditable.spatial_textures`): the textures of its definition's
   meshes (every slot, NFSMW's normal and specular maps too) by name hash, in the stream file's packs, then the world
   serializer's `texture_packs` (`serializers/blackbox_textures.py`); the GUI opens the file and selects the texture in

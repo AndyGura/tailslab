@@ -254,6 +254,28 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
         packs = [linked.path(resource_id) for linked in get_serializer(self, read_data).texture_packs]
         return blackbox_texture_refs(hashes, [world.stream_id, *(path_to_name(p) for p in packs if p)])
 
+    def spatial_models(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        """An object's meshes (every slot of its definition), each a mesh of the stream file's geometry packs: its
+        chunk, which the stream file's editor opens in the model editor"""
+        if kind != 'object':
+            return super().spatial_models(read_data, kind, handle_ids, resource_id)
+        from library.texture_refs import ModelRef, unique_textures
+        from library.utils.id import join_id
+
+        world = self._world(read_data)
+        refs = []
+        for handle_id in handle_ids:
+            top, i = (int(x) for x in handle_id.split('/'))
+            chunk = world.chunk_of_scenery[top]
+            infos, instances, _, _ = world.scenery_parts(top)
+            instance = instances[i]
+            info = infos[instance['info_index']] if instance['info_index'] < len(infos) else None
+            for entry in world.object_meshes(info, chunk):
+                if entry is not None:
+                    mesh_id = join_id(world.stream_id, f'chunks/{entry.pack}/data/chunks/{entry.index}/data')
+                    refs.append(ModelRef(entry.name, mesh_id))
+        return unique_textures(refs)
+
     def _section_handle(self, world, chunk: int) -> SpatialHandle:
         c = world.chunks[chunk]
         return {

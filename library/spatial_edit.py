@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple, Un
 from library.utils.id import join_id
 
 if TYPE_CHECKING:
-    from library.texture_refs import TextureRef
+    from library.texture_refs import ModelRef, TextureRef
 
 # A spatial edit kind, as declared in a block's schema `spatial_edit` list:
 # {
@@ -140,6 +140,12 @@ class SpatialEditable:
         """The textures the handles `handle_ids` of `kind` draw (library/texture_refs.py: a prop's, the polygons' at a
         terrain vertex), each found in the file holding it, in order without repeats; `resource_id` is the block's.
         None of a kind drawing no texture"""
+        return []
+
+    def spatial_models(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List['ModelRef']:
+        """The models the handles `handle_ids` of `kind` draw (library/texture_refs.py: a track prop's model), each found
+        in the file holding it where an editor opens it (an archive item, a chunk), in order without repeats;
+        `resource_id` is the block's. None of a kind drawing no model of its own"""
         return []
 
 

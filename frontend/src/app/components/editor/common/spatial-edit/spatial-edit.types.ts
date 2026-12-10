@@ -102,10 +102,10 @@ export interface SpatialActionResult {
   ids?: string[];
 }
 
-// A texture a selected thing draws (`spatialTextures`, library/texture_refs.py): its resource in the file holding it,
-// which "Edit texture" opens in its tab and selects (`MainService.revealResource`); `missing`: why it is not found;
-// `watch_id`: the resource whose changes change the texture as drawn (a Black Box texture's pack)
-export interface TextureRef {
+// A texture or model a selected thing draws (`spatialTextures`, `spatialModels`, library/texture_refs.py): its resource
+// in the file holding it, which "Edit texture" / "Edit model" opens in its tab and selects (`MainService.revealResource`);
+// `missing`: why it is not found; `watch_id`: the resource whose changes change it as drawn (a Black Box texture's pack)
+export interface AssetRef {
   name: string;
   resource_id: string | null;
   missing: string | null;

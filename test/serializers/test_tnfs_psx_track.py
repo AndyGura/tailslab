@@ -152,6 +152,36 @@ class TestTnfsPsxTrack(unittest.TestCase):
         )
         self.assertTrue(all(x.resource_id or x.missing for x in terrain))
 
+    def test_edit_model_finds_the_models_of_the_props(self):
+        from api.endpoints.resource_api import ResourceAPI
+
+        _, block, data = require_file(self.tri_path)
+        kinds = {}
+        for k, prop in enumerate(data['props']):
+            descr = data['prop_descr'][prop['prop_descr_idx']]
+            kinds.setdefault((descr['type'], descr['data']['data']['resource_id']), k)
+        model = block.spatial_models(data, 'prop', [str(kinds[('model', 0)]), str(kinds[('model', 0)])], self.id)
+        por_fam = path_to_name(os.path.join(self.folder, 'ZAL1_POR.FAM'))
+        self.assertEqual(1, len(model))
+        self.assertEqual(join_id(por_fam, 'children/0/item/data'), model[0].resource_id)
+        self.assertTrue(model[0].name.endswith('(Model 0)'))
+        # a bitmap draws no model; one of an index past the models: why it is not found
+        self.assertEqual([], block.spatial_models(data, 'prop', [str(kinds[('bitmap', 20)])], self.id))
+        far = next((k for (t, r), k in kinds.items() if t == 'model' and r > 1), None)
+        if far is not None:
+            missing = block.spatial_models(data, 'prop', [str(far)], self.id)
+            self.assertIsNone(missing[0].resource_id)
+            self.assertIn('Z<track>_POR.FAM has no model', missing[0].missing)
+        self.assertEqual([], block.spatial_models(data, 'terrain_vertex', ['0/0/0'], self.id))
+        # through the endpoint
+        api = ResourceAPI.__new__(ResourceAPI)
+        self.assertEqual(
+            [m.as_dict() for m in model], ResourceAPI.spatial_models(api, self.id, 'prop', [kinds[('model', 0)]])
+        )
+        # the viewer draws the models again when their file changes in its tab
+        sources = get_serializer(block, data).asset_sources(data, block, self.id)
+        self.assertIn(por_fam, sources)
+
 
 if __name__ == '__main__':
     unittest.main()

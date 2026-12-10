@@ -45,8 +45,8 @@ export class ObjTrackChunkSource implements TrackChunkSource {
   constructor(
     private readonly files: ((node: MapGraphNodeType) => Promise<TrackChunkFiles>) | null,
     private readonly exportedFiles: string[] = [],
-    // added to the URLs of the models' textures (`TrackMapEntityOptions.textureQuery`)
-    private readonly textureQuery: string = '',
+    // added to the URLs of the models' files and textures (`TrackMapEntityOptions.assetQuery`)
+    private readonly assetQuery: string = '',
   ) {}
 
   private async chunkFiles(node: MapGraphNodeType): Promise<TrackChunkFiles> {
@@ -85,15 +85,15 @@ export class ObjTrackChunkSource implements TrackChunkSource {
           if (withMaterials) {
             try {
               const materials = await new MTLLoader(
-                this.textureQuery ? textureQueryManager(this.textureQuery) : undefined,
-              ).loadAsync(`${dir}/material.mtl`);
+                this.assetQuery ? textureQueryManager(this.assetQuery) : undefined,
+              ).loadAsync(`${dir}/material.mtl${this.assetQuery}`);
               materials.preload();
               loader.setMaterials(materials);
             } catch (err) {
               // a model without materials
             }
           }
-          return loader.loadAsync(`${dir}/geometry.obj`);
+          return loader.loadAsync(`${dir}/geometry.obj${this.assetQuery}`);
         })().catch(err => {
           console.warn(`Could not load model ${dir}`, err);
           return null;

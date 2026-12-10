@@ -211,6 +211,9 @@ export interface TrackMapAdapter {
   // The game's track entity (nfs-three-lib, shared with nfs-web: what the game draws, its props from the chunks'
   // dummies); the viewer gives it the OBJ chunks of the converter. Defaults to `TrackMapEntity` (no props)
   mapEntity?(mapGraph: MapGraph, options: TrackMapEntityOptions): TrackMapEntity;
+  // Models shown for editing from the selection ("Edit model": their resources) changed in their files' tabs: drawn
+  // again by the map itself, true when done (a Black Box world's meshes); else the track's assets are exported again
+  reloadModels?(map: TrackMapEntity, modelIds: string[]): boolean;
   // Graph of terrain chunks (viewer coordinates), loaded around the camera up to `loadDepth` hops; `layout`: the one
   // applied last. Defaults to a chain in chunk order, as a road goes
   chunkGraph?(nodes: MapGraphNodeType[], layout?: TrackLayout | null): MapGraph;

@@ -380,6 +380,13 @@ export function blackBoxRouteInfo(layout: TrackLayout | null): TrackRouteInfo | 
   return raceRouteInfo(extraOf(layout)?.route);
 }
 
+// The key of the world export's mesh ("<pack>_<index>") of an object's model (`spatial_models`: the mesh chunk of the
+// stream file, `<stream>__chunks/<pack>/data/chunks/<index>/data`), null for another resource
+export function blackBoxMeshKey(modelId: string): string | null {
+  const match = /__chunks\/(\d+)\/data\/chunks\/(\d+)\/data$/.exec(modelId);
+  return match ? `${match[1]}_${match[2]}` : null;
+}
+
 // The world of a Black Box game (`rules`: an NFS Underground race's TRACKS/TRACKB<race>.lzc, `NfsuTrackBundle`; NFS
 // Underground 2's TRACKS/L4RA.BUN..., `Nfsu2LocationBundle`; NFS Most Wanted's TRACKS/L2RA.BUN, `NfsmwLocationBundle`):
 // an open world of streamed sections. The chunks are the sections
@@ -407,6 +414,10 @@ function blackBoxWorldAdapter(
     // NFSMW: the sun of the viewer's day sky lights the world
     mapEntity: (mapGraph, options) =>
       new BlackBoxWorldMapEntity(mapGraph, options, rules, proceduralSkySun(VIEWER_SKY).direction),
+    reloadModels: (map, modelIds) => {
+      const keys = modelIds.map(blackBoxMeshKey);
+      return keys.every(key => key !== null) && (map as BlackBoxWorldMapEntity).reloadMeshes(keys as string[]);
+    },
     defaultLod: -1,
     lodLabel: lod => (lod < 0 ? 'As the game (by distance)' : `Slot ${lod} (${slotNames[lod] || 'level of detail'})`),
     areaNoun: 'Section',

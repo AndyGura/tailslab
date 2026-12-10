@@ -341,7 +341,15 @@ How to work on an item:
   `viewer-sky.ts`) to gg-web-engine's ground projection once it has one (planned there)
 - [ ] Have mesh controller classes have the same (or very similar) interface, all functions, no-op if does not exist in correspinding game. Skip features that are showcase only, for example opening doors in NFS5
 - [x] in tracks editor now can change linked files. Think how to do it properly, transparently to user
-- [ ] when selected prop - some shortuct to edit it's data in another file. TNFS props whould be able to open FAM editor
+- [x] when selected prop - some shortuct to edit it's data in another file. TNFS props whould be able to open FAM editor
+  - [x] "Edit model" in the selection's "Models" (next to "Textures": `AssetLinksComponent`, `spatial_models`): TNFS PC
+    a model prop's ORIP in the track's FAM, TNFS PlayStation / Skyline Memorial its ORIX in `Z<track>_POR.FAM`, NFSU /
+    NFSU2 / NFSMW an object's meshes in the stream file's geometry packs, each opened in its file's tab and selected
+    (`revealResource`). An edit there redraws the track: the FAM or the chunk export written again (model files with a
+    query), a world's mesh alone (`reloadMeshes`). None in NFS2-NFS5 (their props' models are records of the track's own
+    files, without an editor of their own) and NFS HP2 (no props to select). Checked in the GUI (TNFS PC AL1, PSX
+    ZAL1: a vertex of the trestle moved in its tab shows on the track; NFSU TRACKB1001: a building's mesh opened in
+    STREAML1RA.BUN, its top moved 15 m, redrawn alone)
 - [x] mulitple opened files in one window. Should be integrated with Linked Files. Every linked file should have button to open this file, use file state from memory if opened (if we edit FAM for instance) and show some icon that indicates whether we use version from disk (or from editor unchanged), or we show changes in that file that were not saved yet
   - [x] Tabs: one per open file (the tab bar under the toolbar with two or more), each editor kept while another tab
     shows (3D worlds paused). Save writes the active tab's file only: an edit of another file (NFS2 / NFS3 COL,

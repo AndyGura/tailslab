@@ -252,13 +252,21 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
     # the texture packs read after the stream file's
     texture_packs: List[LinkedFile] = []
 
-    def texture_sources(self, data, block, id: str) -> List[str]:
-        """The texture packs the world's textures may be found in: the opened bundle's, then those `_textures` reads
-        (the stream file's, the game's `texture_packs`')"""
+    def asset_sources(self, data, block, id: str) -> List[str]:
+        """The texture packs the world's textures may be found in (the opened bundle's, then those `_textures` reads:
+        the stream file's, the game's `texture_packs`') and the stream file's geometry packs, its meshes"""
+        from library.utils.id import join_id
         from serializers.blackbox_textures import blackbox_texture_packs
+        from serializers.misc.blackbox_world import GEOMETRY_PACK_CHUNK
 
         paths = [id_to_path(id), NFSU_TRACK_STREAM.path(id), *(linked.path(id) for linked in self.texture_packs)]
-        return [pack for p in dict.fromkeys(x for x in paths if x) for pack in blackbox_texture_packs(path_to_name(p))]
+        packs = [pack for p in dict.fromkeys(x for x in paths if x) for pack in blackbox_texture_packs(path_to_name(p))]
+        world = self._world(data, id)
+        return packs + [
+            join_id(world.stream_id, f'chunks/{top}/data')
+            for top, chunk_id in enumerate(world.index.ids)
+            if chunk_id == GEOMETRY_PACK_CHUNK
+        ]
 
     def _world(self, data: dict, id: str) -> BlackBoxWorld:
         stream_path = NFSU_TRACK_STREAM.path(id)

@@ -171,11 +171,17 @@
           <div class="hint">Click a {{ selectNoun }} to select it, drag on empty space to select in a box</div>
         }
       </details>
-      <app-texture-links
+      <app-asset-links
+        asset="model"
         [resourceId]="resourceId"
         [kind]="kind"
         [controller]="spatialEdit"
-        (revealed)="onTextureRevealed($event)"></app-texture-links>
+        (revealed)="onAssetRevealed($event, 'model')"></app-asset-links>
+      <app-asset-links
+        [resourceId]="resourceId"
+        [kind]="kind"
+        [controller]="spatialEdit"
+        (revealed)="onAssetRevealed($event, 'texture')"></app-asset-links>
       @for (panel of selectionPanels; track $index) {
         <details class="section" open>
           <summary>

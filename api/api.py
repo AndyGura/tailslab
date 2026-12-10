@@ -77,6 +77,7 @@ class API:
         bridge.expose(self.resource_api.spatial_move)
         bridge.expose(self.resource_api.spatial_action)
         bridge.expose(self.resource_api.spatial_textures)
+        bridge.expose(self.resource_api.spatial_models)
         bridge.expose(self.resource_api.track_slots)
         bridge.expose(self.resource_api.save_track)
         bridge.expose(self.resource_api.mesh_normals)
@@ -89,7 +90,7 @@ class API:
         bridge.expose(self.serialization_api.deserialize_resource)
         bridge.expose(self.serialization_api.new_images_from_files)
         bridge.expose(self.serialization_api.serialize_chunks)
-        bridge.expose(self.serialization_api.texture_sources)
+        bridge.expose(self.serialization_api.asset_sources)
         bridge.expose(self.serialization_api.serialize_preview_asset)
 
         # Conversion API

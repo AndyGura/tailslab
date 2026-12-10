@@ -78,7 +78,7 @@ import {
 import { MeshVertexLookup, MeshVertexRef, moveMeshVertices } from '../spatial-edit/mesh-vertex-lookup';
 import { SpatialEditToolbarComponent } from '../spatial-edit/spatial-edit-toolbar/spatial-edit-toolbar.component';
 import { SpatialSelectionPanelComponent } from '../spatial-edit/spatial-selection-panel/spatial-selection-panel.component';
-import { TextureLinksComponent } from '../texture-links/texture-links.component';
+import { AssetLinksComponent } from '../asset-links/asset-links.component';
 import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { CompactFieldsComponent } from '../compact-fields/compact-fields.component';
 import { MainService } from '../../../../services/main.service';
@@ -163,7 +163,7 @@ const setupMaterialAlphaMode = (m: Material, alphaMode: string | undefined) => {
     ViewModeToolbarComponent,
     SpatialEditToolbarComponent,
     SpatialSelectionPanelComponent,
-    TextureLinksComponent,
+    AssetLinksComponent,
     CompoundBlockUiComponent,
     CompactFieldsComponent,
     MatProgressSpinner,

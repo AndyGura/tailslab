@@ -5,7 +5,7 @@ import unittest
 
 from api.endpoints.resource_api import ResourceAPI
 from library import require_resource
-from library.texture_refs import TextureRef, archive_textures, exported_resource, unique_textures
+from library.texture_refs import ModelRef, TextureRef, archive_textures, exported_resource, unique_textures
 from library.utils.id import join_id, path_to_name
 from serializers.blackbox_textures import blackbox_texture_packs, blackbox_texture_refs
 from serializers.misc.pack_textures import texture_pack_entries
@@ -85,6 +85,18 @@ class TestModelTextures(unittest.TestCase):
             [r.as_dict() for r in refs], ResourceAPI.spatial_textures(api, model_id, 'polygon', [textured])
         )
 
+    def test_tnfs_track_model_props_without_the_fam(self):
+        # a model prop's model is the ORIP of the track's FAM, missing here; a bitmap prop has none
+        tri = _sample_id('AL1.TRI')
+        (tri, block, data), _ = require_resource(tri)
+        types = [data['prop_descr'][p['prop_descr_idx']]['type'] for p in data['props']]
+        model = block.spatial_models(data, 'prop', [str(types.index('model'))], tri)
+        self.assertEqual(1, len(model))
+        self.assertIsInstance(model[0], ModelRef)
+        self.assertIsNone(model[0].resource_id)
+        self.assertIn('FAM', model[0].missing)
+        self.assertEqual([], block.spatial_models(data, 'prop', [str(types.index('bitmap'))], tri))
+
     def test_nfs2_track_without_its_qfs(self):
         # the textures of a block's polygons are named through the COL's texture map, the QFS missing here
         tmp = tempfile.mkdtemp()
@@ -117,7 +129,7 @@ class TestBlackBoxTextures(unittest.TestCase):
         self.assertEqual(pack_id, refs[0].as_dict()['watch_id'])
 
     def test_texture_packs_of_a_file(self):
-        # the packs a Black Box world's viewer watches (`texture_sources`): the watch ids of the textures found in them
+        # the packs a Black Box world's viewer watches (`asset_sources`): the watch ids of the textures found in them
         file_id = _sample_id('NFSU_CAR_TEXTURES.BIN')
         self.assertEqual([join_id(file_id, 'chunks/0/data')], blackbox_texture_packs(file_id))
         self.assertEqual([], blackbox_texture_packs(None))

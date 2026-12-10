@@ -80,6 +80,9 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
   / CY3 differ from `resource_id` / 1.5), so every TRI writes back byte-exact. The console serializer replaces the FAM
   through `TriMapSerializer`'s hooks (`_terrain_texture_name`, `_prop_model`, `_prop_model_textures`,
   `_prop_model_images`, `_mtl_texture_path_func`).
+- "Edit model" (`TriMap.spatial_models`, `TriMapSerializer.prop_models`): a model prop's ORIP in the track's FAM (item
+  `resource_id` of its props, `_prop_model`), named by the ORIP's `name`; a description past the FAM's props (AL2's
+  128..252) has none, the button disabled. An edit of it in the FAM's tab exports the FAM again, the props drawn anew.
 - "Edit texture" (`TriMap.spatial_textures`, `TriMapSerializer.texture_names`: names in the export of the track's FAM,
   `TNFS_TRACK_FAM`): a prop's bitmaps (every frame of an animated one, `foreground/<n>/<alias>`) or its model's textures
   (`props/<n>/0/assets/<alias>`: the SHPI after the ORIP), a terrain vertex's strips (`background/<n>/<alias>`, strip i

@@ -181,6 +181,18 @@ class ResourceAPI:
         refs = res_block.spatial_textures(read_data, kind, [str(x) for x in handle_ids or []], resource_id)
         return self.render_data([ref.as_dict() for ref in refs])
 
+    def spatial_models(self, resource_id: str, kind: str, handle_ids: List[str]) -> List[Dict[str, Any]]:
+        """
+        The models the handles of a spatial edit kind draw (`SpatialEditable.spatial_models`: a track's props), each
+        found in the file holding it: the GUI's "Edit model" opens that file in its tab and selects the model there.
+
+        Returns:
+            [{'name', 'resource_id' (None when not found), 'missing' (why), 'watch_id'}]
+        """
+        resource_id, res_block, read_data = self._spatial_edit_resource(resource_id, kind)
+        refs = res_block.spatial_models(read_data, kind, [str(x) for x in handle_ids or []], resource_id)
+        return self.render_data([ref.as_dict() for ref in refs])
+
     def track_slots(self, resource_id: str) -> List[Dict[str, Any]]:
         """
         The races a world's edited race can be saved as (the block's `track_slots`: an NFSU race bundle's races of the

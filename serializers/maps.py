@@ -82,6 +82,8 @@ TNFS_TRACK_FAM = LinkedFile(
 class TriMapSerializer(BaseFileSerializer):
     ui = MODEL_UI
     linked_files = [TNFS_TRACK_FAM]
+    # the file of the props' models (`_prop_model`), as the GUI names it
+    PROP_MODELS_FILE = "The track's FAM"
 
     def __init__(self):
         super().__init__(is_dir=True)
@@ -482,6 +484,31 @@ class TriMapSerializer(BaseFileSerializer):
                 'foreground/' + self._texture_ids(d['resource_id_2'], 1, is_opened)[0],
             ]
         return [f'props/{d["resource_id"]}/0/assets/{t}' for t in self._prop_model_textures(id, d['resource_id'])]
+
+    def prop_models(self, data: dict, id: str, handle_ids: List[str]) -> list:
+        """The models the props `handle_ids` draw (their descriptions' `resource_id`, `_prop_model`), in order without
+        repeats; none for a bitmap prop (or one of an unknown type)"""
+        from library.texture_refs import ModelRef, unique_textures
+
+        refs = []
+        for k in handle_ids:
+            prop = data['props'][int(k)]
+            descr = data['prop_descr'][prop['prop_descr_idx'] % len(data['prop_descr'])]
+            if descr['type'] != 'model':
+                continue
+            model_index = descr['data']['data']['resource_id']
+            label = f'Model {model_index}'
+            try:
+                prop_id, _, prop_data, _ = self._prop_model(id, model_index)
+            except FileNotFoundError as ex:
+                refs.append(ModelRef(label, missing=str(ex)))
+                continue
+            except Exception:
+                refs.append(ModelRef(label, missing=f'{self.PROP_MODELS_FILE} has no model {model_index}'))
+                continue
+            name = (prop_data.get('name') or '').strip('\x00 ') if isinstance(prop_data, dict) else ''
+            refs.append(ModelRef(f'{name} ({label})' if name else label, prop_id))
+        return unique_textures(refs)
 
     def _prop_model(self, id, model_index: int):
         """(resource id, block, data, serializer) of the model of a prop description's `resource_id`: the ORIP of the
@@ -914,6 +941,8 @@ class TnfsPsxTriMapSerializer(TriMapSerializer):
     The GUI's chunked export writes them into its folder ("textures/", `_write_textures`), the whole export next to the
     TRI's files"""
 
+    PROP_MODELS_FILE = 'Z<track>_POR.FAM'
+
     linked_files = [TNFS_PSX_TRACK_TEXTURES, TNFS_PSX_TRACK_RALLY_TEXTURES, TNFS_PSX_TRACK_PROPS]
 
     def __init__(self):
@@ -1046,9 +1075,9 @@ class TnfsPsxTriMapSerializer(TriMapSerializer):
             refs.append(TextureRef(name, resource_id) if resource_id else TextureRef(name, missing=missing))
         return refs
 
-    def texture_sources(self, data, block, id: str) -> List[str]:
+    def asset_sources(self, data, block, id: str) -> List[str]:
         """The track's PSH files, `Z<track>_POR.FAM` and the `Z<track>_PSH.FAM` next to it (the viewer draws the
-        textures again when one of them changes in its tab)"""
+        textures and prop models again when one of them changes in its tab)"""
         from serializers.geometries import TNFS_PSX_PROP_TEXTURES
 
         files, _ = self._textures(id)

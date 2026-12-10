@@ -847,6 +847,15 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
         fam_path = TNFS_TRACK_FAM.path(resource_id)
         return archive_textures(fam_path and path_to_name(fam_path), names, "the track's FAM")
 
+    def spatial_models(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        # a model prop's ORIP in the track's FAM (PC) or ORIX in `Z<track>_POR.FAM` (PlayStation): the serializer's
+        # `_prop_model`
+        if kind != 'prop':
+            return super().spatial_models(read_data, kind, handle_ids, resource_id)
+        from serializers import get_serializer
+
+        return get_serializer(self, read_data).prop_models(read_data, resource_id, handle_ids)
+
     @staticmethod
     def _terrain_chain_previous(column: int) -> Optional[int]:
         """Stored terrain row vertices are offsets: A0 from the road point, A1 and A6 from A0, A2..A5 and A7..A10

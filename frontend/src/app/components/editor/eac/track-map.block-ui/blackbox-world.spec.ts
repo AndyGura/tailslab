@@ -15,6 +15,7 @@ import {
   blackBoxBoundary,
   blackBoxHandleArea,
   BlackBoxLayoutExtra,
+  blackBoxMeshKey,
   blackBoxOverlays,
   BlackBoxRouteFile,
   blackBoxRouteInfo,
@@ -384,6 +385,14 @@ describe('Black Box world', () => {
       // an open route: before its first point
       expect(routeInsertAfter({ ...info, closed: false }, -20, -5)).toBe(-1);
       expect(routeInsertAfter(null, 0, 0)).toBeNull();
+    });
+  });
+
+  describe('blackBoxMeshKey', () => {
+    it('should name the export mesh of a mesh chunk of the stream file, nothing for another resource', () => {
+      expect(blackBoxMeshKey('games/nfsu/Tracks/STREAML1RA.BUN__chunks/311/data/chunks/670/data')).toBe('311_670');
+      expect(blackBoxMeshKey('games/nfsu/Tracks/STREAML1RA.BUN__chunks/311/data')).toBeNull();
+      expect(blackBoxMeshKey('games/nfsu/Tracks/STREAML1RA.BUN__chunks/311/data/chunks/670/data/vertices')).toBeNull();
     });
   });
 });
