@@ -1203,7 +1203,7 @@ class TnfsPsxTriMapSerializer(TriMapSerializer):
 
 def _merge_meshes_by_texture(meshes: List[SubMesh], name_prefix: str) -> List[SubMesh]:
     """One mesh per texture, named "<name_prefix>_<texture>" (nfs-web and the GUI take the material from the text after
-    the last "_"). Meshes must have the same pivot offset"""
+    the last "__", else after the last "_": `meshTextureName`). Meshes must have the same pivot offset"""
     merged: Dict[str, SubMesh] = {}
     for mesh in meshes:
         if mesh.texture_id not in merged:
@@ -1583,12 +1583,27 @@ def _track_folder_files(pattern: str):
     return lambda id: find_files_case_insensitive([path_join(os.path.dirname(id_to_path(id)) or '.', pattern)])
 
 
+def _nfs2_track_textures_offer(id: str) -> List[str]:
+    """The QFS files next to the track; for an NFS2 SE track (`TRACKS/SE/`, the 3D accelerated build's textures and
+    `3TR<nn>.HRZ` sky) also the software renderer's `TRACKS/PC/<track>*.QFS` (8-bit images with a palette, the sky of
+    `TR<nn>.HRZ`): the same images by index, the COL's texture map picks either"""
+    from library.utils.file_utils import find_files_case_insensitive
+
+    files = _track_folder_files('*.QFS')(id)
+    directory = os.path.dirname(id_to_path(id))
+    if os.path.basename(directory).upper() == 'SE':
+        pc = path_join(os.path.dirname(directory) or '.', 'PC', f'{_track_file_name(id)}*.QFS')
+        files += find_files_case_insensitive([pc])
+    return files
+
+
 NFS2_TRACK_TEXTURES = LinkedFile(
     'nfs2_track_textures',
     'Textures',
-    "`<track>0.QFS` next to the track: the images the COL's texture map picks, the horizon",
+    "`<track>0.QFS` next to the track: the images the COL's texture map picks, the horizon (NFS2 SE: "
+    "`TRACKS/SE/`, the 3D build's; the software renderer's `TRACKS/PC/<track>0.QFS` offered)",
     _track_siblings(lambda track: [f'{track}0.QFS']),
-    offer=_track_folder_files('*.QFS'),
+    offer=_nfs2_track_textures_offer,
 )
 NFS2_TRACK_COL = LinkedFile(
     'nfs2_track_col',

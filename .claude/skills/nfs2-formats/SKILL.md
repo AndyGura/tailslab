@@ -164,6 +164,13 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   `ai_lanes_file` the lanes file read).
   The full export (`serialize`) builds its blocks with the same helpers (`_track_inputs`, `_block_meshes`,
   `_block_props`).
+- NFS2 SE tracks (`TRACKS/SE/`: `TR<nn>.TRK`, `.COL`, the 3D build's `TR<nn>0.QFS` / `TR<nn>0M.QFS`, `3TR<nn>.HRZ`,
+  `SKY.FSH`; TR04 only here; `.LGT` / `.DIS` not read) are NFS2's (`TrkMap`, `MapColFile`, every TRK and COL writes
+  back byte-exact) and open in the same track editor: COL, QFS, `SPEEDS/` AI files and `RENDER/PC/DTEXTURE.FSH` found
+  as NFS2's. `TRACKS/PC/` holds the software renderer's set (`TR<nn>0.QFS` 8-bit with `!pal`, `TR<nn>.HRZ`): the
+  "Textures" linked file offers it (`_nfs2_track_textures_offer`), the same images by index (their names differ: SE
+  `ARCH`, PC `0008`), the sky then the software one. SE image names hold `_` (TR06 `MED_`, TR08 `B_GU`, six `FUT_`
+  exported `FUT_`, `FUT_0`..): the viewer takes a mesh's texture after the last `__` (`meshTextureName`).
 - `TrkMap.linked_files` (the editor's, not the export's): `nfs2_ai_speeds` (`SPEEDS/<track>.QAS`, the others offered)
   and `nfs2_ai_lanes` (`.QAL`): nfs2sen.exe AiSpeeds_Init 0x42f070 reads `.QPS` / `.QPL` in the simulation style
   (g_gs_style 0), `.QAS` / `.QAL` in the others (arcade 1), `TR<nn>B.*` backward; a lanes byte 0 is no preference

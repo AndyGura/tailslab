@@ -51,6 +51,47 @@ class TestNfs4TrackTextures(unittest.TestCase):
             _require_nfs4_texture_archive(path_to_name(os.path.join(self.tmp.name, 'Trn.frd')))
 
 
+class TestNfs2TrackTextures(unittest.TestCase):
+    """The texture archives offered for an NFS2 track (`NFS2_TRACK_TEXTURES`): the QFS files next to it; an NFS2 SE
+    track (`TRACKS/SE/`) also gets the software renderer's `TRACKS/PC/<track>*.QFS`"""
+
+    def setUp(self):
+        import tempfile
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _files(self, *names):
+        import os
+
+        for name in names:
+            path = os.path.join(self.tmp.name, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, 'wb').close()
+
+    def _info(self, track_file):
+        import os
+
+        from library.utils.id import path_to_name
+        from serializers.maps import NFS2_TRACK_TEXTURES
+
+        info = NFS2_TRACK_TEXTURES.info(path_to_name(os.path.join(self.tmp.name, track_file)))
+        relative = lambda x: os.path.relpath(x, self.tmp.name).replace(os.sep, '/')
+        return relative(info['path']), sorted(relative(x) for x in info['options'])
+
+    def test_se_track_offers_the_software_renderers_textures(self):
+        self._files('SE/TR08.TRK', 'SE/TR080.QFS', 'SE/TR080M.QFS', 'PC/tr080.qfs', 'PC/TR080M.QFS', 'PC/TR020.QFS')
+        path, options = self._info('SE/TR08.TRK')
+        self.assertEqual('SE/TR080.QFS', path)
+        self.assertEqual(['PC/TR080M.QFS', 'PC/tr080.qfs', 'SE/TR080.QFS', 'SE/TR080M.QFS'], options)
+
+    def test_nfs2_track_offers_the_files_next_to_it(self):
+        self._files('PC/TR08.TRK', 'PC/TR080.QFS', 'PC/TR020.QFS', 'SE/TR080.QFS')
+        path, options = self._info('PC/TR08.TRK')
+        self.assertEqual('PC/TR080.QFS', path)
+        self.assertEqual(['PC/TR020.QFS', 'PC/TR080.QFS'], options)
+
+
 class TestTrackPropRotation(unittest.TestCase):
     def test_exported_quaternion_should_rotate_like_game_one(self):
         import math

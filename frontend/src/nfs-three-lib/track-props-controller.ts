@@ -40,10 +40,13 @@ interface TrackPropKeyframe {
   rotation: Point4;
 }
 
-// Meshes of the exported chunks and props are named "<name>_<texture name>"
+// Meshes of the exported chunks and props are named "<name>__<texture name>" (NFS2-NFS4 chunks, prop models: a texture
+// name may hold "_", NFS2 SE's "B_GU", "FUT_0") or "<name>_<texture name>" (TNFS, NFS5, NFS6, NFS HP2 PS2: none
+// does); a ".001" Blender adds to a repeated name left out
 export function meshTextureName(mesh: Object3D): string {
   const name: string = mesh.userData['name'] || mesh.name;
-  return name.substring(name.lastIndexOf('_') + 1).split('.')[0];
+  const separator = name.lastIndexOf('__');
+  return (separator >= 0 ? name.substring(separator + 2) : name.substring(name.lastIndexOf('_') + 1)).split('.')[0];
 }
 
 // [w, x, y, z], as the converter writes quaternions in JSON (Blender order)

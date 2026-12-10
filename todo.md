@@ -215,7 +215,12 @@ How to work on an item:
     lanes, open lanes...; the AI speed and racers' lane of the AI files picked in "Linked files"; the block); overlays
     lanes left / right and the AI racers' lane (naming its file and races); saving writes the COL and AI files too.
     The sky of `TR<nn>.HRZ` as the software renderer draws it. `Nfs2TrackMapEntity` in nfs-three-lib
-  - [ ] NFS2 SE: `GAMEDATA/TRACKS/SE/*.TRK` — `./test.sh nfs2se track`. As NFS2 (the same `TrkMap`, COL and AI files)
+  - [x] NFS2 SE: `GAMEDATA/TRACKS/SE/*.TRK` — `./test.sh nfs2se track`. As NFS2 (the same `TrkMap`, COL and AI files):
+    the 8 tracks (TR04 only here) open in the NFS2 editor with its modes, area, overlays, sky, COL tab and "Edit
+    texture" unchanged; their COL, the 3D build's QFS and `3TR<nn>.HRZ` sky, `SPEEDS/` and `DTEXTURE.FSH` are found as
+    NFS2's, every TRK / COL writes back byte-exact. Differences: "Textures" also offers the software renderer's
+    `TRACKS/PC/<track>0.QFS` (same images by index, its own sky); image names with `_` (`B_GU`, `FUT_0`) drew
+    untextured: the viewer takes a mesh's texture after its last `__` (`meshTextureName`; NFS3 TRK004 / TRK006 too)
   - [x] NFS3: `GameData/Tracks/TRK<nnn>/TR<nn>.FRD` — `./test.sh nfs3 track`. Chunked export (a block per chunk,
     `FrdMapSerializer.serialize_chunks`, `track_route.json` / `collision.json` / `track_ai.json` /
     `texture_animations.json` / `glw0.png` as the whole-track files, light sources as chunk dummies). Edit modes Props

@@ -348,7 +348,9 @@ viewer adapter for a new format), the game skills for what each export writes.
 - Track textures (NFS2 TRK, NFS3 / NFS4 FRD): polygons pick the image of the track QFS by SHPI index, and the names
   repeat (NFS2 SE TR060.QFS has 16 `CLIF` images): mesh names `<block>__<texture>` carry the file name the image gets
   in `textures/` (`shpi_texture_names` = `ShpiArchiveSerializer.export_file_names`: `CLIF`, `CLIF0` .. `CLIF14`),
-  never the raw alias; an index past the archive gets `<index:04>`. NFS4's indexes skip the `<mirrored>` copies.
+  never the raw alias; an index past the archive gets `<index:04>`. Image names may hold `_` (NFS2 SE TR08 `B_GU`,
+  `FUT_0`; NFS3 TRK004 `H_30`): the GUI and nfs-web take a mesh's texture after its last `__` (`meshTextureName`,
+  nfs-three-lib), else after its last `_` (TNFS, NFS5, NFS6, NFS HP2 PS2 names, whose textures hold none). NFS4's indexes skip the `<mirrored>` copies.
   NFS2 UVs come from the COL textures_map `alignment` bit field as nfs2sen.exe computes them (`nfs2_texture_uvs`:
   mirror, then turn, Tex_OrientCorners 0x475164); NFS3 COL props keep the enum reading (`nfs3_col_alignment_uvs`,
   not verified in nfs3.exe). Animated textures (`flags.animated`, `animation_frames` / `animation_delay`) are exported
