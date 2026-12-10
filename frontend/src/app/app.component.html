@@ -235,3 +235,9 @@
     }
   </mat-menu>
 </ng-template>
+@if (fileDrag.over) {
+  <div class="file-drop-overlay">
+    <mat-icon>file_open</mat-icon>
+    <span>Drop to open</span>
+  </div>
+}

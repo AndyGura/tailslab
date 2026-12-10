@@ -170,7 +170,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   with `.hidden`): a 3D editor pauses its world then (`FileTabContext.active$`, the model editor and the track viewer)
   and keeps its camera and selection. File → Open, recent files, New, the initial file, an OS open event and a second
   launch's file (`actions/single_instance.py`; the window brought forward: macOS, Windows, Linux X11 with `xdotool` or
-  `wmctrl` installed, `raise_app_window` of `actions/gui_editor_linux.py`) open a tab, or show the file's tab when it is open already. Save, Reload
+  `wmctrl` installed, `raise_app_window` of `actions/gui_editor_linux.py`) and files dropped on the window (macOS,
+  Windows: `actions/file_drops.py`, pywebview gives a Python drop handler their paths; "Drop to open" shown over the
+  window meanwhile, `utils/file-drop.ts`; the Linux window and a browser tab give no path: a snack bar says to use
+  File → Open) open a tab, or show the file's tab when it is open already. Save, Reload
   and Close act on the active tab; Undo / Redo on the window's history (the tab of the change undone shows). A change
   of a file without a tab opens it beside the active one (`MainService.openedForChange$`, a snack bar names it).
   `MainService.revealResource(id)` opens the file of any resource in a tab and asks the editors on its way to select

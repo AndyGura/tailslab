@@ -13,6 +13,7 @@ import webbrowser
 
 import webview
 
+from actions.file_drops import enable_file_drops
 from actions.single_instance import serve_gui_instance
 from api.api import API
 from api.bridge import bridge
@@ -306,6 +307,8 @@ def run_gui_editor(file_path=None, dev_server_url=None):
             logging.exception('Could not bring the window to the front')
 
     stop_serving = serve_gui_instance(open_in_tabs, dev=dev_mode)
+    # so do files dropped on the window
+    enable_file_drops(window, api.open_paths)
 
     try:
         # Developer tools in dev mode open on demand only (right click -> Inspect).

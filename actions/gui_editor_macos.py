@@ -10,6 +10,7 @@ import shutil
 
 import webview
 
+from actions.file_drops import enable_file_drops
 from actions.single_instance import serve_gui_instance
 from api.api import API
 from api.bridge import bridge
@@ -517,6 +518,8 @@ def run_gui_editor(file_path=None, dev_server_url=None):
     _enable_macos_open_file()
     # files later launches (``run.py <file>``) hand over open in new tabs
     stop_serving = serve_gui_instance(_open_in_tabs, dev=dev_mode)
+    # so do files dropped on the window
+    enable_file_drops(window, api.open_paths)
 
     try:
         # ``debug=True`` enables the native web view's developer tools (right

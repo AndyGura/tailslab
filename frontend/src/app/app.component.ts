@@ -16,6 +16,7 @@ import { HotkeyAction, hotkeyAction, hotkeyLabels, isTextField } from './utils/h
 import { splitId } from './utils/join-id';
 import { GITHUB_REPOSITORY_URL, newGithubIssueUrl } from './utils/github';
 import { OpenFilesService } from './services/open-files.service';
+import { backendOpensDroppedFiles, dragHasFiles, FileDragTracker } from './utils/file-drop';
 
 @Component({
   selector: 'app-root',
@@ -30,6 +31,8 @@ export class AppComponent implements OnInit {
 
   public isUndoing = false;
   public isRedoing = false;
+  // files dragged over the window: "Drop to open" shown over it
+  readonly fileDrag = new FileDragTracker();
 
   constructor(
     readonly mainService: MainService,
@@ -67,6 +70,47 @@ export class AppComponent implements OnInit {
     if (this.changes.unsavedFiles$.value.size > 0) {
       e.preventDefault();
       e.returnValue = '';
+    }
+  }
+
+  // Files dragged from the file manager: dropped, the desktop window's backend opens them in tabs
+  // (`backendOpensDroppedFiles`)
+  @HostListener('window:dragenter', ['$event'])
+  onDragEnter(e: DragEvent) {
+    if (dragHasFiles(e)) {
+      e.preventDefault();
+      this.fileDrag.enter();
+    }
+  }
+
+  @HostListener('window:dragover', ['$event'])
+  onDragOver(e: DragEvent) {
+    if (dragHasFiles(e)) {
+      // a drop fires only where the drag over was let through
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = 'copy';
+    }
+  }
+
+  @HostListener('window:dragleave', ['$event'])
+  onDragLeave(e: DragEvent) {
+    if (dragHasFiles(e)) {
+      this.fileDrag.leave();
+    }
+  }
+
+  @HostListener('window:drop', ['$event'])
+  onDrop(e: DragEvent) {
+    if (!dragHasFiles(e)) {
+      return;
+    }
+    // the web view would show the file in place of the app
+    e.preventDefault();
+    this.fileDrag.reset();
+    if (!backendOpensDroppedFiles()) {
+      this.snackBar.open('This window is not given the paths of dropped files: open them with File → Open', 'OK', {
+        duration: 6000,
+      });
     }
   }
 
