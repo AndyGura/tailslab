@@ -182,6 +182,10 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   time; read by 0x436980 / 0x435b40 for the blocks near the view), `points_10` (10, `PointExtraDataRecord`: loaded at
   slot +0x480 by 0x437420, never read by nfs2sen.exe / nfs2sea.exe), `unknown_14` (14, NFS2 TR07 only, no lookup asks
   for it). The extrablock lookups (Stm_Extrablock 0x461b50) are of types 4..13 and 17..19.
+- "Edit texture" (`Nfs2TrackSpatialEditable.spatial_textures`, `TrkMapSerializer.texture_names` /
+  `col_texture_names`): a prop's model and the highest level's polygons at a terrain vertex (TRK), the COL's
+  track-wide props, through the COL's texture map to the images of the track's QFS (`NFS2_TRACK_TEXTURES`). A GEO
+  model's polygons: their `texture_name` in the QFS named as the model (`NFS2_GEO_TEXTURES`).
 
 ## NFS2 TRK road physics data (`collision.json`)
 

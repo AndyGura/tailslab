@@ -312,6 +312,33 @@ class TnfsModelSpatialEditable(MeshSpatialEditable):
     def mesh_polygon_data_path(self, read_data, index: int) -> Optional[str]:
         return f'polygons/{index}'
 
+    def mesh_polygon_textures(self, read_data, indices: List[int], resource_id: str) -> List:
+        # the images of the archive next to the model (a CFM's or FAM's SHPI, the PSX PSH, the Saturn texture bank:
+        # the serializer's `require_shpi`), by the polygons' materials
+        from library.texture_refs import TextureRef
+        from library.utils.id import join_id
+        from serializers import get_serializer
+        from serializers.geometries import orip_material_texture
+
+        serializer = get_serializer(self, read_data)
+        try:
+            textures_id, _, textures = serializer.require_shpi(resource_id)
+        except Exception as ex:
+            return [TextureRef('Textures', missing=f'The textures of the model are not found: {ex}')]
+        names = [x['alias'] for x in textures['children']]
+        materials = serializer._material_names(read_data, names)
+        refs = []
+        for name in dict.fromkeys(orip_material_texture(materials[i]) for i in indices if 0 <= i < len(materials)):
+            if not name:
+                continue
+            if name not in names:
+                refs.append(TextureRef(name, missing='Not in the textures of the model'))
+            elif getattr(serializer, 'texture_bank', None) is not None:
+                refs.append(TextureRef(name, join_id(textures_id, 'textures', str(names.index(name)))))
+            else:
+                refs.append(TextureRef(name, join_id(textures_id, 'children', str(names.index(name)), 'item', 'data')))
+        return refs
+
     def mesh_polygon_label(self, read_data, index: int) -> str:
         polygon = read_data['polygons'][index]
         kind = {3: 'triangle', 4: 'quad'}.get(polygon['polygon_type'] & 7, 'polygon')

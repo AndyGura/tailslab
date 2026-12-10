@@ -349,8 +349,9 @@ def pack_texture(id: str) -> PackTexture:
     raise ValueError(f'{id} is no texture of a texture pack')
 
 
-def texture_pack_entries(pack_id: str) -> List[Dict[str, Any]]:
-    """The textures of the pack `pack_id` (`PackTexture.entry`: name, record path in the pack, format, size, mipmaps)"""
+def _pack_table(pack_id: str):
+    """(pack id, the texture class, the path of the table of texture records in the pack, the table) of the pack
+    `pack_id`; a table None for a pack without one"""
     from library import require_resource
 
     (pack_id, block, pack), _ = require_resource(pack_id)
@@ -365,9 +366,18 @@ def texture_pack_entries(pack_id: str) -> List[Dict[str, Any]]:
         table_index, table = _sub_chunk(pack, 0x30300003)
         prefix = f'sub_chunks/{table_index}/data/textures'
     else:
-        return []
+        return pack_id, None, None, None
+    return pack_id, texture_class, prefix, table
+
+
+def texture_pack_entries(pack_id: str) -> List[Dict[str, Any]]:
+    """The textures of the pack `pack_id` (`PackTexture.entry`: name, record path in the pack, format, size, mipmaps)"""
+    pack_id, texture_class, prefix, table = _pack_table(pack_id)
     if table is None:
         return []
+    from library import require_resource
+
+    (_, _, pack), _ = require_resource(pack_id)
     entries = []
     for i in range(len(table['textures'])):
         try:
@@ -375,3 +385,22 @@ def texture_pack_entries(pack_id: str) -> List[Dict[str, Any]]:
         except NotImplementedError as e:
             entries.append({'name': f'#{i}', 'path': f'{prefix}/{i}', 'error': str(e)})
     return entries
+
+
+def pack_texture_of_hash(pack_id: str, name_hash: int) -> Optional[Tuple[str, str]]:
+    """(record path in the pack, name) of the texture of the name hash `name_hash` in the pack `pack_id`, None when the
+    pack holds none"""
+    pack_id, texture_class, prefix, table = _pack_table(pack_id)
+    if table is None:
+        return None
+    from library import require_resource
+
+    (_, _, pack), _ = require_resource(pack_id)
+    for i, record in enumerate(table['textures']):
+        if isinstance(record, dict) and record.get('name_hash') == name_hash:
+            try:
+                name = texture_class(pack_id, pack, f'{prefix}/{i}', i).name
+            except Exception:
+                name = record.get('name') or f'{name_hash:08x}'
+            return f'{prefix}/{i}', name
+    return None

@@ -4,6 +4,8 @@ This module handles all serialization-related operations.
 """
 
 import copy
+import os
+import shutil
 import time
 from typing import Any, Dict, List
 
@@ -80,7 +82,7 @@ class SerializationAPI:
             exported_file_paths = [x[len(self.api.static_path) :] for x in exported_file_paths]
         return exported_file_paths
 
-    def serialize_chunks(self, id: str, chunks: List[int]) -> Dict[str, Any]:
+    def serialize_chunks(self, id: str, chunks: List[int], refresh: bool = False) -> Dict[str, Any]:
         """
         The track viewer's partial export (serializers/common/chunk_export.py): chunk files of the requested chunks,
         written when out of date, into the static folder.
@@ -88,6 +90,8 @@ class SerializationAPI:
         Args:
             id: ID of a track block whose serializer has `serialize_chunks`
             chunks: Chunk indices
+            refresh: the files written before dropped first, every chunk written again when asked for: its textures
+                changed in another file (written once, not covered by the chunks' fingerprints)
 
         Returns:
             {'path': the folder of the chunk files, 'chunk_count': n, 'chunks': {index: {'fingerprint', 'files',
@@ -97,6 +101,8 @@ class SerializationAPI:
         (_, res_block, res), _ = require_resource(id)
         serializer = get_serializer(res_block, res)
         path = path_join(self.api.static_path, 'resources', *id.split('/')).replace('\\', '/')
+        if refresh and os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
         result = serializer.serialize_chunks(res, path, id, res_block, chunks)
         relative = lambda files: [x.replace('\\', '/')[len(self.api.static_path) :] for x in files]
         for chunk in result['chunks'].values():

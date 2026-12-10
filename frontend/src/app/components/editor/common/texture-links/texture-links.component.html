@@ -1,0 +1,23 @@
+@if (textures.length) {
+  <details class="section" open>
+    <summary><span class="title">Textures</span></summary>
+    <div class="body">
+      @for (texture of textures; track texture.name) {
+        <div class="texture">
+          <span class="name" [matTooltip]="texture.name" matTooltipPosition="left">{{ texture.name }}</span>
+          <button
+            [disabled]="!texture.resource_id"
+            (click)="edit(texture)"
+            [matTooltip]="
+              texture.resource_id
+                ? 'Open the texture in the tab of the file holding it (opened when it is not), selected there'
+                : texture.missing
+            "
+            matTooltipPosition="left">
+            <mat-icon>edit</mat-icon>Edit texture
+          </button>
+        </div>
+      }
+    </div>
+  </details>
+}

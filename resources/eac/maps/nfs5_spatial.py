@@ -259,6 +259,18 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
             handles += [self._vertex_handle_of(read_data, mesh, layout, first + k) for k in range(count)]
         return handles
 
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        # an object's textures: those of its article's triangles; a terrain vertex's: the model's vertex
+        # (`CrpMeshSpatialEditable`)
+        if kind == 'prop':
+            articles = {int(x) for x in handle_ids}
+            polygons = self._layout(read_data).polygons
+            indices = [k for k, polygon in enumerate(polygons) if polygon[0] in articles]
+            return self.mesh_polygon_textures(read_data, indices, resource_id)
+        if kind == 'terrain_vertex':
+            return super().spatial_textures(read_data, 'vertex', handle_ids, resource_id)
+        return super().spatial_textures(read_data, kind, handle_ids, resource_id)
+
     def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
         if kind not in NFS5_TRACK_SPATIAL_EDIT_KIND_NAMES:
             return super().spatial_handle(read_data, kind, handle_id)

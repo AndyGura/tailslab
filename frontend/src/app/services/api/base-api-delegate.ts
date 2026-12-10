@@ -10,6 +10,7 @@ import {
   MeshNormalRequest,
   SpatialActionResult,
   SpatialMoveResult,
+  TextureRef,
   TrackSlot,
 } from '../../components/editor/common/spatial-edit/spatial-edit.types';
 import {
@@ -144,6 +145,10 @@ export abstract class BaseApiDelegateService {
   }
 
   // an edit of a kind's handles other than a move (a route's point added, deleted...), one change
+  public async spatialTextures(id: string, kind: string, handleIds: string[]): Promise<TextureRef[]> {
+    return (await this.getImpl()).spatialTextures(id, kind, handleIds);
+  }
+
   public async spatialAction(
     id: string,
     kind: string,
@@ -178,8 +183,8 @@ export abstract class BaseApiDelegateService {
   }
 
   // the track viewer's partial export (serializers/common/chunk_export.py)
-  public async serializeChunks(id: string, chunks: number[]): Promise<ChunkExportResult> {
-    return (await this.getImpl()).serializeChunks(id, chunks);
+  public async serializeChunks(id: string, chunks: number[], refresh = false): Promise<ChunkExportResult> {
+    return (await this.getImpl()).serializeChunks(id, chunks, refresh);
   }
 
   // palette indices the images using the palette hold

@@ -126,6 +126,10 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   `textures/specular/`. The GUI draws them with `Nfs5CarMeshController` (`setAllLightsOn`, `frontEnd`) at the most detailed level only, as the
   front end does (0x439f90 keeps `lod` 0 while 0x65b928 is set; the car detail changes nothing of them), and offers the
   glares only.
+- "Edit texture" (`CrpMeshSpatialEditable.mesh_polygon_textures`): a track's triangle material names an image of the
+  track's FSH (`NFS5_TRACK_TEXTURES`, by the 4-char `tex_page_index`; a prop: its article's triangles, a terrain vertex
+  the triangles at it, `Nfs5TrackSpatialEditable.spatial_textures`); a car's texture page is composed when drawn: shown
+  as missing.
 - Editing (`CrpGeometryBlockUiComponent` in the model editor, skill `track-viewer-and-3d-export`; cars and front-end
   models): `CrpGeometry` is a `CrpMeshSpatialEditable` (`resources/eac/geometries/nfs5.py`): the vertices of every
   `vt` part without damage (each level and animation frame) through the article's `rt` of the level

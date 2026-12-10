@@ -1,0 +1,35 @@
+@use '../model-editor/editor-3d';
+
+:host {
+  display: block;
+  font-size: 12px;
+}
+
+.section {
+  @include editor-3d.section;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  row-gap: 4px;
+}
+
+.texture {
+  display: flex;
+  align-items: center;
+  column-gap: 6px;
+
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  button {
+    @include editor-3d.button;
+    flex: none;
+  }
+}

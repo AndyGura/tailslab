@@ -74,6 +74,11 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
   in the TRI `props` array, the game's road object index for `get_sign_status`) and `object_rotation` (raw 8-bit
   `rotation` byte; a knocked-down bitmap sign falls the other way when > 64), plus the model / texture keys of the
   prop type. nfs-web reads them: keep them stable.
+- "Edit texture" (`TriMap.spatial_textures`, `TriMapSerializer.texture_names`: names in the export of the track's FAM,
+  `TNFS_TRACK_FAM`): a prop's bitmaps (every frame of an animated one, `foreground/<n>/<alias>`) or its model's textures
+  (`props/<n>/0/assets/<alias>`: the SHPI after the ORIP), a terrain vertex's strips (`background/<n>/<alias>`, strip i
+  between matrix columns i and i + 1) and fence. An ORIP / ORIX model's polygons: the images of `require_shpi`
+  (`TnfsModelSpatialEditable.mesh_polygon_textures`).
 
 ## TNFS horizon (SIMDATA/*TRACKFM/*.FAM, bitmap `horz`)
 

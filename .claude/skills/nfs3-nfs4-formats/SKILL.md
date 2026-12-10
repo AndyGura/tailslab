@@ -336,6 +336,11 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   `flags` 0x04), `ExtraObjectBlock.facing` (the yaw a knocked object is laid down by, signed 1/256 turns), the COL
   slice's `open_lanes`, the light and sound sources.
   `FrdPolygonRecord` `flags` (0x20 / 0x40 not known) and `tex_flags` (its lane chunk values) stay unknown fields.
+- "Edit texture" (`FrdSpatialEditable.spatial_textures`, `FrdMapSerializer.texture_names`): an extra object's
+  polygons, a terrain vertex's polygons of the highest level and the block objects, through the texture blocks to the
+  track's QFS (every frame of an animated texture); the COL props draw none. An FCE's triangles: texture page N is the
+  TGA `<name>0N` (else the N-th TGA) of its car.viv (`FceMeshSpatialEditable.mesh_polygon_textures`; the `.art` pages
+  of NFS4's props are not offered).
 
 ## NFS4 tracks (`Data/Tracks/<track>/`, nfs4.exe)
 
@@ -432,3 +437,6 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   prop's panel leaves its `type` out (it picks the layout of `anim_data` / `special_data`). Overlays: the AI lines,
   the lanes' centres, the walls (`nfs4Overlays`). Tests: `test/resources/eac/test_nfs4_track_edit.py` (the GT1.FRD
   sample with a made `spdFA.bin`, `spdRA.bin` and `Tr.ini`).
+- "Edit texture" (`Nfs4TrackSpatialEditable.spatial_textures`, `Nfs4FrdMapSerializer.texture_names`): an extra
+  object's polygons, a terrain vertex's polygons (highest level, block objects), images of the track's QFS
+  (`NFS4_TRACK_TEXTURES`, numbers without the mirrored copies).

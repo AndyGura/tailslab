@@ -24,9 +24,12 @@ import struct
 import time
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple, Union
 
 from library.utils.id import join_id
+
+if TYPE_CHECKING:
+    from library.texture_refs import TextureRef
 
 # A spatial edit kind, as declared in a block's schema `spatial_edit` list:
 # {
@@ -132,6 +135,12 @@ class SpatialEditable:
         route closed or reversed): (new values as `spatial_move` returns them, without changing `read_data`; what the GUI
         gets back, e.g. the ids of the handles to select)"""
         raise NotImplementedError(f'No action {action} of {kind}')
+
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List['TextureRef']:
+        """The textures the handles `handle_ids` of `kind` draw (library/texture_refs.py: a prop's, the polygons' at a
+        terrain vertex), each found in the file holding it, in order without repeats; `resource_id` is the block's.
+        None of a kind drawing no texture"""
+        return []
 
 
 # route points are shown this far (m) over the ground under them
@@ -458,6 +467,28 @@ class MeshSpatialEditable(SpatialEditable):
         """Values of a polygon which has no data of its own (no `mesh_polygon_data_path`: a triangle of a strip), shown
         by the format's polygon properties; None: none"""
         return None
+
+    def mesh_polygon_textures(self, read_data, indices: List[int], resource_id: str) -> List['TextureRef']:
+        """The textures the polygons `indices` draw, each found in the file holding it (library/texture_refs.py);
+        `resource_id` is the model's. None: the model has no textures of its own to show"""
+        return []
+
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List['TextureRef']:
+        from library.texture_refs import unique_textures
+
+        if kind == 'polygon':
+            indices = [int(x) for x in handle_ids]
+        elif kind == 'vertex':
+            # the polygons at the vertices
+            vertices = {int(x) for x in handle_ids}
+            indices = [
+                i
+                for i, polygon in enumerate(self.mesh_polygons(read_data))
+                if polygon is not None and vertices.intersection(polygon['vertices'])
+            ]
+        else:
+            return super().spatial_textures(read_data, kind, handle_ids, resource_id)
+        return unique_textures(self.mesh_polygon_textures(read_data, indices, resource_id)) if indices else []
 
     def _vertex_handle(
         self,

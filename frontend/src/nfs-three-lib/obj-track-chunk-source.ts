@@ -2,7 +2,7 @@ import { GgDummy, MapGraphNodeType, Qtrn } from '@gg-web-engine/core';
 import { Euler, Object3D, Quaternion } from 'three';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
-import { TrackChunk, TrackChunkSource } from './track-map-entity';
+import { textureQueryManager, TrackChunk, TrackChunkSource } from './track-map-entity';
 
 // Files of a terrain chunk: "<name>.obj" and its "_extra.json" (props), null when it has none; `files`: every file
 // written for it (a chunk of other files than an OBJ: an NFSMW world's section). `version` changes when the files are
@@ -45,6 +45,8 @@ export class ObjTrackChunkSource implements TrackChunkSource {
   constructor(
     private readonly files: ((node: MapGraphNodeType) => Promise<TrackChunkFiles>) | null,
     private readonly exportedFiles: string[] = [],
+    // added to the URLs of the models' textures (`TrackMapEntityOptions.textureQuery`)
+    private readonly textureQuery: string = '',
   ) {}
 
   private async chunkFiles(node: MapGraphNodeType): Promise<TrackChunkFiles> {
@@ -82,7 +84,9 @@ export class ObjTrackChunkSource implements TrackChunkSource {
           const loader = new OBJLoader();
           if (withMaterials) {
             try {
-              const materials = await new MTLLoader().loadAsync(`${dir}/material.mtl`);
+              const materials = await new MTLLoader(
+                this.textureQuery ? textureQueryManager(this.textureQuery) : undefined,
+              ).loadAsync(`${dir}/material.mtl`);
               materials.preload();
               loader.setMaterials(materials);
             } catch (err) {

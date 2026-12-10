@@ -235,6 +235,39 @@ class FceMeshSpatialEditable(DummySpatialEditable, MeshSpatialEditable):
     def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
         return f'vertices/{index}'
 
+    def mesh_polygon_textures(self, read_data, indices: List[int], resource_id: str) -> List:
+        # texture page N of <name>.fce is the TGA <name>0N next to it (in car.viv), else the N-th TGA by name, as the
+        # export (`_find_fce_siblings`); an NFS4 prop's .art pages are not offered
+        import re
+
+        from library.texture_refs import TextureRef
+        from library.utils.id import join_id, parse_item_id
+        from serializers.geometries import _find_fce_siblings
+
+        file_name, textures = _find_fce_siblings(resource_id)
+        stem = re.escape((file_name or '').rsplit('.', 1)[0])
+        own = [name for name, _ in textures if stem and re.fullmatch(stem + r'\d\d', name, re.IGNORECASE)]
+        pages = own or [name for name, _ in textures]
+        item_id = parse_item_id(resource_id)
+        refs = []
+        for page in dict.fromkeys(read_data['triangles'][i]['tex_page'] for i in indices):
+            if not 0 <= page < len(pages):
+                refs.append(TextureRef(f'Page {page}', missing='No TGA of this texture page next to the model'))
+                continue
+            if not item_id:
+                refs.append(TextureRef(pages[page], missing='A TGA file of the folder: open it on its own'))
+                continue
+            from library import require_resource
+
+            (_, _, archive), _ = require_resource(item_id[0])
+            k = next(
+                k
+                for k, child in enumerate(archive['children'])
+                if (child['alias'] or '').lower() == f'{pages[page]}.tga'.lower()
+            )
+            refs.append(TextureRef(pages[page], join_id(item_id[0], 'children', str(k), 'item', 'data')))
+        return refs
+
     def mesh_polygon_data_path(self, read_data, index: int) -> Optional[str]:
         return f'triangles/{index}'
 

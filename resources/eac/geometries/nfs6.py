@@ -438,6 +438,45 @@ class EaglMeshSpatialEditable(VertexRecordSpatialEditable):
             )
         return uvs
 
+    def mesh_polygon_textures(self, read_data, indices: List[int], resource_id: str) -> List:
+        # the main texture of the polygons' meshes, an image of the model's FSH (`find_eagl_texture_archive`: of its
+        # archive, or of `NFS6_MODEL_TEXTURES`)
+        from library.texture_refs import TextureRef
+        from library.utils.id import join_id
+        from serializers.geometries import find_eagl_texture_archive
+
+        layout = self._layout(read_data)
+        aliases = [layout.meshes[layout.polygons[i][0]].main_texture for i in indices]
+        aliases = [x for x in dict.fromkeys(aliases) if x]
+        if not aliases:
+            return []
+
+        def image_ref(name: str, archive, label: str) -> Optional[TextureRef]:
+            if archive is None:
+                return None
+            fsh_id, _, fsh = archive
+            names = [child['alias'] for child in fsh['children']]
+            if name not in names:
+                return None
+            return TextureRef(label, join_id(fsh_id, 'children', str(names.index(name)), 'item', 'data'))
+
+        archive = find_eagl_texture_archive(resource_id)
+        refs = []
+        for alias in aliases:
+            ref = image_ref(alias, archive, alias)
+            if ref is None and alias == 'skin':
+                # a car's paint: the image "skin" of each skin's FSH (`find_nfs6_car_skins`, car00.fsh...)
+                from serializers.geometries import find_nfs6_car_skins
+
+                skins = [
+                    image_ref('skin', skin, f'skin ({name})') for name, _, _, skin in find_nfs6_car_skins(resource_id)
+                ]
+                refs += [x for x in skins if x]
+                if any(skins):
+                    continue
+            refs.append(ref or TextureRef(alias, missing="Not in the model's FSH"))
+        return refs
+
     def mesh_polygon_properties(self, read_data, index: int) -> Optional[Dict[str, Any]]:
         layout = self._layout(read_data)
         mesh = layout.polygons[index][0]

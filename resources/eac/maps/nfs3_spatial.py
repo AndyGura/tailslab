@@ -164,6 +164,18 @@ class FrdSpatialEditable(SpatialEditable):
             return data['pt_ref']
         return data['animdata'][0]['pt'] if data.get('animdata') else None
 
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        # the textures are in the track's QFS, picked through the FRD's texture blocks
+        from library.texture_refs import archive_textures
+        from library.utils.id import path_to_name
+        from serializers.maps import NFS3_TRACK_TEXTURES, FrdMapSerializer
+
+        names = FrdMapSerializer().texture_names(read_data, resource_id, kind, handle_ids)
+        if names is None:
+            return super().spatial_textures(read_data, kind, handle_ids, resource_id)
+        qfs_path = NFS3_TRACK_TEXTURES.path(resource_id)
+        return archive_textures(qfs_path and path_to_name(qfs_path), names, "the track's QFS")
+
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[Dict]:
         chunk_set = None if chunks is None else set(chunks)
         in_chunks = lambda chunk: chunk_set is None or chunk in chunk_set

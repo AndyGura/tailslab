@@ -1379,6 +1379,24 @@ def nfsu_solid_position_values(data: dict, layout: _NfsuSolidLayout, records: Li
     return {**values, **moved_bounding_boxes(data, before, records, position, boxes)}
 
 
+def nfsu_texture_refs(
+    hashes: List[Optional[int]], resource_id: str, linked_files: list, own_file: bool = False
+) -> List:
+    """The textures of the name hashes `hashes` of a mesh of the resource `resource_id`, found in the texture packs of
+    its file (`own_file`), then of the files of `linked_files` (library/texture_refs.py)"""
+    from library.utils.id import path_to_name, split_id
+    from serializers.blackbox_textures import blackbox_texture_refs
+
+    files = [split_id(resource_id)[0]] if own_file else []
+    for linked in linked_files:
+        try:
+            path = linked.path(resource_id)
+        except Exception:
+            path = None
+        files.append(path_to_name(path) if path else None)
+    return blackbox_texture_refs(hashes, files)
+
+
 def nfsu_solid_polygon_properties(layout: _NfsuSolidLayout, triangle: int) -> Optional[Dict[str, Any]]:
     """The properties of a mesh's triangle for the GUI: its material, texture and light material hashes, flags, effect"""
     k = layout.triangle_materials[triangle]
@@ -1471,6 +1489,14 @@ class NfsuSolidSpatialEditable(VertexRecordSpatialEditable):
         layout = self._layout(read_data)
         _, triangle, _, _ = layout.polygons[index]
         return nfsu_solid_polygon_properties(layout, triangle)
+
+    def mesh_polygon_textures(self, read_data, indices: List[int], resource_id: str) -> List:
+        # by name hash, in the texture packs of the file holding the mesh, then of the linked ones
+        # (`NFSU_PROP_TEXTURE_PACKS`), as the export finds them
+        from serializers.geometries import NFSU_PROP_TEXTURE_PACKS
+
+        hashes = [(self.mesh_polygon_properties(read_data, i) or {}).get('texture_hash') for i in indices]
+        return nfsu_texture_refs(hashes, resource_id, NFSU_PROP_TEXTURE_PACKS, own_file=True)
 
 
 class NfsuMeshDescriptorChunk(NfsuSolidSpatialEditable, ChunkBlock):
@@ -1831,6 +1857,14 @@ class NfsuCarSpatialEditable(VertexRecordSpatialEditable):
         prefix, _, solid = layout.solids[mesh]
         properties = nfsu_solid_polygon_properties(solid, triangle)
         return {**properties, 'mesh': prefix} if properties else None
+
+    def mesh_polygon_textures(self, read_data, indices: List[int], resource_id: str) -> List:
+        # by name hash, in the car's TEXTURES.BIN, the shared one, GLOBALB (`NFSU_CAR_TEXTURE_FILES`), as the export
+        # finds them
+        from serializers.geometries import NFSU_CAR_TEXTURE_FILES
+
+        hashes = [(self.mesh_polygon_properties(read_data, i) or {}).get('texture_hash') for i in indices]
+        return nfsu_texture_refs(hashes, resource_id, NFSU_CAR_TEXTURE_FILES)
 
 
 class NfsuBinGeometry(DummySpatialEditable, NfsuCarSpatialEditable, NfsuGeometryPack):

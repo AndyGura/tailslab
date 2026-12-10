@@ -22,6 +22,7 @@ import {
   SphereGeometry,
   Texture,
   TextureLoader,
+  LoadingManager,
 } from 'three';
 import { ThreeDisplayObjectComponent, ThreeGgWorld, ThreeTypeDoc } from '@gg-web-engine/three';
 import { setupNfs1Texture } from './nfs1-model-utils';
@@ -99,12 +100,22 @@ export function vertexShadingMaterial(material: MeshBasicMaterial): MeshBasicMat
   return shaded;
 }
 
+// A loading manager adding `query` to the URLs of the images it loads (`TrackMapEntityOptions.textureQuery`)
+export function textureQueryManager(query: string): LoadingManager {
+  const manager = new LoadingManager();
+  manager.setURLModifier(url => (/\.(png|jpe?g|bmp|tga)$/i.test(url) ? url + query : url));
+  return manager;
+}
+
 export interface TrackMapEntityOptions {
   // the chunks' files and their format
   source: TrackChunkSource;
   // folder of the terrain textures "<name>.png", null: placeholder textures; then `extraTexturesPath` is looked in
   // (textures the track serializer adds to the archive's: the NFS2 road lines)
   texturesPath: string | null;
+  // a query added to the URLs of the textures: their files were written again (an edit of a texture), and the browser
+  // keeps the images it loaded by URL
+  textureQuery?: string;
   extraTexturesPath?: string | null;
   // folder of the track export: its "props/" (NFS2-NFS4 prop models)
   exportPath?: string;
@@ -207,6 +218,9 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     super(mapGraph, { loadDepth: track.loadDepth ?? 40, inertia: track.inertia ?? 2 });
     this.lod$ = track.lod$ ?? new BehaviorSubject(0);
     this.lodLevels$ = track.lodLevels$ ?? new BehaviorSubject<number[]>([]);
+    if (track.textureQuery) {
+      this.textureLoader.manager = textureQueryManager(track.textureQuery);
+    }
   }
 
   // folder of the terrain textures, null for placeholders

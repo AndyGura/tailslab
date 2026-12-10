@@ -102,6 +102,16 @@ export interface SpatialActionResult {
   ids?: string[];
 }
 
+// A texture a selected thing draws (`spatialTextures`, library/texture_refs.py): its resource in the file holding it,
+// which "Edit texture" opens in its tab and selects (`MainService.revealResource`); `missing`: why it is not found;
+// `watch_id`: the resource whose changes change the texture as drawn (a Black Box texture's pack)
+export interface TextureRef {
+  name: string;
+  resource_id: string | null;
+  missing: string | null;
+  watch_id: string | null;
+}
+
 // A race a world's race can be saved as (`trackSlots`)
 export interface TrackSlot {
   race: number;

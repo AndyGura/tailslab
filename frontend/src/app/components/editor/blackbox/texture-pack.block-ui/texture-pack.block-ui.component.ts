@@ -95,6 +95,29 @@ export class TexturePackBlockUiComponent extends GuiComponent implements OnChang
         this.viewer?.reload();
         this.load().then();
       });
+    // a texture shown from another editor (`MainService.revealResource`: "Edit texture" of a 3D editor) selected
+    this.mainService.reveal$.pipe(takeUntil(this.destroyed$)).subscribe(() => this.reveal());
+  }
+
+  // the texture revealed already: once per reveal (a list loaded again keeps the user's selection)
+  private revealed: string | null = null;
+
+  // selects the texture of the revealed resource when it is one of this pack's
+  private reveal() {
+    const id = this.mainService.reveal$.value;
+    if (!id) {
+      this.revealed = null;
+      return;
+    }
+    if (id === this.revealed || !this.resourceId || !id.startsWith(this.resourceId + '/')) {
+      return;
+    }
+    const path = id.slice(this.resourceId.length + 1);
+    const entry = this.textures.find(t => path === t.path || path.startsWith(t.path + '/'));
+    if (entry) {
+      this.revealed = id;
+      this.select(entry).then();
+    }
   }
 
   get title(): string {
@@ -123,6 +146,7 @@ export class TexturePackBlockUiComponent extends GuiComponent implements OnChang
       this.textures = textures;
       this.rows = textures.map(packTextureRow);
       await this.select(textures.find(t => t.path === this.selected?.path) ?? textures[0] ?? null);
+      this.reveal();
     } catch (err) {
       console.error('Could not list the textures', err);
       this.textures = [];

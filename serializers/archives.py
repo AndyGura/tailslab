@@ -14,7 +14,14 @@ from resources.eac.archives import ShpiBlock
 from resources.eac.bitmaps import EacImage, EacPalette
 from resources.eac.geometries import OripGeometry
 from serializers import BaseFileSerializer
-from serializers.base import UiSerialization, current_resource, export_child, unique_name, write_skipped
+from serializers.base import (
+    UiSerialization,
+    current_resource,
+    export_child,
+    exported_item,
+    unique_name,
+    write_skipped,
+)
 from serializers.misc.path_utils import escape_chars
 
 general_config = config.general_config()
@@ -87,6 +94,15 @@ class ShpiArchiveSerializer(BaseFileSerializer):
 
         output += write_skipped(path, skipped_resources)
         return output
+
+    def exported_resource(self, data, block, id: str, path: List[str]) -> Optional[str]:
+        items = self.items(data, block)
+        is_tnfs_car = bool(id) and '.CFM__' in id.upper()
+        names = self.export_file_names(items, self.settings.images__save_palettes, is_tnfs_car)
+        # a name the export gave with the palettes saved, which take names too
+        return exported_item(items, names, id, path, ignore_case=True) or exported_item(
+            items, self.export_file_names(items, True, is_tnfs_car), id, path, ignore_case=True
+        )
 
     def serialize_sky(self, items, path: str, id) -> List[str]:
         """Sky sphere texture `spherical.png` of the horizon of a TNFS FAM (`horz`), an NFS2 / NFS2 SE (`TRACKS/PC`
@@ -301,16 +317,39 @@ class WwwwArchiveSerializer(BaseFileSerializer):
     def __init__(self):
         super().__init__(is_dir=True)
 
-    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
-        super().serialize(data, path)
+    @staticmethod
+    def child_names(data: dict, id: str) -> List[str]:
+        """The folder names of the items in the export: a TNFS car's CFM and track's FAM name theirs"""
         if id.endswith('.CFM') and data['num_items'] == 4:
             # car CFM file
-            names = ['high-poly', 'high-poly-assets', 'low-poly', 'low-poly-assets']
-        elif id.endswith('.FAM') and data['num_items'] == 4:
+            return ['high-poly', 'high-poly-assets', 'low-poly', 'low-poly-assets']
+        if id.endswith('.FAM') and data['num_items'] == 4:
             # track FAM file
-            names = ['background', 'foreground', 'skybox', 'props']
-        else:
-            names = [str(i) for i in range(data['num_items'])]
+            return ['background', 'foreground', 'skybox', 'props']
+        return [str(i) for i in range(data['num_items'])]
+
+    def exported_resource(self, data, block, id: str, path: List[str]) -> Optional[str]:
+        from serializers import get_serializer
+
+        if not path:
+            return id
+        names = self.child_names(data, id)
+        if path[0] not in names:
+            return None
+        i = names.index(path[0])
+        item = data['children'][i]['item']
+        if item is None or isinstance(item['data'], Exception):
+            return None
+        item_block = block.item_block.possible_blocks[item['choice_index']]
+        if isinstance(item_block, OripGeometry) and path[1:2] == ['assets'] and i + 1 < len(names):
+            # an ORIP model exports the SHPI after it as its textures folder "assets"
+            return self.exported_resource(data, block, id, [names[i + 1], *path[2:]])
+        item_id = join_id(id, 'children', str(i), 'item', 'data')
+        return get_serializer(item_block, item['data']).exported_resource(item['data'], item_block, item_id, path[1:])
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        super().serialize(data, path)
+        names = self.child_names(data, id)
         children = list(zip(names, data['children']))
         skipped_resources = []
         # after orip skip shpi block. It will be exported by orip serializer
@@ -375,6 +414,18 @@ class SoundBankSerializer(BaseFileSerializer):
 class BigfArchiveSerializer(BaseFileSerializer):
     def __init__(self):
         super().__init__(is_dir=True)
+
+    def exported_resource(self, data, block, id: str, path: List[str]) -> Optional[str]:
+        items = [
+            (child['alias'], child['item']['data'], block.item_block.possible_blocks[child['item']['choice_index']])
+            for child in data['children']
+        ]
+        names, taken = {}, set()
+        for i, (name, item_data, _) in enumerate(items):
+            if not isinstance(item_data, Exception):
+                names[i] = unique_name(escape_chars(name).replace('/', '_'), taken)
+                taken.add(names[i])
+        return exported_item(items, names, id, path)
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path)

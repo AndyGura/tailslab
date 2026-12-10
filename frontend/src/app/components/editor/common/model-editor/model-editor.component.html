@@ -157,6 +157,7 @@
           <div class="hint">Click a {{ selectNoun }} to select it, drag on empty space to select in a box</div>
         }
       </details>
+      <app-texture-links [resourceId]="resourceId" [kind]="editKind" [controller]="spatialEdit"></app-texture-links>
       @if (hasNormals) {
         <app-mesh-normals-panel
           [resourceId]="resourceId"

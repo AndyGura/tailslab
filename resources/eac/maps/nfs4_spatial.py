@@ -324,6 +324,18 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
         speeds_block.track_id = resource_id
         return speeds_id
 
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        # the textures are in the track's QFS (`NFS4_TRACK_TEXTURES`)
+        from library.texture_refs import archive_textures
+        from library.utils.id import path_to_name
+        from serializers.maps import NFS4_TRACK_TEXTURES, Nfs4FrdMapSerializer
+
+        names = Nfs4FrdMapSerializer().texture_names(read_data, resource_id, kind, handle_ids)
+        if names is None:
+            return super().spatial_textures(read_data, kind, handle_ids, resource_id)
+        qfs_path = NFS4_TRACK_TEXTURES.path(resource_id)
+        return archive_textures(qfs_path and path_to_name(qfs_path), names, "the track's QFS")
+
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[Dict]:
         chunk_set = None if chunks is None else set(chunks)
         wanted = lambda chunk: chunk_set is None or chunk in chunk_set

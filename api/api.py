@@ -76,6 +76,7 @@ class API:
         bridge.expose(self.resource_api.spatial_handles)
         bridge.expose(self.resource_api.spatial_move)
         bridge.expose(self.resource_api.spatial_action)
+        bridge.expose(self.resource_api.spatial_textures)
         bridge.expose(self.resource_api.track_slots)
         bridge.expose(self.resource_api.save_track)
         bridge.expose(self.resource_api.mesh_normals)

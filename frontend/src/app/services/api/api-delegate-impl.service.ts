@@ -9,6 +9,7 @@ import {
   MeshNormalRequest,
   SpatialActionResult,
   SpatialMoveResult,
+  TextureRef,
   TrackSlot,
 } from '../../components/editor/common/spatial-edit/spatial-edit.types';
 import {
@@ -143,6 +144,10 @@ export class ApiDelegateImplService {
     return this.wrapCall('spatial_action', id, kind, action, args);
   }
 
+  public async spatialTextures(id: string, kind: string, handleIds: string[]): Promise<TextureRef[]> {
+    return this.wrapCall('spatial_textures', id, kind, handleIds);
+  }
+
   public async trackSlots(id: string): Promise<TrackSlot[]> {
     return this.wrapCall('track_slots', id);
   }
@@ -163,8 +168,8 @@ export class ApiDelegateImplService {
     return this.wrapCall('serialize_preview_asset', id, asset, options);
   }
 
-  public async serializeChunks(id: string, chunks: number[]): Promise<ChunkExportResult> {
-    return this.wrapCall('serialize_chunks', id, chunks);
+  public async serializeChunks(id: string, chunks: number[], refresh = false): Promise<ChunkExportResult> {
+    return this.wrapCall('serialize_chunks', id, chunks, refresh);
   }
 
   public async paletteUsage(paletteId: string): Promise<number[]> {

@@ -390,6 +390,18 @@ class Nfs2TrackSpatialEditable(SpatialEditable):
             return path_to_name(col_path.replace('\\', '/'))
         return resource_id
 
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        # the textures are in the track's QFS, picked through the COL's texture map
+        from library.texture_refs import archive_textures
+        from library.utils.id import path_to_name
+        from serializers.maps import NFS2_TRACK_TEXTURES, TrkMapSerializer
+
+        names = TrkMapSerializer().texture_names(read_data, resource_id, kind, handle_ids)
+        if names is None:
+            return super().spatial_textures(read_data, kind, handle_ids, resource_id)
+        qfs_path = NFS2_TRACK_TEXTURES.path(resource_id)
+        return archive_textures(qfs_path and path_to_name(qfs_path), names, "the track's QFS")
+
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[Dict]:
         chunk_set = None if chunks is None else set(chunks)
         blocks = trk_blocks(read_data)
@@ -509,6 +521,17 @@ class Nfs2ColSpatialEditable(SpatialEditable):
     """Spatial edits of an NFS2 COL file, the kinds its track's TRK declares: `road_point` (the slices of
     collision_data) and `col_prop` (the props of props_7). A handle's chunk is the TRK block of its slice (a prop's:
     of the nearest slice)"""
+
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        if kind != 'col_prop':
+            return super().spatial_textures(read_data, kind, handle_ids, resource_id)
+        from library.texture_refs import archive_textures
+        from library.utils.id import path_to_name
+        from serializers.maps import NFS2_TRACK_TEXTURES, TrkMapSerializer
+
+        names = TrkMapSerializer.col_texture_names(read_data, resource_id, handle_ids)
+        qfs_path = NFS2_TRACK_TEXTURES.path(resource_id)
+        return archive_textures(qfs_path and path_to_name(qfs_path), names, "the track's QFS")
 
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[Dict]:
         chunk_set = None if chunks is None else set(chunks)

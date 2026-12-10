@@ -27,7 +27,13 @@ import {
 } from 'three';
 import { takeUntil } from 'rxjs';
 import { NfsuMeshController, NfsuObjectShading } from './nfsu-mesh-controller';
-import { BuiltChunk, TrackHandleRef, TrackMapEntity, TrackMapEntityOptions } from './track-map-entity';
+import {
+  BuiltChunk,
+  textureQueryManager,
+  TrackHandleRef,
+  TrackMapEntity,
+  TrackMapEntityOptions,
+} from './track-map-entity';
 
 /** The Black Box games with an open world of streamed sections */
 export type BlackBoxWorldGame = 'nfsu' | 'nfsu2' | 'nfsmw';
@@ -634,6 +640,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     sunDirection?: [number, number, number],
   ) {
     super(mapGraph, { ...options, loadDepth: 1, inertia: 0 });
+    if (options.textureQuery) {
+      this.loader.manager = textureQueryManager(options.textureQuery);
+    }
     this.source = new BlackBoxWorldSource(options.exportPath || '', options);
     this.sunDirection = sunDirection;
     // -1: as the game

@@ -286,6 +286,19 @@ class GeoGeometry(MeshSpatialEditable, DeclarativeCompoundBlock):
     def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
         return 'parts/%d/vertices/%d' % self._part_item(read_data, 'vertices', index)
 
+    def mesh_polygon_textures(self, read_data, indices: List[int], resource_id: str) -> List:
+        # the images of the QFS named as the model (`NFS2_GEO_TEXTURES`), by the polygons' texture names
+        from library.texture_refs import archive_textures
+        from library.utils.id import path_to_name
+        from serializers.geometries import NFS2_GEO_TEXTURES
+
+        names = []
+        for index in indices:
+            part_index, k = self._part_item(read_data, 'polygons', index)
+            names.append(read_data['parts'][part_index]['polygons'][k]['texture_name'])
+        qfs_path = NFS2_GEO_TEXTURES.path(resource_id)
+        return archive_textures(qfs_path and path_to_name(qfs_path), names, "the model's QFS")
+
     def mesh_polygon_data_path(self, read_data, index: int) -> Optional[str]:
         return 'parts/%d/polygons/%d' % self._part_item(read_data, 'polygons', index)
 

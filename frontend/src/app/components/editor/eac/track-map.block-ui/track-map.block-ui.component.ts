@@ -92,6 +92,7 @@ import {
   SpatialEditKind,
   SpatialHandle,
   spatialEditKinds,
+  TextureRef,
 } from '../../common/spatial-edit/spatial-edit.types';
 import { SelectionOrbit } from '../../common/spatial-edit/selection-orbit';
 import { iconPoints, setPointPositions } from '../../common/spatial-edit/spatial-icons';
@@ -107,6 +108,8 @@ import {
 } from '../../common/model-editor/editor-3d-shell/editor-3d-shell.component';
 import { SpatialEditToolbarComponent } from '../../common/spatial-edit/spatial-edit-toolbar/spatial-edit-toolbar.component';
 import { SpatialSelectionPanelComponent } from '../../common/spatial-edit/spatial-selection-panel/spatial-selection-panel.component';
+import { TextureLinksComponent } from '../../common/texture-links/texture-links.component';
+import { isSameFile, pathToId } from '../../../../utils/join-id';
 import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
 import { LinkedFile } from '../../../../services/api/api-types';
@@ -256,6 +259,7 @@ function chunkFilesOf(chunk: { fingerprint: string; files: string[] } | undefine
     ViewModeToolbarComponent,
     SpatialEditToolbarComponent,
     SpatialSelectionPanelComponent,
+    TextureLinksComponent,
     MinimapComponent,
     CompoundBlockUiComponent,
     CompactFieldsComponent,
@@ -394,6 +398,13 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   private handleSyncTimer: any = null;
   private handleSync: Promise<void> = Promise.resolve();
   private chunkRefresh: Promise<void> = Promise.resolve();
+  // the resources of the textures shown for editing from the selection ("Edit texture", `TextureRef.watch_id`): a change
+  // of one of them (in its file's tab) draws the track's textures again
+  private readonly watchedTextures = new Set<string>();
+  private texturesRefresh: Promise<void> = Promise.resolve();
+  // textures written again since the track was opened: their URLs get a query, the browser keeps the images it loaded
+  // by URL
+  private texturesVersion = 0;
   // by handle id
   private readonly spatialPreview = new Map<string, SpatialPreview>();
   private pointerOver = false;
@@ -549,6 +560,16 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       )
       .subscribe(() => {
         this.chunkRefresh = this.chunkRefresh.then(() => this.refreshChangedChunks()).catch(err => console.error(err));
+      });
+    // a texture changed in another file's tab: the texture archive's, or one shown for editing from the selection
+    this.changes.change$
+      .pipe(
+        takeUntil(this.destroyed$),
+        filter(id => this.changesTextures(id)),
+        debounceTime(300),
+      )
+      .subscribe(() => {
+        this.texturesRefresh = this.texturesRefresh.then(() => this.refreshTextures()).catch(err => console.error(err));
       });
     this.changes.change$
       .pipe(
@@ -710,6 +731,62 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   // The sky of a track whose serializer writes `spherical.png` next to the chunks
+  private get textureQuery(): string {
+    return this.texturesVersion ? `?t=${this.texturesVersion}` : '';
+  }
+
+  // a texture of the selection shown for editing in its file's tab
+  onTextureRevealed(texture: TextureRef) {
+    if (texture.watch_id) {
+      this.watchedTextures.add(texture.watch_id);
+    }
+  }
+
+  // whether the change of the resource `id` changes textures the track draws
+  private changesTextures(id: string): boolean {
+    if (!this.resourceId || !this.adapter) {
+      return false;
+    }
+    const archive = this.adapter.textureArchive ? this.textureArchivePath$.value : null;
+    if (archive && isSameFile(id, pathToId(archive))) {
+      return true;
+    }
+    for (const watched of this.watchedTextures) {
+      if (id === watched || id.startsWith(watched + '/') || watched.startsWith(id + '/')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // the textures written again from the data in memory (their files' tabs) and the track drawn again with them: the
+  // texture archive exported again, or the chunk export written again (its textures are written once per export)
+  private async refreshTextures() {
+    const adapter = this.adapter;
+    if (!adapter || !this.resourceId) {
+      return;
+    }
+    this.previewLoading$.next(true);
+    this.texturesVersion++;
+    try {
+      if (adapter.textureArchive) {
+        await this.loadTextureArchive(this.textureArchivePath$.value);
+      } else if (adapter.bundledTextures) {
+        if (adapter.chunkExport) {
+          await this.mainService.api.serializeChunks(this.resourceId, [], true);
+        }
+        await this.loadTerrainChunks(this.resourceId);
+        if (adapter.hasSkybox) {
+          await this.loadBundledSky();
+        }
+        await this.loadPreview();
+      }
+      this.refreshOverlays();
+    } finally {
+      this.previewLoading$.next(false);
+    }
+  }
+
   private async loadBundledSky() {
     const skyPath = this.serializedFiles.find(x => x.endsWith('spherical.png'));
     if (!skyPath) {
@@ -1284,8 +1361,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       source: new ObjTrackChunkSource(
         adapter.chunkExport ? node => this.requestChunkFiles(node) : null,
         this.serializedFiles,
+        this.textureQuery,
       ),
       texturesPath: this.terrainTexturesPath,
+      textureQuery: this.textureQuery,
       // textures the track serializer adds to the archive's (the NFS2 road lines' lin<n>) are next to the chunks
       extraTexturesPath: `${this.terrainChunksObjLocation}textures`,
       exportPath: this.terrainChunksObjLocation,

@@ -1556,6 +1556,30 @@ class CrpMeshSpatialEditable(DummySpatialEditable, MeshSpatialEditable):
         i, j, _, _, k = self._layout(read_data).vertex(index)
         return f'articles/{i}/parts/{j}/data/data/{k}'
 
+    def mesh_polygon_textures(self, read_data, indices: List[int], resource_id: str) -> List:
+        # a track's material names an image of the track's FSH (`NFS5_TRACK_TEXTURES`); a car's a texture page, composed
+        # when drawn from the images of the .tpg
+        from library.texture_refs import TextureRef, archive_textures
+        from library.utils.id import path_to_name
+        from serializers.geometries import NFS5_TRACK_TEXTURES, CrpGeometrySerializer, _crp_texture_tag
+
+        layout = self._layout(read_data)
+        materials = CrpGeometrySerializer._materials(read_data, self)
+        pages = []
+        for index in indices:
+            i, j, _, _, _ = layout.polygons[index]
+            material = materials.get(self._part(read_data, i, j)['data']['material_index'])
+            if material:
+                pages.append(material['tex_page_index'])
+        if read_data['resource_id'] == 'karT':
+            fsh_path = NFS5_TRACK_TEXTURES.path(resource_id)
+            names = [_crp_texture_tag(page).strip() for page in pages]
+            return archive_textures(fsh_path and path_to_name(fsh_path), names, "the track's FSH")
+        return [
+            TextureRef(f'Page {page}', missing='A car texture page is composed from the images of the .tpg when drawn')
+            for page in dict.fromkeys(pages)
+        ]
+
     def mesh_polygon_data_path(self, read_data, index: int) -> Optional[str]:
         i, j, _, _, _ = self._layout(read_data).polygons[index]
         return f'articles/{i}/parts/{j}/data'

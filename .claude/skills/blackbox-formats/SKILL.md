@@ -511,6 +511,12 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   skill `track-viewer-and-3d-export`; the camera starts on a street at the city's centre, `blackBoxHomeView`; NFSU's
   overlays the race's roads and route), drawn by `BlackBoxWorldMapEntity` (nfs-three-lib; the game's `BlackBoxWorldRules`:
   `NFSU_WORLD_RULES`, `NFSU2_WORLD_RULES`, `NFSMW_WORLD_RULES`).
+- "Edit texture" of a world's object (`BlackBoxWorldSpatialEditable.spatial_textures`): the textures of its definition's
+  meshes (every slot, NFSMW's normal and specular maps too) by name hash, in the stream file's packs, then the world
+  serializer's `texture_packs` (`serializers/blackbox_textures.py`); the GUI opens the file and selects the texture in
+  its pack. A mesh descriptor's triangles: the packs of its own file, then `NFSU_PROP_TEXTURE_PACKS`; a car's:
+  `NFSU_CAR_TEXTURE_FILES` (`nfsu_texture_refs`); the run-time skin (`<CAR>_SKIN1`) is in none. NFS HP2 PS2 meshes and
+  tracks offer none.
 
 ## NFS Hot Pursuit 2 PlayStation 2 (`games/nfs6_ps2`, SLUS-20362, doc `resources/NFS6_PS2.md`)
 

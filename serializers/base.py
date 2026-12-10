@@ -66,6 +66,13 @@ class ResourceSerializer(ABC):
     def deserialize(self, file_paths: List[str], id=None, block=None, **kwargs):
         raise NotImplementedError
 
+    def exported_resource(self, data, block, id: str, path: List[str]) -> Optional[str]:
+        """The resource the file `path` of this resource's export is made of (its folder's parts, the last one without
+        extension; empty: the export itself): `id` for an empty path, an archive the item's resource it exports to that
+        name (asked again of the item's serializer). None for no such file (library/texture_refs.py: the texture a
+        track's or model's MTL names in the folder of its texture archive)"""
+        return id if not path else None
+
 
 class DelegateBlockSerializer(ResourceSerializer):
     def is_dir(self, block, data):
@@ -81,6 +88,30 @@ class DelegateBlockSerializer(ResourceSerializer):
         sub_block, sub_data = block.possible_blocks[data['choice_index']], data['data']
         serializer = get_serializer(sub_block, sub_data)
         return serializer.serialize(sub_data, path=path, id=join_id(id, 'data'), block=sub_block)
+
+    def exported_resource(self, data, block, id: str, path: List[str]) -> Optional[str]:
+        from serializers import get_serializer
+
+        sub_block, sub_data = block.possible_blocks[data['choice_index']], data['data']
+        return get_serializer(sub_block, sub_data).exported_resource(sub_data, sub_block, join_id(id, 'data'), path)
+
+
+def exported_item(items: list, names: Dict[int, str], id: str, path: List[str], ignore_case: bool = False):
+    """`ResourceSerializer.exported_resource` of an archive whose item i is exported as `names[i]` (`items`: (name, data,
+    block) of every item, its resource `<id>/children/<i>/item/data`)"""
+    from serializers import get_serializer
+
+    if not path:
+        return id
+    key = path[0].lower() if ignore_case else path[0]
+    for i, name in names.items():
+        if (name.lower() if ignore_case else name) == key:
+            _, item_data, item_block = items[i]
+            if isinstance(item_data, Exception):
+                return None
+            item_id = join_id(id, 'children', str(i), 'item', 'data')
+            return get_serializer(item_block, item_data).exported_resource(item_data, item_block, item_id, path[1:])
+    return None
 
 
 def current_resource(id: Optional[str], block=None) -> Optional[dict]:

@@ -810,6 +810,18 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
             }
         raise ValueError(f'Unknown spatial edit kind {kind}')
 
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        # the textures are in the track's FAM (`TNFS_TRACK_FAM`)
+        from library.texture_refs import archive_textures
+        from library.utils.id import path_to_name
+        from serializers.maps import TNFS_TRACK_FAM, TriMapSerializer
+
+        names = TriMapSerializer().texture_names(read_data, resource_id, kind, handle_ids)
+        if names is None:
+            return super().spatial_textures(read_data, kind, handle_ids, resource_id)
+        fam_path = TNFS_TRACK_FAM.path(resource_id)
+        return archive_textures(fam_path and path_to_name(fam_path), names, "the track's FAM")
+
     @staticmethod
     def _terrain_chain_previous(column: int) -> Optional[int]:
         """Stored terrain row vertices are offsets: A0 from the road point, A1 and A6 from A0, A2..A5 and A7..A10

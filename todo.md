@@ -343,5 +343,11 @@ How to work on an item:
     files: an Open button and a mark (disk / tab / tab with unsaved changes). A GUI launch with a file while TailsLab
     runs hands it to the running window (a new tab; macOS Finder's open events too). "Save as race / track" never
     writes over a file open in a tab
-  - [ ] "Edit texture" from a selected prop or polygon: the texture in the file holding it (TNFS FAM, Black Box stream
-    files and texture packs...) opened in its tab and selected (`MainService.revealResource`)
+  - [x] "Edit texture" from a selected prop or polygon: the texture in the file holding it opened in its tab and
+    selected (`MainService.revealResource`; the selection's section "Textures", `spatial_textures`). Track viewers:
+    TNFS props and terrain (the FAM), NFS2 props, COL props and terrain, NFS3 / NFS4 extra objects and terrain (the
+    QFS), NFS5 objects and terrain (the track's FSH), NFSU / NFSU2 / NFSMW world objects (the stream file's packs, the
+    linked packs). Model editors: ORIP / ORIX, GEO, FCE (car.viv TGAs), EAGL (FSH, car skins), NFSU meshes and cars;
+    CRP cars' pages are composed (shown missing). A texture edited in its tab is drawn again by the track viewer
+    (archive exported again / chunk export written again, URLs with a query) and the model editor. Not offered: NFS HP2
+    PC / PS2 tracks (no props selected), NFS HP2 PS2 meshes, NFS4 props' `.art` pages

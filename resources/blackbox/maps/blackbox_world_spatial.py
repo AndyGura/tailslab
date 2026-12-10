@@ -226,6 +226,34 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
         info = infos[instance['info_index']] if instance['info_index'] < len(infos) else None
         return self._object_handle(world, chunk, top, i, instance, info)
 
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        """An object's textures: those its definition's meshes draw (every slot), found in the stream file's texture
+        packs, then in the world serializer's `texture_packs` (as the export finds them)"""
+        if kind != 'object':
+            return super().spatial_textures(read_data, kind, handle_ids, resource_id)
+        from library.utils.id import path_to_name
+        from serializers import get_serializer
+        from serializers.blackbox_textures import blackbox_texture_refs, nfsu_mesh_texture_hashes
+        from serializers.geometries import nfsu_geometry_meshes
+
+        world = self._world(read_data)
+        hashes = []
+        for handle_id in handle_ids:
+            top, i = (int(x) for x in handle_id.split('/'))
+            chunk = world.chunk_of_scenery[top]
+            infos, instances, _, _ = world.scenery_parts(top)
+            instance = instances[i]
+            info = infos[instance['info_index']] if instance['info_index'] < len(infos) else None
+            meshes = {m.key: m for m in world.object_meshes(info, chunk) if m is not None}
+            for entry in meshes.values():
+                try:
+                    descriptor = world.stream['chunks'][entry.pack]['data']['chunks'][entry.index]['data']
+                    hashes += nfsu_mesh_texture_hashes(nfsu_geometry_meshes({'chunks': [{'data': descriptor}]}))
+                except Exception:
+                    continue
+        packs = [linked.path(resource_id) for linked in get_serializer(self, read_data).texture_packs]
+        return blackbox_texture_refs(hashes, [world.stream_id, *(path_to_name(p) for p in packs if p)])
+
     def _section_handle(self, world, chunk: int) -> SpatialHandle:
         c = world.chunks[chunk]
         return {

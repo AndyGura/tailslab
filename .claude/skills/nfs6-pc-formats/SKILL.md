@@ -156,6 +156,9 @@ vertex colours), `eac-images-and-audio`.
   translation (+0x60), and the inverse bind poses of the bones under it (they move along: the cop lights under
   `copjoint`); bone names are unique per skeleton in every car. The glows and light bones follow a drag
   (`Nfs6CarMeshController.moveDummy`).
+- "Edit texture" of an EAGL model's triangles (`EaglMeshSpatialEditable.mesh_polygon_textures`): the main texture of
+  their mesh in the model's FSH (`find_eagl_texture_archive`); a car's `skin`: the image `skin` of each skin's FSH
+  (`find_nfs6_car_skins`). The track viewer of a level selects no props: it offers none.
 
 ## NFS Hot Pursuit 2 PC car specs (`Cars/<car>/*.ini`, `Cars/*.ini`, `Cars/cartable.viv`)
 
