@@ -217,9 +217,10 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
       controller.glareTextures = glareTextures;
       if (this.isFrontEndModel) {
         // the front end draws its rooms with the car model code, every light on, no paint, no driver (FUN_004d1160
-        // kind 2), its images (the .tpg's frontend=1): only the level of detail and the glares to look at
+        // kind 2), its images (the .tpg's frontend=1), the most detailed level only (0x439f90): the glares to look at
         controller.setAllLightsOn();
         controller.frontEnd = true;
+        controller.lod = 0;
         controller.setPageTexels(pageTexels);
         this.disposeSpecularTextures();
         this.customControlTabs = null;
@@ -255,22 +256,14 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
 
   private state = { tach: 0, speedo: 0, lateral: 0, longitudinal: 0, reverse: false, hitSpeed: 100 };
 
-  /** The controls of a front-end model: what the car model code draws differently for it */
+  /**
+   * The controls of a front-end model: its glares. The front end draws the most detailed level only, which the car
+   * detail changes nothing of (no wheels, driver nor damage)
+   */
   private frontEndControls(c: Nfs5CarMeshController): EditorControlGroup[] {
-    const controls: EditorControl[] = [
-      slider('Level of detail (by distance)', 0, 6, 1, c.lod, v => (c.lod = v)),
-      {
-        label: 'Car detail (game option)',
-        type: 'radio',
-        options: DETAILS,
-        value: DETAILS[c.detail],
-        change: v => (c.detail = DETAILS.indexOf(v)),
-      },
-    ];
-    if (c.hasGlares) {
-      controls.push(checkbox('Show glares', c.showGlares, v => (c.showGlares = v)));
-    }
-    return [{ title: 'NFS5 front-end model', controls }];
+    return c.hasGlares
+      ? [{ title: 'NFS5 front-end model', controls: [checkbox('Show glares', c.showGlares, v => (c.showGlares = v))] }]
+      : [];
   }
 
   /** A texture of the export (a path relative to the `_extra.json`), null without */

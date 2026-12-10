@@ -123,7 +123,9 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   paint colours (-1), stripe package 0. Their materials have no reflection layers (`CarInt`, `CarExt`, `CarIntShd`), no
   frames, no damage, levels 1 and 2. The export is the cars' (`nfs5Car`); of the linked files only the `.tpg` and the
   glare textures apply to them (the stripe packages, the global files and `carcmn.fsh` are cars' only), no
-  `textures/specular/`. The GUI draws them with `Nfs5CarMeshController` (`setAllLightsOn`, `frontEnd`) and offers the level of detail, the detail option and the glares only.
+  `textures/specular/`. The GUI draws them with `Nfs5CarMeshController` (`setAllLightsOn`, `frontEnd`) at the most detailed level only, as the
+  front end does (0x439f90 keeps `lod` 0 while 0x65b928 is set; the car detail changes nothing of them), and offers the
+  glares only.
 - Editing (`CrpGeometryBlockUiComponent` in the model editor, skill `track-viewer-and-3d-export`; cars and front-end
   models): `CrpGeometry` is a `CrpMeshSpatialEditable` (`resources/eac/geometries/nfs5.py`): the vertices of every
   `vt` part without damage (each level and animation frame) through the article's `rt` of the level
