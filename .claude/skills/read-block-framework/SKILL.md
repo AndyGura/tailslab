@@ -292,7 +292,8 @@ registry.
   moves and actions from the hooks `race_route`, `race_route_values`, `race_route_reversed_values`,
   `race_route_heights`, `race_route_distances`, `race_route_chunks`) and saves its race as another race of the game:
   the block's `track_slots` / `save_track` (endpoints of the same names; NFSU's race bundle, NFS HP2 PS2's track
-  bundle, skill `blackbox-formats`).
+  bundle, skill `blackbox-formats`; NFS HP2 PC's `aipaths.dat`, its values of the level's other files as
+  `ResourcePath`s, skill `nfs6-pc-formats`).
 - A model (vertices and polygons) mixes in `MeshSpatialEditable` instead, listed before the block class (its `schema`
   adds `mesh_spatial_edit_kinds` as `spatial_edit`): kinds `vertex` (moved, several turned around their centre) and `polygon` (`polygons_of: 'vertex'`: its
   handles carry `corners` in the drawn side's counter-clockwise order, `vertices` = the vertex handle ids,

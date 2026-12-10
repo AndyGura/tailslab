@@ -241,7 +241,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   hook: `TrackRouteInfo`) shows its points and length, the loop switch, Reverse, Start here, Delete, the points off
   the race's ground and "Save as race…" (`SaveTrackDialogComponent`: the block's `trackSlots`, `saveTrack`; an
   existing race's file overwritten after a second click), in the game's words (`TrackRouteInfo.texts`:
-  `NFSU_ROUTE_TEXTS` by default, `NFS6_PS2_ROUTE_TEXTS` "track"). The race's overlays (route spline, both directions'
+  `NFSU_ROUTE_TEXTS` by default, `NFS6_PS2_ROUTE_TEXTS` / `NFS6_ROUTE_TEXTS` "track"). The race's overlays (route spline, both directions'
   grids and lines, points off the ground, the ground's edges) are `raceRouteOverlays` of `blackbox-world.ts`, of a
   route file of NFSU's "world_route.json" form. G / R / F / A / Esc (Alt+A) = move / rotate / frame / all /
   deselect; F without a selection flies to the area, N toggles the sidebar, Home goes to the start. Camera:
@@ -253,7 +253,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   `ignoreMouseUnlessPointerLocked`: WebKit, the macOS GUI, locks the pointer in a click only), and WASD flies while the
   pointer is over the viewport (`ignoreKeyboardUnlessPointerLocked`; in an edit mode A, G, R... are the editor's keys);
   a left click without a drag picks the area; the free camera never locks the pointer on a click of its own; the
-  field of view is fixed. Adapters with `chunkExport` (all but NFS6 PC's; NFS HP2 PS2 tracks' race
+  field of view is fixed. Adapters with `chunkExport` (every one; NFS HP2 PS2 tracks' race
   objects from the export's `race_objects.json`) get chunk files from `serialize_chunks`
   (`serializers/common/chunk_export.py`): only the chunks the viewer loads are written, and after a change only the
   loaded chunks whose data fingerprint changed are written and reloaded.
@@ -293,8 +293,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   direction (drag it to move the camera), the area (its chunk highlighted, its point marked) and its other roads (`TrackLayout.roads` / `TrackMapAdapter.roads`: alternative routes, shortcuts, branches,
   roads of junctions; `TrackRoad`, game coordinates, Y up), drawn thinner; Shift drags the pointer along any of them.
   Serializer-written layouts carry them as `roads` (`[{closed, points: [{x, y, z}]}]`, e.g. `track_route.json`).
-  NFS6 (`aipaths.dat`, `nfs6-route.ts`): the race route is chained from road paths, every road path it leaves out
-  (any `path_type` = shortcut difficulty) is an other road; helicopter paths are not drawn.
+  NFS6 (`aipaths.dat`, `nfs6-track.ts`): the race route is the road paths the game's race distances follow back from
+  the start / finish line (the serializer's `race_route.json`, skill `nfs6-pc-formats`), every road path it leaves
+  out (any `path_type` = shortcut difficulty) is an other road; the helicopter paths an overlay.
 
 ## Track and model exports
 

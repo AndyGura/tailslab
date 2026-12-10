@@ -1,0 +1,409 @@
+import json
+import math
+import os
+import struct
+import tempfile
+import unittest
+
+from library import require_file, require_resource
+from library.loader import clear_file_cache, path_to_name
+from library.spatial_edit import apply_spatial_action, apply_spatial_moves
+from resources.eac.maps import nfs6_race as race
+from resources.eac.maps.nfs6 import Nfs6AiPaths, Nfs6DrvPathIni, Nfs6LevelData
+
+SAMPLES = os.path.join(os.path.dirname(__file__), '..', '..', 'samples')
+# tracks/Parkland/level00/level.dat and drvpath.ini of the game
+LEVEL_SAMPLE = os.path.join(SAMPLES, 'nfs6_tracks', 'Parkland', 'level00')
+
+# the synthetic location: a square circuit of 400 m sides at the height 5 over two compartments (x < 200: 1, else 2)
+SIDE = 400.0
+HEIGHT = 5.0
+
+
+def _bigf(entries) -> bytes:
+    """A BIGF archive of (name, bytes) entries"""
+    header = 16 + sum(8 + len(name) + 1 for name, _ in entries)
+    directory, data, offset = b'', b'', header
+    for name, payload in entries:
+        directory += struct.pack('>II', offset, len(payload)) + name.encode() + b'\0'
+        data += payload
+        offset += len(payload)
+    return b'BIGF' + struct.pack('>III', header + len(data), len(entries), header) + directory + data
+
+
+def _mesh_sim(quads) -> bytes:
+    """A compartment floor: quads of 4 corners (x, y, z of the AI paths: the file's z negated)"""
+    raw = struct.pack('<II', len(quads), 0)
+    for corners in quads:
+        raw += b''.join(struct.pack('<3f', x, y, -z) for x, y, z in corners) + bytes(16)
+    return raw
+
+
+def _floor(x0, x1, z0, z1, cell=50.0):
+    quads = []
+    x = x0
+    while x < x1:
+        z = z0
+        while z < z1:
+            quads.append([(x, HEIGHT, z), (x + cell, HEIGHT, z), (x + cell, HEIGHT, z + cell), (x, HEIGHT, z + cell)])
+            z += cell
+        x += cell
+    return quads
+
+
+def _point(x, z, left=10.0, right=-10.0, offset=0.0, speed=44.7):
+    return {
+        'position': {'x': x, 'y': HEIGHT, 'z': z},
+        'left_width': left,
+        'right_width': right,
+        'unk0': offset,
+        'unk1': speed,
+    }
+
+
+def _path(name, points, path_type=1):
+    return {
+        'name': name,
+        'start_node': 0,
+        'end_node': 0,
+        'unk0': race.PATH_SPEED,
+        'path_type': path_type,
+        'points': points,
+    }
+
+
+def _graph(paths):
+    nodes = []
+    for i, p in enumerate(paths):
+        p['start_node'], p['end_node'] = 2 * i, 2 * i + 1
+        nodes += [dict(p['points'][0]['position']), dict(p['points'][-1]['position'])]
+    return {'nodes': nodes, 'paths': paths}
+
+
+def _square(step=50.0):
+    """The circuit's points: counter-clockwise from (0, 0), every `step` m"""
+    corners = [(0, 0), (SIDE, 0), (SIDE, SIDE), (0, SIDE)]
+    points = []
+    for i, (x0, z0) in enumerate(corners):
+        x1, z1 = corners[(i + 1) % 4]
+        for k in range(int(SIDE // step)):
+            points.append((x0 + (x1 - x0) * k * step / SIDE, z0 + (z1 - z0) * k * step / SIDE))
+    return points
+
+
+def _ai_paths() -> dict:
+    """Two main paths making the square (split at (400, 400)), a shortcut (type 3) from (200, 0) to (200, 400)
+    across it, a flight path"""
+    square = _square()
+    half = len(square) // 2
+    first = [_point(x, z) for x, z in square[: half + 1]]
+    second = [_point(x, z) for x, z in square[half:]] + [_point(*square[0])]
+    first[3]['left_width'] = 6.0
+    shortcut = [_point(200, 0), _point(200, 200, 5, -5, 1.5, 60), _point(200, 400)]
+    # the shortcut's ends at route points: (200, 0) is point 4, (200, 400) point 20
+    road = _graph([_path('AI_center0', first), _path('AI_center1', second), _path('AI_center2', shortcut, 3)])
+    heli = _graph([_path('Helipath_center', [_point(0, 0), _point(100, 0)])])
+    return {'version': 1, 'road_paths': road, 'helicopter_paths': heli}
+
+
+def _placement(x, z, heading, tree=-1):
+    yaw = heading + math.pi / 2
+    return {
+        'position': {'x': x, 'y': HEIGHT, 'z': z},
+        'rotation': [0.0, math.sin(yaw / 2), 0.0, math.cos(yaw / 2)],
+        'tree': tree,
+        'event': tree,
+    }
+
+
+def _level_data() -> dict:
+    """The line at (100, 0) heading +x, a grid of 2 x 8 places behind it (every race and the copies for tree 99)"""
+    block = Nfs6LevelData()
+    data = block.new_data()
+    grid = [_placement(100 - 8.5 - 16.7 * (7 - k), 3.3 if k % 2 else -3.3, 0.0) for k in range(8)]
+    level = data['level']
+    level['grid'] = grid + [{**g, 'tree': 99, 'event': 99} for g in grid]
+    level['lines'] = [_placement(100, 0, 0.0, 99), _placement(100, 0, 0.0)]
+    level['padding'] = bytes(8)
+    return data
+
+
+DRVPATH = (
+    '[path]\r\nnodenum=2\r\n\r\n[node0]\r\ncompartmentId=1\r\n[node1]\r\ncompartmentId=2\r\n\r\n'
+    '[Tree0Event0]\r\nstartNode=0\r\n\r\n[PlayerCop1]\r\nstartNode=0\r\nposX=300.0\r\nposY=5.0\r\nposZ=-50.0\r\n\r\n'
+    '\t[effects0]\r\nSunFogDensity=\t0.3200\r\nSunGlowOn=\t1\r\n\r\n\t[effects1]\r\nSunFogDensity=\t0.2600\r\nSunGlowOn=\t1\r\n'
+)
+TRACKS_INI = (
+    '[track0]\r\nname=Square\r\ndisplayName=kTxtSquareCircuitT11\r\nid=0\r\nloop=1\r\n\r\n'
+    '[track1]\r\nname=Square\r\ndisplayName=kTxtSquareSprintT12\r\nid=1\r\nloop=0\r\n'
+)
+
+
+class TestNfs6LevelFiles(unittest.TestCase):
+    def test_level_files_of_the_game_should_remain_the_same(self):
+        for name, block_class in (('level.dat', Nfs6LevelData), ('drvpath.ini', Nfs6DrvPathIni)):
+            path = os.path.join(LEVEL_SAMPLE, name)
+            _, block, data = require_file(path, lazy=False)
+            self.assertIsInstance(block, block_class)
+            with open(path, 'rb') as f:
+                self.assertEqual(block.pack(data), f.read())
+
+    def test_level_data_should_be_read(self):
+        _, _, data = require_file(os.path.join(LEVEL_SAMPLE, 'level.dat'))
+        level = data['level']
+        self.assertEqual(len(level['grid']), 16)
+        self.assertEqual([(x['tree'], x['event']) for x in level['lines']], [(99, 99), (-1, -1)])
+        self.assertEqual(len(data['gob_definitions']['objects']), 172)
+        # the line the race distances start from (`level_line_position`), on the route of aipaths.dat
+        self.assertEqual([round(v, 2) for v in race.level_line_position(data)], [-67.19, -73.72, 616.01])
+
+    def test_drvpath_should_be_read(self):
+        _, _, data = require_file(os.path.join(LEVEL_SAMPLE, 'drvpath.ini'))
+        self.assertEqual(data['path']['nodenum'], 12)
+        self.assertEqual([n['compartmentId'] for n in data['nodes']], [1, 2, 3, 4, 30, 5, 6, 7, 8, 9, 10, 11])
+        self.assertEqual(data['effects'][0]['SunFogDensity'], 0.32)
+        self.assertEqual([c['startNode'] for c in data['player_cops']], [2, 7])
+        self.assertEqual(len(data['events']), 5)
+
+
+class TestNfs6RaceWalk(unittest.TestCase):
+    def test_paths_should_meet_within_a_metre(self):
+        paths = [
+            _path('a', [_point(0, 0), _point(10, 0)]),
+            _path('b', [_point(10.9, 0), _point(20, 0)]),
+            _path('c', [_point(21.5, 0), _point(30, 0)]),
+            _path('d', [_point(40, 0)]),
+        ]
+        ends = race.path_graph(paths)
+        self.assertEqual(ends[0][1], ends[1][0])
+        self.assertNotEqual(ends[1][1], ends[2][0])
+        self.assertIsNone(ends[3])
+
+    def test_race_route_should_follow_the_main_paths_back_from_the_line(self):
+        data = _ai_paths()
+        paths, closed = race.race_walk(data['road_paths']['paths'], [100, HEIGHT, 0])
+        # the shortcut (type 3) ends at a node of the second path too: the main path (type 1) is taken
+        self.assertEqual((paths, closed), ([0, 1], True))
+        route = race.read_route(data['road_paths'], [100, HEIGHT, 0])
+        self.assertEqual(len(route.xy), 32)
+        self.assertEqual(route.xy[0], [0, 0])
+        self.assertAlmostEqual(route.line, 100.0)
+        self.assertEqual(route.junctions, {4: [(2, 0)], 20: [(2, -1)]})
+        self.assertAlmostEqual(route.line_of().length, 4 * SIDE)
+
+    def test_an_open_route_should_end_at_its_line_path(self):
+        paths = [_path('a', [_point(0, 0), _point(100, 0)]), _path('b', [_point(100, 0), _point(300, 0)])]
+        self.assertEqual(race.race_walk(paths, [250, HEIGHT, 0]), ([0, 1], False))
+        # a lower difficulty wins where two paths end
+        paths.append(_path('c', [_point(50, 50), _point(100, 0)], 2))
+        paths[0]['path_type'] = 5
+        self.assertEqual(race.race_walk(paths, [250, HEIGHT, 0]), ([2, 1], False))
+
+
+class TestNfs6RouteEdits(unittest.TestCase):
+    """The race route of a synthetic level edited through the spatial edit API"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        location = os.path.join(self.tmp.name, 'tracks', 'Square')
+        self.level = os.path.join(location, 'level00')
+        os.makedirs(self.level)
+        with open(os.path.join(location, 'comp01.viv'), 'wb') as f:
+            f.write(_bigf([('mesh.sim', _mesh_sim(_floor(-50, 200, -50, 450)))]))
+        with open(os.path.join(location, 'comp02.viv'), 'wb') as f:
+            f.write(_bigf([('mesh.sim', _mesh_sim(_floor(200, 450, -50, 450)))]))
+        with open(os.path.join(self.tmp.name, 'tracks', 'Tracks.ini'), 'w', newline='') as f:
+            f.write(TRACKS_INI)
+        with open(os.path.join(self.level, 'aipaths.dat'), 'wb') as f:
+            f.write(Nfs6AiPaths().pack(_ai_paths()))
+        with open(os.path.join(self.level, 'level.dat'), 'wb') as f:
+            f.write(Nfs6LevelData().pack(_level_data()))
+        with open(os.path.join(self.level, 'drvpath.ini'), 'w', newline='') as f:
+            f.write(DRVPATH)
+        for name in ('levelG.o', 'level.fsh', 'lighting.ini'):
+            with open(os.path.join(self.level, name), 'wb') as f:
+                f.write(name.encode())
+        self.id = path_to_name(os.path.join(self.level, 'aipaths.dat'))
+        (_, self.block, self.data), _ = require_resource(self.id)
+        self.block.spatial_edit_resource(self.id, 'route_point')
+
+    def tearDown(self):
+        for name in ('aipaths.dat', 'level.dat', 'drvpath.ini'):
+            clear_file_cache(os.path.join(self.level, name))
+        self.tmp.cleanup()
+
+    def _race(self):
+        return race.Nfs6Race.of(self.data, self.id)
+
+    def _file(self, name):
+        return require_file(os.path.join(self.level, name))[2]
+
+    def test_handles_should_be_the_route_points(self):
+        handles = self.block.spatial_handles(self.data, 'route_point')
+        self.assertEqual(len(handles), 32)
+        # export space: x, z, the height lifted
+        self.assertEqual(handles[1]['position'], [50.0, 0.0, HEIGHT + 0.5])
+        self.assertEqual(handles[2]['details']['distance'], 100.0)
+        self.assertEqual(self._race().shown_compartments(), [1, 2])
+        self.assertEqual(self._race().chunks_of([[10, 10], [300, 10]]), [0, 1])
+
+    def test_unchanged_route_should_keep_the_level(self):
+        route = self._race().route()
+        values = self._race().route_values(route.xy, route.closed)
+        self.assertEqual(list(values), ['road_paths'])
+        back = race.read_route(values['road_paths'], race.level_line_position(self._file('level.dat')))
+        self.assertEqual(back.xy, route.xy)
+        # the route paths first, split at the first point and the shortcut's ends: 0..4, 4..20, 20..0
+        paths = values['road_paths']['paths']
+        self.assertEqual([len(p['points']) for p in paths], [5, 17, 13, 3])
+        self.assertEqual([p['path_type'] for p in paths], [1, 1, 1, 3])
+        self.assertEqual(paths[0]['points'][3]['left_width'], 6.0)
+        self.assertEqual(values['road_paths']['nodes'][3], paths[1]['points'][-1]['position'])
+
+    def test_moved_point_should_take_the_shortcut_end_along(self):
+        handle = self.block.spatial_handles(self.data, 'route_point')[4]
+        x, y, z = handle['position']
+        changes, _ = apply_spatial_moves(
+            self.id, self.block, self.data, 'route_point', [{'id': '4', 'position': [x, y - 20, z], 'rotation': None}]
+        )
+        self.assertEqual(len(changes), 1)
+        route = self._race().route()
+        self.assertEqual(route.xy[4], [200.0, -20.0])
+        shortcut = self.data['road_paths']['paths'][-1]
+        self.assertEqual(shortcut['points'][0]['position'], {'x': 200.0, 'y': HEIGHT, 'z': -20.0})
+
+    def test_inserted_point_should_take_its_values_between_its_neighbours(self):
+        _, result = apply_spatial_action(
+            self.id, self.block, self.data, 'route_point', 'insert', {'after': 2, 'position': [125, 10, 0]}
+        )
+        self.assertEqual(result['ids'], ['3'])
+        route = self._race().route()
+        self.assertEqual(len(route.xy), 33)
+        self.assertEqual(route.xy[3], [125, 10])
+        # between 10 (point 2) and 6 (point 4 before, now 3 -> 4)
+        self.assertEqual(route.attributes[3][0], 8.0)
+        self.assertEqual(route.heights[3], HEIGHT)
+
+    def test_line_and_grid_should_follow_a_start(self):
+        apply_spatial_action(self.id, self.block, self.data, 'route_point', 'start', {'id': '10'})
+        level = self._file('level.dat')['level']
+        # point 10 = (400, 100): the line there, the grid behind it on the side x = 400
+        line = level['lines'][1]['position']
+        self.assertEqual((round(line['x'], 2), round(line['z'], 2)), (400.0, 100.0))
+        self.assertEqual(level['lines'][0]['position'], line)
+        pole = level['grid'][7]['position']
+        self.assertEqual((round(pole['x'], 1), round(pole['z'], 1)), (403.3, 91.5))
+        self.assertEqual(level['grid'][15]['position'], pole)
+        # facing +z: a turn of 180 degrees about y (heading + 90)
+        self.assertAlmostEqual(abs(level['grid'][7]['rotation'][1]), 1.0)
+        # the level's chain still streams the route: kept
+        self.assertEqual([n['compartmentId'] for n in self._file('drvpath.ini')['nodes']], [1, 2])
+
+    def test_chain_should_be_made_where_the_level_s_does_not_stream_the_route(self):
+        apply_spatial_action(self.id, self.block, self.data, 'route_point', 'start', {'id': '10'})
+        # a level streaming compartment 1 only: the route passes 2 too
+        path = os.path.join(self.level, 'drvpath.ini')
+        clear_file_cache(path)
+        with open(path, 'w', newline='') as f:
+            f.write(DRVPATH.replace('nodenum=2', 'nodenum=1').replace('[node1]\r\ncompartmentId=2\r\n', ''))
+        handle = self.block.spatial_handles(self.data, 'route_point')[1]
+        x, y, z = handle['position']
+        apply_spatial_moves(
+            self.id, self.block, self.data, 'route_point', [{'id': '1', 'position': [x, y + 5, z], 'rotation': None}]
+        )
+        drvpath = self._file('drvpath.ini')
+        # node 0: the compartment of the grid (behind the line at (400, 100))
+        self.assertEqual([n['compartmentId'] for n in drvpath['nodes']], [2, 1])
+        self.assertEqual(drvpath['path']['nodenum'], 2)
+        # compartment 1's fog the level's, 2's the one before
+        self.assertEqual([e['SunFogDensity'] for e in drvpath['effects']], [0.32, 0.32])
+        self.assertEqual([e['section'] for e in drvpath['effects']], ['effects0', 'effects1'])
+        # the cop at (300, -50) of the world: (300, 50) of the paths, in compartment 2
+        self.assertEqual(drvpath['player_cops'][0]['startNode'], 0)
+        self.assertEqual(drvpath['events'][0]['startNode'], 0)
+        out = Nfs6DrvPathIni().pack(drvpath).decode('latin-1')
+        self.assertIn('[node0]\r\ncompartmentId=2', out)
+        self.assertIn('[node1]\r\ncompartmentId=1', out)
+        self.assertIn('SunGlowOn=', out)
+
+    def test_reversed_route_should_turn_the_grid_and_the_shortcut(self):
+        apply_spatial_action(self.id, self.block, self.data, 'route_point', 'reverse', {})
+        route = self._race().route()
+        self.assertEqual(route.xy[0], [0, 0])
+        self.assertEqual(route.xy[1], [0, 50])
+        level = self._file('level.dat')['level']
+        self.assertAlmostEqual(level['lines'][1]['position']['x'], 100.0)
+        # the grid behind the line going -x: at x > 100, facing -x
+        self.assertGreater(level['grid'][7]['position']['x'], 100)
+        self.assertAlmostEqual(math.cos(race._heading_of(level['grid'][7]['rotation'])), -1.0, places=4)
+        shortcut = self.data['road_paths']['paths'][-1]
+        self.assertEqual(shortcut['points'][0]['position']['z'], 400.0)
+        self.assertEqual(shortcut['points'][1]['left_width'], 5)
+        self.assertEqual(shortcut['points'][1]['unk0'], -1.5)
+
+    def test_deleted_points_should_keep_two(self):
+        with self.assertRaises(ValueError):
+            apply_spatial_action(
+                self.id, self.block, self.data, 'route_point', 'delete', {'ids': [str(i) for i in range(31)]}
+            )
+
+    def test_open_route_should_end_at_its_finish(self):
+        apply_spatial_action(self.id, self.block, self.data, 'route_point', 'close', {'closed': False})
+        route = self._race().route()
+        self.assertFalse(route.closed)
+        level = self._file('level.dat')['level']
+        line = race.RouteLine(route.xy, route.heights, False)
+        # the finish 80 m before the end, the pole 125 m after the start
+        self.assertAlmostEqual(
+            line.project(level['lines'][1]['position']['x'], level['lines'][1]['position']['z'])[1],
+            line.length - 80,
+            places=3,
+        )
+        pole = level['grid'][7]['position']
+        self.assertAlmostEqual(line.project(pole['x'], pole['z'])[1], 125, places=3)
+        self.assertEqual(route.line, line.length - 80)
+
+    def test_level_should_be_saved_as_another_one(self):
+        apply_spatial_action(self.id, self.block, self.data, 'route_point', 'close', {'closed': False})
+        slots = self.block.track_slots(self.data, self.id)
+        self.assertEqual(
+            [(s['race'], s['name'], s['kind'], s['exists'], s['current']) for s in slots],
+            [
+                (1, 'Square Sprint', 'point to point', False, False),
+                (4, 'Square Sprint (reversed)', 'point to point', False, False),
+            ],
+        )
+        files = self.block.save_track(self.data, self.id, 4)
+        target = os.path.join(os.path.dirname(self.level), 'level04')
+        self.assertEqual(
+            sorted(os.path.basename(f) for f in files),
+            ['aipaths.dat', 'drvpath.ini', 'level.dat', 'level.fsh', 'levelG.o', 'lighting.ini'],
+        )
+        _, _, saved = require_file(os.path.join(target, 'aipaths.dat'))
+        saved_route = race.read_route(
+            saved['road_paths'], race.level_line_position(require_file(os.path.join(target, 'level.dat'))[2])
+        )
+        self.assertFalse(saved_route.closed)
+        with open(os.path.join(target, 'levelG.o'), 'rb') as f:
+            self.assertEqual(f.read(), b'levelG.o')
+        with self.assertRaises(ValueError):
+            self.block.save_track(self.data, self.id, 0)
+        for name in ('aipaths.dat', 'level.dat', 'drvpath.ini'):
+            clear_file_cache(os.path.join(target, name))
+
+    def test_viewer_files_should_be_written(self):
+        from serializers import get_serializer
+
+        out = os.path.join(self.tmp.name, 'export')
+        result = get_serializer(self.block, self.data).serialize_chunks(self.data, out, self.id, self.block, [])
+        self.assertEqual(result['chunk_count'], 0)
+        names = sorted(os.path.basename(f) for f in result['files'])
+        self.assertEqual(names, ['race_ground.json', 'race_route.json', 'terrain_chunks.json'])
+        with open(os.path.join(out, 'race_route.json')) as f:
+            route = json.load(f)
+        self.assertEqual((route['race'], route['closed'], route['length']), (0, True, 1600.0))
+        self.assertEqual(route['points'][1], [50.0, 0.0, HEIGHT])
+        self.assertEqual([m['name'] for m in route['markers']][:2], ['ForwardStartLine', 'ForwardStartingPosition'])
+        self.assertEqual(len(route['roads']), 1)
+        self.assertEqual(route['compartments'], [1, 2])
+        self.assertEqual(route['off_ground'], [])

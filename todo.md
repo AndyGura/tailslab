@@ -310,6 +310,19 @@ How to work on an item:
     `TRACKB<track>.LZC` (COMP) of a track of its location and kind (GLOBALB's settings) with the track's settings copy
     and this track's `TEX<track>TRACK.BIN` / `TEX<track>LOCATION.BIN`. One track: its own ground, AI routes and
     barriers. Not run in the game here
+  - [x] NFS HP2 PC: a level's `tracks/<location>/levelNN/aipaths.dat` — `./test.sh nfs6 track`, mode Route. The viewer
+    shows every compartment of the location (the level's own where variants of a place overlap; a chunked export:
+    an edit of the race writes no chunk). The race as NFSHP2.exe reads it (nfs-web `decomp/nfs6/port-work/track-editor/`;
+    `resources/eac/maps/nfs6_race.py`): the route is the road paths the race distances follow back from the start /
+    finish line (`level.dat`), written as the main paths split where the other paths join it (their ends following
+    the route's points); the line and the grid (`level.dat`, made typed: `Nfs6LevelData`) and the compartment chain
+    streamed along the route (`drvpath.ini`, `Nfs6DrvPathIni`: each node's fog, the cop players' start nodes) are made
+    again where the route changed (kept while the route around them and the chain still fit: an unchanged route
+    writes nothing else on all 24 levels). Overlays: route, grid and line, other road paths, helicopter paths, points
+    off the floors, the race's compartments. Save writes the edited files of the level: `aipaths.dat` and, when an edit
+    changed them, `level.dat` and `drvpath.ini`. "Save as track…" writes another level of the location of its kind
+    (Tracks.ini `loop`; 3..5 the reversed races): the three files and copies of the level's others. One level: its
+    own props, lighting, the AI's places. Not run in the game here
   - [x] NFSU2: `TRACKS/L4R<x>.BUN` with `ROUTESL4R<x>/` (Routes, Paths, TrackPosMarkers) and the race definitions
   - [x] NFSMW: `TRACKS/L2RA.BUN` with the races of `GLOBAL/gameplay.bin` (start, checkpoints, finish, barriers)
 

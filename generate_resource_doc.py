@@ -28,6 +28,7 @@ from resources.blackbox.maps import nfsu as blackbox_maps_nfsu
 from resources.blackbox.maps import nfsu2 as blackbox_maps_nfsu2
 from resources.blackbox.maps import nfs6_ps2 as blackbox_maps_nfs6_ps2
 from resources.eac import nfs6_car_specs
+from resources.eac.maps import nfs6 as eac_maps_nfs6
 from resources.eac import ini as eac_ini
 from resources.blackbox.maps import nfsmw as blackbox_maps_nfsmw
 from resources.blackbox.bitmaps import nfs6_ps2 as blackbox_bitmaps_nfs6_ps2
@@ -976,6 +977,12 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
 
 **levelNN\\aipaths.dat** race route. {render_type(eac.maps.Nfs6AiPaths())}
 
+**levelNN\\level.dat** the level's objects: the start / finish line, the start grid, the game objects. {render_type(eac.maps.Nfs6LevelData())}
+
+**levelNN\\drvpath.ini** the compartments the race streams along its route, their fog. {render_type(eac.maps.Nfs6DrvPathIni())}
+
+The race of a level (what the track viewer's route editing writes): `resources/eac/maps/nfs6_race.py`.
+
 **cars\\<car>\\car.ini**, **car_hp.ini**, **car_cop.ini**, **carracer.ini** car physics (player, hot pursuit, police, AI racer). {render_type(nfs6_car_specs.Nfs6CarIni())}
 
 **cars\\<car>\\vehicle.ini** shading, skins, paint swatches, light glows. {render_type(nfs6_car_specs.Nfs6VehicleIni())}
@@ -1021,6 +1028,12 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
                 eac.maps.Nfs6AiPathGraph(),
                 eac.maps.Nfs6AiPath(),
                 eac.maps.Nfs6AiPathPoint(),
+                eac.maps.Nfs6LevelData(),
+                eac.maps.Nfs6LevelGobDefinitions(),
+                eac.maps.Nfs6LevelObjects(),
+                eac.maps.Nfs6LevelPlacement(),
+                eac.maps.Nfs6DrvPathIni(),
+                *eac_maps_nfs6.NFS6_DRVPATH_SECTIONS,
             ],
             'Car specs': [
                 nfs6_car_specs.Nfs6CarIni(),

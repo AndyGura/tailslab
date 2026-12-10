@@ -1,9 +1,9 @@
 ---
 name: nfs6-pc-formats
-description: "Use when working on NFS Hot Pursuit 2 (NFS6) PC files: the sky (`persist.viv`: `skyg.o` + `sky.fsh`), EAGL car models (`car.viv` `car.o`: shaders, `lighting.json`, `skins.json`, `Nfs6CarMeshController`), EAGL actor models (`actors/<actor>/Model<m>/model.o`, `Tex<t>.fsh` of the `.adf`), the model editor's EAGL vertex / triangle / normal editing, the typed car INI files (`car.ini`, `vehicle.ini`..., `IniFile`) and the `cartable.viv` engine audio tables. Verified in NFSHP2.exe. The PlayStation 2 game is in blackbox-formats."
+description: "Use when working on NFS Hot Pursuit 2 (NFS6) PC files: the sky (`persist.viv`: `skyg.o` + `sky.fsh`), the tracks and their editor (`tracks/<location>/levelNN/`: `aipaths.dat`, `level.dat`, `drvpath.ini`, the compartments' floors `compNN.viv`, the race route saved as another level), EAGL car models (`car.viv` `car.o`: shaders, `lighting.json`, `skins.json`, `Nfs6CarMeshController`), EAGL actor models (`actors/<actor>/Model<m>/model.o`, `Tex<t>.fsh` of the `.adf`), the model editor's EAGL vertex / triangle / normal editing, the typed car INI files (`car.ini`, `vehicle.ini`..., `IniFile`) and the `cartable.viv` engine audio tables. Verified in NFSHP2.exe. The PlayStation 2 game is in blackbox-formats."
 ---
 
-# NFS Hot Pursuit 2 (PC): sky, EAGL models, car INI files
+# NFS Hot Pursuit 2 (PC): sky, tracks, EAGL models, car INI files
 
 > Keep this file in sync with the codebase: if something here is wrong, stale, or missing, fix it
 > as part of your change. Describe only the current state, dry and reference-like — never
@@ -80,6 +80,50 @@ vertex colours), `eac-images-and-audio`.
   gives the skins' folder for a GLB (embedded textures); `speed` can be set every frame, negative in reverse. nfs-web
   (`Nfs6CarModel`) uses it with the location `lighting.json` picks and its environment map, and reads the mesh names,
   properties and JSON files: keep them stable.
+
+## NFS Hot Pursuit 2 PC tracks and their editor (`tracks/<location>/`, `resources/eac/maps/nfs6.py`, `nfs6_race.py`)
+
+- A location folder (Alpine, Medit, Parkland, Tropics) holds every compartment (`compNN.o` the EAGL model, `compNN.viv`
+  its floor `mesh.sim` and light glows), `persist.viv` (textures, sky) and one folder per race `levelNN`: the track
+  of Tracks.ini `id`, NN = id % 3, + 3 for the reversed race (0x4d7f90). A level: `aipaths.dat` (`Nfs6AiPaths`: the
+  road paths and helicopter paths), `level.dat` (`Nfs6LevelData`: the game objects 0x4d8080, then the places read by
+  0x4d90f0: grid, AI places, start / finish line, objects, boxes), `drvpath.ini` (`Nfs6DrvPathIni`: the compartment
+  chain and each node's fog), `levelG.o` + `level.fsh` (props), `lighting.ini`; `level.rob` is not read. Every
+  `level.dat` and `drvpath.ini` of the game writes back byte-exact. Coordinates: the AI paths, `level.dat` and the
+  EAGL models share them; the physics' world and `mesh.sim` have z negated (so do `drvpath.ini`'s cop positions).
+- The race (NFSHP2.exe, decompiled functions and probes in nfs-web `decomp/nfs6/port-work/track-editor/`, the rules in
+  `nfs6_race.py`'s docstring): the road paths make a graph (ends within 1 m on every axis meet); every node gets a race
+  distance from the first line of `level.dat` kept (0x4ca680, 0x4bb7c0), walking back along the path of the lowest
+  `path_type` ending at each node (a tie: file order); a car's race distance is its path's node distances
+  interpolated: a circuit counts a lap where it jumps from < 10 % to > 90 % of the lap, a point to point race ends where
+  it drops below 0 (0x4c2c20: the line is its finish). The route the editor shows is that walk (`race_walk`): a loop
+  starts at its path of the lowest index. The track streams the chain of `drvpath.ini` around each view's current
+  node (current, next, previous, one more ahead drawn; 0x439810, 0x43a150): a car on no floor quad of those three
+  compartments is lost (0x43a3f0, `chain_follows`). Compartments overlap (variants of a place: a junction with or
+  without barriers, start areas): the files' chains pick one each.
+- The editor (`Nfs6AiPaths` a `RouteSpatialEditable`; the level's other files by the resource id, which
+  `spatial_edit_resource` records): the track viewer shows every compartment of the location, one chunk each
+  (`shown_compartments`: the level's own, then those overlapping them by less than 80 %, number order), the
+  `route_point` edits of NFSU's editor. `Nfs6Race.route_values`: the route written as type 1 paths first in the file,
+  split at the other paths' ends at its points (those ends move with their points) and at a loop's first point;
+  `level.dat`'s line and grid (and their tree 99 copies) kept while the route within 25 m of them is unchanged, else
+  made again (a circuit's grid 8.5 + 16.7 i m behind the line, 3.3 m to the sides by turns; a point to point race's
+  finish kept or 80 m before the end, its grid front at the start point, kept, or 125 m), `drvpath.ini` kept while its
+  chain streams the route, else made from the compartments the route passes (`compartment_chain`: node 0 at the
+  grid, the level's own compartments first, then the one the route stays on longest; each node's fog the level's node
+  of the same compartment's, the cop players' start nodes from their positions). Reverse turns the other paths too
+  (points reversed, widths swapped, the third distance negated). The values of `level.dat` and `drvpath.ini` are
+  `ResourcePath`s of those files: Save writes them with `aipaths.dat` (`ChangesService.unsaved_files`). "Save as
+  track…" (`track_slots`, `save_as_level`):
+  the other levels 0..5 of the location of the route's kind (Tracks.ini `loop` of the track id % 3), the three files
+  written and the level's other files copied. An unchanged route writes only the road paths on all 24 levels.
+- The track viewer's export (`Nfs6AiPathsSerializer.serialize_chunks`, adapter `NFS6_TRACK_ADAPTER` of
+  `frontend/.../track-map.block-ui/nfs6-track.ts`): chunks of the shown compartments (fingerprints: their files),
+  textures and `terrain_chunks.json` once per set of compartments (`track_state.json`), `race_route.json`
+  (`Nfs6Race.route_json`: route, grid and line markers, other road paths, helicopter paths, off-floor points, the
+  chain) and `race_ground.json` (the chain's floor outlines) every call. The conversion (`serialize`) exports the
+  chain's compartments only. Not traced: what the AI places of `level.dat` (`places_1..3`) are, the game objects'
+  records, `boxes`, `spheres`; the AI's use of the paths' third distance and speed.
 
 ## NFS Hot Pursuit 2 PC actors and the editing of EAGL models (`resources/eac/geometries/nfs6.py`)
 

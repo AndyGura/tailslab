@@ -86,6 +86,11 @@ from .nfs6 import (
     Nfs6AiPath,
     Nfs6AiPathGraph,
     Nfs6AiPaths,
+    Nfs6LevelData,
+    Nfs6LevelGobDefinitions,
+    Nfs6LevelObjects,
+    Nfs6LevelPlacement,
+    Nfs6DrvPathIni,
 )
 from .tnfs import (
     RoadSplinePoint,

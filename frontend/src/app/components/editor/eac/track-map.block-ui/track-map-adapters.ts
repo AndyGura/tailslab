@@ -1,12 +1,12 @@
 import { MapGraph, MapGraphNodeType, Point3 } from '@gg-web-engine/core';
 import { RepeatWrapping, Texture } from 'three';
-import { nfs6Route } from './nfs6-route';
 import { NFS2_TRACK_ADAPTER } from './nfs2-track';
 import { NFS3_TRACK_ADAPTER } from './nfs3-track';
 import { NFS4_TRACK_ADAPTER } from './nfs4-track';
 import { NFS5_TRACK_ADAPTER } from './nfs5-track';
 import { NFSMW_WORLD_ADAPTER, NFSU2_WORLD_ADAPTER, NFSU_WORLD_ADAPTER } from './blackbox-world';
 import { NFS6_PS2_TRACK_ADAPTER } from './nfs6-ps2-track';
+import { NFS6_TRACK_ADAPTER } from './nfs6-track';
 import { TextureAnimation } from '../../../../../nfs-three-lib/texture-animation';
 import { Type } from '@angular/core';
 import { BlockData, BlockSchema } from '../../types';
@@ -331,23 +331,6 @@ export const TNFS_TRACK_ADAPTER: TrackMapAdapter = {
     list: tnfsChunkProps,
   },
   handlePanels: tnfsHandlePanels,
-};
-
-// NFS6 race route (levelNN/aipaths.dat): one chunk per compartment ("compNN.o" listed in drvpath.ini), textures
-// come with the chunks. The road paths the route doesn't use are the other roads
-export const NFS6_TRACK_ADAPTER: TrackMapAdapter = {
-  splinePoints: data => nfs6Route(data).points,
-  isClosed: data => nfs6Route(data).closed,
-  roads: data => nfs6Route(data).roads,
-  bundledTextures: true,
-  terrainAlphaTest: 0.5,
-  hasSkybox: false,
-  setupTerrainTexture: (texture: Texture) => {
-    texture.wrapS = RepeatWrapping;
-    texture.wrapT = RepeatWrapping;
-    texture.colorSpace = 'srgb';
-    texture.anisotropy = 8;
-  },
 };
 
 // Every node is connected to `k` nearest ones, so the camera loads chunks around it in every direction (a city).

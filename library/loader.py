@@ -16,6 +16,13 @@ def _file_or_archive_item_name(file_path: str) -> str:
     return name
 
 
+def _is_nfs6_level_file(file_path: str, name: str) -> bool:
+    """Whether the file is `name` of an NFS HP2 PC level folder `levelNN`"""
+    parts = file_path.replace('\\', '/').split('/')
+    folder = parts[-2].lower() if len(parts) >= 2 else ''
+    return parts[-1].lower() == name and folder.startswith('level') and folder[5:].isdigit()
+
+
 def _nfs2_data_file_name(file_path: str) -> str:
     """Name of an NFS2 data file: a loose file, an item of CARDATA.VIV, or the uncompressed data of a compressed copy
     `<name>.QDA` (`<path>.QDA__uncompressed`), named `<name>.DAT` then"""
@@ -315,6 +322,16 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
         elif file_path.lower().endswith('.ini') and _nfs6_car_ini_class(file_path):
             # NFS HP2 PC car spec files Cars/<car>/car.ini, vehicle.ini... and Cars/Cars.ini, Cameras.ini...
             return _nfs6_car_ini_class(file_path)
+        elif _is_nfs6_level_file(file_path, 'drvpath.ini'):
+            # NFS HP2 PC compartment chain of a race tracks/<location>/levelNN/drvpath.ini
+            from resources.eac.maps.nfs6 import Nfs6DrvPathIni
+
+            return Nfs6DrvPathIni
+        elif _is_nfs6_level_file(file_path, 'level.dat'):
+            # NFS HP2 PC level objects tracks/<location>/levelNN/level.dat
+            from resources.eac.maps.nfs6 import Nfs6LevelData
+
+            return Nfs6LevelData
         elif file_path.upper().endswith('.HRZ'):
             # NFS2 / NFS2 SE / NFS3 track sky settings TR<nn>.HRZ, 3TR<nn>*.HRZ
             from resources.eac.horizons import hrz_block_class

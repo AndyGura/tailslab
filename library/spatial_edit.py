@@ -155,7 +155,8 @@ def route_spatial_edit_kind(description: str) -> dict:
 
 
 class RouteSpatialEditable(SpatialEditable):
-    """Spatial edits of a block keeping a race route (an NFSU race bundle, an NFS HP2 PS2 track bundle): the kind
+    """Spatial edits of a block keeping a race route (an NFSU race bundle, an NFS HP2 PS2 track bundle, an NFS HP2 PC
+    level's aipaths.dat: its values of the level's other files `ResourcePath`s): the kind
     `route_point` (`route_spatial_edit_kind`, a `route` kind) of the route's points, moved, added, inserted, deleted,
     the route closed, reversed, its start line put at a point (`spatial_action`), each edit one change making again
     what the game derives from the route (`race_route_values`); the race saved as another race of the game

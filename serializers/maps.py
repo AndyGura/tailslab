@@ -14,6 +14,7 @@ from library.utils.id import id_to_path, join_id, path_to_name
 from library.utils.colors import decode_colors, rgba_channels, rgba_floats
 from resources.blackbox.chunks import find_chunk, find_chunks
 from resources.eac.maps import RoadSplinePoint
+from resources.eac.maps.nfs6 import NFS6_LEVEL_DATA, NFS6_LEVEL_DRVPATH, NFS6_ROUTE_TRACK_FOLDER
 from resources.eac.utils import rotate_list
 from serializers import BaseFileSerializer
 from serializers.base import MODEL_UI
@@ -3211,22 +3212,6 @@ def _matrix_to_quaternion(m: list) -> tuple:
     return tuple(c / length for c in q)
 
 
-NFS6_ROUTE_COMPARTMENTS = LinkedFile(
-    'nfs6_route_compartments',
-    'Route compartments',
-    '"drvpath.ini" next to "aipaths.dat": the track compartments the route goes through (without it: every one)',
-    lambda id: _track_siblings(lambda _: ['drvpath.ini'])(id),
-)
-NFS6_ROUTE_TRACK_FOLDER = LinkedFile(
-    'nfs6_route_track_folder',
-    'Track folder',
-    'The track folder, one up from the route\'s "levelNN": the compartments "compNN.o" and their textures ("track.fsh" '
-    'or "persist.viv")',
-    lambda id: os.path.dirname(os.path.dirname(id_to_path(id))) or '.',
-    folder=True,
-)
-
-
 def nfs6_route_model_files(drvpath: Optional[str], track_dir: Optional[str]) -> List[str]:
     """Model files of NFS6 race route: compartments listed in its "drvpath.ini" ("compNN.o" in the track folder, all
     of them if the list can't be read). "levelG.o" of the route is not included: it is a set of props (signs,
@@ -3260,13 +3245,35 @@ def nfs6_route_model_files(drvpath: Optional[str], track_dir: Optional[str]) -> 
     return files
 
 
+# a change of what the track viewer's export writes of an NFS6 level makes every file of it again
+NFS6_TRACK_EXPORT_VERSION = 1
+# one export of a level at a time: the GUI asks for chunks and handles from several threads at once
+_NFS6_TRACK_LOCK = threading.RLock()
+
+
+def _nfs6_eagl_model(file_path: str):
+    """(resource id, meshes) of an EAGL model file"""
+    from library import require_resource
+    from resources.eac.geometries.nfs6 import read_eagl_meshes
+
+    (model_id, _, model_data), _ = require_resource(path_to_name(file_path))
+    return model_id, read_eagl_meshes(model_data)
+
+
+def _nfs6_pivot(meshes) -> Tuple[float, float, float]:
+    vertices = [v for m in meshes for v in m.vertices] or [(0, 0, 0)]
+    return tuple((min(v[k] for v in vertices) + max(v[k] for v in vertices)) / 2 for k in range(3))
+
+
 class Nfs6AiPathsSerializer(BaseFileSerializer):
     """NFS6 race route: geometry of route compartments, one terrain chunk per compartment. Chunk
-    positions (centers of model bounding boxes, in game coordinates) are saved to "terrain_chunks.json" """
+    positions (centers of model bounding boxes, in game coordinates) are saved to "terrain_chunks.json". The GUI's
+    track viewer exports every compartment of the location instead, one of overlapping variants
+    (`serialize_chunks`), with the race route's files"""
 
     ui = MODEL_UI
 
-    linked_files = [NFS6_ROUTE_COMPARTMENTS, NFS6_ROUTE_TRACK_FOLDER]
+    linked_files = [NFS6_LEVEL_DRVPATH, NFS6_ROUTE_TRACK_FOLDER, NFS6_LEVEL_DATA]
 
     def __init__(self):
         super().__init__(is_dir=True)
@@ -3286,7 +3293,7 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
         super().serialize(data, path, id, block, **kwargs)
         # texture archive name -> (archive, model meshes)
         models = []
-        for file_path in nfs6_route_model_files(NFS6_ROUTE_COMPARTMENTS.path(id), NFS6_ROUTE_TRACK_FOLDER.path(id)):
+        for file_path in nfs6_route_model_files(NFS6_LEVEL_DRVPATH.path(id), NFS6_ROUTE_TRACK_FOLDER.path(id)):
             try:
                 (model_id, _, model_data), _ = require_resource(path_to_name(file_path))
                 models.append((model_id, os.path.basename(file_path), read_eagl_meshes(model_data)))
@@ -3344,6 +3351,113 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
         if self.settings.maps__save_as_chunked:
             exported.append(write_terrain_chunks_json(path, chunk_positions))
         return exported
+
+    def serialize_chunks(self, data: dict, path: str, id=None, block=None, chunks: List[int] = ()) -> Dict:
+        """The GUI track viewer's export (serializers/common/chunk_export.py): one chunk per compartment the viewer
+        shows (`Nfs6Race.shown_compartments`: every one of the location, one of overlapping variants),
+        "terrain_chunk_<k>.obj" when out of date: a chunk's fingerprint covers its model file and the textures read,
+        so an edit of the race writes no chunk again; `files`: "terrain_chunks.json" and the textures (written when
+        the compartments changed, `_whole_track_files`), "race_route.json" and "race_ground.json" (every call).
+        Returns {'chunk_count', 'chunks': {k: {'fingerprint', 'files', 'position'}}, 'files'}, positions in game
+        coordinates (Y up)"""
+        from resources.eac.maps.nfs6_race import Nfs6Race, location_compartments
+
+        with _NFS6_TRACK_LOCK:
+            race = Nfs6Race.of(data, id)
+            folder = NFS6_ROUTE_TRACK_FOLDER.path(id)
+            models = location_compartments(folder) if folder else {}
+            files_of = [models[n][0] for n in race.shown_compartments() if n in models and models[n][0]]
+            stats = [[p, os.stat(p).st_mtime_ns, os.stat(p).st_size] for p in files_of]
+            world_key = fingerprint(NFS6_TRACK_EXPORT_VERSION, stats)
+            os.makedirs(path, exist_ok=True)
+            files, state = self._whole_track_files(files_of, path, world_key)
+
+            def write_chunks(indices: List[int]) -> Dict[int, List[str]]:
+                from serializers.geometries import eagl_sub_meshes, eagl_texture_archive_name
+
+                written = {}
+                for k in indices:
+                    file_name = os.path.basename(files_of[k])
+                    _, meshes = _nfs6_eagl_model(files_of[k])
+                    names = state['textures'].get(eagl_texture_archive_name(file_name), {})
+                    sub_meshes = eagl_sub_meshes(meshes, names, f'{file_name.split(".")[0]}_', state['pivots'][k])
+                    for mesh in sub_meshes:
+                        mesh.change_axes(new_z='y', new_y='z')
+                    scene = terrain_chunk_scene(f'terrain_chunk_{k}', sub_meshes)
+                    written[k] = export_scenes([scene], path, _GUI_CHUNK_EXPORT_SETTINGS)
+                return written
+
+            fingerprints = [fingerprint(world_key, k) for k in range(len(files_of))]
+            states = export_chunks(path, fingerprints, chunks, write_chunks)
+            files = files + self._race_files(race, path)
+            return {
+                'chunk_count': len(files_of),
+                'chunks': {
+                    k: {**chunk_state, 'position': [float(v) for v in state['pivots'][k]]}
+                    for k, chunk_state in states.items()
+                },
+                'files': files,
+            }
+
+    @staticmethod
+    def _whole_track_files(files_of: List[str], path: str, key: str) -> Tuple[List[str], dict]:
+        """The files of the track viewer's export besides the chunks, written once per set of compartments (`key`,
+        kept in "track_state.json" with the chunks' pivots and the textures' names): the textures of every compartment
+        shown ("textures/", those of another set deleted first) and "terrain_chunks.json" """
+        import glob
+        from serializers.geometries import export_fsh_textures, find_eagl_texture_archive, eagl_texture_archive_name
+
+        state_path = path_join(path, 'track_state.json')
+        try:
+            with open(state_path) as f:
+                state = json.load(f)
+        except OSError, ValueError:
+            state = {}
+        if state.get('key') == key and all(os.path.isfile(f) for f in state.get('files', [])):
+            return state['files'], state
+        for old in glob.glob(path_join(path, 'textures', '*.png')):
+            os.remove(old)
+        pivots, archives = [], {}
+        for file_path in files_of:
+            try:
+                model_id, meshes = _nfs6_eagl_model(file_path)
+            except Exception:
+                traceback.print_exc()
+                model_id, meshes = None, []
+            pivots.append(_nfs6_pivot(meshes))
+            archive_name = eagl_texture_archive_name(os.path.basename(file_path))
+            if archive_name not in archives and model_id:
+                archives[archive_name] = (find_eagl_texture_archive(model_id), set())
+            if archive_name in archives:
+                archives[archive_name][1].update(m.main_texture for m in meshes if m.main_texture)
+        textures, alpha_modes = {}, {}
+        for archive_name, (archive, aliases) in archives.items():
+            # images of different archives have the same names ("0000", "0001", ...)
+            names, modes = export_fsh_textures(archive, aliases, path, archive_name[0])
+            textures[archive_name] = names
+            alpha_modes.update(modes)
+        files = [write_terrain_chunks_json(path, [{'x': p[0], 'y': p[1], 'z': p[2]} for p in pivots])]
+        files += [path_join(path, f'textures/{name}.png') for name in alpha_modes]
+        state = {'key': key, 'files': files, 'pivots': pivots, 'textures': textures, 'alpha_modes': alpha_modes}
+        with open(state_path, 'w') as f:
+            json.dump(state, f)
+        return files, state
+
+    @staticmethod
+    def _race_files(race, path: str) -> List[str]:
+        """ "race_route.json" (`Nfs6Race.route_json`) and "race_ground.json" (`Nfs6Race.ground_json`), written on
+        every call; none without them"""
+        written = []
+        for name, content in (('race_route.json', race.route_json()), ('race_ground.json', race.ground_json())):
+            out_path = path_join(path, name)
+            if content is None:
+                if os.path.isfile(out_path):
+                    os.remove(out_path)
+                continue
+            with open(out_path, 'w') as f:
+                json.dump(content, f, separators=(',', ':'))
+            written.append(out_path)
+        return written
 
 
 def nfsu_streaming_sections(bundle_data: dict) -> List[dict]:

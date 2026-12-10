@@ -565,9 +565,9 @@ with its gg-web-engine loader; the viewer reads a chunk's dummies from its `_ext
 `chunkPositions` and the texture archive settings are optional. Without `chunkPositions` the
 component reads chunk pivots from the `terrain_chunks.json` the serializer writes next to the chunk
 OBJs; with `bundledTextures` the serializer writes the textures itself (`<chunks dir>/textures/`)
-and there is no texture archive. NFS6 uses both: a route is `levelNN/aipaths.dat`, its serializer
-(`Nfs6AiPathsSerializer`) exports the compartments listed in `drvpath.ini` with their textures, and
-`nfs6-route.ts` derives the spline as the longest chain of the AI path graph.
+and there is no texture archive. NFS6 uses both: a route is `levelNN/aipaths.dat`, its serializer's
+`serialize_chunks` (`Nfs6AiPathsSerializer`) exports every compartment of the location with their textures, and the
+route (`race_route.json`) is the road paths the game's race distances follow (skill `nfs6-pc-formats`).
 
 Chunks are loaded around the camera along a graph: by default a chain in chunk order (a road), up to
 `loadDepth` (40) hops. A city sets `chunkGraph: proximityChunkGraph` (k nearest chunks, clusters joined)
