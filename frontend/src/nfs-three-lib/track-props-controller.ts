@@ -98,11 +98,33 @@ function quaternionFromWxyz(q: number[] | undefined): Point4 {
  * - `is_unknown` (optional): the converter is not sure the prop looks like this in the game
  */
 export class TrackPropsController {
+  // the images of `texture` by path
+  private readonly textures = new Map<string, Promise<Texture | null>>();
+
   constructor(
     protected readonly assets: TrackPropsAssets,
     // folder with prop models: "<track export>/props"
     protected readonly propsPath: string,
   ) {}
+
+  // An image the props draw (`TrackPropsAssets.loadTexture`: a light glow's), loaded once for every chunk
+  protected texture(path: string): Promise<Texture | null> {
+    let texture = this.textures.get(path);
+    if (!texture) {
+      texture = this.assets.loadTexture(path);
+      this.textures.set(path, texture);
+    }
+    return texture;
+  }
+
+  // Disposes the images of `texture` (one still loading once it is loaded): the track's entity calls it when it is
+  // disposed
+  dispose() {
+    for (const texture of this.textures.values()) {
+      texture.then(t => t?.dispose()).catch(() => {});
+    }
+    this.textures.clear();
+  }
 
   // Spawns props of a terrain chunk: entities are positioned in the world, the caller adds them to it (e.g. as
   // children of the map entity, so they are removed with the chunk)

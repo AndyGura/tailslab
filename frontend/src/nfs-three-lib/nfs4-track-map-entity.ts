@@ -77,7 +77,7 @@ export class Nfs4TrackPropsController extends TrackPropsController {
   override async spawnChunkProps(dummies: GgDummy[], chunkPosition: Point3): Promise<TrackProp[]> {
     const props = await super.spawnChunkProps(dummies, chunkPosition);
     const lights = dummies.filter(d => d.type === 'light');
-    const texture = (image: string) => this.assets.loadTexture(`${this.glowTexturesPath}${image}.png`);
+    const texture = (image: string) => this.texture(`${this.glowTexturesPath}${image}.png`);
     const glows = spawnTrackLightGlows(lights, chunkPosition, texture, {
       ticksPerSecond: 64,
       unitScale: NFS4_TRACK_SCALE,

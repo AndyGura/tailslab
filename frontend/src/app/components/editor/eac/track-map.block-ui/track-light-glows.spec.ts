@@ -45,6 +45,22 @@ describe('track light glows', () => {
     expect(NFS3_TRACK_GLOW_SPRITES.map(s => s.image)).toEqual(['glw0', 'glw3']);
   });
 
+  it('draws every glow with one round glow until its image is loaded', () => {
+    const spawn = () =>
+      spawnTrackLightGlows([light], { x: 0, y: 0, z: 0 }, () => new Promise<Texture | null>(() => {}), {
+        ticksPerSecond: 64,
+        unitScale: 1,
+        sprites: NFS3_TRACK_GLOW_SPRITES,
+      })!;
+    const maps = [spawn(), spawn()].flatMap(entity =>
+      (entity.object3D!.nativeMesh as Group).children.map(
+        m => ((m as Mesh).material as ShaderMaterial).uniforms['map'].value,
+      ),
+    );
+    expect(maps.length).toBe(4);
+    expect(new Set(maps).size).toBe(1);
+  });
+
   it("spawns a chunk's lights as the two squares, additive, z tested, without z writes", () => {
     const asked: string[] = [];
     const entity = spawnTrackLightGlows(

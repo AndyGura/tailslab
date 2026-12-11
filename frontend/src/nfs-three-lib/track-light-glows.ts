@@ -229,8 +229,13 @@ void main() {
 // the glow entities made, for their names
 let spawnedGlows = 0;
 
-// A round glow standing in for the game's texture until it is loaded (or without it)
+// A round glow standing in for the game's texture until it is loaded (or without it), one for every glow
+let fallbackGlow: Texture | null = null;
+
 function fallbackGlowTexture(): Texture {
+  if (fallbackGlow) {
+    return fallbackGlow;
+  }
   const size = 32;
   const pixels = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
@@ -241,9 +246,9 @@ function fallbackGlowTexture(): Texture {
       pixels[i + 3] = Math.round(255 * Math.max(0, 1 - d) ** 2);
     }
   }
-  const texture = new DataTexture(pixels, size, size, RGBAFormat);
-  texture.needsUpdate = true;
-  return texture;
+  fallbackGlow = new DataTexture(pixels, size, size, RGBAFormat);
+  fallbackGlow.needsUpdate = true;
+  return fallbackGlow;
 }
 
 function glowMaterial(sprite: TrackGlowSprite, texture: Promise<Texture | null>, unitScale: number): ShaderMaterial {

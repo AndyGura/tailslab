@@ -75,7 +75,7 @@ export class Nfs5TrackPropsController extends TrackPropsController {
     this.flares ??= fetch(`${this.exportPath}flares.json`, { cache: 'no-store' })
       .then(response => (response.ok ? response.json() : {}))
       .catch(() => ({}));
-    const texture = (image: string) => this.assets.loadTexture(`${this.exportPath}flares/${image}.png`);
+    const texture = (image: string) => this.texture(`${this.exportPath}flares/${image}.png`);
     const flares = spawnNfs5Flares(lights, chunkPosition, await this.flares, texture, this.time);
     if (flares) {
       props.push({

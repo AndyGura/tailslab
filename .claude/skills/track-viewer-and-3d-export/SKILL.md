@@ -79,7 +79,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   (its game's effects; NFSMW's normal and specular maps loaded as data, not sRGB: its `texture` option; NFS HP2 PS2's
   world effect with its alpha factor and test, `nfsuGameRules`; a part's `render_order` drawn after the others), skill
   `blackbox-formats`) with their props controllers
-  (`TrackPropsController`, `TnfsTrackPropsController`): nfs-web is to play its tracks with them; the other car mesh
+  (`TrackPropsController`, `TnfsTrackPropsController`; the images their props draw, the light glows' and NFS5's
+  flares', loaded once for every chunk, `TrackPropsController.texture`, and disposed with the track's entity; one
+  generated round glow stands in for every glow image not loaded): nfs-web is to play its tracks with them; the other car mesh
   controllers (`*-car-mesh-controller.ts`) in `frontend/.../editor/eac/` are copied into nfs-web too,
   with their import paths changed: keep them free of GUI services, depending on three.js, gg-web-engine and rxjs only.
   A game's entity drawing its chunks itself overrides `buildChunk` / `addChunk` (`BuiltChunk.extra`: what it read) and

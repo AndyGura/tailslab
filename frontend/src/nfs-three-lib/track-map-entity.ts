@@ -643,6 +643,11 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     return this.getPlaceholderTexture();
   }
 
+  override dispose() {
+    super.dispose();
+    this.propsController?.dispose();
+  }
+
   protected override disposeChunk(node: MapGraphNodeType) {
     const wasLoaded = this.loaded.has(node);
     this.lodMeshes.delete(node);

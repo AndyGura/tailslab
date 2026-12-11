@@ -1,5 +1,5 @@
 import { MapGraph } from '@gg-web-engine/core';
-import { PerspectiveCamera } from 'three';
+import { PerspectiveCamera, Texture } from 'three';
 import { BehaviorSubject } from 'rxjs';
 import { TrackController } from '../../../../../nfs-three-lib/track-controller';
 import { TrackMapEntity, TrackMapEntityOptions } from '../../../../../nfs-three-lib/track-map-entity';
@@ -22,6 +22,9 @@ import {
   TrackPropsController,
   trackPropPose,
 } from '../../../../../nfs-three-lib/track-props-controller';
+import { Nfs3TrackPropsController } from '../../../../../nfs-three-lib/nfs3-track-map-entity';
+import { Nfs4TrackPropsController } from '../../../../../nfs-three-lib/nfs4-track-map-entity';
+import { Nfs5TrackPropsController } from '../../../../../nfs-three-lib/nfs5-track-map-entity';
 
 const node = () => ({ path: 'terrain_chunk_0', position: { x: 0, y: 0, z: 0 }, loadOptions: {} }) as any;
 // NFS3 reads its texture animations from the export unless given: none here
@@ -144,6 +147,76 @@ describe('trackPropPose', () => {
     const [frame] = turns(30);
     expect(trackPropPose([frame], 1, 5)).toBe(frame);
   });
+});
+
+describe('track light glow textures', () => {
+  // a chunk's light as NFS3 / NFS4 / NFS5 give it (NFS5: by its flare.dat record)
+  const light = (n: number) =>
+    ({
+      name: `light_${n}`,
+      type: 'light',
+      position: { x: n, y: 0, z: 0 },
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+      color: '#ff8000',
+      alpha: 1,
+      size: 4,
+      flare: 'F',
+    }) as any;
+  const FLARE = {
+    flags: 0,
+    phase: 0,
+    on_ticks: 1,
+    off_ticks: 0,
+    layers: [{ image: 'glow', color: [1, 1, 1, 1], size: 1 }],
+  };
+  const CONTROLLERS: [string, (assets: TrackPropsAssets) => TrackPropsController, string[]][] = [
+    ['NFS3', assets => new Nfs3TrackPropsController(assets, 'props', 'g/', () => 0), ['g/glw0.png', 'g/glw3.png']],
+    [
+      'NFS4',
+      assets =>
+        new Nfs4TrackPropsController(
+          assets,
+          'props',
+          'g/',
+          () => 0,
+          () => 0,
+        ),
+      ['g/glw0.png', 'g/glw3.png'],
+    ],
+    [
+      'NFS5',
+      assets => {
+        const controller = new Nfs5TrackPropsController(assets, 'e/', () => 0);
+        (controller as any).flares = Promise.resolve({ F: FLARE });
+        return controller;
+      },
+      ['e/flares/glow.png'],
+    ],
+  ];
+
+  for (const [game, create, images] of CONTROLLERS) {
+    it(`${game}: loads each image once for every chunk, disposed with the controller`, async () => {
+      const textures: Texture[] = [];
+      const assets = {
+        loadModel: async () => null,
+        loadTexture: jasmine.createSpy('loadTexture').and.callFake(async () => {
+          const texture = new Texture();
+          spyOn(texture, 'dispose');
+          textures.push(texture);
+          return texture;
+        }),
+        getTerrainMaterial: () => null,
+      } as unknown as TrackPropsAssets;
+      const controller = create(assets);
+      await controller.spawnChunkProps([light(0)], { x: 0, y: 0, z: 0 });
+      await controller.spawnChunkProps([light(1)], { x: 10, y: 0, z: 0 });
+      expect((assets.loadTexture as jasmine.Spy).calls.allArgs().map(a => a[0])).toEqual(images);
+      controller.dispose();
+      // disposed once loaded
+      await Promise.resolve();
+      expect(textures.map(t => (t.dispose as jasmine.Spy).calls.count())).toEqual(images.map(() => 1));
+    });
+  }
 });
 
 describe('TrackPropsController', () => {
