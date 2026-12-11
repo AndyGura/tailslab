@@ -63,7 +63,10 @@ class ChangeExecutor:
         (_, _, parent_resource), _ = require_resource(parent_id)
         if isinstance(parent_resource, list):
             id = int(id)
-        resource = parent_resource[id]
+            resource = parent_resource[id]
+        else:
+            # a key an import added or removed (`set` of None) is set as well
+            resource = parent_resource.get(id)
 
         if change['op'] == 'set':
             print(f'✏️ {split_id(parent_id)[1]}/{id} = {R.repr(change["newValue"])}')
@@ -103,7 +106,10 @@ class ChangeExecutor:
         (_, _, parent_resource), _ = require_resource(parent_id)
         if isinstance(parent_resource, list):
             id = int(id)
-        resource = parent_resource[id]
+            resource = parent_resource[id]
+        else:
+            # a key an import added or removed (`set` of None) is set as well
+            resource = parent_resource.get(id)
 
         if change['op'] == 'set':
             print(f'✏️ {split_id(parent_id)[1]}/{id} = {R.repr(change["oldValue"])}')

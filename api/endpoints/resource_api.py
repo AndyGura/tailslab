@@ -317,13 +317,14 @@ class ResourceAPI:
         def walk(cur_id: str, o: Any, n: Any):
             if o == n:
                 return
-            if isinstance(o, dict) and isinstance(n, dict) and o.keys() != n.keys():
+            if isinstance(o, dict) and isinstance(n, dict) and o.keys() != n.keys() and cur_id != base_id:
                 # another record (an archive entry or a part of another type): changes of single keys cannot remove a
                 # key, the record is set whole
                 changes.append({'id': cur_id, 'timestamp': timestamp, 'op': 'set', 'oldValue': o, 'newValue': n})
             elif isinstance(o, dict) and isinstance(n, dict):
-                for key in n:
-                    walk(join_id(cur_id, str(key)), o.get(key), n[key])
+                # the root has no parent to be set in (a file's): its keys are set one by one, a key gone set to None
+                for key in [*n, *(k for k in o if k not in n)]:
+                    walk(join_id(cur_id, str(key)), o.get(key), n.get(key))
             elif (
                 isinstance(o, list) and isinstance(n, list) and len(n) > len(o) and all(isinstance(x, dict) for x in n)
             ):
