@@ -974,6 +974,8 @@ interface WorldObject extends BlackBoxWorldLodObject {
   drawMatrix: Matrix4;
   // the matrix it is drawn with in the road reflection (`reflectionMatrix`), made when first drawn there
   reflectionMatrix?: Matrix4;
+  // it as drawn in the road reflection (its `drawMatrix` the reflection's of this frame), made when first drawn there
+  reflected?: WorldObject;
 }
 
 interface LoadedSection {
@@ -1068,13 +1070,34 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private shownGroup: string = GROUPS_NONE;
   // the world and shadow detail drawn (the rules' `detail`: NFSMW)
   private detail: BlackBoxWorldDetail = { world: NFSMW_WORLD_DETAIL, shadow: NFSMW_SHADOW_DETAIL };
-  // NFSMW's light flares of the drawn meshes' markers: the layers of each marker type, those of this frame
+  // NFSMW's light flares of the drawn meshes' markers: the layers of each marker type, those of this frame (the first
+  // `markerFlareCount`, the records kept for the next frames)
   private markerFlareLayers: { [type: string]: NfsuCarFlareLayer[] } = {};
-  private markerFlares: WorldFlare[] = [];
+  private readonly markerFlares: WorldFlare[] = [];
+  private markerFlareCount = 0;
+  // the layers of a flare as drawn facing the camera or not (`nfsuFlareLayer`'s `facing`: the flare's flag 4)
+  private readonly flareLayerFacing = new WeakMap<NfsuCarFlareLayer, [NfsuCarFlareLayer, NfsuCarFlareLayer]>();
   // the camera of the objects drawn last: the depth the parts drawn late are sorted by
   private readonly viewPosition = new Vector3();
   private readonly viewForward = new Vector3();
   private readonly sortCentre = new Vector3();
+  // scratch values of the draws, set before each use
+  private readonly frustum = new Frustum();
+  private readonly viewProjection = new Matrix4();
+  private readonly scratch = {
+    position: new Vector3(),
+    forward: new Vector3(),
+    up: new Vector3(),
+    right: new Vector3(),
+    toCamera: new Vector3(),
+    place: new Vector3(),
+    view: new Vector3(),
+    sizedRight: new Vector3(),
+    sizedUp: new Vector3(),
+    matrix: new Matrix4(),
+    color: new Color(),
+    counts: new Map<string, number>(),
+  };
   private groupIds = new Set<string>();
   private readonly sections = new Map<MapGraphNodeType, LoadedSection>();
   private readonly meshes = new Map<string, WorldMeshEntry>();
@@ -1588,13 +1611,13 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       this.releaseMeshes = false;
       this.releaseUnusedMeshes();
     }
-    const position = new Vector3().setFromMatrixPosition(camera.matrixWorld);
+    const position = this.scratch.position.setFromMatrixPosition(camera.matrixWorld);
     this.updateFog(position);
-    const forward = new Vector3(0, 0, -1).transformDirection(camera.matrixWorld);
+    const forward = this.scratch.forward.set(0, 0, -1).transformDirection(camera.matrixWorld);
     const fov = (camera.fov ?? 60) * (Math.PI / 180);
     const focal = this.viewportHeight / 2 / Math.tan(fov / 2);
-    const frustum = new Frustum().setFromProjectionMatrix(
-      new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    const frustum = this.frustum.setFromProjectionMatrix(
+      this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     );
     const forced = this.track.lod$?.value ?? -1;
     const direction = this.raceDirection$.value;
@@ -1602,7 +1625,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     const reflection = this.reflectionShown ? this.rules.reflection : undefined;
     const reflected = new Map<string, [WorldObject[], WorldObject[]]>();
     this.reflectionCount = 0;
-    this.markerFlares = [];
+    this.markerFlareCount = 0;
     this.viewPosition.copy(position);
     this.viewForward.copy(forward);
     for (const { objects } of this.sections.values()) {
@@ -1698,7 +1721,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       reflected.set(key, (lists = [[], []]));
     }
     // carried along by `fill` (its matrix of this frame)
-    lists[matrix.determinant() < 0 ? 1 : 0].push({ ...o, drawMatrix: matrix });
+    const shown = (o.reflected ??= { ...o });
+    shown.box = o.box;
+    shown.drawMatrix = matrix;
+    lists[matrix.determinant() < 0 ? 1 : 0].push(shown);
     this.reflectionCount++;
   }
 
@@ -1710,12 +1736,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     if (camera !== this.camera) {
       return;
     }
-    const position = new Vector3().setFromMatrixPosition(camera.matrixWorld);
-    const forward = camera.getWorldDirection(new Vector3());
-    this.ps2Passes.eye.value
-      .copy(position)
-      .addScaledVector(forward, -PS2_WORLD_EYE_BACK)
-      .add(new Vector3(0, 0, PS2_WORLD_EYE_UP));
+    const position = this.scratch.position.setFromMatrixPosition(camera.matrixWorld);
+    const forward = camera.getWorldDirection(this.scratch.forward);
+    this.ps2Passes.eye.value.copy(position).addScaledVector(forward, -PS2_WORLD_EYE_BACK);
+    this.ps2Passes.eye.value.z += PS2_WORLD_EYE_UP;
     if (!this.ps2Passes.environmentShown.value || !this.ps2EnvironmentDrawn) {
       return;
     }
@@ -1826,12 +1850,22 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       if (!layers) {
         continue;
       }
-      const position = new Vector3(x, y, z).applyMatrix4(o.drawMatrix);
+      const flare = (this.markerFlares[this.markerFlareCount++] ??= {
+        position: new Vector3(),
+        direction: new Vector3(),
+        type: 0,
+        flags: 0,
+      });
+      const position = flare.position.set(x, y, z).applyMatrix4(o.drawMatrix);
       const directional = type >= 3 && type <= 5;
-      const direction = directional
-        ? new Vector3(position.x - o.position.x, position.y - o.position.y, 0).normalize()
-        : new Vector3();
-      this.markerFlares.push({ position, direction, type: 14 + type, flags: directional ? 4 : 2, layers });
+      if (directional) {
+        flare.direction.set(position.x - o.position.x, position.y - o.position.y, 0).normalize();
+      } else {
+        flare.direction.set(0, 0, 0);
+      }
+      flare.type = 14 + type;
+      flare.flags = directional ? 4 : 2;
+      flare.layers = layers;
     }
   }
 
@@ -1842,58 +1876,58 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     if (!this.flaresShown) {
       return;
     }
-    const counts = new Map<string, number>();
+    const { right, up, toCamera, place, view, sizedRight, sizedUp, matrix, color, counts } = this.scratch;
+    counts.clear();
     const tanHalf = Math.tan(((camera.fov ?? 60) * Math.PI) / 360) * (camera.aspect ?? 1);
-    const right = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
-    const up = new Vector3().setFromMatrixColumn(camera.matrixWorld, 1).normalize();
-    const toCamera = new Vector3();
-    const place = new Vector3();
-    const matrix = new Matrix4();
-    const color = new Color();
-    const lists = [...[...this.sections.values()].map(x => x.flares), this.markerFlares];
-    for (const flares of lists) {
-      for (const flare of flares) {
-        const layers = flare.layers || this.flareLayers[flare.type];
-        if (!layers) {
-          continue;
-        }
-        const squared = flare.position.distanceToSquared(cameraPosition);
-        if (squared >= FLARE_FADE_END) {
-          continue;
-        }
-        const fade = Math.min((FLARE_FADE_END - squared) / (FLARE_FADE_END - FLARE_FADE_START), 1);
-        toCamera.subVectors(cameraPosition, flare.position).normalize();
-        const depth = -flare.position.clone().applyMatrix4(camera.matrixWorldInverse).z;
-        if (depth <= 0) {
-          continue;
-        }
-        layers.forEach((layer, k) => {
-          const shown = { ...layer, facing: (flare.flags & 4) !== 0 };
-          const { size, color: rgba } = nfsuFlareLayer(
-            shown,
-            1,
-            toCamera.dot(flare.direction),
-            (depth * 2 * tanHalf) / FLARE_SCREEN_WIDTH,
-          );
-          if (size <= 0) {
-            return;
-          }
-          const key = `${flare.type}/${k}`;
-          const batch = this.flareBatch(key, layer);
-          const n = counts.get(key) || 0;
-          if (n >= batch.mesh.instanceMatrix.count) {
-            return;
-          }
-          place.copy(flare.position).addScaledVector(toCamera, layer.offset ?? 0);
-          matrix.makeBasis(right.clone().multiplyScalar(size), up.clone().multiplyScalar(size), toCamera);
-          matrix.setPosition(place);
-          batch.mesh.setMatrixAt(n, matrix);
-          const alpha = Math.min(rgba[3] * fade, 1);
-          // the game's colour as the screen shows it
-          batch.mesh.setColorAt(n, color.setRGB(rgba[0] * alpha, rgba[1] * alpha, rgba[2] * alpha, SRGBColorSpace));
-          counts.set(key, n + 1);
-        });
+    right.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+    up.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+    const draw = (flare: WorldFlare) => {
+      const layers = flare.layers || this.flareLayers[flare.type];
+      if (!layers) {
+        return;
       }
+      const squared = flare.position.distanceToSquared(cameraPosition);
+      if (squared >= FLARE_FADE_END) {
+        return;
+      }
+      const fade = Math.min((FLARE_FADE_END - squared) / (FLARE_FADE_END - FLARE_FADE_START), 1);
+      toCamera.subVectors(cameraPosition, flare.position).normalize();
+      const depth = -view.copy(flare.position).applyMatrix4(camera.matrixWorldInverse).z;
+      if (depth <= 0) {
+        return;
+      }
+      for (let k = 0; k < layers.length; k++) {
+        const layer = layers[k];
+        const { size, color: rgba } = nfsuFlareLayer(
+          this.facingLayer(layer, (flare.flags & 4) !== 0),
+          1,
+          toCamera.dot(flare.direction),
+          (depth * 2 * tanHalf) / FLARE_SCREEN_WIDTH,
+        );
+        if (size <= 0) {
+          continue;
+        }
+        const key = `${flare.type}/${k}`;
+        const batch = this.flareBatch(key, layer);
+        const n = counts.get(key) || 0;
+        if (n >= batch.mesh.instanceMatrix.count) {
+          continue;
+        }
+        place.copy(flare.position).addScaledVector(toCamera, layer.offset ?? 0);
+        matrix.makeBasis(sizedRight.copy(right).multiplyScalar(size), sizedUp.copy(up).multiplyScalar(size), toCamera);
+        matrix.setPosition(place);
+        batch.mesh.setMatrixAt(n, matrix);
+        const alpha = Math.min(rgba[3] * fade, 1);
+        // the game's colour as the screen shows it
+        batch.mesh.setColorAt(n, color.setRGB(rgba[0] * alpha, rgba[1] * alpha, rgba[2] * alpha, SRGBColorSpace));
+        counts.set(key, n + 1);
+      }
+    };
+    for (const { flares } of this.sections.values()) {
+      flares.forEach(draw);
+    }
+    for (let i = 0; i < this.markerFlareCount; i++) {
+      draw(this.markerFlares[i]);
     }
     for (const [key, batch] of this.flareBatches) {
       batch.mesh.count = counts.get(key) || 0;
@@ -1902,6 +1936,19 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         batch.mesh.instanceColor.needsUpdate = true;
       }
     }
+  }
+
+  // a flare layer as drawn by a flare facing the camera (its flag 4) or not: `nfsuFlareLayer`'s `facing`
+  private facingLayer(layer: NfsuCarFlareLayer, facing: boolean): NfsuCarFlareLayer {
+    let layers = this.flareLayerFacing.get(layer);
+    if (!layers) {
+      layers = [
+        { ...layer, facing: false },
+        { ...layer, facing: true },
+      ];
+      this.flareLayerFacing.set(layer, layers);
+    }
+    return layers[facing ? 1 : 0];
   }
 
   // the sprites of a flare layer: additive, without depth writes, after the world

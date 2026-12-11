@@ -1007,6 +1007,8 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
     const clip = new Vector4();
     const right = new Vector3();
     const up = new Vector3();
+    const p = new Vector3();
+    const viewPoint = new Vector3();
     for (const flare of this.info.flares) {
       NFS6_PS2_FLARE_TYPES[flare.type]?.forEach((params, layer) => {
         const material = new MeshBasicMaterial({
@@ -1041,14 +1043,14 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
           const frame = this.frame;
           const strength = nfs6Ps2FlareStrength(flare.light, this._lights, frame);
           root.updateWorldMatrix(true, false);
-          const p = position.clone().applyMatrix4(root.matrixWorld);
+          p.copy(position).applyMatrix4(root.matrixWorld);
           clip.set(p.x, p.y, p.z, 1).applyMatrix4(view.matrixWorldInverse).applyMatrix4(view.projectionMatrix);
           const inView = Math.abs(clip.x) <= clip.w && Math.abs(clip.y) <= clip.w && Math.abs(clip.z) <= clip.w;
           camera.setFromMatrixPosition(view.matrixWorld);
           toCamera.subVectors(camera, p).normalize();
           direction.set(...flare.direction).transformDirection(root.matrixWorld);
           const cosine = twoSided ? Math.abs(toCamera.dot(direction)) : toCamera.dot(direction);
-          const depth = -p.clone().applyMatrix4(view.matrixWorldInverse).z;
+          const depth = -viewPoint.copy(p).applyMatrix4(view.matrixWorldInverse).z;
           const tanHalf = view instanceof PerspectiveCamera ? Math.tan((view.fov * Math.PI) / 360) * view.aspect : 1;
           const { half, color } = nfs6Ps2FlareLayer(
             params,

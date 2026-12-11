@@ -1562,6 +1562,7 @@ export class NfsuCarMeshController implements CarMeshController {
     const position = new Vector3();
     const right = new Vector3();
     const up = new Vector3();
+    const viewPoint = new Vector3();
     this.info.markers.forEach((marker, index) => {
       const kind = marker.name.endsWith('_HEADLIGHT')
         ? 'headlight'
@@ -1604,7 +1605,7 @@ export class NfsuCarMeshController implements CarMeshController {
           direction
             .set(marker.matrix[8], marker.matrix[9], marker.matrix[10])
             .transformDirection(this.root.matrixWorld);
-          const depth = -position.clone().applyMatrix4(view.matrixWorldInverse).z;
+          const depth = -viewPoint.copy(position).applyMatrix4(view.matrixWorldInverse).z;
           const tanHalf = view instanceof PerspectiveCamera ? Math.tan((view.fov * Math.PI) / 360) * view.aspect : 1;
           const { size, color } = nfsuFlareLayer(
             layer,

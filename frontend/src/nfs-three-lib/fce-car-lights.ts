@@ -624,6 +624,14 @@ export class FceCarLights {
   private readonly viewPosition = new Vector3();
   private readonly forward = new Vector3();
   private readonly toCamera = new Vector3();
+  private readonly ndc = new Vector3();
+  private readonly placed = new Vector3();
+  private readonly viewDirection = new Vector3();
+  private readonly bodyView = new Matrix4();
+  private readonly axes = new Matrix4();
+  private readonly beamRight = new Vector3();
+  private readonly beamForward = new Vector3();
+  private readonly beamUp = new Vector3();
   private readonly inverse = new Matrix4();
   private readonly beamColor = new Color();
 
@@ -635,7 +643,7 @@ export class FceCarLights {
       return cached.depth;
     }
     let depth = Infinity;
-    const m = new Matrix4();
+    const m = this.bodyView;
     for (const mesh of lod.bodies) {
       m.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
       const e = m.elements;
@@ -679,7 +687,7 @@ export class FceCarLights {
     if (!glow || !glow.alpha || !(glow.size > 0) || z <= (this.version === 3 ? 0 : 1) || z > 300) {
       return;
     }
-    const ndc = world.clone().project(camera);
+    const ndc = this.ndc.copy(world).project(camera);
     if (Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1) {
       return;
     }
@@ -693,8 +701,8 @@ export class FceCarLights {
     // moved along the view ray to that depth: the same place and size on screen
     const share = perspective ? depth / z : 1;
     const placed = perspective
-      ? world.clone().sub(cameraPosition).multiplyScalar(share).add(cameraPosition)
-      : world.clone().add(camera.getWorldDirection(new Vector3()).multiplyScalar(z - depth));
+      ? this.placed.copy(world).sub(cameraPosition).multiplyScalar(share).add(cameraPosition)
+      : this.placed.copy(world).add(camera.getWorldDirection(this.viewDirection).multiplyScalar(z - depth));
     const scale = parent.matrixWorld.getMaxScaleOnAxis() || 1;
     sprite.position.copy(placed.applyMatrix4(this.inverse.copy(parent.matrixWorld).invert()));
     sprite.scale.setScalar((Math.SQRT2 * glow.size * share) / scale);
@@ -743,10 +751,10 @@ export class FceCarLights {
       return;
     }
     toCamera.divideScalar(distance);
-    const axes = parent.matrixWorld.clone().extractRotation(parent.matrixWorld);
-    const right = new Vector3(1, 0, 0).applyMatrix4(axes);
-    const forward = new Vector3(0, 1, 0).applyMatrix4(axes);
-    const up = new Vector3(0, 0, 1).applyMatrix4(axes);
+    const axes = this.axes.extractRotation(parent.matrixWorld);
+    const right = this.beamRight.set(1, 0, 0).applyMatrix4(axes);
+    const forward = this.beamForward.set(0, 1, 0).applyMatrix4(axes);
+    const up = this.beamUp.set(0, 0, 1).applyMatrix4(axes);
     const looking = forward.dot(toCamera);
     const fade = looking > 1 - BEAM_LOOK_FADE ? 1 - (looking - (1 - BEAM_LOOK_FADE)) / BEAM_LOOK_FADE : 1;
     const segments = fceBeamSegments(distance);
