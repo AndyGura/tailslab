@@ -176,7 +176,8 @@ the context tree (`unpack_from_bytes` and bare `ReadContext`s are eager).
   other files' parts, still undoable). The GUI opens a tab for every file a change changes (`filesToOpen$`), beside
   the active one: a file is never saved by another tab's save. The native windows ask before quitting while a file has
   unsaved changes (`ChangesService.unsaved_listener` sets pywebview's `confirm_close`), the browser window (Linux) by
-  `beforeunload`.
+  `beforeunload`, which asks there only (the production build's page outside pywebview: eel's `on_close` exits when
+  the page closes or reloads); a reload of a native window or of the dev server's page keeps the files.
 - GUI: `convert_bytes` (`serializers/misc/json_utils.py`) renders an unloaded part as its seeded values
   plus `"__lazy__": true` (`LAZY_MARKER`, `unloaded_items`), so `open_file` sends no parsed entries or
   chunks. The frontend (`utils/lazy.ts`, `MainService.ensureLoaded`) calls `load_lazy_part(id)`

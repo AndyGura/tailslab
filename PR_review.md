@@ -60,7 +60,8 @@ The user goes through the checklist below by hand, plays with each sample and re
   - Undo goes back through the window's one history and shows the tab the change was made in. An NFSMW road moved
     in the world editor (a change of the stream file only) stays in the world's tab.
   - A page reload (Cmd+R, or the 4200 dev server's reload after a rebuild) brings the tabs back, the active one
-    active, with their unsaved changes and the undo history.
+    active, with their unsaved changes and the undo history, without asking first (only the Linux window asks: its
+    reload ends the app).
 - [ ] **Edits of other files:** an edit that changes another file opens it in a tab marked unsaved, and saving the
   first file never writes it. Try it with an NFS2 COL road edit (`nfs2 track`, mode Road).
 - [ ] **Linked files panel:**

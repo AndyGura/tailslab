@@ -64,10 +64,12 @@ export class AppComponent implements OnInit {
     this.autoDetectExecutablesOnFirstRun().then();
   }
 
-  // closing the browser window (Linux) asks while a file has unsaved changes; the native windows ask themselves
+  // the Linux window asks before it unloads while a file has unsaved changes: its backend exits when the page closes,
+  // a reload too (eel's `on_close`). The desktop windows (pywebview) ask before closing themselves, and a reload there
+  // or of the dev server's page keeps the files (the backend opens the tabs again, their changes in memory)
   @HostListener('window:beforeunload', ['$event'])
   onBeforeUnload(e: BeforeUnloadEvent) {
-    if (this.changes.unsavedFiles$.value.size > 0) {
+    if (this.isProduction && !('pywebview' in window) && this.changes.unsavedFiles$.value.size > 0) {
       e.preventDefault();
       e.returnValue = '';
     }
