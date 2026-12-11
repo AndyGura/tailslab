@@ -526,6 +526,21 @@ class TestNfs5CarImport(unittest.TestCase):
         for name in door:
             self.assertEqual(triangles(before[name]), triangles(after[name]))
 
+    def test_transforms_of_a_level_without_meshes(self):
+        # the glare articles' levels have an `rt` and no triangles
+        def edit(car):
+            glare = next(a for a in car['articles'] if a['name'].strip() == 'GlareWheelF')
+            glare['transforms']['1'][12] += 0.25
+            self.glare = glare['index']
+            self.moved = glare['transforms']['1']
+
+        self.edit_extra(edit)
+        new = self.run_import()
+        self.assertIn(f'#{self.glare} (transforms)', self.serializer.deserialize_report)
+        with open(os.path.join(self.export_again(new), 'geometry_extra.json')) as f:
+            glare = json.load(f)['nfs5Car']['articles'][self.glare]
+        self.assertAlmostEqual(glare['transforms']['1'][12], self.moved[12], places=5)
+
     def test_glares_added_to_an_article(self):
         def edit(car):
             glares = next(a for a in car['articles'] if a.get('glares'))

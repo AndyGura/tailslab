@@ -25,10 +25,10 @@ an error, a level without objects is kept as it is. A face without `usemtl` is o
   nearest vertex of the level as it was.
 `geometry_extra.json` `nfs5Car`: an article's base part values (`flags`, `slot`, `value`, `order`, `id`, `wheel`,
 `pivot`, `animation`, `drawFlags`, `light`, `cockpit`, `insideOnly`), `name`, `transforms` (the level's `rt`: the
-pivot moves, the meshes stay where the OBJ has them) and `glares` (effect parts of type 5; a glare added copies the
-article's last one); a material's `method` (its render method's name), `page` and the `param` of its reflection
-layers. The keys made from other data (`lods`, `frames`, `pageLayers`, `passes`...) are reported when changed, not
-imported."""
+pivot moves, the meshes stay where the OBJ has them; a level without meshes, a glare article's, too) and `glares`
+(effect parts of type 5; a glare added copies the article's last one); a material's `method` (its render method's
+name), `page` and the `param` of its reflection layers. The keys made from other data (`lods`, `frames`, `pageLayers`,
+`passes`...) are reported when changed, not imported."""
 
 import json
 import math
@@ -449,6 +449,11 @@ class Nfs5CarImport:
         fresh_zones = self.fresh_extra.get('nfs5DamageZones') or {}
         fresh_materials = self.fresh_extra.get('nfs5Materials') or {}
         transforms = self.changed_transforms(user_extra)
+        # the levels without meshes (a glare article's): only their `rt`
+        for i, by_lod in sorted(transforms.items()):
+            for lod, matrix in sorted(by_lod.items()):
+                if (i, lod) not in self.levels:
+                    self.parts(i).level('TransformationPart', lod)['data'] = [_f32(x) for x in matrix]
         in_place, rebuilt, missing, value_count = [], [], [], 0
         for (i, lod), level in sorted(self.levels.items()):
             user: Dict[Tuple[int, bool], Dict[str, ObjMesh]] = defaultdict(dict)
