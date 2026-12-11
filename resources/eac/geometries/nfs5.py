@@ -1,6 +1,5 @@
 import bisect
 import math
-import struct
 from collections import Counter
 from os import SEEK_CUR
 from typing import Dict, List, Optional, Tuple
@@ -22,7 +21,7 @@ from library.read_blocks import (
 )
 from library.read_blocks.misc.value_validators import Eq, Or
 from library.read_blocks.strings import NullTerminatedUTF8Block
-from library.spatial_edit import DummySpatialEditable, MeshSpatialEditable, SpatialHandle, stored_value
+from library.spatial_edit import DummySpatialEditable, MeshSpatialEditable, SpatialHandle, float32, stored_value
 from resources.eac.archives.shpi_block import ShpiBlock
 from resources.eac.fields.misc import Point3D
 from resources.eac.maps.nfs5_spatial import Nfs5TrackSpatialEditable
@@ -608,22 +607,24 @@ def crp_primitive_triangles(primitive_type: int, count: int) -> List[Tuple[int, 
     return []
 
 
-def _f32(value: float) -> float:
-    return struct.unpack('<f', struct.pack('<f', value))[0]
+def crp_triangle_cross(a: List[float], b: List[float], c: List[float]) -> List[float]:
+    """(c - a) x (b - a) of a car triangle with the corners a, b, c in the order of its `pr` part: the side of its
+    `n$` plane and of the game's normals, as long as twice the triangle's area"""
+    u = [b[k] - a[k] for k in range(3)]
+    v = [c[k] - a[k] for k in range(3)]
+    return [v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]]
 
 
 def crp_triangle_plane(a: List[float], b: List[float], c: List[float]) -> Tuple[List[float], float]:
     """The `n$` record of a car triangle with the corners a, b, c (in the order of the `pr` part, CRP coordinates):
     the unit normal of (c - a) x (b - a) and the threshold normal . a, as 32-bit floats; a triangle without area gets
     (0, 1, 0) and the y of a (the records of the game's car and front-end CRPs that are not all zeros, within 1e-5)"""
-    u = [b[k] - a[k] for k in range(3)]
-    v = [c[k] - a[k] for k in range(3)]
-    n = [v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]]
+    n = crp_triangle_cross(a, b, c)
     length = math.sqrt(sum(x * x for x in n))
     if length == 0:
-        return [0.0, 1.0, 0.0], _f32(a[1])
-    n = [_f32(x / length) for x in n]
-    return n, _f32(sum(n[k] * a[k] for k in range(3)))
+        return [0.0, 1.0, 0.0], float32(a[1])
+    n = [float32(x / length) for x in n]
+    return n, float32(sum(n[k] * a[k] for k in range(3)))
 
 
 def crp_bounding_sphere(points: List[List[float]]) -> List[float]:
@@ -632,10 +633,10 @@ def crp_bounding_sphere(points: List[List[float]]) -> List[float]:
     vertices' box, as 32-bit floats; zeros without vertices"""
     if not points:
         return [0.0, 0.0, 0.0, 0.0]
-    centre = [_f32((min(p[k] for p in points) + max(p[k] for p in points)) / 2) for k in range(3)]
+    centre = [float32((min(p[k] for p in points) + max(p[k] for p in points)) / 2) for k in range(3)]
     radius = max(math.dist(centre, p) for p in points)
     # the next float up: the 32-bit radius holds the farthest vertex too
-    radius = _f32(radius * (1 + 1e-6) + 1e-6)
+    radius = float32(radius * (1 + 1e-6) + 1e-6)
     return [*centre, radius]
 
 

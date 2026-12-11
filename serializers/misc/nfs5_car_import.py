@@ -34,7 +34,6 @@ import json
 import math
 import os
 import re
-import struct
 from collections import Counter, defaultdict
 from copy import deepcopy
 from io import BytesIO
@@ -44,6 +43,7 @@ import numpy as np
 
 from library.context import ReadContext
 from library.exceptions import SerializationException
+from library.spatial_edit import float32
 from resources.eac.geometries.nfs5 import (
     CRP_PAGE,
     crp_bounding_sphere,
@@ -52,6 +52,7 @@ from resources.eac.geometries.nfs5 import (
     crp_primitive_triangles,
     crp_stream_indices,
     crp_transform_point,
+    crp_triangle_cross,
     crp_triangle_plane,
 )
 from serializers.common.three_d.obj_reader import ObjObject, read_obj
@@ -106,10 +107,6 @@ _ROW_STREAMS = {
 _ZERO_PLANE = {'normal': {'x': 0.0, 'y': 0.0, 'z': 0.0}, 'threshold': 0.0}
 
 
-def _f32(value: float) -> float:
-    return struct.unpack('<f', struct.pack('<f', value))[0]
-
-
 def _crp(p) -> List[float]:
     """Export axes (x, z, y) <-> CRP axes"""
     return [p[0], p[2], p[1]]
@@ -120,7 +117,7 @@ def _close(a, b, tolerance: float) -> bool:
 
 
 def _point(values) -> Dict[str, float]:
-    return {'x': _f32(values[0]), 'y': _f32(values[1]), 'z': _f32(values[2])}
+    return {'x': float32(values[0]), 'y': float32(values[1]), 'z': float32(values[2])}
 
 
 def _xyz(point: dict) -> List[float]:
@@ -441,7 +438,7 @@ class Nfs5CarImport:
         for i, by_lod in sorted(transforms.items()):
             for lod, matrix in sorted(by_lod.items()):
                 if (i, lod) not in self.levels:
-                    self.parts(i).level('TransformationPart', lod)['data'] = [_f32(x) for x in matrix]
+                    self.parts(i).level('TransformationPart', lod)['data'] = [float32(x) for x in matrix]
         in_place, rebuilt, missing, value_count = [], [], [], 0
         for (i, lod), level in sorted(self.levels.items()):
             user: Dict[Tuple[int, bool], Dict[str, ObjMesh]] = defaultdict(dict)
@@ -451,7 +448,7 @@ class Nfs5CarImport:
                     user[(frame, damaged)][texture or 'untextured'] = ObjMesh(objs)
                     names[(frame, damaged)][texture or 'untextured'] = re.sub(r'\.\d+$', '', objs[0].name)
             if lod in transforms.get(i, {}):
-                self.parts(i).level('TransformationPart', lod)['data'] = [_f32(x) for x in transforms[i][lod]]
+                self.parts(i).level('TransformationPart', lod)['data'] = [float32(x) for x in transforms[i][lod]]
             if not user.get((0, False)):
                 if obj_path:
                     missing.append(self.level_label(i, lod))
@@ -580,7 +577,7 @@ class Nfs5CarImport:
         uv_part = parts.level('UVPart', lod)
         if uv_part is not None:
             for u, (uu, vv) in uvs.items():
-                uv_part['data'][u] = {'u': _f32(uu), 'v': _f32(1 - vv)}
+                uv_part['data'][u] = {'u': float32(uu), 'v': float32(1 - vv)}
             count += len(uvs)
         damaged_part = parts.level('VertexPart', lod, 0, 8)
         if damaged_part is not None and dents:
@@ -945,10 +942,10 @@ class _LevelBuilder:
                 )
                 corners = []
                 for c, vertex in enumerate(face):
-                    position = tuple(_f32(x) for x in local_point(mesh.positions[vertex]))
+                    position = tuple(float32(x) for x in local_point(mesh.positions[vertex]))
                     normals, uvs = mesh.normals[f], mesh.uvs[f]
-                    normal = tuple(_f32(x) for x in local_normal(normals[c])) if normals is not None else None
-                    uv = (_f32(uvs[c][0]), _f32(1 - uvs[c][1])) if uvs is not None else (0.0, 0.0)
+                    normal = tuple(float32(x) for x in local_normal(normals[c])) if normals is not None else None
+                    uv = (float32(uvs[c][0]), float32(1 - uvs[c][1])) if uvs is not None else (0.0, 0.0)
                     zone = corner_zones[k + c] if corner_zones is not None else None
                     corners.append(((position, normal), uv, (texture, vertex), zone))
                 k += len(face)
@@ -1023,10 +1020,7 @@ class _LevelBuilder:
         sums = defaultdict(lambda: [0.0, 0.0, 0.0])
         for _, _, corners in new_parts:
             for t in range(0, len(corners), 3):
-                a, b, c = (keys[corners[t + k][0]][0] for k in range(3))
-                u = [b[k] - a[k] for k in range(3)]
-                v = [c[k] - a[k] for k in range(3)]
-                n = [v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]]
+                n = crp_triangle_cross(*(keys[corners[t + k][0]][0] for k in range(3)))
                 for k in range(3):
                     total = sums[keys[corners[t + k][0]]]
                     for q in range(3):
