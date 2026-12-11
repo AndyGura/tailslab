@@ -20,6 +20,7 @@ import { dataPathResource } from '../../../common/spatial-edit/spatial-edit.type
 import { TrackLayout } from '../track-map-adapters';
 import { TrackLinkedData, trackLinkedData } from '../track-linked-data';
 import { TrackLaneStripComponent } from '../track-lane-strip/track-lane-strip.component';
+import { fieldDescription, resourceChanges, roundedTo, setValueChange, typedNumber } from '../track-area-values';
 
 // The racing lines of the track (serializers/geometries.py `NFS5_TRACK_RACING_LINE`, `_REVERSE`)
 const RACING_LINE_FILES = ['nfs5_track_racing_line', 'nfs5_track_racing_line_reverse'];
@@ -70,12 +71,9 @@ export class Nfs5TrackAreaComponent implements OnChanges, OnDestroy {
   private linesToken = 0;
 
   constructor() {
-    // undo / redo, an edit in the viewport or the "Data" tab
-    this.changes.change$.pipe(takeUntil(this.destroyed$)).subscribe(id => {
-      if (this.resourceId && id.startsWith(this.resourceId)) {
-        this.updateSlice();
-      }
-    });
+    resourceChanges(this.changes, () => this.resourceId)
+      .pipe(takeUntil(this.destroyed$))
+      .subscribe(() => this.updateSlice());
     // a racing line changed (here, in the "AI line" edit modes, undo / redo): read again
     this.changes.change$
       .pipe(
@@ -169,12 +167,10 @@ export class Nfs5TrackAreaComponent implements OnChanges, OnDestroy {
 
   // The description of a field of a slice, the tooltip of its row
   description(field: string): string {
-    return this.sliceResource?.schema?.fields?.find((f: any) => f.name === field)?.description || '';
+    return fieldDescription(this.sliceResource?.schema?.fields, field);
   }
 
-  rounded(value: number, decimals: number): number {
-    return Math.round((value ?? 0) * 10 ** decimals) / 10 ** decimals;
-  }
+  readonly rounded = roundedTo;
 
   readonly isLaneOpen = (lane: number): boolean => !!((this.slice?.['lane_bits'] ?? 0) & laneBit(lane));
 
@@ -214,8 +210,8 @@ export class Nfs5TrackAreaComponent implements OnChanges, OnDestroy {
 
   setLinePoint(k: number, axis: 'x' | 'z', input: HTMLInputElement) {
     const line = this.racingLines[k];
-    const value = parseFloat(input.value);
-    if (line && this.sliceIndex !== null && Number.isFinite(value)) {
+    const value = typedNumber(input);
+    if (line && this.sliceIndex !== null && value !== null) {
       this.set(line.id, line.data, `points/${this.sliceIndex}/${axis}`, value);
     }
     this.cdr.markForCheck();
@@ -233,15 +229,13 @@ export class Nfs5TrackAreaComponent implements OnChanges, OnDestroy {
       // a linked file's data, read here: the change shows at once
       parent[keys[keys.length - 1]] = newValue;
     }
-    this.changes
-      .appendChanges({ op: 'set', id: joinId(resourceId, path), timestamp: Date.now(), oldValue, newValue })
-      .then(() => this.cdr.markForCheck());
+    setValueChange(this.changes, joinId(resourceId, path), oldValue, newValue).then(() => this.cdr.markForCheck());
   }
 
   // A number typed: set, or the stored one shown again when it is no number
   setNumber(field: string, input: HTMLInputElement, integer = false) {
-    const value = integer ? Math.round(parseFloat(input.value)) : parseFloat(input.value);
-    if (Number.isFinite(value)) {
+    const value = typedNumber(input, integer);
+    if (value !== null) {
       this.set(this.resourceId, this.data, `${this.slicePath}/${field}`, value);
     }
     this.cdr.markForCheck();

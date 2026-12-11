@@ -18,6 +18,14 @@ import { BlockData, BlockSchema } from '../../../types';
 import { NFS4_HEIGHTS_FILE } from '../nfs4-linked';
 import { TrackLinkedData, trackLinkedData } from '../track-linked-data';
 import { TrackLaneStripComponent } from '../track-lane-strip/track-lane-strip.component';
+import {
+  fieldDescription,
+  resourceChanges,
+  roundedTo,
+  setValueChange,
+  typedNumber,
+  valueAt,
+} from '../track-area-values';
 
 // Slices per block (`NFS4_SLICES_PER_BLOCK` of nfs4-track.ts, which shows this component: not imported from there)
 const SLICES_PER_BLOCK = 8;
@@ -66,12 +74,9 @@ export class Nfs4TrackAreaComponent implements OnChanges, OnDestroy {
   private heightsToken = 0;
 
   constructor() {
-    // undo / redo, an edit in the viewport or the "Data" tab
-    this.changes.change$.pipe(takeUntil(this.destroyed$)).subscribe(id => {
-      if (this.resourceId && id.startsWith(this.resourceId)) {
-        this.cdr.markForCheck();
-      }
-    });
+    resourceChanges(this.changes, () => this.resourceId)
+      .pipe(takeUntil(this.destroyed$))
+      .subscribe(() => this.cdr.markForCheck());
     // heights.sim changed (here, undo / redo): read again
     this.changes.change$
       .pipe(
@@ -117,20 +122,14 @@ export class Nfs4TrackAreaComponent implements OnChanges, OnDestroy {
   }
 
   setCeiling(input: HTMLInputElement) {
-    const value = parseFloat(input.value);
+    const value = typedNumber(input);
     const heights = this.heights;
     const oldValue = this.ceiling;
-    if (heights && oldValue !== null && Number.isFinite(value) && value !== oldValue && !this.disabled) {
+    if (heights && oldValue !== null && value !== null && value !== oldValue && !this.disabled) {
       heights.data.heights[this.splineIndex] = value;
-      this.changes
-        .appendChanges({
-          op: 'set',
-          id: joinId(heights.id, 'heights', this.splineIndex),
-          timestamp: Date.now(),
-          oldValue,
-          newValue: value,
-        })
-        .then(() => this.cdr.markForCheck());
+      setValueChange(this.changes, joinId(heights.id, 'heights', this.splineIndex), oldValue, value).then(() =>
+        this.cdr.markForCheck(),
+      );
     }
     this.cdr.markForCheck();
   }
@@ -186,12 +185,10 @@ export class Nfs4TrackAreaComponent implements OnChanges, OnDestroy {
 
   // The description of a field of a vroad record or a block header, the tooltip of its row
   description(array: 'vroad' | 'blocks_headers', field: string): string {
-    return this.entryFields(array)?.find((f: any) => f.name === field)?.description || '';
+    return fieldDescription(this.entryFields(array), field);
   }
 
-  rounded(value: number, decimals: number): number {
-    return Math.round((value ?? 0) * 10 ** decimals) / 10 ** decimals;
-  }
+  readonly rounded = roundedTo;
 
   readonly isLaneOpen = (lane: number): boolean => !!((this.slice?.['lane_open_bits'] ?? 0) & laneBit(lane));
 
@@ -205,29 +202,23 @@ export class Nfs4TrackAreaComponent implements OnChanges, OnDestroy {
 
   // The value at `path` (relative to the block) set, one undoable change
   set(path: string, newValue: any) {
-    const oldValue = path.split('/').reduce((d: any, key) => d?.[key], this.data);
+    const oldValue = valueAt(this.data, path);
     if (oldValue === newValue || this.disabled || !this.resourceId) {
       return;
     }
-    this.changes
-      .appendChanges({ op: 'set', id: joinId(this.resourceId, path), timestamp: Date.now(), oldValue, newValue })
-      .then(() => this.cdr.markForCheck());
+    setValueChange(this.changes, joinId(this.resourceId, path), oldValue, newValue).then(() => this.cdr.markForCheck());
   }
 
-  // A number typed: set, or the stored one shown again when it is no number
-  setNumber(path: string, input: HTMLInputElement) {
-    const value = parseFloat(input.value);
-    if (Number.isFinite(value)) {
+  // A number typed (`integer`: rounded): set, or the stored one shown again when it is no number
+  setNumber(path: string, input: HTMLInputElement, integer = false) {
+    const value = typedNumber(input, integer);
+    if (value !== null) {
       this.set(path, value);
     }
     this.cdr.markForCheck();
   }
 
   setInteger(path: string, input: HTMLInputElement) {
-    const value = Math.round(parseFloat(input.value));
-    if (Number.isFinite(value)) {
-      this.set(path, value);
-    }
-    this.cdr.markForCheck();
+    this.setNumber(path, input, true);
   }
 }

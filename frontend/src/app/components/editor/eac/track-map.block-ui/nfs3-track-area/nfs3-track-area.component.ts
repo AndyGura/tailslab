@@ -18,8 +18,8 @@ import { LinkedFile } from '../../../../../services/api/api-types';
 import { dataPathResource } from '../../../common/spatial-edit/spatial-edit.types';
 import { CompactFieldsComponent } from '../../../common/compact-fields/compact-fields.component';
 import { NFS3_SLICES_PER_BLOCK } from '../nfs3-track';
+import { kmhText, roundedTo, setValueChange, typedNumber } from '../track-area-values';
 
-const MPS_TO_KMH = 3.6;
 // the linked files the area reads (library/linked_files.py keys of `FrdMapSerializer`)
 const LINKED_KEYS = ['nfs3_track_col', 'nfs3_track_speeds', 'nfs3_track_sounds'];
 // lanes of a slice, 0..6 left of the centre (6 the nearest), 7..13 right of it (7 the nearest)
@@ -389,21 +389,17 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
   }
 
   kmh(mps: number | null): string {
-    return mps == null ? '' : `${Math.round(mps * MPS_TO_KMH)} km/h`;
+    return mps == null ? '' : kmhText(mps);
   }
 
-  rounded(value: number, decimals: number): number {
-    return Math.round((value ?? 0) * 10 ** decimals) / 10 ** decimals;
-  }
+  readonly rounded = roundedTo;
 
   // A value of another file than the open one, one undoable change (the backend applies it)
   private setIn(fileId: string | null, path: string[], oldValue: any, newValue: any) {
     if (!fileId || this.disabled || oldValue === newValue) {
       return;
     }
-    this.changes
-      .appendChanges({ op: 'set', id: joinId(fileId, ...path), timestamp: Date.now(), oldValue, newValue })
-      .then(() => this.load());
+    setValueChange(this.changes, joinId(fileId, ...path), oldValue, newValue).then(() => this.load());
   }
 
   // A value of the COL slice
@@ -414,9 +410,9 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
   }
 
   setSliceNumber(keys: string[], input: HTMLInputElement, integer = false) {
-    const value = parseFloat(input.value);
-    if (Number.isFinite(value)) {
-      this.setSlice(keys, integer ? Math.round(value) : value);
+    const value = typedNumber(input, integer);
+    if (value !== null) {
+      this.setSlice(keys, value);
     }
     this.cdr.markForCheck();
   }
@@ -427,9 +423,9 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
   }
 
   setAiLane(input: HTMLInputElement) {
-    const lane = Math.round(parseFloat(input.value));
+    const lane = typedNumber(input, true);
     const place = this.lanePlace(this.splineIndex);
-    if (place && Number.isFinite(lane) && lane >= 0 && lane <= 15) {
+    if (place && lane !== null && lane >= 0 && lane <= 15) {
       const value = place.whole !== undefined ? (place.whole & 0xf) | (lane << 4) : lane;
       this.setIn(this.speedsId, place.path, place.whole ?? place.value, value);
     }
@@ -437,9 +433,9 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
   }
 
   setAiSpeed(input: HTMLInputElement) {
-    const speed = Math.round(parseFloat(input.value));
+    const speed = typedNumber(input, true);
     const k = Math.floor(this.splineIndex / 2);
-    if (this.speeds && Number.isFinite(speed) && speed >= 0 && speed <= 255 && k < this.speeds.speeds.length) {
+    if (this.speeds && speed !== null && speed >= 0 && speed <= 255 && k < this.speeds.speeds.length) {
       this.setIn(this.speedsId, ['speeds', `${k}`], this.speeds.speeds[k], speed);
     }
     this.cdr.markForCheck();

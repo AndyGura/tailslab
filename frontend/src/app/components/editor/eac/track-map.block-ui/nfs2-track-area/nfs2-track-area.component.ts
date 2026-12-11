@@ -18,13 +18,13 @@ import { LinkedFile } from '../../../../../services/api/api-types';
 import { CompactFieldsComponent } from '../../../common/compact-fields/compact-fields.component';
 import { NFS2_SLICES_PER_BLOCK, nfs2Blocks } from '../nfs2-track';
 import { TrackLaneStripComponent } from '../track-lane-strip/track-lane-strip.component';
+import { fieldDescription, kmhText, roundedTo, setValueChange, typedNumber, valueAt } from '../track-area-values';
 
 // the linked file of the track serializer holding the slices (serializers/maps.py NFS2_TRACK_COL), the AI files of
 // the block (resources/eac/maps/nfs2.py NFS2_AI_SPEEDS, NFS2_AI_LANES)
 const COL_LINKED_FILE = 'nfs2_track_col';
 const AI_SPEEDS_LINKED_FILE = 'nfs2_ai_speeds';
 const AI_LANES_LINKED_FILE = 'nfs2_ai_lanes';
-const MPS_TO_KMH = 3.6;
 
 // An AI file of the track: its id, the path of its records (the data of a packed file: "data/<field>"), its records,
 // its file name
@@ -230,14 +230,10 @@ export class Nfs2TrackAreaComponent implements OnChanges, OnDestroy {
     return `${lane}`;
   }
 
-  kmh(mps: number): string {
-    return `${Math.round((mps ?? 0) * MPS_TO_KMH)} km/h`;
-  }
+  readonly kmh = kmhText;
 
   aiDescription(schema: 'ai_speed' | 'ai_lanes', field: string): string {
-    return (
-      this.resourceSchema?.['linked_schemas']?.[schema]?.fields?.find((f: any) => f.name === field)?.description || ''
-    );
+    return fieldDescription(this.resourceSchema?.['linked_schemas']?.[schema]?.fields, field);
   }
 
   setSpeed(input: HTMLInputElement) {
@@ -348,17 +344,14 @@ export class Nfs2TrackAreaComponent implements OnChanges, OnDestroy {
     return lane <= 6 ? `Lane ${lane}, left of the slice line` : `Lane ${lane}, right of the slice line`;
   };
 
-  rounded(value: number, decimals: number): number {
-    return Math.round((value ?? 0) * 10 ** decimals) / 10 ** decimals;
-  }
+  readonly rounded = roundedTo;
 
   // A value of the slice set (`path` relative to its record), one undoable change of the COL
   setSlice(path: string, newValue: any) {
     if (!this.sliceResource || !this.slice) {
       return;
     }
-    const oldValue = path.split('/').reduce((d: any, key) => d?.[key], this.slice);
-    this.apply(joinId(this.sliceResource.id, ...path.split('/')), oldValue, newValue);
+    this.apply(joinId(this.sliceResource.id, ...path.split('/')), valueAt(this.slice, path), newValue);
   }
 
   // A value of the TRK set (`path` relative to the block), one undoable change
@@ -366,17 +359,14 @@ export class Nfs2TrackAreaComponent implements OnChanges, OnDestroy {
     if (!this.resourceId) {
       return;
     }
-    const oldValue = path.split('/').reduce((d: any, key) => d?.[key], this.data);
-    this.apply(joinId(this.resourceId, ...path.split('/')), oldValue, newValue);
+    this.apply(joinId(this.resourceId, ...path.split('/')), valueAt(this.data, path), newValue);
   }
 
   private apply(id: string, oldValue: any, newValue: any) {
     if (oldValue === newValue || this.disabled) {
       return;
     }
-    this.changes
-      .appendChanges({ op: 'set', id, timestamp: Date.now(), oldValue, newValue })
-      .then(() => this.cdr.markForCheck());
+    setValueChange(this.changes, id, oldValue, newValue).then(() => this.cdr.markForCheck());
   }
 
   // A number typed into a field of the slice / of the TRK (`integer`: rounded), the stored one shown again when it is
@@ -396,9 +386,8 @@ export class Nfs2TrackAreaComponent implements OnChanges, OnDestroy {
   }
 
   private typed(input: HTMLInputElement, integer: boolean): number | null {
-    const value = parseFloat(input.value);
     this.cdr.markForCheck();
-    return Number.isFinite(value) ? (integer ? Math.round(value) : value) : null;
+    return typedNumber(input, integer);
   }
 
   setWall(side: 'left' | 'right', value: number) {

@@ -295,9 +295,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   `areaHandles` (TNFS: "Props of chunk n", a click selects the prop in the Props mode, frames it and scrolls to the
   selection). Shared by the area components: `TrackLaneStripComponent` (`track-lane-strip/`: a slice's lanes as
   numbered toggles, a gap at the centre, the game's bits written by the panel: NFS2 `open_lanes`, NFS4
-  `lane_open_bits`, NFS5 `lane_bits`) and `trackLinkedData` (`track-linked-data.ts`: a linked file of the track as
+  `lane_open_bits`, NFS5 `lane_bits`), `trackLinkedData` (`track-linked-data.ts`: a linked file of the track as
   picked, loaded with its resource id, for a section reading or changing it: NFS4 heights / ini / sound bank, NFS5
-  racing lines and audio scene).
+  racing lines and audio scene) and `track-area-values.ts` (numbers shown rounded, km/h, a number typed, a value set
+  as one change, a field's description, the changes of the track's data).
 - Track viewer editing (`TrackMapBlockUiComponent` + `common/spatial-edit/`): the edit modes are the `spatial_edit`
   kinds of the block (View, then e.g. Props / Terrain / Road for TNFS; Tab toggles View and the last mode, 1 / 2 /
   3...); left click selects, a left drag

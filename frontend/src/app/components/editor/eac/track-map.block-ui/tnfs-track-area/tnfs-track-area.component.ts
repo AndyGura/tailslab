@@ -16,9 +16,17 @@ import { MainService } from '../../../../../services/main.service';
 import { joinId } from '../../../../../utils/join-id';
 import { BlockData, BlockSchema } from '../../../types';
 import { TNFS_POINTS_PER_CHUNK } from '../tnfs-track';
+import {
+  fieldDescription,
+  kmhText,
+  resourceChanges,
+  roundedTo,
+  setValueChange,
+  typedNumber,
+  valueAt,
+} from '../track-area-values';
 
 const DEGREES = 180 / Math.PI;
-const MPS_TO_KMH = 3.6;
 
 // The shoulder surfaces with a meaning in the game's road surface table (`RoadSplinePoint.shoulder_surface_type`)
 const SHOULDER_SURFACES: { [value: number]: string } = { 0: 'tarmac', 1: 'unpaved', 2: 'unpaved' };
@@ -75,12 +83,9 @@ export class TnfsTrackAreaComponent implements OnChanges, OnDestroy {
   private readonly destroyed$ = new Subject<void>();
 
   constructor() {
-    // undo / redo, an edit in the viewport or the "Data" tab
-    this.changes.change$.pipe(takeUntil(this.destroyed$)).subscribe(id => {
-      if (this.resourceId && id.startsWith(this.resourceId)) {
-        this.cdr.markForCheck();
-      }
-    });
+    resourceChanges(this.changes, () => this.resourceId)
+      .pipe(takeUntil(this.destroyed$))
+      .subscribe(() => this.cdr.markForCheck());
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -188,25 +193,19 @@ export class TnfsTrackAreaComponent implements OnChanges, OnDestroy {
 
   // The description of a field (`sub`: of a sub-byte field of it), the tooltip of its row
   description(array: string, field: string, sub?: string): string {
-    const entry = this.arrayEntryFields(array)?.find((f: any) => f.name === field);
     if (sub) {
+      const entry = this.arrayEntryFields(array)?.find((f: any) => f.name === field);
       return entry?.schema?.sub_byte_schema?.find((f: any) => f.alias === sub)?.description || '';
     }
-    return entry?.description || '';
+    return fieldDescription(this.arrayEntryFields(array), field);
   }
 
   degrees(radians: number, signed: boolean): number {
     return shownDegrees(radians, signed);
   }
 
-  // shown with `decimals` decimals at most (the input keeps them as typed until the next change)
-  rounded(value: number, decimals: number): number {
-    return Math.round((value ?? 0) * 10 ** decimals) / 10 ** decimals;
-  }
-
-  kmh(mps: number): string {
-    return `${Math.round((mps ?? 0) * MPS_TO_KMH)} km/h`;
-  }
+  readonly rounded = roundedTo;
+  readonly kmh = kmhText;
 
   shoulderLabel(value: number): string {
     return SHOULDER_SURFACES[value] ? `${value}: ${SHOULDER_SURFACES[value]}` : `${value}`;
@@ -214,27 +213,25 @@ export class TnfsTrackAreaComponent implements OnChanges, OnDestroy {
 
   // The value at `path` (relative to the block) set, one undoable change
   set(path: string, newValue: any) {
-    const oldValue = path.split('/').reduce((d: any, key) => d?.[key], this.data);
+    const oldValue = valueAt(this.data, path);
     if (oldValue === newValue || this.disabled || !this.resourceId) {
       return;
     }
-    this.changes
-      .appendChanges({ op: 'set', id: joinId(this.resourceId, path), timestamp: Date.now(), oldValue, newValue })
-      .then(() => this.cdr.markForCheck());
+    setValueChange(this.changes, joinId(this.resourceId, path), oldValue, newValue).then(() => this.cdr.markForCheck());
   }
 
   // A number typed: set, or the stored one shown again when it is no number
   setNumber(path: string, input: HTMLInputElement, scale = 1) {
-    const value = parseFloat(input.value);
-    if (Number.isFinite(value)) {
+    const value = typedNumber(input);
+    if (value !== null) {
       this.set(path, value * scale);
     }
     this.cdr.markForCheck();
   }
 
   setInteger(path: string, input: HTMLInputElement) {
-    const value = Math.round(parseFloat(input.value));
-    if (Number.isFinite(value)) {
+    const value = typedNumber(input, true);
+    if (value !== null) {
       this.set(path, value);
     }
     this.cdr.markForCheck();
@@ -242,8 +239,8 @@ export class TnfsTrackAreaComponent implements OnChanges, OnDestroy {
 
   // An angle typed in degrees, kept in radians in [0, 2pi)
   setDegrees(path: string, input: HTMLInputElement) {
-    const value = parseFloat(input.value);
-    if (Number.isFinite(value)) {
+    const value = typedNumber(input);
+    if (value !== null) {
       const radians = ((((value / DEGREES) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) as number;
       this.set(path, radians);
     }
