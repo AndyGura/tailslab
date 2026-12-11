@@ -516,10 +516,16 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   the generic model draw (0x6da9b0) skips SKYDOME then, and draws the XENON instance where it stands. The effect
   (`NfsuMeshController`'s sky, `nfsmwColorGlsl`): the light the sunny sky scatters into the view per vertex
   (Effects_SetFogAndSun 0x6d6cf0: Br, Bm of the sunny timeofdaylighting set, Rayleigh and Henyey-Greenstein over a
-  fixed 21640.4 m, x FogInLightScatter 10) under the clouds of the dome's texture at two scrolls and
-  SKY_TEXTURE_MISC_1..3 (SkyShader_Start 0x6c60f0: SKY_NEXGEN_CAP_A on the second texture coordinates of the 44-byte
-  vertices, CLOUDS_B, CAP_B), CloudIntensity (1/3, 0.02, 0.01) of a cloud cover of 0, CloudScroll 0.02 a second of
-  the race time. Not compared with a game screenshot.
+  fixed 15000 m (the vertex shader's 2^(-21640.4 (Br + Bm))), x FogInLightScatter 10) under the clouds of the dome's
+  texture at two scrolls and SKY_TEXTURE_MISC_1..3 (SkyShader_Start 0x6c60f0: SKY_NEXGEN_CAP_A on the second texture
+  coordinates of the 44-byte vertices, CLOUDS_B, CAP_B), CloudIntensity (1/3, 0.02, 0.01) of a cloud cover of 0,
+  CloudScroll 0.02 a second of the race time. Checked against speed.exe: Br = FogSkyColour (the sun object's +0x70) x
+  (0.0001 + FogSkyColourScale x 0.01 x (0.01 - 0.0001)), the bounds 0x901938 / 0x90193c, Bm the same of FogHazeColour
+  (+0x80, +0x94; 0 for a scale of 0), FOG_CONST_1 = Br x 3 / (16 pi) (0x8afb5c), FOG_CONST_2 = Bm / (4 pi) (0x8afb58),
+  the vertex and pixel shaders of IDI_SKYBOX_FX as ported: the sunny set gives a hazy grey blue (about 0.43, 0.53,
+  0.61 at right angles to the sun) where no cloud covers it. The game draws it under its visual treatment (not drawn
+  here) and blends the 8 timeofdaylighting instances of the time of day (+0xc0..+0x14c, +0x160 / +0x164; here the
+  sunny one). Not compared with a game screenshot.
 - NFSMW's fog (the vertex shaders of IDI_WORLD_FX, IDI_WORLDNORMALMAP_FX, IDI_WORLDREFLECT_FX, IDI_GLOSSYWINDOW_FX,
   IDI_TREE_FX; Effects_SetFogAndSun 0x6d6cf0: FOGVALUE = the sun object's +0xa0, timeofdaylighting FogDistanceScale, 4
   in the sunny set; Fog_Br_Plus_Bm, Fog_Const_1..3 as the sky's): s = min(the eye's distance x 4, 2500), the ambient term
