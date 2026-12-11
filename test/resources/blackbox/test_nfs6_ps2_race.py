@@ -514,5 +514,16 @@ class TestNfs6Ps2Race(unittest.TestCase):
         )
 
 
+class TestNfs6Ps2Splits(unittest.TestCase):
+    def test_loop_splits_should_be_at_thirds_of_the_lap_from_the_start_line(self):
+        points = [[100 * math.cos(a * math.pi / 6), 100 * math.sin(a * math.pi / 6)] for a in range(12)]
+        spline = race.route_spline(points, True)
+        start = spline.length / 2
+        lines = race.RouteLines(spline, start, None, start - 72.5)
+        splits = race.default_splits(spline, lines)
+        self.assertAlmostEqual(splits[0], start + spline.length / 3, places=3)
+        self.assertAlmostEqual(splits[1], start + spline.length * 2 / 3, places=3)
+
+
 if __name__ == '__main__':
     unittest.main()

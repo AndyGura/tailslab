@@ -589,7 +589,7 @@ def _marker(name_hash: int, index: int, x: float, y: float) -> dict:
 def default_splits(spline: RouteSpline, lines: RouteLines, count: int = 2) -> List[float]:
     """Route distances of `count` split lines: 2 at a third and two thirds of the lap or of the way from start to
     finish, 3 at its quarters"""
-    span = (spline.length if lines.finish is None else lines.finish) - lines.start
+    span = spline.length if lines.finish is None else lines.finish - lines.start
     return [lines.start + span * (k + 1) / (count + 1) for k in range(count)]
 
 

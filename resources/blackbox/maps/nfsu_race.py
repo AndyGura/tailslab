@@ -357,7 +357,8 @@ def route_markers(spline: RouteSpline, lines: RouteLines, height=None) -> List[d
     line(BACKWARD_START_LINE, 0, lines.backward_start, True)
     if lines.finish is not None:
         line(BACKWARD_FINISH_LINE, 1, lines.start, True)
-    span = (spline.spline_length if lines.finish is None else lines.finish) - lines.start
+    # a loop's lap, else the way from start to finish
+    span = spline.spline_length if lines.finish is None else lines.finish - lines.start
     line(SPLIT_TIME_BOUNDARY_1, 0, lines.start + span / 3, False, ground=False)
     line(SPLIT_TIME_BOUNDARY_2, 0, lines.start + span * 2 / 3, False, ground=False)
     return markers

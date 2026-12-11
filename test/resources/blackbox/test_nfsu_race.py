@@ -299,3 +299,17 @@ class TestNfsuRace(unittest.TestCase):
         self.assertEqual(visible['sub_chunks'][3]['data']['lists'][0]['race'], 1002)
         # the opened race is left as it is
         self.assertEqual(nfsu_race.race_number(self.data), 1001)
+
+
+class TestNfsuRouteMarkers(unittest.TestCase):
+    def test_loop_splits_should_be_at_thirds_of_the_lap_from_the_start_line(self):
+        points = [[100 * math.cos(a * math.pi / 6), 100 * math.sin(a * math.pi / 6)] for a in range(12)]
+        spline = nfsu_race.RouteSpline(points, True)
+        length = spline.spline_length
+        start = length / 2
+        lines = nfsu_race.RouteLines(spline, start, None, (start + 13.5) % length)
+        markers = nfsu_race.route_markers(spline, lines)
+        for name_hash, share in ((nfsu_race.SPLIT_TIME_BOUNDARY_1, 1 / 3), (nfsu_race.SPLIT_TIME_BOUNDARY_2, 2 / 3)):
+            marker = next(m for m in markers if m['name_hash'] == name_hash)
+            arcs, _ = spline.project([[marker['position']['x'], marker['position']['y']]])
+            self.assertAlmostEqual(float(arcs[0]), (start + length * share) % length, delta=0.1)
