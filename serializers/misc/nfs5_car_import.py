@@ -1234,6 +1234,15 @@ def changed_files(folder: str, fresh_folder: str) -> List[str]:
 _PAGE_FILE = re.compile(r'page_(\d+)(?:_alpha)?\.png$')
 
 
+def _alpha_edited(user, user_texels: np.ndarray, fresh_texels: np.ndarray) -> bool:
+    """Whether an edited image or page (`user`, its RGBA texels) changes the alpha, the paint bands: not when it was
+    saved without alpha, or with every texel opaque where the export's (`fresh_texels`) is not (an editor dropping
+    it)"""
+    if 'A' not in user.getbands() and 'transparency' not in user.info:
+        return False
+    return not ((user_texels[..., 3] == 255).all() and not (fresh_texels[..., 3] == 255).all())
+
+
 class TextureImport:
     """The images of the export's `assets/` folder that differ from the export as made now, put into the files holding
     them: the images of the CRP's FSH parts (`<FSH part idx>/<image>.png`; a file of no image of the part is not
@@ -1335,7 +1344,14 @@ class TextureImport:
                 self.owner.ignored.append(f'{os.path.basename(folder)}/{file_name} (no image of {label} of that name)')
                 continue
             with Image.open(os.path.join(folder, file_name)) as image:
-                self.edits[file][item] = image.convert('RGBA')
+                texels = np.array(image.convert('RGBA'))
+                fresh_path = os.path.join(fresh_folder, file_name)
+                if os.path.isfile(fresh_path):
+                    with Image.open(fresh_path) as fresh:
+                        fresh_texels = np.array(fresh.convert('RGBA'))
+                    if fresh_texels.shape == texels.shape and not _alpha_edited(image, texels, fresh_texels):
+                        texels[..., 3] = fresh_texels[..., 3]
+            self.edits[file][item] = Image.fromarray(texels, 'RGBA')
 
     def import_pages(self, folder: str, fresh_folder: str):
         from PIL import Image
@@ -1351,10 +1367,11 @@ class TextureImport:
             ):
                 user_texels = np.array(user.convert('RGBA'))
                 fresh_texels = np.array(fresh.convert('RGBA'))
-            if user_texels.shape != fresh_texels.shape:
-                self.owner.ignored.append(f'{file_name} (another size than the page)')
-                continue
-            changed = np.any(user_texels != fresh_texels, axis=2)
+                if user_texels.shape != fresh_texels.shape:
+                    self.owner.ignored.append(f'{file_name} (another size than the page)')
+                    continue
+                channels = 4 if _alpha_edited(user, user_texels, fresh_texels) else 3
+            changed = np.any(user_texels[..., :channels] != fresh_texels[..., :channels], axis=2)
             height, width = changed.shape
             # the image drawn at each texel: the first one of the list
             owner = np.full((height, width), -1, dtype=int)
@@ -1372,7 +1389,7 @@ class TextureImport:
                 if not len(ys) or self.file(file) is None:
                     continue
                 image = np.array(self.image(file, item))
-                image[ys - y, xs - x] = user_texels[ys, xs]
+                image[ys - y, xs - x, :channels] = user_texels[ys, xs, :channels]
                 self.edits[file][item] = Image.fromarray(image, 'RGBA')
 
     def apply(self) -> List[str]:

@@ -321,6 +321,35 @@ class TestNfs5CarImport(unittest.TestCase):
         spc1 = next(c for c in specular['children'] if c['alias'] == 'SPC1')
         self.assertNotEqual(spc1, next(c for c in specular['children'] if c['alias'] == 'SPC2'))
 
+    def test_page_saved_without_alpha_keeps_the_paint_bands(self):
+        page_path = os.path.join(self.export, 'assets', 'page_0.png')
+        with Image.open(page_path) as image:
+            original = np.array(image.convert('RGBA'))
+        self.assertTrue(((original[..., 3] != 255) & (original[..., 3] != 0)).any())
+        texels = original.copy()
+        texels[10:20, 10:20, :3] = [0, 255, 0]
+        for mode, saved in (('RGB', texels[..., :3]), ('RGBA', np.dstack([texels[..., :3], np.full((256, 256), 255)]))):
+            with self.subTest(mode):
+                Image.fromarray(saved.astype(np.uint8), mode).save(page_path)
+                new = self.run_import()
+                with Image.open(os.path.join(self.export_again(new), 'assets', 'page_0.png')) as image:
+                    again = np.array(image.convert('RGBA'))
+                self.assertTrue((again[10:20, 10:20, :3] == [0, 255, 0]).all())
+                self.assertEqual(int(np.count_nonzero(again[..., 3] != original[..., 3])), 0)
+
+    def test_image_saved_without_alpha_keeps_the_paint_bands(self):
+        image_path = os.path.join(self.export, 'assets', '0', 'fro .png')
+        with Image.open(image_path) as image:
+            original = np.array(image.convert('RGBA'))
+        texels = original.copy()
+        texels[0:4, 0:4, :3] = [255, 0, 0]
+        Image.fromarray(texels[..., :3], 'RGB').save(image_path)
+        new = self.run_import()
+        with Image.open(os.path.join(self.export_again(new), 'assets', '0', 'fro .png')) as image:
+            again = np.array(image.convert('RGBA'))
+        self.assertTrue((again[0:4, 0:4, :3] == [255, 0, 0]).all())
+        self.assertEqual(int(np.count_nonzero(again[..., 3] != original[..., 3])), 0)
+
     def test_model_values(self):
         def edit(car):
             car['articles'][0]['slot'] = 44

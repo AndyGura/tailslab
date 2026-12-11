@@ -173,7 +173,9 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   nearest old vertex). `nfs5Car`: article base values, name, `transforms` (the pivot; meshes stay), glares (effect
   parts), materials (`method`, `page`, reflection `param`); `header`, `damageZones`, `styles`, `pages` into the `.tpg`
   and `packages` into `packages.ini` (`import_tpg`, `import_packages`); `assets/` images into the FSH parts, page
-  texels into the image the race draws there (`CrpGeometrySerializer.page_sources`, a global file's too),
+  texels into the image the race draws there (`CrpGeometrySerializer.page_sources`, a global file's too; an image or
+  page saved without alpha, or with every texel opaque where the export's is not, keeps its alpha, the paint bands:
+  `_alpha_edited`),
   `specular/` into carcmn.fsh, `glare/` into common.fsh (`TextureImport`, the SHPI import). Other files changed are
   `deserialize_related`: the GUI opens each in a tab, one undoable change. Tests: `test/serializers/
   test_nfs5_car_import.py` (`test/samples/356b.crp` with `test/samples/nfs5/356b.tpg`, `packages.ini`).
