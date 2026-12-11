@@ -230,7 +230,9 @@ viewer adapter for a new format), the game skills for what each export writes.
 - Track viewer layout: the model editor's `Editor3dShellComponent` (host `full-screen-editor`, also inside the NFS5 CRP
   component): header with "3D" / "Data" tabs ("Data": the block's fields, a Black Box track bundle's chunk list
   `ChunkBundleBlockUiComponent`) and the block's actions; view header with the edit modes (`app-spatial-edit-toolbar`,
-  "Rebuilding n" while chunks reload) and the view modes; sidebar sections "Linked files", "Map" (the minimap, the
+  "Rebuilding n" while chunks reload) and on the right the view toolbar (`app-view-mode-toolbar`): frame all, the
+  camera modes (projected into its `viewToolbarStart` slot, a separator after it), the shading modes, the sky; sidebar
+  sections "Linked files", "Map" (the minimap, the
   selected road point's number with previous / next road point and chunk, chunk count, track length), "Scene" (LOD
   and race object radio groups; the adapter's `defaultLod` and `lodLabel`: an NFSU2 / NFSMW world's "As the game" (-1) and
   its slots), "Selection" (the selected handles' transform, `app-spatial-selection-panel`) with the

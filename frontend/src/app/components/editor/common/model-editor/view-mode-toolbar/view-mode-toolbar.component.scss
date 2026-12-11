@@ -22,6 +22,16 @@
     margin: 4px 2px;
   }
 
+  .start-slot {
+    display: flex;
+    gap: 1px;
+  }
+
+  .start-slot:empty,
+  .start-slot:empty + .start-separator {
+    display: none;
+  }
+
   button {
     background: none;
     border: none;

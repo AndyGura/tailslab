@@ -25,27 +25,28 @@
     }
   </ng-container>
   <ng-container shellHeaderEnd>
-    <div class="camera-modes">
-      <button
-        [class.selected]="cameraMode === 'free'"
-        (click)="setCameraMode('free')"
-        title="Free camera (C): click the view to look around, WASD to fly, Esc to stop; selects nothing">
-        <mat-icon>flight</mat-icon>
-      </button>
-      <button
-        [class.selected]="cameraMode === 'orbit'"
-        (click)="setCameraMode('orbit')"
-        title="Orbit camera (C): turns around the selection, or the ground (Z = 0) in the middle of the view">
-        <mat-icon>360</mat-icon>
-      </button>
-    </div>
     <app-view-mode-toolbar
       [inline]="true"
       [viewModeController]="viewModeController"
       [currentViewMode]="viewMode"
       [skyTime]="skyTime"
       (viewModeChanged)="setViewMode($event)"
-      (skyTimeChanged)="setSkyTime($event)"></app-view-mode-toolbar>
+      (skyTimeChanged)="setSkyTime($event)">
+      <div viewToolbarStart class="camera-modes">
+        <button
+          [class.selected]="cameraMode === 'free'"
+          (click)="setCameraMode('free')"
+          title="Free camera (C): click the view to look around, WASD to fly, Esc to stop; selects nothing">
+          <mat-icon>flight</mat-icon>
+        </button>
+        <button
+          [class.selected]="cameraMode === 'orbit'"
+          (click)="setCameraMode('orbit')"
+          title="Orbit camera (C): turns around the selection, or the ground (Z = 0) in the middle of the view">
+          <mat-icon>360</mat-icon>
+        </button>
+      </div>
+    </app-view-mode-toolbar>
   </ng-container>
 
   <div shellViewport class="viewport" #previewCanvasContainer>
