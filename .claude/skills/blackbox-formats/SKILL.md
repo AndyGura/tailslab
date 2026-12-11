@@ -714,7 +714,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (`nfs6_ps2_route_json`: NFSU's "world_route.json" keys, the markers' `heading` from the route, and `lanes`: every
   route of 0x34121, `number`, `traffic`, `points` [x, y, z]) and "race_ground.json" (`edges` of the ground polygons:
   `ground_outline`) for the track editor below, written by every export.
-  GUI: `NFS6_PS2_TRACK_ADAPTER` (`nfs6-ps2-track.ts`: `chunkExport`, `hasSkybox`: `spherical.png` from the export's
+  GUI: `NFS6_PS2_TRACK_ADAPTER` (`nfs6-ps2-track.ts`: `hasSkybox`: `spherical.png` from the export's
   files, `loadBundledSky`) draws the track with the Black Box worlds' entity (`BlackBoxWorldMapEntity`,
   `NFS6_PS2_WORLD_RULES`) as SLUS_203.62 draws it. The track viewer's export (`serialize_chunks`,
   `serializers/misc/nfs6_ps2_world.py`) is in the worlds' format (`BlackBoxWorldSerializer`'s files): the chunks are the
