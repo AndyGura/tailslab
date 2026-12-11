@@ -852,9 +852,9 @@ def apply_spatial_moves(
     several moves gets one change, from its first old value to its last new one. Returns the 'set' changes (ids like
     the GUI builds them, old values included, for undo) and the handles read back from the changed data, in the order
     of `moves`"""
-    changes = _ValueChanges(resource_id, read_data)
-    for move in moves:
-        changes.apply(block.spatial_move(read_data, kind, move['id'], move['position'], move.get('rotation')))
+    with _ValueChanges(resource_id, read_data) as changes:
+        for move in moves:
+            changes.apply(block.spatial_move(read_data, kind, move['id'], move['position'], move.get('rotation')))
     handles = [block.spatial_handle(read_data, kind, move['id']) for move in moves]
     return changes.list(), handles
 
@@ -864,9 +864,9 @@ def apply_spatial_action(
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Applies an action of a kind (`SpatialEditable.spatial_action`) to `read_data` as one change: its 'set' changes
     (old values included, for undo) and the result of the action"""
-    changes = _ValueChanges(resource_id, read_data)
-    values, result = block.spatial_action(read_data, kind, action, args)
-    changes.apply(values)
+    with _ValueChanges(resource_id, read_data) as changes:
+        values, result = block.spatial_action(read_data, kind, action, args)
+        changes.apply(values)
     return changes.list(), result
 
 
@@ -879,33 +879,42 @@ def apply_mesh_normals(
     """Sets the normals of vertices (vertex index -> export space vector, or the vectors of its corner groups for a
     vertex with split normals (None: unchanged); made unit vectors, a zero one is left out) as one change, as
     `apply_spatial_moves`: the changes and the vertex handles read back, in the order of `normals`"""
-    changes = _ValueChanges(resource_id, read_data)
     indices = []
-    for index, normal in normals.items():
-        if normal and (normal[0] is None or isinstance(normal[0], (list, tuple))):
-            split = [unit_vector(n) if n is not None else None for n in normal]
-            if any(n is not None for n in split):
-                changes.apply(block.mesh_split_normal_values(read_data, index, split))
+    with _ValueChanges(resource_id, read_data) as changes:
+        for index, normal in normals.items():
+            if normal and (normal[0] is None or isinstance(normal[0], (list, tuple))):
+                split = [unit_vector(n) if n is not None else None for n in normal]
+                if any(n is not None for n in split):
+                    changes.apply(block.mesh_split_normal_values(read_data, index, split))
+                    indices.append(index)
+                continue
+            unit = unit_vector(normal)
+            if unit is not None:
+                changes.apply(block.mesh_normal_values(read_data, index, unit))
                 indices.append(index)
-            continue
-        unit = unit_vector(normal)
-        if unit is not None:
-            changes.apply(block.mesh_normal_values(read_data, index, unit))
-            indices.append(index)
     return changes.list(), [block.spatial_handle(read_data, 'vertex', str(index)) for index in indices]
 
 
 class _ValueChanges:
     """New values applied to the data one after another as one change: a value changed several times gets one 'set'
     change, from its first old value to its last new one (ids like the GUI builds them, old values included, for
-    undo). `BytesAt` values change their bytes field in place (made a bytearray) and get a 'binary_delta' change each
-    (one per field and range)"""
+    undo). `BytesAt` values change their bytes field in place (a bytearray until the `with` block ends, bytes again then,
+    as read) and get a 'binary_delta' change each (one per field and range)"""
 
     def __init__(self, resource_id: str, read_data):
         self.resource_id = resource_id
         self.read_data = read_data
         self.timestamp = int(time.time() * 1000)
         self.changes: Dict[Any, Dict[str, Any]] = {}
+        from library.changes_service import BytesEdits
+
+        self.bytes_edits = BytesEdits()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        self.bytes_edits.__exit__(*exc_info)
 
     def apply(self, new_values: Dict[Union[str, ResourcePath], Any]):
         import copy
@@ -922,6 +931,7 @@ class _ValueChanges:
                 self._apply_bytes(parent, index, change_id, _as_list(new_value))
                 continue
             old_value = parent[index]
+            new_value = _as_bytes(new_value)
             if old_value == new_value:
                 continue
             if change_id not in self.changes:
@@ -929,7 +939,7 @@ class _ValueChanges:
                     'id': change_id,
                     'timestamp': self.timestamp,
                     'op': 'set',
-                    'oldValue': copy.deepcopy(old_value),
+                    'oldValue': copy.deepcopy(_as_bytes(old_value)),
                 }
             self.changes[change_id]['newValue'] = copy.deepcopy(new_value)
             parent[index] = new_value
@@ -941,9 +951,7 @@ class _ValueChanges:
         return data
 
     def _apply_bytes(self, parent, index, change_id: str, patches: List[BytesAt]):
-        if not isinstance(parent[index], bytearray):
-            parent[index] = bytearray(parent[index])
-        field = parent[index]
+        field = self.bytes_edits.editable(parent, index)
         for patch in patches:
             end = patch.offset + len(patch.data)
             key = (change_id, patch.offset, len(patch.data))
@@ -974,6 +982,11 @@ def _is_bytes_value(value) -> bool:
 
 def _as_list(value) -> list:
     return value if isinstance(value, list) else [value]
+
+
+def _as_bytes(value):
+    """A bytes value as the data holds it (bytes, as read: not a bytearray of the edits in place), others as they are"""
+    return bytes(value) if isinstance(value, (bytearray, memoryview)) else value
 
 
 def apply_spatial_move(

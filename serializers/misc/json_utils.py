@@ -12,7 +12,7 @@ LAZY_LABEL = '__label__'
 
 
 def convert_bytes(data):
-    if isinstance(data, bytes):
+    if isinstance(data, (bytes, bytearray, memoryview)):
         return {'$bytes': list(data)}
     elif isinstance(data, dict):
         items = unloaded_items(data)

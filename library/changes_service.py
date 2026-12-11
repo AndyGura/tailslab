@@ -6,14 +6,34 @@ from library.utils.logging_setup import R
 from serializers.misc.json_utils import convert_bytes
 
 
-def _replace_bytes(parent, key, index: int, old_part, new_part):
-    """`old_part` at `index` of the bytes value `parent[key]` replaced by `new_part`: in place in a bytearray (the
-    spatial edits of a model keeping its vertices in raw bytes make one, `library/spatial_edit.py`)"""
-    value = parent[key]
-    if isinstance(value, bytearray):
-        value[index : index + len(old_part)] = bytes(new_part)
-    else:
-        parent[key] = value[:index] + bytes(new_part) + value[index + len(old_part) :]
+class BytesEdits:
+    """Edits of bytes values in place for the length of one change (a bundle may hold thousands of 'binary_delta'
+    changes of a model's vertex bytes): a value is a bytearray from its first edit on and bytes again when the edits are
+    done (`with`), so the data holds bytes, as read, and a value is copied twice whatever the number of its edits"""
+
+    def __init__(self):
+        self._values: Dict[Any, Any] = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        for parent, key in self._values.values():
+            if isinstance(parent[key], bytearray):
+                parent[key] = bytes(parent[key])
+        self._values.clear()
+
+    def editable(self, parent, key) -> bytearray:
+        """The bytes value `parent[key]`, to change in place"""
+        value = parent[key]
+        if not isinstance(value, bytearray):
+            value = parent[key] = bytearray(value)
+        self._values[id(parent), key] = (parent, key)
+        return value
+
+    def replace(self, parent, key, index: int, old_part, new_part):
+        """`old_part` at `index` of the bytes value `parent[key]` replaced by `new_part`"""
+        self.editable(parent, key)[index : index + len(old_part)] = bytes(new_part)
 
 
 class ChangeExecutor:
@@ -23,11 +43,21 @@ class ChangeExecutor:
 
     @classmethod
     def apply_change(cls, change):
+        with BytesEdits() as edits:
+            cls._apply(change, edits)
+
+    @classmethod
+    def revert_change(cls, change):
+        with BytesEdits() as edits:
+            cls._revert(change, edits)
+
+    @classmethod
+    def _apply(cls, change, edits: BytesEdits):
         cls.revision += 1
         if change['op'] == 'bundle':
             print(f'✏️ bundle....')
             for c in change['changes']:
-                cls.apply_change(c)
+                cls._apply(c, edits)
             return
         (parent_id, id) = split_last_id_part(change['id'])
         (_, _, parent_resource), _ = require_resource(parent_id)
@@ -57,17 +87,17 @@ class ChangeExecutor:
             print(
                 f'✏️ {split_id(parent_id)[1]}/{id} binary delta at {change["index"]}: {R.repr(change["oldPart"])} -> {R.repr(change["newPart"])}'
             )
-            _replace_bytes(parent_resource, id, change['index'], change['oldPart'], change['newPart'])
+            edits.replace(parent_resource, id, change['index'], change['oldPart'], change['newPart'])
         else:
             raise Exception(f'Unsupported operation: {change["op"]}')
 
     @classmethod
-    def revert_change(cls, change):
+    def _revert(cls, change, edits: BytesEdits):
         cls.revision += 1
         if change['op'] == 'bundle':
             print(f'✏️ bundle....')
             for c in change['changes'][::-1]:
-                cls.revert_change(c)
+                cls._revert(c, edits)
             return
         (parent_id, id) = split_last_id_part(change['id'])
         (_, _, parent_resource), _ = require_resource(parent_id)
@@ -99,7 +129,7 @@ class ChangeExecutor:
             print(
                 f'✏️ {split_id(parent_id)[1]}/{id} binary delta at {change["index"]}: {R.repr(change["newPart"])} -> {R.repr(change["oldPart"])}'
             )
-            _replace_bytes(parent_resource, id, change['index'], change['newPart'], change['oldPart'])
+            edits.replace(parent_resource, id, change['index'], change['newPart'], change['oldPart'])
         else:
             raise Exception(f'Unsupported operation: {change["op"]}')
 
@@ -186,13 +216,23 @@ class ChangesService:
 
     @classmethod
     def append_changes(cls, changes):
-        # here we expect appended changes to be already applied to the data
+        """Adds changes already applied to the data to the history, then sends them to the GUI (which asks for the
+        history's state on getting them). Changes the GUI can't be sent are undone, the history left as it was and the
+        error raised: the data, the history and the GUI stay in step"""
+        history = list(cls.changes), cls.local_revision, dict(cls.saved_revisions)
         if cls.local_revision < len(cls.changes):
             cls._truncate(cls.local_revision)
         cls.changes.extend(changes)
         cls.local_revision = len(cls.changes)
         _pin_unsaved_files()
-        cls.ws_instance.on_append_changes(convert_bytes(changes))
+        try:
+            cls.ws_instance.on_append_changes(convert_bytes(changes))
+        except Exception:
+            cls.changes, cls.local_revision, cls.saved_revisions = history
+            for change in reversed(changes):
+                ChangeExecutor.revert_change(change)
+            _pin_unsaved_files()
+            raise
 
     @classmethod
     def is_unsaved(cls, name: str) -> bool:

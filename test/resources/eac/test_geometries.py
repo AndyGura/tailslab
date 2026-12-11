@@ -828,7 +828,7 @@ class TestEaglSpatialEdits(unittest.TestCase):
             self.assertEqual(sorted(tuple(n) for n in normals), sorted(records))
 
     def test_move_writes_every_record(self):
-        from library.changes_service import _replace_bytes
+        from library.changes_service import BytesEdits
         from library.spatial_edit import apply_spatial_moves
         from resources.eac.geometries.nfs6 import EaglModel, read_eagl_meshes
 
@@ -848,9 +848,11 @@ class TestEaglSpatialEdits(unittest.TestCase):
         moved = read_eagl_meshes(EaglModel().unpack_from_bytes(self.block.pack(self.data)))[0]
         for i, (position, before) in enumerate(zip(moved.vertices, self._mesh_before().vertices)):
             self.assertEqual(position, (stored[0], stored[2], stored[1]) if i in records else before)
+        self.assertIs(type(self.data['sections_data']), bytes)
         # undone
-        for change in reversed(changes):
-            _replace_bytes(self.data, 'sections_data', change['index'], change['newPart'], change['oldPart'])
+        with BytesEdits() as edits:
+            for change in reversed(changes):
+                edits.replace(self.data, 'sections_data', change['index'], change['newPart'], change['oldPart'])
         self.assertEqual(self.block.pack(self.data), self.raw)
 
     def _mesh_before(self):

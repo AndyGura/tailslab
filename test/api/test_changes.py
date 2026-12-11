@@ -1,14 +1,20 @@
+import json
 import os
+import struct
 import tempfile
 import unittest
+from unittest import mock
 
 import library
 import library.loader
 from api.endpoints.changes_api import ChangesAPI
 from api.endpoints.file_api import FileAPI
+from api.endpoints.resource_api import ResourceAPI
 from library.changes_service import ChangesService
 from library.loader import clear_file_cache
-from library.read_blocks import DeclarativeCompoundBlock, UTF8Block
+from library.read_blocks import BytesBlock, DeclarativeCompoundBlock, UTF8Block
+from library.read_blocks.basic import REMAINING
+from library.spatial_edit import BytesAt, SpatialEditable
 
 
 class TestText(DeclarativeCompoundBlock):
@@ -262,3 +268,98 @@ class TestSaveAsWrites(unittest.TestCase):
         with open(target, encoding='utf-8') as f:
             self.assertEqual(f.read(), 'Edited')
         clear_file_cache(target)
+
+
+class TestVertexBytes(SpatialEditable, DeclarativeCompoundBlock):
+    """A model keeping its vertices (three 32-bit floats each) in raw bytes, edited with `BytesAt` values"""
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        raw = BytesBlock(length=REMAINING)
+
+    def spatial_handle(self, read_data, kind, handle_id):
+        return {'id': handle_id, 'position': list(struct.unpack_from('<3f', read_data['raw'], int(handle_id) * 12))}
+
+    def spatial_move(self, read_data, kind, handle_id, position, rotation):
+        return {'raw': BytesAt(int(handle_id) * 12, struct.pack('<3f', *position))}
+
+
+class TestBytesEditsReachTheGui(unittest.TestCase):
+    """Spatial edits of a model keeping its vertices in raw bytes: the data holds bytes, which the GUI gets, and a
+    change the GUI can't be sent leaves the data and the history as they were"""
+
+    ORIGINAL = struct.pack('<6f', 0, 0, 0, 1, 1, 1)
+
+    def setUp(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.path = os.path.join(temp_dir.name, 'model.vtx')
+        with open(self.path, 'wb') as f:
+            f.write(self.ORIGINAL)
+        self.addCleanup(clear_file_cache, self.path)
+        self.file_api = FileAPI(api=None)
+        self.resource_api = ResourceAPI(api=None)
+        self.changes_api = ChangesAPI(api=None)
+        original = library.loader.probe_block_class
+
+        def probe(binary_file, file_path=None, length=None, resources_to_pick=None):
+            if file_path and file_path.endswith('.vtx'):
+                return TestVertexBytes
+            return original(binary_file, file_path, length, resources_to_pick)
+
+        library.loader.probe_block_class = probe
+        library.probe_block_class = probe
+        self.addCleanup(setattr, library.loader, 'probe_block_class', original)
+        self.addCleanup(setattr, library, 'probe_block_class', original)
+        self.addCleanup(ChangesService.clear)
+        # the GUI's bridge: JSON of what it is sent
+        self.bridge = mock.Mock()
+        self.bridge.on_append_changes.side_effect = json.dumps
+        self.addCleanup(setattr, ChangesService, 'ws_instance', ChangesService.ws_instance)
+        ChangesService.ws_instance = self.bridge
+        self.name = self.file_api.open_file(self.path, update_recent_files=False)['name']
+
+    def _data(self):
+        return library.loader.require_file(self.path)[2]
+
+    def _move(self, position):
+        return self.resource_api.spatial_move(
+            self.name, 'vertex', [{'id': '1', 'position': position, 'rotation': None}]
+        )
+
+    def _fe_revision(self, revision):
+        self.changes_api.on_fe_update({'newLocalRevision': revision, 'newChanges': [], 'poppedChanges': 0})
+
+    def test_a_bytes_edit_goes_to_the_gui_and_back(self):
+        moved = struct.pack('<6f', 0, 0, 0, 2, 3, 4)
+        self.assertEqual(self._move([2, 3, 4])['handles'][0]['position'], [2, 3, 4])
+        self.assertEqual(self.bridge.on_append_changes.call_count, 1)
+        self.assertIs(type(self._data()['raw']), bytes)
+        self.assertEqual(self._data()['raw'], moved)
+        # its tab opened again (a page reload, Recent files) gets the data
+        json.dumps(self.file_api.open_file(self.path, update_recent_files=False))
+        # undone and redone by the GUI
+        self._fe_revision(0)
+        self.assertIs(type(self._data()['raw']), bytes)
+        self.assertEqual(self._data()['raw'], self.ORIGINAL)
+        self._fe_revision(1)
+        self.assertIs(type(self._data()['raw']), bytes)
+        json.dumps(self.file_api.open_file(self.path, update_recent_files=False))
+        self.file_api.save_file(self.path)
+        with open(self.path, 'rb') as f:
+            self.assertEqual(f.read(), moved)
+
+    def test_a_change_the_gui_cant_be_sent_is_undone(self):
+        self._move([2, 3, 4])
+        self.file_api.save_file(self.path)
+        self._fe_revision(0)
+        history = list(ChangesService.changes)
+        self.bridge.on_append_changes.side_effect = TypeError('not JSON serializable')
+        with self.assertRaises(TypeError):
+            self._move([5, 6, 7])
+        # the GUI's history: the saved change, undone, to redo
+        self.assertEqual(ChangesService.changes, history)
+        self.assertEqual(ChangesService.local_revision, 0)
+        self.assertEqual(ChangesService.saved_revisions[self.name], 1)
+        self.assertEqual(self._data()['raw'], self.ORIGINAL)
+        self.assertIs(type(self._data()['raw']), bytes)
+        self.assertEqual(ChangesService.unsaved_files(), {self.name})

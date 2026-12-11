@@ -169,8 +169,10 @@ the context tree (`unpack_from_bytes` and bare `ReadContext`s are eager).
   stream file); Undo / Redo take the last one whatever its file (the GUI then shows the tab of its file). Each file
   has a saved point (`saved_revisions`: the revision its disk data is; None after a new change dropped the redo
   changes it was saved with): it has unsaved changes while a change of it lies between that point and the revision in
-  memory (`unsaved_files`, endpoint `changes_state`). `FileAPI.save_file` writes one file, its tree in the cache;
-  `close_file` and a reload (`open_file(force_reload)`) drop the file's changes (`forget_file`: a bundle keeps the
+  memory (`unsaved_files`, endpoint `changes_state`). A change the backend makes (`append_changes`: spatial edits,
+  imports) is added to the history before it is sent to the GUI, which asks for the history's state on getting it; one
+  that can't be sent is undone, the history left as it was, and the error raised. `FileAPI.save_file` writes one
+  file, its tree in the cache; `close_file` and a reload (`open_file(force_reload)`) drop the file's changes (`forget_file`: a bundle keeps the
   other files' parts, still undoable). The GUI opens a tab for every file a change changes (`filesToOpen$`), beside
   the active one: a file is never saved by another tab's save. The native windows ask before quitting while a file has
   unsaved changes (`ChangesService.unsaved_listener` sets pywebview's `confirm_close`), the browser window (Linux) by
@@ -297,8 +299,9 @@ registry.
   axes / units of the files the viewer loads). `stored_value(block, value)` = the value as the file holds it (write +
   read back): use it so the handle read back after the move is what the file will contain. A block keeping its
   positions in raw bytes returns `BytesAt(offset, data)` values (a list of them per bytes field): `_ValueChanges`
-  writes them in place (the field made a `bytearray`) as 'binary_delta' changes, one per field and range, which
-  `ChangeExecutor` undoes in place too.
+  writes them in place as 'binary_delta' changes, one per field and range, which `ChangeExecutor` undoes in place too
+  (`BytesEdits` of `library/changes_service.py`: a field is a bytearray during one change, bytes again after it, so the
+  data holds bytes, as read, and a bundle of thousands of deltas copies the field twice).
   `ResourceAPI.spatial_move` takes the moves of all selected handles and applies them as one undoable bundle
   (`apply_spatial_moves`: each move on the data the earlier ones left, a value changed twice is one change) and returns
   the handles read back; the GUI snaps to them and shows the difference. A block implements single moves only.
