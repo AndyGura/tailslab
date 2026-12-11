@@ -2,7 +2,7 @@ import { SimpleChange } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { GgWorld } from '@gg-web-engine/core';
 import { Subject } from 'rxjs';
-import { MeshBasicMaterial, Texture } from 'three';
+import { MeshBasicMaterial, Texture, TextureLoader } from 'three';
 import { TrackMapBlockUiComponent } from './track-map.block-ui.component';
 import { ChangesService } from '../../../../services/changes.service';
 import { MainService } from '../../../../services/main.service';
@@ -204,6 +204,24 @@ describe('TrackMapBlockUiComponent', () => {
     } finally {
       delete api.spatialHandles;
       component.map = null;
+    }
+  });
+
+  it("should load its texture archive's sky again after the archive's images changed", async () => {
+    await waitFor(() => made.renderers.length === 1);
+    const component = fixture.componentInstance as any;
+    component.world.pauseWorld();
+    spyOn(component, 'loadPreview').and.resolveTo();
+    const api = TestBed.inject(MainService).api as any;
+    api.serializeResource = jasmine.createSpy('serializeResource').and.resolveTo(['res/AL1.FAM/spherical.png']);
+    const loaded = spyOn(TextureLoader.prototype, 'loadAsync').and.resolveTo(new Texture());
+    try {
+      // exported again after its horizon image changed in the FAM's tab (`refreshAssets`)
+      Object.assign(component, { adapter: { hasSkybox: true, textureArchive: 'fam' }, assetsVersion: 2 });
+      await component.loadTextureArchive('g/AL1.FAM');
+      expect(loaded).toHaveBeenCalledOnceWith('res/AL1.FAM/spherical.png?t=2');
+    } finally {
+      delete api.serializeResource;
     }
   });
 });

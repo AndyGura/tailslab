@@ -933,7 +933,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       if (this.adapter?.hasSkybox) {
         const skyPath = files.find(x => x.endsWith('spherical.png'));
         if (skyPath) {
-          const tex = await new TextureLoader().loadAsync(skyPath);
+          // drawn again after the archive's images changed in its tab (`assetQuery`)
+          const tex = await new TextureLoader().loadAsync(skyPath + this.assetQuery);
           tex.colorSpace = 'srgb';
           tex.mapping = CubeReflectionMapping;
           this.setSkyTexture(tex);
