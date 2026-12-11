@@ -902,6 +902,129 @@ class Nfsu2SceneryGroups(RecordsChunk):
         groups = (records_to_chunk_end(Nfsu2SceneryGroup()), {'description': 'Groups'})
 
 
+class BlackBoxDataMapHeader(ChunkBlock):
+    block_description = 'Header of a data map (speed2.exe 0x5fa3b0)'
+
+    CHUNK_ID = 0x0003B602
+
+    class Fields(ChunkBlock.Fields):
+        name_hash = (
+            IntegerBlock(length=4),
+            {
+                'description': '`bin_hash` of the name the game binds it by (speed2.exe 0x77f750..0x77f810, 0x77e940): '
+                '"Normal Fog", "Night Normal Fog", "Night Raining Fog", "Fog Blend Distance", "Horizon Fog '
+                'Visibility", "Sunrise Screen Tint", "Night Screen Tint", "Rain", "Wind"'
+            },
+        )
+        min_x = (DecimalBlock(length=4), {'description': 'West edge of the area the quad tree covers'})
+        min_y = (DecimalBlock(length=4), {'description': 'South edge'})
+        max_x = (DecimalBlock(length=4), {'description': 'East edge'})
+        max_y = (DecimalBlock(length=4), {'description': 'North edge'})
+        num_nodes = (IntegerBlock(length=4), {'description': 'Nodes of the quad tree (0: none, the first record)'})
+        num_records = (IntegerBlock(length=4), {'description': 'Records'})
+        record_size = (IntegerBlock(length=4), {'description': 'Bytes of a record'})
+        num_fields = (IntegerBlock(length=4), {'description': 'Fields of a record'})
+
+
+class BlackBoxDataMapFieldTypes(ChunkBlock):
+    block_description = 'Types of the fields of a data map'
+
+    CHUNK_ID = 0x0003B603
+
+    class Fields(ChunkBlock.Fields):
+        types = (
+            records_to_chunk_end(IntegerBlock(length=4), 4),
+            {
+                'description': "Per field: 0 a float blended towards the new place's value by the distance moved "
+                '(0x5fa570: the share of "Fog Blend Distance" the camera moved since the last sample), 1 taken as it '
+                'is'
+            },
+        )
+
+
+class BlackBoxDataMapFieldOffsets(ChunkBlock):
+    block_description = 'Offsets of the fields in a record of a data map'
+
+    CHUNK_ID = 0x0003B604
+
+    class Fields(ChunkBlock.Fields):
+        offsets = (records_to_chunk_end(IntegerBlock(length=4), 4), {'description': 'Byte offset of each field'})
+
+
+class BlackBoxDataMapRecords(ChunkBlock):
+    block_description = 'Records of a data map'
+
+    CHUNK_ID = 0x0003B605
+
+    class Fields(ChunkBlock.Fields):
+        records = (
+            chunk_rest(),
+            {'description': '`num_records` records of `record_size` bytes, each field a float at its offset'},
+        )
+
+
+class BlackBoxDataMapSmallTree(ChunkBlock):
+    block_description = 'Quad tree of a data map with byte indexes (speed2.exe 0x5f0930)'
+
+    CHUNK_ID = 0x0003B607
+
+    class Fields(ChunkBlock.Fields):
+        nodes = (
+            records_to_chunk_end(ArrayBlock(child=IntegerBlock(length=1), length=4), 4),
+            {
+                'description': "Nodes from the root, over the header's area halved at each level: a node whose first "
+                'value is 0 is a leaf, its second the record of the place; else the nodes of (x < middle, y < middle), '
+                '(x < middle, y >= middle), (x >= middle, y < middle), (x >= middle, y >= middle)'
+            },
+        )
+
+
+class BlackBoxDataMapTree(ChunkBlock):
+    block_description = 'Quad tree of a data map with 16-bit indexes (speed2.exe 0x5f0a30)'
+
+    CHUNK_ID = 0x0003B608
+
+    class Fields(ChunkBlock.Fields):
+        nodes = (
+            records_to_chunk_end(ArrayBlock(child=IntegerBlock(length=2), length=4), 8),
+            {'description': "Nodes as the byte tree's (0x0003B607)"},
+        )
+
+
+class BlackBoxDataMap(ChunkBlock):
+    block_description = (
+        'A data map: records of values by the place on the ground plane, found by a quad tree (speed2.exe 0x5fa4e0); '
+        'the fog of NFSU2 (speed2.exe 0x614300) samples "Normal Fog" and "Night Normal Fog" at the camera'
+    )
+
+    CHUNK_ID = 0x8003B601
+
+    class Fields(ChunkBlock.Fields):
+        sub_chunks = chunks_field(
+            [
+                BlackBoxDataMapHeader(),
+                BlackBoxDataMapFieldTypes(),
+                BlackBoxDataMapFieldOffsets(),
+                BlackBoxDataMapRecords(),
+                BlackBoxDataMapSmallTree(),
+                BlackBoxDataMapTree(),
+            ],
+            'Header, field types and offsets, records, quad tree',
+        )
+
+
+class BlackBoxDataMaps(ChunkBlock):
+    block_description = (
+        'Data maps of the location bundle (NFSU2 `TRACKS/L4R<x>.BUN`, NFSMW `TRACKS/L2RA.BUN`; speed2.exe loader '
+        "0x60b810): values by place, bound by name to the game's users (the fog, screen tints, rain, wind)"
+    )
+
+    CHUNK_ID = 0x8003B600
+
+    class Fields(ChunkBlock.Fields):
+        maps = chunks_field([BlackBoxDataMap()], 'Data maps')
+
+
 class Nfsu2StreamerBarriers(ChunkBlock):
     block_description = (
         'NFSU2 streamer barriers: 2D segments; the track streamer drops a predicted section whose path crosses one '
@@ -2403,6 +2526,7 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     NfsuStreamingSections(),
     Nfsu2SceneryOverrides(),
     Nfsu2SceneryGroups(),
+    BlackBoxDataMaps(),
     Nfsu2StreamerBarriers(),
     NfsmwSceneryOverrides(),
     NfsmwSceneryGroups(),

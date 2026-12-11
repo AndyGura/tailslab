@@ -28,9 +28,10 @@ import {
   Texture,
   TextureLoader,
   Vector3,
+  Vector4,
 } from 'three';
 import { takeUntil } from 'rxjs';
-import { NfsuMeshController, NfsuObjectShading } from './nfsu-mesh-controller';
+import { NfsuFog, NfsuMeshController, NfsuObjectShading } from './nfsu-mesh-controller';
 import { NfsuCarFlareLayer, nfsuFlareLayer } from './nfsu-car-mesh-controller';
 import { SceneSun } from './scene-sky';
 import {
@@ -762,6 +763,54 @@ export interface BlackBoxWorldSky {
   default: string | null;
 }
 
+// A data map of the location bundle ("world_layout.json" `fog`, the backend's `data_map`): the area of its quad tree,
+// its nodes (a leaf's first value 0, its second the record), the fields of each record
+export interface BlackBoxDataMap {
+  bounds: [number, number, number, number];
+  nodes: number[][];
+  records: number[][];
+}
+
+/** The record of a data map at a place of the ground plane (speed2.exe 0x5f0930 / 0x5f0a30: the quad tree halving the
+ * area towards the leaf holding it; the first record without a tree) */
+export function blackBoxDataMapRecord(map: BlackBoxDataMap, x: number, y: number): number[] {
+  let [minX, minY, maxX, maxY] = map.bounds;
+  let node = 0;
+  for (let depth = 0; map.nodes[node] && map.nodes[node][0] !== 0 && depth < 64; depth++) {
+    const midX = (minX + maxX) / 2;
+    const midY = (minY + maxY) / 2;
+    const children = map.nodes[node];
+    if (x < midX) {
+      maxX = midX;
+      node = y < midY ? ((maxY = midY), children[0]) : ((minY = midY), children[1]);
+    } else {
+      minX = midX;
+      node = y < midY ? ((maxY = midY), children[2]) : ((minY = midY), children[3]);
+    }
+  }
+  const leaf = map.nodes.length ? (map.nodes[node]?.[1] ?? 0) : 0;
+  return map.records[leaf] ?? map.records[0] ?? [];
+}
+
+// NFSU2's fog (speed2.exe 0x614300 and its caller 0x5cb020): the fields of "Normal Fog" / "Night Normal Fog" at the
+// camera blended by the sky's night share: 0 the density, 1 the start, 2..4 the colour; FogValue = (250, 1 / (250 -
+// start), min(1 - density, 0.6))
+const NFSU2_FOG_END = 250;
+const NFSU2_FOG_LEAST_FACTOR = 0.6;
+
+/** NFSU2's FogValue and FogColor (0..1) from the fog's records by day and by night, `night` the night share 0..1 */
+export function nfsu2Fog(day: number[], night: number[], nightShare: number): { value: Vector4; color: Vector3 } {
+  const v = (k: number) => (day[k] ?? 0) * (1 - nightShare) + (night[k] ?? 0) * nightShare;
+  const range = NFSU2_FOG_END - v(1);
+  return {
+    value: new Vector4(NFSU2_FOG_END, range > 0 ? 1 / range : 1e6, Math.min(1 - v(0), NFSU2_FOG_LEAST_FACTOR), 1),
+    color: new Vector3(v(2) / 255, v(3) / 255, v(4) / 255),
+  };
+}
+
+// the scene option of NFSU2's fog: on (the game's), off
+const FOG_OPTION = 'fog';
+
 // NFSU2's scenery groups the viewer offers: the free roam's (`FREE_ROAM*`: shop beams, spotlights, street posts whose
 // flag 0x10 the game clears in free roam, Race_EnableBarriers 0x578060), or none (as stored: hidden)
 const GROUPS_OPTION = 'groups';
@@ -870,6 +919,11 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private skyTime: string | null = null;
   private skyParts: { material: MeshBasicMaterial; texture: string | null | undefined }[] = [];
   private skyController: NfsuMeshController | null = null;
+  // NFSU2's fog: the data maps by day and by night (the layout's `fog`), shown or not, the uniforms of the world's
+  // materials
+  private fogMaps: { day: BlackBoxDataMap; night: BlackBoxDataMap } | null = null;
+  private fogShown = true;
+  private readonly fog: NfsuFog = { value: new Vector4(0, 0, 1, 0), color: new Vector3() };
   // NFSU2's light flares: the layers of each type (the layout's `flare_layers`), a batch per type and layer
   private flareLayers: { [type: string]: NfsuCarFlareLayer[] } = {};
   private readonly flareBatches = new Map<string, FlareBatch>();
@@ -982,6 +1036,19 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         value: this.shownGroup,
       });
     }
+    if (this.fogMaps) {
+      options.push({
+        key: FOG_OPTION,
+        title: 'Fog',
+        tooltip:
+          'The fog of the game (speed2.exe 0x614300): the location\'s "Normal Fog" and "Night Normal Fog" data maps at the camera, blended by the sky\'s night share; from 250 m on the fog factor is at its least, min(1 - density, 0.6)',
+        choices: [
+          { value: 'on', label: 'On' },
+          { value: 'off', label: 'Off' },
+        ],
+        value: this.fogShown ? 'on' : 'off',
+      });
+    }
     const views = this.rules.viewModes;
     if (views) {
       options.push({
@@ -1039,6 +1106,11 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     if (key === SKY_OPTION) {
       this.skyTime = value;
       this.applySkyTime();
+      // the fog by day or by night
+      this.dirty = true;
+    } else if (key === FOG_OPTION) {
+      this.fogShown = value === 'on';
+      this.dirty = true;
     } else if (key === GROUPS_OPTION) {
       this.showGroup(value);
     } else if (key === VIEW_MODE_OPTION) {
@@ -1076,6 +1148,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       return;
     }
     this.flareLayers = layout.flare_layers || {};
+    this.fogMaps = layout.fog?.day && layout.fog?.night ? layout.fog : null;
     this.markerFlareLayers = layout.marker_flare_layers || {};
     this.dirty = true;
     this.groupChoices = layout.group_choices || [];
@@ -1213,6 +1286,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     this.lastView.copy(camera.matrixWorld);
     this.dirty = false;
     const position = new Vector3().setFromMatrixPosition(camera.matrixWorld);
+    this.updateFog(position);
     const forward = new Vector3(0, 0, -1).transformDirection(camera.matrixWorld);
     const fov = (camera.fov ?? 60) * (Math.PI / 180);
     const focal = this.viewportHeight / 2 / Math.tan(fov / 2);
@@ -1275,6 +1349,24 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       }
     }
     this.drawFlares(camera, position);
+  }
+
+  // NFSU2's fog at the camera: the data maps' records there, by day or by night as the sky shows (the viewer's sky: by
+  // day)
+  private updateFog(position: Vector3) {
+    const maps = this.fogMaps;
+    if (!maps || !this.fogShown) {
+      this.fog.value.w = 0;
+      return;
+    }
+    const night = this.skyTime === 'night' ? 1 : 0;
+    const fog = nfsu2Fog(
+      blackBoxDataMapRecord(maps.day, position.x, position.y),
+      blackBoxDataMapRecord(maps.night, position.x, position.y),
+      night,
+    );
+    this.fog.value.copy(fog.value);
+    this.fog.color.copy(fog.color);
   }
 
   // NFSMW's light flares of a drawn object's mesh (Scenery_CullInstance speed.exe 0x729120, the players' views): one per
@@ -1596,6 +1688,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         texture: name => this.texture(name, false),
         // the scrolling and animated textures by the race time (the game's world clock)
         clock: () => this.raceTime,
+        fog: this.fog,
       },
     );
     return {

@@ -475,7 +475,19 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             'flare_layers': self._flare_layers_json(world.game.flare_layers),
             # NFSMW's light flares of the drawn meshes' markers: the layers of each marker type
             'marker_flare_layers': self._flare_layers_json(world.game.marker_flare_layers),
+            # NFSU2's fog: the data maps of the fog by day and by night (`data_map`)
+            'fog': self._fog_json(world),
         }
+
+    @staticmethod
+    def _fog_json(world: BlackBoxWorld) -> Optional[dict]:
+        """The fog's data maps (`WorldGame.fog_maps`) as `day` and `night` (`data_map`), None without them"""
+        from serializers.misc.blackbox_world import data_map
+
+        if not world.game.fog_maps:
+            return None
+        day, night = (data_map(world.location, name) for name in world.game.fog_maps)
+        return {'day': day, 'night': night} if day and night else None
 
     @staticmethod
     def _flare_layers_json(layers: Optional[Dict[int, List[dict]]]) -> Optional[dict]:

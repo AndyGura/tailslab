@@ -188,7 +188,8 @@ data along. "Game data" lists what stays where it was, for the objects and secti
   - Overlays: route, grids and lines, the race's ground.
   - Move an object over the race's streets (Objects mode): "Game data" counts the race's ground polygons inside its
     old box, which stay; a moved section lists the race's ground, roads and route.
-- [ ] `nfsu2 world`: `L4RA.BUN`, at night. Levels of detail, the roads of `ROUTESL4RA`.
+- [ ] `nfsu2 world`: `L4RA.BUN`, at night. Levels of detail, the roads of `ROUTESL4RA`, the game's fog ("Scene" >
+  "Fog": from the location's fog maps at the camera, by day or by the Night sky).
   - "Scene" > "Sky": the game's sky dome around the camera with the sky code's sunrise (its first), night or sunset
     textures, or the viewer's sky.
   - "Scene" > "Scenery group": free roam's FREE_ROAM objects (shop beams, spotlights) shown, the career start's, or

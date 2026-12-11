@@ -172,6 +172,40 @@ class TestNfsu2World(unittest.TestCase):
         self.assertEqual(len(BlackBoxWorldSerializer._sky_textures(world, [mesh.key])), 6)
         self.assertEqual(BlackBoxWorldSerializer._sky_textures(world, ['0_0']), set())
 
+    def test_fog_data_maps_should_be_read_written_back_and_given_to_the_layout(self):
+        from serializers.blackbox_world import BlackBoxWorldSerializer
+        from serializers.geometries import bin_hash
+        from serializers.misc.blackbox_world import data_map
+
+        def fog_map(name, records):
+            # a quad tree over (0, 0)..(100, 100): the root, its west half's leaf (record 1), the east one's (record 0)
+            header = struct.pack('<I4f4I', bin_hash(name), 0, 0, 100, 100, 3, len(records), 32, 8)
+            nodes = struct.pack('<12B', 1, 1, 2, 2, 0, 1, 0, 0, 0, 0, 0, 0)
+            payload = (
+                _chunk(0x3B602, header)
+                + _chunk(0x3B603, struct.pack('<8I', *[0] * 8))
+                + _chunk(0x3B604, struct.pack('<8I', *range(0, 32, 4)))
+                + _chunk(0x3B605, b''.join(struct.pack('<8f', *r) for r in records))
+                + _chunk(0x3B607, nodes)
+            )
+            return _chunk(0x8003B601, payload)
+
+        day = [[0.5, 200, 128, 128, 128, 0.75, 0.1, 1.0], [0.25, 50, 98, 97.75, 125, 0.5, 0.1, 1.5]]
+        night = [[0.5, 200, 128, 128, 128, 0.75, 0.1, 1.0], [0.75, 100, 10, 20, 30, 0.5, 0.1, 1.5]]
+        maps = _chunk(0x8003B600, fog_map('Normal Fog', day) + fog_map('Night Normal Fog', night))
+        clear_file_cache(self.stream_path)
+        clear_file_cache(self.location_path)
+        self.write_world(location_extra=maps)
+        (name, block, data) = require_file(self.location_path, lazy=False)
+        self.assertEqual(block.pack(data, name=name), self.location_bytes)
+        fog = data_map(data, 'Normal Fog')
+        self.assertEqual(fog['bounds'], [0, 0, 100, 100])
+        self.assertEqual(fog['nodes'], [[1, 1, 2, 2], [0, 1, 0, 0], [0, 0, 0, 0]])
+        self.assertEqual(fog['records'][1], [0.25, 50, 98, 97.75, 125, 0.5, 0.1, 1.5])
+        self.assertIsNone(data_map(data, 'Rain'))
+        layout = BlackBoxWorldSerializer._fog_json(self.world())
+        self.assertEqual(layout['night']['records'][1][:2], [0.75, 100])
+
     def test_scenery_groups_should_list_the_instances_of_their_overrides(self):
         # an override of instance 3 of the props scenery N13 and one of a scenery the stream file lacks, the group
         # FREE_ROAM listing both

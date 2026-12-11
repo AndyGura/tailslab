@@ -18,6 +18,7 @@ import {
   TextureLoader,
   Vector2,
   Vector3,
+  Vector4,
   ZeroFactor,
 } from 'three';
 import { SCENE_SKY_MEAN_GLSL, sceneSkyCube } from './scene-sky';
@@ -176,6 +177,14 @@ class SceneUniforms {
 
 const vec3Glsl = (v: [number, number, number]) => `vec3( ${v.map(x => x.toFixed(4)).join(', ')} )`;
 
+/**
+ * NFSU2's fog, shared by the materials of a world (speed2.exe 0x614300, the vertex shaders of IDI_WORLD_FX,
+ * IDI_WORLDREFLECT_FX, IDI_RUNWAYLIGHT_FX, IDI_SKYMORPH_FX): `value` FogValue (x the end, y 1 / (end - start), z the
+ * least fog factor) and w 1 while on; `color` FogColor (display values 0..1). The factor of a vertex is
+ * clamp((x - view depth) x y, z, 1), the pixel's colour blended towards the fog colour by 1 - factor (D3D's vertex fog)
+ */
+export type NfsuFog = { value: Vector4; color: Vector3 };
+
 /** How an object is drawn by `nfsuEffectInShader` */
 type EffectSetup = {
   effect: NfsuEffect;
@@ -193,6 +202,8 @@ type EffectSetup = {
   clock?: () => number;
   // NFSMW's sky: SKY_TEXTURE_MISC_1..3
   skyTextures?: (Texture | null)[];
+  // NFSU2: the world's fog (the effects with fog: world, worldreflect, runwaylight)
+  fog?: NfsuFog;
 };
 
 /**
@@ -307,7 +318,8 @@ const nfsmwColorGlsl = (effect: NfsuEffect) => {
  * triangle; the harmonic lighting coefficients (HarmonicCoeff, DiffuseMin / DiffuseRange) are run-time values, here the
  * mean of the scene's sky above and below the horizon by the normal's height (grey 0.5 without a sky); NFSU2's skymorph
  * (IDI_SKYMORPH_FX: the world formula on a blend of the texture and a run-time one, alpha doubled), drawn for a model
- * "SKYDOME" no file holds; fog (FogValue, NFSMW's light scattering: run-time values); NFSMW's shadow maps, the light
+ * "SKYDOME" no file holds; fog without `NfsuFog` (NFSU2's world gives it: `nfsu2Fog`; NFSMW's light scattering of its
+ * world effects); NFSMW's shadow maps, the light
  * materials of its car and worldbone effects and its visual treatment (a colour grading of the screen); NFSU2's
  * headlight variants (worldheadlight*: the player's headlights projected on the world) and depth of field pass (the
  * focal range written to the alpha channel, by NFSU2's worldbone in its only pass: here its texel alpha); filtering of
@@ -324,6 +336,7 @@ function nfsuEffectInShader(
   const nfsmw = setup.game === 'nfsmw';
   const nfsuLit = !nfsmw && (effect === 'worldbone' || effect === 'car');
   const nfsmwSky = nfsmw && effect === 'sky';
+  const fogged = !!setup.fog && !nfsmw && (effect === 'world' || effect === 'worldreflect' || effect === 'runwaylight');
   const previous = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
@@ -339,6 +352,20 @@ function nfsuEffectInShader(
       nfsmwSkyMisc1: { value: setup.skyTextures?.[0] ?? null },
       nfsmwSkyMisc2: { value: setup.skyTextures?.[1] ?? null },
       nfsmwSkyMisc3: { value: setup.skyTextures?.[2] ?? null },
+      nfsuFog: setup.fog
+        ? {
+            get value() {
+              return setup.fog!.value;
+            },
+          }
+        : { value: new Vector4() },
+      nfsuFogColor: setup.fog
+        ? {
+            get value() {
+              return setup.fog!.color;
+            },
+          }
+        : { value: new Vector3() },
     });
     const start = performance.now();
     shader.uniforms['nfsmwClock'] = {
@@ -366,6 +393,7 @@ function nfsuEffectInShader(
         varying float vNfsmwSpecular;
         uniform float nfsmwClock;
         varying vec2 vNfsmwUv1;
+        varying float vNfsuFogDepth;
         mat3 nfsmwSwayRotation = mat3( 1.0 );
         ${nfsmwSky ? '#ifndef USE_UV1\n        attribute vec2 uv1;\n        #endif' : ''}
         ${setup.sway ? nfsmwSwayGlsl : ''}
@@ -394,6 +422,7 @@ function nfsuEffectInShader(
           mat4 nfsuModel = modelMatrix;
           #endif
           vNfsuWorld = ( nfsuModel * vec4( transformed, 1.0 ) ).xyz;
+          vNfsuFogDepth = -mvPosition.z;
           // the vertex colour as stored, 0..1 (OBJ colours are sRGB to three.js)
           #if defined( USE_COLOR_ALPHA )
           vec4 c = color;
@@ -469,6 +498,9 @@ function nfsuEffectInShader(
         uniform sampler2D nfsmwSkyMisc3;
         uniform float nfsmwClock;
         varying vec2 vNfsmwUv1;
+        uniform vec4 nfsuFog;
+        uniform vec3 nfsuFogColor;
+        varying float vNfsuFogDepth;
         #ifdef USE_MAP
         // a texel of the map in display values (the GPU decodes an sRGB texture to linear)
         vec4 nfsuMapTexel( vec2 uv ) {
@@ -527,6 +559,15 @@ function nfsuEffectInShader(
           }`
               : ''
           }
+          ${
+            fogged
+              ? `if ( nfsuFog.w > 0.5 ) {
+            // D3D's vertex fog: the pixel blended towards the fog colour
+            float f = clamp( ( nfsuFog.x - vNfsuFogDepth ) * nfsuFog.y, nfsuFog.z, 1.0 );
+            nfsuOut.rgb = mix( nfsuFogColor, nfsuOut.rgb, f );
+          }`
+              : ''
+          }
           // without blending the game's alpha tests only: a pixel written opaque (the vertex alpha of NFSMW's terrain and
           // walls is a mask, 0..127 on many)
           gl_FragColor = vec4( sRGBTransferEOTF( vec4( nfsuOut.rgb, 1.0 ) ).rgb, ${setup.opaque ? '1.0' : 'nfsuOut.a'} );
@@ -536,7 +577,7 @@ function nfsuEffectInShader(
   material.customProgramCacheKey = () =>
     `${previousKey.call(material)}|nfsu-${setup.game ?? 'nfsu'}-${effect}-${alphaTest ? 'test' : 'none'}-` +
     `${srgb ? 'srgb' : 'linear'}-${clamp[0] ? 'u' : ''}${clamp[1] ? 'v' : ''}-${opaque ? 'opaque' : 'alpha'}` +
-    `${setup.sway ? '-sway' : ''}`;
+    `${setup.sway ? '-sway' : ''}${fogged ? '-fog' : ''}`;
   material.needsUpdate = true;
 }
 
@@ -552,6 +593,8 @@ export type NfsuMeshOptions = {
   // the world clock in seconds the scrolling and animated textures move by (a world's race time,
   // `TrackController.raceTime`); by default the seconds since the controller was made
   clock?: () => number;
+  // NFSU2: the world's fog, shared by its controllers (`NfsuFog`)
+  fog?: NfsuFog;
 };
 
 /**
@@ -646,6 +689,7 @@ export class NfsuMeshController {
       opaque: shading.blend === 'none',
       sway: this.info.game === 'nfsmw' && !!((this.info.flags ?? 0) & 0x80),
       clock: this.options.clock,
+      fog: this.options.fog,
       skyTextures:
         this.info.game === 'nfsmw' && shading.effect === 'sky'
           ? NFSMW_SKY_TEXTURES.map(name => this.texture(name))

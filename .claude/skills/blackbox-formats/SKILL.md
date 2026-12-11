@@ -481,7 +481,20 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   SKY_SUNRISE_A / _CAP drawn as those of the sky code's time (`TRACKS/LOC4DYNTEX.BIN`): with the setting at 0x870d14
   on (0x5bf1b0), the cycle of 0x60faa0 (sunrise, night, sunset, night: the pair index steps by one when the timer's
   seconds % 300 reach 60, a 20 s morph to it), the first sunrise; off, night. Shading: speed2.exe's world effects as the props' (IDI_WORLDREFLECT_FX: 2 x
-  texel x vertex colour + the reflection x texel alpha x vertex alpha), no run-time fog.
+  texel x vertex colour + the reflection x texel alpha x vertex alpha).
+- NFSU2's fog (speed2.exe 0x614300, its caller 0x5cb020; the vertex shaders of IDI_WORLD_FX, IDI_WORLDREFLECT_FX,
+  IDI_RUNWAYLIGHT_FX, IDI_SKYMORPH_FX; not the worldbone and car effects): the data maps "Normal Fog" and "Night Normal
+  Fog" of the location bundle (chunk 0x8003B600, `BlackBoxDataMaps`: per map a header (name hash, area, counts), field
+  types and offsets, records, a quad tree of 8-bit 0x3B607 or 16-bit 0x3B608 nodes, 0x5f0930 / 0x5f0a30; bound by
+  name, 0x77f750..0x77f810; the other maps: "Night Raining Fog", "Fog Blend Distance" (50: the camera's moves blend the
+  values over 50 m), "Horizon Fog Visibility", "Sunrise / Night Screen Tint", "Rain", "Wind", unnamed ones; NFSMW's
+  L2RA has the chunk too, its use not traced) sampled at the camera's x, y and blended by the sky's night share: fields
+  0 density, 1 start, 2..4 the colour (5..7 kept in 0x89e850..0x89e858, their reader not traced); FogValue = (250, 1 /
+  (250 - start), min(1 - density, 0.6)), the factor clamp((250 - view depth) x y, z, 1), the pixel blended towards the
+  colour by 1 - factor (D3D vertex fog). In the viewer (`data_map`, "world_layout.json" `fog`: `day`, `night`;
+  `blackBoxDataMapRecord`, `nfsu2Fog`, `NfsuFog` shared by the world's `NfsuMeshController`s): "Scene" > "Fog" on at
+  first; the night share 1 with the Night sky, else 0 (the morph between times not drawn); without the rain (its
+  "Night Raining Fog" blend by the rain amount) and the debug override (0x8a1d70). Cost: a few instructions a pixel.
 - NFSMW levels of detail (Scenery_CullInstance 0x729120, View_GetPixelSize 0x729060): size as NFSU2's, slot 0 at
   world detail 2 / 3 unless the mesh has 40 triangles or more, d >= 25 m and size / max(density, 6) < 8.7, else slot
   2; none below 18 pixels; slots 0 and 2 take slot 1's mesh when they have none; SKYDOME and SKY_SPECULAR (0xBE43EDBB,

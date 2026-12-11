@@ -11,6 +11,8 @@ import {
   nfsuObjectSlot,
   NFSMW_WORLD_RULES,
   NFS6_PS2_WORLD_RULES,
+  blackBoxDataMapRecord,
+  nfsu2Fog,
 } from '../../../../../nfs-three-lib/blackbox-world-map-entity';
 import {
   blackBoxAreaShapes,
@@ -107,6 +109,40 @@ const nodes = (): MapGraphNodeType[] =>
   }));
 
 describe('Black Box world', () => {
+  describe('data maps and NFSU2 fog (speed2.exe 0x5f0930, 0x614300)', () => {
+    // over (0, 0)..(100, 100): the root, the west half's leaf (record 1), the east half's (record 0)
+    const map = {
+      bounds: [0, 0, 100, 100] as [number, number, number, number],
+      nodes: [
+        [1, 1, 2, 2],
+        [0, 1, 0, 0],
+        [0, 0, 0, 0],
+      ],
+      records: [[0], [1]],
+    };
+
+    it('should find the record of a place by the quad tree, the first one without a tree', () => {
+      expect(blackBoxDataMapRecord(map, 10, 10)).toEqual([1]);
+      expect(blackBoxDataMapRecord(map, 10, 90)).toEqual([1]);
+      expect(blackBoxDataMapRecord(map, 60, 10)).toEqual([0]);
+      // outside the area: its edge's leaf
+      expect(blackBoxDataMapRecord(map, -500, 0)).toEqual([1]);
+      expect(blackBoxDataMapRecord({ ...map, nodes: [] }, 10, 10)).toEqual([0]);
+    });
+
+    it('should blend the fog by the night share into FogValue and FogColor', () => {
+      const day = [0.5, 200, 128, 128, 128];
+      const night = [0.2, 50, 0, 255, 51];
+      const fog = nfsu2Fog(day, night, 0);
+      expect(fog.value.toArray()).toEqual([250, 1 / 50, 0.5, 1]);
+      expect(fog.color.toArray()).toEqual([128 / 255, 128 / 255, 128 / 255]);
+      const dark = nfsu2Fog(day, night, 1);
+      // the least factor at most 0.6
+      expect(dark.value.toArray()).toEqual([250, 1 / 200, 0.6, 1]);
+      expect(dark.color.toArray()).toEqual([0, 1, 0.2]);
+    });
+  });
+
   describe('nfsmwObjectSlot (speed.exe Scenery_CullInstance)', () => {
     const camera = new Vector3(0, 0, 0);
     const forward = new Vector3(0, 1, 0);

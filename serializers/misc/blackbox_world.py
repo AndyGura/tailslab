@@ -80,6 +80,8 @@ class WorldGame:
     flare_layers: Optional[Dict[int, List[dict]]] = None
     # the layers of the light flares of the drawn meshes' markers by marker type (NFSMW), none without
     marker_flare_layers: Optional[Dict[int, List[dict]]] = None
+    # the data maps of the location bundle's fog by day and by night (`data_map`), none without the game's fog
+    fog_maps: Optional[Tuple[str, str]] = None
     # the scenery groups (location bundle chunks: groups, their overrides), the names of hashed ones, the groups the
     # viewer offers (those starting with one of `group_choices`) and the one it shows first
     group_chunks: Optional[Tuple[int, int]] = None
@@ -211,6 +213,8 @@ NFSU2_WORLD = WorldGame(
     group_chunks=(0x00034108, 0x00034107),
     group_choices=('FREE_ROAM',),
     group_default='FREE_ROAM',
+    # speed2.exe 0x614300: the fog of the main views from the data maps at the camera, blended by the sky's night share
+    fog_maps=('Normal Fog', 'Night Normal Fog'),
 )
 
 # speed.exe's sky (0x6d1cf0, 0x6db310, 0x6de210): with the sky effect's shader technique (every PC with shaders: the
@@ -396,6 +400,41 @@ def location_chunk(location_data: dict, chunk_id: int) -> Tuple[Optional[int], O
         if isinstance(chunk['data'], dict) and chunk['data'].get('chunk_id') == chunk_id:
             return i, chunk['data']
     return None, None
+
+
+# the data maps chunk of a location bundle (`BlackBoxDataMaps`)
+DATA_MAPS_CHUNK = 0x8003B600
+
+
+def data_map(location_data: dict, name: str) -> Optional[dict]:
+    """The data map `name` of a location bundle (chunk 0x8003B600, `BlackBoxDataMap`): `bounds` [min x, min y, max x,
+    max y], `nodes` (the quad tree's, 4 values each: a leaf's first is 0, its second the record; empty: the first record
+    everywhere) and `records` (the fields of each, floats); None without it"""
+    from library.lazy import load_all
+    from serializers.geometries import bin_hash
+
+    _, maps = location_chunk(location_data, DATA_MAPS_CHUNK)
+    for entry in load_all(maps)['maps'] if maps else []:
+        parts = {
+            sub['data']['chunk_id']: sub['data'] for sub in entry['data']['sub_chunks'] if isinstance(sub['data'], dict)
+        }
+        header = parts.get(0x0003B602)
+        if not header or header['name_hash'] != bin_hash(name):
+            continue
+        offsets = parts.get(0x0003B604, {}).get('offsets', [])
+        raw = bytes(parts.get(0x0003B605, {}).get('records', b''))
+        size = header['record_size']
+        records = [
+            [struct.unpack_from('<f', raw, i * size + offset)[0] for offset in offsets]
+            for i in range(min(header['num_records'], len(raw) // size if size else 0))
+        ]
+        tree = parts.get(0x0003B608) or parts.get(0x0003B607)
+        return {
+            'bounds': [header['min_x'], header['min_y'], header['max_x'], header['max_y']],
+            'nodes': [list(node) for node in tree['nodes']] if tree else [],
+            'records': [[round(v, 4) for v in record] for record in records],
+        }
+    return None
 
 
 def section_number(section: dict) -> int:
