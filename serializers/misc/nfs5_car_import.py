@@ -53,6 +53,13 @@ from resources.eac.geometries.nfs5 import (
     crp_triangle_plane,
 )
 from serializers.common.three_d.obj_reader import ObjObject, read_obj
+from serializers.misc.nfs5_car_model import (
+    NFS5_LAYER_SKY_MAP,
+    NFS5_LAYER_SPECULAR_TEXTURE,
+    nfs5_layer_parameter_keys,
+    nfs5_render_methods,
+    nfs5_set_material_float,
+)
 
 # what a 3D editor's rounding may change: Blender writes 6 decimals
 POSITION_TOLERANCE = 1e-5
@@ -700,6 +707,7 @@ class Nfs5CarImport:
         material_choice = self.common_choice.get_choice_index_by_class_name('MaterialPart')
         data_block = self.common_choice.possible_blocks[material_choice].field_blocks_map['data']
         fresh_by_index = {m['index']: m for m in fresh_car.get('materials') or []}
+        methods = nfs5_render_methods(self.data['common_parts'])
         changed = []
         for user in user_car.get('materials') or []:
             fresh = fresh_by_index.get(user.get('index'))
@@ -725,13 +733,15 @@ class Nfs5CarImport:
             if user.get('page') is not None and user['page'] != fresh['page']:
                 part['data']['data']['tex_page_index'] = int(user['page'])
                 values.append('page')
-            for layer in ('specular', 'skyMap'):
+            method = methods.get(part['data']['data']['desc'].split('\x00')[0])
+            for layer, layer_type in (('specular', NFS5_LAYER_SPECULAR_TEXTURE), ('skyMap', NFS5_LAYER_SKY_MAP)):
                 old, new = fresh.get(layer), user.get(layer)
                 if not old or not new:
                     continue
                 if new.get('param') is not None and new['param'] != old['param']:
                     raw = bytearray(data_block.pack(part['data']['data']))
-                    if _set_layer_param(raw, old['param'], float(new['param'])):
+                    keys = nfs5_layer_parameter_keys(method, layer_type) if method else []
+                    if nfs5_set_material_float(raw, keys, float(new['param'])):
                         part['data']['data'] = data_block.unpack_from_bytes(bytes(raw))
                         values.append(f'{layer}.param')
                     else:
@@ -797,23 +807,6 @@ class Nfs5CarImport:
 
 def _listed(items: List[str], limit: int = 6) -> str:
     return ', '.join(items[:limit]) + ('...' if len(items) > limit else '')
-
-
-def _set_layer_param(raw: bytearray, old: float, new: float) -> bool:
-    """The 4-byte parameters of a material (`nfs5_material_parameters`) holding `old` (a reflection layer's float,
-    `nfs5_car_material`, 6 decimals) set to `new`; False when there is none"""
-    counts = struct.unpack_from('<I', raw, 8)[0]
-    num_textures, num_parameters = counts & 0xFFFF, counts >> 16
-    at = 0x20 + num_textures * 0x2C
-    data_at = at + num_parameters * 16
-    found = False
-    for k in range(num_parameters):
-        _, offset, size = struct.unpack_from('<3I', raw, at + 16 * k)
-        start = data_at + offset
-        if size == 4 and start + 4 <= len(raw) and round(struct.unpack_from('<f', raw, start)[0], 6) == old:
-            struct.pack_into('<f', raw, start, new)
-            found = True
-    return found
 
 
 class _Window:

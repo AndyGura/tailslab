@@ -354,6 +354,27 @@ class TestNfs5CarImport(unittest.TestCase):
         for name in door:
             self.assertEqual(triangles(before[name]), triangles(after[name]))
 
+    def test_a_layer_parameter_changes_that_layer_only(self):
+        # every CarExtEnv material of the sample binds one value to its specular and sky map layers
+        with open(self.extra) as f:
+            materials = json.load(f)['nfs5Car']['materials']
+        material = next(
+            m
+            for m in materials
+            if m['specular'] and m['skyMap'] and m['specular']['param'] == m['skyMap']['param'] != 0
+        )
+
+        def edit(car):
+            car['materials'][material['index']]['specular']['param'] = material['specular']['param'] + 0.25
+
+        self.edit_extra(edit)
+        new = self.run_import()
+        again = self.export_again(new)
+        with open(os.path.join(again, 'geometry_extra.json')) as f:
+            after = json.load(f)['nfs5Car']['materials'][material['index']]
+        self.assertEqual(after['specular']['param'], material['specular']['param'] + 0.25)
+        self.assertEqual(after['skyMap'], material['skyMap'])
+
     def test_settings_of_other_files(self):
         def edit(car):
             car['header']['driverCamPos'][1] += 0.02

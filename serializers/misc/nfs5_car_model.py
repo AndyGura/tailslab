@@ -21,6 +21,7 @@ nfs-three-lib's `Nfs5CarMeshController`).
 
 import re
 import struct
+import traceback
 from configparser import ConfigParser
 from typing import Dict, List, Optional, Tuple
 
@@ -405,20 +406,57 @@ def nfs5_render_method(data: bytes) -> dict:
     return {'name': name, 'groups': groups, 'layers': layers, 'keys': sorted({x['key'] for x in layers})}
 
 
+def nfs5_render_methods(common_parts: list) -> Dict[str, dict]:
+    """The render methods of a CRP (its `htMR` common parts, `nfs5_render_method`) by name, the first of a name"""
+    methods = {}
+    for part in common_parts:
+        part_data = part['data']
+        if part_data.get('identifier') == 'htMR':
+            try:
+                method = nfs5_render_method(bytes(part_data['data']))
+            except struct.error:
+                traceback.print_exc()
+                continue
+            methods.setdefault(method['name'], method)
+    return methods
+
+
+def nfs5_layer_parameter_keys(method: dict, layer_type: int) -> List[int]:
+    """The keys of the material parameters (`nfs5_material_parameters`) binding the layers of a type of a render
+    method (`nfs5_render_method`): each layer's position in the method's `keys`, in the layers' order"""
+    return list(dict.fromkeys(method['keys'].index(x['key']) for x in method['layers'] if x['type'] == layer_type))
+
+
+def _material_parameter_slots(data: bytes) -> List[Tuple[int, int, int]]:
+    """Key, start in `data` and size of each parameter of a `tm` material (`nfs5_material_parameters`)"""
+    counts = struct.unpack_from('<I', data, 8)[0]
+    num_textures, num_parameters = counts & 0xFFFF, counts >> 16
+    at = 0x20 + num_textures * 0x2C
+    data_at = at + num_parameters * 16
+    slots = []
+    for i in range(num_parameters):
+        key, offset, size = struct.unpack_from('<3I', data, at + 16 * i)
+        slots.append((key, data_at + offset, size))
+    return slots
+
+
 def nfs5_material_parameters(data: bytes) -> Dict[int, bytes]:
     """The parameters of a `tm` material (`MaterialPartData`, 312 bytes): +8 the counts (low 16 bits the texture
     layers, 0x2c bytes each from +0x20, high 16 bits the parameters, 16 bytes each after them: key, offset, size),
     the parameter data after those (MaterialTable_Load 0x44a770). Key (the position in the render method's `keys`) ->
     data"""
-    counts = struct.unpack_from('<I', data, 8)[0]
-    num_textures, num_parameters = counts & 0xFFFF, counts >> 16
-    at = 0x20 + num_textures * 0x2C
-    data_at = at + num_parameters * 16
-    parameters = {}
-    for i in range(num_parameters):
-        key, offset, size = struct.unpack_from('<3I', data, at + 16 * i)
-        parameters[key] = data[data_at + offset : data_at + offset + size]
-    return parameters
+    return {key: data[start : start + size] for key, start, size in _material_parameter_slots(data)}
+
+
+def nfs5_set_material_float(data: bytearray, keys: List[int], value: float) -> bool:
+    """The 4-byte parameters of `keys` (`nfs5_layer_parameter_keys`) of a `tm` material set to `value`; False when it
+    has none of them"""
+    found = False
+    for key, start, size in _material_parameter_slots(data):
+        if key in keys and size == 4 and start + 4 <= len(data):
+            struct.pack_into('<f', data, start, value)
+            found = True
+    return found
 
 
 def nfs5_car_material(index: int, data: bytes, methods: Dict[str, dict]) -> dict:
@@ -438,8 +476,8 @@ def nfs5_car_material(index: int, data: bytes, methods: Dict[str, dict]) -> dict
         if not found:
             return None
         param = 0.0
-        for x in found:
-            value = parameters.get(method['keys'].index(x['key']))
+        for key in nfs5_layer_parameter_keys(method, layer_type):
+            value = parameters.get(key)
             if value is not None and len(value) == 4:
                 param = struct.unpack('<f', value)[0]
                 break

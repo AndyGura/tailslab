@@ -45,7 +45,7 @@ from serializers.misc.nfs5_car_model import (
     nfs5_image_rule_passes,
     nfs5_page_files,
     nfs5_race_slots,
-    nfs5_render_method,
+    nfs5_render_methods,
 )
 from serializers.misc.nfs5_track_chunks import (
     nfs5_article_transform,
@@ -2003,17 +2003,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
         """`nfs5Car.materials`: every `tm` material (`nfs5_car_material`) by the CRP's render methods (`htMR`)"""
         misc_choice = block.field_blocks_map['common_parts'].child
         material_block = misc_choice.possible_blocks[misc_choice.get_choice_index_by_class_name('MaterialPart')]
-        methods = {}
+        methods = nfs5_render_methods(data['common_parts'])
         materials = []
-        for part in data['common_parts']:
-            part_data = part['data']
-            if part_data.get('identifier') == 'htMR':
-                try:
-                    method = nfs5_render_method(bytes(part_data['data']))
-                except struct.error:
-                    traceback.print_exc()
-                    continue
-                methods.setdefault(method['name'], method)
         for part in data['common_parts']:
             part_data = part['data']
             if part_data.get('identifier') != 'tm':
