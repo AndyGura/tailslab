@@ -876,6 +876,12 @@ class _Stream:
             self.copies[key].append(index)
 
 
+def _most_used(materials) -> Optional[int]:
+    """The material most of `materials` (None: no face's) are, None without any"""
+    counts = Counter(m for m in materials if m is not None)
+    return counts.most_common(1)[0][0] if counts else None
+
+
 class _LevelBuilder:
     """A level made again from its objects (module docstring)"""
 
@@ -887,28 +893,35 @@ class _LevelBuilder:
         self.materials = materials
         self.i, self.lod = level.article, level.lod
         self.old = owner.current_parts(self.i)
+        # the most used material of a texture: of the level's own faces on it, of the model's faces on it
+        self.own_materials: Dict[str, Optional[int]] = {}
+        self.model_materials: Dict[str, Optional[int]] = {}
 
     def face_material(self, texture: str, face_texture: Optional[str], corner_material: Optional[int]) -> int:
         fresh_textures = self.owner.fresh_extra.get('nfs5MaterialTextures') or {}
         target = face_texture or texture
         if corner_material is not None and (fresh_textures.get(str(corner_material)) or 'untextured') == target:
             return corner_material
-        own = next((m for m in self.level.base.values() if m.texture == texture), None)
-        if own is not None and target == texture:
-            counts = Counter(m for m in own.face_materials if m is not None)
-            if counts:
-                return counts.most_common(1)[0][0]
-        counts = Counter()
-        for level in self.owner.levels.values():
-            for fresh in level.base.values():
-                if fresh.texture == target:
-                    counts.update(m for m in fresh.face_materials if m is not None)
-        if not counts:
+        if target == texture:
+            if texture not in self.own_materials:
+                own = next((m for m in self.level.base.values() if m.texture == texture), None)
+                self.own_materials[texture] = _most_used(own.face_materials if own is not None else [])
+            if self.own_materials[texture] is not None:
+                return self.own_materials[texture]
+        if target not in self.model_materials:
+            self.model_materials[target] = _most_used(
+                m
+                for level in self.owner.levels.values()
+                for fresh in level.base.values()
+                if fresh.texture == target
+                for m in fresh.face_materials
+            )
+        if self.model_materials[target] is None:
             raise SerializationException(
                 f'Faces of {self.owner.level_label(self.i, self.lod)} are on "{target}", which no material of the '
                 'model draws: put them on a material of the MTL'
             )
-        return counts.most_common(1)[0][0]
+        return self.model_materials[target]
 
     def template(self, material: int) -> dict:
         """The `pr` part the new parts of a material copy their flags and rows from (module docstring)"""
