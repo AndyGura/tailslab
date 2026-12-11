@@ -45,6 +45,7 @@ import numpy as np
 from library.context import ReadContext
 from library.exceptions import SerializationException
 from resources.eac.geometries.nfs5 import (
+    CRP_PAGE,
     crp_bounding_sphere,
     crp_inverse_transform_normal,
     crp_inverse_transform_point,
@@ -767,13 +768,15 @@ class Nfs5CarImport:
     def lay_out_parts(self):
         """After articles' parts were added or removed: each article's parts sorted by id (the game's search needs
         it), the `offset` of every part set so that `CrpGeometry.write` keeps the order of the data in the file (a
-        part keeps the place of its data as read, a new part takes `new_positions`)"""
+        part keeps the place of its data as read, a new part takes `new_positions`) and data read at a 4 KB boundary
+        starts at one again: the places move by whole 4 KB pages when the chunks grow, else stay (`write` lays the
+        data out after the chunks in their order)"""
         if not self.restructured:
             return
         num_articles, num_common = len(self.data['articles']), len(self.data['common_parts'])
         old_total = 1 + num_articles + num_common + sum(len(a['parts']) for a in self.data['articles'])
         new_total = 1 + num_articles + num_common + sum(len(a['parts']) for a in self.new['articles'])
-        shift = 16 * (new_total - old_total)
+        shift = max(0, -(-16 * (new_total - old_total) // CRP_PAGE) * CRP_PAGE)
         if shift:
             for k, part in enumerate(self.new['common_parts']):
                 self.new['common_parts'][k] = {

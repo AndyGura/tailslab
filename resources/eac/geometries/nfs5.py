@@ -1321,7 +1321,7 @@ def determine_num_parts(ctx, **_):
 
 
 # CRP part data starting at a 4 KB boundary, and the file end
-_CRP_PAGE = 0x1000
+CRP_PAGE = 0x1000
 
 
 class _CrpMeshLayout:
@@ -1945,14 +1945,14 @@ class CrpGeometry(Nfs5TrackSpatialEditable, CrpMeshSpatialEditable, DeclarativeC
             header = 16 * chunk
             # the data length as written: the 24 bits above the info byte `unk0`
             length = int.from_bytes(res[header + 5 : header + 8], 'little')
-            alignment = _CRP_PAGE if (header + part['offset']) % _CRP_PAGE == 0 else 16
+            alignment = CRP_PAGE if (header + part['offset']) % CRP_PAGE == 0 else 16
             position = -(-len(res) // alignment) * alignment
             res += bytes(position - len(res))
             part_ctx = WriteContext(data=part, name=path, block=block, parent=self_ctx)
             packed = block.field_blocks_map['data'].pack(part['data'], ctx=part_ctx, name='data')
             res += packed[:length].ljust(length, b'\0')
             res[header + 12 : header + 16] = (position - header).to_bytes(4, 'little')
-        res += bytes(-len(res) % _CRP_PAGE)
+        res += bytes(-len(res) % CRP_PAGE)
         return bytes(res)
 
     def estimate_packed_size(self, data, ctx: WriteContext = None) -> int:

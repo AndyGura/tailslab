@@ -193,7 +193,8 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   read (data read at a 4 KB boundary starts at one again; a part writes `len` bytes, the materials and effects read
   past a shorter one): all 63 game CRPs and `test/samples/356b.crp` write back byte-exact. The parts written are the
   articles' (`with_article_parts`: one article after another, `num_parts` / `local_offset` counted, as every game file
-  has them), so an edit adds or removes an article's parts; an article's parts are sorted by chunk id (the game's
+  has them), so an edit adds or removes an article's parts (the import's `lay_out_parts`: the data in its order, at
+  its 4 KB boundaries); an article's parts are sorted by chunk id (the game's
   binary search; `part_id` of the import). The array parts share their fields through `crp_array_part_fields`.
 - CRP `pr` parts (`TrianglePartData`): the info row blocks are picked by `row_type` (`vt`, `nm`, `uv`, `fd`, `n$`),
   not by position; one index table per index row (`index_table`, `uv_index_table`), and a row's `index_stream` picks

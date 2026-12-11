@@ -283,10 +283,55 @@ class TestNfs5CarImport(unittest.TestCase):
         ):
             self.assertEqual(old_dents[tuple(v['position'].values())], d['position'])
             self.assertEqual(old_zones.get(tuple(v['position'].values())), new_zones.get(k))
-        # the other levels of the article as they were
+
+        # the other levels of the article as they were, their data where the layout puts it
+        def placed(parts: list) -> list:
+            return [{k: v for k, v in p.items() if k != 'offset'} for p in parts]
+
         for lod in (2, 3):
-            self.assertEqual(old_parts.level('VertexPart', lod), new_parts.level('VertexPart', lod))
-            self.assertEqual(old_parts.triangles(lod), new_parts.triangles(lod))
+            self.assertEqual(placed([old_parts.level('VertexPart', lod)]), placed([new_parts.level('VertexPart', lod)]))
+            self.assertEqual(placed(old_parts.triangles(lod)), placed(new_parts.triangles(lod)))
+
+    def test_data_at_4_kb_boundaries_stays_there(self):
+        def aligned(data) -> set:
+            """(article, part) of the article parts whose data starts at a 4 KB boundary"""
+            return {
+                (i, j)
+                for i, article in enumerate(data['articles'])
+                for j, part in enumerate(article['parts'])
+                if (16 * (1 + i + article['local_offset'] + j) + part['data']['offset']) % 4096 == 0
+            }
+
+        def fewer_parts():
+            """The body's level made again of fewer triangles"""
+            items = objects(self.obj)
+            for name, lines in items:
+                if name and name.startswith(BODY) and not name.endswith('_damaged'):
+                    for f in [i for i, line in enumerate(lines) if line.startswith('f ')][:60][::-1]:
+                        del lines[f]
+            write_objects(self.obj, items)
+
+        def more_parts():
+            """Glares added"""
+
+            def edit(car):
+                glares = next(a for a in car['articles'] if a.get('glares'))['glares']
+                glares.extend({**glares[0], 'type': k + 1} for k in range(3))
+
+            self.edit_extra(edit)
+
+        old = aligned(self.data)
+        self.assertGreater(len(old), 10)
+        for edit in (fewer_parts, more_parts):
+            with self.subTest(edit.__name__):
+                self.serializer.serialize(self.data, self.export, self.id, self.block)
+                edit()
+                read = self.read_back(self.run_import())
+                self.assertNotEqual(len(read['parts']), len(self.data['parts']))
+                values, old_values = article_values(read['articles']), article_values(self.data['articles'])
+                changed = {i for i, (a, b) in enumerate(zip(values, old_values)) if a != b}
+                self.assertLess(len(changed), 3)
+                self.assertEqual({x for x in old if x[0] not in changed} - aligned(read), set())
 
     def test_textures(self):
         assets = os.path.join(self.export, 'assets')
