@@ -1,3 +1,4 @@
+import { Type } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { GgWorld, IRenderer3dComponent, Point2 } from '@gg-web-engine/core';
 import { ThreeSceneComponent } from '@gg-web-engine/three';
@@ -16,9 +17,28 @@ export async function waitFor(condition: () => boolean): Promise<void> {
 
 // The services a 3D editor reads without a resource
 export const EDITOR_3D_PROVIDERS = [
-  { provide: MainService, useValue: { api: {}, hideHiddenFields$: new BehaviorSubject(true) } },
+  {
+    provide: MainService,
+    useValue: { api: { linkedFiles: async () => [] }, hideHiddenFields$: new BehaviorSubject(true) },
+  },
   { provide: ChangesService, useValue: { change$: new Subject<string>(), settled: () => Promise.resolve() } },
 ];
+
+// A model component without its template (no model editor, no world): the controllers its `onObjectLoaded` makes
+export function modelComponentFixture<T>(type: Type<T>): ComponentFixture<T> {
+  TestBed.configureTestingModule({ providers: EDITOR_3D_PROVIDERS });
+  TestBed.overrideComponent(type, { set: { template: '', imports: [] } });
+  return TestBed.createComponent(type);
+}
+
+// `window.fetch` answered when the test says, as an export's files read slowly: `answer(n)` the n-th request made
+export function heldFetches(): { answer(index: number, body?: unknown, status?: number): void } {
+  const pending: ((response: Response) => void)[] = [];
+  spyOn(window, 'fetch').and.callFake(() => new Promise<Response>(resolve => pending.push(resolve)));
+  return {
+    answer: (index, body = null, status = 200) => pending[index](new Response(JSON.stringify(body), { status })),
+  };
+}
 
 // A renderer drawing nothing: the test browser may have no WebGL
 export class OffscreenRenderer extends IRenderer3dComponent<any> {

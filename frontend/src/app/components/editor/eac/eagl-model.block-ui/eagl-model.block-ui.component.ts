@@ -26,6 +26,7 @@ import {
 import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
 import { VIEWER_SKY } from '../../common/model-editor/viewer-sky';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ShownModelController } from '../../common/model-editor/shown-model-controller';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { EaglPolygonPropertiesComponent } from './eagl-polygon-properties/eagl-polygon-properties.component';
 import { AsyncPipe } from '@angular/common';
@@ -68,7 +69,12 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
   // the viewer's sky now (the editor's day / night toggle): its sun lights the model with the scene's lighting
   private sky: ProceduralSky3dOpts = VIEWER_SKY;
 
-  private meshController: Nfs6CarMeshController | null = null;
+  private readonly shown = new ShownModelController<Nfs6CarMeshController>();
+
+  // the controller of the model shown
+  private get meshController(): Nfs6CarMeshController | null {
+    return this.shown.value;
+  }
   // environment maps by URL, owned by the component
   private readonly environmentMaps = new Map<string, Texture>();
 
@@ -107,8 +113,7 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
   }
 
   async onObjectLoaded(obj: Object3D) {
-    this.meshController?.dispose();
-    this.meshController = null;
+    const load = this.shown.start();
     this.customControls = [];
     const skinsPath = this.exported('/skins.json');
     const lightingPath = this.exported('/lighting.json');
@@ -131,8 +136,13 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
       const objects: { [name: string]: Nfs6CarMeshProperties } | null = extra?.objects || null;
       const skins: Nfs6CarSkin[] = (await loadJson(skinsPath)) || [];
       const lighting: Nfs6CarLighting | null = await loadJson(lightingPath);
-      const meshController = new Nfs6CarMeshController(obj, dummies, skins, lighting, objects);
-      this.meshController = meshController;
+      const meshController = this.shown.make(
+        load,
+        () => new Nfs6CarMeshController(obj, dummies, skins, lighting, objects),
+      );
+      if (!meshController) {
+        return;
+      }
       // relative to lighting.json
       const lightingDir = (lightingPath || '').replace(/[^/]*$/, '');
       let environment = ENVIRONMENT_TRACK;
@@ -277,7 +287,7 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
 
   ngOnDestroy(): void {
     this.preview.destroy();
-    this.meshController?.dispose();
+    this.shown.dispose();
     for (const texture of this.environmentMaps.values()) {
       texture.dispose();
     }

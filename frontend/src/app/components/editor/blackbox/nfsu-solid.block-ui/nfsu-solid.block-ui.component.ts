@@ -12,6 +12,7 @@ import { Object3D } from 'three';
 import { GuiComponent } from '../../gui.component';
 import { ModelEditorComponent } from '../../common/model-editor/model-editor.component';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ShownModelController } from '../../common/model-editor/shown-model-controller';
 import { NfsuMeshController, NfsuModelInfo } from '../../../../../nfs-three-lib/nfsu-mesh-controller';
 import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
 import { ProceduralSky3dOpts } from '@gg-web-engine/core';
@@ -49,7 +50,12 @@ export class NfsuSolidBlockUiComponent extends GuiComponent implements OnChanges
   // the viewer's sky now (the editor's day / night toggle): NFSMW's sun is its
   private sky: ProceduralSky3dOpts = VIEWER_NIGHT_SKY;
 
-  private meshController: NfsuMeshController | null = null;
+  private readonly shown = new ShownModelController<NfsuMeshController>();
+
+  // the controller of the model shown
+  private get meshController(): NfsuMeshController | null {
+    return this.shown.value;
+  }
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes.hasOwnProperty('resourceId')) {
@@ -60,8 +66,7 @@ export class NfsuSolidBlockUiComponent extends GuiComponent implements OnChanges
   }
 
   async onObjectLoaded(obj: Object3D) {
-    this.meshController?.dispose();
-    this.meshController = null;
+    const load = this.shown.start();
     const infoPath = this.preview.files.find(x => x.endsWith('/model.json'));
     if (!infoPath) {
       return;
@@ -69,14 +74,21 @@ export class NfsuSolidBlockUiComponent extends GuiComponent implements OnChanges
     try {
       // written again by each export
       const info: NfsuModelInfo = await (await fetch(`${infoPath}?v=${Date.now()}`)).json();
-      this.textureNames = info.texture_names ?? {};
-      this.defaultSky = info.game === 'nfsmw' ? 'day' : 'night';
       const baseUrl = infoPath.substring(0, infoPath.lastIndexOf('/') + 1);
       // OBJLoader reads the vertex colours as sRGB; NFSMW's sun lights from the viewer sky's sun
-      this.meshController = new NfsuMeshController(obj, info, baseUrl, {
-        srgbVertexColors: true,
-        sunDirection: proceduralSkySun(this.sky).direction,
-      });
+      const controller = this.shown.make(
+        load,
+        () =>
+          new NfsuMeshController(obj, info, baseUrl, {
+            srgbVertexColors: true,
+            sunDirection: proceduralSkySun(this.sky).direction,
+          }),
+      );
+      if (!controller) {
+        return;
+      }
+      this.textureNames = info.texture_names ?? {};
+      this.defaultSky = info.game === 'nfsmw' ? 'day' : 'night';
     } catch (err) {
       console.error(err);
     }
@@ -92,6 +104,6 @@ export class NfsuSolidBlockUiComponent extends GuiComponent implements OnChanges
 
   ngOnDestroy(): void {
     this.preview.destroy();
-    this.meshController?.dispose();
+    this.shown.dispose();
   }
 }

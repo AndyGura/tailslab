@@ -12,6 +12,7 @@ import { Object3D } from 'three';
 import { GuiComponent } from '../../gui.component';
 import { EditorControlGroup, ModelEditorComponent } from '../../common/model-editor/model-editor.component';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ShownModelController } from '../../common/model-editor/shown-model-controller';
 import { Nfs6Ps2CarInfo, Nfs6Ps2CarMeshController } from '../../../../../nfs-three-lib/nfs6-ps2-car-mesh-controller';
 import { nfs6Ps2ShadingControls } from '../nfs6-ps2-shading-controls';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
@@ -56,7 +57,12 @@ export class Nfs6Ps2MeshBlockUiComponent extends GuiComponent implements OnChang
   // the viewer's sky now (the editor's day / night toggle): its sun lights the model with the scene's lighting
   private sky: ProceduralSky3dOpts = VIEWER_SKY;
 
-  private meshController: Nfs6Ps2CarMeshController | null = null;
+  private readonly shown = new ShownModelController<Nfs6Ps2CarMeshController>();
+
+  // the controller of the model shown
+  private get meshController(): Nfs6Ps2CarMeshController | null {
+    return this.shown.value;
+  }
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes.hasOwnProperty('resourceId')) {
@@ -67,8 +73,7 @@ export class Nfs6Ps2MeshBlockUiComponent extends GuiComponent implements OnChang
   }
 
   async onObjectLoaded(obj: Object3D) {
-    this.meshController?.dispose();
-    this.meshController = null;
+    const load = this.shown.start();
     const infoPath = this.preview.files.find(x => x.endsWith('/model.json'));
     if (!infoPath) {
       return;
@@ -76,11 +81,16 @@ export class Nfs6Ps2MeshBlockUiComponent extends GuiComponent implements OnChang
     try {
       // written again by each export
       const info: Nfs6Ps2CarInfo & Nfs6Ps2MeshNames = await (await fetch(`${infoPath}?v=${Date.now()}`)).json();
-      this.names = info;
       const baseUrl = infoPath.substring(0, infoPath.lastIndexOf('/') + 1);
       // OBJLoader reads the vertex colours as sRGB
-      const controller = new Nfs6Ps2CarMeshController(obj, info, [], baseUrl, { srgbVertexColors: true });
-      this.meshController = controller;
+      const controller = this.shown.make(
+        load,
+        () => new Nfs6Ps2CarMeshController(obj, info, [], baseUrl, { srgbVertexColors: true }),
+      );
+      if (!controller) {
+        return;
+      }
+      this.names = info;
       this.customControls = controller.hasGameShading
         ? [{ title: 'NFS HP2 PS2 shading', controls: nfs6Ps2ShadingControls(controller, () => this.sky) }]
         : [];
@@ -99,6 +109,6 @@ export class Nfs6Ps2MeshBlockUiComponent extends GuiComponent implements OnChang
 
   ngOnDestroy(): void {
     this.preview.destroy();
-    this.meshController?.dispose();
+    this.shown.dispose();
   }
 }

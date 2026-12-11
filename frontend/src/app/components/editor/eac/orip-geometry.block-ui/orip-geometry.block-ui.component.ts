@@ -29,6 +29,7 @@ import { AsyncPipe } from '@angular/common';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { OripPolygonPropertiesComponent } from './orip-polygon-properties/orip-polygon-properties.component';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ShownModelController } from '../../common/model-editor/shown-model-controller';
 
 // exported material names which are no FSH bitmap names (`orip_material_names` in serializers/geometries.py)
 const FLAT_MATERIAL_PREFIX = 'flat_';
@@ -105,8 +106,12 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
   selectedPolygons: SpatialHandle[] = [];
   textureNames: string[] = [];
 
-  private meshController: TnfsCarMeshController | null = null;
-  private tyresTimer: number | undefined = undefined;
+  private readonly shown = new ShownModelController<TnfsCarMeshController>();
+
+  // the controller of the model shown
+  private get meshController(): TnfsCarMeshController | null {
+    return this.shown.value;
+  }
 
   // the polygons of an ORIP and of a PSX ORIX have the properties panel
   // a PSX car model (ORIX of a VSM / WSM car archive): no palette, the game writes over CLUT entries
@@ -141,11 +146,12 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
   }
 
   ngOnDestroy(): void {
-    this.disposeMeshController();
+    this.shown.dispose();
     this.preview.destroy();
   }
 
   async onObjectLoaded(obj: Object3D) {
+    const load = this.shown.start();
     // TNFS draws texels unfiltered (PC and PSX), and the car colors are replaced by exact texel color
     obj.traverse(o => {
       if (o instanceof Mesh) {
@@ -175,13 +181,16 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
         if (this.isPsxCar) {
           await addPsxGouraudColors(obj, objPath.substring(0, objPath.lastIndexOf('/')) + '/geometry_extra.json');
         }
-        this.disposeMeshController();
         // the preview shows indices 250..253 black, as the game draws them on cars (PSX, Saturn: as in the textures)
-        const meshController = createTnfsCarMeshController(obj, carColors, assetsPath, !isConsoleCar);
-        this.meshController = meshController;
+        const meshController = this.shown.make(load, () =>
+          createTnfsCarMeshController(obj, carColors, assetsPath, !isConsoleCar),
+        );
+        if (!meshController) {
+          return;
+        }
         // the tyre textures and the siren by the controller's update (the tyres as if the car drove at the wheel speed)
         const dt = 1000 / 30;
-        this.tyresTimer = setInterval(() => meshController.update(dt), dt) as any as number;
+        this.shown.every(() => meshController.update(dt), dt);
         // the light bar's modes are TNFS's own: not the shared siren switch
         const lightBar: EditorControl[] = isConsoleCar
           ? carColors?.light_bar
@@ -219,12 +228,5 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
         // pass
       }
     }
-  }
-
-  private disposeMeshController() {
-    clearInterval(this.tyresTimer);
-    this.tyresTimer = undefined;
-    this.meshController?.dispose();
-    this.meshController = null;
   }
 }

@@ -8,7 +8,7 @@ import {
   nfs2RecolorPaletteEntry,
 } from '../../../../../nfs-three-lib/nfs2-car-mesh-controller';
 
-function carMesh(): Group {
+export function carMesh(): Group {
   const car = new Group();
   for (const part of [1, 11, 12, 13, 14, 15, 16, 17, 18, 19]) {
     const material = new MeshBasicMaterial({ map: new Texture() });

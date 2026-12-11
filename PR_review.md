@@ -109,7 +109,8 @@ Every car:
 
 - [ ] `tnfs car` (`P911.CFM`), `tnfs_psx car` (`ZP911.VSM`, open `p911.por`), `skyline car`, `saturn car`. Brake lights,
   siren of the cops. The PSX traffic cars show no car controls, as in the game.
-- [ ] `nfs2 car`: `MCF1.GEO`. Levels of detail sharing vertex positions.
+- [ ] `nfs2 car`: `MCF1.GEO`. Levels of detail sharing vertex positions. With the wheels turning, moving vertices
+  again and again keeps one car preview running, and closing the tab stops it.
 - [ ] `nfs3 car`: `Diab/car.viv`. Headlights off / low / high with the pop-up lights, braking, the cops' siren, fog
   density.
 - [ ] `nfs4 car`: `Elni/car.viv`. Headlights, braking, reverse, siren, damage (a moved vertex keeps its dent), window

@@ -20,6 +20,7 @@ import {
   ViewFilterOpts,
 } from '../../common/model-editor/model-editor.component';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ShownModelController } from '../../common/model-editor/shown-model-controller';
 import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import { ViewerSkyTime } from '../../common/model-editor/viewer-sky';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
@@ -141,7 +142,13 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
   selectedPolygons: SpatialHandle[] = [];
   textureNames: { [hash: string]: string } = {};
 
-  private meshController: NfsuCarMeshController | null = null;
+  private readonly shown = new ShownModelController<NfsuCarMeshController>();
+
+  // the controller of the model shown
+  private get meshController(): NfsuCarMeshController | null {
+    return this.shown.value;
+  }
+
   // the loaded model and the pack chunk of each of its meshes (car.json `mesh_chunks`)
   private model: Object3D | null = null;
   private meshChunks: { [mesh: string]: number } | null = null;
@@ -185,8 +192,7 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
   };
 
   async onObjectLoaded(obj: Object3D) {
-    this.meshController?.dispose();
-    this.meshController = null;
+    const load = this.shown.start();
     this.sharedParts = new Map();
     this.meshDrawRule = null;
     this.customControls = [];
@@ -198,7 +204,9 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
       const modelPath = this.preview.files.find(x => x.endsWith('/model.json'));
       try {
         const game = modelPath ? (await (await fetch(`${modelPath}?v=${Date.now()}`)).json()).game : null;
-        this.defaultSky = game === 'nfsmw' ? 'day' : 'night';
+        if (this.shown.isCurrent(load)) {
+          this.defaultSky = game === 'nfsmw' ? 'day' : 'night';
+        }
       } catch (err) {
         console.warn(`Cannot load ${modelPath}`, err);
       }
@@ -209,8 +217,13 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
       // written again by each export
       const info: NfsuCarInfo = await (await fetch(`${carPath}?v=${Date.now()}`)).json();
       const baseUrl = carPath.substring(0, carPath.lastIndexOf('/') + 1);
-      const controller = new NfsuCarMeshController(obj, info, baseUrl, { srgbVertexColors: true });
-      this.meshController = controller;
+      const controller = this.shown.make(
+        load,
+        () => new NfsuCarMeshController(obj, info, baseUrl, { srgbVertexColors: true }),
+      );
+      if (!controller) {
+        return;
+      }
       // NFSMW's cars by day (its races), NFSU's and NFSU2's at night
       this.defaultSky = info.game === 'nfsmw' ? 'day' : 'night';
       this.meshChunks = info.mesh_chunks ?? null;
@@ -531,6 +544,6 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
 
   ngOnDestroy(): void {
     this.preview.destroy();
-    this.meshController?.dispose();
+    this.shown.dispose();
   }
 }

@@ -20,6 +20,7 @@ import { AsyncPipe } from '@angular/common';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { GeoPolygonPropertiesComponent } from './geo-polygon-properties/geo-polygon-properties.component';
+import { ShownModelController } from '../../common/model-editor/shown-model-controller';
 
 // NFS2 GEO models (cars, props) in the model editor: their vertices and polygons are edited there, the polygons'
 // properties in `GeoPolygonPropertiesComponent`
@@ -39,6 +40,7 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements OnChang
     () => this.cdr.markForCheck(),
   );
 
+  private readonly shown = new ShownModelController<Nfs2CarMeshController>();
   customControls: EditorControlGroup[] = [];
   // the polygons selected in the editor
   selectedPolygons: SpatialHandle[] = [];
@@ -52,7 +54,8 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements OnChang
     }
   }
 
-  async onObjectLoaded(obj: Object3D) {
+  onObjectLoaded(obj: Object3D) {
+    const load = this.shown.start();
     try {
       // animation frames of each part's polygons by texture (the OBJ has no node extras): brake lights, tyres
       const parts: any[] = this.resourceData?.parts ?? [];
@@ -60,19 +63,16 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements OnChang
         const polygon = parts[part]?.polygons?.find((p: any) => p.texture_name === texture);
         return polygon ? polygon.mapping.num_frames || 1 : 1;
       };
-      const meshController = new Nfs2CarMeshController(obj, this.preview.texturesPath!, { frames });
+      const meshController = this.shown.make(
+        load,
+        () => new Nfs2CarMeshController(obj, this.preview.texturesPath!, { frames }),
+      )!;
       if (!this.isCar) {
         this.customControls = [];
         this.cdr.markForCheck();
         return;
       }
-      let timeout: number | null = null;
-      const setColor = (color: number) => {
-        if (timeout) {
-          clearTimeout(timeout);
-        }
-        timeout = setTimeout(() => (meshController.color = color), 50) as any as number;
-      };
+      const setColor = (color: number) => this.shown.debounce(() => (meshController.color = color));
       const groups: EditorControlGroup[] = [
         { title: CAR_FEATURES_TITLE, controls: carFeatureControls(meshController) },
         {
@@ -130,6 +130,7 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements OnChang
   };
 
   ngOnDestroy(): void {
+    this.shown.dispose();
     this.preview.destroy();
   }
 }

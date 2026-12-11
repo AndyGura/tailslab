@@ -119,6 +119,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   (`assets`, CRP and EAGL `textures`), the OBJ's extra JSON (`extraPath`) and the MTL's material names; `exporting$`
   (the editor's `exporting` input): until a model is shown the viewport hides its canvas and shows the spinner alone,
   during the export and the OBJ's loading.
+  The controller a model component makes for the model shown (a car mesh controller) is its `ShownModelController`
+  (`shown-model-controller.ts`): disposed when the next model loads and when the component is destroyed, with the
+  timers of its controls (a paint picked, TNFS's tyre frames); a load overtaken by the next one or by the destroy
+  (awaiting the export's JSON files) makes none.
   Shared look: `_editor-3d.scss` (dark panels, buttons, axis fields, sidebar sections).
 - Camera: `SelectionOrbit` always, around the model's centre or the selection (left drag too in the view mode, right
   / middle / Alt + left drag in edit modes, Shift pans, wheel / pinch zooms); Home frames all, F the selection.

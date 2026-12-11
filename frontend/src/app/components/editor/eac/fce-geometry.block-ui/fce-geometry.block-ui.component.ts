@@ -30,6 +30,7 @@ import { Fce4CarParts } from '../../../../../nfs-three-lib/fce4-car-parts';
 import { FceCarLights, FceHeadlights } from '../../../../../nfs-three-lib/fce-car-lights';
 import { AsyncPipe } from '@angular/common';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ShownModelController } from '../../common/model-editor/shown-model-controller';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { FcePolygonPropertiesComponent } from './fce-polygon-properties/fce-polygon-properties.component';
 
@@ -101,7 +102,12 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
   texturePages: (string | null)[] = [];
   textureVFromBottom = true;
 
-  private meshController: FceCarMeshController | null = null;
+  private readonly shown = new ShownModelController<FceCarMeshController>();
+
+  // the controller of the model shown
+  private get meshController(): FceCarMeshController | null {
+    return this.shown.value;
+  }
   // the lights' textures of the loaded model (glow, beam)
   private lightTextures: (Texture | null)[] = [];
 
@@ -115,8 +121,9 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
   }
 
   async onObjectLoaded(obj: Object3D) {
+    const load = this.shown.start();
+    this.disposeLightTextures();
     try {
-      this.disposeMeshController();
       let extra: any = {};
       if (this.preview.extraPath) {
         try {
@@ -125,13 +132,15 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
           console.warn('Cannot load FCE dummies', err);
         }
       }
+      if (!this.shown.isCurrent(load)) {
+        return;
+      }
       this.texturePages = extra.fceTexturePages || [];
       this.textureVFromBottom = extra.fceTextureVFromBottom ?? true;
       if (!this.isCar) {
         // a prop (the cones, the police officers, NFS4's hay bale, median, flare): no car controls, no paint (the games
         // paint the texture pages of an .art with the model's colours, which none of the props has) nor chrome
         // (nfs3.exe draws CONE.FCE without, 0x494170)
-        this.meshController = null;
         this.customControls = [];
         this.cdr.markForCheck();
         return;
@@ -142,20 +151,23 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
       }
       // default paint is the first color of the car
       const paints = this.paints;
-      const meshController = new FceCarMeshController(
-        obj,
-        this.version,
-        dummies,
-        paints.map(x => x.color),
-        undefined,
-        {
-          partPositions: extra.fcePartPositions,
-          halfSize: this.resourceData?.half_size ?? null,
-          // the broken glass texture is in another file (Data/FeArt/3dobj.fsh shat): cracked windows look as before
-          brokenGlassTexture: null,
-        },
-      );
-      this.meshController = meshController;
+      const meshController = this.shown.make(
+        load,
+        () =>
+          new FceCarMeshController(
+            obj,
+            this.version,
+            dummies,
+            paints.map(x => x.color),
+            undefined,
+            {
+              partPositions: extra.fcePartPositions,
+              halfSize: this.resourceData?.half_size ?? null,
+              // the broken glass texture is in another file (Data/FeArt/3dobj.fsh shat): cracked windows look as before
+              brokenGlassTexture: null,
+            },
+          ),
+      )!;
       const controls: EditorControlGroup['controls'] = [];
       if (meshController.isPaintable) {
         paints.forEach(({ label, color }, i) =>
@@ -164,7 +176,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
             type: 'color',
             value: rgbOf(fce3HsbToRgb(color)),
             // the picked color keeps the transparency of the car's color: it shades the paint (nfs3.exe)
-            change: c => this.debounced(() => meshController.setColor(i, rgbToFceColor(c, color.transparency))),
+            change: c => this.shown.debounce(() => meshController.setColor(i, rgbToFceColor(c, color.transparency))),
           }),
         );
       }
@@ -414,15 +426,6 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
     ];
   }
 
-  private debounceTimer: any = null;
-
-  private debounced(func: () => void) {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-    }
-    this.debounceTimer = setTimeout(func, 50);
-  }
-
   // the part index of a mesh, as the handles of `FceMeshSpatialEditable` name their part
   meshPartFunc(object: Object3D): string | null {
     return /^(?:hp|mp|lp|tp|part)_(\d+)(?=_|$)/.exec(object.name)?.[1] ?? null;
@@ -444,15 +447,14 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
     },
   };
 
-  private disposeMeshController() {
-    this.meshController?.dispose();
-    this.meshController = null;
+  private disposeLightTextures() {
     this.lightTextures.forEach(t => t?.dispose());
     this.lightTextures = [];
   }
 
   ngOnDestroy(): void {
-    this.disposeMeshController();
+    this.shown.dispose();
+    this.disposeLightTextures();
     this.preview.destroy();
   }
 }

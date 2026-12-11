@@ -29,6 +29,7 @@ import {
 import { TrackMapBlockUiComponent } from '../track-map.block-ui/track-map.block-ui.component';
 import { AsyncPipe } from '@angular/common';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ShownModelController } from '../../common/model-editor/shown-model-controller';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { BlockSchema } from '../../types';
 import { idToPath } from '../../../../utils/join-id';
@@ -128,7 +129,12 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
   // the texture of each material (`nfs5MaterialTextures` of the export's extra JSON)
   materialTextures: { [material: string]: string | null } = {};
 
-  private meshController: Nfs5CarMeshController | null = null;
+  private readonly shown = new ShownModelController<Nfs5CarMeshController>();
+
+  // the controller of the model shown
+  private get meshController(): Nfs5CarMeshController | null {
+    return this.shown.value;
+  }
 
   // the export's specular textures (`nfs5SpecularTextures`), by level
   private specularTextures: { race: (Texture | null)[]; frontEnd: (Texture | null)[] } | null = null;
@@ -185,8 +191,8 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
   }
 
   async onObjectLoaded(obj: Object3D) {
+    const load = this.shown.start();
     try {
-      this.meshController?.dispose();
       let extra: any = {};
       if (this.preview.extraPath) {
         try {
@@ -195,14 +201,20 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
           console.warn('Cannot load the NFS5 car data', err);
         }
       }
-      this.materialTextures = extra.nfs5MaterialTextures ?? {};
       const car: Nfs5CarData | null = extra.nfs5Car ?? null;
-      const controller = new Nfs5CarMeshController(obj, {
-        car,
-        damageZones: extra.nfs5DamageZones ?? null,
-        faceMaterials: extra.nfs5Materials ?? null,
-      });
-      this.meshController = controller;
+      const controller = this.shown.make(
+        load,
+        () =>
+          new Nfs5CarMeshController(obj, {
+            car,
+            damageZones: extra.nfs5DamageZones ?? null,
+            faceMaterials: extra.nfs5Materials ?? null,
+          }),
+      );
+      if (!controller) {
+        return;
+      }
+      this.materialTextures = extra.nfs5MaterialTextures ?? {};
       this.meshDrawRule = controller.hasModelData
         ? { drawn: mesh => controller.isShown(mesh), hide: hidden => controller.setHiddenMeshes(hidden) }
         : null;
@@ -624,7 +636,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
       // the record's _COLORCONFIG: body, accent 1, accent 2, interior
       const colors = [0xb00000, 0xffffff, 0x202020, 0x505050];
       let stripePackage = 0;
-      const paint = () => this.debounced(() => c.setPaint(colors, stripePackage));
+      const paint = () => this.shown.debounce(() => c.setPaint(colors, stripePackage));
       const paintControls: EditorControl[] = [
         checkbox('Paint (tinted as the game draws it)', c.paintEnabled, v => {
           if (v) {
@@ -748,15 +760,6 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
     return controls;
   }
 
-  private debounceTimer: any = null;
-
-  private debounced(func: () => void) {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-    }
-    this.debounceTimer = setTimeout(func, 50);
-  }
-
   /** A dragged light glare (the spatial edit kind `dummy`) takes its sprites along until the model is loaded again */
   onHandlesPreview(preview: HandlesPreview) {
     if (preview.kind === 'dummy') {
@@ -765,7 +768,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
   }
 
   ngOnDestroy(): void {
-    this.meshController?.dispose();
+    this.shown.dispose();
     this.disposeSpecularTextures();
     this.disposeGlareTextures();
     this.preview.destroy();

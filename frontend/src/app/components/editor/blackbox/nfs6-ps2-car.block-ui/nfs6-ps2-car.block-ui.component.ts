@@ -17,6 +17,7 @@ import {
 } from '../../common/model-editor/model-editor.component';
 import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ShownModelController } from '../../common/model-editor/shown-model-controller';
 import {
   Nfs6Ps2CarInfo,
   Nfs6Ps2CarMeshController,
@@ -54,7 +55,12 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChange
   // the viewer's sky now (the editor's day / night toggle): its sun lights the model with the scene's lighting
   private sky: ProceduralSky3dOpts = VIEWER_SKY;
 
-  private meshController: Nfs6Ps2CarMeshController | null = null;
+  private readonly shown = new ShownModelController<Nfs6Ps2CarMeshController>();
+
+  // the controller of the model shown
+  private get meshController(): Nfs6Ps2CarMeshController | null {
+    return this.shown.value;
+  }
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes.hasOwnProperty('resourceId')) {
@@ -70,8 +76,7 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChange
   }
 
   async onObjectLoaded(obj: Object3D) {
-    this.meshController?.dispose();
-    this.meshController = null;
+    const load = this.shown.start();
     this.customControls = [];
     const carPath = this.exported('/car.json');
     if (!carPath) {
@@ -92,8 +97,13 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChange
       const skins: Nfs6Ps2CarSkin[] = (await loadJson(this.exported('/skins.json'))) || [];
       const baseUrl = carPath.substring(0, carPath.lastIndexOf('/') + 1);
       // OBJLoader reads the vertex colours as sRGB
-      const meshController = new Nfs6Ps2CarMeshController(obj, info, skins, baseUrl, { srgbVertexColors: true });
-      this.meshController = meshController;
+      const meshController = this.shown.make(
+        load,
+        () => new Nfs6Ps2CarMeshController(obj, info, skins, baseUrl, { srgbVertexColors: true }),
+      );
+      if (!meshController) {
+        return;
+      }
       const controls: EditorControlGroup['controls'] = [];
       if (meshController.skin && skins.length > 1) {
         const label = (skin: Nfs6Ps2CarSkin) => `${skin.label} (${skin.name})`;
@@ -191,6 +201,6 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChange
 
   ngOnDestroy(): void {
     this.preview.destroy();
-    this.meshController?.dispose();
+    this.shown.dispose();
   }
 }
