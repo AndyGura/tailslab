@@ -2652,6 +2652,11 @@ class NfsuTrackBundle(BlackBoxWorldSpatialEditable, NfsuChunkBundle):
 
         return nfsu_route_values(read_data, points, closed, start, race_height(read_data))
 
+    def race_route_reversed_values(self, read_data, points, closed):
+        from resources.blackbox.maps.nfsu_race import reversed_zone_values
+
+        return {**super().race_route_reversed_values(read_data, points, closed), **reversed_zone_values(read_data)}
+
     def race_route_heights(self, read_data, points):
         from resources.blackbox.maps.nfsu_race import route_heights
 

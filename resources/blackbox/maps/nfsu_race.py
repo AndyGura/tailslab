@@ -477,6 +477,24 @@ def _zone_values(read_data: dict, paths_top: int, spline: RouteSpline) -> Dict[s
     return values
 
 
+def reversed_zone_values(read_data: dict) -> Dict[str, Any]:
+    """The zones of a race driven the other way: those of the backward race the forward race's and the other way
+    round (`race_direction` 1 / 0 swapped; a zone's direction is its race's cars' heading, kind 3 where a car is put
+    back on the road, so it stays as it is), the zones of both kept"""
+    top = top_chunk(read_data, TRACK_PATHS_CHUNK)
+    if top is None:
+        return {}
+    paths = read_data['chunks'][top]['data']
+    index = sub_chunk(paths, TRACK_PATH_ZONES_CHUNK)
+    if index is None or 'zones' not in paths['sub_chunks'][index]['data']:
+        return {}
+    return {
+        f'chunks/{top}/data/sub_chunks/{index}/data/zones/{k}/race_direction': 1 - zone['race_direction']
+        for k, zone in enumerate(paths['sub_chunks'][index]['data']['zones'])
+        if zone['race_direction'] in (0, 1)
+    }
+
+
 # the values of a route
 
 

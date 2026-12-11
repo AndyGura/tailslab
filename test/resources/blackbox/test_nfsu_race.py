@@ -254,6 +254,23 @@ class TestNfsuRace(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.action('delete', ids=[str(i) for i in range(9)])
 
+    def zones(self):
+        paths = self.chunk(nfsu_race.TRACK_PATHS_CHUNK)
+        return paths['sub_chunks'][nfsu_race.sub_chunk(paths, nfsu_race.TRACK_PATH_ZONES_CHUNK)]['data']['zones']
+
+    def test_reverse_should_give_the_backward_races_zones_to_the_forward_race(self):
+        # a zone's direction is the heading of its race direction's cars (kind 3: a car put back on the road), so the
+        # zones made for the backward race are the reversed route's forward ones, their headings as they are
+        before = [(z['race_direction'], z['direction']['x'], z['direction']['y']) for z in self.zones()]
+        self.assertEqual({d for d, _, _ in before}, {-1, 0, 1})
+        self.action('reverse')
+        after = [(z['race_direction'], z['direction']['x'], z['direction']['y']) for z in self.zones()]
+        self.assertEqual(after, [({0: 1, 1: 0}.get(d, d), x, y) for d, x, y in before])
+        self.action('reverse')
+        self.assertEqual(
+            [(z['race_direction'], z['direction']['x'], z['direction']['y']) for z in self.zones()], before
+        )
+
     def test_route_file_should_tell_the_points_off_the_ground(self):
         points, _ = self.route()
         route = nfsu_race.nfsu_route_json(self.data)

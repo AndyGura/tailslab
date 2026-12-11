@@ -364,7 +364,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   kind, `see_through`, handles lifted 0.5 m; `RouteSpatialEditable` of library/spatial_edit.py under
   `BlackBoxWorldSpatialEditable`, its `race_route*` hooks NFSU's on `NfsuTrackBundle`, a point's chunk the section whose
   boundary holds it): points moved, added (`spatial_action` 'insert' after a point), deleted, the route made a loop or
-  not, reversed (a loop keeps its first point), its start line put at a point ('start'). Each edit is one change of the
+  not, reversed (a loop keeps its first point; the zones of the backward race made the forward race's and the other
+  way round, `reversed_zone_values`: a zone's direction is its race's cars' heading), its start line put at a point
+  ('start'). Each edit is one change of the
   bundle making the race again (`nfsu_route_values`): the path record and points (a loop's closing point a copy of its
   first one), the zones' and the roads' route distances, the markers (`route_markers`: the files' grid of 2 rows of 4
   cars 3.5 m apart 2.75 m behind the line, rows 5.6 m apart, the backward start 13.5 m on (a sprint's at its finish),
