@@ -320,23 +320,29 @@ class RouteLines:
         return RouteLines(spline, start, finish, finish)
 
 
-def route_markers(spline: RouteSpline, lines: RouteLines, height=None) -> List[dict]:
+def route_markers(spline: RouteSpline, lines: RouteLines, heights=None) -> List[dict]:
     """The start grids and timing lines of a route (position markers 0x34146), as the game's races place them: the
     forward start line with its grid behind it (2 rows of 4 cars), the backward start line with its grid behind it in
     its direction (a sprint's at its forward finish line), a sprint's finish lines (the backward one at the forward
     start line; index 1, as the files have them), the splits at a third and two thirds between start and finish. A
-    line's heading is its cars' - 90 degrees, a split's height 0 (as stored). `height(x, y)`: the ground under a
-    point (None: 0)"""
+    line's heading is its cars' - 90 degrees, a split's height 0 (as stored). `heights(points)`: the ground under the
+    points [x, y] (None: 0), asked once for all the markers on the ground"""
     if spline.spline_length <= 0:
         return []
-    z_of = height or (lambda x, y: 0.0)
     markers = []
+    # the markers on the ground and their places
+    grounded: List[Tuple[int, List[float]]] = []
+
+    def add(name_hash: int, index: int, x: float, y: float, heading: int, ground: bool = True):
+        if ground:
+            grounded.append((len(markers), [x, y]))
+        markers.append(_marker(name_hash, index, x, y, 0.0, heading))
 
     def line(name_hash: int, index: int, distance: float, backward: bool, ground: bool = True):
         x, y, angle = spline.at(distance)
         if backward:
             angle += math.pi
-        markers.append(_marker(name_hash, index, x, y, z_of(x, y) if ground else 0.0, _heading(angle - math.pi / 2)))
+        add(name_hash, index, x, y, _heading(angle - math.pi / 2), ground)
 
     def grid(name_hash: int, line_distance: float, backward: bool):
         for i in range(GRID_PLACES):
@@ -347,7 +353,7 @@ def route_markers(spline: RouteSpline, lines: RouteLines, height=None) -> List[d
             side = GRID_SIDE_OFFSETS[i % len(GRID_SIDE_OFFSETS)]
             # to the left of the cars' heading
             x, y = x - math.sin(angle) * side, y + math.cos(angle) * side
-            markers.append(_marker(name_hash, i, x, y, z_of(x, y), _heading(angle)))
+            add(name_hash, i, x, y, _heading(angle))
 
     grid(FORWARD_STARTING_POSITION, lines.start, False)
     line(FORWARD_START_LINE, 0, lines.start, False)
@@ -361,6 +367,9 @@ def route_markers(spline: RouteSpline, lines: RouteLines, height=None) -> List[d
     span = spline.spline_length if lines.finish is None else lines.finish - lines.start
     line(SPLIT_TIME_BOUNDARY_1, 0, lines.start + span / 3, False, ground=False)
     line(SPLIT_TIME_BOUNDARY_2, 0, lines.start + span * 2 / 3, False, ground=False)
+    if heights is not None and grounded:
+        for (i, _), z in zip(grounded, heights([place for _, place in grounded])):
+            markers[i]['position']['z'] = float32(z)
     return markers
 
 
@@ -499,14 +508,14 @@ def reversed_zone_values(read_data: dict) -> Dict[str, Any]:
 
 
 def nfsu_route_values(
-    read_data: dict, points: List[List[float]], closed: bool, start: Optional[float] = None, height=None
+    read_data: dict, points: List[List[float]], closed: bool, start: Optional[float] = None, heights=None
 ) -> Dict[str, Any]:
     """The values of the bundle for a race route (`points` [x, y], at least 2; `closed`: a loop; `start`: the route
     distance of the start line, None: where it is, `RouteLines.of`): the track path record and points (a loop's
     closing point a copy of its first one), the route distances of the roads' nodes and the zones, the position
     markers of the route (`route_markers`; markers of other names kept), the race's drivable sections with those of the
     route added. Keyed by their paths in the bundle's data (whole lists: a route of another length is one value).
-    `height(x, y)`: the ground under a marker"""
+    `heights(points)`: the ground under the markers' places [x, y]"""
     if len(points) < 2:
         raise ValueError('A race route needs 2 points at least')
     if len(points) > MAX_ROUTE_POINTS:
@@ -546,7 +555,7 @@ def nfsu_route_values(
         markers = read_data['chunks'][markers_top]['data']['markers']
         kept = [m for m in markers if m['name_hash'] not in ROUTE_MARKER_NAMES]
         lines = RouteLines.of(spline, markers, start)
-        values[f'chunks/{markers_top}/data/markers'] = route_markers(spline, lines, height) + kept
+        values[f'chunks/{markers_top}/data/markers'] = route_markers(spline, lines, heights) + kept
     values.update(_drivable_section_values(read_data, spline))
     return values
 
@@ -690,9 +699,9 @@ def route_heights(read_data: dict, points: List[List[float]]) -> List[float]:
     return res
 
 
-def race_height(read_data: dict):
-    """`height(x, y)` of the race's world (`route_heights`), for the markers"""
-    return lambda x, y: route_heights(read_data, [[x, y]])[0]
+def race_heights(read_data: dict):
+    """`heights(points)` of the race's world (`route_heights`), for the markers"""
+    return lambda points: route_heights(read_data, points)
 
 
 # saving as another race

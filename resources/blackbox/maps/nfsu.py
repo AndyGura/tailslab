@@ -2649,9 +2649,9 @@ class NfsuTrackBundle(BlackBoxWorldSpatialEditable, NfsuChunkBundle):
         return nfsu_route(read_data) if self.world_game == 'nfsu' and has_route(read_data) else None
 
     def race_route_values(self, read_data, points, closed, start=None):
-        from resources.blackbox.maps.nfsu_race import nfsu_route_values, race_height
+        from resources.blackbox.maps.nfsu_race import nfsu_route_values, race_heights
 
-        return nfsu_route_values(read_data, points, closed, start, race_height(read_data))
+        return nfsu_route_values(read_data, points, closed, start, race_heights(read_data))
 
     def race_route_reversed_values(self, read_data, points, closed):
         from resources.blackbox.maps.nfsu_race import reversed_zone_values
