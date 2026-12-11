@@ -209,8 +209,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   mask's green, one vinyl layer (`vinyl_layers` 1), no door lines, the 4 NFSU swatches the body paint's; paints of PAINT
   (GLOSS, METAL, PEARL; cops COP -> DRIVERHEAD, traffic TRAFFIC), RIM_PAINT, VINYL_PAINT, vinyl groups
   `NFSMW_VINYL_GROUPS`, defaults `NFSMW_DEFAULT_VINYL_COLORS` (the third empty); cops and traffic cars (`skinned` 0) their
-  own `<CAR>_SKIN1`. Run-time slots (`nfsmw_runtime_textures`): the skin, WINDOW_FRONT, the lights always the KIT00 ones
-  (`<CAR>_KIT00_HEADLIGHT_ON`, brake lights `_OFF` / `_ON` while braking: `NFSMW_BRAKE_LIGHT_TEXTURES`), traffic tyres.
+  own `<CAR>_SKIN1`. Run-time slots (`nfsmw_runtime_textures`): the skin, the lights always the KIT00 ones
+  (`<CAR>_KIT00_HEADLIGHT_ON`, brake lights `_OFF` / `_ON` while braking: `NFSMW_BRAKE_LIGHT_TEXTURES`), traffic tyres;
+  the window slots `WINDOW_<side>` show WINDOW_FRONT (`NFSMW_WINDOW_SLOTS`, aliased under their own names as NFSU's).
 - Lights and effect: flares (`nfsu_car_flares`) NFSU2's head / brake layers without a bulb colour, tail lights 0.5,
   reverse lights (LEFT_ / RIGHT_REVERSE), cop lights COPLIGHTRED / BLUE / WHITE / BRIGHTRED / BRIGHTBLUE / ORANGE flashing
   as the exe (`nfsmwSirenIntensities`, headlights wig-wag), not weighted by facing (`facing` false). Light material
@@ -819,7 +820,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   0x103e68) with the textures. The viewer (`nfsuEffectInShader`, `Nfs6Ps2Passes` of `BlackBoxWorldMapEntity`): the
   roads' main pass alpha from the world eye's reflection towards the sun, SPECULARFALLOFF x the vertex colour added by
   it (GIF tag 0x320: ALPHA 0x58, Cs x Ad + Cd); the objects' environment pass the cube of the surroundings rendered at
-  the camera (one face a frame, 128 px: the world's objects and sky over the scene's background) at the reflection,
+  the camera (one face a frame, 128 px: the world's objects and sky over the scene's background; rendered only while an
+  object drawn that frame has a mesh of the pass, `ps2EnvironmentDrawn`) at the reflection,
   added by q1.w + q2.w x the reflection's z towards the camera (ALPHA_2 0x48); "Scene" > "Road specular" and
   "Environment map". SKIPPED: the sphere map's resampling and CT16 colours, the views' own culling (the objects drawn
   for the main view are drawn into the cube), the camera instead of the player's car, the 2 instanced meshes with the

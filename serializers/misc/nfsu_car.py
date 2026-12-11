@@ -1446,8 +1446,9 @@ def nfsu2_runtime_slot_names(car: str) -> List[str]:
 
 
 # NFSMW's run-time texture slots of a car's meshes (speed.exe 0x751860, 0x737e30): the skin `<CAR>_SKIN1` (`_SKIN1B`
-# shows nothing), the windows WINDOW_FRONT, the lights the KIT00 ones whatever the kit (headlights on, brake lights off;
-# `_ON` while braking: `NFSMW_BRAKE_LIGHT_TEXTURES`), the traffic cars' tyres TRAFFIC_TIRE
+# shows nothing), the window slots `NFSMW_WINDOW_SLOTS` WINDOW_FRONT, the lights the KIT00 ones whatever the kit
+# (headlights on, brake lights off; `_ON` while braking: `NFSMW_BRAKE_LIGHT_TEXTURES`), the traffic cars' tyres
+# TRAFFIC_TIRE
 NFSMW_SKIN_SLOTS = ['GLOBAL_SKIN1', 'CARSKIN_CARBONFIBRE', 'CARSKIN_GLOBALCARBONFIBRE', 'SPOILER_SKIN1', 'ROOF_SKIN']
 NFSMW_LIGHT_TEXTURES = {
     **{f'HEADLIGHT_{side}': '{car}_KIT00_HEADLIGHT_ON' for side in ('LEFT', 'RIGHT')},
@@ -1459,21 +1460,21 @@ NFSMW_BRAKE_LIGHT_TEXTURES = [
     ('{car}_KIT00_BRAKELIGHT_OFF', '{car}_KIT00_BRAKELIGHT_ON'),
     ('{car}_KIT00_BRAKELIGHT_GLASS_OFF', '{car}_KIT00_BRAKELIGHT_GLASS_ON'),
 ]
-NFSMW_WINDOW_SLOTS = [
-    f'WINDOW_{side}' for side in ('FRONT', 'REAR', 'LEFT_FRONT', 'LEFT_REAR', 'RIGHT_FRONT', 'RIGHT_REAR')
-]
+NFSMW_WINDOW_SLOTS = {
+    f'WINDOW_{side}': 'WINDOW_FRONT'
+    for side in ('FRONT', 'REAR', 'LEFT_FRONT', 'LEFT_REAR', 'RIGHT_FRONT', 'RIGHT_REAR')
+}
 
 
 def nfsmw_runtime_textures(car: str) -> Dict[int, int]:
-    """NFSMW's run-time texture slots of a car (`NFSMW_SKIN_SLOTS`, `NFSMW_LIGHT_TEXTURES`, `NFSMW_WINDOW_SLOTS`, the
-    tyres): slot hash -> the texture shown, by name hash"""
+    """NFSMW's run-time texture slots of a car (`NFSMW_SKIN_SLOTS`, `NFSMW_LIGHT_TEXTURES`, the tyres; the windows'
+    `NFSMW_WINDOW_SLOTS` are aliased by `NfsuCarRendering`): slot hash -> the texture shown, by name hash"""
     from serializers.geometries import bin_hash
 
     skin = bin_hash(f'{car}_SKIN1')
     return {
         **{bin_hash(x): skin for x in NFSMW_SKIN_SLOTS},
         **{bin_hash(slot): bin_hash(texture.format(car=car)) for slot, texture in NFSMW_LIGHT_TEXTURES.items()},
-        **{bin_hash(x): bin_hash('WINDOW_FRONT') for x in NFSMW_WINDOW_SLOTS if x != 'WINDOW_FRONT'},
         bin_hash(f'{car}_TIRE'): bin_hash('TRAFFIC_TIRE'),
     }
 
@@ -1829,8 +1830,8 @@ def nfsu_texture_full_names(textures: dict, endings: List[str]) -> Dict[int, str
 class NfsuCarRendering:
     """What the exports of a car's meshes (`nfsu_car_export`, the shared parts' `nfsu2_shared_part_export`) draw in
     place of the run-time textures: the light slots shown with their default textures (`nfsu_light_slots`), the window
-    slots (`NFSU_WINDOW_SLOTS`), the car skin `<CAR>_SKIN1` / `GLOBAL_SKIN1` composited for the default paint without
-    vinyls (`nfsu_car_skin_image`; none for a traffic car having its own `<CAR>_SKIN1`)"""
+    slots (`NFSU_WINDOW_SLOTS`, `NFSMW_WINDOW_SLOTS`), the car skin `<CAR>_SKIN1` / `GLOBAL_SKIN1` composited for the
+    default paint without vinyls (`nfsu_car_skin_image`; none for a traffic car having its own `<CAR>_SKIN1`)"""
 
     def __init__(
         self,
@@ -1849,11 +1850,11 @@ class NfsuCarRendering:
         # NFSU2: the light slots' textures by mesh (`nfsu2_light_textures` of the car's slots)
         self.nfsu2_lights = nfsu2_light_textures(car, slots or []) if self.game == 'nfsu2' else {}
         self.light_slots = nfsu_light_slots(mesh_names) if self.game == 'nfsu' else {}
-        # the window slots drawn with their window's texture under their own names (`<mesh>__WINDOW_FRONT...`: the
-        # viewer shows their damage textures by slot, `nfsu_damage_zones`)
+        # the window slots drawn with their window's texture under their own names (`<mesh>__WINDOW_REAR...`: the
+        # viewer shows their damage textures by slot, `nfsu_damage_zones`, `nfsmw_damage_zones`)
         self.windows = {}
         self.window_names = {}
-        for slot, window in NFSU_WINDOW_SLOTS.items():
+        for slot, window in (NFSMW_WINDOW_SLOTS if self.game == 'nfsmw' else NFSU_WINDOW_SLOTS).items():
             if bin_hash(window) in textures and bin_hash(slot) not in textures:
                 textures[bin_hash(slot)] = textures[bin_hash(window)]
                 self.window_names[bin_hash(slot)] = slot

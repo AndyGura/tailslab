@@ -347,6 +347,30 @@ class TestNfsu2CarData(unittest.TestCase):
         self.assertEqual(names, {bin_hash(texture): texture})
 
 
+def _nfsmw_globalb(car: str, light_materials: List[str]) -> bytes:
+    """An NFSMW GLOBALB: the light materials `light_materials` (NFSU's and two more values, 168 bytes) and a part
+    database of one part of `car` (model entries of 5 levels of detail)"""
+    names, (stock, kit, body) = _names4('STOCK', '_KIT00', '_BODY')
+    models = [struct.pack('<BBH5I', 1, 0, kit, body, body, body, body, 0xFFFFFFFF)]
+    parts = struct.pack('<IBBBBHHH', 1, 23, 0, 1, 0, stock, 0xFFFF, 0) + b'\0\0'
+    header = struct.pack('<15I', 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1)
+    database = _chunk(
+        0x80034602,
+        _chunk(0x34603, header)
+        + _chunk(0x34606, names)
+        + _chunk(0x3460C, b'')
+        + _chunk(0x34605, b'')
+        + _chunk(0x3460A, b''.join(models))
+        + _chunk(0x3460B, struct.pack('<I', bin_hash(car)))
+        + _chunk(0x34604, parts),
+    )
+    materials = b''.join(
+        _light_material(x, CHROME)[:4] + struct.pack('<I', 168) + _light_material(x, CHROME)[8:] + b'\0' * 8
+        for x in light_materials
+    )
+    return materials + database
+
+
 class TestNfsmwCarData(unittest.TestCase):
     def test_parts_should_have_five_levels_of_detail(self):
         # NFSMW's model entries (24 bytes): one mesh of levels of detail A..E, templated as NFSU2's
@@ -507,25 +531,6 @@ class TestNfsmwCarData(unittest.TestCase):
         from serializers import NfsuBinGeometrySerializer
         from serializers.misc.nfsu_car import nfsmw_light_material_params, nfsu2_shared_part_export
 
-        names, (stock, kit, body) = _names4('STOCK', '_KIT00', '_BODY')
-        models = [struct.pack('<BBH5I', 1, 0, kit, body, body, body, body, 0xFFFFFFFF)]
-        parts = struct.pack('<IBBBBHHH', 1, 23, 0, 1, 0, stock, 0xFFFF, 0) + b'\0\0'
-        header = struct.pack('<15I', 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1)
-        database = _chunk(
-            0x80034602,
-            _chunk(0x34603, header)
-            + _chunk(0x34606, names)
-            + _chunk(0x3460C, b'')
-            + _chunk(0x34605, b'')
-            + _chunk(0x3460A, b''.join(models))
-            + _chunk(0x3460B, struct.pack('<I', bin_hash('CARRERAGT')))
-            + _chunk(0x34604, parts),
-        )
-        # NFSMW's light materials: NFSU's and two more values (168 bytes)
-        bundle = b''.join(
-            _light_material(x, CHROME)[:4] + struct.pack('<I', 168) + _light_material(x, CHROME)[8:] + b'\0' * 8
-            for x in ('LICENSEPLATE', 'DEFAULT')
-        )
         serializer = NfsuBinGeometrySerializer()
         serializer.patch_settings(
             {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
@@ -534,11 +539,12 @@ class TestNfsmwCarData(unittest.TestCase):
             globalb = os.path.join(folder, 'GLOBAL', 'GLOBALB.BUN')
             os.makedirs(os.path.dirname(globalb))
             with open(globalb, 'wb') as f:
-                f.write(bundle + database)
+                f.write(_nfsmw_globalb('CARRERAGT', ['LICENSEPLATE', 'DEFAULT']))
             os.makedirs(os.path.join(folder, 'CARS', 'PLATES'))
-            with open('test/samples/NFSMW_PLATES_GEOMETRY.BIN', 'rb') as f, open(
-                os.path.join(folder, 'CARS', 'PLATES', 'GEOMETRY.BIN'), 'wb'
-            ) as out:
+            with (
+                open('test/samples/NFSMW_PLATES_GEOMETRY.BIN', 'rb') as f,
+                open(os.path.join(folder, 'CARS', 'PLATES', 'GEOMETRY.BIN'), 'wb') as out,
+            ):
                 out.write(f.read())
             car_data = NfsuCarData(require_file(globalb, lazy=False)[2])
             out = os.path.join(folder, 'out')
@@ -560,6 +566,25 @@ class TestNfsmwCarData(unittest.TestCase):
         self.assertEqual(
             part['light_materials']['LICENSEPLATE'], json.loads(json.dumps(nfsmw_light_material_params(material)))
         )
+
+    def test_window_slots_should_keep_their_names_to_crack_by_their_zones(self):
+        # speed.exe draws every window slot WINDOW_<side> with WINDOW_FRONT: the exported objects keep the slot's name
+        # (`<mesh>__WINDOW_REAR`), so each takes the damage textures of its zone (`nfsmw_damage_zones`)
+        from serializers.misc.nfsu_car import NFSMW_WINDOW_SLOTS, NfsuCarRendering
+
+        front = ({'name_hash': bin_hash('WINDOW_FRONT')}, 0, b'')
+        textures = {bin_hash('WINDOW_FRONT'): front}
+        with tempfile.TemporaryDirectory() as folder:
+            globalb = os.path.join(folder, 'GLOBALB.BUN')
+            with open(globalb, 'wb') as f:
+                f.write(_nfsmw_globalb('BMWM3GTR', ['DEFAULT']))
+            rendering = NfsuCarRendering('BMWM3GTR', [], {'global': globalb}, textures)
+        self.assertEqual(rendering.game, 'nfsmw')
+        for slot in NFSMW_WINDOW_SLOTS:
+            self.assertIs(textures[bin_hash(slot)], front)
+            self.assertEqual(rendering.runtime_texture(bin_hash(slot), None), bin_hash(slot))
+            if slot != 'WINDOW_FRONT':
+                self.assertEqual(rendering.window_names[bin_hash(slot)], slot)
 
 
 class TestNfsuCarSkin(unittest.TestCase):
