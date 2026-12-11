@@ -715,6 +715,13 @@ export interface BlackBoxWorldSky {
   default: string | null;
 }
 
+// NFSU2's scenery groups the viewer offers: the free roam's (`FREE_ROAM*`: shop beams, spotlights, street posts whose
+// flag 0x10 the game clears in free roam, Race_EnableBarriers 0x578060), or none (as stored: hidden)
+const GROUPS_OPTION = 'groups';
+const GROUPS_NONE = 'none';
+// instance flag 0x10: hidden until a scenery group showing it is enabled
+const GROUP_HIDDEN = 0x10;
+
 // the scene option of the sky: a time of day of the game's sky code, the dome as stored, or the viewer's sky alone
 const SKY_OPTION = 'sky';
 const SKY_GAME = 'game';
@@ -726,6 +733,8 @@ const MESH_ATTEMPTS = 2;
 // a chunk's objects as the entity draws them
 interface WorldObject extends BlackBoxWorldLodObject {
   id: string;
+  // the instance's flags as stored (`flags` without 0x10 while a scenery group shown lists it)
+  storedFlags: number;
   // placed in the world (viewer coordinates)
   matrix: Matrix4;
   mirrored: boolean;
@@ -784,6 +793,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private skyTime: string | null = null;
   private skyParts: { material: MeshBasicMaterial; texture: string | null | undefined }[] = [];
   private skyController: NfsuMeshController | null = null;
+  // NFSU2's scenery groups of the layout (name -> instance ids), the one shown and the ids it lists
+  private groups: { [name: string]: string[] } = {};
+  private shownGroup: string = GROUPS_NONE;
+  private groupIds = new Set<string>();
   private readonly sections = new Map<MapGraphNodeType, LoadedSection>();
   private readonly meshes = new Map<string, WorldMeshEntry>();
   private readonly requested = new Set<string>();
@@ -862,15 +875,28 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
 
   // the sky: a time of day of the game's sky code (NFSU2), the game's dome as stored (NFSU), or the viewer's sky alone
   override sceneOptions(): TrackSceneOption[] {
+    const options: TrackSceneOption[] = [];
+    const freeRoam = Object.keys(this.groups).filter(name => name.startsWith('FREE_ROAM'));
+    if (freeRoam.length) {
+      options.push({
+        key: GROUPS_OPTION,
+        title: 'Scenery group',
+        tooltip:
+          "The objects a scenery group of the game shows (flag 0x10 cleared): free roam's FREE_ROAM (shop beams, spotlights; FREE_ROAM_STAGE0 / _STAGE0A at the career's start), or none (hidden as stored)",
+        choices: [...freeRoam.map(name => ({ value: name, label: name })), { value: GROUPS_NONE, label: 'None' }],
+        value: this.shownGroup,
+      });
+    }
     const sky = this.sky;
     if (!sky) {
-      return [];
+      return options;
     }
     const times = Object.keys(sky.times);
     const choices = times.length
       ? times.map(time => ({ value: time, label: `${time.charAt(0).toUpperCase()}${time.slice(1)}` }))
       : [{ value: SKY_GAME, label: "The game's (SKYDOME)" }];
     return [
+      ...options,
       {
         key: SKY_OPTION,
         title: 'Sky',
@@ -887,16 +913,41 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     if (key === SKY_OPTION) {
       this.skyTime = value;
       this.applySkyTime();
+    } else if (key === GROUPS_OPTION) {
+      this.showGroup(value);
     }
   }
 
-  // The game's sky dome of the layout: its mesh shaded as the world's (2 x texel x vertex colour, as IDI_SKYMORPH_FX
+  // the objects of a scenery group shown (their flag 0x10 cleared), those of the group shown before as stored
+  private showGroup(name: string) {
+    this.shownGroup = name;
+    this.groupIds = new Set(this.groups[name] || []);
+    for (const { objects } of this.sections.values()) {
+      for (const o of objects) {
+        o.flags = this.groupIds.has(o.id) ? o.storedFlags & ~GROUP_HIDDEN : o.storedFlags;
+      }
+    }
+    this.dirty = true;
+  }
+
+  // The scenery groups and the game's sky dome of the layout: the dome's mesh shaded as the world's (2 x texel x vertex colour, as IDI_SKYMORPH_FX
   // draws a time's texture alone), drawn first without depth writes, placed at its instance (NFSU) or each frame at
   // the camera (NFSU2)
   private async loadSky() {
     const response = await fetch(`${this.source.baseUrl}world_layout.json`, { cache: 'no-store' });
-    const sky: BlackBoxWorldSky | null = response.ok ? (await response.json()).sky || null : null;
-    if (!sky || !this.world) {
+    const layout = response.ok ? await response.json() : {};
+    const groups: { [name: string]: string[] } = layout.groups || {};
+    if (!this.world) {
+      return;
+    }
+    if (Object.keys(groups).some(name => name.startsWith('FREE_ROAM'))) {
+      this.groups = groups;
+      // the world as free roam shows it
+      this.showGroup(groups['FREE_ROAM'] ? 'FREE_ROAM' : GROUPS_NONE);
+      this.sceneOptionsChanged$.next();
+    }
+    const sky: BlackBoxWorldSky | null = layout.sky || null;
+    if (!sky) {
       return;
     }
     const mesh = (await this.source.loadMeshes([sky.mesh]))[sky.mesh];
@@ -981,6 +1032,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     const slot0 = this.rules.slotMesh(o.meshes, 0);
     return {
       id: o.id,
+      storedFlags: o.flags,
       meshes: o.meshes,
       matrix,
       drawMatrix: matrix,
@@ -993,7 +1045,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         origin.clone().add(new Vector3(o.box[3], o.box[4], o.box[5])),
       ),
       radius: o.radius,
-      flags: o.flags,
+      flags: this.groupIds.has(o.id) ? o.flags & ~GROUP_HIDDEN : o.flags,
       pixels: o.pixels,
       slot0: slot0 ? section.meshes[slot0] || null : null,
     };

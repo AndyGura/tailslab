@@ -464,7 +464,10 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   node is its table centre at the median height of its objects' box centres (a props scenery may place objects
   kilometres away). Objects of meshes in world coordinates have position 0 and a radius reaching the origin.
 - NFSU2 levels of detail (speed2.exe Scenery_CullInstance 0x5d6570, View_GetPixelSize 0x5d64d0, the main view of one
-  screen): hidden with flags 0x2, 0x10 and in free roam (a forward race) 0x8; size = K x (radius + 6) / max(d - R, R)
+  screen): hidden with flags 0x2, 0x10 and in free roam (a forward race) 0x8; flag 0x10 cleared by the scenery groups
+  the game enables (`BlackBoxWorld.scenery_groups`, "world_layout.json" `groups`: free roam's FREE_ROAM, or
+  FREE_ROAM_STAGE0 / _STAGE0A at the career's start: shop beams, spotlights, street posts; a race's BARRIERS_<race>
+  and PLAYER_BARRIERS_<race>, Race_EnableBarriers 0x578060); size = K x (radius + 6) / max(d - R, R)
   from the stored position, none below 17 pixels; slot 0 at world detail 2 when its mesh has fewer than 40 triangles
   or a box volume and size / max(density, 6) >= 4, else slot 1; a slot without a mesh draws nothing; slot 2 the
   reflections'. SKYDOME and SKYDOME_ENVMAP (0xBE43EDBB, 0x72923C81) get no model: the sky code draws SKYDOME in the
@@ -534,7 +537,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `NFSU_WORLD_RULES`, `NFSU2_WORLD_RULES`, `NFSMW_WORLD_RULES`). The sky of the layout (`BlackBoxWorldSky`, `loadSky`):
   the dome's mesh shaded as the world's, drawn first without depth writes, at its instance (NFSU) or each frame at the
   camera (NFSU2); "Scene" > "Sky" (the entity's `sceneOptions`): NFSU2's times Sunrise (the game's first) / Night /
-  Sunset, NFSU's "The game's", or the viewer's sky alone. The morph between times is not drawn. The area panel (`BlackBoxWorldAreaComponent`) shows
+  Sunset, NFSU's "The game's", or the viewer's sky alone. The morph between times is not drawn. "Scene" > "Scenery
+  group" (NFSU2): the objects of FREE_ROAM (shown at first, as free roam), FREE_ROAM_STAGE0 / _STAGE0A, or none
+  (`showGroup`: their flag 0x10 cleared). The area panel (`BlackBoxWorldAreaComponent`) shows
   the section's streaming record, its run time slots apart and read-only (fields described "Run time slot",
   `runTimeFieldNames`: NFSU's state and memory, NFSU2's / NFSMW's wanted, state, frames and memory); the object panel
   (`BlackBoxWorldObjectComponent`) the instance's fields, its rotation and scale matrix as stored (2.13 fixed point,

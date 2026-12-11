@@ -461,6 +461,30 @@ class BlackBoxWorld:
                     return (own or entries)[0], rows, position
         return None
 
+    def scenery_groups(self) -> Dict[str, List[str]]:
+        """NFSU2's scenery groups (chunk 0x34108 of the location bundle, `Nfsu2SceneryGroups`): name -> the ids
+        (`top/instance`) of the instances of its overrides (0x34107, `Nfsu2SceneryOverrides`: scenery number, instance
+        index), whose flag 0x10 the game clears when it enables the group (SceneryGroup_Enable, speed2.exe 0x5710a0;
+        free roam FREE_ROAM, or FREE_ROAM_STAGE0 / _STAGE0A at the career's start, Race_EnableBarriers 0x578060; a race
+        BARRIERS_<race> and PLAYER_BARRIERS_<race>; the smackables of SMOKEABLE, Smackables_CreateForSection
+        0x5b0c30); none in the other games"""
+        _, groups = location_chunk(self.location, 0x00034108)
+        _, overrides = location_chunk(self.location, 0x00034107)
+        if self.game.game != 'nfsu2' or not groups or not overrides:
+            return {}
+        top_of_number: Dict[int, int] = {}
+        for top in sorted(self.number_of_scenery):
+            top_of_number.setdefault(self.number_of_scenery[top], top)
+        records = overrides['overrides']
+        res = {}
+        for group in groups.get('groups', []):
+            ids = []
+            for k in group['overrides']:
+                if k < len(records) and records[k]['section_number'] in top_of_number:
+                    ids.append(f'{top_of_number[records[k]["section_number"]]}/{records[k]["instance_index"]}')
+            res[group['name']] = ids
+        return res
+
     def object_meshes(self, info: Optional[dict], chunk: int) -> List[Optional[WorldMeshEntry]]:
         """The meshes of a definition's slots (None for none)"""
         if info is None:

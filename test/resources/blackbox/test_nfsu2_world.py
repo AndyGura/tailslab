@@ -44,8 +44,9 @@ class TestNfsu2World(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.write_world()
 
-    def write_world(self, extra: bytes = b''):
-        """The stream file (the sample and `extra` chunks of the section after it) and the location bundle"""
+    def write_world(self, extra: bytes = b'', location_extra: bytes = b''):
+        """The stream file (the sample and `extra` chunks of the section after it) and the location bundle (with the
+        `location_extra` chunks at its end)"""
         tracks = os.path.join(self.temp_dir.name, 'TRACKS')
         os.makedirs(tracks, exist_ok=True)
         self.stream_path = os.path.join(tracks, 'STREAML4RA.BUN')
@@ -76,7 +77,7 @@ class TestNfsu2World(unittest.TestCase):
             + _chunk(0x34153, visible_list),
         )
         self.location_path = os.path.join(tracks, 'L4RA.BUN')
-        self.location_bytes = _chunk(0x34110, section) + visible
+        self.location_bytes = _chunk(0x34110, section) + visible + location_extra
         with open(self.location_path, 'wb') as f:
             f.write(self.location_bytes)
         self.location_id, self.block, self.data = require_file(self.location_path)
@@ -170,6 +171,24 @@ class TestNfsu2World(unittest.TestCase):
         # the times' textures are written with the dome's mesh, no other mesh's
         self.assertEqual(len(BlackBoxWorldSerializer._sky_textures(world, [mesh.key])), 6)
         self.assertEqual(BlackBoxWorldSerializer._sky_textures(world, ['0_0']), set())
+
+    def test_scenery_groups_should_list_the_instances_of_their_overrides(self):
+        # an override of instance 3 of the props scenery N13 and one of a scenery the stream file lacks, the group
+        # FREE_ROAM listing both
+        overrides = struct.pack('<HHHBB', N13, 3, 0x10, 1, 0) + struct.pack('<HHHBB', 4242, 0, 0x10, 1, 0)
+        name = b'FREE_ROAM'.ljust(32, b'\0')
+        group = struct.pack('<II', 0, 0) + name + struct.pack('<III', 0x1234, 0, 2) + struct.pack('<HH', 0, 1)
+        clear_file_cache(self.stream_path)
+        clear_file_cache(self.location_path)
+        self.write_world(location_extra=_chunk(0x34107, overrides) + _chunk(0x34108, group))
+        world = self.world()
+        top = next(t for t, n in world.number_of_scenery.items() if n == N13)
+        self.assertEqual(world.scenery_groups(), {'FREE_ROAM': [f'{top}/3']})
+        from serializers.blackbox_world import BlackBoxWorldSerializer
+
+        self.assertEqual(
+            BlackBoxWorldSerializer()._layout_json(world, self.location_id)['groups'], {'FREE_ROAM': [f'{top}/3']}
+        )
 
     def test_terrain_should_be_read_from_the_bytes_as_the_mesh_parser_reads_it(self):
         world = self.world()

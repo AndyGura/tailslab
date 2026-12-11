@@ -447,6 +447,8 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             'chunks': chunks,
             'always': self.always_chunks(world, id),
             'sky': self._sky_json(world),
+            # NFSU2's scenery groups: the instances each shows (`BlackBoxWorld.scenery_groups`)
+            'groups': world.scenery_groups(),
         }
 
     @staticmethod

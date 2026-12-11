@@ -191,6 +191,8 @@ data along. "Game data" lists what stays where it was, for the objects and secti
 - [ ] `nfsu2 world`: `L4RA.BUN`, at night. Levels of detail, the roads of `ROUTESL4RA`.
   - "Scene" > "Sky": the game's sky dome around the camera with the sky code's sunrise (its first), night or sunset
     textures, or the viewer's sky.
+  - "Scene" > "Scenery group": free roam's FREE_ROAM objects (shop beams, spotlights) shown, the career start's, or
+    none.
   - Move a drivable section (Sections mode): its ground topology moves with it (by whole 1/8 m), its smackables and
     emitters move and turn; a turned section keeps its ground where it was, and "Game data" says so.
   - Move an object: "Game data" lists the section's lights, flares and sound triggers and the ground polygons inside
