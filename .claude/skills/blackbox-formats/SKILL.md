@@ -724,7 +724,13 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   checked on all 4324 sceneries). Instances of flag 0x200 (terrain, roads) have the identity rotation and position 0
   (world coordinates) and a large radius. Texture draw order (Solid_DrawGroups 0x10dd58): a texture `drawn_late` is
   drawn after the others, sorted by its box's depth (eNewAlphaSortKey); the others in the render list's order. The
-  conversion's chunks draw slot 0 with the instance rotation; the viewer draws the game's slots and facades (above).
+  viewer sorts the objects of a late part back to front by their boxes' depth (`fill`), not the parts of different
+  meshes among them. The view's cull mask (SetupSceneryCullInfo 0x10f858): 0x10 always (never drawn); 0x1 in the view
+  modes 3 and 4 (eGetCurrentViewMode; 240 instances of the 30 tracks: S10_LIGHTBEAMA_*, SHD_SECTION10_SKID): "Scene" >
+  "View mode" (`NFS6_PS2_WORLD_RULES.viewModes`); 0x102 in the views 4..9 (not the players' main views): 0x2 hidden,
+  0x100 (1324 instances: the SHD_ / MORESHADOW_ shadow meshes) raised 2 m there; the race direction's 0x8 / 0x4. The
+  texture flag `vertex_lit_env` (the VU1's environment reflection) is not drawn. The conversion's chunks draw slot 0
+  with the instance rotation; the viewer draws the game's slots and facades (above).
 - Animated textures (0xB0300100, `TextureAnimPack`, NFSU's layout; LoaderTexturePack 0x100820,
   UpdateTextureAnimations 0x1abd80): GLOBAL/INGAMEB (BULB, TRACK_BARRIER_NEON; SMOKE at 0 fps: never animated) and
   every `TEX<track>LOCATION.BIN` (water, creek beds, tunnel lights, barrier flashes, traffic lights, HELI_ROTOR); the

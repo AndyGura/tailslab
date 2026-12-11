@@ -10,6 +10,7 @@ import {
   nfsu2SlotMesh,
   nfsuObjectSlot,
   NFSMW_WORLD_RULES,
+  NFS6_PS2_WORLD_RULES,
 } from '../../../../../nfs-three-lib/blackbox-world-map-entity';
 import {
   blackBoxAreaShapes,
@@ -480,5 +481,15 @@ describe('NFSMW detail settings', () => {
     const forward = new Vector3(0, 1, 0);
     expect(rules.slot(o, camera, forward, 800, 'forward', { world: 3, shadow: 0 })).toBe(0);
     expect(rules.slot(o, camera, forward, 800, 'forward', { world: 1, shadow: 0 })).toBe(2);
+  });
+});
+
+describe('NFS HP2 PS2 view modes', () => {
+  it('should hide the objects of flag 0x1 in the view modes 3 and 4 only', () => {
+    const rules = NFS6_PS2_WORLD_RULES;
+    expect(rules.shown(0x1, 'forward', { world: 0, shadow: 0, view: 0 })).toBeTrue();
+    expect(rules.shown(0x1, 'forward', { world: 0, shadow: 0, view: 3 })).toBeFalse();
+    expect(rules.shown(0x2 | 0x100, 'forward', { world: 0, shadow: 0, view: 3 })).toBeTrue();
+    expect(rules.shown(0x10, 'forward')).toBeFalse();
   });
 });

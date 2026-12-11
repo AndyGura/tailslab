@@ -169,7 +169,7 @@ cameras, switched by the buttons in the view header or C, the view staying where
 - [ ] `nfs6_ps2 track`: `TRACKB41.LZC`.
   - Levels of detail by size on the screen (Scene can force one), boats and trees facing the camera.
   - Sections switching with the camera's zone ("Every section" loads all).
-  - Blended water, race objects per direction.
+  - Blended water, race objects per direction; "View mode" 3, 4 hides the light beams and skid shadows (flag 0x1).
   - Mode Route: move, double-click insert, delete, loop, Reverse, Start here, Save as track….
 - [ ] `nfsu track`: `TRACKB1210.lzc`, a drag race in the world editor.
 

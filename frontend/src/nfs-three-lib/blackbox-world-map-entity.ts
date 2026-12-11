@@ -434,11 +434,16 @@ const NFS6_PS2_NEVER_DRAWN = 0x10;
 
 /**
  * Whether NFS HP2 PS2's main view draws an object of these flags (ScenerySectionHeader::DrawAScenery 0x14fe18: flags &
- * the view's cull mask): never with 0x10, one of a race direction (0x4 forward, 0x8 backward) in races of that
- * `direction` only (forward without one); 0x1 and 0x2 (not in the view modes 3 and 4, not in views 4..9) are drawn
+ * the view's cull mask of SetupSceneryCullInfo 0x10f858): never with 0x10, one of a race direction (0x4 forward, 0x8
+ * backward) in races of that `direction` only (forward without one), one of 0x1 not in the view modes 3 and 4
+ * (eGetCurrentViewMode: `viewMode`); 0x2 is hidden in the views 4..9 only (not the players' main views 1, 2), which
+ * also raise the objects of 0x100 by 2 m: both drawn as stored here
  */
-export function nfs6Ps2ObjectShown(flags: number, direction: string = 'forward'): boolean {
+export function nfs6Ps2ObjectShown(flags: number, direction: string = 'forward', viewMode: number = 0): boolean {
   if (flags & NFS6_PS2_NEVER_DRAWN) {
+    return false;
+  }
+  if (flags & 0x1 && (viewMode === 3 || viewMode === 4)) {
     return false;
   }
   const own = NFS6_PS2_DIRECTION_FLAGS[direction] ?? 0x4;
@@ -470,6 +475,8 @@ export interface BlackBoxWorldLodObject {
 export interface BlackBoxWorldDetail {
   world: number;
   shadow: number;
+  // NFS HP2 PS2's view mode (`BlackBoxWorldRules.viewModes`)
+  view?: number;
 }
 
 /** How a game draws its world's objects in a player's main view */
@@ -479,6 +486,8 @@ export interface BlackBoxWorldRules {
   lodLevels: number[];
   // the detail settings the viewer offers (NFSMW), none for a game drawing at one
   detail?: { world: number[]; shadow: number[]; worldTooltip: string; shadowTooltip: string };
+  // the view modes whose drawing differs (NFS HP2 PS2), none for a game drawing every view mode alike
+  viewModes?: { choices: number[]; labels: string[]; tooltip: string };
   // whether an object of these flags is drawn at all, in a race of `direction` (the viewer's "Race objects": NFS HP2
   // PS2's objects of one direction), at the `detail` settings
   shown(flags: number, direction?: string, detail?: BlackBoxWorldDetail): boolean;
@@ -537,9 +546,15 @@ export const NFSMW_WORLD_RULES: BlackBoxWorldRules = {
 export const NFS6_PS2_WORLD_RULES: BlackBoxWorldRules = {
   game: 'nfs6_ps2',
   lodLevels: [-1, 0, 1, 2],
-  shown: nfs6Ps2ObjectShown,
-  slot: (o, camera, forward, focal, direction) =>
-    nfs6Ps2ObjectShown(o.flags, direction)
+  viewModes: {
+    choices: [0, 3],
+    labels: ['0..2', '3, 4'],
+    tooltip:
+      "The game's view mode (eGetCurrentViewMode, SetupSceneryCullInfo SLUS_203.62 0x10f858): in the view modes 3 and 4 the objects of flag 0x1 are hidden",
+  },
+  shown: (flags, direction, detail) => nfs6Ps2ObjectShown(flags, direction, detail?.view),
+  slot: (o, camera, forward, focal, direction, detail) =>
+    nfs6Ps2ObjectShown(o.flags, direction, detail?.view)
       ? minPixelSizeSlot(o.radius, o.center, camera, forward, focal, o.meshes, o.pixels || [])
       : null,
   slotMesh: nfsu2SlotMesh,
@@ -753,6 +768,8 @@ const GROUPS_OPTION = 'groups';
 // NFSMW's world detail and shadow detail (g_WorldLodLevel, g_ShadowDetail)
 const WORLD_DETAIL_OPTION = 'world_detail';
 const SHADOW_DETAIL_OPTION = 'shadow_detail';
+// NFS HP2 PS2's view mode
+const VIEW_MODE_OPTION = 'view_mode';
 const GROUPS_NONE = 'none';
 // instance flag 0x10: hidden until a scenery group showing it is enabled
 const GROUP_HIDDEN = 0x10;
@@ -867,6 +884,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   // NFSMW's light flares of the drawn meshes' markers: the layers of each marker type, those of this frame
   private markerFlareLayers: { [type: string]: NfsuCarFlareLayer[] } = {};
   private markerFlares: WorldFlare[] = [];
+  // the camera of the objects drawn last: the depth the parts drawn late are sorted by
+  private readonly viewPosition = new Vector3();
+  private readonly viewForward = new Vector3();
+  private readonly sortCentre = new Vector3();
   private groupIds = new Set<string>();
   private readonly sections = new Map<MapGraphNodeType, LoadedSection>();
   private readonly meshes = new Map<string, WorldMeshEntry>();
@@ -961,6 +982,16 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         value: this.shownGroup,
       });
     }
+    const views = this.rules.viewModes;
+    if (views) {
+      options.push({
+        key: VIEW_MODE_OPTION,
+        title: 'View mode',
+        tooltip: views.tooltip,
+        choices: views.choices.map((mode, k) => ({ value: `${mode}`, label: views.labels[k] })),
+        value: `${this.detail.view ?? views.choices[0]}`,
+      });
+    }
     const detail = this.rules.detail;
     if (detail) {
       options.push(
@@ -1010,6 +1041,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       this.applySkyTime();
     } else if (key === GROUPS_OPTION) {
       this.showGroup(value);
+    } else if (key === VIEW_MODE_OPTION) {
+      this.detail = { ...this.detail, view: +value };
+      this.dirty = true;
     } else if (key === WORLD_DETAIL_OPTION || key === SHADOW_DETAIL_OPTION) {
       this.detail = {
         ...this.detail,
@@ -1189,6 +1223,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     const direction = this.raceDirection$.value;
     const drawn = new Map<string, [WorldObject[], WorldObject[]]>();
     this.markerFlares = [];
+    this.viewPosition.copy(position);
+    this.viewForward.copy(forward);
     for (const { objects } of this.sections.values()) {
       for (const o of objects) {
         let slot: number | null;
@@ -1362,6 +1398,13 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
             : side === 0 && part.mirroredMaterial === part.material
               ? [...lists[0], ...lists[1]]
               : lists[side];
+        if (part.source.renderOrder > 0 && objects.length > 1) {
+          // NFS HP2 PS2's textures drawn late (Solid_DrawGroups 0x10dd58: an alpha sort key of the box's Z depth),
+          // the objects of the part back to front; the parts of other meshes are not sorted among them
+          const depth = (o: WorldObject) =>
+            o.box.getCenter(this.sortCentre).sub(this.viewPosition).dot(this.viewForward);
+          objects.sort((a, b) => depth(b) - depth(a));
+        }
         let batch = part.batches[side];
         if (!objects.length) {
           if (batch) {
