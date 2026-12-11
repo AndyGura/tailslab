@@ -379,6 +379,15 @@ class TestNfs6RouteEdits(unittest.TestCase):
         road = self.data['road_paths']['paths'][-1]
         self.assertEqual(road['points'][0]['position'], {'x': 0.0, 'y': HEIGHT, 'z': 0.0})
 
+    def test_open_route_should_keep_its_points_past_a_road_after_its_finish(self):
+        # a road leaving at (0, 100), 50 m before the end of the opened loop: past its finish (80 m before the end)
+        self.data['road_paths']['paths'].append(_path('AI_center3', [_point(0, 100), _point(-100, 100)], 2))
+        route = self._race().route()
+        apply_spatial_action(self.id, self.block, self.data, 'route_point', 'close', {'closed': False})
+        back = self._race().route()
+        self.assertEqual((back.closed, back.xy), (False, route.xy))
+        self.assertEqual(back.junctions[30], [(len(back.paths) + 1, 0)])
+
     def test_deleted_points_should_keep_two(self):
         with self.assertRaises(ValueError):
             apply_spatial_action(

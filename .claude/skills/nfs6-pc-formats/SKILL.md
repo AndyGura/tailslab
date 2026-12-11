@@ -107,7 +107,8 @@ vertex colours), `eac-images-and-audio`.
   `spatial_edit_resource` records): the track viewer shows every compartment of the location, one chunk each
   (`shown_compartments`: the level's own, then those overlapping them by less than 80 %, number order), the
   `route_point` edits of NFSU's editor. `Nfs6Race.route_values`: the route written as type 1 paths first in the file,
-  split at the other paths' ends at its points (those ends move with their points) and at a loop's first point;
+  split at the other paths' ends at its points (those ends move with their points; a point to point race's from its
+  finish on not: the walk back from the finish takes the last path whole) and at a loop's first point;
   `level.dat`'s line and grid (and their tree 99 copies) kept while the route within 25 m of them is unchanged, else
   made again (a circuit's grid 8.5 + 16.7 i m behind the line, 3.3 m to the sides by turns; a point to point race's
   finish kept or 80 m before the end, its grid front at the start point, kept, or 125 m), `drvpath.ini` kept while its

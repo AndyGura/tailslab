@@ -27,8 +27,9 @@ levels of the game: nfs-web decomp/nfs6/port-work/track-editor/.
   compartments their routes pass in order (where compartments overlap, the race's variant of the place).
 
 What a route edit writes: the race route as the main road paths (type 1, first in the file: on a tie they win), split
-where another path joins it (its end following the route point it is at) and, on a circuit, at the route's first
-point; the line and the grid, both in their copies, kept while the route around them is unchanged, else made again
+where another path joins it (its end following the route point it is at; a point to point race's not from its
+finish on: the walk back from the finish takes its last path whole) and, on a circuit, at the route's first point;
+the line and the grid, both in their copies, kept while the route around them is unchanged, else made again
 (a circuit's line at the start distance or where it was, its grid behind it; a point to point race's grid at the start
 distance or where it was, its finish where it was, else 80 m before the end; `race_lines`); the compartment chain
 kept while it streams the route (`chain_follows`), else made from the route (`compartment_chain`) with each node's fog
@@ -610,11 +611,13 @@ def route_paths_value(
     heights: List[float],
     closed: bool,
     turned: bool = False,
+    finish: Optional[float] = None,
 ) -> dict:
     """The road paths with the race route made the points (export x, y; `heights`): the route's paths replaced by
     paths of type 1 written first, split where the other paths' ends are at its points (those ends moved with their
-    points) and, on a loop, at the first point; with `turned` the other paths turned around too; on an open route the
-    other paths ending at its first point turned to start there"""
+    points; an open route not from its `finish` on: the race is over there, the walk back from the finish takes its
+    last path whole) and, on a loop, at the first point; with `turned` the other paths turned around too; on an open
+    route the other paths ending at its first point turned to start there"""
     paths = road_paths['paths']
     matched = _matched_points(old, points)
     attributes = _interpolated(
@@ -629,11 +632,13 @@ def route_paths_value(
     others = [dict(p) for i, p in enumerate(paths) if i not in set(old.paths)]
     other_index = {i: n for n, i in enumerate(i for i in range(len(paths)) if i not in set(old.paths))}
     splits = {0} if closed else set()
+    distances = RouteLine(points, heights, closed).distances if finish is not None else None
     for point, ends in old.junctions.items():
         k = new_index.get(point)
         if k is None:
             continue
-        splits.add(k)
+        if distances is None or distances[k] < finish - LINE_CLAMP:
+            splits.add(k)
         for path_index, end in ends:
             other = others[other_index[path_index]]
             other['points'] = list(other['points'])
@@ -1119,9 +1124,6 @@ class Nfs6Race:
         if len(points) < 2:
             raise ValueError('A race route keeps 2 points at least')
         heights = self.heights(points)
-        values: Dict[Any, Any] = {
-            'road_paths': route_paths_value(self.data['road_paths'], old, points, heights, closed, turned)
-        }
         line = RouteLine(points, heights, closed)
         floors = self.floors()
         level_id, level_data = self.level_data()
@@ -1129,6 +1131,10 @@ class Nfs6Race:
         # and the grid where a new one's go; a circuit turned around keeps its line's place
         kept = old if old.closed == closed and not (turned and not closed) else None
         lines = race_lines(line, points, kept, start, grid_positions(level_data), keep=not turned)
+        finish = None if closed else lines.line
+        values: Dict[Any, Any] = {
+            'road_paths': route_paths_value(self.data['road_paths'], old, points, heights, closed, turned, finish)
+        }
         if level_id and level_data:
             values.update(
                 level_values(
