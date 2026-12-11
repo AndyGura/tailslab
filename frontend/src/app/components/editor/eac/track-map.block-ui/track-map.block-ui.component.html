@@ -168,6 +168,21 @@
             }
           </div>
         }
+        @for (option of sceneOptions; track option.key) {
+          <div class="filter">
+            <div class="filterName" [matTooltip]="option.tooltip || ''">{{ option.title }}</div>
+            @for (choice of option.choices; track choice.value) {
+              <label class="row">
+                <input
+                  type="radio"
+                  [name]="'track_scene_' + option.key"
+                  [checked]="option.value === choice.value"
+                  (change)="setSceneOption(option.key, choice.value)" />
+                <span class="name">{{ choice.label }}</span>
+              </label>
+            }
+          </div>
+        }
         @if (raceObjects.length) {
           <div class="filter">
             <div class="filterName">Race objects</div>

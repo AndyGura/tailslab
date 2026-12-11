@@ -6,6 +6,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   Camera,
+  DoubleSide,
   DynamicDrawUsage,
   FrontSide,
   Frustum,
@@ -35,6 +36,7 @@ import {
   TrackMapEntity,
   TrackMapEntityOptions,
 } from './track-map-entity';
+import { TrackSceneOption } from './track-controller';
 
 /**
  * The Black Box games with an open world of streamed sections, and NFS Hot Pursuit 2 PS2's tracks (a track bundle's
@@ -700,6 +702,24 @@ export function blackBoxZoneGraph(nodes: MapGraphNodeType[], layout: BlackBoxWor
   return root;
 }
 
+// The game's sky dome of the world export's layout ("world_layout.json" `sky`): its mesh, its instance's matrix rows
+// and position (NFSU: drawn there) or none (NFSU2: centred on the camera at scale 1, speed2.exe 0x60f880), the dome's
+// textures the sky code draws as those of a time of day (`replaced` -> `times[time]`, in the same order; NFSU2's
+// sunrise, night, sunset of LOC4DYNTEX.BIN) and the time the game draws first
+export interface BlackBoxWorldSky {
+  mesh: string;
+  matrix: number[] | null;
+  position: [number, number, number] | null;
+  replaced: string[];
+  times: { [time: string]: string[] };
+  default: string | null;
+}
+
+// the scene option of the sky: a time of day of the game's sky code, the dome as stored, or the viewer's sky alone
+const SKY_OPTION = 'sky';
+const SKY_GAME = 'game';
+const SKY_VIEWER = 'viewer';
+
 // how often a mesh is asked for before it is left out
 const MESH_ATTEMPTS = 2;
 
@@ -757,6 +777,13 @@ interface SectionChunk {
 export class BlackBoxWorldMapEntity extends TrackMapEntity {
   readonly source: BlackBoxWorldSource;
   private readonly group = new Group();
+  // the game's sky dome (`BlackBoxWorldSky`): drawn first, behind everything, never picked; its parts' materials and
+  // the textures the mesh names
+  private readonly skyGroup = new Group();
+  private sky: BlackBoxWorldSky | null = null;
+  private skyTime: string | null = null;
+  private skyParts: { material: MeshBasicMaterial; texture: string | null | undefined }[] = [];
+  private skyController: NfsuMeshController | null = null;
   private readonly sections = new Map<MapGraphNodeType, LoadedSection>();
   private readonly meshes = new Map<string, WorldMeshEntry>();
   private readonly requested = new Set<string>();
@@ -797,7 +824,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   override onSpawned(world: ThreeGgWorld) {
     super.onSpawned(world);
     this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.group) }));
+    this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.skyGroup) }));
     this.tick$.pipe(takeUntil(this._onRemoved$)).subscribe(() => this.drawObjects());
+    this.loadSky().catch(err => console.warn('Could not load the sky', err));
     this.track.lod$?.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
     this.raceDirection$.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
   }
@@ -829,6 +858,87 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
 
   override terrainObjects(): Object3D[] {
     return [this.group];
+  }
+
+  // the sky: a time of day of the game's sky code (NFSU2), the game's dome as stored (NFSU), or the viewer's sky alone
+  override sceneOptions(): TrackSceneOption[] {
+    const sky = this.sky;
+    if (!sky) {
+      return [];
+    }
+    const times = Object.keys(sky.times);
+    const choices = times.length
+      ? times.map(time => ({ value: time, label: `${time.charAt(0).toUpperCase()}${time.slice(1)}` }))
+      : [{ value: SKY_GAME, label: "The game's (SKYDOME)" }];
+    return [
+      {
+        key: SKY_OPTION,
+        title: 'Sky',
+        tooltip: times.length
+          ? "The game's sky dome SKYDOME with the textures of a time of day of its sky code (LOC4DYNTEX.BIN: it starts at sunrise and turns through night, sunset, night), or the viewer's sky alone"
+          : "The game's sky dome SKYDOME where its instance stands, or the viewer's sky alone",
+        choices: [...choices, { value: SKY_VIEWER, label: "The viewer's" }],
+        value: this.skyTime || SKY_VIEWER,
+      },
+    ];
+  }
+
+  override setSceneOption(key: string, value: string) {
+    if (key === SKY_OPTION) {
+      this.skyTime = value;
+      this.applySkyTime();
+    }
+  }
+
+  // The game's sky dome of the layout: its mesh shaded as the world's (2 x texel x vertex colour, as IDI_SKYMORPH_FX
+  // draws a time's texture alone), drawn first without depth writes, placed at its instance (NFSU) or each frame at
+  // the camera (NFSU2)
+  private async loadSky() {
+    const response = await fetch(`${this.source.baseUrl}world_layout.json`, { cache: 'no-store' });
+    const sky: BlackBoxWorldSky | null = response.ok ? (await response.json()).sky || null : null;
+    if (!sky || !this.world) {
+      return;
+    }
+    const mesh = (await this.source.loadMeshes([sky.mesh]))[sky.mesh];
+    if (!mesh || !this.world) {
+      return;
+    }
+    const entry = this.readyMesh(mesh);
+    const textures = new Map(mesh.info.parts.map(p => [p.object, p.texture]));
+    this.skyParts = entry.parts.map(part => {
+      const material = part.material as MeshBasicMaterial;
+      material.depthWrite = false;
+      material.side = DoubleSide;
+      part.source.renderOrder = -1000;
+      part.source.frustumCulled = false;
+      this.skyGroup.add(part.source);
+      return { material, texture: textures.get(part.source.name) };
+    });
+    this.skyController = entry.controller;
+    if (sky.matrix && sky.position) {
+      const [a, b, c, d, e, f, g, h, i] = sky.matrix;
+      const [x, y, z] = sky.position;
+      this.skyGroup.matrixAutoUpdate = false;
+      this.skyGroup.matrix.set(a, d, g, x, b, e, h, y, c, f, i, z, 0, 0, 0, 1);
+    }
+    this.sky = sky;
+    this.skyTime ??= sky.default || SKY_GAME;
+    this.applySkyTime();
+    this.sceneOptionsChanged$.next();
+  }
+
+  private applySkyTime() {
+    const sky = this.sky;
+    if (!sky) {
+      return;
+    }
+    this.skyGroup.visible = this.skyTime !== SKY_VIEWER;
+    const names = this.skyTime ? sky.times[this.skyTime] : undefined;
+    for (const { material, texture } of this.skyParts) {
+      const index = texture ? sky.replaced.indexOf(texture) : -1;
+      const name = names && index >= 0 ? names[index] : texture;
+      material.map = name ? this.texture(name, true) : null;
+    }
   }
 
   protected override async buildChunk(node: MapGraphNodeType): Promise<BuiltChunk> {
@@ -896,6 +1006,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       return;
     }
     camera.updateMatrixWorld();
+    if (this.sky && !this.sky.matrix) {
+      // NFSU2's dome centred on the camera
+      this.skyGroup.position.setFromMatrixPosition(camera.matrixWorld);
+    }
     if (!this.dirty && camera.matrixWorld.equals(this.lastView)) {
       return;
     }
@@ -1259,6 +1373,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     for (const entry of this.meshes.values()) {
       this.disposeMesh(entry);
     }
+    this.skyParts.forEach(p => p.material.dispose());
+    this.skyGroup.children.forEach(o => (o as Mesh).geometry?.dispose());
+    this.skyController?.dispose();
     this.textures.forEach(t => t.dispose());
   }
 }

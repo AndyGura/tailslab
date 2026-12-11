@@ -433,7 +433,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (`integer_boxes`: moves round them outward). Levels of detail (0x445ec0, the view mask & (flags ^ 0x60)): hidden with
   0x2, 0x8 (a forward race), 0x10; size K x (radius + 4) / max(d - R, R) (0x445e10), none below 2 pixels; the first of
   slots 0..3 with a mesh whose `min_pixel_sizes` the size reaches (section JSON `pixels`), none after the last; slot 4
-  the road reflection's, 5 the mirror's. SKYDOME / SKYDOME_ENVMAP get no model (0x4457c0). Textures: the stream file's,
+  the road reflection's, 5 the mirror's. SKYDOME / SKYDOME_ENVMAP get no model (0x4457c0): the sky code draws SKYDOME
+  in the main views (0x571870) where its first instance stands (Scenery_GetLocatorMatrix 0x5715d0, Z0's), with its own
+  textures (the world's `sky`, below). Textures: the stream file's,
   `GLOBAL/INGAMEB.BUN`, `GLOBALB`, the race's stream file, `TRACKS/TEX<race>TRACK.BIN` (`NFSU_WORLD_TEXTURE_PACKS`).
   Roads: the race's (0x34121, with heights), its route ("world_route.json", the track editor above); the ground for
   heights the data lacks: TRS* / TRN_* meshes of every section (`floor_mesh_prefixes`, `floor_in_drivable_sections`).
@@ -465,9 +467,12 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   screen): hidden with flags 0x2, 0x10 and in free roam (a forward race) 0x8; size = K x (radius + 6) / max(d - R, R)
   from the stored position, none below 17 pixels; slot 0 at world detail 2 when its mesh has fewer than 40 triangles
   or a box volume and size / max(density, 6) >= 4, else slot 1; a slot without a mesh draws nothing; slot 2 the
-  reflections'. SKYDOME and SKYDOME_ENVMAP (0xBE43EDBB, 0x72923C81) get no model: the sky code (0x60f690, effect
-  IDI_SKYMORPH_FX, textures SKY_NIGHT_A / SKY_SUNRISE_A / SKY_SUNSET_A of `TRACKS/LOC4DYNTEX.BIN`) draws them; the
-  viewer shows its procedural night sky. Shading: speed2.exe's world effects as the props' (IDI_WORLDREFLECT_FX: 2 x
+  reflections'. SKYDOME and SKYDOME_ENVMAP (0xBE43EDBB, 0x72923C81) get no model: the sky code draws SKYDOME in the
+  main views (0x60f880) centred on the camera at scale 1 (a 9.7 km hemisphere), effect IDI_SKYMORPH_FX (2 x the texel x
+  the vertex colour, the texel of the time blended with the next one's by SkyMorphAlpha), its own textures
+  SKY_SUNRISE_A / _CAP drawn as those of the sky code's time (`TRACKS/LOC4DYNTEX.BIN`): with the setting at 0x870d14
+  on (0x5bf1b0), the cycle of 0x60faa0 (sunrise, night, sunset, night: the pair index steps by one when the timer's
+  seconds % 300 reach 60, a 20 s morph to it), the first sunrise; off, night. Shading: speed2.exe's world effects as the props' (IDI_WORLDREFLECT_FX: 2 x
   texel x vertex colour + the reflection x texel alpha x vertex alpha), no run-time fog.
 - NFSMW levels of detail (Scenery_CullInstance 0x729120, View_GetPixelSize 0x729060): size as NFSU2's, slot 0 at
   world detail 2 / 3 unless the mesh has 40 triangles or more, d >= 25 m and size / max(density, 6) < 8.7, else slot
@@ -476,7 +481,10 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   far plane 50 km, the adapter's `cameraFar`). Every baked shadow mesh SHD_* has flag 0x40000: none is drawn at world
   detail 3.
 - Export (`BlackBoxWorldSerializer`, `serializers/blackbox_world.py`; `Nfsu2WorldSerializer`, `NfsmwWorldSerializer`):
-  "world_layout.json" (`game`; chunks: name, number, node, drivable, objects, visible chunks, boundary; `always`),
+  "world_layout.json" (`game`; chunks: name, number, node, drivable, objects, visible chunks, boundary; `always`;
+  `sky`: the game's sky dome, `WorldGame.sky` / `WorldSky`, `BlackBoxWorld.sky`: its mesh key, its instance's matrix
+  and position (NFSU) or none (NFSU2: centred on the camera), the dome's textures the sky code draws as a time's
+  (`replaced` -> `times`), the first time; the times' textures written with the dome's mesh, `_sky_textures`),
   "section_<k>.json" per chunk (objects: id, name, mesh keys of the slots, matrix rows, position and LOD centre
   relative to the node, bounding box (the view test, View_TestBBox: NFSMW 4730 objects reach beyond their LOD
   sphere), radius, flags; the meshes' triangles, density and volume), "meshes/<pack>_<index>.bin" + ".json" per mesh
@@ -523,7 +531,10 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - GUI: the track viewer with `NFSU_WORLD_ADAPTER` / `NFSU2_WORLD_ADAPTER` / `NFSMW_WORLD_ADAPTER` (`blackbox-world.ts`,
   skill `track-viewer-and-3d-export`; the camera starts on a street at the city's centre, `blackBoxHomeView`; NFSU's
   overlays the race's roads and route), drawn by `BlackBoxWorldMapEntity` (nfs-three-lib; the game's `BlackBoxWorldRules`:
-  `NFSU_WORLD_RULES`, `NFSU2_WORLD_RULES`, `NFSMW_WORLD_RULES`). The area panel (`BlackBoxWorldAreaComponent`) shows
+  `NFSU_WORLD_RULES`, `NFSU2_WORLD_RULES`, `NFSMW_WORLD_RULES`). The sky of the layout (`BlackBoxWorldSky`, `loadSky`):
+  the dome's mesh shaded as the world's, drawn first without depth writes, at its instance (NFSU) or each frame at the
+  camera (NFSU2); "Scene" > "Sky" (the entity's `sceneOptions`): NFSU2's times Sunrise (the game's first) / Night /
+  Sunset, NFSU's "The game's", or the viewer's sky alone. The morph between times is not drawn. The area panel (`BlackBoxWorldAreaComponent`) shows
   the section's streaming record, its run time slots apart and read-only (fields described "Run time slot",
   `runTimeFieldNames`: NFSU's state and memory, NFSU2's / NFSMW's wanted, state, frames and memory); the object panel
   (`BlackBoxWorldObjectComponent`) the instance's fields, its rotation and scale matrix as stored (2.13 fixed point,

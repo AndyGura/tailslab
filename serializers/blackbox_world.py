@@ -12,7 +12,7 @@ import os
 import threading
 import traceback
 from collections.abc import Sequence
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional
 
 from library.linked_files import LinkedFile
 from library.utils.file_utils import find_file_case_insensitive, find_files_case_insensitive
@@ -446,7 +446,41 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             'game': world.game.game,
             'chunks': chunks,
             'always': self.always_chunks(world, id),
+            'sky': self._sky_json(world),
         }
+
+    @staticmethod
+    def _sky_json(world: BlackBoxWorld) -> Optional[dict]:
+        """The game's sky dome (`WorldGame.sky`): `mesh` (its key in "meshes/"), `matrix` (rows) and `position` of its
+        instance, or None for a dome centred on the camera; `replaced`: the exported names of the dome's textures the
+        sky code draws as those of the time of day `times` (time -> exported names, in the same order), `default` the
+        game's first; None without a sky"""
+        from serializers.geometries import bin_hash
+
+        sky, found = world.game.sky, world.sky()
+        if sky is None or found is None:
+            return None
+        mesh, rows, position = found
+        name = lambda texture: f'{bin_hash(texture):08x}'
+        return {
+            'mesh': mesh.key,
+            'matrix': None if sky.follows_camera else [v for row in rows for v in row],
+            'position': None if sky.follows_camera else [round(v, 4) for v in position],
+            'replaced': [name(x) for x in sky.replaced],
+            'times': {time: [name(x) for x in names] for time, names in sky.times},
+            'default': sky.default,
+        }
+
+    @staticmethod
+    def _sky_textures(world: BlackBoxWorld, keys: List[str]) -> set:
+        """The name hashes of the textures of the sky's times when the sky dome's mesh is among `keys` (written with
+        it: the sky code draws them in place of the dome's own)"""
+        from serializers.geometries import bin_hash
+
+        sky, found = world.game.sky, world.sky() if world.game.sky and world.game.sky.times else None
+        if not found or found[0].key not in keys:
+            return set()
+        return {bin_hash(name) for _, names in sky.times for name in names}
 
     def _section_json(self, world: BlackBoxWorld, k: int) -> dict:
         chunk = world.chunks[k]
@@ -536,10 +570,15 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             else:
                 # an empty mesh (no vertices: an inverted header box, 0 triangles): drawn as nothing
                 files += self._write_mesh_files(path, key, entry, None, [], {}, [])
-        textures = self._textures(world, path, parsed, id)
+        sky_textures = self._sky_textures(world, [key for key, _, _ in parsed])
+        textures = self._textures(world, path, parsed, id, sky_textures)
         animations = self._animations(world)
         for key, entry, mesh in parsed:
             files += self._write_mesh(path, key, entry, mesh, textures, animations)
+        for texture_id in sorted(sky_textures):
+            name = self._texture_png(path, texture_id, textures)
+            if name:
+                files.append(path_join(path, 'textures', f'{name}.png'))
         for pack in unload:
             pack.unload()
         return files
@@ -648,15 +687,17 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
                 return None
         return name
 
-    def _textures(self, world: BlackBoxWorld, path: str, parsed: list, id: str) -> Dict[int, tuple]:
-        """The textures the meshes draw (their parts', their materials' maps, the frames of their animations): name
-        hash -> (texture info, Direct3D format, data), from the stream file's packs (the packs holding them parsed and
-        unloaded again), then the game's `texture_packs`"""
+    def _textures(
+        self, world: BlackBoxWorld, path: str, parsed: list, id: str, extra: Iterable[int] = ()
+    ) -> Dict[int, tuple]:
+        """The textures the meshes draw (their parts', their materials' maps, the frames of their animations) and the
+        `extra` ones: name hash -> (texture info, Direct3D format, data), from the stream file's packs (the packs holding
+        them parsed and unloaded again), then the game's `texture_packs`"""
         from library.lazy import is_loaded
         from serializers.bitmaps import nfsu_texture_pack_textures
         from serializers.geometries import nfsmw_material_maps, nfsu_bundle_texture_index, nfsu_bundle_textures
 
-        wanted = set()
+        wanted = set(extra)
         animations = self._animations(world)
         for _, _, mesh in parsed:
             for part, (texture_id, _) in enumerate(mesh.parts):

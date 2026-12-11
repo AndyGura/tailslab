@@ -29,7 +29,7 @@ import { setupNfs1Texture } from './nfs1-model-utils';
 import { TextureAnimation, TextureAnimationFrames } from './texture-animation';
 import { meshTextureName, TrackProp, TrackPropsAssets, TrackPropsController } from './track-props-controller';
 import type { TrackChunkFiles } from './obj-track-chunk-source';
-import { TrackController, TrackLightSource, TrackSoundSource } from './track-controller';
+import { TrackController, TrackLightSource, TrackSceneOption, TrackSoundSource } from './track-controller';
 import { SceneSun } from './scene-sky';
 
 // The entities of a track: three.js objects in a gg-web-engine world
@@ -286,6 +286,16 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
       ref: `${dummy['sound_ref'] ?? dummy.name}`,
     }));
   }
+
+  // no drawing choices of its own (a Black Box world's sky time: `BlackBoxWorldMapEntity`); `sceneOptionsChanged$`
+  // when they change (a world's sky known once its layout is read)
+  readonly sceneOptionsChanged$ = new Subject<void>();
+
+  sceneOptions(): TrackSceneOption[] {
+    return [];
+  }
+
+  setSceneOption(key: string, value: string) {}
 
   // folder of the terrain textures, null for placeholders
   get texturesPath(): string | null {

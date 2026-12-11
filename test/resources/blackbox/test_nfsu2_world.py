@@ -146,6 +146,31 @@ class TestNfsu2World(unittest.TestCase):
         position = world.chunk_position(0)
         self.assertEqual(position[:2], [struct.unpack('<f', struct.pack('<f', x))[0] for x in self.centre])
 
+    def test_sky_should_be_the_dome_mesh_with_the_textures_of_the_sky_codes_times(self):
+        # the sample has no SKYDOME: its terrain mesh stands in for the dome (slot 0 of the first instance)
+        from dataclasses import replace
+
+        from serializers.blackbox_world import BlackBoxWorldSerializer
+        from serializers.geometries import bin_hash
+        from serializers.misc.blackbox_world import NFSU2_SKY
+
+        mesh_id = next(iter(stream_index(self.stream_path, NFSU2_WORLD).meshes))
+        game = replace(NFSU2_WORLD, sky=replace(NFSU2_SKY, mesh_id=mesh_id), undrawn_mesh_ids=frozenset({mesh_id}))
+        world = blackbox_world(self.data, self.stream_path, game)
+        mesh, _, _ = world.sky()
+        sky = BlackBoxWorldSerializer._sky_json(world)
+        hex_name = lambda name: f'{bin_hash(name):08x}'
+        self.assertEqual(sky['mesh'], mesh.key)
+        # centred on the camera: no place of its own
+        self.assertIsNone(sky['matrix'])
+        self.assertEqual(sky['replaced'], [hex_name('SKY_SUNRISE_A'), hex_name('SKY_SUNRISE_A_CAP')])
+        self.assertEqual(sky['times']['night'], [hex_name('SKY_NIGHT_A'), hex_name('SKY_NIGHT_A_CAP')])
+        self.assertEqual(list(sky['times']), ['sunrise', 'night', 'sunset'])
+        self.assertEqual(sky['default'], 'sunrise')
+        # the times' textures are written with the dome's mesh, no other mesh's
+        self.assertEqual(len(BlackBoxWorldSerializer._sky_textures(world, [mesh.key])), 6)
+        self.assertEqual(BlackBoxWorldSerializer._sky_textures(world, ['0_0']), set())
+
     def test_terrain_should_be_read_from_the_bytes_as_the_mesh_parser_reads_it(self):
         world = self.world()
         (entry,) = next(iter(world.index.meshes.values()))

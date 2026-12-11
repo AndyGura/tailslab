@@ -80,6 +80,7 @@ import {
 } from '../../../../../nfs-three-lib/track-map-entity';
 import { ObjTrackChunkSource, TrackChunkFiles } from '../../../../../nfs-three-lib/obj-track-chunk-source';
 import { TrackMapEntityOptions } from '../../../../../nfs-three-lib/track-map-entity';
+import { TrackSceneOption } from '../../../../../nfs-three-lib/track-controller';
 import { TrackProp } from '../../../../../nfs-three-lib/track-props-controller';
 import { SpatialEditController, SpatialEditHost, SpatialMove } from '../../common/spatial-edit/spatial-edit.controller';
 import {
@@ -305,6 +306,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // The objects drawn in races of one direction only ("race_objects.json" of the track serializer) and the direction
   // shown
   raceObjects: TrackRaceObjects[] = [];
+  // the drawing choices of the track's entity (a Black Box world's sky time), shown in "Scene"; the values picked, given
+  // again to the entity made after a reload
+  sceneOptions: TrackSceneOption[] = [];
+  private readonly sceneOptionValues = new Map<string, string>();
   // every chunk drawn wherever the camera is (the adapter's `allChunksSwitch`)
   allChunks = false;
   // the race time of the track's animations (`TrackController.raceTime`, shown in tenths of a second), whether they run;
@@ -1026,6 +1031,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
   }
 
+  setSceneOption(key: string, value: string) {
+    this.sceneOptionValues.set(key, value);
+    this.map?.setSceneOption(key, value);
+    this.sceneOptions = this.map?.sceneOptions() || [];
+  }
+
   raceDirectionLabel(direction: string): string {
     return direction.charAt(0).toUpperCase() + direction.slice(1);
   }
@@ -1502,6 +1513,19 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     map.raceTime = raceTime;
     map.timeScale = this.animationsPaused ? 0 : 1;
     this.map = map;
+    this.sceneOptions = [];
+    map.sceneOptionsChanged$.pipe(takeUntil(this.destroyed$)).subscribe(() => {
+      if (this.map === map) {
+        for (const option of map.sceneOptions()) {
+          const value = this.sceneOptionValues.get(option.key);
+          if (value !== undefined && value !== option.value && option.choices.some(c => c.value === value)) {
+            map.setSceneOption(option.key, value);
+          }
+        }
+        this.sceneOptions = map.sceneOptions();
+        this.cdr.markForCheck();
+      }
+    });
     map.chunksChanged$.pipe(takeUntil(this.destroyed$)).subscribe(node => {
       if (this.map === map) {
         const index = this.chunkIndices.get(node)!;

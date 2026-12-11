@@ -65,6 +65,9 @@ describe('TrackController', () => {
       expect(track.sceneLighting?.direction).toEqual([0, 0, 1]);
       expect(track.lights()).toEqual([]);
       expect(track.sounds()).toEqual([]);
+      // no drawing choices before a world's layout is read (a Black Box world's sky)
+      expect(track.sceneOptions()).toEqual([]);
+      expect(() => track.setSceneOption('sky', 'night')).not.toThrow();
       expect(() => track.dispose()).not.toThrow();
     });
   }

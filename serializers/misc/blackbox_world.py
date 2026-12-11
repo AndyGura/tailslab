@@ -34,6 +34,20 @@ VISIBLE_SECTIONS_CHUNK = 0x80034150
 
 
 @dataclass(frozen=True)
+class WorldSky:
+    """The sky dome a game's sky code draws, which the scenery gives no model: its mesh (`mesh_id`), drawn centred on
+    the camera (`follows_camera`) or where the first instance of a definition of it as slot 0 stands (Speed1.exe
+    Scenery_GetLocatorMatrix 0x5715d0); the textures of the dome the code draws as those of a time of day (`replaced`
+    by the names of `times`, in the same order; `default` the first the game draws)"""
+
+    mesh_id: int
+    follows_camera: bool = False
+    replaced: Tuple[str, ...] = ()
+    times: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
+    default: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class WorldGame:
     """What a game's world differs by: its bundle's streaming sections table chunk, its scenery's cull tree chunk, the
     drivable sections (number % 100 in `drivable_numbers`, letters A..T) and their offset (g_SectionNumberOffset: a
@@ -59,6 +73,7 @@ class WorldGame:
     floor_in_drivable_sections: bool = True
     preculler_chunk: Optional[int] = None
     preculler_field: Optional[str] = None
+    sky: Optional[WorldSky] = None
 
     @property
     def slots(self) -> int:
@@ -102,6 +117,27 @@ class WorldGame:
 # the sky dome meshes the sceneries give no model (the games' sky code draws the sky): SKYDOME, SKYDOME_ENVMAP
 _SKY_DOMES = frozenset({0xBE43EDBB, 0x72923C81})
 
+# Speed1.exe: SKYDOME drawn by its own code in the main views (0x571870) where its instance stands (the locator matrix
+# 0x5715d0, taken when the streamer loaded), with its own textures
+NFSU_SKY = WorldSky(mesh_id=0xBE43EDBB)
+
+# speed2.exe: SKYDOME drawn by the sky code in the main views (0x60f880: centred on the camera at scale 1, effect
+# IDI_SKYMORPH_FX: 2 x the texel x the vertex colour, blending to the next time's texel by SkyMorphAlpha). Its own
+# textures SKY_SUNRISE_A / _CAP are drawn as those of the sky code's time (`TRACKS/LOC4DYNTEX.BIN`): with the setting
+# at 0x870d14 on the times of a cycle (0x60faa0: sunrise, night, sunset, night; a 20 s morph to the next), the first
+# sunrise; off, night (0x60f880)
+NFSU2_SKY = WorldSky(
+    mesh_id=0xBE43EDBB,
+    follows_camera=True,
+    replaced=('SKY_SUNRISE_A', 'SKY_SUNRISE_A_CAP'),
+    times=(
+        ('sunrise', ('SKY_SUNRISE_A', 'SKY_SUNRISE_A_CAP')),
+        ('night', ('SKY_NIGHT_A', 'SKY_NIGHT_A_CAP')),
+        ('sunset', ('SKY_SUNSET_A', 'SKY_SUNSET_A_CAP')),
+    ),
+    default='sunrise',
+)
+
 # Speed1.exe: the race bundle's sections table 0x34107, cull tree 0x34104 (int16 boxes), the drivable sections A1..T9
 # (number % 100 in 1..9, 0x446db0) their boundaries and visible lists numbered as them, `NfsuSceneryInstance.exclude_flags`
 # 0x200 no matrix, SKYDOME and SKYDOME_ENVMAP get no model (0x4457c0), slots 0..3 levels of detail, 4 the road
@@ -121,6 +157,7 @@ NFSU_WORLD = WorldGame(
     # the terrain and roads of the props sections: TRS<sections>_TERRAIN..., TRS<sections>_ROAD...
     floor_mesh_prefixes=('TRS', 'TRN_'),
     floor_in_drivable_sections=False,
+    sky=NFSU_SKY,
 )
 
 # speed2.exe: cull tree 0x34104, g_SectionNumberOffset 20 (0x800dfc), `Nfsu2SceneryInstance.flags` 0x100 no matrix,
@@ -138,6 +175,7 @@ NFSU2_WORLD = WorldGame(
     drawn_slots=2,
     preculler_chunk=0x00034106,
     preculler_field='preculler_index',
+    sky=NFSU2_SKY,
 )
 
 # speed.exe: cull tree 0x34105, g_SectionNumberOffset 40 (0x903164), `NfsmwSceneryInstance.exclude_flags` 0x200 no
@@ -403,6 +441,25 @@ class BlackBoxWorld:
             if own:
                 return own[0]
         return entries[0]
+
+    def sky(self) -> Optional[Tuple[WorldMeshEntry, List[List[float]], List[float]]]:
+        """(mesh, matrix rows, position) of the game's sky dome (`WorldGame.sky`): the mesh in its instance's section
+        and the first instance of a definition of it as slot 0, in the order of the stream file (Speed1.exe
+        Scenery_FindInstanceByMeshHash); None without a sky or its mesh"""
+        sky = self.game.sky
+        entries = self.index.meshes.get(sky.mesh_id) if sky else None
+        if not entries:
+            return None
+        for top in sorted(self.chunk_of_scenery):
+            infos, instances, _, _ = self.scenery_parts(top)
+            for instance in instances:
+                info = infos[instance['info_index']] if instance['info_index'] < len(infos) else None
+                if info and info['mesh_ids'][0] == sky.mesh_id:
+                    section = self.chunks[self.chunk_of_scenery[top]].section
+                    own = [e for e in entries if self.section_of_chunk[e.pack] == section]
+                    rows, position = self.instance_matrix(instance)
+                    return (own or entries)[0], rows, position
+        return None
 
     def object_meshes(self, info: Optional[dict], chunk: int) -> List[Optional[WorldMeshEntry]]:
         """The meshes of a definition's slots (None for none)"""

@@ -182,12 +182,15 @@ object takes the empty preculler record (never culled where it now stands); a mo
 data along. "Game data" lists what stays where it was, for the objects and sections moved since the file on disk.
 
 - [ ] `nfsu world`: `TRACKB1001.lzc` in Olympic City.
+  - The game's sky dome where it stands ("Scene" > "Sky": the game's or the viewer's).
   - Mode Route: points moved, inserted by a double-click snapped to the roads, deleted; loop, Reverse, Start here.
   - The route panel: points off the race's ground, "Save as race…".
   - Overlays: route, grids and lines, the race's ground.
   - Move an object over the race's streets (Objects mode): "Game data" counts the race's ground polygons inside its
     old box, which stay; a moved section lists the race's ground, roads and route.
 - [ ] `nfsu2 world`: `L4RA.BUN`, at night. Levels of detail, the roads of `ROUTESL4RA`.
+  - "Scene" > "Sky": the game's sky dome around the camera with the sky code's sunrise (its first), night or sunset
+    textures, or the viewer's sky.
   - Move a drivable section (Sections mode): its ground topology moves with it (by whole 1/8 m), its smackables and
     emitters move and turn; a turned section keeps its ground where it was, and "Game data" says so.
   - Move an object: "Game data" lists the section's lights, flares and sound triggers and the ground polygons inside

@@ -15,6 +15,16 @@ export interface TrackSoundSource {
   ref: string;
 }
 
+// A choice of how a track is drawn that its entity offers besides the others here (a Black Box world's sky time, its
+// fog): `value` the one drawn, `choices` the values offered
+export interface TrackSceneOption {
+  key: string;
+  title: string;
+  tooltip?: string;
+  choices: { value: string; label: string }[];
+  value: string;
+}
+
 /**
  * What a race drives on a track's entity, the same for every game: nfs-web's tracks and TailsLab's track viewer drive
  * any track through it (`TrackMapEntity` and the games' entities, the Black Box worlds' `BlackBoxWorldMapEntity`). A
@@ -53,5 +63,11 @@ export interface TrackController {
   lights(): TrackLightSource[];
   /** The sound sources of the loaded chunks (NFS5's audio scene); none on the other tracks */
   sounds(): TrackSoundSource[];
+  /**
+   * The drawing choices the track offers (`TrackSceneOption`: the NFSU2 world's sky time...), changed by
+   * `setSceneOption`; none on most tracks
+   */
+  sceneOptions(): TrackSceneOption[];
+  setSceneOption(key: string, value: string): void;
   dispose(): void;
 }

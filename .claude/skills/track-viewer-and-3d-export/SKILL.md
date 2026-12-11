@@ -42,7 +42,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   Black Box world clock (`NfsuMeshController`'s `clock` option); advanced at the entity's world tick by `timeScale`, 0
   restarts as at the race start), `raceDirection`, `startStage` (NFS4's start lights), `sceneLighting` (NFSMW's sun,
   `applySceneLighting`), `updateView`, `lights()` / `sounds()` (the loaded chunks' light and sound dummies; NFS5's
-  richer ones), `dispose`; a feature a track lacks is a no-op, `track-controller.spec.ts` checks every entity),
+  richer ones), `sceneOptions()` / `setSceneOption` (`TrackSceneOption`: the drawing choices a track offers, the
+  Black Box worlds' sky; `sceneOptionsChanged$` when they change; the viewer shows each as a radio group in "Scene" and
+  gives the values picked again to the entity made after a reload), `dispose`; a feature a track lacks is a no-op,
+  `track-controller.spec.ts` checks every entity),
   `TrackMapEntity` (`track-map-entity.ts`: a track streamed in chunks along
   gg-web-engine's `MapGraph3dEntity`, terrain materials and textures, vertex shading, LOD, race objects, texture
   animations, a chunk reloaded after an edit, a chunk whose files fail to load left out and loaded again by
