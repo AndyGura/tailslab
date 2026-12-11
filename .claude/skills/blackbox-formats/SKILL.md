@@ -28,8 +28,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (`nfsu_mesh_header_name`: NFSU, NFSU2 and NFSMW layouts).
 - Drawing: D3DX effects `fx/*.efx` (HLSL XOR 0xAA) picked by the mesh info flags (`nfsu_mesh_effect`: 0x1 worldbone,
   0x40 worldreflect, 0x80 car, else world), each with its vertex layout (24 / 60 / 36 bytes). world: texel x vertex
-  colour x 2, alpha too, saturated; worldreflect: plus the scene mirrored about the road x vertex alpha x texel alpha,
-  alpha 1; worldbone and car ignore the vertex colour (spherical harmonics, run-time coefficients); every effect draws
+  colour x 2, alpha too, saturated; worldreflect: plus the road reflection (ReflectedTex, sampled at the pixel's own
+  place on the screen: the vertex shader's projected T1) x vertex alpha x texel alpha, alpha 1; worldbone and car ignore the vertex colour (spherical harmonics, run-time coefficients); every effect draws
   both sides. Per texture (`NfsuTextureInfo`): `alpha_usage_type` 1 alpha test (> 0xAA), `alpha_blend_type` 0 opaque, 2
   added, else alpha blended, no depth writes when blended; `rendering_order` buckets, `apply_alpha_sorting` after all
   others; scrolling (`scroll_type`, world effects only) and animated textures (0xB0300100, `TextureAnimPack` of
@@ -526,6 +526,24 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (vertex colour x AmbientColour) x exp(-s (Br + Bm)), the light the sky scatters into the view over s ((Const_1 (1 +
   cos^2) + Const_2 HG) / (Br + Bm) x (1 - exp(-s (Br + Bm))) x FogInLightScatter) added after the doubling
   (`NfsuMeshController`, "Scene" > "Fog", on at first). NFSU's world effects (fx\world.fx...) have no fog.
+- The road reflection of NFSU and NFSU2 (Speed1.exe Render_DrawWorld 0x409580 / Render_AddCullViews 0x408f00, speed2.exe 0x5b9c20; the view 4,
+  ROADREFLECTION, drawn when the road reflection option is on: the highest setting, NFSU's level 2 also draws the
+  scenery): the player's camera (the view shares its camera, NFSU 0x78d270), the cull mask 0x800 | 0x10 | 0x8 (a
+  forward race) | 0x40 (View_SetupCull Speed1.exe 0x53e290, speed2.exe 0x4888a0; the mask's low byte & (flags ^ 0x60)
+  hides): only objects of flag 0x40, never of 0x10 or 0x8 (0x2, reflection only, is drawn); the slot NFSU 4 from its
+  least size (0x445ec0), NFSU2 2, 1 with flag 0x400, from 32 pixels (0x5d6570); the matrix's m[2][2] negated (the
+  object flipped about its origin: a prop below the road it stands on, a world-space mesh placed at the origin about
+  z = 0), an object without a matrix (NFSU 0x200, NFSU2 0x100) as stored (none has a reflection mesh); drawn into a
+  320 x 240 target (0x40a890 / 0x5ba060) cleared black (0x40abd0 / 0x5ba3c0), no sky, the cars (0x570950 / 0x570db0:
+  not in the viewer). worldreflect adds its texel at the pixel's place on the screen x vertex alpha x texel alpha. In
+  the viewer (`BlackBoxWorldRules.reflection`, `nfsuReflectionSlot`, `nfsu2ReflectionSlot`, `reflectionMatrix`): the
+  objects in instanced meshes of a scene of their own (`BlackBoxWorldMapEntity.reflectionScene`), drawn with the
+  camera into a 320 x 240 sRGB target from the `onBeforeRender` of a mesh drawn first (`renderReflection`; the
+  materials sample nothing meanwhile), sampled through `NfsuReflection` (the main view's viewport); "Scene" > "Road
+  reflection", on at first. Cost (headless Chrome on the GPU, the home views): NFSU2 L4RA 123 objects, 384 -> 192 fps;
+  NFSU TRACKB1001 105 objects, 196 -> 175 fps. NFSMW draws its road reflection only in the rain (0x6bfdd0: the view's
+  rain amount +0x36a0 above 0.01, set by 0x758100), and its worldreflect multiplies it by the wetness: none in the viewer's
+  dry sunny weather. Not compared with a game screenshot.
 - NFSMW's wind sway (Scenery_CullInstance 0x729120 / 0x73cad0, the players' views): a mesh whose header has flag 0x80
   (31 in L2RA: trees, bushes, boats) turns by a = 1.5 sin(phase + w) degrees, phase = int(60 x) % 360 of the
   instance's x, w the wind clock (45 degrees a second, back to 0 past 360): about the wind's direction in its own axes

@@ -1,5 +1,5 @@
 import { MapGraphNodeType } from '@gg-web-engine/core';
-import { Vector3 } from 'three';
+import { Matrix4, Vector3 } from 'three';
 import {
   BlackBoxSectionGraph,
   blackBoxSectionGraph,
@@ -9,6 +9,11 @@ import {
   nfsu2ObjectSlot,
   nfsu2SlotMesh,
   nfsuObjectSlot,
+  nfsuReflectionSlot,
+  nfsu2ReflectionSlot,
+  reflectionMatrix,
+  NFSU_WORLD_RULES,
+  NFSU2_WORLD_RULES,
   NFSMW_WORLD_RULES,
   NFS6_PS2_WORLD_RULES,
   blackBoxDataMapRecord,
@@ -256,6 +261,61 @@ describe('Black Box world', () => {
       }
       expect(nfsuObjectSlot(0x4 | 0x20 | 0x40 | 0x200, 5, at(50), camera, forward, focal, meshes, pixels)).toBe(0);
       expect(nfsuObjectSlot(0, 5, at(-100), camera, forward, focal, meshes, pixels)).toBeNull();
+    });
+  });
+
+  describe('the road reflection view (Speed1.exe 0x445ec0, speed2.exe 0x5d6570)', () => {
+    const camera = new Vector3(0, 0, 0);
+    const forward = new Vector3(0, 1, 0);
+    const focal = 500;
+    const at = (y: number) => new Vector3(0, y, 0);
+
+    it('draws only the objects of flag 0x40, never those of 0x10 or of forward races (0x8)', () => {
+      const meshes = ['a', 'b', null, 'd', 'r', 'm'];
+      const pixels = [60, 20, 10, 2, 5, 0];
+      expect(nfsuReflectionSlot(0x40, 5, at(50), camera, forward, focal, meshes, pixels)).toBe(4);
+      // reflection only objects (0x2) are drawn there
+      expect(nfsuReflectionSlot(0x42, 5, at(50), camera, forward, focal, meshes, pixels)).toBe(4);
+      for (const flags of [0, 0x20, 0x40 | 0x8, 0x40 | 0x10]) {
+        expect(nfsuReflectionSlot(flags, 5, at(50), camera, forward, focal, meshes, pixels)).toBeNull();
+      }
+      expect(nfsu2ReflectionSlot(0x40, 5, at(50), camera, forward, focal, ['a', 'b', 'r'])).toBe(2);
+      expect(nfsu2ReflectionSlot(0x20, 5, at(50), camera, forward, focal, ['a', 'b', 'r'])).toBeNull();
+    });
+
+    it("draws NFSU's slot 4 from its least size, none without its mesh", () => {
+      // R = 9: 15 pixels at 309 m, 1 at 5000 m
+      const meshes = ['a', 'b', null, 'd', 'r', 'm'];
+      expect(nfsuReflectionSlot(0x40, 5, at(309), camera, forward, focal, meshes, [0, 0, 0, 0, 16, 0])).toBeNull();
+      expect(nfsuReflectionSlot(0x40, 5, at(309), camera, forward, focal, meshes, [0, 0, 0, 0, 15, 0])).toBe(4);
+      expect(nfsuReflectionSlot(0x40, 5, at(5000), camera, forward, focal, meshes, [0, 0, 0, 0, 0, 0])).toBeNull();
+      expect(nfsuReflectionSlot(0x40, 5, at(50), camera, forward, focal, ['a', 'b', 'c', 'd', null], [])).toBeNull();
+    });
+
+    it("draws NFSU2's slot 2, slot 1 with flag 0x400, from 32 pixels", () => {
+      // R = 11: trunc(500 x 11 / max(d - 11, 11)) = 32 pixels at 182 m, 31 at 188 m
+      expect(nfsu2ReflectionSlot(0x40, 5, at(182), camera, forward, focal, ['a', 'b', 'r'])).toBe(2);
+      expect(nfsu2ReflectionSlot(0x40, 5, at(188), camera, forward, focal, ['a', 'b', 'r'])).toBeNull();
+      expect(nfsu2ReflectionSlot(0x440, 5, at(50), camera, forward, focal, ['a', 'b', 'r'])).toBe(1);
+      expect(nfsu2ReflectionSlot(0x40, 5, at(50), camera, forward, focal, ['a', 'b', null])).toBeNull();
+      expect(nfsu2ReflectionSlot(0x40, 5, at(-100), camera, forward, focal, ['a', 'b', 'r'])).toBeNull();
+    });
+
+    it('flips an object about its origin by m[2][2], one without a matrix not', () => {
+      const m = new Matrix4().makeRotationZ(0.5).setPosition(10, 20, 3);
+      const flipped = reflectionMatrix(m, false);
+      const p = new Vector3(1, 2, 4).applyMatrix4(flipped);
+      const q = new Vector3(1, 2, 4).applyMatrix4(m);
+      expect(p.x).toBeCloseTo(q.x);
+      expect(p.y).toBeCloseTo(q.y);
+      // 4 m above the origin drawn 4 m below it
+      expect(p.z).toBeCloseTo(-1);
+      expect(flipped.determinant()).toBeLessThan(0);
+      expect(reflectionMatrix(m, true).equals(m)).toBeTrue();
+      expect(NFSU_WORLD_RULES.reflection!.noMatrixFlag).toBe(0x200);
+      expect(NFSU2_WORLD_RULES.reflection!.noMatrixFlag).toBe(0x100);
+      // NFSMW draws its road reflection in the rain only (0x6bfdd0): none in the viewer's sunny weather
+      expect(NFSMW_WORLD_RULES.reflection).toBeUndefined();
     });
   });
 

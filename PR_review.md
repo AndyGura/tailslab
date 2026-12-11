@@ -190,6 +190,8 @@ data along. "Game data" lists what stays where it was, for the objects and secti
     old box, which stay; a moved section lists the race's ground, roads and route.
 - [ ] `nfsu2 world`: `L4RA.BUN`, at night. Levels of detail, the roads of `ROUTESL4RA`, the game's fog ("Scene" >
   "Fog": from the location's fog maps at the camera, by day or by the Night sky).
+  - "Scene" > "Road reflection" (NFSU too): the wet road shows the guardrails, walls and props flipped below it (the
+    game's reflection meshes at 320 x 240); off: the road without it.
   - "Scene" > "Sky": the game's sky dome around the camera with the sky code's sunrise (its first), night or sunset
     textures, or the viewer's sky.
   - "Scene" > "Scenery group": free roam's FREE_ROAM objects (shop beams, spotlights) shown, the career start's, or

@@ -65,9 +65,16 @@ describe('TrackController', () => {
       expect(track.sceneLighting?.direction).toEqual([0, 0, 1]);
       expect(track.lights()).toEqual([]);
       expect(track.sounds()).toEqual([]);
-      // no drawing choices before a world's layout is read (a Black Box world's sky) but NFSMW's fog and detail settings
+      // no drawing choices before a world's layout is read (a Black Box world's sky) but NFSMW's fog and detail settings,
+      // NFSU's and NFSU2's road reflection
       expect(track.sceneOptions().map(o => o.key)).toEqual(
-        game === 'NFSMW world' ? ['fog', 'world_detail', 'shadow_detail'] : game === 'NFS HP2 PS2' ? ['view_mode'] : [],
+        game === 'NFSMW world'
+          ? ['fog', 'world_detail', 'shadow_detail']
+          : game === 'NFS HP2 PS2'
+            ? ['view_mode']
+            : game === 'NFSU world' || game === 'NFSU2 world'
+              ? ['reflection']
+              : [],
       );
       expect(() => track.setSceneOption('sky', 'night')).not.toThrow();
       expect(() => track.dispose()).not.toThrow();

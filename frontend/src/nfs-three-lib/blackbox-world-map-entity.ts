@@ -9,12 +9,14 @@ import {
   Camera,
   Color,
   DoubleSide,
+  Float32BufferAttribute,
   DynamicDrawUsage,
   FrontSide,
   Frustum,
   Group,
   InstancedMesh,
   Intersection,
+  LinearFilter,
   Material,
   Matrix4,
   Mesh,
@@ -24,14 +26,17 @@ import {
   PlaneGeometry,
   Quaternion,
   RepeatWrapping,
+  Scene,
   SRGBColorSpace,
   Texture,
   TextureLoader,
   Vector3,
   Vector4,
+  WebGLRenderer,
+  WebGLRenderTarget,
 } from 'three';
 import { takeUntil } from 'rxjs';
-import { NfsuFog, NfsuMeshController, NfsuObjectShading } from './nfsu-mesh-controller';
+import { NfsuFog, NfsuMeshController, NfsuObjectShading, NfsuReflection } from './nfsu-mesh-controller';
 import { NfsuCarFlareLayer, nfsuFlareLayer } from './nfsu-car-mesh-controller';
 import { SceneSun } from './scene-sky';
 import {
@@ -341,16 +346,8 @@ export function nfsu2ObjectSlot(
   if (!nfsu2ObjectShown(flags)) {
     return null;
   }
-  const r = radius + 6;
-  const dx = center.x - camera.x;
-  const dy = center.y - camera.y;
-  const dz = center.z - camera.z;
-  if (dx * forward.x + dy * forward.y + dz * forward.z < -r) {
-    return null;
-  }
-  const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-  const size = Math.trunc((focalPixels * r) / Math.max(d - r, r));
-  if (size < 17) {
+  const size = objectPixelSize(radius + 6, center, camera, forward, focalPixels);
+  if (size === null || size < 17) {
     return null;
   }
   const fullDetail =
@@ -393,6 +390,99 @@ export function nfsuObjectSlot(
 }
 
 /**
+ * An object's size on the screen in pixels, K x R / max(d - R, R) (View_GetPixelSize: R its radius + the game's margin,
+ * d its centre's distance from the camera, K the focal length in pixels), truncated; null behind the camera plane (its
+ * centre more than R behind it)
+ */
+function objectPixelSize(
+  r: number,
+  center: Vector3,
+  camera: Vector3,
+  forward: Vector3,
+  focalPixels: number,
+): number | null {
+  const dx = center.x - camera.x;
+  const dy = center.y - camera.y;
+  const dz = center.z - camera.z;
+  if (dx * forward.x + dy * forward.y + dz * forward.z < -r) {
+    return null;
+  }
+  const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  return Math.trunc((focalPixels * r) / Math.max(d - r, r));
+}
+
+// The road reflection view of Speed1.exe and speed2.exe (view 4, ROADREFLECTION, drawn at the highest road reflection
+// setting into a 320 x 240 target, ReflectedTex): the player's camera, the view mask 0x800 | 0x10 | 0x8 (a forward
+// race) | 0x40 (View_SetupCull Speed1.exe 0x53e290, speed2.exe 0x4888a0: the mask & (flags ^ 0x60) hides): only the
+// objects of flag 0x40 are drawn there, never those of 0x10 or 0x8; each drawn with its matrix's m[2][2] negated
+// (Scenery_CullInstance: flipped about its origin, below the road it stands on), one without a matrix as stored
+const REFLECTION_HIDDEN = 0x10 | 0x8;
+
+/** Whether the road reflection view draws an NFSU / NFSU2 object of these flags at all */
+export function reflectionObjectShown(flags: number): boolean {
+  return !!(flags & 0x40) && !(flags & REFLECTION_HIDDEN);
+}
+
+/**
+ * The slot Speed1.exe (0x445ec0) draws an NFSU object with in the road reflection view, null for none: slot 4 when it
+ * has a mesh and its size on the screen (as the main view's, R = radius + 4, more than 1 pixel) reaches its least size
+ * (`pixels[4]`, the definition's `min_pixel_sizes`)
+ */
+export function nfsuReflectionSlot(
+  flags: number,
+  radius: number,
+  center: Vector3,
+  camera: Vector3,
+  forward: Vector3,
+  focalPixels: number,
+  meshes: (string | null)[],
+  pixels: number[],
+): 4 | null {
+  if (!reflectionObjectShown(flags) || !meshes[4]) {
+    return null;
+  }
+  const size = objectPixelSize(radius + 4, center, camera, forward, focalPixels);
+  return size !== null && size >= 2 && (pixels[4] ?? 0) <= size ? 4 : null;
+}
+
+/**
+ * The slot speed2.exe (0x5d6570) draws an NFSU2 object with in the road reflection view, null for none: from 32 pixels
+ * on the screen (its size as the main view's, R = radius + 6), slot 2, slot 1 for an object of flag 0x400; none without
+ * that slot's mesh
+ */
+export function nfsu2ReflectionSlot(
+  flags: number,
+  radius: number,
+  center: Vector3,
+  camera: Vector3,
+  forward: Vector3,
+  focalPixels: number,
+  meshes: (string | null)[],
+): 1 | 2 | null {
+  if (!reflectionObjectShown(flags)) {
+    return null;
+  }
+  const size = objectPixelSize(radius + 6, center, camera, forward, focalPixels);
+  if (size === null || size < 32) {
+    return null;
+  }
+  const slot = flags & 0x400 ? 1 : 2;
+  return meshes[slot] ? slot : null;
+}
+
+/**
+ * The matrix an object is drawn with in the road reflection view: its matrix with m[2][2] negated (Speed1.exe 0x445ec0,
+ * speed2.exe 0x5d6570), the matrix of an object without one (`noMatrix`) as it is; `into` is set and returned
+ */
+export function reflectionMatrix(matrix: Matrix4, noMatrix: boolean, into: Matrix4 = new Matrix4()): Matrix4 {
+  into.copy(matrix);
+  if (!noMatrix) {
+    into.elements[10] = -into.elements[10];
+  }
+  return into;
+}
+
+/**
  * The slot of an object drawn by the least size of each slot (NFSU's Speed1.exe 0x445ec0, NFS HP2 PS2's
  * ScenerySectionHeader::DrawAScenery SLUS_203.62 0x14fe18), null for none: behind the camera plane, smaller than 2
  * pixels, or no slot of 0..3 with a mesh whose least size (`pixels`, the definition's `min_pixel_sizes`) its size
@@ -408,16 +498,8 @@ export function minPixelSizeSlot(
   meshes: (string | null)[],
   pixels: number[],
 ): number | null {
-  const r = radius + 4;
-  const dx = center.x - camera.x;
-  const dy = center.y - camera.y;
-  const dz = center.z - camera.z;
-  if (dx * forward.x + dy * forward.y + dz * forward.z < -r) {
-    return null;
-  }
-  const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-  const size = Math.trunc((focalPixels * r) / Math.max(d - r, r));
-  if (size < 2) {
+  const size = objectPixelSize(radius + 4, center, camera, forward, focalPixels);
+  if (size === null || size < 2) {
     return null;
   }
   for (let slot = 0; slot < 4; slot++) {
@@ -504,6 +586,13 @@ export interface BlackBoxWorldRules {
   ): number | null;
   // the mesh a slot draws
   slotMesh(meshes: (string | null)[], slot: number): string | null;
+  // the road reflection view (NFSU, NFSU2; none: the game draws none in the viewer's weather): the slot an object
+  // draws there (`nfsuReflectionSlot`, `nfsu2ReflectionSlot`) and the flag of the objects without a matrix (drawn as
+  // stored, not flipped)
+  reflection?: {
+    slot(o: BlackBoxWorldLodObject, camera: Vector3, forward: Vector3, focalPixels: number): number | null;
+    noMatrixFlag: number;
+  };
 }
 
 export const NFSU_WORLD_RULES: BlackBoxWorldRules = {
@@ -514,6 +603,11 @@ export const NFSU_WORLD_RULES: BlackBoxWorldRules = {
     nfsuObjectSlot(o.flags, o.radius, o.center, camera, forward, focal, o.meshes, o.pixels || []),
   // a slot without a mesh draws nothing (0x445ec0)
   slotMesh: nfsu2SlotMesh,
+  reflection: {
+    slot: (o, camera, forward, focal) =>
+      nfsuReflectionSlot(o.flags, o.radius, o.center, camera, forward, focal, o.meshes, o.pixels || []),
+    noMatrixFlag: 0x200,
+  },
 };
 
 export const NFSU2_WORLD_RULES: BlackBoxWorldRules = {
@@ -522,6 +616,11 @@ export const NFSU2_WORLD_RULES: BlackBoxWorldRules = {
   shown: nfsu2ObjectShown,
   slot: (o, camera, forward, focal) => nfsu2ObjectSlot(o.flags, o.radius, o.center, camera, forward, focal, o.slot0),
   slotMesh: nfsu2SlotMesh,
+  reflection: {
+    slot: (o, camera, forward, focal) =>
+      nfsu2ReflectionSlot(o.flags, o.radius, o.center, camera, forward, focal, o.meshes),
+    noMatrixFlag: 0x100,
+  },
 };
 
 export const NFSMW_WORLD_RULES: BlackBoxWorldRules = {
@@ -810,6 +909,10 @@ export function nfsu2Fog(day: number[], night: number[], nightShare: number): { 
 
 // the scene option of NFSU2's fog: on (the game's), off
 const FOG_OPTION = 'fog';
+const REFLECTION_OPTION = 'reflection';
+// the road reflection's target (Speed1.exe 0x40a890, speed2.exe 0x5ba060: 320 x 240, sampled bilinearly)
+const REFLECTION_WIDTH = 320;
+const REFLECTION_HEIGHT = 240;
 
 // NFSU2's scenery groups the viewer offers: the free roam's (`FREE_ROAM*`: shop beams, spotlights, street posts whose
 // flag 0x10 the game clears in free roam, Race_EnableBarriers 0x578060), or none (as stored: hidden)
@@ -845,6 +948,8 @@ interface WorldObject extends BlackBoxWorldLodObject {
   position: Vector3;
   facades?: number[];
   drawMatrix: Matrix4;
+  // the matrix it is drawn with in the road reflection (`reflectionMatrix`), made when first drawn there
+  reflectionMatrix?: Matrix4;
 }
 
 interface LoadedSection {
@@ -885,6 +990,8 @@ interface MeshPart {
   source: Mesh;
   batches: [InstancedMesh | null, InstancedMesh | null];
   ids: [string[], string[]];
+  // the instanced meshes of the road reflection's objects (`BlackBoxWorldMapEntity.reflectionScene`)
+  reflectionBatches: [InstancedMesh | null, InstancedMesh | null];
 }
 
 interface WorldMeshEntry {
@@ -963,6 +1070,19 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private sunDirection: [number, number, number] | undefined;
   private dirty = true;
   private readonly lastView = new Matrix4();
+  // NFSU's and NFSU2's road reflection (the rules' `reflection`): its objects' instanced meshes in a scene of their
+  // own, drawn with the camera into a 320 x 240 target before the world (`renderReflection`, from a mesh drawn
+  // first), which the worldreflect materials sample (`NfsuReflection`); shown or not, the objects drawn this frame
+  private readonly reflectionScene = new Scene();
+  private readonly reflectionGroup = new Group();
+  private readonly reflectionTrigger = new Group();
+  private reflectionShown = true;
+  private reflectionTarget: WebGLRenderTarget | null = null;
+  private readonly reflection: NfsuReflection = {
+    texture: { value: null },
+    viewport: { value: new Vector4(0, 0, 1, 1) },
+  };
+  private reflectionCount = 0;
 
   constructor(
     mapGraph: MapGraph,
@@ -985,6 +1105,19 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.group) }));
     this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.skyGroup) }));
     this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.flareGroup) }));
+    if (this.rules.reflection) {
+      this.reflectionScene.add(this.reflectionGroup);
+      // drawn first: the road reflection is drawn into its target before anything samples it
+      const trigger = new Mesh(
+        new BufferGeometry().setAttribute('position', new Float32BufferAttribute(new Array(9).fill(0), 3)),
+        new MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }),
+      );
+      trigger.frustumCulled = false;
+      trigger.renderOrder = -1e9;
+      trigger.onBeforeRender = (renderer, _scene, camera) => this.renderReflection(renderer, camera);
+      this.reflectionTrigger.add(trigger);
+      this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.reflectionTrigger) }));
+    }
     this.tick$.pipe(takeUntil(this._onRemoved$)).subscribe(() => this.drawObjects());
     this.loadSky().catch(err => console.warn('Could not load the sky', err));
     this.track.lod$?.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
@@ -1051,6 +1184,19 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         value: this.fogShown ? 'on' : 'off',
       });
     }
+    if (this.rules.reflection) {
+      options.push({
+        key: REFLECTION_OPTION,
+        title: 'Road reflection',
+        tooltip:
+          "The game's road reflection at its highest setting (Speed1.exe 0x409580, speed2.exe 0x5b9c20): the objects of flag 0x40 drawn flipped about their origins (their reflection slot: NFSU 4, NFSU2 2, or 1 with flag 0x400) with the camera into a 320 x 240 target, which worldreflect adds x vertex alpha x texel alpha at each pixel's place on the screen",
+        choices: [
+          { value: 'on', label: 'On' },
+          { value: 'off', label: 'Off' },
+        ],
+        value: this.reflectionShown ? 'on' : 'off',
+      });
+    }
     const views = this.rules.viewModes;
     if (views) {
       options.push({
@@ -1112,6 +1258,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       this.dirty = true;
     } else if (key === FOG_OPTION) {
       this.fogShown = value === 'on';
+      this.dirty = true;
+    } else if (key === REFLECTION_OPTION) {
+      this.reflectionShown = value === 'on';
       this.dirty = true;
     } else if (key === GROUPS_OPTION) {
       this.showGroup(value);
@@ -1298,11 +1447,17 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     const forced = this.track.lod$?.value ?? -1;
     const direction = this.raceDirection$.value;
     const drawn = new Map<string, [WorldObject[], WorldObject[]]>();
+    const reflection = this.reflectionShown ? this.rules.reflection : undefined;
+    const reflected = new Map<string, [WorldObject[], WorldObject[]]>();
+    this.reflectionCount = 0;
     this.markerFlares = [];
     this.viewPosition.copy(position);
     this.viewForward.copy(forward);
     for (const { objects } of this.sections.values()) {
       for (const o of objects) {
+        if (reflection) {
+          this.addReflected(o, reflection, reflected, position, forward, focal, frustum);
+        }
         let slot: number | null;
         if (forced >= 0) {
           slot = this.rules.shown(o.flags, direction, this.detail) ? forced : null;
@@ -1348,9 +1503,84 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     for (const [key, entry] of this.meshes) {
       if (entry.state === 'ready') {
         this.fill(entry, drawn.get(key) || [[], []]);
+        if (this.rules.reflection) {
+          this.fill(entry, reflected.get(key) || [[], []], true);
+        }
       }
     }
     this.drawFlares(camera, position);
+  }
+
+  // an object drawn in the road reflection view (its slot by the rules' `reflection`, the view test of its box as the
+  // main view's: the same camera), flipped about its origin (`reflectionMatrix`)
+  private addReflected(
+    o: WorldObject,
+    reflection: NonNullable<BlackBoxWorldRules['reflection']>,
+    reflected: Map<string, [WorldObject[], WorldObject[]]>,
+    position: Vector3,
+    forward: Vector3,
+    focal: number,
+    frustum: Frustum,
+  ) {
+    const slot = reflection.slot(o, position, forward, focal);
+    const key = slot === null ? null : this.rules.slotMesh(o.meshes, slot);
+    if (!key || (!this.overrides.has(o.id) && !frustum.intersectsBox(o.box))) {
+      return;
+    }
+    const entry = this.meshes.get(key);
+    if (!entry) {
+      this.requestMesh(key);
+      return;
+    }
+    if (entry.state !== 'ready') {
+      return;
+    }
+    const noMatrix = !!(o.storedFlags & reflection.noMatrixFlag);
+    const override = this.overrides.get(o.id);
+    const matrix = override
+      ? reflectionMatrix(override, noMatrix)
+      : (o.reflectionMatrix ||= reflectionMatrix(o.matrix, noMatrix));
+    let lists = reflected.get(key);
+    if (!lists) {
+      reflected.set(key, (lists = [[], []]));
+    }
+    // carried along by `fill` (its matrix of this frame)
+    lists[matrix.determinant() < 0 ? 1 : 0].push({ ...o, drawMatrix: matrix });
+    this.reflectionCount++;
+  }
+
+  // The road reflection drawn into its target with the camera of the world's view (`mesh.onBeforeRender` of a mesh
+  // drawn first): cleared to black (Speed1.exe 0x40abd0, speed2.exe 0x5ba3c0: 0xff000000), the objects of the
+  // reflection scene; the materials drawn into it sample nothing (no feedback), those drawn after sample it at their
+  // pixel's place in the main view's viewport
+  private renderReflection(renderer: WebGLRenderer, camera: Camera) {
+    if (camera !== this.camera || !this.reflectionShown || !this.reflectionCount) {
+      if (camera === this.camera) {
+        this.reflection.texture.value = null;
+      }
+      return;
+    }
+    const target = (this.reflectionTarget ||= new WebGLRenderTarget(REFLECTION_WIDTH, REFLECTION_HEIGHT, {
+      colorSpace: SRGBColorSpace,
+      minFilter: LinearFilter,
+      magFilter: LinearFilter,
+      generateMipmaps: false,
+    }));
+    renderer.getCurrentViewport(this.reflection.viewport.value);
+    const previousTarget = renderer.getRenderTarget();
+    const previousClear = renderer.getClearColor(new Color());
+    const previousAlpha = renderer.getClearAlpha();
+    const previousXr = renderer.xr.enabled;
+    renderer.xr.enabled = false;
+    this.reflection.texture.value = null;
+    renderer.setRenderTarget(target);
+    renderer.setClearColor(0x000000, 1);
+    renderer.clear(true, true, true);
+    renderer.render(this.reflectionScene, camera);
+    renderer.setClearColor(previousClear, previousAlpha);
+    renderer.xr.enabled = previousXr;
+    renderer.setRenderTarget(previousTarget);
+    this.reflection.texture.value = target.texture;
   }
 
   // NFSU2's fog at the camera: the data maps' records there, by day or by night as the sky shows (the viewer's sky: by
@@ -1487,7 +1717,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     return batch;
   }
 
-  private fill(entry: WorldMeshEntry, lists: [WorldObject[], WorldObject[]]) {
+  // `reflected`: the road reflection's batches (in `reflectionGroup`, not picked), else the world's
+  private fill(entry: WorldMeshEntry, lists: [WorldObject[], WorldObject[]], reflected = false) {
+    const batches = (part: MeshPart) => (reflected ? part.reflectionBatches : part.batches);
+    const group = reflected ? this.reflectionGroup : this.group;
     for (const part of entry.parts) {
       for (const side of [0, 1] as const) {
         // a part drawn from both sides draws its mirrored objects with the others
@@ -1504,7 +1737,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
             o.box.getCenter(this.sortCentre).sub(this.viewPosition).dot(this.viewForward);
           objects.sort((a, b) => depth(b) - depth(a));
         }
-        let batch = part.batches[side];
+        let batch = batches(part)[side];
         if (!objects.length) {
           if (batch) {
             batch.count = 0;
@@ -1514,7 +1747,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         }
         if (!batch || batch.instanceMatrix.count < objects.length) {
           if (batch) {
-            this.group.remove(batch);
+            group.remove(batch);
             batch.dispose();
           }
           const capacity = Math.max(4, 2 ** Math.ceil(Math.log2(objects.length)));
@@ -1531,15 +1764,17 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
             };
           }
           batch.renderOrder = part.source.renderOrder;
-          part.batches[side] = batch;
-          this.group.add(batch);
+          batches(part)[side] = batch;
+          group.add(batch);
         }
         const ids: string[] = [];
         objects.forEach((o, n) => {
-          batch!.setMatrixAt(n, this.overrides.get(o.id) || o.drawMatrix);
+          batch!.setMatrixAt(n, reflected ? o.drawMatrix : this.overrides.get(o.id) || o.drawMatrix);
           ids.push(o.id);
         });
-        part.ids[side] = ids;
+        if (!reflected) {
+          part.ids[side] = ids;
+        }
         batch.count = objects.length;
         batch.visible = true;
         batch.instanceMatrix.needsUpdate = true;
@@ -1638,6 +1873,12 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
           b.dispose();
         }
       });
+      part.reflectionBatches.forEach(b => {
+        if (b) {
+          this.reflectionGroup.remove(b);
+          b.dispose();
+        }
+      });
       part.geometry.dispose();
     }
   }
@@ -1696,6 +1937,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         // the scrolling and animated textures by the race time (the game's world clock)
         clock: () => this.raceTime,
         fog: this.fog,
+        reflection: this.rules.reflection ? this.reflection : undefined,
       },
     );
     return {
@@ -1719,6 +1961,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
           source,
           batches: [null, null],
           ids: [[], []],
+          reflectionBatches: [null, null],
         } as MeshPart;
       }),
     };
@@ -1809,5 +2052,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       (batch.mesh.material as Material).dispose();
     }
     this.textures.forEach(t => t.dispose());
+    this.reflectionTarget?.dispose();
+    this.reflectionTrigger.children.forEach(o => {
+      (o as Mesh).geometry.dispose();
+      ((o as Mesh).material as Material).dispose();
+    });
   }
 }

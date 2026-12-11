@@ -188,6 +188,15 @@ const vec3Glsl = (v: [number, number, number]) => `vec3( ${v.map(x => x.toFixed(
  */
 export type NfsuFog = { value: Vector4; color: Vector3 };
 
+/**
+ * NFSU's and NFSU2's road reflection, shared by the materials of a world: `texture` the reflection view's render
+ * (ReflectedTex: the scenery of the reflection drawn flipped about its origins, BlackBoxWorldMapEntity), `viewport` the
+ * main view's viewport in the drawing buffer (x, y, width, height). worldreflect samples it at the pixel's own place on
+ * the screen (the vertex shader's projected T1: (x / w + 1) / 2, (1 - y / w) / 2, Speed1.exe fx\worldreflect.efx,
+ * speed2.exe IDI_WORLDREFLECT_FX)
+ */
+export type NfsuReflection = { texture: { value: Texture | null }; viewport: { value: Vector4 } };
+
 /** How an object is drawn by `nfsuEffectInShader` */
 type EffectSetup = {
   effect: NfsuEffect;
@@ -207,6 +216,8 @@ type EffectSetup = {
   skyTextures?: (Texture | null)[];
   // NFSU2: the world's fog (the effects with fog: world, worldreflect, runwaylight)
   fog?: NfsuFog;
+  // NFSU / NFSU2: the world's road reflection (worldreflect)
+  reflection?: NfsuReflection;
 };
 
 /**
@@ -309,7 +320,8 @@ const nfsmwColorGlsl = (effect: NfsuEffect) => {
  * - NFSU / NFSU2 world (NFSU fx\world.efx, NFSU2 IDI_WORLD_FX): texel x vertex colour x 2, saturated; alpha texel alpha
  *   x vertex alpha x `alphaFactor` (`nfsuGameRules`);
  * - NFSU / NFSU2 worldreflect (fx\worldreflect.efx, IDI_WORLDREFLECT_FX): that plus the reflected scene x vertex alpha
- *   x texel alpha, alpha 1;
+ *   x texel alpha, alpha 1; the reflected scene the world's road reflection (`NfsuReflection`) at the pixel's place on
+ *   the screen;
  * - NFSU / NFSU2 worldbone / car: the vertex colour is not read, the vertex is lit (worldbone: harmonics x diffuse scale
  *   x texel x 2);
  * - NFSU2 runwaylight (IDI_RUNWAYLIGHT_FX): world with the texture's U clamped (AddressU CLAMP);
@@ -318,9 +330,8 @@ const nfsmwColorGlsl = (effect: NfsuEffect) => {
  * only tests there, the canvas is composited with it). Drawn from both sides (the effects' CullMode NONE; NFSMW culls the
  * back faces of some textures: `NfsuObjectShading.cull`). Scrolling textures move their texture coordinates by
  * `nfsuScrollOffset` (the uniform nfsuUvOffset).
- * SKIPPED: the reflection is the game's render of the scene mirrored about the road (ReflectedTex; NFSMW's glossy
- * windows: the texture WINDOWREFLECTION), here the scene's sky in the direction of the view ray mirrored about the
- * triangle; the harmonic lighting coefficients (HarmonicCoeff, DiffuseMin / DiffuseRange) are run-time values, here the
+ * SKIPPED: without a world's road reflection (a mesh in the model editor; NFSMW's glossy windows: the texture
+ * WINDOWREFLECTION), the reflection is the scene's sky in the direction of the view ray mirrored about the triangle; the harmonic lighting coefficients (HarmonicCoeff, DiffuseMin / DiffuseRange) are run-time values, here the
  * mean of the scene's sky above and below the horizon by the normal's height (grey 0.5 without a sky); NFSU2's skymorph
  * (IDI_SKYMORPH_FX: the world formula on a blend of the texture and a run-time one, alpha doubled), drawn for a model
  * "SKYDOME" no file holds; fog without `NfsuFog` (NFSU2's world gives it: `nfsu2Fog`; NFSMW's light scattering of its
@@ -344,6 +355,8 @@ function nfsuEffectInShader(
   const fogged = !!setup.fog && !nfsmw && (effect === 'world' || effect === 'worldreflect' || effect === 'runwaylight');
   // NFSMW: the fog of the world effects' vertex shaders (the sky scatters its own light)
   const nfsmwFogged = !!setup.fog && nfsmw && effect !== 'sky';
+  // NFSU / NFSU2 worldreflect in a world drawing the road reflection
+  const reflected = !!setup.reflection && !nfsmw && effect === 'worldreflect';
   const previous = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
@@ -373,6 +386,20 @@ function nfsuEffectInShader(
             },
           }
         : { value: new Vector3() },
+      nfsuReflected: setup.reflection
+        ? {
+            get value() {
+              return setup.reflection!.texture.value;
+            },
+          }
+        : { value: null },
+      nfsuReflectedViewport: setup.reflection
+        ? {
+            get value() {
+              return setup.reflection!.viewport.value;
+            },
+          }
+        : { value: new Vector4(0, 0, 1, 1) },
     });
     const start = performance.now();
     shader.uniforms['nfsmwClock'] = {
@@ -534,6 +561,7 @@ function nfsuEffectInShader(
         varying vec2 vNfsmwUv1;
         uniform vec4 nfsuFog;
         uniform vec3 nfsuFogColor;
+        ${reflected ? 'uniform sampler2D nfsuReflected;\n        uniform vec4 nfsuReflectedViewport;' : ''}
         varying float vNfsuFogDepth;
         varying vec3 vNfsmwExtinction;
         varying vec3 vNfsmwInscatter;
@@ -589,8 +617,16 @@ function nfsuEffectInShader(
             discard;
           }
           ${
-            !nfsmw && effect === 'worldreflect'
+            reflected
               ? `{
+            // the reflection view's render at the pixel's place on the screen (display values: an sRGB target), by the
+            // vertex and texel alphas
+            vec2 screen = ( gl_FragCoord.xy - nfsuReflectedViewport.xy ) / nfsuReflectedViewport.zw;
+            vec3 reflected = sRGBTransferOETF( texture2D( nfsuReflected, screen ) ).rgb;
+            nfsuOut = vec4( clamp( nfsuOut.rgb + c.a * texel.a * reflected, 0.0, 1.0 ), 1.0 );
+          }`
+              : !nfsmw && effect === 'worldreflect'
+                ? `{
             // the scene mirrored about the triangle, by the vertex and texel alphas
             vec3 n = normalize( cross( dFdx( vNfsuWorld ), dFdy( vNfsuWorld ) ) );
             vec3 v = normalize( vNfsuWorld - cameraPosition );
@@ -599,7 +635,7 @@ function nfsuEffectInShader(
               : vec3( 0.0 );
             nfsuOut = vec4( clamp( nfsuOut.rgb + c.a * texel.a * reflected, 0.0, 1.0 ), 1.0 );
           }`
-              : ''
+                : ''
           }
           ${
             fogged
@@ -619,7 +655,7 @@ function nfsuEffectInShader(
   material.customProgramCacheKey = () =>
     `${previousKey.call(material)}|nfsu-${setup.game ?? 'nfsu'}-${effect}-${alphaTest ? 'test' : 'none'}-` +
     `${srgb ? 'srgb' : 'linear'}-${clamp[0] ? 'u' : ''}${clamp[1] ? 'v' : ''}-${opaque ? 'opaque' : 'alpha'}` +
-    `${setup.sway ? '-sway' : ''}${fogged || nfsmwFogged ? '-fog' : ''}`;
+    `${setup.sway ? '-sway' : ''}${fogged || nfsmwFogged ? '-fog' : ''}${reflected ? '-reflected' : ''}`;
   material.needsUpdate = true;
 }
 
@@ -637,6 +673,8 @@ export type NfsuMeshOptions = {
   clock?: () => number;
   // NFSU2: the world's fog, shared by its controllers (`NfsuFog`)
   fog?: NfsuFog;
+  // NFSU / NFSU2: the world's road reflection, shared by its controllers (`NfsuReflection`): worldreflect adds it
+  reflection?: NfsuReflection;
 };
 
 /**
@@ -732,6 +770,7 @@ export class NfsuMeshController {
       sway: this.info.game === 'nfsmw' && !!((this.info.flags ?? 0) & 0x80),
       clock: this.options.clock,
       fog: this.options.fog,
+      reflection: this.options.reflection,
       skyTextures:
         this.info.game === 'nfsmw' && shading.effect === 'sky'
           ? NFSMW_SKY_TEXTURES.map(name => this.texture(name))
