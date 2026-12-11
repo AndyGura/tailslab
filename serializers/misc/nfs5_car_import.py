@@ -1221,7 +1221,7 @@ def read_extra(folder: str) -> dict:
     path = os.path.join(folder, 'geometry_extra.json')
     if not os.path.isfile(path):
         return {}
-    with open(path) as f:
+    with open(path, encoding='utf-8') as f:
         try:
             return json.load(f)
         except ValueError as ex:
