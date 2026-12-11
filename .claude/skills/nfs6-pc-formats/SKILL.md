@@ -97,11 +97,12 @@ vertex colours), `eac-images-and-audio`.
   distance from the first line of `level.dat` kept (0x4ca680, 0x4bb7c0), walking back along the path of the lowest
   `path_type` ending at each node (a tie: file order); a car's race distance is its path's node distances
   interpolated: a circuit counts a lap where it jumps from < 10 % to > 90 % of the lap, a point to point race ends where
-  it drops below 0 (0x4c2c20: the line is its finish). The route the editor shows is that walk (`race_walk`): a loop
-  starts at its path of the lowest index. The track streams the chain of `drvpath.ini` around each view's current
-  node (current, next, previous, one more ahead drawn; 0x439810, 0x43a150): a car on no floor quad of those three
-  compartments is lost (0x43a3f0, `chain_follows`). Compartments overlap (variants of a place: a junction with or
-  without barriers, start areas): the files' chains pick one each.
+  it drops below 0 (0x4c2c20: the line is its finish). The route the editor shows is that walk (`race_walk`),
+  stopping at a node with a distance: a loop when that is the line path's start (it starts at its path of the lowest
+  index), else the route starts at the node before it. The track streams the chain of `drvpath.ini` around each
+  view's current node (current, next, previous, one more ahead drawn; 0x439810, 0x43a150): a car on no floor quad of
+  those three compartments is lost (0x43a3f0, `chain_follows`). Compartments overlap (variants of a place: a junction
+  with or without barriers, start areas): the files' chains pick one each.
 - The editor (`Nfs6AiPaths` a `RouteSpatialEditable`; the level's other files by the resource id, which
   `spatial_edit_resource` records): the track viewer shows every compartment of the location, one chunk each
   (`shown_compartments`: the level's own, then those overlapping them by less than 80 %, number order), the

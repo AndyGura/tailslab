@@ -199,6 +199,19 @@ class TestNfs6RaceWalk(unittest.TestCase):
         paths[0]['path_type'] = 5
         self.assertEqual(race.race_walk(paths, [250, HEIGHT, 0]), ([2, 1], False))
 
+    def test_a_walk_meeting_a_node_it_passed_should_stop_there(self):
+        # back from the line on b: a, then c, then the loop d back to (0, 0), which a's distance reached already
+        paths = [
+            _path('a', [_point(0, 0), _point(100, 0)]),
+            _path('b', [_point(100, 0), _point(300, 0)]),
+            _path('c', [_point(-100, 0), _point(0, 0)]),
+            _path('d', [_point(0, 0), _point(-50, 50), _point(-100, 0)]),
+        ]
+        self.assertEqual(race.race_walk(paths, [250, HEIGHT, 0]), ([2, 0, 1], False))
+        # d from b's end: the walk comes back to the line path's start, a loop
+        paths[3]['points'][0] = _point(300, 0)
+        self.assertEqual(race.race_walk(paths, [250, HEIGHT, 0]), ([0, 1, 3, 2], True))
+
 
 class TestNfs6RouteEdits(unittest.TestCase):
     """The race route of a synthetic level edited through the spatial edit API"""

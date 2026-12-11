@@ -441,7 +441,8 @@ def _nearest_path(paths: List[dict], ends, position) -> Tuple[Optional[int], flo
 
 def race_walk(paths: List[dict], line) -> Tuple[List[int], bool]:
     """The race route of road paths as the race distances go (0x4bb7c0): (the paths of the route in driving order,
-    whether it is a loop). A loop starts at its path of the lowest index"""
+    whether it is a loop). The walk stops at a node with a distance: a loop when that is the line path's start (the
+    loop starts at its path of the lowest index), else the route starts at the node before it"""
     ends = path_graph(paths)
     first, _ = _nearest_path(paths, ends, line)
     if first is None:
@@ -459,9 +460,11 @@ def race_walk(paths: List[dict], line) -> Tuple[List[int], bool]:
             if paths[i]['path_type'] < paths[best]['path_type']:
                 best = i
         node = ends[best][0]
+        if node in seen and seen[node] != 0:
+            return walked[::-1], False
         walked.append(best)
         if node in seen:
-            cycle = walked[seen[node] + 1 :][::-1]
+            cycle = walked[1:][::-1]
             low = cycle.index(min(cycle))
             return cycle[low:] + cycle[:low], True
         seen[node] = len(walked) - 1
