@@ -275,8 +275,13 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `TRACKS/LOC<n>DYNTEX.BIN`), Z0, drivable sections (number % 100 in 20..39: terrain, the props scenery of number -
   20, the ground topology 0x80034130 (`Nfsu2Topology`, speed2.exe Topology_LoadChunk 0x5e78a0: header 0x34131 with
   a grid of 32 m cells from `origin`, polygons 0x34134 laid out as NFSU's, cell entries 0x34136, cells 0x34137 (count
-  << 16 | first)), smackables 0x34027 (`Nfsu2Smackables`: 0x70-byte records, boxes and a world matrix), lights
-  0x80135000, flares 0x80135100, sound triggers 0x80036000 (not decoded) and emitter instances 0x35020), more props
+  << 16 | first)), smackables 0x34027 (`Nfsu2Smackables`: 0x70-byte records, boxes and a world matrix), world lights
+  0x80135000 (`Nfsu2WorldLightSection`: header 0x135001 version 4, box tree 0x135002 kept as bytes, 0x60-byte lights
+  0x135003 `Nfsu2WorldLight`, most of their values not traced: the per-instance lighting of meshes with header flag
+  0x40, Lights_GatherAt 0x48e3d0, not drawn), light flares 0x80135100 (`Nfsu2LightFlareSection`: header 0x135101
+  version 3 with the flares' box, 0x30-byte flares 0x135102 `Nfsu2LightFlare`: position, direction, type, flags; every
+  flare of the files type 9, flags 2 or 4), sound triggers 0x80036000 (not decoded) and emitter instances 0x35020;
+  the light and flare chunks of every stream file write back byte-exact), more props
   (1..19), extras and panoramas (40..99). A section ends with its sceneries
   (`Nfsu2Scenery`: header, instances, definitions, cull tree `Nfsu2SceneryTree`, override hookups, preculler bit grids);
   its packs keep their own labels, the group name of their header (the section whose scenery they serve) before the
@@ -537,7 +542,14 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `NFSU_WORLD_RULES`, `NFSU2_WORLD_RULES`, `NFSMW_WORLD_RULES`). The sky of the layout (`BlackBoxWorldSky`, `loadSky`):
   the dome's mesh shaded as the world's, drawn first without depth writes, at its instance (NFSU) or each frame at the
   camera (NFSU2); "Scene" > "Sky" (the entity's `sceneOptions`): NFSU2's times Sunrise (the game's first) / Night /
-  Sunset, NFSU's "The game's", or the viewer's sky alone. The morph between times is not drawn. "Scene" > "Scenery
+  Sunset, NFSU's "The game's", or the viewer's sky alone. The morph between times is not drawn. NFSU2's light flares
+  (section JSON `flares`: position relative to the node, type, flags, direction; layout `flare_layers`:
+  `NFSU2_WORLD_FLARE_LAYERS`, the layers of type 9 of the table 0x7f3cc8, texture HEADLIGHTGLOW of GLOBALB written
+  once) as LightFlare_Draw (0x490920) draws them in the main view: `drawFlares`, a sprite per layer facing the camera,
+  `nfsuFlareLayer`'s size (30 pixels x the metres per pixel clamped to 0.001..0.1, 2 x wide) and colour (RGB x t, alpha
+  2 x t x A; weighted by the facing with flag 4 only), 4 m towards the camera, faded out between 32000 and 40000 m2
+  from it, additive, of the loaded sections. Not drawn: their road reflections (HEADLIGHTGLOW at the mirrored
+  height). "Scene" > "Scenery
   group" (NFSU2): the objects of FREE_ROAM (shown at first, as free roam), FREE_ROAM_STAGE0 / _STAGE0A, or none
   (`showGroup`: their flag 0x10 cleared). The area panel (`BlackBoxWorldAreaComponent`) shows
   the section's streaming record, its run time slots apart and read-only (fields described "Run time slot",

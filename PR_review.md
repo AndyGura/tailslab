@@ -193,6 +193,7 @@ data along. "Game data" lists what stays where it was, for the objects and secti
     textures, or the viewer's sky.
   - "Scene" > "Scenery group": free roam's FREE_ROAM objects (shop beams, spotlights) shown, the career start's, or
     none.
+  - The street lamps' light flares (warm glows within 200 m of the camera).
   - Move a drivable section (Sections mode): its ground topology moves with it (by whole 1/8 m), its smackables and
     emitters move and turn; a turned section keeps its ground where it was, and "Game data" says so.
   - Move an object: "Game data" lists the section's lights, flares and sound triggers and the ground polygons inside

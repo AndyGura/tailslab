@@ -74,6 +74,8 @@ class WorldGame:
     preculler_chunk: Optional[int] = None
     preculler_field: Optional[str] = None
     sky: Optional[WorldSky] = None
+    # the layers of the world's light flares by type (`nfsuFlareLayer`'s), none without flares
+    flare_layers: Optional[Dict[int, List[dict]]] = None
 
     @property
     def slots(self) -> int:
@@ -126,6 +128,25 @@ NFSU_SKY = WorldSky(mesh_id=0xBE43EDBB)
 # textures SKY_SUNRISE_A / _CAP are drawn as those of the sky code's time (`TRACKS/LOC4DYNTEX.BIN`): with the setting
 # at 0x870d14 on the times of a cycle (0x60faa0: sunrise, night, sunset, night; a 20 s morph to the next), the first
 # sunrise; off, night (0x60f880)
+# speed2.exe LightFlare_Draw 0x490920: the layers of the flare type 9, the street lamps (every flare of the files): the
+# layer table 0x7f3cc8[9] (0x7f3b90: size 30 -> 30 pixels, RGBA 110, 100, 75, 110, exponent 1, 4 m to the camera, the
+# metres per pixel clamped to 0.001..0.1, texture 2 of 0x7f39cc: HEADLIGHTGLOW of GLOBALB); flags 2: not weighted by
+# the facing (only flag 4 is); the sprite 2 x the size wide, the alpha 2 x t x A
+NFSU2_WORLD_FLARE_LAYERS = {
+    9: [
+        {
+            'texture': 'HEADLIGHTGLOW',
+            'size': [30, 30],
+            'color': [110, 100, 75, 110],
+            'exponent': 1.0,
+            'clamp': [0.001, 0.1],
+            'offset': 4.0,
+            'span': 2,
+            'alpha': 2,
+        }
+    ],
+}
+
 NFSU2_SKY = WorldSky(
     mesh_id=0xBE43EDBB,
     follows_camera=True,
@@ -176,6 +197,7 @@ NFSU2_WORLD = WorldGame(
     preculler_chunk=0x00034106,
     preculler_field='preculler_index',
     sky=NFSU2_SKY,
+    flare_layers=NFSU2_WORLD_FLARE_LAYERS,
 )
 
 # speed.exe: cull tree 0x34105, g_SectionNumberOffset 40 (0x903164), `NfsmwSceneryInstance.exclude_flags` 0x200 no
@@ -460,6 +482,24 @@ class BlackBoxWorld:
                     rows, position = self.instance_matrix(instance)
                     return (own or entries)[0], rows, position
         return None
+
+    def flares(self, chunk: int) -> List[dict]:
+        """NFSU2's light flares of a chunk's section (chunks 0x80135100 of its range of the stream file,
+        `Nfsu2LightFlareSection`), for the section's own chunk only: their records (`Nfsu2LightFlare`)"""
+        if not self.game.flare_layers:
+            return []
+        c = self.chunks[chunk]
+        if c.number != section_number(self.sections[c.section]):
+            return []
+        res = []
+        for top, chunk_id in enumerate(self.index.ids):
+            if chunk_id != 0x80135100 or self.section_of_chunk[top] != c.section:
+                continue
+            data = self.stream['chunks'][top]['data']
+            for sub in data.get('sub_chunks', []) if isinstance(data, dict) else []:
+                if isinstance(sub['data'], dict) and sub['data'].get('chunk_id') == 0x00135102:
+                    res += sub['data']['flares']
+        return res
 
     def scenery_groups(self) -> Dict[str, List[str]]:
         """NFSU2's scenery groups (chunk 0x34108 of the location bundle, `Nfsu2SceneryGroups`): name -> the ids

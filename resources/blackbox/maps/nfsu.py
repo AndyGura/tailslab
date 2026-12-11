@@ -2152,6 +2152,186 @@ class Nfsu2Smackables(ChunkBlock):
         )
 
 
+class Nfsu2LightFlareHeader(ChunkBlock):
+    block_description = (
+        "NFSU2 header of a section's light flares (speed2.exe Lights_LoadChunk 0x48e070: version 3, else the chunk is "
+        'ignored), used in place as their run time record'
+    )
+
+    CHUNK_ID = 0x00135101
+    ALIGNMENT = 0x10
+
+    class Fields(ChunkBlock.Fields):
+        list_links = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': 'Run time slots (list 0x830ae8), leftovers'},
+        )
+        version = (IntegerBlock(length=4), {'description': 'Version: 3'})
+        unk0 = (BytesBlock(length=0x24), {'description': 'No reader found, 0 in every file', 'is_unknown': True})
+        bounding_box_min = _vec4('Minimum corner of the box of its flares (x, y, z, 0): drawn when the box is in view')
+        bounding_box_max = _vec4('Maximum corner of the box of its flares (x, y, z, 0)')
+        num_flares = (IntegerBlock(length=2), {'description': 'Number of flares (0x00135102)'})
+        loaded = (IntegerBlock(length=2), {'description': 'Run time slot: set once loaded'})
+        section_number = (
+            IntegerBlock(length=4),
+            {'description': 'Number of its section (props numbering: the drivable section - 20)'},
+        )
+        flare_list = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': 'Run time slots: the list head of its flares, leftovers'},
+        )
+
+
+class Nfsu2LightFlare(DeclarativeCompoundBlock):
+    block_description = (
+        'An NFSU2 light flare of the world (0x30 bytes): a sprite LightFlare_Draw (speed2.exe 0x490920) draws by its '
+        'type, the street lamps of the city'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        list_links = (ArrayBlock(child=IntegerBlock(length=4), length=2), {'description': 'Run time slots'})
+        name_hash = (IntegerBlock(length=4), {'description': 'Hash of its name'})
+        color = (IntegerBlock(length=4), {'description': '0x00FFFFFF in every file: not read by the draw'})
+        position = (
+            Point3D(child=DecimalBlock(length=4)),
+            {'description': 'Position in world coordinates'},
+        )
+        ground_height = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Run time cache of the ground height under it, for its road reflection: 999 in the '
+                'files (not computed yet), 9999 none (Topology_GetGroundHeight on its first draw)'
+            },
+        )
+        direction = (
+            Point3D(child=DecimalBlock(length=4)),
+            {'description': 'Direction it shines to (0, 0, -1: down); weighs its layers with flag 4'},
+        )
+        type = (
+            IntegerBlock(length=1),
+            {
+                'description': 'Index of its layers in the table 0x7f3cc8: 9 (a street lamp: HEADLIGHTGLOW, 30 '
+                "pixels, RGBA 110, 100, 75, 110) for every flare of the files; 0 / 1 the cars' head and brake lights"
+            },
+        )
+        flags = (
+            IntegerBlock(length=1),
+            {
+                'description': 'Flags: 4 the layers weighted by the cosine of its direction to the camera (^ the '
+                "layer's exponent), else full; 1 not tested against the view's facing; 2 in most of the files"
+            },
+        )
+        section_number = (IntegerBlock(length=2, is_signed=True), {'description': 'Number of its section'})
+
+
+class Nfsu2LightFlares(ChunkBlock):
+    block_description = 'NFSU2 light flares of the world (records 0x30 bytes, speed2.exe Lights_LoadChunk 0x48e070)'
+
+    CHUNK_ID = 0x00135102
+    ALIGNMENT = 0x10
+
+    class Fields(ChunkBlock.Fields):
+        flares = (records_to_chunk_end(Nfsu2LightFlare(), 0x30), {'description': 'Flares'})
+
+
+class Nfsu2LightFlareSection(ChunkBlock):
+    block_description = (
+        'NFSU2 light flares of a section of the stream file: drawn when the section is in the visible list of the '
+        "camera's drivable section and their box is in view (LightFlares_DrawSections 0x491860)"
+    )
+
+    CHUNK_ID = 0x80135100
+
+    class Fields(ChunkBlock.Fields):
+        sub_chunks = chunks_field([Nfsu2LightFlareHeader(), Nfsu2LightFlares()], 'Header, flares')
+
+
+class Nfsu2WorldLightHeader(ChunkBlock):
+    block_description = (
+        "NFSU2 header of a section's world lights (speed2.exe Lights_LoadChunk 0x48e070: version 4, else ignored), "
+        'used in place as their run time record'
+    )
+
+    CHUNK_ID = 0x00135001
+    ALIGNMENT = 0x10
+
+    class Fields(ChunkBlock.Fields):
+        list_links = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': 'Run time slots (list 0x830d14), leftovers'},
+        )
+        version = (IntegerBlock(length=2), {'description': 'Version: 4'})
+        loaded = (IntegerBlock(length=2), {'description': 'Run time slot: set once loaded'})
+        section_number = (IntegerBlock(length=4), {'description': 'Number of its section'})
+        runtime_pointers = (
+            ArrayBlock(child=IntegerBlock(length=4), length=3),
+            {'description': 'Run time slots: its box tree (0x00135002), a pointer not read, its lights (0x00135003)'},
+        )
+        num_lights = (IntegerBlock(length=4), {'description': 'Number of lights'})
+
+
+class Nfsu2WorldLightTree(ChunkBlock):
+    block_description = (
+        'NFSU2 box tree of the world lights of a section: the lights of the leaf holding a point (BoxTree_FindLeaf, '
+        'Lights_GatherAt 0x48e3d0); kept as bytes'
+    )
+
+    CHUNK_ID = 0x00135002
+    ALIGNMENT = 0x10
+
+    class Fields(ChunkBlock.Fields):
+        data = (chunk_rest(), {'description': 'The tree, not decoded'})
+
+
+class Nfsu2WorldLight(DeclarativeCompoundBlock):
+    block_description = (
+        'An NFSU2 world light (0x60 bytes): up to 10 at a point light an instance of a mesh with header flag 0x40 '
+        '(Lights_GatherAt 0x48e3d0, Lights_ComputeInstanceLighting 0x48f600: not drawn by the viewer)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        name_hash = (IntegerBlock(length=4), {'description': 'Hash of its name'})
+        kind = (
+            ArrayBlock(child=IntegerBlock(length=1), length=4),
+            {'description': 'Four bytes, 2, 2, 2, 1 in most of the files; not traced', 'is_unknown': True},
+        )
+        unk0 = (IntegerBlock(length=4), {'description': '0 in most of the files; not traced', 'is_unknown': True})
+        color = (IntegerBlock(length=4), {'description': 'Colour, bytes R, G, B, A'})
+        position = (Point3D(child=DecimalBlock(length=4)), {'description': 'Position in world coordinates'})
+        unk1 = (DecimalBlock(length=4), {'description': '30 in most of the files; not traced', 'is_unknown': True})
+        direction = (Point3D(child=DecimalBlock(length=4)), {'description': 'Direction (0, 0, -1: down)'})
+        unk2 = (
+            ArrayBlock(child=DecimalBlock(length=4), length=4),
+            {'description': '1, 10, 30, 65354 in most of the files; not traced', 'is_unknown': True},
+        )
+        section_number = (IntegerBlock(length=2), {'description': 'Number of its section'})
+        name = (UTF8Block(length=34), {'description': 'Name (EL_XO_StreetLightC_08...)'})
+
+
+class Nfsu2WorldLights(ChunkBlock):
+    block_description = 'NFSU2 world lights of a section (records 0x60 bytes)'
+
+    CHUNK_ID = 0x00135003
+    ALIGNMENT = 0x10
+
+    class Fields(ChunkBlock.Fields):
+        lights = (records_to_chunk_end(Nfsu2WorldLight(), 0x60), {'description': 'Lights'})
+
+
+class Nfsu2WorldLightSection(ChunkBlock):
+    block_description = (
+        'NFSU2 world lights of a section of the stream file (speed2.exe Lights_LoadChunk 0x48e070): the per-instance '
+        'lighting of the meshes with header flag 0x40 (not drawn by the viewer)'
+    )
+
+    CHUNK_ID = 0x80135000
+
+    class Fields(ChunkBlock.Fields):
+        sub_chunks = chunks_field(
+            [Nfsu2WorldLightHeader(), Nfsu2WorldLightTree(), Nfsu2WorldLights()], 'Header, box tree, lights'
+        )
+
+
 class NfsmwSmackables(Nfsu2Smackables):
     block_description = (
         'NFSMW smackables of a drivable section of the stream file (speed.exe Smackables_Load 0x6829d0): knockable '
@@ -2241,6 +2421,8 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     NfsuTopologyTreeIndexes(),
     Nfsu2Topology(),
     Nfsu2Smackables(),
+    Nfsu2LightFlareSection(),
+    Nfsu2WorldLightSection(),
     NfsmwSmackables(),
     NfsuTrackInfos(),
     Nfsu2Roads(),

@@ -361,6 +361,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
 
     def _whole_world_files(self, data: dict, world: BlackBoxWorld, path: str, id: str) -> List[str]:
         files = [self._write_json(path, 'world_layout.json', self._layout_json(world, id))]
+        files += self._write_flare_textures(world, path, id)
         objects_path = path_join(path, 'world_objects.json')
         if not os.path.isfile(objects_path):
             self._write_json(
@@ -449,6 +450,20 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             'sky': self._sky_json(world),
             # NFSU2's scenery groups: the instances each shows (`BlackBoxWorld.scenery_groups`)
             'groups': world.scenery_groups(),
+            # NFSU2's light flares: the layers of each type, their textures' exported names
+            'flare_layers': self._flare_layers_json(world),
+        }
+
+    @staticmethod
+    def _flare_layers_json(world: BlackBoxWorld) -> Optional[dict]:
+        from serializers.geometries import bin_hash
+
+        layers = world.game.flare_layers
+        if not layers:
+            return None
+        return {
+            str(kind): [{**layer, 'texture': f'{bin_hash(layer["texture"]):08x}'} for layer in kind_layers]
+            for kind, kind_layers in layers.items()
         }
 
     @staticmethod
@@ -472,6 +487,20 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             'times': {time: [name(x) for x in names] for time, names in sky.times},
             'default': sky.default,
         }
+
+    def _write_flare_textures(self, world: BlackBoxWorld, path: str, id: str) -> List[str]:
+        """The textures of the light flares' layers (NFSU2's HEADLIGHTGLOW of GLOBALB), written once"""
+        from serializers.geometries import bin_hash
+
+        hashes = {bin_hash(layer['texture']) for layers in (world.game.flare_layers or {}).values() for layer in layers}
+        todo = {h for h in hashes if not os.path.isfile(path_join(path, 'textures', f'{h:08x}.png'))}
+        textures = self._textures(world, path, [], id, todo) if todo else {}
+        files = []
+        for texture_id in sorted(hashes):
+            name = self._texture_png(path, texture_id, textures) if texture_id in todo else f'{texture_id:08x}'
+            if name:
+                files.append(path_join(path, 'textures', f'{name}.png'))
+        return files
 
     @staticmethod
     def _sky_textures(world: BlackBoxWorld, keys: List[str]) -> set:
@@ -521,6 +550,13 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
                     **({'pixels': info['min_pixel_sizes']} if info and 'min_pixel_sizes' in info else {}),
                 }
             )
+        # NFSU2's light flares of the section: position relative to the pivot, type, flags, direction
+        flares = [
+            [round(f['position'][a] - pivot[k], 3) for k, a in enumerate('xyz')]
+            + [f['type'], f['flags']]
+            + [round(f['direction'][a], 4) for a in 'xyz']
+            for f in world.flares(k)
+        ]
         return {
             'format_version': BLACKBOX_WORLD_FORMAT_VERSION,
             'name': chunk.name,
@@ -528,6 +564,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             'position': [round(x, 4) for x in pivot],
             'meshes': meshes,
             'objects': objects,
+            **({'flares': flares} if flares else {}),
         }
 
     # meshes

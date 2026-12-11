@@ -190,6 +190,40 @@ class TestNfsu2World(unittest.TestCase):
             BlackBoxWorldSerializer()._layout_json(world, self.location_id)['groups'], {'FREE_ROAM': [f'{top}/3']}
         )
 
+    def test_light_flares_should_be_read_written_back_and_exported_with_their_section(self):
+        base = os.path.getsize(SECTION_SAMPLE)
+
+        def aligned(chunk_id: int, payload: bytes, at: int) -> bytes:
+            filler = -(at + 8) % 16
+            return struct.pack('<II', chunk_id, filler + len(payload)) + b'\x11' * filler + payload
+
+        header = struct.pack('<IIi', 3, 3, 3) + bytes(0x24)
+        header += struct.pack('<4f4f', 100, 200, 30, 0, 101, 201, 31, 0) + struct.pack('<HHI', 1, 0, N13) + bytes(8)
+        header_chunk = aligned(0x135101, header, base + 8)
+        flare = struct.pack('<IIII3ff3fBBh', 0, 0, 0x1234, 0xFFFFFF, 100.5, 200.5, 30.5, 999.0, 0, 0, -1, 9, 2, N13)
+        flares_chunk = aligned(0x135102, flare, base + 8 + len(header_chunk))
+        clear_file_cache(self.stream_path)
+        clear_file_cache(self.location_path)
+        self.write_world(_chunk(0x80135100, header_chunk + flares_chunk))
+        (name, block, stream) = require_file(self.stream_path, lazy=False)
+        with open(self.stream_path, 'rb') as f:
+            self.assertEqual(block.pack(stream, name=name), f.read())
+        world = self.world()
+        flares = world.flares(0)
+        self.assertEqual(len(flares), 1)
+        self.assertEqual((flares[0]['type'], flares[0]['flags']), (9, 2))
+        self.assertEqual(_xyz(flares[0]['position']), [100.5, 200.5, 30.5])
+        from serializers.blackbox_world import BlackBoxWorldSerializer
+
+        serializer = BlackBoxWorldSerializer()
+        section = serializer._section_json(world, 0)
+        pivot = world.chunk_position(0)
+        self.assertEqual(section['flares'][0][:3], [round(c - pivot[k], 3) for k, c in enumerate((100.5, 200.5, 30.5))])
+        self.assertEqual(section['flares'][0][3:], [9, 2, 0.0, 0.0, -1.0])
+        layers = serializer._flare_layers_json(world)
+        self.assertEqual(layers['9'][0]['texture'], '3394fe62')
+        self.assertEqual(layers['9'][0]['size'], [30, 30])
+
     def test_terrain_should_be_read_from_the_bytes_as_the_mesh_parser_reads_it(self):
         world = self.world()
         (entry,) = next(iter(world.index.meshes.values()))
