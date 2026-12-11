@@ -1,4 +1,4 @@
-import { Object3D, Vector2 } from 'three';
+import { Material, Object3D, Vector2 } from 'three';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
@@ -59,4 +59,13 @@ export function setTrackLineResolution(root: Object3D, size: Vector2) {
       material.resolution.copy(size);
     }
   });
+}
+
+// Removes the track lines under `root` and frees their geometries and materials
+export function clearTrackLines(root: Object3D) {
+  for (const child of [...root.children]) {
+    root.remove(child);
+    (child as LineSegments2).geometry.dispose();
+    ((child as LineSegments2).material as Material).dispose();
+  }
 }

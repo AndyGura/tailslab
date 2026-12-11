@@ -356,6 +356,10 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   private readonly tabContext = inject(FileTabContext, { optional: true });
   private readonly paths$ = new BehaviorSubject<[string, string] | null>(null);
   private world!: ThreeGgWorld;
+  // resolves once the world is set up: destroyed before that, the editor disposes it then
+  private worldReady: Promise<void> | null = null;
+  private destroyed = false;
+  private resizeObserver: ResizeObserver | null = null;
   private renderer!: Renderer3dEntity<ThreeVisualTypeDocRepo>;
   private orbit!: SelectionOrbit;
   private readonly ambientLight = new AmbientLight(0xffffff, 2);
@@ -424,7 +428,11 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
 
   async ngAfterViewInit() {
     this.world = new Gg3dWorld({ visualScene: new ThreeSceneComponent() });
-    await this.world.init();
+    this.worldReady = this.world.init();
+    await this.worldReady;
+    if (this.destroyed) {
+      return;
+    }
     setViewerSky(this.world, this.skyTime, this.isCar);
     const scene = this.world.visualScene.nativeScene!;
     this.groundedSky = new ViewerGroundedSky(scene);
@@ -439,9 +447,10 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
       { size: rendererSize$.asObservable(), background: 0xaaaaaa },
     );
     const container = this.previewCanvasContainer.nativeElement;
-    new ResizeObserver(() => rendererSize$.next({ x: container.clientWidth, y: container.clientHeight })).observe(
-      container,
+    this.resizeObserver = new ResizeObserver(() =>
+      rendererSize$.next({ x: container.clientWidth, y: container.clientHeight }),
     );
+    this.resizeObserver.observe(container);
     rendererSize$.next({ x: container.clientWidth, y: container.clientHeight });
     this.setupSpatialEdit();
     this.setupInput();
@@ -468,7 +477,11 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
+    // a model still loading is not shown
+    this.loadToken++;
     clearInterval(this.animationTimer);
+    this.resizeObserver?.disconnect();
     this.groundedSky?.dispose();
     this.stopControls();
     this.viewModeController?.dispose();
@@ -476,6 +489,11 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     this.orbit?.dispose();
     this.destroyed$.next();
     this.destroyed$.complete();
+    // gg-web-engine ticks a world until it is disposed: the world goes with its entities and the view's WebGL context
+    // (a page gets about 16), once it is set up
+    this.worldReady
+      ?.then(() => this.world.dispose())
+      .catch(err => console.error('Could not dispose the 3D world', err));
   }
 
   // Shows a model, or none. The model loaded again (the same OBJ, after an edit) replaces the shown one once it is

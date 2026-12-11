@@ -201,7 +201,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   more, `--app-header-height` making room for it): name, unsaved dot, close button (middle click too; a file with
   unsaved changes asks), path as tooltip. Every editor stays alive while another tab shows (`FileTabComponent`, hidden
   with `.hidden`): a 3D editor pauses its world then (`FileTabContext.active$`, the model editor and the track viewer)
-  and keeps its camera and selection. File → Open, recent files, New, the initial file, an OS open event and a second
+  and keeps its camera and selection. A 3D editor destroyed (its tab closed, another entry's editor shown) disposes its
+  world once the world's `init` resolved (gg-web-engine ticks a world until it is disposed), giving back the view's
+  WebGL context (a page gets about 16); work finishing after it (a model, a track's map, a sky) is dropped. Their specs
+  draw with `OffscreenRenderer` (`model-editor.component.spec.ts`): the test browser may have no WebGL. File → Open, recent files, New, the initial file, an OS open event and a second
   launch's file (`actions/single_instance.py`; the window brought forward: macOS, Windows, Linux X11 with `xdotool` or
   `wmctrl` installed, `raise_app_window` of `actions/gui_editor_linux.py`) and files dropped on the window (macOS,
   Windows: `actions/file_drops.py`, pywebview gives a Python drop handler their paths; "Drop to open" shown over the

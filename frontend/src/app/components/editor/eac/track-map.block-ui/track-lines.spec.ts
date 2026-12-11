@@ -1,6 +1,12 @@
 import { Group, Vector2 } from 'three';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
-import { polylinePositions, setTrackLineResolution, TRACK_LINE_WIDTH, trackLineSegments } from './track-lines';
+import {
+  clearTrackLines,
+  polylinePositions,
+  setTrackLineResolution,
+  TRACK_LINE_WIDTH,
+  trackLineSegments,
+} from './track-lines';
 
 describe('track lines', () => {
   it('should cut a polyline into its segments', () => {
@@ -31,5 +37,18 @@ describe('track lines', () => {
     setTrackLineResolution(group, new Vector2(1024, 768));
     expect(material.resolution.toArray()).toEqual([1024, 768]);
     expect((colored.material as LineMaterial).resolution.toArray()).toEqual([1024, 768]);
+  });
+
+  it('should remove and free the lines of a group', () => {
+    const size = new Vector2(800, 600);
+    const group = new Group();
+    const lines = trackLineSegments([0, 0, 0, 1, 1, 1], { color: 0xff0000 }, size)!;
+    group.add(lines);
+    const geometry = spyOn(lines.geometry, 'dispose');
+    const material = spyOn(lines.material as LineMaterial, 'dispose');
+    clearTrackLines(group);
+    expect(group.children).toEqual([]);
+    expect(geometry).toHaveBeenCalled();
+    expect(material).toHaveBeenCalled();
   });
 });

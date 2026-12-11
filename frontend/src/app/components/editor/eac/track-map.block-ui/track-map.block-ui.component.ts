@@ -71,7 +71,7 @@ import {
 } from './track-map-adapters';
 import { TrackRoutePanelComponent } from './track-route-panel/track-route-panel.component';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
-import { polylinePositions, setTrackLineResolution, trackLineSegments } from './track-lines';
+import { clearTrackLines, polylinePositions, setTrackLineResolution, trackLineSegments } from './track-lines';
 import {
   raceObjectScenes,
   TrackEntity,
@@ -351,6 +351,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   private readonly iconLayers = new Map<string, Points>();
 
   world!: ThreeGgWorld;
+  // resolves once the world is set up: destroyed before that, the viewer disposes it then
+  private worldReady: Promise<void> | null = null;
+  private destroyed = false;
+  private resizeObserver: ResizeObserver | null = null;
   renderer: Renderer3dEntity<ThreeVisualTypeDocRepo> | null = null;
   map: TrackMapEntity | null = null;
   adapter: TrackMapAdapter | null = null;
@@ -468,7 +472,11 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
 
   async ngAfterViewInit() {
     this.world = new Gg3dWorld({ visualScene: new ThreeSceneComponent() });
-    await this.world.init();
+    this.worldReady = this.world.init();
+    await this.worldReady;
+    if (this.destroyed) {
+      return;
+    }
     setViewerSky(this.world, this.skyTime);
     this.viewModeController = new ViewModeController(this.world.visualScene.nativeScene!, this.ambientLight);
     this.viewModeController.ambientShare = VIEWER_AMBIENT_SHARE[this.skyTime];
@@ -571,7 +579,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       setTrackLineResolution(this.areaOverlay, this.lineResolution);
       setTrackLineResolution(this.overlayGroup, this.lineResolution);
     };
-    new ResizeObserver(updateSize).observe(this.previewCanvasContainer.nativeElement);
+    this.resizeObserver = new ResizeObserver(updateSize);
+    this.resizeObserver.observe(this.previewCanvasContainer.nativeElement);
     updateSize();
     this.world.start();
     // the world stands still while another tab shows: this editor stays, hidden, for the user's return
@@ -756,8 +765,16 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   private setSkyTexture(texture: Texture | null) {
+    if (this.destroyed) {
+      // loaded after the viewer was closed
+      texture?.dispose();
+      texture = null;
+    }
     const mesh = this.skySphere.object3D!.nativeMesh as Mesh;
     const material = mesh.material as MeshBasicMaterial;
+    if (material.map !== texture) {
+      material.map?.dispose();
+    }
     material.map = texture;
     material.needsUpdate = true;
     // without the track's sky the viewer's background sky shows
@@ -1266,11 +1283,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
 
   // Lines of the area in the viewport, drawn over the terrain
   private drawAreaShapes(shapes: TrackAreaShapes | null) {
-    for (const child of [...this.areaOverlay.children]) {
-      this.areaOverlay.remove(child);
-      (child as LineSegments2).geometry.dispose();
-      ((child as LineSegments2).material as Material).dispose();
-    }
+    clearTrackLines(this.areaOverlay);
     if (!shapes) {
       return;
     }
@@ -1465,6 +1478,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   private async loadPreview() {
+    // a track exported after the viewer was closed gets no map
+    if (this.destroyed) {
+      return;
+    }
     // the area panels' images follow the textures loaded
     this.updateAreaPanels();
     if (!this.resourceData || !this.adapter) return;
@@ -1694,11 +1711,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     if (token !== this.overlayToken) {
       return;
     }
-    for (const child of [...this.overlayGroup.children]) {
-      this.overlayGroup.remove(child);
-      (child as LineSegments2).geometry.dispose();
-      ((child as LineSegments2).material as Material).dispose();
-    }
+    clearTrackLines(this.overlayGroup);
     for (const overlay of overlays) {
       if (overlay.hidden && !this.knownOverlays.has(overlay.key)) {
         this.hiddenOverlays.add(overlay.key);
@@ -2348,13 +2361,35 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
     clearTimeout(this.areaPanelsTimer);
+    clearTimeout(this.handleSyncTimer);
+    clearTimeout(this.chunkRequestTimer);
+    this.chunkRequests.clear();
+    this.resizeObserver?.disconnect();
     this.drawAreaShapes(null);
+    clearTrackLines(this.overlayGroup);
+    for (const layer of this.iconLayers.values()) {
+      // their icon textures are shared
+      layer.geometry.dispose();
+      (layer.material as Material).dispose();
+    }
+    this.iconLayers.clear();
+    // the world disposes it: handles still asked for are dropped
+    this.map = null;
+    if (this.skySphere) {
+      this.setSkyTexture(null);
+    }
     this.viewModeController?.dispose();
     this.spatialEdit?.dispose();
     this.selectionOrbit?.dispose();
     this.exitLook();
     this.destroyed$.next();
     this.destroyed$.complete();
+    // gg-web-engine ticks a world until it is disposed: the world goes with its entities (the map, its chunks and
+    // their requests) and the view's WebGL context (a page gets about 16), once it is set up
+    this.worldReady
+      ?.then(() => this.world.dispose())
+      .catch(err => console.error('Could not dispose the 3D world', err));
   }
 }
