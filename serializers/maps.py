@@ -1699,10 +1699,35 @@ def _nfs3_sfx_file(id: str) -> Optional[str]:
 NFS3_TRACK_GLOW = LinkedFile(
     'nfs3_track_glow',
     'Light glow (SFX.FSH)',
-    "The game's `GameData/Render/Pc/SFX.FSH`: its image `glw0`, the glow nfs3.exe draws the light sources with "
-    '(0x491190), exported as `glw0.png`',
+    "The game's `GameData/Render/Pc/SFX.FSH`: its images `glw0` and `glw3`, the glows nfs3.exe draws the light sources "
+    'with (0x491190), exported as `glw0.png` and `glw3.png`',
     _nfs3_sfx_file,
 )
+
+
+def write_track_glow_textures(path: str, sfx_path: Optional[str]) -> List[str]:
+    """`glw0.png` and `glw3.png`: the images of the game's `SFX.FSH` (`NFS3_TRACK_GLOW`, `NFS4_TRACK_GLOW`) nfs3.exe and
+    nfs4.exe draw a track light's two glow squares with (nfs-three-lib `TRACK_GLOW_SPRITES`), as they are"""
+    from library import require_resource_as
+    from resources.eac.archives import ShpiBlock
+    from resources.eac.bitmaps import EacImage
+    from serializers import ImageSerializer
+
+    shpi = require_resource_as(path_to_name(sfx_path), ShpiBlock) if sfx_path else None
+    if shpi is None:
+        return []
+    fsh_id, block, data = shpi
+    written = []
+    for index, child, item_block, item_data in block.items(data, EacImage):
+        if child['alias'] in ('glw0', 'glw3'):
+            image = ImageSerializer().to_image(
+                item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data')
+            )
+            file_path = path_join(path, f'{child["alias"]}.png')
+            os.makedirs(path, exist_ok=True)
+            ImageSerializer.save_png(image, file_path)
+            written.append(file_path)
+    return written
 
 
 def qfs_texture_name(names: List[Optional[str]], index: int) -> str:
@@ -2761,9 +2786,10 @@ NFS3_SIM_TICKS_PER_SECOND = 64
 def nfs3_light_dummy(name: str, light: dict, pivot: tuple) -> dict:
     """The dummy of a light source of a NFS3 track (export axes, relative to `pivot`), with the settings of its type
     (`NFS3_TRACK_LIGHT_TYPES`): properties `is_prop`, `type` "light", `light_type` (the name), `color` "#rrggbb",
-    `alpha` (0..1), `size` (the glow's half diagonal: 0.025 x size of the focal length), `blink_bit` (-1: steady; else lit
-    while bit `blink_bit` of the sim tick + `blink_phase` is 0, at `NFS3_SIM_TICKS_PER_SECOND`). nfs-web and the GUI
-    draw it with `Nfs3TrackMapEntity`"""
+    `alpha` (0..1), `size` (of the two glows: `glw0` 0.025 x size of the focal length, `glw3` 0.2625 x size metres),
+    `blink_bit` (-1: steady; else lit while bit `blink_bit` of the sim tick + `blink_phase` is 0, at
+    `NFS3_SIM_TICKS_PER_SECOND`). nfs-web and the GUI draw it with `Nfs3TrackMapEntity` (nfs-three-lib's
+    `spawnTrackLightGlows`)"""
     from resources.eac.maps.nfs3 import NFS3_TRACK_LIGHT_TYPES
 
     type_name = light['type']
@@ -2794,8 +2820,8 @@ class FrdMapSerializer(EacTrackSerializer):
     vertices have the vertex shading as vertex colours (OBJ `v` colours, GLB COLOR_0), tinted by the day HRZ's ambient
     light (`track_shading_colors`). The COL file's props are copies of the global extra objects (`Nfs3MapColFile`), not
     exported. Also `track_route.json`, `collision.json`, `track_ai.json`, `texture_animations.json` (the animated
-    textures' materials: `TextureAnimation` of nfs-three-lib) and `glw0.png` (the lights' glow). The GUI's track viewer
-    exports the blocks it shows only (`serialize_chunks`)"""
+    textures' materials: `TextureAnimation` of nfs-three-lib), `glw0.png` and `glw3.png` (the lights' glows). The GUI's
+    track viewer exports the blocks it shows only (`serialize_chunks`)"""
 
     linked_files = [NFS3_TRACK_TEXTURES, NFS3_TRACK_COL, NFS3_TRACK_HORIZON, NFS3_TRACK_SPEEDS, NFS3_TRACK_GLOW]
 
@@ -2991,32 +3017,9 @@ class FrdMapSerializer(EacTrackSerializer):
         except Exception:
             return None
 
-    @staticmethod
-    def _write_glow_texture(path: str, id) -> List[str]:
-        """`glw0.png`: the `SFX.FSH` image the game draws the light sources with (`NFS3_TRACK_GLOW`), as it is"""
-        from library import require_resource_as
-        from resources.eac.bitmaps import EacImage
-        from resources.eac.archives import ShpiBlock
-        from serializers import ImageSerializer
-
-        sfx_path = NFS3_TRACK_GLOW.path(id) if id else None
-        shpi = require_resource_as(path_to_name(sfx_path), ShpiBlock) if sfx_path else None
-        if shpi is None:
-            return []
-        fsh_id, block, data = shpi
-        for index, child, item_block, item_data in block.items(data, EacImage):
-            if child['alias'] == 'glw0':
-                image = ImageSerializer().to_image(
-                    item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data')
-                )
-                file_path = path_join(path, 'glw0.png')
-                ImageSerializer.save_png(image, file_path)
-                return [file_path]
-        return []
-
     def _write_track_files(self, data: dict, path: str, id, col_data: Optional[dict], painter) -> List[str]:
-        """`track_route.json`, `collision.json`, `track_ai.json`, `texture_animations.json` and `glw0.png` (written
-        whole on every call: cheap)"""
+        """`track_route.json`, `collision.json`, `track_ai.json`, `texture_animations.json`, `glw0.png` and
+        `glw3.png` (written whole on every call: cheap)"""
         os.makedirs(path, exist_ok=True)
         written = []
         for name, value, separators in (
@@ -3034,7 +3037,7 @@ class FrdMapSerializer(EacTrackSerializer):
                 json.dump(value, f, separators=separators)
             written.append(file_path)
         try:
-            written += self._write_glow_texture(path, id)
+            written += write_track_glow_textures(path, NFS3_TRACK_GLOW.path(id) if id else None)
         except Exception:
             traceback.print_exc()
         return written
@@ -3343,8 +3346,8 @@ def _nfs4_sfx_file(id: str) -> Optional[str]:
 NFS4_TRACK_GLOW = LinkedFile(
     'nfs4_track_glow',
     'Light glow (SFX.FSH)',
-    "The game's `Data/GameArt/SFX.FSH`: its image `glw0`, the glow nfs4.exe draws the light sources with (0x4e1f10), "
-    'exported as `glw0.png`',
+    "The game's `Data/GameArt/SFX.FSH`: its images `glw0` and `glw3`, the glows nfs4.exe draws the light sources "
+    'with (0x4e1f10), exported as `glw0.png` and `glw3.png`',
     _nfs4_sfx_file,
 )
 
@@ -3398,36 +3401,12 @@ def _nfs4_light_dummies(data: dict, block_i: int, pivot: tuple, glows: List[dict
     return [d for d in dummies if d]
 
 
-def _nfs4_write_glow_texture(path: str, id) -> List[str]:
-    """`glw0.png`: the `SFX.FSH` image nfs4.exe draws the light sources with (`NFS4_TRACK_GLOW`), as it is"""
-    from library import require_resource_as
-    from resources.eac.archives import ShpiBlock
-    from resources.eac.bitmaps import EacImage
-    from serializers import ImageSerializer
-
-    sfx_path = NFS4_TRACK_GLOW.path(id) if id else None
-    shpi = require_resource_as(path_to_name(sfx_path), ShpiBlock) if sfx_path else None
-    if shpi is None:
-        return []
-    fsh_id, block, data = shpi
-    for index, child, item_block, item_data in block.items(data, EacImage):
-        if child['alias'] == 'glw0':
-            image = ImageSerializer().to_image(
-                item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data')
-            )
-            file_path = path_join(path, 'glw0.png')
-            os.makedirs(path, exist_ok=True)
-            ImageSerializer.save_png(image, file_path)
-            return [file_path]
-    return []
-
-
 class Nfs4FrdMapSerializer(EacTrackSerializer):
     """NFS4 track in meters (`NFS4_TRACK_SCALE`): terrain chunks (a block each, with its objects), extra objects as
-    props, the light sources as dummies (`nfs4_light_dummy`), textures of `Tr0.QFS`, `glw0.png` (the lights' glow),
-    `vroad.json`, `collision.json`. Every mesh has the vertex shading as vertex colours (OBJ `v` colours, GLB COLOR_0),
-    tinted by the ambient light of the track's `.ini` (`nfs4_ambient_percent`, `track_shading_colors`). The GUI's track
-    editor takes the chunks one at a time (`serialize_chunks`)"""
+    props, the light sources as dummies (`nfs4_light_dummy`), textures of `Tr0.QFS`, `glw0.png` / `glw3.png` (the
+    lights' glows), `vroad.json`, `collision.json`. Every mesh has the vertex shading as vertex colours (OBJ `v`
+    colours, GLB COLOR_0), tinted by the ambient light of the track's `.ini` (`nfs4_ambient_percent`,
+    `track_shading_colors`). The GUI's track editor takes the chunks one at a time (`serialize_chunks`)"""
 
     linked_files = [
         NFS4_TRACK_TEXTURES,
@@ -3570,7 +3549,7 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
             texture_archive,
             extra_dummies=lambda i, pivot: _nfs4_light_dummies(data, i, pivot, glows),
         )
-        exported += _nfs4_write_glow_texture(path, id)
+        exported += write_track_glow_textures(path, NFS4_TRACK_GLOW.path(id) if id else None)
         # the virtual road (road centre line points with road orientation vectors and wall distances, the data of
         # NFS3 COL "collision_data"), as parsed (game axes, Y up), positions and distances in meters as the map
         vroad = deepcopy(data['vroad'])
@@ -3620,8 +3599,8 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
         edit handle of the object) and its light sources (`nfs4_light_dummy`), and their models in
         "props/<model>_<hash of its data>", written for the requested blocks when out of date;
         `files`: "ai_line.json" / "ai_line_reverse.json" (`nfs4_ai_line_json` of spdFA.bin / spdRA.bin), written on
-        every call, and "glw0.png" (`_nfs4_write_glow_texture`). Returns {'chunk_count', 'chunks': {i: {'fingerprint',
-        'files', 'position'}}, 'files'}, positions in export axes"""
+        every call, and "glw0.png" / "glw3.png" (`write_track_glow_textures`). Returns {'chunk_count', 'chunks': {i:
+        {'fingerprint', 'files', 'position'}}, 'files'}, positions in export axes"""
         from resources.eac.maps.nfs4_spatial import nfs4_object_chunk
 
         # the viewer's settings (the class's are shared): OBJ only, every level of detail, props as dummies
@@ -3680,7 +3659,7 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
             files.append(path_join(path, f'{name}.json'))
             with open(files[-1], 'w') as f:
                 json.dump(nfs4_ai_line_json(data, _nfs4_sibling_data(id, linked)), f)
-        files += _nfs4_write_glow_texture(path, id)
+        files += write_track_glow_textures(path, NFS4_TRACK_GLOW.path(id) if id else None)
         return {
             'chunk_count': len(data['blocks']),
             'chunks': {i: {**state, 'position': _to_export_axes(positions[i])} for i, state in states.items()},

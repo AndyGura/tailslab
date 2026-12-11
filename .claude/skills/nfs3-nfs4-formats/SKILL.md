@@ -313,12 +313,18 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   (0x410e30, sounds by object of the per-track table 0x552744). `FrdMapSerializer` exports the FRD objects only.
 - Light sources (`FrdLightSource`): `type` & 15 picks the table at nfs3.exe 0x55e3dc (12 bytes: colour 0xAARRGGBB,
   u16 blinking, u8 bit, u8 phase, float size; `NFS3_TRACK_LIGHT_TYPES`). Every block drawn draws its lights day and
-  night unless the effects detail is off (0x41c9f0 -> 0x491190): a sprite of `SFX.FSH` `glw0` (`NFS3_TRACK_GLOW`,
-  exported as `glw0.png`), additive, a fixed size on the screen (half diagonal 0.025 x size of the focal length,
-  turned (x / z + 1) / 4 turns), colour x (256 - z) / 256 from 1 to 256 m, lit while bit `bit` of sim tick + phase is
-  0 (64 ticks per second). A car within 16 m of the lights of the slices around it adds their colour to its ambient
-  light (0x4b9550). The export writes them as chunk dummies (`nfs3_light_dummy`: `color`, `alpha`, `size`,
-  `blink_bit`, `blink_phase`), `Nfs3TrackPropsController` draws them (`nfs3LightGlow`).
+  night unless the effects detail is off (0x41c9f0 -> 0x491190): two additive squares (polygon flags 1, THRASH state
+  0x68 = 1: SRCALPHA / ONE) made on the screen around the light's centre, both turned (x / z + 1) / 4 turns: `SFX.FSH`
+  `glw0` (a star) of a fixed size on the screen (half diagonal 0.025 x size of the focal length), colour x (256 - z) /
+  256, and `glw3` (a white star) of a fixed size in the world (half diagonal 0.2625 x size m: rhw 1.05 / z x size x
+  0.25), colour as it is; drawn from 1 to 256 m with the centre on the screen, lit while bit `bit` of sim tick + phase
+  is 0 (64 ticks per second). Their vertices' rhw is 1.05 / z (0x53bca8), the track's 1 / z: z tested (state 4 = 1 in
+  the race; nfs3.exe writes z too, but draws its translucent polygons back to front) as if at z / 1.05, so a glow shows
+  in front of the lamp it sits in. A car within 16 m of the lights of the slices around it adds their colour to its
+  ambient light (0x4b9550). The export writes them as chunk dummies (`nfs3_light_dummy`: `color`, `alpha`, `size`,
+  `blink_bit`, `blink_phase`) and the two images as `glw0.png` / `glw3.png` (`write_track_glow_textures`, linked file
+  `NFS3_TRACK_GLOW`); `Nfs3TrackPropsController` draws them with nfs-three-lib's `spawnTrackLightGlows`
+  (`track-light-glows.ts`, `NFS3_TRACK_GLOW_SPRITES`).
 - Sound sources (`FrdSoundSource`): `sound` a slot of bank slot 3, `GameData/Audio/SFX/TR3D<nn>.BNK` (0x413bc0:
   `TRAM<nn>` without 3D sound, `TRAMB<nn>` from track 9, suffix `N` / `W` / `NW` at night / in the rain / both; the
   night banks lack some day slots, TR00's 6 / 7 and TR08's 12 are in none of their banks); `mode` 1 random moments
@@ -401,11 +407,16 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   shift, phase, size, (on, off), T<stage>` over the defaults 0x5bcaf8; `parse_nfs4_track_glows`). 0x4e1db0 lights it
   (above 31: off): blinking (bit `shift` of tick + phase), on / off seconds x 64 ticks, start light stage T1..T4 (lit in
   0x5aebf0 stage n - 1: 3, 2, 1 the last seconds before the start, 0 from it). nfs4.exe draws each visible block's
-  glows day and night (0x436980 from Render_TrackBlocks, 0x4e1f10: `glw0` of `Data/GameArt/SFX.FSH`, additive,
-  constant screen size 0.025 x size x focal length, faded by (256 - z) / 256) and at night adds the lit colours near a
-  car to its ambient (CarDraw_TrackLightsNear 0x50c200). Export: dummies `type` "light" (`nfs4_light_dummy`, the keys
-  of NFS3's light dummies plus `on_ticks`, `off_ticks`, `start_stage`) and `glw0.png` (linked file `NFS4_TRACK_GLOW`);
-  `Nfs4TrackMapEntity` draws them with nfs-three-lib's `spawnTrackLightGlows` (`track-light-glows.ts`).
+  glows day and night (0x436980 from Render_TrackBlocks, 0x4e1f10) as NFS3's two squares of `Data/GameArt/SFX.FSH`:
+  `glw0` (a star) of a fixed screen size 0.025 x size x the focal length, faded by (256 - z) / 256, turned -(x / z + y
+  / z) / 8 turns (camera y down), and `glw3` (a round halo) of 0.2625 x size file units in the world, colour as it is,
+  turned the other way; polygon flags 0x81 (the poly handlers 0x46a640..: bit 0 state 0x68 = 1, SRCALPHA / ONE; bit
+  0x80 state 0x6a = 0, ZWRITEENABLE off in its d3da.dll; state 4 = 1 in the race, 0x469430: z tested), rhw 1.05 / z
+  against the track's 1 / z (0x454100): tested as if at z / 1.05, in front of the lamp they sit in. At night it adds the
+  lit colours near a car to its ambient (CarDraw_TrackLightsNear 0x50c200). Export: dummies `type` "light"
+  (`nfs4_light_dummy`, the keys of NFS3's light dummies plus `on_ticks`, `off_ticks`, `start_stage`) and `glw0.png` /
+  `glw3.png` (`write_track_glow_textures`, linked file `NFS4_TRACK_GLOW`); `Nfs4TrackMapEntity` draws them with
+  nfs-three-lib's `spawnTrackLightGlows` (`track-light-glows.ts`, `NFS4_TRACK_GLOW_SPRITES`).
 - Sound sources (`soundsrc`, `Nfs4SoundSource`): `sound` (u16 at +0xc) is a patch of the track sound bank
   `Data/Audio/SFX/tram<nn>.bnk` (+ `N` at night, `W` weather, `NW`; nn of the track index, table 0x5aed20,
   `NFS4_TRACK_SOUND_BANKS`; bank slot 3, 0x42b920), `mode` (u16 at +0xe) 1 = played at random moments (channel 0x13),

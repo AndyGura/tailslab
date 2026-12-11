@@ -6,6 +6,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   DataTexture,
+  Group,
   Mesh,
   RGBAFormat,
   ShaderMaterial,
@@ -15,26 +16,74 @@ import {
 // The light sources of a track as the converter exports them: dummies of the terrain chunks with properties
 // - `type`: "light"
 // - `color`: "#rrggbb", `alpha`: 0..1 (the game's 8-bit values, drawn additively as the game: not linearized)
-// - `size`: the glow's half diagonal on the screen is 0.025 x size of the focal length, at any distance
+// - `size`: the glow's size (`TrackGlowSprite`)
 // - `blink_bit`: -1 steady; else lit while bit `blink_bit` of (sim tick + `blink_phase`) is 0
 // - `on_ticks`, `off_ticks` (optional): both above 0: lit for on, then off for off ticks
 // - `start_stage` (optional): 0 always; n: lit only in the start light stage n - 1 (`TrackLightGlowOptions`)
-// NFS3 (nfs3.exe 0x491190) and NFS4 (nfs4.exe 0x4e1f10) draw them alike: a square of the glow texture (`glw0` of the
-// game's SFX.FSH), additive, without z write, turned by -(x / z + y / z) / 8 turns of its view position, its colour
-// faded by the view depth
+//
+// NFS3 (nfs3.exe 0x491190) and NFS4 (nfs4.exe 0x4e1f10) draw a light as two squares made on the screen around its
+// projected centre (`NFS3_TRACK_GLOW_SPRITES`, `NFS4_TRACK_GLOW_SPRITES`), z tested (THRASH state 4 = 1 in the race) at
+// the centre's depth pulled towards the camera: their vertices' rhw is 1.05 / z (nfs3.exe 0x53bca8, nfs4.exe 0x599fb7),
+// the track's 1 / z (nfs4.exe 0x454100), so a glow is tested as if at z / 1.05 and shows in front of the lamp it sits
+// in. The whole light is dropped when its centre is off the screen or its view depth z is not within 1..256 file units:
+// - SFX.FSH `glw0`, of a fixed size on the screen, its colour (alpha too) x (256 - z) / 256
+// - SFX.FSH `glw3`, of a fixed size in the world, its colour as it is
+// added to the frame (THRASH state 0x68 = 1: SRCALPHA / ONE, texel x colour, alpha too) in the translucent pass,
+// sorted back to front. nfs4.exe's polygon flags 0x81 also turn the z writes off (state 0x6a = 0, ZWRITEENABLE); nfs3.exe
+// writes z, but draws nothing translucent after a glow that it would hide (back to front): the viewer writes none
 export interface TrackLightGlowOptions {
   // the sim ticks per second the blinking counts (64 in NFS3 / NFS4)
   ticksPerSecond: number;
-  // the view distance (viewer units) where the glow is gone: the colour (alpha too) x (1 - depth / it); nearer than
-  // `nearDistance` the glow is not drawn
-  fadeDistance: number;
-  nearDistance: number;
+  // the viewer units of a file unit (NFS4's export is x 1.3): the depths 1..256 and the `glw3` square's size
+  unitScale: number;
+  // the game's two squares
+  sprites: [TrackGlowSprite, TrackGlowSprite];
   // the start light stage (NFS4 0x5aebf0: 3, 2, 1 the last seconds before the start, 0 the race), read every tick
   startStage?: () => number;
   // the race time in seconds (`TrackController.raceTime`): the sim tick the blinking counts; without it, the time since
   // the glows were spawned
   time?: () => number;
 }
+
+/**
+ * One of the squares a game draws a light with. Its corners on the screen (y down) around the light's centre, as the
+ * games set them: v0 (-s, c), v1 (c, s), v2 (s, -c), v3 (-c, -s), s and c the sine and cosine of the turn times the
+ * half diagonal, texture corners (0, 0), (1, 0), (1, 1), (0, 1) (v down). The half diagonal is the focal length x size
+ * x (`screenSize` + `worldSize` / z); the turn is (`turnX` x / z + `turnY` y / z + `turnBias`) turns, x / z and y / z
+ * the light's place on the screen (the camera's y down)
+ */
+export interface TrackGlowSprite {
+  // the image of the game's SFX.FSH, exported as "<image>.png"
+  image: 'glw0' | 'glw3';
+  screenSize: number;
+  // in file units
+  worldSize: number;
+  // the colour x (256 - z) / 256
+  faded: boolean;
+  turnX: number;
+  turnY: number;
+  turnBias: number;
+}
+
+// nfs3.exe 0x491190: glw0 half diagonal 0.025 x size of the focal length (0x53bcb0), glw3 the focal length x 1.05 / z
+// (the vertices' rhw, 0x53bca8) x size x 0.25 (0x53bcc0); both turned (x / z + 1) x 0.25 turns (0x53bcb8)
+export const NFS3_TRACK_GLOW_SPRITES: [TrackGlowSprite, TrackGlowSprite] = [
+  { image: 'glw0', screenSize: 0.025, worldSize: 0, faded: true, turnX: 0.25, turnY: 0, turnBias: 0.25 },
+  { image: 'glw3', screenSize: 0, worldSize: 1.05 * 0.25, faded: false, turnX: 0.25, turnY: 0, turnBias: 0.25 },
+];
+
+// nfs4.exe 0x4e1f10: the sizes of nfs3.exe (0x599fbf, 0x599fb7, 0x599fcf); glw0 turned -(x / z + y / z) x 0.5 x 0.25
+// turns (0x599fc7, 0x599fcb), glw3 the other way
+export const NFS4_TRACK_GLOW_SPRITES: [TrackGlowSprite, TrackGlowSprite] = [
+  { image: 'glw0', screenSize: 0.025, worldSize: 0, faded: true, turnX: -0.125, turnY: -0.125, turnBias: 0 },
+  { image: 'glw3', screenSize: 0, worldSize: 1.05 * 0.25, faded: false, turnX: 0.125, turnY: 0.125, turnBias: 0 },
+];
+
+// The games' near and far view depths of a glow, in file units
+const GLOW_NEAR = 1;
+const GLOW_FAR = 256;
+// The depth a glow is z tested at: its depth / this (the vertices' rhw 1.05 / z)
+export const TRACK_GLOW_DEPTH_PULL = 1.05;
 
 export interface TrackLightGlow {
   position: Point3;
@@ -66,7 +115,7 @@ export function trackLightGlow(dummy: GgDummy): TrackLightGlow | null {
   };
 }
 
-// Whether a glow is lit at sim tick `tick` and start light stage `stage` (nfs4.exe 0x4e1db0)
+// Whether a glow is lit at sim tick `tick` and start light stage `stage` (nfs4.exe 0x4e1db0, nfs3.exe 0x491190)
 export function isTrackLightLit(glow: TrackLightGlow, tick: number, stage: number): boolean {
   if (glow.blinkBit >= 0 && ((tick + glow.blinkPhase) >> glow.blinkBit) & 1) {
     return false;
@@ -77,45 +126,76 @@ export function isTrackLightLit(glow: TrackLightGlow, tick: number, stage: numbe
   return glow.startStage <= 0 || glow.startStage - 1 === stage;
 }
 
-// The corners of a glow's square around its centre, before its turn: the game's v0..v3 (up, left, down, right)
-const CORNERS = [
-  [0, 1],
-  [-1, 0],
-  [0, -1],
-  [1, 0],
-];
+/**
+ * The corners of a sprite of a light at the camera space place (x, y, z: the games' camera, y down; z in file units)
+ * on the screen, as offsets from its centre in focal lengths (y down): v0..v3 of `TrackGlowSprite`, null where the
+ * game draws no glow (z not within 1..256)
+ */
+export function trackGlowCorners(
+  sprite: TrackGlowSprite,
+  x: number,
+  y: number,
+  z: number,
+  size: number,
+): number[][] | null {
+  if (z < GLOW_NEAR || z > GLOW_FAR) {
+    return null;
+  }
+  const half = size * (sprite.screenSize + sprite.worldSize / z);
+  const turn = (sprite.turnX * x) / z + (sprite.turnY * y) / z + sprite.turnBias;
+  const s = Math.sin(turn * 2 * Math.PI) * half;
+  const c = Math.cos(turn * 2 * Math.PI) * half;
+  return [
+    [-s, c],
+    [c, s],
+    [s, -c],
+    [-c, -s],
+  ];
+}
+
+// The texture corners of v0..v3 in three.js' (the loaded images are flipped: v up)
 const CORNER_UVS = [
-  [0, 0],
-  [1, 0],
-  [1, 1],
   [0, 1],
+  [1, 1],
+  [1, 0],
+  [0, 0],
 ];
 
+// `trackGlowCorners` on the GPU, in the viewer's camera space (y up: the games' y is -y)
 const VERTEX_SHADER = `
-attribute vec2 corner;
+attribute float corner;
 attribute vec2 cornerUv;
 attribute vec4 glowColor;
 attribute float glowSize;
 attribute float glowLit;
-uniform float fadeDistance;
-uniform float nearDistance;
+uniform float unitScale;
+uniform float screenSize;
+uniform float worldSize;
+uniform float faded;
+uniform vec3 turn;
 varying vec2 vUv;
 varying vec4 vColor;
 void main() {
   vec4 view = modelViewMatrix * vec4(position, 1.0);
-  float depth = -view.z;
-  vec4 clip = projectionMatrix * view;
+  float z = -view.z / unitScale;
+  // the same place on the screen, z tested nearer
+  vec4 clip = projectionMatrix * vec4(view.xyz / ${TRACK_GLOW_DEPTH_PULL.toFixed(2)}, 1.0);
   vec2 ndc = clip.xy / clip.w;
-  if (glowLit < 0.5 || depth <= nearDistance || depth > fadeDistance || abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) {
+  if (glowLit < 0.5 || z < ${GLOW_NEAR.toFixed(1)} || z > ${GLOW_FAR.toFixed(1)} || abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
-  float turn = -(view.x / depth + view.y / depth) * 0.125 * 6.283185307;
-  vec2 offset = vec2(cos(turn) * corner.x - sin(turn) * corner.y, sin(turn) * corner.x + cos(turn) * corner.y);
-  clip.xy += offset * 0.025 * glowSize * vec2(projectionMatrix[0][0], projectionMatrix[1][1]) * clip.w;
+  float x = view.x / unitScale;
+  float y = -view.y / unitScale;
+  float halfDiagonal = glowSize * (screenSize + worldSize / z);
+  float a = (turn.x * x / z + turn.y * y / z + turn.z) * 6.283185307;
+  float s = sin(a) * halfDiagonal;
+  float c = cos(a) * halfDiagonal;
+  vec2 offset = corner < 0.5 ? vec2(-s, c) : corner < 1.5 ? vec2(c, s) : corner < 2.5 ? vec2(s, -c) : vec2(-c, -s);
+  // the games' screen y is down
+  clip.xy += vec2(offset.x * projectionMatrix[0][0], -offset.y * projectionMatrix[1][1]) * clip.w;
   gl_Position = clip;
-  float fade = 1.0 - depth / fadeDistance;
-  vColor = glowColor * fade;
+  vColor = faded > 0.5 ? glowColor * (1.0 - z / ${GLOW_FAR.toFixed(1)}) : glowColor;
   vUv = cornerUv;
 }
 `;
@@ -150,54 +230,15 @@ function fallbackGlowTexture(): Texture {
   return texture;
 }
 
-/**
- * The glows of the light sources of a terrain chunk (`trackLightGlow` dummies) as one entity at the chunk's position:
- * a square per light drawn by its shader on the screen as the games draw them, lit by the sim tick (`isTrackLightLit`).
- * Null for a chunk without lights. The texture (the game's `glw0`) replaces a round glow once loaded
- */
-export function spawnTrackLightGlows(
-  dummies: GgDummy[],
-  chunkPosition: Point3,
-  texture: Promise<Texture | null>,
-  options: TrackLightGlowOptions,
-): Entity3d<ThreeTypeDoc> | null {
-  const glows = dummies.map(trackLightGlow).filter(g => !!g) as TrackLightGlow[];
-  if (!glows.length) {
-    return null;
-  }
-  const n = glows.length;
-  const positions = new Float32Array(n * 12);
-  const corners = new Float32Array(n * 8);
-  const uvs = new Float32Array(n * 8);
-  const colors = new Float32Array(n * 16);
-  const sizes = new Float32Array(n * 4);
-  const lit = new Float32Array(n * 4);
-  const indices: number[] = [];
-  glows.forEach((glow, i) => {
-    for (let k = 0; k < 4; k++) {
-      const v = i * 4 + k;
-      positions.set([glow.position.x, glow.position.y, glow.position.z], v * 3);
-      corners.set(CORNERS[k], v * 2);
-      uvs.set(CORNER_UVS[k], v * 2);
-      colors.set(glow.color, v * 4);
-      sizes[v] = glow.size;
-    }
-    indices.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
-  });
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(positions, 3));
-  geometry.setAttribute('corner', new BufferAttribute(corners, 2));
-  geometry.setAttribute('cornerUv', new BufferAttribute(uvs, 2));
-  geometry.setAttribute('glowColor', new BufferAttribute(colors, 4));
-  geometry.setAttribute('glowSize', new BufferAttribute(sizes, 1));
-  const litAttribute = new BufferAttribute(lit, 1);
-  geometry.setAttribute('glowLit', litAttribute);
-  geometry.setIndex(indices);
+function glowMaterial(sprite: TrackGlowSprite, texture: Promise<Texture | null>, unitScale: number): ShaderMaterial {
   const material = new ShaderMaterial({
     uniforms: {
       map: { value: fallbackGlowTexture() },
-      fadeDistance: { value: options.fadeDistance },
-      nearDistance: { value: options.nearDistance },
+      unitScale: { value: unitScale },
+      screenSize: { value: sprite.screenSize },
+      worldSize: { value: sprite.worldSize },
+      faded: { value: sprite.faded ? 1 : 0 },
+      turn: { value: [sprite.turnX, sprite.turnY, sprite.turnBias] },
     },
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
@@ -213,13 +254,65 @@ export function spawnTrackLightGlows(
       }
     })
     .catch(() => {});
-  const mesh = new Mesh(geometry, material);
-  // the squares are made on the screen
-  mesh.frustumCulled = false;
-  mesh.renderOrder = 10;
+  return material;
+}
+
+/**
+ * The glows of the light sources of a terrain chunk (`trackLightGlow` dummies) as one entity at the chunk's position:
+ * the game's two squares per light (`TrackLightGlowOptions.sprites`) made on the screen by their shader, lit by the
+ * sim tick (`isTrackLightLit`). Null for a chunk without lights. `textures`: the game's images by name (`glw0`,
+ * `glw3`), a round glow until one is loaded (or without it)
+ */
+export function spawnTrackLightGlows(
+  dummies: GgDummy[],
+  chunkPosition: Point3,
+  textures: (image: string) => Promise<Texture | null>,
+  options: TrackLightGlowOptions,
+): Entity3d<ThreeTypeDoc> | null {
+  const glows = dummies.map(trackLightGlow).filter(g => !!g) as TrackLightGlow[];
+  if (!glows.length) {
+    return null;
+  }
+  const n = glows.length;
+  const positions = new Float32Array(n * 12);
+  const corners = new Float32Array(n * 4);
+  const uvs = new Float32Array(n * 8);
+  const colors = new Float32Array(n * 16);
+  const sizes = new Float32Array(n * 4);
+  const lit = new Float32Array(n * 4);
+  const indices: number[] = [];
+  glows.forEach((glow, i) => {
+    for (let k = 0; k < 4; k++) {
+      const v = i * 4 + k;
+      positions.set([glow.position.x, glow.position.y, glow.position.z], v * 3);
+      corners[v] = k;
+      uvs.set(CORNER_UVS[k], v * 2);
+      colors.set(glow.color, v * 4);
+      sizes[v] = glow.size;
+    }
+    indices.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+  });
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(positions, 3));
+  geometry.setAttribute('corner', new BufferAttribute(corners, 1));
+  geometry.setAttribute('cornerUv', new BufferAttribute(uvs, 2));
+  geometry.setAttribute('glowColor', new BufferAttribute(colors, 4));
+  geometry.setAttribute('glowSize', new BufferAttribute(sizes, 1));
+  const litAttribute = new BufferAttribute(lit, 1);
+  geometry.setAttribute('glowLit', litAttribute);
+  geometry.setIndex(indices);
+  const group = new Group();
   // entity names are unique in a world
-  mesh.name = `light_glows_${++spawnedGlows}`;
-  const entity = new Entity3d<ThreeTypeDoc>({ object3D: new ThreeDisplayObjectComponent(mesh) });
+  group.name = `light_glows_${++spawnedGlows}`;
+  for (const sprite of options.sprites) {
+    const mesh = new Mesh(geometry, glowMaterial(sprite, textures(sprite.image), options.unitScale));
+    // the squares are made on the screen
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 10;
+    mesh.name = `${group.name}_${sprite.image}`;
+    group.add(mesh);
+  }
+  const entity = new Entity3d<ThreeTypeDoc>({ object3D: new ThreeDisplayObjectComponent(group) });
   entity.position = chunkPosition;
   let lastTick = -1;
   let lastStage = NaN;

@@ -550,11 +550,13 @@ class Nfs4LightSource(DeclarativeCompoundBlock):
         'A light source placed in the track block, 0x10 bytes (nfs4.exe block +0x5c4). nfs4.exe draws a glow at it '
         '(0x436980 from Render_TrackBlocks 0x437770, every visible block, day and night: 0x4e1f10) and at night adds to '
         "a car's ambient light the mean colour of the lit light sources within 16 of the car, each x (1 - distance / "
-        '16), of the blocks 3 slices back and forward (CarDraw_TrackLightsNear 0x50c200). The glow: an additive '
-        'square of `glw0` of `Data/GameArt/SFX.FSH` (flags 0x81, no z write) of half diagonal 0.025 x size x the focal '
-        'length on the screen at any distance, turned by -(vx / vz + vy / vz) / 8 turns (v: the view position), its '
-        'colour (alpha too) x (256 - z) / 256 (z: the view depth in file units, drawn for 1 < z <= 256, with the centre '
-        'on the screen)'
+        '16), of the blocks 3 slices back and forward (CarDraw_TrackLightsNear 0x50c200). The glow: two additive '
+        'squares of `Data/GameArt/SFX.FSH` (polygon flags 0x81: SRCALPHA / ONE, no z write) made on the screen around '
+        'its centre: `glw0` of half diagonal 0.025 x size x the focal length at any distance, turned by -(vx / vz + vy '
+        '/ vz) / 8 turns (v: the view position, y down), its colour (alpha too) x (256 - z) / 256, and `glw3` of half '
+        'diagonal 0.2625 x size file units in the world, turned the other way, its colour as it is. z is the view '
+        'depth in file units, drawn for 1 <= z <= 256 with the centre on the screen; both are z tested as if at z / '
+        "1.05 (the vertices' rhw 1.05 / z, the track's 1 / z: 0x454100), in front of the lamp they sit in"
     )
 
     class Fields(DeclarativeCompoundBlock.Fields):

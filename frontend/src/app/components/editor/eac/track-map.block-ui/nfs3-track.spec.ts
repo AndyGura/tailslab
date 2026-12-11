@@ -6,8 +6,6 @@ import {
   nfs3HandlePanels,
   Nfs3RoutePoint,
 } from './nfs3-track';
-import { Camera, PerspectiveCamera, Texture } from 'three';
-import { nfs3LightGlow } from '../../../../../nfs-three-lib/nfs3-track-map-entity';
 
 // 10 slices along +z, 6 m apart, the right vector +x; borders 5 / 7 m, 1 lane each way 3 m wide
 function route(): Nfs3RoutePoint[] {
@@ -90,47 +88,6 @@ describe('NFS3 track', () => {
     expect(nfs3HandlePanels(data, 'ai_line', '3')).toEqual([]);
     // an AI line point is on its slice
     expect(nfs3HandleArea(route(), data, 'ai_line', '9')).toBe(9);
-  });
-
-  it('draws a light glow as nfs3.exe: faded with the depth, blinking by the sim tick', () => {
-    let time = 0;
-    const glow = nfs3LightGlow(
-      {
-        name: 'light',
-        position: { x: 0, y: 0, z: 0 },
-        rotation: { x: 0, y: 0, z: 0, w: 1 },
-        color: '#ff0000',
-        alpha: 1,
-        size: 4,
-        blink_bit: 6,
-        blink_phase: 0,
-      } as any,
-      new Texture(),
-      () => time,
-    );
-    // a square of half diagonal 0.025 x size per unit of depth
-    expect(glow.scale.x).toBeCloseTo(Math.SQRT2 * 0.1);
-    const camera = new PerspectiveCamera();
-    camera.position.set(0, 0, 128);
-    camera.updateMatrixWorld();
-    glow.updateMatrixWorld();
-    const render = () =>
-      glow.onBeforeRender(null as any, null as any, camera as Camera, null as any, null as any, null as any);
-    render();
-    expect(glow.material.color.r).toBeCloseTo(0.5, 3);
-    expect(glow.material.color.g).toBe(0);
-    // bit 6 of the sim tick (64 per second) set: dark for a second
-    time = 1.5;
-    render();
-    expect(glow.material.color.r).toBe(0);
-    time = 2.2;
-    render();
-    expect(glow.material.color.r).toBeCloseTo(0.5, 3);
-    // beyond 256 m: not drawn
-    camera.position.set(0, 0, 300);
-    camera.updateMatrixWorld();
-    render();
-    expect(glow.material.color.r).toBe(0);
   });
 
   it('is exported in chunks, the road from the whole-track files', () => {

@@ -238,9 +238,9 @@ class FrdSoundSource(DeclarativeCompoundBlock):
 
 
 # The light types of the NFS3 track light sources, the table at nfs3.exe 0x55e3dc (12 bytes each: colour 0xAARRGGBB,
-# u16 blinking, u8 bit, u8 phase, float size), indexed by the type's low 4 bits: name, colour, size (the glow's half
-# diagonal is 0.025 x size of the focal length: a fixed size on the screen), blinking (bit, phase in sim ticks: lit
-# while bit `bit` of sim tick + phase is 0) or None
+# u16 blinking, u8 bit, u8 phase, float size), indexed by the type's low 4 bits: name, colour, size (of the two glows:
+# `glw0` of half diagonal 0.025 x size of the focal length, a fixed size on the screen; `glw3` of 0.2625 x size metres),
+# blinking (bit, phase in sim ticks: lit while bit `bit` of sim tick + phase is 0) or None
 NFS3_TRACK_LIGHT_TYPES = [
     ('white', 0xFFDEEAEB, 5.0, None),
     ('white_dim', 0xB9FFFFFF, 4.5, None),
@@ -275,11 +275,14 @@ def _nfs3_light_type_description(index: int) -> str:
 class FrdLightSource(DeclarativeCompoundBlock):
     block_description = (
         'A light source placed in the block: a glow nfs3.exe draws (0x41c9f0 -> 0x491190, for every block drawn, day '
-        "and night, unless the effects detail is off) as a sprite of `SFX.FSH` image `glw0`, additive, of the type's "
-        'colour and of a fixed size on the screen (a square of half diagonal 0.025 x size x the focal length, turned '
-        'by (x / z + 1) / 4 turns as it moves across the screen), its colour faded by (256 - z) / 256 (z the depth in '
-        'metres, drawn from 1 to 256 m). A car within 16 m of a light of the slices around it gets its colour added '
-        'to its ambient light (0x4b9550)'
+        'and night, unless the effects detail is off) as two additive squares (polygon flags 1, SRCALPHA / ONE) made on '
+        'the screen around its centre, both turned by (x / z + 1) / 4 turns as it moves across the screen: `SFX.FSH` '
+        "image `glw0` of the type's colour faded by (256 - z) / 256 and of a fixed size on the screen (half diagonal "
+        "0.025 x size x the focal length), and `glw3` of the type's colour and of a fixed size in the world (half "
+        "diagonal 0.2625 x size metres: the vertices' rhw 1.05 / z x size x 0.25). z is the depth in metres, drawn "
+        'from 1 to 256 m with the centre on the screen; both are z tested as if at z / 1.05 (rhw 1.05 / z, the '
+        "track's 1 / z), in front of the lamp they sit in. A car within 16 m of a light of the slices around it gets "
+        'its colour added to its ambient light (0x4b9550)'
     )
 
     class Fields(DeclarativeCompoundBlock.Fields):

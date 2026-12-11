@@ -144,9 +144,12 @@ cameras, switched by the buttons in the view header or C, the view staying where
     them; the games start no animation on a trigger).
 - [ ] `nfs2se track`: `TR08.TRK`. As NFS2; "Textures" also offers the software renderer's `TRACKS/PC` set.
 - [ ] `nfs3 track`: `TRK000/TR00.FRD`. Props, Terrain, Road, AI line, COL props, Lights and Sounds (played); light
-  glows, animated textures; the mill's water wheel and the plane looping as the game's animated objects.
-- [ ] `nfs4 track`: `Redrock/Tr.frd`. Props, Terrain, Road, Lights and Sounds, AI lines forward / reversed; glows,
-  billboards.
+  glows as nfs3.exe draws them (two squares of SFX.FSH: `glw0` of a fixed size on the screen, `glw3` of a fixed size in
+  the world; in front of the lamp they sit in; the lamp posts around block 63), animated textures; the mill's water
+  wheel and the plane looping as the game's animated objects.
+- [ ] `nfs4 track`: `Redrock/Tr.frd`. Props, Terrain, Road, Lights and Sounds, AI lines forward / reversed;
+  billboards; light glows as nfs4.exe draws them (`glw0` star and `glw3` halo, in front of the lamp they sit in: the
+  twin lamps of block 8, best at night with the Lights icons off).
 - [ ] `nfs5 track`: `monaco5.crp`. Props, Terrain, Road, Lights, Sounds (a selected source's bank of
   `track.viv` played with ▶, opened with ↗), Triggers (the start file's start and finish lines), Cameras, AI lines; the
   route point area. A point to

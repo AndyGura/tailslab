@@ -1203,3 +1203,28 @@ class TestTriMapSerializer(unittest.TestCase):
             self.assertFalse(os.path.exists(f'{path}/terrain_chunk_11.obj'))
             self.assertTrue(os.path.exists(f'{path}/terrain_chunk_13.obj'))
             self.assertEqual(os.path.getmtime(f'{path}/terrain_chunk_12.obj'), mtime)
+
+
+class TestTrackGlowTextures(unittest.TestCase):
+    """`write_track_glow_textures`: the two images of SFX.FSH the NFS3 / NFS4 track lights are drawn with"""
+
+    def test_writes_glw0_and_glw3(self):
+        import os
+        import shutil
+        import tempfile
+
+        from library import require_file
+        from serializers.maps import write_track_glow_textures
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sfx = os.path.join(tmp, 'SFX.FSH')
+            shutil.copy(os.path.join(os.path.dirname(__file__), '..', 'samples', 'GVERTBST.FSH'), sfx)
+            # SFX.FSH's images by their names: two of the sample's renamed in memory
+            _, _, data = require_file(sfx)
+            data['children'][0]['alias'] = 'glw0'
+            data['children'][2]['alias'] = 'glw3'
+            out = os.path.join(tmp, 'out')
+            written = write_track_glow_textures(out, sfx)
+            self.assertEqual(sorted(os.path.basename(x) for x in written), ['glw0.png', 'glw3.png'])
+            self.assertTrue(all(os.path.getsize(x) > 0 for x in written))
+        self.assertEqual(write_track_glow_textures(tmp, None), [])
