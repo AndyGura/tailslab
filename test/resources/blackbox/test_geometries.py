@@ -407,3 +407,45 @@ def data_at(data, path):
     from library.spatial_edit import data_at_path
 
     return data_at_path(data, path)
+
+
+class TestNfsuSolidVolume(unittest.TestCase):
+    """The volume of a mesh's box and its triangles per unit of it (NFSU2's and NFSMW's mesh headers: the scenery's
+    level of detail) follow a vertex move"""
+
+    def check_vertex_move(self, path: str, fields: str, triangles: str):
+        from library.spatial_edit import apply_spatial_moves
+        from resources.blackbox.geometries.nfsu import NfsuMeshDescriptorChunk
+        from resources.blackbox.maps.nfsu import NfsuChunkBundle
+
+        bundle_block = NfsuChunkBundle()
+        with open(path, 'rb') as f:
+            bundle = bundle_block.unpack_from_bytes(f.read())
+        block = NfsuMeshDescriptorChunk()
+        pack = next(c['data'] for c in bundle['chunks'] if c['data'].get('header') == 0x80_13_40_00)
+        # the pack's first mesh descriptor
+        data = next(c['data'] for c in pack['chunks'] if c['data'].get('chunk_id') == 0x80_13_40_10)
+        layout = block._layout(data)
+        header = data_at(data, layout.header_path)
+        handles = block.spatial_handles(data, 'vertex')
+        highest = max(handles, key=lambda h: h['position'][2])
+        apply_spatial_moves(
+            'solid',
+            block,
+            data,
+            'vertex',
+            [{'id': highest['id'], 'position': [*highest['position'][:2], highest['position'][2] + 5]}],
+        )
+        low, high = header['bounding_box_min']['vector'], header['bounding_box_max']['vector']
+        volume = (high['x'] - low['x']) * (high['y'] - low['y']) * (high['z'] - low['z'])
+        self.assertAlmostEqual(header[fields][0], volume, delta=volume * 1e-5)
+        self.assertAlmostEqual(header[fields][1], header[triangles] / header[fields][0], delta=1e-6)
+        # written and read back as edited (NFSMW's sample has NaN tangents: compared as bytes)
+        packed = bundle_block.pack(bundle)
+        self.assertEqual(bundle_block.pack(bundle_block.unpack_from_bytes(packed)), packed)
+
+    def test_nfsu2_mesh(self):
+        self.check_vertex_move('test/samples/NFSU2_N33.BUN', 'nfsu2_volume_density', 'unk7')
+
+    def test_nfsmw_mesh(self):
+        self.check_vertex_move('test/samples/NFSMW_C52.BUN', 'volume_density', 'faces_amount')

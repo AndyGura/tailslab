@@ -1,3 +1,4 @@
+import math
 import re
 import struct
 from io import SEEK_CUR
@@ -1367,8 +1368,9 @@ class _NfsuSolidLayout(VertexRecordLayout):
 
 def nfsu_solid_position_values(data: dict, layout: _NfsuSolidLayout, records: List[int], position: List[float]):
     """New values of a mesh descriptor's `data` (paths relative to it) for its records moved to `position`: their
-    positions, and the sides of the bounding boxes of the mesh header and of the materials they are in (their
-    vertices' extent + 0.01, `moved_bounding_boxes`)"""
+    positions, the sides of the bounding boxes of the mesh header and of the materials they are in (their vertices'
+    extent + 0.01, `moved_bounding_boxes`), and the header's volume of its box and triangles per unit of it (NFSU2,
+    NFSMW: `_volume_density_values`)"""
     value = {axis: float32(c) for axis, c in zip('xyz', position)}
     values = {f'{layout.record_paths[r]}/position': value for r in records}
     before = layout.positions.copy()
@@ -1383,7 +1385,35 @@ def nfsu_solid_position_values(data: dict, layout: _NfsuSolidLayout, records: Li
         if inside[records].any():
             path = f'{layout.materials_path}/{k}'
             boxes.append((f'{path}/bounding_box_min', f'{path}/bounding_box_max', inside))
-    return {**values, **moved_bounding_boxes(data, before, records, position, boxes)}
+    box_values = moved_bounding_boxes(data, before, records, position, boxes)
+    return {**values, **box_values, **_volume_density_values(data, layout, box_values)}
+
+
+def _volume_density_values(data: dict, layout: _NfsuSolidLayout, box_values: Dict[str, float]) -> Dict[str, float]:
+    """The volume of the mesh header's box and its triangles per unit of it after the box's sides `box_values` moved
+    (NFSU2's `nfsu2_volume_density` with `unk7`, NFSMW's `volume_density` with `faces_amount`; the files' are the box's
+    volume and the triangles / that volume); none for NFSU's header and an empty mesh's (volume -inf)"""
+    if layout.header_path is None:
+        return {}
+    header = data_at_path(data, layout.header_path)
+    if header.get('nfsu2_volume_density'):
+        field, triangles = 'nfsu2_volume_density', header['unk7']
+    elif 'volume_density' in header:
+        field, triangles = 'volume_density', header['faces_amount']
+    else:
+        return {}
+    if not math.isfinite(header[field][0]):
+        return {}
+    corners = []
+    for corner in ('bounding_box_min', 'bounding_box_max'):
+        path = f'{layout.header_path}/{corner}/vector'
+        stored = header[corner]['vector']
+        corners.append([box_values.get(f'{path}/{axis}', stored[axis]) for axis in 'xyz'])
+    volume = float32(math.prod(high - low for low, high in zip(*corners)))
+    if volume == header[field][0]:
+        return {}
+    path = f'{layout.header_path}/{field}'
+    return {f'{path}/0': volume, f'{path}/1': float32(triangles / volume) if volume else header[field][1]}
 
 
 def nfsu_texture_refs(
