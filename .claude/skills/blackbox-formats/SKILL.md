@@ -516,7 +516,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   moved into place (`_write_atomically`): a texture read half written stays black in the viewer. The viewer asks for a
   mesh that failed once more and for a texture that failed to load again with the next mesh drawing it, both
   logged as errors (the GUI log).
-  NFSU2's animated plane meshes (ANM_JumboPlane, hidden by flag 0x10) have vertices of no known size: not written.
+  NFSU2's animated plane meshes (ANM_JUMBOPLANE_1A_DW_*, hidden by flag 0x10) hold no geometry: every copy of L4RA's
+  stream file (12) has 0 vertices, 0 triangles and an empty vertex chunk, so they are written as empty meshes.
 - Edits (`BlackBoxWorldSpatialEditable`, `resources/blackbox/maps/blackbox_world_spatial.py`; the bundle's
   `world_game`, `world_instance_block`, `world_instance_flags`): kinds `section` (every object of its sceneries moved
   and turned about z around its node, the cull trees refitted, its table centre and boundary moved: values of both
