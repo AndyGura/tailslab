@@ -682,6 +682,33 @@ describe('BlackBoxWorldMapEntity meshes', () => {
     track.dispose();
   });
 
+  it('should test the objects against the view again after a resize, the camera still', () => {
+    const [a] = nodes();
+    const track = new BlackBoxWorldMapEntity(
+      new MapGraph(a),
+      { source: {} as any, texturesPath: null },
+      NFSMW_WORLD_RULES,
+    );
+    const t = track as any;
+    const camera = new PerspectiveCamera(60, 1);
+    track.updateView(camera, 600);
+    // what each drawing of the objects does first
+    const drawn = spyOn(t, 'updateFog').and.callThrough();
+    t.drawObjects();
+    t.drawObjects();
+    expect(drawn).toHaveBeenCalledTimes(1);
+    // the sidebar toggled: another aspect
+    camera.aspect = 2;
+    camera.updateProjectionMatrix();
+    t.drawObjects();
+    expect(drawn).toHaveBeenCalledTimes(2);
+    // the window resized: another height of the view (the levels of detail's pixels)
+    track.updateView(camera, 800);
+    t.drawObjects();
+    expect(drawn).toHaveBeenCalledTimes(3);
+    track.dispose();
+  });
+
   it("should light the sky dome by the scene's sun as the world", () => {
     const [a] = nodes();
     const track = new BlackBoxWorldMapEntity(

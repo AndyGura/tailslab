@@ -1090,7 +1090,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private viewportHeight = 1;
   private sunDirection: [number, number, number] | undefined;
   private dirty = true;
+  // the camera's place and projection the objects were drawn for: drawn again when either changes (a move, a resize)
   private readonly lastView = new Matrix4();
+  private readonly lastProjection = new Matrix4();
   // NFSU's and NFSU2's road reflection (the rules' `reflection`): its objects' instanced meshes in a scene of their
   // own, drawn with the camera into a 320 x 240 target before the world (`renderReflection`, from a mesh drawn
   // first), which the worldreflect materials sample (`NfsuReflection`); shown or not, the objects drawn this frame
@@ -1200,6 +1202,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   }
 
   override updateView(camera: Camera, viewportHeight: number) {
+    if (viewportHeight !== this.viewportHeight) {
+      // the levels of detail by pixels
+      this.dirty = true;
+    }
     this.camera = camera;
     this.viewportHeight = viewportHeight;
   }
@@ -1552,10 +1558,15 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       // NFSU2's dome centred on the camera
       this.skyGroup.position.setFromMatrixPosition(camera.matrixWorld);
     }
-    if (!this.dirty && camera.matrixWorld.equals(this.lastView)) {
+    if (
+      !this.dirty &&
+      camera.matrixWorld.equals(this.lastView) &&
+      camera.projectionMatrix.equals(this.lastProjection)
+    ) {
       return;
     }
     this.lastView.copy(camera.matrixWorld);
+    this.lastProjection.copy(camera.projectionMatrix);
     this.dirty = false;
     if (this.releaseMeshes) {
       this.releaseMeshes = false;
