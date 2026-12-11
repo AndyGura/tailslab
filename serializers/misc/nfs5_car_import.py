@@ -1,5 +1,5 @@
 """The import of an NFS5 car or front-end model CRP (`CrpGeometrySerializer.deserialize`) from the folder of its export
-(OBJ + MTL, `geometry_extra.json`, `textures/`), edited. The model's export as it is now is made again (in a temporary
+(OBJ + MTL, `geometry_extra.json`, `assets/`), edited. The model's export as it is now is made again (in a temporary
 folder, its meshes in memory: `fresh`) and every file of the folder is compared with it: only what differs changes,
 an unchanged folder changes nothing (the CRP writes back byte for byte). Values within the precision of a 3D editor
 (1e-5 m, texture coordinates 1e-5, normals 1e-4: Blender writes 6 decimals) count as unchanged.

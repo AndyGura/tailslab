@@ -1361,7 +1361,7 @@ NFS5_CAR_GLOBAL_TEXTURES = [
 NFS5_CAR_SPECULAR_TEXTURES = LinkedFile(
     'nfs5_car_specular_textures',
     'Specular textures',
-    '`carcmn.fsh` next to the CRP: the specular textures of the race and front end (`textures/specular/`)',
+    '`carcmn.fsh` next to the CRP: the specular textures of the race and front end (`assets/specular/`)',
     _crp_sibling('carcmn.fsh'),
     applies=_is_nfs5_car,
 )
@@ -1369,7 +1369,7 @@ NFS5_GLARE_TEXTURES_FILE = LinkedFile(
     'nfs5_glare_textures',
     'Glare textures',
     "The game's `GameData/Render/common.fsh`: the images Porsche.exe draws the light glares of the cars with "
-    '(`CARG`, `SPIK`, `GLNT`, `FEGL`, exported as `textures/glare/<name>.png`) and the flares of the track lights '
+    '(`CARG`, `SPIK`, `GLNT`, `FEGL`, exported as `assets/glare/<name>.png`) and the flares of the track lights '
     'with (`GLAR`, `SPIK`, `BLUR`, the images `flare.dat` names, as `flares/<name>.png`)',
     _game_file_above('GameData', 'Render', 'common.fsh'),
 )
