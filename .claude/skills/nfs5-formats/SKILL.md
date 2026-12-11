@@ -236,7 +236,15 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   `scene_objects` (`forward` / `backward`) lists the GEOM_ELEMENTs of the race's scene files (`*.scn`, the start file
   `<track>_fstart.scn` / `_bstart.scn`): `template`, `article`, `tag`, `position`, `rows` (CRP coordinates, the scale
   in the rows; the game draws the template's stored vertices through them). In the game's files they are the finish
-  banners `FNSH` only, 2..5 a race, none with a collision type.
+  banners `FNSH` only (flat checkered stripes across the road, texture `fini`), 2..5 a race, on the 9 point to point
+  tracks and none on the Monaco circuits or the skidpad, none with a collision type.
+- The track editor's race objects (`CrpGeometrySerializer._serialize_race_objects`, in `serialize_chunks`): per
+  direction a scene `race_objects_<direction>` of every scene instance, each its template's level of detail 0 placed as
+  the game does, v' = v rows + position of the stored vertices (the template's `rt` undone), pivoted at the centre of
+  their box. `race_objects.json` (`format_version` 1, per direction the pivot `x`, `y`, `z`, CRP coordinates, and
+  `objects`: `template`, `tag`, `position`; null without objects) is the viewer's "Race objects" choice in Scene
+  (`raceObjectScenes`). Written again only when the template articles, the materials, the CRP file, `animdefs.txt`
+  or the track's `.scn` files change (`race_objects_state.json`): building the collision worlds takes 0.2..1.3 s.
 - Collision of the chunked export (`serializers/misc/nfs5_track_collision.py`, a function by function port of
   Porsche.exe's loader 0x4876e0 / 0x488090 walking the CRP bytes itself, compared with nfs-web's C port
   `world_build.c`): `terrain_chunk_<i>.collision.json` (`format_version` 1, nfs-web axes), each element in the chunk

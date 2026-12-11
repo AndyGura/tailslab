@@ -230,6 +230,22 @@ class TestNfsuWorld(unittest.TestCase):
         rows, _ = instance_matrix(instance, NFSU_WORLD)
         self.assertAlmostEqual(rows[0][0], math.cos(math.pi / 4), places=3)
 
+    def test_slot_of_a_mesh_no_file_holds_should_be_named_missing(self):
+        # the games' scenery references meshes no file of theirs holds (NFSMW 491 references): drawn by no one, listed
+        world = self.world()
+        top, i, _, info = next(world.chunk_objects(0))
+        mesh_ids = info['mesh_ids']
+        slot = next(k for k, mesh_id in enumerate(mesh_ids) if not mesh_id)
+        mesh_ids[slot] = 0x12345678
+        self.assertIn(0x12345678, world.missing_mesh_ids(info))
+        self.block.spatial_edit_resource(self.bundle_id, 'object')
+        handle = next(h for h in self.block.spatial_handles(self.data, 'object') if h['id'] == f'{top}/{i}')
+        self.assertEqual('12345678 (in no file of the game)', handle['details']['meshes'][slot])
+        refs = self.block.spatial_models(self.data, 'object', [f'{top}/{i}'], self.bundle_id)
+        missing = {r.name: r for r in refs if r.resource_id is None}
+        self.assertIn('12345678', missing)
+        self.assertTrue(missing['12345678'].missing)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -380,6 +380,55 @@ class TestNfs5TrackEdits(unittest.TestCase):
         with open(os.path.join(SAMPLES, 'nfs5', 'skidpad0.lsp'), 'rb') as f:
             self.assertAlmostEqual(x, struct.unpack_from('<f', f.read(), 4)[0] + 1, places=4)
 
+    def test_the_race_objects_are_the_start_scenes_templates_placed_as_the_game_places_them(self):
+        # the finish line FNSH of the game's point to point tracks, placed twice by a start scene of the forward race
+        # (GEOM_ELEMENT version 1: position, rotation rows, the tag first of 6 ints), turned a quarter about y
+        tag = struct.unpack('<i', b'FNSH')[0]
+        places = [(10.0, 2.0, 30.0), (14.0, 2.0, 30.0)]
+        quarter = '0 0 -1 0 1 0 1 0 0'
+        with open(os.path.join(os.path.dirname(self.track_path), 'skidpad_fstart.scn'), 'w') as f:
+            for x, y, z in places:
+                f.write(f'GEOM_ELEMENT 1 {x} {y} {z} {quarter} {tag} 0 0 0 0 0\n')
+        serializer = get_serializer(self.block, self.data)
+        out = os.path.join(self.temp_dir.name, 'out')
+        with mock.patch('traceback.print_exc'):
+            result = serializer.serialize_chunks(self.data, out, self.name, self.block, [])
+            layout = _read_json(next(f for f in result['files'] if f.endswith('race_objects.json')))
+        self.assertIsNone(layout['backward'])
+        forward = layout['forward']
+        self.assertEqual(['FNSH', 'FNSH'], [o['tag'] for o in forward['objects']])
+        self.assertEqual('template_FNSH', forward['objects'][0]['template'])
+        self.assertEqual([list(p) for p in places], [o['position'] for o in forward['objects']])
+        # the meshes of each place (export axes x, CRP z, CRP y, pivoted): the second the first moved by 4 m along x
+        meshes = {}
+        current = None
+        with open(next(f for f in result['files'] if f.endswith('race_objects_forward.obj'))) as f:
+            for line in f:
+                if line.startswith('o '):
+                    current = line.split()[1]
+                    meshes[current] = []
+                elif line.startswith('v '):
+                    meshes[current].append([float(x) for x in line.split()[1:4]])
+        names = list(meshes)
+        half = len(names) // 2
+        self.assertTrue(half > 0 and len(names) == 2 * half)
+        for a, b in zip(names[:half], names[half:]):
+            for first, second in zip(meshes[a], meshes[b]):
+                self.assertAlmostEqual(second[0] - first[0], 4.0, places=3)
+                self.assertAlmostEqual(second[1] - first[1], 0.0, places=3)
+                self.assertAlmostEqual(second[2] - first[2], 0.0, places=3)
+        # written once: again without building the collision worlds, again after the scene changed
+        with mock.patch.object(type(serializer), '_track_collision_worlds', side_effect=AssertionError) as worlds:
+            serializer.serialize_chunks(self.data, out, self.name, self.block, [])
+            worlds.assert_not_called()
+        with open(os.path.join(os.path.dirname(self.track_path), 'skidpad_fstart.scn'), 'a') as f:
+            f.write('\n')
+        with mock.patch.object(type(serializer), '_track_collision_worlds', return_value={}) as worlds:
+            result = serializer.serialize_chunks(self.data, out, self.name, self.block, [])
+            worlds.assert_called_once()
+        layout = _read_json(next(f for f in result['files'] if f.endswith('race_objects.json')))
+        self.assertIsNone(layout['forward'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -403,6 +403,20 @@ class BlackBoxWorld:
             return [None] * self.game.slots
         return [self.mesh(mesh_id, chunk) if mesh_id else None for mesh_id in info['mesh_ids']]
 
+    def missing_mesh_ids(self, info: Optional[dict]) -> List[int]:
+        """The mesh ids of a definition's slots that name no mesh of the stream file. The games resolve a slot's mesh
+        by its name hash among the loaded solids (NFSU Solid_Find 0x540680: the stream file's sections and the global
+        bundles); these are in no file of the games (NFSMW 24 ids, 491 references of L2RA; NFSU2 38, 666 of L4RA; NFSU
+        35, 442 of the city: not in `GLOBAL/InGameA.bun`, `InGameCommon.bun`, `INGAMEB.BUN` nor any other file), so the
+        games draw nothing for them, nor does the viewer. The ids of meshes the games never draw are not listed"""
+        if info is None:
+            return []
+        return [
+            mesh_id
+            for mesh_id in info['mesh_ids']
+            if mesh_id and mesh_id not in self.game.undrawn_mesh_ids and not self.index.meshes.get(mesh_id)
+        ]
+
     def pivot_mesh(self, info: Optional[dict], chunk: int) -> Optional[WorldMeshEntry]:
         """The mesh whose box centre is an object's pivot: of its first slot of the main views having one"""
         meshes = self.object_meshes(info, chunk)

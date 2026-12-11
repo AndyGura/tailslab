@@ -20,6 +20,9 @@ from library.spatial_edit import (
 )
 
 
+# why an object's slot names a mesh it has no "Edit model" for (`BlackBoxWorld.missing_mesh_ids`)
+MISSING_MESH_REASON = 'No file of the game holds this mesh: the game draws nothing for it either'
+
 ROUTE_SPATIAL_EDIT_KIND = route_spatial_edit_kind(
     'The race progress, laps and timing lines follow it; the start grids, timing lines and the route distances of the '
     'AI roads are made again with it'
@@ -256,7 +259,8 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
 
     def spatial_models(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
         """An object's meshes (every slot of its definition), each a mesh of the stream file's geometry packs: its
-        chunk, which the stream file's editor opens in the model editor"""
+        chunk, which the stream file's editor opens in the model editor. A mesh id no file of the game holds
+        (`BlackBoxWorld.missing_mesh_ids`) is listed as missing"""
         if kind != 'object':
             return super().spatial_models(read_data, kind, handle_ids, resource_id)
         from library.texture_refs import ModelRef, unique_textures
@@ -274,6 +278,8 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
                 if entry is not None:
                     mesh_id = join_id(world.stream_id, f'chunks/{entry.pack}/data/chunks/{entry.index}/data')
                     refs.append(ModelRef(entry.name, mesh_id))
+            for missing in world.missing_mesh_ids(info):
+                refs.append(ModelRef(f'{missing:08x}', missing=MISSING_MESH_REASON))
         return unique_textures(refs)
 
     def _section_handle(self, world, chunk: int) -> SpatialHandle:
@@ -291,6 +297,7 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
         rows, _ = world.instance_matrix(instance)
         rotation, _ = rows_rotation(rows)
         meshes = world.object_meshes(info, chunk)
+        missing = set(world.missing_mesh_ids(info))
         flags = world.instance_flags(instance)
         name = world.definition_name(info, chunk)
         return {
@@ -307,7 +314,10 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
                 'scenery': world.scenery_number(top),
                 'instance': i,
                 'definition': name or None,
-                'meshes': [m.name if m else None for m in meshes],
+                'meshes': [
+                    m.name if m else (f'{mesh_id:08x} (in no file of the game)' if mesh_id in missing else None)
+                    for m, mesh_id in zip(meshes, info['mesh_ids'] if info else [0] * len(meshes))
+                ],
                 'slots': list(world.game.slot_names),
                 'radius': info['radius'] if info else None,
                 'flags': [f'0x{bit:x}: {meaning}' for bit, meaning in self.world_instance_flags if flags & bit],

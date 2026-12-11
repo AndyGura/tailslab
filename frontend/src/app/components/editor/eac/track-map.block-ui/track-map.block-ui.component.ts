@@ -31,16 +31,11 @@ import {
 import { BehaviorSubject, debounceTime, distinctUntilChanged, filter, skip, Subject, takeUntil, tap } from 'rxjs';
 import {
   AmbientLight,
-  BufferGeometry,
   Camera,
   Color,
   CubeReflectionMapping,
   DoubleSide,
-  Float32BufferAttribute,
   Group,
-  Line,
-  LineBasicMaterial,
-  LineSegments,
   Material,
   Mesh,
   MeshBasicMaterial,
@@ -75,6 +70,8 @@ import {
   TrackSplinePoint,
 } from './track-map-adapters';
 import { TrackRoutePanelComponent } from './track-route-panel/track-route-panel.component';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { polylinePositions, setTrackLineResolution, trackLineSegments } from './track-lines';
 import {
   raceObjectScenes,
   TrackEntity,
@@ -330,6 +327,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // The adapter's overlays (AI paths...): their lines, shown unless switched off in "Scene" (kept by key)
   overlays: { key: string; title: string; description: string; color: number; visible: boolean }[] = [];
   private readonly overlayGroup = new Group();
+  // the canvas size (px) the area lines and the overlays are drawn for (`trackLineSegments`)
+  private readonly lineResolution = new Vector2(1, 1);
   private readonly hiddenOverlays = new Set<string>();
   // the overlays shown once (an overlay `hidden` at first is switched off the first time only)
   private readonly knownOverlays = new Set<string>();
@@ -554,10 +553,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.setupSpatialEdit();
     this.setupInput();
     const updateSize = () => {
-      rendererSize$.next({
-        x: this.previewCanvasContainer.nativeElement.clientWidth,
-        y: this.previewCanvasContainer.nativeElement.clientHeight,
-      });
+      const width = this.previewCanvasContainer.nativeElement.clientWidth;
+      const height = this.previewCanvasContainer.nativeElement.clientHeight;
+      rendererSize$.next({ x: width, y: height });
+      this.lineResolution.set(Math.max(width, 1), Math.max(height, 1));
+      setTrackLineResolution(this.areaOverlay, this.lineResolution);
+      setTrackLineResolution(this.overlayGroup, this.lineResolution);
     };
     new ResizeObserver(updateSize).observe(this.previewCanvasContainer.nativeElement);
     updateSize();
@@ -1247,39 +1248,26 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   private drawAreaShapes(shapes: TrackAreaShapes | null) {
     for (const child of [...this.areaOverlay.children]) {
       this.areaOverlay.remove(child);
-      (child as Line).geometry.dispose();
-      ((child as Line).material as Material).dispose();
+      (child as LineSegments2).geometry.dispose();
+      ((child as LineSegments2).material as Material).dispose();
     }
     if (!shapes) {
       return;
     }
     // the lines on the terrain hide behind what is in front of them (a chunk's outer edge may be far over the hills),
     // the posts show through
-    const material = (color: number, depthTest: boolean, vertexColors = false) =>
-      new LineBasicMaterial({ color, vertexColors, depthTest, transparent: true, opacity: 0.9 });
-    const geometry = (points: Point3[]) =>
-      new BufferGeometry().setFromPoints(points.map(p => new Vector3(p.x, p.z, p.y + AREA_LINE_LIFT)));
-    const posts = new BufferGeometry().setFromPoints(
-      shapes.posts.flatMap(({ position: p }) => [
-        new Vector3(p.x, p.z, p.y),
-        new Vector3(p.x, p.z, p.y + AREA_POST_HEIGHT),
-      ]),
-    );
-    posts.setAttribute(
-      'color',
-      new Float32BufferAttribute(
-        shapes.posts.flatMap(({ kind }) => {
-          const c = new Color(AREA_POST_COLORS[kind]);
-          return [c.r, c.g, c.b, c.r, c.g, c.b];
-        }),
-        3,
-      ),
-    );
+    const lifted = (points: Point3[]) =>
+      polylinePositions(points.map(p => ({ x: p.x, y: p.z, z: p.y + AREA_LINE_LIFT })));
+    const posts = shapes.posts.flatMap(({ position: p }) => [p.x, p.z, p.y, p.x, p.z, p.y + AREA_POST_HEIGHT]);
+    const postColors = shapes.posts.flatMap(({ kind }) => {
+      const c = new Color(AREA_POST_COLORS[kind]);
+      return [c.r, c.g, c.b, c.r, c.g, c.b];
+    });
     const objects = [
-      new Line(geometry(shapes.outline), material(AREA_OUTLINE_COLOR, true)),
-      new Line(geometry(shapes.slice), material(AREA_SLICE_COLOR, true)),
-      new LineSegments(posts, material(0xffffff, false, true)),
-    ];
+      trackLineSegments(lifted(shapes.outline), { color: AREA_OUTLINE_COLOR }, this.lineResolution),
+      trackLineSegments(lifted(shapes.slice), { color: AREA_SLICE_COLOR }, this.lineResolution),
+      trackLineSegments(posts, { colors: postColors, depthTest: false }, this.lineResolution),
+    ].filter((x): x is LineSegments2 => !!x);
     for (const object of objects) {
       object.renderOrder = 1000;
       object.userData[VIEW_MODE_IGNORE] = true;
@@ -1658,8 +1646,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
     for (const child of [...this.overlayGroup.children]) {
       this.overlayGroup.remove(child);
-      (child as LineSegments).geometry.dispose();
-      ((child as LineSegments).material as Material).dispose();
+      (child as LineSegments2).geometry.dispose();
+      ((child as LineSegments2).material as Material).dispose();
     }
     for (const overlay of overlays) {
       if (overlay.hidden && !this.knownOverlays.has(overlay.key)) {
@@ -1675,10 +1663,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
           }
         }
       }
-      const lines = new LineSegments(
-        new BufferGeometry().setAttribute('position', new Float32BufferAttribute(positions, 3)),
-        new LineBasicMaterial({ color: overlay.color, transparent: true, opacity: 0.9 }),
-      );
+      const lines = trackLineSegments(positions, { color: overlay.color }, this.lineResolution);
+      if (!lines) {
+        continue;
+      }
       lines.name = overlay.key;
       lines.visible = !this.hiddenOverlays.has(overlay.key);
       lines.userData[VIEW_MODE_IGNORE] = true;

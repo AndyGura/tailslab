@@ -113,7 +113,8 @@ Every car:
 
 Every track: the 3D editor layout, "Map" (minimap: click / drag picks a road point), "Scene" (LOD, race objects,
 overlays, "Race time": every animation drawn at it as the game from the race start, pause / play, back to 0 s),
-"Selection" with the area's sections. The camera flies with WASD.
+"Selection" with the area's sections. The camera flies with WASD. The overlays and the area's lines are 2.5 px wide at
+any screen size.
 
 - [ ] `tnfs track`: `AL1.TRI`. The area (a road point: chunk outline, terrain row, verge and barrier posts), edit modes
   Props / Terrain / Road, "Props of chunk n", "Edit texture" / "Edit model" into the FAM.
@@ -131,7 +132,9 @@ overlays, "Race time": every animation drawn at it as the game from the race sta
   glows, animated textures; the mill's water wheel and the plane looping as the game's animated objects.
 - [ ] `nfs4 track`: `Redrock/Tr.frd`. Props, Terrain, Road, Lights and Sounds, AI lines forward / reversed; glows,
   billboards.
-- [ ] `nfs5 track`: `monaco5.crp`. Props, Terrain, Road, Lights, Sounds, AI lines; the route point area.
+- [ ] `nfs5 track`: `monaco5.crp`. Props, Terrain, Road, Lights, Sounds, AI lines; the route point area. A point to
+  point track (`alps.crp`): the finish line stripes on the road per race direction, the "Race objects" choice in
+  Scene.
 - [ ] `nfs6 track`: Parkland `level00/aipaths.dat`.
   - Every compartment of the location, and the level's props.
   - Edit modes: Route (Save as track…), Props (`level.dat` opens in its tab), Terrain (`compNN.o` opens in its tab).
@@ -152,4 +155,6 @@ and the stream file), the section area, the object panel, overlays (roads, bound
   - The route panel: points off the race's ground, "Save as race…".
   - Overlays: route, grids and lines, the race's ground.
 - [ ] `nfsu2 world`: `L4RA.BUN`, at night. Levels of detail, the roads of `ROUTESL4RA`.
-- [ ] `nfsmw world`: `L2RA.BUN`. The sun, normal and specular maps, levels of detail ("As the game" or a slot).
+- [ ] `nfsmw world`: `L2RA.BUN`. The sun, normal and specular maps, levels of detail ("As the game" or a slot). An
+  object whose slot names a mesh no file of the game holds (SKY_SPECULAR, 491 references) lists it as
+  `<id> (in no file of the game)`, its "Edit model" disabled with the reason.

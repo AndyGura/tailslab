@@ -1394,7 +1394,8 @@ NFS5_TRACK_COLLISION_FOLDER = LinkedFile(
     'nfs5_track_collision_folder',
     'Collision files',
     "The folder with `animdefs.txt`, `<track>.edg` and the track's `.scn` files, the CRP's own: the collision worlds "
-    'of `collision.json` (the export only, the viewer does not draw them)',
+    'of `collision.json` (the export only, the viewer does not draw them) and the race objects of their scenes (the '
+    'finish banners, drawn by the viewer too)',
     lambda id: os.path.dirname(id_to_path(id)) or '.',
     folder=True,
     applies=_is_nfs5_track,
@@ -2241,7 +2242,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
         its "_extra.json", "terrain_chunk_<i>.articles.json"), written for the requested chunks when out of date (a
         chunk's fingerprint: its position, the data of its articles and sound sources, the materials); `files`:
         "track_layout.json" (`_write_track_layout`, without the templates and scene objects), "ai_line.json" /
-        "ai_line_reverse.json" (`_write_track_ai_lines`), written on every call. Returns {'chunk_count', 'chunks': {i:
+        "ai_line_reverse.json" (`_write_track_ai_lines`), written on every call, and the race objects
+        (`_serialize_race_objects`), written when they change. Returns {'chunk_count', 'chunks': {i:
         {'fingerprint', 'files', 'position'}}, 'files'}, positions in export axes"""
         import config
         from serializers.common.chunk_export import export_chunks, fingerprint
@@ -2282,7 +2284,11 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
         states = export_chunks(path, fingerprints, chunks, write_chunks)
         os.makedirs(path, exist_ok=True)
-        files = [self._write_track_layout(path, layout)] + self._write_track_ai_lines(path, data, layout, id)
+        files = (
+            [self._write_track_layout(path, layout)]
+            + self._write_track_ai_lines(path, data, layout, id)
+            + self._serialize_race_objects(data, block, material_texture, layout, path, id, common)
+        )
         return {
             'chunk_count': len(layout.positions),
             'chunks': {
@@ -2515,6 +2521,115 @@ class CrpGeometrySerializer(BaseFileSerializer):
         except Exception:
             traceback.print_exc()
             return {}
+
+    # change it when the race object files change for the same data, so that the GUI's files are written again
+    RACE_OBJECTS_EXPORT_VERSION = 1
+
+    def _serialize_race_objects(self, data, block, material_texture, layout, path, file_id, materials_key) -> List[str]:
+        """The race's scene objects for the track viewer, as the track viewer's race objects of other games
+        (`raceObjectScenes`): per race direction (`forward`, `backward`) the scene "race_objects_<direction>" of the
+        scene instances of its collision world (`_track_collision_worlds`, `Nfs5CollisionWorld.scene_instances`: the
+        finish banners FNSH of the game's point to point tracks, none on the Monaco circuits and the skidpad). Each
+        instance draws its template's level of detail 0 as the game does, v' = v rows + position of the template's
+        stored vertices (the template's meshes are built with its `rt` applied: undone first); the scene is pivoted at
+        the centre of their box. "race_objects.json": `format_version` 1, per direction the pivot `x`, `y`, `z` (CRP
+        coordinates, Y up) and `objects` (`template`, `tag`, `position`), null without objects. Written again when the
+        template articles, the materials, the CRP file or the track's scene files change (`race_objects_state.json`)"""
+        import copy
+        import json
+        import numpy as np
+        from serializers.common.chunk_export import fingerprint
+
+        crp_path = id_to_path(file_id) if file_id else None
+        folder = NFS5_TRACK_COLLISION_FOLDER.path(file_id) if file_id else None
+        track = os.path.splitext(os.path.basename(crp_path))[0].upper() if crp_path else ''
+
+        def stat(file_path):
+            try:
+                s = os.stat(file_path)
+                return [os.path.basename(file_path), s.st_mtime_ns, s.st_size]
+            except OSError:
+                return None
+
+        inputs = [stat(crp_path)] if crp_path else []
+        if folder and os.path.isdir(folder):
+            inputs += [
+                stat(path_join(folder, name))
+                for name in sorted(os.listdir(folder))
+                if name.lower() == 'animdefs.txt' or (name.upper().endswith('.SCN') and name.upper().startswith(track))
+            ]
+        key = fingerprint(
+            self.RACE_OBJECTS_EXPORT_VERSION,
+            materials_key,
+            inputs,
+            [data['articles'][i] for i in sorted(layout.templates)],
+        )
+        state_path = path_join(path, 'race_objects_state.json')
+        try:
+            with open(state_path) as f:
+                state = json.load(f)
+        except OSError, ValueError:
+            state = {}
+        if state.get('key') == key and all(os.path.isfile(f) for f in state.get('files', [])):
+            return state['files']
+
+        worlds = self._track_collision_worlds(file_id) if layout.templates else {}
+        template_meshes = defaultdict(list)
+        for article_index, _, part_info, sub_mesh, _ in self._build_article_meshes(
+            data, block, material_texture, articles=set(layout.templates)
+        ):
+            if part_info['animation_index'] == 0 and part_info['damage'] == 0 and part_info['lod'] == 0:
+                template_meshes[article_index].append(sub_mesh)
+        scenes, race_layout = [], {}
+        for direction in ('forward', 'backward'):
+            placed, objects = [], []
+            for article, tag, rows, position in worlds[direction].scene_instances if direction in worlds else []:
+                template = layout.templates.get(article)
+                objects.append(
+                    {
+                        'template': template['name'] if template else None,
+                        'tag': struct.pack('<i', tag).rstrip(b'\x00').decode('latin-1'),
+                        'position': [float(x) for x in position],
+                    }
+                )
+                if template is None:
+                    continue
+                undo_rows = np.linalg.inv(np.array(template['rows'], dtype=np.float64).reshape(3, 3))
+                undo_position = np.array(template['position'], dtype=np.float64)
+                instance_rows = np.array(rows, dtype=np.float64).reshape(3, 3)
+                instance_position = np.array(position, dtype=np.float64)
+                for sub_mesh in template_meshes.get(article, []):
+                    copied = copy.deepcopy(sub_mesh)
+                    stored = (np.array(copied.vertices, dtype=np.float64) - undo_position) @ undo_rows
+                    copied.vertices = (stored @ instance_rows + instance_position).tolist()
+                    placed.append(copied)
+            if not placed:
+                race_layout[direction] = None
+                continue
+            vertices = np.concatenate([np.array(m.vertices, dtype=np.float64) for m in placed])
+            pivot = (vertices.min(axis=0) + vertices.max(axis=0)) / 2
+            for j, sub_mesh in enumerate(placed):
+                sub_mesh.change_axes(new_y='z', new_z='y')
+                sub_mesh.pivot_offset = (pivot[0], pivot[2], pivot[1])
+                sub_mesh.name = f'race_objects_{direction}_{j}_{sub_mesh.texture_id}'
+            scenes.append(
+                terrain_chunk_scene(f'race_objects_{direction}', placed, mtl_name=None, skip_mtl_export=False)
+            )
+            race_layout[direction] = {
+                'x': float(pivot[0]),
+                'y': float(pivot[1]),
+                'z': float(pivot[2]),
+                'objects': objects,
+            }
+        os.makedirs(path, exist_ok=True)
+        files = export_scenes(scenes, path, self.settings) if scenes else []
+        layout_path = path_join(path, 'race_objects.json')
+        with open(layout_path, 'w') as f:
+            json.dump({'format_version': 1, **race_layout}, f)
+        files.append(layout_path)
+        with open(state_path, 'w') as f:
+            json.dump({'key': key, 'files': files}, f)
+        return files
 
     @staticmethod
     def _serialize_track_collision(worlds: dict, path: str, chunk_positions) -> List[str]:

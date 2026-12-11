@@ -237,7 +237,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   rendering options (textures folder, alpha test, vertex shading, texture setup, animations, LOD, race objects).
 - Overlays: the adapter's `overlays(data, files, layout)` (`TrackOverlay`: lines in game coordinates, a colour,
   `hidden`: switched off at first; TNFS: the AI lanes, `tnfsLaneOverlays`, as ReNFS `opponent.c` places them), drawn
-  30 cm over the track, asked again after every change, each one a switch of "Scene" > "Shown". Kinds with an `icon` (a Material icon name: lights, sound sources)
+  30 cm over the track, asked again after every change, each one a switch of "Scene" > "Shown". The overlays and the
+  area's lines are `TRACK_LINE_WIDTH` (2.5) px wide (`track-lines.ts`: three.js' screen-space `LineSegments2` /
+  `LineMaterial`, WebGL draws 1 px lines only; `trackLineSegments`, the materials told the canvas size by
+  `setTrackLineResolution` when it changes). The spatial edit's polygon outlines and normals stay 1 px lines. Kinds with an `icon` (a Material icon name: lights, sound sources)
   are drawn as that icon at a fixed size on the screen, over everything (`spatial-icons.ts`): in their edit mode as
   the handles (hovered, selected: tinted), in every other mode the loaded chunks' handles of every such kind
   (`syncIconHandles`), a switch each in "Shown".
@@ -323,7 +326,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   NFSU2 cars and meshes: night, as their races), a track adapter's `defaultSky(data)` (NFSU races and NFSU2
   worlds: night, NFSMW's: day). Components lighting a model by the sky's sun (NFS6 PC cars, NFS HP2 PS2 models,
   NFSMW meshes) take the sky from the editor's `skyChange`.
-- Race objects: a track export with `race_objects.json` (the objects drawn in races of one direction only) gets its
+- Race objects: a track export with `race_objects.json` (the objects drawn in races of one direction only: NFS5's
+  finish banners, `CrpGeometrySerializer._serialize_race_objects`) gets its
   `race_objects_<direction>.obj` scenes loaded with the map (`raceObjectScenes`, `TrackMapWorldEntity.loadRaceObjects`:
   whole-track scenes at their pivots, textured as the chunks; a `BlackBoxWorldMapEntity`, NFS HP2 PS2's tracks, draws
   them with the other objects of their sections instead); the sidebar's "Race objects" radio group in "Scene" picks the

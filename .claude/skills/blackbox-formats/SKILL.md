@@ -516,6 +516,12 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   each the mesh chunk of the stream file's geometry pack (`<stream>__chunks/<pack>/data/chunks/<index>/data`), opened in
   the stream file's tab in `NfsuSolidBlockUiComponent`. An edit there redraws only that mesh in the world
   (`blackBoxMeshKey`, `BlackBoxWorldMapEntity.reloadMeshes`: the export writes a loaded mesh again when asked for).
+- Mesh ids no file holds (`BlackBoxWorld.missing_mesh_ids`): some definitions' slots name meshes that are in no file
+  of the game. NFSMW L2RA has 24 such ids in 491 references, NFSU2 L4RA 38 in 666, NFSU's city 35 in 442. They are
+  in no pack of the stream files, `GLOBAL/InGameA.bun` / `InGameCommon.bun` / `INGAMEB.BUN` or any other file;
+  NFSMW's include SKY_SPECULAR's slot 3. The games resolve a slot's mesh by its name hash among the loaded solids
+  (NFSU Solid_Find 0x540680), so they draw nothing for them, and neither does the viewer. The object panel names such
+  a slot `<id> (in no file of the game)`, and "Edit model" lists it disabled (`MISSING_MESH_REASON`).
 - "Edit texture" of a world's object (`BlackBoxWorldSpatialEditable.spatial_textures`): the textures of its definition's
   meshes (every slot, NFSMW's normal and specular maps too) by name hash, in the stream file's packs, then the world
   serializer's `texture_packs` (`serializers/blackbox_textures.py`); the GUI opens the file and selects the texture in
