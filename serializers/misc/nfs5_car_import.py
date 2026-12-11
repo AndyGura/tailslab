@@ -57,8 +57,11 @@ from resources.eac.geometries.nfs5 import (
 )
 from serializers.common.three_d.obj_reader import ObjObject, read_obj
 from serializers.misc.nfs5_car_model import (
+    NFS5_GLARE_TEXTURES,
     NFS5_LAYER_SKY_MAP,
     NFS5_LAYER_SPECULAR_TEXTURE,
+    NFS5_MODEL_TEXTURES_FOLDER,
+    NFS5_SPECULAR_TEXTURES,
     nfs5_damage_zones,
     nfs5_layer_parameter_keys,
     nfs5_render_methods,
@@ -1446,8 +1449,6 @@ class TextureImport:
 
 def import_textures(owner: Nfs5CarImport, folder: str, fresh_folder: str, id: str, page_sources) -> Dict[str, dict]:
     """The texture changes of the export's `assets/` (`TextureImport`); the files besides the CRP they change"""
-    from serializers.misc.nfs5_car_model import NFS5_GLARE_TEXTURES, NFS5_MODEL_TEXTURES_FOLDER, NFS5_SPECULAR_TEXTURES
-
     assets = os.path.join(folder, NFS5_MODEL_TEXTURES_FOLDER)
     fresh_assets = os.path.join(fresh_folder, NFS5_MODEL_TEXTURES_FOLDER)
     if not os.path.isdir(assets):
@@ -1695,9 +1696,13 @@ def import_nfs5_model(serializer, file_paths: List[str], id: str, block) -> Tupl
         )
     obj_path = os.path.join(folder, 'geometry.obj')
     user_extra = read_extra(folder)
-    if not os.path.isfile(obj_path) and not user_extra and not os.path.isdir(os.path.join(folder, 'assets')):
+    if (
+        not os.path.isfile(obj_path)
+        and not user_extra
+        and not os.path.isdir(os.path.join(folder, NFS5_MODEL_TEXTURES_FOLDER))
+    ):
         raise SerializationException(
-            f'{folder} holds no export of a model: no geometry.obj, geometry_extra.json, assets'
+            f'{folder} holds no export of a model: no geometry.obj, geometry_extra.json, {NFS5_MODEL_TEXTURES_FOLDER}'
         )
     settings = serializer.settings
     saved = dict(settings)
