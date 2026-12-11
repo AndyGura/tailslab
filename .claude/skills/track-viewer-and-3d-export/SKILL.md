@@ -35,7 +35,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   composited skin, brake lights and flares; skill `blackbox-formats`), `scene-sky.ts` (a scene's sky cube and the sun of a gg-web-engine procedural sky, for car shaders lit by the
   scene; the `scene.userData` keys of NFS4's sky top colour and track light, `SCENE_SKY_TOP_COLOR` and
   `SCENE_TRACK_LIGHT`), `texture-animation.ts` (`TextureAnimationFrames`: the frames of a Black Box animated texture,
-  NFSU and NFS HP2 PS2, by the time: the NFSU and PS2 controllers and the track viewer's world use it) and
+  NFSU and NFS HP2 PS2, by the time, copies of the loaded frames disposed with it: the NFSU and PS2 controllers and the
+  track viewer's world use it; a Black Box world's meshes load each frame once, `NfsuMeshOptions.frameTexture`) and
   `setupNfs1Texture`; the tracks: `TrackController` (`track-controller.ts`: what a race drives on any track's entity,
   as `CarMeshController` for the cars: `raceTime` (seconds since the race start: every animation of the track is drawn
   at it, the props' keyframes (`TrackPropsAssets.animationTime`), animated textures, the light glows' blinking, the

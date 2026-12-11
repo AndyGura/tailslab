@@ -673,6 +673,7 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
   private readonly originalMaps = new Map<Material, Texture | null>();
   private readonly textureLoader = new TextureLoader();
   private readonly textures: { [url: string]: Promise<Texture> } = {};
+  private readonly animations: TextureAnimationFrames[] = [];
   private animationTimer: any = null;
   // the clock of the animated textures: seconds since the controller was made
   private readonly start = performance.now();
@@ -1130,6 +1131,9 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
       settings?.animation && map
         ? new TextureAnimationFrames(map, settings.animation, name => this.texture(`textures/${name}.png`))
         : null;
+    if (frames) {
+      this.animations.push(frames);
+    }
     const previous = mesh.onBeforeRender;
     mesh.onBeforeRender = (renderer, scene, camera, ...rest) => {
       previous.call(mesh, renderer, scene, camera, ...rest);
@@ -1240,5 +1244,6 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
     for (const copy of this.mapCopies.values()) {
       copy.then(texture => texture.dispose());
     }
+    this.animations.forEach(a => a.dispose());
   }
 }

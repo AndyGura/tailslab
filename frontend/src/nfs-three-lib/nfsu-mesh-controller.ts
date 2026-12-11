@@ -815,6 +815,9 @@ export type NfsuMeshOptions = {
   // the texture of "textures/<name>.png" (NFSMW's normal and specular maps), shared by the meshes of a world: by
   // default each controller loads its own
   texture?: (name: string) => Texture;
+  // a frame of an animated texture, "textures/<name>.png" as loaded, shared by the meshes of a world: by default each
+  // controller loads its own (the controller draws copies of it, `TextureAnimationFrames`)
+  frameTexture?: (name: string) => Promise<Texture>;
   // the world clock in seconds the scrolling and animated textures move by (a world's race time,
   // `TrackController.raceTime`); by default the seconds since the controller was made
   clock?: () => number;
@@ -840,6 +843,7 @@ export class NfsuMeshController {
   private readonly scene = new SceneUniforms();
   private readonly materials: Material[] = [];
   private readonly textures: Texture[] = [];
+  private readonly animations: TextureAnimationFrames[] = [];
   private readonly textureLoader = new TextureLoader();
   private readonly start = performance.now();
 
@@ -935,9 +939,14 @@ export class NfsuMeshController {
     const frames =
       shading.animation && map
         ? new TextureAnimationFrames(map, shading.animation, name =>
-            this.textureLoader.loadAsync(`${this.baseUrl}textures/${name}.png`),
+            this.options.frameTexture
+              ? this.options.frameTexture(name)
+              : this.textureLoader.loadAsync(`${this.baseUrl}textures/${name}.png`),
           )
         : null;
+    if (frames) {
+      this.animations.push(frames);
+    }
     const previous = mesh.onBeforeRender;
     mesh.onBeforeRender = (renderer, scene, camera, ...rest) => {
       previous.call(mesh, renderer, scene, camera, ...rest);
@@ -967,5 +976,6 @@ export class NfsuMeshController {
   dispose() {
     this.materials.forEach(m => m.dispose());
     this.textures.forEach(t => t.dispose());
+    this.animations.forEach(a => a.dispose());
   }
 }

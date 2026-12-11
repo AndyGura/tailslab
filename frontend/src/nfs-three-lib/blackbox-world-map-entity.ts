@@ -1091,6 +1091,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private meshReloads = 0;
   // the textures by name: a part's colours ("map:<name>", sRGB) and its normal and specular maps (raw data)
   private readonly textures = new Map<string, Texture>();
+  // the frames of the animated textures as loaded, once for every mesh (`frameTexture`)
+  private readonly frameTextures = new Map<string, Promise<Texture>>();
   private readonly loader = new TextureLoader();
   // objects placed elsewhere while a drag previews their move, until their section is loaded again
   private readonly overrides = new Map<string, Matrix4>();
@@ -2120,6 +2122,18 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     return texture;
   }
 
+  // a frame of an animated texture, loaded once for every mesh drawing it (one that fails to load is asked for again by
+  // the next mesh)
+  private frameTexture(name: string): Promise<Texture> {
+    let frame = this.frameTextures.get(name);
+    if (!frame) {
+      frame = this.loader.loadAsync(`${this.source.baseUrl}textures/${name}.png`);
+      frame.catch(() => this.frameTextures.delete(name));
+      this.frameTextures.set(name, frame);
+    }
+    return frame;
+  }
+
   // A loaded mesh shaded as the game: a material per part with its texture, the game's effect in its shader
   private readyMesh(key: string, mesh: BlackBoxWorldMesh): WorldMeshEntry {
     const parts = new Map(mesh.info.parts.map(p => [p.object, p]));
@@ -2150,6 +2164,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         srgbVertexColors: false,
         sunDirection: this.sunDirection,
         texture: name => this.texture(name, false),
+        frameTexture: name => this.frameTexture(name),
         // the scrolling and animated textures by the race time (the game's world clock)
         clock: () => this.raceTime,
         fog: this.fog,
@@ -2273,6 +2288,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       (batch.mesh.material as Material).dispose();
     }
     this.textures.forEach(t => t.dispose());
+    this.frameTextures.forEach(frame => frame.then(t => t.dispose()).catch(() => {}));
     this.reflectionTarget?.dispose();
     this.ps2CubeCamera?.renderTarget.dispose();
     this.reflectionTrigger.children.forEach(o => {
