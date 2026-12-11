@@ -1,9 +1,12 @@
-import { MapGraphNodeType } from '@gg-web-engine/core';
-import { Matrix4, Vector3 } from 'three';
+import { Entity3d, MapGraph, MapGraphNodeType } from '@gg-web-engine/core';
+import { ThreeDisplayObjectComponent } from '@gg-web-engine/three';
+import { Group, Matrix4, PerspectiveCamera, Vector3 } from 'three';
 import {
   BlackBoxSectionGraph,
   blackBoxSectionGraph,
   BlackBoxWorldLayout,
+  BlackBoxWorldMapEntity,
+  BlackBoxWorldSection,
   nfsmwObjectSlot,
   nfsmwSlotMesh,
   nfsu2ObjectSlot,
@@ -606,6 +609,65 @@ describe('NFSMW detail settings', () => {
     const forward = new Vector3(0, 1, 0);
     expect(rules.slot(o, camera, forward, 800, 'forward', { world: 3, shadow: 0 })).toBe(0);
     expect(rules.slot(o, camera, forward, 800, 'forward', { world: 1, shadow: 0 })).toBe(2);
+  });
+});
+
+describe('BlackBoxWorldMapEntity meshes', () => {
+  // a section whose objects draw these meshes by slot
+  const section = (name: string, meshes: (string | null)[][]): BlackBoxWorldSection => ({
+    format_version: 1,
+    name,
+    number: 0,
+    position: [0, 0, 0],
+    meshes: {},
+    objects: meshes.map((m, i) => ({
+      id: `${name}_${i}`,
+      name: `${name}_${i}`,
+      meshes: m,
+      matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      position: [0, 0, 0],
+      center: [0, 0, 0],
+      box: [0, 0, 0, 1, 1, 1],
+      radius: 1,
+      flags: 0,
+    })),
+  });
+  const built = (s: BlackBoxWorldSection) => ({
+    entities: [new Entity3d({ object3D: new ThreeDisplayObjectComponent(new Group()) })],
+    terrain: new Group(),
+    lodMeshes: [],
+    props: [],
+    dummies: [],
+    version: '',
+    extra: { section: s },
+  });
+  // a loaded mesh: what releasing it disposes
+  const mesh = () => ({ state: 'ready', parts: [], controller: jasmine.createSpyObj('controller', ['dispose']) });
+
+  it('should release the meshes no loaded section draws once a section unloads, keeping those still drawn', () => {
+    const [a, b] = nodes();
+    const track = new BlackBoxWorldMapEntity(new MapGraph(a), { source: {} as any, texturesPath: null }, NFSMW_WORLD_RULES);
+    const t = track as any;
+    t.addChunk(a, built(section('A', [['shared', null, null], [null, 'onlyA']])));
+    t.addChunk(b, built(section('B', [['shared'], ['onlyB']])));
+    const meshes: { [key: string]: any } = { shared: mesh(), onlyA: mesh(), onlyB: mesh() };
+    Object.entries(meshes).forEach(([key, entry]) => t.meshes.set(key, entry));
+    track.updateView(new PerspectiveCamera(), 600);
+
+    t.disposeChunk(a);
+    t.drawObjects();
+    expect(t.meshes.has('onlyA')).toBeFalse();
+    expect(meshes['onlyA'].controller.dispose).toHaveBeenCalled();
+    expect([t.meshes.has('shared'), t.meshes.has('onlyB')]).toEqual([true, true]);
+    expect(meshes['shared'].controller.dispose).not.toHaveBeenCalled();
+
+    // a section loaded again (an edit's reload: disposed and added in one go) keeps its meshes
+    t.disposeChunk(b);
+    t.addChunk(b, built(section('B', [['shared'], ['onlyB']])));
+    t.drawObjects();
+    expect([t.meshes.has('shared'), t.meshes.has('onlyB')]).toEqual([true, true]);
+    expect(meshes['onlyB'].controller.dispose).not.toHaveBeenCalled();
+    track.dispose();
   });
 });
 

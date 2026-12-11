@@ -1029,7 +1029,8 @@ interface SectionChunk {
  * export) streamed as the game streams it: the chunks are the sections holding sceneries, loaded by `blackBoxSectionGraph` (the camera's drivable
  * section's visible list); each loaded section's objects are drawn instanced (one InstancedMesh per mesh part, filled
  * every frame with the objects drawing it: their slot by the game's `rules`, or the slot of `lod$` when it is one;
- * -1: as the game), the meshes loaded when an object first draws them, shaded with the game's effects
+ * -1: as the game), the meshes loaded when an object first draws them and released when no loaded section's object
+ * has them any more, shaded with the game's effects
  * (`NfsuMeshController`: NFSU's and NFSU2's baked vertex colours, NFSMW's lighting from the sun, normal and specular maps, alpha
  * test and blending, scrolling and animated textures). The camera is given each frame (`updateView`)
  */
@@ -1069,6 +1070,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private groupIds = new Set<string>();
   private readonly sections = new Map<MapGraphNodeType, LoadedSection>();
   private readonly meshes = new Map<string, WorldMeshEntry>();
+  // a section unloaded: the meshes no loaded section's object has are released at the next drawing (a section loaded
+  // again at once, an edit's reload, keeps its meshes)
+  private releaseMeshes = false;
   private readonly requested = new Set<string>();
   // the meshes that could not be loaded and how often: asked for again once more (an export error of their batch)
   private readonly failures = new Map<string, number>();
@@ -1412,7 +1416,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     if (!mesh || !this.world) {
       return;
     }
-    const entry = this.readyMesh(mesh);
+    const entry = this.readyMesh(sky.mesh, mesh);
     const textures = new Map(mesh.info.parts.map(p => [p.object, p.texture]));
     this.skyParts = entry.parts.map(part => {
       const material = part.material as MeshBasicMaterial;
@@ -1484,9 +1488,27 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
 
   protected override disposeChunk(node: MapGraphNodeType) {
     if (this.sections.delete(node)) {
+      this.releaseMeshes = true;
       this.dirty = true;
     }
     super.disposeChunk(node);
+  }
+
+  // The loaded meshes no object of a loaded section has, disposed (their geometries, materials, instanced meshes): a
+  // section loaded again asks for them again
+  private releaseUnusedMeshes() {
+    const used = new Set<string>();
+    for (const { objects } of this.sections.values()) {
+      for (const o of objects) {
+        o.meshes.forEach(key => key && used.add(key));
+      }
+    }
+    for (const [key, entry] of this.meshes) {
+      if (entry.state === 'ready' && !used.has(key)) {
+        this.disposeMesh(key, entry);
+        this.meshes.delete(key);
+      }
+    }
   }
 
   private worldObject(o: BlackBoxWorldObject, origin: Vector3, section: BlackBoxWorldSection): WorldObject {
@@ -1531,6 +1553,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     }
     this.lastView.copy(camera.matrixWorld);
     this.dirty = false;
+    if (this.releaseMeshes) {
+      this.releaseMeshes = false;
+      this.releaseUnusedMeshes();
+    }
     const position = new Vector3().setFromMatrixPosition(camera.matrixWorld);
     this.updateFog(position);
     const forward = new Vector3(0, 0, -1).transformDirection(camera.matrixWorld);
@@ -1971,7 +1997,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         continue;
       }
       if (mesh) {
-        this.meshes.set(key, this.readyMesh(mesh));
+        this.meshes.set(key, this.readyMesh(key, mesh));
         continue;
       }
       const failures = (this.failures.get(key) || 0) + 1;
@@ -2010,14 +2036,15 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         this.staleMeshes.add(key);
         continue;
       }
-      this.disposeMesh(entry);
+      this.disposeMesh(key, entry);
       this.meshes.delete(key);
     }
     this.dirty = true;
     return true;
   }
 
-  private disposeMesh(entry: WorldMeshEntry) {
+  private disposeMesh(key: string, entry: WorldMeshEntry) {
+    this.ps2EnvironmentMeshes.delete(key);
     entry.controller?.dispose();
     for (const part of entry.parts) {
       part.batches.forEach(b => {
@@ -2058,7 +2085,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   }
 
   // A loaded mesh shaded as the game: a material per part with its texture, the game's effect in its shader
-  private readyMesh(mesh: BlackBoxWorldMesh): WorldMeshEntry {
+  private readyMesh(key: string, mesh: BlackBoxWorldMesh): WorldMeshEntry {
     const parts = new Map(mesh.info.parts.map(p => [p.object, p]));
     const root = new Group();
     const sources: Mesh[] = mesh.parts.map(({ object, geometry }) => {
@@ -2096,7 +2123,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       },
     );
     if (mesh.info.parts.some(p => p.ps2?.environment)) {
-      this.ps2EnvironmentMeshes.add(`${mesh.info.mesh_id}`);
+      this.ps2EnvironmentMeshes.add(key);
     }
     return {
       state: 'ready',
@@ -2199,8 +2226,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   override dispose() {
     super.dispose();
     clearTimeout(this.requestTimer);
-    for (const entry of this.meshes.values()) {
-      this.disposeMesh(entry);
+    for (const [key, entry] of this.meshes) {
+      this.disposeMesh(key, entry);
     }
     this.skyParts.forEach(p => p.material.dispose());
     this.skyGroup.children.forEach(o => (o as Mesh).geometry?.dispose());
