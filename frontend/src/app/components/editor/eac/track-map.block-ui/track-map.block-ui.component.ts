@@ -92,6 +92,7 @@ import {
   AssetRef,
 } from '../../common/spatial-edit/spatial-edit.types';
 import { SelectionOrbit } from '../../common/spatial-edit/selection-orbit';
+import { groundPivot, TrackCameraMode, TrackCameraModes } from './track-camera';
 import { iconPoints, setPointPositions } from '../../common/spatial-edit/spatial-icons';
 import { MeshVertexLookup, MeshVertexRef, moveMeshVertices } from '../../common/spatial-edit/mesh-vertex-lookup';
 import { MinimapRoad, MinimapComponent } from '../../common/minimap/minimap.component';
@@ -129,8 +130,9 @@ const VERTEX_MATCH_DISTANCE = 0.005;
 // keys of the edit modes, in the order of the kinds (View: Tab)
 const MODE_KEYS = ['1', '2', '3', '4', '5'];
 
-// a left press in the view mode moving this far (px) turns the camera, a shorter one is a click picking the area
-const LOOK_DRAG_THRESHOLD = 4;
+// a left press of the orbit camera's view mode moving this far (px) turns the camera, a shorter one is a click picking
+// the area
+const ORBIT_DRAG_THRESHOLD = 4;
 
 // a route point added by a double-click goes to the nearest road within this distance (m)
 const ROUTE_SNAP_DISTANCE = 12;
@@ -350,6 +352,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   controller!: FreeCameraController;
   // the camera while spatial edit handles are selected: it turns around them
   selectionOrbit: SelectionOrbit | null = null;
+  // the free camera (the view mode's) or the orbit camera (every edit mode's)
+  readonly cameraModes = new TrackCameraModes();
   chunkPositions: Point3[] | null = null;
   splinePoints: TrackSplinePoint[] = [];
   // the layout applied last (the adapter's area functions get it)
@@ -425,7 +429,6 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // by handle id
   private readonly spatialPreview = new Map<string, SpatialPreview>();
   private pointerOver = false;
-  private pointerOverViewport = false;
 
   private readonly destroyed$: Subject<void> = new Subject<void>();
   // of the tab the editor is in: hidden while another tab shows
@@ -554,6 +557,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.world.addEntity(this.controller);
     this.setupSpatialEdit();
     this.setupInput();
+    this.applyCameraMode();
     const updateSize = () => {
       const width = this.previewCanvasContainer.nativeElement.clientWidth;
       const height = this.previewCanvasContainer.nativeElement.clientHeight;
@@ -1171,7 +1175,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       return;
     }
     const point = toViewer(splinePoint.position);
-    // flying somewhere else: the free camera
+    // flying somewhere else: nothing stays selected
     this.spatialEdit?.select([]);
     this.renderer.position = Pnt3.add(
       point,
@@ -1794,8 +1798,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.editKind$.next(kind);
     this.handlesByChunk.clear();
     this.spatialEdit?.setKind(kind);
-    this.exitLook();
-    this.updateCameraKeys();
+    this.cameraModes.setEditing(!!kind);
+    this.applyCameraMode();
     this.updateIconLayers();
     this.scheduleHandleSync();
     this.cdr.markForCheck();
@@ -1812,20 +1816,45 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     return kind && this.selection.length ? `${this.selection.length} ${handleNoun(kind, this.selection.length)}` : '';
   }
 
+  get cameraMode(): TrackCameraMode {
+    return this.cameraModes.mode;
+  }
+
   get statusHints(): string[] {
-    const fly = 'Right drag: look around, with WASD: fly';
     if (!this.editKind$.value) {
-      const view = ['Click: pick the area', 'Drag: look around', 'WASD: fly', `[ ]: ${this.areaNoun.toLowerCase()}`];
+      const area = `[ ]: ${this.areaNoun.toLowerCase()}`;
+      const view =
+        this.cameraMode === 'free'
+          ? [
+              'Click: look around (Esc: stop)',
+              'WASD: fly',
+              'E / Q: up / down',
+              'Shift: faster',
+              area,
+              'C: orbit camera',
+            ]
+          : ['Click: pick the area', 'Drag: orbit (Shift: pan)', 'Wheel: zoom', area, 'C: free camera'];
       return this.spatialKinds.length ? [...view, 'Tab: edit'] : view;
     }
     const route = this.editKind$.value?.route ? ['Double-click: add a point'] : [];
+    const free = 'C: free camera';
     if (!this.selection.length) {
-      return [`Click: select a ${this.selectNoun}`, ...route, 'Drag: box (Shift adds, Ctrl removes)', 'A: all', fly];
+      const select = [`Click: select a ${this.selectNoun}`, ...route, 'Drag: box (Shift adds, Ctrl removes)', 'A: all'];
+      return [...select, 'Right drag: orbit', free];
     }
     if (route.length) {
-      return ['G: move', ...route, 'Delete: remove', 'F: frame', 'Esc: deselect', 'Right drag: orbit'];
+      return ['G: move', ...route, 'Delete: remove', 'F: frame', 'Esc: deselect', 'Right drag: orbit', free];
     }
-    return ['G: move', 'R: rotate', 'M: to centre', 'F: frame', 'Esc: deselect', 'Right drag: orbit', 'Wheel: zoom'];
+    return [
+      'G: move',
+      'R: rotate',
+      'M: to centre',
+      'F: frame',
+      'Esc: deselect',
+      'Right drag: orbit',
+      'Wheel: zoom',
+      free,
+    ];
   }
 
   private scheduleHandleSync() {
@@ -1885,8 +1914,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       canvas,
       this.spatialEditHost(),
     );
-    // While handles are selected the camera turns around them (right drag, the wheel for the distance), else it is the
-    // free camera. The gizmo and the selection box are dragged with the left button: the orbit then holds still
+    // The orbit camera turns around the selected handles (right drag, the wheel for the distance), with nothing
+    // selected around the ground in the middle of the view (`groundPivot`). The gizmo and the selection box are dragged
+    // with the left button: the orbit then holds still
     const spatialEdit = this.spatialEdit;
     // the handles of the level of detail shown
     this.lod$
@@ -1900,7 +1930,6 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       this.selection = selection;
       // also after a move: the orbit turns around where the selection is now
       this.selectionOrbit!.pivot = selection.length ? spatialEdit.pivotPosition : null;
-      this.applyCameraMode();
       // the area follows a selected handle
       const kind = this.editKind$.value;
       const area =
@@ -1915,16 +1944,21 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.cdr.markForCheck();
   }
 
-  // Mouse and keyboard. The left button selects (the area in the view mode, handles in an edit mode). In the view mode
-  // a left drag turns the free camera and WASD flies it while the pointer is over the viewport; in every mode the right
-  // button held locks the pointer: the mouse turns the camera, WASD flies it. With handles selected the right drag turns
-  // around them. The editor's keys act while the pointer is over the editor and no input has the focus
+  // Mouse and keyboard. The free camera (the view mode only): a click locks the pointer (gg-web-engine's
+  // `FreeCameraController`), the mouse looks around and WASD flies until Esc releases it; the area is picked on the
+  // minimap. The orbit camera: the left button selects (the area in the view mode, where a left drag orbits too, handles
+  // in an edit mode), the right or middle button drag and the wheel orbit (`SelectionOrbit`). The editor's keys act
+  // while the pointer is over the editor and no input has the focus; C switches the camera, also while flying
   private setupInput() {
     const canvas = this.previewCanvas.nativeElement;
     const container = this.previewCanvasContainer.nativeElement;
     const host = this.elementRef.nativeElement as HTMLElement;
-    // the free camera locks the pointer on a click of its own: never, the buttons decide
-    container.addEventListener('click', e => e.target === canvas && e.stopPropagation(), true);
+    // only the free camera locks the pointer on a click
+    container.addEventListener(
+      'click',
+      e => e.target === canvas && this.cameraMode !== 'free' && e.stopPropagation(),
+      true,
+    );
     // a route's point added where the ground is double-clicked
     container.addEventListener('dblclick', e => {
       if (e.target === canvas && this.editKind$.value?.route && e.button === 0) {
@@ -1934,44 +1968,34 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     container.addEventListener('contextmenu', e => e.target === canvas && e.preventDefault());
     host.addEventListener('pointerenter', () => (this.pointerOver = true));
     host.addEventListener('pointerleave', () => (this.pointerOver = false));
-    container.addEventListener('pointerenter', () => {
-      this.pointerOverViewport = true;
-      this.updateCameraKeys();
-    });
-    container.addEventListener('pointerleave', () => {
-      this.pointerOverViewport = false;
-      this.updateCameraKeys();
-    });
-    let pressAt: { x: number; y: number } | null = null;
-    // A left drag of the view mode turns the camera by the drag itself (the canvas captures the pointer while a button
-    // is held), without locking the pointer: WebKit (the macOS GUI) locks it in a click only, never in a drag.
-    // TODO remove this and `updateCameraKeys` once gg-web-engine's FreeCameraController looks while a button is held and
-    //  takes the keys while the pointer is over the canvas (its todo.md: `look: 'drag'`, `lockOnHold`,
-    //  `keyboardWhileHovered`)
-    let lookDrag = false;
-    const setLookDrag = (on: boolean) => {
-      lookDrag = on;
-      this.controller.options.ignoreMouseUnlessPointerLocked = !on;
-      canvas.style.cursor = on ? 'grabbing' : '';
+    // with nothing selected each orbit gesture turns around the ground in the middle of the view (before the orbit's
+    // own listeners on the canvas)
+    const groundOrbit = (e: Event) => {
+      if (e.target === canvas && this.cameraMode === 'orbit' && this.selectionOrbit && !this.selection.length) {
+        this.selectionOrbit.pivot = groundPivot(this.renderer!.position, this.renderer!.rotation);
+      }
     };
+    container.addEventListener('pointerdown', groundOrbit, true);
+    container.addEventListener('wheel', groundOrbit, true);
+    let pressAt: { x: number; y: number } | null = null;
     container.addEventListener(
       'pointerdown',
       e => {
-        if (e.target !== canvas || document.pointerLockElement) {
-          return;
-        }
-        if (e.button === 2 && !this.selectionOrbit?.enabled) {
-          canvas.requestPointerLock();
-        } else if (e.button === 0 && !e.altKey && !this.editKind$.value) {
+        if (
+          e.target === canvas &&
+          e.button === 0 &&
+          !e.altKey &&
+          !this.editKind$.value &&
+          this.cameraMode === 'orbit'
+        ) {
           pressAt = { x: e.clientX, y: e.clientY };
         }
       },
       true,
     );
     const onPointerMove = (e: PointerEvent) => {
-      if (pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > LOOK_DRAG_THRESHOLD) {
+      if (pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > ORBIT_DRAG_THRESHOLD) {
         pressAt = null;
-        setLookDrag(true);
       }
     };
     const onPointerUp = (e: PointerEvent) => {
@@ -1980,26 +2004,15 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       }
       if (e.button === 0) {
         pressAt = null;
-        if (lookDrag) {
-          setLookDrag(false);
-        }
-      }
-      if ((e.button === 0 || e.button === 2) && document.pointerLockElement === canvas) {
-        document.exitPointerLock();
       }
     };
-    const onBlur = () => {
-      pressAt = null;
-      if (lookDrag) {
-        setLookDrag(false);
-      }
-    };
+    const onBlur = () => (pressAt = null);
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (
         !this.pointerOver ||
         this.view !== '3d' ||
-        document.pointerLockElement ||
+        (document.pointerLockElement && e.code !== 'KeyC') ||
         e.ctrlKey ||
         e.metaKey ||
         ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName) ||
@@ -2022,15 +2035,6 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('keydown', onKeyDown);
     });
-  }
-
-  // WASD flies the camera in the view mode while the pointer is over the viewport (the keyboard input skips the keys
-  // typed into an input); in an edit mode only while the pointer is locked: A, G, R... are the editor's keys there.
-  // TODO gg-web-engine's `keyboardWhileHovered` once it has it (see `setupInput`)
-  private updateCameraKeys() {
-    if (this.controller) {
-      this.controller.options.ignoreKeyboardUnlessPointerLocked = !this.pointerOverViewport || !!this.editKind$.value;
-    }
   }
 
   // Handles a key, false when it is not one of the editor's. Letters by their place on the keyboard (`code`): the same
@@ -2056,6 +2060,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       this.placeRendererAtHome();
     } else if (key === 'n') {
       this.shell?.toggleSidebar();
+    } else if (key === 'c') {
+      this.setCameraMode(this.cameraMode === 'free' ? 'orbit' : 'free');
     } else if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
       const delta = e.code === 'BracketLeft' ? -1 : 1;
       if (e.shiftKey) {
@@ -2088,6 +2094,16 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
     this.cdr.markForCheck();
     return true;
+  }
+
+  // The free camera (leaving an edit mode: it selects nothing) or the orbit camera; the camera stays where it is
+  setCameraMode(mode: TrackCameraMode) {
+    if (mode === 'free' && this.editKind$.value) {
+      this.setEditKind(null);
+    }
+    this.cameraModes.setMode(mode);
+    this.applyCameraMode();
+    this.cdr.markForCheck();
   }
 
   // the free camera stops turning (the pointer unlocked)
@@ -2180,10 +2196,15 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
   }
 
-  // One camera controller at a time: the orbit around the selection while there is one, else the free camera
+  // One camera controller at a time, the camera mode's: the orbit (a left drag turns it in the view mode, where the left
+  // button selects nothing) or the free camera
   private applyCameraMode() {
-    const orbiting = !!this.spatialEdit?.selection$.value.length;
-    if (!this.selectionOrbit || !this.controller || this.selectionOrbit.enabled === orbiting) {
+    if (!this.selectionOrbit || !this.controller) {
+      return;
+    }
+    const orbiting = this.cameraMode === 'orbit';
+    this.selectionOrbit.orbitWithLeftButton = !this.editKind$.value;
+    if (this.selectionOrbit.enabled === orbiting) {
       return;
     }
     if (orbiting) {

@@ -121,8 +121,14 @@ Every car:
 
 Every track: the 3D editor layout, "Map" (minimap: click / drag picks a road point), "Scene" (LOD, race objects,
 overlays, "Race time": every animation drawn at it as the game from the race start, pause / play, back to 0 s),
-"Selection" with the area's sections. The camera flies with WASD. The overlays and the area's lines are 2.5 px wide at
-any screen size.
+"Selection" with the area's sections. The overlays and the area's lines are 2.5 px wide at any screen size. Two
+cameras, switched by the buttons in the view header or C, the view staying where it is:
+- Free (the start): a click on the view locks the pointer, the mouse looks around, WASD flies (E / Q up / down, Shift
+  faster), Esc releases it. It selects nothing: switched to in an edit mode, it goes back to View; the area is picked
+  on the minimap. C while flying switches to orbit.
+- Orbit: picking an edit mode switches to it, and it stays back in View. Right drag (in View a left drag too) turns
+  around the selection, with nothing selected around the point where the middle of the view meets the ground plane
+  Z = 0 (looking level or up: 100 m ahead); the wheel zooms, Shift + drag pans; in View a click picks the area.
 
 - [ ] `tnfs track`: `AL1.TRI`. The area (a road point: chunk outline, terrain row, verge and barrier posts), edit modes
   Props / Terrain / Road, "Props of chunk n", "Edit texture" / "Edit model" into the FAM. The terrain chunk's texture

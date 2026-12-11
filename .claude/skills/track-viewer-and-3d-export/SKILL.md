@@ -297,16 +297,18 @@ viewer adapter for a new format), the game skills for what each export writes.
   `NFSU_ROUTE_TEXTS` by default, `NFS6_PS2_ROUTE_TEXTS` / `NFS6_ROUTE_TEXTS` "track"). The race's overlays (route spline, both directions'
   grids and lines, points off the ground, the ground's edges) are `raceRouteOverlays` of `blackbox-world.ts`, of a
   route file of NFSU's "world_route.json" form. G / R / F / A / Esc (Alt+A) = move / rotate / frame / all /
-  deselect; F without a selection flies to the area, N toggles the sidebar, Home goes to the start. Camera:
-  while something is selected, `SelectionOrbit` as in Blender (right drag, middle drag, Alt + left drag or a two
-  finger touchpad swipe turns around the selection from where the camera is; the mouse wheel or a pinch for the
-  distance; `isTouchpadScroll` tells a swipe from a wheel notch; held still while the gizmo or the box takes the
-  pointer), else the free camera: the right button held locks the pointer, the mouse looks around and WASD flies; in
-  the view mode a left drag also looks around, without a lock (the free camera takes the mouse while the drag lasts,
-  `ignoreMouseUnlessPointerLocked`: WebKit, the macOS GUI, locks the pointer in a click only), and WASD flies while the
-  pointer is over the viewport (`ignoreKeyboardUnlessPointerLocked`; in an edit mode A, G, R... are the editor's keys);
-  a left click without a drag picks the area; the free camera never locks the pointer on a click of its own; the
-  field of view is fixed. Adapters with `chunkExport` (every one; NFS HP2 PS2 tracks' race
+  deselect; F without a selection flies to the area, N toggles the sidebar, Home goes to the start. Camera: two
+  modes (`TrackCameraModes`, `track-camera.ts`), switched by the view header's buttons or C (also while flying), the
+  camera staying where it is. The free camera (gg-web-engine's `FreeCameraController` with pointer lock, as designed:
+  a click on the view locks the pointer, the mouse looks around, WASD flies, E / Q up / down, Shift faster, Esc
+  releases it; keys only while locked) is the view mode's and selects nothing: switched to in an edit mode it leaves
+  it; the area is picked on the minimap. The orbit camera (`SelectionOrbit` as in Blender: right drag, middle drag,
+  Alt + left drag or a two finger touchpad swipe turns from where the camera is, with Shift pans; the mouse wheel or a
+  pinch for the distance; `isTouchpadScroll` tells a swipe from a wheel notch; held still while the gizmo or the box
+  takes the pointer) is every edit mode's (picking one switches to it) and stays when the view mode comes back; it
+  turns around the selection, with nothing selected around the point where the view's centre meets the plane Z = 0,
+  looking level or up around the point 100 m ahead (`groundPivot`, taken at each drag or wheel step); in the view
+  mode a left drag turns it too and a left click picks the area. Starts free. The field of view is fixed. Adapters with `chunkExport` (every one; NFS HP2 PS2 tracks' race
   objects from the export's `race_objects.json`) get chunk files from `serialize_chunks`
   (`serializers/common/chunk_export.py`): only the chunks the viewer loads are written, and after a change only the
   loaded chunks whose data fingerprint changed are written and reloaded.
