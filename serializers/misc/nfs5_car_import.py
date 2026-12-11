@@ -51,6 +51,7 @@ from resources.eac.geometries.nfs5 import (
     crp_inverse_transform_point,
     crp_primitive_triangles,
     crp_stream_indices,
+    crp_transform_point,
     crp_triangle_plane,
 )
 from serializers.common.three_d.obj_reader import ObjObject, read_obj
@@ -1049,13 +1050,23 @@ class _LevelBuilder:
         """The level's parts in the article's copy replaced by the new ones"""
         owner, lod = self.owner, self.lod
         old = self.old
-        old_base = np.array([_xyz(v['position']) for v in old.level('VertexPart', lod)['data']], dtype=float)
+        # the level as it was in the space of the new `rt` (`matrix`), the `rt` read when the import changes it
+        read_matrix = _Parts(owner.data['articles'][self.i], owner.choice).matrix(lod)
+        if read_matrix is None or matrix is None or read_matrix == matrix:
+            to_new = _xyz
+        else:
+
+            def to_new(point) -> List[float]:
+                return crp_inverse_transform_point(matrix, crp_transform_point(read_matrix, _xyz(point)))
+
+        old_base = np.array([to_new(v['position']) for v in old.level('VertexPart', lod)['data']], dtype=float)
         old_frames = {
-            frame: [_xyz(v['position']) for v in old.level('VertexPart', lod, frame)['data']]
+            frame: [to_new(v['position']) for v in old.level('VertexPart', lod, frame)['data']]
             for frame in old.frames(lod)
             if frame != 0
         }
         old_damaged = old.level('VertexPart', lod, 0, 8)
+        origin = to_new({'x': 0.0, 'y': 0.0, 'z': 0.0})
         old_zone_part = old.zones(lod)
         old_zones = vertex_zones(old_zone_part['data']) if old_zone_part is not None else {}
         zero_planes = old.planes_zero(lod)
@@ -1134,7 +1145,9 @@ class _LevelBuilder:
                 if own is not None:
                     offset = [own[k] - p[k] for k in range(3)]
                 elif nearest is not None:
-                    offset = _xyz(old_damaged['data'][nearest[v]]['position'])
+                    # an offset: turned as the vertices
+                    dent = to_new(old_damaged['data'][nearest[v]]['position'])
+                    offset = [dent[k] - origin[k] for k in range(3)]
                 else:
                     offset = [0.0, 0.0, 0.0]
                 values.append({'position': _point(offset), 'unk': 0.0})

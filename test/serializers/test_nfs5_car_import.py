@@ -18,7 +18,7 @@ from library.exceptions import SerializationException
 from library.loader import clear_file_cache
 from library.utils.id import path_to_name
 from resources.eac.archives import ShpiBlock
-from resources.eac.geometries.nfs5 import CrpGeometry, crp_stream_indices
+from resources.eac.geometries.nfs5 import CrpGeometry, crp_stream_indices, crp_transform_point
 from serializers import CrpGeometrySerializer
 from serializers.common.three_d.obj_reader import read_obj
 from serializers.geometries import OBJ_EXPORT_SETTINGS
@@ -291,6 +291,48 @@ class TestNfs5CarImport(unittest.TestCase):
         for lod in (2, 3):
             self.assertEqual(placed([old_parts.level('VertexPart', lod)]), placed([new_parts.level('VertexPart', lod)]))
             self.assertEqual(placed(old_parts.triangles(lod)), placed(new_parts.triangles(lod)))
+
+    def test_level_made_again_with_a_new_pivot_matches_its_vertices_where_they_were(self):
+        # Steer1 #74 LOD1: a face less and its pivot moved in one import; the meshes stay where they are
+        steer = 'Steer1_a74_LOD1_ai0'
+        items = objects(self.obj)
+        for name, lines in items:
+            if name and name.startswith(steer) and not name.endswith('_damaged'):
+                del lines[next(i for i, line in enumerate(lines) if line.startswith('f '))]
+        write_objects(self.obj, items)
+        self.edit_extra(
+            lambda car: next(a for a in car['articles'] if a['index'] == 74)['transforms']['1'].__setitem__(
+                12, next(a for a in car['articles'] if a['index'] == 74)['transforms']['1'][12] + 0.25
+            )
+        )
+        read = self.read_back(self.run_import())
+        self.assertIn('Steer1 #74 LOD1', self.serializer.deserialize_report)
+        choice = self.block.field_blocks_map['parts'].child
+        old, new = _Parts(self.data['articles'][74], choice), _Parts(read['articles'][74], choice)
+
+        def vertices(parts: _Parts) -> np.ndarray:
+            matrix = parts.matrix(1)
+            return np.array(
+                [
+                    crp_transform_point(matrix, list(v['position'].values()))
+                    for v in parts.level('VertexPart', 1)['data']
+                ]
+            )
+
+        def dents(parts: _Parts) -> list:
+            return [tuple(d['position'].values()) for d in parts.level('VertexPart', 1, 0, 8)['data']]
+
+        old_world, new_world = vertices(old), vertices(new)
+        self.assertNotEqual(old.matrix(1), new.matrix(1))
+        old_dents, new_dents = dents(old), dents(new)
+        old_zones, new_zones = vertex_zones(old.zones(1)['data']), vertex_zones(new.zones(1)['data'])
+        mismatched = []
+        for v, p in enumerate(new_world):
+            n = int(np.argmin(np.sum((old_world - p) ** 2, axis=1)))
+            self.assertLess(float(np.sum((old_world[n] - p) ** 2)), 1e-6)
+            if new_dents[v] != old_dents[n] or new_zones.get(v) != old_zones.get(n):
+                mismatched.append(v)
+        self.assertEqual(mismatched, [])
 
     def test_parts_made_again_have_the_level_in_their_info_byte(self):
         # material 43 is drawn on the body's level 3 only: level 1's new triangle part copies level 3's
