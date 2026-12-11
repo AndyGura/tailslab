@@ -485,9 +485,34 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - NFSMW levels of detail (Scenery_CullInstance 0x729120, View_GetPixelSize 0x729060): size as NFSU2's, slot 0 at
   world detail 2 / 3 unless the mesh has 40 triangles or more, d >= 25 m and size / max(density, 6) < 8.7, else slot
   2; none below 18 pixels; slots 0 and 2 take slot 1's mesh when they have none; SKYDOME and SKY_SPECULAR (0xBE43EDBB,
-  0x90F70174) get no model (0x7311f0); SKYDOME_XENON (world detail 3) is drawn, 15 km from the centre (the viewer's
-  far plane 50 km, the adapter's `cameraFar`). Every baked shadow mesh SHD_* has flag 0x40000: none is drawn at world
-  detail 3.
+  0x90F70174) get no model (0x7311f0); SKYDOME_XENON (flag 0x80000: world detail 3) is drawn, 15 km from the centre (the
+  viewer's far plane 50 km, the adapter's `cameraFar`). Every baked shadow mesh SHD_* has flag 0x40000: none is drawn
+  at world detail 3; flag 0x100 meshes are skipped from g_ShadowDetail 2 (the shadow maps, not drawn). "Scene" > "World
+  detail" 0..3 (3 the PC game's highest, at first) and "Shadow detail" 0..2 (0 at first) pick them
+  (`NFSMW_WORLD_RULES.detail`, `BlackBoxWorldDetail`).
+- NFSMW's sky (speed.exe 0x6d1cf0, 0x6db310, 0x6de210): with the sky effect's shader technique (IDI_SKYBOX_FX; the
+  effect object's +0x40, set on every PC with shaders) the sky code draws SKYDOME_XENON centred on the camera at scale
+  1 in the players' views (`NFSMW_SKY`), SKYDOME and the SKY_MIDDAY_A_* layers only without shaders (not drawn here);
+  the generic model draw (0x6da9b0) skips SKYDOME then, and draws the XENON instance where it stands. The effect
+  (`NfsuMeshController`'s sky, `nfsmwColorGlsl`): the light the sunny sky scatters into the view per vertex
+  (Effects_SetFogAndSun 0x6d6cf0: Br, Bm of the sunny timeofdaylighting set, Rayleigh and Henyey-Greenstein over a
+  fixed 21640.4 m, x FogInLightScatter 10) under the clouds of the dome's texture at two scrolls and
+  SKY_TEXTURE_MISC_1..3 (SkyShader_Start 0x6c60f0: SKY_NEXGEN_CAP_A on the second texture coordinates of the 44-byte
+  vertices, CLOUDS_B, CAP_B), CloudIntensity (1/3, 0.02, 0.01) of a cloud cover of 0, CloudScroll 0.02 a second of
+  the race time. Not compared with a game screenshot.
+- NFSMW's wind sway (Scenery_CullInstance 0x729120 / 0x73cad0, the players' views): a mesh whose header has flag 0x80
+  (31 in L2RA: trees, bushes, boats) turns by a = 1.5 sin(phase + w) degrees, phase = int(60 x) % 360 of the
+  instance's x, w the wind clock (45 degrees a second, back to 0 past 360): about the wind's direction in its own axes
+  (the world's x, no car) by -a, then about its z by a; in the vertex shader (`nfsmwSwayGlsl`, mesh JSON `flags`).
+- NFSMW's light flares of the drawn meshes' markers (0x729120, the players' views; 21 meshes of L2RA: median poles,
+  traffic lights, cat's eyes): flare type = marker type + 14 of the table 0x8f2868 (`NFSMW_MARKER_FLARE_LAYERS`, layout
+  `marker_flare_layers`, mesh JSON `markers`: the marker's translation less the header transform's), placed by the
+  object's matrix; marker types 3..5 weighted by the facing (their direction from the object's position to the flare's
+  in the ground plane), drawn as NFSU2's (`addMarkerFlares`, `drawFlares`). Not reproduced: the game keeps 50 flares a
+  frame (the first its cull reaches, the cars' and the sun's among them); the sun's lens flare (type 21, 0x503830).
+- NFSMW's scenery groups (location bundle 0x34109, named by hash, of the overrides 0x34108): SMOKEABLE (the
+  smackables: the game's smackable objects stand at their instances until hit, in free roam too: shown at first) and
+  SCENERY_GROUP_DOOR (0x64b460); the race groups (BARRIERS_<race>...) have no name here.
 - Export (`BlackBoxWorldSerializer`, `serializers/blackbox_world.py`; `Nfsu2WorldSerializer`, `NfsmwWorldSerializer`):
   "world_layout.json" (`game`; chunks: name, number, node, drivable, objects, visible chunks, boundary; `always`;
   `sky`: the game's sky dome, `WorldGame.sky` / `WorldSky`, `BlackBoxWorld.sky`: its mesh key, its instance's matrix

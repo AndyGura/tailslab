@@ -201,6 +201,74 @@ class TestNfsmwWorld(unittest.TestCase):
             again = serializer.serialize_chunks(self.data, out, self.location_id, self.block, [0])
             self.assertNotEqual(again['chunks'][0]['fingerprint'], result['chunks'][0]['fingerprint'])
 
+    def test_layout_should_offer_the_marker_flares_and_the_scenery_groups(self):
+        from serializers.geometries import bin_hash
+
+        serializer = get_serializer(self.block, self.data)
+        with tempfile.TemporaryDirectory() as out:
+            result = serializer.serialize_chunks(self.data, out, self.location_id, self.block, [0])
+            with open(next(f for f in result['files'] if f.endswith('world_layout.json'))) as f:
+                layout = json.load(f)
+        # marker type + 14 of speed.exe's table 0x8f2868: HEADLIGHTGLOW, types 3..5 weighted by the facing
+        layers = layout['marker_flare_layers']
+        self.assertEqual(sorted(layers, key=int), [str(t) for t in range(7)])
+        self.assertEqual(layers['4'][0]['texture'], f'{bin_hash("HEADLIGHTGLOW"):08x}')
+        self.assertEqual((layers['4'][0]['size'], layers['4'][0]['color']), ([30, 30], [110, 10, 0, 150]))
+        self.assertEqual([layers[str(t)][0]['facing'] for t in range(7)], [False] * 3 + [True] * 3 + [False])
+        self.assertEqual(
+            (layout['group_choices'], layout['group_default']), (['SMOKEABLE', 'SCENERY_GROUP_DOOR'], 'SMOKEABLE')
+        )
+        # the sample's section has no SKYDOME_XENON
+        self.assertIsNone(layout['sky'])
+
+    def test_scenery_groups_should_be_named_by_their_hashes(self):
+        from serializers.geometries import bin_hash
+        from serializers.misc.blackbox_world import BlackBoxWorld
+
+        world = self.world()
+        top = next(iter(world.number_of_scenery))
+        number = world.number_of_scenery[top]
+        location = {
+            **self.data,
+            'chunks': [
+                *self.data['chunks'],
+                {
+                    'data': {
+                        'chunk_id': 0x34109,
+                        'groups': [
+                            {'name_hash': bin_hash('SMOKEABLE'), 'overrides': [1, 0]},
+                            {'name_hash': 0x12345678, 'overrides': [0]},
+                        ],
+                    }
+                },
+                {
+                    'data': {
+                        'chunk_id': 0x34108,
+                        'overrides': [
+                            {'section_number': number, 'instance_index': 2, 'flags': 0x8000},
+                            {'section_number': number, 'instance_index': 3, 'flags': 0x8000},
+                        ],
+                    }
+                },
+            ],
+        }
+        # the groups of no known name are left out
+        self.assertEqual(
+            BlackBoxWorld(location, self.stream_path, NFSMW_WORLD).scenery_groups(),
+            {'SMOKEABLE': [f'{top}/3', f'{top}/2']},
+        )
+
+    def test_mesh_markers_should_be_in_the_vertices_frame(self):
+        from serializers.geometries import _nfsmw_mesh_markers
+
+        transform = [0.0] * 16
+        transform[12:15] = [10.0, 20.0, 1.0]
+        matrix = [0.0] * 16
+        matrix[12:15] = [12.0, 21.0, 4.5]
+        markers = _nfsmw_mesh_markers({'transform': transform}, {'markers': [{'type': 4, 'matrix': matrix}]})
+        self.assertEqual(markers, [(4, (2.0, 1.0, 3.5))])
+        self.assertEqual(_nfsmw_mesh_markers({'transform': transform}, None), [])
+
     def test_moved_object_should_keep_its_matrix_and_shift_its_box(self):
         handle = self.handles('object')[2]
         (_, _, instance, _) = list(self.world().chunk_objects(0))[2]

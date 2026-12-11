@@ -198,7 +198,11 @@ data along. "Game data" lists what stays where it was, for the objects and secti
     emitters move and turn; a turned section keeps its ground where it was, and "Game data" says so.
   - Move an object: "Game data" lists the section's lights, flares and sound triggers and the ground polygons inside
     its old box, which stay.
-- [ ] `nfsmw world`: `L2RA.BUN`. The sun, normal and specular maps, levels of detail ("As the game" or a slot). An
+- [ ] `nfsmw world`: `L2RA.BUN`. The sun, normal and specular maps, levels of detail ("As the game" or a slot).
+  Scene: "Sky" (the game's SKYDOME_XENON with its sky effect: scattered light under drifting clouds; at world detail 3
+  its instance covers the viewer's sky too), "World detail" 0..3, "Shadow detail" 0..2, "Scenery group" (SMOKEABLE
+  shown at first). Trees and bushes sway with the race time; traffic lights, median poles and cat's eyes have light
+  flares (seen from the side they face). An
   object whose slot names a mesh no file of the game holds (SKY_SPECULAR, 491 references) lists it as
   `<id> (in no file of the game)`, its "Edit model" disabled with the reason.
   - Move a drivable section (A41: collision, camera ground, smackables, sound triggers): its smackables move with it

@@ -450,7 +450,8 @@ class NfsmwMeshHeaderChunk(ChunkBlock):
             IntegerBlock(length=2),
             {
                 'description': 'Flags: 0x10 the mesh does not take the place of an earlier one of the same id (run time '
-                'bits 0x100 / 0x200); 0x40 (car meshes, some world ones) and 0x80 no reader found'
+                "bits 0x100 / 0x200); 0x80 swayed by the wind in the players' views (Scenery_CullInstance 0x729120: "
+                'trees, bushes, boats); 0x40 (car meshes, some world ones) no reader found'
             },
         )
         mesh_id = (IntegerBlock(length=4), {'description': 'Mesh id (hash of the name), listed in the mesh ids chunk'})
@@ -694,7 +695,13 @@ class NfsmwVertex44(DeclarativeCompoundBlock):
         color = (IntegerBlock(length=4), {'description': _VERTEX_COLOR_DESCRIPTION})
         u = (DecimalBlock(length=4), {'description': 'U texture coordinate'})
         v = (DecimalBlock(length=4), {'description': 'V texture coordinate'})
-        uv2 = (ArrayBlock(child=DecimalBlock(length=4), length=2), {'is_unknown': True})
+        uv2 = (
+            ArrayBlock(child=DecimalBlock(length=4), length=2),
+            {
+                'description': "Second texture coordinates (U, V): those of the sky effect's SKY_TEXTURE_MISC_1 and _3 "
+                '(IDI_SKYBOX_FX: SKY_NEXGEN_CAP_A / _CAP_B on SKYDOME_XENON)'
+            },
+        )
 
 
 class NfsmwVertex60(DeclarativeCompoundBlock):

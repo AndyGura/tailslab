@@ -35,7 +35,25 @@ from serializers.misc.blackbox_world import (
 RACE_LOADED_SECTIONS_CHUNK = 0x00034154
 
 # the format of the files; bump when it changes
-BLACKBOX_WORLD_FORMAT_VERSION = 6
+BLACKBOX_WORLD_FORMAT_VERSION = 7
+
+
+def _clear_older_format(folder: str):
+    """Makes `folder` and drops the files written there in another format (`BLACKBOX_WORLD_FORMAT_VERSION`, kept in
+    its ".format_version"): the meshes are written once, as the map first draws them"""
+    import shutil
+
+    marker = path_join(folder, '.format_version')
+    try:
+        with open(marker) as f:
+            if f.read().strip() == str(BLACKBOX_WORLD_FORMAT_VERSION):
+                return
+    except OSError:
+        pass
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder, exist_ok=True)
+    with open(marker, 'w') as f:
+        f.write(str(BLACKBOX_WORLD_FORMAT_VERSION))
 
 
 def _game_dir(id: str) -> str:
@@ -448,17 +466,21 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             'chunks': chunks,
             'always': self.always_chunks(world, id),
             'sky': self._sky_json(world),
-            # NFSU2's scenery groups: the instances each shows (`BlackBoxWorld.scenery_groups`)
+            # the scenery groups: the instances each shows (`BlackBoxWorld.scenery_groups`), the names offered (the
+            # groups starting with one of them) and the one shown first
             'groups': world.scenery_groups(),
+            'group_choices': list(world.game.group_choices),
+            'group_default': world.game.group_default,
             # NFSU2's light flares: the layers of each type, their textures' exported names
-            'flare_layers': self._flare_layers_json(world),
+            'flare_layers': self._flare_layers_json(world.game.flare_layers),
+            # NFSMW's light flares of the drawn meshes' markers: the layers of each marker type
+            'marker_flare_layers': self._flare_layers_json(world.game.marker_flare_layers),
         }
 
     @staticmethod
-    def _flare_layers_json(world: BlackBoxWorld) -> Optional[dict]:
+    def _flare_layers_json(layers: Optional[Dict[int, List[dict]]]) -> Optional[dict]:
         from serializers.geometries import bin_hash
 
-        layers = world.game.flare_layers
         if not layers:
             return None
         return {
@@ -486,13 +508,19 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             'replaced': [name(x) for x in sky.replaced],
             'times': {time: [name(x) for x in names] for time, names in sky.times},
             'default': sky.default,
+            'shader_textures': [name(x) for x in sky.shader_textures],
         }
 
     def _write_flare_textures(self, world: BlackBoxWorld, path: str, id: str) -> List[str]:
         """The textures of the light flares' layers (NFSU2's HEADLIGHTGLOW of GLOBALB), written once"""
         from serializers.geometries import bin_hash
 
-        hashes = {bin_hash(layer['texture']) for layers in (world.game.flare_layers or {}).values() for layer in layers}
+        hashes = {
+            bin_hash(layer['texture'])
+            for table in (world.game.flare_layers, world.game.marker_flare_layers)
+            for layers in (table or {}).values()
+            for layer in layers
+        }
         todo = {h for h in hashes if not os.path.isfile(path_join(path, 'textures', f'{h:08x}.png'))}
         textures = self._textures(world, path, [], id, todo) if todo else {}
         files = []
@@ -508,10 +536,13 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         it: the sky code draws them in place of the dome's own)"""
         from serializers.geometries import bin_hash
 
-        sky, found = world.game.sky, world.sky() if world.game.sky and world.game.sky.times else None
+        sky = world.game.sky
+        found = world.sky() if sky and (sky.times or sky.shader_textures) else None
         if not found or found[0].key not in keys:
             return set()
-        return {bin_hash(name) for _, names in sky.times for name in names}
+        return {bin_hash(name) for _, names in sky.times for name in names} | {
+            bin_hash(name) for name in sky.shader_textures
+        }
 
     def _section_json(self, world: BlackBoxWorld, k: int) -> dict:
         chunk = world.chunks[k]
@@ -577,7 +608,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         from serializers.geometries import nfsu_geometry_meshes
 
         folder = path_join(path, 'meshes')
-        os.makedirs(folder, exist_ok=True)
+        _clear_older_format(folder)
         files, todo = [], []
         for key in dict.fromkeys(keys):
             entry = world.index.mesh(key) if key.count('_') == 1 else None
@@ -654,6 +685,11 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         uvs = np.asarray(mesh.uvs, dtype='<f4').reshape(-1, 2).copy()
         uvs[:, 1] = 1 - uvs[:, 1]
         add('uv', uvs, 2)
+        if getattr(mesh, 'uvs1', None) and len(mesh.uvs1) == count:
+            # NFSMW's sky vertices: the coordinates of the sky effect's SKY_TEXTURE_MISC_1 / _3, V as the first's
+            uvs1 = np.asarray(mesh.uvs1, dtype='<f4').reshape(-1, 2).copy()
+            uvs1[:, 1] = 1 - uvs1[:, 1]
+            add('uv1', uvs1, 2)
         if mesh.colors is not None and len(mesh.colors) == count:
             # 4 bytes a vertex: the arrays after it stay 4-byte aligned
             add('color', rgba_channels(mesh.colors), 4)
@@ -699,6 +735,14 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
                 'vertices': len(mesh.vertices) if mesh else 0,
                 'buffers': buffers,
                 'parts': parts,
+                # NFSMW: the header's flags (0x80 the wind sway of trees), the markers' type and position (the scenery's
+                # light flares)
+                **({'flags': mesh.header_flags} if mesh and getattr(mesh, 'header_flags', 0) else {}),
+                **(
+                    {'markers': [[t, *(round(v, 4) for v in p)] for t, p in mesh.markers]}
+                    if mesh and getattr(mesh, 'markers', None)
+                    else {}
+                ),
             },
         )
         return [bin_path, json_path]

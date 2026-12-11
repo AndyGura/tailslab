@@ -5047,6 +5047,12 @@ class NfsuMesh:
         self.part_light_materials: List[Optional[int]] = []
         # added to the names of the exported objects ("<mesh name>__<texture name><suffix>")
         self.object_suffix = ''
+        # NFSMW: the mesh header's flags (`NfsmwMeshHeaderChunk.flags`: 0x80 the trees' wind sway), the second texture
+        # coordinates of the 44-byte sky vertices (None without), the markers (`NfsuMeshMarker`) as (type, position less
+        # the header's transform translation: in the vertices' frame, as the scenery's light flares place them)
+        self.header_flags = 0
+        self.uvs1: Optional[List[Tuple[float, float]]] = None
+        self.markers: List[Tuple[int, Tuple[float, float, float]]] = []
 
 
 def nfsu_vertex_colors(vertices: list):
@@ -5083,6 +5089,7 @@ def nfsu_geometry_meshes(geometry_data: dict) -> List[NfsuMesh]:
                 header, texture_ids, container, faces_chunk, materials_chunk['materials'], light_materials
             )
             if mesh is not None:
+                mesh.markers = _nfsmw_mesh_markers(header, find_chunk(sub_chunks, 0x00_13_40_1A))
                 meshes.append(mesh)
             continue
         if vertices_chunk is None or faces_chunk is None or not isinstance(vertices_chunk['vertices']['data'], list):
@@ -6188,12 +6195,15 @@ def _nfsmw_mesh(
         return None
     mesh = NfsuMesh(header['mesh_id'], header['mesh_name'])
     mesh.game = 'nfsmw'
+    mesh.header_flags = header.get('flags', 0)
     mesh.texture_ids = texture_ids
     buffer_offsets = []
     for vertices in buffers:
         buffer_offsets.append(len(mesh.vertices))
         mesh.vertices.extend((v['position']['x'], v['position']['y'], v['position']['z']) for v in vertices)
         mesh.uvs.extend((v['u'], v['v']) for v in vertices)
+    if buffers and all(not vertices or ('uv2' in vertices[0] and 'tangent' not in vertices[0]) for vertices in buffers):
+        mesh.uvs1 = [(v['uv2'][0], v['uv2'][1]) for vertices in buffers for v in vertices]
     mesh.colors = nfsu_vertex_colors([v for vertices in buffers for v in vertices])
     if all(not vertices or 'normal' in vertices[0] for vertices in buffers):
         mesh.normals = [(v['normal']['x'], v['normal']['y'], v['normal']['z']) for vs in buffers for v in vs]
@@ -6216,6 +6226,20 @@ def _nfsmw_mesh(
         mesh.part_light_materials.append(light_materials[light_index] if light_index < len(light_materials) else None)
         start = end
     return mesh
+
+
+def _nfsmw_mesh_markers(header: dict, markers_chunk: Optional[dict]) -> List[Tuple[int, Tuple[float, float, float]]]:
+    """(type, position) of an NFSMW mesh's markers (chunk 0x0013401A): the marker's translation less the translation of
+    the header's transform, as speed.exe's scenery cull places a light flare of each (0x729120: marker +0x40 - solid
+    +0x70, then the instance's matrix)"""
+    if not markers_chunk:
+        return []
+    transform = header.get('transform') or [0.0] * 16
+    pivot = transform[12:15] if len(transform) >= 15 else [0.0, 0.0, 0.0]
+    return [
+        (m['type'], tuple(float(m['matrix'][12 + k]) - float(pivot[k]) for k in range(3)))
+        for m in markers_chunk.get('markers', [])
+    ]
 
 
 # the wheel labels the game looks up (TNFS PC, PSX, Saturn)

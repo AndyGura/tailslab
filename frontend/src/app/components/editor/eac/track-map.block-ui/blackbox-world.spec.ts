@@ -9,6 +9,7 @@ import {
   nfsu2ObjectSlot,
   nfsu2SlotMesh,
   nfsuObjectSlot,
+  NFSMW_WORLD_RULES,
 } from '../../../../../nfs-three-lib/blackbox-world-map-entity';
 import {
   blackBoxAreaShapes,
@@ -449,5 +450,35 @@ describe('Black Box world panels', () => {
     // out of the 2.13 range: clamped
     component.setMatrixValue(4, { value: '9' } as HTMLInputElement);
     expect(appended[1].newValue).toBe(4 - 1 / 8192);
+  });
+});
+
+describe('NFSMW detail settings', () => {
+  const rules = NFSMW_WORLD_RULES;
+  it('should draw the baked shadow meshes below shadow detail 2 only', () => {
+    expect(rules.shown(0x100, 'forward', { world: 3, shadow: 0 })).toBeTrue();
+    expect(rules.shown(0x100, 'forward', { world: 3, shadow: 2 })).toBeFalse();
+  });
+
+  it('should swap the alternates of world detail 3', () => {
+    expect(rules.shown(0x80000, 'forward', { world: 3, shadow: 0 })).toBeTrue();
+    expect(rules.shown(0x80000, 'forward', { world: 2, shadow: 0 })).toBeFalse();
+    expect(rules.shown(0x40000, 'forward', { world: 2, shadow: 0 })).toBeTrue();
+    expect(rules.shown(0x40000, 'forward', { world: 3, shadow: 0 })).toBeFalse();
+    expect(rules.detail?.world).toEqual([0, 1, 2, 3]);
+  });
+
+  it('should draw slot 2 everywhere below world detail 2', () => {
+    const o = {
+      flags: 0,
+      radius: 5,
+      center: new Vector3(0, 10, 0),
+      meshes: ['a', null, 'b'],
+      slot0: { triangles: 10, density: 1 },
+    };
+    const camera = new Vector3(0, 0, 0);
+    const forward = new Vector3(0, 1, 0);
+    expect(rules.slot(o, camera, forward, 800, 'forward', { world: 3, shadow: 0 })).toBe(0);
+    expect(rules.slot(o, camera, forward, 800, 'forward', { world: 1, shadow: 0 })).toBe(2);
   });
 });

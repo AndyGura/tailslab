@@ -82,6 +82,8 @@ export type NfsuModelInfo = {
   // exported object name ("<mesh>__<texture>") -> its shading
   objects: { [name: string]: NfsuObjectShading };
   texture_names?: { [hash: string]: string };
+  // NFSMW: the mesh header's flags (0x80: swayed by the wind in the players' views, `nfsmwSwayGlsl`)
+  flags?: number;
 };
 
 /**
@@ -116,6 +118,53 @@ export const NFSMW_SUNNY_LIGHTING = {
   sunDirection: [0.09, -0.46, 0.88] as [number, number, number],
 };
 
+/**
+ * The light scattering of NFSMW's sky (Effects_SetFogAndSun speed.exe 0x6d6cf0, the sunny set of timeofdaylighting:
+ * FogSkyColour (0.27, 0.46, 1.0) x (FogSkyColourScale 1 / 100 x 0.0099 + 0.0001), FogHazeColour (0.18, 0.24, 0.37) x
+ * (FogHazeColourScale 0.1 / 100 x 0.0099 + 0.0001), FogSunFalloff g = 0, FogInLightScatter 10): Br, Bm and the
+ * constants FOG_CONST_1 = Br x 3 / (16 pi), FOG_CONST_2 = Bm / (4 pi), FOG_CONST_3 = ((1 - g)^2, 1 + g^2, -2 g, 10)
+ */
+const NFSMW_SKY_BR: [number, number, number] = [0.27, 0.46, 1.0].map(c => c * ((1 / 100) * 0.0099 + 0.0001)) as any;
+const NFSMW_SKY_BM: [number, number, number] = [0.18, 0.24, 0.37].map(c => c * ((0.1 / 100) * 0.0099 + 0.0001)) as any;
+const NFSMW_SKY_FALLOFF = 0;
+const NFSMW_SKY_IN_LIGHT_SCATTER = 10;
+// SkyShader_Start (0x6c60f0): SKY_TEXTURE_MISC_1..3 = SKY_NEXGEN_CAP_A, SKY_NEXGEN_CLOUDS_B, SKY_NEXGEN_CAP_B (their
+// exported names: the name hashes); CloudIntensity (SKY_DIFFUSESCALE) = (clamp(c / 0.3), clamp(2 c^2, 0.8), clamp(c^2,
+// 0.8)) of the view's cloud cover c, 0.1 when it is 0 (sunny); CloudScroll += sun speed 1 x 0.5 x the frame time x 0.04
+export const NFSMW_SKY_TEXTURES = ['d8a80c6d', '4a31e2a4', 'd8a80c6e'];
+const NFSMW_CLOUD_INTENSITY: [number, number, number] = [1 / 3, 0.02, 0.01];
+const NFSMW_CLOUD_SCROLL_PER_SECOND = 0.02;
+// the wind of the trees' sway (0x73cad0): its clock in degrees (45 a second, back to 0 past 360: 0x545184), the sway's
+// amplitude in degrees
+const NFSMW_WIND_DEGREES_PER_SECOND = 45;
+const NFSMW_SWAY_DEGREES = 1.5;
+
+/**
+ * The wind sway of an NFSMW scenery object whose mesh header has flag 0x80 (Scenery_CullInstance speed.exe 0x729120,
+ * 0x73cad0, the players' views): its phase int(60 x x) % 360 of the instance's x, a = 1.5 sin(phase + the wind clock)
+ * degrees, its vertices turned by -a about the wind's direction in its own axes (the world's x, no car: the instance's
+ * rotation undone) then by a about its z (D3D's row vectors: Raxis(a) x Rz(a) after the instance's matrix)
+ */
+const nfsmwSwayGlsl = `
+  mat3 nfsmwAxisRotation( vec3 u, float a ) {
+    float c = cos( a );
+    float s = sin( a );
+    float t = 1.0 - c;
+    return mat3(
+      t * u.x * u.x + c, t * u.x * u.y + s * u.z, t * u.x * u.z - s * u.y,
+      t * u.x * u.y - s * u.z, t * u.y * u.y + c, t * u.y * u.z + s * u.x,
+      t * u.x * u.z + s * u.y, t * u.y * u.z - s * u.x, t * u.z * u.z + c
+    );
+  }
+  mat3 nfsmwSway( mat4 instance, float windClock ) {
+    float i = trunc( instance[3].x * 60.0 );
+    float phase = sign( i ) * mod( abs( i ), 360.0 );
+    float a = radians( ${NFSMW_SWAY_DEGREES.toFixed(1)} * sin( radians( phase + windClock ) ) );
+    vec3 u = transpose( mat3( instance ) ) * vec3( 1.0, 0.0, 0.0 );
+    u = length( u ) > 0.0 ? normalize( u ) : vec3( 1.0, 0.0, 0.0 );
+    return nfsmwAxisRotation( vec3( 0.0, 0.0, 1.0 ), a ) * nfsmwAxisRotation( u, -a );
+  }`;
+
 /** Uniforms shared by the shaded materials */
 class SceneUniforms {
   readonly cube = { value: null as Texture | null };
@@ -138,6 +187,12 @@ type EffectSetup = {
   specularMap: Texture | null;
   // drawn without blending: the alpha only tests (the canvas is composited with the alpha written)
   opaque: boolean;
+  // NFSMW: swayed by the wind (`nfsmwSwayGlsl`)
+  sway?: boolean;
+  // the world clock in seconds (NFSMW's sky clouds and the wind)
+  clock?: () => number;
+  // NFSMW's sky: SKY_TEXTURE_MISC_1..3
+  skyTextures?: (Texture | null)[];
 };
 
 /**
@@ -153,7 +208,13 @@ type EffectSetup = {
  *   x max(n.L, 0) x D + max(R.E, 0)^P x S x specular texel), R = L mirrored about n; alpha texel alpha x c alpha;
  * - worldreflect: as worldnormalmap with the specular texel doubled, plus the reflection x texel alpha x c alpha x
  *   specular texel red x the wetness; alpha 1;
- * - sky: the texel (the cloud layers, run-time textures, left out).
+ * - sky (IDI_SKYBOX_FX, SKYDOME_XENON): the light scattered into the view (`NFSMW_SKY_BR`, per vertex as its vertex
+ *   shader: (FOG_CONST_1 (1 + cos^2) + FOG_CONST_2 HG) / (Br + Bm) x (1 - 2^(-21640.4 (Br + Bm))) x FogInLightScatter,
+ *   cos the angle between the sun and the eye seen from the vertex), under the clouds: pass 0 a = 2 x CloudIntensity.x x
+ *   the alphas of the dome's texture at U - 0.4 x CloudScroll and U - (0.2 x CloudScroll + 0.3), colour (texel +
+ *   SKY_TEXTURE_MISC_1 on the second coordinates) / 2 x a + the scattered light x (1 - a); passes 1 and 2 blend
+ *   SKY_TEXTURE_MISC_2 (U - CloudScroll) by its alpha x CloudIntensity.y and SKY_TEXTURE_MISC_3 (second coordinates) by
+ *   its alpha x CloudIntensity.z.
  */
 const nfsmwColorGlsl = (effect: NfsuEffect) => {
   const lit = `vNfsmwLight`;
@@ -205,7 +266,22 @@ const nfsmwColorGlsl = (effect: NfsuEffect) => {
           vec3 rgb = 2.0 * ( texel.rgb * ${lit} + 2.0 * texel.a * vec3( vNfsmwSpecular ) ) + texel.a * reflected;
           nfsuOut = vec4( clamp( rgb, 0.0, 1.0 ), texel.a );`;
     case 'sky':
-      return 'nfsuOut = texel;';
+      return `
+          #ifdef USE_MAP
+          float cloudScroll = nfsmwClock * ${NFSMW_CLOUD_SCROLL_PER_SECOND.toFixed(3)};
+          vec4 t0 = nfsuMapTexel( vec2( vMapUv.x - 0.4 * cloudScroll, vMapUv.y ) );
+          vec4 t2 = nfsuMapTexel( vec2( vMapUv.x - ( 0.2 * cloudScroll + 0.3 ), vMapUv.y ) );
+          vec4 t1 = texture2D( nfsmwSkyMisc1, vNfsmwUv1 );
+          float a = clamp( t0.a * t2.a * 2.0 * ${NFSMW_CLOUD_INTENSITY[0].toFixed(6)}, 0.0, 1.0 );
+          vec3 rgb = ( t1.rgb + t0.rgb ) * 0.5 * a + ( 1.0 - a ) * ${lit};
+          vec4 m2 = texture2D( nfsmwSkyMisc2, vec2( vMapUv.x - cloudScroll, vMapUv.y ) );
+          rgb = mix( rgb, m2.rgb, m2.a * ${NFSMW_CLOUD_INTENSITY[1].toFixed(6)} );
+          vec4 m3 = texture2D( nfsmwSkyMisc3, vNfsmwUv1 );
+          rgb = mix( rgb, m3.rgb, m3.a * ${NFSMW_CLOUD_INTENSITY[2].toFixed(6)} );
+          nfsuOut = vec4( clamp( rgb, 0.0, 1.0 ), 1.0 );
+          #else
+          nfsuOut = vec4( ${lit}, 1.0 );
+          #endif`;
     default:
       return `nfsuOut = clamp( vec4( texel.rgb * ${lit} * 2.0, texel.a${effect === 'tree' ? '' : ' * c.a'} ), 0.0, 1.0 );`;
   }
@@ -247,6 +323,7 @@ function nfsuEffectInShader(
   const { alphaFactor, alphaReference } = nfsuGameRules(setup.game);
   const nfsmw = setup.game === 'nfsmw';
   const nfsuLit = !nfsmw && (effect === 'worldbone' || effect === 'car');
+  const nfsmwSky = nfsmw && effect === 'sky';
   const previous = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
@@ -259,7 +336,16 @@ function nfsuEffectInShader(
       nfsmwSunDirection: scene.sunDirection,
       nfsmwNormalMap: { value: setup.normalMap },
       nfsmwSpecularMap: { value: setup.specularMap },
+      nfsmwSkyMisc1: { value: setup.skyTextures?.[0] ?? null },
+      nfsmwSkyMisc2: { value: setup.skyTextures?.[1] ?? null },
+      nfsmwSkyMisc3: { value: setup.skyTextures?.[2] ?? null },
     });
+    const start = performance.now();
+    shader.uniforms['nfsmwClock'] = {
+      get value() {
+        return setup.clock ? setup.clock() : (performance.now() - start) / 1000;
+      },
+    };
     shader.uniforms['nfsuMapSrgb'] = {
       get value() {
         return (material as MeshBasicMaterial).map?.colorSpace === SRGBColorSpace ? 1 : 0;
@@ -278,7 +364,24 @@ function nfsuEffectInShader(
         varying vec3 vNfsmwNormal;
         varying vec3 vNfsmwLight;
         varying float vNfsmwSpecular;
+        uniform float nfsmwClock;
+        varying vec2 vNfsmwUv1;
+        mat3 nfsmwSwayRotation = mat3( 1.0 );
+        ${nfsmwSky ? '#ifndef USE_UV1\n        attribute vec2 uv1;\n        #endif' : ''}
+        ${setup.sway ? nfsmwSwayGlsl : ''}
         ${SCENE_SKY_MEAN_GLSL}`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        ${
+          setup.sway
+            ? `#ifdef USE_INSTANCING
+        nfsmwSwayRotation = nfsmwSway( instanceMatrix, mod( nfsmwClock * ${NFSMW_WIND_DEGREES_PER_SECOND.toFixed(1)}, 360.0 ) );
+        transformed = nfsmwSwayRotation * transformed;
+        #endif`
+            : ''
+        }`,
       )
       .replace(
         '#include <fog_vertex>',
@@ -315,11 +418,27 @@ function nfsuEffectInShader(
               : ''
           }
           vNfsuColor = floor( c * 255.0 + 0.5 ) / 255.0;
+          ${nfsmwSky ? 'vNfsmwUv1 = uv1;' : ''}
           ${
-            nfsmw
+            nfsmwSky
               ? `{
+            // NFSMW's sky: the light scattered into the view at the vertex
+            vec3 eye = normalize( cameraPosition - vNfsuWorld );
+            float cosT = dot( normalize( nfsmwSunDirection ), eye );
+            vec3 br = ${vec3Glsl(NFSMW_SKY_BR)};
+            vec3 bm = ${vec3Glsl(NFSMW_SKY_BM)};
+            float g = ${NFSMW_SKY_FALLOFF.toFixed(2)};
+            float hg = ( 1.0 - g ) * ( 1.0 - g ) * pow( max( 1.0 + g * g - 2.0 * g * cosT, 1e-6 ), -1.5 );
+            vec3 scattered = ( br * ${(3 / (16 * Math.PI)).toFixed(6)} * ( 1.0 + cosT * cosT ) + bm * ${(1 / (4 * Math.PI)).toFixed(6)} * hg )
+              / ( br + bm ) * ( 1.0 - exp2( -21640.4 * ( br + bm ) ) ) * ${NFSMW_SKY_IN_LIGHT_SCATTER.toFixed(1)};
+            vNfsmwLight = clamp( scattered, 0.0, 1.0 );
+            vNfsmwNormal = vec3( 0.0, 0.0, 1.0 );
+            vNfsmwSpecular = 0.0;
+          }`
+              : nfsmw
+                ? `{
             // NFSMW's lighting per vertex: the vertex colour x the ambient, the sun by the normal
-            vec3 n = mat3( nfsuModel ) * normal;
+            vec3 n = mat3( nfsuModel ) * ( nfsmwSwayRotation * normal );
             vNfsmwNormal = length( n ) > 0.0 ? normalize( n ) : vec3( 0.0, 0.0, 1.0 );
             vec3 L = nfsmwSunDirection;
             float nl = dot( vNfsmwNormal, L );
@@ -329,7 +448,7 @@ function nfsuEffectInShader(
             float re = clamp( dot( 2.0 * nl * vNfsmwNormal - L, E ), 0.0, 1.0 );
             vNfsmwSpecular = pow( re, 10.0 );
           }`
-              : ''
+                : ''
           }
         }`,
       );
@@ -345,6 +464,18 @@ function nfsuEffectInShader(
         uniform vec3 nfsmwSunDirection;
         uniform sampler2D nfsmwNormalMap;
         uniform sampler2D nfsmwSpecularMap;
+        uniform sampler2D nfsmwSkyMisc1;
+        uniform sampler2D nfsmwSkyMisc2;
+        uniform sampler2D nfsmwSkyMisc3;
+        uniform float nfsmwClock;
+        varying vec2 vNfsmwUv1;
+        #ifdef USE_MAP
+        // a texel of the map in display values (the GPU decodes an sRGB texture to linear)
+        vec4 nfsuMapTexel( vec2 uv ) {
+          vec4 texel = texture2D( map, uv );
+          return nfsuMapSrgb > 0.5 ? vec4( sRGBTransferOETF( texel ).rgb, texel.a ) : texel;
+        }
+        #endif
         varying vec4 vNfsuColor;
         varying vec3 vNfsuWorld;
         varying vec3 vNfsmwNormal;
@@ -367,10 +498,7 @@ function nfsuEffectInShader(
           }`
               : ''
           }
-          vec4 texel = texture2D( map, uv );
-          if ( nfsuMapSrgb > 0.5 ) {
-            texel = vec4( sRGBTransferOETF( texel ).rgb, texel.a );
-          }
+          vec4 texel = nfsuMapTexel( uv );
           #else
           vec2 uv = vec2( 0.0 );
           vec4 texel = vec4( 1.0 );
@@ -407,7 +535,8 @@ function nfsuEffectInShader(
   };
   material.customProgramCacheKey = () =>
     `${previousKey.call(material)}|nfsu-${setup.game ?? 'nfsu'}-${effect}-${alphaTest ? 'test' : 'none'}-` +
-    `${srgb ? 'srgb' : 'linear'}-${clamp[0] ? 'u' : ''}${clamp[1] ? 'v' : ''}-${opaque ? 'opaque' : 'alpha'}`;
+    `${srgb ? 'srgb' : 'linear'}-${clamp[0] ? 'u' : ''}${clamp[1] ? 'v' : ''}-${opaque ? 'opaque' : 'alpha'}` +
+    `${setup.sway ? '-sway' : ''}`;
   material.needsUpdate = true;
 }
 
@@ -515,6 +644,12 @@ export class NfsuMeshController {
       normalMap,
       specularMap,
       opaque: shading.blend === 'none',
+      sway: this.info.game === 'nfsmw' && !!((this.info.flags ?? 0) & 0x80),
+      clock: this.options.clock,
+      skyTextures:
+        this.info.game === 'nfsmw' && shading.effect === 'sky'
+          ? NFSMW_SKY_TEXTURES.map(name => this.texture(name))
+          : undefined,
     });
     const map = (material as MeshBasicMaterial).map;
     const frames =

@@ -45,6 +45,8 @@ class WorldSky:
     replaced: Tuple[str, ...] = ()
     times: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
     default: Optional[str] = None
+    # the textures the sky's effect draws besides the dome's own (NFSMW's SKY_TEXTURE_MISC_1..3)
+    shader_textures: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,14 @@ class WorldGame:
     sky: Optional[WorldSky] = None
     # the layers of the world's light flares by type (`nfsuFlareLayer`'s), none without flares
     flare_layers: Optional[Dict[int, List[dict]]] = None
+    # the layers of the light flares of the drawn meshes' markers by marker type (NFSMW), none without
+    marker_flare_layers: Optional[Dict[int, List[dict]]] = None
+    # the scenery groups (location bundle chunks: groups, their overrides), the names of hashed ones, the groups the
+    # viewer offers (those starting with one of `group_choices`) and the one it shows first
+    group_chunks: Optional[Tuple[int, int]] = None
+    group_names: Tuple[str, ...] = ()
+    group_choices: Tuple[str, ...] = ()
+    group_default: Optional[str] = None
 
     @property
     def slots(self) -> int:
@@ -198,7 +208,49 @@ NFSU2_WORLD = WorldGame(
     preculler_field='preculler_index',
     sky=NFSU2_SKY,
     flare_layers=NFSU2_WORLD_FLARE_LAYERS,
+    group_chunks=(0x00034108, 0x00034107),
+    group_choices=('FREE_ROAM',),
+    group_default='FREE_ROAM',
 )
+
+# speed.exe's sky (0x6d1cf0, 0x6db310, 0x6de210): with the sky effect's shader technique (every PC with shaders: the
+# effect object's +0x40, IDI_SKYBOX_FX) SKYDOME_XENON, centred on the camera at scale 1 in the players' views; the
+# effect (SkyShader_Start 0x6c60f0) adds SKY_NEXGEN_CAP_A / CLOUDS_B / CAP_B as SKY_TEXTURE_MISC_1..3. Without shaders
+# SKYDOME with the SKY_MIDDAY_A_* layers (fixed function, not drawn here)
+NFSMW_SKY = WorldSky(
+    mesh_id=0xED85BA82,
+    follows_camera=True,
+    shader_textures=('SKY_NEXGEN_CAP_A', 'SKY_NEXGEN_CLOUDS_B', 'SKY_NEXGEN_CAP_B'),
+)
+
+# speed.exe's light flares of the drawn meshes' markers (Scenery_CullInstance 0x729120, the players' views): flare type
+# = marker type + 14, its layer of table 0x8f2868 (0x2c bytes: sizes, RGBA, exponent, offset, metres per pixel min / max,
+# texture index of 0x8f2434, 2: HEADLIGHTGLOW); flag 4 (weighted by the facing, the direction from the instance's
+# position to the flare's in the ground plane) for marker types 3..5, else 2
+NFSMW_MARKER_FLARE_LAYERS = {
+    marker_type: [
+        {
+            'texture': 'HEADLIGHTGLOW',
+            'size': size,
+            'color': color,
+            'exponent': 1.0,
+            'clamp': clamp,
+            'offset': offset,
+            'span': 2,
+            'alpha': 2,
+            'facing': marker_type in (3, 4, 5),
+        }
+    ]
+    for marker_type, size, color, offset, clamp in (
+        (0, [10, 10], [110, 75, 0, 150], 2.7, [0.001, 0.1]),
+        (1, [10, 10], [110, 0, 0, 150], 4.0, [0.001, 0.1]),
+        (2, [10, 10], [0, 0, 120, 150], 4.0, [0.001, 0.1]),
+        (3, [30, 30], [110, 75, 0, 150], 4.0, [0.001, 0.1]),
+        (4, [30, 30], [110, 10, 0, 150], 4.0, [0.001, 0.1]),
+        (5, [1, 10], [0, 100.5, 20, 70], 1.0, [0.07, 0.07]),
+        (6, [1, 10], [105, 26.5, 0, 70], 1.0, [0.07, 0.07]),
+    )
+}
 
 # speed.exe: cull tree 0x34105, g_SectionNumberOffset 40 (0x903164), `NfsmwSceneryInstance.exclude_flags` 0x200 no
 # matrix, SKYDOME and SKY_SPECULAR get no model (0x7311f0), slots full detail / fallback / lower detail / reflections
@@ -215,6 +267,14 @@ NFSMW_WORLD = WorldGame(
     drawn_slots=3,
     preculler_chunk=0x00034107,
     preculler_field='preculler_info_index',
+    sky=NFSMW_SKY,
+    marker_flare_layers=NFSMW_MARKER_FLARE_LAYERS,
+    # the groups 0x34109 (named by hash) of the overrides 0x34108: SMOKEABLE, the smackables (the game's smackable
+    # objects stand at their instances until hit: in free roam too), SCENERY_GROUP_DOOR (0x64b460)
+    group_chunks=(0x00034109, 0x00034108),
+    group_names=('SMOKEABLE', 'SCENERY_GROUP_DOOR'),
+    group_choices=('SMOKEABLE', 'SCENERY_GROUP_DOOR'),
+    group_default='SMOKEABLE',
 )
 
 WORLD_GAMES = {x.game: x for x in (NFSU_WORLD, NFSU2_WORLD, NFSMW_WORLD)}
@@ -502,27 +562,35 @@ class BlackBoxWorld:
         return res
 
     def scenery_groups(self) -> Dict[str, List[str]]:
-        """NFSU2's scenery groups (chunk 0x34108 of the location bundle, `Nfsu2SceneryGroups`): name -> the ids
-        (`top/instance`) of the instances of its overrides (0x34107, `Nfsu2SceneryOverrides`: scenery number, instance
-        index), whose flag 0x10 the game clears when it enables the group (SceneryGroup_Enable, speed2.exe 0x5710a0;
-        free roam FREE_ROAM, or FREE_ROAM_STAGE0 / _STAGE0A at the career's start, Race_EnableBarriers 0x578060; a race
-        BARRIERS_<race> and PLAYER_BARRIERS_<race>; the smackables of SMOKEABLE, Smackables_CreateForSection
-        0x5b0c30); none in the other games"""
-        _, groups = location_chunk(self.location, 0x00034108)
-        _, overrides = location_chunk(self.location, 0x00034107)
-        if self.game.game != 'nfsu2' or not groups or not overrides:
+        """The scenery groups of the location bundle (`WorldGame.group_chunks`; NFSU2's 0x34108 `Nfsu2SceneryGroups`
+        named, NFSMW's 0x34109 by name hash: those of `group_names`): name -> the ids (`top/instance`) of the instances
+        of its overrides (NFSU2 0x34107, NFSMW 0x34108: scenery number, instance index), whose flag 0x10 the game clears
+        when it enables the group (SceneryGroup_Enable, speed2.exe 0x5710a0; NFSU2's free roam FREE_ROAM, or
+        FREE_ROAM_STAGE0 / _STAGE0A at the career's start, Race_EnableBarriers 0x578060; a race BARRIERS_<race> and
+        PLAYER_BARRIERS_<race>; the smackables of SMOKEABLE, Smackables_CreateForSection 0x5b0c30); none in NFSU"""
+        from serializers.geometries import bin_hash
+
+        if not self.game.group_chunks:
             return {}
+        _, groups = location_chunk(self.location, self.game.group_chunks[0])
+        _, overrides = location_chunk(self.location, self.game.group_chunks[1])
+        if not groups or not overrides:
+            return {}
+        names = {bin_hash(name): name for name in self.game.group_names}
         top_of_number: Dict[int, int] = {}
         for top in sorted(self.number_of_scenery):
             top_of_number.setdefault(self.number_of_scenery[top], top)
         records = overrides['overrides']
         res = {}
         for group in groups.get('groups', []):
+            name = group['name'] if 'name' in group else names.get(group.get('name_hash'))
+            if name is None:
+                continue
             ids = []
             for k in group['overrides']:
                 if k < len(records) and records[k]['section_number'] in top_of_number:
                     ids.append(f'{top_of_number[records[k]["section_number"]]}/{records[k]["instance_index"]}')
-            res[group['name']] = ids
+            res[name] = ids
         return res
 
     def object_meshes(self, info: Optional[dict], chunk: int) -> List[Optional[WorldMeshEntry]]:

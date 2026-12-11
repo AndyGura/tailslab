@@ -65,8 +65,10 @@ describe('TrackController', () => {
       expect(track.sceneLighting?.direction).toEqual([0, 0, 1]);
       expect(track.lights()).toEqual([]);
       expect(track.sounds()).toEqual([]);
-      // no drawing choices before a world's layout is read (a Black Box world's sky)
-      expect(track.sceneOptions()).toEqual([]);
+      // no drawing choices before a world's layout is read (a Black Box world's sky) but NFSMW's detail settings
+      expect(track.sceneOptions().map(o => o.key)).toEqual(
+        game === 'NFSMW world' ? ['world_detail', 'shadow_detail'] : [],
+      );
       expect(() => track.setSceneOption('sky', 'night')).not.toThrow();
       expect(() => track.dispose()).not.toThrow();
     });

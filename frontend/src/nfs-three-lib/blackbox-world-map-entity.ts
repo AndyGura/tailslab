@@ -145,6 +145,9 @@ export interface BlackBoxWorldMeshInfo {
   vertices: number;
   buffers: { [attribute: string]: [number, number] };
   parts: (NfsuObjectShading & { object: string; texture: string | null; indices: [number, number] })[];
+  // NFSMW: the header's flags (0x80 the trees' wind sway), the markers' type and position (the light flares)
+  flags?: number;
+  markers?: number[][];
 }
 
 /** A loaded mesh: a geometry per part (sharing the vertex arrays) and its JSON */
@@ -227,7 +230,7 @@ export class BlackBoxWorldSource {
 // What speed.exe draws of the scenery (Scenery_CullInstance 0x729120) in the players' main views at the PC game's
 // highest settings: world detail 3 (g_WorldLodLevel, 0x9017f4), shadow detail 0 (the baked shadow meshes drawn)
 export const NFSMW_WORLD_DETAIL = 3;
-const NFSMW_SHADOW_DETAIL = 0;
+export const NFSMW_SHADOW_DETAIL = 0;
 // objects the main views hide: 0x2 drawn in the road reflection only, 0x10 shown at run time by the scenery overrides
 // (race barriers, smackables)
 const HIDDEN_IN_MAIN_VIEWS = 0x2 | 0x10;
@@ -237,14 +240,18 @@ const HIDDEN_IN_MAIN_VIEWS = 0x2 | 0x10;
  * the hidden ones (0x2, 0x10), not one of another world detail (0x40000 hidden at world detail 3, 0x80000 drawn at 3 only:
  * alternates of each other), not a baked shadow mesh (0x100) from shadow detail 2
  */
-export function nfsmwObjectShown(flags: number, worldDetail: number = NFSMW_WORLD_DETAIL): boolean {
+export function nfsmwObjectShown(
+  flags: number,
+  worldDetail: number = NFSMW_WORLD_DETAIL,
+  shadowDetail: number = NFSMW_SHADOW_DETAIL,
+): boolean {
   if (flags & HIDDEN_IN_MAIN_VIEWS) {
     return false;
   }
   if (worldDetail === 3 ? flags & 0x40000 : flags & 0x80000) {
     return false;
   }
-  return !(flags & 0x100 && NFSMW_SHADOW_DETAIL >= 2);
+  return !(flags & 0x100 && shadowDetail >= 2);
 }
 
 /**
@@ -264,8 +271,9 @@ export function nfsmwObjectSlot(
   focalPixels: number,
   slot0: { triangles: number; density: number } | null,
   worldDetail: number = NFSMW_WORLD_DETAIL,
+  shadowDetail: number = NFSMW_SHADOW_DETAIL,
 ): 0 | 2 | null {
-  if (!nfsmwObjectShown(flags, worldDetail)) {
+  if (!nfsmwObjectShown(flags, worldDetail, shadowDetail)) {
     return null;
   }
   const r = radius + 6;
@@ -458,14 +466,22 @@ export interface BlackBoxWorldLodObject {
   slot0: BlackBoxWorldMeshStats | null;
 }
 
+/** The game's detail settings a world is drawn at (NFSMW's g_WorldLodLevel 0..3 and g_ShadowDetail) */
+export interface BlackBoxWorldDetail {
+  world: number;
+  shadow: number;
+}
+
 /** How a game draws its world's objects in a player's main view */
 export interface BlackBoxWorldRules {
   game: BlackBoxWorldGame;
   // the levels of detail the viewer offers: -1 as the game, else a slot drawn everywhere
   lodLevels: number[];
+  // the detail settings the viewer offers (NFSMW), none for a game drawing at one
+  detail?: { world: number[]; shadow: number[]; worldTooltip: string; shadowTooltip: string };
   // whether an object of these flags is drawn at all, in a race of `direction` (the viewer's "Race objects": NFS HP2
-  // PS2's objects of one direction)
-  shown(flags: number, direction?: string): boolean;
+  // PS2's objects of one direction), at the `detail` settings
+  shown(flags: number, direction?: string, detail?: BlackBoxWorldDetail): boolean;
   // the slot it draws by its size on the screen (`nfsuObjectSlot`, `nfsmwObjectSlot`, `nfsu2ObjectSlot`,
   // `minPixelSizeSlot`)
   slot(
@@ -474,6 +490,7 @@ export interface BlackBoxWorldRules {
     forward: Vector3,
     focalPixels: number,
     direction?: string,
+    detail?: BlackBoxWorldDetail,
   ): number | null;
   // the mesh a slot draws
   slotMesh(meshes: (string | null)[], slot: number): string | null;
@@ -500,8 +517,17 @@ export const NFSU2_WORLD_RULES: BlackBoxWorldRules = {
 export const NFSMW_WORLD_RULES: BlackBoxWorldRules = {
   game: 'nfsmw',
   lodLevels: [-1, 0, 2, 3],
-  shown: flags => nfsmwObjectShown(flags),
-  slot: (o, camera, forward, focal) => nfsmwObjectSlot(o.flags, o.radius, o.center, camera, forward, focal, o.slot0),
+  detail: {
+    world: [0, 1, 2, 3],
+    shadow: [0, 1, 2],
+    worldTooltip:
+      "g_WorldLodLevel (Scenery_CullInstance speed.exe 0x729120): 3 the PC game's highest (objects of flag 0x40000 hidden, those of 0x80000 drawn: SKYDOME_XENON, the alternates of each other), below 3 the other way round; 2 and 3 draw slot 0 near the camera, 0 and 1 slot 2 everywhere",
+    shadowTooltip:
+      'g_ShadowDetail: below 2 the baked shadow meshes (flag 0x100) are drawn, from 2 the game draws shadow maps instead (not drawn here)',
+  },
+  shown: (flags, _direction, detail) => nfsmwObjectShown(flags, detail?.world, detail?.shadow),
+  slot: (o, camera, forward, focal, _direction, detail) =>
+    nfsmwObjectSlot(o.flags, o.radius, o.center, camera, forward, focal, o.slot0, detail?.world, detail?.shadow),
   slotMesh: nfsmwSlotMesh,
 };
 
@@ -724,6 +750,9 @@ export interface BlackBoxWorldSky {
 // NFSU2's scenery groups the viewer offers: the free roam's (`FREE_ROAM*`: shop beams, spotlights, street posts whose
 // flag 0x10 the game clears in free roam, Race_EnableBarriers 0x578060), or none (as stored: hidden)
 const GROUPS_OPTION = 'groups';
+// NFSMW's world detail and shadow detail (g_WorldLodLevel, g_ShadowDetail)
+const WORLD_DETAIL_OPTION = 'world_detail';
+const SHADOW_DETAIL_OPTION = 'shadow_detail';
 const GROUPS_NONE = 'none';
 // instance flag 0x10: hidden until a scenery group showing it is enabled
 const GROUP_HIDDEN = 0x10;
@@ -765,6 +794,8 @@ interface WorldFlare {
   direction: Vector3;
   type: number;
   flags: number;
+  // NFSMW's flare of a mesh's marker: its marker type's layers (else the layout's of `type`)
+  layers?: NfsuCarFlareLayer[];
 }
 
 // the flares of a flare layer drawn this frame: a sprite each, instanced
@@ -794,6 +825,8 @@ interface WorldMeshEntry {
   state: 'loading' | 'ready' | 'failed';
   parts: MeshPart[];
   controller: NfsuMeshController | null;
+  // NFSMW: the mesh's markers (type, x, y, z in the vertices' frame)
+  markers?: number[][];
 }
 
 // a chunk whose section is being added: kept in `BuiltChunk.extra`
@@ -826,7 +859,14 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private readonly flareGroup = new Group();
   // NFSU2's scenery groups of the layout (name -> instance ids), the one shown and the ids it lists
   private groups: { [name: string]: string[] } = {};
+  // the names of the groups offered (those starting with one of them: the layout's `group_choices`)
+  private groupChoices: string[] = [];
   private shownGroup: string = GROUPS_NONE;
+  // the world and shadow detail drawn (the rules' `detail`: NFSMW)
+  private detail: BlackBoxWorldDetail = { world: NFSMW_WORLD_DETAIL, shadow: NFSMW_SHADOW_DETAIL };
+  // NFSMW's light flares of the drawn meshes' markers: the layers of each marker type, those of this frame
+  private markerFlareLayers: { [type: string]: NfsuCarFlareLayer[] } = {};
+  private markerFlares: WorldFlare[] = [];
   private groupIds = new Set<string>();
   private readonly sections = new Map<MapGraphNodeType, LoadedSection>();
   private readonly meshes = new Map<string, WorldMeshEntry>();
@@ -908,16 +948,37 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   // the sky: a time of day of the game's sky code (NFSU2), the game's dome as stored (NFSU), or the viewer's sky alone
   override sceneOptions(): TrackSceneOption[] {
     const options: TrackSceneOption[] = [];
-    const freeRoam = Object.keys(this.groups).filter(name => name.startsWith('FREE_ROAM'));
-    if (freeRoam.length) {
+    const offered = Object.keys(this.groups).filter(name => this.groupChoices.some(choice => name.startsWith(choice)));
+    if (offered.length) {
       options.push({
         key: GROUPS_OPTION,
         title: 'Scenery group',
         tooltip:
-          "The objects a scenery group of the game shows (flag 0x10 cleared): free roam's FREE_ROAM (shop beams, spotlights; FREE_ROAM_STAGE0 / _STAGE0A at the career's start), or none (hidden as stored)",
-        choices: [...freeRoam.map(name => ({ value: name, label: name })), { value: GROUPS_NONE, label: 'None' }],
+          this.rules.game === 'nfsmw'
+            ? "The objects a scenery group of the game shows (flag 0x10 cleared): SMOKEABLE, the smackables (the game's smackable objects stand at their places until hit, in free roam too), SCENERY_GROUP_DOOR, or none (hidden as stored)"
+            : "The objects a scenery group of the game shows (flag 0x10 cleared): free roam's FREE_ROAM (shop beams, spotlights; FREE_ROAM_STAGE0 / _STAGE0A at the career's start), or none (hidden as stored)",
+        choices: [...offered.map(name => ({ value: name, label: name })), { value: GROUPS_NONE, label: 'None' }],
         value: this.shownGroup,
       });
+    }
+    const detail = this.rules.detail;
+    if (detail) {
+      options.push(
+        {
+          key: WORLD_DETAIL_OPTION,
+          title: 'World detail',
+          tooltip: detail.worldTooltip,
+          choices: detail.world.map(level => ({ value: `${level}`, label: `${level}` })),
+          value: `${this.detail.world}`,
+        },
+        {
+          key: SHADOW_DETAIL_OPTION,
+          title: 'Shadow detail',
+          tooltip: detail.shadowTooltip,
+          choices: detail.shadow.map(level => ({ value: `${level}`, label: `${level}` })),
+          value: `${this.detail.shadow}`,
+        },
+      );
     }
     const sky = this.sky;
     if (!sky) {
@@ -926,7 +987,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     const times = Object.keys(sky.times);
     const choices = times.length
       ? times.map(time => ({ value: time, label: `${time.charAt(0).toUpperCase()}${time.slice(1)}` }))
-      : [{ value: SKY_GAME, label: "The game's (SKYDOME)" }];
+      : [{ value: SKY_GAME, label: "The game's" }];
     return [
       ...options,
       {
@@ -934,7 +995,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         title: 'Sky',
         tooltip: times.length
           ? "The game's sky dome SKYDOME with the textures of a time of day of its sky code (LOC4DYNTEX.BIN: it starts at sunrise and turns through night, sunset, night), or the viewer's sky alone"
-          : "The game's sky dome SKYDOME where its instance stands, or the viewer's sky alone",
+          : this.rules.game === 'nfsmw'
+            ? "The game's sky dome SKYDOME_XENON centred on the camera with its sky effect (the light scattered by the sunny sky, the clouds drifting by the race time), or the viewer's sky alone"
+            : "The game's sky dome SKYDOME where its instance stands, or the viewer's sky alone",
         choices: [...choices, { value: SKY_VIEWER, label: "The viewer's" }],
         value: this.skyTime || SKY_VIEWER,
       },
@@ -947,6 +1010,12 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       this.applySkyTime();
     } else if (key === GROUPS_OPTION) {
       this.showGroup(value);
+    } else if (key === WORLD_DETAIL_OPTION || key === SHADOW_DETAIL_OPTION) {
+      this.detail = {
+        ...this.detail,
+        [key === WORLD_DETAIL_OPTION ? 'world' : 'shadow']: +value,
+      };
+      this.dirty = true;
     }
   }
 
@@ -973,13 +1042,15 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       return;
     }
     this.flareLayers = layout.flare_layers || {};
+    this.markerFlareLayers = layout.marker_flare_layers || {};
     this.dirty = true;
-    if (Object.keys(groups).some(name => name.startsWith('FREE_ROAM'))) {
+    this.groupChoices = layout.group_choices || [];
+    if (Object.keys(groups).some(name => this.groupChoices.some(choice => name.startsWith(choice)))) {
       this.groups = groups;
       // the world as free roam shows it
-      this.showGroup(groups['FREE_ROAM'] ? 'FREE_ROAM' : GROUPS_NONE);
-      this.sceneOptionsChanged$.next();
+      this.showGroup(layout.group_default && groups[layout.group_default] ? layout.group_default : GROUPS_NONE);
     }
+    this.sceneOptionsChanged$.next();
     const sky: BlackBoxWorldSky | null = layout.sky || null;
     if (!sky) {
       return;
@@ -1117,13 +1188,14 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     const forced = this.track.lod$?.value ?? -1;
     const direction = this.raceDirection$.value;
     const drawn = new Map<string, [WorldObject[], WorldObject[]]>();
+    this.markerFlares = [];
     for (const { objects } of this.sections.values()) {
       for (const o of objects) {
         let slot: number | null;
         if (forced >= 0) {
-          slot = this.rules.shown(o.flags, direction) ? forced : null;
+          slot = this.rules.shown(o.flags, direction, this.detail) ? forced : null;
         } else {
-          slot = this.rules.slot(o, position, forward, focal, direction);
+          slot = this.rules.slot(o, position, forward, focal, direction, this.detail);
         }
         const key = slot === null ? null : this.rules.slotMesh(o.meshes, slot);
         if (!key) {
@@ -1156,6 +1228,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
           drawn.set(key, (lists = [[], []]));
         }
         lists[o.mirrored ? 1 : 0].push(o);
+        if (entry.markers) {
+          this.addMarkerFlares(o, entry.markers);
+        }
       }
     }
     for (const [key, entry] of this.meshes) {
@@ -1164,6 +1239,26 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       }
     }
     this.drawFlares(camera, position);
+  }
+
+  // NFSMW's light flares of a drawn object's mesh (Scenery_CullInstance speed.exe 0x729120, the players' views): one per
+  // marker of its layers (marker type + 14 of the table 0x8f2868), at the marker placed by the object's matrix; marker
+  // types 3..5 weighted by the facing (flag 4), their direction from the object's position to the flare's in the
+  // ground plane. SKIPPED: the game keeps 50 flares a frame (0x4fc780: the first ones its cull reaches, the cars' and
+  // the sun's among them), here every one is drawn
+  private addMarkerFlares(o: WorldObject, markers: number[][]) {
+    for (const [type, x, y, z] of markers) {
+      const layers = this.markerFlareLayers[type];
+      if (!layers) {
+        continue;
+      }
+      const position = new Vector3(x, y, z).applyMatrix4(o.drawMatrix);
+      const directional = type >= 3 && type <= 5;
+      const direction = directional
+        ? new Vector3(position.x - o.position.x, position.y - o.position.y, 0).normalize()
+        : new Vector3();
+      this.markerFlares.push({ position, direction, type: 14 + type, flags: directional ? 4 : 2, layers });
+    }
   }
 
   // NFSU2's light flares of the loaded sections as LightFlare_Draw (speed2.exe 0x490920) draws them in the main view:
@@ -1178,9 +1273,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     const place = new Vector3();
     const matrix = new Matrix4();
     const color = new Color();
-    for (const { flares } of this.sections.values()) {
+    const lists = [...[...this.sections.values()].map(x => x.flares), this.markerFlares];
+    for (const flares of lists) {
       for (const flare of flares) {
-        const layers = this.flareLayers[flare.type];
+        const layers = flare.layers || this.flareLayers[flare.type];
         if (!layers) {
           continue;
         }
@@ -1444,7 +1540,12 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     // the vertex colours as stored (not decoded from sRGB as an OBJ's)
     const controller = new NfsuMeshController(
       root,
-      { format_version: 1, game: mesh.info.game, objects: Object.fromEntries(mesh.info.parts.map(p => [p.object, p])) },
+      {
+        format_version: 1,
+        game: mesh.info.game,
+        objects: Object.fromEntries(mesh.info.parts.map(p => [p.object, p])),
+        flags: mesh.info.flags,
+      },
       this.source.baseUrl,
       {
         srgbVertexColors: false,
@@ -1457,6 +1558,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     return {
       state: 'ready',
       controller,
+      markers: mesh.info.markers,
       parts: sources.map(source => {
         const material = source.material as Material;
         let mirroredMaterial = material;

@@ -220,7 +220,7 @@ class TestNfsu2World(unittest.TestCase):
         pivot = world.chunk_position(0)
         self.assertEqual(section['flares'][0][:3], [round(c - pivot[k], 3) for k, c in enumerate((100.5, 200.5, 30.5))])
         self.assertEqual(section['flares'][0][3:], [9, 2, 0.0, 0.0, -1.0])
-        layers = serializer._flare_layers_json(world)
+        layers = serializer._flare_layers_json(world.game.flare_layers)
         self.assertEqual(layers['9'][0]['texture'], '3394fe62')
         self.assertEqual(layers['9'][0]['size'], [30, 30])
 

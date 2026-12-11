@@ -14,6 +14,7 @@ from library.utils.id import join_id
 from resources.blackbox.maps.nfsu import NfsuTrackBundle
 from resources.eac.compressions.jdlz import JdlzCompression
 from serializers import get_serializer
+from serializers.blackbox_world import BLACKBOX_WORLD_FORMAT_VERSION
 from serializers.misc.blackbox_world import NFSU_WORLD, blackbox_world, instance_matrix
 
 SAMPLES = os.path.join(os.path.dirname(__file__), '..', '..', 'samples')
@@ -163,7 +164,7 @@ class TestNfsuWorld(unittest.TestCase):
             self.assertIsNone(b1['holder'])
             self.assertEqual(layout['always'], [])
             with open(next(f for f in result['files'] if f.endswith('world_roads.json'))) as f:
-                self.assertEqual(json.load(f), {'format_version': 6, 'roads': []})
+                self.assertEqual(json.load(f), {'format_version': BLACKBOX_WORLD_FORMAT_VERSION, 'roads': []})
             # a bundle without track paths has no route to edit
             self.assertFalse(any(f.endswith('world_route.json') for f in result['files']))
             with open(result['chunks'][1]['files'][0]) as f:
