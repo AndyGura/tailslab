@@ -33,10 +33,12 @@ point; the line and the grid, both in their copies, kept while the route around 
 distance or where it was, its finish where it was, else 80 m before the end; `race_lines`); the compartment chain
 kept while it streams the route (`chain_follows`), else made from the route (`compartment_chain`) with each node's fog
 of the level's node of the same compartment (else the previous node's), every event's start node 0, the cop players'
-start nodes from their positions. Reverse turns the other paths too. The rest stays the level's:
-the other paths (shortcuts, other roads: a path no longer meeting the route keeps no race distance), the helicopter
-paths, the level's objects (props, the places of the AI, its game objects), its props' models and lighting, the track
-list (names, `loop`, the shown `length`). A level is its folder: nothing of the other levels is read."""
+start nodes from their positions. Reverse turns the other paths too; the other paths ending at an open route's first
+point are turned to start there (the walk back from the finish stops at the route's start). The rest stays the
+level's: the other paths (shortcuts, other roads: a path no longer meeting the route keeps no race distance), the
+helicopter paths, the level's objects (props, the places of the AI, its game objects), its props' models and
+lighting, the track list (names, `loop`, the shown `length`). A level is its folder: nothing of the other levels is
+read."""
 
 import hashlib
 import math
@@ -593,6 +595,14 @@ def turned_path(path: dict) -> dict:
     return {**path, 'points': points}
 
 
+def _ends_at(path: dict, place: Tuple[float, float, float]) -> bool:
+    """Whether a road path of 2 points at least ends at the node of a place (x, y, z)"""
+    if len(path['points']) < 2:
+        return False
+    end = _xyz(path['points'][-1])
+    return all(abs(end[k] - place[k]) < NODE_TOLERANCE for k in range(3))
+
+
 def route_paths_value(
     road_paths: dict,
     old: Nfs6Route,
@@ -603,7 +613,8 @@ def route_paths_value(
 ) -> dict:
     """The road paths with the race route made the points (export x, y; `heights`): the route's paths replaced by
     paths of type 1 written first, split where the other paths' ends are at its points (those ends moved with their
-    points) and, on a loop, at the first point; with `turned` the other paths turned around too"""
+    points) and, on a loop, at the first point; with `turned` the other paths turned around too; on an open route the
+    other paths ending at its first point turned to start there"""
     paths = road_paths['paths']
     matched = _matched_points(old, points)
     attributes = _interpolated(
@@ -632,6 +643,10 @@ def route_paths_value(
             }
     if turned:
         others = [turned_path(p) for p in others]
+    if not closed:
+        # an open route's first node stays a dead end: the walk back from the finish stops there
+        first = (points[0][0], heights[0], points[0][1])
+        others = [turned_path(p) if _ends_at(p, first) else p for p in others]
     n = len(points)
     cuts = sorted(splits)
     if not closed:

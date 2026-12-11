@@ -114,9 +114,10 @@ vertex colours), `eac-images-and-audio`.
   chain streams the route, else made from the compartments the route passes (`compartment_chain`: node 0 at the
   grid, the level's own compartments first, then the one the route stays on longest; each node's fog the level's node
   of the same compartment's, the cop players' start nodes from their positions). Reverse turns the other paths too
-  (points reversed, widths swapped, the third distance negated). The values of `level.dat` and `drvpath.ini` are
-  `ResourcePath`s of those files: an edit changing them opens them in tabs of their own, saved from there (Save of
-  `aipaths.dat` writes it only). "Save as
+  (points reversed, widths swapped, the third distance negated); the other paths ending at an open route's first
+  point are turned to start there (else the walk would carry on along them). The values of `level.dat` and
+  `drvpath.ini` are `ResourcePath`s of those files: an edit changing them opens them in tabs of their own, saved from
+  there (Save of `aipaths.dat` writes it only). "Save as
   track…" (`track_slots`, `save_as_level`):
   the other levels 0..5 of the location of the route's kind (Tracks.ini `loop` of the track id % 3), the three files
   written and the level's other files copied. An unchanged route writes only the road paths on all 24 levels.

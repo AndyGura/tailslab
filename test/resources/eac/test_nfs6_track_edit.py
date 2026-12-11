@@ -354,6 +354,31 @@ class TestNfs6RouteEdits(unittest.TestCase):
         self.assertEqual(shortcut['points'][1]['left_width'], 5)
         self.assertEqual(shortcut['points'][1]['unk0'], -1.5)
 
+    def test_reversed_open_route_should_start_where_the_old_one_ended(self):
+        # a road leaving the open route's end (0, 50) to the west: turned with the others, it would lead into the new
+        # start and the walk back from the finish would carry on along it
+        self.data['road_paths']['paths'].append(_path('AI_center3', [_point(0, 50), _point(-100, 50)], 2))
+        apply_spatial_action(self.id, self.block, self.data, 'route_point', 'close', {'closed': False})
+        route = self._race().route()
+        self.assertEqual((route.closed, len(route.xy)), (False, 32))
+        apply_spatial_action(self.id, self.block, self.data, 'route_point', 'reverse', {})
+        back = self._race().route()
+        self.assertEqual((back.closed, back.xy), (False, route.xy[::-1]))
+        road = self.data['road_paths']['paths'][-1]
+        self.assertEqual(road['name'], 'AI_center3')
+        self.assertEqual(road['points'][0]['position'], {'x': 0.0, 'y': HEIGHT, 'z': 50.0})
+
+    def test_opened_loop_should_keep_its_points(self):
+        # a road joining the loop at its first point (0, 0) from the west
+        self.data['road_paths']['paths'].append(_path('AI_center3', [_point(-100, 0), _point(0, 0)], 2))
+        route = self._race().route()
+        apply_spatial_action(self.id, self.block, self.data, 'route_point', 'close', {'closed': False})
+        back = self._race().route()
+        self.assertEqual((back.closed, back.xy), (False, route.xy))
+        # the road leaves the start now
+        road = self.data['road_paths']['paths'][-1]
+        self.assertEqual(road['points'][0]['position'], {'x': 0.0, 'y': HEIGHT, 'z': 0.0})
+
     def test_deleted_points_should_keep_two(self):
         with self.assertRaises(ValueError):
             apply_spatial_action(
