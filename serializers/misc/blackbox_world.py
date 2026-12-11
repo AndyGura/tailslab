@@ -736,10 +736,14 @@ class BlackBoxWorld:
         """The points of a boundary polygon (NFSU's records keep 16 places, the first `num_points` used)"""
         return boundary['points'][: boundary.get('num_points', len(boundary['points']))]
 
-    def boundary_number(self, chunk: int) -> int:
-        """The number a chunk's boundary and visible list have"""
+    def boundary_number(self, chunk: int) -> Optional[int]:
+        """The number a chunk's boundary and visible list have: a drivable section's lowered by the drivable offset;
+        another section's its own number (NFSU2's C41..C99, NFSMW's 81..99: boundaries around them, no visible list),
+        None when that is a drivable section's (NFSU2's props section C1 (301), in C21 whose boundary is 301)"""
         number = self.chunks[chunk].number
-        return number - self.game.drivable_offset if self.is_drivable_section(number) else number
+        if self.is_drivable_section(number):
+            return number - self.game.drivable_offset
+        return None if self.is_drivable_section(number + self.game.drivable_offset) else number
 
 
 _WORLD_CACHE: Dict[tuple, BlackBoxWorld] = {}

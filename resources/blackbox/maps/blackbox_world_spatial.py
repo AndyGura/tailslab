@@ -634,11 +634,11 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
 
     def _move_boundary(self, world, chunk: int, moved) -> Dict[str, Any]:
         """The chunk's boundary polygon (visible sections chunk 0x80034150) moved, its box and centre (NFSU2, NFSMW)
-        made again"""
+        made again; none for a section whose number is a drivable section's boundary number (`boundary_number`)"""
         index, _, _ = world.visible_sections()
-        if index is None:
-            return {}
         number = world.boundary_number(chunk)
+        if index is None or number is None:
+            return {}
         for s, sub in enumerate(world.location['chunks'][index]['data'].get('sub_chunks', [])):
             for b, boundary in enumerate(sub['data'].get('boundaries', [])):
                 if boundary['section_number'] != number:

@@ -456,7 +456,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   NFSMW 40, `NfsmwVisibleSections`, speed.exe 0x731e70), boundary polygons 0x34152 (NFSU2 int16 point counts,
   `Nfsu2SectionBoundary`; NFSMW a byte, `NfsmwSectionBoundary`), visible lists 0x34153 (NFSU2 fixed 0xa4-byte records
   of 72 places, `Nfsu2VisibleSectionList`; NFSMW 0x14 + 2 x capacity, `NfsmwVisibleSectionList`), 0x34154 / 0x34155
-  raw; a drivable section n + offset has boundary and list number n. The camera's drivable section is the one whose
+  raw; a drivable section n + offset has boundary and list number n; the other boundaries are around the sections of
+  their own number (NFSU2's 41..99, NFSMW's 81..99 of each letter; no list), while a props section n (NFSU2's C1) has
+  none: n is its drivable section's (`BlackBoxWorld.boundary_number`). The camera's drivable section is the one whose
   boundary holds it (NFSMW 0x72ca00: else the nearest boundary; NFSU2 0x5e00d0: within 0.1 m, else the loaded
   sections of number % 100 below 10: the viewer takes the nearest); the game draws and loads its visible list
   (scenery numbers: a props scenery n lives in the drivable section n + offset; X / Y / V entries are the shared
@@ -601,7 +603,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   stream file (12) has 0 vertices, 0 triangles and an empty vertex chunk, so they are written as empty meshes.
 - Edits (`BlackBoxWorldSpatialEditable`, `resources/blackbox/maps/blackbox_world_spatial.py`; the bundle's
   `world_game`, `world_instance_block`, `world_instance_flags`): kinds `section` (every object of its sceneries moved
-  and turned about z around its node, the cull trees refitted, its table centre and boundary moved: values of both
+  and turned about z around its node, the cull trees refitted, its table centre and boundary (if it has one) moved: values of both
   files, the stream file's by `ResourcePath`: the stream file opens in a tab of its own, saved from there) and `object` (a scenery instance: its pivot the centre of its first slot
   mesh's header box placed by the instance; moved: position and box shifted, matrix kept; turned: rows of the new
   axes with the old signed scales, stored as 2.13 fixed point first so the pivot lands where asked, box of the mesh

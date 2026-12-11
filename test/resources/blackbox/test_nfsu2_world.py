@@ -44,9 +44,10 @@ class TestNfsu2World(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.write_world()
 
-    def write_world(self, extra: bytes = b'', location_extra: bytes = b''):
+    def write_world(self, extra: bytes = b'', location_extra: bytes = b'', props_section: bool = False):
         """The stream file (the sample and `extra` chunks of the section after it) and the location bundle (with the
-        `location_extra` chunks at its end)"""
+        `location_extra` chunks at its end). `props_section`: the props scenery N13 and what follows it are a section
+        of their own (not drivable: its number is the one N33's boundary and visible list have)"""
         tracks = os.path.join(self.temp_dir.name, 'TRACKS')
         os.makedirs(tracks, exist_ok=True)
         self.stream_path = os.path.join(tracks, 'STREAML4RA.BUN')
@@ -55,12 +56,21 @@ class TestNfsu2World(unittest.TestCase):
             f.write(extra)
         size = os.path.getsize(self.stream_path)
         self.centre = (134.4463348388672, -745.3037719726562)
-        section = (
-            b'N33'.ljust(8, b'\0')
-            + struct.pack('<HBBIIIIII', N33, 0, 0, 0, 1, 0, size, size, 10000 + N33)
-            + struct.pack('<2ffI', *self.centre, 102.67, 0)
-            + bytes(28)
-        )
+
+        def section_record(name: bytes, number: int, offset: int, length: int, centre) -> bytes:
+            return (
+                name.ljust(8, b'\0')
+                + struct.pack('<HBBIIIIII', number, 0, 0, 0, 1, offset, length, length, 10000 + number)
+                + struct.pack('<2ffI', *centre, 102.67, 0)
+                + bytes(28)
+            )
+
+        if props_section:
+            # the sample's N13 scenery starts at 0xfa0 (the filler chunk before it)
+            section = section_record(b'N33', N33, 0, 0xFA0, self.centre)
+            section += section_record(b'N13', N13, 0xFA0, size - 0xFA0, (self.centre[0] + 50, self.centre[1]))
+        else:
+            section = section_record(b'N33', N33, 0, size, self.centre)
         # the boundary: a square of 400 m around the section's centre
         cx, cy = self.centre
         points = [(cx - 200, cy - 200), (cx + 200, cy - 200), (cx + 200, cy + 200), (cx - 200, cy + 200)]
@@ -394,6 +404,29 @@ class TestNfsu2World(unittest.TestCase):
         self.assertAlmostEqual(boundaries[N13]['points'][0]['x'], self.centre[0] - 190, places=3)
         for box, (_, _, instance, _) in zip(boxes, world.chunk_objects(0)):
             self.assertAlmostEqual(instance['bounding_box_min']['x'], box[0] + 10, places=3)
+
+    def test_moved_section_that_is_not_drivable_should_keep_the_drivable_sections_boundary(self):
+        # a section that is not drivable has no boundary: the drivable section N33's boundary is numbered N13, the
+        # number of the props section N13 itself
+        clear_file_cache(self.stream_path)
+        clear_file_cache(self.location_path)
+        self.write_world(props_section=True)
+        world = self.world()
+        props = next(k for k, chunk in enumerate(world.chunks) if chunk.name == 'N13')
+        self.assertFalse(world.is_drivable_section(world.chunks[props].number))
+        handle = next(h for h in self.handles('section') if h['chunk'] == props)
+        changes, _ = self.move('section', handle, [handle['position'][0] + 10, *handle['position'][1:]])
+        self.assertTrue(changes)
+        _, boundaries, _ = world.visible_sections()
+        self.assertAlmostEqual(boundaries[N13]['points'][0]['x'], self.centre[0] - 200, places=3)
+        self.assertNotIn('boundaries', json.dumps([c['id'] for c in changes]))
+        serializer = get_serializer(self.block, self.data)
+        with tempfile.TemporaryDirectory() as out:
+            result = serializer.serialize_chunks(self.data, out, self.location_id, self.block, [props])
+            with open(next(f for f in result['files'] if f.endswith('world_layout.json'))) as f:
+                layout = {c['name']: c for c in json.load(f)['chunks']}
+        self.assertEqual(len(layout['N33']['boundary']), 4)
+        self.assertIsNone(layout['N13']['boundary'])
 
     def topology(self):
         world = self.world()
