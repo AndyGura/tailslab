@@ -111,7 +111,7 @@ describe('ChangesService', () => {
     expect(service.hasUnsavedChanges$.value).toBeFalse();
   });
 
-  it('undoes the last change whatever its file, telling its files', async () => {
+  it('undoes the last change whatever its file, telling its files and the tab it was made in', async () => {
     const other = { text: 'x' };
     openTab('g', other);
     files.activate('f');
@@ -123,7 +123,30 @@ describe('ChangesService', () => {
     await Promise.resolve();
     state = { local_revision: 0, unsaved_files: [] };
     resolveFeUpdate.forEach(r => r());
-    expect(await undo).toEqual(['g']);
+    expect(await undo).toEqual({ origin: 'f', files: ['g'] });
     expect(other.text).toBe('x');
+  });
+
+  it("knows the tab of a change the backend made after the history is taken again from the backend's copy", async () => {
+    openTab('g', { text: 'x' });
+    files.activate('f');
+    // a world's object moved: a change of its stream file only, made by the backend
+    const change = {
+      id: '',
+      timestamp: 7,
+      op: 'bundle',
+      changes: [{ id: 'g__text', timestamp: 7, op: 'set', oldValue: 'x', newValue: 'y' }],
+    };
+    api.onAppendChanges$.next([[change]]);
+    // the stream file's tab opened (beside the active one): the history taken from the backend, copies of the changes
+    api.getChanges = () => Promise.resolve([JSON.parse(JSON.stringify(change))]);
+    state = { local_revision: 1, unsaved_files: ['g'] };
+    await service.syncState();
+    files.activate('g');
+    const undo = service.undo();
+    await Promise.resolve();
+    state = { local_revision: 0, unsaved_files: [] };
+    resolveFeUpdate.forEach(r => r());
+    expect(await undo).toEqual({ origin: 'f', files: ['g'] });
   });
 });

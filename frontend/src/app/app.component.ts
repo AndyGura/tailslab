@@ -8,7 +8,7 @@ import { ConverterComponent } from './components/converter/converter.component';
 import { ConfigComponent } from './components/config/config.component';
 import { NewFileDialogComponent } from './components/new-file.dialog/new-file.dialog.component';
 import { environment } from '../environments/environment';
-import { ChangeEntry, ChangesService } from './services/changes.service';
+import { ChangeEntry, ChangesService, UndoneChange } from './services/changes.service';
 import { ApiDelegateService } from './services/api/api-delegate.service';
 import { GeneralConfig } from './services/api/api-types';
 import { Title } from '@angular/platform-browser';
@@ -281,10 +281,17 @@ export class AppComponent implements OnInit {
     }
   }
 
-  private showTabOf(fileIds: string[]) {
+  // The tab an undone / redone change was made in, else (not known) the active one when the change is of its file, else
+  // the tab of one of its files
+  private showTabOf(change: UndoneChange | null) {
+    if (!change) return;
     const active = this.files.activeId$.value;
-    if (fileIds.length && !fileIds.includes(active || '')) {
-      const tab = fileIds.map(id => this.files.tab(id)).find(t => !!t);
+    if (change.origin && this.files.tab(change.origin)) {
+      if (change.origin !== active) this.files.activate(change.origin);
+      return;
+    }
+    if (change.files.length && !change.files.includes(active || '')) {
+      const tab = change.files.map(id => this.files.tab(id)).find(t => !!t);
       if (tab) this.files.activate(tab.id);
     }
   }

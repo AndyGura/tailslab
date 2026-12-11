@@ -1,6 +1,6 @@
 import { Qtrn } from '@gg-web-engine/core';
 import { Vector3 } from 'three';
-import { groundPivot, ORBIT_FALLBACK_DISTANCE, TrackCameraModes } from './track-camera';
+import { groundPivot, ORBIT_MAX_PIVOT_DISTANCE, TrackCameraModes } from './track-camera';
 
 describe('TrackCameraModes', () => {
   it('should start with the free camera in the view mode', () => {
@@ -52,13 +52,21 @@ describe('groundPivot', () => {
     expect(pivot.z).toBeCloseTo(0);
   });
 
-  it('should be the point ahead when the view never meets the plane', () => {
+  it('should be the point 50 m ahead when the view never meets the plane', () => {
     const eye = { x: 0, y: 0, z: 5 };
     const level = groundPivot(eye, lookingAt(eye, { x: 0, y: 1, z: 5 }));
-    expect(level.y).toBeCloseTo(ORBIT_FALLBACK_DISTANCE);
+    expect(level.y).toBeCloseTo(ORBIT_MAX_PIVOT_DISTANCE);
     expect(level.z).toBeCloseTo(5);
     const up = groundPivot(eye, lookingAt(eye, { x: 0, y: 1, z: 6 }));
-    expect(up.distanceTo(new Vector3(0, 0, 5))).toBeCloseTo(ORBIT_FALLBACK_DISTANCE);
+    expect(up.distanceTo(new Vector3(0, 0, 5))).toBeCloseTo(ORBIT_MAX_PIVOT_DISTANCE);
     expect(up.z).toBeGreaterThan(5);
+  });
+
+  it('should be at most 50 m ahead when the view meets the plane farther', () => {
+    const eye = { x: 0, y: 0, z: 10 };
+    // the plane 200 m ahead along a view 1 in 20 down
+    const pivot = groundPivot(eye, lookingAt(eye, { x: 0, y: 200, z: 0 }));
+    expect(pivot.distanceTo(new Vector3(0, 0, 10))).toBeCloseTo(ORBIT_MAX_PIVOT_DISTANCE);
+    expect(pivot.z).toBeGreaterThan(0);
   });
 });

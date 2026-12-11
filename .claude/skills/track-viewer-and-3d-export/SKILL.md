@@ -210,7 +210,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   reload after a rebuild, Cmd+R) gets its tabs back: every frontend ready opens the files of the tabs again, the
   active one last (`FileAPI.tab_paths`, `set_active_file`), their data in memory with its unsaved changes, the history
   taken from the backend (`ChangesService.syncState`). Save, Reload
-  and Close act on the active tab; Undo / Redo on the window's history (the tab of the change undone shows). A change
+  and Close act on the active tab; Undo / Redo on the window's history (the tab the change was made in shows, `UndoneChange.origin`, though the change
+  is of another file only: a world's object in its stream file; not known after a page reload: the tab of its file). A change
   of a file without a tab opens it beside the active one (`MainService.openedForChange$`, a snack bar names it).
   `MainService.revealResource(id)` opens the file of any resource in a tab and asks the editors on its way to select
   it (`reveal$`: `ArchiveBlockUiComponent.revealEntry` selects the entry holding it, once per reveal).
@@ -318,7 +319,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   pinch for the distance; `isTouchpadScroll` tells a swipe from a wheel notch; held still while the gizmo or the box
   takes the pointer) is every edit mode's (picking one switches to it) and stays when the view mode comes back; it
   turns around the selection, with nothing selected around the point where the view's centre meets the plane Z = 0,
-  looking level or up around the point 100 m ahead (`groundPivot`, taken at each drag or wheel step); in the view
+  at most 50 m ahead (`ORBIT_MAX_PIVOT_DISTANCE`: farther, or looking level or up, the point 50 m ahead; `groundPivot`, taken at each drag or wheel step); in the view
   mode a left drag turns it too and a left click picks the area. Starts free. The field of view is fixed. Adapters with `chunkExport` (every one; NFS HP2 PS2 tracks' race
   objects from the export's `race_objects.json`) get chunk files from `serialize_chunks`
   (`serializers/common/chunk_export.py`): only the chunks the viewer loads are written, and after a change only the

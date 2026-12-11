@@ -54,7 +54,8 @@ The user goes through the checklist below by hand, plays with each sample and re
   - open a second file (File → Open, Recent files, drag and drop from the file manager): a tab bar appears, and the
     first editor keeps its camera and selection when you come back;
   - Save, Reload and Close act on the active tab, and closing with unsaved changes asks;
-  - Undo goes back through the window's one history and shows the tab of the change.
+  - Undo goes back through the window's one history and shows the tab the change was made in. An NFSMW road moved
+    in the world editor (a change of the stream file only) stays in the world's tab.
   - A page reload (Cmd+R, or the 4200 dev server's reload after a rebuild) brings the tabs back, the active one
     active, with their unsaved changes and the undo history.
 - [ ] **Edits of other files:** an edit that changes another file opens it in a tab marked unsaved, and saving the
@@ -135,7 +136,7 @@ cameras, switched by the buttons in the view header or C, the view staying where
   on the minimap. C while flying switches to orbit.
 - Orbit: picking an edit mode switches to it, and it stays back in View. Right drag (in View a left drag too) turns
   around the selection, with nothing selected around the point where the middle of the view meets the ground plane
-  Z = 0 (looking level or up: 100 m ahead); the wheel zooms, Shift + drag pans; in View a click picks the area.
+  Z = 0, at most 50 m ahead (farther, or looking level or up: the point 50 m ahead); the wheel zooms, Shift + drag pans; in View a click picks the area.
 
 - [ ] `tnfs track`: `AL1.TRI`. The area (a road point: chunk outline, terrain row, verge and barrier posts), edit modes
   Props / Terrain / Road, "Props of chunk n", "Edit texture" / "Edit model" into the FAM. The terrain chunk's texture

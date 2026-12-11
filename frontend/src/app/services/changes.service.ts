@@ -56,6 +56,17 @@ export type ChangeEntryPayload =
       changes: ChangeEntry[];
     };
 
+// A change's key, the same in the backend's copy of the history (`syncState`)
+function changeKey(change: ChangeEntry): string {
+  return change.op === 'bundle'
+    ? `bundle|${change.timestamp}|${change.changes[0]?.id ?? ''}`
+    : `${change.op}|${change.id}|${change.timestamp}`;
+}
+
+// What an undo or redo changed: the tab the change was made in (null: not known, a page loaded again since) and the
+// files it changed
+export type UndoneChange = { origin: string | null; files: string[] };
+
 // the ids of the files a change changes (of every change of a bundle)
 export function changeFiles(change: ChangeEntry): string[] {
   if (change.op === 'bundle') {
@@ -223,6 +234,7 @@ export class ChangesService {
     private readonly files: OpenFilesService,
   ) {
     this.api.onAppendChanges$.subscribe(([changes]) => {
+      this.rememberOrigin(changes);
       if (this._localRevision < this._changes.length) {
         this._changes.splice(this._localRevision);
       }
@@ -277,6 +289,7 @@ export class ChangesService {
   }
 
   public async appendChanges(...newChanges: ChangeEntry[]): Promise<void> {
+    this.rememberOrigin(newChanges);
     let poppedChanges = this.changes.length - this._localRevision;
     if (poppedChanges > 0) {
       this._changes.splice(this._localRevision);
@@ -309,9 +322,24 @@ export class ChangesService {
     }
   }
 
-  // the files of the change undone
-  public async undo(): Promise<string[]> {
-    if (this._localRevision === 0) return [];
+  // the tab each change was made in (by `changeKey`): its undo and redo show that tab, though the change may be of other
+  // files only (a world's object moved in its stream file)
+  private readonly origins = new Map<string, string>();
+
+  private rememberOrigin(changes: ChangeEntry[]) {
+    const tab = this.files.activeId$.value;
+    for (const change of tab ? changes : []) {
+      if (!this.origins.has(changeKey(change))) this.origins.set(changeKey(change), tab!);
+    }
+  }
+
+  private undone(change: ChangeEntry): UndoneChange {
+    return { origin: this.origins.get(changeKey(change)) ?? null, files: changeFiles(change) };
+  }
+
+  // the change undone
+  public async undo(): Promise<UndoneChange | null> {
+    if (this._localRevision === 0) return null;
     const change = this.changes[this._localRevision - 1];
     let affectedIds = ChangeExecutor.revertChange(this.files, change);
     this._localRevision -= 1;
@@ -324,12 +352,12 @@ export class ChangesService {
     );
     await this.track(this.refreshState());
     this.notifyUi(affectedIds);
-    return changeFiles(change);
+    return this.undone(change);
   }
 
-  // the files of the change redone
-  public async redo(): Promise<string[]> {
-    if (this._localRevision === this._changes.length) return [];
+  // the change redone
+  public async redo(): Promise<UndoneChange | null> {
+    if (this._localRevision === this._changes.length) return null;
     const change = this.changes[this._localRevision];
     let affectedIds = ChangeExecutor.applyChange(this.files, change);
     this._localRevision += 1;
@@ -342,7 +370,7 @@ export class ChangesService {
     );
     await this.track(this.refreshState());
     this.notifyUi(affectedIds);
-    return changeFiles(change);
+    return this.undone(change);
   }
 
   private notifyUi(blockIds: string[]) {
