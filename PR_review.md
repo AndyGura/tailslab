@@ -40,8 +40,13 @@ The user goes through the checklist below by hand, plays with each sample and re
 7. **nfs-web:** `frontend/src/nfs-three-lib/` and the car mesh controllers are copied into nfs-web as they are: keep
    them free of GUI services. nfs-web runs only TNFS live; the other games' export names may change.
 8. **Commit** each fix on its own once the user confirms it: a short message, no Co-Authored-By / Claude-Session
-   lines. Validation of game files ("data left out of date" warnings) is an add-on in its own module and component:
-   nothing else may depend on it.
+   lines.
+9. **Game data:** what the game reads that is derived from an edited thing follows the edit (core: the NFS5 wall edges
+   and racing lines, the NFS HP2 PC floors). Warnings about game data an edit left out of date are an add-on,
+   `library/edit_warnings/` with `frontend/.../common/edit-warnings/` ("Game data" in the track viewer's sidebar):
+   nothing else may depend on it. To remove it, delete those two folders and the lines naming them:
+   `bridge.expose(edit_warnings)` and its import in `api/api.py`, `editWarnings` in both API delegates, and
+   `<app-edit-warnings>` with its import in the track viewer.
 
 ## Everywhere
 
@@ -61,6 +66,9 @@ The user goes through the checklist below by hand, plays with each sample and re
   window (macOS Finder; `run.py <file>` on every platform).
 - [ ] **Drag and drop (macOS, Windows):** drop files on the window. "Drop to open" shows while dragging, and each file
   opens in a tab.
+- [ ] **Game data (track viewer sidebar):** "Nothing the game reads is out of date" on the game's tracks (NFS5, NFS HP2
+  PC; no section for the others). A warning appears a second after an edit leaves derived data out of date, e.g. an
+  end of a wall edge moved in the `.edg` tab of an NFS5 track.
 
 ## Props
 
@@ -135,9 +143,15 @@ any screen size.
 - [ ] `nfs5 track`: `monaco5.crp`. Props, Terrain, Road, Lights, Sounds, AI lines; the route point area. A point to
   point track (`alps.crp`): the finish line stripes on the road per race direction, the "Race objects" choice in
   Scene.
+  - Scene > Shown > "Wall edges" (off at first): a Terrain move of a vertex at a wall takes the yellow edge ends at it
+    along, and `<track>.edg` opens in its tab.
+  - A Road move takes the racing lines' points of the slice along (`racer/work/<track>0.lsp` / `1.lsp` in their tabs).
 - [ ] `nfs6 track`: Parkland `level00/aipaths.dat`.
   - Every compartment of the location, and the level's props.
   - Edit modes: Route (Save as track…), Props (`level.dat` opens in its tab), Terrain (`compNN.o` opens in its tab).
+  - A Terrain move takes the floor the car drives on along: Scene > Shown > "Race's compartments" (the floors'
+    outline) follows the vertex, and `compNN.viv` opens in its tab. So does a vertex move in `compNN.o`'s own model
+    editor.
 - [ ] `nfs6_ps2 track`: `TRACKB41.LZC`.
   - Levels of detail by size on the screen (Scene can force one), boats and trees facing the camera.
   - Sections switching with the camera's zone ("Every section" loads all).

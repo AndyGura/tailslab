@@ -133,9 +133,24 @@ vertex colours), `eac-images-and-audio`.
   about the vertical; export rotation (x, z, y, w) of the file's (x, y, z, w); `ResourcePath`s of level.dat, which
   opens in its tab; `match` `gob`), `terrain` (`NFS6_TERRAIN_SPATIAL_EDIT_KIND`: the vertices of the chunk's
   compartment, its `EaglModel` kind `vertex` through `ResourcePath`s of `compNN.o`, which opens in its tab; ids
-  `<chunk>/<vertex>`; the floor `mesh.sim` the car drives on stays as it is). "Edit model": a prop's levelG.o (the
+  `<chunk>/<vertex>`; the floor follows, below). "Edit model": a prop's levelG.o (the
   whole file, its models are no entries an editor selects), a vertex's compartment; "Edit texture": a prop model's
   images of `level.fsh`, a vertex's polygons' of `track.fsh` (`persist.viv`).
+- The floors (`resources/eac/maps/nfs6_floor.py`; the decompiled functions in nfs-web
+  `decomp/nfs6/port-work/track-editor/d_track_funcs.c`): `compNN.viv` mesh.sim, separate geometry whose corners lie
+  on the compartment's drawn vertices (2470 of the 2472 of Parkland comp01): 64-byte quads (most of them triangles,
+  their last corner repeated; corners stored to 1 cm), each with light bytes, a normal (x 32767 truncated: the
+  diagonals' cross product, negated, 96 % of the files' exactly, small triangles' not) and edge flags, then a grid
+  (0x43ba80: 32 m cells centred on the least corner, round(extent / 32) + 1 of them; each cell lists the quads whose
+  x / z box meets it, the ones with a border edge swapped in first: the same bytes as every file of the game, all
+  113). A moved drawn vertex of a compartment, in the track viewer's terrain mode (`terrain_move_values`) or the
+  compartment's own model editor (`EaglMeshSpatialEditable.spatial_move` for a `compNN.o` next to its `compNN.viv`,
+  `is_compartment_model`), takes the floor corners at it (1 mm) along, the moved quads' normals and the grid made
+  again (`compartment_floor_values`: `BytesAt` of the item, the whole item when the grid's size changed;
+  `compNN.viv` opens in its own tab). `location_floors` reads a floor with unsaved changes from memory (the route
+  walk, the props' placing, `race_ground.json`). The props stand on the floors: the game puts them there at run time.
+  The light bytes and edge flags stay; the road paths' heights stay (the game's files have them up to 60 m off the
+  floors).
 - The track viewer's export (`Nfs6AiPathsSerializer.serialize_chunks`, adapter `NFS6_TRACK_ADAPTER` of
   `frontend/.../track-map.block-ui/nfs6-track.ts`, drawn by `EacTrackMapEntity`): chunks of the shown compartments
   (`chunk_compartments`) with the props over their floors as dummies of `_extra.json` (`model_ref_id`

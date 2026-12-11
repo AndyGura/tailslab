@@ -197,6 +197,11 @@ export abstract class BaseApiDelegateService {
     return (await this.getImpl()).assetSources(id);
   }
 
+  // The game data the edits of a resource left out of date (library/edit_warnings: an add-on), null: not checked
+  public async editWarnings(id: string): Promise<{ title: string; detail: string; file: string | null }[] | null> {
+    return (await this.getImpl()).editWarnings(id);
+  }
+
   // palette indices the images using the palette hold
   public async paletteUsage(paletteId: string): Promise<number[]> {
     return (await this.getImpl()).paletteUsage(paletteId);

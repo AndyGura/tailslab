@@ -210,18 +210,34 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   the templates; an instance moves and turns by its `rt` parts, any other by its vertices (every level and frame, a
   damaged part's offsets turned only), its effects and its Base box and centre; turned around the vertical axis),
   Terrain (the vertices of the other articles, frame 0, handle `lods` its level; the same corner of the articles whose
-  sphere is near it moves along; the Base box and radius grow to hold it; `.edg` walls are not made again), Road (the
+  sphere is near it moves along; the Base box and radius grow to hold it), Road (the
   `DmiS` slices: every slice of the game has its forward vector the unit direction to the next slice of its section
   (a section's last keeps its own) and its right vector square in x / z to the bisector of the previous slice's
   forward and its own (a section's first: its own), checked on all 15 tracks; a move makes them again), Lights (an
   instance's through its `rt`), Sounds (`Nfs5TrackSceneSpatialEditable`: the scene file's positions, written as `%f`
   over their words), AI line / AI line (reversed) (`Nfs5RacingLineSpatialEditable` of `Nfs5AiRacingLine`: x and z of
   a point, the height the slice's). The linked files' kinds are edited through `spatial_edit_resource` (`track_id`);
-  an edit of the scene or a `.lsp` file opens it in a tab of its own, saved from there (saving the CRP writes the CRP only). The editor's export is `serialize_chunks` (a chunk's fingerprint:
+  an edit of the scene or a `.lsp` file opens it in a tab of its own, saved from there (saving the CRP writes the CRP
+  only). What the game reads besides the CRP follows the edits (`spatial_edit_resource` records the track's id,
+  `_resource_id`, for its linked files), each a `ResourcePath` of the file, which opens in its own tab:
+  - the wall edges of `<track>.edg` (linked file `NFS5_TRACK_WALL_EDGES`, the collision files folder's): the game's
+    cache of the edges between a drivable and a not drivable face of the collision (0x488590; the collision's faces
+    are the `vt` vertices of the first level of detail, first frame, as stored, 0x4750b0), every end of the game's
+    files on such a vertex (all 15 tracks). A terrain or prop move (`_with_wall_edges`) moves the ends at the level 0
+    vertices it moves (within 1 mm) by as much; an instance's (`rt`) faces stay at its template's, its edges too;
+  - the racing lines (`_racing_line_values`): a road slice's points of `<track>0.lsp` / `1.lsp` move as much in x / z
+    as the slice;
+  - built when a race loads, nothing to follow: the collision's faces and objects (`nfs5_track_collision.py`). Not
+    followed: the junction weights `<track>.jnc` (read only with a record per junction of the spline: a road move
+    changing the junctions makes the game drop them; the edit warnings say so), the occluder lines of the CRP part
+    " siV", the far distances of `<track>_forward.key` / `_backwards.key` (per slice: no slice is added or removed);
+    `.map` / `.dtx` are not parsed.
+  The editor's export is `serialize_chunks` (a chunk's fingerprint:
   its position, the data of its articles and sound sources, the materials). GUI (`frontend/.../track-map.block-ui/`):
   `nfs5-track.ts` (`NFS5_TRACK_ADAPTER`: the layout's road points carry their slice and chunk, the area is a route
   point; area shapes: the chunk's road between the edges, the slice, posts at the lane edges and the road edges; props
-  of the area's chunk by `article_chunks`; overlays: the AI lines, the lanes' centres, the road edges),
+  of the area's chunk by `article_chunks`; overlays: the wall edges (`wall_edges.json`, `_write_track_wall_edges`,
+  the `.edg` as edited, every call; off at first), the AI lines, the lanes' centres, the road edges),
   `Nfs5TrackAreaComponent` (the slice: lanes, lane widths, road edges, the AI lanes of `lane_bits` (lane k: bit 22 -
   k), vectors; its section and chunk; the racing lines' points with their offset across the slice),
   `Nfs5TrackSoundComponent` (a selected sound source's element: mode, sound, reach, intervals, repeats).

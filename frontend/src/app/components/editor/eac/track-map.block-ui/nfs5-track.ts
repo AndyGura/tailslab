@@ -300,8 +300,9 @@ async function loadAiLines(serializedPaths: string[], name: string): Promise<Tra
   }
 }
 
-// The racing lines of the AI (the .lsp files), the lanes' centres of the slices (where the AI's lanes are: Porsche.exe
-// 0x40eb20) and the road edges (the half widths: the traffic stays inside them, 0x402a40)
+// The walls of the collision (the .edg file), the racing lines of the AI (the .lsp files), the lanes' centres of the
+// slices (where the AI's lanes are: Porsche.exe 0x40eb20) and the road edges (the half widths: the traffic stays
+// inside them, 0x402a40)
 export async function nfs5Overlays(data: BlockData, serializedPaths: string[]): Promise<TrackOverlay[]> {
   const { slices } = nfs5Slices(data);
   const sections = sectionRuns(data, slices.length);
@@ -320,11 +321,22 @@ export async function nfs5Overlays(data: BlockData, serializedPaths: string[]): 
       ),
     );
   }
-  const [aiLine, reverseLine] = await Promise.all([
+  const [aiLine, reverseLine, wallEdges] = await Promise.all([
     loadAiLines(serializedPaths, 'ai_line.json'),
     loadAiLines(serializedPaths, 'ai_line_reverse.json'),
+    loadAiLines(serializedPaths, 'wall_edges.json'),
   ]);
   return [
+    {
+      key: 'wall_edges',
+      title: 'Wall edges',
+      description:
+        "The walls of the track's collision, <track>.edg: the edges between a drivable and a not drivable face, which " +
+        'stop a car at any height (Porsche.exe 0x487e80); terrain and prop moves take the edges at their vertices along',
+      color: 0xffca28,
+      lines: wallEdges,
+      hidden: true,
+    },
     {
       key: 'ai_line',
       title: 'AI line',

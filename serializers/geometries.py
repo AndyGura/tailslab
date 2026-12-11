@@ -1407,6 +1407,18 @@ def _nfs5_track_name(id: str) -> str:
     return os.path.splitext(os.path.basename(id_to_path(id)))[0]
 
 
+NFS5_TRACK_WALL_EDGES = LinkedFile(
+    'nfs5_track_wall_edges',
+    'Wall edges',
+    "`<track>.edg` of the collision files folder: the walls of the track's collision (`Nfs5WallEdges`). The track "
+    "editor's terrain and prop moves move the edges at the vertices they move along",
+    lambda id: find_file_case_insensitive(
+        path_join(NFS5_TRACK_COLLISION_FOLDER.path(id) or '.', _nfs5_track_name(id) + '.edg')
+    ),
+    applies=_is_nfs5_track,
+)
+
+
 def _nfs5_racing_line_file(reverse: int):
     def find(id: str) -> Optional[str]:
         folder = os.path.dirname(id_to_path(id)) or '.'
@@ -1454,6 +1466,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         NFS5_GLARE_TEXTURES_FILE,
         NFS5_TRACK_TEXTURES,
         NFS5_TRACK_COLLISION_FOLDER,
+        NFS5_TRACK_WALL_EDGES,
         NFS5_TRACK_RACING_LINE,
         NFS5_TRACK_RACING_LINE_REVERSE,
         NFS5_TRACK_AUDIO_SCENE,
@@ -2242,7 +2255,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
         its "_extra.json", "terrain_chunk_<i>.articles.json"), written for the requested chunks when out of date (a
         chunk's fingerprint: its position, the data of its articles and sound sources, the materials); `files`:
         "track_layout.json" (`_write_track_layout`, without the templates and scene objects), "ai_line.json" /
-        "ai_line_reverse.json" (`_write_track_ai_lines`), written on every call, and the race objects
+        "ai_line_reverse.json" (`_write_track_ai_lines`), "wall_edges.json" (`_write_track_wall_edges`), written on
+        every call, and the race objects
         (`_serialize_race_objects`), written when they change. Returns {'chunk_count', 'chunks': {i:
         {'fingerprint', 'files', 'position'}}, 'files'}, positions in export axes"""
         import config
@@ -2287,6 +2301,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         files = (
             [self._write_track_layout(path, layout)]
             + self._write_track_ai_lines(path, data, layout, id)
+            + self._write_track_wall_edges(path, id)
             + self._serialize_race_objects(data, block, material_texture, layout, path, id, common)
         )
         return {
@@ -2442,6 +2457,33 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 f,
             )
         return layout_path
+
+    @staticmethod
+    def _write_track_wall_edges(path: str, file_id) -> List[str]:
+        """`wall_edges.json`: the wall edges of `NFS5_TRACK_WALL_EDGES` (`Nfs5WallEdges`, as edited: open in a tab),
+        `lines`: [{`points`: the two ends, `closed`: false}], CRP coordinates (Y up); no lines without the file"""
+        import json
+        from library import require_resource
+
+        edges_path = NFS5_TRACK_WALL_EDGES.path(file_id) if file_id else None
+        lines = []
+        if edges_path:
+            try:
+                (_, _, edges), _ = require_resource(path_to_name(edges_path))
+                lines = [
+                    {
+                        'points': [{k: round(edge[end][k], 2) for k in 'xyz'} for end in ('p0', 'p1')],
+                        'closed': False,
+                    }
+                    for edge in edges['edges']
+                ]
+            except Exception:
+                traceback.print_exc()
+        os.makedirs(path, exist_ok=True)
+        out = path_join(path, 'wall_edges.json')
+        with open(out, 'w') as f:
+            json.dump({'lines': lines}, f, separators=(',', ':'))
+        return [out]
 
     @staticmethod
     def _write_track_ai_lines(path: str, data, layout, file_id) -> List[str]:

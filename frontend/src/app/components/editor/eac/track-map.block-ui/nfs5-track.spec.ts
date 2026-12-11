@@ -181,19 +181,38 @@ describe('NFS5 track', () => {
         },
       ],
     };
-    spyOn(window, 'fetch').and.callFake(
-      async (path: any) => new Response(JSON.stringify(String(path).endsWith('/ai_line.json') ? lines : { lines: [] })),
-    );
-    const overlays = await nfs5Overlays(crp(), ['out/ai_line.json', 'out/ai_line_reverse.json']);
-    expect(overlays.map(o => o.key)).toEqual(['ai_line', 'ai_line_reverse', 'lanes', 'edges']);
-    expect(overlays[0].lines).toEqual(lines.lines);
-    expect(overlays[1].lines).toEqual([]);
+    const walls = {
+      lines: [
+        {
+          points: [
+            { x: 0, y: 0, z: 0 },
+            { x: 0, y: 1, z: 2 },
+          ],
+          closed: false,
+        },
+      ],
+    };
+    spyOn(window, 'fetch').and.callFake(async (path: any) => {
+      const name = String(path);
+      return new Response(
+        JSON.stringify(
+          name.endsWith('/ai_line.json') ? lines : name.endsWith('/wall_edges.json') ? walls : { lines: [] },
+        ),
+      );
+    });
+    const overlays = await nfs5Overlays(crp(), ['out/ai_line.json', 'out/ai_line_reverse.json', 'out/wall_edges.json']);
+    expect(overlays.map(o => o.key)).toEqual(['wall_edges', 'ai_line', 'ai_line_reverse', 'lanes', 'edges']);
+    // the walls of the .edg file, switched off at first
+    expect(overlays[0].lines).toEqual(walls.lines);
+    expect(overlays[0].hidden).toBeTrue();
+    expect(overlays[1].lines).toEqual(lines.lines);
+    expect(overlays[2].lines).toEqual([]);
     // a lane each side per section, the centres 3 m from the spline
-    const lanes = overlays[2].lines;
+    const lanes = overlays[3].lines;
     expect(lanes.length).toBe(4);
     expect(lanes[0].points.length).toBe(12);
     expect(lanes[0].points[0].x).toBe(-3);
-    expect(overlays[3].lines.map(l => l.points[0].x)).toEqual([8, 8, -8, -8]);
+    expect(overlays[4].lines.map(l => l.points[0].x)).toEqual([8, 8, -8, -8]);
   });
 
   it('reads the layout of the chunked export', async () => {

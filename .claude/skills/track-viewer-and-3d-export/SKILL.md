@@ -225,8 +225,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   chunks on the way loaded first, `ensureDataPath`), the adapter's `handleComponent` (inputs `TrackHandleProperties`,
   the handle as loaded too: an NFSU2 / NFSMW world's object, its instance of the stream file by the handle's
   `resource_id`), the
-  area's sections, "Track" (the adapter's `commonFields`, folded); status bar with the keys, the selection and the
-  area. The data in the sidebar is `CompactFieldsComponent` (`common/compact-fields/`, also the model editor's "Fields"
+  area's sections, "Game data" (`EditWarningsComponent`: the game data the edits left out of date, the add-on
+  `library/edit_warnings/` of skill `read-block-framework`; none for a resource it does not check), "Track" (the
+  adapter's `commonFields`, folded); status bar with the keys, the selection and the area. The data in the sidebar is `CompactFieldsComponent` (`common/compact-fields/`, also the model editor's "Fields"
   and the polygon panel's): a row per field (dim key with the description as tooltip), points as X / Y / Z, angles in
   degrees, enums as selects, flags as checkboxes, compounds and delegates as groups, other fields (arrays, bytes) in
   their own block UI; a value typed is one change. The field picking a sibling delegate's block (its schema's

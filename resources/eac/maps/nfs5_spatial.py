@@ -9,9 +9,10 @@ Export space = the files the track serializer writes for the viewer: CRP coordin
 its article or slice is in, a sound source's the chunk nearest to it."""
 
 import math
+import re
 from typing import Dict, List, Optional, Tuple
 
-from library.spatial_edit import SpatialEditable, SpatialHandle, stored_value
+from library.spatial_edit import ResourcePath, SpatialEditable, SpatialHandle, stored_value
 from resources.eac.maps.nfs4_spatial import matrix_export_rotation, rotate_export_yaw, yaw_of
 
 NFS5_TRACK_SPATIAL_EDIT_KINDS = [
@@ -21,7 +22,8 @@ NFS5_TRACK_SPATIAL_EDIT_KINDS = [
         'description': 'Move the objects (the articles with an object tag: signs, lamp posts, sawhorses, bushes...; '
         'not the templates of the instance bundle) and turn them around the vertical axis. An instance (an article '
         'with a `rt` part) moves and turns by its transformations; any other one by its vertices (every level of '
-        'detail and frame), its effects (lights, particles) and its bounding box and sphere',
+        'detail and frame), its effects (lights, particles) and its bounding box and sphere, the wall edges of '
+        '`<track>.edg` at its vertices along (in their own tab)',
         'translate_axes': 'xyz',
         'rotate_axes': 'z',
     },
@@ -32,7 +34,8 @@ NFS5_TRACK_SPATIAL_EDIT_KINDS = [
         'chunks beside them...) of the level of detail shown. The same corner of the articles next to it (at the same '
         'place, of the same level) moves along; the bounding box and sphere of a changed article grow to hold the '
         'vertex (Porsche.exe draws an article by its sphere, a cylinder object collides at the centre of its box). The '
-        'collision faces follow (the game builds them from the triangles), the wall edges of `<track>.edg` do not',
+        'collision faces follow (the game builds them from the triangles), so do the ends of the wall edges of '
+        '`<track>.edg` at the vertex (the walls between a drivable and a not drivable face; in their own tab)',
         'translate_axes': 'xyz',
         'rotate_axes': '',
         'deforms_mesh': True,
@@ -43,7 +46,8 @@ NFS5_TRACK_SPATIAL_EDIT_KINDS = [
         'description': 'Move the slices of the road spline ("DmiS"): the forward vectors of the slice and of the one '
         'before it follow (the direction to the next slice of the section), the right vectors of the slices next to '
         'them (square in x / z to the bisector of the forward vectors before and at the slice), as every slice of '
-        'the game has them; the up vector stays',
+        "the game has them; the up vector stays. The racing lines' points of the slice (`racer/work/<track>0.lsp` / "
+        '`1.lsp`) move as much in x / z (in their own tabs)',
         'translate_axes': 'xyz',
         'rotate_axes': '',
     },
@@ -99,11 +103,27 @@ NFS5_LIGHT_EFFECT = 2
 
 # a vertex of an article this close (m) to a moved one is the same corner of the terrain: it moves along
 _SHARED_VERTEX_DISTANCE = 1e-3
+# the level of detail the collision is built from (Porsche.exe 0x4750b0: the first level of the Base part, its first
+# frame): the faces of its `vt` vertices as stored, the wall edges of `<track>.edg` between a drivable and a
+# not drivable face (0x488590, the file's cache of them: every end of the game's files lies on such a vertex)
+_COLLISION_LEVEL = 0
+# a wall edge end this close (m, on every axis) to a moved collision vertex is at it
+_WALL_EDGE_REACH = 1e-3
 # the margin (m) around an article's sphere within which its vertices are looked at for corners of a moved one (the
 # sphere holds the first level of detail)
 _SHARED_VERTEX_REACH = 1.0
 
 Point = Tuple[float, float, float]
+
+
+def _neighbour_keys(key: Tuple[int, int, int]):
+    """The metre cells around a point's cell (its own first)"""
+    yield key
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                if dx or dy or dz:
+                    yield key[0] + dx, key[1] + dy, key[2] + dz
 
 
 def _to_export(p) -> List[float]:
@@ -196,7 +216,12 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
         schema = super().schema
         return {**schema, 'spatial_edit': [*schema.get('spatial_edit', []), *NFS5_TRACK_SPATIAL_EDIT_KINDS]}
 
+    # the track's resource, given before every spatial call (`spatial_edit_resource`): its linked files (the wall edges,
+    # the racing lines) follow its edits
+    _resource_id: Optional[str] = None
+
     def spatial_edit_resource(self, resource_id: str, kind: str) -> str:
+        self._resource_id = resource_id
         if kind not in _LINKED_KINDS:
             return super().spatial_edit_resource(resource_id, kind)
         import serializers.geometries
@@ -367,14 +392,101 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
             return super().spatial_move(read_data, kind, handle_id, position, rotation)
         target = _from_export(position)
         if kind == 'prop':
-            return self._move_prop(read_data, int(handle_id), target, rotation)
+            return self._with_wall_edges(read_data, self._move_prop(read_data, int(handle_id), target, rotation))
         if kind == 'light':
             return self._move_light(read_data, handle_id, target)
         if kind == 'road_point':
-            return self._move_slice(read_data, int(handle_id), target)
+            values = self._move_slice(read_data, int(handle_id), target)
+            return {**values, **self._racing_line_values(read_data, int(handle_id), values)}
         if kind == 'terrain_vertex':
-            return self._move_vertex(read_data, int(handle_id), [float(x) for x in position])
+            return self._with_wall_edges(
+                read_data, self._move_vertex(read_data, int(handle_id), [float(x) for x in position])
+            )
         raise ValueError(f'Unknown spatial edit kind {kind}')
+
+    # what the game reads besides the CRP follows its edits: the wall edges of `<track>.edg` (the collision faces are
+    # built from the CRP when a race loads) and the racing lines of `racer/work/<track>0.lsp` / `1.lsp`
+
+    def _linked(self, name: str):
+        """(resource id, block, data) of a linked file of the track (serializers/geometries.py), None without it"""
+        import serializers.geometries
+        from library import require_resource
+        from library.utils.id import path_to_name
+
+        path = getattr(serializers.geometries, name).path(self._resource_id) if self._resource_id else None
+        if not path:
+            return None
+        (linked_id, block, data), _ = require_resource(path_to_name(path))
+        return linked_id, block, data
+
+    def _with_wall_edges(self, read_data, values: Dict) -> Dict:
+        """`values` (of vertex positions of the track) and the ends of the wall edges at the collision vertices they
+        move, moved by as much (`<track>.edg`, a `ResourcePath`: an edit opens the file in its own tab). The game's
+        cache of the edges between a drivable and a not drivable face: the faces keep their corners, so an edge keeps its
+        ends at them"""
+        moved = []
+        for path, value in values.items():
+            match = (
+                re.fullmatch(r'articles/(\d+)/parts/(\d+)/data/data/(\d+)/position', path)
+                if isinstance(path, str)
+                else None
+            )
+            if not match:
+                continue
+            i, j, k = (int(x) for x in match.groups())
+            part = read_data['articles'][i]['parts'][j]['data']
+            info = part['part_info']
+            if info['lod'] != _COLLISION_LEVEL or info['animation_index'] != 0 or info['damage'] != 0:
+                continue
+            old = _xyz(part['data'][k]['position'])
+            if old != _xyz(value):
+                moved.append((old, _xyz(value)))
+        linked = self._linked('NFS5_TRACK_WALL_EDGES') if moved else None
+        if linked is None:
+            return values
+        edges_id, edges_block, edges = linked
+        point_block = edges_block.field_blocks_map['edges'].child.field_blocks_map['p0']
+        ends = {}
+        for e, edge in enumerate(edges['edges']):
+            for end in ('p0', 'p1'):
+                ends.setdefault(tuple(round(edge[end][c]) for c in 'xyz'), []).append((e, end))
+        edge_values = {}
+        for old, new in moved:
+            delta = _sub(new, old)
+            key = tuple(round(c) for c in old)
+            for near in _neighbour_keys(key):
+                for e, end in ends.get(near, ()):
+                    point = _xyz(edges['edges'][e][end])
+                    if max(abs(point[c] - old[c]) for c in range(3)) <= _WALL_EDGE_REACH:
+                        edge_values[ResourcePath(edges_id, f'edges/{e}/{end}')] = stored_value(
+                            point_block, _dict(_add(point, delta))
+                        )
+        return {**values, **edge_values}
+
+    def _racing_line_values(self, read_data, n: int, values: Dict) -> Dict:
+        """The racing lines' points of slice `n` (`racer/work/<track>0.lsp` / `1.lsp`: a point per slice, x and z)
+        moved by as much as the slice in x / z (`values` of `_move_slice`): the line keeps its place on the road"""
+        from serializers.misc.nfs5_track_chunks import nfs5_track_spline
+
+        k, slices, _ = nfs5_track_spline(read_data)
+        new = values.get(f'common_parts/{k}/data/data/{n}/position')
+        if new is None:
+            return {}
+        old = slices[n]['position']
+        dx, dz = new['x'] - old['x'], new['z'] - old['z']
+        line_values = {}
+        for name in ('NFS5_TRACK_RACING_LINE', 'NFS5_TRACK_RACING_LINE_REVERSE'):
+            linked = self._linked(name)
+            if linked is None or n >= len(linked[2]['points']):
+                continue
+            line_id, line_block, line = linked
+            point = line['points'][n]
+            value = stored_value(
+                line_block.field_blocks_map['points'].child, {'x': point['x'] + dx, 'z': point['z'] + dz}
+            )
+            if value != point:
+                line_values[ResourcePath(line_id, f'points/{n}')] = value
+        return line_values
 
     def _move_light(self, read_data, handle_id: str, target: Point) -> Dict:
         from resources.eac.geometries.nfs5 import crp_inverse_transform_point

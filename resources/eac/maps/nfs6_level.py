@@ -13,7 +13,8 @@ What NFSHP2.exe does (decompiled functions in nfs-web `decomp/nfs6/port-work/tra
   is made a rotation matrix R (0x5ffa30); the model is drawn turned by R's transpose (signs face along their roads so,
   not with R: 0.98 against 0.64 on the flat models of Tropics level02, `probe_turn.py`).
 - The compartments (`compNN.o`) are EAGL models in the world's coordinates, drawn as they are; the car drives on their
-  floors (`compNN.viv` mesh.sim), which the drawn vertices do not move.
+  floors (`compNN.viv` mesh.sim), separate geometry whose corners lie on drawn vertices: a moved vertex takes the
+  corners at it along (resources/eac/maps/nfs6_floor.py).
 
 Coordinates: the export space of the viewer is game x, z, y (Z up). A prop's drawn rotation in it is the quaternion
 (x, z, y, w) of the file's (x, y, z, w): swapping y and z mirrors the axis and negates the angle, which the transpose
@@ -43,7 +44,8 @@ NFS6_TERRAIN_SPATIAL_EDIT_KIND = {
     'kind': 'terrain',
     'title': 'Terrain',
     'description': 'The vertices of the compartments (compNN.o, EAGL models): an edit opens the compartment in its '
-    "own tab. The car drives on the compartment's floor (compNN.viv mesh.sim), which the drawn vertices do not move",
+    "own tab. The car drives on the compartment's floor (compNN.viv mesh.sim): its corners at a moved vertex follow, "
+    "their quads' normals and the floor's grid made again (compNN.viv in its own tab)",
     'translate_axes': 'xyz',
     'rotate_axes': '',
     'deforms_mesh': True,
@@ -208,8 +210,10 @@ def terrain_move_values(compartment_id: str, vertex: str, position) -> Dict[Any,
     from library.spatial_edit import ResourcePath
 
     (model_id, block, data), _ = require_resource(compartment_id)
+    # the model's own values, and its floor's (compNN.viv mesh.sim, `EaglMeshSpatialEditable.spatial_move`)
+    block.spatial_edit_resource(model_id, 'vertex')
     return {
-        ResourcePath(model_id, path): value
+        path if isinstance(path, ResourcePath) else ResourcePath(model_id, path): value
         for path, value in block.spatial_move(data, 'vertex', vertex, position, None).items()
     }
 

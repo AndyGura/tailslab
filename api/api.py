@@ -9,6 +9,7 @@ import threading
 from typing import List
 
 from api.bridge import bridge
+from library.edit_warnings import edit_warnings
 from .endpoints.conversion_api import ConversionAPI
 from .endpoints.file_api import FileAPI
 from .endpoints.file_dialog_api import FileDialogAPI
@@ -84,6 +85,7 @@ class API:
         bridge.expose(self.resource_api.mesh_auto_normals)
         bridge.expose(self.resource_api.linked_files)
         bridge.expose(self.resource_api.pick_linked_file)
+        bridge.expose(edit_warnings)
 
         # Serialization API
         bridge.expose(self.serialization_api.serialize_resource)

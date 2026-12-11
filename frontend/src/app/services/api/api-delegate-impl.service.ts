@@ -180,6 +180,10 @@ export class ApiDelegateImplService {
     return this.wrapCall('asset_sources', id);
   }
 
+  public async editWarnings(id: string): Promise<{ title: string; detail: string; file: string | null }[] | null> {
+    return this.wrapCall('edit_warnings', id);
+  }
+
   public async paletteUsage(paletteId: string): Promise<number[]> {
     return this.wrapCall('palette_usage', paletteId);
   }

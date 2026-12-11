@@ -12,7 +12,7 @@ from library import require_resource
 from library.changes_service import ChangesService
 from library.loader import clear_file_cache, require_resource_as
 from library.spatial_edit import apply_spatial_moves
-from library.utils.id import path_to_name
+from library.utils.id import join_id, path_to_name
 from resources.eac.geometries.nfs5 import CrpGeometry
 from resources.eac.maps.nfs5 import Nfs5TrackScene
 from resources.eac.maps.nfs5_spatial import nfs5_light_flare, nfs5_track_lights, nfs5_track_props
@@ -247,6 +247,88 @@ class TestNfs5TrackEdits(unittest.TestCase):
             self.assertGreaterEqual(base['box_max']['y'], shared[0]['position'][2] + 3 - 1e-3)
         self.assertTrue(any(path.endswith('/box_max') for path in changes))
         self.assertEqual(layout.article_chunks, nfs5_track_chunks(self.data).article_chunks)
+
+    def test_a_moved_terrain_vertex_takes_the_wall_edges_at_it_along(self):
+        # the ends of the wall edges of skidpad.edg lie on the collision vertices (the first level of detail)
+        edges_id = path_to_name(os.path.join(os.path.dirname(self.track_path), 'skidpad.edg'))
+        (_, _, edges), _ = require_resource(edges_id)
+        ends = {
+            tuple(round(c, 3) for c in _xyz(e[end])): (k, end)
+            for k, e in enumerate(edges['edges'])
+            for end in ('p0', 'p1')
+        }
+        self.block.spatial_edit_resource(self.name, 'terrain_vertex')
+        handle = next(
+            h
+            for h in self.block.spatial_handles(self.data, 'terrain_vertex')
+            if h['lods'] == [0] and tuple(round(h['position'][c], 3) for c in (0, 2, 1)) in ends
+        )
+        k, end = ends[tuple(round(handle['position'][c], 3) for c in (0, 2, 1))]
+        before = _xyz(edges['edges'][k][end])
+        changes, _ = apply_spatial_moves(
+            self.name,
+            self.block,
+            self.data,
+            'terrain_vertex',
+            [
+                {
+                    'id': handle['id'],
+                    'position': [handle['position'][0], handle['position'][1], handle['position'][2] + 3],
+                    'rotation': None,
+                }
+            ],
+        )
+        after = _xyz(edges['edges'][k][end])
+        self.assertAlmostEqual(after[1], before[1] + 3, places=3)
+        # x and z as the vertex keeps them (through its rounding)
+        self.assertAlmostEqual(after[0], before[0], places=3)
+        self.assertAlmostEqual(after[2], before[2], places=3)
+        # one change of both files: the edges' in the file of their own (its tab)
+        self.assertTrue(any(c['id'].startswith(edges_id + '__edges/') for c in changes))
+        self.assertTrue(any(c['id'].startswith(join_id(self.name, 'articles') + '/') for c in changes))
+        # a vertex of another level moves no edge
+        self.block.spatial_edit_resource(self.name, 'terrain_vertex')
+        other = next(h for h in self.block.spatial_handles(self.data, 'terrain_vertex') if 0 not in h['lods'])
+        changes, _ = apply_spatial_moves(
+            self.name,
+            self.block,
+            self.data,
+            'terrain_vertex',
+            [
+                {
+                    'id': other['id'],
+                    'position': [other['position'][0], other['position'][1], other['position'][2] + 3],
+                    'rotation': None,
+                }
+            ],
+        )
+        self.assertFalse(any(c['id'].startswith(edges_id) for c in changes))
+
+    def test_a_moved_slice_takes_its_racing_line_points_along(self):
+        self.block.spatial_edit_resource(self.name, 'road_point')
+        handle = self.block.spatial_handle(self.data, 'road_point', '3')
+        line_points = []
+        for path in (self.line_path, self.reverse_path):
+            (_, _, line), _ = require_resource(path_to_name(path))
+            line_points.append((line, dict(line['points'][3])))
+        changes, _ = apply_spatial_moves(
+            self.name,
+            self.block,
+            self.data,
+            'road_point',
+            [
+                {
+                    'id': '3',
+                    'position': [handle['position'][0] + 2, handle['position'][1] - 1, handle['position'][2]],
+                    'rotation': None,
+                }
+            ],
+        )
+        for line, before in line_points:
+            self.assertAlmostEqual(line['points'][3]['x'], before['x'] + 2, places=3)
+            self.assertAlmostEqual(line['points'][3]['z'], before['z'] - 1, places=3)
+        for path in (self.line_path, self.reverse_path):
+            self.assertTrue(any(c['id'] == path_to_name(path) + '__points/3' for c in changes))
 
     def test_the_racing_lines_are_the_lsp_points_at_the_slices(self):
         line_id, line_block, line = self.linked('ai_line')

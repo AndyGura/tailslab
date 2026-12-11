@@ -38,6 +38,7 @@ the other paths (shortcuts, other roads: a path no longer meeting the route keep
 paths, the level's objects (props, the places of the AI, its game objects), its props' models and lighting, the track
 list (names, `loop`, the shown `length`). A level is its folder: nothing of the other levels is read."""
 
+import hashlib
 import math
 import os
 import re
@@ -311,13 +312,31 @@ def location_compartments(folder: str) -> Dict[int, Tuple[Optional[str], Optiona
     return {k: (v[0], v[1]) for k, v in sorted(found.items())}
 
 
+def _floor_file_key(path: str) -> list:
+    """What a compartment's floor is read from: the file on disk, or its data in memory while it has unsaved changes
+    (its floor following a terrain edit, `nfs6_floor.py`)"""
+    from library.changes_service import ChangesService
+    from library.utils.id import path_to_name
+
+    if ChangesService.is_unsaved(path_to_name(path)):
+        from library import require_file
+
+        _, _, data = require_file(path)
+        child = next((c for c in data.get('children', []) if (c.get('alias') or '').lower() == 'mesh.sim'), None)
+        raw = child['item']['data'] if child else None
+        return [path, 'memory', hashlib.sha1(bytes(raw)).hexdigest() if isinstance(raw, (bytes, bytearray)) else None]
+    stat = os.stat(path)
+    return [path, stat.st_mtime_ns, stat.st_size]
+
+
 def location_floors(folder: str) -> Nfs6Floors:
-    """The floors of every compartment of a location folder, read again when a "compNN.viv" changed on disk"""
+    """The floors of every compartment of a location folder, read again when a "compNN.viv" changed on disk or in
+    memory"""
     from library import require_file
     from library.lazy import load_all
 
     vivs = {n: viv for n, (_, viv) in location_compartments(folder).items() if viv}
-    key = [[n, p, os.stat(p).st_mtime_ns, os.stat(p).st_size] for n, p in vivs.items()]
+    key = [[n, *_floor_file_key(p)] for n, p in vivs.items()]
     with _FLOORS_LOCK:
         cached = _FLOORS.get(folder)
         if cached is not None and cached[0] == key:

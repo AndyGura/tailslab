@@ -536,6 +536,97 @@ class TestNfs6LevelPropsAndTerrain(unittest.TestCase):
         models = self.block.spatial_models(self.data, 'terrain', [moved['id']], self.id)
         self.assertEqual([(m.name, m.resource_id) for m in models], [('comp02.o', compartment)])
 
+    def _floor_at(self, vertex_position):
+        """comp02.viv with a floor of two quads, the first with a corner at a vertex of comp02.o (export space) and a
+        border edge, and its grid"""
+        from resources.eac.maps.nfs6_floor import floor_file_point, mesh_sim_grid, mesh_sim_normal
+
+        x, y, z = floor_file_point(vertex_position)
+        quads = [
+            [(x, y, z), (x + 4, y, z), (x + 4, y, z - 4), (x, y, z - 4)],
+            [(x + 40, y, z), (x + 44, y, z), (x + 44, y, z - 4), (x + 40, y, z - 4)],
+        ]
+        raw = struct.pack('<II', len(quads), 0)
+        for q, corners in enumerate(quads):
+            raw += b''.join(struct.pack('<3f', *c) for c in corners) + bytes(4)
+            raw += (
+                struct.pack('<3h', *mesh_sim_normal(corners)) + bytes(2) + (b'\x01' if q == 0 else b'\x00') + bytes(3)
+            )
+        corners32 = [[list(c) for c in q] for q in quads]
+        raw += mesh_sim_grid(corners32, [True, False])
+        path = os.path.join(os.path.dirname(self.level), 'comp02.viv')
+        with open(path, 'wb') as f:
+            f.write(_bigf([('mesh.sim', raw)]))
+        clear_file_cache(path)
+        self.files.append(path)
+        return path_to_name(path), raw
+
+    def _mesh_sim(self, viv_id):
+        (_, _, data), _ = require_resource(viv_id)
+        return bytes(data['children'][0]['item']['data'])
+
+    def test_terrain_vertex_should_take_its_floor_along(self):
+        from resources.eac.maps.nfs6_floor import floor_file_point, mesh_sim_grid, mesh_sim_normal
+
+        compartment = path_to_name(os.path.join(os.path.dirname(self.level), 'comp02.o'))
+        (_, model, model_data), _ = require_resource(compartment)
+        vertex = model.spatial_handles(model_data, 'vertex')[0]
+        viv_id, before = self._floor_at(vertex['position'])
+        moved = next(h for h in self._handles('terrain', [1]) if h['id'] == f'1/{vertex["id"]}')
+        target = [moved['position'][0] + 3.0, moved['position'][1], moved['position'][2] + 2.0]
+        changes, _ = apply_spatial_moves(
+            self.id, self.block, self.data, 'terrain', [{'id': moved['id'], 'position': target, 'rotation': None}]
+        )
+        # one change of the model and of its floor (compNN.viv mesh.sim, in its own tab)
+        self.assertTrue(any(c['id'].startswith(compartment + '__') for c in changes))
+        self.assertTrue(any(c['id'] == viv_id + '__children/0/item/data' for c in changes))
+        raw = self._mesh_sim(viv_id)
+        corners = [list(struct.unpack_from('<12f', raw, 8 + q * 64)) for q in range(2)]
+        corners = [[c[k : k + 3] for k in range(0, 12, 3)] for c in corners]
+        self.assertEqual([round(v, 4) for v in corners[0][0]], [round(v, 4) for v in floor_file_point(target)])
+        self.assertEqual(struct.unpack_from('<3h', raw, 8 + 52), mesh_sim_normal(corners[0]))
+        # the other quad as it was, the grid made again from the quads
+        self.assertEqual(raw[8 + 64 : 8 + 128], before[8 + 64 : 8 + 128])
+        self.assertEqual(raw[8 + 128 :], mesh_sim_grid(corners, [True, False]))
+        # the same corner moved again in the compartment's own model editor follows too
+        model.spatial_edit_resource(compartment, 'vertex')
+        handle = model.spatial_handle(model_data, 'vertex', vertex['id'])
+        again = [handle['position'][0], handle['position'][1] - 2.0, handle['position'][2]]
+        changes, _ = apply_spatial_moves(
+            compartment, model, model_data, 'vertex', [{'id': vertex['id'], 'position': again, 'rotation': None}]
+        )
+        self.assertTrue(any(c['id'] == viv_id + '__children/0/item/data' for c in changes))
+        raw = self._mesh_sim(viv_id)
+        self.assertEqual(
+            [round(v, 4) for v in struct.unpack_from('<3f', raw, 8)], [round(v, 4) for v in floor_file_point(again)]
+        )
+
+    def test_floor_grid_should_list_the_quads_of_each_cell_borders_first(self):
+        from resources.eac.maps.nfs6_floor import mesh_sim_grid
+
+        # three quads along x: 0..10, 30..40 (a border), 60..70; cells centred on x = 0, 32, 64
+        quads = [
+            [(x0, 0.0, 0.0), (x0 + 10, 0.0, 0.0), (x0 + 10, 0.0, 10.0), (x0, 0.0, 10.0)] for x0 in (0.0, 30.0, 60.0)
+        ]
+        grid = mesh_sim_grid(quads, [False, True, False])
+        ox, oz, sx, sz, nx, nz = struct.unpack_from('<4f2i', grid)
+        # round(70 / 32) + 1 cells along x
+        self.assertEqual((ox, oz, sx, sz, nx, nz), (0.0, 0.0, 32.0, 32.0, 3, 1))
+        cells = [struct.unpack_from('<HHI', grid, 24 + 8 * k) for k in range(nx)]
+        lists, at = [], 24 + 8 * nx
+        for count, _, _ in cells:
+            lists.append(list(struct.unpack_from(f'<{count}H', grid, at)))
+            at += 2 * count
+        self.assertEqual(lists, [[0], [1], [2]])
+        self.assertEqual([c[1] for c in cells], [0, 1, 0])
+        # a border quad joining a cell is swapped in after the earlier borders
+        quads.append([(20.0, 0.0, 0.0), (40.0, 0.0, 0.0), (40.0, 0.0, 10.0), (20.0, 0.0, 10.0)])
+        grid = mesh_sim_grid(quads, [False, False, False, True])
+        nx = struct.unpack_from('<i', grid, 16)[0]
+        cells = [struct.unpack_from('<HHI', grid, 24 + 8 * k) for k in range(nx)]
+        at = 24 + 8 * nx + 2 * cells[0][0]
+        self.assertEqual(list(struct.unpack_from(f'<{cells[1][0]}H', grid, at)), [3, 1])
+
     def test_viewer_chunks_should_hold_the_props(self):
         from serializers import get_serializer
 

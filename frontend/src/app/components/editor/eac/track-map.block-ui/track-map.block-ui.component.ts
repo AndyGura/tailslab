@@ -106,6 +106,7 @@ import {
 import { SpatialEditToolbarComponent } from '../../common/spatial-edit/spatial-edit-toolbar/spatial-edit-toolbar.component';
 import { SpatialSelectionPanelComponent } from '../../common/spatial-edit/spatial-selection-panel/spatial-selection-panel.component';
 import { AssetLinksComponent } from '../../common/asset-links/asset-links.component';
+import { EditWarningsComponent } from '../../common/edit-warnings/edit-warnings.component';
 import { isFileId, isSameFile, pathToId } from '../../../../utils/join-id';
 import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
@@ -257,6 +258,7 @@ function chunkFilesOf(chunk: { fingerprint: string; files: string[] } | undefine
     SpatialEditToolbarComponent,
     SpatialSelectionPanelComponent,
     AssetLinksComponent,
+    EditWarningsComponent,
     MinimapComponent,
     CompoundBlockUiComponent,
     CompactFieldsComponent,

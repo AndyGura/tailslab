@@ -371,6 +371,26 @@ class EaglMeshSpatialEditable(VertexRecordSpatialEditable):
     the export, `_to_export`; the handles' parts are the mesh indices of the exported mesh names ("mesh_<i>_<texture>",
     a car's "<lod>_<i>_<geometry>")"""
 
+    # the model's resource, given before every spatial call (`spatial_edit_resource`): a track compartment's floor
+    # follows its vertices (resources/eac/maps/nfs6_floor.py)
+    _mesh_resource_id: Optional[str] = None
+
+    def spatial_edit_resource(self, resource_id: str, kind: str) -> str:
+        self._mesh_resource_id = resource_id
+        return super().spatial_edit_resource(resource_id, kind)
+
+    def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict[Any, Any]:
+        values = super().spatial_move(read_data, kind, handle_id, position, rotation)
+        if kind != 'vertex' or not values or not self._mesh_resource_id:
+            return values
+        from library.utils.id import id_to_path
+        from resources.eac.maps.nfs6_floor import compartment_floor_values, is_compartment_model
+
+        if not is_compartment_model(id_to_path(self._mesh_resource_id)):
+            return values
+        old = self.spatial_handle(read_data, 'vertex', handle_id)['position']
+        return {**values, **compartment_floor_values(self._mesh_resource_id, [(old, position)])}
+
     def record_layout(self, read_data) -> _EaglMeshLayout:
         return _EaglMeshLayout(read_data)
 
