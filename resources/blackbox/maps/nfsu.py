@@ -1992,6 +1992,193 @@ class NfsuTopologyTreeIndexes(Nfs6Ps2TopologyTreeIndexes):
     block_description = "NFSU polygon indexes of the squares of the race's ground (Speed1.exe 0x441660)"
 
 
+class Nfsu2TopologyHeader(ChunkBlock):
+    block_description = (
+        'NFSU2 header of the ground topology of a drivable section (speed2.exe Topology_ParseSubChunks 0x5d8140): its '
+        'grid of 32 m cells over the polygons'
+    )
+
+    CHUNK_ID = 0x00034131
+    ALIGNMENT = 0x10
+
+    class Fields(ChunkBlock.Fields):
+        section_number = (
+            IntegerBlock(length=2, is_signed=True),
+            {'description': 'Number of the drivable section (g_SectionNumberOffset 20 included)'},
+        )
+        loaded = (IntegerBlock(length=1), {'description': 'Set to 1 by the loader, 0 in the files'})
+        unk = (IntegerBlock(length=1), {'description': 'Copied by the loader, no reader found', 'is_unknown': True})
+        columns = (IntegerBlock(length=2, is_signed=True), {'description': 'Columns of the grid (cells along x)'})
+        rows = (IntegerBlock(length=2, is_signed=True), {'description': 'Rows of the grid (cells along y)'})
+        origin = (
+            Point2D(child=DecimalBlock(length=4)),
+            {
+                'description': "The grid's corner: cell (column, row) covers origin + 32 x (column, row) up to 32 m "
+                'more (multiples of 32 m in the files)'
+            },
+        )
+        bounding_box_min = (Point3D(child=DecimalBlock(length=4)), {'description': 'Minimum corner of the polygons'})
+        bounding_box_min_w = (DecimalBlock(length=4), {'description': '0'})
+        bounding_box_max = (Point3D(child=DecimalBlock(length=4)), {'description': 'Maximum corner of the polygons'})
+        bounding_box_max_w = (DecimalBlock(length=4), {'description': '0'})
+
+
+class Nfsu2TopologyPolygons(ChunkBlock):
+    block_description = (
+        "NFSU2 polygons of the ground and walls of a drivable section for the physics, laid out as NFSU's "
+        '(`NfsuTopologyTreePolygon`; speed2.exe Topology_ParseSubChunks 0x5d8140)'
+    )
+
+    CHUNK_ID = 0x00034134
+
+    class Fields(ChunkBlock.Fields):
+        polygons = (records_to_chunk_end(NfsuTopologyTreePolygon(), 32), {'description': 'Polygons'})
+
+
+class Nfsu2TopologyEntries(ChunkBlock):
+    block_description = (
+        "NFSU2 entries of the topology grid's cells: a polygon index (low 24 bits) and flags (high 8 bits, not traced)"
+    )
+
+    CHUNK_ID = 0x00034136
+
+    class Fields(ChunkBlock.Fields):
+        entries = (records_to_chunk_end(IntegerBlock(length=4), 4), {'description': 'Entries'})
+
+
+class Nfsu2TopologyCells(ChunkBlock):
+    block_description = (
+        'NFSU2 cells of the topology grid, row by row: (count << 16) | first, a run of the cell entries (0x34136)'
+    )
+
+    CHUNK_ID = 0x00034137
+
+    class Fields(ChunkBlock.Fields):
+        cells = (records_to_chunk_end(IntegerBlock(length=4), 4), {'description': 'Cells'})
+
+
+class Nfsu2Topology(ChunkBlock):
+    block_description = (
+        'NFSU2 ground topology of a drivable section of the stream file (speed2.exe Topology_LoadChunk 0x5e78a0): what '
+        'the cars drive on and hit, the polygons found through a grid of 32 m cells'
+    )
+
+    CHUNK_ID = 0x80034130
+
+    class Fields(ChunkBlock.Fields):
+        sub_chunks = chunks_field(
+            [Nfsu2TopologyHeader(), Nfsu2TopologyPolygons(), Nfsu2TopologyEntries(), Nfsu2TopologyCells()],
+            'Header, polygons, cell entries, cells',
+        )
+
+
+def _vec4(description: str):
+    return (ArrayBlock(child=DecimalBlock(length=4), length=4), {'description': description})
+
+
+class Nfsu2Smackable(DeclarativeCompoundBlock):
+    block_description = 'An NFSU2 smackable (0x70 bytes, speed2.exe Smackables_Load 0x5b0e30): a knockable object'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        definition_hash = (
+            IntegerBlock(length=4),
+            {'description': 'Hash of its definition (the location bundle chunk 0x34026)'},
+        )
+        override_index = (IntegerBlock(length=2, is_signed=True), {'description': 'Its scenery override'})
+        unk0 = (BytesBlock(length=6), {'description': 'No reader found', 'is_unknown': True})
+        live_object = (IntegerBlock(length=4), {'description': 'Run time slot'})
+        bounding_box_min = _vec4('Minimum corner of its box in world coordinates (x, y, z, 0)')
+        bounding_box_max = _vec4('Maximum corner of its box in world coordinates (x, y, z, 0)')
+        matrix = (
+            ArrayBlock(child=DecimalBlock(length=4), length=16),
+            {'description': 'Matrix 4x4 (row vectors): rows 0..2 its axes, row 3 its position, world coordinates'},
+        )
+
+
+class NfsmwSmackable(DeclarativeCompoundBlock):
+    block_description = 'An NFSMW smackable (0x40 bytes, speed.exe Smackables_Load 0x6829d0): a knockable object'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        orientation = _vec4('Orientation quaternion in the physics frame')
+        position = _vec4('Position in the physics frame (-world y, world z, world x, 1)')
+        shape_hashes = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': 'Hashes of its collision shape (the second looked up, 0x681340)'},
+        )
+        attribute_key = (IntegerBlock(length=4), {'description': 'Attribute key of the smackable'})
+        override_index = (IntegerBlock(length=4), {'description': 'Its scenery override (0x34108)'})
+        running_number = (IntegerBlock(length=4), {'description': 'Running number'})
+        flags = (IntegerBlock(length=4), {'description': "Its instance's flags (a copy)"})
+        live_object = (IntegerBlock(length=4), {'description': 'Run time slot'})
+        unk0 = (IntegerBlock(length=4), {'description': 'No reader found', 'is_unknown': True})
+
+
+class Nfsu2Smackables(ChunkBlock):
+    block_description = (
+        'NFSU2 smackables of a drivable section of the stream file (speed2.exe Smackables_Load 0x5b0e30): knockable '
+        'objects (signs, cones, benches)'
+    )
+
+    CHUNK_ID = 0x00034027
+    ALIGNMENT = 0x10
+    RECORD = Nfsu2Smackable
+    RECORD_SIZE = 0x70
+
+    def matches_chunk(self, ctx) -> bool:
+        start = ctx.buffer.tell() + 8
+        filler = -start % 0x10
+        payload = peek_chunk_payload(ctx, filler + 0x10)
+        if len(payload) < filler + 0x10:
+            return False
+        count = int.from_bytes(payload[filler + 0xC : filler + 0xE], 'little')
+        return peek_chunk_length(ctx) == filler + 0x10 + count * self.RECORD_SIZE
+
+    class Fields(ChunkBlock.Fields):
+        list_links = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': 'Run time slots, leftovers'},
+        )
+        section_number = (IntegerBlock(length=2), {'description': 'Section number (props numbering)'})
+        first_number = (IntegerBlock(length=2), {'description': 'Running number of its first smackable'})
+        num_smackables = (
+            IntegerBlock(length=2, programmatic_value=CountOf('smackables')),
+            {'description': 'Number of smackables'},
+        )
+        done = (IntegerBlock(length=1), {'description': 'Run time: set once created'})
+        padding = (IntegerBlock(length=1), {'description': '0'})
+        smackables = (
+            ArrayBlock(child=Nfsu2Smackable(), length='num_smackables'),
+            {'description': 'Smackables'},
+        )
+
+
+class NfsmwSmackables(Nfsu2Smackables):
+    block_description = (
+        'NFSMW smackables of a drivable section of the stream file (speed.exe Smackables_Load 0x6829d0): knockable '
+        'objects'
+    )
+
+    RECORD_SIZE = 0x40
+
+    class Fields(ChunkBlock.Fields):
+        list_links = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': 'Run time slots, leftovers'},
+        )
+        section_number = (IntegerBlock(length=2), {'description': 'Section number (props numbering)'})
+        first_number = (IntegerBlock(length=2), {'description': 'Running number of its first smackable'})
+        num_smackables = (
+            IntegerBlock(length=2, programmatic_value=CountOf('smackables')),
+            {'description': 'Number of smackables'},
+        )
+        done = (IntegerBlock(length=1), {'description': 'Run time: set once created'})
+        padding = (IntegerBlock(length=1), {'description': '0'})
+        smackables = (
+            ArrayBlock(child=NfsmwSmackable(), length='num_smackables'),
+            {'description': 'Smackables'},
+        )
+
+
 class NfsuTrackInfo(DeclarativeCompoundBlock):
     block_description = 'NFSU settings of a race (0xfc bytes, used in place; Speed1.exe 0x441fe0 finds one by number)'
 
@@ -2052,6 +2239,9 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     NfsuTopologyTreeSquares(),
     NfsuTopologyTreePolygons(),
     NfsuTopologyTreeIndexes(),
+    Nfsu2Topology(),
+    Nfsu2Smackables(),
+    NfsmwSmackables(),
     NfsuTrackInfos(),
     Nfsu2Roads(),
     NfsmwRoadNetwork(),

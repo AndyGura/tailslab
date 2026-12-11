@@ -41,7 +41,8 @@ class WorldGame:
     of the flags and the flag of a mesh in world coordinates, the meshes the scenery gives no model, the mesh slots of a
     definition and what each is (the first `drawn_slots` the main views', the others the reflections' and mirrors'),
     whether the instances' and cull nodes' boxes are int16 (rounded outward), the meshes of the ground (name prefixes)
-    and whether only the drivable sections have them, the mesh header's layout (`mesh_header`)"""
+    and whether only the drivable sections have them, the mesh header's layout (`mesh_header`), the scenery's
+    preculler chunk and the instance field indexing its records (none in NFSU)"""
 
     game: str
     sections_chunk: int
@@ -56,6 +57,8 @@ class WorldGame:
     integer_boxes: bool = False
     floor_mesh_prefixes: Tuple[str, ...] = ('TRN_',)
     floor_in_drivable_sections: bool = True
+    preculler_chunk: Optional[int] = None
+    preculler_field: Optional[str] = None
 
     @property
     def slots(self) -> int:
@@ -133,6 +136,8 @@ NFSU2_WORLD = WorldGame(
     undrawn_mesh_ids=_SKY_DOMES,
     slot_names=('Full detail', 'Lower detail', 'Reflections'),
     drawn_slots=2,
+    preculler_chunk=0x00034106,
+    preculler_field='preculler_index',
 )
 
 # speed.exe: cull tree 0x34105, g_SectionNumberOffset 40 (0x903164), `NfsmwSceneryInstance.exclude_flags` 0x200 no
@@ -148,6 +153,8 @@ NFSMW_WORLD = WorldGame(
     undrawn_mesh_ids=frozenset({0xBE43EDBB, 0x90F70174}),
     slot_names=('Full detail', 'Fallback', 'Lower detail', 'Reflections'),
     drawn_slots=3,
+    preculler_chunk=0x00034107,
+    preculler_field='preculler_info_index',
 )
 
 WORLD_GAMES = {x.game: x for x in (NFSU_WORLD, NFSU2_WORLD, NFSMW_WORLD)}

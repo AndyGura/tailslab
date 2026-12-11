@@ -5,7 +5,8 @@ its sceneries, its centre in the streaming sections table, its boundary), `objec
 instance of the stream file) and, for a world with a race route of its own (`race_route`), `route_point`
 (`RouteSpatialEditable` of library/spatial_edit.py: points moved, added, inserted, deleted, the route closed, reversed, its
 start set) with the race saved as another race of the game (`track_slots`, `save_track`). The objects are in the stream file: their values are
-changed through `ResourcePath`s, one change with the bundle's. Export space is the world's (Z up)."""
+changed through `ResourcePath`s, one change with the bundle's; the game data of the stream file that belongs to a
+moved section or object follows it (`_move_section_data`, `_preculler_values`). Export space is the world's (Z up)."""
 
 import math
 from typing import Any, Dict, List, Optional, Tuple
@@ -19,6 +20,14 @@ from library.spatial_edit import (
     stored_value,
 )
 
+
+# the stream file's chunks of a section that move with it (`_move_section_data`): NFSU2's ground topology (its header
+# and polygons), the smackables of NFSU2 and NFSMW, the emitter instances
+TOPOLOGY_CHUNK = 0x80034130
+TOPOLOGY_HEADER_CHUNK = 0x00034131
+TOPOLOGY_POLYGONS_CHUNK = 0x00034134
+SMACKABLES_CHUNK = 0x00034027
+EMITTER_INSTANCES_CHUNK = 0x00035020
 
 # why an object's slot names a mesh it has no "Edit model" for (`BlackBoxWorld.missing_mesh_ids`)
 MISSING_MESH_REASON = 'No file of the game holds this mesh: the game draws nothing for it either'
@@ -402,7 +411,24 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
             values[ResourcePath(world.stream_id, f'{path}/bounding_box_max/{key}')] = _box_value(
                 game, box[1][axis], True
             )
+        values.update(self._preculler_values(world, top, instance, path))
         return values
+
+    @staticmethod
+    def _preculler_values(world, top: int, instance: dict, path: str) -> Dict[Any, Any]:
+        """A moved instance's preculler record (NFSU2, NFSMW: the 32 m cells where the camera does not see it, for
+        where it stood) made record 0, empty in every preculler of the games' files: drawn from every cell"""
+        game = world.game
+        index = instance.get(game.preculler_field, 0) if game.preculler_field else 0
+        if not index or index < 0:
+            return {}
+        for chunk in world.scenery(top)['sub_chunks']:
+            data = chunk['data']
+            if isinstance(data, dict) and data.get('chunk_id') == game.preculler_chunk:
+                records = data.get('records', [])
+                if records and not any(records[0]):
+                    return {ResourcePath(world.stream_id, f'{path}/{game.preculler_field}'): 0}
+        return {}
 
     def _placed_box(self, world, info, chunk, rows, position, old_box, turn, pivot, new_pivot):
         """The world box of an instance placed by `rows` / `position`: its pivot mesh's header box placed, else its old
@@ -488,6 +514,9 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
         number = section['number'] & 0xFFFF
         # a scenery the section holds for another number (NFSU's X99) moves without the section's centre
         own = world.chunks[chunk].number in (number, number - world.game.drivable_offset)
+        if own:
+            delta = None if rotated else [position[k] - pivot[k] for k in range(3)]
+            values.update(self._move_section_data(world, chunk, moved, turn, delta))
         if own and (centre['x'] or centre['y']):
             moved_centre = moved([centre['x'], centre['y'], pivot[2]])
             for axis, key in enumerate('xy'):
@@ -495,6 +524,112 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
                     float32(moved_centre[axis])
                 )
         values.update(self._move_boundary(world, chunk, moved))
+        return values
+
+    def _move_section_data(self, world, chunk: int, moved, turn: Matrix, delta: Optional[List[float]]) -> Dict:
+        """What the stream file keeps of a section besides its sceneries, moved with it (`delta`: the move, None for a
+        turned section): NFSU2's ground topology (moved only: its grid of 32 m cells runs along the world's axes),
+        smackables (NFSU2: matrices and boxes; NFSMW: positions, the orientations in the physics frame not turned) and
+        emitter instances (NFSU2: matrices). Lights, flares, sound triggers, NFSMW's collision, camera ground and
+        emitters stay (`library/edit_warnings/blackbox.py` lists them)"""
+        section = world.chunks[chunk].section
+        values: Dict[Any, Any] = {}
+        for top, top_section in enumerate(world.section_of_chunk):
+            if top_section != section:
+                continue
+            chunk_id = world.index.ids[top]
+            if chunk_id == TOPOLOGY_CHUNK and delta is not None:
+                values.update(self._moved_topology(world, top, delta))
+            elif chunk_id == SMACKABLES_CHUNK:
+                values.update(self._moved_smackables(world, top, moved, turn))
+            elif chunk_id == EMITTER_INSTANCES_CHUNK:
+                values.update(self._moved_emitters(world, top, moved, turn))
+        return values
+
+    @staticmethod
+    def _moved_topology(world, top: int, delta: List[float]) -> Dict[Any, Any]:
+        """NFSU2's ground topology of a section moved by `delta` (x and y by whole 1/8 m, as the polygons store them,
+        the grid's origin and box along; z: the polygons' height base by whole metres, their heights by the rest in
+        1/256 m). None when a polygon would leave the int16 range: it stays (a warning lists it)"""
+        data = world.stream['chunks'][top]['data']
+        if not isinstance(data, dict):
+            return {}
+        dx, dy = round(delta[0] * 8) / 8, round(delta[1] * 8) / 8
+        dz_base = round(delta[2])
+        dz = round((delta[2] - dz_base) * 256) / 256
+        values: Dict[Any, Any] = {}
+        for k, sub in enumerate(data.get('sub_chunks', [])):
+            sub_data = sub['data']
+            if not isinstance(sub_data, dict):
+                continue
+            path = f'chunks/{top}/data/sub_chunks/{k}/data'
+            if sub_data.get('chunk_id') == TOPOLOGY_HEADER_CHUNK:
+                for key, d in (('x', dx), ('y', dy)):
+                    values[ResourcePath(world.stream_id, f'{path}/origin/{key}')] = float32(sub_data['origin'][key] + d)
+                for corner in ('bounding_box_min', 'bounding_box_max'):
+                    for key, d in (('x', dx), ('y', dy), ('z', dz_base + dz)):
+                        values[ResourcePath(world.stream_id, f'{path}/{corner}/{key}')] = float32(
+                            sub_data[corner][key] + d
+                        )
+            elif sub_data.get('chunk_id') == TOPOLOGY_POLYGONS_CHUNK:
+                for i, polygon in enumerate(sub_data.get('polygons', [])):
+                    xs = [x + dx for x in polygon['x']]
+                    ys = [y + dy for y in polygon['y']]
+                    scale = 4 if polygon['flags'].get('heights_x4') else 1
+                    zs = [z + dz / scale for z in polygon['z']]
+                    z_base = polygon['z_base'] + dz_base
+                    if (
+                        max(abs(v) for v in xs + ys) >= 4096
+                        or max(abs(z) for z in zs) >= 128
+                        or not -32768 <= z_base < 32768
+                    ):
+                        return {}
+                    for j in range(4):
+                        values[ResourcePath(world.stream_id, f'{path}/polygons/{i}/x/{j}')] = xs[j]
+                        values[ResourcePath(world.stream_id, f'{path}/polygons/{i}/y/{j}')] = ys[j]
+                        if dz:
+                            values[ResourcePath(world.stream_id, f'{path}/polygons/{i}/z/{j}')] = (
+                                round(zs[j] * 256) / 256
+                            )
+                    if dz_base:
+                        values[ResourcePath(world.stream_id, f'{path}/polygons/{i}/z_base')] = z_base
+        return values
+
+    @staticmethod
+    def _moved_matrix(matrix: List[float], moved, turn: Matrix) -> List[float]:
+        """A 4x4 matrix of row vectors (rows 0..2 axes, row 3 the position) moved and turned with a section"""
+        rows = [_apply(turn, matrix[r * 4 : r * 4 + 3]) + [matrix[r * 4 + 3]] for r in range(3)]
+        return [v for row in rows for v in row] + moved(matrix[12:15]) + [matrix[15]]
+
+    def _moved_smackables(self, world, top: int, moved, turn: Matrix) -> Dict[Any, Any]:
+        data = world.stream['chunks'][top]['data']
+        values: Dict[Any, Any] = {}
+        for i, smackable in enumerate(data.get('smackables', []) if isinstance(data, dict) else []):
+            path = f'chunks/{top}/data/smackables/{i}'
+            if 'matrix' in smackable:
+                matrix = self._moved_matrix(smackable['matrix'], moved, turn)
+                for k, v in enumerate(matrix):
+                    values[ResourcePath(world.stream_id, f'{path}/matrix/{k}')] = float32(v)
+                low, high = smackable['bounding_box_min'], smackable['bounding_box_max']
+                box = _box_of([moved(c) for c in _corners(low[:3], high[:3])])
+                for corner, point in (('bounding_box_min', box[0]), ('bounding_box_max', box[1])):
+                    for k in range(3):
+                        values[ResourcePath(world.stream_id, f'{path}/{corner}/{k}')] = float32(point[k])
+            else:
+                # the physics frame: (-world y, world z, world x)
+                p = smackable['position']
+                w = moved([p[2], -p[0], p[1]])
+                for k, v in enumerate((-w[1], w[2], w[0])):
+                    values[ResourcePath(world.stream_id, f'{path}/position/{k}')] = float32(v)
+        return values
+
+    def _moved_emitters(self, world, top: int, moved, turn: Matrix) -> Dict[Any, Any]:
+        data = world.stream['chunks'][top]['data']
+        values: Dict[Any, Any] = {}
+        for i, instance in enumerate(data.get('instances', []) if isinstance(data, dict) else []):
+            matrix = self._moved_matrix(instance['matrix'], moved, turn)
+            for k, v in enumerate(matrix):
+                values[ResourcePath(world.stream_id, f'chunks/{top}/data/instances/{i}/matrix/{k}')] = float32(v)
         return values
 
     def _move_boundary(self, world, chunk: int, moved) -> Dict[str, Any]:

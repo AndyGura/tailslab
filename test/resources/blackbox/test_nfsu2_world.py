@@ -42,10 +42,16 @@ class TestNfsu2World(unittest.TestCase):
 
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
+        self.write_world()
+
+    def write_world(self, extra: bytes = b''):
+        """The stream file (the sample and `extra` chunks of the section after it) and the location bundle"""
         tracks = os.path.join(self.temp_dir.name, 'TRACKS')
-        os.makedirs(tracks)
+        os.makedirs(tracks, exist_ok=True)
         self.stream_path = os.path.join(tracks, 'STREAML4RA.BUN')
         shutil.copy(SECTION_SAMPLE, self.stream_path)
+        with open(self.stream_path, 'ab') as f:
+            f.write(extra)
         size = os.path.getsize(self.stream_path)
         self.centre = (134.4463348388672, -745.3037719726562)
         section = (
@@ -259,6 +265,79 @@ class TestNfsu2World(unittest.TestCase):
         self.assertAlmostEqual(boundaries[N13]['points'][0]['x'], self.centre[0] - 190, places=3)
         for box, (_, _, instance, _) in zip(boxes, world.chunk_objects(0)):
             self.assertAlmostEqual(instance['bounding_box_min']['x'], box[0] + 10, places=3)
+
+    def topology(self):
+        world = self.world()
+        top = next(t for t, chunk_id in enumerate(world.index.ids) if chunk_id == 0x80034130)
+        return {s['data']['chunk_id']: s['data'] for s in world.stream['chunks'][top]['data']['sub_chunks']}
+
+    def test_moved_section_should_move_its_ground_topology_by_whole_eighths(self):
+        handle = self.handles('section')[0]
+        topology = self.topology()
+        polygons = [(list(p['x']), list(p['y']), list(p['z']), p['z_base']) for p in topology[0x34134]['polygons']]
+        origin = dict(topology[0x34131]['origin'])
+        self.move('section', handle, [handle['position'][0] + 10.3, handle['position'][1] - 5.2, handle['position'][2]])
+        topology = self.topology()
+        self.assertEqual(topology[0x34131]['origin'], {'x': origin['x'] + 10.25, 'y': origin['y'] - 5.25})
+        for (xs, ys, zs, z_base), polygon in zip(polygons, topology[0x34134]['polygons']):
+            self.assertEqual(polygon['x'], [x + 10.25 for x in xs])
+            self.assertEqual(polygon['y'], [y - 5.25 for y in ys])
+            self.assertEqual((polygon['z'], polygon['z_base']), (zs, z_base))
+        # the cells keep their polygons: the grid moved with them
+        self.assertEqual(len(topology[0x34137]['cells']), 80 // 4)
+
+    def test_turned_section_should_keep_its_topology_and_the_warnings_should_say_so(self):
+        from library.edit_warnings import edit_warnings
+
+        handle = self.handles('section')[0]
+        self.assertEqual(edit_warnings(self.location_id), [])
+        before = [list(p['x']) for p in self.topology()[0x34134]['polygons']]
+        turn = [0.0, 0.0, math.sin(math.pi / 8), math.cos(math.pi / 8)]
+        self.move('section', handle, handle['position'], turn)
+        self.assertEqual([list(p['x']) for p in self.topology()[0x34134]['polygons']], before)
+        warnings = edit_warnings(self.location_id)
+        self.assertEqual([w['title'] for w in warnings], ['Section N33 moved'])
+        self.assertIn('ground and walls', warnings[0]['detail'])
+        self.assertIn('streamer barriers', warnings[0]['detail'])
+
+    def test_moved_object_should_take_the_empty_preculler_record(self):
+        world = self.world()
+        handle = next(
+            h
+            for h in self.handles('object')
+            if world.scenery_parts(int(h['id'].split('/')[0]))[1][int(h['id'].split('/')[1])]['preculler_index'] > 0
+        )
+        top, i = (int(x) for x in handle['id'].split('/'))
+        self.move('object', handle, [handle['position'][0] + 1, *handle['position'][1:]])
+        self.assertEqual(world.scenery_parts(top)[1][i]['preculler_index'], 0)
+
+    def test_smackables_should_move_and_turn_with_their_section(self):
+        # a smackable of the section after the sample: 16-aligned header (the file ends 16-aligned), one record
+        matrix = [0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 140.0, -740.0, 100.0, 1.0]
+        record = struct.pack('<IhH4sI', 0x629B3B7D, 3, 0, bytes(4), 0)
+        record += (
+            struct.pack('<4f', 139, -741, 99, 0) + struct.pack('<4f', 141, -739, 101, 0) + struct.pack('<16f', *matrix)
+        )
+        payload = b'\x11' * 8 + struct.pack('<IIHHHBB', 11, 11, N13, 0, 1, 0, 0) + record
+        clear_file_cache(self.stream_path)
+        clear_file_cache(self.location_path)
+        self.write_world(_chunk(0x34027, payload))
+        with open(self.stream_path, 'rb') as f:
+            stream_bytes = f.read()
+        (name, block, data) = require_file(self.stream_path, lazy=False)
+        self.assertEqual(block.pack(data, name=name), stream_bytes)
+        handle = self.handles('section')[0]
+        pivot = handle['position']
+        turn = [0.0, 0.0, math.sin(math.pi / 4), math.cos(math.pi / 4)]
+        self.move('section', handle, [pivot[0] + 5, pivot[1], pivot[2]], turn)
+        world = self.world()
+        top = next(t for t, chunk_id in enumerate(world.index.ids) if chunk_id == 0x34027)
+        moved = world.stream['chunks'][top]['data']['smackables'][0]['matrix']
+        # turned a quarter about z around the pivot: its x axis (0, 1) now (-1, 0), its position too
+        self.assertEqual([round(v, 4) for v in moved[:3]], [-1.0, 0.0, 0.0])
+        x, y = 140.0 - pivot[0], -740.0 - pivot[1]
+        self.assertAlmostEqual(moved[12], pivot[0] + 5 - y, places=2)
+        self.assertAlmostEqual(moved[13], pivot[1] + x, places=2)
 
 
 if __name__ == '__main__':

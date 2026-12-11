@@ -35,7 +35,7 @@ def edit_warnings(resource_id: str) -> Optional[List[Dict[str, Any]]]:
     from library import require_resource
 
     # the checkers register themselves on import
-    from library.edit_warnings import nfs5, nfs6  # noqa: F401
+    from library.edit_warnings import blackbox, nfs5, nfs6  # noqa: F401
 
     try:
         (resource_id, block, data), _ = require_resource(resource_id)

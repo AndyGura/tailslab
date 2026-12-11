@@ -273,8 +273,11 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - Sections (`Nfsu2StreamingSection` of the location bundle `L4R<x>.BUN`): X geometry, Y textures (most textures of a
   stream file are in its own packs; the rest in the linked `GLOBAL/InGameCommon.bun`, `GLOBAL/GLOBALB.BUN`,
   `TRACKS/LOC<n>DYNTEX.BIN`), Z0, drivable sections (number % 100 in 20..39: terrain, the props scenery of number -
-  20, topology 0x80034130, lights 0x80135000, flares 0x80135100, sound triggers 0x80036000, smackables 0x34027 and
-  effects 0x35020, not decoded), more props (1..19), extras and panoramas (40..99). A section ends with its sceneries
+  20, the ground topology 0x80034130 (`Nfsu2Topology`, speed2.exe Topology_LoadChunk 0x5e78a0: header 0x34131 with
+  a grid of 32 m cells from `origin`, polygons 0x34134 laid out as NFSU's, cell entries 0x34136, cells 0x34137 (count
+  << 16 | first)), smackables 0x34027 (`Nfsu2Smackables`: 0x70-byte records, boxes and a world matrix), lights
+  0x80135000, flares 0x80135100, sound triggers 0x80036000 (not decoded) and emitter instances 0x35020), more props
+  (1..19), extras and panoramas (40..99). A section ends with its sceneries
   (`Nfsu2Scenery`: header, instances, definitions, cull tree `Nfsu2SceneryTree`, override hookups, preculler bit grids);
   its packs keep their own labels, the group name of their header (the section whose scenery they serve) before the
   file name. The location bundle (`Nfsu2LocationBundle`, the world below) has the scenery overrides 0x34107
@@ -300,8 +303,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `NFSMW_INSTANCE_FLAGS` (uint32: shadow casters, world detail, race barrier flips). Location bundle: overrides 0x34108
   (`NfsmwSceneryOverrides`, 6 bytes), groups 0x34109 (`NfsmwSceneryGroups`), hierarchies 0x8003410B (the parts of
   smackables). Sections (`NfsmwStreamingSection`): X geometry, Y textures, V shared props, drivable sections number %
-  100 in 40..79. The stream file's smackables 0x34027, camera ground 0x34159, collision 0x3b801, emitters 0x3bc00 and
-  sound triggers 0x80036000 are not decoded; it has no lights.
+  100 in 40..79. The stream file's smackables 0x34027 (`NfsmwSmackables`: 0x40-byte records, a quaternion and a position in
+  the physics frame (-world y, world z, world x)); its camera ground 0x34159, collision 0x3b801 (a pack of named
+  articles, `WCollisionPack`), emitters 0x3bc00 and sound triggers 0x80036000 are not decoded; it has no lights.
 - Drawing (`nfsu_object_effect`: `NFSMW_CONTROLLER_EFFECTS`; `nfsu_texture_shading`): lit per vertex by the sun object
   (ambient x vertex colour + sun x N.L, the "sunny" time of day lighting of `GLOBAL/attributes.bin`, light materials
   only for cars and characters), worldnormalmap / worldreflect per pixel by the material's normal and specular maps
@@ -505,9 +509,17 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   axes with the old signed scales, stored as 2.13 fixed point first so the pivot lands where asked, box of the mesh
   box's corners; an object of the no-matrix flag gets a matrix; its scenery's cull tree refitted: the stored node boxes
   are exactly the unions of their children). The handles carry the instance's id in the stream file (`resource_id`)
-  and `details` (definition, meshes and slot names, flags). NFSMW's collision (0x3b801), camera ground (0x34159),
-  NFSU2's ground topology (0x80034130), lights and flares (0x80135000 / 0x80135100), the streamer barriers, both games'
-  sound triggers, emitters, smackables and the preculler grids stay as they are.
+  and `details` (definition, meshes and slot names, flags). The game data of the stream file that belongs to the
+  moved thing follows it in the same change: a moved or turned object takes the preculler record 0 (NFSU2
+  `preculler_index`, NFSMW `preculler_info_index`; record 0 is empty in every preculler of the games' files: drawn
+  from every cell, never culled where it now stands, `_preculler_values`); a moved section takes along the chunks of
+  its stream file range (`_move_section_data`): NFSU2's ground topology moved by whole 1/8 m with its grid's origin and
+  box (never turned: the grid runs along the world's axes), the smackables (NFSU2: matrices and boxes; NFSMW: the
+  positions, the orientations not turned) and NFSU2's emitter instances (matrices). What stays (NFSU2's lights,
+  flares, sound triggers, streamer barriers and `ROUTES<location>/` roads; NFSMW's collision, camera ground, sound
+  triggers, emitters, road network and scenery overrides' places; NFSU's race ground, roads and route) is listed by the
+  edit warnings add-on (`library/edit_warnings/blackbox.py`, "Game data": the objects and sections moved since the
+  file on disk, the ground polygons inside a moved object's old box).
 - GUI: the track viewer with `NFSU_WORLD_ADAPTER` / `NFSU2_WORLD_ADAPTER` / `NFSMW_WORLD_ADAPTER` (`blackbox-world.ts`,
   skill `track-viewer-and-3d-export`; the camera starts on a street at the city's centre, `blackBoxHomeView`; NFSU's
   overlays the race's roads and route), drawn by `BlackBoxWorldMapEntity` (nfs-three-lib; the game's `BlackBoxWorldRules`:
