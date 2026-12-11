@@ -63,8 +63,11 @@ export class MainService {
       if (this.error$.value !== (tab?.error || null)) this.error$.next(tab?.error || null);
     });
     // the OS or another launch opens a file: a new tab. The backend also opens the files of the tabs again when the page
-    // loads again (the dev server's reload after a rebuild): their changes are its history, taken again
-    this.api.openArgFile$.subscribe(path => this.openFile(path).then(() => this.changes.syncState()));
+    // loads again (the dev server's reload after a rebuild), not listed in the recent files again: their changes are
+    // its history, taken again
+    this.api.openArgFile$.subscribe(({ path, restored }) =>
+      this.openFile(path, { recent: !restored }).then(() => this.changes.syncState()),
+    );
     this.changes.filesToOpen$.subscribe(ids => this.openForChange(ids).then());
   }
 

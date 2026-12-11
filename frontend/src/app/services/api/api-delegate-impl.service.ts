@@ -34,7 +34,7 @@ export class ApiDelegateImplService {
   public readonly apiError$: Subject<string> = new Subject<string>();
 
   // incoming calls handlers
-  public readonly openArgFile$: Subject<[string]> = new Subject<[string]>();
+  public readonly openArgFile$: Subject<[string, boolean?]> = new Subject<[string, boolean?]>();
   public readonly onAppendChanges$: Subject<[ChangeEntry[]]> = new Subject<[ChangeEntry[]]>();
   public readonly conversionProgress$: BehaviorSubject<[number, number]> = new BehaviorSubject<[number, number]>([
     0, 0,

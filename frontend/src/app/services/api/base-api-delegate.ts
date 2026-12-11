@@ -24,6 +24,9 @@ import {
   PackTextureEntry,
 } from './api-types';
 
+// a file the backend asks the page to open in a tab (`open_arg_file`)
+export type ArgFile = { path: string; restored: boolean };
+
 export abstract class BaseApiDelegateService {
   private _implPromise: Promise<any> | null = null;
   protected _impl: any = null;
@@ -33,8 +36,9 @@ export abstract class BaseApiDelegateService {
   public readonly version$: BehaviorSubject<string> = new BehaviorSubject<string>('');
 
   // incoming calls handlers
-  // a file the OS or another launch asks to open (the initial file too): in a new tab
-  public readonly openArgFile$: Subject<string> = new Subject<string>();
+  // a file the OS or another launch asks to open (the initial file too): in a new tab; `restored`: a tab of the page
+  // loaded again (the backend opens the tabs again), not listed in the recent files
+  public readonly openArgFile$: Subject<ArgFile> = new Subject<ArgFile>();
   public readonly onAppendChanges$: Subject<[ChangeEntry[]]> = new Subject<[ChangeEntry[]]>();
   public readonly conversionProgress$: BehaviorSubject<[number, number]> = new BehaviorSubject<[number, number]>([
     0, 0,
@@ -65,7 +69,9 @@ export abstract class BaseApiDelegateService {
         });
 
         // incoming calls handlers
-        this._impl.openArgFile$.subscribe(([path]: [string]) => this.openArgFile$.next(path));
+        this._impl.openArgFile$.subscribe(([path, restored]: [string, boolean?]) =>
+          this.openArgFile$.next({ path, restored: !!restored }),
+        );
         this._impl.onAppendChanges$.subscribe((v: any) => {
           this.onAppendChanges$.next(v);
         });

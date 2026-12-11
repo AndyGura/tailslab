@@ -2,6 +2,7 @@ import { Subject } from 'rxjs';
 import { MainService } from './main.service';
 import { OpenFilesService } from './open-files.service';
 import { ApiDelegateService } from './api/api-delegate.service';
+import { ArgFile } from './api/base-api-delegate';
 import { ChangesService } from './changes.service';
 import { Resource } from '../components/editor/types';
 
@@ -59,7 +60,7 @@ describe('MainService tabs', () => {
   beforeEach(() => {
     api = {
       getGeneralConfig: () => new Promise(() => {}),
-      openArgFile$: new Subject<string>(),
+      openArgFile$: new Subject<ArgFile>(),
       setActiveFile: jasmine.createSpy('setActiveFile').and.returnValue(Promise.resolve()),
       openFile: jasmine.createSpy('openFile').and.callFake((path: string) => Promise.resolve(resource(path))),
       saveFile: jasmine.createSpy('saveFile').and.returnValue(Promise.resolve({ data: { saved: true }, size: 3 })),
@@ -86,10 +87,18 @@ describe('MainService tabs', () => {
   });
 
   it('opens the files the OS hands over in new tabs, their changes taken from the backend', async () => {
-    api.openArgFile$.next('/a/C.FSH');
+    api.openArgFile$.next({ path: '/a/C.FSH', restored: false });
     await new Promise(r => setTimeout(r));
     expect(files.tab('/a/C.FSH')).toBeTruthy();
+    expect(api.openFile).toHaveBeenCalledWith('/a/C.FSH', false, true);
     expect(changes.syncState).toHaveBeenCalled();
+  });
+
+  it('opens the tabs of a page loaded again without listing them in the recent files', async () => {
+    api.openArgFile$.next({ path: '/a/C.FSH', restored: true });
+    await new Promise(r => setTimeout(r));
+    expect(files.tab('/a/C.FSH')).toBeTruthy();
+    expect(api.openFile).toHaveBeenCalledOnceWith('/a/C.FSH', false, false);
   });
 
   it('tells the backend the active tab', async () => {
