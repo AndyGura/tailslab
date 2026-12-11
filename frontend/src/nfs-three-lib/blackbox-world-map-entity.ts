@@ -2092,6 +2092,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         }
       });
       part.geometry.dispose();
+      // the controller disposes the part's own material, not the copy drawing its mirrored objects
+      if (part.mirroredMaterial !== part.material) {
+        part.mirroredMaterial.dispose();
+      }
     }
   }
 

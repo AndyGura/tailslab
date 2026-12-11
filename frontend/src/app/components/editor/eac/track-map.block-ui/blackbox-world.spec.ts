@@ -7,7 +7,17 @@ import {
   TickOrder,
 } from '@gg-web-engine/core';
 import { ThreeDisplayObjectComponent, ThreeSceneComponent } from '@gg-web-engine/three';
-import { Color, Group, Matrix4, PerspectiveCamera, Scene, SRGBColorSpace, Vector3 } from 'three';
+import {
+  BufferGeometry,
+  Color,
+  Group,
+  Matrix4,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  Scene,
+  SRGBColorSpace,
+  Vector3,
+} from 'three';
 import {
   BlackBoxSectionGraph,
   blackBoxSectionGraph,
@@ -818,6 +828,33 @@ describe('BlackBoxWorldMapEntity meshes', () => {
     t.drawObjects();
     t.renderPs2Environment(renderer, new Scene(), camera);
     expect(renderer.render).toHaveBeenCalledTimes(3);
+    track.dispose();
+  });
+
+  it('should dispose the material a mesh draws its mirrored objects with', () => {
+    const [a] = nodes();
+    const track = new BlackBoxWorldMapEntity(
+      new MapGraph(a),
+      { source: {} as any, texturesPath: null },
+      NFSMW_WORLD_RULES,
+    );
+    const part = (material: MeshBasicMaterial, mirroredMaterial: MeshBasicMaterial) => ({
+      geometry: new BufferGeometry(),
+      material,
+      mirroredMaterial,
+      batches: [null, null],
+      ids: [[], []],
+      reflectionBatches: [null, null],
+    });
+    // the controller disposes the part's own material; a part drawn from both sides draws its mirrored objects with it
+    const culled = part(new MeshBasicMaterial(), new MeshBasicMaterial());
+    const twoSided = new MeshBasicMaterial();
+    const both = part(twoSided, twoSided);
+    [culled.mirroredMaterial, culled.material, twoSided].forEach(m => spyOn(m, 'dispose'));
+    (track as any).disposeMesh('m', { ...mesh(), parts: [culled, both] });
+    expect(culled.mirroredMaterial.dispose).toHaveBeenCalledTimes(1);
+    expect(culled.material.dispose).not.toHaveBeenCalled();
+    expect(twoSided.dispose).not.toHaveBeenCalled();
     track.dispose();
   });
 });
