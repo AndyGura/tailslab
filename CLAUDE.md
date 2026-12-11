@@ -209,10 +209,8 @@ When you do:
   with `split_id` / `is_file_id` / `id_to_path` / `split_last_id_part` / `parse_item_id` (archive id and index of
   an archive item), never by splitting `__` by hand.
 - `frontend/src/nfs-three-lib/` (README there) is copied into the nfs-web game as it is: its files import only each
-  other and `three`, `@gg-web-engine/core`, `rxjs`, nothing else of the frontend, and hold no specs. The car mesh
-  controllers (`*-car-mesh-controller.ts`) and track props controllers (`*track-props-controller.ts`) of
-  `frontend/.../editor/eac/` are copied there too: keep them free of GUI services. What it holds: skill
-  `track-viewer-and-3d-export`.
+  other and `three`, `@gg-web-engine/core`, `@gg-web-engine/three` (the entities' three.js display objects), `rxjs`,
+  nothing else of the frontend, and hold no specs. What it holds: skill `track-viewer-and-3d-export`.
 - Conversion settings presets (`config.py`): "No preset" is the `[Conversion]` section, a user-defined preset is a
   `[Conversion: <name>]` section with the conversion settings and input / output paths (everything but
   `selected_preset`, see `CONVERSION_NON_PRESET_KEYS`); a setting missing in a preset takes the built-in default.

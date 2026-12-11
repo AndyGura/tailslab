@@ -16,7 +16,8 @@ viewer adapter for a new format), the game skills for what each export writes.
 ## nfs-three-lib (`frontend/src/nfs-three-lib/`)
 
 - `frontend/src/nfs-three-lib/` (README there) is copied into the nfs-web game as it is: its files import only each
-  other and `three`, `@gg-web-engine/core`, `rxjs`, nothing else of the frontend (a part they need is brought into it),
+  other and `three`, `@gg-web-engine/core`, `@gg-web-engine/three` (the entities' three.js display objects), `rxjs`,
+  nothing else of the frontend (a part they need is brought into it),
   and hold no specs (they are tested next to the GUI components using them). Every car mesh controller implements
   `CarMeshController` (`car-mesh-controller.ts`): what a race drives, the same for every game: `hasWheels`, `speed`,
   `steeringAngle`, the head / brake / reverse lights and the siren (`has*` + `headlightsOn`, `brakeLightsOn`,
@@ -84,9 +85,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   `blackbox-formats`) with their props controllers
   (`TrackPropsController`, `TnfsTrackPropsController`; the images their props draw, the light glows' and NFS5's
   flares', loaded once for every chunk, `TrackPropsController.texture`, and disposed with the track's entity; one
-  generated round glow stands in for every glow image not loaded): nfs-web is to play its tracks with them; the other car mesh
-  controllers (`*-car-mesh-controller.ts`) in `frontend/.../editor/eac/` are copied into nfs-web too,
-  with their import paths changed: keep them free of GUI services, depending on three.js, gg-web-engine and rxjs only.
+  generated round glow stands in for every glow image not loaded): nfs-web is to play its tracks with them.
   A game's entity drawing its chunks itself overrides `buildChunk` / `addChunk` (`BuiltChunk.extra`: what it read) and
   the hooks `updateView` (the camera and the view's height in pixels, every frame), `handleAt` (the handle drawn where
   a ray hit `terrainObjects`) and `previewMove` (a drag's handle drawn where it is moved to, until its chunk is loaded
