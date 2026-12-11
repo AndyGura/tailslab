@@ -354,6 +354,23 @@ class TestNfs5CarImport(unittest.TestCase):
         for name in door:
             self.assertEqual(triangles(before[name]), triangles(after[name]))
 
+    def test_glares_added_to_an_article(self):
+        def edit(car):
+            glares = next(a for a in car['articles'] if a.get('glares'))
+            for k in range(3):
+                glares['glares'].append({**glares['glares'][0], 'type': k + 1})
+            self.glares = glares['index']
+            self.count = len(glares['glares'])
+
+        self.edit_extra(edit)
+        new = self.run_import()
+        self.assertEqual(structure_problems(self.block, self.read_back(new)), [])
+        again = self.export_again(new)
+        with open(os.path.join(again, 'geometry_extra.json')) as f:
+            glares = json.load(f)['nfs5Car']['articles'][self.glares]['glares']
+        self.assertEqual(len(glares), self.count)
+        self.assertEqual([g['type'] for g in glares[-3:]], [1, 2, 3])
+
     def test_a_layer_parameter_changes_that_layer_only(self):
         # every CarExtEnv material of the sample binds one value to its specular and sky map layers
         with open(self.extra) as f:

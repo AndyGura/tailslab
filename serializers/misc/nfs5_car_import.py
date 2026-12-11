@@ -670,17 +670,19 @@ class Nfs5CarImport:
             return False
         article_parts = self.article(i)['parts']
         current = [p for p in article_parts if p['choice_index'] == effect_choice and p['data']['data']['unk0'] == 5]
-        positions = self.old_positions(i)
+        # the glare the added ones copy, their data after its data in the file
+        source = current[-1]
+        after = self.old_positions(i)[part_id(self.choice, source)] + 1
         for k, glare in enumerate(glares):
             if k >= len(current):
-                part = deepcopy(current[-1])
+                part = deepcopy(source)
                 frames = [
                     p['data']['part_info']['animation_index']
                     for p in article_parts
                     if p['choice_index'] == effect_choice
                 ]
                 part['data']['part_info'] = {**part['data']['part_info'], 'animation_index': max(frames) + 1}
-                self.new_positions[id(part)] = positions.get(part_id(self.choice, current[-1]), 0) + 1
+                self.new_positions[id(part)] = after
                 article_parts.append(part)
                 current.append(part)
                 self.restructured = True
