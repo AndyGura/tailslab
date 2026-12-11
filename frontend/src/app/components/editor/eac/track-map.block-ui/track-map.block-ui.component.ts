@@ -650,7 +650,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       this.setEditKind(null);
       this.linkedFiles = [];
     }
-    if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
+    const sameTrack = !['resourceId', 'resourceSchema'].some(x => changes.hasOwnProperty(x));
+    if (sameTrack && changes.hasOwnProperty('resourceData') && this.map && this.adapter?.chunkExport) {
+      // the same track's data again (a save gives the tab the data read back): the map kept, the chunks it changed
+      // reloaded
+      this.chunkRefresh = this.chunkRefresh.then(() => this.refreshChangedChunks()).catch(err => console.error(err));
+    } else if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
       const data = this.resourceData;
       const adapter = this.adapter;
       if (!adapter?.loadLayout) {

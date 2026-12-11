@@ -333,7 +333,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   mode a left drag turns it too and a left click picks the area. Starts free. The field of view is fixed. Adapters with `chunkExport` (every one; NFS HP2 PS2 tracks' race
   objects from the export's `race_objects.json`) get chunk files from `serialize_chunks`
   (`serializers/common/chunk_export.py`): only the chunks the viewer loads are written, and after a change only the
-  loaded chunks whose data fingerprint changed are written and reloaded.
+  loaded chunks whose data fingerprint changed are written and reloaded; a save (the tab given the data read back:
+  new data of the same track) does the same, the map kept.
   Textures: the adapter's `textureArchive` names the track serializer's linked file whose archive the viewer exports
   and loads `<name>.png` from (`loadTextureArchive`); the sidebar's linked files section picks it and the
   serializer's other linked files, a pick exports the track again (`onLinkedFilesChanged`).

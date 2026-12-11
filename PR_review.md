@@ -53,7 +53,8 @@ The user goes through the checklist below by hand, plays with each sample and re
 - [ ] **Tabs:**
   - open a second file (File → Open, Recent files, drag and drop from the file manager): a tab bar appears, and the
     first editor keeps its camera and selection when you come back;
-  - Save, Reload and Close act on the active tab, and closing with unsaved changes asks;
+  - Save, Reload and Close act on the active tab, and closing with unsaved changes asks; saving a track or world
+    keeps its map (no spinner, the chunks shown stay);
   - with one track tab open, open and close 20 other 3D editors (tracks, models; or switch an FAM between ORIP and
     SHPI entries): the open track still draws, since a closed editor gives its WebGL context back;
   - Undo goes back through the window's one history and shows the tab the change was made in. An NFSMW road moved

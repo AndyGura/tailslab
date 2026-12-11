@@ -1,3 +1,4 @@
+import { SimpleChange } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { GgWorld } from '@gg-web-engine/core';
 import { MeshBasicMaterial, Texture } from 'three';
@@ -55,5 +56,37 @@ describe('TrackMapBlockUiComponent', () => {
     component.setSkyTexture(second);
     expect(disposed).toHaveBeenCalledTimes(1);
     expect((component.skySphere.object3D.nativeMesh.material as MeshBasicMaterial).map).toBe(second);
+  });
+
+  it("should keep its map when the same track's data comes again, reloading the chunks it changed", async () => {
+    await waitFor(() => made.renderers.length === 1);
+    const component = fixture.componentInstance as any;
+    const loadPreview = spyOn(component, 'loadPreview').and.resolveTo();
+    const loadTerrainChunks = spyOn(component, 'loadTerrainChunks').and.resolveTo();
+    spyOn(component, 'linkedTextureArchive').and.resolveTo(null);
+    const loadTextureArchive = spyOn(component, 'loadTextureArchive').and.resolveTo();
+    const refreshChangedChunks = spyOn(component, 'refreshChangedChunks').and.resolveTo();
+    const schema = { block_class_mro: 'FrdMap__DeclarativeCompoundBlock' };
+    const opened = { blocks: [] };
+    Object.assign(component, { resourceId: 'TR00.FRD', resourceSchema: schema, resourceData: opened });
+    component.ngOnChanges({
+      resourceId: new SimpleChange(undefined, 'TR00.FRD', true),
+      resourceSchema: new SimpleChange(undefined, schema, true),
+      resourceData: new SimpleChange(undefined, opened, true),
+    });
+    await waitFor(() => loadTextureArchive.calls.count() === 1);
+    expect(loadTerrainChunks).toHaveBeenCalledTimes(1);
+    // the map shown (a stand-in, the world paused: nothing is drawn here)
+    component.world.pauseWorld();
+    component.map = {};
+
+    // saved: the tab's data is what the backend read back
+    const saved = { blocks: [] };
+    component.resourceData = saved;
+    component.ngOnChanges({ resourceData: new SimpleChange(opened, saved, false) });
+    await waitFor(() => refreshChangedChunks.calls.count() === 1);
+    expect(loadTerrainChunks).toHaveBeenCalledTimes(1);
+    expect(loadPreview).not.toHaveBeenCalled();
+    component.map = null;
   });
 });
