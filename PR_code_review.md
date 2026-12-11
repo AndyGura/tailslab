@@ -66,31 +66,37 @@ Next: the medium terrain-crack findings (4.2–4.4, one shared root cause in 4.1
    - **Defect:** two parsers and two sources disagree on the same files. The export (and through it the import's "fresh" baseline and `page_sources`) reads `.tpg` and `packages.ini` from disk with `ConfigParser`. The import writes them into the typed `Nfs5TexturePages` / `Nfs5StripePackages` data in memory with Porsche.exe's rules.
    - **Failure scenario:** after a header, style or page import, the `.tpg` tab has unsaved changes, but the preview re-export and the next import's baseline read the old file from disk. The edit does not show, and later diffs compare against stale values. This breaks the linked-files rule that a file open in a tab is read with its unsaved changes. The parsers also differ: `ConfigParser` lowercases keys, lets the last key win, merges duplicate sections and defaults the packages count to 0. Porsche.exe is case-sensitive, lets the first key win and defaults the count to 1. Game `.tpg` files have duplicate sections (356b / 914 / 930 / 993).
    - **Fix:** read both files through `require_resource` of the typed blocks.
+   - **FIXED:** the export reads both through `require_resource` of the linked file (the tab's data), its keys looked up with Porsche.exe's rules (`IniLookup` over `parse_porsche_ini`, a missing package count 1); tests `test_other_files_are_read_with_their_unsaved_changes`, `test_tpg_and_packages_read_as_porsche_exe_reads_them`.
 
 5. **`serializers/misc/nfs5_car_import.py:1380`** — medium — PLAUSIBLE
    - **Defect:** `import_pages` counts a texel as changed when any RGBA channel differs, and then copies all four channels. A page saved without alpha overwrites the paint-band codes the export keeps in alpha.
    - **Failure scenario:** edit `page_0.png` in an editor that drops alpha (or saves RGB, or premultiplies) and import. Every paint-band texel (alpha ≠ 255) counts as changed and gets alpha 255 in the CRP and global FSH images, so the car loses its paint bands in game.
    - **Fix:** keep the old alpha when the imported page has none or alpha is uniformly 255, or compare RGB and alpha separately.
+   - **FIXED:** a page or FSH image saved without alpha, or with every texel opaque where the export's is not, changes the colours only (`_alpha_edited`, for `import_pages` and `import_folder`); tests `test_page_saved_without_alpha_keeps_the_paint_bands`, `test_image_saved_without_alpha_keeps_the_paint_bands`.
 
 6. **`serializers/misc/nfs5_car_import.py:779`** — medium — CONFIRMED (measured)
    - **Defect:** `lay_out_parts` moves every data position by `shift = 16 × (parts added or removed)`. `CrpGeometry.write` decides 4 KB alignment from `(header + offset) % 4096`, so data that was page-aligned is no longer written on a 4 KB boundary.
    - **Failure scenario:** deleting one face of Body LOD1 (a rebuilt level: 4545 → 4542 parts, shift = −48) leaves 27 of 38 page-aligned part data aligned.
    - **Fix:** recompute the alignment padding after the shift, so data that started on a 4 KB boundary starts on one again.
+   - **FIXED:** `lay_out_parts` moves the data's places by whole 4 KB pages when the chunks grow and keeps them when they shrink (`CRP_PAGE`), so every place read at a boundary stays one; test `test_data_at_4_kb_boundaries_stays_there` (parts removed and added).
 
 7. **`serializers/misc/nfs5_car_import.py:1101`** — medium — PLAUSIBLE
    - **Defect:** a rebuilt `pr` part copies its info byte `unk0` from the template, and `template()` can return a `pr` part of another level. The game's info byte encodes the level (`3 | lod << 3`, +0x80: 11 / 19 / 27 / 35…).
    - **Failure scenario:** give LOD1 faces a material only LOD2 uses. The new LOD1 `pr` part gets `unk0 = 19` (LOD2's) instead of 11, a pattern that appears in no game file.
    - **Fix:** set the level bits from the level being built.
+   - **FIXED:** a new level part takes its template's info byte with the level in bits 3..6 (`_LEVEL_BITS`; all 48 game car and front-end CRPs have every level part so); test `test_parts_made_again_have_the_level_in_their_info_byte`.
 
 8. **`serializers/misc/nfs5_car_import.py:1061`** — medium — PLAUSIBLE
    - **Defect:** when a level's `rt` changed in the same import that rebuilds it, the new positions are local to the new `rt` while `old_base` (the nearest-vertex search) is local to the old one.
    - **Failure scenario:** move an article's pivot (transforms) and change its faces in one import. Nearest matches are off by the pivot offset, so animation frames, dents and damage zones are copied from the wrong old vertices.
    - **Fix:** bring both sets into the same space (world, or the new `rt`) before matching.
+   - **FIXED:** `replace_parts` turns the level as it was (vertices, frames, dents) into the new `rt`'s space before the nearest search; test `test_level_made_again_with_a_new_pivot_matches_its_vertices_where_they_were` (Steer1 LOD1, 260 vertices).
 
 9. **`serializers/misc/nfs5_car_import.py:1010`** — medium — PLAUSIBLE
    - **Defect:** for corners without OBJ normals, `_LevelBuilder.normals` averages only the triangles of the copy's own `pr` part. Copies of one vertex in different parts (made when the 256-vertex window overflows) get different normals.
    - **Failure scenario:** rebuild a large level from an OBJ without `vn`. Vertices on `pr` part boundaries show visible shading seams on the body.
    - **Fix:** average normals per OBJ vertex over the whole level before splitting into parts.
+   - **FIXED:** a vertex without an OBJ normal takes the mean of its key's triangles over the level, one for all its copies; test `test_level_made_again_without_normals_has_one_normal_a_place` (a closed tube whose last triangles copy the first row).
 
 10. **`serializers/misc/nfs5_car_import.py:651`** — low — PLAUSIBLE
     - **Defect:** `import_articles` reports "transforms" as changed, but `import_obj` applies `rt` changes only for levels in `self.levels` (levels that produced meshes).
@@ -203,11 +209,13 @@ The API / library tests run pass (26). Finding 1 was rechecked by reading. The r
    - **Defect:** after a page reload, tabs come back through `openArgFile$` → `openFile(path)` with the default `recent: true`.
    - **Failure scenario:** every reload pushes every restored tab to the top of Recent files, including linked files opened with `recent: false` (`.edg`, `.lsp`, `compNN.viv`, `level.dat`), and rewrites the user's order.
    - **Fix:** have the backend mark restored tabs (e.g. `open_arg_file(path, restore)`) and open those with `recent: false`.
+   - **FRONTEND PART DONE:** `open_arg_file(path, restored)` is taken as `ArgFile`, a restored tab opened with `recent: false` (spec in `main.service.spec.ts`). **Open (backend):** `Api._open_in_tabs` must call `bridge.open_arg_file(path, True)` for the paths of `tab_paths()` (not the pending ones handed over), with a test in `test/api/test_reopen_tabs.py`; then the skill's tabs paragraph notes it.
 
 5. **`frontend/src/app/app.component.ts:68`** — low — PLAUSIBLE
    - **Defect:** the new `beforeunload` handler blocks every page unload while a file is unsaved, reloads included, although the PR treats a reload as safe (the backend keeps the changes).
    - **Failure scenario:** with unsaved changes, the 4200 dev server's live reload in Chrome, or F5 in Windows WebView2, shows a "Reload site? / Leave site?" dialog and holds the reload until answered.
    - **Fix:** limit it to the Linux production window, the only place an unload loses data (eel's `on_close` exits).
+   - **FIXED:** `onBeforeUnload` asks only in the production build outside pywebview (the Linux window); spec `app.component.spec.ts`.
 
 6. **`library/edit_warnings/nfs5.py:82-90`** — low (convention) — PLAUSIBLE
    - **Defect:** `<track>.jnc` is found by hand (`find_file_case_insensitive`) and its record count is taken from its size on disk. The module docstring says files open in tabs are checked as they are in memory, and CLAUDE.md requires a `LinkedFile`.
@@ -248,6 +256,7 @@ The world and race tests pass (55 tests), and the `.BIN` / `.BUN` round-trips sh
    - **Defect:** for a non-drivable section, `boundary_number` returns its own number. That number equals the stored, offset-lowered boundary number of some drivable section.
    - **Failure scenario:** moving NFSU2 L4RA section C1 (301) moves the boundary polygon of drivable section C21 (`boundaries/26/points/0/x` +10). NFSU2 L4RA has 7 such pairs; NFSMW has 2 (A26→A66, A35→A75).
    - **Fix:** call `_move_boundary` only when `world.is_drivable_section(world.chunks[chunk].number)`.
+   - **FIXED:** `boundary_number` is None for a section whose number is a drivable section's boundary number (the props sections: 17 in NFSU2 L4RA, 90 in NFSMW L2RA keep it now); the sections of their own boundaries (95 / 80) still move them, which the suggested drivable-only guard would have broken; the layout gives such a chunk no boundary; test `test_moved_section_that_is_not_drivable_should_keep_the_drivable_sections_boundary`.
 
 4. **`resources/blackbox/maps/nfsu_race.py:360`** (`route_markers`) and **`resources/blackbox/maps/nfs6_ps2_race.py:592`** (`default_splits`) — medium — CONFIRMED
    - **Defect:** for a loop, the split span is `spline_length - start` instead of the whole lap.
@@ -256,46 +265,55 @@ The world and race tests pass (55 tests), and the `.BIN` / `.BUN` round-trips sh
      - NFSU "Reverse" of a circuit: the kept start line projects to 4399.5 of 4410.6 m, so the splits land 3.7 m and 7.4 m after the start.
      - NFS HP2 PS2 TRACKB11 with the start moved: 16 % and 32 %.
    - **Fix:** `span = spline.spline_length if lines.finish is None else lines.finish - lines.start` (NFS HP2 PS2: `spline.length`).
+   - **FIXED:** as suggested in both; a loop's splits are at 1/3 and 2/3 of the lap from its start on every NFSU circuit and every NFS HP2 PS2 loop with the start moved; tests `TestNfsuRouteMarkers`, `TestNfs6Ps2Splits`.
 
 5. **`library/spatial_edit.py:192`** as used by `NfsuTrackBundle` (`resources/blackbox/maps/nfsu.py`) — medium — PLAUSIBLE (zone data probed)
    - **Defect:** NFSU "Reverse" rebuilds only the route values. The zones (0x3414a) keep their `race_direction` and `direction`.
    - **Failure scenario:** the city races have 16 kind-3 zones (car reset heading) and 8 kind-4 zones tied to direction 0 / 1. After a reverse, the new forward race uses the old forward race's zones, so reset cars face the old way.
    - **Fix:** override `race_route_reversed_values` for NFSU to swap `race_direction` 0↔1 and negate `direction`.
+   - **FIXED:** `NfsuTrackBundle.race_route_reversed_values` swaps `race_direction` 0↔1 (`reversed_zone_values`); `direction` is kept, not negated: in the files a zone's direction is its race's cars' heading (kind 3: 9 of 10 forward zones along the route, 8 of 8 backward ones against it), so the swapped zones already face the reversed route's way (TRACKB1001..1008 reversed: forward kind 3 zones along the new route); test `test_reverse_should_give_the_backward_races_zones_to_the_forward_race`.
 
 6. **`resources/blackbox/maps/blackbox_world_spatial.py:725`** (`_stored_rows`) — low — CONFIRMED
    - **Defect:** `FixedPointBlock` 2.13 clamps to ±4. Turning an instance whose matrix row is longer than 4 silently squashes it.
    - **Failure scenario:** NFSU2 object 359/522 (XB_HouseCliffD, row length 5.28) turned by 46.7° gets row0 written as (−4.0, −0.004, 0): the house is 24 % shorter, with no error. Such rows exist on 4 instances in NFSU2 L4RA, 1 in NFSMW L2RA and 3 in NFSU.
    - **Fix:** refuse the turn (raise) when a stored component would leave ±3.9999.
+   - **FIXED:** `_stored_rows` raises when a value would be stored clamped (object and section turns); the GUI shows the error and the handle goes back. XB_HouseCliffD 359/522: +46.7° and +5° refused, −5°, 90°, 180° stored; test `test_turn_an_object_cannot_store_should_be_refused`.
 
 7. **`resources/blackbox/geometries/nfsu.py:1368`** (`nfsu_solid_position_values`) — low — CONFIRMED
    - **Defect:** a vertex move rewrites the header and material boxes, but not NFSU2's `nfsu2_volume_density` (line 1107) or NFSMW's `volume_density`. In every mesh probed, these equal the box volume and triangles / volume (NFSU2 240SX GEOMETRY.BIN: 609 of 609), and the scenery LOD uses them.
    - **Failure scenario:** after a vertex edit, the LOD choice runs on a stale volume and density.
    - **Fix:** recompute volume and `unk7` / volume together with the header box.
+   - **FIXED:** `_volume_density_values` writes the moved header box's volume and triangles / volume (NFSU2 `unk7`, NFSMW `faces_amount`; the files' volume is the box's in all 31 062 world meshes, the density the triangles / the stored volume bit for bit); every mesh of 240SX (609) and BMWM3GTRE46 (98) after a move; test `TestNfsuSolidVolume`.
 
 8. **`resources/blackbox/maps/nfsu.py:885`** and **`:1097`** (`Nfsu2SceneryGroup.padding`, `NfsmwSceneryGroup.padding`) — low — CONFIRMED
    - **Defect:** the padding is a plain `BytesBlock`, written as stored.
    - **Failure scenario:** adding an override in the GUI gives a 58-byte record, not a multiple of 4, which `record_size` then misreads.
    - **Fix:** `FittedBytesBlock(length=(lambda ctx: 2 * (len(ctx.data('overrides')) % 2), ...))`.
+   - **FIXED** (`4209fe0b`): both paddings are `FittedBytesBlock`s of the overrides' count; test `TestBlackBoxSceneryGroups` (an override added to an even and an odd group); every L4R* / L2RA writes back byte-exact, round-trip 0 regressions.
 
 9. **`resources/blackbox/maps/nfsu.py:2683`** (`NfsuTrackBundle.save_track`) — low — PLAUSIBLE
    - **Defect:** an uncompressed race bundle is saved with `textures_path=None`, so `TEX<race>TRACK.BIN` is never copied. NFS HP2 PS2's `save_track` copies the textures in both cases.
    - **Fix:** pass the `nfsu_world_race_textures` path in the uncompressed branch too.
+   - **FIXED** (`443ba731`): both branches copy the race's textures; test `test_uncompressed_race_should_be_saved_with_its_textures`.
 
 10. **`resources/blackbox/maps/nfsu_race.py:674`** (`race_height`) — low (efficiency) — CONFIRMED (timed)
     - **Defect:** each of ~21 markers calls `route_heights`, which rebuilds `nfsu_roads` and `nfsu_heights_from_roads`.
     - **Failure scenario:** this takes 0.10 s of a 0.22 s route move on TRACKB1001.
     - **Fix:** compute every marker height in one `route_heights` call.
+    - **FIXED** (`24a7c34e`): `route_markers` asks `heights(points)` once for its markers on the ground (`race_heights`); the markers of all 17 circuit and sprint races are unchanged; TRACKB1001's first move 0.36 -> 0.21 s, later ones 0.136 -> 0.127 s.
 
 11. **Duplication** — low — CONFIRMED
     - `resources/blackbox/maps/nfs6_ps2_race.py:770` `track_infos` is identical to `nfsu_race.py:693` (same chunk 0x34201), and that module already imports from `nfsu_race`.
     - `resources/blackbox/maps/nfsu_race.py:81` `float32` duplicates `library/spatial_edit.py:820`.
     - `_inside` is duplicated at `nfsu_race.py:369` and `blackbox_world_spatial.py:161`.
     - **Fix:** import the existing ones.
+    - **FIXED** (`b32d3a85`): `float32` of `library/spatial_edit.py`, `inside_polygon` and `track_infos` of `nfsu_race.py` imported; behaviour unchanged (the blackbox tests pass unchanged).
 
 12. **`resources/blackbox/maps/blackbox_world_spatial.py:438`** (`_placed_box`, object pivot) — low — PLAUSIBLE
     - **Defect:** mesh header boxes come from the cached `stream_index`, which is rebuilt only when the file changes on disk.
     - **Failure scenario:** after "Edit model" moves a world mesh's vertices, object pivots and newly placed instance boxes still use the old mesh box, and the instances drawing that mesh keep stored boxes that no longer contain the edited vertices.
     - **Fix:** invalidate the index entry on an edit of the mesh's file (the change history), not only on disk changes.
+    - **FIXED** (`8c48a73d`): `BlackBoxWorld.current_mesh` takes the header's box, volume and density from the stream file's tree while the mesh is loaded there; test `test_object_pivot_should_follow_its_mesh_edited_in_the_stream_files_tab`. The stored boxes of instances drawing the edited mesh stay until each is moved.
 
 Not covered: `nfsu_cars.py` and `effects.py` beyond conventions and round-trip; the VIF offset code of `geometries/nfs6_ps2.py`; NFS HP2 PS2's `reversed_route` against the decompilation.
 
@@ -630,11 +648,13 @@ Paths are relative to `frontend/src/app/components/editor/eac/track-map.block-ui
    - **Defect:** the component has no `linkedFiles` input. It resolves the COL, SPEEDSF.BIN and sound-bank ids only when `resourceId` changes, and `updateAreaPanels` passes only the inputs a component declares.
    - **Failure scenario:** on an NFS3 track, Linked files → pick another COL or SPEEDSF.BIN (or None). The export and the AI line overlay follow the pick, but the area panel keeps the old file's slice and AI lane. Typing a value there edits the old file, which opens in a tab marked unsaved.
    - **Fix:** add `@Input() linkedFiles`, reset `colId` / `speedsId` / `bankId` / `colSlicesPath` when it changes, and resolve them with `trackLinkedData` as the NFS2 and NFS4 areas do.
+   - **FIXED:** `@Input() linkedFiles`; the COL, SPEEDSF.BIN and bank are resolved again (as picked, else as the backend reads them) when their picked paths differ from those read, as the NFS2 area does; spec `reads the slice of the COL picked in Linked files, none with None` (`nfs3-track.spec.ts`).
 
 4. **`track-map.block-ui.component.ts:644-690`** (`loadPreview()` at 686) — medium — PLAUSIBLE
    - **Defect:** a new `resourceData` with the same id always throws the map away and rebuilds it. `MainService.saveResource` replaces the tab's data with what `save_file` reads back, so every save lands here.
    - **Failure scenario:** Cmd+S in a track or world tab shows the spinner and fetches and parses every loaded chunk, prop and mesh again. That takes seconds in an NFSMW world, and each rebuild leaks the old map's textures (see 5 and 7).
    - **Fix:** on a data-only change with the same id, run `refreshChangedChunks()` instead of `loadPreview()`, or keep the data reference in `saveResource`.
+   - **FIXED:** new data of the same track (same id and schema, a map shown, `chunkExport`) runs `refreshChangedChunks()` on the chunk refresh chain: the map is kept, the chunks whose fingerprint changed reload; a reload (new schema) still rebuilds; spec `should keep its map when the same track's data comes again…`.
 
 5. **`track-map.block-ui.component.ts:758-765`** (`setSkyTexture`) — medium — PLAUSIBLE
    - **Defect:** the previous `material.map` is never disposed.
@@ -646,40 +666,48 @@ Paths are relative to `frontend/src/app/components/editor/eac/track-map.block-ui
    - **Defect:** the chunk refresh runs on every `change$` of every file. On `main` it was filtered to the track's own id.
    - **Failure scenario:** with 2–3 track or world tabs open, an edit in any tab (an unrelated image, a car) makes every track viewer, hidden ones included, call `serializeChunks` over its loaded chunks. Each also re-fetches its layout, race objects and overlays and rebuilds its panels. This also drives the cross-tab overwrite in 2.
    - **Fix:** filter to the track's file, its `linkedFiles` and its kinds' `spatial_edit_resource` files (`isSameFile`). Optionally defer while `tabContext.active$` is false.
+   - **FIXED:** the refresh takes the changes of the track's file and of its linked files only, a file in a linked folder too (`changesTrack`; every `spatial_edit_resource` file is a linked file); spec `should reload its chunks after a change of its file or of a file it links only`.
 
 7. **`track-map.block-ui.component.ts:1517,1529`** — low/medium (memory) — PLAUSIBLE
    - **Defect:** the per-map subscriptions to `sceneOptionsChanged$` / `chunksChanged$` end only with `takeUntil(this.destroyed$)`. Every disposed map, with its terrain materials and texture images, stays reachable until the component is destroyed, which never fully happens (see 1).
    - **Failure scenario:** each Linked files pick, asset refresh, "Every section" toggle or save keeps one more map in memory.
    - **Fix:** end them in `unloadPreview`, e.g. `takeUntil(merge(this.destroyed$, map.disposed$))`.
+   - **FIXED:** the map's subscriptions are `mapSubscriptions`, ended in `unloadPreview` and on destroy; spec `should let go of a map it unloads`.
 
 8. **`track-map.block-ui.component.ts:2319-2343`** (Home at 2083, frame-all at 475) — low/medium — PLAUSIBLE (data probe)
    - **Defect:** for every adapter without `homeView` (TNFS, NFS2–NFS5, NFS HP2 PC and PS2), Home and "Frame all" put the camera at the origin (0, 0, 2.5) looking +Y. The skill and `PR_review.md` say Home goes to the area's road point (the start).
    - **Failure scenario:** on NFS4 Atlantic `Tr.frd`, the nearest slice is 254 m from the origin and slice 0 about 347 m away, so Home shows empty ground. TNFS AL1 happens to start at the origin, which hides it.
    - **Fix:** without `homeView`, select road point 0 and call `flyToArea()`.
+   - **FIXED:** `placeRendererAtHome` without a home view selects road point 0 and flies to it (the origin only before the layout is known); spec `should go home to the start, the first road point, without a home view of its adapter`.
 
 9. **`track-map.block-ui.component.ts:1753-1760`** (`syncIconHandles` at 1777) — low/medium — PLAUSIBLE
    - **Defect:** chunks loaded while an icon kind is off are never fetched for that kind, and turning it back on only calls `updateIconLayers()`.
    - **Failure scenario:** NFS4 / NFS5: uncheck Scene → Shown → Lights, fly elsewhere, check it again. The lights of the chunks loaded meanwhile stay missing until a chunk loads or unloads, or the edit mode changes.
    - **Fix:** call `scheduleHandleSync()` in `toggleIconKind` when a kind is turned on.
+   - **FIXED:** `toggleIconKind` asks for the handles again when a kind is switched on; spec `should show the icons of the chunks loaded while their kind was switched off once it is switched on`.
 
 10. **`track-map.block-ui.component.ts:884-889`** — low — PLAUSIBLE
     - **Defect:** the texture archive's `spherical.png` is loaded without `this.assetQuery`, which `loadBundledSky` (858) adds for exactly this reason.
     - **Failure scenario:** edit the horizon image in the FAM / QFS tab (TNFS, NFS2, NFS3). `refreshAssets` re-exports it, but the browser reuses the cached image at the same URL, so the old sky stays.
     - **Fix:** `loadAsync(skyPath + this.assetQuery)`.
+    - **FIXED:** `loadTextureArchive` loads `spherical.png` with `assetQuery`; spec `should load its texture archive's sky again after the archive's images changed`.
 
 11. **`track-map.block-ui.component.ts:727-749`** (also 678-690) — low — PLAUSIBLE
     - **Defect:** `onLinkedFilesChanged`, `ngOnChanges` and `refreshAssets` run `loadTerrainChunks` → `loadTextureArchive` / `loadPreview` with no load token.
     - **Failure scenario:** pick texture archive A, then B before A's export returns. If A finishes last, the map shows A's textures while the panel and backend use B.
     - **Fix:** one load token, checked after each await.
+    - **FIXED:** `loadToken` per load (track opened, linked file picked, assets refreshed), checked after each await of `loadTerrainChunks` / `loadTextureArchive` / `loadBundledSky` and their callers; a texture archive still to load passes to the next load (`textureArchivePending`); specs `should show the texture archive picked last, whichever export finishes last`, `should load the texture archive of a track opened when its data comes again during the first load`.
 
 12. **`track-route-panel/track-route-panel.component.ts:106`** — low — PLAUSIBLE
     - **Defect:** in `saveAsRace`, a `trackSlots` failure is an unhandled rejection.
     - **Failure scenario:** "Save as race…" does nothing, with no snack bar.
     - **Fix:** wrap it in the same try / snack bar as `saveTrack`.
+    - **FIXED:** a `trackSlots` failure shows a snack bar ("Could not list the races to save as: …"); spec `track-route-panel.component.spec.ts`.
 
 13. **`track-map.block-ui.component.ts:608-620, 921-954, 1044-1055`** — low (dead code) — PLAUSIBLE
     - **Defect:** every adapter sets `chunkExport: true`, so this code never runs: the third `change$` subscription, the `serializeResource(... maps__save_as_chunked ...)` branch, `loadChunkPositionsFile` and the `adapter.chunkExport` checks in `refreshAssets`.
     - **Fix:** delete it and make the chunk export the only path.
+    - **FIXED:** `chunkExport` is gone from `TrackMapAdapter` and the adapters; the viewer always asks `serialize_chunks` for its chunks, the whole-export branch, its `change$` subscription and `loadChunkPositionsFile` deleted (cleanup, no spec first; the existing specs pass).
 
 14. **Per-game adapters and area components** — low (duplication) — PLAUSIBLE
     - **`extraOf`:** three copies, in `blackbox-world.ts:109`, `nfs6-track.ts:71` and `nfs6-ps2-track.ts:68`.
@@ -695,6 +723,7 @@ Paths are relative to `frontend/src/app/components/editor/eac/track-map.block-ui
       - schema `description` lookups;
       - the `change$` → `markForCheck` subscription.
     - **Fix:** one `fetchExportJson(paths, name)` helper, one slice-helper module, and a shared base or helper for the area components.
+    - **FIXED:** `track-export-files.ts` (`fetchExportJson`, `layoutExtra`: the three `extraOf`, every adapter's JSON fetch; NFS2's overlays take the layout's slices, one `track_route.json` fetch per refresh), `track-slices.ts` (`sliceAcross`, `roadOutline`, `sliceAreaShapes` of NFS3 / NFS4 / NFS5, `sliceRuns` / `keyedSliceRuns` of the TNFS, NFS2, NFS4 and NFS5 lane lines), `track-area-values.ts` (`roundedTo`, `kmhText`, `typedNumber`, `valueAt`, `fieldDescription`, `setValueChange`, `resourceChanges` in the five area components); specs `track-slices.spec.ts`, `track-area-values.spec.ts` (cleanup, no spec first; the existing specs pass unchanged).
 
 Not covered: the area components' HTML templates line by line (only their bindings and handlers).
 
@@ -708,31 +737,37 @@ Paths are relative to `frontend/src/nfs-three-lib/`. `npx tsc --noEmit -p tsconf
    - **Defect:** meshes are never released when their section unloads. `disposeChunk` deletes only `this.sections`, so `this.meshes` (geometry, per-part materials, controllers, instanced batches) grows for the entity's whole life.
    - **Failure scenario:** free roam across NFSMW's 720 or NFSU2's 393 sections keeps every mesh ever drawn on the GPU, and every camera move runs `fill()` over all of them. Memory and per-frame CPU grow without bound in an nfs-web session.
    - **Fix:** count references to each mesh per loaded section and `disposeMesh` the ones no loaded section uses (or evict by LRU).
+   - **FIXED:** a section unloaded releases, at the next drawing, the meshes no loaded section's object has (`releaseUnusedMeshes`; a section reloaded at once keeps them), dropping them from `ps2EnvironmentMeshes` (now keyed by mesh key); spec "should release the meshes no loaded section draws…" in `blackbox-world.spec.ts`.
 
 2. **`nfsu-car-mesh-controller.ts:1602`** and **`blackbox-world-map-entity.ts:1830`** — medium — CONFIRMED (three's `Color` run; rechecked)
    - **Defect:** flare colours are the game's display values (bytes / 255 × t) but go to `Color.setRGB` without a colour space, so three.js treats them as linear and the output pass brightens them.
    - **Failure scenario:** 0.35 (an NFSU brake-light flare at 0.7) is drawn as #a0a0a0 instead of #595959. Every partly lit NFSU / NFSU2 / NFSMW car flare and every world flare is too bright, and fades are not linear.
    - **Fix:** `setRGB(r, g, b, SRGBColorSpace)`, as `nfs6-car-mesh-controller.ts:1073` already does.
+   - **FIXED:** both set the flare colour as sRGB (the screen shows the game's value); NFS HP2 PS2's flares were already right (their material outputs texel x colour itself). Specs "draws a flare in the game's colours…" (`nfsu-car-mesh-controller.spec.ts`) and "should draw a light flare in the game's colours…" (`blackbox-world.spec.ts`); the rule noted in the track-viewer skill.
 
 3. **`nfs3-track-map-entity.ts:37`**, **`nfs4-track-map-entity.ts:80`**, **`nfs5-track-map-entity.ts:78`** (via `track-map-entity.ts:629`) — medium — PLAUSIBLE
    - **Defect:** every chunk with lights loads its own `glw0` / `glw3` / flare textures (`loadTexture` has no cache). They sit in ShaderMaterial uniforms, which `ThreeDisplayObjectComponent.dispose` never frees. Also, `track-light-glows.ts:252` makes a new fallback DataTexture per material.
    - **Failure scenario:** flying along an NFS3 / 4 / 5 track, each chunk load decodes and uploads 2+ new textures, and each unload leaks them until GC. The fallback DataTexture leaks whenever the image is missing.
    - **Fix:** cache one texture promise per image in the props controller and dispose it with the map; one module-level fallback, as `fce-car-lights.ts:289` has.
+   - **FIXED:** `TrackPropsController.texture` loads each image once for every chunk (NFS3 / NFS4 glows, NFS5 flares) and `dispose` frees them, called by the new `TrackMapEntity.dispose`; one module-level fallback glow. Specs "<game>: loads each image once for every chunk, disposed with the controller" (`track-controller.spec.ts`) and "draws every glow with one round glow…" (`track-light-glows.spec.ts`).
 
 4. **`blackbox-world-map-entity.ts:1184`** — medium/low — PLAUSIBLE
    - **Defect:** `applySceneLighting` updates the controllers in `this.meshes` only. The sky dome's `skyController` isn't there, so it is never updated.
    - **Failure scenario:** in an NFSMW world with the sky loaded, the viewer's day / night toggle relights the world, but `SKYDOME_XENON` keeps scattering light from the old sun direction.
    - **Fix:** also set `this.skyController.sunDirection = direction`.
+   - **FIXED:** `applySceneLighting` sets the sky dome's controller's sun too; spec "should light the sky dome by the scene's sun as the world" (`blackbox-world.spec.ts`).
 
 5. **`nfsu-car-mesh-controller.ts:1333`** — medium/low — PLAUSIBLE
    - **Defect:** the NFSU and NFSU2 car effects share NFSU's alpha reference (`<= 170.0`). `nfsuGameRules` (`nfsu-mesh-controller.ts:124`) and nfs-web's `cars-render.md` say NFSU2 takes 0x5f (`Texture_SetRenderStates` 0x5bcc30, the car effect's `BLENDSTATE`). The NFSMW car path already uses 95.
    - **Failure scenario:** an NFSU2 alpha-tested car texture with texels of alpha 96..170 (badges, grilles) loses texels the game draws.
    - **Fix:** use 95 when `this.nfsu2`.
+   - **FIXED:** the car effect takes `nfsuGameRules(game).alphaReference` (NFSU2 0x5f, as speed2.exe 0x5bcc30's Render_SetAlphaTest(1, 0x5f) in nfs-web's decomp notes), in its program cache key too; spec "alpha tests NFSU's car textures above 0xaa, NFSU2's above 0x5f" (`nfsu-car-mesh-controller.spec.ts`).
 
 6. **`blackbox-world-map-entity.ts:1191`** and **`:1526`** — low/medium — PLAUSIBLE
    - **Defect:** the culling frustum and the LOD focal length are recomputed only when the camera's `matrixWorld` changes. A new `viewportHeight` or projection (aspect after a resize) doesn't mark the entity dirty.
    - **Failure scenario:** toggle the sidebar (N) or resize the window with the camera still. Objects at the newly exposed edges stay culled and LOD slots stay wrong until the camera moves.
    - **Fix:** set `dirty` when `viewportHeight` or `camera.projectionMatrix` changes.
+   - **FIXED:** the objects are drawn again when the camera's projection (`lastProjection`) or the view's height changes; spec "should test the objects against the view again after a resize, the camera still" (`blackbox-world.spec.ts`).
 
 7. **`blackbox-world-map-entity.ts:1165`** — low — PLAUSIBLE
    - **Defect:** `drawObjects` runs on the entity's `tick$` (`MapGraph3dEntity`'s `POST_RENDERING`, 1200), after the frame is rendered, so instances are culled and LOD-ed for the previous frame's camera.
