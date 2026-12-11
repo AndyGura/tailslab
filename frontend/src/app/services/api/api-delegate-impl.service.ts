@@ -180,6 +180,10 @@ export class ApiDelegateImplService {
     return this.wrapCall('asset_sources', id);
   }
 
+  public async areaTextures(id: string): Promise<{ [group: string]: { [textureId: string]: string } }> {
+    return this.wrapCall('area_textures', id);
+  }
+
   public async editWarnings(id: string): Promise<{ title: string; detail: string; file: string | null }[] | null> {
     return this.wrapCall('edit_warnings', id);
   }

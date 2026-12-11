@@ -91,6 +91,14 @@ class SerializationAPI:
         (_, res_block, res), _ = require_resource(id)
         return get_serializer(res_block, res).asset_sources(res, res_block, id)
 
+    def area_textures(self, id: str) -> Dict[str, Dict[int, str]]:
+        """
+        The images of the texture ids the track viewer's area panel shows (`ResourceSerializer.area_textures`: a TNFS
+        track's terrain and fence textures): {group: {texture id: path in the viewer's textures folder, no '.png'}}.
+        """
+        (_, res_block, res), _ = require_resource(id)
+        return get_serializer(res_block, res).area_textures(res, res_block, id)
+
     def serialize_chunks(self, id: str, chunks: List[int], refresh: bool = False) -> Dict[str, Any]:
         """
         The track viewer's partial export (serializers/common/chunk_export.py): chunk files of the requested chunks,

@@ -93,6 +93,7 @@ class API:
         bridge.expose(self.serialization_api.new_images_from_files)
         bridge.expose(self.serialization_api.serialize_chunks)
         bridge.expose(self.serialization_api.asset_sources)
+        bridge.expose(self.serialization_api.area_textures)
         bridge.expose(self.serialization_api.serialize_preview_asset)
 
         # Conversion API

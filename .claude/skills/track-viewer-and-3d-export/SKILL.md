@@ -262,8 +262,11 @@ viewer adapter for a new format), the game skills for what each export writes.
   marks it; the viewport marks the road point (sphere) and draws the adapter's `areaShapes` (given the layout's spline
   points too: NFS2's slices carry their borders and lanes; TNFS: the chunk's outline
   and the road point's terrain row, depth tested 15 cm over the terrain; posts at the verges, yellow, and barriers,
-  red, drawn through). Its data: the adapter's `areaComponent` (inputs `TrackAreaProperties`; TNFS
-  `TnfsTrackAreaComponent`: road point, terrain chunk, AI speeds as compact rows, left / right side by side) and
+  red, drawn through). Its data: the adapter's `areaComponent` (inputs `TrackAreaProperties`, `textureUrl`: the URL
+  of an image of the track's textures folder, a new function when the textures are exported again; TNFS
+  `TnfsTrackAreaComponent`: road point, terrain chunk with its texture ids' thumbnails and image picker (endpoint
+  `area_textures`, `ResourceSerializer.area_textures`: {group: {texture id: image path}}), AI speeds as compact rows,
+  left / right side by side) and
   `areaHandles` (TNFS: "Props of chunk n", a click selects the prop in the Props mode, frames it and scrolls to the
   selection). Shared by the area components: `TrackLaneStripComponent` (`track-lane-strip/`: a slice's lanes as
   numbered toggles, a gap at the centre, the game's bits written by the panel: NFS2 `open_lanes`, NFS4

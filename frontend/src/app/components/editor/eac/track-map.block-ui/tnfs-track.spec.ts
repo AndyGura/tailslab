@@ -8,6 +8,12 @@ import {
   tnfsTerrainRow,
 } from './tnfs-track';
 import { findTrackMapAdapter, TNFS_PSX_TRACK_ADAPTER, TNFS_TRACK_ADAPTER } from './track-map-adapters';
+import { ChangeDetectorRef, SimpleChange } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { Subject } from 'rxjs';
+import { MainService } from '../../../../services/main.service';
+import { ChangesService } from '../../../../services/changes.service';
+import { TnfsTrackAreaComponent } from './tnfs-track-area/tnfs-track-area.component';
 
 // A straight open track of 2 chunks along +z, road points 6.25 apart, heading 0 (the right side is +x). Every terrain
 // row: A0 on the road point, A1..A5 1 m apart to the right, A6..A10 2 m apart to the left
@@ -129,5 +135,59 @@ describe('TNFS track', () => {
     const pc = findTrackMapAdapter('TriMap__DeclarativeCompoundBlock');
     expect(pc).toBe(TNFS_TRACK_ADAPTER);
     expect(pc!.textureArchive).toBe('tnfs_track_fam');
+  });
+});
+
+describe('TnfsTrackAreaComponent textures', () => {
+  let component: TnfsTrackAreaComponent;
+  let appended: any[];
+
+  beforeEach(() => {
+    appended = [];
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: MainService,
+          useValue: {
+            api: {
+              areaTextures: async () => ({
+                terrain: { '4': 'background/1/B000', '20': 'background/6/C000' },
+                fence: { '16': 'background/ga00' },
+              }),
+            },
+          },
+        },
+        {
+          provide: ChangesService,
+          useValue: { change$: new Subject<string>(), appendChanges: async (c: any) => appended.push(c) },
+        },
+        { provide: ChangeDetectorRef, useValue: { markForCheck: () => {} } },
+      ],
+    });
+    component = TestBed.runInInjectionContext(() => new TnfsTrackAreaComponent());
+  });
+
+  it('shows the image of a texture id, picks another by its image', async () => {
+    component.resourceId = 'AL1.TRI';
+    component.data = { terrain: [{ texture_ids: [20, 4, 4, 4, 4, 20, 4, 4, 4, 4], fence: { texture_id: 16 } }] };
+    component.textureUrl = path => `textures/${path}.png?t=1`;
+    component.ngOnChanges({ resourceId: new SimpleChange(undefined, 'AL1.TRI', true) });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(component.thumbnail('terrain', 20)).toBe('textures/background/6/C000.png?t=1');
+    expect(component.thumbnail('fence', 16)).toBe('textures/background/ga00.png?t=1');
+    expect(component.thumbnail('terrain', 7)).toBeNull();
+    expect(component.textureChoices('terrain')).toEqual([4, 20]);
+    component.togglePicker('terrain', 'terrain/0/texture_ids/0');
+    expect(component.picker).toEqual({ group: 'terrain', path: 'terrain/0/texture_ids/0' });
+    component.pick(4);
+    expect(component.picker).toBeNull();
+    expect(appended.length).toBe(1);
+    expect(appended[0]).toEqual(
+      jasmine.objectContaining({ op: 'set', id: 'AL1.TRI__terrain/0/texture_ids/0', oldValue: 20, newValue: 4 }),
+    );
+    // no images before the textures are exported
+    component.textureUrl = null;
+    expect(component.thumbnail('terrain', 20)).toBeNull();
   });
 });

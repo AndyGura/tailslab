@@ -152,6 +152,22 @@ class TestTnfsPsxTrack(unittest.TestCase):
         )
         self.assertTrue(all(x.resource_id or x.missing for x in terrain))
 
+    def test_area_textures_are_the_images_of_the_ids(self):
+        # the area panel's thumbnails: every id with an image, by the path the chunk export writes it at
+        _, block, data = require_file(self.tri_path)
+        textures = get_serializer(block, data).area_textures(data, block, self.id)
+        self.assertEqual('background/ZAL1A/06A0', textures['terrain'][18])
+        self.assertNotIn(0, textures['terrain'])
+        # `ga00` takes the ids after the last texture found (here below the fences' 32..63)
+        self.assertIn('background/ZAL1A/ga00', textures['terrain'].values())
+        self.assertEqual({}, textures['fence'])
+        # a PC track without its FAM: no images
+        _, pc_block, pc_data = require_file(os.path.join(SAMPLES, 'AL1.TRI'))
+        pc_id = path_to_name(os.path.join(SAMPLES, 'AL1.TRI'))
+        self.assertEqual(
+            {'terrain': {}, 'fence': {}}, get_serializer(pc_block, pc_data).area_textures(pc_data, pc_block, pc_id)
+        )
+
     def test_edit_model_finds_the_models_of_the_props(self):
         from api.endpoints.resource_api import ResourceAPI
 

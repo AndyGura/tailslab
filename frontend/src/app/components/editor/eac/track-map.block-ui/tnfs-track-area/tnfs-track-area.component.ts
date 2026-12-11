@@ -9,8 +9,10 @@ import {
   SimpleChanges,
 } from '@angular/core';
 import { Subject, takeUntil } from 'rxjs';
+import { NgTemplateOutlet } from '@angular/common';
 import { MatTooltip } from '@angular/material/tooltip';
 import { ChangesService } from '../../../../../services/changes.service';
+import { MainService } from '../../../../../services/main.service';
 import { joinId } from '../../../../../utils/join-id';
 import { BlockData, BlockSchema } from '../../../types';
 import { TNFS_POINTS_PER_CHUNK } from '../tnfs-track';
@@ -30,19 +32,24 @@ function shownDegrees(radians: number, signed: boolean): number {
   return Math.round(degrees * 100) / 100;
 }
 
+// A texture id's group in the track's area textures (`area_textures`): the strips' and the fence's ids
+export type TnfsTextureGroup = 'terrain' | 'fence';
+
 /**
  * The data of a TNFS track's area (the selected road point, `TriMap`) in the track editor's sidebar, compact: the road
  * point (position, heading, slope, slant, verges, barriers, shoulders and collision fences per side, lanes, item
- * mode, police spot, side normal), its terrain chunk (fence, the strips' textures across the road) and the chunk's AI
- * speeds. A value typed is one change; the field descriptions of the block are the tooltips. Every field is also in the
- * "Data" tab; the terrain vertices are moved in the "Terrain" edit mode
+ * mode, police spot, side normal), its terrain chunk (fence, the strips' textures across the road, each id with a
+ * thumbnail of its image: a click picks another texture by its image) and the chunk's AI speeds. A value typed is one
+ * change; the field descriptions of the block are the tooltips. Every field is also in the "Data" tab; the terrain
+ * vertices are moved in the "Terrain" edit mode. PC, PlayStation and Skyline Memorial tracks alike (the images of
+ * their own files, `area_textures`)
  */
 @Component({
   selector: 'app-tnfs-track-area',
   templateUrl: './tnfs-track-area.component.html',
   styleUrls: ['./tnfs-track-area.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatTooltip],
+  imports: [MatTooltip, NgTemplateOutlet],
 })
 export class TnfsTrackAreaComponent implements OnChanges, OnDestroy {
   @Input() resourceId?: string;
@@ -51,6 +58,12 @@ export class TnfsTrackAreaComponent implements OnChanges, OnDestroy {
   // the road point
   @Input() splineIndex = 0;
   @Input() disabled?: boolean;
+  // the URL of an image of the track's textures (`area_textures` paths), null before they are exported
+  @Input() textureUrl?: ((path: string) => string) | null;
+
+  // the images of the texture ids by group (`area_textures`), the texture id whose picker is open
+  textures: { [group: string]: { [textureId: string]: string } } = {};
+  picker: { group: TnfsTextureGroup; path: string } | null = null;
 
   readonly shoulderValues = Array.from({ length: 16 }, (_, i) => i);
   itemModes: string[] = [];
@@ -58,6 +71,7 @@ export class TnfsTrackAreaComponent implements OnChanges, OnDestroy {
 
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly changes = inject(ChangesService);
+  private readonly main = inject(MainService);
   private readonly destroyed$ = new Subject<void>();
 
   constructor() {
@@ -70,6 +84,9 @@ export class TnfsTrackAreaComponent implements OnChanges, OnDestroy {
   }
 
   ngOnChanges(changes: SimpleChanges): void {
+    if ((changes['resourceId'] || changes['textureUrl']) && this.resourceId) {
+      this.loadTextures(this.resourceId);
+    }
     if (changes['resourceSchema']) {
       this.itemModes = (this.fieldSchema('road_spline', 'item_mode')?.enum_names || []).map(
         ([, name]: [number, string]) => name,
@@ -83,6 +100,46 @@ export class TnfsTrackAreaComponent implements OnChanges, OnDestroy {
   ngOnDestroy(): void {
     this.destroyed$.next();
     this.destroyed$.complete();
+  }
+
+  // The images of the track's texture ids, again when its textures are exported again (another texture set picked, an
+  // image edited)
+  private async loadTextures(resourceId: string) {
+    try {
+      const textures = await this.main.api.areaTextures(resourceId);
+      if (resourceId === this.resourceId) {
+        this.textures = textures || {};
+      }
+    } catch (err) {
+      console.warn('Could not get the textures of the track', err);
+      this.textures = {};
+    }
+    this.cdr.markForCheck();
+  }
+
+  // the thumbnail of a texture id, null without an image
+  thumbnail(group: TnfsTextureGroup, textureId: number): string | null {
+    const path = this.textures[group]?.[textureId];
+    return path && this.textureUrl ? this.textureUrl(path) : null;
+  }
+
+  // the texture ids of a group with an image, the picker's choices
+  textureChoices(group: TnfsTextureGroup): number[] {
+    return Object.keys(this.textures[group] || {})
+      .map(x => +x)
+      .sort((a, b) => a - b);
+  }
+
+  togglePicker(group: TnfsTextureGroup, path: string) {
+    this.picker = this.picker?.path === path ? null : { group, path };
+  }
+
+  // A texture picked by its image: the id set, the picker closed
+  pick(textureId: number) {
+    if (this.picker) {
+      this.set(this.picker.path, textureId);
+      this.picker = null;
+    }
   }
 
   get chunk(): number {

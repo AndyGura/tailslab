@@ -197,6 +197,12 @@ export abstract class BaseApiDelegateService {
     return (await this.getImpl()).assetSources(id);
   }
 
+  // The images of the texture ids a track viewer's area panel shows: {group: {texture id: path in the viewer's
+  // textures folder, without ".png"}} (a TNFS track's 'terrain' and 'fence')
+  public async areaTextures(id: string): Promise<{ [group: string]: { [textureId: string]: string } }> {
+    return (await this.getImpl()).areaTextures(id);
+  }
+
   // The game data the edits of a resource left out of date (library/edit_warnings: an add-on), null: not checked
   public async editWarnings(id: string): Promise<{ title: string; detail: string; file: string | null }[] | null> {
     return (await this.getImpl()).editWarnings(id);

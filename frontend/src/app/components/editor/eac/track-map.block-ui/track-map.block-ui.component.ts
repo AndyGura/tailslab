@@ -756,6 +756,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   // The sky of a track whose serializer writes `spherical.png` next to the chunks
+  private areaTextureUrlOf: { key: string; url: (path: string) => string } | null = null;
+
   private get assetQuery(): string {
     return this.assetsVersion ? `?t=${this.assetsVersion}` : '';
   }
@@ -1226,6 +1228,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       disabled: this.disabled,
       linkedFiles: this.linkedFiles,
       layout: this.layout,
+      textureUrl: this.areaTextureUrl(),
     };
     // the ones the area component declares (setting another one is an error)
     const component = this.adapter?.areaComponent;
@@ -1431,7 +1434,24 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
   }
 
+  // The URL of an image of the track's textures for the area panels (`TrackAreaProperties.textureUrl`), the same
+  // function while the textures folder and its version stay: a new one makes the panel read the images again
+  private areaTextureUrl(): ((path: string) => string) | null {
+    const folder = this.terrainTexturesPath;
+    if (!folder) {
+      return null;
+    }
+    const key = folder + this.assetQuery;
+    if (this.areaTextureUrlOf?.key !== key) {
+      const query = this.assetQuery;
+      this.areaTextureUrlOf = { key, url: (path: string) => `${folder}/${path}.png${query}` };
+    }
+    return this.areaTextureUrlOf.url;
+  }
+
   private async loadPreview() {
+    // the area panels' images follow the textures loaded
+    this.updateAreaPanels();
     if (!this.resourceData || !this.adapter) return;
     if (!this.terrainChunksObjLocation || !this.chunkPositions) {
       return;

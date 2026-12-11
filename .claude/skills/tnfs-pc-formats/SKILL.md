@@ -66,7 +66,9 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
   edit the road point (position, heading / slope / slant in degrees, verges, barriers, shoulder surfaces and collision
   fences left / right, lanes oncoming / ongoing, item mode, police spot, side normal), its terrain chunk (fence flags
   and texture, the strips' `texture_ids` across the road: left 9..5 from the edge to the road, right 0..4 from the road
-  to the edge, as `TerrainChunk.build_models` maps them) and the chunk's AI speeds; "Props of chunk n" lists the
+  to the edge, as `TerrainChunk.build_models` maps them; each id and the fence's with a thumbnail of its image, a
+  click opening the images of its kind to pick another: `TriMapSerializer.area_textures`, the PlayStation tracks'
+  of their PSH files) and the chunk's AI speeds; "Props of chunk n" lists the
   props anchored to its road points. The viewport draws the chunk's outline (A5 / A10 of its rows and the next chunk's
   first row), the road point's row and posts at its verges and barriers along the side normal (2 x the stored half
   vector), as `tnfs-track.ts` computes them from the data.

@@ -125,9 +125,10 @@ overlays, "Race time": every animation drawn at it as the game from the race sta
 any screen size.
 
 - [ ] `tnfs track`: `AL1.TRI`. The area (a road point: chunk outline, terrain row, verge and barrier posts), edit modes
-  Props / Terrain / Road, "Props of chunk n", "Edit texture" / "Edit model" into the FAM.
+  Props / Terrain / Road, "Props of chunk n", "Edit texture" / "Edit model" into the FAM. The terrain chunk's texture
+  ids and fence texture show thumbnails of their images; a click on one opens the images to pick another.
 - [ ] `tnfs_psx track`, `skyline track`: `ZAL1.TRI`. As TNFS, with the console's files: time of day A / B / C and the
-  rally textures picked in Linked files, model props of `_POR.FAM`.
+  rally textures picked in Linked files, model props of `_POR.FAM`, the thumbnails of the PSH images.
 - [ ] `nfs2 track`: `TR02.TRK`.
   - Edit modes: Props, Terrain, Road (COL), Track props (COL), Sounds, Points.
   - The slice area: lanes, walls, AI speed; overlays: lanes, AI racers' lane.

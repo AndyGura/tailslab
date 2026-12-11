@@ -440,6 +440,30 @@ class TriMapSerializer(BaseFileSerializer):
             }
         return res
 
+    def area_textures(self, data, block, id: str) -> Dict[str, Dict[int, str]]:
+        """The images of the terrain strips' texture ids ('terrain', 0..255) and of the fences' ('fence', the stored
+        0..31, the id + 32) with an image in the track's textures, as the export draws them"""
+        is_opened = data['loop_chunk'] == 0
+        background_names = self._background_texture_names(id)
+        if background_names is None:
+            # the track's textures are not found
+            return {'terrain': {}, 'fence': {}}
+        terrain = {}
+        for texture_id in range(256):
+            name = self._existing_terrain_texture(id, is_opened, texture_id, background_names)
+            if name:
+                terrain[texture_id] = f'background/{name}'
+        fence = {}
+        for texture_id in range(32):
+            name = self._fence_texture_name(data, is_opened, texture_id + 32, background_names)
+            if name:
+                fence[texture_id] = f'background/{name}'
+        return {'terrain': terrain, 'fence': fence}
+
+    def _existing_terrain_texture(self, id, is_opened, texture_id, background_names) -> Optional[str]:
+        """The export's name of the terrain texture `texture_id` when the track's textures have its image"""
+        return background_names.get(self._terrain_texture_name(id, is_opened, texture_id).lower())
+
     def texture_names(self, data: dict, id: str, kind: str, handle_ids: List[str]) -> Optional[List[str]]:
         """The textures (paths in the export of the track's FAM, as the MTL names them) the handles of the track editor's
         `kind` draw: a prop's bitmaps (every frame of an animated one) or its model's textures, the terrain strips and
@@ -997,6 +1021,9 @@ class TnfsPsxTriMapSerializer(TriMapSerializer):
     def _fence_texture_name(self, data, is_opened, texture_id, background_names) -> Optional[str]:
         # the image of the id (`ga00` / `ga01` of the ids after the last texture found, `tnfs_psx_track_textures`); a
         # fence without one is not drawn
+        return (background_names or {}).get('terrain', {}).get(texture_id)
+
+    def _existing_terrain_texture(self, id, is_opened, texture_id, background_names) -> Optional[str]:
         return (background_names or {}).get('terrain', {}).get(texture_id)
 
     def _texture_ids(self, tex_id, frame_count, is_opened_track):

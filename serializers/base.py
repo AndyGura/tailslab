@@ -79,6 +79,12 @@ class ResourceSerializer(ABC):
         packs: the track viewer draws them again when one of them is edited in its file's tab); none by default"""
         return []
 
+    def area_textures(self, data, block, id: str) -> Dict[str, Dict[int, str]]:
+        """The images of the texture ids a track viewer's area panel shows (thumbnails, a texture picked by its image):
+        {group: {texture id: path of the image in the viewer's textures folder, '/' separated, without '.png'}} (a TNFS
+        track: 'terrain' and 'fence'); none by default"""
+        return {}
+
 
 class DelegateBlockSerializer(ResourceSerializer):
     def is_dir(self, block, data):

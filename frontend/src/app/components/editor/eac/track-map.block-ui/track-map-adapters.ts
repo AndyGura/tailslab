@@ -48,6 +48,9 @@ export interface TrackAreaProperties {
   linkedFiles?: LinkedFile[];
   // the layout applied last (`TrackMapAdapter.loadLayout`: its `extra`)
   layout?: TrackLayout | null;
+  // the URL of an image of the track's textures, by its path in the textures folder without ".png"
+  // (`area_textures` of the track's serializer: the area's texture thumbnails), null before they are exported
+  textureUrl?: ((path: string) => string) | null;
 }
 
 // The inputs of the adapter's section of a selected handle (`handleComponent`): the block, the edit kind and the

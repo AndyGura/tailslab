@@ -223,8 +223,14 @@
               (change)="setInteger(terrainPath + '/fence/texture_id', $any($event.target))" />
             <span class="unit">id {{ t['fence']['texture_id'] + 32 }}</span>
           </label>
+          <ng-container
+            *ngTemplateOutlet="
+              thumb;
+              context: { group: 'fence', id: t['fence']['texture_id'], path: terrainPath + '/fence/texture_id' }
+            "></ng-container>
         </div>
       </div>
+      <ng-container *ngTemplateOutlet="pickerGrid; context: { path: terrainPath + '/fence/texture_id' }"></ng-container>
       <div class="row header" [matTooltip]="description('terrain', 'texture_ids')">
         <span class="key">Textures</span>
         <span class="column">edge</span>
@@ -234,7 +240,7 @@
         <span class="key">Left</span>
         <div class="values strips">
           @for (i of [9, 8, 7, 6, 5]; track i) {
-            <label>
+            <label class="strip">
               <input
                 type="number"
                 min="0"
@@ -242,6 +248,11 @@
                 [value]="t['texture_ids'][i]"
                 [disabled]="disabled"
                 (change)="setInteger(terrainPath + '/texture_ids/' + i, $any($event.target))" />
+              <ng-container
+                *ngTemplateOutlet="
+                  thumb;
+                  context: { group: 'terrain', id: t['texture_ids'][i], path: terrainPath + '/texture_ids/' + i }
+                "></ng-container>
             </label>
           }
         </div>
@@ -250,7 +261,7 @@
         <span class="key">Right</span>
         <div class="values strips">
           @for (i of [0, 1, 2, 3, 4]; track i) {
-            <label>
+            <label class="strip">
               <input
                 type="number"
                 min="0"
@@ -258,10 +269,18 @@
                 [value]="t['texture_ids'][i]"
                 [disabled]="disabled"
                 (change)="setInteger(terrainPath + '/texture_ids/' + i, $any($event.target))" />
+              <ng-container
+                *ngTemplateOutlet="
+                  thumb;
+                  context: { group: 'terrain', id: t['texture_ids'][i], path: terrainPath + '/texture_ids/' + i }
+                "></ng-container>
             </label>
           }
         </div>
       </div>
+      @if (picker?.group === 'terrain') {
+        <ng-container *ngTemplateOutlet="pickerGrid; context: { path: picker!.path }"></ng-container>
+      }
       <div class="hint">The terrain's vertices move in the Terrain edit mode</div>
     </div>
   </details>
@@ -296,3 +315,33 @@
     </div>
   </details>
 }
+
+<!-- a texture id's image: a click opens the picker of its group -->
+<ng-template #thumb let-group="group" let-id="id" let-path="path">
+  @if (thumbnail(group, id); as url) {
+    <button
+      type="button"
+      class="thumb"
+      [class.open]="picker?.path === path"
+      [disabled]="disabled"
+      [matTooltip]="'Texture ' + id + (disabled ? '' : ': click to pick another')"
+      (click)="togglePicker(group, path)">
+      <img [src]="url" alt="" />
+    </button>
+  } @else {
+    <span class="thumb none" [matTooltip]="'Texture ' + id + ': no image of it in the textures read'"></span>
+  }
+</ng-template>
+
+<!-- the images of the open picker's group, a click sets the id -->
+<ng-template #pickerGrid let-path="path">
+  @if (picker?.path === path) {
+    <div class="texture-picker">
+      @for (id of textureChoices(picker!.group); track id) {
+        <button type="button" class="thumb" [matTooltip]="'Texture ' + id" (click)="pick(id)">
+          <img [src]="thumbnail(picker!.group, id)" alt="" />
+        </button>
+      }
+    </div>
+  }
+</ng-template>
