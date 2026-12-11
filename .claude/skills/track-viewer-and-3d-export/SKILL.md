@@ -206,7 +206,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   `wmctrl` installed, `raise_app_window` of `actions/gui_editor_linux.py`) and files dropped on the window (macOS,
   Windows: `actions/file_drops.py`, pywebview gives a Python drop handler their paths; "Drop to open" shown over the
   window meanwhile, `utils/file-drop.ts`; the Linux window and a browser tab give no path: a snack bar says to use
-  File → Open) open a tab, or show the file's tab when it is open already. Save, Reload
+  File → Open) open a tab, or show the file's tab when it is open already. A page loaded again (the dev server's
+  reload after a rebuild, Cmd+R) gets its tabs back: every frontend ready opens the files of the tabs again, the
+  active one last (`FileAPI.tab_paths`, `set_active_file`), their data in memory with its unsaved changes, the history
+  taken from the backend (`ChangesService.syncState`). Save, Reload
   and Close act on the active tab; Undo / Redo on the window's history (the tab of the change undone shows). A change
   of a file without a tab opens it beside the active one (`MainService.openedForChange$`, a snack bar names it).
   `MainService.revealResource(id)` opens the file of any resource in a tab and asks the editors on its way to select

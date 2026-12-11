@@ -55,6 +55,8 @@ The user goes through the checklist below by hand, plays with each sample and re
     first editor keeps its camera and selection when you come back;
   - Save, Reload and Close act on the active tab, and closing with unsaved changes asks;
   - Undo goes back through the window's one history and shows the tab of the change.
+  - A page reload (Cmd+R, or the 4200 dev server's reload after a rebuild) brings the tabs back, the active one
+    active, with their unsaved changes and the undo history.
 - [ ] **Edits of other files:** an edit that changes another file opens it in a tab marked unsaved, and saving the
   first file never writes it. Try it with an NFS2 COL road edit (`nfs2 track`, mode Road).
 - [ ] **Linked files panel:**

@@ -117,6 +117,11 @@ export abstract class BaseApiDelegateService {
     return (await this.getImpl()).closeFile(path);
   }
 
+  // The file of the active tab: the backend opens it last when the page loads again (its tab active)
+  public async setActiveFile(path: string | null): Promise<void> {
+    return (await this.getImpl()).setActiveFile(path);
+  }
+
   // Resource API
   public async retrieveValue<T = any>(id: string): Promise<T> {
     return (await this.getImpl()).retrieveValue(id);

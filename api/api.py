@@ -64,6 +64,7 @@ class API:
         bridge.expose(self.file_api.new_file_formats)
         bridge.expose(self.file_api.create_new_file)
         bridge.expose(self.file_api.close_file)
+        bridge.expose(self.file_api.set_active_file)
 
         # Resource API
         bridge.expose(self.resource_api.retrieve_value)
@@ -138,11 +139,14 @@ class API:
             bridge.open_arg_file(path)
 
     def frontend_ready(self):
-        """The frontend can receive Python -> JS calls: the files handed to the app before open, each in a tab"""
+        """The frontend can receive Python -> JS calls: the files of the tabs open again, each in a tab, the active one
+        last (a page loaded again: the dev server's reload after a rebuild, their data in memory with its unsaved
+        changes), then the files handed to the app before"""
         with self._pending_lock:
-            paths, self._pending_paths = self._pending_paths, []
+            pending, self._pending_paths = self._pending_paths, []
             bridge.frontend_ready.set()
-        for path in paths:
+        paths = [os.path.abspath(p) for p in self.file_api.tab_paths() + pending]
+        for path in dict.fromkeys(paths):
             bridge.open_arg_file(path)
 
     def get_version(self) -> str:

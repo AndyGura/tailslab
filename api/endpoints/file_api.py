@@ -6,7 +6,7 @@ This module handles all file-related operations.
 import logging
 import os
 import traceback
-from typing import Dict, Any
+from typing import Any, Dict, List, Optional
 
 from config import general_config, set_config, SECTION_GENERAL
 from library import require_file
@@ -34,6 +34,8 @@ class FileAPI:
         self.api = api
         # the files open in the GUI's tabs, id -> path: their trees stay in the file cache (pinned)
         self.open_files: Dict[str, str] = {}
+        # the id of the active tab's file (`set_active_file`)
+        self.active_file: Optional[str] = None
 
     def render_data(self, data):
         """
@@ -53,6 +55,14 @@ class FileAPI:
         Opens the files handed to the app before (the initial file, OS open events), each in a tab.
         """
         self.api.frontend_ready()
+
+    def set_active_file(self, path: Optional[str]):
+        """The file of the GUI's active tab: its tab is opened last when the page loads again (`tab_paths`)"""
+        self.active_file = path_to_name(path) if path else None
+
+    def tab_paths(self) -> List[str]:
+        """The files open in tabs, in the order they were opened, the active one last"""
+        return sorted(self.open_files.values(), key=lambda path: path_to_name(path) == self.active_file)
 
     def open_file(self, path: str, force_reload: bool = False, update_recent_files: bool = True) -> Dict[str, Any]:
         """

@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { BehaviorSubject, map, Observable, Subject } from 'rxjs';
+import { BehaviorSubject, distinctUntilChanged, map, Observable, Subject } from 'rxjs';
 import { ApiDelegateService } from './api/api-delegate.service';
 import { CustomAction, Resource, ResourceError } from '../components/editor/types';
 import { ChangesService } from './changes.service';
@@ -57,12 +57,14 @@ export class MainService {
       });
     });
     this.activePath$ = this.files.activeTab$.pipe(map(tab => tab?.path || null));
+    this.activePath$.pipe(distinctUntilChanged()).subscribe(path => this.api.setActiveFile(path).then());
     this.files.activeTab$.subscribe(tab => {
       if (this.resource$.value !== (tab?.resource || null)) this.resource$.next(tab?.resource || null);
       if (this.error$.value !== (tab?.error || null)) this.error$.next(tab?.error || null);
     });
-    // the OS or another launch opens a file: a new tab
-    this.api.openArgFile$.subscribe(path => this.openFile(path).then());
+    // the OS or another launch opens a file: a new tab. The backend also opens the files of the tabs again when the page
+    // loads again (the dev server's reload after a rebuild): their changes are its history, taken again
+    this.api.openArgFile$.subscribe(path => this.openFile(path).then(() => this.changes.syncState()));
     this.changes.filesToOpen$.subscribe(ids => this.openForChange(ids).then());
   }
 

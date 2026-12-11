@@ -33,6 +33,7 @@ describe('MainService.childResource', () => {
     const api = {
       getGeneralConfig: () => new Promise(() => {}),
       openArgFile$: new Subject(),
+      setActiveFile: () => Promise.resolve(),
       loadLazyPart,
     } as unknown as ApiDelegateService;
     const service = new MainService(
@@ -59,6 +60,7 @@ describe('MainService tabs', () => {
     api = {
       getGeneralConfig: () => new Promise(() => {}),
       openArgFile$: new Subject<string>(),
+      setActiveFile: jasmine.createSpy('setActiveFile').and.returnValue(Promise.resolve()),
       openFile: jasmine.createSpy('openFile').and.callFake((path: string) => Promise.resolve(resource(path))),
       saveFile: jasmine.createSpy('saveFile').and.returnValue(Promise.resolve({ data: { saved: true }, size: 3 })),
       closeFile: jasmine.createSpy('closeFile').and.returnValue(Promise.resolve({ success: true })),
@@ -83,11 +85,19 @@ describe('MainService tabs', () => {
     expect(service.resource$.value?.id).toBe('/a/A.FSH');
   });
 
-  it('opens the files the OS hands over in new tabs', async () => {
+  it('opens the files the OS hands over in new tabs, their changes taken from the backend', async () => {
     api.openArgFile$.next('/a/C.FSH');
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise(r => setTimeout(r));
     expect(files.tab('/a/C.FSH')).toBeTruthy();
+    expect(changes.syncState).toHaveBeenCalled();
+  });
+
+  it('tells the backend the active tab', async () => {
+    await service.openFile('/a/A.FSH');
+    await service.openFile('/a/B.FSH');
+    expect(api.setActiveFile).toHaveBeenCalledWith('/a/B.FSH');
+    files.activate('/a/A.FSH');
+    expect(api.setActiveFile).toHaveBeenCalledWith('/a/A.FSH');
   });
 
   it('opens a file a change changed beside the active tab', async () => {

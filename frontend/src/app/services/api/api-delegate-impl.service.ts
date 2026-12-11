@@ -110,6 +110,10 @@ export class ApiDelegateImplService {
     return this.wrapCall('close_file', path);
   }
 
+  public async setActiveFile(path: string | null): Promise<void> {
+    return this.wrapCall('set_active_file', path);
+  }
+
   // Resource API
   public async retrieveValue<T = any>(id: string): Promise<T> {
     return this.wrapCall('retrieve_value', id);
