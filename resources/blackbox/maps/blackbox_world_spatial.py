@@ -660,9 +660,9 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
         return {}
 
     def _refit_tree(self, world, top: int, changed: Dict[int, Dict[Any, Any]]) -> Dict[Any, Any]:
-        """The cull tree of a scenery (36-byte nodes: a box, up to 5 children, an instance index >= 0 or minus a node
-        index) after instances moved (`changed`: their new values): every node's box the union of its children's, as
-        the files have them"""
+        """The cull tree of a scenery (nodes: a box, up to 5 children, an instance index >= 0 or minus a node index)
+        after instances moved (`changed`: their new values): every node's box the union of its children's, as the files
+        have them, stored as the instances' boxes (`_box_value`: NFSU's int16)"""
         infos, instances, instances_index, tree_index = world.scenery_parts(top)
         if tree_index is None:
             return {}
@@ -714,7 +714,7 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
                 continue
             for corner, values_of in (('bounding_box_min', box[0]), ('bounding_box_max', box[1])):
                 for k, key in enumerate('xyz'):
-                    value = float32(values_of[k])
+                    value = _box_value(world.game, values_of[k], corner == 'bounding_box_max')
                     if value != nodes[n][corner][key]:
                         values[ResourcePath(world.stream_id, f'{tree_path}/{n}/{corner}/{key}')] = value
         return values

@@ -204,6 +204,49 @@ class TestNfsuWorld(unittest.TestCase):
         (_, _, other, _) = list(world.chunk_objects(0))[0]
         self.assertEqual(other['bounding_box_min']['x'], old_box[0])
 
+    def test_moves_should_refit_the_cull_trees_in_whole_metres_and_the_stream_file_be_written(self):
+        world = self.world()
+
+        def tree(top):
+            _, instances, _, tree_index = world.scenery_parts(top)
+            return instances, world.scenery(top)['sub_chunks'][tree_index]['data']['nodes']
+
+        # an object moved out of its scenery's root box, a section moved by less than a metre
+        top, i, _, _ = list(world.chunk_objects(1))[0]
+        handle = next(h for h in self.handles('object') if h['id'] == f'{top}/{i}')
+        self.move('object', handle, [handle['position'][0] + 500.4, *handle['position'][1:]])
+        section = self.handles('section')[0]
+        self.move(
+            'section', section, [section['position'][0] + 0.3, section['position'][1] - 0.6, section['position'][2]]
+        )
+        tops = sorted({t for chunk in (0, 1) for t, _, _, _ in world.chunk_objects(chunk)})
+        stored = {}
+        for top in tops:
+            instances, nodes = tree(top)
+            # the root holds every instance exactly, every node box int16 as SceneryTreeNode stores it
+            for corner, pick in (('bounding_box_min', min), ('bounding_box_max', max)):
+                self.assertEqual(
+                    nodes[0][corner], {key: pick(instance[corner][key] for instance in instances) for key in 'xyz'}
+                )
+            for node in nodes:
+                for corner in ('bounding_box_min', 'bounding_box_max'):
+                    for key in 'xyz':
+                        self.assertIsInstance(node[corner][key], int)
+            stored[top] = [{c: dict(node[c]) for c in ('bounding_box_min', 'bounding_box_max')} for node in nodes]
+        # the stream file written and read back with the refitted trees
+        (name, file_block, file_data) = require_file(self.stream_path)
+        written = file_block.pack(file_data, name=name)
+        ChangesService.clear()
+        clear_file_cache(self.stream_path)
+        with open(self.stream_path, 'wb') as f:
+            f.write(written)
+        world = self.world()
+        for top in tops:
+            _, nodes = tree(top)
+            self.assertEqual(
+                [{c: node[c] for c in ('bounding_box_min', 'bounding_box_max')} for node in nodes], stored[top]
+            )
+
     def test_moved_drivable_section_should_move_its_boundary_and_the_held_one_not(self):
         world = self.world()
         handles = self.handles('section')
