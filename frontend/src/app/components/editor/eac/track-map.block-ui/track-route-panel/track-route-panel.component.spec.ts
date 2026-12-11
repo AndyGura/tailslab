@@ -1,0 +1,33 @@
+import { TestBed } from '@angular/core/testing';
+import { MatDialog } from '@angular/material/dialog';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { TrackRoutePanelComponent } from './track-route-panel.component';
+import { MainService } from '../../../../../services/main.service';
+
+describe('TrackRoutePanelComponent', () => {
+  it("should say why it can't save as another race when the races can't be listed", async () => {
+    const snackBar = jasmine.createSpyObj<MatSnackBar>('MatSnackBar', ['open']);
+    const dialog = jasmine.createSpyObj<MatDialog>('MatDialog', ['open']);
+    await TestBed.configureTestingModule({
+      imports: [TrackRoutePanelComponent],
+      providers: [
+        {
+          provide: MainService,
+          useValue: { api: { trackSlots: () => Promise.reject({ errorText: 'GLOBALB.BUN not found' }) } },
+        },
+        { provide: MatSnackBar, useValue: snackBar },
+        { provide: MatDialog, useValue: dialog },
+      ],
+    }).compileComponents();
+    const component = TestBed.createComponent(TrackRoutePanelComponent).componentInstance;
+    component.resourceId = 'g/TRACKS/TRACKB1001.lzc';
+
+    await expectAsync(component.saveAsRace()).toBeResolved();
+    expect(dialog.open).not.toHaveBeenCalled();
+    expect(snackBar.open).toHaveBeenCalledOnceWith(
+      jasmine.stringContaining('GLOBALB.BUN not found'),
+      'OK',
+      jasmine.anything(),
+    );
+  });
+});

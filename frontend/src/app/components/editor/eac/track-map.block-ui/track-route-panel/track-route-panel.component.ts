@@ -103,8 +103,16 @@ export class TrackRoutePanelComponent {
     if (!this.resourceId) {
       return;
     }
-    const slots = await this.mainService.api.trackSlots(this.resourceId);
     const noun = this.texts.noun;
+    let slots;
+    try {
+      slots = await this.mainService.api.trackSlots(this.resourceId);
+    } catch (err: any) {
+      this.snackBar.open(`Could not list the ${noun}s to save as: ${err?.errorText || err?.message || err}`, 'OK', {
+        duration: 8000,
+      });
+      return;
+    }
     const race: number | undefined = await firstValueFrom(
       this.dialog
         .open(SaveTrackDialogComponent, {
