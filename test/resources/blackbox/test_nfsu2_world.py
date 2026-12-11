@@ -392,6 +392,22 @@ class TestNfsu2World(unittest.TestCase):
         self.assertAlmostEqual(rows[0][0], math.cos(math.pi / 4), places=3)
         self.assertAlmostEqual(rows[0][1], math.sin(math.pi / 4), places=3)
 
+    def test_turn_an_object_cannot_store_should_be_refused(self):
+        # a long axis (4.24 along x, turned 45 degrees: rows of 2.13 fixed point within +-4) turned onto x would leave
+        # the +-4 the file keeps: refused instead of stored squashed
+        handle = next(h for h in self.handles('object') if h['id'] == '5/1')
+        (_, _, instance, _) = list(self.world().chunk_objects(0))[2]
+        side = 5793 / 8192
+        instance['rotation'] = [3.0, 3.0, 0.0, -side, side, 0.0, 0.0, 0.0, 1.0]
+        with self.assertRaises(ValueError):
+            self.move('object', handle, handle['position'], [0.0, 0.0, 0.0, 1.0])
+        self.assertEqual(instance['rotation'], [3.0, 3.0, 0.0, -side, side, 0.0, 0.0, 0.0, 1.0])
+        # a turn keeping every value within it (to 60 degrees) is stored
+        turn = [0.0, 0.0, math.sin(math.pi / 6), math.cos(math.pi / 6)]
+        self.move('object', handle, handle['position'], turn)
+        rows, _ = instance_matrix(instance, NFSU2_WORLD)
+        self.assertAlmostEqual(math.hypot(*rows[0]), math.hypot(3.0, 3.0), places=3)
+
     def test_moved_section_should_move_both_sceneries_and_its_boundary(self):
         handle = self.handles('section')[0]
         world = self.world()

@@ -608,7 +608,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   and turned about z around its node, the cull trees refitted, its table centre and boundary (if it has one) moved: values of both
   files, the stream file's by `ResourcePath`: the stream file opens in a tab of its own, saved from there) and `object` (a scenery instance: its pivot the centre of its first slot
   mesh's header box placed by the instance; moved: position and box shifted, matrix kept; turned: rows of the new
-  axes with the old signed scales, stored as 2.13 fixed point first so the pivot lands where asked, box of the mesh
+  axes with the old signed scales, stored as 2.13 fixed point first so the pivot lands where asked (a turn putting a
+  value beyond its -4..4 refused: objects scaled more than 4 along an axis, `_stored_rows`), box of the mesh
   box's corners; an object of the no-matrix flag gets a matrix; its scenery's cull tree refitted: the stored node boxes
   are exactly the unions of their children). The handles carry the instance's id in the stream file (`resource_id`)
   and `details` (definition, meshes and slot names, flags). The game data of the stream file that belongs to the

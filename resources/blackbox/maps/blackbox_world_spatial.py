@@ -720,6 +720,16 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
         return values
 
     def _stored_rows(self, rows: Matrix) -> Matrix:
-        """The rows of an instance matrix as the file holds them (2.13 fixed point)"""
+        """The rows of an instance matrix as the file holds them (2.13 fixed point); a value beyond the stored range
+        (+-4: an object scaled more than 4 along an axis, turned) raises instead of being stored clamped"""
         block = self.world_instance_block.field_blocks_map['rotation'].child
-        return [[stored_value(block, v) for v in row] for row in rows]
+        schema = block.schema
+        stored = [[stored_value(block, v) for v in row] for row in rows]
+        for row, stored_row in zip(rows, stored):
+            for v, s in zip(row, stored_row):
+                if abs(v - s) > schema['value_interval']:
+                    raise ValueError(
+                        f'The object cannot be turned this way: a value of its matrix ({v:.3f}) would leave the '
+                        f'{schema["min_value"]:g}..{schema["max_value"]:g} the file keeps'
+                    )
+        return stored
