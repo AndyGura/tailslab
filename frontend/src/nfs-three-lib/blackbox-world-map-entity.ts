@@ -1181,7 +1181,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     this.dirty = true;
   }
 
-  // NFSMW's sun of the world effects (towards it, world z up; NFSU2's and NFSU's are lit by their vertex colours)
+  // NFSMW's sun of the world effects and the sky dome (towards it, world z up; NFSU2's and NFSU's are lit by their
+  // vertex colours)
   protected override applySceneLighting(sun: SceneSun | null) {
     if (!sun) {
       return;
@@ -1192,6 +1193,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       if (entry.controller) {
         entry.controller.sunDirection = direction;
       }
+    }
+    if (this.skyController) {
+      this.skyController.sunDirection = direction;
     }
   }
 

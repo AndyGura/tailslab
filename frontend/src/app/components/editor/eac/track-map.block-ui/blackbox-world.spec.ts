@@ -682,6 +682,21 @@ describe('BlackBoxWorldMapEntity meshes', () => {
     track.dispose();
   });
 
+  it("should light the sky dome by the scene's sun as the world", () => {
+    const [a] = nodes();
+    const track = new BlackBoxWorldMapEntity(
+      new MapGraph(a),
+      { source: {} as any, texturesPath: null },
+      NFSMW_WORLD_RULES,
+    );
+    const t = track as any;
+    t.meshes.set('m', { ...mesh(), controller: { sunDirection: undefined } });
+    t.skyController = { sunDirection: undefined, dispose: () => {} };
+    track.sceneLighting = { direction: [0, 0.6, 0.8], color: [1, 1, 1] };
+    expect(t.meshes.get('m').controller.sunDirection).toEqual([0, 0.6, 0.8]);
+    expect(t.skyController.sunDirection).toEqual([0, 0.6, 0.8]);
+  });
+
   it("should draw a light flare in the game's colours: its RGB x alpha as the screen shows them (sRGB)", () => {
     const [a] = nodes();
     const track = new BlackBoxWorldMapEntity(
