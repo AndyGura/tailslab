@@ -224,6 +224,23 @@ class TestNfsu2World(unittest.TestCase):
             BlackBoxWorldSerializer()._layout_json(world, self.location_id)['groups'], {'FREE_ROAM': [f'{top}/3']}
         )
 
+    def test_empty_scenery_overrides_and_groups_should_be_read_written_back_and_exported(self):
+        # TRACKS/L4RR.BUN: both chunks empty
+        clear_file_cache(self.stream_path)
+        clear_file_cache(self.location_path)
+        self.write_world(location_extra=_chunk(0x34107, b'') + _chunk(0x34108, b''))
+        (name, block, data) = require_file(self.location_path, lazy=False)
+        chunks = {c['data']['chunk_id']: c['data'] for c in data['chunks']}
+        self.assertEqual(chunks[0x34107]['overrides'], [])
+        self.assertEqual(chunks[0x34108]['groups'], [])
+        self.assertEqual(block.pack(data, name=name), self.location_bytes)
+        self.assertEqual(self.world().scenery_groups(), {})
+        serializer = get_serializer(self.block, self.data)
+        with tempfile.TemporaryDirectory() as out:
+            result = serializer.serialize_chunks(self.data, out, self.location_id, self.block, [0])
+            with open(next(f for f in result['files'] if f.endswith('world_layout.json'))) as f:
+                self.assertEqual(json.load(f)['groups'], {})
+
     def test_light_flares_should_be_read_written_back_and_exported_with_their_section(self):
         base = os.path.getsize(SECTION_SAMPLE)
 

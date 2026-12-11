@@ -619,7 +619,7 @@ class BlackBoxWorld:
         top_of_number: Dict[int, int] = {}
         for top in sorted(self.number_of_scenery):
             top_of_number.setdefault(self.number_of_scenery[top], top)
-        records = overrides['overrides']
+        records = overrides.get('overrides', [])
         res = {}
         for group in groups.get('groups', []):
             name = group['name'] if 'name' in group else names.get(group.get('name_hash'))

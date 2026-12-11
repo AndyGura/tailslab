@@ -859,8 +859,8 @@ class Nfsu2SceneryOverrides(ChunkBlock):
         overrides = (records_to_chunk_end(Nfsu2SceneryOverride(), 8), {'description': 'Overrides'})
 
     def matches_chunk(self, ctx) -> bool:
-        length = peek_chunk_length(ctx)
-        return length > 0 and length % 8 == 0
+        # empty in L4RR.BUN (no overrides); NFSU's sections table of this id has named records
+        return peek_chunk_length(ctx) % 8 == 0
 
 
 class Nfsu2SceneryGroup(DeclarativeCompoundBlock):
