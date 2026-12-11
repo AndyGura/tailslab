@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { GgWorld } from '@gg-web-engine/core';
 import { MeshBasicMaterial, Texture } from 'three';
 import { TrackMapBlockUiComponent } from './track-map.block-ui.component';
+import { ChangesService } from '../../../../services/changes.service';
 import {
   EDITOR_3D_PROVIDERS,
   trackEditor3dWorlds,
@@ -88,5 +89,38 @@ describe('TrackMapBlockUiComponent', () => {
     expect(loadTerrainChunks).toHaveBeenCalledTimes(1);
     expect(loadPreview).not.toHaveBeenCalled();
     component.map = null;
+  });
+
+  it('should reload its chunks after a change of its file or of a file it links only', async () => {
+    await waitFor(() => made.renderers.length === 1);
+    const component = fixture.componentInstance as any;
+    component.world.pauseWorld();
+    const refreshChangedChunks = spyOn(component, 'refreshChangedChunks').and.resolveTo();
+    // the linked files panel's own load (of no resource here) keeps the files set below
+    spyOn(component, 'onLinkedFilesLoaded');
+    Object.assign(component, {
+      resourceId: 'g/TR00.FRD',
+      adapter: { chunkExport: true },
+      linkedFiles: [
+        { key: 'col', path: 'g/TR00.COL', folder: false },
+        { key: 'speeds', path: null, folder: false },
+        { key: 'level', path: 'g/level01', folder: true },
+      ],
+    });
+    const change$ = TestBed.inject(ChangesService).change$;
+    const after = async (id: string) => {
+      const count = refreshChangedChunks.calls.count();
+      change$.next(id);
+      await new Promise(resolve => setTimeout(resolve, 250));
+      return refreshChangedChunks.calls.count() - count;
+    };
+    // an image or a car in another tab
+    expect(await after('g/SKY.FSH__children/0')).toBe(0);
+    expect(await after('g/TR00.COL.bak')).toBe(0);
+    expect(await after('g/level010/comp01.viv')).toBe(0);
+    // the track, its COL, a compartment of its level folder
+    expect(await after('g/TR00.FRD__blocks/3/vertices/2')).toBe(1);
+    expect(await after('g/TR00.COL__extrablocks/2')).toBe(1);
+    expect(await after('g/level01/comp01.viv__children/0')).toBe(1);
   });
 });

@@ -109,7 +109,7 @@ import { SpatialEditToolbarComponent } from '../../common/spatial-edit/spatial-e
 import { SpatialSelectionPanelComponent } from '../../common/spatial-edit/spatial-selection-panel/spatial-selection-panel.component';
 import { AssetLinksComponent } from '../../common/asset-links/asset-links.component';
 import { EditWarningsComponent } from '../../common/edit-warnings/edit-warnings.component';
-import { isFileId, isSameFile, pathToId } from '../../../../utils/join-id';
+import { isFileId, isSameFile, pathToId, splitId } from '../../../../utils/join-id';
 import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
 import { LinkedFile } from '../../../../services/api/api-types';
@@ -591,12 +591,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         this.world.resumeWorld();
       }
     });
-    // tracks exported per chunk reload the chunks a change made outdated (any change: one of a linked file is in their
-    // fingerprints too), the others are exported again
+    // tracks exported per chunk reload the chunks a change of the track or of a linked file made outdated (both are in
+    // their fingerprints), the others are exported again
     this.changes.change$
       .pipe(
         takeUntil(this.destroyed$),
-        filter(() => !!(this.resourceId && this.adapter?.chunkExport)),
+        filter(id => !!this.adapter?.chunkExport && this.changesTrack(id)),
         debounceTime(100),
       )
       .subscribe(() => {
@@ -817,6 +817,22 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   // whether the change of the resource `id` changes textures or models the track draws
+  // whether a change of the resource `id` may change the track's chunks: one of the track's file or of a file it links
+  // (a file in a folder it links too: a level's compartments)
+  private changesTrack(id: string): boolean {
+    if (!this.resourceId) {
+      return false;
+    }
+    if (isSameFile(id, this.resourceId)) {
+      return true;
+    }
+    const [fileId] = splitId(id);
+    return this.linkedFiles.some(file => {
+      const linked = file.path ? pathToId(file.path) : null;
+      return !!linked && (file.folder ? fileId.startsWith(linked.replace(/\/$/, '') + '/') : fileId === linked);
+    });
+  }
+
   private changesAssets(id: string): boolean {
     if (!this.resourceId || !this.adapter) {
       return false;
