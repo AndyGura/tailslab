@@ -355,7 +355,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   the node's projection on the route (every city race within 1 m: side streets too). The race's ground covers the
   ground around its own streets only (16..46 % of the city races' ground together), its barriers are its Z section
   of the stream file (`NfsuRaceLoadedSections`), the race's drivable sections `NfsuRaceDrivableSections`. Not traced:
-  0x34122..0x34124, 0x35020 / 0x35021, 0x80135000 / 0x80135100, 0x80036000, 0x3b300, 0x34250.
+  0x34122..0x34124, 0x35020 / 0x35021, 0x80135000 / 0x80135100 (lights and flares: headers of 28 / 64 bytes, kept
+  raw; the `matches_chunk` of NFSU2's blocks wants its 32 / 96-byte headers), 0x80036000, 0x3b300, 0x34250.
 
 ## NFS Underground track editor (the race route of the world editor, "Save as race")
 

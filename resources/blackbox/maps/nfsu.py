@@ -2368,6 +2368,11 @@ class Nfsu2LightFlareSection(ChunkBlock):
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field([Nfsu2LightFlareHeader(), Nfsu2LightFlares()], 'Header, flares')
 
+    def matches_chunk(self, ctx) -> bool:
+        # NFSU's (race bundles) has a header of 64 bytes, version 3 too, and other records
+        header = peek_sub_chunk_bytes(ctx, [0x00135101], alignment=0x10)
+        return header is not None and len(header) == 0x60 and int.from_bytes(header[8:12], 'little') == 3
+
 
 class Nfsu2WorldLightHeader(ChunkBlock):
     block_description = (
@@ -2453,6 +2458,11 @@ class Nfsu2WorldLightSection(ChunkBlock):
         sub_chunks = chunks_field(
             [Nfsu2WorldLightHeader(), Nfsu2WorldLightTree(), Nfsu2WorldLights()], 'Header, box tree, lights'
         )
+
+    def matches_chunk(self, ctx) -> bool:
+        # NFSU's (race bundles) has a header of 28 bytes, version 3, and other records
+        header = peek_sub_chunk_bytes(ctx, [0x00135001], alignment=0x10)
+        return header is not None and len(header) == 0x20 and int.from_bytes(header[8:10], 'little') == 4
 
 
 class NfsmwSmackables(Nfsu2Smackables):

@@ -1,11 +1,13 @@
 import os
+import struct
 import unittest
 from io import BytesIO
 from types import SimpleNamespace
 
 from library import require_file
 from resources.blackbox.archives import NfsuJdlzCompressedBlock
-from resources.blackbox.maps.nfsu import NfsuChunkBundle, NfsuTrackBundle
+from resources.blackbox.chunks import UnknownChunk
+from resources.blackbox.maps.nfsu import Nfsu2WorldLightSection, NfsuChunkBundle, NfsuTrackBundle
 from resources.eac.compressions.jdlz import JdlzCompression
 from serializers.bitmaps import nfsu_texture_pack_textures, nfsu_texture_to_image
 from serializers.geometries import nfsu_geometry_meshes
@@ -142,6 +144,49 @@ class TestNfsuRacePaths(unittest.TestCase):
         self.assertEqual(nfsu_heights_from_roads([(10, 1), (50, 0), (90, 0)], [lower, bridge]), [0, 0, 0])
         self.assertEqual(nfsu_heights_from_roads([(50, -40), (50, 0)], [lower, bridge]), [10, 10])
         self.assertEqual(nfsu_heights_from_roads([(0, 0)], []), [None])
+
+
+# the world lights and light flares chunks of TRACKB1099.lzc (the test track): NFSU's layouts, not NFSU2's
+NFSU_LIGHTS = 'test/samples/NFSU_TRACKB1099_LIGHTS.BUN'
+
+
+def _aligned_chunk(chunk_id: int, payload: bytes, at: int) -> bytes:
+    """A chunk written at offset `at` with the 0x11 filler aligning its payload to 16 bytes"""
+    filler = -(at + 8) % 16
+    return struct.pack('<II', chunk_id, filler + len(payload)) + b'\x11' * filler + payload
+
+
+class TestBlackBoxLights(unittest.TestCase):
+    def test_nfsu_lights_should_stay_raw_and_remain_the_same(self):
+        (name, block, data) = require_file(NFSU_LIGHTS, lazy=False)
+        with open(NFSU_LIGHTS, 'rb') as f:
+            self.assertEqual(f.read(), block.pack(data, name=name))
+        chunk_blocks = block.field_blocks_map['chunks'].child.possible_blocks
+        self.assertEqual(
+            [(c['data']['chunk_id'], type(chunk_blocks[c['choice_index']])) for c in data['chunks']],
+            [(0x80135000, UnknownChunk), (0x80135100, UnknownChunk)],
+        )
+
+    def test_nfsu2_world_lights_should_be_read_and_remain_the_same(self):
+        header = struct.pack('<IIHHI3II', 0, 0, 4, 0, 1413, 0, 0, 0, 1)
+        light = struct.pack(
+            '<I4BII3ff3f4fH', 0x1234, 2, 2, 2, 1, 0, 0xFFC08040, 1, 2, 3, 30, 0, 0, -1, 1, 10, 30, 0, 1433
+        )
+        light += b'EL_XO_StreetLightC_08'.ljust(34, b'\0')
+        sub_chunks = _aligned_chunk(0x135001, header, 8)
+        sub_chunks += _aligned_chunk(0x135002, bytes(16), 8 + len(sub_chunks))
+        sub_chunks += _aligned_chunk(0x135003, light, 8 + len(sub_chunks))
+        raw = struct.pack('<II', 0x80135000, len(sub_chunks)) + sub_chunks
+        block = NfsuChunkBundle()
+        data = block.unpack_from_bytes(raw, name='lights.BUN')
+        self.assertEqual(raw, block.pack(data))
+        (chunk,) = data['chunks']
+        self.assertIsInstance(
+            block.field_blocks_map['chunks'].child.possible_blocks[chunk['choice_index']], Nfsu2WorldLightSection
+        )
+        sub = {x['data']['chunk_id']: x['data'] for x in chunk['data']['sub_chunks']}
+        self.assertEqual((sub[0x135001]['version'], sub[0x135001]['num_lights']), (4, 1))
+        self.assertEqual([x['name'] for x in sub[0x135003]['lights']], ['EL_XO_StreetLightC_08'])
 
 
 # TRACKS/ROUTESL4RB/Routes4201F.bin of NFSU2: roads of a race, one with leftover bytes after its name
