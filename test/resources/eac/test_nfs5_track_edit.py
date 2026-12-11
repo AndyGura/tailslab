@@ -54,6 +54,9 @@ class TestNfs5TrackEdits(unittest.TestCase):
         self.scene_path = os.path.join(folder, 'skidpad_audio.scn')
         self.line_path = os.path.join(folder, 'racer', 'work', 'skidpad0.lsp')
         shutil.copy(os.path.join(SAMPLES, 'nfs5', 'skidpad0.lsp'), self.line_path)
+        os.makedirs(os.path.join(self.temp_dir.name, 'GameData', 'Render'))
+        self.flares_path = os.path.join(self.temp_dir.name, 'GameData', 'Render', 'flare.dat')
+        shutil.copy(os.path.join(SAMPLES, 'nfs5', 'flare.dat'), self.flares_path)
         self.name, self.block, self.data = require_resource_as(path_to_name(self.track_path), CrpGeometry)
         _, self.slices, _ = nfs5_track_spline(self.data)
         self.reverse_path = os.path.join(folder, 'racer', 'work', 'skidpad1.lsp')
@@ -66,7 +69,7 @@ class TestNfs5TrackEdits(unittest.TestCase):
 
     def tearDown(self):
         ChangesService.clear()
-        for path in (self.track_path, self.scene_path, self.line_path, self.reverse_path):
+        for path in (self.track_path, self.scene_path, self.line_path, self.reverse_path, self.flares_path):
             clear_file_cache(path)
         self.temp_dir.cleanup()
 
@@ -468,6 +471,11 @@ class TestNfs5TrackEdits(unittest.TestCase):
             lights = [d for d in extras[chunk] if d['properties']['type'] == 'light']
             self.assertEqual({d['properties']['light_ref'] for d in lights} >= {f'{i}/0', f'{i}/1'}, True)
             self.assertEqual(len(lights[0]['properties']['flare']), 4)
+            # the light's direction (its effect's `width` turned as the article), export axes
+            self.assertEqual(len(lights[0]['properties']['direction']), 3)
+            # the flares of `GameData/Render/flare.dat` the lights name
+            flares = _read_json(next(f for f in result['files'] if f.endswith('flares.json')))
+            self.assertIn(lights[0]['properties']['flare'], flares)
             sounds = [d for d in extras[sound_chunk] if d['properties']['type'] == 'sound']
             self.assertIn('0', {d['properties']['sound_ref'] for d in sounds})
             self.assertEqual(

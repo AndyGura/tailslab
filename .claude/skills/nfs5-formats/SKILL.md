@@ -195,9 +195,22 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   of its flare in `GameData/Render/flare.dat` (records of 0x8c bytes: the tag, the texture `GLAR`, colours, sizes,
   blink times; read by 0x4522b0), which the effect data reads as `unk2` (`nfs5_light_flare`: the bytes reversed:
   `stry`, `strg` street lights, `tunb` tunnel, `lmpy`, `bldy` building, `wrna` warning, `arwa`..`arwe` the arrows,
-  `helw` helicopter); 0x450de0 queues a drawn article's effect parts by distance (0x466b60), how type 2 is drawn is
-  not traced; type 3 is a particle emitter (0x450980: hydrants, fountains, the exploding crate), type 4 on farmland's
-  `Shadow` articles. A light dummy: `type` "light", `flare`, `article`, `light_ref`. The sound sources are the
+  `helw` helicopter); 0x450de0 queues a drawn article's effect parts by distance (0x466b60, every level of every light
+  article draws them), 0x450d10 draws type 2 with 0x451940: the flare of its tag (`flare.dat`, the typed
+  `Nfs5Flares` / `Nfs5Flare`, read by 0x4522b0, linked file `NFS5_TRACK_FLARES`: tag, two layers of an image of
+  `common.fsh` (`GLAR`, `SPIK`, `BLUR`; `null` none) with a colour 0xAARRGGBB and a side in 0.1 m, flags, blinking
+  phase / on / off in 64 Hz sim ticks), day and night: per layer a square facing the camera (its right and up,
+  0x44f6e0) of that side, texel x colour, the render state block (1, 2, 1, 0, bias, -1) of 0x451490
+  (EaglRenderState_Apply 0x540660: alpha blending, additive, no culling) and z writes off (state 0x39), a depth bias of
+  near x far / (far - near) x -250000 / d^2 / 32768 (state 0x18: 1 / z' = 1 / z + 7.63 / d^2); flags 4 (every record)
+  turn it about the view axis by 120 x facing + 3.6 x distance degrees (facing: the effect's `width`, the light's
+  direction, against the camera's back axis), 1 / 2 / 0x20 / 0x40 the alpha / size by the facing, 8 a random flicker
+  and the fog a fade to 300 m (0x4515f0); drawn while (phase + tick) % (on + off) <= on. Type 3 is a particle emitter
+  (0x450980: hydrants, fountains, the exploding crate), type 4 on farmland's `Shadow` articles. A light dummy: `type`
+  "light", `flare`, `direction` (the effect's `width` turned as the article, export axes), `article`, `light_ref`; the
+  export writes `flares.json` (`nfs5_track_flares_json`: the flares the lights name, `layers` with `image`, `color`
+  [r, g, b, a], `size` in metres) and their images `flares/<image>.png` (`_write_track_flares`, `common.fsh` of
+  `NFS5_GLARE_TEXTURES_FILE`). The sound sources are the
   `AUDIO_ELEMENT`s of the track's audio scene (`Nfs5TrackScene`, `resources/eac/maps/nfs5.py`: a text block typing
   them, the rest of the text kept; the linked file `NFS5_TRACK_AUDIO_SCENE`, `<track>_audio.scn`, industrial's
   `industrial_aud.scn`): `Nfs5AudioElement` (reader 0x4ab6f0; mode, sound, volume, reach, full volume radius and
@@ -253,7 +266,10 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   trigger's type, length and line ends, a camera's field of view).
   `Nfs5TrackMapEntity` (nfs-three-lib): the track's chunks, `lights()` / `sounds()` of the loaded chunks' dummies and
   `soundsInReach` (0x4aef30: the larger of |dx|, |dz| + 0.25 x the smaller, below the reach + 100 m) for a game's
-  controller; the flares and sounds are not drawn or played.
+  controller; the lights' flares drawn as 0x451940 (`Nfs5TrackPropsController`, `spawnNfs5Flares` of
+  `nfs5-track-flares.ts`: the rules above, blinking by `TrackController.raceTime`; SKIPPED: the flicker of flags 8, the
+  fog's fade, the rounding of the depth bias, the light's own phase of flags 0x10, the turn's sense not verified); the
+  sounds are played by the GUI only.
 - Templates and scene objects of the chunked export: the instance bundle's template articles (`track_templates`: Base
   flags 0x8000 with the `rt` part 0, i.e. level of detail, animation index and damage 0, as the collision builder
   looks it up) are not in the chunks. Each is a scene `template_<tag>` (`_a<article>` added for a repeated tag)

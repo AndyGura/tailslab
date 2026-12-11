@@ -12,6 +12,7 @@ from library.read_blocks import (
     TextFileBlock,
     source_text_field,
 )
+from library.read_blocks.strings import UTF8Block
 from resources.eac.fields.misc import Point3D
 from resources.eac.maps.nfs5_spatial import Nfs5TrackSceneSpatialEditable
 
@@ -121,6 +122,100 @@ class Nfs5WallEdges(DeclarativeCompoundBlock):
                 byte_length=(REMAINING, 'file size - 4'),
             ),
             {'description': 'The edges'},
+        )
+
+
+NFS5_FLARE_SIZE = 0x8C
+
+
+def is_nfs5_flares_size(length: int) -> bool:
+    return length > 0 and length % NFS5_FLARE_SIZE == 0
+
+
+def _fourcc(description: str):
+    return (
+        UTF8Block(length=4, encoding='latin-1'),
+        {
+            'description': f"{description}: the game's FOURCC int, its bytes in reverse order (`yrts` is `stry`; "
+            '`llun` = `null`: none)',
+        },
+    )
+
+
+def _unused_dwords(count: int):
+    return (
+        ArrayBlock(child=IntegerBlock(length=4), length=count),
+        {'description': 'Not read by the flare code (0x451940): 0 in the file', 'is_unknown': True},
+    )
+
+
+class Nfs5Flare(DeclarativeCompoundBlock):
+    block_description = (
+        'A flare, 0x8c bytes: how Porsche.exe draws a light (an effect part of type 2 of a track article, '
+        "0x451940 from Render_DrawArticle 0x450010 / the effect queue 0x450d10, its tag the effect's `unk2`; the sun's "
+        'lens flares are its records `suna`..`suni`). Two layers, each a square of `GameData/Render/common.fsh` image '
+        "`texture` facing the camera (its sides the camera's right and up, 0x44f6e0), of side `size` x 0.1 m, centred "
+        'on the light, in the colour `color`; added to the frame (source alpha, one), z tested, no z writes (THRASH '
+        'state 0x39 = 0), pulled towards the camera by a depth bias of near x far / (far - near) x -250000 / d^2 / '
+        "32768 (state 0x18; 1 / z' = 1 / z + 7.63 / d^2, d the distance of the light), drawn day and night while the "
+        'article is'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        tag = _fourcc('The tag the lights name the flare by')
+        textures = (
+            ArrayBlock(child=UTF8Block(length=4, encoding='latin-1'), length=2),
+            {
+                'description': 'The image of each layer in `GameData/Render/common.fsh` (`GLAR`, `SPIK`, `BLUR`... '
+                "the sun's `SUNA`, `FLR0`, `lens`), bytes reversed as `tag`; `llun` (null): the layer is not drawn "
+                '(0x452120)'
+            },
+        )
+        unused_0c = _unused_dwords(4)
+        colors = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': 'The colour of each layer, 0xAARRGGBB (texel x colour, alpha too)'},
+        )
+        unused_24 = _unused_dwords(4)
+        sizes = (
+            ArrayBlock(child=DecimalBlock(length=4), length=2),
+            {'description': "The side of each layer's square, 0.1 m units (0x5b2604)"},
+        )
+        unused_3c = _unused_dwords(4)
+        flags = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Bit 2 (4, every record): the squares turned about the view axis by 120 x facing + '
+                "3.6 x distance degrees (facing: the light's direction, the effect's `width`, against the camera's "
+                'back axis); bit 0 (1): the alpha x facing, none below 0.1; bit 1 (2): the alpha x (facing - 0.95) x '
+                '20; bit 5 (0x20): the size x facing; bit 6 (0x40): the size x (facing - 0.95) x 20, none below 1; '
+                "bit 3 (8): the alpha flickers (up to 190 + 64 x random); bit 4 (0x10): the light's own phase (the "
+                "effect's `height.x`) added to the blinking (0x4515f0)"
+            },
+        )
+        phase = (IntegerBlock(length=4), {'description': 'Blinking: the sim ticks (64 per second) added to the clock'})
+        on_ticks = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Blinking (when `on_ticks` or `off_ticks` is not 0): drawn while (phase + sim tick) % '
+                '(on + off) <= on'
+            },
+        )
+        off_ticks = (IntegerBlock(length=4), {'description': 'Blinking: the ticks off'})
+        unused_5c = _unused_dwords(12)
+
+
+class Nfs5Flares(DeclarativeCompoundBlock):
+    block_description = (
+        "The flares of NFS5's lights, `GameData/Render/flare.dat`: [Nfs5Flare](#nfs5flare) records of 0x8c bytes "
+        '(Porsche.exe 0x4522b0 reads them all, a light finds its flare by tag, 0x452510)'
+    )
+    serializer = 'CompleteJsonSerializer'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        flares = (
+            ArrayBlock(child=Nfs5Flare(), byte_length=(REMAINING, 'file size')),
+            {'description': 'The flares'},
         )
 
 

@@ -429,6 +429,12 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
 
             if is_nfs5_junctions_size(length):
                 return Nfs5Junctions
+        elif length and _file_or_archive_item_name(file_path).lower() == 'flare.dat':
+            # NFS5 light flares GameData/Render/flare.dat
+            from resources.eac.maps.nfs5 import Nfs5Flares, is_nfs5_flares_size
+
+            if is_nfs5_flares_size(length):
+                return Nfs5Flares
         elif length is not None and file_path.lower().endswith('.edg'):
             # NFS5 track wall edges GameData/Track/<track>.edg
             from resources.eac.maps.nfs5 import Nfs5WallEdges, is_nfs5_wall_edges_size

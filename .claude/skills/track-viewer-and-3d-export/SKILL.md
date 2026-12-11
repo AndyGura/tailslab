@@ -51,8 +51,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   world (`loadedDummies(type)`: lights, sound sources for a game's controller); the chunk files' format a `TrackChunkSource`: `ObjTrackChunkSource` for
   the converter's OBJ chunks, TailsLab's editor; nfs-web adds a GLB one for the gg-web-engine export), the games'
   entities on it (`TnfsTrackMapEntity`, `EacTrackMapEntity`: NFS2-NFS4 and NFS HP2 PC props, under it `Nfs2TrackMapEntity`,
-  `Nfs3TrackMapEntity`, `Nfs4TrackMapEntity`; skills `nfs2-formats`, `nfs3-nfs4-formats`; `Nfs5TrackMapEntity`: its
-  lights and sound sources, skill `nfs5-formats`; `BlackBoxWorldMapEntity`, `blackbox-world-map-entity.ts`: an NFSU,
+  `Nfs3TrackMapEntity`, `Nfs4TrackMapEntity`, their light glows `spawnTrackLightGlows` of `track-light-glows.ts`: the
+  games' two squares per light, `NFS3_TRACK_GLOW_SPRITES` / `NFS4_TRACK_GLOW_SPRITES`, z tested pulled by the rhw 1.05 / z;
+  skills `nfs2-formats`, `nfs3-nfs4-formats`; `Nfs5TrackMapEntity`: its lights (their flares `spawnNfs5Flares` of
+  `nfs5-track-flares.ts`) and sound sources, skill `nfs5-formats`; `BlackBoxWorldMapEntity`, `blackbox-world-map-entity.ts`: an NFSU,
   NFSU2 or NFSMW world or an NFS HP2 PS2 track streamed by sections as the game does, `blackBoxSectionGraph` (a
   `MapGraph` whose nearest node is the drivable section whose boundary holds the camera and whose walk is its visible
   list, the drivable sections within `BLACKBOX_NEAR_SECTIONS` m of it and the Z sections) or, with the layout's `zones`

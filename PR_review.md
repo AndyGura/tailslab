@@ -152,7 +152,9 @@ cameras, switched by the buttons in the view header or C, the view staying where
   twin lamps of block 8, best at night with the Lights icons off).
 - [ ] `nfs5 track`: `monaco5.crp`. Props, Terrain, Road, Lights, Sounds (a selected source's bank of
   `track.viv` played with ▶, opened with ↗), Triggers (the start file's start and finish lines), Cameras, AI lines; the
-  route point area. A point to
+  route point area. The lights' flares of `flare.dat` as Porsche.exe draws them (two squares facing the camera, turning
+  with the distance; the street lamps around the start; the arrows of the bend near (-517, 948) light one after the
+  other over race time); `flare.dat` itself opens as a typed file. A point to
   point track (`alps.crp`): the finish line stripes on the road per race direction, the "Race objects" choice in
   Scene.
   - Scene > Shown > "Wall edges" (off at first): a Terrain move of a vertex at a wall takes the yellow edge ends at it

@@ -1,5 +1,7 @@
-import { MapGraph, Point3 } from '@gg-web-engine/core';
+import { GgDummy, MapGraph, Point3 } from '@gg-web-engine/core';
 import { TrackMapEntity, TrackMapEntityOptions } from './track-map-entity';
+import { TrackProp, TrackPropsAssets, TrackPropsController } from './track-props-controller';
+import { Nfs5Flare, spawnNfs5Flares } from './nfs5-track-flares';
 
 // A light of an NFS5 track (a "light" dummy of the converter's chunks, `_track_chunk_dummies`: an effect part of type
 // 2 of a CRP article), in the world
@@ -43,15 +45,59 @@ export function nfs5SoundReach(source: Point3, listener: Point3): number {
 }
 
 /**
+ * The lights' flares of an NFS5 track (`spawnNfs5Flares`): the flares of "<export>/flares.json" (the converter's
+ * `nfs5_track_flares_json` of `flare.dat`), their images "<export>/flares/<image>.png", blinking by the race time
+ */
+export class Nfs5TrackPropsController extends TrackPropsController {
+  private flares: Promise<{ [tag: string]: Nfs5Flare }> | null = null;
+
+  constructor(
+    assets: TrackPropsAssets,
+    // the export's folder, "<export>/"
+    private readonly exportPath: string,
+    // the race time in seconds: the blinking
+    private readonly time: () => number,
+  ) {
+    super(assets, `${exportPath}props`);
+  }
+
+  override async spawnChunkProps(dummies: GgDummy[], chunkPosition: Point3): Promise<TrackProp[]> {
+    const props = await super.spawnChunkProps(dummies, chunkPosition);
+    const lights = dummies.filter(d => d.type === 'light');
+    if (!lights.length) {
+      return props;
+    }
+    this.flares ??= fetch(`${this.exportPath}flares.json`, { cache: 'no-store' })
+      .then(response => (response.ok ? response.json() : {}))
+      .catch(() => ({}));
+    const texture = (image: string) => this.assets.loadTexture(`${this.exportPath}flares/${image}.png`);
+    const flares = spawnNfs5Flares(lights, chunkPosition, await this.flares, texture, this.time);
+    if (flares) {
+      props.push({
+        dummy: { name: 'light_flares', type: 'light_flares' } as GgDummy,
+        entity: flares,
+        isUnknown: false,
+      });
+    }
+    return props;
+  }
+}
+
+/**
  * An NFS5 Porsche Unleashed track (`GameData/Track/<track>.crp`) as the converter exports it: a chunk per road piece
  * of the race route, its terrain and objects (the articles of the CRP) textured with the track's FSH, and its lights
- * and sound sources as dummies (`lights`, `sounds`: those of the loaded chunks, for a game's controller drawing the
- * flares and playing the sounds; TailsLab's track editor shows them as icons). Porsche.exe draws each article by its
- * own sphere (0x47f890), not by chunks: the chunks loaded around the camera hold what it draws there
+ * and sound sources as dummies (`lights`, `sounds`: those of the loaded chunks, for a game's controller playing the
+ * sounds; TailsLab's track editor shows them as icons). The lights' flares are drawn as Porsche.exe draws them
+ * (`Nfs5TrackPropsController`). Porsche.exe draws each article by its own sphere (0x47f890), not by chunks: the chunks
+ * loaded around the camera hold what it draws there
  */
 export class Nfs5TrackMapEntity extends TrackMapEntity {
   constructor(mapGraph: MapGraph, options: TrackMapEntityOptions) {
     super(mapGraph, options);
+  }
+
+  protected override createPropsController(): TrackPropsController | null {
+    return new Nfs5TrackPropsController(this, this.track.exportPath ?? '', () => this.raceTime);
   }
 
   // The lights of the loaded chunks

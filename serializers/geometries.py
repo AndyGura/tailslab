@@ -1366,10 +1366,10 @@ NFS5_CAR_SPECULAR_TEXTURES = LinkedFile(
 NFS5_GLARE_TEXTURES_FILE = LinkedFile(
     'nfs5_glare_textures',
     'Glare textures',
-    "The game's `GameData/Render/common.fsh`: the images Porsche.exe draws the light glares with (`CARG`, `SPIK`, "
-    '`GLNT`, `FEGL`), exported as `textures/glare/<name>.png`',
+    "The game's `GameData/Render/common.fsh`: the images Porsche.exe draws the light glares of the cars with "
+    '(`CARG`, `SPIK`, `GLNT`, `FEGL`, exported as `textures/glare/<name>.png`) and the flares of the track lights '
+    'with (`GLAR`, `SPIK`, `BLUR`, the images `flare.dat` names, as `flares/<name>.png`)',
     _game_file_above('GameData', 'Render', 'common.fsh'),
-    applies=_is_nfs5_model,
 )
 
 
@@ -1477,6 +1477,44 @@ NFS5_TRACK_CAMERAS_SCENE = LinkedFile(
     optional=True,
     offer=lambda id: _find_files_next_to(id_to_path(id), f'{_nfs5_track_name(id)}*.scn'),
 )
+
+NFS5_TRACK_FLARES = LinkedFile(
+    'nfs5_track_flares',
+    'Light flares',
+    "The game's `GameData/Render/flare.dat` (`Nfs5Flares`): the flares Porsche.exe draws the track's lights with "
+    '(0x451940), by the tag of each light; exported as `flares.json`',
+    _game_file_above('GameData', 'Render', 'flare.dat'),
+    applies=_is_nfs5_track,
+)
+
+
+def nfs5_track_flares_json(flares: List[dict], tags) -> dict:
+    """The flares of `flare.dat` (`Nfs5Flares` records) of the tags `tags` as the track viewer draws them (nfs-three-lib
+    `nfs5-track-flares.ts`): per tag `flags`, `phase`, `on_ticks`, `off_ticks` and its drawn `layers` (`image` of
+    `common.fsh`, `color` [r, g, b, a] 0..1, `size` the square's side in metres)"""
+    out = {}
+    wanted = set(tags)
+    for flare in flares:
+        tag = flare['tag'][::-1]
+        if tag not in wanted or tag in out:
+            continue
+        out[tag] = {
+            'flags': flare['flags'],
+            'phase': flare['phase'],
+            'on_ticks': flare['on_ticks'],
+            'off_ticks': flare['off_ticks'],
+            'layers': [
+                {
+                    'image': texture[::-1],
+                    'color': [((color >> s) & 255) / 255 for s in (16, 8, 0, 24)],
+                    'size': round(size * 0.1, 4),
+                }
+                for texture, color, size in zip(flare['textures'], flare['colors'], flare['sizes'])
+                if texture[::-1] != 'null'
+            ],
+        }
+    return out
+
 
 NFS5_TRACK_SOUNDS = LinkedFile(
     'nfs5_track_sounds',
@@ -1981,6 +2019,57 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 kind: [written.get(alias) for alias in names] for kind, names in NFS5_SPECULAR_TEXTURES.items()
             }
 
+    def _write_track_flares(self, data, path: str, file_id: Optional[str]) -> List[str]:
+        """ "flares.json": the flares of `flare.dat` (`NFS5_TRACK_FLARES`) the track's lights name
+        (`nfs5_track_flares_json`), and their images of `common.fsh` (`NFS5_GLARE_TEXTURES_FILE`) as
+        "flares/<image>.png" (written when missing); nothing without `flare.dat`"""
+        from library import require_resource
+        from library.loader import path_to_name
+        from resources.eac.maps.nfs5_spatial import nfs5_light_flare, nfs5_track_lights
+        from serializers import ImageSerializer
+
+        flares_path = NFS5_TRACK_FLARES.path(file_id) if file_id else None
+        if not flares_path:
+            return []
+        (_, _, flares_data), _ = require_resource(path_to_name(flares_path))
+        if not isinstance(flares_data, dict) or 'flares' not in flares_data:
+            return []
+        tags = {
+            nfs5_light_flare(data['articles'][i]['parts'][j]['data']['data']) for i, j, _ in nfs5_track_lights(data)
+        }
+        flares = nfs5_track_flares_json(flares_data['flares'], tags)
+        os.makedirs(path, exist_ok=True)
+        json_path = path_join(path, 'flares.json')
+        with open(json_path, 'w') as f:
+            json.dump(flares, f)
+        written = [json_path]
+        images = {layer['image'] for flare in flares.values() for layer in flare['layers']}
+        fsh_path = NFS5_GLARE_TEXTURES_FILE.path(file_id)
+        shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock) if fsh_path and images else None
+        if shpi is None:
+            return written
+        fsh_id, fsh_block, fsh_data = shpi
+        done = set()
+        for _, child, item_block, _ in fsh_block.items(fsh_data, EacImage):
+            # the game looks the names up as they are: common.fsh has a road texture `spik` besides `SPIK`
+            alias = child['alias']
+            if alias in done or alias not in images:
+                continue
+            done.add(alias)
+            image_path = path_join(path, 'flares', f'{alias}.png')
+            if not os.path.isfile(image_path):
+                try:
+                    image = ImageSerializer().to_image(
+                        child['item']['data'], item_block, join_id(fsh_id, 'children', alias, 'item', 'data')
+                    )
+                except Exception:
+                    traceback.print_exc()
+                    continue
+                os.makedirs(os.path.dirname(image_path), exist_ok=True)
+                image.save(image_path)
+            written.append(image_path)
+        return written
+
     def _export_glare_textures(self, scene: Scene, path: str, id: Optional[str]):
         """The glare textures of the game's `GameData/Render/common.fsh` (`NFS5_GLARE_TEXTURES_FILE`,
         `NFS5_GLARE_TEXTURES`) as `textures/glare/<name>.png`, listed in the OBJ's `_extra.json` as
@@ -2226,7 +2315,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
     )
 
     # change it when the chunk files change for the same data, so that the GUI's files are written again
-    TRACK_CHUNK_EXPORT_VERSION = 1
+    TRACK_CHUNK_EXPORT_VERSION = 2
 
     def _serialize_track_chunks(self, data, path, block, material_texture, file_id=None) -> List[str]:
         """Track viewer output: one `terrain_chunk_<i>.obj` per chunk of `nfs5_track_chunks` (a road piece of the race
@@ -2298,6 +2387,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
             + [layout_path]
             + self._write_track_ai_lines(path, data, layout, file_id)
             + self._serialize_track_collision(worlds, path, layout.positions)
+            + self._write_track_flares(data, path, file_id)
         )
 
     def serialize_preview_asset(self, data: dict, path: str, id: str, block, asset: str, options: dict) -> List[str]:
@@ -2382,6 +2472,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
             + self._write_track_ai_lines(path, data, layout, id)
             + self._write_track_wall_edges(path, id)
             + self._serialize_race_objects(data, block, material_texture, layout, path, id, common)
+            + self._write_track_flares(data, path, id)
         )
         return {
             'chunk_count': len(layout.positions),
@@ -2431,7 +2522,9 @@ class CrpGeometrySerializer(BaseFileSerializer):
     def _track_chunk_dummies(self, data, layout, wanted: set, file_id) -> Dict[int, List[dict]]:
         """The dummies of the chunks `wanted`, export axes relative to the chunk's position: its lights (`nfs5_track_lights`:
         `type` "light", `flare` the tag of the flare of `GameData/Render/flare.dat` the game draws it with
-        (`nfs5_light_flare`), `article`, `light_ref` its handle of the track editor's "Lights") and the sound sources
+        (`nfs5_light_flare`, `flares.json`: `_write_track_flares`), `direction` (the effect's `width` turned as its
+        article, export axes: the facing of the flare), `article`, `light_ref` its handle of the track editor's
+        "Lights") and the sound sources
         of the track's audio scene nearest to it (`NFS5_TRACK_AUDIO_SCENE`: `type` "sound", the values of its
         `AUDIO_ELEMENT` of `_SOUND_DUMMY_KEYS`, `sound_ref` its handle of "Sounds")"""
         from resources.eac.maps.nfs5_spatial import nfs5_light_flare, nfs5_track_lights
@@ -2447,9 +2540,12 @@ class CrpGeometrySerializer(BaseFileSerializer):
             if k not in wanted:
                 continue
             effect = data['articles'][i]['parts'][j]['data']['data']
-            position = nfs5_transform_point(
-                nfs5_article_transform(data['articles'][i])[1], _point_list(effect['position'])
-            )
+            matrix = nfs5_article_transform(data['articles'][i])[1]
+            position = nfs5_transform_point(matrix, _point_list(effect['position']))
+            # the light's direction (the effect's `width`: up on most lights) turned as the article
+            tip = nfs5_transform_point(matrix, _point_list(effect['width']))
+            origin = nfs5_transform_point(matrix, (0.0, 0.0, 0.0))
+            direction = [tip[a] - origin[a] for a in range(3)]
             dummies[k].append(
                 {
                     'name': f'light_{i}_{n}',
@@ -2457,6 +2553,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
                     'properties': {
                         'type': 'light',
                         'flare': nfs5_light_flare(effect),
+                        'direction': [round(direction[a], 4) for a in (0, 2, 1)],
                         'article': i,
                         'light_ref': f'{i}/{n}',
                     },
