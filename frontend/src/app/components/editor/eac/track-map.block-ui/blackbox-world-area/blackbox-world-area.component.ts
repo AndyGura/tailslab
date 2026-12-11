@@ -22,11 +22,19 @@ const STREAMING_SECTIONS_CHUNKS: { [game in BlackBoxWorldGame]: number | null } 
   nfs6_ps2: null,
 };
 
+// The fields of a record the game fills at run time (described "Run time slot...", 0 in the files): shown apart,
+// read-only (a streaming record's state and memory, an NFSU instance's frame flags)
+export function runTimeFieldNames(schema: BlockSchema | undefined): string[] {
+  return (schema?.fields || [])
+    .filter((f: any) => /^run time slot/i.test(f.description || ''))
+    .map((f: any) => f.name as string);
+}
+
 /**
  * The area of an NFSU, NFSU2 or NFSMW world (the selected chunk: a section holding sceneries): its kind, objects, node,
  * the sections of its visible list, its boundary, and its record of the streaming sections table
  * (`NfsuStreamingSection`, `Nfsu2StreamingSection`, `NfsmwStreamingSection`: where the stream file holds it, NFSU2's and
- * NFSMW's centre and radius), a value typed one change of the bundle
+ * NFSMW's centre and radius), a value typed one change of the bundle; its run time slots read-only under them
  */
 @Component({
   selector: 'app-blackbox-world-area',
@@ -48,9 +56,22 @@ export class BlackBoxWorldAreaComponent implements OnChanges {
   kind = '';
   visibleNames: string[] = [];
   sectionResource: Resource | null = null;
-  // the fields of its streaming record shown (the name: the section's title; the run time slots left out; NFSU2's and
-  // NFSMW's records)
-  readonly sectionFields = ['number', 'center', 'radius', 'offset', 'size', 'size2', 'size3', 'unk1', 'unk2', 'hash'];
+  // the fields of its streaming record shown (the name: the section's title; NFSU's, NFSU2's and NFSMW's records), the
+  // run time slots of the record's game apart
+  private readonly recordFields = [
+    'number',
+    'center',
+    'radius',
+    'offset',
+    'size',
+    'size2',
+    'size3',
+    'unk1',
+    'unk2',
+    'hash',
+  ];
+  sectionFields: string[] = [];
+  runTimeFields: string[] = [];
 
   private readonly main = inject(MainService);
   private readonly cdr = inject(ChangeDetectorRef);
@@ -85,6 +106,8 @@ export class BlackBoxWorldAreaComponent implements OnChanges {
     }
     if (token === this.token) {
       this.sectionResource = resource;
+      this.runTimeFields = runTimeFieldNames(resource?.schema);
+      this.sectionFields = this.recordFields.filter(x => !this.runTimeFields.includes(x));
       this.cdr.markForCheck();
     }
   }

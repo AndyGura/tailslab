@@ -523,7 +523,12 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - GUI: the track viewer with `NFSU_WORLD_ADAPTER` / `NFSU2_WORLD_ADAPTER` / `NFSMW_WORLD_ADAPTER` (`blackbox-world.ts`,
   skill `track-viewer-and-3d-export`; the camera starts on a street at the city's centre, `blackBoxHomeView`; NFSU's
   overlays the race's roads and route), drawn by `BlackBoxWorldMapEntity` (nfs-three-lib; the game's `BlackBoxWorldRules`:
-  `NFSU_WORLD_RULES`, `NFSU2_WORLD_RULES`, `NFSMW_WORLD_RULES`).
+  `NFSU_WORLD_RULES`, `NFSU2_WORLD_RULES`, `NFSMW_WORLD_RULES`). The area panel (`BlackBoxWorldAreaComponent`) shows
+  the section's streaming record, its run time slots apart and read-only (fields described "Run time slot",
+  `runTimeFieldNames`: NFSU's state and memory, NFSU2's / NFSMW's wanted, state, frames and memory); the object panel
+  (`BlackBoxWorldObjectComponent`) the instance's fields, its rotation and scale matrix as stored (2.13 fixed point,
+  row by row, each row's length the scale along that axis; a value typed is rounded to 1/8192 and is one change of the
+  stream file) and its run time slots (NFSU's frame flags) read-only.
 - "Edit model" of a world's object (`BlackBoxWorldSpatialEditable.spatial_models`): its definition's meshes (every slot),
   each the mesh chunk of the stream file's geometry pack (`<stream>__chunks/<pack>/data/chunks/<index>/data`), opened in
   the stream file's tab in `NfsuSolidBlockUiComponent`. An edit there redraws only that mesh in the world

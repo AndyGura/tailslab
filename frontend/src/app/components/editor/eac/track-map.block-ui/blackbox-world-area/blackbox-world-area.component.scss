@@ -42,3 +42,38 @@
     }
   }
 }
+
+// the title of a group of fields (the run time slots, the rotation matrix)
+.group {
+  margin: 6px 0 2px;
+  color: editor-3d.$text-dim;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+// the rotation matrix: a row per row of the matrix, its 3 values and the row's length (the scale along that axis)
+.matrix {
+  display: grid;
+  grid-template-columns: 1.6rem repeat(3, minmax(0, 1fr)) 3.2rem;
+  gap: 2px 3px;
+  align-items: center;
+
+  .axis {
+    color: editor-3d.$text-dim;
+  }
+
+  input {
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+    text-align: right;
+    padding: 1px 3px;
+  }
+
+  .scale {
+    color: editor-3d.$text-dim;
+    text-align: right;
+    white-space: nowrap;
+  }
+}

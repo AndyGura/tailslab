@@ -163,9 +163,10 @@ any screen size.
 ## Worlds
 
 Every world: sections streamed as the game loads them, edit modes Sections and Objects (saved to the location bundle
-and the stream file), the section area, the object panel, overlays (roads, boundaries). A moved object takes the
-empty preculler record (never culled where it now stands); a moved section takes its stream file's data along. "Game
-data" lists what stays where it was, for the objects and sections moved since the file on disk.
+and the stream file), the section area (its streaming record, the run time slots read-only), the object panel (the
+instance's fields and its rotation matrix as stored, typed values one change), overlays (roads, boundaries). A moved
+object takes the empty preculler record (never culled where it now stands); a moved section takes its stream file's
+data along. "Game data" lists what stays where it was, for the objects and sections moved since the file on disk.
 
 - [ ] `nfsu world`: `TRACKB1001.lzc` in Olympic City.
   - Mode Route: points moved, inserted by a double-click snapped to the roads, deleted; loop, Reverse, Start here.

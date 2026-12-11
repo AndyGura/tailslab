@@ -42,6 +42,15 @@
         [resource]="sectionResource"
         [fieldNames]="sectionFields"
         [disabled]="disabled"></app-compact-fields>
+      @if (runTimeFields.length) {
+        <div class="group" matTooltip="Filled by the game while it streams the section, 0 in the files: read-only">
+          Run time
+        </div>
+        <app-compact-fields
+          [resource]="sectionResource"
+          [fieldNames]="runTimeFields"
+          [disabled]="true"></app-compact-fields>
+      }
     }
   </details>
 }

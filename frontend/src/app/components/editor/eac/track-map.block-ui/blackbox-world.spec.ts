@@ -23,6 +23,13 @@ import {
 } from './blackbox-world';
 import { TrackLayout } from './track-map-adapters';
 import { nearestRoadPoint, routeInsertAfter } from './track-map.block-ui.component';
+import { ChangeDetectorRef } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { Subject } from 'rxjs';
+import { MainService } from '../../../../services/main.service';
+import { ChangesService } from '../../../../services/changes.service';
+import { runTimeFieldNames } from './blackbox-world-area/blackbox-world-area.component';
+import { BlackBoxWorldObjectComponent } from './blackbox-world-object/blackbox-world-object.component';
 
 const square = (cx: number, cy: number, half: number): [number, number][] => [
   [cx - half, cy - half],
@@ -394,5 +401,53 @@ describe('Black Box world', () => {
       expect(blackBoxMeshKey('games/nfsu/Tracks/STREAML1RA.BUN__chunks/311/data')).toBeNull();
       expect(blackBoxMeshKey('games/nfsu/Tracks/STREAML1RA.BUN__chunks/311/data/chunks/670/data/vertices')).toBeNull();
     });
+  });
+});
+
+describe('Black Box world panels', () => {
+  it('should take the fields described as run time slots apart', () => {
+    const schema = {
+      fields: [
+        { name: 'number', description: 'Section number' },
+        { name: 'unk0', description: 'Run time slot, 0 in the files: the state' },
+        { name: 'unk2', description: 'Run time slots, 0 in the files: when it was last wanted' },
+        { name: 'wanted', description: 'Run time slot (written by the game at load), 0 in the files: players' },
+      ],
+    };
+    expect(runTimeFieldNames(schema)).toEqual(['unk0', 'unk2', 'wanted']);
+    expect(runTimeFieldNames(undefined)).toEqual([]);
+  });
+
+  it("should show an object's stored matrix and write a typed value at its precision", async () => {
+    const appended: any[] = [];
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: MainService, useValue: { api: { retrieveValue: async () => ({}) } } },
+        {
+          provide: ChangesService,
+          useValue: { change$: new Subject<string>(), appendChanges: async (c: any) => appended.push(c) },
+        },
+        { provide: ChangeDetectorRef, useValue: { markForCheck: () => {} } },
+      ],
+    });
+    const component = TestBed.runInInjectionContext(() => new BlackBoxWorldObjectComponent());
+    component.handle = { id: '0/1', resource_id: 'S.BUN__chunks/3/data/instances/1' } as any;
+    component.instance = {
+      id: 'S.BUN__chunks/3/data/instances/1',
+      name: '',
+      schema: {},
+      data: { rotation: [0, 1, 0, -1, 0, 0, 0, 0, 2] },
+    };
+    expect(component.matrixRow(1)).toEqual([-1, 0, 0]);
+    expect(component.rowScale(2)).toBe('2.000');
+    const input = { value: '0.70711' } as HTMLInputElement;
+    component.setMatrixValue(0, input);
+    expect(appended.length).toBe(1);
+    expect(appended[0].id).toBe('S.BUN__chunks/3/data/instances/1/rotation/0');
+    expect(appended[0].newValue).toBe(5793 / 8192);
+    expect(input.value).toBe('0.7072');
+    // out of the 2.13 range: clamped
+    component.setMatrixValue(4, { value: '9' } as HTMLInputElement);
+    expect(appended[1].newValue).toBe(4 - 1 / 8192);
   });
 });
