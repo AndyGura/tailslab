@@ -2694,10 +2694,10 @@ class NfsuTrackBundle(BlackBoxWorldSpatialEditable, NfsuChunkBundle):
         if slot['current'] or os.path.abspath(slot['path']) == os.path.abspath(id_to_path(resource_id)):
             raise ValueError('This is the opened race: save it with Save')
         _, root_block, root_data = require_file(id_to_path(resource_id))
+        textures = linked_file('nfsu_world_race_textures').path(resource_id)
         if root_data is read_data:
             # an uncompressed bundle
-            return save_race(UncompressedFile(root_block), {'data': read_data}, read_data, race, slot['path'], None)
-        textures = linked_file('nfsu_world_race_textures').path(resource_id)
+            return save_race(UncompressedFile(root_block), {'data': read_data}, read_data, race, slot['path'], textures)
         return save_race(root_block, root_data, read_data, race, slot['path'], textures)
 
 

@@ -317,6 +317,22 @@ class TestNfsuRace(unittest.TestCase):
         # the opened race is left as it is
         self.assertEqual(nfsu_race.race_number(self.data), 1001)
 
+    def test_uncompressed_race_should_be_saved_with_its_textures(self):
+        clear_file_cache(self.bundle_path)
+        with open(self.bundle_path, 'wb') as f:
+            f.write(self.bundle_bytes)
+        self.file_id, _, _ = require_file(self.bundle_path)
+        (_, block, data) = require_file(self.bundle_path)
+        self.assertIsInstance(block, NfsuTrackBundle)
+        files = block.save_track(data, self.file_id, 1002)
+        tracks = os.path.join(self.temp_dir.name, 'TRACKS')
+        self.assertEqual(files, [os.path.join(tracks, 'TRACKB1002.lzc'), os.path.join(tracks, 'TEX1002TRACK.BIN')])
+        with open(files[0], 'rb') as f:
+            saved = NfsuChunkBundle().unpack_from_bytes(f.read())
+        self.assertEqual(nfsu_race.race_number(saved), 1002)
+        with open(files[1], 'rb') as f:
+            self.assertEqual(f.read(), b'textures of race 1001')
+
 
 class TestNfsuRouteMarkers(unittest.TestCase):
     def test_loop_splits_should_be_at_thirds_of_the_lap_from_the_start_line(self):
