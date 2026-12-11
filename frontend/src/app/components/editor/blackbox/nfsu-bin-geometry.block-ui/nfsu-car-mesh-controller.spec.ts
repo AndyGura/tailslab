@@ -446,6 +446,71 @@ describe('NfsuCarMeshController', () => {
     expect(point(1, -0.91, [0, 0.1375, 0], { drop: 0.03 })[2]).toBe(+(WHEEL.position[2] - 0.03).toFixed(4));
   });
 
+  it("rolls NFSMW's wheels once a frame, the shown wheels and brakes only, the rim measured once", () => {
+    const names = ['W_BASE_A', 'W_RIM_A', 'W_RIM_B', 'W_FRONT_BRAKE_A', 'W_REAR_BRAKE_A'];
+    const slot = (name: string, meshes: (string | null)[]) => ({
+      slot: name,
+      stock: 0,
+      offered: false,
+      parts: [{ name, part: name, level: 0, index: 0, meshes, hides: [] }],
+    });
+    const wheel = (x: number, y: number) => ({ ...WHEEL, position: [x, y, 0.2] as [number, number, number] });
+    const root = new Group();
+    const meshes = new Map(names.map(name => [name, mesh(`${name}__W_SKIN1__DEFAULT`)]));
+    meshes.forEach(m => root.add(m));
+    const controller = new NfsuCarMeshController(root, {
+      ...info(),
+      game: 'nfsmw',
+      car: 'W',
+      objects: Object.fromEntries(names.map(name => [`${name}__W_SKIN1__DEFAULT`, object])),
+      light_textures: [],
+      markers: [],
+      wheels: [wheel(1.3, 0.75), wheel(1.3, -0.75), wheel(-1.3, 0.75), wheel(-1.3, -0.75)],
+      slots: [
+        slot('BASE', ['W_BASE_A']),
+        slot('FRONT_WHEEL', ['W_RIM_A', 'W_RIM_B']),
+        slot('FRONT_BRAKE', ['W_FRONT_BRAKE_A']),
+        slot('REAR_BRAKE', ['W_REAR_BRAKE_A']),
+      ],
+    });
+    const rim = meshes.get('W_RIM_A')!;
+    // the viewer shows level of detail A
+    const hidden = meshes.get('W_RIM_B')!;
+    controller.setHiddenMeshes(new Set([hidden]));
+    expect(hidden.visible).toBeFalse();
+    const measured = spyOn(rim.geometry, 'computeBoundingBox').and.callThrough();
+    // each draw sees a new time
+    let now = 1000;
+    spyOn(performance, 'now').and.callFake(() => (now += 4));
+    controller.speed = 10;
+    const draws = ['W_RIM_A', 'W_FRONT_BRAKE_A', 'W_REAR_BRAKE_A'].map(name => meshes.get(name)!);
+    const frame = (n: number) => {
+      const renderer = { info: { render: { frame: n } } };
+      for (const m of draws) {
+        m.onBeforeRender(
+          renderer as any,
+          null as any,
+          new PerspectiveCamera(),
+          m.geometry,
+          m.material as any,
+          null as any,
+        );
+      }
+    };
+    const hiddenMatrix = hidden.matrix.clone();
+    frame(1);
+    const rolled = rim.matrix.clone();
+    frame(1);
+    // drawn again in the same frame: not rolled on
+    expect(rim.matrix.equals(rolled)).toBeTrue();
+    frame(2);
+    expect(rim.matrix.equals(rolled)).toBeFalse();
+    // the hidden level of detail is placed when it is shown
+    expect(hidden.matrix.equals(hiddenMatrix)).toBeTrue();
+    expect(measured.calls.count()).toBeLessThanOrEqual(1);
+    controller.dispose();
+  });
+
   it("flashes NFSMW's sirens (speed.exe 0x742950)", () => {
     const markers = [
       { name: 'COPLIGHTRED' },

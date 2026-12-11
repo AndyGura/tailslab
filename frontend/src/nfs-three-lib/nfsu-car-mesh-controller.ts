@@ -649,6 +649,8 @@ export class NfsuCarMeshController implements CarMeshController {
   private _steeringAngle = 0;
   private spin = 0;
   private lastTick = performance.now();
+  // the renderer's frame the wheels were rolled at
+  private wheelsFrame = -1;
   // the car effects: the nitrous on, the damage (0..1, the same for every zone) and the zones' levels, NFSU2's NOS
   // purge part, the particles, the time of their last frame
   private _nitrous = false;
@@ -1116,7 +1118,10 @@ export class NfsuCarMeshController implements CarMeshController {
     if (!mesh) {
       return { width: 0.225, radius: 0.32 };
     }
-    mesh.geometry.computeBoundingBox();
+    // measured once per geometry (an edit of the model loads it again)
+    if (!mesh.geometry.boundingBox) {
+      mesh.geometry.computeBoundingBox();
+    }
     const box = mesh.geometry.boundingBox!;
     return { width: box.max.y - box.min.y || 0.225, radius: (box.max.x - box.min.x) / 2 || 0.32 };
   }
@@ -1156,11 +1161,15 @@ export class NfsuCarMeshController implements CarMeshController {
     );
   }
 
-  private placeWheels() {
+  // `shownOnly`: the meshes drawn (a mesh shown again is placed by refresh)
+  private placeWheels(shownOnly = false) {
     if (this.info.wheels.length !== 4) {
       return;
     }
     for (const { mesh, name } of this.entries) {
+      if (shownOnly && !mesh.visible) {
+        continue;
+      }
       const slot = this.slotOfMesh(name);
       if (slot === this.wheelSlot) {
         this.placeWheel(mesh);
@@ -1170,15 +1179,19 @@ export class NfsuCarMeshController implements CarMeshController {
     }
   }
 
-  // the wheels rolled on by the time since the last frame (called before drawing a wheel mesh)
-  private tickWheels() {
+  // the wheels rolled on by the time since the last frame (called before drawing a wheel mesh: once a frame)
+  private tickWheels(frame: number) {
+    if (frame === this.wheelsFrame) {
+      return;
+    }
+    this.wheelsFrame = frame;
     const now = performance.now();
     const seconds = Math.min((now - this.lastTick) / 1000, 0.1);
     this.lastTick = now;
     const radius = this.info.wheels[0]?.radius || 0.3;
     if (this._speed !== 0 && seconds > 0) {
       this.spin = (this.spin + (this._speed * seconds) / radius) % (2 * Math.PI);
-      this.placeWheels();
+      this.placeWheels(true);
     }
   }
 
@@ -1352,7 +1365,7 @@ export class NfsuCarMeshController implements CarMeshController {
       previous.call(mesh, renderer, scene, camera, ...rest);
       this.updateScene(scene);
       if (wheel) {
-        this.tickWheels();
+        this.tickWheels(renderer.info.render.frame);
       }
     };
   }
@@ -1476,7 +1489,7 @@ export class NfsuCarMeshController implements CarMeshController {
       previous.call(mesh, renderer, scene, camera, ...rest);
       this.updateScene(scene);
       if (wheel) {
-        this.tickWheels();
+        this.tickWheels(renderer.info.render.frame);
       }
     };
   }
