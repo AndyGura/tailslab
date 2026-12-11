@@ -266,7 +266,9 @@ and `BlockActionsComponent` to the app. Consequences:
   and new data (`ResourceAPI._diff_to_changes`): a changed bytes field is one 'binary_delta' of the range between
   their common start and end (a texture in a pack's megabytes of data), not the whole field; a dict whose keys
   changed (a record of another type at an index) is one 'set' of the whole dict (changes of single keys cannot
-  remove a key on undo). The data an import returns replaces the loaded data's values (`resource.clear()`, then
+  remove a key on undo), except the resource's root, which has no parent to be set in (a file's id): its keys are set
+  one by one, a key gone set to None (a 'set' may set a key the data lacks); a list of numbers with fewer than a third
+  of its items changed is a 'set' per item. The data an import returns replaces the loaded data's values (`resource.clear()`, then
   `update`): never return the loaded dict itself. `ChangeExecutor.revision` counts the changes applied or reverted
   (undo, redo, the GUI's edits): a block caching what it derives from its data's structure checks it (an NFS5 CRP's
   mesh layout).
