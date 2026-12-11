@@ -478,6 +478,66 @@ class TestNfsmwCarData(unittest.TestCase):
         self.assertEqual(nfsmw['specular_power'], 4)
         self.assertAlmostEqual(nfsmw['diffuse_range'][3], -0.5 / 4, 6)
 
+    def test_shared_part_should_take_the_nfsmw_light_material_params(self):
+        # part.json's light materials replace car.json's in the viewer: a shared part of NFSMW (CARS/PLATES, its plate
+        # drawn with LICENSEPLATE) gives NFSMW's, as car.json does
+        from serializers import NfsuBinGeometrySerializer
+        from serializers.misc.nfsu_car import nfsmw_light_material_params, nfsu2_shared_part_export
+
+        names, (stock, kit, body) = _names4('STOCK', '_KIT00', '_BODY')
+        models = [struct.pack('<BBH5I', 1, 0, kit, body, body, body, body, 0xFFFFFFFF)]
+        parts = struct.pack('<IBBBBHHH', 1, 23, 0, 1, 0, stock, 0xFFFF, 0) + b'\0\0'
+        header = struct.pack('<15I', 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1)
+        database = _chunk(
+            0x80034602,
+            _chunk(0x34603, header)
+            + _chunk(0x34606, names)
+            + _chunk(0x3460C, b'')
+            + _chunk(0x34605, b'')
+            + _chunk(0x3460A, b''.join(models))
+            + _chunk(0x3460B, struct.pack('<I', bin_hash('CARRERAGT')))
+            + _chunk(0x34604, parts),
+        )
+        # NFSMW's light materials: NFSU's and two more values (168 bytes)
+        bundle = b''.join(
+            _light_material(x, CHROME)[:4] + struct.pack('<I', 168) + _light_material(x, CHROME)[8:] + b'\0' * 8
+            for x in ('LICENSEPLATE', 'DEFAULT')
+        )
+        serializer = NfsuBinGeometrySerializer()
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            globalb = os.path.join(folder, 'GLOBAL', 'GLOBALB.BUN')
+            os.makedirs(os.path.dirname(globalb))
+            with open(globalb, 'wb') as f:
+                f.write(bundle + database)
+            os.makedirs(os.path.join(folder, 'CARS', 'PLATES'))
+            with open('test/samples/NFSMW_PLATES_GEOMETRY.BIN', 'rb') as f, open(
+                os.path.join(folder, 'CARS', 'PLATES', 'GEOMETRY.BIN'), 'wb'
+            ) as out:
+                out.write(f.read())
+            car_data = NfsuCarData(require_file(globalb, lazy=False)[2])
+            out = os.path.join(folder, 'out')
+            os.makedirs(out)
+            nfsu2_shared_part_export(
+                'CARRERAGT',
+                os.path.join(folder, 'CARS'),
+                'PLATES/GEOMETRY.BIN',
+                ['LICENSE_PLATE_STYLE01_A'],
+                out,
+                serializer.settings,
+                {'global': globalb},
+            )
+            with open(os.path.join(out, 'part.json')) as f:
+                part = json.load(f)
+        self.assertEqual(car_data.game, 'nfsmw')
+        self.assertEqual(sorted(part['light_materials']), ['DEFAULT', 'LICENSEPLATE'])
+        material = car_data.light_materials[bin_hash('LICENSEPLATE')]
+        self.assertEqual(
+            part['light_materials']['LICENSEPLATE'], json.loads(json.dumps(nfsmw_light_material_params(material)))
+        )
+
 
 class TestNfsuCarSkin(unittest.TestCase):
     def test_layers_should_be_put_blended_and_remapped_as_the_game(self):

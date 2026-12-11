@@ -1497,6 +1497,12 @@ def nfsmw_light_material_params(material: dict) -> Dict[str, Any]:
     return params
 
 
+def nfsu_car_light_material_params(game: str, material: dict) -> Dict[str, Any]:
+    """car.json's and part.json's car effect parameters of a light material in game `game` (the meshes' game):
+    `nfsmw_light_material_params` for NFSMW, else `nfsu_light_material_params` of flags 0x180"""
+    return nfsmw_light_material_params(material) if game == 'nfsmw' else nfsu_light_material_params(material, 0x180)
+
+
 # NFSMW's light flares (speed.exe 0x74df10, 0x742950, 0x505380; layers of table 0x8f2868): the head and brake lights
 # NFSU2's without a bulb, the reverse lights, the cop lights (not weighted by facing: `facing` false)
 NFSMW_LIGHT_FLARES = {
@@ -2047,7 +2053,10 @@ def nfsu2_shared_part_export(
     ]
     info = {
         'objects': objects,
-        'light_materials': {name: nfsu_light_material_params(x, 0x180) for name, x in sorted(used_materials.items())},
+        'light_materials': {
+            name: nfsu_car_light_material_params(meshes[0].game if meshes else 'nfsu', x)
+            for name, x in sorted(used_materials.items())
+        },
         'markers': markers,
     }
     info_path = path_join(path, 'part.json')
@@ -2105,7 +2114,7 @@ def nfsu_car_json(
     - `objects`: exported object name ("<mesh>__<texture>__<light material>[__<envmap>]", `nfsu_split_by_light_material`)
       -> `effect`, `alpha_test`, `blend` (`nfsu_texture_shading`), `light_material` (a name of `light_materials`,
       CARSKIN: the paint's), `envmap` (`nfsu_envmap_mode`), `render_order` (`nfsu_render_order`);
-    - `light_materials`: name -> the car effect's parameters (`nfsu_light_material_params` of flags 0x180);
+    - `light_materials`: name -> the car effect's parameters (`nfsu_car_light_material_params` of the game);
     - `slots`: the geometry slots of the car's parts, each `slot`, `stock` (the index of the part of the stock car:
       the first of level 0, Speed1.exe 0x57d340; none for WIDE_BODY, ENGINE, a slot without one) and `parts` (`name`,
       `part` hash hex, `level`, `index`, `meshes`: exported mesh names of levels of detail A..D or null, `hides`: the
@@ -2232,9 +2241,6 @@ def nfsu_car_json(
             if header and header['mesh_id'] in mesh_names:
                 mesh_chunks[mesh_names[header['mesh_id']]] = i
     game = meshes[0].game if meshes else 'nfsu'
-    light_material_params = (
-        nfsmw_light_material_params if game == 'nfsmw' else lambda x: nfsu_light_material_params(x, 0x180)
-    )
     return {
         'format_version': 1,
         'game': game,
@@ -2249,7 +2255,9 @@ def nfsu_car_json(
         },
         'composited_skin': composited,
         'objects': objects,
-        'light_materials': {name: light_material_params(x) for name, x in sorted(used_materials.items())},
+        'light_materials': {
+            name: nfsu_car_light_material_params(game, x) for name, x in sorted(used_materials.items())
+        },
         'slots': slots,
         'paints': paints,
         'default_paint': default_paint,
