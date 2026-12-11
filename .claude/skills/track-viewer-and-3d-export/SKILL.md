@@ -16,8 +16,9 @@ viewer adapter for a new format), the game skills for what each export writes.
 ## nfs-three-lib (`frontend/src/nfs-three-lib/`)
 
 - `frontend/src/nfs-three-lib/` (README there) is copied into the nfs-web game as it is: its files import only each
-  other and `three`, `@gg-web-engine/core`, `@gg-web-engine/three` (the entities' three.js display objects), `rxjs`,
-  nothing else of the frontend (a part they need is brought into it),
+  other, `@gg-web-engine/three` (preferred over `three` wherever the engine wraps the thing), `three` for what the
+  engine doesn't wrap, `@gg-web-engine/core` and `rxjs`, nothing else of the frontend (a part they need is brought into
+  it),
   and hold no specs (they are tested next to the GUI components using them). Every car mesh controller implements
   `CarMeshController` (`car-mesh-controller.ts`): what a race drives, the same for every game: `hasWheels`, `speed`,
   `steeringAngle`, the head / brake / reverse lights and the siren (`has*` + `headlightsOn`, `brakeLightsOn`,
