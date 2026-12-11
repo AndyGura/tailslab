@@ -158,4 +158,21 @@ describe('TrackMapBlockUiComponent', () => {
     expect(component.map.chunksChanged$.observed).toBeTrue();
     component.map = null;
   });
+
+  it('should go home to the start, the first road point, without a home view of its adapter', async () => {
+    await waitFor(() => made.renderers.length === 1 && !!(fixture.componentInstance as any).controller);
+    const component = fixture.componentInstance as any;
+    component.world.pauseWorld();
+    // a track far from the origin (NFS4 Atlantic: its nearest slice 254 m away)
+    component.splinePoints = [0, 1, 2, 3, 4, 5].map(i => ({
+      position: { x: 300 + 10 * i, y: 0, z: 200 },
+      orientation: 0,
+    }));
+    component.area$.next(4);
+
+    component.placeRendererAtHome();
+    expect(component.area$.value).toBe(0);
+    const at = component.renderer.position;
+    expect(Math.hypot(at.x, at.y)).toBeGreaterThan(300);
+  });
 });

@@ -279,7 +279,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   bar name them so; `chunkGraph` gets the layout too; `cameraFar`: the camera's far plane, 10 km by default;
   `homeView`: where the camera starts once the layout is loaded and where Home takes it, with its area: a world's
   street nearest the medians of its drivable sections' nodes, 2.5 m over the road looking along it; without one the
-  view flies to the area's road point). The minimap highlights its chunk (with `minimapAreaOutline`: the
+  view starts at the area's road point, and Home and frame all select the first road point, the start, and fly to
+  it). The minimap highlights its chunk (with `minimapAreaOutline`: the
   outline of its `areaShapes`, a world section's boundary) and
   marks it; the viewport marks the road point (sphere) and draws the adapter's `areaShapes` (given the layout's spline
   points too: NFS2's slices carry their borders and lanes; TNFS: the chunk's outline

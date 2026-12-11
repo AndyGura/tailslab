@@ -2370,6 +2370,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
   }
 
+  // Home and frame all: the adapter's home view, else the start (the first road point selected, flown to)
   public placeRendererAtHome(): void {
     this.spatialEdit?.select([]);
     const home = this.adapter?.homeView?.(this.layout);
@@ -2383,6 +2384,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       this.controller?.reset();
       return;
     }
+    if (this.renderer && this.controller && this.splinePoints.length) {
+      // the start: the first road point
+      this.selectArea(0, true);
+      return;
+    }
+    // no road points yet (the view set up before the layout is known)
     if (this.renderer) {
       this.renderer.camera.position = { x: 0, y: 0, z: 2.5 };
       this.renderer.camera.rotation = Qtrn.lookAt(
