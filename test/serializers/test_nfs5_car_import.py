@@ -292,6 +292,29 @@ class TestNfs5CarImport(unittest.TestCase):
             self.assertEqual(placed([old_parts.level('VertexPart', lod)]), placed([new_parts.level('VertexPart', lod)]))
             self.assertEqual(placed(old_parts.triangles(lod)), placed(new_parts.triangles(lod)))
 
+    def test_parts_made_again_have_the_level_in_their_info_byte(self):
+        # material 43 is drawn on the body's level 3 only: level 1's new triangle part copies level 3's
+        def edit(extra):
+            materials = extra['nfs5Materials'][f'{BODY}_page_4_alpha']
+            materials[:] = [None if m is None else 43 for m in materials]
+
+        with open(self.extra) as f:
+            extra = json.load(f)
+        edit(extra)
+        with open(self.extra, 'w') as f:
+            json.dump(extra, f)
+        read = self.read_back(self.run_import())
+        self.assertIn('Body #30 LOD1', self.serializer.deserialize_report)
+        choice = self.block.field_blocks_map['parts'].child
+        info = {
+            (p['data']['part_info']['lod'], p['data']['data'].get('material_index'), p['data']['unk0'] & 0x78)
+            for p in read['articles'][30]['parts']
+            if 'part_info' in p['data']
+            and choice.possible_blocks[p['choice_index']].__class__.__name__ == 'TrianglePart'
+        }
+        self.assertIn((1, 43, 1 << 3), info)
+        self.assertEqual({(lod, bits) for lod, _, bits in info if bits != lod << 3}, set())
+
     def test_data_at_4_kb_boundaries_stays_there(self):
         def aligned(data) -> set:
             """(article, part) of the article parts whose data starts at a 4 KB boundary"""

@@ -170,7 +170,8 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   dents of the `_damaged` objects as offsets, zones of `nfs5DamageZones`; planes and sphere follow), another is made
   again (`_LevelBuilder`: vertices by position and normal, `pr` parts by material within 256 vertices / UVs each, the
   material by `nfs5Materials` or the object's most used, frames / dents / zones from matching objects else the
-  nearest old vertex). `nfs5Car`: article base values, name, `transforms` (the pivot; meshes stay), glares (effect
+  nearest old vertex; a part's info byte `unk0` its template's with the level in bits 3..6, as on every level part of
+  the game files). `nfs5Car`: article base values, name, `transforms` (the pivot; meshes stay), glares (effect
   parts), materials (`method`, `page`, reflection `param`); `header`, `damageZones`, `styles`, `pages` into the `.tpg`
   and `packages` into `packages.ini` (`import_tpg`, `import_packages`); `assets/` images into the FSH parts, page
   texels into the image the race draws there (`CrpGeometrySerializer.page_sources`, a global file's too; an image or

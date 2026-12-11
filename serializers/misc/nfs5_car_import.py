@@ -85,6 +85,10 @@ _ARTICLE_TAG_BYTES = {'slot': 0, 'value': 1, 'order': 2, 'id': 3}
 _ARTICLE_FLAGS = {'cockpit': 'car_cockpit', 'insideOnly': 'car_inside_only'}
 # made from the geometry
 _ARTICLE_DERIVED = ('lods', 'frames', 'index')
+# the level of detail in the info byte `unk0` of a level's parts (`vt`, `nm`, `uv`, `pr`, `n$`, `zd`): 3 | level << 3,
+# + 0x80 on some
+_LEVEL_BITS = 0x78
+
 # `nfs5Car` keys of other files (the .tpg, packages.ini) or made from other data
 NFS5_CAR_DERIVED_KEYS = ('formatVersion', 'pageLayers')
 
@@ -1093,10 +1097,11 @@ class _LevelBuilder:
 
         def add(kind: str, part_info: Optional[dict], values, template: Optional[dict] = None) -> dict:
             """A new part of the level; its info byte the template's (a `pr` part's data), else the replaced part's of
-            its kind, else 3 | level << 3 as in the game files"""
+            its kind, else 3, with the level in bits 3..6 (`_LEVEL_BITS`: every level part of the game files has it
+            there, a template may be of another level)"""
             data = parts.choice.possible_blocks[parts.index(kind)].new_data()
             source = template if template is not None else (like(kind) or {}).get('data')
-            data['unk0'] = source['unk0'] if source is not None else 3 | (lod << 3)
+            data['unk0'] = (source['unk0'] & ~_LEVEL_BITS if source is not None else 3) | (lod << 3)
             if part_info is not None:
                 data['part_info'] = part_info
             else:
