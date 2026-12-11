@@ -20,6 +20,7 @@ import {
 import { TrackLayout, TrackSplinePoint } from './track-map-adapters';
 import { Nfs5TrackAreaComponent } from './nfs5-track-area/nfs5-track-area.component';
 import { Nfs5TrackSoundComponent } from './nfs5-track-sound/nfs5-track-sound.component';
+import { Nfs5TrackSceneElementComponent } from './nfs5-track-scene-element/nfs5-track-scene-element.component';
 import { Nfs5TrackMapEntity, nfs5SoundReach } from '../../../../../nfs-three-lib/nfs5-track-map-entity';
 
 const tag = (text: string) => ({
@@ -166,6 +167,8 @@ describe('NFS5 track', () => {
     expect(nfs5HandlePanels(crp(), 'light', '3/1')[0].path).toBe('articles/3/parts/4/data/data');
     expect(nfs5HandlePanels(crp(), 'road_point', '3')).toEqual([]);
     expect(NFS5_TRACK_ADAPTER.handleComponent!('sound')).toBe(Nfs5TrackSoundComponent);
+    expect(NFS5_TRACK_ADAPTER.handleComponent!('trigger')).toBe(Nfs5TrackSceneElementComponent);
+    expect(NFS5_TRACK_ADAPTER.handleComponent!('camera')).toBe(Nfs5TrackSceneElementComponent);
     expect(NFS5_TRACK_ADAPTER.handleComponent!('light')).toBeNull();
   });
 

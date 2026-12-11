@@ -15,6 +15,36 @@
           </select>
         </div>
       </div>
+      <div class="row">
+        <span
+          class="key"
+          matTooltip="The bank of GameData/Sounds/track.viv the sound plays (every bank holds one sound)"
+          >Bank</span
+        >
+        <span class="text">
+          @if (soundAsset?.sound === e.sound) {
+            {{ soundAsset?.bankName || 'none in track.viv: never played' }}
+          } @else {
+            …
+          }
+        </span>
+        <button
+          type="button"
+          class="icon-button"
+          matTooltip="Play the sound"
+          [disabled]="!soundAsset?.url || soundAsset?.sound !== e.sound"
+          (click)="play()">
+          ▶
+        </button>
+        <button
+          type="button"
+          class="icon-button"
+          matTooltip="Open its bank in track.viv's tab"
+          [disabled]="!soundAsset?.bankId || soundAsset?.sound !== e.sound"
+          (click)="openBank()">
+          ↗
+        </button>
+      </div>
       @for (field of fields; track field.key) {
         <div class="row">
           <span class="key" [matTooltip]="field.description">{{ field.label }}</span>

@@ -22,7 +22,18 @@ const AUDIO_SCENE_FILE = 'nfs5_track_audio_scene';
 // The values of an `AUDIO_ELEMENT` (`Nfs5AudioElement` of resources/eac/maps/nfs5.py, Porsche.exe 0x4ab6f0 / 0x4aeac0)
 // shown, with their tooltips
 const FIELDS: { key: string; label: string; description: string; integer: boolean }[] = [
-  { key: 'sound', label: 'Sound', description: "The sound: an index of the track's sound table", integer: true },
+  {
+    key: 'sound',
+    label: 'Sound',
+    description: 'The sound: the bank of GameData/Sounds/track.viv whose name ends with its number (crows1_006.bnk: 6)',
+    integer: true,
+  },
+  {
+    key: 'unk0',
+    label: 'Volume',
+    description: 'Percent of the volume it plays at (Porsche.exe 0x4aeac0)',
+    integer: true,
+  },
   {
     key: 'distance',
     label: 'Reach',
@@ -31,8 +42,10 @@ const FIELDS: { key: string; label: string; description: string; integer: boolea
   },
   {
     key: 'inner_distance',
-    label: 'Inner reach',
-    description: 'Metres, half of the reach in most elements: the volume changes by it (not traced further)',
+    label: 'Full volume',
+    description:
+      'Metres: nearer, it plays at full volume; farther, the volume falls with the square of the distance past it, ' +
+      'to nothing at the reach',
     integer: false,
   },
   { key: 'interval', label: 'Interval', description: 'Ticks from one play to the next', integer: true },
@@ -65,10 +78,19 @@ const MODES: { value: number; label: string }[] = [
   { value: 4, label: 'Panned right' },
 ];
 
+// The sound of a sound source as the track's serializer exports it (preview asset "sound": its bank of track.viv)
+interface Nfs5SoundAsset {
+  sound: number;
+  url: string | null;
+  bankName: string | null;
+  bankId: string | null;
+}
+
 /**
  * The section of a selected sound source of an NFS5 track (the edit kind "sound"): its `AUDIO_ELEMENT` of the track's
- * audio scene (`<track>_audio.scn`, the linked file), its mode, sound, reach, intervals and repeats; a value typed is
- * one change of that file, saved with the track
+ * audio scene (`<track>_audio.scn`, the linked file), its mode, sound, volume, reach, intervals and repeats; a value
+ * typed is one change of that file, saved with the track. Its sound is the bank of `GameData/Sounds/track.viv` the
+ * game's table gives it (`serialize_preview_asset` "sound"): played, or opened in its file's tab
  */
 @Component({
   selector: 'app-nfs5-track-sound',
@@ -86,6 +108,7 @@ export class Nfs5TrackSoundComponent implements OnChanges, OnDestroy {
   readonly fields = FIELDS;
   readonly modes = MODES;
   scene: TrackLinkedData | null = null;
+  soundAsset: Nfs5SoundAsset | null = null;
 
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly changes = inject(ChangesService);
@@ -107,6 +130,8 @@ export class Nfs5TrackSoundComponent implements OnChanges, OnDestroy {
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['resourceId'] || changes['linkedFiles']) {
       this.load();
+    } else if (changes['handleId']) {
+      this.loadSound();
     }
     this.cdr.markForCheck();
   }
@@ -125,9 +150,51 @@ export class Nfs5TrackSoundComponent implements OnChanges, OnDestroy {
       if (token === this.token) {
         this.scene = scene;
         this.cdr.markForCheck();
+        this.loadSound();
       }
     } catch (err) {
       console.warn('Could not read the audio scene', err);
+    }
+  }
+
+  // The sound of the element exported (again when its sound changes)
+  private async loadSound() {
+    const sound = this.element?.sound;
+    if (sound === undefined || !this.resourceId || this.soundAsset?.sound === sound) {
+      return;
+    }
+    const resourceId = this.resourceId;
+    let asset: Nfs5SoundAsset = { sound, url: null, bankName: null, bankId: null };
+    try {
+      const paths = await this.main.api.serializePreviewAsset(resourceId, 'sound', { sound });
+      const info = paths.find(p => p.endsWith('/bank.json'));
+      const bank = info ? await (await fetch(info, { cache: 'no-store' })).json() : null;
+      asset = {
+        sound,
+        url: paths.find(p => /\.wav$/i.test(p)) || null,
+        bankName: bank?.name ?? null,
+        bankId: bank?.resource_id ?? null,
+      };
+    } catch (err) {
+      console.warn('Could not export the sound', err);
+    }
+    if (resourceId === this.resourceId && this.element?.sound === sound) {
+      this.soundAsset = asset;
+      this.cdr.markForCheck();
+    }
+  }
+
+  play() {
+    const url = this.soundAsset?.url;
+    if (url) {
+      new Audio(url).play().catch(err => console.warn(`Could not play ${url}`, err));
+    }
+  }
+
+  // the sound's bank in track.viv, in its file's tab
+  openBank() {
+    if (this.soundAsset?.bankId) {
+      this.main.revealResource(this.soundAsset.bankId).then();
     }
   }
 
@@ -155,7 +222,12 @@ export class Nfs5TrackSoundComponent implements OnChanges, OnDestroy {
           oldValue,
           newValue: value,
         })
-        .then(() => this.cdr.markForCheck());
+        .then(() => {
+          this.cdr.markForCheck();
+          if (key === 'sound') {
+            this.loadSound();
+          }
+        });
     }
     this.cdr.markForCheck();
   }

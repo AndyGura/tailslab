@@ -177,8 +177,10 @@ class Nfs5AudioElement(_ScnValue, DeclarativeCompoundBlock):
         sound = (
             ScnInt(),
             {
-                'description': 'The sound (+0x8a): an index of the sound table of the track (0x657310), 799..824 in '
-                'the game files; negative or past the table: never played'
+                'description': 'The sound (+0x8a): an index of the track sound table (0x657310, filled by 0x4affd0 '
+                'from `GameData/Sounds/track.viv`: a bank is the number its name ends with, `atoi` of its last 7 '
+                'characters, `crows1_006.bnk` 6; a later bank of a number replaces an earlier one; 1000 entries). '
+                'Every bank holds one sound. Negative, past the table or without a bank: never played'
             },
         )
         distance = (
@@ -192,9 +194,10 @@ class Nfs5AudioElement(_ScnValue, DeclarativeCompoundBlock):
         inner_distance = (
             ScnFloat(),
             {
-                'is_unknown': True,
-                'description': 'A distance in meters (+0x90), half of `distance` in most elements: the volume changes '
-                'by it (0x4aeac0, not traced further)',
+                'description': 'Full volume radius in meters (+0x90, 0x4aeac0), half of `distance` in most elements: '
+                'nearer it plays at full volume (127); farther, the volume falls with the square of the distance past '
+                'it, 127 x (1 - ((d - inner) / (distance - inner))^2), to 0 at `distance`. Modes 1, 6, 7 ignore it: '
+                'their volume is (1 - (d / distance)^2) x 127 x a channel volume / 128'
             },
         )
         interval = (
@@ -232,7 +235,10 @@ class Nfs5AudioElement(_ScnValue, DeclarativeCompoundBlock):
         )
         unk0 = (
             ScnInt(),
-            {'is_unknown': True, 'description': 'Versions 3 and 4 (+0x9c): 10..79 in the game files, not traced'},
+            {
+                'description': 'Volume in percent (+0x9c, versions 3 and 4; 0x4aeac0 plays at the volume above x it '
+                '/ 100): 10..100 in the game files'
+            },
         )
         unk1 = (
             ScnInt(),
@@ -241,6 +247,143 @@ class Nfs5AudioElement(_ScnValue, DeclarativeCompoundBlock):
                 'description': 'Version 4, a byte (+0x78): 0 or 1, drawn by the debug view only (0x4abbb0)',
             },
         )
+
+
+class ScnMatrix(_ScnValue, ArrayBlock):
+    block_description = 'Rotation 3x3 in text, by rows, read with fscanf `%f` x 9'
+    size_doc = '9 words'
+
+    def __init__(self, **kwargs):
+        super().__init__(child=DecimalBlock(length=4), length=9, **kwargs)
+
+
+def _unknown_int(offset: int) -> tuple:
+    return ScnInt(), {'is_unknown': True, 'description': f'+0x{offset:x} of the element, not traced'}
+
+
+def _unknown_float(offset: int) -> tuple:
+    return ScnFloat(), {'is_unknown': True, 'description': f'+0x{offset:x} of the element, not traced'}
+
+
+class Nfs5GeomElement(_ScnValue, DeclarativeCompoundBlock):
+    block_description = (
+        'An object of a track scene, `GEOM_ELEMENT` (CGeomElem, constructor 0x46a0d0, reader 0x46a2b0; versions 4 '
+        'and 5 in the game files, typed here): a scene instance of the track template article with its `tag` '
+        '(0x46d1d0: the finish banners `FNSH`). Version 4: the position, the rotation, 8 `%d` (the tag the second, the '
+        'low 16 bits of the eighth a signed scale percent for every axis); version 5: 7 `%d` (the tag the second), '
+        'then the scale (`%f` x 3, percent); both then two fgets lines (the rest of the line, the name)'
+    )
+    size_doc = '?'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        version = (ScnInt(), {'description': 'Version of the element (4 or 5 typed; 1..3 are kept as text)'})
+        position = (ScnPoint(), {'description': 'Position (CRP coordinates, meters)'})
+        rotation = (ScnMatrix(), {'description': 'Rotation 3x3, by rows (the rows of the instance matrix)'})
+        unk78 = _unknown_int(0x78)
+        tag = (
+            ScnInt(),
+            {'description': "The template article's object tag (+0x7c, 4 characters as an integer: `FNSH`...)"},
+        )
+        unk80 = _unknown_int(0x80)
+        unk84 = _unknown_int(0x84)
+        unk88 = _unknown_int(0x88)
+        unk8c = _unknown_int(0x8C)
+        unk90 = _unknown_int(0x90)
+        scale_percent = (
+            ScnInt(),
+            {'description': 'Version 4: the low 16 bits a signed scale percent of every axis (0 in version 5)'},
+        )
+        scale = (ScnPoint(), {'description': 'Version 5: the scale percent of x, y, z (100 in version 4)'})
+
+
+class Nfs5TriggerElement(_ScnValue, DeclarativeCompoundBlock):
+    block_description = (
+        'A trigger line of a track scene, `TRIGGER_ELEMENT` (CTriggerElem, vtable 0x5b4554, constructor 0x46dbe0, '
+        'reader 0x46ddd0; versions 3..5 in the game files, typed here): the position, the rotation, a list (`%d %d %f '
+        '%f %f %f %f` and 7, 9 or 10 `%d` by version: 14, 16, 17 values), the two ends of the line (`%f` x 6), `%d %f '
+        '%f %f %d %f %f %f` and two fgets lines (the rest of the line, the name: `Start`, `End`...). The trigger list '
+        '0x628170 (0x46c8d0) holds those of types 0, 1 and 2, 0x46d290(type) the first of a type: 2 the start (the '
+        'race restart 0x410730 puts the grid on the road slice nearest to it), 1 the finish (its slice the finish '
+        "fraction); the cameras' files' triggers are type 6"
+    )
+    size_doc = '?'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        version = (ScnInt(), {'description': 'Version of the element (3..5 typed; 1, 2 are kept as text)'})
+        position = (ScnPoint(), {'description': 'Position (CRP coordinates, meters)'})
+        rotation = (ScnMatrix(), {'description': 'Rotation 3x3, by rows'})
+        type = (
+            ScnInt(),
+            {
+                'description': 'Trigger type (+0x7c): 2 the start, 1 the finish (0x46d290 finds them), 6 a camera '
+                "switch of the cameras' files, 0 the others of the start files"
+            },
+        )
+        unk80 = _unknown_int(0x80)
+        unk84 = _unknown_float(0x84)
+        width = (
+            ScnFloat(),
+            {'description': 'The length of the line, the distance between its two ends in the game files (+0x88)'},
+        )
+        unk8c = _unknown_float(0x8C)
+        unk90 = _unknown_float(0x90)
+        unk94 = _unknown_float(0x94)
+        unkd4 = _unknown_int(0xD4)
+        unkd6 = _unknown_int(0xD6)
+        unkd8 = _unknown_int(0xD8)
+        unkda = _unknown_int(0xDA)
+        unkdc = _unknown_int(0xDC)
+        unkde = _unknown_int(0xDE)
+        unkec = _unknown_int(0xEC)
+        unke0 = _unknown_int(0xE0)
+        unka0 = _unknown_int(0xA0)
+        unk9c = _unknown_int(0x9C)
+        line_start = (ScnPoint(), {'description': 'One end of the trigger line (+0xa4)'})
+        line_end = (ScnPoint(), {'description': 'The other end of the trigger line (+0xb0)'})
+        unke4 = _unknown_int(0xE4)
+        direction_bc = (
+            ScnPoint(),
+            {
+                'is_unknown': True,
+                'description': '+0xbc: a unit vector along the road when `unke4` is 1 or 2, not traced',
+            },
+        )
+        unke8 = _unknown_int(0xE8)
+        direction_c8 = (
+            ScnPoint(),
+            {'is_unknown': True, 'description': '+0xc8: a unit vector when `unke8` is set, not traced'},
+        )
+
+
+class Nfs5CameraElement(_ScnValue, DeclarativeCompoundBlock):
+    block_description = (
+        'A trackside camera of a track scene, `CAMERA_ELEMENT` (constructor 0x469230, vtable 0x5b4228, reader '
+        '0x469330; version 4 in the game files, typed here): the position, the rotation, `%d %f %d`, `%d %d %d %d %d '
+        '%f %d %f %f`, `%f %f %f` and two fgets lines (the rest of the line, the name: `c1`, `c2`...). The replay and '
+        'TV cameras of the race, switched by the type 6 triggers of the same file'
+    )
+    size_doc = '?'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        version = (ScnInt(), {'description': 'Version of the element (4 typed; 1..3 are kept as text)'})
+        position = (ScnPoint(), {'description': 'Position (CRP coordinates, meters)'})
+        rotation = (ScnMatrix(), {'description': 'Rotation 3x3, by rows: the view direction'})
+        unk80 = _unknown_int(0x80)
+        unk84 = _unknown_float(0x84)
+        unk88 = _unknown_int(0x88)
+        unk8c = _unknown_int(0x8C)
+        unk7c = _unknown_int(0x7C)
+        unk78 = _unknown_int(0x78)
+        unk90 = _unknown_int(0x90)
+        unkc0 = _unknown_int(0xC0)
+        unk94 = _unknown_float(0x94)
+        unk98 = _unknown_int(0x98)
+        field_of_view = (
+            ScnFloat(),
+            {'description': 'Field of view in degrees in the game files (+0x9c: 45 on most), not traced'},
+        )
+        unka0 = _unknown_float(0xA0)
+        target = (ScnPoint(), {'is_unknown': True, 'description': '+0xb4: 0 in the game files, not traced'})
 
 
 # the values of an AUDIO_ELEMENT after its position, by version (Porsche.exe 0x4ab6f0): their fields, 'd' read with
@@ -260,16 +403,80 @@ _AUDIO_VALUES = [
     ('unk1', 'd'),
 ]
 _AUDIO_VALUE_COUNTS = {1: 10, 2: 10, 3: 11, 4: 12}
+
+_POSE = [('position', 'p'), ('rotation', 'm')]
+_TRIGGER_LIST = [('type', 'd'), ('unk80', 'd')] + [(x, 'f') for x in ('unk84', 'width', 'unk8c', 'unk90', 'unk94')]
+_TRIGGER_TAIL = [
+    ('line_start', 'p'),
+    ('line_end', 'p'),
+    ('unke4', 'd'),
+    ('direction_bc', 'p'),
+    ('unke8', 'd'),
+    ('direction_c8', 'p'),
+]
+_TRIGGER_SHORTS = [(x, 'd') for x in ('unkd4', 'unkd6', 'unkd8', 'unkda', 'unkdc', 'unkde', 'unkec')]
+_GEOM_INTS = [(x, 'd') for x in ('unk78', 'tag', 'unk80', 'unk84', 'unk88', 'unk8c', 'unk90')]
+
+# the elements typed, by their word: the data key, then by version the fields read after the version (Porsche.exe's
+# readers: 'd' `%d`, 'f' `%f`, 'p' `%f` x 3, 'm' `%f` x 9) and the fgets lines after them; other versions are kept as
+# text only
+_SCN_ELEMENTS = {
+    b'AUDIO_ELEMENT': (
+        'audio_elements',
+        {v: ([('position', 'p')] + _AUDIO_VALUES[:n], 2 if v >= 2 else 0) for v, n in _AUDIO_VALUE_COUNTS.items()},
+    ),
+    b'GEOM_ELEMENT': (
+        'geom_elements',
+        {
+            4: (_POSE + _GEOM_INTS + [('scale_percent', 'd')], 2),
+            5: (_POSE + _GEOM_INTS + [('scale', 'p')], 2),
+        },
+    ),
+    b'TRIGGER_ELEMENT': (
+        'trigger_elements',
+        {
+            3: (_POSE + _TRIGGER_LIST + _TRIGGER_SHORTS + _TRIGGER_TAIL, 2),
+            4: (_POSE + _TRIGGER_LIST + _TRIGGER_SHORTS + [('unke0', 'd'), ('unka0', 'd')] + _TRIGGER_TAIL, 2),
+            5: (
+                _POSE
+                + _TRIGGER_LIST
+                + _TRIGGER_SHORTS
+                + [('unke0', 'd'), ('unka0', 'd'), ('unk9c', 'd')]
+                + _TRIGGER_TAIL,
+                2,
+            ),
+        },
+    ),
+    b'CAMERA_ELEMENT': (
+        'camera_elements',
+        {
+            4: (
+                _POSE
+                + [('unk80', 'd'), ('unk84', 'f'), ('unk88', 'd'), ('unk8c', 'd'), ('unk7c', 'd'), ('unk78', 'd')]
+                + [('unk90', 'd'), ('unkc0', 'd'), ('unk94', 'f'), ('unk98', 'd'), ('field_of_view', 'f')]
+                + [('unka0', 'f'), ('target', 'p')],
+                2,
+            ),
+        },
+    ),
+}
+# every field of each element kind (of its versions), the default of a field its version lacks
+_SCN_ELEMENT_FIELDS = {
+    key: list(dict.fromkeys(f for fields, _ in versions.values() for f in fields))
+    for key, versions in _SCN_ELEMENTS.values()
+}
+_SCN_DEFAULTS = {'p': lambda: {'x': 0.0, 'y': 0.0, 'z': 0.0}, 'm': lambda: [0.0] * 9, 'd': lambda: 0, 'f': lambda: 0.0}
 _SCN_WORD = re.compile(rb'\S+')
 _SCN_INT = re.compile(rb'[+-]?\d+')
 _SCN_FLOAT = re.compile(rb'[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?')
 
 
-def _scn_audio_elements(raw: bytes) -> List[Tuple[dict, Dict[str, Tuple[int, int]]]]:
-    """The AUDIO_ELEMENTs of a scene file as Porsche.exe 0x46c220 reads it (fscanf `%s` word by word, an element's
-    reader its own fields): the values of each one and where each of them is written ((start, end) of its word, the
-    position's by `position.x`...). Elements of other versions read nothing and are left out"""
-    elements = []
+def _scn_elements(raw: bytes) -> Dict[str, List[Tuple[dict, Dict[str, Tuple[int, int]]]]]:
+    """The typed elements of a scene file as Porsche.exe 0x46c220 reads it (fscanf `%s` word by word, an element's
+    reader its own fields), by data key: the values of each one and where each of them is written ((start, end) of its
+    word: `position.x`, `rotation.3`...). Elements of other versions read nothing here and are left out (their words
+    are passed over as the game skips the words it does not know)"""
+    elements = {key: [] for key, _ in _SCN_ELEMENTS.values()}
     at = 0
 
     def word():
@@ -299,35 +506,51 @@ def _scn_audio_elements(raw: bytes) -> List[Tuple[dict, Dict[str, Tuple[int, int
         m = word()
         if m is None:
             break
-        if m.group() != b'AUDIO_ELEMENT':
+        kind = _SCN_ELEMENTS.get(m.group())
+        if kind is None:
             continue
+        key, versions = kind
         version, _ = number('d')
-        count = _AUDIO_VALUE_COUNTS.get(version)
-        if count is None:
+        if version not in versions:
             continue
-        values = {'version': version, 'position': {}}
+        fields, lines = versions[version]
+        values = {'version': version}
         spans = {}
-        for axis in 'xyz':
-            values['position'][axis], spans[f'position.{axis}'] = number('f')
-        for name, kind in _AUDIO_VALUES[:count]:
-            values[name], spans[name] = number(kind)
-        for name, _ in _AUDIO_VALUES[count:]:
-            values[name] = 0
-        if None in values['position'].values() or any(values[name] is None for name, _ in _AUDIO_VALUES):
+        complete = True
+        for name, kind_of in fields:
+            if kind_of in 'pm':
+                parts = 'xyz' if kind_of == 'p' else range(9)
+                value = {} if kind_of == 'p' else [0.0] * 9
+                for part in parts:
+                    value[part], spans[f'{name}.{part}'] = number('f')
+                    complete = complete and value[part] is not None
+                values[name] = value
+            else:
+                values[name], spans[name] = number(kind_of)
+                complete = complete and values[name] is not None
+        if not complete:
             break
-        if version >= 2:
-            # fgets: the rest of the line, then the name line
+        for name, kind_of in _SCN_ELEMENT_FIELDS[key]:
+            if name not in values:
+                values[name] = _SCN_DEFAULTS[kind_of]()
+        for _ in range(lines):
             skip_line()
-            skip_line()
-        elements.append((values, spans))
+        elements[key].append((values, spans))
     return elements
+
+
+def _scn_value_text(kind: str, value) -> str:
+    return f'{float(value):f}' if kind in 'fpm' else str(int(value))
 
 
 class Nfs5TrackScene(Nfs5TrackSceneSpatialEditable, TextFileBlock):
     block_description = (
         'A track scene of NFS5, `GameData/Track/<track>*.scn`: text, read by Porsche.exe 0x46c220 (see the '
-        '`.scn` files above); the converter types its sound sources (`AUDIO_ELEMENT`, of `<track>_audio.scn`: '
-        'the track editor moves them) and keeps the rest of the text as it is'
+        '`.scn` files above); the converter types its sound sources (`AUDIO_ELEMENT`), objects (`GEOM_ELEMENT`), '
+        'trigger lines (`TRIGGER_ELEMENT`) and cameras (`CAMERA_ELEMENT`) of the versions in the game files, and keeps '
+        'the rest of the text as it is (no game file has a `PARTICLE_ELEMENT`). The track editor moves the sound '
+        'sources of `<track>_audio.scn`, the triggers of the start file `<track>_fstart.scn` and the cameras of '
+        '`<track>_cameras.scn`'
     )
     serializer = 'JsonSerializer'
 
@@ -337,33 +560,51 @@ class Nfs5TrackScene(Nfs5TrackSceneSpatialEditable, TextFileBlock):
             ArrayBlock(child=Nfs5AudioElement(), length=None),
             {'description': 'The sound sources (`AUDIO_ELEMENT` of versions 1..4), in file order'},
         )
+        geom_elements = (
+            ArrayBlock(child=Nfs5GeomElement(), length=None),
+            {'description': 'The objects (`GEOM_ELEMENT` of versions 4, 5), in file order'},
+        )
+        trigger_elements = (
+            ArrayBlock(child=Nfs5TriggerElement(), length=None),
+            {'description': 'The trigger lines (`TRIGGER_ELEMENT` of versions 3..5), in file order'},
+        )
+        camera_elements = (
+            ArrayBlock(child=Nfs5CameraElement(), length=None),
+            {'description': 'The cameras (`CAMERA_ELEMENT` of version 4), in file order'},
+        )
 
     def new_data(self, patch=None):
-        return {'source_text': '', 'audio_elements': []}
+        return {'source_text': '', **{key: [] for key, _ in _SCN_ELEMENTS.values()}}
 
     def parse_text(self, raw: bytes) -> dict:
+        elements = _scn_elements(raw)
         return {
             'source_text': raw.decode('latin-1'),
-            'audio_elements': [values for values, _ in _scn_audio_elements(raw)],
+            **{key: [values for values, _ in read] for key, read in elements.items()},
         }
 
     def render(self, data) -> Tuple[bytes, Dict[str, int]]:
-        """The text as read, the changed values of its sound sources written over their words: `%f` (6 decimals),
+        """The text as read, the changed values of its typed elements written over their words: `%f` (6 decimals),
         `%d`"""
         raw = data['source_text'].encode('latin-1')
-        read = _scn_audio_elements(raw)
+        read = _scn_elements(raw)
         patches = []
-        for (old, spans), new in zip(read, data['audio_elements']):
-            for key, span in spans.items():
-                name, _, axis = key.partition('.')
-                before = old[name][axis] if axis else old[name]
-                after = new[name][axis] if axis else new[name]
-                if after == before:
-                    continue
-                text = f'{float(after):f}' if axis or dict(_AUDIO_VALUES).get(name) == 'f' else str(int(after))
-                patches.append((span, text.encode('latin-1')))
+        for key, versions in _SCN_ELEMENTS.values():
+            kinds = dict(_SCN_ELEMENT_FIELDS[key])
+            for (old, spans), new in zip(read[key], data.get(key, [])):
+                for span_key, span in spans.items():
+                    name, _, part = span_key.partition('.')
+                    before, after = old[name], new[name]
+                    if part:
+                        index = int(part) if kinds[name] == 'm' else part
+                        before, after = before[index], after[index]
+                    if after == before:
+                        continue
+                    patches.append((span, _scn_value_text(kinds[name], after).encode('latin-1')))
         res = bytearray(raw)
         for (start, end), text in sorted(patches, reverse=True):
             res[start:end] = text
-        first = raw.find(b'AUDIO_ELEMENT')
-        return bytes(res), {'audio_elements': max(first, 0)}
+        offsets = {}
+        for word, (key, _) in _SCN_ELEMENTS.items():
+            offsets[key] = max(raw.find(word), 0)
+        return bytes(res), offsets

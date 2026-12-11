@@ -57,6 +57,21 @@
   color: editor-3d.$text-dim;
 }
 
+// a value shown as text in a row (a sound's bank, a trigger line's ends)
+.row > .text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// a small button in a row (play a sound, open its bank)
+.icon-button {
+  @include editor-3d.button;
+  padding: 1px 6px;
+}
+
 app-compact-fields {
   margin: 6px 8px;
 }

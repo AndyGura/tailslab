@@ -74,6 +74,9 @@ from .nfs_common import (
 )
 from .nfs5 import (
     Nfs5AudioElement,
+    Nfs5CameraElement,
+    Nfs5GeomElement,
+    Nfs5TriggerElement,
     Nfs5Junction,
     Nfs5Junctions,
     Nfs5TrackScene,

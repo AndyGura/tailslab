@@ -71,6 +71,25 @@ NFS5_TRACK_SPATIAL_EDIT_KINDS = [
         'icon': 'volume_up',
     },
     {
+        'kind': 'trigger',
+        'title': 'Triggers',
+        'description': "Move the trigger lines of the track's start file (`<track>_fstart.scn` next to the track, its "
+        '`TRIGGER_ELEMENT`s: the start, where the race puts the grid, and the finish); the two ends of a line move '
+        'with it',
+        'translate_axes': 'xyz',
+        'rotate_axes': '',
+        'icon': 'flag',
+    },
+    {
+        'kind': 'camera',
+        'title': 'Cameras',
+        'description': "Move the trackside cameras of the track's cameras file (`<track>_cameras.scn` next to the "
+        'track, its `CAMERA_ELEMENT`s: the replay and TV cameras)',
+        'translate_axes': 'xyz',
+        'rotate_axes': '',
+        'icon': 'videocam',
+    },
+    {
         'kind': 'ai_line',
         'title': 'AI line',
         'description': "Move the racing line of `racer/work/<track>0.lsp` (the AI racers' line of a forward race): a "
@@ -96,6 +115,8 @@ _LINKED_KINDS = {
     'ai_line': 'NFS5_TRACK_RACING_LINE',
     'ai_line_reverse': 'NFS5_TRACK_RACING_LINE_REVERSE',
     'sound': 'NFS5_TRACK_AUDIO_SCENE',
+    'trigger': 'NFS5_TRACK_START_SCENE',
+    'camera': 'NFS5_TRACK_CAMERAS_SCENE',
 }
 
 # the effect type of a track light (`EffectPartData.unk0`)
@@ -734,33 +755,59 @@ class Nfs5RacingLineSpatialEditable(_LinkedTrackSpatialEditable):
         return {f'points/{s}': value} if value != read_data['points'][s] else {}
 
 
+# the elements of a track scene each kind of its track moves (`Nfs5TrackScene`), and the points a move takes along
+_SCENE_KIND_ELEMENTS = {
+    'sound': ('audio_elements', ()),
+    'trigger': ('trigger_elements', ('line_start', 'line_end')),
+    'camera': ('camera_elements', ()),
+}
+# a trigger's type as the game reads it (0x46d290)
+_TRIGGER_TYPES = {1: 'finish', 2: 'start', 6: 'camera switch'}
+
+
 class Nfs5TrackSceneSpatialEditable(_LinkedTrackSpatialEditable):
-    """The sound sources of a track scene (`Nfs5TrackScene`), the kind `sound` of its track: an `AUDIO_ELEMENT`'s
-    position"""
+    """The elements of a track scene (`Nfs5TrackScene`) the kinds of its track move: `sound` the `AUDIO_ELEMENT`s'
+    positions, `trigger` the `TRIGGER_ELEMENT`s' (the two ends of the line along), `camera` the `CAMERA_ELEMENT`s'"""
 
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
         layout = _track_chunks(self._track())
-        handles = [self._handle(read_data, layout, n) for n in range(len(read_data['audio_elements']))]
+        key, _ = _SCENE_KIND_ELEMENTS[kind]
+        handles = [self._handle(read_data, layout, kind, n) for n in range(len(read_data.get(key) or []))]
         return [h for h in handles if chunks is None or h['chunk'] in chunks]
 
     @staticmethod
-    def _handle(read_data, layout, n: int) -> SpatialHandle:
-        element = read_data['audio_elements'][n]
+    def _handle(read_data, layout, kind: str, n: int) -> SpatialHandle:
+        key, _ = _SCENE_KIND_ELEMENTS[kind]
+        element = read_data[key][n]
         p = _xyz(element['position'])
+        if kind == 'sound':
+            label = f'Sound source {n} (sound {element["sound"]}, reach {element["distance"]:g} m)'
+        elif kind == 'trigger':
+            label = f'Trigger {n} ({_TRIGGER_TYPES.get(element["type"], "type " + str(element["type"]))})'
+        else:
+            label = f'Camera {n}'
         return {
             'id': str(n),
             'chunk': layout.nearest(p[0], p[2]),
             'position': _to_export(p),
             'rotation': None,
-            'label': f'Sound source {n} (sound {element["sound"]}, reach {element["distance"]:g} m)',
-            'data_path': f'audio_elements/{n}',
+            'label': label,
+            'data_path': f'{key}/{n}',
         }
 
     def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
-        return self._handle(read_data, _track_chunks(self._track()), int(handle_id))
+        return self._handle(read_data, _track_chunks(self._track()), kind, int(handle_id))
 
     def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict:
         n = int(handle_id)
+        key, along = _SCENE_KIND_ELEMENTS[kind]
+        element = read_data[key][n]
         # the text holds 6 decimals (`%f`)
         value = {axis: round(v, 6) for axis, v in zip('xyz', _from_export(position))}
-        return {f'audio_elements/{n}/position': value} if value != read_data['audio_elements'][n]['position'] else {}
+        if value == element['position']:
+            return {}
+        values = {f'{key}/{n}/position': value}
+        delta = {axis: value[axis] - element['position'][axis] for axis in 'xyz'}
+        for name in along:
+            values[f'{key}/{n}/{name}'] = {axis: round(element[name][axis] + delta[axis], 6) for axis in 'xyz'}
+        return values

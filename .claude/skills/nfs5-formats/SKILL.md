@@ -200,8 +200,14 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   `Shadow` articles. A light dummy: `type` "light", `flare`, `article`, `light_ref`. The sound sources are the
   `AUDIO_ELEMENT`s of the track's audio scene (`Nfs5TrackScene`, `resources/eac/maps/nfs5.py`: a text block typing
   them, the rest of the text kept; the linked file `NFS5_TRACK_AUDIO_SCENE`, `<track>_audio.scn`, industrial's
-  `industrial_aud.scn`): `Nfs5AudioElement` (reader 0x4ab6f0; mode, sound, reach and intervals from 0x4aef30 /
-  0x4aeac0), each with the chunk nearest to it; a sound dummy: `type` "sound", the element's values, `sound_ref`.
+  `industrial_aud.scn`): `Nfs5AudioElement` (reader 0x4ab6f0; mode, sound, volume, reach, full volume radius and
+  intervals from 0x4aef30 / 0x4aeac0), each with the chunk nearest to it; a sound dummy: `type` "sound", the element's
+  values, `sound_ref`. A sound is a bank of `GameData/Sounds/track.viv` (linked file `NFS5_TRACK_SOUNDS`; 0x4affd0:
+  `nfs5_track_sound_banks`, the number `atoi` reads from a bank name's last 7 characters, a later bank of a number
+  replacing an earlier one; every bank holds one sound): `CrpGeometrySerializer.serialize_preview_asset` "sound"
+  exports it into "sounds/<sound>/" with "bank.json". `Nfs5TrackScene` also types the scene files' `GEOM_ELEMENT`s
+  (versions 4, 5), `TRIGGER_ELEMENT`s (3..5) and `CAMERA_ELEMENT`s (4) by their readers (`_SCN_ELEMENTS`: the fields
+  of each version, written over their words; every one of the 78 game files writes back byte-exact).
   `ai_line.json` / `ai_line_reverse.json` (`_write_track_ai_lines`): the racing lines `racer/work/<track>0.lsp` /
   `<track>1.lsp` (linked files `NFS5_TRACK_RACING_LINE`, `NFS5_TRACK_RACING_LINE_REVERSE`) along the sections, a point
   per slice at the slice's height (both files index the points by slice).
@@ -214,8 +220,10 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   `DmiS` slices: every slice of the game has its forward vector the unit direction to the next slice of its section
   (a section's last keeps its own) and its right vector square in x / z to the bisector of the previous slice's
   forward and its own (a section's first: its own), checked on all 15 tracks; a move makes them again), Lights (an
-  instance's through its `rt`), Sounds (`Nfs5TrackSceneSpatialEditable`: the scene file's positions, written as `%f`
-  over their words), AI line / AI line (reversed) (`Nfs5RacingLineSpatialEditable` of `Nfs5AiRacingLine`: x and z of
+  instance's through its `rt`), Sounds, Triggers and Cameras (`Nfs5TrackSceneSpatialEditable`: the positions of the
+  `AUDIO_ELEMENT`s of the audio scene, of the `TRIGGER_ELEMENT`s of the start file `<track>_fstart.scn` (linked file
+  `NFS5_TRACK_START_SCENE`, the line's two ends along) and of the `CAMERA_ELEMENT`s of `<track>_cameras.scn`
+  (`NFS5_TRACK_CAMERAS_SCENE`), written as `%f` over their words; icons in every mode), AI line / AI line (reversed) (`Nfs5RacingLineSpatialEditable` of `Nfs5AiRacingLine`: x and z of
   a point, the height the slice's). The linked files' kinds are edited through `spatial_edit_resource` (`track_id`);
   an edit of the scene or a `.lsp` file opens it in a tab of its own, saved from there (saving the CRP writes the CRP
   only). What the game reads besides the CRP follows the edits (`spatial_edit_resource` records the track's id,
@@ -240,7 +248,9 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   the `.edg` as edited, every call; off at first), the AI lines, the lanes' centres, the road edges),
   `Nfs5TrackAreaComponent` (the slice: lanes, lane widths, road edges, the AI lanes of `lane_bits` (lane k: bit 22 -
   k), vectors; its section and chunk; the racing lines' points with their offset across the slice),
-  `Nfs5TrackSoundComponent` (a selected sound source's element: mode, sound, reach, intervals, repeats).
+  `Nfs5TrackSoundComponent` (a selected sound source's element: mode, sound, volume, reach, full volume radius,
+  intervals, repeats; its bank's name, played, opened in track.viv's tab), `Nfs5TrackSceneElementComponent` (a selected
+  trigger's type, length and line ends, a camera's field of view).
   `Nfs5TrackMapEntity` (nfs-three-lib): the track's chunks, `lights()` / `sounds()` of the loaded chunks' dummies and
   `soundsInReach` (0x4aef30: the larger of |dx|, |dz| + 0.25 x the smaller, below the reach + 100 m) for a game's
   controller; the flares and sounds are not drawn or played.

@@ -108,6 +108,8 @@ class TestNfs5TrackEdits(unittest.TestCase):
                 'road_point',
                 'light',
                 'sound',
+                'trigger',
+                'camera',
                 'ai_line',
                 'ai_line_reverse',
             ],
@@ -370,6 +372,64 @@ class TestNfs5TrackEdits(unittest.TestCase):
             text.replace(f'{element["position"]["x"]:f}', 'X'),
             scene['source_text'].replace(f'{handles[0]["position"][0]:f}', 'X'),
         )
+
+    def test_the_triggers_and_cameras_are_the_elements_of_the_start_and_cameras_files(self):
+        # a start file and a cameras file as the game's (alps'), next to the track
+        folder = os.path.dirname(self.track_path)
+        start = (
+            'TRIGGER_ELEMENT 5\n10.000000 1.000000 20.000000\n1.0 0.0 0.0\t0.0 1.0 0.0\t0.0 0.0 1.0\n'
+            '2 1 1.000000 19.033834 0.250000 0.000000 200.000000 -1 -1 -1 -1 -1 -1 0 65535 0 0\n'
+            '0.000000 1.000000 20.000000\t20.000000 1.000000 20.000000\n'
+            '0 0.000000 0.000000 0.000000\t0 0.000000 0.000000 0.000000\nStart\n'
+        )
+        cameras = (
+            'CAMERA_ELEMENT 4\n-5.000000 9.000000 3.000000\n1.0 0.0 0.0\t0.0 1.0 0.0\t0.0 0.0 1.0\n'
+            '0 0.000000 1\n1 1 12 1 1 5.000000 0 45.000000 0.600000\n0.000000 0.000000 0.000000\nc1\n'
+        )
+        paths = {
+            'trigger': os.path.join(folder, 'skidpad_fstart.scn'),
+            'camera': os.path.join(folder, 'skidpad_cameras.scn'),
+        }
+        for kind, text in (('trigger', start), ('camera', cameras)):
+            with open(paths[kind], 'wb') as f:
+                f.write(text.encode('latin-1'))
+        try:
+            trigger_id, trigger_block, triggers = self.linked('trigger')
+            self.assertEqual(trigger_id, path_to_name(paths['trigger']))
+            self.assertEqual(triggers['trigger_elements'][0]['type'], 2)
+            handles = trigger_block.spatial_handles(triggers, 'trigger', None)
+            self.assertEqual([h['label'] for h in handles], ['Trigger 0 (start)'])
+            changes, moved = self.move('trigger', handles[0], (2, 0, 0), resource=(trigger_id, trigger_block, triggers))
+            # the ends of the line move with it
+            self.assertEqual(
+                sorted(changes),
+                ['trigger_elements/0/line_end', 'trigger_elements/0/line_start', 'trigger_elements/0/position'],
+            )
+            self.assertEqual(changes['trigger_elements/0/line_start']['x'], 2.0)
+            self.assertEqual(changes['trigger_elements/0/line_end']['x'], 22.0)
+            text = trigger_block.write(triggers).decode('latin-1')
+            self.assertEqual(
+                text,
+                start.replace('10.000000 1', '12.000000 1').replace(
+                    '0.000000 1.000000 20.000000\t20', '2.000000 1.000000 20.000000\t22'
+                ),
+            )
+            camera_id, camera_block, cameras_data = self.linked('camera')
+            self.assertEqual(camera_id, path_to_name(paths['camera']))
+            camera = cameras_data['camera_elements'][0]
+            self.assertEqual((camera['field_of_view'], camera['unka0']), (45.0, 0.6))
+            handle = camera_block.spatial_handles(cameras_data, 'camera', None)[0]
+            self.assertEqual(handle['position'], [-5.0, 3.0, 9.0])
+        finally:
+            for path in paths.values():
+                clear_file_cache(path)
+
+    def test_the_sound_table_of_track_viv(self):
+        # Porsche.exe 0x4affd0: atoi of a bank name's last 7 characters, a later bank of a number replacing an earlier
+        from serializers.geometries import nfs5_track_sound_banks
+
+        names = ['95riverdistant1a_299.bnk', 'crows1_006.bnk', 'other_006.bnk', 'bad.bnk', 'x_1234.bnk']
+        self.assertEqual(nfs5_track_sound_banks(names), {299: 0, 6: 2, 0: 3, 234: 4})
 
     def test_the_scene_reads_its_audio_elements_and_writes_back_byte_exact(self):
         with open(self.scene_path, 'rb') as f:

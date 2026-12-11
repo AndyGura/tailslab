@@ -2,6 +2,7 @@ import gzip
 import logging
 import math
 import mmap
+import json
 import os
 import re
 import struct
@@ -1456,6 +1457,53 @@ NFS5_TRACK_AUDIO_SCENE = LinkedFile(
 )
 
 
+NFS5_TRACK_START_SCENE = LinkedFile(
+    'nfs5_track_start_scene',
+    'Start scene',
+    "The track's start file next to it, `<track>_fstart.scn` (any case): its trigger lines (the start and the finish) "
+    'of the track editor; a reversed race reads `<track>_bstart.scn`, picked here',
+    lambda id: _find_sibling_file(id_to_path(id), f'{_nfs5_track_name(id)}_fstart.scn'),
+    applies=_is_nfs5_track,
+    optional=True,
+    offer=lambda id: _find_files_next_to(id_to_path(id), f'{_nfs5_track_name(id)}*.scn'),
+)
+
+NFS5_TRACK_CAMERAS_SCENE = LinkedFile(
+    'nfs5_track_cameras_scene',
+    'Cameras scene',
+    "The track's cameras file next to it, `<track>_cameras.scn` (any case): the trackside cameras of the track editor",
+    lambda id: _find_sibling_file(id_to_path(id), f'{_nfs5_track_name(id)}_cameras.scn'),
+    applies=_is_nfs5_track,
+    optional=True,
+    offer=lambda id: _find_files_next_to(id_to_path(id), f'{_nfs5_track_name(id)}*.scn'),
+)
+
+NFS5_TRACK_SOUNDS = LinkedFile(
+    'nfs5_track_sounds',
+    'Track sounds',
+    '`GameData/Sounds/track.viv`: the sound banks of the sound sources (Porsche.exe 0x4affd0: a bank is the number '
+    'its name ends with, `crows1_006.bnk` the sound 6), played by the track editor',
+    lambda id: find_file_case_insensitive(
+        path_join(os.path.dirname(os.path.dirname(id_to_path(id))) or '.', 'Sounds', 'track.viv')
+    ),
+    applies=_is_nfs5_track,
+    optional=True,
+)
+
+
+def nfs5_track_sound_banks(names: List[str]) -> Dict[int, int]:
+    """The track sound table of Porsche.exe 0x4affd0 from the item names of `track.viv`: sound -> the index of its bank,
+    a bank's sound `atoi` of its name's last 7 characters (`299.bnk`), a later bank of a sound replacing an earlier one,
+    sounds 0..999"""
+    table = {}
+    for index, name in enumerate(names):
+        match = re.match(r'\s*([+-]?\d+)', name[-7:] if len(name) >= 7 else name)
+        sound = int(match.group(1)) if match else 0
+        if 0 <= sound < 1000:
+            table[sound] = index
+    return table
+
+
 class CrpGeometrySerializer(BaseFileSerializer):
     ui = MODEL_UI
     linked_files = [
@@ -1470,6 +1518,9 @@ class CrpGeometrySerializer(BaseFileSerializer):
         NFS5_TRACK_RACING_LINE,
         NFS5_TRACK_RACING_LINE_REVERSE,
         NFS5_TRACK_AUDIO_SCENE,
+        NFS5_TRACK_START_SCENE,
+        NFS5_TRACK_CAMERAS_SCENE,
+        NFS5_TRACK_SOUNDS,
     ]
 
     def __init__(self):
@@ -2248,6 +2299,34 @@ class CrpGeometrySerializer(BaseFileSerializer):
             + self._write_track_ai_lines(path, data, layout, file_id)
             + self._serialize_track_collision(worlds, path, layout.positions)
         )
+
+    def serialize_preview_asset(self, data: dict, path: str, id: str, block, asset: str, options: dict) -> List[str]:
+        """'sound' (a track's, `options['sound']`): the bank of the track sound table (`NFS5_TRACK_SOUNDS`,
+        `nfs5_track_sound_banks`) exported into "sounds/<sound>/" (its WAV, every bank holds one sound) with
+        "bank.json" (`name`, `resource_id` of the bank in `track.viv`); nothing for a sound without a bank"""
+        if asset != 'sound':
+            raise ValueError(f'No preview asset {asset}')
+        from library import require_file, require_resource
+        from serializers import get_serializer
+
+        sound = int(options.get('sound', -1))
+        viv_path = NFS5_TRACK_SOUNDS.path(id)
+        if viv_path is None:
+            return []
+        _, _, viv = require_file(viv_path)
+        table = nfs5_track_sound_banks([child['alias'] for child in viv['children']])
+        if sound not in table:
+            return []
+        index = table[sound]
+        bank_id = join_id(path_to_name(viv_path), f'children/{index}/item/data')
+        (bank_id, bank_block, bank_data), _ = require_resource(bank_id)
+        out = path_join(path, 'sounds', str(sound)) + '/'
+        os.makedirs(out, exist_ok=True)
+        written = get_serializer(bank_block, bank_data).serialize(bank_data, out, id=bank_id, block=bank_block)
+        info_path = path_join(out, 'bank.json')
+        with open(info_path, 'w') as f:
+            json.dump({'name': viv['children'][index]['alias'], 'resource_id': bank_id}, f)
+        return [*(written or []), info_path]
 
     def serialize_chunks(self, data: dict, path: str, id=None, block=None, chunks: List[int] = ()) -> Dict:
         """The GUI track editor's export of a track CRP (serializers/common/chunk_export.py): per chunk of

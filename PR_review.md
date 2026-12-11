@@ -141,7 +141,9 @@ any screen size.
   glows, animated textures; the mill's water wheel and the plane looping as the game's animated objects.
 - [ ] `nfs4 track`: `Redrock/Tr.frd`. Props, Terrain, Road, Lights and Sounds, AI lines forward / reversed; glows,
   billboards.
-- [ ] `nfs5 track`: `monaco5.crp`. Props, Terrain, Road, Lights, Sounds, AI lines; the route point area. A point to
+- [ ] `nfs5 track`: `monaco5.crp`. Props, Terrain, Road, Lights, Sounds (a selected source's bank of
+  `track.viv` played with ▶, opened with ↗), Triggers (the start file's start and finish lines), Cameras, AI lines; the
+  route point area. A point to
   point track (`alps.crp`): the finish line stripes on the road per race direction, the "Race objects" choice in
   Scene.
   - Scene > Shown > "Wall edges" (off at first): a Terrain move of a vertex at a wall takes the yellow edge ends at it

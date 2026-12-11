@@ -11,6 +11,7 @@ import type {
 import { Nfs5TrackMapEntity } from '../../../../../nfs-three-lib/nfs5-track-map-entity';
 import { Nfs5TrackAreaComponent } from './nfs5-track-area/nfs5-track-area.component';
 import { Nfs5TrackSoundComponent } from './nfs5-track-sound/nfs5-track-sound.component';
+import { Nfs5TrackSceneElementComponent } from './nfs5-track-scene-element/nfs5-track-scene-element.component';
 
 // What the NFS5 adapter reads of `track_layout.json` besides the chunks and the route (`TrackLayout.extra`)
 export interface Nfs5LayoutExtra {
@@ -405,6 +406,11 @@ export const NFS5_TRACK_ADAPTER: TrackMapAdapter = {
     list: nfs5ChunkProps,
   },
   handlePanels: nfs5HandlePanels,
-  handleComponent: kind => (kind === 'sound' ? Nfs5TrackSoundComponent : null),
+  handleComponent: kind =>
+    kind === 'sound'
+      ? Nfs5TrackSoundComponent
+      : kind === 'trigger' || kind === 'camera'
+        ? Nfs5TrackSceneElementComponent
+        : null,
   overlays: nfs5Overlays,
 };
