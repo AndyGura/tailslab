@@ -1,4 +1,11 @@
-import { Entity3d, MapGraph, MapGraphNodeType, Point3 } from '@gg-web-engine/core';
+import {
+  createInlineTickController,
+  Entity3d,
+  MapGraph,
+  MapGraphNodeType,
+  Point3,
+  TickOrder,
+} from '@gg-web-engine/core';
 import { ThreeDisplayObjectComponent, ThreeGgWorld } from '@gg-web-engine/three';
 import {
   BackSide,
@@ -1032,7 +1039,8 @@ interface SectionChunk {
  * -1: as the game), the meshes loaded when an object first draws them and released when no loaded section's object
  * has them any more, shaded with the game's effects
  * (`NfsuMeshController`: NFSU's and NFSU2's baked vertex colours, NFSMW's lighting from the sun, normal and specular maps, alpha
- * test and blending, scrolling and animated textures). The camera is given each frame (`updateView`)
+ * test and blending, scrolling and animated textures). The camera is given each frame (`updateView`), the instances
+ * filled for it just before the world renders the frame
  */
 export class BlackBoxWorldMapEntity extends TrackMapEntity {
   readonly source: BlackBoxWorldSource;
@@ -1171,7 +1179,11 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       group.add(trigger);
       this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(group) }));
     }
-    this.tick$.pipe(takeUntil(this._onRemoved$)).subscribe(() => this.drawObjects());
+    // after the camera moved (input, controllers), before the frame is rendered: the objects culled and their levels of
+    // detail picked for the camera drawing them
+    createInlineTickController(world, TickOrder.RENDERING - 1)
+      .pipe(takeUntil(this._onRemoved$))
+      .subscribe(() => this.drawObjects());
     this.loadSky().catch(err => console.warn('Could not load the sky', err));
     this.track.lod$?.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
     this.raceDirection$.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));

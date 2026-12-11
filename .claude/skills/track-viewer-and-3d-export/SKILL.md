@@ -67,7 +67,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   (NFS HP2 PS2), `blackBoxZoneGraph` (the nearest node a place that is no chunk: the zone holding the camera, walking
   its chunks and `always`, else `outside`'s; `all`: every chunk), every
   loaded section's objects drawn instanced (an InstancedMesh per mesh part, mirrored objects apart for culling parts,
-  filled again when the camera moved with the objects whose bounding box is in the view: the slot of the game's
+  filled again when the camera moved, just before the frame renders (`TickOrder.RENDERING - 1`), with the objects
+  whose bounding box is in the view: the slot of the game's
   level of detail rule, `BlackBoxWorldRules` `NFSU_WORLD_RULES` / `NFSU2_WORLD_RULES` / `NFSMW_WORLD_RULES` /
   `NFS6_PS2_WORLD_RULES` (`nfsuObjectSlot` and `minPixelSizeSlot`, `nfsu2ObjectSlot`, `nfsmwObjectSlot`; `shown` and
   `slot` given the viewer's race direction: NFS HP2 PS2's objects of one direction), or the slot of `lod$`; -1 the

@@ -1,5 +1,12 @@
-import { Entity3d, MapGraph, MapGraphNodeType } from '@gg-web-engine/core';
-import { ThreeDisplayObjectComponent } from '@gg-web-engine/three';
+import {
+  createInlineTickController,
+  Entity3d,
+  Gg3dWorld,
+  MapGraph,
+  MapGraphNodeType,
+  TickOrder,
+} from '@gg-web-engine/core';
+import { ThreeDisplayObjectComponent, ThreeSceneComponent } from '@gg-web-engine/three';
 import { Color, Group, Matrix4, PerspectiveCamera, SRGBColorSpace, Vector3 } from 'three';
 import {
   BlackBoxSectionGraph,
@@ -38,7 +45,7 @@ import { TrackLayout } from './track-map-adapters';
 import { nearestRoadPoint, routeInsertAfter } from './track-map.block-ui.component';
 import { ChangeDetectorRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
+import { Subject, take } from 'rxjs';
 import { MainService } from '../../../../services/main.service';
 import { ChangesService } from '../../../../services/changes.service';
 import { runTimeFieldNames } from './blackbox-world-area/blackbox-world-area.component';
@@ -747,6 +754,32 @@ describe('BlackBoxWorldMapEntity meshes', () => {
     // 102 / 255 = 0.4 at full alpha: #666666 on the screen
     expect(color.getHexString(SRGBColorSpace)).toBe('666666');
     track.dispose();
+  });
+
+  it("should fill the objects' instances for the frame's camera before the frame is rendered", async () => {
+    const [a] = nodes();
+    const world = new Gg3dWorld({ visualScene: new ThreeSceneComponent() });
+    await world.init();
+    const track = new BlackBoxWorldMapEntity(
+      new MapGraph(a),
+      { source: {} as any, texturesPath: null },
+      NFSMW_WORLD_RULES,
+    );
+    const order: string[] = [];
+    spyOn(track as any, 'drawObjects').and.callFake(() => order.push('objects'));
+    world.addEntity(track);
+    const rendered = new Promise<void>(resolve =>
+      createInlineTickController(world, TickOrder.RENDERING)
+        .pipe(take(1))
+        .subscribe(() => {
+          order.push('render');
+          resolve();
+        }),
+    );
+    world.start();
+    await rendered;
+    expect(order).toEqual(['objects', 'render']);
+    world.dispose();
   });
 });
 
