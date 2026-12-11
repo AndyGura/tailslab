@@ -1903,6 +1903,10 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 data, block, used_material_texture, article_index_in_names=True, car=not is_track
             )
         )
+        if kwargs.get('built_meshes') is not None:
+            # the import (serializers/misc/nfs5_car_import.py) compares the meshes as this export makes them, in its
+            # axes (the morph targets and zones `_add_car_model_data` adds left aside)
+            kwargs['built_meshes'].extend(meshes)
         for _, _, part_info, sub_mesh, _, _ in meshes:
             # a track's lower levels of detail only with maps__save_all_lods (mesh names have "_LOD<level>_")
             if is_track and part_info['lod'] != 0 and not self.settings.maps__save_all_lods:

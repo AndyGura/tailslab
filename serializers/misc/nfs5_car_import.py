@@ -213,14 +213,11 @@ class Level:
         return self.meshes[(0, False)]
 
 
-def fresh_levels(serializer, data: dict, block, material_textures: Dict[str, Optional[str]]) -> Dict[tuple, Level]:
-    """The levels of the model as the export makes them now (`_build_article_meshes`, export axes), the textures of the
-    materials those of the export (`nfs5MaterialTextures`)"""
+def fresh_levels(meshes: list) -> Dict[tuple, Level]:
+    """The levels of the model as the export makes them now: `meshes`, those its `serialize` built
+    (`_build_article_meshes` items, export axes)"""
     levels: Dict[Tuple[int, int], Level] = {}
-    for i, _, info, sub_mesh, sources, uv_sources in serializer._build_article_meshes(
-        data, block, lambda m: material_textures.get(str(m)), article_index_in_names=True, car=True
-    ):
-        sub_mesh.change_axes(new_y='z', new_z='y')
+    for i, _, info, sub_mesh, sources, uv_sources in meshes:
         key = mesh_key(sub_mesh.name)
         level = levels.setdefault((i, info['lod']), Level(i, info['lod']))
         level.meshes[(info['animation_index'], info['damage'] == 8)][key[3]] = FreshMesh(
@@ -1719,6 +1716,7 @@ def import_nfs5_model(serializer, file_paths: List[str], id: str, block) -> Tupl
         )
     settings = serializer.settings
     saved = dict(settings)
+    meshes = []
     with tempfile.TemporaryDirectory() as fresh_folder:
         try:
             # the export as the GUI makes it: the converter's preset and the serializer's patch, OBJ + MTL only
@@ -1729,12 +1727,12 @@ def import_nfs5_model(serializer, file_paths: List[str], id: str, block) -> Tupl
                     **OBJ_EXPORT_SETTINGS,
                 }
             )
-            serializer.serialize(data, fresh_folder, id, block)
+            serializer.serialize(data, fresh_folder, id, block, built_meshes=meshes)
         finally:
             settings.clear()
             settings.update(saved)
         fresh_extra = read_extra(fresh_folder)
-        levels = fresh_levels(serializer, data, block, fresh_extra.get('nfs5MaterialTextures') or {})
+        levels = fresh_levels(meshes)
         importer = Nfs5CarImport(block, data, fresh_extra, levels)
         user_car, fresh_car = user_extra.get('nfs5Car') or {}, fresh_extra.get('nfs5Car') or {}
         if user_car:
