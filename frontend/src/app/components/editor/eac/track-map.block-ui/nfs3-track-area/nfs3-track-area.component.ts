@@ -14,11 +14,14 @@ import { ChangesService } from '../../../../../services/changes.service';
 import { MainService } from '../../../../../services/main.service';
 import { joinId, pathToId } from '../../../../../utils/join-id';
 import { BlockData, BlockSchema, Resource } from '../../../types';
+import { LinkedFile } from '../../../../../services/api/api-types';
 import { dataPathResource } from '../../../common/spatial-edit/spatial-edit.types';
 import { CompactFieldsComponent } from '../../../common/compact-fields/compact-fields.component';
 import { NFS3_SLICES_PER_BLOCK } from '../nfs3-track';
 
 const MPS_TO_KMH = 3.6;
+// the linked files the area reads (library/linked_files.py keys of `FrdMapSerializer`)
+const LINKED_KEYS = ['nfs3_track_col', 'nfs3_track_speeds', 'nfs3_track_sounds'];
 // lanes of a slice, 0..6 left of the centre (6 the nearest), 7..13 right of it (7 the nearest)
 const LANES = Array.from({ length: 14 }, (_, i) => i);
 
@@ -95,12 +98,16 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
   // the slice
   @Input() splineIndex = 0;
   @Input() disabled?: boolean;
+  // the track's linked files as picked in the GUI: the COL, SPEEDSF.BIN and sound bank read
+  @Input() linkedFiles?: LinkedFile[];
 
   readonly lanes = LANES;
   readonly descriptions = SLICE_DESCRIPTIONS;
   readonly lightTooltip = LIGHT_TOOLTIP;
   readonly soundTooltip = SOUND_TOOLTIP;
-  // the linked files (ids), what is read of them
+  // the linked files (ids), what is read of them; `linkedPaths`: their paths as resolved last
+  private linkedPaths = '';
+  private linkedToken = 0;
   private colId: string | null = null;
   private speedsId: string | null = null;
   private bankId: string | null = null;
@@ -129,28 +136,44 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
   }
 
   async ngOnChanges(changes: SimpleChanges) {
-    if (changes['resourceId']) {
-      this.colId = this.speedsId = this.colSlicesPath = null;
-      this.speeds = null;
-      if (this.resourceId) {
-        try {
-          const files = await this.main.api.linkedFiles(this.resourceId);
-          const id = (key: string) => {
-            const path = files.find(f => f.key === key)?.path;
-            return path ? pathToId(path) : null;
-          };
-          this.colId = id('nfs3_track_col');
-          this.speedsId = id('nfs3_track_speeds');
-          const bank = files.find(f => f.key === 'nfs3_track_sounds')?.path ?? null;
-          this.bankId = bank ? pathToId(bank) : null;
-          this.bankName = bank ? bank.split(/[\\/]/).pop()! : null;
-          this.bankSounds = null;
-        } catch (err) {
-          console.warn('Could not get the linked files', err);
-        }
-      }
+    if (changes['resourceId'] || (changes['linkedFiles'] && this.pickedPaths() !== this.linkedPaths)) {
+      await this.findLinkedFiles();
     }
     this.load();
+  }
+
+  // the paths of the files read as the input gives them, '' when it gives none
+  private pickedPaths(files = this.linkedFiles): string {
+    return files?.length ? LINKED_KEYS.map(key => files.find(x => x.key === key)?.path ?? '').join('|') : '';
+  }
+
+  // The COL, SPEEDSF.BIN and sound bank the track reads: as picked (the input), else as the backend reads them
+  private async findLinkedFiles() {
+    const token = ++this.linkedToken;
+    this.colId = this.speedsId = this.colSlicesPath = this.bankId = this.bankName = null;
+    this.speeds = this.bankSounds = null;
+    const resourceId = this.resourceId;
+    if (!resourceId) {
+      return;
+    }
+    try {
+      const files = this.linkedFiles?.length ? this.linkedFiles : await this.main.api.linkedFiles(resourceId);
+      if (token !== this.linkedToken) {
+        return;
+      }
+      this.linkedPaths = this.pickedPaths(files);
+      const path = (key: string) => files.find(f => f.key === key)?.path || null;
+      const id = (key: string) => {
+        const found = path(key);
+        return found ? pathToId(found) : null;
+      };
+      this.colId = id('nfs3_track_col');
+      this.speedsId = id('nfs3_track_speeds');
+      this.bankId = id('nfs3_track_sounds');
+      this.bankName = path('nfs3_track_sounds')?.split(/[\\/]/).pop() ?? null;
+    } catch (err) {
+      console.warn('Could not get the linked files', err);
+    }
   }
 
   get lightTypes(): Nfs3LightType[] {

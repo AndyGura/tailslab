@@ -6,6 +6,12 @@ import {
   nfs3HandlePanels,
   Nfs3RoutePoint,
 } from './nfs3-track';
+import { ChangeDetectorRef, reflectComponentType, SimpleChange } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { Subject } from 'rxjs';
+import { MainService } from '../../../../services/main.service';
+import { ChangesService } from '../../../../services/changes.service';
+import { Nfs3TrackAreaComponent } from './nfs3-track-area/nfs3-track-area.component';
 
 // 10 slices along +z, 6 m apart, the right vector +x; borders 5 / 7 m, 1 lane each way 3 m wide
 function route(): Nfs3RoutePoint[] {
@@ -107,5 +113,88 @@ describe('NFS3 track', () => {
     expect(shapes.slice.map(p => p.x)).toEqual([-5, 0, 7]);
     // the light at z 47 of block 1: its slice 8 (z 48) of the viewer's own route
     expect(NFS3_TRACK_ADAPTER.handleArea!(frd(), 'light', '1/0', layout)).toBe(8);
+  });
+});
+
+describe('Nfs3TrackAreaComponent linked files', () => {
+  let component: Nfs3TrackAreaComponent;
+  let retrieved: string[];
+  // the files the backend reads for the track (automatic): COL A, SPEEDSF.BIN
+  const automatic = [
+    { key: 'nfs3_track_col', path: '/g/A.COL' },
+    { key: 'nfs3_track_speeds', path: '/g/SPEEDSF.BIN' },
+    { key: 'nfs3_track_sounds', path: null },
+  ];
+
+  beforeEach(() => {
+    retrieved = [];
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: MainService,
+          useValue: {
+            api: {
+              linkedFiles: async () => automatic,
+              // a COL of one collision_data extrablock whose records name their file
+              retrieveValue: async (id: string) => {
+                retrieved.push(id);
+                if (id.endsWith('num_extrablocks')) {
+                  return 1;
+                }
+                if (id.endsWith('type')) {
+                  return 'collision_data';
+                }
+                if (id.endsWith('num_data_records')) {
+                  return 10;
+                }
+                if (id.endsWith('speeds')) {
+                  return [10, 20, 30];
+                }
+                if (id.endsWith('lanes')) {
+                  return [];
+                }
+                return { file: id.split('__')[0] };
+              },
+            },
+          },
+        },
+        { provide: ChangesService, useValue: { change$: new Subject<string>() } },
+        { provide: ChangeDetectorRef, useValue: { markForCheck: () => {} } },
+      ],
+    });
+    component = TestBed.runInInjectionContext(() => new Nfs3TrackAreaComponent());
+  });
+
+  async function settle() {
+    for (let i = 0; i < 20; i++) {
+      await new Promise(resolve => setTimeout(resolve));
+    }
+  }
+
+  it('reads the slice of the COL picked in Linked files, none with None', async () => {
+    expect(reflectComponentType(Nfs3TrackAreaComponent)!.inputs.map(x => x.templateName)).toContain('linkedFiles');
+    component.resourceId = 'TR00.FRD';
+    component.splineIndex = 3;
+    await component.ngOnChanges({ resourceId: new SimpleChange(undefined, 'TR00.FRD', true) });
+    await settle();
+    expect(component.slice?.record['file']).toContain('A.COL');
+    expect(component.aiSpeed).toBe(20);
+    // B.COL picked, no SPEEDSF.BIN (None)
+    const picked = [
+      { key: 'nfs3_track_col', path: '/g/B.COL' },
+      { key: 'nfs3_track_speeds', path: null },
+      { key: 'nfs3_track_sounds', path: null },
+    ];
+    (component as any).linkedFiles = picked;
+    await component.ngOnChanges({ linkedFiles: new SimpleChange(undefined, picked, false) });
+    await settle();
+    expect(component.slice?.record['file']).toContain('B.COL');
+    expect(component.aiSpeed).toBeNull();
+    // the panel giving the same files again reads nothing again
+    retrieved = [];
+    (component as any).linkedFiles = [...picked];
+    await component.ngOnChanges({ linkedFiles: new SimpleChange(picked, [...picked], false) });
+    await settle();
+    expect(retrieved.filter(id => id.endsWith('num_extrablocks'))).toEqual([]);
   });
 });

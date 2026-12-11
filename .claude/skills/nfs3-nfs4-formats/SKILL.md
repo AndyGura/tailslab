@@ -301,7 +301,7 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   blocks' `lightsrc` / `soundsrc`, icons). The kinds of another file name it with `spatial_edit_resource`; an edit of the
   COL or SPEEDSF.BIN opens it in a tab of its own, saved from there (saving the FRD writes the FRD only). The area is a slice: `Nfs3TrackAreaComponent` (`nfs3-track-area/`) edits the COL
   slice (position, borders, walls, lanes, lane widths, open lanes, vectors) and the AI lane / speed of SPEEDSF.BIN
-  through `retrieve_value`, the block's light sources (a select of the 16 types with their colour, size and blinking:
+  through `retrieve_value` (the COL, SPEEDSF.BIN and sound bank picked in Linked files, its `linkedFiles` input), the block's light sources (a select of the 16 types with their colour, size and blinking:
   `FrdMap` schema `light_types` from `NFS3_TRACK_LIGHT_TYPES`) and sound sources (a select of the sounds of the bank,
   `NFS3_TRACK_SOUNDS`, exported with `serializeResourceSilent` to `<slot hex>.wav` + `.meta.json` for the lengths, a
   play button; the mode), the FRD slice record and block fields; the viewport draws the block between the borders,
