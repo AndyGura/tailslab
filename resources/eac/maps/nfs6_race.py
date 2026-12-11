@@ -983,8 +983,9 @@ def drvpath_values(
 # ---------------------------------------------------------------------------------------------------------------------
 
 _SHOWN_LOCK = threading.RLock()
-# level folder -> the compartments shown, made from the level's chain the first time
-_SHOWN: Dict[str, List[int]] = {}
+# (level folder, track folder, its compartments, drvpath.ini) -> the compartments shown, made from the chain the first
+# time
+_SHOWN: Dict[tuple, List[int]] = {}
 
 
 def _file_data(path: Optional[str]) -> Tuple[Optional[str], Optional[dict]]:
@@ -1050,13 +1051,19 @@ class Nfs6Race:
         return location_floors(self.folder) if self.folder else None
 
     def shown_compartments(self) -> List[int]:
-        """The compartments the viewer shows (`shown_compartments`), made from the level's chain once"""
+        """The compartments the viewer shows (`shown_compartments`), made from the chain once per level, track folder
+        (its compartment files) and drvpath.ini picked: the route's edits of the chain keep the viewer's chunks"""
         if not self.folder:
             return []
-        key = os.path.normpath(os.path.dirname(self.path) if self.path else self.folder)
+        numbers = list(location_compartments(self.folder))
+        key = (
+            os.path.normpath(os.path.dirname(self.path)) if self.path else None,
+            os.path.normpath(self.folder),
+            tuple(numbers),
+            os.path.normpath(self.drvpath_path) if self.drvpath_path else None,
+        )
         with _SHOWN_LOCK:
             if key not in _SHOWN:
-                numbers = list(location_compartments(self.folder))
                 _SHOWN[key] = shown_compartments(self.floors(), numbers, _chain_of(self.drvpath()[1]))
             return _SHOWN[key]
 

@@ -260,6 +260,35 @@ class TestNfs6RouteEdits(unittest.TestCase):
         self.assertEqual(self._race().shown_compartments(), [1, 2])
         self.assertEqual(self._race().chunks_of([[10, 10], [300, 10]]), [0, 1])
 
+    def test_shown_compartments_should_follow_the_picked_track_folder_and_chain(self):
+        from resources.eac.maps.nfs6 import NFS6_LEVEL_DRVPATH, NFS6_ROUTE_TRACK_FOLDER
+
+        location = os.path.dirname(self.level)
+        # comp03: a variant of comp01 (the same floor), shown where a chain holds it
+        with open(os.path.join(location, 'comp03.viv'), 'wb') as f:
+            f.write(_bigf([('mesh.sim', _mesh_sim(_floor(-50, 200, -50, 450)))]))
+        other_drvpath = os.path.join(location, 'level01', 'drvpath.ini')
+        os.makedirs(os.path.dirname(other_drvpath))
+        with open(other_drvpath, 'w', newline='') as f:
+            f.write(DRVPATH.replace('compartmentId=1', 'compartmentId=3'))
+        # another location, of the compartments 4 and 5
+        other = os.path.join(self.tmp.name, 'tracks', 'Other')
+        os.makedirs(other)
+        for number, floor in ((4, _floor(-50, 200, -50, 450)), (5, _floor(200, 450, -50, 450))):
+            with open(os.path.join(other, f'comp0{number}.viv'), 'wb') as f:
+                f.write(_bigf([('mesh.sim', _mesh_sim(floor))]))
+        self.assertEqual(self._race().shown_compartments(), [1, 2])
+        try:
+            NFS6_LEVEL_DRVPATH.pick(self.id, other_drvpath)
+            self.assertEqual(self._race().shown_compartments(), [2, 3])
+            NFS6_ROUTE_TRACK_FOLDER.pick(self.id, other)
+            self.assertEqual(self._race().shown_compartments(), [4, 5])
+        finally:
+            NFS6_LEVEL_DRVPATH.pick(self.id, None)
+            NFS6_ROUTE_TRACK_FOLDER.pick(self.id, None)
+            clear_file_cache(other_drvpath)
+        self.assertEqual(self._race().shown_compartments(), [1, 2])
+
     def test_unchanged_route_should_keep_the_level(self):
         route = self._race().route()
         values = self._race().route_values(route.xy, route.closed)

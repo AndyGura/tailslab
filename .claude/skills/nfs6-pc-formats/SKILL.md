@@ -105,7 +105,8 @@ vertex colours), `eac-images-and-audio`.
   with or without barriers, start areas): the files' chains pick one each.
 - The editor (`Nfs6AiPaths` a `RouteSpatialEditable`; the level's other files by the resource id, which
   `spatial_edit_resource` records): the track viewer shows every compartment of the location, one chunk each
-  (`shown_compartments`: the level's own, then those overlapping them by less than 80 %, number order), the
+  (`shown_compartments`: the level's own, then those overlapping them by less than 80 %, number order; made once per
+  level, track folder and drvpath.ini picked in Linked files, so the route's edits of the chain keep the chunks), the
   `route_point` edits of NFSU's editor. `Nfs6Race.route_values`: the route written as type 1 paths first in the file,
   split at the other paths' ends at its points (those ends move with their points; a point to point race's from its
   finish on not: the walk back from the finish takes the last path whole) and at a loop's first point;
