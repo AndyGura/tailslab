@@ -319,9 +319,12 @@ type Light = { index: number; name: string; position: Vector3 };
 type LightObjects = { light: Light; sprite: Sprite; beam: Mesh | null };
 
 // the lights drawn with a level of detail's body: its meshes give the nearest depth
-type LodLights = { group: Group; bodies: Mesh[]; objects: LightObjects[] };
+type LodLights = { group: Group; bodies: Mesh[]; objects: LightObjects[]; shown: Mesh };
 
 const noRaycast = () => {};
+
+// the material of the meshes showing the lit lights' sprites, shared: they draw nothing (no vertices)
+let shownMaterial: MeshBasicMaterial | null = null;
 
 /**
  * A car's lights in a three.js scene, as nfs3.exe (`version` 3) or nfs4.exe (4) draws them: per level of detail (its
@@ -469,8 +472,10 @@ export class FceCarLights {
     this.beamTexture = null;
     if (lights.length > 0) {
       for (const meshes of bodies.filter(b => b.length > 0)) {
-        const lod: LodLights = { group: new Group(), bodies: meshes, objects: [] };
+        const lod: LodLights = { group: new Group(), bodies: meshes, objects: [], shown: this.createShown() };
         lod.group.name = 'fce_lights';
+        lod.group.add(lod.shown);
+        lod.shown.onBeforeRender = () => this.updateShown(lod);
         for (const light of lights) {
           lod.objects.push({ light, sprite: this.createSprite(lod, light), beam: this.createBeam(light) });
         }
@@ -541,7 +546,44 @@ export class FceCarLights {
     sprite.frustumCulled = false;
     sprite.raycast = noRaycast;
     sprite.onBeforeRender = (renderer, scene, camera) => this.updateSprite(lod, sprite, light, renderer, camera);
+    // shown while lit (updateShown)
+    sprite.visible = false;
     return sprite;
+  }
+
+  /**
+   * A mesh drawing nothing, drawn with a level's lights, before them: shows the sprites of the lights lit
+   * (updateShown). An unlit light's sprite is hidden, not drawn transparent: each sprite drawn is a draw call
+   */
+  private createShown(): Mesh {
+    shownMaterial ??= new MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false });
+    const shown = new Mesh(new BufferGeometry(), shownMaterial);
+    shown.name = 'fce_lights_shown';
+    shown.frustumCulled = false;
+    shown.raycast = noRaycast;
+    return shown;
+  }
+
+  /**
+   * Shows the sprites of a level's lights drawing a glow facing either way at this tick (fce3LightGlow,
+   * fce4LightGlow), hides the others: from the next frame on (what a frame draws is listed before its draws)
+   */
+  private updateShown(lod: LodLights) {
+    const state = this.state;
+    const tick = FceCarLights.tick();
+    const dim = fceLightDim(this.ambientColor);
+    for (const { light, sprite } of lod.objects) {
+      sprite.visible =
+        !this.disposed &&
+        !this.broken.has(light.index) &&
+        [1, -1].some(dot => {
+          const glow =
+            this.version === 3
+              ? fce3LightGlow(light.name, dot, state, tick, dim)
+              : fce4LightGlow(light.name, dot, state, tick, dim, light.position.y < 0);
+          return !!glow && glow.alpha > 0 && glow.size > 0;
+        });
+    }
   }
 
   private createBeam(light: Light): Mesh | null {
@@ -736,6 +778,7 @@ export class FceCarLights {
     this.disposed = true;
     for (const lod of this.lods) {
       lod.group.removeFromParent();
+      lod.shown.geometry.dispose();
       for (const { beam } of lod.objects) {
         beam?.geometry.dispose();
       }

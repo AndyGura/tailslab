@@ -166,7 +166,11 @@ describe('FceCarLights', () => {
     ]) {
       const group = meshes[name].children.find(c => c.name === 'fce_lights')!;
       expect(group.children.filter(c => c instanceof Sprite).map(c => c.name)).toEqual(DUMMIES.map(d => d.name));
-      expect(group.children.filter(c => c instanceof Mesh).map(c => c.name)).toEqual(['HFLO_beam', 'HFRE_beam']);
+      expect(group.children.filter(c => c instanceof Mesh).map(c => c.name)).toEqual([
+        'fce_lights_shown',
+        'HFLO_beam',
+        'HFRE_beam',
+      ]);
     }
     // part 12 has materials of its own (the chrome copies too) and is drawn with the headlights on
     const popUpMaterials = () =>
@@ -273,6 +277,33 @@ describe('FceCarLights', () => {
     lights.setBroken(2, true);
     draw(root, camera, 2);
     expect(reverse.material.opacity).toBe(0);
+    controller.dispose();
+  });
+
+  it('shows only the glows of lit lights: an unlit glow is no draw', () => {
+    const { car: root, meshes } = car();
+    const controller = new FceCarMeshController(root, 3, DUMMIES, [], () => null);
+    const lights = controller.lights!;
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.up.set(0, 0, 1);
+    camera.position.set(0, -10, 0.27);
+    camera.lookAt(0, 0, 0.27);
+    const group = meshes['hp_0_high_body__car00'].children.find(c => c.name === 'fce_lights')!;
+    const shown = () =>
+      group.children
+        .filter(c => c instanceof Sprite && c.visible)
+        .map(c => c.name)
+        .sort();
+    draw(root, camera, 1);
+    expect(shown()).toEqual([]);
+    // the headlights on: head and tail lights shown whichever way they face, the sirens off
+    lights.headlights = 1;
+    draw(root, camera, 2);
+    expect(shown()).toEqual(['HFLO', 'HFRE', 'TRLN', 'TRRN']);
+    lights.headlights = 0;
+    lights.braking = true;
+    draw(root, camera, 3);
+    expect(shown()).toEqual(['TRLN', 'TRRN']);
     controller.dispose();
   });
 
