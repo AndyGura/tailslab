@@ -95,4 +95,17 @@ describe('NFS3 track', () => {
     expect(NFS3_TRACK_ADAPTER.loadLayout).toBeDefined();
     expect(NFS3_TRACK_ADAPTER.pointsPerChunk).toBe(8);
   });
+
+  it("finds the area in the viewer's own slices, not in those of a track another viewer loaded last", async () => {
+    // tab B's track loaded after tab A's: its slices 1 km away along +x, its slice 8 farther on
+    const other = route().map((p, i) => ({ ...p, position: { x: 1000, y: 0, z: i === 8 ? 200 : i * 6 } }));
+    spyOn(window, 'fetch').and.resolveTo(new Response(JSON.stringify({ chunks: [], points: other, closed: true })));
+    await NFS3_TRACK_ADAPTER.loadLayout!(['b/track_route.json']);
+    const own = route();
+    const layout = { chunkPositions: [], splinePoints: own, isClosed: true };
+    const shapes = NFS3_TRACK_ADAPTER.areaShapes!(frd(), 3, own, layout)!;
+    expect(shapes.slice.map(p => p.x)).toEqual([-5, 0, 7]);
+    // the light at z 47 of block 1: its slice 8 (z 48) of the viewer's own route
+    expect(NFS3_TRACK_ADAPTER.handleArea!(frd(), 'light', '1/0', layout)).toBe(8);
+  });
 });

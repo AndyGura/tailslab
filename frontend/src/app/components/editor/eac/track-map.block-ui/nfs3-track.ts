@@ -21,10 +21,6 @@ export interface Nfs3RoutePoint {
   right_lane_width?: number;
 }
 
-// The slices of the track the viewer loaded last (`nfs3LoadLayout`): the area's shapes and the handles' slices are
-// found in them
-let routePoints: Nfs3RoutePoint[] = [];
-
 // The layout of `track_route.json`: chunks at the block positions, the slices as the road spline, the shortcuts as the
 // other roads
 export async function nfs3LoadLayout(serializedPaths: string[]): Promise<TrackLayout> {
@@ -33,7 +29,6 @@ export async function nfs3LoadLayout(serializedPaths: string[]): Promise<TrackLa
   const route = path
     ? await (await fetch(path, { cache: 'no-store' })).json()
     : { chunks: [], points: [], closed: true };
-  routePoints = route.points;
   return {
     chunkPositions: route.chunks,
     splinePoints: route.points,
@@ -257,8 +252,10 @@ export const NFS3_TRACK_ADAPTER: TrackMapAdapter = {
   pointsPerChunk: NFS3_SLICES_PER_BLOCK,
   areaComponent: Nfs3TrackAreaComponent,
   commonFields: ['unk', 'num_blocks', 'texture_blocks'],
-  areaShapes: (_, n) => nfs3AreaShapes(routePoints, n),
-  handleArea: (data, kind, id) => nfs3HandleArea(routePoints, data, kind, id),
+  // the viewer's own slices (the layout's spline points are `track_route.json`'s)
+  areaShapes: (_, n, splinePoints) => nfs3AreaShapes(splinePoints as Nfs3RoutePoint[], n),
+  handleArea: (data, kind, id, layout) =>
+    nfs3HandleArea((layout?.splinePoints ?? []) as Nfs3RoutePoint[], data, kind, id),
   areaHandles: {
     kind: 'prop',
     title: n => `Props of block ${Math.floor(n / NFS3_SLICES_PER_BLOCK)}`,
