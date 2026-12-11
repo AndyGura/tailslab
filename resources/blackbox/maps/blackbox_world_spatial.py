@@ -19,6 +19,7 @@ from library.spatial_edit import (
     route_spatial_edit_kind,
     stored_value,
 )
+from resources.blackbox.maps.nfsu_race import inside_polygon
 
 
 # the stream file's chunks of a section that move with it (`_move_section_data`): NFSU2's ground topology (its header
@@ -156,17 +157,6 @@ def _box_of(points: List[List[float]]) -> Tuple[List[float], List[float]]:
 
 def _corners(low, high) -> List[List[float]]:
     return [[(low, high)[i >> k & 1][k] for k in range(3)] for i in range(8)]
-
-
-def _inside(x: float, y: float, polygon) -> bool:
-    inside = False
-    j = len(polygon) - 1
-    for i in range(len(polygon)):
-        (xi, yi), (xj, yj) = polygon[i], polygon[j]
-        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
-            inside = not inside
-        j = i
-    return inside
 
 
 def _point(p: dict) -> List[float]:
@@ -347,7 +337,7 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
         positions = [world.chunk_position(k) for k in range(len(world.chunks))]
         chunks = []
         for point in points:
-            chunk = next((k for k, polygon in drivable if _inside(point[0], point[1], polygon)), None)
+            chunk = next((k for k, polygon in drivable if inside_polygon(point[0], point[1], polygon)), None)
             if chunk is None:
                 chunk = min(
                     range(len(positions)),

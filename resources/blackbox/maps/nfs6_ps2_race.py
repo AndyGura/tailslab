@@ -36,6 +36,7 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from library.spatial_edit import float32
 from resources.blackbox.maps.nfsu_race import (
     BACKWARD_FINISH_LINE,
     BACKWARD_START_LINE,
@@ -54,12 +55,12 @@ from resources.blackbox.maps.nfsu_race import (
     RaceLineRules,
     RouteLines,
     RouteSpline,
-    float32,
     nfsu_route,
     race_ground,
     route_off_ground,
     sub_chunk,
     top_chunk,
+    track_infos,
     with_values,
     write_file,
 )
@@ -69,7 +70,6 @@ SIGNPOSTS_CHUNK = 0x00034122
 SCENERY_CHUNK = 0x80034100
 SCENERY_INSTANCES_CHUNK = 0x00034103
 THIS_TRACK_INFO_CHUNK = 0x00034200
-TRACK_INFOS_CHUNK = 0x00034201
 
 SPLIT_TIME_BOUNDARY_3 = 0xE5FAE1D1
 ROUTE_MARKER_NAMES = frozenset(
@@ -765,19 +765,6 @@ def nfs6_ps2_globalb_path(bundle_path: str) -> Optional[str]:
         if found:
             return found
     return None
-
-
-def track_infos(globalb_path: Optional[str]) -> List[dict]:
-    """The track settings of GLOBALB (0x34201: record track - 1)"""
-    from library import require_file
-
-    if not globalb_path:
-        return []
-    _, _, data = require_file(globalb_path)
-    while isinstance(data, dict) and 'chunks' not in data and 'data' in data:
-        data = data['data']
-    top = top_chunk(data, TRACK_INFOS_CHUNK) if isinstance(data, dict) and 'chunks' in data else None
-    return list(data['chunks'][top]['data'].get('tracks', [])) if top is not None else []
 
 
 def _is_track(info: dict) -> bool:

@@ -18,9 +18,10 @@ them: a route away from them has no AI roads there), its barriers and start bann
 file), lights, emitters and sound triggers. A race is one bundle: nothing of the other races' bundles is read."""
 
 import math
-import struct
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
+
+from library.spatial_edit import float32
 
 TRACK_PATHS_CHUNK = 0x80034147
 TRACK_PATH_RECORDS_CHUNK = 0x00034148
@@ -76,10 +77,6 @@ SECTION_SAMPLE_SPACING = 16.0
 DISTANCE_TOLERANCE = 0.01
 # a route keeps at most this many points (the game's spline buffer is made for them, (n + 3) x 16 bytes)
 MAX_ROUTE_POINTS = 1024
-
-
-def float32(value: float) -> float:
-    return struct.unpack('<f', struct.pack('<f', value))[0]
 
 
 def top_chunk(read_data: dict, chunk_id: int) -> Optional[int]:
@@ -376,7 +373,8 @@ def route_markers(spline: RouteSpline, lines: RouteLines, heights=None) -> List[
 # the sections
 
 
-def _inside(x: float, y: float, polygon: List[Tuple[float, float]]) -> bool:
+def inside_polygon(x: float, y: float, polygon: List[Tuple[float, float]]) -> bool:
+    """Whether (x, y) is inside the polygon [(x, y)...] (even-odd rule)"""
     inside = False
     j = len(polygon) - 1
     for i in range(len(polygon)):
@@ -405,7 +403,7 @@ def route_sections(read_data: dict, spline: RouteSpline) -> List[int]:
     while distance <= spline.spline_length:
         x, y, _ = spline.at(distance)
         for number, polygon in boundaries:
-            if number not in found and len(polygon) > 2 and _inside(x, y, polygon):
+            if number not in found and len(polygon) > 2 and inside_polygon(x, y, polygon):
                 found.append(number)
                 break
         distance += SECTION_SAMPLE_SPACING
@@ -604,7 +602,7 @@ class RaceGround:
         res = []
         for k in self.cells.get((math.floor(x / self.CELL), math.floor(y / self.CELL)), []):
             corners = self.polygons[k]
-            if _inside(x, y, [(c[0], c[1]) for c in corners]):
+            if inside_polygon(x, y, [(c[0], c[1]) for c in corners]):
                 res.append(_plane_height(corners, x, y))
         return res
 
@@ -719,7 +717,8 @@ def race_number(read_data: dict) -> Optional[int]:
 
 
 def track_infos(globalb_path: Optional[str]) -> List[dict]:
-    """The races of GLOBALB's track infos (0x34201): number and name"""
+    """The records of GLOBALB's track infos (0x34201): NFSU's races (number and name), NFS HP2 PS2's track settings
+    (record track - 1)"""
     from library import require_file
 
     if not globalb_path:
