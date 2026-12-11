@@ -1215,15 +1215,23 @@ def _merge_meshes_by_texture(meshes: List[SubMesh], name_prefix: str) -> List[Su
     return list(merged.values())
 
 
-# Animation delay units per second of NFS2-NFS4 animated props: NFS4's are sim ticks, 64 per second (nfs4.exe
-# 0x4391b0 passes the sim tick to the keyframes 0x41ec50), NFS2 SE's too (nfs2sen.exe 0x42f700); assumed for NFS3
+# Animation delay units per second of NFS2-NFS4 animated props: sim ticks, 64 per second from the race start (nfs2sen.exe
+# Anim_Play 0x42f700 at g_sim_tick, nfs3.exe 0x40f4b0 at g_sim_tick 0x7d3684, nfs4.exe 0x41ec50 from 0x4391b0)
 ANIMATION_DELAY_UNITS_PER_SECOND = 64
+
+
+def animation_frame_duration(delay: int) -> float:
+    """Seconds per keyframe of an NFS2-NFS4 animated prop of `delay` sim ticks per keyframe: 6 when 0 or above 400, as
+    the games read it (nfs2sen.exe 0x42f700, nfs3.exe 0x40f4b0, nfs4.exe 0x41ec50)"""
+    return (delay if 0 < delay <= 400 else 6) / ANIMATION_DELAY_UNITS_PER_SECOND
 
 
 class TrackProp:
     """A prop placed on a NFS2-NFS4 track. Keyframes are (position, orientation) pairs in game coordinates (Y up), the
     orientation is a quaternion (x, y, z, w) or None. A static prop has one keyframe, an animated prop loops through
-    them with `delay` between keyframes. Model vertices are rotated by the orientation, then moved to the position"""
+    them with `delay` sim ticks between keyframes (`animation_frame_duration`), from the race start: the last keyframe
+    ends the last interval, then the first follows at once. Model vertices are rotated by the orientation, then moved
+    to the position"""
 
     def __init__(self, model_id: str, keyframes: List[Tuple[tuple, Optional[tuple]]], delay=None, chunk_index=None):
         self.model_id = model_id
@@ -1879,7 +1887,7 @@ class EacTrackSerializer(BaseFileSerializer):
             properties['animation'] = json.dumps(
                 {
                     'delay': prop.delay,
-                    'frame_duration': max(prop.delay, 1) / ANIMATION_DELAY_UNITS_PER_SECOND,
+                    'frame_duration': animation_frame_duration(prop.delay),
                     'frames': [
                         {
                             'position': _to_export_axes([p[k] - pivot[k] for k in range(3)]),
@@ -3662,7 +3670,7 @@ def _nfs4_prop_dummy(name: str, model_id: str, prop: TrackProp, pivot: tuple) ->
         properties['animation'] = json.dumps(
             {
                 'delay': prop.delay,
-                'frame_duration': max(prop.delay, 1) / ANIMATION_DELAY_UNITS_PER_SECOND,
+                'frame_duration': animation_frame_duration(prop.delay),
                 'frames': [
                     {
                         'position': _to_export_axes([p[k] - pivot[k] for k in range(3)]),

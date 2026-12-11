@@ -420,6 +420,9 @@ export type NfsuMeshOptions = {
   // the texture of "textures/<name>.png" (NFSMW's normal and specular maps), shared by the meshes of a world: by
   // default each controller loads its own
   texture?: (name: string) => Texture;
+  // the world clock in seconds the scrolling and animated textures move by (a world's race time,
+  // `TrackController.raceTime`); by default the seconds since the controller was made
+  clock?: () => number;
 };
 
 /**
@@ -524,7 +527,7 @@ export class NfsuMeshController {
     mesh.onBeforeRender = (renderer, scene, camera, ...rest) => {
       previous.call(mesh, renderer, scene, camera, ...rest);
       this.updateScene(scene);
-      const time = (performance.now() - this.start) / 1000;
+      const time = this.options.clock ? this.options.clock() : (performance.now() - this.start) / 1000;
       if (shading.scroll) {
         uvOffset.value.set(...nfsuScrollOffset(shading.scroll, time));
       }

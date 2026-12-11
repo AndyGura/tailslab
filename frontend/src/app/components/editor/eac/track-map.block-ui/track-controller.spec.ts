@@ -1,0 +1,139 @@
+import { MapGraph } from '@gg-web-engine/core';
+import { PerspectiveCamera } from 'three';
+import { BehaviorSubject } from 'rxjs';
+import { TrackController } from '../../../../../nfs-three-lib/track-controller';
+import { TrackMapEntity, TrackMapEntityOptions } from '../../../../../nfs-three-lib/track-map-entity';
+import { TnfsTrackMapEntity } from '../../../../../nfs-three-lib/tnfs-track-map-entity';
+import { EacTrackMapEntity } from '../../../../../nfs-three-lib/eac-track-map-entity';
+import { Nfs2TrackMapEntity } from '../../../../../nfs-three-lib/nfs2-track-map-entity';
+import { Nfs3TrackMapEntity } from '../../../../../nfs-three-lib/nfs3-track-map-entity';
+import { Nfs4TrackMapEntity } from '../../../../../nfs-three-lib/nfs4-track-map-entity';
+import { Nfs5TrackMapEntity } from '../../../../../nfs-three-lib/nfs5-track-map-entity';
+import {
+  BlackBoxWorldMapEntity,
+  NFS6_PS2_WORLD_RULES,
+  NFSMW_WORLD_RULES,
+  NFSU2_WORLD_RULES,
+  NFSU_WORLD_RULES,
+} from '../../../../../nfs-three-lib/blackbox-world-map-entity';
+import {
+  TrackPropKeyframe,
+  TrackPropsAssets,
+  TrackPropsController,
+  trackPropPose,
+} from '../../../../../nfs-three-lib/track-props-controller';
+
+const node = () => ({ path: 'terrain_chunk_0', position: { x: 0, y: 0, z: 0 }, loadOptions: {} }) as any;
+// NFS3 reads its texture animations from the export unless given: none here
+const options = (): TrackMapEntityOptions => ({ source: {} as any, texturesPath: null, textureAnimations: undefined });
+
+// every game's track entity of an empty track
+const ENTITIES: [string, () => TrackMapEntity][] = [
+  ['generic', () => new TrackMapEntity(new MapGraph(node()), options())],
+  ['TNFS', () => new TnfsTrackMapEntity(new MapGraph(node()), options())],
+  ['NFS2', () => new Nfs2TrackMapEntity(new MapGraph(node()), options())],
+  [
+    'NFS3',
+    () => new Nfs3TrackMapEntity(new MapGraph(node()), { ...options(), textureAnimations: Promise.resolve({}) }),
+  ],
+  ['NFS4', () => new Nfs4TrackMapEntity(new MapGraph(node()), options())],
+  ['NFS5', () => new Nfs5TrackMapEntity(new MapGraph(node()), options())],
+  ['NFS HP2 PC', () => new EacTrackMapEntity(new MapGraph(node()), options())],
+  ['NFSU world', () => new BlackBoxWorldMapEntity(new MapGraph(node()), options(), NFSU_WORLD_RULES)],
+  ['NFSU2 world', () => new BlackBoxWorldMapEntity(new MapGraph(node()), options(), NFSU2_WORLD_RULES)],
+  ['NFSMW world', () => new BlackBoxWorldMapEntity(new MapGraph(node()), options(), NFSMW_WORLD_RULES)],
+  ['NFS HP2 PS2', () => new BlackBoxWorldMapEntity(new MapGraph(node()), options(), NFS6_PS2_WORLD_RULES)],
+];
+
+describe('TrackController', () => {
+  for (const [game, create] of ENTITIES) {
+    it(`${game}: is driven as every track, the features it lacks as no-ops`, () => {
+      const track: TrackController = create();
+      expect(track.raceTime).toBe(0);
+      expect(track.timeScale).toBe(1);
+      track.raceTime = 12.5;
+      track.timeScale = 0;
+      expect([track.raceTime, track.timeScale]).toEqual([12.5, 0]);
+      track.raceDirection = 'backward';
+      expect(track.raceDirection).toBe('backward');
+      track.startStage = 2;
+      expect(track.startStage).toBe(2);
+      expect(() => {
+        track.sceneLighting = { direction: [0, 0, 1], color: [1, 1, 1] };
+        track.updateView(new PerspectiveCamera(), 600);
+      }).not.toThrow();
+      expect(track.sceneLighting?.direction).toEqual([0, 0, 1]);
+      expect(track.lights()).toEqual([]);
+      expect(track.sounds()).toEqual([]);
+      expect(() => track.dispose()).not.toThrow();
+    });
+  }
+
+  it("drives the race direction and start stage the host gives the entity's options", () => {
+    const raceDirection$ = new BehaviorSubject('forward');
+    const startStage$ = new BehaviorSubject(0);
+    const track = new Nfs4TrackMapEntity(new MapGraph(node()), { ...options(), raceDirection$, startStage$ });
+    track.raceDirection = 'backward';
+    track.startStage = 3;
+    expect([raceDirection$.value, startStage$.value]).toEqual(['backward', 3]);
+  });
+
+  it('lists the light and sound dummies of the loaded chunks', () => {
+    const chunk = node();
+    const track = new Nfs3TrackMapEntity(new MapGraph(chunk), { ...options(), textureAnimations: Promise.resolve({}) });
+    (track as any).dummies.set(chunk, [
+      { name: 'light_7', position: { x: 1, y: 2, z: 3 }, type: 'light', color: '#ffffff' },
+      { name: 'prop_0', position: { x: 0, y: 0, z: 0 }, type: 'model' },
+    ]);
+    expect(track.lights()).toEqual([{ position: { x: 1, y: 2, z: 3 }, ref: 'light_7' }]);
+    expect(track.sounds()).toEqual([]);
+  });
+});
+
+// keyframes turning about z by the given degrees
+const turns = (...degrees: number[]): TrackPropKeyframe[] =>
+  degrees.map(d => ({
+    position: { x: d, y: 0, z: 0 },
+    rotation: { x: 0, y: 0, z: Math.sin((d * Math.PI) / 360), w: Math.cos((d * Math.PI) / 360) },
+  }));
+const degreesOf = (pose: TrackPropKeyframe) => (2 * Math.atan2(pose.rotation.z, pose.rotation.w) * 180) / Math.PI;
+
+describe('trackPropPose', () => {
+  it('plays n - 1 intervals, the last keyframe ending the last one, then jumps to the first as the games', () => {
+    // a windmill turning 0..180 degrees in 3 intervals of 1 s (NFS2's TR08: 4 keyframes, the last a half turn on)
+    const frames = turns(0, 60, 120, 180);
+    expect(degreesOf(trackPropPose(frames, 1, 0.5))).toBeCloseTo(30);
+    expect(degreesOf(trackPropPose(frames, 1, 2.5))).toBeCloseTo(150);
+    // never between the last keyframe and the first (the old playing turned the blades back there)
+    expect(degreesOf(trackPropPose(frames, 1, 2.999))).toBeCloseTo(179.94, 1);
+    expect(degreesOf(trackPropPose(frames, 1, 3))).toBeCloseTo(0);
+    expect(trackPropPose(frames, 1, 3.5).position.x).toBeCloseTo(30);
+  });
+
+  it('blends the components of the positions and quaternions, as the games', () => {
+    const frames = turns(0, 90, 0);
+    const pose = trackPropPose(frames, 2, 1);
+    expect(pose.position.x).toBeCloseTo(45);
+    expect(degreesOf(pose)).toBeCloseTo(45);
+    expect(Math.hypot(pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w)).toBeCloseTo(1);
+  });
+
+  it('holds a prop of one keyframe', () => {
+    const [frame] = turns(30);
+    expect(trackPropPose([frame], 1, 5)).toBe(frame);
+  });
+});
+
+describe('TrackPropsController', () => {
+  class Probe extends TrackPropsController {
+    time(elapsed: number) {
+      return this.animationTime(elapsed);
+    }
+  }
+
+  it("animates at the track's race time, else at the prop's time since it was spawned", () => {
+    const assets = { loadModel: async () => null, loadTexture: async () => null } as unknown as TrackPropsAssets;
+    expect(new Probe(assets, '').time(1500)).toBe(1.5);
+    expect(new Probe({ ...assets, animationTime: () => 42 }, '').time(1500)).toBe(42);
+  });
+});

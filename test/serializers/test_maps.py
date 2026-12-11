@@ -112,6 +112,17 @@ class TestTrackPropRotation(unittest.TestCase):
                 self.assertAlmostEqual(a, b)
 
 
+class TestAnimationFrameDuration(unittest.TestCase):
+    def test_ticks_per_keyframe_as_the_games_read_them(self):
+        from serializers.maps import animation_frame_duration
+
+        # nfs2sen.exe 0x42f700, nfs3.exe 0x40f4b0, nfs4.exe 0x41ec50: 6 sim ticks when 0 or above 400, 64 per second
+        self.assertEqual(6 / 64, animation_frame_duration(0))
+        self.assertEqual(6 / 64, animation_frame_duration(401))
+        self.assertEqual(1 / 64, animation_frame_duration(1))
+        self.assertEqual(400 / 64, animation_frame_duration(400))
+
+
 class TestEacTrackSerializers(unittest.TestCase):
     def _serialize(self, path, out_dir, **settings):
         import shutil

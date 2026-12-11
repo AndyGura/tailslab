@@ -36,7 +36,14 @@ viewer adapter for a new format), the game skills for what each export writes.
   scene; the `scene.userData` keys of NFS4's sky top colour and track light, `SCENE_SKY_TOP_COLOR` and
   `SCENE_TRACK_LIGHT`), `texture-animation.ts` (`TextureAnimationFrames`: the frames of a Black Box animated texture,
   NFSU and NFS HP2 PS2, by the time: the NFSU and PS2 controllers and the track viewer's world use it) and
-  `setupNfs1Texture`; the tracks: `TrackMapEntity` (`track-map-entity.ts`: a track streamed in chunks along
+  `setupNfs1Texture`; the tracks: `TrackController` (`track-controller.ts`: what a race drives on any track's entity,
+  as `CarMeshController` for the cars: `raceTime` (seconds since the race start: every animation of the track is drawn
+  at it, the props' keyframes (`TrackPropsAssets.animationTime`), animated textures, the light glows' blinking, the
+  Black Box world clock (`NfsuMeshController`'s `clock` option); advanced at the entity's world tick by `timeScale`, 0
+  restarts as at the race start), `raceDirection`, `startStage` (NFS4's start lights), `sceneLighting` (NFSMW's sun,
+  `applySceneLighting`), `updateView`, `lights()` / `sounds()` (the loaded chunks' light and sound dummies; NFS5's
+  richer ones), `dispose`; a feature a track lacks is a no-op, `track-controller.spec.ts` checks every entity),
+  `TrackMapEntity` (`track-map-entity.ts`: a track streamed in chunks along
   gg-web-engine's `MapGraph3dEntity`, terrain materials and textures, vertex shading, LOD, race objects, texture
   animations, a chunk reloaded after an edit, a chunk whose files fail to load left out and loaded again by
   `retryFailedChunks` (the viewer calls it after every change, and asks for a failed batch of chunk files one chunk
@@ -325,6 +332,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   (`TrackMapEntity.reloadRaceObjects`, a new `TrackRaceObjects.version` in their URLs).
 - "Scene" > "Shown" has the adapter's `allChunksSwitch` (NFS HP2 PS2: "Every section"): on, `chunkGraph` gets
   `allChunks` and the map is made again (`toggleAllChunks`), every chunk loaded wherever the camera is.
+- "Scene" > "Race time": the map's `raceTime` in tenths of a second, pause / play (`timeScale` 0 / 1) and back to the
+  race start (0 s): every animation of the track is drawn at it, as the games draw theirs from the race start. A
+  track loaded again (a new chunk graph) goes on at the time the last one was at. None of the games starts a track
+  animation on the player's place (NFS2-NFS4: every animated prop loops at the sim tick), so there are no triggers.
 - Animated textures: an adapter's `textureAnimations` gives the animated terrain textures by name (a
   `BlackBoxWorldMapEntity` takes them from its meshes' parts instead); `TrackMapWorldEntity.animateTextures` puts each one's frame (`TextureAnimationFrames`, the
   world clock) on its terrain materials every tick, the frames loaded from the same folder once the texture is. A

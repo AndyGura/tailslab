@@ -112,7 +112,8 @@ Every car:
 ## Tracks
 
 Every track: the 3D editor layout, "Map" (minimap: click / drag picks a road point), "Scene" (LOD, race objects,
-overlays), "Selection" with the area's sections. The camera flies with WASD.
+overlays, "Race time": every animation drawn at it as the game from the race start, pause / play, back to 0 s),
+"Selection" with the area's sections. The camera flies with WASD.
 
 - [ ] `tnfs track`: `AL1.TRI`. The area (a road point: chunk outline, terrain row, verge and barrier posts), edit modes
   Props / Terrain / Road, "Props of chunk n", "Edit texture" / "Edit model" into the FAM.
@@ -122,9 +123,12 @@ overlays), "Selection" with the area's sections. The camera flies with WASD.
   - Edit modes: Props, Terrain, Road (COL), Track props (COL), Sounds, Points.
   - The slice area: lanes, walls, AI speed; overlays: lanes, AI racers' lane.
   - The sky.
+  - Animated props loop as the game plays them: `TR05.TRK`'s windmills turn on without turning back at the loop's
+    end, its roller coaster car and `TR03.TRK`'s monorail run from the race start ("Race time" back to 0 s replays
+    them; the games start no animation on a trigger).
 - [ ] `nfs2se track`: `TR08.TRK`. As NFS2; "Textures" also offers the software renderer's `TRACKS/PC` set.
 - [ ] `nfs3 track`: `TRK000/TR00.FRD`. Props, Terrain, Road, AI line, COL props, Lights and Sounds (played); light
-  glows, animated textures.
+  glows, animated textures; the mill's water wheel and the plane looping as the game's animated objects.
 - [ ] `nfs4 track`: `Redrock/Tr.frd`. Props, Terrain, Road, Lights and Sounds, AI lines forward / reversed; glows,
   billboards.
 - [ ] `nfs5 track`: `monaco5.crp`. Props, Terrain, Road, Lights, Sounds, AI lines; the route point area.

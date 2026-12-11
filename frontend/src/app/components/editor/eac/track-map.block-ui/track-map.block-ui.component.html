@@ -110,7 +110,8 @@
       raceObjects.length ||
       overlays.length ||
       iconKinds.length ||
-      adapter?.allChunksSwitch
+      adapter?.allChunksSwitch ||
+      map
     ) {
       <details class="section" open>
         <summary><span class="title">Scene</span></summary>
@@ -166,6 +167,27 @@
                 <span class="name">{{ raceDirectionLabel(scene.direction) }}</span>
               </label>
             }
+          </div>
+        }
+        @if (map) {
+          <div class="filter">
+            <div
+              class="filterName"
+              matTooltip="The time since the race start every animation of the track is drawn at, as the game draws them from the race start (props moving along their keyframes, animated textures, blinking lights)">
+              Race time
+            </div>
+            <div class="row raceTime">
+              <span class="name">{{ (raceTime$ | async)?.toFixed(1) }} s</span>
+              <button
+                class="iconButton"
+                (click)="toggleAnimations()"
+                [matTooltip]="animationsPaused ? 'Play the animations' : 'Pause the animations'">
+                <mat-icon>{{ animationsPaused ? 'play_arrow' : 'pause' }}</mat-icon>
+              </button>
+              <button class="iconButton" (click)="restartAnimations()" matTooltip="Back to the race start (0 s)">
+                <mat-icon>replay</mat-icon>
+              </button>
+            </div>
           </div>
         }
       </details>

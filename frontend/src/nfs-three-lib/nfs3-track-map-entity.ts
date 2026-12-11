@@ -104,11 +104,13 @@ export class Nfs3TrackPropsController extends TrackPropsController {
       texture.colorSpace = SRGBColorSpace;
       return texture;
     });
-    let time = 0;
-    const object: Object3D = nfs3LightGlow(dummy, await this.glowTexture, () => time);
+    // nfs3.exe blinks the lights at the sim tick, from the race start: the race time
+    let elapsedTime = 0;
+    const time = () => (this.assets.animationTime ? this.assets.animationTime() : elapsedTime);
+    const object: Object3D = nfs3LightGlow(dummy, await this.glowTexture, time);
     const entity: TrackPropEntity = new Entity3d({ object3D: new ThreeDisplayObjectComponent(object) });
     entity.position = Pnt3.add(chunkPosition, dummy.position);
-    entity.tick$.pipe(takeUntil(entity.onRemoved$)).subscribe(([elapsed]) => (time = elapsed / 1000));
+    entity.tick$.pipe(takeUntil(entity.onRemoved$)).subscribe(([elapsed]) => (elapsedTime = elapsed / 1000));
     return { dummy, entity, isUnknown: false };
   }
 }

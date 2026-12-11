@@ -253,10 +253,11 @@ class AnimatedPropPosition(DeclarativeCompoundBlock):
         anim_delay = (
             IntegerBlock(length=2),
             {
-                'description': 'Delay between frames (animation speed). NFS2 SE: sim ticks (64 per second) per '
-                'keyframe, 6 when 0 or above 400 (nfs2sen.exe 0x42f700, which the prop drawing 0x435d10 calls with '
-                'the record itself as a CAN script, looped at the sim tick); not confirmed for NFS3, the converter '
-                'assumes 1/64 of a second there too',
+                'description': 'Delay between frames (animation speed): sim ticks (64 per second) per keyframe, 6 '
+                'when 0 or above 400 (nfs2sen.exe Anim_Play 0x42f700, which the prop drawing 0x435d10 calls with the '
+                'record itself as a CAN script, looped at the sim tick; nfs3.exe 0x40f4b0 alike). The sim tick is 0 '
+                'at the race start (0x45f400) and a restart: the animations run from the race start, none waits for a '
+                "trigger (the ships and planes of the tracks too: where they are depends on the race's time)",
             },
         )
         frames = (

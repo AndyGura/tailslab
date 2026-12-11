@@ -31,6 +31,9 @@ export interface TrackLightGlowOptions {
   nearDistance: number;
   // the start light stage (NFS4 0x5aebf0: 3, 2, 1 the last seconds before the start, 0 the race), read every tick
   startStage?: () => number;
+  // the race time in seconds (`TrackController.raceTime`): the sim tick the blinking counts; without it, the time since
+  // the glows were spawned
+  time?: () => number;
 }
 
 export interface TrackLightGlow {
@@ -221,7 +224,8 @@ export function spawnTrackLightGlows(
   let lastTick = -1;
   let lastStage = NaN;
   const update = (elapsed: number) => {
-    const tick = Math.floor((elapsed / 1000) * options.ticksPerSecond);
+    const seconds = options.time ? options.time() : elapsed / 1000;
+    const tick = Math.floor(seconds * options.ticksPerSecond);
     const stage = options.startStage ? options.startStage() : 0;
     if (tick === lastTick && stage === lastStage) {
       return;

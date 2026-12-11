@@ -306,6 +306,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   raceObjects: TrackRaceObjects[] = [];
   // every chunk drawn wherever the camera is (the adapter's `allChunksSwitch`)
   allChunks = false;
+  // the race time of the track's animations (`TrackController.raceTime`, shown in tenths of a second), whether they run;
+  // a track loaded again (a new chunk graph) goes on at the time the last one was at
+  readonly raceTime$ = new BehaviorSubject<number>(0);
+  animationsPaused = false;
   // the text of the "race_objects.json" loaded, and the times the race objects were loaded again
   private raceObjectsJson: string | null = null;
   private raceObjectsVersion = 0;
@@ -518,6 +522,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
             this.cameraDirection$.next({ x: look.x, y: look.y, z: look.z });
           }
           if (this.map) {
+            const raceTime = Math.floor(this.map.raceTime * 10) / 10;
+            if (raceTime !== this.raceTime$.value) {
+              this.raceTime$.next(raceTime);
+            }
             this.map.loaderCursor$.next(this.renderer.position);
             this.map.updateView(
               (this.renderer.camera as any).nativeCamera as Camera,
@@ -994,6 +1002,21 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     await this.loadPreview();
   }
 
+  // Stops or runs the track's animations (`TrackController.timeScale`)
+  toggleAnimations() {
+    this.animationsPaused = !this.animationsPaused;
+    if (this.map) {
+      this.map.timeScale = this.animationsPaused ? 0 : 1;
+    }
+  }
+
+  // The animations as at the race start: the props at their first keyframe, a moving ship or plane where it starts
+  restartAnimations() {
+    if (this.map) {
+      this.map.raceTime = 0;
+    }
+  }
+
   raceDirectionLabel(direction: string): string {
     return direction.charAt(0).toUpperCase() + direction.slice(1);
   }
@@ -1431,6 +1454,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     const chunksGraph = this.adapter.chunkGraph
       ? this.adapter.chunkGraph(chunkNodes, this.layout, this.allChunks)
       : MapGraph.fromMapArray(chunkNodes, this.isClosed);
+    const raceTime = this.map?.raceTime ?? 0;
     this.unloadPreview();
     this.chunkNodes = chunkNodes;
     chunkNodes.forEach((node, i) => this.chunkIndices.set(node, i));
@@ -1461,6 +1485,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         this.mainService.api.serializePreviewAsset(this.resourceId!, asset, assetOptions),
     };
     const map = adapter.mapEntity ? adapter.mapEntity(chunksGraph, options) : new TrackMapEntity(chunksGraph, options);
+    map.raceTime = raceTime;
+    map.timeScale = this.animationsPaused ? 0 : 1;
     this.map = map;
     map.chunksChanged$.pipe(takeUntil(this.destroyed$)).subscribe(node => {
       if (this.map === map) {

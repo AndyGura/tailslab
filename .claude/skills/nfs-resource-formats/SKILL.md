@@ -556,7 +556,8 @@ showing the selected spline point's data. For another game's chunked track, add 
 
 Props are spawned by props controllers, which are copied into nfs-web as they are (like the car mesh controllers),
 so they depend only on three.js, gg-web-engine and rxjs (plus `setupNfs1Texture`): `TrackPropsController`
-(`track-props-controller.ts`; NFS2-NFS4 models from `props/<model>/`, keyframe animation) and
+(`track-props-controller.ts`; NFS2-NFS4 models from `props/<model>/`, keyframe animation as the games play it,
+`trackPropPose`, at the track's race time `TrackPropsAssets.animationTime`) and
 `TnfsTrackPropsController` (`tnfs-track-props-controller.ts`; FAM models and bitmaps with frame animation, mirrored
 tracks). They take dummies in gg-web-engine meta format (`GgDummy`) and a `TrackPropsAssets` (model by folder,
 texture, terrain material by texture name), which `TrackMapWorldEntity` implements with OBJ/MTL files and nfs-web

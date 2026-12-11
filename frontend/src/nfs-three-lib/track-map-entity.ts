@@ -29,6 +29,8 @@ import { setupNfs1Texture } from './nfs1-model-utils';
 import { TextureAnimation, TextureAnimationFrames } from './texture-animation';
 import { meshTextureName, TrackProp, TrackPropsAssets, TrackPropsController } from './track-props-controller';
 import type { TrackChunkFiles } from './obj-track-chunk-source';
+import { TrackController, TrackLightSource, TrackSoundSource } from './track-controller';
+import { SceneSun } from './scene-sky';
 
 // The entities of a track: three.js objects in a gg-web-engine world
 export type TrackEntity = Entity3d<ThreeTypeDoc>;
@@ -136,9 +138,11 @@ export interface TrackMapEntityOptions {
   // the level of detail drawn (default 0), and the levels found in the loaded chunks
   lod$?: BehaviorSubject<number>;
   lodLevels$?: BehaviorSubject<number[]>;
-  // the race objects of each direction, those of `raceDirection$` shown
+  // the race objects of each direction, those of `raceDirection$` shown (`TrackController.raceDirection`)
   raceObjects?: TrackRaceObjects[];
   raceDirection$?: BehaviorSubject<string>;
+  // the start light stage (`TrackController.startStage`: NFS4's start lights)
+  startStage$?: BehaviorSubject<number>;
   // props reported unknown (a file of them missing) are hidden while it is true
   hideUnknown$?: Observable<boolean>;
   // graph hops past `loadDepth` a chunk stays loaded (default 2)
@@ -184,9 +188,15 @@ export interface TrackChunkDummy {
  * (`createPropsController`, this entity being its `TrackPropsAssets`). The games' track entities extend it with what
  * they draw otherwise (`TnfsTrackMapEntity`...); TailsLab's track editor and nfs-web use the same ones. A chunk can be
  * loaded again (`reloadChunk`: its files were written again after an edit), the old one shown until the new one is
- * ready
+ * ready. What a race drives on it is `TrackController` (the race time of every animation, the race direction, the start
+ * lights, the lights and sounds of the loaded chunks)
  */
-export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements TrackPropsAssets {
+export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements TrackPropsAssets, TrackController {
+  raceTime = 0;
+  timeScale = 1;
+  private _sceneLighting: SceneSun | null = null;
+  protected readonly raceDirection$: BehaviorSubject<string>;
+  protected readonly startStage$: BehaviorSubject<number>;
   public readonly textureLoader = new TextureLoader();
   private readonly terrainMaterials: { [key: string]: MeshBasicMaterial } = {};
   // The same drawing the vertex shading (`vertexShadingMaterial`), for meshes with vertex colours
@@ -221,9 +231,60 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     super(mapGraph, { loadDepth: track.loadDepth ?? 40, inertia: track.inertia ?? 2 });
     this.lod$ = track.lod$ ?? new BehaviorSubject(0);
     this.lodLevels$ = track.lodLevels$ ?? new BehaviorSubject<number[]>([]);
+    this.raceDirection$ = track.raceDirection$ ?? new BehaviorSubject('forward');
+    this.startStage$ = track.startStage$ ?? new BehaviorSubject(0);
     if (track.assetQuery) {
       this.textureLoader.manager = textureQueryManager(track.assetQuery);
     }
+  }
+
+  get sceneLighting(): SceneSun | null {
+    return this._sceneLighting;
+  }
+
+  set sceneLighting(sun: SceneSun | null) {
+    this._sceneLighting = sun;
+    this.applySceneLighting(sun);
+  }
+
+  // A track lit by the scene's sun takes it here; the others draw their own baked light
+  protected applySceneLighting(_sun: SceneSun | null) {}
+
+  get raceDirection(): string {
+    return this.raceDirection$.value;
+  }
+
+  set raceDirection(direction: string) {
+    this.raceDirection$.next(direction);
+  }
+
+  get startStage(): number {
+    return this.startStage$.value;
+  }
+
+  set startStage(stage: number) {
+    this.startStage$.next(stage);
+  }
+
+  // The time the props' animations are drawn at (`TrackPropsAssets`): the race time
+  animationTime(): number {
+    return this.raceTime;
+  }
+
+  // The light dummies of the loaded chunks (NFS3 / NFS4 glows; NFS5's flares, `Nfs5TrackMapEntity.lights`)
+  lights(): TrackLightSource[] {
+    return this.loadedDummies('light').map(({ dummy, position }) => ({
+      position,
+      ref: `${dummy['light_ref'] ?? dummy.name}`,
+    }));
+  }
+
+  // The sound dummies of the loaded chunks (NFS5's audio scene, `Nfs5TrackMapEntity.sounds`)
+  sounds(): TrackSoundSource[] {
+    return this.loadedDummies('sound').map(({ dummy, position }) => ({
+      position,
+      ref: `${dummy['sound_ref'] ?? dummy.name}`,
+    }));
   }
 
   // folder of the terrain textures, null for placeholders
@@ -263,7 +324,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
         }
       }
     });
-    this.track.raceDirection$?.pipe(distinctUntilChanged(), takeUntil(this._onRemoved$)).subscribe(direction => {
+    this.raceDirection$.pipe(distinctUntilChanged(), takeUntil(this._onRemoved$)).subscribe(direction => {
       for (const [entityDirection, entity] of this.raceObjectEntities) {
         entity.visible = entityDirection === direction;
       }
@@ -272,7 +333,10 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     this.track.textureAnimations
       ?.then(animations => (this.textureAnimations = animations))
       .catch(err => console.warn('Could not load the texture animations', err));
-    this.tick$.pipe(takeUntil(this._onRemoved$)).subscribe(([elapsed]) => this.animateTextures(elapsed / 1000));
+    this.tick$.pipe(takeUntil(this._onRemoved$)).subscribe(([, delta]) => {
+      this.raceTime += (delta / 1000) * this.timeScale;
+      this.animateTextures(this.raceTime);
+    });
   }
 
   // The frame of every animated terrain texture at `time` seconds, on its materials
@@ -323,7 +387,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     const entity: TrackEntity = new Entity3d({ object3D: new ThreeDisplayObjectComponent(object) });
     this.raceObjectEntities.set(scene.direction, entity);
     this.addChildren(entity);
-    entity.visible = !this.track.raceDirection$ || this.track.raceDirection$.value === scene.direction;
+    entity.visible = this.raceDirection$.value === scene.direction;
   }
 
   // Marks an entity as "unknown" (a prop whose model or texture could not be loaded): hidden with `hideUnknown$`

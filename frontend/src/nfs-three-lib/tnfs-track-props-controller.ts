@@ -131,8 +131,9 @@ export class TnfsTrackPropsController extends TrackPropsController {
     plane.position.set(0, 0, size.y / 2);
     if (materials.length > 1) {
       const interval = 1000 * (animationInterval && !isNaN(+animationInterval) ? +animationInterval : 0.25);
+      // at the race time, as the other tracks' animations (the game's phase not traced)
       entity.tick$.pipe(takeUntil(entity.onRemoved$)).subscribe(([elapsed]) => {
-        plane.material = materials[Math.floor(elapsed / interval) % materials.length];
+        plane.material = materials[Math.floor((1000 * this.animationTime(elapsed)) / interval) % materials.length];
       });
     }
     return [plane, isUnknown];

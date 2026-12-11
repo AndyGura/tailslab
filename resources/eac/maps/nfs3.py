@@ -681,15 +681,17 @@ class ExtraObjectDataCrossType3(DeclarativeCompoundBlock):
         anim_delay = (
             IntegerBlock(length=2),
             {
-                'description': 'Delay between keyframes (animation speed). Unit is not confirmed, the converter '
-                'assumes 1/64 of a second'
+                'description': 'Delay between keyframes (animation speed): sim ticks (64 per second, 0 at the race '
+                "start) per keyframe, 6 when 0 or above 400 (nfs3.exe Anim_Keyframe 0x40f4b0, from the extra objects' "
+                'drawing 0x41ca40 at g_sim_tick 0x7d3684, looping)'
             },
         )
         animdata = (
             ArrayBlock(child=AnimData(), length='num_animdata'),
             {
-                'description': 'Animation keyframes, played in a loop. Object vertices are relative to the position '
-                'and orientation of the current keyframe'
+                'description': 'Animation keyframes, played in a loop: key k = (t / per) % (n - 1) blended with key '
+                'k + 1 by (t % per) / per (0x4b70f0), from key 0 to key n - 1, then key 0 again. Object vertices are '
+                'relative to the position and orientation of the current keyframe'
             },
         )
 

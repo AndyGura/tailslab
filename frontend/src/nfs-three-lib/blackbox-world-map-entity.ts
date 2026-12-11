@@ -27,6 +27,7 @@ import {
 } from 'three';
 import { takeUntil } from 'rxjs';
 import { NfsuMeshController, NfsuObjectShading } from './nfsu-mesh-controller';
+import { SceneSun } from './scene-sky';
 import {
   BuiltChunk,
   textureQueryManager,
@@ -798,7 +799,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.group) }));
     this.tick$.pipe(takeUntil(this._onRemoved$)).subscribe(() => this.drawObjects());
     this.track.lod$?.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
-    this.track.raceDirection$?.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
+    this.raceDirection$.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
   }
 
   // the race objects are objects of the sections (NFS HP2 PS2's barriers and start lines, drawn by the race direction:
@@ -807,8 +808,12 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     this.dirty = true;
   }
 
-  // NFSMW's sun of the world effects (towards it, world z up; NFSU2's are lit by their vertex colours)
-  setSunDirection(direction: [number, number, number]) {
+  // NFSMW's sun of the world effects (towards it, world z up; NFSU2's and NFSU's are lit by their vertex colours)
+  protected override applySceneLighting(sun: SceneSun | null) {
+    if (!sun) {
+      return;
+    }
+    const direction = sun.direction;
     this.sunDirection = direction;
     for (const entry of this.meshes.values()) {
       if (entry.controller) {
@@ -904,7 +909,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     );
     const forced = this.track.lod$?.value ?? -1;
-    const direction = this.track.raceDirection$?.value;
+    const direction = this.raceDirection$.value;
     const drawn = new Map<string, [WorldObject[], WorldObject[]]>();
     for (const { objects } of this.sections.values()) {
       for (const o of objects) {
@@ -1144,7 +1149,13 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       root,
       { format_version: 1, game: mesh.info.game, objects: Object.fromEntries(mesh.info.parts.map(p => [p.object, p])) },
       this.source.baseUrl,
-      { srgbVertexColors: false, sunDirection: this.sunDirection, texture: name => this.texture(name, false) },
+      {
+        srgbVertexColors: false,
+        sunDirection: this.sunDirection,
+        texture: name => this.texture(name, false),
+        // the scrolling and animated textures by the race time (the game's world clock)
+        clock: () => this.raceTime,
+      },
     );
     return {
       state: 'ready',

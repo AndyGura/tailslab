@@ -23,6 +23,9 @@ export interface TrackPropsAssets {
   // such a prop is not spawned
   placeholderModel?(): Object3D;
   placeholderTexture?(): Promise<Texture>;
+  // Seconds since the race started (`TrackController.raceTime`): the props' animations are drawn at it, as the games
+  // draw them at their sim tick. Without it, each prop's time since it was spawned
+  animationTime?(): number;
 }
 
 export type TrackPropEntity = Entity3d<ThreeTypeDoc>;
@@ -35,9 +38,37 @@ export interface TrackProp {
 }
 
 // One keyframe of a prop animation, absolute position
-interface TrackPropKeyframe {
+export interface TrackPropKeyframe {
   position: Point3;
   rotation: Point4;
+}
+
+/**
+ * The pose of an animated prop at `time` seconds, as NFS2 SE (Anim_Play 0x42f700), NFS3 (0x40f4b0) and NFS4 (0x41ec50)
+ * play their keyframes: keyframe k = (t / per) % (n - 1) blended with k + 1 by the rest of the interval, every
+ * component of the positions and quaternions lerped (the quaternion normalised here: the games turn by the unnormalised
+ * one). The last keyframe only ends the last interval: the animation then jumps to the first (a windmill's last
+ * keyframe is a turn of its blades on, a lap of a ship back where it starts)
+ */
+export function trackPropPose(frames: TrackPropKeyframe[], frameDuration: number, time: number): TrackPropKeyframe {
+  if (frames.length < 2) {
+    return frames[0];
+  }
+  const t = Math.max(0, time) / frameDuration;
+  const k = Math.floor(t) % (frames.length - 1);
+  const f = t - Math.floor(t);
+  const [a, b] = [frames[k].rotation, frames[k + 1].rotation];
+  const q = {
+    x: a.x + (b.x - a.x) * f,
+    y: a.y + (b.y - a.y) * f,
+    z: a.z + (b.z - a.z) * f,
+    w: a.w + (b.w - a.w) * f,
+  };
+  const length = Math.hypot(q.x, q.y, q.z, q.w) || 1;
+  return {
+    position: Pnt3.lerp(frames[k].position, frames[k + 1].position, f),
+    rotation: { x: q.x / length, y: q.y / length, z: q.z / length, w: q.w / length },
+  };
 }
 
 // Meshes of the exported chunks and props are named "<name>__<texture name>" (NFS2-NFS4 chunks, prop models: a texture
@@ -62,7 +93,8 @@ function quaternionFromWxyz(q: number[] | undefined): Point4 {
  *   It has no materials of its own: its meshes are named "<model>__<texture>" and get the track textures
  * - `animation` (optional): JSON `{"frame_duration": <seconds>, "frames": [{"position": [x, y, z],
  *   "quaternion": [w, x, y, z]}, ...]}`, positions in the same coordinates as the dummy position. The prop loops
- *   through the keyframes, the first one is where the dummy is
+ *   through the keyframes as the games do (`trackPropPose`) at the race time (`TrackPropsAssets.animationTime`), the
+ *   first one is where the dummy is
  * - `is_unknown` (optional): the converter is not sure the prop looks like this in the game
  */
 export class TrackPropsController {
@@ -117,7 +149,7 @@ export class TrackPropsController {
     return entity;
   }
 
-  // Loops through the keyframes, interpolating between them
+  // Loops through the keyframes as the games do (`trackPropPose`), at the race time
   protected animateKeyframes(entity: TrackPropEntity, chunkPosition: Point3, animation: any) {
     const frames: TrackPropKeyframe[] = (animation.frames || []).map((f: any) => ({
       position: Pnt3.add(chunkPosition, { x: f.position[0], y: f.position[1], z: f.position[2] }),
@@ -126,14 +158,16 @@ export class TrackPropsController {
     if (frames.length < 2) {
       return;
     }
-    const frameDuration = 1000 * (animation.frame_duration || 1 / 64);
+    const frameDuration = animation.frame_duration || 6 / 64;
     entity.tick$.pipe(takeUntil(entity.onRemoved$)).subscribe(([elapsed]) => {
-      const t = elapsed / frameDuration;
-      const i = Math.floor(t) % frames.length;
-      const next = frames[(i + 1) % frames.length];
-      const k = t - Math.floor(t);
-      entity.position = Pnt3.lerp(frames[i].position, next.position, k);
-      entity.rotation = Qtrn.slerp(frames[i].rotation, next.rotation, k);
+      const pose = trackPropPose(frames, frameDuration, this.animationTime(elapsed));
+      entity.position = pose.position;
+      entity.rotation = pose.rotation;
     });
+  }
+
+  // The time animations are drawn at: the race time, else the prop's time since it was spawned (`elapsed` ms)
+  protected animationTime(elapsed: number): number {
+    return this.assets.animationTime ? this.assets.animationTime() : elapsed / 1000;
   }
 }

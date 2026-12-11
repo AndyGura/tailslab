@@ -55,7 +55,7 @@ export class Nfs5TrackMapEntity extends TrackMapEntity {
   }
 
   // The lights of the loaded chunks
-  lights(): Nfs5TrackLight[] {
+  override lights(): Nfs5TrackLight[] {
     return this.loadedDummies('light').map(({ dummy, position }) => ({
       position,
       flare: dummy['flare'] ?? '',
@@ -65,7 +65,7 @@ export class Nfs5TrackMapEntity extends TrackMapEntity {
   }
 
   // The sound sources of the loaded chunks
-  sounds(): Nfs5TrackSound[] {
+  override sounds(): Nfs5TrackSound[] {
     return this.loadedDummies('sound').map(({ dummy, position }) => ({
       position,
       mode: +(dummy['mode'] ?? 0),

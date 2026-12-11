@@ -142,6 +142,15 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
 
 ## NFS2 / NFS2 SE track editing (GUI's track editor)
 
+- Animated props (props of type 3, nfs2sen.exe Anim_Play 0x42f700 from BWorld_DrawProps 0x435d10, mode 1 at
+  g_sim_tick): sim ticks (64 per second, 0 at the race start Sim_Start 0x45f400 and a restart) per keyframe `anim_delay`
+  (6 when 0 or above 400, `animation_frame_duration`), keyframe k = (t / per) % (n - 1) lerped to k + 1 (components of
+  positions and quaternions): the last keyframe only ends the last interval, then the first follows at once (TR05's
+  windmills turn their 4 blades 90 degrees a loop). No animation waits for a trigger: the moving ones loop from the
+  race start (TR05's roller coaster car 27 s, TR03's monorail of the COL 34 s, TR08's 18 s one); the CAN scripts
+  (`TR<nn>0<k>.CAN`, Anim_Start 0x42f880, played once) are the knocked objects' (kinds 2 / 3) and the cameras' (0, 1,
+  6). `TrackPropsController` plays them so (`trackPropPose`) at the viewer's race time ("Scene" > "Race time").
+
 - `TrkMap` is spatially editable (`resources/eac/maps/nfs2_spatial.py`, export space [x, z, y] as the chunks):
   `prop` (the props_7 / props_18 / props_19 records of a block, `PROP_LISTS`, the three lists BWorld_DrawProps 0x435d10
   draws; global 16.16 positions: a special prop's track_objects record moves with it, an animated prop's keyframes
