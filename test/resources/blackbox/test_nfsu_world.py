@@ -378,6 +378,30 @@ class TestNfsuWorld(unittest.TestCase):
             self.assertNotIn(self.MESH_NAME.decode(), after['objects'])
             self.assertNotEqual(before['layout']['files_version'], after['layout']['files_version'])
 
+    def test_object_pivot_should_follow_its_mesh_edited_in_the_stream_files_tab(self):
+        from library.utils.id import path_to_name
+
+        world = self.world()
+        (top, i, instance, info) = next(o for o in world.chunk_objects(1) if world.pivot_mesh(o[3], 1) is not None)
+        mesh = world.pivot_mesh(info, 1)
+        handle = next(h for h in self.handles('object') if h['chunk'] == 1 and h['resource_id'].endswith(f'/{i}'))
+        # the mesh edited in the stream file's tab ("Edit model"): its highest vertex 6 m up
+        mesh_id = join_id(path_to_name(self.stream_path), f'chunks/{mesh.pack}/data/chunks/{mesh.index}/data')
+        (_, block, data), _ = require_resource(mesh_id)
+        vertex = max(block.spatial_handles(data, 'vertex'), key=lambda h: h['position'][2])
+        target = [vertex['position'][0], vertex['position'][1], vertex['position'][2] + 6]
+        apply_spatial_moves(mesh_id, block, data, 'vertex', [{'id': vertex['id'], 'position': target}])
+        header = next(c['data'] for c in data['sub_chunks'] if c['data'].get('chunk_id') == 0x00134011)
+        edited = world.pivot_mesh(info, 1)
+        self.assertEqual(edited.box_max, tuple(header['bounding_box_max']['vector'][k] for k in 'xyz'))
+        self.assertAlmostEqual(edited.box_max[2], mesh.box_max[2] + 6, places=2)
+        # the object's handle: the centre of the edited box placed by the instance
+        rows, _ = world.instance_matrix(instance)
+        moved = next(h for h in self.handles('object') if h['id'] == handle['id'])
+        expected = [handle['position'][axis] + 3 * rows[2][axis] for axis in range(3)]
+        for axis in range(3):
+            self.assertAlmostEqual(moved['position'][axis], expected[axis], places=2)
+
     def test_mesh_files_should_follow_the_stream_file_read_again(self):
         from library.utils.id import path_to_name
 

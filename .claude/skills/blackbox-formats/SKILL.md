@@ -474,7 +474,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   0x200), the meshes the scenery gives no model, the slots and the mesh header layout; cached by `blackbox_world`):
   the stream file read lazily (the GUI's edits change the same data) and indexed once from its chunk headers
   (`stream_index`, mapped: every mesh's pack chunk and chunk in the pack, header box, triangle count, volume and
-  density; NFSMW 564 and NFSU2 1794 mesh ids are in two packs: an object takes its own section's copy). The chunks are
+  density; NFSMW 564 and NFSU2 1794 mesh ids are in two packs: an object takes its own section's copy; a mesh loaded in
+  the stream file's tree takes its header's box, volume and density from there, `current_mesh`: an "Edit model" edit
+  moves the pivots and the boxes of objects placed after it). The chunks are
   the sections holding sceneries (NFSU2 L4RA 368, 255 drivable; NFSMW 606, 435 drivable; Z0 always drawn); a chunk's
   node is its table centre at the median height of its objects' box centres (a props scenery may place objects
   kilometres away). Objects of meshes in world coordinates have position 0 and a radius reaching the origin.

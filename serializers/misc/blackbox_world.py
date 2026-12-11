@@ -18,7 +18,7 @@ import mmap
 import os
 import struct
 from bisect import bisect_right
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, FrozenSet, List, Optional, Tuple
 
 from library.utils.id import join_id
@@ -560,8 +560,36 @@ class BlackBoxWorld:
             section = self.chunks[chunk].section
             own = [e for e in entries if self.section_of_chunk[e.pack] == section]
             if own:
-                return own[0]
-        return entries[0]
+                return self.current_mesh(own[0])
+        return self.current_mesh(entries[0])
+
+    def current_mesh(self, entry: WorldMeshEntry) -> WorldMeshEntry:
+        """A mesh of the index (read from the file on the disk) with its header's box, volume and density as the stream
+        file's tree has them while its descriptor is loaded there: an edit of the mesh ("Edit model") moves them with
+        its vertices"""
+        from library.lazy import is_loaded
+
+        pack = self.stream['chunks'][entry.pack]['data']
+        if not isinstance(pack, dict) or not is_loaded(pack) or entry.index >= len(pack.get('chunks', [])):
+            return entry
+        descriptor = pack['chunks'][entry.index]['data']
+        if not isinstance(descriptor, dict) or not is_loaded(descriptor):
+            return entry
+        header = _find_chunk(descriptor.get('sub_chunks', []), MESH_HEADER_CHUNK)
+        if not header or 'bounding_box_min' not in header:
+            return entry
+        box_min = tuple(header['bounding_box_min']['vector'][axis] for axis in 'xyz')
+        box_max = tuple(header['bounding_box_max']['vector'][axis] for axis in 'xyz')
+        volume, density = entry.volume, entry.density
+        if len(header.get('nfsu2_volume_density') or []) == 2:
+            volume, density = header['nfsu2_volume_density']
+        elif header.get('volume_density'):
+            # NFSMW: the density as the index reads it, at 0x9C
+            density = header['volume_density'][1]
+        volume, density = (x if math.isfinite(x) else 0.0 for x in (volume, density))
+        if (box_min, box_max, volume, density) == (entry.box_min, entry.box_max, entry.volume, entry.density):
+            return entry
+        return replace(entry, box_min=box_min, box_max=box_max, volume=volume, density=density)
 
     def sky(self) -> Optional[Tuple[WorldMeshEntry, List[List[float]], List[float]]]:
         """(mesh, matrix rows, position) of the game's sky dome (`WorldGame.sky`): the mesh in its instance's section
@@ -579,7 +607,7 @@ class BlackBoxWorld:
                     section = self.chunks[self.chunk_of_scenery[top]].section
                     own = [e for e in entries if self.section_of_chunk[e.pack] == section]
                     rows, position = self.instance_matrix(instance)
-                    return (own or entries)[0], rows, position
+                    return self.current_mesh((own or entries)[0]), rows, position
         return None
 
     def flares(self, chunk: int) -> List[dict]:
