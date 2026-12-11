@@ -178,3 +178,7 @@ data" lists what stays where it was, for the objects and sections moved since th
 - [ ] `nfsmw world`: `L2RA.BUN`. The sun, normal and specular maps, levels of detail ("As the game" or a slot). An
   object whose slot names a mesh no file of the game holds (SKY_SPECULAR, 491 references) lists it as
   `<id> (in no file of the game)`, its "Edit model" disabled with the reason.
+  - Move a drivable section (A41: collision, camera ground, smackables, sound triggers): its smackables move with it
+    (turned sections: positions only); "Game data" lists its collision, camera ground, sound triggers, emitters, the
+    road network and the overrides' places, which stay.
+  - Move an object: "Game data" lists the section's collision and camera ground, which stay.

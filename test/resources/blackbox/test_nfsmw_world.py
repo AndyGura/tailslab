@@ -44,10 +44,16 @@ class TestNfsmwWorld(unittest.TestCase):
 
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
+        self.write_world()
+
+    def write_world(self, extra: bytes = b''):
+        """The stream file (the sample and `extra` chunks of the section after it) and the location bundle"""
         tracks = os.path.join(self.temp_dir.name, 'TRACKS')
-        os.makedirs(tracks)
+        os.makedirs(tracks, exist_ok=True)
         self.stream_path = os.path.join(tracks, 'STREAML2RA.BUN')
         shutil.copy(SECTION_SAMPLE, self.stream_path)
+        with open(self.stream_path, 'ab') as f:
+            f.write(extra)
         with open(SECTION_SAMPLE, 'rb') as f:
             stream = NfsuChunkBundle().unpack_from_bytes(f.read())
         scenery = next(c['data'] for c in stream['chunks'] if c['data'].get('chunk_id') == 0x80034100)
@@ -252,6 +258,44 @@ class TestNfsmwWorld(unittest.TestCase):
         self.assertAlmostEqual(boundaries[C52_BOUNDARY]['points'][0]['x'], self.centre[0] - 190, places=3)
         for (box_min, position), (_, _, instance, _) in zip(objects, world.chunk_objects(0)):
             self.assertAlmostEqual(instance['bounding_box_min']['x'], box_min[0] + 10, places=3)
+
+    def test_moved_object_should_take_the_empty_preculler_record(self):
+        world = self.world()
+        handle = self.handles('object')[2]
+        top, i = (int(x) for x in handle['id'].split('/'))
+        instance = world.scenery_parts(top)[1][i]
+        instance['preculler_info_index'] = 1
+        self.move('object', handle, [handle['position'][0] + 1, *handle['position'][1:]])
+        self.assertEqual(instance['preculler_info_index'], 0)
+
+    def test_smackables_should_move_with_their_section_in_the_physics_frame(self):
+        from library.edit_warnings import edit_warnings
+
+        # a smackable of the section after the sample (the file ends 16-aligned): its position (-world y, world z,
+        # world x)
+        record = struct.pack('<4f', 0, 0, 0, 1) + struct.pack('<4f', -self.centre[1], 100.0, self.centre[0], 1)
+        record += struct.pack('<2IIIIIII', 1, 1, 2, 3, 4, 5, 0, 0)
+        payload = b'\x11' * 8 + struct.pack('<IIHHHBB', 11, 11, C52 - 40, 0, 1, 0, 0) + record
+        ChangesService.clear()
+        clear_file_cache(self.stream_path)
+        clear_file_cache(self.location_path)
+        self.write_world(_chunk(0x34027, payload))
+        with open(self.stream_path, 'rb') as f:
+            stream_bytes = f.read()
+        (name, block, data) = require_file(self.stream_path, lazy=False)
+        self.assertEqual(block.pack(data, name=name), stream_bytes)
+        handle = self.handles('section')[0]
+        self.move('section', handle, [handle['position'][0] + 10, handle['position'][1] + 4, handle['position'][2]])
+        world = self.world()
+        top = next(t for t, chunk_id in enumerate(world.index.ids) if chunk_id == 0x34027)
+        position = world.stream['chunks'][top]['data']['smackables'][0]['position']
+        self.assertAlmostEqual(position[0], -self.centre[1] - 4, places=3)
+        self.assertAlmostEqual(position[2], self.centre[0] + 10, places=3)
+        self.assertEqual(position[1], 100.0)
+        warnings = edit_warnings(self.location_id)
+        self.assertEqual([w['title'] for w in warnings], ['Section C52 moved'])
+        self.assertIn('sound triggers', warnings[0]['detail'])
+        self.assertIn('road network', warnings[0]['detail'])
 
     def test_the_stream_file_its_objects_changed_is_saved_from_its_own_tab(self):
         file_api = FileAPI(api=None)
