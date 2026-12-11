@@ -277,8 +277,12 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   a grid of 32 m cells from `origin`, polygons 0x34134 laid out as NFSU's, cell entries 0x34136, cells 0x34137 (count
   << 16 | first)), smackables 0x34027 (`Nfsu2Smackables`: 0x70-byte records, boxes and a world matrix), world lights
   0x80135000 (`Nfsu2WorldLightSection`: header 0x135001 version 4, box tree 0x135002 kept as bytes, 0x60-byte lights
-  0x135003 `Nfsu2WorldLight`, most of their values not traced: the per-instance lighting of meshes with header flag
-  0x40, Lights_GatherAt 0x48e3d0, not drawn), light flares 0x80135100 (`Nfsu2LightFlareSection`: header 0x135101
+  0x135003 `Nfsu2WorldLight`, most of their values not traced: the scenery draw 0x5d6ad0 builds a 0x1c0-byte light
+  context (Lights_ComputeInstanceLighting 0x48f600 of Lights_GatherAt 0x48e3d0) for an instance whose mesh header has
+  flag 0x40 (0x488ec0: header byte +0xe) within 100 m of the view, not in the environment map views 0x10..0x15, and
+  draws it with that context and flag 0x200 cleared (0x5c5930); IDI_WORLD_FX and IDI_WORLDREFLECT_FX read no light
+  parameter, so the world as drawn here is unchanged by it (what reads the context, likely the player's headlight
+  effects WORLDHEADLIGHT*, is not traced; not drawn), light flares 0x80135100 (`Nfsu2LightFlareSection`: header 0x135101
   version 3 with the flares' box, 0x30-byte flares 0x135102 `Nfsu2LightFlare`: position, direction, type, flags; every
   flare of the files type 9, flags 2 or 4), sound triggers 0x80036000 (not decoded) and emitter instances 0x35020;
   the light and flare chunks of every stream file write back byte-exact), more props
@@ -495,6 +499,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `blackBoxDataMapRecord`, `nfsu2Fog`, `NfsuFog` shared by the world's `NfsuMeshController`s): "Scene" > "Fog" on at
   first; the night share 1 with the Night sky, else 0 (the morph between times not drawn); without the rain (its
   "Night Raining Fog" blend by the rain amount) and the debug override (0x8a1d70). Cost: a few instructions a pixel.
+  The dark freeway decks (TRN_CN_ROADA_CHOP_G6 / G12 of G26, G32: vertex colours about 11 / 255) are world effect
+  meshes: no light reaches them (above), the fog lifts them towards its colour with the distance from the fog's start
+  (the least factor 0.4..0.6 from 250 m), near the camera they stay as dark as their stored colours draw them.
 - NFSMW levels of detail (Scenery_CullInstance 0x729120, View_GetPixelSize 0x729060): size as NFSU2's, slot 0 at
   world detail 2 / 3 unless the mesh has 40 triangles or more, d >= 25 m and size / max(density, 6) < 8.7, else slot
   2; none below 18 pixels; slots 0 and 2 take slot 1's mesh when they have none; SKYDOME and SKY_SPECULAR (0xBE43EDBB,
