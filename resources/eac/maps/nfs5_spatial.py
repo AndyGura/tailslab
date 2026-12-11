@@ -137,6 +137,12 @@ _SHARED_VERTEX_REACH = 1.0
 Point = Tuple[float, float, float]
 
 
+def _is_collision_part(part: Dict) -> bool:
+    """Whether a `vt` part holds collision vertices: the first level's, first frame, not a damaged part's offsets"""
+    info = part['part_info']
+    return info['lod'] == _COLLISION_LEVEL and info['animation_index'] == 0 and info['damage'] == 0
+
+
 def _neighbour_keys(key: Tuple[int, int, int]):
     """The metre cells around a point's cell (its own first)"""
     yield key
@@ -444,8 +450,10 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
         """`values` (of vertex positions of the track) and the ends of the wall edges at the collision vertices they
         move, moved by as much (`<track>.edg`, a `ResourcePath`: an edit opens the file in its own tab). The game's
         cache of the edges between a drivable and a not drivable face: the faces keep their corners, so an edge keeps its
-        ends at them"""
+        ends at them. An end where a collision vertex the edit does not move stays is that vertex's (a bush's vertex on
+        the road's: the edge is the road's), it stays"""
         moved = []
+        moved_vertices = set()
         for path, value in values.items():
             match = (
                 re.fullmatch(r'articles/(\d+)/parts/(\d+)/data/data/(\d+)/position', path)
@@ -456,12 +464,12 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
                 continue
             i, j, k = (int(x) for x in match.groups())
             part = read_data['articles'][i]['parts'][j]['data']
-            info = part['part_info']
-            if info['lod'] != _COLLISION_LEVEL or info['animation_index'] != 0 or info['damage'] != 0:
+            if not _is_collision_part(part):
                 continue
             old = _xyz(part['data'][k]['position'])
             if old != _xyz(value):
                 moved.append((old, _xyz(value)))
+                moved_vertices.add((i, j, k))
         linked = self._linked('NFS5_TRACK_WALL_EDGES') if moved else None
         if linked is None:
             return values
@@ -478,11 +486,35 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
             for near in _neighbour_keys(key):
                 for e, end in ends.get(near, ()):
                     point = _xyz(edges['edges'][e][end])
-                    if max(abs(point[c] - old[c]) for c in range(3)) <= _WALL_EDGE_REACH:
-                        edge_values[ResourcePath(edges_id, f'edges/{e}/{end}')] = stored_value(
-                            point_block, _dict(_add(point, delta))
-                        )
+                    if max(abs(point[c] - old[c]) for c in range(3)) > _WALL_EDGE_REACH:
+                        continue
+                    if self._collision_vertex_stays(read_data, point, moved_vertices):
+                        continue
+                    edge_values[ResourcePath(edges_id, f'edges/{e}/{end}')] = stored_value(
+                        point_block, _dict(_add(point, delta))
+                    )
         return {**values, **edge_values}
+
+    def _collision_vertex_stays(self, read_data, point: Point, moved) -> bool:
+        """Whether a collision vertex (first level, first frame, as stored) not among `moved` ((article, part, vertex)
+        indexes) is at a point: its faces stay there"""
+        from serializers.misc.nfs5_track_chunks import nfs5_article_base, nfs5_parts
+
+        for i, article in enumerate(read_data['articles']):
+            _, base = nfs5_article_base(article)
+            # the sphere holds the first level, in the article's frame: as its vertices are stored
+            if base is not None and math.dist(_xyz(base['centre']), point) > base['radius'][0] + _SHARED_VERTEX_REACH:
+                continue
+            for j, part in nfs5_parts(article, 'tv'):
+                if not _is_collision_part(part):
+                    continue
+                for k, v in enumerate(part['data']):
+                    p = v['position']
+                    if (i, j, k) not in moved and max(
+                        abs(p['x'] - point[0]), abs(p['y'] - point[1]), abs(p['z'] - point[2])
+                    ) <= _WALL_EDGE_REACH:
+                        return True
+        return False
 
     def _racing_line_values(self, read_data, n: int, values: Dict) -> Dict:
         """The racing lines' points of slice `n` (`racer/work/<track>0.lsp` / `1.lsp`: a point per slice, x and z)

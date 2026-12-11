@@ -166,7 +166,8 @@ cameras, switched by the buttons in the view header or C, the view staying where
   point track (`alps.crp`): the finish line stripes on the road per race direction, the "Race objects" choice in
   Scene.
   - Scene > Shown > "Wall edges" (off at first): a Terrain move of a vertex at a wall takes the yellow edge ends at it
-    along, and `<track>.edg` opens in its tab.
+    along, and `<track>.edg` opens in its tab. A Props move of a bush by the road (`alps.crp`) leaves the edges where
+    they are.
   - A Road move takes the racing lines' points of the slice along (`racer/work/<track>0.lsp` / `1.lsp` in their tabs).
 - [ ] `nfs6 track`: Parkland `level00/aipaths.dat`.
   - Every compartment of the location, and the level's props.

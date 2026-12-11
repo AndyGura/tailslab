@@ -275,7 +275,9 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
     cache of the edges between a drivable and a not drivable face of the collision (0x488590; the collision's faces
     are the `vt` vertices of the first level of detail, first frame, as stored, 0x4750b0), every end of the game's
     files on such a vertex (all 15 tracks). A terrain or prop move (`_with_wall_edges`) moves the ends at the level 0
-    vertices it moves (within 1 mm) by as much; an instance's (`rt`) faces stay at its template's, its edges too;
+    vertices it moves (within 1 mm) by as much, but an end where a level 0 vertex the move leaves stays: that vertex's
+    faces hold it (the edges at the props' vertices on alps, forest and castle are all the terrain's, at bushes and
+    pillars on its vertices); an instance's (`rt`) faces stay at its template's, its edges too;
   - the racing lines (`_racing_line_values`): a road slice's points of `<track>0.lsp` / `1.lsp` move as much in x / z
     as the slice;
   - built when a race loads, nothing to follow: the collision's faces and objects (`nfs5_track_collision.py`). Not

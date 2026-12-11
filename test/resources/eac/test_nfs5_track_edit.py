@@ -309,6 +309,30 @@ class TestNfs5TrackEdits(unittest.TestCase):
         )
         self.assertFalse(any(c['id'].startswith(edges_id) for c in changes))
 
+    def test_a_moved_prop_takes_only_its_own_wall_edges_along(self):
+        # a bush's vertex on a terrain vertex at a wall edge's end (as on alps, forest, castle): the edge is the
+        # terrain's, it stays; an end at the prop's vertex alone moves along
+        edges_id = path_to_name(os.path.join(os.path.dirname(self.track_path), 'skidpad.edg'))
+        (_, _, edges), _ = require_resource(edges_id)
+        i = next(i for i in nfs5_track_props(self.data) if nfs5_article_transform(self.data['articles'][i])[1] is None)
+        own = [
+            v
+            for _, part in nfs5_parts(self.data['articles'][i], 'tv')
+            if (part['part_info']['lod'], part['part_info']['animation_index'], part['part_info']['damage'])
+            == (0, 0, 0)
+            for v in part['data']
+        ]
+        shared_edge, own_edge = edges['edges'][0], edges['edges'][1]
+        own[0]['position'] = dict(shared_edge['p0'])
+        own_edge['p0'] = dict(own[1]['position'])
+        shared_before, own_before = _xyz(shared_edge['p0']), _xyz(own_edge['p0'])
+        self.block.spatial_edit_resource(self.name, 'prop')
+        changes, _ = self.move('prop', self.block.spatial_handle(self.data, 'prop', str(i)), (5, 0, 0))
+        self.assertAlmostEqual(own[0]['position']['x'], shared_before[0] + 5, places=3)
+        self.assertEqual(_xyz(shared_edge['p0']), shared_before)
+        self.assertAlmostEqual(own_edge['p0']['x'], own_before[0] + 5, places=3)
+        self.assertEqual([own_edge['p0'][c] for c in 'yz'], own_before[1:])
+
     def test_a_moved_slice_takes_its_racing_line_points_along(self):
         self.block.spatial_edit_resource(self.name, 'road_point')
         handle = self.block.spatial_handle(self.data, 'road_point', '3')
