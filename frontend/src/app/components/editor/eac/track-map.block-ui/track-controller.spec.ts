@@ -115,6 +115,32 @@ describe('TrackController', () => {
   });
 });
 
+describe('TrackMapEntity', () => {
+  it('loads again only the failed chunks the camera loads, forgetting those it left behind', async () => {
+    const chunks = [0, 1, 2, 3].map(i => ({
+      path: `terrain_chunk_${i}`,
+      position: { x: i * 100, y: 0, z: 0 },
+      loadOptions: {},
+    }));
+    const graph = MapGraph.fromMapArray(chunks);
+    const track = new TrackMapEntity(graph, { ...options(), loadDepth: 1 });
+    const t = track as any;
+    const build = spyOn(t, 'buildChunk').and.rejectWith(new Error('not written'));
+    spyOn(console, 'warn');
+    await t.loadChunk(chunks[0]);
+    await t.loadChunk(chunks[3]);
+    // the camera at the first chunk: the second one loaded with it, the last one far behind
+    t._nearestDummy$.next(graph.nodes().find(n => n.data === chunks[0]));
+    build.calls.reset();
+    await track.retryFailedChunks();
+    expect(build.calls.allArgs().map(([chunk]: any[]) => chunk.path)).toEqual(['terrain_chunk_0']);
+    build.calls.reset();
+    await track.retryFailedChunks();
+    expect(build.calls.allArgs().map(([chunk]: any[]) => chunk.path)).toEqual(['terrain_chunk_0']);
+    track.dispose();
+  });
+});
+
 // keyframes turning about z by the given degrees
 const turns = (...degrees: number[]): TrackPropKeyframe[] =>
   degrees.map(d => ({

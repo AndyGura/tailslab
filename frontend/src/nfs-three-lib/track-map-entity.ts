@@ -214,6 +214,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
   private readonly versions = new Map<MapGraphNodeType, string>();
   private readonly reloads = new Map<MapGraphNodeType, number>();
   // Chunks whose files could not be loaded (or written: TailsLab's partial export), loaded again by `retryFailedChunks`
+  // while the camera loads them
   private readonly failedChunks = new Set<MapGraphNodeType>();
   // The race object scenes by direction, once loaded; the scenes asked for last (`reloadRaceObjects`)
   private readonly raceObjectEntities = new Map<string, TrackEntity>();
@@ -467,8 +468,16 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     return [built.entities, null!];
   }
 
-  // Loads the chunks whose loading failed again (their files may be written now: after an edit fixing the data)
+  // Loads the chunks whose loading failed again (their files may be written now: after an edit fixing the data), those
+  // the camera loads (within `loadDepth` of its nearest node); the others are forgotten, the map asks for them again
+  // when the camera comes back to them
   async retryFailedChunks() {
+    const near = new Set([...(this.nearestDummy?.walkRead(this.options.loadDepth) ?? [])].map(node => node.data));
+    for (const node of this.failedChunks) {
+      if (!near.has(node)) {
+        this.failedChunks.delete(node);
+      }
+    }
     await Promise.all([...this.failedChunks].filter(node => !this.loaded.has(node)).map(node => this.loadChunk(node)));
   }
 

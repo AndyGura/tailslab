@@ -52,7 +52,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   `TrackMapEntity` (`track-map-entity.ts`: a track streamed in chunks along
   gg-web-engine's `MapGraph3dEntity`, terrain materials and textures, vertex shading, LOD, race objects, texture
   animations, a chunk reloaded after an edit, a chunk whose files fail to load left out and loaded again by
-  `retryFailedChunks` (the viewer calls it after every change, and asks for a failed batch of chunk files one chunk
+  `retryFailedChunks` while the camera loads it (the viewer calls it after every change, and asks for a failed batch of chunk files one chunk
   at a time: one record the export cannot write keeps only its chunk out), the loaded chunks' dummies placed in the
   world (`loadedDummies(type)`: lights, sound sources for a game's controller); the chunk files' format a `TrackChunkSource`: `ObjTrackChunkSource` for
   the converter's OBJ chunks, TailsLab's editor; nfs-web adds a GLB one for the gg-web-engine export), the games'
