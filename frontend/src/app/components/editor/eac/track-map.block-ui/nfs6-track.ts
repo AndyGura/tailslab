@@ -144,7 +144,6 @@ export function nfs6Overlays(layout: TrackLayout | null): TrackOverlay[] {
 export const NFS6_TRACK_ADAPTER: TrackMapAdapter = {
   mapEntity: (mapGraph, options) => new EacTrackMapEntity(mapGraph, options),
   loadLayout: nfs6LoadLayout,
-  chunkExport: true,
   bundledTextures: true,
   terrainAlphaTest: 0.5,
   hasSkybox: false,

@@ -247,7 +247,6 @@ export const NFS3_TRACK_ADAPTER: TrackMapAdapter = {
   loadLayout: nfs3LoadLayout,
   textureArchive: 'nfs3_track_textures',
   hasSkybox: true,
-  chunkExport: true,
   mapEntity: (mapGraph, options) => new Nfs3TrackMapEntity(mapGraph, options),
   pointsPerChunk: NFS3_SLICES_PER_BLOCK,
   areaComponent: Nfs3TrackAreaComponent,

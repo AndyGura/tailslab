@@ -424,7 +424,7 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   else looped (0x12, one at a time) (0x437d00). Only the first source of a block is played (0x435180, the listener
   block's neighbour list); volume min(127, 262144 / d²). The banks of a track's conditions hold different patches: a
   source of a patch the loaded bank lacks is silent. Linked file `NFS4_TRACK_SOUNDS` (the variants offered).
-- GUI editing (`NFS4_TRACK_ADAPTER` with `chunkExport`, `Nfs4TrackMapEntity` of nfs-three-lib; skill
+- GUI editing (`NFS4_TRACK_ADAPTER`, `Nfs4TrackMapEntity` of nfs-three-lib; skill
   `track-viewer-and-3d-export`): `Nfs4FrdMapSerializer.serialize_chunks` writes a chunk per block (every level of
   detail, the block objects; its extra objects as dummies with `object_ref` = their handle id, their models in
   `props/<model>_<hash of its data>`: a changed model is a new folder; its light dummies), and on every call

@@ -51,10 +51,9 @@ describe('NFS Hot Pursuit 2 PC level', () => {
     });
   });
 
-  it('is edited with the chunked export, its route in the route panel', () => {
+  it('is the adapter of the NFS6 AI paths', () => {
     const adapter = findTrackMapAdapter('Nfs6AiPaths__RouteSpatialEditable__SpatialEditable__DeclarativeCompoundBlock');
     expect(adapter).toBe(NFS6_TRACK_ADAPTER);
-    expect(adapter?.chunkExport).toBeTrue();
   });
 
   it('reads the layout, the race route, the other road paths to snap to and the race compartments', async () => {

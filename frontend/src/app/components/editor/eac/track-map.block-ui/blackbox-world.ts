@@ -409,7 +409,6 @@ function blackBoxWorldAdapter(
     defaultSky: () => sky,
     cameraFar,
     homeView: blackBoxHomeView,
-    chunkExport: true,
     chunkGraph: (nodes, layout) => {
       const extra = extraOf(layout);
       return extra ? blackBoxSectionGraph(nodes, extra.world) : new BlackBoxSectionGraph(nodes[0]);

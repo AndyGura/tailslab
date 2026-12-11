@@ -102,7 +102,7 @@ describe('TrackMapBlockUiComponent', () => {
     spyOn(component, 'onLinkedFilesLoaded');
     Object.assign(component, {
       resourceId: 'g/TR00.FRD',
-      adapter: { chunkExport: true },
+      adapter: {},
       linkedFiles: [
         { key: 'col', path: 'g/TR00.COL', folder: false },
         { key: 'speeds', path: null, folder: false },
@@ -239,7 +239,7 @@ describe('TrackMapBlockUiComponent', () => {
       .createSpy('serializeResource')
       .and.callFake(() => new Promise<string[]>(resolve => exports.push(resolve)));
     try {
-      Object.assign(component, { resourceId: 'g/TR00.TRI', adapter: { chunkExport: true, textureArchive: 'fam' } });
+      Object.assign(component, { resourceId: 'g/TR00.TRI', adapter: { textureArchive: 'fam' } });
       const picked = (path: string) => [{ key: 'fam', path, folder: false }];
       const first = component.onLinkedFilesChanged(picked('g/A.FAM'));
       await waitFor(() => exports.length === 1);

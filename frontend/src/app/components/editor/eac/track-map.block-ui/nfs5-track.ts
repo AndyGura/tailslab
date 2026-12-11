@@ -388,7 +388,6 @@ export const NFS5_TRACK_ADAPTER: TrackMapAdapter = {
   loadLayout: nfs5LoadLayout,
   textureArchive: 'nfs5_track_textures',
   hasSkybox: false,
-  chunkExport: true,
   mapEntity: (mapGraph, options) => new Nfs5TrackMapEntity(mapGraph, options),
   areaComponent: Nfs5TrackAreaComponent,
   commonFields: ['resource_id', 'header_info', 'num_common_parts', 'articles_offset'],

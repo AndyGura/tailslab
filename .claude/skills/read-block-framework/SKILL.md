@@ -375,8 +375,8 @@ both API delegates and `<app-edit-warnings>` with its import in the track viewer
   (via `export_chunks`: per-chunk fingerprints of the data a chunk's files are made of, `chunks_state.json` in the
   output folder; `files`: the whole track's files besides the chunks, written on every call: the layout of a track
   whose road is in a linked file). The track viewer then asks for the chunks it loads only and, after any change, reloads the loaded
-  chunks whose fingerprint changed; changed chunks not loaded get their files deleted. The adapter opts in with
-  `chunkExport` (`track-map-adapters.ts`). Example: `TriMapSerializer`.
+  chunks whose fingerprint changed; changed chunks not loaded get their files deleted. Every track the viewer shows
+  (`track-map-adapters.ts`) is exported so. Example: `TriMapSerializer`.
 - GUI: `frontend/.../editor/common/spatial-edit/` (`SpatialEditController`: markers, picking, multi-selection,
   polygons of a `polygons_of` kind (outlines over the model, picked by their faces where the occluders draw them,
   `polygonSelection$`, `selection$` = their vertices), `TransformControls` gizmo with the declared axes at the

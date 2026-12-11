@@ -100,10 +100,9 @@ describe('NFS Hot Pursuit 2 PS2 track', () => {
     });
   });
 
-  it('is edited with the chunked export, its route in the route panel', () => {
+  it('is the adapter of the NFS HP2 PS2 track bundles', () => {
     const adapter = findTrackMapAdapter('Nfs6Ps2TrackBundle__Nfs6Ps2ChunkBundle__DeclarativeCompoundBlock');
     expect(adapter).toBe(NFS6_PS2_TRACK_ADAPTER);
-    expect(adapter?.chunkExport).toBeTrue();
   });
 
   it("reads the layout, the race route, the track's ground and the AI and traffic routes to snap to", async () => {

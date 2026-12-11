@@ -96,8 +96,7 @@ describe('NFS3 track', () => {
     expect(nfs3HandleArea(route(), data, 'ai_line', '9')).toBe(9);
   });
 
-  it('is exported in chunks, the road from the whole-track files', () => {
-    expect(NFS3_TRACK_ADAPTER.chunkExport).toBeTrue();
+  it('reads the road from the whole-track files', () => {
     expect(NFS3_TRACK_ADAPTER.loadLayout).toBeDefined();
     expect(NFS3_TRACK_ADAPTER.pointsPerChunk).toBe(8);
   });

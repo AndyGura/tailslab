@@ -153,7 +153,6 @@ export function nfs6Ps2Overlays(layout: TrackLayout | null): TrackOverlay[] {
 // saved as another track of its location
 export const NFS6_PS2_TRACK_ADAPTER: TrackMapAdapter = {
   loadLayout: nfs6Ps2LoadLayout,
-  chunkExport: true,
   bundledTextures: true,
   hasSkybox: true,
   chunkGraph: (nodes, layout, allChunks) => {

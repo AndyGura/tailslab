@@ -256,7 +256,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   `enum_field`: an NFS2 prop's `type`) is shown read-only: changed alone it would leave the delegate's data in another
   block's layout.
 - The viewer's track entity: the adapter's `mapEntity` (a game's `TrackMapEntity` of nfs-three-lib), given the OBJ
-  chunks (`ObjTrackChunkSource`: of the whole export, or of the partial one with `chunkExport`) and the adapter's
+  chunks (`ObjTrackChunkSource`: of the partial chunk export, `requestChunkFiles`) and the adapter's
   rendering options (textures folder, alpha test, vertex shading, texture setup, animations, LOD, race objects).
 - Overlays: the adapter's `overlays(data, files, layout)` (`TrackOverlay`: lines in game coordinates, a colour,
   `hidden`: switched off at first; TNFS: the AI lanes, `tnfsLaneOverlays`, as ReNFS `opponent.c` places them), drawn
@@ -308,7 +308,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   (`SpatialEditable.spatial_edit_resource`: a track's road or props in its COL file): that file opens in a tab of its
   own beside the track (marked unsaved, saved from there; skill `read-block-framework`), and the viewer reloads the
   chunks on a change of the track's file or of a file it links, a file in a linked folder too (`changesTrack`;
-  `chunkExport`: their fingerprints cover the linked data they are made of). A kind with `route`
+  their fingerprints cover the linked data they are made of). A kind with `route`
   (a race route: an NFSU world's, an NFS HP2 PS2 track's) is edited as a route: a double-click on the ground adds a
   point after the selected one (the one the double-click's first click unselected), else where it lengthens the route
   least (`routeInsertAfter`), snapped to the nearest road within 12 m (`nearestRoadPoint`: the layout's `snapRoads`,
@@ -332,8 +332,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   takes the pointer) is every edit mode's (picking one switches to it) and stays when the view mode comes back; it
   turns around the selection, with nothing selected around the point where the view's centre meets the plane Z = 0,
   at most 50 m ahead (`ORBIT_MAX_PIVOT_DISTANCE`: farther, or looking level or up, the point 50 m ahead; `groundPivot`, taken at each drag or wheel step); in the view
-  mode a left drag turns it too and a left click picks the area. Starts free. The field of view is fixed. Adapters with `chunkExport` (every one; NFS HP2 PS2 tracks' race
-  objects from the export's `race_objects.json`) get chunk files from `serialize_chunks`
+  mode a left drag turns it too and a left click picks the area. Starts free. The field of view is fixed. Every adapter's track (NFS HP2 PS2 tracks' race
+  objects from the export's `race_objects.json`) gets its chunk files from `serialize_chunks`
   (`serializers/common/chunk_export.py`): only the chunks the viewer loads are written, and after a change only the
   loaded chunks whose data fingerprint changed are written and reloaded; a save (the tab given the data read back:
   new data of the same track) does the same, the map kept.

@@ -241,12 +241,6 @@ export interface TrackMapAdapter {
   // What a road point of the area is called in the sidebar and the status bar (default "Road point"; an NFSMW world's
   // points are its sections)
   areaNoun?: string;
-  // The track serializer writes the files of single chunks when the viewer loads them, and again only when their
-  // data changed (`serialize_chunks`, serializers/common/chunk_export.py): edits reload only the chunks they changed.
-  // Chunk positions come from `chunkPositions`, or with `loadLayout` from the whole-track `files` `serialize_chunks`
-  // returns (written again after every change: a road kept in a linked file). Any change reloads the chunks it changed
-  // (a change of a linked file too: its data is in their fingerprints)
-  chunkExport?: boolean;
   // Road spline points per terrain chunk: the area's chunk, stepped by in the sidebar. Without it the track has no
   // chunks of road points
   pointsPerChunk?: number;
@@ -312,7 +306,6 @@ export const TNFS_TRACK_ADAPTER: TrackMapAdapter = {
     geometry__export_to_gg_web_engine: false,
   },
   hasSkybox: true,
-  chunkExport: true,
   mapEntity: (mapGraph, options) => new TnfsTrackMapEntity(mapGraph, options),
   pointsPerChunk: TNFS_POINTS_PER_CHUNK,
   areaComponent: TnfsTrackAreaComponent,

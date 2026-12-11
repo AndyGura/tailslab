@@ -416,7 +416,6 @@ export const NFS4_TRACK_ADAPTER: TrackMapAdapter = {
   // `Tr0.QFS`, the night track's own or the day one (Nfs4FrdMapSerializer)
   textureArchive: 'nfs4_track_textures',
   hasSkybox: false,
-  chunkExport: true,
   mapEntity: (mapGraph, options) => new Nfs4TrackMapEntity(mapGraph, options),
   pointsPerChunk: NFS4_SLICES_PER_BLOCK,
   areaComponent: Nfs4TrackAreaComponent,

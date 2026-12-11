@@ -312,7 +312,6 @@ export const NFS2_TRACK_ADAPTER: TrackMapAdapter = {
       roads: route.roads || [],
     };
   },
-  chunkExport: true,
   textureArchive: 'nfs2_track_textures',
   hasSkybox: true,
   mapEntity: (mapGraph, options) => new Nfs2TrackMapEntity(mapGraph, options),

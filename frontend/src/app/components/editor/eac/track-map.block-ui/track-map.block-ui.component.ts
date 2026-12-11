@@ -421,7 +421,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // Terrain chunk nodes of the map graph, by chunk index
   private chunkNodes: MapGraphNodeType[] = [];
   private readonly chunkIndices = new Map<MapGraphNodeType, number>();
-  // Chunk files asked for by the map, written in one call (adapters with `chunkExport`)
+  // Chunk files asked for by the map, written in one call
   private readonly chunkRequests = new Map<
     number,
     { resolve: (f: TrackChunkFiles) => void; reject: (e: any) => void }[]
@@ -608,12 +608,11 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         this.world.resumeWorld();
       }
     });
-    // tracks exported per chunk reload the chunks a change of the track or of a linked file made outdated (both are in
-    // their fingerprints), the others are exported again
+    // a change of the track or of a linked file reloads the chunks it made outdated (both are in their fingerprints)
     this.changes.change$
       .pipe(
         takeUntil(this.destroyed$),
-        filter(id => !!this.adapter?.chunkExport && this.changesTrack(id)),
+        filter(id => !!this.adapter && this.changesTrack(id)),
         debounceTime(100),
       )
       .subscribe(() => {
@@ -630,23 +629,6 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       )
       .subscribe(() => {
         this.assetsRefresh = this.assetsRefresh.then(() => this.refreshAssets()).catch(err => console.error(err));
-      });
-    this.changes.change$
-      .pipe(
-        takeUntil(this.destroyed$),
-        filter(x => !!(this.resourceId && x.startsWith(this.resourceId) && !this.adapter?.chunkExport)),
-        debounceTime(3000),
-      )
-      .subscribe(async () => {
-        const load = ++this.loadToken;
-        this.previewLoading$.next(true);
-        await this.loadTerrainChunks(this.resourceId, load);
-        if (this.isStaleLoad(load)) {
-          return;
-        }
-        await this.loadPreview();
-        this.refreshOverlays();
-        this.previewLoading$.next(false);
       });
     this.markViewReady();
     this.selectArea(this.area$.value, true);
@@ -672,7 +654,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       this.linkedFiles = [];
     }
     const sameTrack = !['resourceId', 'resourceSchema'].some(x => changes.hasOwnProperty(x));
-    if (sameTrack && changes.hasOwnProperty('resourceData') && this.map && this.adapter?.chunkExport) {
+    if (sameTrack && changes.hasOwnProperty('resourceData') && this.map && this.adapter) {
       // the same track's data again (a save gives the tab the data read back): the map kept, the chunks it changed
       // reloaded
       this.chunkRefresh = this.chunkRefresh.then(() => this.refreshChangedChunks()).catch(err => console.error(err));
@@ -927,9 +909,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       if (adapter.textureArchive) {
         await this.loadTextureArchive(this.textureArchivePath$.value, load);
       } else if (adapter.bundledTextures) {
-        if (adapter.chunkExport) {
-          await this.mainService.api.serializeChunks(this.resourceId, [], true);
-        }
+        await this.mainService.api.serializeChunks(this.resourceId, [], true);
         await this.loadTerrainChunks(this.resourceId, load);
         if (adapter.hasSkybox) {
           await this.loadBundledSky(load);
@@ -1033,8 +1013,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       return;
     }
     this.assetSources = assetSources;
-    if (blockId && this.adapter?.chunkExport) {
-      // chunk files are written when the map loads them, the whole track's files (a layout) now
+    if (blockId && this.adapter) {
+      // the track serializer writes the files of single chunks when the map loads them, and again only when their data
+      // changed (`serialize_chunks`, serializers/common/chunk_export.py): the whole track's files (a layout) now, written
+      // again after every change (a road kept in a linked file)
       const result = await this.mainService.api.serializeChunks(blockId, []);
       if (this.isStaleLoad(load)) {
         return;
@@ -1056,55 +1038,6 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         this.updateArea(true);
         if (!hadSpline) {
           this.goHomeOrToArea();
-        }
-      }
-    } else if (blockId) {
-      const paths = await this.mainService.api.serializeResource(blockId, null, {
-        geometry__save_obj: true,
-        geometry__save_blend: false,
-        geometry__export_to_gg_web_engine: false,
-        maps__save_as_chunked: true,
-        // the viewer loads one file per chunk of the track
-        maps__tnfs_chunks_per_file: 1,
-        maps__save_spherical_skybox_texture: !!this.adapter?.hasSkybox,
-        maps__add_props_to_obj: false,
-        // every level of detail, for the LOD switch
-        maps__save_all_lods: true,
-      });
-      if (this.isStaleLoad(load)) {
-        return;
-      }
-      this.serializedFiles = paths;
-      let anyObjPath = paths.find(x => x.endsWith('.obj') && x.includes('terrain_chunk_')) || '';
-      this.terrainChunksObjLocation = anyObjPath.substring(0, anyObjPath.indexOf('terrain_chunk_'));
-      const raceObjects = await this.loadRaceObjects(paths.find(x => x.endsWith('race_objects.json')));
-      if (this.isStaleLoad(load)) {
-        return;
-      }
-      this.raceObjects = raceObjects;
-      if (this.adapter?.loadLayout) {
-        const hadSpline = this.splinePoints.length > 0;
-        const layout = await this.adapter.loadLayout(paths);
-        if (this.isStaleLoad(load)) {
-          return;
-        }
-        this.applyLayout(layout);
-        this.updateArea(true);
-        if (!hadSpline) {
-          // the layout wasn't known when the view was set up: fly to the area now
-          this.goHomeOrToArea();
-        }
-      } else if (this.adapter && !this.adapter.chunkPositions) {
-        const chunkPositions = await this.loadChunkPositionsFile(paths.find(x => x.endsWith('terrain_chunks.json')));
-        if (this.isStaleLoad(load)) {
-          return;
-        }
-        this.chunkPositions = chunkPositions;
-        if (!this.adapter.splinePoints && this.chunkPositions) {
-          this.splinePoints = this.chunkPositions.map(position => ({ position: toViewer(position), orientation: 0 }));
-          this.minimapSpline = this.chunkPositions;
-          this.minimapPointsOnly = true;
-          this.updateArea(true);
         }
       }
     } else {
@@ -1194,19 +1127,6 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
 
   raceDirectionLabel(direction: string): string {
     return direction.charAt(0).toUpperCase() + direction.slice(1);
-  }
-
-  private async loadChunkPositionsFile(path: string | undefined): Promise<Point3[] | null> {
-    if (!path) {
-      return null;
-    }
-    try {
-      const positions: Point3[] = await (await fetch(path)).json();
-      return positions.map(toViewer);
-    } catch (err) {
-      console.warn('Could not load terrain chunk positions', err);
-      return null;
-    }
   }
 
   // Folder with terrain textures (`<name>.png`), null for placeholder textures
@@ -1640,11 +1560,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     chunkNodes.forEach((node, i) => this.chunkIndices.set(node, i));
     const adapter = this.adapter;
     const options: TrackMapEntityOptions = {
-      source: new ObjTrackChunkSource(
-        adapter.chunkExport ? node => this.requestChunkFiles(node) : null,
-        this.serializedFiles,
-        this.assetQuery,
-      ),
+      source: new ObjTrackChunkSource(node => this.requestChunkFiles(node), this.serializedFiles, this.assetQuery),
       texturesPath: this.terrainTexturesPath,
       assetQuery: this.assetQuery,
       // textures the track serializer adds to the archive's (the NFS2 road lines' lin<n>) are next to the chunks
@@ -1660,7 +1576,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       raceObjects: this.raceObjects,
       raceDirection$: this.raceDirection$,
       hideUnknown$: this.mainService.hideHiddenFields$,
-      chunkFiles: adapter.chunkExport ? node => this.requestChunkFiles(node) : undefined,
+      chunkFiles: node => this.requestChunkFiles(node),
       exportAssets: (asset, assetOptions) =>
         this.mainService.api.serializePreviewAsset(this.resourceId!, asset, assetOptions),
     };
