@@ -187,6 +187,35 @@ class TestCrpSpatialEdits(unittest.TestCase):
         self.assertEqual(changes[0]['newValue'], {'x': 0.0, 'y': -1.0, 'z': 0.0})
         self.assertEqual(handles[0]['normal'], [0.0, 0.0, 1.0])
 
+    def test_triangles_follow_triangle_parts_changed_in_place(self):
+        """An undone import changes a level's `pr` parts in place (index tables, counts): the triangles follow, a vertex
+        move keeps the layout"""
+        from library.changes_service import ChangeExecutor
+        from library.spatial_edit import apply_spatial_moves
+        from resources.eac.geometries.nfs5 import _CrpMeshLayout
+
+        layout = self.block._layout(self.data)
+        handle = self.block.spatial_handle(self.data, 'vertex', '0')
+        apply_spatial_moves(
+            'car.crp__data',
+            self.block,
+            self.data,
+            'vertex',
+            [{'id': '0', 'position': [c + 0.1 for c in handle['position']], 'rotation': None}],
+        )
+        ChangeExecutor.revision += 1
+        self.assertIs(self.block._layout(self.data), layout)
+        first = self.block.spatial_handles(self.data, 'polygon')[0]
+        part = self.data['articles'][0]['parts'][int(first['data_path'].split('/')[3])]['data']
+        table = part['data']['index_table']
+        table[1], table[2] = table[2], table[1]
+        part['num_data'] -= 3
+        ChangeExecutor.revision += 1
+        self.assertEqual(
+            [p['vertices'] for p in self.block.mesh_polygons(self.data)],
+            [vertices for _, _, _, vertices, _ in _CrpMeshLayout(self.block, self.data).polygons],
+        )
+
     def test_triangles_and_their_texture_coordinates(self):
         polygons = self.block.spatial_handles(self.data, 'polygon')
         first = polygons[0]

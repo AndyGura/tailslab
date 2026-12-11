@@ -1439,6 +1439,42 @@ class _CrpMeshLayout:
                 for uv in set(uvs or []):
                     self.uv_users[(i, lod, uv)] += 1
 
+    @staticmethod
+    def signature(block, data) -> tuple:
+        """What the layout is built from: the parts' kinds, levels, frames and damage, the `vt` parts' lengths, the
+        names, the `pr` parts' primitives, info rows and index tables; not the values a vertex move changes"""
+        choice = block.field_blocks_map['parts'].child
+        vertex = choice.get_choice_index_by_class_name('VertexPart')
+        triangle = choice.get_choice_index_by_class_name('TrianglePart')
+        text = choice.get_choice_index_by_class_name('TextPart4')
+
+        def part_signature(part):
+            kind, part_data = part['choice_index'], part['data']
+            if kind == text:
+                return kind, part_data['identifier'], part_data['data']
+            info = part_data.get('part_info')
+            levels = tuple(info.get(k) for k in ('lod', 'animation_index', 'damage')) if info else None
+            if kind == vertex:
+                return kind, levels, len(part_data['data'])
+            if kind == triangle:
+                triangles = part_data['data']
+                return (
+                    kind,
+                    levels,
+                    part_data['num_data'],
+                    triangles['primitive_type'],
+                    tuple(
+                        (x['choice_index'], x['data']['offset'], x['data'].get('index_stream'))
+                        for x in triangles['info_rows']
+                    ),
+                    tuple(x['offset'] for x in triangles['index_rows']),
+                    tuple(triangles['index_table']),
+                    tuple(triangles['uv_index_table']),
+                )
+            return kind, levels
+
+        return tuple(part_signature(p) for a in data['articles'] for p in a['parts'])
+
     def vertex(self, index: int) -> Tuple[int, int, int, int, int]:
         """(article, `vt` part, level, frame, vertex of the part) of vertex `index`"""
         i, j, lod, frame, first = self.vertex_parts[bisect.bisect_right(self.starts, index) - 1]
@@ -1523,20 +1559,16 @@ class CrpMeshSpatialEditable(DummySpatialEditable, MeshSpatialEditable):
         return {f'articles/{article}/parts/{j}/data/data/position': stored_value(position_block, target)}
 
     def _layout(self, read_data) -> _CrpMeshLayout:
-        """One layout per loaded file and structure of its parts: an import adds and removes parts, the undo of one
-        changes them in place (checked when a change was applied or reverted since, `ChangeExecutor.revision`)"""
+        """One layout per loaded file and structure of its parts (`_CrpMeshLayout.signature`): an import adds and
+        removes parts, the undo of one changes them in place (checked when a change was applied or reverted since,
+        `ChangeExecutor.revision`)"""
         from library.changes_service import ChangeExecutor
 
         articles = read_data['articles']
         cached = getattr(self, '_crp_mesh_layout', None)
         if cached is not None and cached[0] is articles and cached[1] == ChangeExecutor.revision:
             return cached[3]
-        vertex_choice = self.field_blocks_map['parts'].child.get_choice_index_by_class_name('VertexPart')
-        signature = tuple(
-            (p['choice_index'], len(p['data']['data']) if p['choice_index'] == vertex_choice else 0)
-            for a in articles
-            for p in a['parts']
-        )
+        signature = _CrpMeshLayout.signature(self, read_data)
         layout = cached[3] if cached is not None and cached[0] is articles and cached[2] == signature else None
         if layout is None:
             layout = _CrpMeshLayout(self, read_data)
