@@ -4,6 +4,8 @@ import type { TrackAreaShapes, TrackMapAdapter, TrackOverlay, TrackRoad, TrackSp
 import { Nfs4TrackMapEntity } from '../../../../../nfs-three-lib/nfs4-track-map-entity';
 import { Nfs4TrackAreaComponent } from './nfs4-track-area/nfs4-track-area.component';
 import { Nfs4TrackSourceComponent } from './nfs4-track-source/nfs4-track-source.component';
+import { fetchExportJson } from './track-export-files';
+import { sliceAreaShapes, sliceRuns } from './track-slices';
 
 // NFS4 tracks are 1 / 1.3 of their real size in the files: the converter exports them in meters, every position
 // times this (`NFS4_TRACK_SCALE` of serializers/maps.py)
@@ -202,19 +204,19 @@ export function nfs4AreaShapes(data: BlockData, n: number): TrackAreaShapes | nu
   } else if (nfs4IsClosed(data)) {
     slices.push(0);
   }
-  const left = slices.map(s => across(vroad[s], -vroad[s].left_wall));
-  const right = slices.map(s => across(vroad[s], vroad[s].right_wall));
   const v = vroad[n];
-  return {
-    outline: [...right, ...[...left].reverse(), right[0]],
-    slice: [across(v, -v.left_wall), scaled(v.ref_point), across(v, v.right_wall)],
-    posts: [
-      { position: across(v, -v.left_lanes * v.left_lane_width), kind: 'verge' },
-      { position: across(v, v.right_lanes * v.right_lane_width), kind: 'verge' },
-      { position: across(v, -v.left_wall), kind: 'barrier' },
-      { position: across(v, v.right_wall), kind: 'barrier' },
-    ],
-  };
+  return sliceAreaShapes(
+    slices.map(s => vroad[s]),
+    v,
+    scaled(v.ref_point),
+    across,
+    s => ({
+      left: s.left_wall,
+      right: s.right_wall,
+      leftLanes: s.left_lanes * s.left_lane_width,
+      rightLanes: s.right_lanes * s.right_lane_width,
+    }),
+  );
 }
 
 // The slice a spatial edit handle belongs to: a slice's own, the AI lines', the slice of its block nearest to a
@@ -301,34 +303,12 @@ export function nfs4HandlePanels(
   return [];
 }
 
-// Runs of consecutive slices having a point (`at` null: none there) as lines; a circuit's run all around is closed
-function runs(count: number, closed: boolean, at: (s: number) => Point3 | null): TrackRoad[] {
-  const lines: TrackRoad[] = [];
-  let run: Point3[] = [];
-  for (let s = 0; s < count; s++) {
-    const p = at(s);
-    if (p) {
-      run.push(p);
-    } else {
-      if (run.length > 1) {
-        lines.push({ points: run, closed: false });
-      }
-      run = [];
-    }
-  }
-  if (run.length > 1) {
-    lines.push({ points: run, closed: closed && run.length === count });
-  }
-  return lines;
-}
-
 // An AI line as the serializer writes it with the chunks ("ai_line.json" of spdFA.bin, "ai_line_reverse.json" of
 // spdRA.bin: game axes, metres), no line without the file
 async function loadAiLine(serializedPaths: string[], name: string): Promise<TrackRoad[]> {
-  const path = serializedPaths.find(x => x.endsWith(`/${name}`) || x === name);
   try {
     // written again after every change
-    const loaded = path ? await (await fetch(path, { cache: 'no-store' })).json() : null;
+    const loaded = await fetchExportJson(serializedPaths, name);
     return loaded?.points?.length ? [{ points: loaded.points, closed: loaded.closed }] : [];
   } catch (err) {
     console.warn(`Could not load ${name}`, err);
@@ -345,10 +325,10 @@ export async function nfs4Overlays(data: BlockData, serializedPaths: string[]): 
   const lanes: TrackRoad[] = [];
   for (let i = 0; i < 4; i++) {
     lanes.push(
-      ...runs(vroad.length, closed, s =>
+      ...sliceRuns(vroad.length, closed, s =>
         i < vroad[s].right_lanes ? across(vroad[s], (i + 0.5) * vroad[s].right_lane_width) : null,
       ),
-      ...runs(vroad.length, closed, s =>
+      ...sliceRuns(vroad.length, closed, s =>
         i < vroad[s].left_lanes ? across(vroad[s], -(i + 0.5) * vroad[s].left_lane_width) : null,
       ),
     );
@@ -391,8 +371,8 @@ export async function nfs4Overlays(data: BlockData, serializedPaths: string[]): 
       description: "The slices' left and right walls: the AI's road borders (nfs4.exe 0x41ad10)",
       color: 0xe57373,
       lines: [
-        ...runs(vroad.length, closed, s => across(vroad[s], -vroad[s].left_wall)),
-        ...runs(vroad.length, closed, s => across(vroad[s], vroad[s].right_wall)),
+        ...sliceRuns(vroad.length, closed, s => across(vroad[s], -vroad[s].left_wall)),
+        ...sliceRuns(vroad.length, closed, s => across(vroad[s], vroad[s].right_wall)),
       ],
     },
   ];

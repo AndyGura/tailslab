@@ -17,6 +17,7 @@ import {
   TrackRoad,
   TrackRouteTexts,
 } from './track-map-adapters';
+import { fetchExportJson, layoutExtra } from './track-export-files';
 
 // The race route of an NFS Hot Pursuit 2 PC level as the serializer writes it ("race_route.json", `Nfs6Race.route_json`
 // of resources/eac/maps/nfs6_race.py): NFSU's route file with the other road paths (`roads`), the police helicopter's
@@ -68,10 +69,6 @@ const NFS6_OVERLAY_TEXTS: RaceOverlayTexts = {
     'neighbours is lost',
 };
 
-function extraOf(layout: TrackLayout | null | undefined): Nfs6LayoutExtra | null {
-  return (layout?.extra as Nfs6LayoutExtra) || null;
-}
-
 const roads = (lines: number[][][] | undefined): TrackRoad[] =>
   (lines || []).filter(points => points.length > 1).map(points => ({ points: points.map(yUp), closed: false }));
 
@@ -80,10 +77,7 @@ const roads = (lines: number[][][] | undefined): TrackRoad[] =>
 // after each change) and the race's compartments' floors (`race_ground.json`). Without a route, the chunk centers,
 // shown as dots. A new route point snaps to the road paths
 export async function nfs6LoadLayout(serializedPaths: string[]): Promise<TrackLayout> {
-  const load = async (name: string) => {
-    const path = serializedPaths.find(x => x.endsWith(name));
-    return path ? await (await fetch(path, { cache: 'no-store' })).json() : null;
-  };
+  const load = (name: string) => fetchExportJson(serializedPaths, name);
   const [chunks, route, ground]: [Point3[] | null, Nfs6RouteFile | null, any] = await Promise.all([
     load('terrain_chunks.json'),
     load('race_route.json'),
@@ -112,7 +106,7 @@ export async function nfs6LoadLayout(serializedPaths: string[]): Promise<TrackLa
 // The other road paths (shortcuts, other roads), the helicopter's flight paths, the race's route, grid, line and
 // compartments (`raceRouteOverlays`)
 export function nfs6Overlays(layout: TrackLayout | null): TrackOverlay[] {
-  const extra = extraOf(layout);
+  const extra = layoutExtra<Nfs6LayoutExtra>(layout);
   return [
     {
       key: 'roads',
@@ -156,5 +150,5 @@ export const NFS6_TRACK_ADAPTER: TrackMapAdapter = {
   chunkGraph: nodes => proximityChunkGraph(nodes, 6),
   loadDepth: 2,
   overlays: (data, files, layout) => nfs6Overlays(layout || null),
-  route: layout => raceRouteInfo(extraOf(layout)?.route, NFS6_ROUTE_TEXTS),
+  route: layout => raceRouteInfo(layoutExtra<Nfs6LayoutExtra>(layout)?.route, NFS6_ROUTE_TEXTS),
 };

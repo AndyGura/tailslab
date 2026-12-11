@@ -274,8 +274,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   edit mode (`handleArea`, given the layout and the handle: a TNFS road point, its terrain row, a prop's anchor; NFS5:
   a slice's road point, else the one nearest to the handle). A road point may name its record (`slice`: NFS5's
   `DmiS` slice of a route point); the layout's `extra` is what the adapter's `loadLayout` read besides (NFS5: the
-  sections, the chunk of each article), given to `areaShapes`, `handleArea`, `areaHandles` and the area component
-  (`layout`). An NFSU2 / NFSMW world's road points are its chunks (sections, `areaNoun` "Section": the sidebar and status
+  sections, the chunk of each article; NFS2: the AI lanes file its lane overlays name), given to `areaShapes`,
+  `handleArea`, `areaHandles`, `overlays` and the area component (`layout`; `layoutExtra` of `track-export-files.ts`,
+  whose `fetchExportJson` reads a JSON file of the export by name, again after every change). An NFSU2 / NFSMW world's road points are its chunks (sections, `areaNoun` "Section": the sidebar and status
   bar name them so; `chunkGraph` gets the layout too; `cameraFar`: the camera's far plane, 10 km by default;
   `homeView`: where the camera starts once the layout is loaded and where Home takes it, with its area: a world's
   street nearest the medians of its drivable sections' nodes, 2.5 m over the road looking along it; without one the
@@ -283,7 +284,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   it). The minimap highlights its chunk (with `minimapAreaOutline`: the
   outline of its `areaShapes`, a world section's boundary) and
   marks it; the viewport marks the road point (sphere) and draws the adapter's `areaShapes` (given the layout's spline
-  points too: NFS2's slices carry their borders and lanes; TNFS: the chunk's outline
+  points too: NFS2's slices carry their borders and lanes; the roads of slices, NFS2-NFS5, by `track-slices.ts`:
+  `sliceAreaShapes`, `roadOutline`, their lane lines `sliceRuns` / `keyedSliceRuns`, TNFS's too; TNFS: the chunk's outline
   and the road point's terrain row, depth tested 15 cm over the terrain; posts at the verges, yellow, and barriers,
   red, drawn through). Its data: the adapter's `areaComponent` (inputs `TrackAreaProperties`, `textureUrl`: the URL
   of an image of the track's textures folder, a new function when the textures are exported again; TNFS

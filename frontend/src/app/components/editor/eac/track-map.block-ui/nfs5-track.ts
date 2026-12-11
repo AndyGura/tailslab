@@ -12,6 +12,8 @@ import { Nfs5TrackMapEntity } from '../../../../../nfs-three-lib/nfs5-track-map-
 import { Nfs5TrackAreaComponent } from './nfs5-track-area/nfs5-track-area.component';
 import { Nfs5TrackSoundComponent } from './nfs5-track-sound/nfs5-track-sound.component';
 import { Nfs5TrackSceneElementComponent } from './nfs5-track-scene-element/nfs5-track-scene-element.component';
+import { fetchExportJson, layoutExtra as extraOf } from './track-export-files';
+import { sliceAreaShapes, sliceRuns } from './track-slices';
 
 // What the NFS5 adapter reads of `track_layout.json` besides the chunks and the route (`TrackLayout.extra`)
 export interface Nfs5LayoutExtra {
@@ -25,9 +27,8 @@ export interface Nfs5LayoutExtra {
 // the chunks' positions, the race route's slices with the slice and the chunk of each, the other roads, the sections
 // and the chunk of every article
 export async function nfs5LoadLayout(serializedPaths: string[]): Promise<TrackLayout> {
-  const path = serializedPaths.find(x => x.endsWith('track_layout.json'));
   // written again after every change
-  const layout = path ? await (await fetch(path, { cache: 'no-store' })).json() : { chunks: [], closed: false };
+  const layout = (await fetchExportJson(serializedPaths, 'track_layout.json')) || { chunks: [], closed: false };
   const extra: Nfs5LayoutExtra = { sections: layout.sections || [], articleChunks: layout.article_chunks || [] };
   return {
     chunkPositions: layout.chunks.map((c: any) => c.position),
@@ -41,7 +42,7 @@ export async function nfs5LoadLayout(serializedPaths: string[]): Promise<TrackLa
 }
 
 function layoutExtra(layout?: TrackLayout | null): Nfs5LayoutExtra {
-  return layout?.extra || { sections: [], articleChunks: [] };
+  return extraOf<Nfs5LayoutExtra>(layout) || { sections: [], articleChunks: [] };
 }
 
 // The parts of a CRP article of an identifier ("esaB", "rt", "fe"...), with their index in the article's parts
@@ -184,18 +185,13 @@ export function nfs5AreaShapes(data: BlockData, n: number, splinePoints: TrackSp
   const run = splinePoints
     .filter(p => p.chunk === chunk && p.slice !== undefined && slices[p.slice!])
     .map(p => slices[p.slice!]);
-  const left = run.map(s => across(s, -s.left_half_width));
-  const right = run.map(s => across(s, s.right_half_width));
-  return {
-    outline: run.length > 1 ? [...right, ...[...left].reverse(), right[0]] : [],
-    slice: [across(slice, -slice.left_half_width), slice.position, across(slice, slice.right_half_width)],
-    posts: [
-      { position: across(slice, -slice.left_lanes * slice.left_lane_width), kind: 'verge' },
-      { position: across(slice, slice.right_lanes * slice.right_lane_width), kind: 'verge' },
-      { position: across(slice, -slice.left_half_width), kind: 'barrier' },
-      { position: across(slice, slice.right_half_width), kind: 'barrier' },
-    ],
-  };
+  const shapes = sliceAreaShapes(run, slice, slice.position, across, s => ({
+    left: s.left_half_width,
+    right: s.right_half_width,
+    leftLanes: s.left_lanes * s.left_lane_width,
+    rightLanes: s.right_lanes * s.right_lane_width,
+  }));
+  return { ...shapes, outline: run.length > 1 ? shapes.outline : [] };
 }
 
 // The road point of a selected handle: a slice's (the road, the AI lines), else the one nearest to the handle (an
@@ -269,31 +265,17 @@ export function nfs5HandlePanels(
 
 // Runs of consecutive slices of each section having a point (`at` null: none there) as lines
 function sectionLines(sections: [number, number][], closed: boolean, at: (s: number) => Point3 | null): TrackRoad[] {
-  const lines: TrackRoad[] = [];
-  for (const [first, last] of sections) {
-    let run: Point3[] = [];
-    for (let s = first; s <= last + 1; s++) {
-      const p = s <= last ? at(s) : null;
-      if (p) {
-        run.push(p);
-        continue;
-      }
-      if (run.length > 1) {
-        lines.push({ points: run, closed: closed && sections.length === 1 && run.length === last - first + 1 });
-      }
-      run = [];
-    }
-  }
-  return lines;
+  return sections.flatMap(([first, last]) =>
+    sliceRuns(last - first + 1, closed && sections.length === 1, s => at(first + s)),
+  );
 }
 
 // A racing line as the serializer writes it with the chunks ("ai_line.json" of `<track>0.lsp`, "ai_line_reverse.json"
 // of `<track>1.lsp`: lines along the sections, CRP coordinates), none without the file
 async function loadAiLines(serializedPaths: string[], name: string): Promise<TrackRoad[]> {
-  const path = serializedPaths.find(x => x.endsWith(`/${name}`) || x === name);
   try {
     // written again after every change
-    const loaded = path ? await (await fetch(path, { cache: 'no-store' })).json() : null;
+    const loaded = await fetchExportJson(serializedPaths, name);
     return loaded?.lines || [];
   } catch (err) {
     console.warn(`Could not load ${name}`, err);

@@ -3,6 +3,8 @@ import type { TrackAreaShapes, TrackLayout, TrackMapAdapter, TrackOverlay, Track
 import { BlockData } from '../../types';
 import { Nfs3TrackMapEntity } from '../../../../../nfs-three-lib/nfs3-track-map-entity';
 import { Nfs3TrackAreaComponent } from './nfs3-track-area/nfs3-track-area.component';
+import { fetchExportJson } from './track-export-files';
+import { sliceAcross, sliceAreaShapes } from './track-slices';
 
 // An NFS3 FRD block holds 8 slices (the last one of a track may have fewer): slice s is in block s >> 3, as nfs3.exe
 // finds it
@@ -24,11 +26,12 @@ export interface Nfs3RoutePoint {
 // The layout of `track_route.json`: chunks at the block positions, the slices as the road spline, the shortcuts as the
 // other roads
 export async function nfs3LoadLayout(serializedPaths: string[]): Promise<TrackLayout> {
-  const path = serializedPaths.find(x => x.endsWith('track_route.json'));
   // written again after every change, at the same URL
-  const route = path
-    ? await (await fetch(path, { cache: 'no-store' })).json()
-    : { chunks: [], points: [], closed: true };
+  const route = (await fetchExportJson(serializedPaths, 'track_route.json')) || {
+    chunks: [],
+    points: [],
+    closed: true,
+  };
   return {
     chunkPositions: route.chunks,
     splinePoints: route.points,
@@ -39,8 +42,7 @@ export async function nfs3LoadLayout(serializedPaths: string[]): Promise<TrackLa
 
 // The point `offset` m along the slice's right vector from its centre
 export function nfs3Across(point: Nfs3RoutePoint, offset: number): Point3 {
-  const right = point.right ? Pnt3.norm(point.right) : { x: 0, y: 0, z: 0 };
-  return Pnt3.add(point.position, Pnt3.scalarMult(right, offset));
+  return sliceAcross(point.position, point.right, offset);
 }
 
 // The slices of block `block` and the next block's first one (the block's far end)
@@ -59,22 +61,18 @@ export function nfs3AreaShapes(points: Nfs3RoutePoint[], n: number): TrackAreaSh
   if (!point?.right) {
     return null;
   }
-  const slices = blockSlices(points, Math.floor(n / NFS3_SLICES_PER_BLOCK));
-  const outline = [
-    ...slices.map(s => nfs3Across(s, s.right_border ?? 0)),
-    ...[...slices].reverse().map(s => nfs3Across(s, -(s.left_border ?? 0))),
-  ];
-  const lanes = point.lanes ?? { left: 0, right: 0 };
-  return {
-    outline: [...outline, outline[0]],
-    slice: [nfs3Across(point, -(point.left_border ?? 0)), point.position, nfs3Across(point, point.right_border ?? 0)],
-    posts: [
-      { position: nfs3Across(point, -lanes.left * (point.left_lane_width ?? 0)), kind: 'verge' },
-      { position: nfs3Across(point, lanes.right * (point.right_lane_width ?? 0)), kind: 'verge' },
-      { position: nfs3Across(point, -(point.left_border ?? 0)), kind: 'barrier' },
-      { position: nfs3Across(point, point.right_border ?? 0), kind: 'barrier' },
-    ],
-  };
+  return sliceAreaShapes(
+    blockSlices(points, Math.floor(n / NFS3_SLICES_PER_BLOCK)),
+    point,
+    point.position,
+    nfs3Across,
+    s => ({
+      left: s.left_border ?? 0,
+      right: s.right_border ?? 0,
+      leftLanes: (s.lanes?.left ?? 0) * (s.left_lane_width ?? 0),
+      rightLanes: (s.lanes?.right ?? 0) * (s.right_lane_width ?? 0),
+    }),
+  );
 }
 
 // The block of an extra object (XOBJ) of chunk `chunk` (4 per block, then one of the whole track: the block nearest to
@@ -211,11 +209,10 @@ export function nfs3HandlePanels(
 
 // `track_ai.json` (`nfs3_track_ai`): the middles of the road's lanes and the lane SPEEDSF.BIN tells the AI to drive
 export async function nfs3AiOverlays(serializedPaths: string[]): Promise<TrackOverlay[]> {
-  const path = serializedPaths.find(x => x.endsWith('track_ai.json'));
-  if (!path) {
+  const ai = await fetchExportJson(serializedPaths, 'track_ai.json');
+  if (!ai) {
     return [];
   }
-  const ai = await (await fetch(path, { cache: 'no-store' })).json();
   const overlays: TrackOverlay[] = [
     {
       key: 'ai_lanes',

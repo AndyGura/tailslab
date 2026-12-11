@@ -1,4 +1,4 @@
-import { Pnt3, Point3 } from '@gg-web-engine/core';
+import { Point3 } from '@gg-web-engine/core';
 import { BlockData } from '../../types';
 import type {
   TrackAreaShapes,
@@ -10,6 +10,8 @@ import type {
 } from './track-map-adapters';
 import { Nfs2TrackMapEntity } from '../../../../../nfs-three-lib/nfs2-track-map-entity';
 import { Nfs2TrackAreaComponent } from './nfs2-track-area/nfs2-track-area.component';
+import { fetchExportJson, layoutExtra } from './track-export-files';
+import { keyedSliceRuns, roadOutline, sliceAcross, sliceRuns } from './track-slices';
 
 // NFS2 / NFS2 SE TRK (resources/eac/maps/nfs2.py `TrkMap`): blocks of 8 slices; the slices (the road the physics and
 // the AI walk) are the COL file's collision_data, which `TrkMapSerializer.serialize_chunks` writes to
@@ -31,20 +33,14 @@ export interface Nfs2Slice extends TrackSplinePoint {
   ai_lane: number;
 }
 
-const ROUTE_FILE = 'track_route.json';
-
-async function loadRoute(serializedPaths: string[]): Promise<any> {
-  const path = serializedPaths.find(x => x.endsWith(ROUTE_FILE));
-  // written again after an edit or a linked file pick, at the same path
-  return path
-    ? await (await fetch(path, { cache: 'no-store' })).json()
-    : { chunks: [], points: [], closed: true, roads: [] };
+// What the NFS2 layout holds besides: the AI lanes file the slices' `ai_lane` come from
+interface Nfs2LayoutExtra {
+  aiLanesFile: string | null;
 }
 
 // The point `distance` m to the right of the slice's centre (left for a negative one)
 function across(slice: Nfs2Slice, distance: number): Point3 {
-  const right = Pnt3.norm(slice.right);
-  return Pnt3.add(slice.position, Pnt3.scalarMult(right, distance));
+  return sliceAcross(slice.position, slice.right, distance);
 }
 
 // The slices of the block of slice `n` and the first one after it (closing its outline)
@@ -64,10 +60,6 @@ export function nfs2AreaShapes(data: BlockData, n: number, points: TrackSplinePo
     return null;
   }
   const ofBlock = blockSlices(slices, n);
-  const outline = [
-    ...ofBlock.map(s => across(s, -s.left_border)),
-    ...[...ofBlock].reverse().map(s => across(s, s.right_border)),
-  ];
   const posts: TrackAreaShapes['posts'] = [
     { position: across(slice, -slice.left_border), kind: 'barrier' },
     { position: across(slice, slice.right_border), kind: 'barrier' },
@@ -79,7 +71,10 @@ export function nfs2AreaShapes(data: BlockData, n: number, points: TrackSplinePo
     posts.push({ position: across(slice, slice.right_count * slice.right_lane_width), kind: 'verge' });
   }
   return {
-    outline: [...outline, outline[0]],
+    outline: roadOutline(
+      ofBlock.map(s => across(s, -s.left_border)),
+      ofBlock.map(s => across(s, s.right_border)),
+    ),
     slice: [across(slice, -slice.left_border), slice.position, across(slice, slice.right_border)],
     posts,
   };
@@ -129,51 +124,20 @@ export function nfs2AiLanesRaces(file: string | null | undefined): string {
 }
 
 export function nfs2LaneOverlays(slices: Nfs2Slice[], aiLanesFile?: string | null): TrackOverlay[] {
+  // the lanes of a side, the nearest first, as far out as a slice has them
+  const sideLanes = (side: 'l' | 'r', count: (slice: Nfs2Slice) => number) =>
+    Array.from({ length: Math.max(0, ...slices.map(count)) }, (_, k) => `${side}${k}`);
+  const keys = [...sideLanes('l', s => s.left_count), ...sideLanes('r', s => s.right_count)];
+  const positions = slices.map(slice => new Map(nfs2LanePositions(slice).map(l => [l.lane, l.position])));
   const roads: { [side: string]: TrackRoad[] } = { l: [], r: [] };
-  const runs = new Map<string, Point3[]>();
-  const end = (lane: string) => {
-    const run = runs.get(lane);
-    if (run && run.length > 1) {
-      roads[lane[0]].push({ points: run, closed: false });
-    }
-    runs.delete(lane);
-  };
-  slices.forEach(slice => {
-    const here = nfs2LanePositions(slice);
-    for (const lane of [...runs.keys()]) {
-      if (!here.some(l => l.lane === lane)) {
-        end(lane);
-      }
-    }
-    for (const { lane, position } of here) {
-      runs.set(lane, [...(runs.get(lane) || []), position]);
-    }
-  });
-  for (const [lane, run] of [...runs]) {
-    if (run.length === slices.length) {
-      roads[lane[0]].push({ points: run, closed: true });
-      runs.delete(lane);
-    } else {
-      end(lane);
-    }
+  for (const { key, road } of keyedSliceRuns(slices.length, keys, true, (s, lane) => positions[s].get(lane) ?? null)) {
+    roads[key[0]].push(road);
   }
   const description =
     "The middles of the slices' lanes (the COL's `lanes`, `left_lane_width`, `right_lane_width`), where nfs2sen.exe " +
     'places the traffic and the AI racers pick their lane (AI_TrafficSpawn 0x42ae80, AI_LaneTarget 0x4284e0)';
   // the AI racers' lanes: a line per run of slices with a preference
-  const racing: TrackRoad[] = [];
-  let run: Point3[] = [];
-  for (const slice of [...slices, null]) {
-    const at = slice ? nfs2AiLanePosition(slice, slice.ai_lane) : null;
-    if (at) {
-      run.push(at);
-    } else {
-      if (run.length > 1) {
-        racing.push({ points: run, closed: false });
-      }
-      run = [];
-    }
-  }
+  const racing = sliceRuns(slices.length, false, s => nfs2AiLanePosition(slices[s], slices[s].ai_lane));
   const races = nfs2AiLanesRaces(aiLanesFile);
   const none = slices.every(slice => !slice.ai_lane)
     ? ' It names none: in these races the racers vote for no lane.'
@@ -304,12 +268,20 @@ export function nfs2HandlePanels(data: BlockData, kind: string, id: string): { t
 // (block positions, the COL's slices) from "track_route.json"; textures of the QFS, props of the TRK and the COL
 export const NFS2_TRACK_ADAPTER: TrackMapAdapter = {
   loadLayout: async (serializedPaths: string[]): Promise<TrackLayout> => {
-    const route = await loadRoute(serializedPaths);
+    // written again after an edit or a linked file pick, at the same path
+    const route = (await fetchExportJson(serializedPaths, 'track_route.json')) || {
+      chunks: [],
+      points: [],
+      closed: true,
+      roads: [],
+    };
+    const extra: Nfs2LayoutExtra = { aiLanesFile: route.ai_lanes_file ?? null };
     return {
       chunkPositions: route.chunks,
       splinePoints: route.points,
       isClosed: route.closed,
       roads: route.roads || [],
+      extra,
     };
   },
   textureArchive: 'nfs2_track_textures',
@@ -325,8 +297,7 @@ export const NFS2_TRACK_ADAPTER: TrackMapAdapter = {
     list: nfs2BlockProps,
   },
   handlePanels: nfs2HandlePanels,
-  overlays: async (_data, serializedPaths) => {
-    const route = await loadRoute(serializedPaths);
-    return nfs2LaneOverlays(route.points, route.ai_lanes_file);
-  },
+  // of the layout's slices (`loadLayout` read them just before)
+  overlays: async (_data, _serializedPaths, layout) =>
+    nfs2LaneOverlays((layout?.splinePoints || []) as Nfs2Slice[], layoutExtra<Nfs2LayoutExtra>(layout)?.aiLanesFile),
 };

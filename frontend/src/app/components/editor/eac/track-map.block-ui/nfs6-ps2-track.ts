@@ -14,6 +14,7 @@ import {
   yUp,
 } from './blackbox-world';
 import { TrackLayout, TrackMapAdapter, TrackOverlay, TrackRoad, TrackRouteTexts } from './track-map-adapters';
+import { fetchExportJson, layoutExtra } from './track-export-files';
 
 // The race route of an NFS Hot Pursuit 2 PS2 track bundle as the serializer writes it ("race_route.json",
 // `nfs6_ps2_route_json`): NFSU's route file and the routes of chunk 0x34121 (`lanes`: the AI racers' racing lines,
@@ -65,19 +66,12 @@ const NFS6_PS2_OVERLAY_TEXTS: RaceOverlayTexts = {
     'ground around its own roads',
 };
 
-function extraOf(layout: TrackLayout | null | undefined): Nfs6Ps2LayoutExtra | null {
-  return (layout?.extra as Nfs6Ps2LayoutExtra) || null;
-}
-
 // The layout of an NFS Hot Pursuit 2 PS2 track bundle from the serializer's files: the chunks and visible zones of
 // `world_layout.json`, the race route and the other track paths of `track_route.json`, the race route as the editor
 // draws it (`race_route.json`, written again after each change) and the track's ground (`race_ground.json`). Without
 // a route, the chunk centers, shown as dots. A new route point snaps to the AI and traffic routes
 export async function nfs6Ps2LoadLayout(serializedPaths: string[]): Promise<TrackLayout> {
-  const load = async (name: string) => {
-    const path = serializedPaths.find(x => x.endsWith(name));
-    return path ? await (await fetch(path, { cache: 'no-store' })).json() : null;
-  };
+  const load = (name: string) => fetchExportJson(serializedPaths, name);
   const [world, trackRoute, route, ground]: [BlackBoxWorldLayout | null, any, Nfs6Ps2RouteFile | null, any] =
     await Promise.all([
       load('world_layout.json'),
@@ -110,7 +104,7 @@ export async function nfs6Ps2LoadLayout(serializedPaths: string[]): Promise<Trac
 // The track path's branches, the AI racers' racing lines and the traffic's lanes (chunk 0x34121), the race's route,
 // grids, timing lines and ground (`raceRouteOverlays`)
 export function nfs6Ps2Overlays(layout: TrackLayout | null): TrackOverlay[] {
-  const extra = extraOf(layout);
+  const extra = layoutExtra<Nfs6Ps2LayoutExtra>(layout);
   return [
     {
       key: 'roads',
@@ -156,7 +150,7 @@ export const NFS6_PS2_TRACK_ADAPTER: TrackMapAdapter = {
   bundledTextures: true,
   hasSkybox: true,
   chunkGraph: (nodes, layout, allChunks) => {
-    const world = extraOf(layout)?.world;
+    const world = layoutExtra<Nfs6Ps2LayoutExtra>(layout)?.world;
     return world ? blackBoxZoneGraph(nodes, world, allChunks) : new MapGraph(nodes[0]);
   },
   allChunksSwitch: {
@@ -170,5 +164,5 @@ export const NFS6_PS2_TRACK_ADAPTER: TrackMapAdapter = {
   lodLabel: lod =>
     lod < 0 ? 'As the game (by distance)' : `Slot ${lod} (${['full detail', 'detail 1', 'detail 2'][lod] || 'detail'})`,
   overlays: (data, files, layout) => nfs6Ps2Overlays(layout || null),
-  route: layout => raceRouteInfo(extraOf(layout)?.route, NFS6_PS2_ROUTE_TEXTS),
+  route: layout => raceRouteInfo(layoutExtra<Nfs6Ps2LayoutExtra>(layout)?.route, NFS6_PS2_ROUTE_TEXTS),
 };

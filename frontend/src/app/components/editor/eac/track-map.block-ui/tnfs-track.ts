@@ -1,6 +1,7 @@
 import { Pnt3, Point3 } from '@gg-web-engine/core';
 import { BlockData } from '../../types';
 import type { TrackAreaShapes, TrackOverlay, TrackRoad } from './track-map-adapters';
+import { keyedSliceRuns } from './track-slices';
 
 // TNFS TRI (resources/eac/maps/tnfs.py `TriMap`): 4 road points per terrain chunk, each with a terrain row of 11
 // vertices A0..A10, stored as offsets: A0 from the road point, A1 and A6 from A0, A2..A5 and A7..A10 from the previous
@@ -165,38 +166,13 @@ export function tnfsLaneOverlays(data: BlockData): TrackOverlay[] {
   const length = roadLength(data);
   const closed = data['loop_chunk'] !== 0;
   const roads: { [edge: string]: TrackRoad[] } = { lanes: [], edges: [] };
-  const runs: (Point3[] | null)[][] = [Array(LANE_COUNT).fill(null), Array(LANE_COUNT).fill(null)];
-  const end = (edge: number, lane: number) => {
-    const run = runs[edge][lane];
-    if (run && run.length > 1) {
-      roads[edge ? 'edges' : 'lanes'].push({ points: run, closed: false });
-    }
-    runs[edge][lane] = null;
-  };
-  for (let n = 0; n < length; n++) {
-    const here = tnfsLanePositions(data, n);
-    for (let lane = 0; lane < LANE_COUNT; lane++) {
-      const at = here.find(l => l.lane === lane);
-      for (const edge of [0, 1]) {
-        if (at && +at.edge === edge) {
-          (runs[edge][lane] ??= []).push(at.position);
-        } else {
-          end(edge, lane);
-        }
-      }
-    }
-  }
-  for (const edge of [0, 1]) {
-    for (let lane = 0; lane < LANE_COUNT; lane++) {
-      const run = runs[edge][lane];
-      // a lane all around a circuit
-      if (closed && run && run.length === length) {
-        roads[edge ? 'edges' : 'lanes'].push({ points: run, closed: true });
-        runs[edge][lane] = null;
-      } else {
-        end(edge, lane);
-      }
-    }
+  // a line per lane and whether it is at an edge of the road
+  const keys = Array.from({ length: LANE_COUNT }, (_, lane) => [0, 1].map(edge => ({ lane, edge: !!edge }))).flat();
+  const positions = Array.from({ length }, (_, n) => tnfsLanePositions(data, n));
+  const at = (n: number, key: { lane: number; edge: boolean }) =>
+    positions[n].find(l => l.lane === key.lane && l.edge === key.edge)?.position ?? null;
+  for (const { key, road } of keyedSliceRuns(length, keys, closed, at)) {
+    roads[key.edge ? 'edges' : 'lanes'].push(road);
   }
   return [
     {

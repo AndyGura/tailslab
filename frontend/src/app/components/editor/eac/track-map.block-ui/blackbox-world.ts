@@ -27,6 +27,7 @@ import {
 } from './track-map-adapters';
 import { BlackBoxWorldAreaComponent } from './blackbox-world-area/blackbox-world-area.component';
 import { BlackBoxWorldObjectComponent } from './blackbox-world-object/blackbox-world-object.component';
+import { fetchExportJson, layoutExtra } from './track-export-files';
 
 // A world's race route as the serializer writes it ("world_route.json", an NFSU race bundle's): its points and the
 // game's spline through them ([x, y, z], world axes), the start grids and timing lines, the points off the race's
@@ -75,14 +76,12 @@ export const yUp = (p: number[]): Point3 => ({ x: p[0], y: p[2], z: p[1] });
 // and the edges of its ground
 export async function blackBoxLoadLayout(serializedPaths: string[]): Promise<TrackLayout> {
   const find = (name: string) => serializedPaths.find(x => x.endsWith(name));
-  const layoutPath = find('world_layout.json');
-  if (!layoutPath) {
+  if (!find('world_layout.json')) {
     return { chunkPositions: [], splinePoints: [], isClosed: false, pointsOnly: true };
   }
-  const routePath = find('world_route.json');
   const [world, route]: [BlackBoxWorldLayout, BlackBoxRouteFile | null] = await Promise.all([
-    fetch(layoutPath, { cache: 'no-store' }).then(r => r.json()),
-    routePath ? fetch(routePath, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)) : Promise.resolve(null),
+    fetchExportJson(serializedPaths, 'world_layout.json'),
+    fetchExportJson(serializedPaths, 'world_route.json'),
   ]);
   const [objects, roads, ground] = await Promise.all(
     ['world_objects.json', 'world_roads.json', 'world_ground.json'].map(name => {
@@ -109,10 +108,6 @@ export async function blackBoxLoadLayout(serializedPaths: string[]): Promise<Tra
   };
 }
 
-function extraOf(layout: TrackLayout | null | undefined): BlackBoxLayoutExtra | null {
-  return (layout?.extra as BlackBoxLayoutExtra) || null;
-}
-
 // A chunk's boundary on the ground at the height of its node, game coordinates (y up), closed
 export function blackBoxBoundary(world: BlackBoxWorldLayout, chunk: number): Point3[] {
   const info = world.chunks[chunk];
@@ -130,7 +125,7 @@ export function blackBoxAreaShapes(
   splinePoints: TrackSplinePoint[],
   layout?: TrackLayout | null,
 ): TrackAreaShapes | null {
-  const extra = extraOf(layout);
+  const extra = layoutExtra<BlackBoxLayoutExtra>(layout);
   return extra ? { outline: blackBoxBoundary(extra.world, n), slice: [], posts: [] } : null;
 }
 
@@ -155,7 +150,7 @@ const HOME_LOOK_AHEAD = 40;
 // The camera's start: on the road nearest the centre of the drivable sections (the medians of their nodes), looking
 // along it from over a car's roof; its area the drivable section whose boundary holds it (else the nearest node's)
 export function blackBoxHomeView(layout: TrackLayout | null): TrackHomeView | null {
-  const extra = extraOf(layout);
+  const extra = layoutExtra<BlackBoxLayoutExtra>(layout);
   const drivable = extra?.world.chunks.filter(c => c.drivable) || [];
   const roads = (layout?.roads || []).filter(r => r.points.length > 1);
   if (!extra || !drivable.length || !roads.length) {
@@ -330,7 +325,7 @@ export function raceGroundEdges(file: { edges?: number[][] } | null): TrackRoad[
 // The roads (NFSU: of the race, NFSU2: of ROUTES<location>/RoutesAll.bin, NFSMW: of the road network), an NFSU race's
 // route, grids, timing lines and ground (`raceRouteOverlays`) and the boundaries of the sections, over the world
 export function blackBoxOverlays(layout: TrackLayout | null): TrackOverlay[] {
-  const extra = extraOf(layout);
+  const extra = layoutExtra<BlackBoxLayoutExtra>(layout);
   if (!extra) {
     return [];
   }
@@ -380,7 +375,7 @@ export function raceRouteInfo(
 
 // The race route of the world for the track viewer's route panel (`TrackMapAdapter.route`), null without one
 export function blackBoxRouteInfo(layout: TrackLayout | null): TrackRouteInfo | null {
-  return raceRouteInfo(extraOf(layout)?.route);
+  return raceRouteInfo(layoutExtra<BlackBoxLayoutExtra>(layout)?.route);
 }
 
 // The key of the world export's mesh ("<pack>_<index>") of an object's model (`spatial_models`: the mesh chunk of the
@@ -410,7 +405,7 @@ function blackBoxWorldAdapter(
     cameraFar,
     homeView: blackBoxHomeView,
     chunkGraph: (nodes, layout) => {
-      const extra = extraOf(layout);
+      const extra = layoutExtra<BlackBoxLayoutExtra>(layout);
       return extra ? blackBoxSectionGraph(nodes, extra.world) : new BlackBoxSectionGraph(nodes[0]);
     },
     // NFSMW: the sun of the viewer's day sky lights the world
@@ -429,8 +424,10 @@ function blackBoxWorldAdapter(
     handleArea: blackBoxHandleArea,
     areaHandles: {
       kind: 'object',
-      title: (n, layout) => `Objects of ${extraOf(layout)?.world.chunks[n]?.name || `section ${n}`}`,
-      list: (data, n, layout) => (extraOf(layout)?.objects[n] || []).map(([id, label]) => ({ id, label })),
+      title: (n, layout) =>
+        `Objects of ${layoutExtra<BlackBoxLayoutExtra>(layout)?.world.chunks[n]?.name || `section ${n}`}`,
+      list: (data, n, layout) =>
+        (layoutExtra<BlackBoxLayoutExtra>(layout)?.objects[n] || []).map(([id, label]) => ({ id, label })),
     },
     overlays: (data, files, layout) => blackBoxOverlays(layout || null),
     route: layout => blackBoxRouteInfo(layout),
