@@ -159,8 +159,11 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   gets its prop description's vertices turned, a copy appended when other props use it; handle rotation = the first
   keyframe's quaternion in export axes, (-x, -z, -y, w)), `sound` / `point_10` (the records of the extrablocks
   sound_sources (17) / points_10 (10), ids `<block>/<extrablock>/<record>`, icons), `terrain_vertex` (a block's own
-  vertices, id `<block>/<vertex>`, 8.8 relative to the block; the copy among the previous block's first `nv8`, stored
-  relative to this block, moves along: every one coincides in the game's tracks), `road_point` and `col_prop` the COL
+  vertices, id `<block>/<vertex>`, 8.8 relative to the block; the vertices at the same place move along, each stored
+  relative to its own block: `vertices_at` of `library/spatial_edit.py` in the block, the blocks before and after it
+  and the blocks of its `block_numbers` (`track_blocks_near`): the previous block's first `nv8` are copies of this
+  block's vertices, every track repeats some of a block's own, TR08 some of the next block's), `road_point` and
+  `col_prop` the COL
   file's (`spatial_edit_resource`: `MapColFile` is `Nfs2ColSpatialEditable`): a slice moved turns the forward vector of
   it and of the previous one to the next slice, their right vector kept perpendicular with its bank, normal = forward
   x right, stored x 127 / 128 (the game's slices are orthonormal frames 126..127 / 128 long); a COL prop's chunk is the

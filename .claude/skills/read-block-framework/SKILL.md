@@ -297,7 +297,10 @@ registry.
   resource (of another file) in the same change (an NFSU2 / NFSMW world's section: its objects in the stream file, its
   centre in the location bundle). Everything is in the serializer's export space (the
   axes / units of the files the viewer loads). `stored_value(block, value)` = the value as the file holds it (write +
-  read back): use it so the handle read back after the move is what the file will contain. A block keeping its
+  read back): use it so the handle read back after the move is what the file will contain. A track's terrain vertex
+  takes its copies along (the EAC tracks keep a vertex once per block using it): `vertices_at(place, (key, position)
+  pairs)` (within `SAME_PLACE` on every axis) over `track_blocks_near(b, count, drawn_with)` (the block, the blocks
+  before and after it, its visibility list; NFS2, NFS3, NFS4). A block keeping its
   positions in raw bytes returns `BytesAt(offset, data)` values (a list of them per bytes field): `_ValueChanges`
   writes them in place as 'binary_delta' changes, one per field and range, which `ChangeExecutor` undoes in place too
   (`BytesEdits` of `library/changes_service.py`: a field is a bytearray during one change, bytes again after it, so the

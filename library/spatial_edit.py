@@ -844,6 +844,31 @@ def moved_bounding_boxes(read_data, before, records: List[int], position: List[f
     return values
 
 
+# track vertices this close on every axis are copies of one vertex: the EAC tracks keep a vertex once per block using
+# it, and in a block again where its levels of detail or its block objects meet the terrain
+SAME_PLACE = 1e-3
+
+
+def track_blocks_near(b: int, count: int, drawn_with: Iterable[int] = ()) -> List[int]:
+    """The blocks of a track of `count` blocks which may hold copies of block `b`'s vertices: `b`, the blocks before
+    and after it (the last block's next is block 0) and the blocks drawn with it (its visibility list `drawn_with`,
+    numbers outside the track left out), in block order"""
+    near = {b, (b - 1) % count, (b + 1) % count}
+    near.update(n for n in drawn_with if 0 <= n < count)
+    return sorted(near)
+
+
+def vertices_at(place, vertices: Iterable[Tuple[Any, Any]], distance: float = SAME_PLACE) -> List[Any]:
+    """The keys of the `vertices` ((key, {x, y, z}) pairs) within `distance` of `place` on every axis: the copies of a
+    track vertex (`track_blocks_near`), the vertex itself included"""
+    x, y, z = place['x'], place['y'], place['z']
+    return [
+        key
+        for key, p in vertices
+        if abs(p['x'] - x) <= distance and abs(p['y'] - y) <= distance and abs(p['z'] - z) <= distance
+    ]
+
+
 def apply_spatial_moves(
     resource_id: str, block: SpatialEditable, read_data, kind: str, moves: List[Dict[str, Any]]
 ) -> Tuple[List[Dict[str, Any]], List[SpatialHandle]]:

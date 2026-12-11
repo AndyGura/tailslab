@@ -291,8 +291,9 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   yaw x 256 / 2π; an animated one's keyframes shifted; dummy property `xobj` "<chunk>/<index>"), `terrain_vertex` (the
   POLYOBJ vertices and the terrain vertices up to `num_vertices_high`, each handle with `lods`: the levels whose
   polygons use it, vertices from `num_vertices_obj` to `num_vertices_high` / `_med` / `_low` for LOD 0 / 1 / 2; the
-  viewer shows the handles of the level of "Scene"; the vertices at the same place in the block and the blocks next to
-  it moved along), `road_point` (the COL slices, `Nfs3ColSpatialEditable`; a move recomputes forward, right (normal x
+  viewer shows the handles of the level of "Scene"; the vertices at the same place (`vertices_at` of
+  `library/spatial_edit.py`) in the block, the blocks before and after it (block 0 after the last) and the blocks of its
+  `neighbour_data` (`track_blocks_near`) moved along: copies up to 21 blocks away, the start / finish seam), `road_point` (the COL slices, `Nfs3ColSpatialEditable`; a move recomputes forward, right (normal x
   forward) and normal (forward x right) of the slice and the one before it), `ai_line` (SPEEDSF.BIN,
   `Nfs3SpeedsSpatialEditable`, which the FRD hands its id as `track_id`: a point per slice in the middle of its lane,
   `nfs3_lane_offset` against the edges; a move stores the lane nearest to it in the byte nfs3.exe reads,
@@ -436,7 +437,9 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   export space [x, z, y] x 1.3): `prop` (extra objects: a move moves `pt` and a knockable's `xobj` reference, a physics
   object's `special_data.location`, an animated one's keyframes, a static one's (type 1) vertices; a turn turns the
   vertices, a physics object's `transform`, not a billboard), `terrain_vertex` (the first `num_vertices_high` of a
-  block, the same corner of the neighbouring blocks along; `nfs4_road_records` makes the road data again as the tracks
+  block; the vertices at the same place in it (terrain pairs of the high-res polygons, block objects' vertices on the
+  terrain), the blocks before and after it, its `neighbors` and the blocks of its `neighbour_data` along, as NFS3's;
+  `nfs4_road_records` makes the road data again as the tracks
   have it: `bounds_min` / `bounds_max` = the box of the vertices of the polygons with a record (all 29 tracks), a
   record's cells those of its corners (trunc((p - min) x 255.0 / (max - min)), x87 as 0x439fe0; for every record when
   the box changed), its normal -(c1 - c0) x (c3 - c0) signed as the stored one and its forward c3 -> c0 in that plane

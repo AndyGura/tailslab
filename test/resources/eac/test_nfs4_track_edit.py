@@ -126,6 +126,17 @@ class TestNfs4TrackEdits(unittest.TestCase):
         self.assertEqual(sorted(changes), ['blocks/5/vertices/1', 'blocks/6/vertices/9'])
         self.assertEqual(self.data['blocks'][5]['vertices'][1], self.data['blocks'][6]['vertices'][9])
 
+    def test_a_moved_vertex_takes_its_copies_in_its_own_block_along(self):
+        # vertex 127 of block 4 is its vertex 130 (both terrain), its block object's vertex 17 and block 3's object
+        # vertex 26
+        handle = self.block.spatial_handle(self.data, 'terrain_vertex', '4/127')
+        changes, _ = self.move('terrain_vertex', handle, (0, 0, 1.3))
+        copies = ['blocks/3/vertices/26', 'blocks/4/vertices/17', 'blocks/4/vertices/127', 'blocks/4/vertices/130']
+        self.assertEqual(sorted(c for c in changes if '/vertices/' in c), sorted(copies))
+        for copy in copies:
+            b, v = int(copy.split('/')[1]), int(copy.split('/')[3])
+            self.assertEqual(self.data['blocks'][b]['vertices'][v], self.data['blocks'][4]['vertices'][127])
+
     def _road_vertex(self, b):
         """The road polygon vertex of block `b` with the highest x (on the border of its box)"""
         block = self.data['blocks'][b]

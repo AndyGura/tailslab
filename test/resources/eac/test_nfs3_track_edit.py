@@ -110,6 +110,29 @@ class TestNfs3TrackSpatialEdits(unittest.TestCase):
         self.assertEqual(data['blocks'][2]['vertices'][w], data['blocks'][1]['vertices'][v])
         self.assertAlmostEqual(data['blocks'][1]['vertices'][v]['y'], position[2] + 1, places=4)
 
+    def test_a_terrain_vertex_takes_its_copies_across_the_start_and_in_the_blocks_drawn_with_it_along(self):
+        name, block, data = _read()
+        blocks = data['blocks']
+        # vertex 0 of block 0 is vertices 6 and 147 of the last block (119); vertex 64 of block 70 is vertex 256 of
+        # block 69 and vertex 88 of block 68
+        for handle_id, copies in (('0/0', ['119/6', '119/147']), ('70/64', ['68/88', '69/256'])):
+            position = block.spatial_handle(data, 'terrain_vertex', handle_id)['position']
+            changes, _ = apply_spatial_moves(
+                name,
+                block,
+                data,
+                'terrain_vertex',
+                [{'id': handle_id, 'position': [position[0], position[1], position[2] + 1], 'rotation': None}],
+            )
+            self.assertEqual(
+                sorted(c['id'].split('__')[-1] for c in changes),
+                sorted(f'blocks/{b}/vertices/{v}' for b, v in (i.split('/') for i in [handle_id] + copies)),
+            )
+            b, v = (int(x) for x in handle_id.split('/'))
+            for copy in copies:
+                cb, cv = (int(x) for x in copy.split('/'))
+                self.assertEqual(blocks[cb]['vertices'][cv], blocks[b]['vertices'][v])
+
     def test_lights_and_sounds_are_the_blocks_sources(self):
         name, block, data = _read()
         lights = block.spatial_handles(data, 'light')

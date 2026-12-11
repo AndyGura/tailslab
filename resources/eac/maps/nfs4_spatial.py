@@ -9,13 +9,9 @@ Export space = the files the track serializer writes for the viewer: the game's 
 import math
 from typing import Dict, List, Optional
 
-from library.spatial_edit import SpatialEditable, stored_value
+from library.spatial_edit import SpatialEditable, stored_value, track_blocks_near, vertices_at
 
 NFS4_TRACK_SCALE = 1.3
-
-# a vertex of a neighbouring block this close (file units) to a moved one is the same corner of the terrain: it moves
-# along, so that no crack opens between the blocks
-_SHARED_VERTEX_DISTANCE = 1e-3
 
 # the path of an extra object's block (the chunks' objects are alike)
 _OBJECTS = ('global_objects_0', 'objects', '*')
@@ -38,8 +34,9 @@ NFS4_SPATIAL_EDIT_KINDS = [
     {
         'kind': 'terrain_vertex',
         'title': 'Terrain',
-        'description': 'Move block vertices (terrain and block objects; float32 file units). The same corner of the '
-        'neighbouring blocks moves along. The road records of the high-res track polygons using a moved vertex '
+        'description': 'Move block vertices (terrain and block objects; float32 file units). The vertices at the same '
+        'place in the block, the blocks before and after it, its `neighbors` and the blocks drawn with it '
+        '(`neighbour_data`) move along. The road records of the high-res track polygons using a moved vertex '
         '(cells, normal, forward) and the block bounds are made again as the tracks have them (`nfs4_road_records`); '
         "the block's rectangle (its visibility test) grows to hold the moved vertex",
         'translate_axes': 'xyz',
@@ -496,15 +493,14 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
         new = stored_value(vertex_block, target)
         if new == old:
             return {}
-        moved = {b: {i: new}}
-        count = len(read_data['blocks'])
+        blocks = read_data['blocks']
         header = read_data['blocks_headers'][b]
-        near = {(b + d) % count for d in (-1, 1)} | {n for n in header['neighbors'] if 0 <= n < count}
-        for other in sorted(near - {b}):
-            vertices = read_data['blocks'][other]['vertices']
-            for j in range(read_data['blocks_headers'][other]['num_vertices_high']):
-                if _length(_sub(vertices[j], old)) < _SHARED_VERTEX_DISTANCE:
-                    moved.setdefault(other, {})[j] = new
+        drawn_with = list(header['neighbors']) + [n['block'] for n in header['neighbour_data']]
+        near = track_blocks_near(b, len(blocks), drawn_with)
+        moved = {}
+        places = (((o, j), p) for o in near for j, p in enumerate(blocks[o]['vertices']))
+        for other, j in vertices_at(old, places):
+            moved.setdefault(other, {})[j] = new
         changes = {}
         for block_i, vertices in moved.items():
             changes.update({f'blocks/{block_i}/vertices/{j}': v for j, v in vertices.items()})

@@ -7,7 +7,7 @@ chunks; a chunk is a block (slice s is in block s // 8, as nfs3.exe finds it: sl
 from math import atan2, cos, pi, sin, sqrt
 from typing import Dict, List, Optional, Tuple
 
-from library.spatial_edit import SpatialEditable, stored_value
+from library.spatial_edit import SAME_PLACE, SpatialEditable, stored_value, track_blocks_near, vertices_at
 
 # the kinds of `FrdMap`, in the order of the GUI's edit modes
 FRD_SPATIAL_EDIT_KINDS = [
@@ -26,8 +26,8 @@ FRD_SPATIAL_EDIT_KINDS = [
         'kind': 'terrain_vertex',
         'title': 'Terrain',
         'description': "Move vertices of the blocks' terrain at the level of detail shown (Scene) and of the block "
-        'objects (POLYOBJ). The vertices at the same place in the block and its neighbours (the next block) move '
-        'with them',
+        'objects (POLYOBJ). The vertices at the same place in the block, the blocks before and after it and the '
+        'blocks drawn with it (its `neighbour_data`) move with them',
         'translate_axes': 'xyz',
         'rotate_axes': '',
         'deforms_mesh': True,
@@ -79,8 +79,6 @@ FRD_SPATIAL_EDIT_KINDS = [
 ]
 
 SLICES_PER_BLOCK = 8
-# vertices this close (m) are the same place: they move together
-_SAME_PLACE = 1e-3
 
 
 def _to_export(p: Dict) -> List[float]:
@@ -91,7 +89,7 @@ def _from_export(v) -> Dict:
     return {'x': float(v[0]), 'y': float(v[2]), 'z': float(v[1])}
 
 
-def _near(a: Dict, b: Dict, distance: float = _SAME_PLACE) -> bool:
+def _near(a: Dict, b: Dict, distance: float = SAME_PLACE) -> bool:
     return all(abs(a[c] - b[c]) <= distance for c in 'xyz')
 
 
@@ -285,14 +283,10 @@ class FrdSpatialEditable(SpatialEditable):
             new = stored_value(self._field('blocks', '*', 'vertices', '*'), target)
             if new == old:
                 return {}
-            changes = {}
-            # the copies of the vertex in the block (its lower levels) and in the blocks next to it
-            for nb in (b - 1, b, b + 1):
-                if 0 <= nb < len(blocks):
-                    for nv, vertex in enumerate(blocks[nb]['vertices']):
-                        if _near(vertex, old):
-                            changes[f'blocks/{nb}/vertices/{nv}'] = new
-            return changes
+            # the copies of the vertex in the block (its lower levels, its objects) and in the blocks around it
+            near = track_blocks_near(b, len(blocks), blocks[b]['neighbour_data'][0::2])
+            places = ((f'blocks/{nb}/vertices/{nv}', p) for nb in near for nv, p in enumerate(blocks[nb]['vertices']))
+            return {path: new for path in vertices_at(old, places)}
         if kind in ('light', 'sound'):
             field = 'lightsrc' if kind == 'light' else 'soundsrc'
             b, k = (int(x) for x in handle_id.split('/'))

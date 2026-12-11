@@ -64,6 +64,33 @@ class TestNfs2TrackSpatialEdits(unittest.TestCase):
         self.assertEqual(len(changes), 2)
         self.assertEqual(vertex_world(data, b0, 0, j), vertex_world(data, b1, 1, i))
 
+    def test_a_vertex_move_takes_its_copies_in_its_own_block_and_the_next_one_along(self):
+        name, block, data = _read()
+        blocks = trk_blocks(data)
+        _, _, b1 = blocks[1]
+        _, _, b2 = blocks[2]
+        # every track has copies among a block's own vertices, TR08 among the own vertices of the next block too:
+        # vertex 30 of block 1 made a copy of its vertex 20, vertex 40 of block 2 (relative to block 2) too
+        b1['vertices'][30] = dict(b1['vertices'][20])
+        place = vertex_world(data, b1, 1, 20)
+        base = data['block_positions'][2]
+        b2['vertices'][40] = {c: place[c] - base[c] for c in 'xyz'}
+        self.assertEqual(vertex_world(data, b2, 2, 40), place)
+        handle = block.spatial_handle(data, 'terrain_vertex', '1/20')
+        target = [handle['position'][0], handle['position'][1], handle['position'][2] + 2]
+        changes, _ = apply_spatial_moves(
+            name, block, data, 'terrain_vertex', [{'id': '1/20', 'position': target, 'rotation': None}]
+        )
+        self.assertEqual(
+            sorted(c['id'].split('__')[-1] for c in changes),
+            sorted(
+                f'superblocks/{s}/blocks/{k}/vertices/{v}'
+                for (s, k, _), v in ((blocks[1], 20), (blocks[1], 30), (blocks[2], 40))
+            ),
+        )
+        for b, v in ((1, 30), (2, 40)):
+            self.assertEqual(to_export(vertex_world(data, blocks[b][2], b, v)), target)
+
     def test_a_special_props_track_object_moves_with_it(self):
         name, block, data = _read()
         props = block.spatial_handles(data, 'prop', [1])

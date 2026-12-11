@@ -16,7 +16,7 @@ from math import sqrt
 from typing import Dict, List, Optional, Tuple
 
 from library.read_blocks import FixedPointBlock
-from library.spatial_edit import SpatialEditable, stored_value
+from library.spatial_edit import SpatialEditable, stored_value, track_blocks_near, vertices_at
 from resources.eac.fields.misc import Point3D, Quaternion
 
 # the stored forms of the values a move changes (as the record fields declare them)
@@ -40,10 +40,6 @@ PROP_LISTS = ('props_7', 'props_18', 'props_19')
 # a prop record's prop_descr_idx is a byte
 _MAX_PROP_DESCRIPTIONS = 256
 
-# a vertex of a block's first `nv8` (stored relative to the next block) this close to one of the next block's own
-# vertices is the same vertex (every one is, in the NFS2 and NFS2 SE tracks)
-_SAME_VERTEX_DISTANCE = 1e-3
-
 NFS2_TRACK_SPATIAL_EDIT_KINDS = [
     {
         'kind': 'prop',
@@ -61,8 +57,9 @@ NFS2_TRACK_SPATIAL_EDIT_KINDS = [
         'kind': 'terrain_vertex',
         'title': 'Terrain',
         'description': "Move terrain vertices (8.8 fixed point, relative to the block's position). Every level of "
-        'detail uses them; the copy of a vertex in the previous block (its first `nv8` vertices, stored relative '
-        'to this block) moves with it',
+        'detail uses them; the vertices at the same place in the block, the blocks before and after it (the '
+        "previous block's first `nv8` vertices are copies of this block's, stored relative to it) and the blocks "
+        'drawn with it (its `block_numbers`) move with it',
         'translate_axes': 'xyz',
         'rotate_axes': '',
         'deforms_mesh': True,
@@ -480,17 +477,23 @@ class Nfs2TrackSpatialEditable(SpatialEditable):
             b, i = (int(x) for x in handle_id.split('/'))
             s, k, block = blocks[b]
             old = vertex_world(read_data, block, b, i)
-            base = read_data['block_positions'][b]
-            offset = stored_value(_VERTEX_8_8, {c: target[c] - base[c] for c in 'xyz'})
-            changes = {f'superblocks/{s}/blocks/{k}/vertices/{i}': offset}
-            # its copies among the first nv8 vertices of the block before (stored relative to this block too)
-            for p, (ps, pk, previous) in enumerate(blocks):
-                if next_block(read_data, p) != b or p == b:
-                    continue
-                for j in range(previous['nv8']):
-                    w = vertex_world(read_data, previous, p, j)
-                    if all(abs(w[c] - old[c]) < _SAME_VERTEX_DISTANCE for c in 'xyz'):
-                        changes[f'superblocks/{ps}/blocks/{pk}/vertices/{j}'] = offset
+            drawn_with = [
+                n for _, numbers in _extrablocks(block, 'block_numbers') for n in numbers['data_records']['data']
+            ]
+            near = track_blocks_near(b, len(blocks), drawn_with)
+            changes = {}
+            # its copies, each stored relative to its own block (the first nv8 vertices of a block: to the next one)
+            places = (
+                ((p, j), vertex_world(read_data, blocks[p][2], p, j))
+                for p in near
+                for j in range(len(blocks[p][2]['vertices']))
+            )
+            for p, j in vertices_at(old, places):
+                ps, pk, other = blocks[p]
+                base = read_data['block_positions'][next_block(read_data, p) if j < other['nv8'] else p]
+                changes[f'superblocks/{ps}/blocks/{pk}/vertices/{j}'] = stored_value(
+                    _VERTEX_8_8, {c: target[c] - base[c] for c in 'xyz'}
+                )
             return changes
         if kind == 'prop':
             b, e, r = (int(x) for x in handle_id.split('/'))
