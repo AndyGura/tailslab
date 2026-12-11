@@ -237,14 +237,14 @@ def compartment_file_digest(path: str) -> str:
 
 
 def chunk_compartments(race) -> List[str]:
-    """The compartment file ("compNN.o") of each chunk of the track viewer's export: those the viewer shows
-    (`Nfs6Race.shown_compartments`) with a model file"""
+    """The compartment file ("compNN.o") of each chunk of the track viewer's export (`Nfs6Race.chunk_numbers`: those
+    the viewer shows with a model file)"""
     from resources.eac.maps.nfs6_race import location_compartments
 
     if not race.folder:
         return []
     models = location_compartments(race.folder)
-    return [models[n][0] for n in race.shown_compartments() if n in models and models[n][0]]
+    return [models[n][0] for n in race.chunk_numbers()]
 
 
 def prop_chunks(race, props: List[Nfs6LevelProp]) -> List[int]:

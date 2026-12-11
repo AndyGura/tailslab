@@ -157,7 +157,7 @@ vertex colours), `eac-images-and-audio`.
   floors).
 - The track viewer's export (`Nfs6AiPathsSerializer.serialize_chunks`, adapter `NFS6_TRACK_ADAPTER` of
   `frontend/.../track-map.block-ui/nfs6-track.ts`, drawn by `EacTrackMapEntity`): chunks of the shown compartments
-  (`chunk_compartments`) with the props over their floors as dummies of `_extra.json` (`model_ref_id`
+  with a model file (`Nfs6Race.chunk_numbers`, which the handles' chunks index too; `chunk_compartments`) with the props over their floors as dummies of `_extra.json` (`model_ref_id`
   `levelft-<name>-<digest of levelG.o>`: "props/<id>/", an edited levelG.o gives new folders; `gob` the object's
   index); a chunk's fingerprint covers its compartment (the file, its data in memory while it has unsaved changes,
   `compartment_file_digest`) and its props; textures (the props' prefixed `l`) and `terrain_chunks.json` once per set

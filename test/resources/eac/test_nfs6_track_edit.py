@@ -258,7 +258,6 @@ class TestNfs6RouteEdits(unittest.TestCase):
         self.assertEqual(handles[1]['position'], [50.0, 0.0, HEIGHT + 0.5])
         self.assertEqual(handles[2]['details']['distance'], 100.0)
         self.assertEqual(self._race().shown_compartments(), [1, 2])
-        self.assertEqual(self._race().chunks_of([[10, 10], [300, 10]]), [0, 1])
 
     def test_shown_compartments_should_follow_the_picked_track_folder_and_chain(self):
         from resources.eac.maps.nfs6 import NFS6_LEVEL_DRVPATH, NFS6_ROUTE_TRACK_FOLDER
@@ -723,3 +722,18 @@ class TestNfs6LevelPropsAndTerrain(unittest.TestCase):
         after = serializer.serialize_chunks(self.data, out, self.id, self.block, [0, 1])['chunks']
         self.assertEqual(after[0]['fingerprint'], before[0])
         self.assertNotEqual(after[1]['fingerprint'], before[1])
+
+    def test_chunks_should_be_the_shown_compartments_with_a_model(self):
+        from serializers import get_serializer
+
+        self.assertEqual(race.Nfs6Race.of(self.data, self.id).chunks_of([[10, 10], [300, 10]]), [0, 1])
+        # comp01 without its model: no chunk, the viewer's chunk 0 is comp02, which every handle falls in
+        os.remove(os.path.join(os.path.dirname(self.level), 'comp01.o'))
+        self.assertEqual(race.Nfs6Race.of(self.data, self.id).chunks_of([[10, 10], [300, 10]]), [0, 0])
+        self.assertEqual([h['chunk'] for h in self._handles('prop')], [0, 0])
+        self.assertEqual({h['chunk'] for h in self._handles('route_point')}, {0})
+        out = os.path.join(self.tmp.name, 'export')
+        result = get_serializer(self.block, self.data).serialize_chunks(self.data, out, self.id, self.block, [0])
+        self.assertEqual(result['chunk_count'], 1)
+        with open(os.path.join(out, 'terrain_chunk_0_extra.json')) as f:
+            self.assertEqual([d['properties']['gob'] for d in json.load(f)['dummies']], [0, 1])

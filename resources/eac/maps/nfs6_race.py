@@ -1092,20 +1092,28 @@ class Nfs6Race:
             heights.append(floor if floor is not None else n[0])
         return heights
 
+    def chunk_numbers(self) -> List[int]:
+        """The compartment of each chunk of the track viewer's export: those shown with a model file ("compNN.o")"""
+        if not self.folder:
+            return []
+        files = location_compartments(self.folder)
+        return [n for n in self.shown_compartments() if files.get(n, (None, None))[0]]
+
     def chunks_of(self, points: List[List[float]]) -> List[int]:
-        """The viewer's chunk (a shown compartment) of each point: the first holding it, else the nearest centre"""
-        shown = self.shown_compartments()
+        """The viewer's chunk (`chunk_numbers`) of each point: the first whose floor holds it, else the nearest
+        centre"""
+        chunks = self.chunk_numbers()
         floors = self.floors()
-        if not shown or floors is None:
+        if not chunks or floors is None:
             return [0] * len(points)
         centres = []
-        for number in shown:
+        for number in chunks:
             corners = floors.quads.get(number)
             centres.append(corners.reshape(-1, 3).mean(axis=0) if corners is not None and len(corners) else None)
-        index = {n: k for k, n in enumerate(shown)}
+        index = {n: k for k, n in enumerate(chunks)}
         result = []
         for p in points:
-            hits = [index[n] for n, _ in floors.hits(p[0], p[1], set(shown))]
+            hits = [index[n] for n, _ in floors.hits(p[0], p[1], set(chunks))]
             if hits:
                 result.append(min(hits))
                 continue

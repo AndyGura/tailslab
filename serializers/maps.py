@@ -3960,7 +3960,7 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
 
     def serialize_chunks(self, data: dict, path: str, id=None, block=None, chunks: List[int] = ()) -> Dict:
         """The GUI track viewer's export (serializers/common/chunk_export.py): one chunk per compartment the viewer
-        shows (`Nfs6Race.shown_compartments`: every one of the location, one of overlapping variants),
+        shows with a model file (`Nfs6Race.chunk_numbers`: every one of the location, one of overlapping variants),
         "terrain_chunk_<k>.obj" when out of date, with the level's props over its floor as dummies of its
         "_extra.json" (`model_ref_id` their levelG.o model in "props/<model>-<digest of levelG.o>/", `gob` the game
         object's index; resources/eac/maps/nfs6_level.py): a chunk's fingerprint covers its model (the file, its data
