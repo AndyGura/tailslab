@@ -7,7 +7,7 @@ import {
   TickOrder,
 } from '@gg-web-engine/core';
 import { ThreeDisplayObjectComponent, ThreeSceneComponent } from '@gg-web-engine/three';
-import { Color, Group, Matrix4, PerspectiveCamera, SRGBColorSpace, Vector3 } from 'three';
+import { Color, Group, Matrix4, PerspectiveCamera, Scene, SRGBColorSpace, Vector3 } from 'three';
 import {
   BlackBoxSectionGraph,
   blackBoxSectionGraph,
@@ -45,7 +45,7 @@ import { TrackLayout } from './track-map-adapters';
 import { nearestRoadPoint, routeInsertAfter } from './track-map.block-ui.component';
 import { ChangeDetectorRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Subject, take } from 'rxjs';
+import { BehaviorSubject, Subject, take } from 'rxjs';
 import { MainService } from '../../../../services/main.service';
 import { ChangesService } from '../../../../services/changes.service';
 import { runTimeFieldNames } from './blackbox-world-area/blackbox-world-area.component';
@@ -780,6 +780,45 @@ describe('BlackBoxWorldMapEntity meshes', () => {
     await rendered;
     expect(order).toEqual(['objects', 'render']);
     world.dispose();
+  });
+
+  it('should render the PS2 environment cube only while an object drawn this frame has its pass', () => {
+    const [a] = nodes();
+    const track = new BlackBoxWorldMapEntity(
+      new MapGraph(a),
+      { source: {} as any, texturesPath: null, lod$: new BehaviorSubject(0) },
+      NFS6_PS2_WORLD_RULES,
+    );
+    const t = track as any;
+    // a fire truck's mesh (an environment map pass) loaded, drawn by no object; a building drawn
+    t.meshes.set('truck', mesh());
+    t.meshes.set('building', mesh());
+    t.ps2EnvironmentMeshes.add('truck');
+    t.addChunk(a, built(section('A', [['building']])));
+    const camera = new PerspectiveCamera(60, 1);
+    camera.position.set(0.5, 0.5, 10);
+    camera.lookAt(0.5, 0.5, 0);
+    track.updateView(camera, 600);
+    const renderer = {
+      coordinateSystem: 2000,
+      autoClear: true,
+      xr: { enabled: false },
+      getRenderTarget: () => null,
+      getActiveCubeFace: () => 0,
+      getActiveMipmapLevel: () => 0,
+      setRenderTarget: () => {},
+      render: jasmine.createSpy('render'),
+    };
+    t.drawObjects();
+    t.renderPs2Environment(renderer, new Scene(), camera);
+    expect(renderer.render).not.toHaveBeenCalled();
+
+    // the truck in view: the cube's face of this frame rendered (background, sky, world)
+    t.addChunk(a, built(section('A', [['building'], ['truck']])));
+    t.drawObjects();
+    t.renderPs2Environment(renderer, new Scene(), camera);
+    expect(renderer.render).toHaveBeenCalledTimes(3);
+    track.dispose();
   });
 });
 

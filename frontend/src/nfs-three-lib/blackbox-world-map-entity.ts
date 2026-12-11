@@ -1119,8 +1119,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private flaresShown = true;
   private readonly windSway = { value: 1 };
   // NFS HP2 PS2: the VU1 passes' shared values (the roads' specular pass, the objects' environment map), the cube of the
-  // surroundings rendered at the camera a face a frame (from a mesh drawn first, `renderPs2Environment`) while a loaded
-  // mesh draws the environment map pass (`ps2EnvironmentMeshes`)
+  // surroundings rendered at the camera a face a frame (from a mesh drawn first, `renderPs2Environment`) while a mesh
+  // drawn this frame draws the environment map pass (`ps2EnvironmentMeshes`, `ps2EnvironmentDrawn`)
   private readonly ps2Passes: Nfs6Ps2Passes = {
     eye: { value: new Vector3() },
     environment: { value: null },
@@ -1130,6 +1130,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private ps2CubeCamera: CubeCamera | null = null;
   private ps2CubeFace = 0;
   private readonly ps2EnvironmentMeshes = new Set<string>();
+  // an object drawn in the last drawing of the objects has a mesh of the environment map pass
+  private ps2EnvironmentDrawn = false;
   private readonly ps2Background = new Scene();
 
   constructor(
@@ -1648,6 +1650,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         }
       }
     }
+    this.ps2EnvironmentDrawn = [...drawn.keys()].some(key => this.ps2EnvironmentMeshes.has(key));
     for (const [key, entry] of this.meshes) {
       if (entry.state === 'ready') {
         this.fill(entry, drawn.get(key) || [[], []]);
@@ -1699,7 +1702,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
 
   // NFS HP2 PS2, from a mesh drawn first: the eye of the world's light context for the roads' specular pass, and a
   // face of the environment map's cube at the camera (the world's objects and the sky over the scene's background)
-  // while a loaded mesh draws the environment map pass; the materials drawn into it read no environment (no feedback)
+  // while an object drawn draws a mesh of the environment map pass; the materials drawn into it read no environment (no
+  // feedback)
   private renderPs2Environment(renderer: WebGLRenderer, scene: Scene, camera: Camera) {
     if (camera !== this.camera) {
       return;
@@ -1710,7 +1714,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       .copy(position)
       .addScaledVector(forward, -PS2_WORLD_EYE_BACK)
       .add(new Vector3(0, 0, PS2_WORLD_EYE_UP));
-    if (!this.ps2Passes.environmentShown.value || !this.ps2EnvironmentMeshes.size) {
+    if (!this.ps2Passes.environmentShown.value || !this.ps2EnvironmentDrawn) {
       return;
     }
     if (!this.ps2CubeCamera) {
