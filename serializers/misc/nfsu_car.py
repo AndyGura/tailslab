@@ -260,29 +260,29 @@ def nfsu2_part_meshes(car_data: NfsuCarData, part: dict, model: Optional[dict], 
     return meshes
 
 
-_CAR_DATA: Dict[str, Tuple[tuple, NfsuCarData]] = {}
+_CAR_DATA: Dict[str, Tuple[dict, int, NfsuCarData]] = {}
 
 
 def nfsu_car_data(path: Optional[str]) -> Optional[NfsuCarData]:
-    """The car data of GLOBALB (`NfsuCarData`), cached until the file changes; None for none"""
+    """The car data of GLOBALB (`NfsuCarData`) as its tree in the file cache has it (a GLOBALB open in a tab: with its
+    unsaved changes), cached until that tree or a change of the files' trees (`ChangeExecutor.revision`) is another;
+    None for none"""
     from library import require_file
+    from library.changes_service import ChangeExecutor
 
     if not path or not os.path.isfile(path):
         return None
-    stat = os.stat(path)
-    key = (stat.st_mtime_ns, stat.st_size)
-    cached = _CAR_DATA.get(path)
-    if cached and cached[0] == key:
-        return cached[1]
     try:
-        (_, _, data) = require_file(path)
-        if 'chunks' not in data and isinstance(data.get('data'), dict):
-            data = data['data']
+        (_, _, tree) = require_file(path)
+        cached = _CAR_DATA.get(path)
+        if cached and cached[0] is tree and cached[1] == ChangeExecutor.revision:
+            return cached[2]
+        data = tree['data'] if 'chunks' not in tree and isinstance(tree.get('data'), dict) else tree
         car_data = NfsuCarData(data)
     except Exception:
         traceback.print_exc()
         return None
-    _CAR_DATA[path] = (key, car_data)
+    _CAR_DATA[path] = (tree, ChangeExecutor.revision, car_data)
     return car_data
 
 

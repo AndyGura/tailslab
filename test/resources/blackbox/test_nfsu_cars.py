@@ -151,6 +151,29 @@ class TestNfsuCarData(unittest.TestCase):
         self.assertEqual(car_data.parts[2]['attributes'], {'RED': 200, 'GREEN': 10, 'BLUE': 20, 'GLOSS': 128})
         self.assertEqual(car_data.parts[0]['meshes'][0], bin_hash('350Z_KIT00_FRONT_BUMPER_A'))
 
+    def test_car_data_should_follow_the_unsaved_edits_of_globalb(self):
+        # GLOBALB open in a tab: the car export and the skin preview read its paints as edited there, before a save
+        from library.changes_service import ChangeExecutor
+        from library.loader import clear_file_cache
+        from library.utils.id import join_id
+        from serializers.misc.nfsu_car import nfsu_car_data
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'GLOBALB.BUN')
+            with open(path, 'wb') as f:
+                f.write(self._bundle())
+            try:
+                self.assertEqual(nfsu_car_data(path).parts[2]['attributes']['RED'], 200)
+                (name, _, _) = require_file(path)
+                red = join_id(name, 'chunks/1/data/sub_chunks/2/data/attributes/0/value')
+                change = {'op': 'set', 'id': red, 'oldValue': 200, 'newValue': 50}
+                ChangeExecutor.apply_change(change)
+                self.assertEqual(nfsu_car_data(path).parts[2]['attributes']['RED'], 50)
+                ChangeExecutor.revert_change(change)
+                self.assertEqual(nfsu_car_data(path).parts[2]['attributes']['RED'], 200)
+            finally:
+                clear_file_cache(path)
+
     def test_light_material_params_should_be_the_car_effect_ones(self):
         # Speed1.exe 0x40fae0, CHROME as the game sets it
         names = [
