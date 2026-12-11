@@ -4786,7 +4786,7 @@ NFS6_PS2_TRACK_TEXTURE_PACKS = [
     LinkedFile(
         'nfs6_ps2_track_textures',
         'Track textures',
-        '`TRACKS/TEX<track>TRACK.BIN`: the sky, the map',
+        "`TRACKS/TEX<track>TRACK.BIN`: the sky, the map, the roads' specular texture SPECULARFALLOFF",
         _nfs6_ps2_track_pack(lambda track: [f'TEX{track}TRACK.BIN']),
     ),
     LinkedFile(
@@ -4808,6 +4808,17 @@ NFS6_PS2_TRACK_TEXTURE_PACKS = [
         _nfs6_ps2_track_pack(lambda track: ['DRIVTEX.BIN'], global_folder=True),
     ),
 ]
+
+
+# GLOBAL/GLOBALB: the lighting materials (chunk 0x3401E) the meshes' draw groups name (`Nfs6Ps2MeshLightingMaterials`):
+# the roads' specular pass and the objects' environment map pass take their race set (`nfs6_ps2_lighting_vectors`)
+NFS6_PS2_TRACK_LIGHTING = LinkedFile(
+    'nfs6_ps2_track_lighting',
+    'Lighting materials',
+    "`GLOBAL/GLOBALB.BUN` (or `.LZC`): the lighting materials of the roads' specular pass and of the objects' "
+    'environment map pass',
+    _nfs6_ps2_track_pack(lambda track: ['GLOBALB.BUN', 'GLOBALB.LZC'], global_folder=True),
+)
 
 
 def nfs6_ps2_roads(data: dict) -> List[BlackBoxRoad]:
@@ -4927,8 +4938,8 @@ class Nfs6Ps2TrackChunks:
     """The world of an NFS Hot Pursuit 2 (PS2) track bundle (`key`: `nfs6_ps2_world_key`) as the track viewer's export
     cuts it into chunks (`nfs6_ps2_world_chunks`): the sceneries with an instance drawing a mesh, in order
     (`sceneries`: their indexes in `world.sceneries`), the centre of each (`pivots`, game axes: its chunk's pivot); the
-    visible zones (`zones`, chunk 0x34106); the textures of the bundle and of the linked texture packs
-    (`load_textures`)"""
+    visible zones (`zones`, chunk 0x34106); the textures of the bundle and of the linked texture packs and the lighting
+    materials of `NFS6_PS2_TRACK_LIGHTING` (`load_textures`: `world.lighting_materials`, name hash -> material)"""
 
     def __init__(self, key: str, data: dict):
         from serializers.misc.nfs6_ps2_world import nfs6_ps2_visible_zones, nfs6_ps2_world_chunks
@@ -4938,27 +4949,40 @@ class Nfs6Ps2TrackChunks:
         self.world.collect(data)
         self.bundle_textures = dict(self.world.textures)
         self.bundle_animations = dict(self.world.animations)
+        self.world.lighting_materials = {}
         self.textures_key = None
         self.sceneries, self.pivots = nfs6_ps2_world_chunks(self.world)
         self.zones = nfs6_ps2_visible_zones(nfs6_ps2_bundle_data(data))
 
     def load_textures(self, id: Optional[str]) -> list:
         """The world's textures made the bundle's and those of its linked texture packs (`NFS6_PS2_TRACK_TEXTURE_PACKS`
-        of the resource `id`), read again when another pack is picked or a pack changed on disk; returns the packs'
-        key (path, time, size)"""
+        of the resource `id`), its lighting materials those of `NFS6_PS2_TRACK_LIGHTING`, read again when another file
+        is picked or a file changed on disk; returns the files' key (path, time, size)"""
         from library import require_resource
+        from serializers.geometries import nfs6_ps2_pack_contents
 
         paths = [x.path(id) for x in NFS6_PS2_TRACK_TEXTURE_PACKS] if id else []
-        key = [[p, os.stat(p).st_mtime_ns, os.stat(p).st_size] if p and os.path.isfile(p) else None for p in paths]
+        lighting_path = NFS6_PS2_TRACK_LIGHTING.path(id) if id else None
+        key = [
+            [p, os.stat(p).st_mtime_ns, os.stat(p).st_size] if p and os.path.isfile(p) else None
+            for p in [*paths, lighting_path]
+        ]
         if key != self.textures_key:
             self.world.textures = dict(self.bundle_textures)
             self.world.animations = dict(self.bundle_animations)
+            self.world.lighting_materials = {}
             for path in paths:
                 if not path:
                     continue
                 try:
                     (_, _, pack_data), _ = require_resource(path_to_name(path))
                     self.world.collect(pack_data)
+                except Exception:
+                    traceback.print_exc()
+            if lighting_path:
+                try:
+                    (_, _, lighting_data), _ = require_resource(path_to_name(lighting_path))
+                    self.world.lighting_materials = nfs6_ps2_pack_contents([lighting_data])[1]
                 except Exception:
                     traceback.print_exc()
             self.textures_key = key
@@ -5007,7 +5031,7 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
     `maps__save_spherical_skybox_texture`, the sky dome SKYDOME on "spherical.png" (`nfs6_ps2_sky_to_spherical.py`).
     The chunks have the meshes' vertex colours as the cars (`NFS6_PS2_VERTEX_COLOR_ONE`)"""
 
-    linked_files = NFS6_PS2_TRACK_TEXTURE_PACKS
+    linked_files = [*NFS6_PS2_TRACK_TEXTURE_PACKS, NFS6_PS2_TRACK_LIGHTING]
 
     def load_world(self, data: dict, id: str) -> NfsuWorld:
         from library import require_resource
@@ -5241,7 +5265,11 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
         """
         import glob
         from serializers.geometries import TextureExporter
-        from serializers.misc.nfs6_ps2_world import drawn_slot_meshes
+        from serializers.misc.nfs6_ps2_world import (
+            NFS6_PS2_SPECULAR_PASS,
+            NFS6_PS2_SPECULAR_TEXTURE,
+            drawn_slot_meshes,
+        )
 
         state_path = path_join(path, 'track_state.json')
         try:
@@ -5276,6 +5304,11 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
             for texture_id, _ in mesh.parts:
                 if texture_id is not None and texture_id in world.textures:
                     exporter.name(texture_id)
+        if NFS6_PS2_SPECULAR_TEXTURE in world.textures and any(
+            g['vu_flags'] & NFS6_PS2_SPECULAR_PASS for mesh in meshes.values() for g in mesh.draw_groups
+        ):
+            # the texture of the roads' specular pass
+            exporter.name(NFS6_PS2_SPECULAR_TEXTURE)
         files = self.serialize_texture_settings(world, exporter, path)
         files += self._write_sky(world, path)
         files += self._serialize_race_ground(data, path)

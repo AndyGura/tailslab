@@ -779,8 +779,39 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   modes 3 and 4 (eGetCurrentViewMode; 240 instances of the 30 tracks: S10_LIGHTBEAMA_*, SHD_SECTION10_SKID): "Scene" >
   "View mode" (`NFS6_PS2_WORLD_RULES.viewModes`); 0x102 in the views 4..9 (not the players' main views): 0x2 hidden,
   0x100 (1324 instances: the SHD_ / MORESHADOW_ shadow meshes) raised 2 m there; the race direction's 0x8 / 0x4. The
-  texture flag `vertex_lit_env` (the VU1's environment reflection) is not drawn. The conversion's chunks draw slot 0
-  with the instance rotation; the viewer draws the game's slots and facades (above).
+  conversion's chunks draw slot 0 with the instance rotation; the viewer draws the game's slots and facades (above).
+- The VU1 passes of the sceneries (notes and decompiled functions in nfs-web
+  `decomp/nfs6_ps2/port-work/track-viewer/lit-env/`): GrandSceneryCullInfo::StuffScenery 0x150eb8 gives an instance
+  with a matrix whose mesh has any of the flags 0x1c0 (eModel::IsLit, the mesh header +0x32) a light context of its
+  own (elSetupLightContext 0x115978: light 0 the sun, the constant position (-0.74, 0, 0.55) x 10000 of
+  _GLOBAL__I_LightTypeStrings 0x117098 minus the object's, colour 80 x the database's intensity; lights 1, 2 the
+  first two of QueryLightDatabase 0x115370 at the object, the track's light pack 0x80034015; ambient 85 or the
+  database's; the eye the camera's position; the environment matrix 0x2d70f0), an instance without one (flag 0x200:
+  roads, terrain) the view's world context (SetupWorldLightContext 0x107900: the same at the origin, the eye the
+  camera - 10 x its forward + 4 up). On the 30 tracks no scenery is lit (0x80: the helicopter only, not a scenery;
+  the light pack lights the cars, drivers and helicopter only, not decoded); the roads (RD_*, RDDRT_*, ~50..110
+  instances a track) have the specular pass 0x40 with the lighting material "Road" (0x1c3745; race set: paint
+  exponent 2.5, alpha 0 + 35 x the sun's paint specular), the fire trucks of locations 1 (FIRETRUCK_00) and the gas
+  tanker of 2 (XB_GASTRKTANK_L1A_00) the environment map pass 0x100. Every `vertex_lit_env` texture of the tracks is
+  opaque (0x0a) and a road's: their alpha test is off (mode 1 of RenderTarget_Setup 0x105ac0), so the specular alpha
+  hides nothing. The environment map (TheOnlyEnvMap 0x2d6340, EnvMap_SetupViews 0x1175c8, UpdateEnvironmentMapCameras
+  0x123ba0, CreateEnvMap 0x118150): 6 views from the player's car (+ 0x2e0260) in the frame of the look from the
+  camera to it, composed into a 256 x 256 sphere map (CT16, TEX0_2 of the GIF tag 0x318, View_UploadVuState 0x10ac50;
+  ComputeReflectionST 0x1179b0: ST = R.xy / (2 |R + (0, 0, 1)|) + 0.5); in the view modes 1 and 2 the views 0 and 5
+  every frame and one of 1..4, else one view a frame (the schedule 0x2d6fd0). The export
+  (`serializers/misc/nfs6_ps2_world.py`, format 2) splits a mesh's parts by texture and passes (`nfs6_ps2_part_passes`:
+  `specular`, `environment`, the race set's VU1 vectors of GLOBALB's material, the linked file
+  `NFS6_PS2_TRACK_LIGHTING`), writes the game normals (/ 127) for them and SPECULARFALLOFF (0x184d1f8, eFixUpTables
+  0x103e68) with the textures. The viewer (`nfsuEffectInShader`, `Nfs6Ps2Passes` of `BlackBoxWorldMapEntity`): the
+  roads' main pass alpha from the world eye's reflection towards the sun, SPECULARFALLOFF x the vertex colour added by
+  it (GIF tag 0x320: ALPHA 0x58, Cs x Ad + Cd); the objects' environment pass the cube of the surroundings rendered at
+  the camera (one face a frame, 128 px: the world's objects and sky over the scene's background) at the reflection,
+  added by q1.w + q2.w x the reflection's z towards the camera (ALPHA_2 0x48); "Scene" > "Road specular" and
+  "Environment map". SKIPPED: the sphere map's resampling and CT16 colours, the views' own culling (the objects drawn
+  for the main view are drawn into the cube), the camera instead of the player's car, the 2 instanced meshes with the
+  specular pass (tracks 43, 6x) taking the world eye instead of the camera's, a `vertex_lit_env` texture's environment
+  pass (by the destination alpha: none on the tracks), the specular pass over a pixel the main pass's alpha test
+  discards (the road puddle masks' RD_PUDDLE_MASK).
 - Animated textures (0xB0300100, `TextureAnimPack`, NFSU's layout; LoaderTexturePack 0x100820,
   UpdateTextureAnimations 0x1abd80): GLOBAL/INGAMEB (BULB, TRACK_BARRIER_NEON; SMOKE at 0 fps: never animated) and
   every `TEX<track>LOCATION.BIN` (water, creek beds, tunnel lights, barrier flashes, traffic lights, HELI_ROTOR); the

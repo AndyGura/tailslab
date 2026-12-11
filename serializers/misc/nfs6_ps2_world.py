@@ -4,7 +4,8 @@ track bundle: the objects it places), a file per mesh written when an object fir
 "world_layout.json" has the visible zones (chunk 0x34106, `Nfs6Ps2VisibleZones`) the viewer loads the chunks by
 (GrandSceneryCullInfo::WhatSectionsShouldWeDraw 0x150950); each object draws the level of detail of its projected size
 (`min_pixel_sizes`), a facade turned towards the camera (ScenerySectionHeader::DrawAScenery 0x14fe18,
-CreateFacadeMatrix 0x14fda8); each mesh part is drawn with its texture's GS settings (`nfs6_ps2_part_shading`)."""
+CreateFacadeMatrix 0x14fda8); each mesh part is drawn with its texture's GS settings (`nfs6_ps2_part_shading`) and
+the VU1 passes of its draw groups (`nfs6_ps2_part_passes`: the roads' specular pass, the objects' environment map)."""
 
 import json
 import os
@@ -13,7 +14,17 @@ from typing import Dict, List, Optional, Tuple
 # the game of the export's files (`BlackBoxWorldGame` of nfs-three-lib)
 NFS6_PS2_WORLD_GAME = 'nfs6_ps2'
 # the format of the files; bump when it changes
-NFS6_PS2_WORLD_FORMAT_VERSION = 1
+NFS6_PS2_WORLD_FORMAT_VERSION = 2
+# VU1 flags of a draw group (`Nfs6Ps2MeshDrawGroup.vu_flags`) the viewer draws a pass of (SLUS_203.62 .vutext 0x3d):
+# 0x40 the specular pass (0xc3, GIF tag 0x320: the roads), 0x100 the environment map pass (0x42b, GIF tag 0x318);
+# 0x80 lights the vertex colours (0x333), on no scenery of the game's tracks (the helicopter's only, not a scenery)
+NFS6_PS2_SPECULAR_PASS = 0x40
+NFS6_PS2_ENVIRONMENT_PASS = 0x100
+# the texture of the specular pass, View_UploadVuState 0x10ac50 (GIF tag 0x320: TEX0_1 of the texture eFixUpTables
+# 0x103e68 finds by the name hash 0x184d1f8: SPECULARFALLOFF of TEX<track>TRACK.BIN)
+NFS6_PS2_SPECULAR_TEXTURE = 0x0184D1F8
+# the lighting material of a draw group without one of its mesh (Solid_DrawGroups 0x10dd58: elGetDefaultLightMaterial)
+NFS6_PS2_DEFAULT_LIGHTING = 0x2C420D64
 # the sections drawn wherever the camera is, with its zone's (WhatSectionsShouldWeDraw: the loaded ones of 90..99)
 NFS6_PS2_ALWAYS_SECTIONS = range(90, 100)
 # the meshes drawn as the sky ("spherical.png"), not in the chunks
@@ -208,12 +219,44 @@ def nfs6_ps2_part_shading(world, texture_id: Optional[int]) -> dict:
     return shading
 
 
+def nfs6_ps2_part_passes(world, vu_flags: int, material_hash: Optional[int]) -> Optional[dict]:
+    """The VU1 passes SLUS_203.62 draws a draw group with besides its main pass, as the viewer draws them (the part's
+    `ps2`, None without): `specular` (`vu_flags` 0x40, .vutext 0xc3: the main pass's vertex alpha is paint_alpha +
+    (paint_alpha_specular - paint_alpha) x S, S the paint power of the reflected eye ray towards light 0, the sun; the
+    GIF tag 0x320 then draws the same strips with SPECULARFALLOFF (`specular_texture`) added by the destination alpha,
+    ALPHA 0x58: Cs x Ad + Cd), `environment` (0x100, .vutext 0x42b: the sphere map of the surroundings, TEX0_2 of the
+    GIF tag 0x318, added by q1.w + q2.w x the reflection's z in the environment map view, ALPHA_2 0x48: Cs x As + Cd);
+    `vectors` the 4 VU1 vectors of the draw group's lighting material, its race set (`nfs6_ps2_lighting_vectors`; a
+    name hash GLOBALB lacks takes "Default", eSolid::FixLightMaterialTable 0x10c458)"""
+    from serializers.geometries import nfs6_ps2_lighting_vectors
+
+    specular = bool(vu_flags & NFS6_PS2_SPECULAR_PASS)
+    environment = bool(vu_flags & NFS6_PS2_ENVIRONMENT_PASS)
+    if not specular and not environment:
+        return None
+    materials = getattr(world, 'lighting_materials', {}) or {}
+    material = materials.get(material_hash) or materials.get(NFS6_PS2_DEFAULT_LIGHTING)
+    if material is None:
+        return None
+    passes = {
+        'specular': specular,
+        'environment': environment,
+        'vectors': [round(float(x), 6) for x in nfs6_ps2_lighting_vectors(material['race'])],
+    }
+    if specular:
+        passes['specular_texture'] = nfs6_ps2_texture_name(world, NFS6_PS2_SPECULAR_TEXTURE)
+    return passes
+
+
 def write_nfs6_ps2_meshes(world, path: str, keys: List[str]) -> List[str]:
     """ "meshes/<key>.bin" + ".json" of the meshes `keys` (`BlackBoxWorldSerializer._write_mesh`'s files): the vertices
     in the mesh's own coordinates (positions float32 x 3, texture coordinates float32 x 2 with V from the bottom,
-    colours uint8 RGBA as stored: 0x80 the GS's 1.0), then the triangles of each part (uint32 x 3); the JSON `name`,
-    `mesh_id`, `triangles`, `density`, `game`, `vertices`, `buffers`, `parts` (`object` "p<part>", `indices`, `texture`
-    and `nfs6_ps2_part_shading`). Written when missing: a mesh changes with the world, whose change drops them"""
+    colours uint8 RGBA as stored: 0x80 the GS's 1.0, with a part of VU1 passes the game normals float32 x 3: the signed
+    bytes / 127, not normalized), then the triangles of each part (uint32 x 3); the JSON `name`, `mesh_id`,
+    `triangles`, `density`, `game`, `vertices`, `buffers`, `parts` (`object` "p<part>", `indices`, `texture`,
+    `nfs6_ps2_part_shading` and `ps2`: `nfs6_ps2_part_passes`). A part is the triangles of one texture and one set of
+    passes (with their lighting material). Written when missing: a mesh changes with the world, whose change drops
+    them"""
     import numpy as np
     from library.utils import path_join
     from library.utils.colors import rgba_channels
@@ -245,6 +288,24 @@ def write_nfs6_ps2_meshes(world, path: str, keys: List[str]) -> List[str]:
                 buffers[name] = [at, components]
             return at
 
+        # the triangles by texture and passes, in draw order
+        by_part: Dict[tuple, list] = {}
+        passes_of: Dict[tuple, Optional[dict]] = {}
+        groups = getattr(mesh, 'draw_groups', None) or []
+        vertex_groups = getattr(mesh, 'vertex_groups', None) or []
+        triangles_of = getattr(mesh, 'triangles', None)
+        if groups and triangles_of is not None and len(vertex_groups) == count:
+            for t in triangles_of:
+                group = groups[vertex_groups[t[0]]]
+                passes = nfs6_ps2_part_passes(world, group['vu_flags'], group['material_hash'])
+                part_key = (group['texture_id'], json.dumps(passes, sort_keys=True) if passes else None)
+                passes_of[part_key] = passes
+                by_part.setdefault(part_key, []).append(t)
+        else:
+            for texture_id, triangles in mesh.parts:
+                by_part[(texture_id, None)] = list(triangles)
+                passes_of[(texture_id, None)] = None
+
         add('position', np.asarray(mesh.vertices, dtype='<f4').reshape(-1, 3), 3)
         uvs = np.asarray(mesh.uvs, dtype='<f4').reshape(-1, 2).copy()
         uvs[:, 1] = 1 - uvs[:, 1]
@@ -253,20 +314,26 @@ def write_nfs6_ps2_meshes(world, path: str, keys: List[str]) -> List[str]:
         if colors is None or len(colors) != count:
             colors = [world.default_vertex_color] * count
         add('color', rgba_channels(colors), 4)
+        normals = getattr(mesh, 'normals', None)
+        if any(passes_of.values()) and normals is not None and len(normals) == count:
+            add('normal', np.array([n if n is not None else (0, 0, 0) for n in normals], dtype='<f4') / 127, 3)
         parts = []
-        for part, (texture_id, triangles) in enumerate(mesh.parts):
+        for part, (part_key, triangles) in enumerate(by_part.items()):
+            texture_id = part_key[0]
             indices = np.asarray(triangles, dtype='<u4').reshape(-1, 3)
             indices = indices[(indices < count).all(axis=1)]
             if not len(indices):
                 continue
-            parts.append(
-                {
-                    'object': f'p{part}',
-                    'indices': [add(None, indices, 1), int(indices.size)],
-                    'texture': nfs6_ps2_texture_name(world, texture_id),
-                    **nfs6_ps2_part_shading(world, texture_id),
-                }
-            )
+            entry = {
+                'object': f'p{part}',
+                'indices': [add(None, indices, 1), int(indices.size)],
+                'texture': nfs6_ps2_texture_name(world, texture_id),
+                **nfs6_ps2_part_shading(world, texture_id),
+            }
+            passes = passes_of[part_key]
+            if passes and 'normal' in buffers:
+                entry['ps2'] = passes
+            parts.append(entry)
         with open(bin_path, 'wb') as f:
             f.write(b''.join(arrays))
         with open(json_path, 'w') as f:

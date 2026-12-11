@@ -8,6 +8,7 @@ import {
   AdditiveBlending,
   Camera,
   Color,
+  CubeCamera,
   DoubleSide,
   Float32BufferAttribute,
   DynamicDrawUsage,
@@ -32,11 +33,12 @@ import {
   TextureLoader,
   Vector3,
   Vector4,
+  WebGLCubeRenderTarget,
   WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
 import { takeUntil } from 'rxjs';
-import { NfsuFog, NfsuMeshController, NfsuObjectShading, NfsuReflection } from './nfsu-mesh-controller';
+import { Nfs6Ps2Passes, NfsuFog, NfsuMeshController, NfsuObjectShading, NfsuReflection } from './nfsu-mesh-controller';
 import { NfsuCarFlareLayer, nfsuFlareLayer } from './nfsu-car-mesh-controller';
 import { SceneSun } from './scene-sky';
 import {
@@ -912,6 +914,16 @@ const FOG_OPTION = 'fog';
 const REFLECTION_OPTION = 'reflection';
 const FLARES_OPTION = 'flares';
 const WIND_OPTION = 'wind';
+const PS2_SPECULAR_OPTION = 'ps2Specular';
+const PS2_ENVIRONMENT_OPTION = 'ps2Environment';
+// NFS HP2 PS2's environment map: the size of a face of the cube rendered at the camera (the game's sphere map is 256 x
+// 256, View_UploadVuState SLUS_203.62 0x10ac50), one face drawn a frame (EnvMap_SetupViews 0x1175c8: one of the 6 views a
+// frame but in the view modes 1 and 2, the schedule 0x2d6fd0)
+const PS2_ENVIRONMENT_FACE_SIZE = 128;
+// the eye of the world's light context (SetupWorldLightContext 0x107900): the camera's position - 10 x its forward
+// (the third column of the camera matrix) + 4 up
+const PS2_WORLD_EYE_BACK = 10;
+const PS2_WORLD_EYE_UP = 4;
 // the road reflection's target (Speed1.exe 0x40a890, speed2.exe 0x5ba060: 320 x 240, sampled bilinearly)
 const REFLECTION_WIDTH = 320;
 const REFLECTION_HEIGHT = 240;
@@ -1089,6 +1101,19 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   // controllers)
   private flaresShown = true;
   private readonly windSway = { value: 1 };
+  // NFS HP2 PS2: the VU1 passes' shared values (the roads' specular pass, the objects' environment map), the cube of the
+  // surroundings rendered at the camera a face a frame (from a mesh drawn first, `renderPs2Environment`) while a loaded
+  // mesh draws the environment map pass (`ps2EnvironmentMeshes`)
+  private readonly ps2Passes: Nfs6Ps2Passes = {
+    eye: { value: new Vector3() },
+    environment: { value: null },
+    specular: { value: 1 },
+    environmentShown: { value: 1 },
+  };
+  private ps2CubeCamera: CubeCamera | null = null;
+  private ps2CubeFace = 0;
+  private readonly ps2EnvironmentMeshes = new Set<string>();
+  private readonly ps2Background = new Scene();
 
   constructor(
     mapGraph: MapGraph,
@@ -1123,6 +1148,19 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       trigger.onBeforeRender = (renderer, _scene, camera) => this.renderReflection(renderer, camera);
       this.reflectionTrigger.add(trigger);
       this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.reflectionTrigger) }));
+    }
+    if (this.rules.game === 'nfs6_ps2') {
+      // drawn first: the world eye and the environment map's face of this frame before anything reads them
+      const trigger = new Mesh(
+        new BufferGeometry().setAttribute('position', new Float32BufferAttribute(new Array(9).fill(0), 3)),
+        new MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }),
+      );
+      trigger.frustumCulled = false;
+      trigger.renderOrder = -1e9;
+      trigger.onBeforeRender = (renderer, scene, camera) => this.renderPs2Environment(renderer, scene, camera);
+      const group = new Group();
+      group.add(trigger);
+      this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(group) }));
     }
     this.tick$.pipe(takeUntil(this._onRemoved$)).subscribe(() => this.drawObjects());
     this.loadSky().catch(err => console.warn('Could not load the sky', err));
@@ -1225,6 +1263,22 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         ),
       );
     }
+    if (this.rules.game === 'nfs6_ps2') {
+      options.push(
+        onOffSceneOption(
+          PS2_SPECULAR_OPTION,
+          'Road specular',
+          'The roads\' specular pass as the game draws it (vu_flags 0x40, SLUS_203.62 .vutext 0xc3 and GIF tag 0x320): the main pass\'s alpha made the highlight of the sun in the road (the lighting material "Road" of GLOBALB), SPECULARFALLOFF added by it',
+          this.ps2Passes.specular.value > 0,
+        ),
+        onOffSceneOption(
+          PS2_ENVIRONMENT_OPTION,
+          'Environment map',
+          "The environment map pass of the objects drawing one (vu_flags 0x100, .vutext 0x42b: the fire trucks, the gas tanker): the surroundings in the reflected eye ray added by the lighting material's alpha. The game renders them from the player's car (EnvMap_SetupViews 0x1175c8), here a cube at the camera, a face a frame",
+          this.ps2Passes.environmentShown.value > 0,
+        ),
+      );
+    }
     const views = this.rules.viewModes;
     if (views) {
       options.push({
@@ -1296,6 +1350,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       this.dirty = true;
     } else if (key === WIND_OPTION) {
       this.windSway.value = value === 'on' ? 1 : 0;
+    } else if (key === PS2_SPECULAR_OPTION) {
+      this.ps2Passes.specular.value = value === 'on' ? 1 : 0;
+    } else if (key === PS2_ENVIRONMENT_OPTION) {
+      this.ps2Passes.environmentShown.value = value === 'on' ? 1 : 0;
     } else if (key === GROUPS_OPTION) {
       this.showGroup(value);
     } else if (key === VIEW_MODE_OPTION) {
@@ -1581,6 +1639,61 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     // carried along by `fill` (its matrix of this frame)
     lists[matrix.determinant() < 0 ? 1 : 0].push({ ...o, drawMatrix: matrix });
     this.reflectionCount++;
+  }
+
+  // NFS HP2 PS2, from a mesh drawn first: the eye of the world's light context for the roads' specular pass, and a
+  // face of the environment map's cube at the camera (the world's objects and the sky over the scene's background)
+  // while a loaded mesh draws the environment map pass; the materials drawn into it read no environment (no feedback)
+  private renderPs2Environment(renderer: WebGLRenderer, scene: Scene, camera: Camera) {
+    if (camera !== this.camera) {
+      return;
+    }
+    const position = new Vector3().setFromMatrixPosition(camera.matrixWorld);
+    const forward = camera.getWorldDirection(new Vector3());
+    this.ps2Passes.eye.value
+      .copy(position)
+      .addScaledVector(forward, -PS2_WORLD_EYE_BACK)
+      .add(new Vector3(0, 0, PS2_WORLD_EYE_UP));
+    if (!this.ps2Passes.environmentShown.value || !this.ps2EnvironmentMeshes.size) {
+      return;
+    }
+    if (!this.ps2CubeCamera) {
+      const target = new WebGLCubeRenderTarget(PS2_ENVIRONMENT_FACE_SIZE, {
+        colorSpace: SRGBColorSpace,
+        minFilter: LinearFilter,
+        magFilter: LinearFilter,
+        generateMipmaps: false,
+      });
+      this.ps2CubeCamera = new CubeCamera(0.5, (camera as PerspectiveCamera).far || 10000, target);
+    }
+    const cube = this.ps2CubeCamera;
+    if (cube.coordinateSystem !== renderer.coordinateSystem) {
+      cube.coordinateSystem = renderer.coordinateSystem;
+      cube.updateCoordinateSystem();
+    }
+    cube.position.copy(position);
+    cube.updateMatrixWorld(true);
+    const face = this.ps2CubeFace;
+    this.ps2CubeFace = (face + 1) % 6;
+    const previousTarget = renderer.getRenderTarget();
+    const previousFace = renderer.getActiveCubeFace();
+    const previousMipmap = renderer.getActiveMipmapLevel();
+    const previousAutoClear = renderer.autoClear;
+    const previousXr = renderer.xr.enabled;
+    renderer.xr.enabled = false;
+    this.ps2Passes.environment.value = null;
+    this.ps2Background.background = scene.background;
+    this.ps2Background.backgroundRotation.copy(scene.backgroundRotation);
+    renderer.setRenderTarget(cube.renderTarget, face);
+    renderer.autoClear = true;
+    renderer.render(this.ps2Background, cube.children[face] as Camera);
+    renderer.autoClear = false;
+    renderer.render(this.skyGroup, cube.children[face] as Camera);
+    renderer.render(this.group, cube.children[face] as Camera);
+    renderer.autoClear = previousAutoClear;
+    renderer.xr.enabled = previousXr;
+    renderer.setRenderTarget(previousTarget, previousFace, previousMipmap);
+    this.ps2Passes.environment.value = cube.renderTarget.texture;
   }
 
   // The road reflection drawn into its target with the camera of the world's view (`mesh.onBeforeRender` of a mesh
@@ -1976,8 +2089,12 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         fog: this.fog,
         reflection: this.rules.reflection ? this.reflection : undefined,
         windSway: this.windSway,
+        ps2Passes: this.rules.game === 'nfs6_ps2' ? this.ps2Passes : undefined,
       },
     );
+    if (mesh.info.parts.some(p => p.ps2?.environment)) {
+      this.ps2EnvironmentMeshes.add(`${mesh.info.mesh_id}`);
+    }
     return {
       state: 'ready',
       controller,
@@ -2091,6 +2208,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     }
     this.textures.forEach(t => t.dispose());
     this.reflectionTarget?.dispose();
+    this.ps2CubeCamera?.renderTarget.dispose();
     this.reflectionTrigger.children.forEach(o => {
       (o as Mesh).geometry.dispose();
       ((o as Mesh).material as Material).dispose();

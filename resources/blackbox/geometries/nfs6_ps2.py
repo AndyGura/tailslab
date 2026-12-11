@@ -123,13 +123,17 @@ class Nfs6Ps2MeshDrawGroup(DeclarativeCompoundBlock):
             IntegerBlock(length=2),
             {
                 'description': 'The VIF ITOP value of the packets, bits of what the VU1 microprogram does (SLUS_203.62 '
-                '.vutext 0x3d): 0x80 lighting (0x333: the vertex colours become ambient + diffuse + specular of 3 '
-                'directional lights from the vertex normals, scaled by the vertex colours, see '
-                '`Nfs6Ps2LightingParameters`), 0x100 environment map pass (0x42b: every triangle drawn again with a '
-                'sphere map of the reflection vector, added by an alpha from the material), 0x40 an unused third '
-                'pass, 0x200 clipping (set by the game). 0x4000: the packets have vertex normals. The game removes '
-                '0x100 when environment maps are off and 0x80 / 0x100 for a mesh drawn without lights, skips draw '
-                'groups with 0x400 in the normal draw (0x10dd58) and adds 4 for textures with `vertex_lit_env` set'
+                '.vutext 0x3d; 0x1c0: the camera ray reflected by the vertex normals first, 0x2c4): 0x80 lighting '
+                '(0x333: the vertex colours become ambient + diffuse + specular of 3 directional lights from the '
+                'vertex normals, scaled by the vertex colours, see `Nfs6Ps2LightingParameters`), 0x40 the specular '
+                "pass of the tracks' roads (0xc3: the main pass's vertex alpha becomes paint_alpha + "
+                '(paint_alpha_specular - paint_alpha) x the paint specular of light 0, the sun; the GIF tag 0x320 '
+                'then draws the strips again with SPECULARFALLOFF of TEX<track>TRACK.BIN added by the destination '
+                'alpha, View_UploadVuState 0x10ac50), 0x100 environment map pass (0x42b: every triangle drawn again '
+                'with a sphere map of the reflection vector, added by an alpha from the material), 0x200 clipping '
+                '(set by the game). 0x4000: the packets have vertex normals. The game removes 0x100 when environment '
+                'maps are off and 0x1c0 for a mesh drawn without lights, skips draw groups with 0x400 in the normal '
+                'draw (0x10dd58) and adds 4 for textures with `vertex_lit_env` set'
             },
         )
         bounding_box_min = (Point3D(child=DecimalBlock(length=4)), {'description': 'Bounding box of the vertices'})

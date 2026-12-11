@@ -74,7 +74,8 @@ The user goes through the checklist below by hand, plays with each sample and re
 
 - [ ] **Environment effects switch off:** every effect of a track's environment has an On / Off choice in "Scene",
   on as the game draws it: fog and sky (NFSU, NFSU2, NFSMW), road reflection (NFSU, NFSU2), light flares (NFSU2,
-  NFSMW), wind sway (NFSMW), light glows (NFS3, NFS4), light flares (NFS5).
+  NFSMW), wind sway (NFSMW), light glows (NFS3, NFS4), light flares (NFS5), road specular and environment map (NFS HP2
+  PS2).
 
 ## Props
 
@@ -176,6 +177,9 @@ cameras, switched by the buttons in the view header or C, the view staying where
   - Levels of detail by size on the screen (Scene can force one), boats and trees facing the camera.
   - Sections switching with the camera's zone ("Every section" loads all).
   - Blended water, race objects per direction; "View mode" 3, 4 hides the light beams and skid shadows (flag 0x1).
+  - The roads' specular sheen (SPECULARFALLOFF where the road reflects the sun: look along a road towards -x) and,
+    on `TRACKB11.LZC`, the fire trucks' environment map (around (-575, 150, -61)); "Scene" > "Road specular" and
+    "Environment map" switch them off.
   - Mode Route: move, double-click insert, delete, loop, Reverse, Start here, Save as track….
 - [ ] `nfsu track`: `TRACKB1210.lzc`, a drag race in the world editor.
 

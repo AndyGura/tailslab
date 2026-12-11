@@ -22,6 +22,7 @@ import {
   ZeroFactor,
 } from 'three';
 import { SCENE_SKY_MEAN_GLSL, sceneSkyCube } from './scene-sky';
+import { NFS6_PS2_RSQRT } from './nfs6-ps2-car-mesh-controller';
 import { TextureAnimation, TextureAnimationFrames } from './texture-animation';
 
 /**
@@ -57,7 +58,32 @@ export type NfsuObjectShading = {
   specular_map?: string;
   // NFS HP2 PS2: 1 for a texture drawn after the others (`drawn_late`, sorted by depth: Solid_DrawGroups 0x10dd58)
   render_order?: number;
+  // NFS HP2 PS2: the VU1 passes of the part's draw groups besides the main one (TailsLab's `nfs6_ps2_part_passes`):
+  // `specular` (vu_flags 0x40: the roads' specular texture `specular_texture`), `environment` (0x100: the sphere map of
+  // the surroundings), `vectors` the 4 VU1 vectors of its lighting material (the race set); drawn by
+  // `nfs6Ps2PassesGlsl` with the world's `Nfs6Ps2Passes`
+  ps2?: { specular: boolean; environment: boolean; vectors: number[]; specular_texture?: string | null };
 };
+
+/**
+ * What the NFS HP2 PS2 world's VU1 passes share (BlackBoxWorldMapEntity): `eye` the eye of the world's light context
+ * (SetupWorldLightContext SLUS_203.62 0x107900: the camera's position - 10 x its forward + 4 up), the reflections of
+ * the roads' specular pass are taken from; `environment` the sphere map of the surroundings (here a cube map rendered
+ * at the camera, null while it is drawn: no feedback); `specular` / `environmentShown` 1 drawn, 0 not
+ */
+export type Nfs6Ps2Passes = {
+  eye: { value: Vector3 };
+  environment: { value: Texture | null };
+  specular: { value: number };
+  environmentShown: { value: number };
+};
+
+/**
+ * The race's light 0 of a world mesh (elSetupLightContext SLUS_203.62 0x115978 for the world's light context of
+ * identity matrix, 0x107900): towards the sun position (-0.74, 0, 0.55) x 10000 (0x2d5bf0 of _GLOBAL__I_LightTypeStrings
+ * 0x117098, the scale 0x32fa40) from the origin, normalized; game axes, Z up
+ */
+export const NFS6_PS2_SUN_DIRECTION: [number, number, number] = [-0.74, 0, 0.55];
 
 /**
  * The offset NFSU adds to the texture coordinates of a scrolling texture at `time` seconds of the world clock
@@ -220,6 +246,10 @@ type EffectSetup = {
   fog?: NfsuFog;
   // NFSU / NFSU2: the world's road reflection (worldreflect)
   reflection?: NfsuReflection;
+  // NFS HP2 PS2: the part's VU1 passes, the world's shared values and the specular pass's texture
+  ps2?: NonNullable<NfsuObjectShading['ps2']>;
+  ps2Passes?: Nfs6Ps2Passes;
+  ps2SpecularMap?: Texture | null;
 };
 
 /**
@@ -317,6 +347,79 @@ const nfsmwColorGlsl = (effect: NfsuEffect) => {
 };
 
 /**
+ * The vertex values of NFS HP2 PS2's VU1 passes (SLUS_203.62 .vutext 0x3d), the vertex colour `c` (0..1 stored values,
+ * 0x80 the GS's 1.0) at hand:
+ * - .vutext 0x2c4: the ray from the eye to the vertex reflected by the game normal (not normalized, 2 N.V), times
+ *   NFS6_PS2_RSQRT of its squared length; the eye the world's light context's (`Nfs6Ps2Passes.eye`) for the specular
+ *   pass (the roads: meshes without a matrix), the camera's for the environment map (the objects' light context,
+ *   StuffScenery 0x150eb8: the camera position);
+ * - specular (0xc3): the vertex alpha of the main pass q3.z + q3.w x S, S = ps2Pow(max(R.L0, q0.z), q3.xy) of light 0
+ *   (`NFS6_PS2_SUN_DIRECTION`), truncated in 0..255;
+ * - environment (0x42b): its alpha q1.w + q2.w x R'z (the reflection's z in the environment map view: towards the
+ *   camera), truncated, its low byte (nfs6Ps2EnvAlpha)
+ */
+function nfs6Ps2PassesVertexGlsl(specular: boolean, environment: boolean): string {
+  const sun = new Vector3(...NFS6_PS2_SUN_DIRECTION).normalize();
+  return `{
+            vec3 ps2N = mat3( nfsuModel ) * normal;
+            ps2N = length( ps2N ) > 0.0 ? normalize( ps2N ) * length( normal ) : vec3( 0.0 );
+            vec3 ps2V = vNfsuWorld - ${specular ? 'ps2Eye' : 'cameraPosition'};
+            vec3 ps2R = ps2V - 2.0 * dot( ps2N, ps2V ) * ps2N;
+            ps2R *= ps2Pow( dot( ps2R, ps2R ), vec2( ${NFS6_PS2_RSQRT[0].toFixed(1)}, ${NFS6_PS2_RSQRT[1].toFixed(1)} ) );
+            vPs2Reflect = ps2R;
+            ${
+              specular
+                ? `if ( ps2SpecularOn > 0.5 ) {
+              vec3 l0 = vec3( ${sun.x.toFixed(6)}, ${sun.y.toFixed(6)}, ${sun.z.toFixed(6)} );
+              float s = ps2Pow( max( dot( ps2R, l0 ), ps2Vectors[ 0 ].z ), ps2Vectors[ 3 ].xy );
+              vNfsuColor.a = floor( clamp( ps2Vectors[ 3 ].z + ps2Vectors[ 3 ].w * s, 0.0, 255.0 ) ) / 255.0;
+            }`
+                : ''
+            }
+            ${
+              environment
+                ? `vPs2EnvAlpha = mod( trunc( ps2Vectors[ 1 ].w
+              + ps2Vectors[ 2 ].w * dot( ps2R, vec3( viewMatrix[ 0 ][ 2 ], viewMatrix[ 1 ][ 2 ], viewMatrix[ 2 ][ 2 ] ) ) ), 256.0 );`
+                : 'vPs2EnvAlpha = 0.0;'
+            }
+          }`;
+}
+
+/**
+ * NFS HP2 PS2's passes after the main one, in one pass here, `nfsuOut` the main pass (display values, its alpha As /
+ * 128 of texel alpha x vertex alpha):
+ * - specular (GIF tag 0x320, View_UploadVuState 0x10ac50): SPECULARFALLOFF at the part's texture coordinates x the
+ *   vertex colour (TFX modulate) added by the destination alpha (ALPHA 0x58: Cs x Ad + Cd), Ad the main pass's alpha;
+ * - environment (GIF tag 0x318): the sphere map at the reflection x 128 (the colour of a texture without
+ *   `vertex_lit_env`) added by its vertex alpha (ALPHA_2 0x48: Cs x As + Cd, the map's texel alpha 0x80);
+ * a blended part's passes added after the blend (divided by its alpha here)
+ */
+function nfs6Ps2PassesFragmentGlsl(specular: boolean, environment: boolean, opaque: boolean): string {
+  return `{
+            vec3 ps2Add = vec3( 0.0 );
+            ${
+              specular
+                ? `if ( ps2SpecularOn > 0.5 ) {
+              #ifdef USE_MAP
+              vec3 falloff = floor( texture2D( ps2SpecularMap, vMapUv ).rgb * 255.0 + 0.5 ) / 255.0;
+              ps2Add += falloff * c.rgb * 2.0 * ( texel.a * c.a * 2.0 );
+              #endif
+            }`
+                : ''
+            }
+            ${
+              environment
+                ? `if ( ps2EnvironmentOn > 0.5 ) {
+              vec3 envTexel = sRGBTransferOETF( vec4( textureCube( ps2Environment, normalize( vPs2Reflect ) ).rgb, 1.0 ) ).rgb;
+              ps2Add += envTexel * vPs2EnvAlpha / 128.0;
+            }`
+                : ''
+            }
+            nfsuOut.rgb = ${opaque ? 'clamp( nfsuOut.rgb + ps2Add, 0.0, 1.0 )' : 'nfsuOut.rgb + ps2Add / max( nfsuOut.a, 1.0 / 255.0 )'};
+          }`;
+}
+
+/**
  * The game's effects in the shader of a material (three.js' lighting, tone mapping and alpha test not used), in 8-bit
  * display values as the D3D pixel shaders work:
  * - NFSU / NFSU2 world (NFSU fx\world.efx, NFSU2 IDI_WORLD_FX): texel x vertex colour x 2, saturated; alpha texel alpha
@@ -359,6 +462,10 @@ function nfsuEffectInShader(
   const nfsmwFogged = !!setup.fog && nfsmw && effect !== 'sky';
   // NFSU / NFSU2 worldreflect in a world drawing the road reflection
   const reflected = !!setup.reflection && !nfsmw && effect === 'worldreflect';
+  // NFS HP2 PS2: the VU1 passes of the part's draw groups
+  const ps2 = setup.game === 'nfs6_ps2' && setup.ps2 && setup.ps2Passes ? setup.ps2 : null;
+  const ps2Specular = !!ps2?.specular && !!setup.ps2SpecularMap;
+  const ps2Environment = !!ps2?.environment;
   const previous = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
@@ -404,6 +511,17 @@ function nfsuEffectInShader(
           }
         : { value: new Vector4(0, 0, 1, 1) },
     });
+    if (ps2) {
+      const passes = setup.ps2Passes!;
+      Object.assign(shader.uniforms, {
+        ps2Vectors: { value: [0, 4, 8, 12].map(k => new Vector4(...ps2.vectors.slice(k, k + 4))) },
+        ps2Eye: passes.eye,
+        ps2Environment: passes.environment,
+        ps2SpecularOn: passes.specular,
+        ps2EnvironmentOn: passes.environmentShown,
+        ps2SpecularMap: { value: setup.ps2SpecularMap ?? null },
+      });
+    }
     const start = performance.now();
     shader.uniforms['nfsmwClock'] = {
       get value() {
@@ -437,6 +555,19 @@ function nfsuEffectInShader(
         mat3 nfsmwSwayRotation = mat3( 1.0 );
         ${nfsmwSky ? '#ifndef USE_UV1\n        attribute vec2 uv1;\n        #endif' : ''}
         ${setup.sway ? nfsmwSwayGlsl : ''}
+        ${
+          ps2
+            ? `uniform vec4 ps2Vectors[ 4 ];
+        uniform vec3 ps2Eye;
+        uniform float ps2SpecularOn;
+        varying vec3 vPs2Reflect;
+        varying float vPs2EnvAlpha;
+        // the VU1's power of a float bit pattern (nfs6Ps2Pow)
+        float ps2Pow( float x, vec2 q ) {
+          return intBitsToFloat( int( float( floatBitsToInt( x ) ) * q.x + q.y ) );
+        }`
+            : ''
+        }
         ${SCENE_SKY_MEAN_GLSL}`,
       )
       .replace(
@@ -487,6 +618,7 @@ function nfsuEffectInShader(
               : ''
           }
           vNfsuColor = floor( c * 255.0 + 0.5 ) / 255.0;
+          ${ps2 ? nfs6Ps2PassesVertexGlsl(ps2Specular, ps2Environment) : ''}
           vNfsmwExtinction = vec3( 1.0 );
           vNfsmwInscatter = vec3( 0.0 );
           ${nfsmwSky ? 'vNfsmwUv1 = uv1;' : ''}
@@ -565,6 +697,16 @@ function nfsuEffectInShader(
         uniform vec4 nfsuFog;
         uniform vec3 nfsuFogColor;
         ${reflected ? 'uniform sampler2D nfsuReflected;\n        uniform vec4 nfsuReflectedViewport;' : ''}
+        ${
+          ps2
+            ? `uniform samplerCube ps2Environment;
+        uniform float ps2EnvironmentOn;
+        uniform float ps2SpecularOn;
+        uniform sampler2D ps2SpecularMap;
+        varying vec3 vPs2Reflect;
+        varying float vPs2EnvAlpha;`
+            : ''
+        }
         varying float vNfsuFogDepth;
         varying vec3 vNfsmwExtinction;
         varying vec3 vNfsmwInscatter;
@@ -619,6 +761,7 @@ function nfsuEffectInShader(
           if ( ${alphaTest ? '1' : '0'} == 1 && floor( nfsuOut.a * 255.0 + 0.5 ) <= ${alphaReference.toFixed(1)} ) {
             discard;
           }
+          ${ps2 ? nfs6Ps2PassesFragmentGlsl(ps2Specular, ps2Environment, opaque) : ''}
           ${
             reflected
               ? `{
@@ -658,7 +801,8 @@ function nfsuEffectInShader(
   material.customProgramCacheKey = () =>
     `${previousKey.call(material)}|nfsu-${setup.game ?? 'nfsu'}-${effect}-${alphaTest ? 'test' : 'none'}-` +
     `${srgb ? 'srgb' : 'linear'}-${clamp[0] ? 'u' : ''}${clamp[1] ? 'v' : ''}-${opaque ? 'opaque' : 'alpha'}` +
-    `${setup.sway ? '-sway' : ''}${fogged || nfsmwFogged ? '-fog' : ''}${reflected ? '-reflected' : ''}`;
+    `${setup.sway ? '-sway' : ''}${fogged || nfsmwFogged ? '-fog' : ''}${reflected ? '-reflected' : ''}` +
+    `${ps2Specular ? '-ps2specular' : ''}${ps2Environment ? '-ps2environment' : ''}`;
   material.needsUpdate = true;
 }
 
@@ -680,6 +824,8 @@ export type NfsuMeshOptions = {
   reflection?: NfsuReflection;
   // NFSMW: the world's wind sway switch, shared by its controllers (1 swayed as the game, 0 still)
   windSway?: { value: number };
+  // NFS HP2 PS2: the values the world's VU1 passes share (`Nfs6Ps2Passes`)
+  ps2Passes?: Nfs6Ps2Passes;
 };
 
 /**
@@ -777,6 +923,9 @@ export class NfsuMeshController {
       clock: this.options.clock,
       fog: this.options.fog,
       reflection: this.options.reflection,
+      ps2: shading.ps2,
+      ps2Passes: this.options.ps2Passes,
+      ps2SpecularMap: shading.ps2?.specular_texture ? this.texture(shading.ps2.specular_texture) : null,
       skyTextures:
         this.info.game === 'nfsmw' && shading.effect === 'sky'
           ? NFSMW_SKY_TEXTURES.map(name => this.texture(name))
