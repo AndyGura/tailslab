@@ -91,8 +91,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   a ray hit `terrainObjects`) and `previewMove` (a drag's handle drawn where it is moved to, until its chunk is loaded
   again); its options `inertia`, `chunkFiles` (the partial export's files of a chunk) and `exportAssets` (other files
   written on request).
-  A game's colour given to a material or an instance (the RGB of a light flare or glow: bytes / 255, x its intensity)
-  is set as sRGB (`setRGB(r, g, b, SRGBColorSpace)`): the screen shows the game's value, as the textures' texels.
+  A game's colour given to a material, an instance or a vertex colour written each frame (the RGB of a light flare or
+  glow, an FCE headlight beam: bytes / 255, x its intensity or fade) is set as sRGB (`setRGB(r, g, b, SRGBColorSpace)`;
+  a vertex colour takes the colour's linear r, g, b): the screen shows the game's value, as the textures' texels.
   Meshes of the GUI's OBJ models share a material per MTL material, nfs-web's GLB ones don't: code changing a
   material's shader must change each material once. nfs-web loads the converter's gg-web-engine export with "Add props
   to obj" off, so a track's props must reach it as dummies.

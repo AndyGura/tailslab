@@ -2,12 +2,14 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  Color,
   Mesh,
   MeshBasicMaterial,
   Object3D,
   PerspectiveCamera,
   Scene,
   Sprite,
+  SRGBColorSpace,
   Texture,
   Vector3,
   WebGLRenderer,
@@ -304,6 +306,32 @@ describe('FceCarLights', () => {
     lights.braking = true;
     draw(root, camera, 3);
     expect(shown()).toEqual(['TRLN', 'TRRN']);
+    controller.dispose();
+  });
+
+  it('draws the NFS4 beams in the light colour as the screen shows it', () => {
+    const root = new Object3D();
+    const body = new Mesh(new BoxGeometry(2, 4.6, 1.2), new MeshBasicMaterial({ map: new Texture() }));
+    body.name = 'hp_0_HB__car00';
+    root.add(body);
+    const controller = new FceCarMeshController(root, 4, [{ name: 'HOYN', position: [-0.6, 2.2, 0] }], [], () => null);
+    const lights = controller.lights!;
+    lights.headlights = 2;
+    lights.fogDensity = 60;
+    // beside the car: the beam unfaded
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.up.set(0, 0, 1);
+    camera.position.set(8, 3, 0.5);
+    camera.lookAt(0, 3, 0);
+    draw(root, camera, 1);
+    const group = body.children.find(c => c.name === 'fce_lights')!;
+    const beam = group.children.find(c => c.name === 'HOYN_beam') as Mesh<BufferGeometry>;
+    const colors = beam.geometry.getAttribute('color') as BufferAttribute;
+    // the orange 0xe4a400 in the linear working space: drawn as the game's value
+    const orange = new Color().setRGB(0xe4 / 255, 0xa4 / 255, 0, SRGBColorSpace);
+    expect(colors.getX(0)).toBeCloseTo(orange.r, 5);
+    expect(colors.getY(0)).toBeCloseTo(orange.g, 5);
+    expect(colors.getZ(0)).toBe(0);
     controller.dispose();
   });
 

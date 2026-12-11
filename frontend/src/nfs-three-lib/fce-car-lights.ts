@@ -3,6 +3,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   Camera,
+  Color,
   DataTexture,
   DoubleSide,
   Group,
@@ -624,6 +625,7 @@ export class FceCarLights {
   private readonly forward = new Vector3();
   private readonly toCamera = new Vector3();
   private readonly inverse = new Matrix4();
+  private readonly beamColor = new Color();
 
   /** The nearest view depth of a level's body (CarDraw_Part's result, the depth of the lights but sirens), once a frame */
   private nearestDepth(lod: LodLights, renderer: WebGLRenderer, camera: Camera): number {
@@ -751,7 +753,13 @@ export class FceCarLights {
     const start = -0.25 * (1 + right.dot(toCamera) + up.dot(toCamera));
     const scroll = this.beamScroll / 2048;
     const color = this.version === 3 ? 0xffffff : fce4LightColor(light.name);
-    const [r, g, b] = [(color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff].map(c => (c / 255) * fade);
+    // the game's colour faded, set as sRGB: the vertex colours are in the working (linear) space
+    const { r, g, b } = this.beamColor.setRGB(
+      (((color >> 16) & 0xff) / 255) * fade,
+      (((color >> 8) & 0xff) / 255) * fade,
+      ((color & 0xff) / 255) * fade,
+      SRGBColorSpace,
+    );
     const positions = geometry.getAttribute('position') as BufferAttribute;
     const colors = geometry.getAttribute('color') as BufferAttribute;
     const uvs = geometry.getAttribute('uv') as BufferAttribute;
