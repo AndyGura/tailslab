@@ -16,7 +16,7 @@ from library import require_resource, require_resource_as
 from library.context import ReadContext
 from library.exceptions import SerializationException
 from library.loader import clear_file_cache
-from library.utils.id import path_to_name
+from library.utils.id import path_to_name, split_id
 from resources.eac.archives import ShpiBlock
 from resources.eac.geometries.nfs5 import CrpGeometry, crp_stream_indices, crp_transform_point
 from serializers import CrpGeometrySerializer
@@ -683,7 +683,7 @@ class TestNfs5CarImport(unittest.TestCase):
             self.assertIn('made again', result['report'])
             self.assertNotEqual(self.block.pack(self.data), self.original)
             [bundle] = ChangesService.changes
-            ids = {c['id'].split('__')[0] for c in bundle['changes']}
+            ids = {split_id(c['id'])[0] for c in bundle['changes']}
             self.assertEqual(ids, {path_to_name(self.paths[0]), path_to_name(self.paths[1])})
             ChangeExecutor.revert_change(bundle)
             self.assertEqual(self.block.pack(self.data), self.original)
