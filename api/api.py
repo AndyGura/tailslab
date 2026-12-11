@@ -135,8 +135,7 @@ class API:
             if not bridge.frontend_ready.is_set():
                 self._pending_paths.extend(paths)
                 return
-        for path in paths:
-            bridge.open_arg_file(path)
+        self._open_in_tabs(paths)
 
     def frontend_ready(self):
         """The frontend can receive Python -> JS calls: the files of the tabs open again, each in a tab, the active one
@@ -145,8 +144,13 @@ class API:
         with self._pending_lock:
             pending, self._pending_paths = self._pending_paths, []
             bridge.frontend_ready.set()
-        paths = [os.path.abspath(p) for p in self.file_api.tab_paths() + pending]
-        for path in dict.fromkeys(paths):
+        self._open_in_tabs(self.file_api.tab_paths() + pending)
+
+    def _open_in_tabs(self, paths: List[str]):
+        """Opens files in tabs of the page. Each is a tab of the window from now on (`FileAPI.add_tab`): a page loaded
+        again before it asked for the file (the dev server reloads it at times right after the start) opens it again"""
+        for path in dict.fromkeys(os.path.abspath(p) for p in paths):
+            self.file_api.add_tab(path)
             bridge.open_arg_file(path)
 
     def get_version(self) -> str:

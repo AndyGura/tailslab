@@ -208,7 +208,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   window meanwhile, `utils/file-drop.ts`; the Linux window and a browser tab give no path: a snack bar says to use
   File → Open) open a tab, or show the file's tab when it is open already. A page loaded again (the dev server's
   reload after a rebuild, Cmd+R) gets its tabs back: every frontend ready opens the files of the tabs again, the
-  active one last (`FileAPI.tab_paths`, `set_active_file`), their data in memory with its unsaved changes, the history
+  active one last (`FileAPI.tab_paths`, `set_active_file`; a file handed to the page is a tab from then on,
+  `add_tab`, so a page reloaded before it asked for the file gets it too), their data in memory with its unsaved changes, the history
   taken from the backend (`ChangesService.syncState`). Save, Reload
   and Close act on the active tab; Undo / Redo on the window's history (the tab the change was made in shows, `UndoneChange.origin`, though the change
   is of another file only: a world's object in its stream file; not known after a page reload: the tab of its file). A change

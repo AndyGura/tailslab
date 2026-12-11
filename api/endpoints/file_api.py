@@ -57,8 +57,14 @@ class FileAPI:
         self.api.frontend_ready()
 
     def set_active_file(self, path: Optional[str]):
-        """The file of the GUI's active tab: its tab is opened last when the page loads again (`tab_paths`)"""
-        self.active_file = path_to_name(path) if path else None
+        """The file of the GUI's active tab: its tab is opened last when the page loads again (`tab_paths`). None (a page
+        without tabs, as a page loading again is before it gets them back) keeps the one known"""
+        if path:
+            self.active_file = path_to_name(path)
+
+    def add_tab(self, path: str):
+        """A file the GUI is asked to open in a tab: one of the window's tabs (`tab_paths`) before the page asks for it"""
+        self.open_files.setdefault(path_to_name(path), path)
 
     def tab_paths(self) -> List[str]:
         """The files open in tabs, in the order they were opened, the active one last"""
