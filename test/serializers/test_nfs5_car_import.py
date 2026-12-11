@@ -5,7 +5,7 @@ import os
 import shutil
 import tempfile
 import unittest
-from collections import Counter
+from collections import Counter, defaultdict
 from io import BytesIO
 
 import numpy as np
@@ -333,6 +333,39 @@ class TestNfs5CarImport(unittest.TestCase):
             if new_dents[v] != old_dents[n] or new_zones.get(v) != old_zones.get(n):
                 mismatched.append(v)
         self.assertEqual(mismatched, [])
+
+    def test_level_made_again_without_normals_has_one_normal_a_place(self):
+        # a tube of 17 x 17 vertices without `vn` added to the body's first frame: its last triangles take vertices
+        # numbered more than 256 before theirs, copied into their triangle part's window
+        n = 17
+        lines = [f'o {BODY}_page_0.001']
+        tube = set()
+        for i in range(n):
+            for j in range(n):
+                angle = 2 * math.pi * i / n
+                x, y, z = round(0.3 * math.cos(angle), 4), round(1 + 0.3 * math.sin(angle), 4), round(j / (n - 1), 4)
+                lines.append(f'v {x:.4f} {y:.4f} {z:.4f}')
+                lines.append(f'vt {i / n:.4f} {z:.4f}')
+                # in CRP axes (x, z, y)
+                tube.add((x, z, y))
+        for i in range(n):
+            for j in range(n - 1):
+                a, b = i * n + j - n * n, (i + 1) % n * n + j - n * n
+                lines.append(f'f {a}/{a} {b}/{b} {b + 1}/{b + 1}')
+                lines.append(f'f {a}/{a} {b + 1}/{b + 1} {a + 1}/{a + 1}')
+        with open(self.obj, 'a') as f:
+            f.write('\n' + '\n'.join(lines) + '\n')
+        read = self.read_back(self.run_import())
+        self.assertIn('Body #30 LOD1', self.serializer.deserialize_report)
+        parts = _Parts(read['articles'][30], self.block.field_blocks_map['parts'].child)
+        normals = defaultdict(set)
+        positions = [tuple(round(x, 4) for x in v['position'].values()) for v in parts.level('VertexPart', 1)['data']]
+        for position, normal in zip(positions, parts.level('NormalPart', 1)['data']):
+            if position in tube:
+                normals[position].add(tuple(round(x, 4) for x in normal['normal'].values()))
+        self.assertEqual(len(normals), n * n)
+        self.assertGreater(sum(p in tube for p in positions), n * n)
+        self.assertEqual([p for p, found in normals.items() if len(found) > 1], [])
 
     def test_parts_made_again_have_the_level_in_their_info_byte(self):
         # material 43 is drawn on the body's level 3 only: level 1's new triangle part copies level 3's

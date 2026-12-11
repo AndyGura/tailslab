@@ -168,7 +168,8 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   CRP byte for byte), values within a 3D editor's rounding (1e-5, normals 1e-4) count as unchanged. OBJ objects by
   name (`mesh_key`); a level whose objects keep their faces changes in place (vertices of every frame, normals, UVs,
   dents of the `_damaged` objects as offsets, zones of `nfs5DamageZones`; planes and sphere follow), another is made
-  again (`_LevelBuilder`: vertices by position and normal, `pr` parts by material within 256 vertices / UVs each, the
+  again (`_LevelBuilder`: vertices by position and normal (without an OBJ normal: the mean of its triangles' over the
+  level, one for its copies), `pr` parts by material within 256 vertices / UVs each, the
   material by `nfs5Materials` or the object's most used, frames / dents / zones from matching objects else the
   nearest old vertex (where it was: in the new `rt`'s space when the same import changes it); a part's info byte `unk0` its template's with the level in bits 3..6, as on every level part of
   the game files). `nfs5Car`: article base values, name, `transforms` (the pivot; meshes stay), glares (effect

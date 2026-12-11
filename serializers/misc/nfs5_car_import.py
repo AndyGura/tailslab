@@ -1011,8 +1011,9 @@ class _LevelBuilder:
 
     @staticmethod
     def normals(keys: list, new_parts) -> List[List[float]]:
-        """The normal of each vertex: its key's, else the area-weighted mean of its triangles' (c - a) x (b - a) (the
-        side of the `n$` planes and the game's normals)"""
+        """The normal of each vertex: its key's, else the area-weighted mean of its key's triangles' (c - a) x (b - a)
+        (the side of the `n$` planes and the game's normals), over the level: the copies of a vertex in the windows of
+        several triangle parts get one normal"""
         sums = defaultdict(lambda: [0.0, 0.0, 0.0])
         for _, _, corners in new_parts:
             for t in range(0, len(corners), 3):
@@ -1021,13 +1022,14 @@ class _LevelBuilder:
                 v = [c[k] - a[k] for k in range(3)]
                 n = [v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]]
                 for k in range(3):
-                    total = sums[corners[t + k][0]]
+                    total = sums[keys[corners[t + k][0]]]
                     for q in range(3):
                         total[q] += n[q]
         result = []
-        for index, (_, normal) in enumerate(keys):
+        for key in keys:
+            normal = key[1]
             if normal is None:
-                n = sums[index]
+                n = sums[key]
                 length = math.sqrt(sum(x * x for x in n)) or 1
                 normal = [x / length for x in n]
             result.append(list(normal))
