@@ -8,6 +8,7 @@ from library.read_blocks import (
     BytesBlock,
     DeclarativeCompoundBlock,
     DecimalBlock,
+    FittedBytesBlock,
     FixedPointBlock,
     IntegerBlock,
     CountOf,
@@ -883,7 +884,7 @@ class Nfsu2SceneryGroup(DeclarativeCompoundBlock):
             {'description': 'Indexes of its overrides in the overrides chunk 0x00034107'},
         )
         padding = (
-            BytesBlock(length=(lambda ctx: 2 * (ctx.data('num_overrides') % 2), 'to a multiple of 4 bytes')),
+            FittedBytesBlock(length=(lambda ctx: 2 * (len(ctx.data('overrides')) % 2), 'to a multiple of 4 bytes')),
             {'description': '0'},
         )
 
@@ -1094,7 +1095,7 @@ class NfsmwSceneryGroup(DeclarativeCompoundBlock):
             {'description': 'Indexes of its overrides in the overrides chunk 0x00034108'},
         )
         padding = (
-            BytesBlock(length=(lambda ctx: 2 * (ctx.data('num_overrides') % 2), 'to a multiple of 4 bytes')),
+            FittedBytesBlock(length=(lambda ctx: 2 * (len(ctx.data('overrides')) % 2), 'to a multiple of 4 bytes')),
             {'description': '0'},
         )
 

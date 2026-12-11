@@ -189,6 +189,41 @@ class TestBlackBoxLights(unittest.TestCase):
         self.assertEqual([x['name'] for x in sub[0x135003]['lights']], ['EL_XO_StreetLightC_08'])
 
 
+class TestBlackBoxSceneryGroups(unittest.TestCase):
+    """The scenery groups of the location bundles (0x34108 NFSU2, 0x34109 NFSMW): records padded to 4 bytes after
+    their overrides, the padding following the overrides' count"""
+
+    def check_padding_follows_overrides(self, block, header):
+        def group(overrides):
+            body = header(len(overrides)) + struct.pack(f'<{len(overrides)}H', *overrides)
+            return body + bytes(-len(body) % 4)
+
+        payload = group([0, 1]) + group([2])
+        raw = struct.pack('<II', block.CHUNK_ID, len(payload)) + payload
+        data = block.unpack_from_bytes(raw)
+        self.assertEqual(block.pack(data), raw)
+        # an override added to each: the first gets padding, the second loses it
+        data['groups'][0]['overrides'].append(5)
+        data['groups'][1]['overrides'].append(7)
+        packed = block.pack(data)
+        self.assertEqual(packed[8:], group([0, 1, 5]) + group([2, 7]))
+        self.assertEqual([g['overrides'] for g in block.unpack_from_bytes(packed)['groups']], [[0, 1, 5], [2, 7]])
+
+    def test_nfsu2_group_padding_should_follow_its_overrides(self):
+        from resources.blackbox.maps.nfsu import Nfsu2SceneryGroups
+
+        self.check_padding_follows_overrides(
+            Nfsu2SceneryGroups(), lambda n: bytes(8) + b'A'.ljust(32, b'\0') + struct.pack('<III', 0x1234, 0, n)
+        )
+
+    def test_nfsmw_group_padding_should_follow_its_overrides(self):
+        from resources.blackbox.maps.nfsu import NfsmwSceneryGroups
+
+        self.check_padding_follows_overrides(
+            NfsmwSceneryGroups(), lambda n: bytes(8) + struct.pack('<IHHBBH', 0x1234, 0, n, 1, 0, 0)
+        )
+
+
 # TRACKS/ROUTESL4RB/Routes4201F.bin of NFSU2: roads of a race, one with leftover bytes after its name
 NFSU2_ROUTES = 'test/samples/NFSU2_ROUTES4201F.BIN'
 
