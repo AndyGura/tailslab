@@ -218,9 +218,82 @@ describe('TrackMapBlockUiComponent', () => {
     try {
       // exported again after its horizon image changed in the FAM's tab (`refreshAssets`)
       Object.assign(component, { adapter: { hasSkybox: true, textureArchive: 'fam' }, assetsVersion: 2 });
-      await component.loadTextureArchive('g/AL1.FAM');
+      await component.loadTextureArchive('g/AL1.FAM', ++component.loadToken);
       expect(loaded).toHaveBeenCalledOnceWith('res/AL1.FAM/spherical.png?t=2');
     } finally {
+      delete api.serializeResource;
+    }
+  });
+
+  it('should show the texture archive picked last, whichever export finishes last', async () => {
+    await waitFor(() => made.renderers.length === 1 && !!(fixture.componentInstance as any).controller);
+    const component = fixture.componentInstance as any;
+    component.world.pauseWorld();
+    const loadPreview = spyOn(component, 'loadPreview').and.resolveTo();
+    spyOn(component, 'onLinkedFilesLoaded');
+    const api = TestBed.inject(MainService).api as any;
+    api.serializeChunks = jasmine.createSpy('serializeChunks').and.resolveTo({ files: [], path: 'res/TR00.TRI/' });
+    // the archives' exports answered when the test says
+    const exports: ((files: string[]) => void)[] = [];
+    api.serializeResource = jasmine
+      .createSpy('serializeResource')
+      .and.callFake(() => new Promise<string[]>(resolve => exports.push(resolve)));
+    try {
+      Object.assign(component, { resourceId: 'g/TR00.TRI', adapter: { chunkExport: true, textureArchive: 'fam' } });
+      const picked = (path: string) => [{ key: 'fam', path, folder: false }];
+      const first = component.onLinkedFilesChanged(picked('g/A.FAM'));
+      await waitFor(() => exports.length === 1);
+      // B picked while A's archive is exported
+      const second = component.onLinkedFilesChanged(picked('g/B.FAM'));
+      await waitFor(() => exports.length === 2);
+      // B's export comes back first, A's after it
+      exports[1]([]);
+      await second;
+      exports[0]([]);
+      await first;
+      expect(component.textureArchivePath$.value).toBe('g/B.FAM');
+      expect(loadPreview).toHaveBeenCalledTimes(1);
+      expect(component.previewLoading$.value).toBeFalse();
+    } finally {
+      delete api.serializeChunks;
+      delete api.serializeResource;
+    }
+  });
+
+  it('should load the texture archive of a track opened when its data comes again during the first load', async () => {
+    await waitFor(() => made.renderers.length === 1 && !!(fixture.componentInstance as any).controller);
+    const component = fixture.componentInstance as any;
+    component.world.pauseWorld();
+    spyOn(component, 'loadPreview').and.resolveTo();
+    spyOn(component, 'linkedTextureArchive').and.resolveTo('g/TR00.QFS');
+    const loadTextureArchive = spyOn(component, 'loadTextureArchive').and.callThrough();
+    spyOn(component, 'onLinkedFilesLoaded');
+    const api = TestBed.inject(MainService).api as any;
+    api.serializeResource = jasmine.createSpy('serializeResource').and.resolveTo([]);
+    // the first export answered when the test says
+    let firstExport: (result: { files: string[]; path: string }) => void = () => {};
+    api.serializeChunks = jasmine
+      .createSpy('serializeChunks')
+      .and.returnValues(new Promise(resolve => (firstExport = resolve)), Promise.resolve({ files: [], path: 'r/' }));
+    try {
+      const schema = { block_class_mro: 'FrdMap__DeclarativeCompoundBlock' };
+      const opened = { blocks: [] };
+      Object.assign(component, { resourceId: 'g/TR00.FRD', resourceSchema: schema, resourceData: opened });
+      component.ngOnChanges({
+        resourceId: new SimpleChange(undefined, 'g/TR00.FRD', true),
+        resourceSchema: new SimpleChange(undefined, schema, true),
+        resourceData: new SimpleChange(undefined, opened, true),
+      });
+      // the data again before the first export came back (no map yet)
+      const again = { blocks: [] };
+      component.resourceData = again;
+      component.ngOnChanges({ resourceData: new SimpleChange(opened, again, false) });
+      await waitFor(() => loadTextureArchive.calls.count() === 1);
+      firstExport({ files: [], path: 'r/' });
+      await waitFor(() => component.textureArchivePath$.value === 'g/TR00.QFS');
+      expect(loadTextureArchive).toHaveBeenCalledTimes(1);
+    } finally {
+      delete api.serializeChunks;
       delete api.serializeResource;
     }
   });

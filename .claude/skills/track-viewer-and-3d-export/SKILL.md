@@ -339,7 +339,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   new data of the same track) does the same, the map kept.
   Textures: the adapter's `textureArchive` names the track serializer's linked file whose archive the viewer exports
   and loads `<name>.png` from (`loadTextureArchive`); the sidebar's linked files section picks it and the
-  serializer's other linked files, a pick exports the track again (`onLinkedFilesChanged`).
+  serializer's other linked files, a pick exports the track again (`onLinkedFilesChanged`); a load of the track's
+  export, textures and map overtaken by a later one (another pick, the track opened, its assets changed) stops at its
+  next step, dropping what it read (`loadToken`).
   Viewer overlays (the gizmo, the selection marker, the sky sphere) are marked `userData.viewModeIgnore`
   (`VIEW_MODE_IGNORE`): the shading modes (`ViewModeController`) leave them alone; an edge line on a gizmo picking mesh
   would take the gizmo's hits.

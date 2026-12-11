@@ -447,6 +447,11 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // textures and models written again since the track was opened: their URLs get a query, the browser keeps what it
   // loaded by URL
   private assetsVersion = 0;
+  // the loads of the track's export, textures and map (a track opened, a linked file picked, its assets changed): one
+  // started after another makes that one stale, which stops at its next step, dropping what it read
+  private loadToken = 0;
+  // the texture archive of the track opened not loaded yet: a load overtaken before it did leaves it to the next one
+  private textureArchivePending = false;
   // by handle id
   private readonly spatialPreview = new Map<string, SpatialPreview>();
   private pointerOver = false;
@@ -633,8 +638,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         debounceTime(3000),
       )
       .subscribe(async () => {
+        const load = ++this.loadToken;
         this.previewLoading$.next(true);
-        await this.loadTerrainChunks(this.resourceId);
+        await this.loadTerrainChunks(this.resourceId, load);
+        if (this.isStaleLoad(load)) {
+          return;
+        }
         await this.loadPreview();
         this.refreshOverlays();
         this.previewLoading$.next(false);
@@ -701,15 +710,32 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         this.lodLevels$.next([]);
         this.lod$.next(adapter?.defaultLod ?? 0);
       }
-      this.loadTerrainChunks(adapter ? this.resourceId : undefined).then(async () => {
+      const load = ++this.loadToken;
+      if (resourceIdChanged) {
+        this.textureArchivePending = !!adapter?.textureArchive;
+      }
+      this.loadTerrainChunks(adapter ? this.resourceId : undefined, load).then(async () => {
         await this.viewReady;
-        if (resourceIdChanged && this.resourceId && adapter?.textureArchive) {
-          await this.loadTextureArchive(await this.linkedTextureArchive());
+        if (this.isStaleLoad(load)) {
+          return;
+        }
+        if (this.textureArchivePending && this.resourceId && adapter?.textureArchive) {
+          const archive = await this.linkedTextureArchive();
+          if (this.isStaleLoad(load)) {
+            return;
+          }
+          await this.loadTextureArchive(archive, load);
         } else {
           if (adapter?.bundledTextures && adapter.hasSkybox) {
-            await this.loadBundledSky();
+            await this.loadBundledSky(load);
+          }
+          if (this.isStaleLoad(load)) {
+            return;
           }
           await this.loadPreview();
+        }
+        if (this.isStaleLoad(load)) {
+          return;
         }
         this.refreshOverlays();
         this.previewLoading$.next(false);
@@ -752,26 +778,44 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   // loaded from its texture archive
   async onLinkedFilesChanged(files: LinkedFile[]) {
     const adapter = this.adapter;
+    const load = ++this.loadToken;
     this.previewLoading$.next(true);
     // the area's sections read the files picked
     this.linkedFiles = files;
     this.updateAreaPanels();
     try {
-      await this.loadTerrainChunks(adapter ? this.resourceId : undefined);
+      await this.loadTerrainChunks(adapter ? this.resourceId : undefined, load);
       await this.viewReady;
+      if (this.isStaleLoad(load)) {
+        return;
+      }
       if (adapter?.textureArchive) {
-        await this.loadTextureArchive(files.find(x => x.key === adapter.textureArchive)?.path || null);
+        await this.loadTextureArchive(files.find(x => x.key === adapter.textureArchive)?.path || null, load);
       } else {
         if (adapter?.bundledTextures && adapter.hasSkybox) {
-          await this.loadBundledSky();
+          await this.loadBundledSky(load);
+        }
+        if (this.isStaleLoad(load)) {
+          return;
         }
         await this.loadPreview();
+      }
+      if (this.isStaleLoad(load)) {
+        return;
       }
       // the overlays drawn from the files picked (an AI file)
       this.refreshOverlays();
     } finally {
-      this.previewLoading$.next(false);
+      // a later load shows its own progress
+      if (!this.isStaleLoad(load)) {
+        this.previewLoading$.next(false);
+      }
     }
+  }
+
+  // whether a load (`loadToken`) was overtaken by a later one
+  private isStaleLoad(load: number): boolean {
+    return load !== this.loadToken;
   }
 
   // The track's linked files as the panel loaded them, for the area's sections
@@ -876,28 +920,37 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     ) {
       return;
     }
+    const load = ++this.loadToken;
     this.previewLoading$.next(true);
     this.assetsVersion++;
     try {
       if (adapter.textureArchive) {
-        await this.loadTextureArchive(this.textureArchivePath$.value);
+        await this.loadTextureArchive(this.textureArchivePath$.value, load);
       } else if (adapter.bundledTextures) {
         if (adapter.chunkExport) {
           await this.mainService.api.serializeChunks(this.resourceId, [], true);
         }
-        await this.loadTerrainChunks(this.resourceId);
+        await this.loadTerrainChunks(this.resourceId, load);
         if (adapter.hasSkybox) {
-          await this.loadBundledSky();
+          await this.loadBundledSky(load);
+        }
+        if (this.isStaleLoad(load)) {
+          return;
         }
         await this.loadPreview();
       }
+      if (this.isStaleLoad(load)) {
+        return;
+      }
       this.refreshOverlays();
     } finally {
-      this.previewLoading$.next(false);
+      if (!this.isStaleLoad(load)) {
+        this.previewLoading$.next(false);
+      }
     }
   }
 
-  private async loadBundledSky() {
+  private async loadBundledSky(load: number) {
     const skyPath = this.serializedFiles.find(x => x.endsWith('spherical.png'));
     if (!skyPath) {
       this.setSkyTexture(null);
@@ -906,17 +959,24 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     try {
       // drawn again after its texture changed in another tab (`assetQuery`)
       const tex = await new TextureLoader().loadAsync(skyPath + this.assetQuery);
+      if (this.isStaleLoad(load)) {
+        tex.dispose();
+        return;
+      }
       tex.colorSpace = 'srgb';
       tex.mapping = CubeReflectionMapping;
       this.setSkyTexture(tex);
     } catch (err) {
       console.warn('Could not load the sky texture', err);
-      this.setSkyTexture(null);
+      if (!this.isStaleLoad(load)) {
+        this.setSkyTexture(null);
+      }
     }
   }
 
-  // Exports the texture archive `path` for the terrain's textures (and the TNFS FAM's props, the sky), then the map
-  private async loadTextureArchive(path: string | null) {
+  // Exports the texture archive `path` for the terrain's textures (and the TNFS FAM's props, the sky), then the map;
+  // nothing of it shown once the load is stale
+  private async loadTextureArchive(path: string | null, load: number) {
     try {
       if (!path) {
         this.setSkyTexture(null);
@@ -930,11 +990,18 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         null,
         this.adapter?.textureArchiveSettings || {},
       );
+      if (this.isStaleLoad(load)) {
+        return;
+      }
       if (this.adapter?.hasSkybox) {
         const skyPath = files.find(x => x.endsWith('spherical.png'));
         if (skyPath) {
           // drawn again after the archive's images changed in its tab (`assetQuery`)
           const tex = await new TextureLoader().loadAsync(skyPath + this.assetQuery);
+          if (this.isStaleLoad(load)) {
+            tex.dispose();
+            return;
+          }
           tex.colorSpace = 'srgb';
           tex.mapping = CubeReflectionMapping;
           this.setSkyTexture(tex);
@@ -944,26 +1011,48 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       }
       this.textureArchivePath$.next(path);
     } catch (err) {
+      if (this.isStaleLoad(load)) {
+        return;
+      }
       if (this.adapter?.hasSkybox) {
         this.setSkyTexture(null);
       }
       this.textureArchivePath$.next(null);
     } finally {
-      await this.loadPreview();
+      if (!this.isStaleLoad(load)) {
+        this.textureArchivePending = false;
+        await this.loadPreview();
+      }
     }
   }
 
-  private async loadTerrainChunks(blockId?: string) {
-    this.assetSources = blockId && this.adapter?.bundledTextures ? await this.loadAssetSources(blockId) : [];
+  // The track's export (`load`: the load it is part of, nothing of it kept once stale)
+  private async loadTerrainChunks(blockId: string | undefined, load: number) {
+    const assetSources = blockId && this.adapter?.bundledTextures ? await this.loadAssetSources(blockId) : [];
+    if (this.isStaleLoad(load)) {
+      return;
+    }
+    this.assetSources = assetSources;
     if (blockId && this.adapter?.chunkExport) {
       // chunk files are written when the map loads them, the whole track's files (a layout) now
       const result = await this.mainService.api.serializeChunks(blockId, []);
+      if (this.isStaleLoad(load)) {
+        return;
+      }
       this.serializedFiles = result.files || [];
       this.terrainChunksObjLocation = result.path;
-      this.raceObjects = await this.loadRaceObjects(this.serializedFiles.find(x => x.endsWith('race_objects.json')));
+      const raceObjects = await this.loadRaceObjects(this.serializedFiles.find(x => x.endsWith('race_objects.json')));
+      if (this.isStaleLoad(load)) {
+        return;
+      }
+      this.raceObjects = raceObjects;
       if (this.adapter.loadLayout) {
         const hadSpline = this.splinePoints.length > 0;
-        this.applyLayout(await this.adapter.loadLayout(this.serializedFiles));
+        const layout = await this.adapter.loadLayout(this.serializedFiles);
+        if (this.isStaleLoad(load)) {
+          return;
+        }
+        this.applyLayout(layout);
         this.updateArea(true);
         if (!hadSpline) {
           this.goHomeOrToArea();
@@ -982,20 +1071,35 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         // every level of detail, for the LOD switch
         maps__save_all_lods: true,
       });
+      if (this.isStaleLoad(load)) {
+        return;
+      }
       this.serializedFiles = paths;
       let anyObjPath = paths.find(x => x.endsWith('.obj') && x.includes('terrain_chunk_')) || '';
       this.terrainChunksObjLocation = anyObjPath.substring(0, anyObjPath.indexOf('terrain_chunk_'));
-      this.raceObjects = await this.loadRaceObjects(paths.find(x => x.endsWith('race_objects.json')));
+      const raceObjects = await this.loadRaceObjects(paths.find(x => x.endsWith('race_objects.json')));
+      if (this.isStaleLoad(load)) {
+        return;
+      }
+      this.raceObjects = raceObjects;
       if (this.adapter?.loadLayout) {
         const hadSpline = this.splinePoints.length > 0;
-        this.applyLayout(await this.adapter.loadLayout(paths));
+        const layout = await this.adapter.loadLayout(paths);
+        if (this.isStaleLoad(load)) {
+          return;
+        }
+        this.applyLayout(layout);
         this.updateArea(true);
         if (!hadSpline) {
           // the layout wasn't known when the view was set up: fly to the area now
           this.goHomeOrToArea();
         }
       } else if (this.adapter && !this.adapter.chunkPositions) {
-        this.chunkPositions = await this.loadChunkPositionsFile(paths.find(x => x.endsWith('terrain_chunks.json')));
+        const chunkPositions = await this.loadChunkPositionsFile(paths.find(x => x.endsWith('terrain_chunks.json')));
+        if (this.isStaleLoad(load)) {
+          return;
+        }
+        this.chunkPositions = chunkPositions;
         if (!this.adapter.splinePoints && this.chunkPositions) {
           this.splinePoints = this.chunkPositions.map(position => ({ position: toViewer(position), orientation: 0 }));
           this.minimapSpline = this.chunkPositions;
