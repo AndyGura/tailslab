@@ -170,6 +170,8 @@ data" lists what stays where it was, for the objects and sections moved since th
   - Mode Route: points moved, inserted by a double-click snapped to the roads, deleted; loop, Reverse, Start here.
   - The route panel: points off the race's ground, "Save as race…".
   - Overlays: route, grids and lines, the race's ground.
+  - Move an object over the race's streets (Objects mode): "Game data" counts the race's ground polygons inside its
+    old box, which stay; a moved section lists the race's ground, roads and route.
 - [ ] `nfsu2 world`: `L4RA.BUN`, at night. Levels of detail, the roads of `ROUTESL4RA`.
   - Move a drivable section (Sections mode): its ground topology moves with it (by whole 1/8 m), its smackables and
     emitters move and turn; a turned section keeps its ground where it was, and "Game data" says so.

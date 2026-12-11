@@ -67,7 +67,9 @@ def _world_checker(resource_id: str, block, data: dict) -> Optional[List[Dict[st
         polygons = _polygons_in_boxes(world, block, data, tops, [old for _, _, old, _ in moved])
         parts = []
         if polygons:
-            parts.append(f'{polygons} polygons of the ground and walls inside their old boxes')
+            parts.append(
+                f'{polygons} polygon{"s" if polygons > 1 else ""} of the ground and walls inside the old boxes'
+            )
         parts += [f"the section's {label}" for label in staying]
         if not parts:
             continue

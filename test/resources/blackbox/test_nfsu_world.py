@@ -76,6 +76,12 @@ class TestNfsuWorld(unittest.TestCase):
             + _chunk(0x34154, race_loaded),
         )
         self.bundle_bytes = _chunk(0x34107, table) + visible
+        self.write_bundle()
+
+    def write_bundle(self, extra: bytes = b''):
+        """The race bundle (`extra` chunks after its own), compressed"""
+        tracks = os.path.join(self.temp_dir.name, 'TRACKS')
+        self.bundle_bytes += extra
         self.bundle_path = os.path.join(tracks, 'TRACKB1001.lzc')
         with open(self.bundle_path, 'wb') as f:
             f.write(JdlzCompression().compress(BytesIO(self.bundle_bytes), len(self.bundle_bytes)))
@@ -215,6 +221,32 @@ class TestNfsuWorld(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<2f', raw, at), (self.square[0][0] + 10, self.square[0][1]))
         changes, _ = self.move('section', handles[1], [handles[1]['position'][0] + 10, *handles[1]['position'][1:]])
         self.assertEqual({c['id'].split('__')[0] for c in changes}, {world.stream_id})
+
+    def test_warnings_should_list_the_race_ground_a_moved_object_or_section_leaves(self):
+        from library.edit_warnings import edit_warnings
+
+        world = self.world()
+        top, i, instance, _ = next(world.chunk_objects(0))
+        low, high = instance['bounding_box_min'], instance['bounding_box_max']
+        cx, cy, z = (low['x'] + high['x']) / 2, (low['y'] + high['y']) / 2, int(low['z'])
+        # a quad of the race's ground inside the object's box
+        xs = [round((cx + d) * 8) for d in (-0.5, 0.5, 0.5, -0.5)]
+        ys = [round((cy + d) * 8) for d in (-0.5, -0.5, 0.5, 0.5)]
+        polygon = struct.pack('<BBBBhh', 0, 0, 0, 0x10, z, -1) + struct.pack('<12h', *xs, *ys, *[0] * 4)
+        ChangesService.clear()
+        clear_file_cache(self.bundle_path)
+        clear_file_cache(self.stream_path)
+        self.write_bundle(_chunk(0x34132, polygon))
+        world = self.world()
+        self.assertEqual(edit_warnings(self.bundle_id), [])
+        handle = next(h for h in self.handles('object') if h['id'] == f'{top}/{i}')
+        self.move('object', handle, [handle['position'][0] + 10, *handle['position'][1:]])
+        warnings = edit_warnings(self.bundle_id)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('1 polygon of the ground and walls inside the old boxes', warnings[0]['detail'])
+        handle = self.handles('section')[0]
+        self.move('section', handle, [handle['position'][0] + 10, *handle['position'][1:]])
+        self.assertIn("the race's ground", edit_warnings(self.bundle_id)[0]['detail'])
 
     def test_turned_object_of_a_mesh_in_world_coordinates_should_get_a_matrix(self):
         world = self.world()
