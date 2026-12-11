@@ -1,4 +1,13 @@
-import { Group, Mesh, MeshBasicMaterial, BoxGeometry, Texture, Vector3 } from 'three';
+import {
+  BufferAttribute,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  BoxGeometry,
+  PerspectiveCamera,
+  Texture,
+  Vector3,
+} from 'three';
 import {
   NfsuCarEmitter,
   NfsuCarParticles,
@@ -61,6 +70,26 @@ describe('NFSU car particles', () => {
     const x = (p: NfsuCarParticles) => (p as any).particles[0].position.x;
     expect(x(particles)).toBeCloseTo(-2.6, 5);
     expect(x(left)).toBeCloseTo(-3.6, 5);
+  });
+
+  it('uploads the quads drawn only, every particle of a texture in one mesh', () => {
+    const particles = new NfsuCarParticles(() => new Texture());
+    const place = { position: new Vector3(-2, 0, 0) };
+    particles.spawn(flame({ life: [1, 1] }), place, 5, new Vector3());
+    particles.spawn(flame({ life: [1, 1], name: 'other' }), place, 2, new Vector3());
+    const camera = new PerspectiveCamera();
+    camera.updateMatrixWorld();
+    particles.draw(camera, new Group());
+    const meshes = particles.object.children.filter(c => c.visible) as Mesh[];
+    expect(meshes.length).toBe(1);
+    const geometry = meshes[0].geometry;
+    expect(geometry.drawRange.count).toBe(7 * 6);
+    // 7 quads of 4 corners: positions, texture coordinates, colours
+    expect((geometry.getAttribute('position') as BufferAttribute).updateRanges).toEqual([
+      { start: 0, count: 7 * 4 * 3 },
+    ]);
+    expect((geometry.getAttribute('uv') as BufferAttribute).updateRanges).toEqual([{ start: 0, count: 7 * 4 * 2 }]);
+    expect((geometry.getAttribute('color') as BufferAttribute).updateRanges).toEqual([{ start: 0, count: 7 * 4 * 4 }]);
   });
 
   it('takes the colour and size of the cubics of the age, NFSMW kills them at alpha 0', () => {

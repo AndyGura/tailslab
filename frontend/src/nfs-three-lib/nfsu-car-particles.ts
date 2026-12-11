@@ -269,7 +269,12 @@ export class NfsuCarParticles {
     const groups = new Map<string, Particle[]>();
     for (const p of this.particles) {
       const key = particlesKey(p.emitter);
-      groups.set(key, [...(groups.get(key) ?? []), p]);
+      const group = groups.get(key);
+      if (group) {
+        group.push(p);
+      } else {
+        groups.set(key, [p]);
+      }
     }
     this.meshes.forEach(entry => (entry.mesh.visible = false));
     const r = new Vector3();
@@ -331,7 +336,12 @@ export class NfsuCarParticles {
         });
         quads++;
       }
-      positions.needsUpdate = uvs.needsUpdate = colors.needsUpdate = true;
+      // the quads drawn uploaded only
+      for (const attribute of [positions, uvs, colors]) {
+        attribute.clearUpdateRanges();
+        attribute.addUpdateRange(0, quads * 4 * attribute.itemSize);
+        attribute.needsUpdate = true;
+      }
       geometry.setDrawRange(0, quads * 6);
       entry.mesh.visible = quads > 0;
     }
