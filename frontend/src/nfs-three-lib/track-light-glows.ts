@@ -12,6 +12,22 @@ import {
   ShaderMaterial,
   Texture,
 } from 'three';
+import { onOffSceneOption, TrackSceneOption } from './track-controller';
+
+// the scene option of an NFS3 / NFS4 track's light glows, and the dummy type of a chunk's glows (`spawnTrackLightGlows`
+// in the props controllers)
+export const TRACK_GLOWS_OPTION = 'glows';
+export const TRACK_GLOWS_PROP = 'light_glows';
+
+/** The scene option of the light sources' glows of an NFS3 / NFS4 track (on as the games draw them) */
+export function trackGlowsOption(shown: boolean): TrackSceneOption {
+  return onOffSceneOption(
+    TRACK_GLOWS_OPTION,
+    'Light glows',
+    "The glows of the track's light sources as the game draws them (nfs3.exe 0x491190, nfs4.exe 0x4e1f10: glw0 and glw3, blinking by the race time)",
+    shown,
+  );
+}
 
 // The light sources of a track as the converter exports them: dummies of the terrain chunks with properties
 // - `type`: "light"

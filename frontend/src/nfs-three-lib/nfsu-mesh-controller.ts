@@ -150,6 +150,7 @@ const NFSMW_SWAY_DEGREES = 1.5;
  * rotation undone) then by a about its z (D3D's row vectors: Raxis(a) x Rz(a) after the instance's matrix)
  */
 const nfsmwSwayGlsl = `
+  uniform float nfsmwSwayOn;
   mat3 nfsmwAxisRotation( vec3 u, float a ) {
     float c = cos( a );
     float s = sin( a );
@@ -163,7 +164,7 @@ const nfsmwSwayGlsl = `
   mat3 nfsmwSway( mat4 instance, float windClock ) {
     float i = trunc( instance[3].x * 60.0 );
     float phase = sign( i ) * mod( abs( i ), 360.0 );
-    float a = radians( ${NFSMW_SWAY_DEGREES.toFixed(1)} * sin( radians( phase + windClock ) ) );
+    float a = nfsmwSwayOn * radians( ${NFSMW_SWAY_DEGREES.toFixed(1)} * sin( radians( phase + windClock ) ) );
     vec3 u = transpose( mat3( instance ) ) * vec3( 1.0, 0.0, 0.0 );
     u = length( u ) > 0.0 ? normalize( u ) : vec3( 1.0, 0.0, 0.0 );
     return nfsmwAxisRotation( vec3( 0.0, 0.0, 1.0 ), a ) * nfsmwAxisRotation( u, -a );
@@ -208,8 +209,9 @@ type EffectSetup = {
   specularMap: Texture | null;
   // drawn without blending: the alpha only tests (the canvas is composited with the alpha written)
   opaque: boolean;
-  // NFSMW: swayed by the wind (`nfsmwSwayGlsl`)
+  // NFSMW: swayed by the wind (`nfsmwSwayGlsl`), while `windSway` is 1 (the world's switch; none: always)
   sway?: boolean;
+  windSway?: { value: number };
   // the world clock in seconds (NFSMW's sky clouds and the wind)
   clock?: () => number;
   // NFSMW's sky: SKY_TEXTURE_MISC_1..3
@@ -386,6 +388,7 @@ function nfsuEffectInShader(
             },
           }
         : { value: new Vector3() },
+      nfsmwSwayOn: setup.windSway ?? { value: 1 },
       nfsuReflected: setup.reflection
         ? {
             get value() {
@@ -675,6 +678,8 @@ export type NfsuMeshOptions = {
   fog?: NfsuFog;
   // NFSU / NFSU2: the world's road reflection, shared by its controllers (`NfsuReflection`): worldreflect adds it
   reflection?: NfsuReflection;
+  // NFSMW: the world's wind sway switch, shared by its controllers (1 swayed as the game, 0 still)
+  windSway?: { value: number };
 };
 
 /**
@@ -768,6 +773,7 @@ export class NfsuMeshController {
       specularMap,
       opaque: shading.blend === 'none',
       sway: this.info.game === 'nfsmw' && !!((this.info.flags ?? 0) & 0x80),
+      windSway: this.options.windSway,
       clock: this.options.clock,
       fog: this.options.fog,
       reflection: this.options.reflection,

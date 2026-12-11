@@ -70,6 +70,10 @@ The user goes through the checklist below by hand, plays with each sample and re
   PC; no section for the others). A warning appears a second after an edit leaves derived data out of date, e.g. an
   end of a wall edge moved in the `.edg` tab of an NFS5 track.
 
+- [ ] **Environment effects switch off:** every effect of a track's environment has an On / Off choice in "Scene",
+  on as the game draws it: fog and sky (NFSU, NFSU2, NFSMW), road reflection (NFSU, NFSU2), light flares (NFSU2,
+  NFSMW), wind sway (NFSMW), light glows (NFS3, NFS4), light flares (NFS5).
+
 ## Props
 
 - [ ] `tnfs prop`: ORIP props of `AL1_001.FAM`. Vertex and polygon modes, polygon properties (material, flags, UVs

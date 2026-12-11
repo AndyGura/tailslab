@@ -2,6 +2,11 @@ import { GgDummy, MapGraph, Point3 } from '@gg-web-engine/core';
 import { TrackMapEntity, TrackMapEntityOptions } from './track-map-entity';
 import { TrackProp, TrackPropsAssets, TrackPropsController } from './track-props-controller';
 import { Nfs5Flare, spawnNfs5Flares } from './nfs5-track-flares';
+import { onOffSceneOption, TrackSceneOption } from './track-controller';
+
+// the scene option of the lights' flares and the dummy type of a chunk's flares (the props controller's)
+const FLARES_OPTION = 'flares';
+const FLARES_PROP = 'light_flares';
 
 // A light of an NFS5 track (a "light" dummy of the converter's chunks, `_track_chunk_dummies`: an effect part of type
 // 2 of a CRP article), in the world
@@ -74,7 +79,7 @@ export class Nfs5TrackPropsController extends TrackPropsController {
     const flares = spawnNfs5Flares(lights, chunkPosition, await this.flares, texture, this.time);
     if (flares) {
       props.push({
-        dummy: { name: 'light_flares', type: 'light_flares' } as GgDummy,
+        dummy: { name: FLARES_PROP, type: FLARES_PROP } as GgDummy,
         entity: flares,
         isUnknown: false,
       });
@@ -98,6 +103,23 @@ export class Nfs5TrackMapEntity extends TrackMapEntity {
 
   protected override createPropsController(): TrackPropsController | null {
     return new Nfs5TrackPropsController(this, this.track.exportPath ?? '', () => this.raceTime);
+  }
+
+  override sceneOptions(): TrackSceneOption[] {
+    return [
+      onOffSceneOption(
+        FLARES_OPTION,
+        'Light flares',
+        "The flares of the track's lights as Porsche.exe draws them (0x451940: their flare.dat records, blinking by the race time)",
+        this.isPropTypeShown(FLARES_PROP),
+      ),
+    ];
+  }
+
+  override setSceneOption(key: string, value: string) {
+    if (key === FLARES_OPTION) {
+      this.setPropTypeShown(FLARES_PROP, value === 'on');
+    }
   }
 
   // The lights of the loaded chunks

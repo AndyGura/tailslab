@@ -3,7 +3,14 @@ import { Camera, Matrix4, Mesh, Object3D, Quaternion, Vector3 } from 'three';
 import { EacTrackMapEntity } from './eac-track-map-entity';
 import { TrackMapEntityOptions } from './track-map-entity';
 import { TrackProp, TrackPropEntity, TrackPropsAssets, TrackPropsController } from './track-props-controller';
-import { NFS4_TRACK_GLOW_SPRITES, spawnTrackLightGlows } from './track-light-glows';
+import {
+  NFS4_TRACK_GLOW_SPRITES,
+  spawnTrackLightGlows,
+  TRACK_GLOWS_OPTION,
+  TRACK_GLOWS_PROP,
+  trackGlowsOption,
+} from './track-light-glows';
+import { TrackSceneOption } from './track-controller';
 
 // The tracks are 1 / 1.3 of their real size in the files: the export is in metres, the files' units x this
 const NFS4_TRACK_SCALE = 1.3;
@@ -79,7 +86,11 @@ export class Nfs4TrackPropsController extends TrackPropsController {
       time: this.time,
     });
     if (glows) {
-      props.push({ dummy: { name: 'light_glows', type: 'light_glows' } as GgDummy, entity: glows, isUnknown: false });
+      props.push({
+        dummy: { name: TRACK_GLOWS_PROP, type: TRACK_GLOWS_PROP } as GgDummy,
+        entity: glows,
+        isUnknown: false,
+      });
     }
     return props;
   }
@@ -114,5 +125,15 @@ export class Nfs4TrackMapEntity extends EacTrackMapEntity {
       () => this.startStage,
       () => this.raceTime,
     );
+  }
+
+  override sceneOptions(): TrackSceneOption[] {
+    return [trackGlowsOption(this.isPropTypeShown(TRACK_GLOWS_PROP))];
+  }
+
+  override setSceneOption(key: string, value: string) {
+    if (key === TRACK_GLOWS_OPTION) {
+      this.setPropTypeShown(TRACK_GLOWS_PROP, value === 'on');
+    }
   }
 }

@@ -3,7 +3,14 @@ import { EacTrackMapEntity } from './eac-track-map-entity';
 import { TextureAnimation } from './texture-animation';
 import { TrackMapEntityOptions } from './track-map-entity';
 import { TrackProp, TrackPropsAssets, TrackPropsController } from './track-props-controller';
-import { NFS3_TRACK_GLOW_SPRITES, spawnTrackLightGlows } from './track-light-glows';
+import {
+  NFS3_TRACK_GLOW_SPRITES,
+  spawnTrackLightGlows,
+  TRACK_GLOWS_OPTION,
+  TRACK_GLOWS_PROP,
+  trackGlowsOption,
+} from './track-light-glows';
+import { TrackSceneOption } from './track-controller';
 
 // nfs3.exe's sim ticks per second: the light blinking
 const NFS3_SIM_TICKS_PER_SECOND = 64;
@@ -35,7 +42,11 @@ export class Nfs3TrackPropsController extends TrackPropsController {
       time: this.time,
     });
     if (glows) {
-      props.push({ dummy: { name: 'light_glows', type: 'light_glows' } as GgDummy, entity: glows, isUnknown: false });
+      props.push({
+        dummy: { name: TRACK_GLOWS_PROP, type: TRACK_GLOWS_PROP } as GgDummy,
+        entity: glows,
+        isUnknown: false,
+      });
     }
     return props;
   }
@@ -67,5 +78,15 @@ export class Nfs3TrackMapEntity extends EacTrackMapEntity {
   protected override createPropsController(): TrackPropsController | null {
     const exportPath = this.track.exportPath ?? '';
     return new Nfs3TrackPropsController(this, `${exportPath}props`, exportPath, () => this.raceTime);
+  }
+
+  override sceneOptions(): TrackSceneOption[] {
+    return [trackGlowsOption(this.isPropTypeShown(TRACK_GLOWS_PROP))];
+  }
+
+  override setSceneOption(key: string, value: string) {
+    if (key === TRACK_GLOWS_OPTION) {
+      this.setPropTypeShown(TRACK_GLOWS_PROP, value === 'on');
+    }
   }
 }

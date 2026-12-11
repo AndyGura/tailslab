@@ -65,17 +65,26 @@ describe('TrackController', () => {
       expect(track.sceneLighting?.direction).toEqual([0, 0, 1]);
       expect(track.lights()).toEqual([]);
       expect(track.sounds()).toEqual([]);
-      // no drawing choices before a world's layout is read (a Black Box world's sky) but NFSMW's fog and detail settings,
-      // NFSU's and NFSU2's road reflection
-      expect(track.sceneOptions().map(o => o.key)).toEqual(
-        game === 'NFSMW world'
-          ? ['fog', 'world_detail', 'shadow_detail']
-          : game === 'NFS HP2 PS2'
-            ? ['view_mode']
-            : game === 'NFSU world' || game === 'NFSU2 world'
-              ? ['reflection']
-              : [],
-      );
+      // the drawing choices known before a world's layout is read (a Black Box world's sky, flares and scenery groups
+      // come with it): NFSMW's fog, wind sway and detail settings, NFSU's and NFSU2's road reflection, the NFS3 / NFS4
+      // glows and the NFS5 flares, each environment effect switchable off
+      const keys: { [game: string]: string[] } = {
+        'NFSMW world': ['fog', 'wind', 'world_detail', 'shadow_detail'],
+        'NFS HP2 PS2': ['view_mode'],
+        'NFSU world': ['reflection'],
+        'NFSU2 world': ['reflection'],
+        NFS3: ['glows'],
+        NFS4: ['glows'],
+        NFS5: ['flares'],
+      };
+      const options = track.sceneOptions();
+      expect(options.map(o => o.key)).toEqual(keys[game] ?? []);
+      // the environment effects: on as the game, off on a switch
+      for (const option of options.filter(o => o.choices.some(c => c.value === 'off'))) {
+        expect(option.value).toBe('on');
+        track.setSceneOption(option.key, 'off');
+        expect(track.sceneOptions().find(o => o.key === option.key)!.value).toBe('off');
+      }
       expect(() => track.setSceneOption('sky', 'night')).not.toThrow();
       expect(() => track.dispose()).not.toThrow();
     });

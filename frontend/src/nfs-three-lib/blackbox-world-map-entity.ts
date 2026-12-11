@@ -46,7 +46,7 @@ import {
   TrackMapEntity,
   TrackMapEntityOptions,
 } from './track-map-entity';
-import { TrackSceneOption } from './track-controller';
+import { onOffSceneOption, TrackSceneOption } from './track-controller';
 
 /**
  * The Black Box games with an open world of streamed sections, and NFS Hot Pursuit 2 PS2's tracks (a track bundle's
@@ -910,6 +910,8 @@ export function nfsu2Fog(day: number[], night: number[], nightShare: number): { 
 // the scene option of NFSU2's fog: on (the game's), off
 const FOG_OPTION = 'fog';
 const REFLECTION_OPTION = 'reflection';
+const FLARES_OPTION = 'flares';
+const WIND_OPTION = 'wind';
 // the road reflection's target (Speed1.exe 0x40a890, speed2.exe 0x5ba060: 320 x 240, sampled bilinearly)
 const REFLECTION_WIDTH = 320;
 const REFLECTION_HEIGHT = 240;
@@ -1083,6 +1085,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     viewport: { value: new Vector4(0, 0, 1, 1) },
   };
   private reflectionCount = 0;
+  // the light flares (NFSU2's, NFSMW's of the markers) and NFSMW's wind sway drawn or not (shared by the world's
+  // controllers)
+  private flaresShown = true;
+  private readonly windSway = { value: 1 };
 
   constructor(
     mapGraph: MapGraph,
@@ -1197,6 +1203,28 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         value: this.reflectionShown ? 'on' : 'off',
       });
     }
+    if (Object.keys(this.flareLayers).length || Object.keys(this.markerFlareLayers).length) {
+      options.push(
+        onOffSceneOption(
+          FLARES_OPTION,
+          'Light flares',
+          this.rules.game === 'nfsmw'
+            ? "The light flares of the drawn meshes' markers as the game draws them (speed.exe 0x729120: traffic lights, median poles, cat's eyes)"
+            : 'The light flares of the sections as the game draws them (speed2.exe LightFlare_Draw 0x490920: the street lamps, faded out beyond about 200 m)',
+          this.flaresShown,
+        ),
+      );
+    }
+    if (this.rules.game === 'nfsmw') {
+      options.push(
+        onOffSceneOption(
+          WIND_OPTION,
+          'Wind sway',
+          'The trees, bushes and boats (mesh flag 0x80) swayed by the wind as the game sways them (speed.exe 0x73cad0: 1.5 degrees by the race time)',
+          this.windSway.value > 0,
+        ),
+      );
+    }
     const views = this.rules.viewModes;
     if (views) {
       options.push({
@@ -1262,6 +1290,12 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     } else if (key === REFLECTION_OPTION) {
       this.reflectionShown = value === 'on';
       this.dirty = true;
+    } else if (key === FLARES_OPTION) {
+      this.flaresShown = value === 'on';
+      this.flareGroup.visible = this.flaresShown;
+      this.dirty = true;
+    } else if (key === WIND_OPTION) {
+      this.windSway.value = value === 'on' ? 1 : 0;
     } else if (key === GROUPS_OPTION) {
       this.showGroup(value);
     } else if (key === VIEW_MODE_OPTION) {
@@ -1630,6 +1664,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   // per layer of its type a sprite facing the camera, `nfsuFlareLayer`'s size and colour (weighted by the facing with
   // flag 4 only), moved by the layer's offset to the camera, faded out between 32000 and 40000 m2 from it; additive
   private drawFlares(camera: PerspectiveCamera, cameraPosition: Vector3) {
+    if (!this.flaresShown) {
+      return;
+    }
     const counts = new Map<string, number>();
     const tanHalf = Math.tan(((camera.fov ?? 60) * Math.PI) / 360) * (camera.aspect ?? 1);
     const right = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
@@ -1938,6 +1975,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         clock: () => this.raceTime,
         fog: this.fog,
         reflection: this.rules.reflection ? this.reflection : undefined,
+        windSway: this.windSway,
       },
     );
     return {

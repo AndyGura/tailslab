@@ -208,6 +208,8 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
   private readonly lodMeshes = new Map<MapGraphNodeType, Mesh[]>();
   private readonly terrains = new Map<MapGraphNodeType, Object3D>();
   private readonly props = new Map<MapGraphNodeType, TrackProp[]>();
+  // the dummy types whose props are hidden (`setPropTypeShown`)
+  private readonly hiddenPropTypes = new Set<string>();
   private readonly dummies = new Map<MapGraphNodeType, GgDummy[]>();
   private readonly versions = new Map<MapGraphNodeType, string>();
   private readonly reloads = new Map<MapGraphNodeType, number>();
@@ -400,6 +402,27 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     entity.visible = this.raceDirection$.value === scene.direction;
   }
 
+  // The props of a dummy type (an effect the props controller spawns: NFS3 / NFS4 light glows, NFS5 flares) drawn or
+  // not, in the loaded chunks and those loaded later
+  protected setPropTypeShown(type: string, shown: boolean) {
+    if (shown) {
+      this.hiddenPropTypes.delete(type);
+    } else {
+      this.hiddenPropTypes.add(type);
+    }
+    for (const props of this.props.values()) {
+      for (const prop of props) {
+        if (prop.dummy.type === type) {
+          (prop.entity as TrackEntity).visible = shown;
+        }
+      }
+    }
+  }
+
+  protected isPropTypeShown(type: string): boolean {
+    return !this.hiddenPropTypes.has(type);
+  }
+
   // Marks an entity as "unknown" (a prop whose model or texture could not be loaded): hidden with `hideUnknown$`
   markUnknown(entity: TrackEntity) {
     this.unknownEntities.add(entity);
@@ -566,6 +589,9 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     for (const prop of built.props) {
       if (prop.isUnknown) {
         this.markUnknown(prop.entity as TrackEntity);
+      }
+      if (this.hiddenPropTypes.has(prop.dummy.type)) {
+        (prop.entity as TrackEntity).visible = false;
       }
     }
     const [terrain, ...props] = built.entities;

@@ -25,6 +25,20 @@ export interface TrackSceneOption {
   value: string;
 }
 
+/** An environment effect drawn or not ("on" / "off"), on as the game draws it */
+export function onOffSceneOption(key: string, title: string, tooltip: string, shown: boolean): TrackSceneOption {
+  return {
+    key,
+    title,
+    tooltip,
+    choices: [
+      { value: 'on', label: 'On' },
+      { value: 'off', label: 'Off' },
+    ],
+    value: shown ? 'on' : 'off',
+  };
+}
+
 /**
  * What a race drives on a track's entity, the same for every game: nfs-web's tracks and TailsLab's track viewer drive
  * any track through it (`TrackMapEntity` and the games' entities, the Black Box worlds' `BlackBoxWorldMapEntity`). A

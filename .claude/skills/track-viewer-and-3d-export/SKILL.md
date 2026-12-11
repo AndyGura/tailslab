@@ -44,7 +44,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   `applySceneLighting`), `updateView`, `lights()` / `sounds()` (the loaded chunks' light and sound dummies; NFS5's
   richer ones), `sceneOptions()` / `setSceneOption` (`TrackSceneOption`: the drawing choices a track offers, the
   Black Box worlds' sky; `sceneOptionsChanged$` when they change; the viewer shows each as a radio group in "Scene" and
-  gives the values picked again to the entity made after a reload), `dispose`; a feature a track lacks is a no-op,
+  gives the values picked again to the entity made after a reload; every environment effect is one, On / Off by
+  `onOffSceneOption`, on as the game: the worlds' fog, sky, road reflection, light flares, NFSMW's wind sway (a uniform
+  shared by the world's materials), the NFS3 / NFS4 light glows (`trackGlowsOption`) and NFS5 flares, props of a dummy
+  type hidden by `TrackMapEntity.setPropTypeShown`), `dispose`; a feature a track lacks is a no-op,
   `track-controller.spec.ts` checks every entity),
   `TrackMapEntity` (`track-map-entity.ts`: a track streamed in chunks along
   gg-web-engine's `MapGraph3dEntity`, terrain materials and textures, vertex shading, LOD, race objects, texture
