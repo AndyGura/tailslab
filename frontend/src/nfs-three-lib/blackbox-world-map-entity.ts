@@ -1036,12 +1036,14 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         value: this.shownGroup,
       });
     }
-    if (this.fogMaps) {
+    if (this.fogMaps || this.rules.game === 'nfsmw') {
       options.push({
         key: FOG_OPTION,
         title: 'Fog',
         tooltip:
-          'The fog of the game (speed2.exe 0x614300): the location\'s "Normal Fog" and "Night Normal Fog" data maps at the camera, blended by the sky\'s night share; from 250 m on the fog factor is at its least, min(1 - density, 0.6)',
+          this.rules.game === 'nfsmw'
+            ? "The fog of the game's world effects (speed.exe 0x6d6cf0, the sunny time of day): the ambient light dimmed over the distance x 4 (at most 2500), the light the sky scatters into the view added"
+            : 'The fog of the game (speed2.exe 0x614300): the location\'s "Normal Fog" and "Night Normal Fog" data maps at the camera, blended by the sky\'s night share; from 250 m on the fog factor is at its least, min(1 - density, 0.6)',
         choices: [
           { value: 'on', label: 'On' },
           { value: 'off', label: 'Off' },
@@ -1355,6 +1357,11 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   // day)
   private updateFog(position: Vector3) {
     const maps = this.fogMaps;
+    if (this.rules.game === 'nfsmw') {
+      // NFSMW's fog is the world effects' own: on or off
+      this.fog.value.w = this.fogShown ? 1 : 0;
+      return;
+    }
     if (!maps || !this.fogShown) {
       this.fog.value.w = 0;
       return;

@@ -129,6 +129,9 @@ const NFSMW_SKY_BR: [number, number, number] = [0.27, 0.46, 1.0].map(c => c * ((
 const NFSMW_SKY_BM: [number, number, number] = [0.18, 0.24, 0.37].map(c => c * ((0.1 / 100) * 0.0099 + 0.0001)) as any;
 const NFSMW_SKY_FALLOFF = 0;
 const NFSMW_SKY_IN_LIGHT_SCATTER = 10;
+// FOGVALUE of NFSMW's world effects (0x6d6cf0: the sun object's +0xa0, timeofdaylighting FogDistanceScale of the sunny
+// set): the distance the fog of a vertex is taken at, x the eye's distance, at most 2500
+const NFSMW_FOG_DISTANCE_SCALE = 4;
 // SkyShader_Start (0x6c60f0): SKY_TEXTURE_MISC_1..3 = SKY_NEXGEN_CAP_A, SKY_NEXGEN_CLOUDS_B, SKY_NEXGEN_CAP_B (their
 // exported names: the name hashes); CloudIntensity (SKY_DIFFUSESCALE) = (clamp(c / 0.3), clamp(2 c^2, 0.8), clamp(c^2,
 // 0.8)) of the view's cloud cover c, 0.1 when it is 0 (sunny); CloudScroll += sun speed 1 x 0.5 x the frame time x 0.04
@@ -208,7 +211,9 @@ type EffectSetup = {
 
 /**
  * NFSMW's world effects in GLSL (IDI_WORLD_FX, IDI_WORLDNORMALMAP_FX, IDI_WORLDREFLECT_FX, IDI_GLOSSYWINDOW_FX,
- * IDI_TREE_FX; the fog of their vertex shaders and the shadow map left out), with `NFSMW_SUNNY_LIGHTING` A (ambient), D
+ * IDI_TREE_FX; the shadow map left out; the fog of their vertex shaders while `NfsuFog` is on: the ambient term x the
+ * extinction exp(-s (Br + Bm)) over s = min(the eye's distance x FOGVALUE 4, 2500), the light the sunny sky scatters
+ * into the view over s added to the result, as the sky's), with `NFSMW_SUNNY_LIGHTING` A (ambient), D
  * (sun), S, P (specular), L (towards the sun), E (towards the eye), N the vertex normal, c the vertex colour:
  * - world, tree: 2 x texel x (c x A + max(N.L, 0) x D), the lighting per vertex; alpha texel alpha x c alpha (tree:
  *   texel alpha);
@@ -255,7 +260,7 @@ const nfsmwColorGlsl = (effect: NfsuEffect) => {
           vec4 specularTexel = texture2D( nfsmwSpecularMap, uv );
           vec3 specular = pow( clamp( dot( R, E ), 0.0, 1.0 ), ${NFSMW_SUNNY_LIGHTING.specularPower.toFixed(1)} )
             * ${vec3Glsl(NFSMW_SUNNY_LIGHTING.specular)} * specularTexel.rgb${reflect ? ' * 2.0' : ''};
-          vec3 rgb = texel.rgb * c.rgb * ${vec3Glsl(NFSMW_SUNNY_LIGHTING.ambient)}
+          vec3 rgb = texel.rgb * c.rgb * ${vec3Glsl(NFSMW_SUNNY_LIGHTING.ambient)} * vNfsmwExtinction
             + texel.rgb * clamp( nl, 0.0, 1.0 ) * ${vec3Glsl(NFSMW_SUNNY_LIGHTING.diffuse)} + specular;
           ${
             reflect
@@ -337,6 +342,8 @@ function nfsuEffectInShader(
   const nfsuLit = !nfsmw && (effect === 'worldbone' || effect === 'car');
   const nfsmwSky = nfsmw && effect === 'sky';
   const fogged = !!setup.fog && !nfsmw && (effect === 'world' || effect === 'worldreflect' || effect === 'runwaylight');
+  // NFSMW: the fog of the world effects' vertex shaders (the sky scatters its own light)
+  const nfsmwFogged = !!setup.fog && nfsmw && effect !== 'sky';
   const previous = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
@@ -394,6 +401,9 @@ function nfsuEffectInShader(
         uniform float nfsmwClock;
         varying vec2 vNfsmwUv1;
         varying float vNfsuFogDepth;
+        varying vec3 vNfsmwExtinction;
+        varying vec3 vNfsmwInscatter;
+        uniform vec4 nfsuFog;
         mat3 nfsmwSwayRotation = mat3( 1.0 );
         ${nfsmwSky ? '#ifndef USE_UV1\n        attribute vec2 uv1;\n        #endif' : ''}
         ${setup.sway ? nfsmwSwayGlsl : ''}
@@ -447,6 +457,8 @@ function nfsuEffectInShader(
               : ''
           }
           vNfsuColor = floor( c * 255.0 + 0.5 ) / 255.0;
+          vNfsmwExtinction = vec3( 1.0 );
+          vNfsmwInscatter = vec3( 0.0 );
           ${nfsmwSky ? 'vNfsmwUv1 = uv1;' : ''}
           ${
             nfsmwSky
@@ -471,7 +483,29 @@ function nfsuEffectInShader(
             vNfsmwNormal = length( n ) > 0.0 ? normalize( n ) : vec3( 0.0, 0.0, 1.0 );
             vec3 L = nfsmwSunDirection;
             float nl = dot( vNfsmwNormal, L );
-            vNfsmwLight = vNfsuColor.rgb * ${vec3Glsl(NFSMW_SUNNY_LIGHTING.ambient)}
+            ${
+              nfsmwFogged
+                ? `if ( nfsuFog.w > 0.5 ) {
+              // the fog of the world effects' vertex shaders: the ambient light dimmed by the extinction over the eye's
+              // distance x FOGVALUE (at most 2500), the light the sunny sky scatters into the view added
+              vec3 toEye = cameraPosition - vNfsuWorld;
+              float s = clamp( length( toEye ) * ${NFSMW_FOG_DISTANCE_SCALE.toFixed(1)}, 0.0, 2500.0 );
+              vec3 br = ${vec3Glsl(NFSMW_SKY_BR)};
+              vec3 bm = ${vec3Glsl(NFSMW_SKY_BM)};
+              vNfsmwExtinction = exp( -s * ( br + bm ) );
+              float cosT = dot( L, normalize( toEye ) );
+              float g = ${NFSMW_SKY_FALLOFF.toFixed(2)};
+              float hg = ( 1.0 - g ) * ( 1.0 - g ) * pow( max( 1.0 + g * g - 2.0 * g * cosT, 1e-6 ), -1.5 );
+              vNfsmwInscatter = clamp(
+                ( br * ${(3 / (16 * Math.PI)).toFixed(6)} * ( 1.0 + cosT * cosT ) + bm * ${(1 / (4 * Math.PI)).toFixed(6)} * hg )
+                  / ( br + bm ) * ( 1.0 - vNfsmwExtinction ) * ${NFSMW_SKY_IN_LIGHT_SCATTER.toFixed(1)},
+                0.0,
+                1.0
+              );
+            }`
+                : ''
+            }
+            vNfsmwLight = vNfsuColor.rgb * ${vec3Glsl(NFSMW_SUNNY_LIGHTING.ambient)} * vNfsmwExtinction
               + clamp( nl, 0.0, 1.0 ) * ${vec3Glsl(NFSMW_SUNNY_LIGHTING.diffuse)};
             vec3 E = normalize( cameraPosition - vNfsuWorld );
             float re = clamp( dot( 2.0 * nl * vNfsmwNormal - L, E ), 0.0, 1.0 );
@@ -501,6 +535,8 @@ function nfsuEffectInShader(
         uniform vec4 nfsuFog;
         uniform vec3 nfsuFogColor;
         varying float vNfsuFogDepth;
+        varying vec3 vNfsmwExtinction;
+        varying vec3 vNfsmwInscatter;
         #ifdef USE_MAP
         // a texel of the map in display values (the GPU decodes an sRGB texture to linear)
         vec4 nfsuMapTexel( vec2 uv ) {
@@ -543,6 +579,12 @@ function nfsuEffectInShader(
               ? nfsmwColorGlsl(effect)
               : `nfsuOut = clamp( vec4( texel.rgb * c.rgb * 2.0, texel.a * c.a * ${alphaFactor.toFixed(1)} ), 0.0, 1.0 );`
           }
+          ${
+            nfsmwFogged
+              ? `// the light scattered into the view (2 x the lit colour + the in-scatter)
+          nfsuOut.rgb = clamp( nfsuOut.rgb + vNfsmwInscatter, 0.0, 1.0 );`
+              : ''
+          }
           if ( ${alphaTest ? '1' : '0'} == 1 && floor( nfsuOut.a * 255.0 + 0.5 ) <= ${alphaReference.toFixed(1)} ) {
             discard;
           }
@@ -577,7 +619,7 @@ function nfsuEffectInShader(
   material.customProgramCacheKey = () =>
     `${previousKey.call(material)}|nfsu-${setup.game ?? 'nfsu'}-${effect}-${alphaTest ? 'test' : 'none'}-` +
     `${srgb ? 'srgb' : 'linear'}-${clamp[0] ? 'u' : ''}${clamp[1] ? 'v' : ''}-${opaque ? 'opaque' : 'alpha'}` +
-    `${setup.sway ? '-sway' : ''}${fogged ? '-fog' : ''}`;
+    `${setup.sway ? '-sway' : ''}${fogged || nfsmwFogged ? '-fog' : ''}`;
   material.needsUpdate = true;
 }
 

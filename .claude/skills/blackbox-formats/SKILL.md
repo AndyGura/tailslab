@@ -513,6 +513,12 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   SKY_TEXTURE_MISC_1..3 (SkyShader_Start 0x6c60f0: SKY_NEXGEN_CAP_A on the second texture coordinates of the 44-byte
   vertices, CLOUDS_B, CAP_B), CloudIntensity (1/3, 0.02, 0.01) of a cloud cover of 0, CloudScroll 0.02 a second of
   the race time. Not compared with a game screenshot.
+- NFSMW's fog (the vertex shaders of IDI_WORLD_FX, IDI_WORLDNORMALMAP_FX, IDI_WORLDREFLECT_FX, IDI_GLOSSYWINDOW_FX,
+  IDI_TREE_FX; Effects_SetFogAndSun 0x6d6cf0: FOGVALUE = the sun object's +0xa0, timeofdaylighting FogDistanceScale, 4
+  in the sunny set; Fog_Br_Plus_Bm, Fog_Const_1..3 as the sky's): s = min(the eye's distance x 4, 2500), the ambient term
+  (vertex colour x AmbientColour) x exp(-s (Br + Bm)), the light the sky scatters into the view over s ((Const_1 (1 +
+  cos^2) + Const_2 HG) / (Br + Bm) x (1 - exp(-s (Br + Bm))) x FogInLightScatter) added after the doubling
+  (`NfsuMeshController`, "Scene" > "Fog", on at first). NFSU's world effects (fx\world.fx...) have no fog.
 - NFSMW's wind sway (Scenery_CullInstance 0x729120 / 0x73cad0, the players' views): a mesh whose header has flag 0x80
   (31 in L2RA: trees, bushes, boats) turns by a = 1.5 sin(phase + w) degrees, phase = int(60 x) % 360 of the
   instance's x, w the wind clock (45 degrees a second, back to 0 past 360): about the wind's direction in its own axes
