@@ -1856,7 +1856,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
           matrix.setPosition(place);
           batch.mesh.setMatrixAt(n, matrix);
           const alpha = Math.min(rgba[3] * fade, 1);
-          batch.mesh.setColorAt(n, color.setRGB(rgba[0] * alpha, rgba[1] * alpha, rgba[2] * alpha));
+          // the game's colour as the screen shows it
+          batch.mesh.setColorAt(n, color.setRGB(rgba[0] * alpha, rgba[1] * alpha, rgba[2] * alpha, SRGBColorSpace));
           counts.set(key, n + 1);
         });
       }

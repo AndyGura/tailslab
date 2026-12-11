@@ -1,4 +1,14 @@
-import { BoxGeometry, Group, Matrix4, Mesh, MeshBasicMaterial, Texture, Vector3 } from 'three';
+import {
+  BoxGeometry,
+  Group,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  SRGBColorSpace,
+  Texture,
+  Vector3,
+} from 'three';
 import {
   nfsu2BrakeMatrix,
   nfsu2WheelMatrix,
@@ -117,7 +127,7 @@ function info(): NfsuCarInfo {
   };
 }
 
-function car(): { controller: NfsuCarMeshController; meshes: Map<string, Mesh> } {
+function car(extra: Partial<NfsuCarInfo> = {}): { controller: NfsuCarMeshController; meshes: Map<string, Mesh> } {
   const root = new Group();
   const meshes = new Map<string, Mesh>();
   const materials = new Map<string, MeshBasicMaterial>();
@@ -132,7 +142,7 @@ function car(): { controller: NfsuCarMeshController; meshes: Map<string, Mesh> }
     root.add(m);
     meshes.set(name.split('__')[0], m);
   }
-  return { controller: new NfsuCarMeshController(root, info()), meshes };
+  return { controller: new NfsuCarMeshController(root, { ...info(), ...extra }), meshes };
 }
 
 describe('NfsuCarMeshController', () => {
@@ -248,6 +258,25 @@ describe('NfsuCarMeshController', () => {
     // seen from the side: nothing; near: the smallest metres per pixel
     expect(nfsuFlareLayer(glow, 1, -0.5, 0.5).color[3]).toBe(0);
     expect(nfsuFlareLayer(glow, 0.7, 1, 0.001).size).toBeCloseTo(27 * 0.01 * 1.5, 6);
+  });
+
+  it("draws a flare in the game's colours: its RGB x t as the screen shows them (sRGB)", () => {
+    const layer = {
+      texture: 'BRAKELIGHTGLOW',
+      size: [20, 30] as [number, number],
+      color: [102, 102, 102, 255] as [number, number, number, number],
+      exponent: 1,
+      clamp: [0.01, 0.02] as [number, number],
+    };
+    const { meshes } = car({ flares: { brakelight: [layer] } });
+    const flare = meshes.get('TEST_KIT00_BRAKELIGHT_A')!.parent!.children.find(o => o.name.startsWith('flare_LEFT'))!;
+    // seen head-on, not braking: t = 0.7, the colour 102 / 255 x 0.7 = 0.28, #474747 on the screen
+    const view = new PerspectiveCamera();
+    view.position.set(-1.9, 0.6, 5.6);
+    view.lookAt(-1.9, 0.6, 0.6);
+    view.updateMatrixWorld();
+    flare.onBeforeRender(null!, null!, view, null!, null!, null!);
+    expect(((flare as Mesh).material as MeshBasicMaterial).color.getHexString(SRGBColorSpace)).toBe('474747');
   });
 
   it("places NFSU2's wheels with their outer face on the outer edge (speed2.exe 0x620ae0)", () => {

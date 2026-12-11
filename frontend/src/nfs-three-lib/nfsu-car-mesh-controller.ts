@@ -1599,7 +1599,8 @@ export class NfsuCarMeshController implements CarMeshController {
           // NFSU2: moved to the camera (speed2.exe 0x490920)
           position.addScaledVector(toCamera, layer.offset ?? 0);
           material.opacity = size > 0 ? color[3] : 0;
-          material.color.setRGB(color[0], color[1], color[2]);
+          // the game's colour as the screen shows it
+          material.color.setRGB(color[0], color[1], color[2], SRGBColorSpace);
           right.setFromMatrixColumn(view.matrixWorld, 0).normalize().multiplyScalar(size);
           up.setFromMatrixColumn(view.matrixWorld, 1).normalize().multiplyScalar(size);
           mesh.matrixWorld.makeBasis(right, up, toCamera).setPosition(position);

@@ -1,6 +1,6 @@
 import { Entity3d, MapGraph, MapGraphNodeType } from '@gg-web-engine/core';
 import { ThreeDisplayObjectComponent } from '@gg-web-engine/three';
-import { Group, Matrix4, PerspectiveCamera, Vector3 } from 'three';
+import { Color, Group, Matrix4, PerspectiveCamera, SRGBColorSpace, Vector3 } from 'three';
 import {
   BlackBoxSectionGraph,
   blackBoxSectionGraph,
@@ -646,9 +646,21 @@ describe('BlackBoxWorldMapEntity meshes', () => {
 
   it('should release the meshes no loaded section draws once a section unloads, keeping those still drawn', () => {
     const [a, b] = nodes();
-    const track = new BlackBoxWorldMapEntity(new MapGraph(a), { source: {} as any, texturesPath: null }, NFSMW_WORLD_RULES);
+    const track = new BlackBoxWorldMapEntity(
+      new MapGraph(a),
+      { source: {} as any, texturesPath: null },
+      NFSMW_WORLD_RULES,
+    );
     const t = track as any;
-    t.addChunk(a, built(section('A', [['shared', null, null], [null, 'onlyA']])));
+    t.addChunk(
+      a,
+      built(
+        section('A', [
+          ['shared', null, null],
+          [null, 'onlyA'],
+        ]),
+      ),
+    );
     t.addChunk(b, built(section('B', [['shared'], ['onlyB']])));
     const meshes: { [key: string]: any } = { shared: mesh(), onlyA: mesh(), onlyB: mesh() };
     Object.entries(meshes).forEach(([key, entry]) => t.meshes.set(key, entry));
@@ -667,6 +679,31 @@ describe('BlackBoxWorldMapEntity meshes', () => {
     t.drawObjects();
     expect([t.meshes.has('shared'), t.meshes.has('onlyB')]).toEqual([true, true]);
     expect(meshes['onlyB'].controller.dispose).not.toHaveBeenCalled();
+    track.dispose();
+  });
+
+  it("should draw a light flare in the game's colours: its RGB x alpha as the screen shows them (sRGB)", () => {
+    const [a] = nodes();
+    const track = new BlackBoxWorldMapEntity(
+      new MapGraph(a),
+      { source: {} as any, texturesPath: null },
+      NFSU2_WORLD_RULES,
+    );
+    const t = track as any;
+    const s = { ...section('A', []), flares: [[0, 0, 0, 9, 2, 1, 0, 0]] };
+    t.addChunk(a, built(s));
+    t.flareLayers = {
+      9: [{ texture: 'GLOW', size: [16, 16], color: [102, 102, 102, 255], exponent: 1, clamp: [0.01, 0.05] }],
+    };
+    const camera = new PerspectiveCamera();
+    camera.position.set(30, 0, 10);
+    camera.lookAt(0, 0, 10);
+    camera.updateMatrixWorld();
+    t.drawFlares(camera, camera.position);
+    const color = new Color();
+    t.flareBatches.get('9/0').mesh.getColorAt(0, color);
+    // 102 / 255 = 0.4 at full alpha: #666666 on the screen
+    expect(color.getHexString(SRGBColorSpace)).toBe('666666');
     track.dispose();
   });
 });
