@@ -17,8 +17,13 @@ def _replace_bytes(parent, key, index: int, old_part, new_part):
 
 
 class ChangeExecutor:
+    # how many changes were applied or reverted (undo, redo, the GUI's edits): caches of what blocks derive from the
+    # structure of their data compare it (an NFS5 CRP's mesh layout: an undone import adds or removes parts in place)
+    revision = 0
+
     @classmethod
     def apply_change(cls, change):
+        cls.revision += 1
         if change['op'] == 'bundle':
             print(f'✏️ bundle....')
             for c in change['changes']:
@@ -58,6 +63,7 @@ class ChangeExecutor:
 
     @classmethod
     def revert_change(cls, change):
+        cls.revision += 1
         if change['op'] == 'bundle':
             print(f'✏️ bundle....')
             for c in change['changes'][::-1]:

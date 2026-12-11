@@ -1,3 +1,5 @@
+import math
+import re
 import struct
 import unittest
 from io import BytesIO
@@ -28,6 +30,19 @@ class TestCrpGeometry(unittest.TestCase):
         first_part = 1 + len(data['articles']) + len(data['common_parts'])
         ends = [1 + i + a['local_offset'] + a['num_parts'] - first_part for i, a in enumerate(data['articles'])]
         self.assertEqual(len(data['parts']), max(ends))
+
+    def test_parts_are_written_from_the_articles(self):
+        # an article's name part removed: the parts after it, the articles' counts and offsets follow
+        data = self._read(self.uncompressed)
+        removed = data['articles'][3]['parts'].pop(
+            next(j for j, p in enumerate(data['articles'][3]['parts']) if p['data']['identifier'] == 'emaN')
+        )
+        again = self._read(CrpGeometry().pack(data))
+        self.assertEqual(len(again['parts']), len(data['parts']) - 1)
+        self.assertEqual(again['articles'][3]['num_parts'], len(data['articles'][3]['parts']))
+        for old, new in zip(data['articles'], again['articles']):
+            self.assertEqual([p['data']['data'] for p in old['parts']], [p['data']['data'] for p in new['parts']])
+        self.assertNotIn(removed['data']['data'], [p['data']['data'] for p in again['articles'][3]['parts']])
 
     def test_edited_parts_are_laid_out_again(self):
         block = CrpGeometry()
@@ -81,7 +96,7 @@ class TestCrpSpatialEdits(unittest.TestCase):
         from serializers.geometries import CrpGeometrySerializer
 
         positions, normals = [], []
-        for i, _, info, sub_mesh, _ in CrpGeometrySerializer()._build_article_meshes(
+        for i, _, info, sub_mesh, _, _ in CrpGeometrySerializer()._build_article_meshes(
             self.data, self.block, lambda m: None, article_index_in_names=True, car=True
         ):
             if (i, info['lod'], info['animation_index'], info['damage']) == (article, lod, frame, 0):
@@ -115,10 +130,16 @@ class TestCrpSpatialEdits(unittest.TestCase):
         changes, handles = apply_spatial_moves(
             'car.crp__data', self.block, self.data, 'vertex', [{'id': '0', 'position': target, 'rotation': None}]
         )
-        self.assertEqual(len(changes), 1)
         self.assertRegex(changes[0]['id'], r'^car\.crp__data/articles/0/parts/\d+/data/data/0/position$')
-        # the transformation negates x, y and z: the stored vertex moves the other way
+        # the planes of the triangles on the vertex follow (the `n$` part of the level): through the vertex moved
         old, new = changes[0]['oldValue'], changes[0]['newValue']
+        planes = [c['newValue'] for c in changes[1:] if re.search(r'/parts/\d+/data/data/\d+$', c['id'])]
+        self.assertTrue(planes)
+        for plane in planes:
+            normal = plane['normal']
+            self.assertAlmostEqual(math.hypot(*normal.values()), 1, 5)
+            self.assertAlmostEqual(sum(normal[k] * new[k] for k in 'xyz'), plane['threshold'], 5)
+        # the transformation negates x, y and z: the stored vertex moves the other way
         self.assertAlmostEqual(new['x'] - old['x'], -0.1, places=5)
         self.assertAlmostEqual(new['z'] - old['z'], -0.2, places=5)
         self.assertAlmostEqual(new['y'] - old['y'], 0.3, places=5)

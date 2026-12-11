@@ -1077,7 +1077,7 @@ class TestCrpGeometrySerializer(unittest.TestCase):
             self._serialize('test/samples/356b.crp', out)
             # wheel and window materials keep the alpha channel, other pages are opaque
             for page, size in [('0', 256), ('1', 256), ('2', 256), ('3', 128), ('3_alpha', 128), ('4_alpha', 64)]:
-                with Image.open(os.path.join(out, 'textures', f'page_{page}.png')) as img:
+                with Image.open(os.path.join(out, 'assets', f'page_{page}.png')) as img:
                     self.assertEqual(img.size, (size, size))
             with open(os.path.join(out, 'material.mtl')) as f:
                 mtl = f.read()
@@ -1110,7 +1110,7 @@ class TestCrpGeometrySerializer(unittest.TestCase):
             self.assertEqual(textures['0'], 'page_0')
             for name in textures.values():
                 if name is not None:
-                    self.assertTrue(os.path.isfile(os.path.join(out, 'textures', f'{name}.png')), name)
+                    self.assertTrue(os.path.isfile(os.path.join(out, 'assets', f'{name}.png')), name)
 
     def test_front_end_models_are_no_cars(self):
         import shutil
@@ -1170,7 +1170,7 @@ class TestCrpGeometrySerializer(unittest.TestCase):
         _, crp_block, crp_data = require_resource_as(path_to_name('test/samples/356b.crp'), CrpGeometry)
         meshes = list(serializer._build_article_meshes(crp_data, crp_block, lambda m: None, True))
         serializer._add_car_model_data(Scene(), crp_data, crp_block, meshes, None, None)
-        by_name = {sub_mesh.name: (sub_mesh, sources) for _, _, _, sub_mesh, sources in meshes}
+        by_name = {sub_mesh.name: (sub_mesh, sources) for _, _, _, sub_mesh, sources, _ in meshes}
         body, sources = by_name['Body_a30_LOD1_ai0']
         damaged, _ = by_name['Body_a30_LOD1_ai0_damaged']
         self.assertEqual(len(body.morph_targets['damaged']), len(body.vertices))
@@ -1191,7 +1191,7 @@ class TestCrpGeometrySerializer(unittest.TestCase):
         self.assertIsNone(by_method['CarExt']['specular'])
         self.assertTrue({m['specular']['param'] for m in materials if m['specular']} <= {0.0, 0.5, 1.0})
         meshes = list(serializer._build_article_meshes(crp_data, crp_block, lambda m: None, True, car=True))
-        body = next(sub_mesh for _, _, _, sub_mesh, _ in meshes if sub_mesh.name == 'Body_a30_LOD1_ai0')
+        body = next(sub_mesh for _, _, _, sub_mesh, _, _ in meshes if sub_mesh.name == 'Body_a30_LOD1_ai0')
         self.assertEqual(len(body.vertex_normals), len(body.vertices))
         self.assertAlmostEqual(sum(x * x for x in body.vertex_normals[0]), 1, 4)
         corner_materials = body.vertex_byte_attributes['_NFS5_MATERIAL']
@@ -1220,7 +1220,7 @@ class TestCrpGeometrySerializer(unittest.TestCase):
                 layers = json.load(f)['nfs5Car']['pageLayers']
             with gzip.open(os.path.join(out, layers['file']), 'rb') as f:
                 texels = f.read()
-            with Image.open(os.path.join(out, 'textures', 'page_0.png')) as png:
+            with Image.open(os.path.join(out, 'assets', 'page_0.png')) as png:
                 exported = png.convert('RGBA').tobytes()
         images = layers['images']
         self.assertEqual(len(texels), sum(i['width'] * i['height'] * 4 for i in images))
@@ -1365,7 +1365,7 @@ class TestCrpTrackVertexColors(unittest.TestCase):
         block, data = self._article(color_rows, colors)
         return [
             sub_mesh
-            for _, _, _, sub_mesh, _ in CrpGeometrySerializer()._build_article_meshes(
+            for _, _, _, sub_mesh, _, _ in CrpGeometrySerializer()._build_article_meshes(
                 data, block, lambda material: 'cla2', article_index_in_names=True
             )
         ]

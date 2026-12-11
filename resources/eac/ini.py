@@ -14,7 +14,8 @@ Values: integers are read as `sscanf("%d")` (blanks, a sign, digits; `1.00` read
 everything after `=` and the blanks after it up to the end of the line. A missing key is None.
 
 Which line holds the value the game reads follows the INI parser of the game (`IniFile.ini_parser`). NFS Hot Pursuit 2
-PC (`NFSHP2.exe`) uses EA's CINI classes (parser 0x5b5180, lookups 0x527460 / 0x527560 / 0x527650), see `parse_ini`.
+PC (`NFSHP2.exe`) uses EA's CINI classes (parser 0x5b5180, lookups 0x527460 / 0x527560 / 0x527650), see `parse_ini`;
+NFS5 Porsche Unleashed (`Porsche.exe`) its own reader (0x523c40, 0x523e50), see `parse_porsche_ini`.
 """
 
 import re
@@ -54,20 +55,32 @@ class IniKeyLine(NamedTuple):
 
 
 class IniKey:
-    """A key as the game keeps it: one per spelling in a section (case-sensitive), the value of its last line"""
+    """A key as the game keeps it: one per spelling in a section (case-sensitive), the value of its last line (CINI) or
+    first line (`first_line_wins`: Porsche.exe)"""
 
-    def __init__(self, name: str):
+    def __init__(self, name: str, first_line_wins: bool = False):
         self.name = name
+        self.first_line_wins = first_line_wins
         self.lines: List[IniKeyLine] = []
 
     @property
     def line(self) -> IniKeyLine:
-        return self.lines[-1]
+        return self.lines[0] if self.first_line_wins else self.lines[-1]
 
 
 class IniSectionText:
-    def __init__(self, name: str, header_start: int, header_end: int, name_start: int, name_end: int):
+    def __init__(
+        self,
+        name: str,
+        header_start: int,
+        header_end: int,
+        name_start: int,
+        name_end: int,
+        case_sensitive: bool = False,
+    ):
         self.name = name
+        # lookups compare names exactly and a key's first line wins (Porsche.exe), else ignoring case (CINI)
+        self.case_sensitive = case_sensitive
         self.header_start = header_start  # line start of the header
         self.header_end = header_end  # end of the header line with its line break
         self.name_start = name_start
@@ -79,12 +92,15 @@ class IniSectionText:
     def add(self, line: IniKeyLine):
         key = self._by_name.get(line.key)
         if key is None:
-            key = self._by_name[line.key] = IniKey(line.key)
+            key = self._by_name[line.key] = IniKey(line.key, first_line_wins=self.case_sensitive)
             self.keys.append(key)
         key.lines.append(line)
 
     def lookup(self, name: str) -> Optional[IniKey]:
-        """The key a lookup finds: the first one whose name matches ignoring case (0x583280: tolower per character)"""
+        """The key a lookup finds: the first one whose name matches ignoring case (CINI 0x583280: tolower per
+        character), or exactly (`case_sensitive`)"""
+        if self.case_sensitive:
+            return self._by_name.get(name)
         lower = name.lower()
         return next((k for k in self.keys if k.name.lower() == lower), None)
 
@@ -96,14 +112,19 @@ class IniSectionText:
 
 
 class IniText:
-    def __init__(self, raw: bytes, sections: List[IniSectionText]):
+    def __init__(self, raw: bytes, sections: List[IniSectionText], case_sensitive: bool = False):
         self.raw = raw
         self.sections = sections
+        self.case_sensitive = case_sensitive
+
+    def name_key(self, name: str) -> str:
+        """What lookups compare of a section name"""
+        return name if self.case_sensitive else name.lower()
 
     def section(self, name: str) -> Optional[IniSectionText]:
-        """The section a lookup finds: the first one whose name matches ignoring case"""
-        lower = name.lower()
-        return next((s for s in self.sections if s.name.lower() == lower), None)
+        """The section a lookup finds: the first one whose name matches ignoring case (exactly: `case_sensitive`)"""
+        key = self.name_key(name)
+        return next((s for s in self.sections if self.name_key(s.name) == key), None)
 
 
 def _line_end(raw: bytes, pos: int) -> int:
@@ -207,6 +228,83 @@ def _line_start(raw: bytes, pos: int) -> int:
     while pos > 0 and raw[pos - 1] not in (10, 13):
         pos -= 1
     return pos
+
+
+# Porsche.exe's reader: the blanks a line starts with, the blanks trimmed around names and values
+_PORSCHE_LINE_BLANKS = b' \t\r\n'
+_PORSCHE_TRIM = b' \t'
+
+
+def _porsche_next_line(raw: bytes, pos: int) -> Optional[int]:
+    """0x523d70: past the end of the line, then past the blanks (CR, LF, space, tab); None at the end"""
+    pos = _line_end(raw, pos)
+    while pos < len(raw) and raw[pos] in _PORSCHE_LINE_BLANKS:
+        pos += 1
+    return pos if pos < len(raw) else None
+
+
+def _porsche_trimmed(raw: bytes, start: int, end: int) -> Tuple[int, int]:
+    """0x523dc0: the span without the spaces and tabs around it"""
+    while start < end and raw[start] in _PORSCHE_TRIM:
+        start += 1
+    while end > start and raw[end - 1] in _PORSCHE_TRIM:
+        end -= 1
+    return start, end
+
+
+def parse_porsche_ini(raw: bytes) -> IniText:
+    """The sections and keys of an INI text as NFS5 Porsche.exe's reader makes them (the `.tpg` of a car,
+    `packages.ini`; open 0x5239b0, sections 0x523c40, a section's keys 0x523e50, lookups 0x523fb0 / 0x524030; values:
+    integers `atoi` 0x523ad0, floats `atof` 0x523b20, vectors `sscanf("%f,%f,%f")` 0x523b50):
+    - Each line is read from its first byte that is no CR, LF, space or tab (the file's first line from its first
+      byte). A line starting with `[` is a section when a `]` follows on the line: its name is the text between,
+      without the spaces and tabs around it; a line starting with `[` without `]` ends the section before it. At most
+      700 sections; lookups compare names exactly (case-sensitive), the first section of a name wins.
+    - The lines after a section's header, up to the next line starting with `[`, are its keys: the key is the text
+      before the first `=` without the spaces and tabs around it, the value the text after it up to a `;` or the end
+      of the line, without the spaces and tabs around it. At most 100 keys a section are read. Lookups compare names
+      exactly, the first key of a name wins. A line without `=` is skipped here (the game's reader loops forever on
+      one: never write one)"""
+    n = len(raw)
+    sections = []
+    pos = 0 if n else None
+    section = None
+    while pos is not None and pos < n:
+        line_end = _line_end(raw, pos)
+        next_pos = _porsche_next_line(raw, pos)
+        if raw[pos] == 0x5B:  # '['
+            section = None
+            close = raw.find(b']', pos, line_end)
+            if close >= 0 and len(sections) < 700:
+                name_start, name_end = _porsche_trimmed(raw, pos + 1, close)
+                section = IniSectionText(
+                    name=raw[name_start:name_end].decode('latin-1'),
+                    header_start=_line_start(raw, pos),
+                    header_end=_line_break_end(raw, line_end),
+                    name_start=name_start,
+                    name_end=name_end,
+                    case_sensitive=True,
+                )
+                sections.append(section)
+        elif section is not None:
+            eq = raw.find(b'=', pos, line_end)
+            if eq >= 0 and sum(len(k.lines) for k in section.keys) < 100:
+                key_start, key_end = _porsche_trimmed(raw, pos, eq)
+                value_end = raw.find(b';', eq + 1, line_end)
+                value_start, value_end = _porsche_trimmed(raw, eq + 1, line_end if value_end < 0 else value_end)
+                section.add(
+                    IniKeyLine(
+                        start=_line_start(raw, pos),
+                        end=value_end,
+                        eol_end=_line_break_end(raw, line_end),
+                        key=raw[key_start:key_end].decode('latin-1'),
+                        value_start=value_start,
+                    )
+                )
+        if section is not None:
+            section.end = _line_start(raw, next_pos) if next_pos is not None else n
+        pos = next_pos
+    return IniText(raw, sections, case_sensitive=True)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -486,7 +584,9 @@ class IniSectionGroup(_IniStructure, ArrayBlock):
             'block_description': self.group_description or f'Sections named `{self.name_pattern.pattern}`',
         }
 
-    def matches(self, name: str) -> bool:
+    def matches(self, name: str, case_sensitive: bool = False) -> bool:
+        if case_sensitive:
+            return bool(re.fullmatch(self.name_pattern.pattern, name))
         return bool(self.name_pattern.fullmatch(name))
 
     def new_data(self, patch=None):
@@ -544,6 +644,8 @@ class IniFile(TextFileBlock):
     `IniSectionGroup` fields. Reads and writes the whole remaining buffer as Latin-1 text"""
 
     serializer = 'IniFileSerializer'
+    # the game's INI parser: NFSHP2.exe's CINI (`parse_ini`), or Porsche.exe's (`parse_porsche_ini`)
+    ini_parser = staticmethod(parse_ini)
 
     class Fields(DeclarativeCompoundBlock.Fields):
         pass
@@ -618,27 +720,27 @@ class IniFile(TextFileBlock):
         seen_names = set()
         first_by_name = {}
         for section in text.sections:
-            first_by_name.setdefault(section.name.lower(), section)
+            first_by_name.setdefault(text.name_key(section.name), section)
         for name, block in self.sections_and_groups():
             if isinstance(block, IniSectionGroup):
                 items = []
                 for section in text.sections:
-                    lower = section.name.lower()
+                    key = text.name_key(section.name)
                     if (
                         id(section) not in taken
-                        and block.matches(section.name)
-                        and first_by_name[lower] is section
-                        and lower not in seen_names
+                        and block.matches(section.name, text.case_sensitive)
+                        and first_by_name[key] is section
+                        and key not in seen_names
                     ):
                         items.append(section)
                         taken.add(id(section))
-                        seen_names.add(lower)
+                        seen_names.add(key)
                 assigned[name] = items
         others = [s for s in text.sections if id(s) not in taken]
         return assigned, others
 
     def parse_text(self, raw: bytes) -> dict:
-        text = parse_ini(raw)
+        text = self.ini_parser(raw)
         assigned, others = self._assign_sections(text)
         res = {}
         for name, block in self.field_blocks:
@@ -776,7 +878,7 @@ class IniFile(TextFileBlock):
 
     def render(self, data: dict) -> Tuple[bytes, Dict[str, int]]:
         raw = (data.get('source_text') or '').encode('latin-1')
-        text = parse_ini(raw)
+        text = self.ini_parser(raw)
         eol = self._eol(raw)
         assigned, others = self._assign_sections(text)
         edits = _Edits(raw)

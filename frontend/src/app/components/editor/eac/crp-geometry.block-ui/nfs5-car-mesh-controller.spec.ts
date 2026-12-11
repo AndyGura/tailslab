@@ -563,7 +563,7 @@ describe('Nfs5CarMeshController', () => {
   // a 4 x 2 page of two images: a 2 x 2 image at the left (texels 1..4), a 2 x 1 image (texels 5, 6) over its top right
   // and beyond the page, drawn by slot 7 = 3
   const LAYERS: Nfs5PageLayers = {
-    file: 'textures/page_layers.bin.gz',
+    file: 'assets/page_layers.bin.gz',
     images: [
       { width: 2, height: 2, offset: 0 },
       { width: 2, height: 1, offset: 16 },

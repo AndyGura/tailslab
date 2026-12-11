@@ -1751,7 +1751,7 @@ export class Nfs5CarMeshController implements CarMeshController {
 
   /**
    * The glare textures by name (`NFS5_GLARE_TYPES`: `GameData/Render/common.fsh` `CARG`, `SPIK`, `GLNT`, `FEGL`; TailsLab's
-   * export `textures/glare/<name>.png`, `nfs5GlareTextures` of the `_extra.json`), not owned. A glow without its texture
+   * export `assets/glare/<name>.png`, `nfs5GlareTextures` of the `_extra.json`), not owned. A glow without its texture
    * is a round falloff, a source without its texture is not drawn
    */
   get glareTextures(): { [name: string]: Texture | null } {

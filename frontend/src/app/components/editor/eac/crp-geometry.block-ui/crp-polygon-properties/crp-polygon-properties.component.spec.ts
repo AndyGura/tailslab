@@ -87,9 +87,9 @@ describe('CrpPolygonPropertiesComponent', () => {
   it('edits the texture coordinates of one triangle in texels, V from the top', () => {
     select(handle(0, 1));
     (component as any).textureImage = (url: string) => ({ url, width: 64, height: 128 });
-    fixture.componentRef.setInput('texturesPath', '/textures');
+    fixture.componentRef.setInput('texturesPath', '/assets');
     fixture.detectChanges();
-    expect(component.texture?.url).toBe('/textures/page_0.png');
+    expect(component.texture?.url).toBe('/assets/page_0.png');
     expect(component.uvs.map(uv => [uv.u, uv.v, uv.shared])).toEqual([
       [32, 32, true],
       [64, 0, false],

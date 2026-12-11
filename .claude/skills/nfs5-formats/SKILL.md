@@ -77,16 +77,17 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   `_GAME_NORMAL`) and the byte attribute `_NFS5_MATERIAL` (the `tm` index; the corners of two materials are vertices
   of their own, told apart in the GLB by its triangles; OBJ `nfs5Materials` per face corner); `nfs5Car.materials`
   (format 2) holds each material's render method (`desc`, the `htMR` part: `nfs5_render_method`) and its reflection
-  layers (`nfs5_car_material`: the specular texture and sky map layers' parameter and pass caps masks). The export
-  copies `carcmn.fsh`'s specular textures next to it (`textures/specular/`, `_extra.json` `nfs5SpecularTextures`) for
-  the preview's game reflections, and the glare textures of `GameData/Render/common.fsh` (linked file
-  `NFS5_GLARE_TEXTURES_FILE`, cars and front-end models: `CARG`, `SPIK`, `GLNT`, `FEGL` as `textures/glare/<name>.png`,
-  `nfs5GlareTextures`). The texture pages are the race's (`nfs5_race_slots`: style 1, driver 0, roof up, day, no race
+  layers (`nfs5_car_material`: the specular texture and sky map layers' parameter and pass caps masks). The textures
+  are in `assets/` (`NFS5_MODEL_TEXTURES_FOLDER`; a track's export keeps `textures/`): the pages the MTL names
+  (`page_<n>[_alpha].png`), the images of the CRP's FSH parts (`assets/<FSH part idx>/`, the SHPI export), the copies
+  of `carcmn.fsh`'s specular textures (`assets/specular/`, `_extra.json` `nfs5SpecularTextures`) for the preview's game
+  reflections and of the glare textures of `GameData/Render/common.fsh` (linked file `NFS5_GLARE_TEXTURES_FILE`, cars
+  and front-end models: `CARG`, `SPIK`, `GLNT`, `FEGL` as `assets/glare/<name>.png`, `nfs5GlareTextures`). The texture pages are the race's (`nfs5_race_slots`: style 1, driver 0, roof up, day, no race
   number; each image by its `nfs5_image_rule` (`[file<N>.<alias>]`: slots, `frontend`, `night`, `testdrive`;
   R3DCar_IsImageUsed 0x439c60, `nfs5_image_rule_passes`), file order with a later image replacing the texels under
   it, `mirror` copies, the `global=` files of CarModel/); their alpha stays the paint band code (`nfs5_paint_band`),
   `alpha_mode opaque` but on wheels and windows. `nfs5Car.pageLayers` (format 3, with the `.tpg`:
-  `_write_page_layers`) lists every image of each page with its rule; `textures/page_layers.bin.gz` holds their
+  `_write_page_layers`) lists every image of each page with its rule; `assets/page_layers.bin.gz` holds their
   texels (RGBA, gzip: about 450 KB a car, most of it the driver's suit and head pages).
   `Nfs5CarMeshController` (nfs-three-lib) draws a car by the race's rules, or the front end's (`frontEnd`, 0x65b928:
   R3DCar_SetupGeometry 0x43ae50 keeps the style's slot 37, the animated convertible top `Cabrio*` of animation 1, sets
@@ -123,7 +124,7 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   paint colours (-1), stripe package 0. Their materials have no reflection layers (`CarInt`, `CarExt`, `CarIntShd`), no
   frames, no damage, levels 1 and 2. The export is the cars' (`nfs5Car`); of the linked files only the `.tpg` and the
   glare textures apply to them (the stripe packages, the global files and `carcmn.fsh` are cars' only), no
-  `textures/specular/`. The GUI draws them with `Nfs5CarMeshController` (`setAllLightsOn`, `frontEnd`) at the most detailed level only, as the
+  `assets/specular/`. The GUI draws them with `Nfs5CarMeshController` (`setAllLightsOn`, `frontEnd`) at the most detailed level only, as the
   front end does (0x439f90 keeps `lod` 0 while 0x65b928 is set; the car detail changes nothing of them), and offers the
   glares only.
 - "Edit texture" (`CrpMeshSpatialEditable.mesh_polygon_textures`): a track's triangle material names an image of the
@@ -134,10 +135,13 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   models): `CrpGeometry` is a `CrpMeshSpatialEditable` (`resources/eac/geometries/nfs5.py`): the vertices of every
   `vt` part without damage (each level and animation frame) through the article's `rt` of the level
   (`crp_transform_point`, every `rt` of the game is affine), axes x, z, y as the export; the triangles of the `pr`
-  parts as the export's faces (`_CrpMeshLayout`, built once per loaded file); handle parts `<article>/<level>/<frame>`
+  parts as the export's faces (`_CrpMeshLayout`, built once per loaded file and structure of its parts: an import adds
+  and removes parts, checked again when `ChangeExecutor.revision` moved); handle parts `<article>/<level>/<frame>`
   (`meshPartFunc` of the component, the damaged copies hold none); the `mn` normals of the levels' first frame through
   `rt` (`crp_transform_normals`; the other frames have none of their own, the export gives them the first frame's); a
-  move or normal is stored back through the inverse (`crp_inverse_transform_point` / `_normal`). Polygon handles carry
+  move or normal is stored back through the inverse (`crp_inverse_transform_point` / `_normal`); a move of a first
+  frame's vertex also sets the `n$` planes of the triangles on it (not of a level whose planes are all zeros) and the
+  level's sphere when the vertex leaves it (`_level_values`). Polygon handles carry
   their corners' `uv` items (`mesh_polygon_uvs`, shared by other triangles' corners or not).
   `CrpPolygonPropertiesComponent` (`crp-polygon-properties/`): the article and level, the material of the triangle
   parts of the selection (a `pr` part has one: every triangle of it takes a new one; options named by
@@ -152,14 +156,40 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   triangle corners, by the `fd` rows of the `pr` parts, `idx` = the rows' `level_index`) are parsed. The track export
   gives the corners these colours (RGBA / 255; corners of other colours are vertices of their own), its whole-track
   mesh names are the cars' `<article>_a<article index>_LOD<lod>_ai0[_<texture>]` (article names repeat: `OBJECT01`).
-- CRP car parts: `zd` (`CrpDamageZonesPart`: the damage zone of each vertex of the `vt` part of the same index) and
-  the base part's car bytes (`CrpBasePartData` `tag` = slot, value, order, id; `car_*` fields, `light`).
+- CRP car parts: `zd` (`CrpDamageZonesPart`: the damage zone of each vertex of the `vt` part of the same index), the
+  base part's car bytes (`CrpBasePartData` `tag` = slot, value, order, id; `car_*` fields, `light`), `n$`
+  (`CullingPart`: a plane per triangle of the level's `pr` parts, `crp_triangle_plane`: the unit normal of
+  (c - a) x (b - a) and normal . a, (0, 1, 0) and a.y without area; all zeros on the animated articles: every record
+  of the 63 car and front-end CRPs is one or the other within 1e-5) and the `pr` parts' `unk_floats` (a sphere
+  holding the level's `vt` vertices, `crp_bounding_sphere`).
+- Import (`CrpGeometrySerializer.deserialize`, `serializers/misc/nfs5_car_import.py`, cars and front-end models; a
+  track's refused): the GUI's Export (the OBJ added to the preset's formats) then Import of the folder. The export as
+  it is now is made again and every file of the folder compared with it: an unchanged folder changes nothing (the
+  CRP byte for byte), values within a 3D editor's rounding (1e-5, normals 1e-4) count as unchanged. OBJ objects by
+  name (`mesh_key`); a level whose objects keep their faces changes in place (vertices of every frame, normals, UVs,
+  dents of the `_damaged` objects as offsets, zones of `nfs5DamageZones`; planes and sphere follow), another is made
+  again (`_LevelBuilder`: vertices by position and normal, `pr` parts by material within 256 vertices / UVs each, the
+  material by `nfs5Materials` or the object's most used, frames / dents / zones from matching objects else the
+  nearest old vertex). `nfs5Car`: article base values, name, `transforms` (the pivot; meshes stay), glares (effect
+  parts), materials (`method`, `page`, reflection `param`); `header`, `damageZones`, `styles`, `pages` into the `.tpg`
+  and `packages` into `packages.ini` (`import_tpg`, `import_packages`); `assets/` images into the FSH parts, page
+  texels into the image the race draws there (`CrpGeometrySerializer.page_sources`, a global file's too),
+  `specular/` into carcmn.fsh, `glare/` into common.fsh (`TextureImport`, the SHPI import). Other files changed are
+  `deserialize_related`: the GUI opens each in a tab, one undoable change. Tests: `test/serializers/
+  test_nfs5_car_import.py` (`test/samples/356b.crp` with `test/samples/nfs5/356b.tpg`, `packages.ini`).
+- `.tpg` and `packages.ini` (`resources/eac/nfs5_ini.py`, `Nfs5TexturePages`, `Nfs5StripePackages`: typed `IniFile`s
+  read with Porsche.exe's reader, `parse_porsche_ini` of `resources/eac/ini.py`: case-sensitive names, the first key
+  of a name wins, `;` ends a value, 100 keys a section; all 48 game `.tpg` and `packages.ini` write back byte-exact).
+  Not read by Porsche.exe: `[damagezones]`, `numstyles`, the header's `file<N>`. The export still reads them with
+  `ConfigParser` (`nfs5_car_tpg_info`).
 - CRP layout (`CrpGeometry`): 16-byte chunks (header, articles, common parts, parts; parts picked by identifier,
   `MagicDispatchBlock`), then the part data at each part's `offset` / `len`: 16-byte aligned, in no fixed order, some at
   4 KB boundaries, zeros between, the file padded to 4 KB. `write` lays the data out again in the order of the offsets
   read (data read at a 4 KB boundary starts at one again; a part writes `len` bytes, the materials and effects read
-  past a shorter one): all 63 game CRPs and `test/samples/356b.crp` write back byte-exact. The array parts share their
-  fields through `crp_array_part_fields`.
+  past a shorter one): all 63 game CRPs and `test/samples/356b.crp` write back byte-exact. The parts written are the
+  articles' (`with_article_parts`: one article after another, `num_parts` / `local_offset` counted, as every game file
+  has them), so an edit adds or removes an article's parts; an article's parts are sorted by chunk id (the game's
+  binary search; `part_id` of the import). The array parts share their fields through `crp_array_part_fields`.
 - CRP `pr` parts (`TrianglePartData`): the info row blocks are picked by `row_type` (`vt`, `nm`, `uv`, `fd`, `n$`),
   not by position; one index table per index row (`index_table`, `uv_index_table`), and a row's `index_stream` picks
   the table its indices come from, 0xffff = consecutive (`crp_stream_indices` in `resources/eac/geometries/nfs5.py`,

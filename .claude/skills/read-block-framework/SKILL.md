@@ -261,7 +261,12 @@ and `BlockActionsComponent` to the app. Consequences:
 - An import changing other resources too sets `deserialize_related` ({resource id: new data}) on the serializer:
   `SerializationAPI.deserialize_resource` applies them in the same undoable change. The changes are diffs of the old
   and new data (`ResourceAPI._diff_to_changes`): a changed bytes field is one 'binary_delta' of the range between
-  their common start and end (a texture in a pack's megabytes of data), not the whole field.
+  their common start and end (a texture in a pack's megabytes of data), not the whole field; a dict whose keys
+  changed (a record of another type at an index) is one 'set' of the whole dict (changes of single keys cannot
+  remove a key on undo). The data an import returns replaces the loaded data's values (`resource.clear()`, then
+  `update`): never return the loaded dict itself. `ChangeExecutor.revision` counts the changes applied or reverted
+  (undo, redo, the GUI's edits): a block caching what it derives from its data's structure checks it (an NFS5 CRP's
+  mesh layout).
 - `DelegateBlockSerializer`: dispatches to the serializer of whichever block a `DelegateBlock`
   actually resolved to at read time — the pattern to follow if you add another
   dispatch/composition-style block.

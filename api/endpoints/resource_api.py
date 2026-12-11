@@ -317,7 +317,11 @@ class ResourceAPI:
         def walk(cur_id: str, o: Any, n: Any):
             if o == n:
                 return
-            if isinstance(o, dict) and isinstance(n, dict):
+            if isinstance(o, dict) and isinstance(n, dict) and o.keys() != n.keys():
+                # another record (an archive entry or a part of another type): changes of single keys cannot remove a
+                # key, the record is set whole
+                changes.append({'id': cur_id, 'timestamp': timestamp, 'op': 'set', 'oldValue': o, 'newValue': n})
+            elif isinstance(o, dict) and isinstance(n, dict):
                 for key in n:
                     walk(join_id(cur_id, str(key)), o.get(key), n[key])
             elif (

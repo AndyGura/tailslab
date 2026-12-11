@@ -23,6 +23,7 @@ from resources.eac import field_descriptions as eac_field_descriptions
 from resources.eac import fedata as eac_fedata
 from resources.eac import nfs5_career as eac_nfs5_career
 from resources.eac import nfs5_ai as eac_nfs5_ai
+from resources.eac import nfs5_ini as eac_nfs5_ini
 from resources.blackbox.bitmaps import nfsu as blackbox_bitmaps_nfsu
 from resources.blackbox.maps import nfsu as blackbox_maps_nfsu
 from resources.blackbox.maps import nfsu2 as blackbox_maps_nfsu2
@@ -813,6 +814,10 @@ EXPORT_RESOURCES = {
 
 **\\*.crp** geometry file. {render_type(eac.geometries.CrpGeometry())}, [compressed](eac_compressions.md)
 
+**GameData/CarModel/\\<car\\>.tpg** (a front-end model's **FEData/Models/\\<model\\>.tpg** too) the texture pages and body styles of a car. {render_type(eac_nfs5_ini.Nfs5TexturePages())}
+
+**GameData/CarModel/packages.ini** the stripe packages of every car. {render_type(eac_nfs5_ini.Nfs5StripePackages())}
+
 **GameData/Track/\\<track\\>.jnc** junction weights of the road spline. {render_type(eac.maps.Nfs5Junctions())}
 
 **GameData/Track/\\<track\\>.edg** wall edges of the track collision. {render_type(eac.maps.Nfs5WallEdges())}
@@ -926,6 +931,12 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
                 eac_nfs5_ai.Nfs5AiControl(),
                 eac_nfs5_ai.Nfs5AiRacingLine(),
                 eac_nfs5_ai.Nfs5AiLinePoint(),
+            ],
+            'Car model files': [
+                eac_nfs5_ini.Nfs5TexturePages(),
+                eac_nfs5_ini.Nfs5StripePackages(),
+                *eac_nfs5_ini.NFS5_INI_SECTIONS,
+                eac_ini.IniOtherSection(),
             ],
             'Geometries': [
                 eac.geometries.nfs5.CrpGeometry(),

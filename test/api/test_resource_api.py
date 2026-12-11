@@ -243,3 +243,17 @@ class TestDiffToChanges(unittest.TestCase):
             ],
         )
         self.assertEqual(api._diff_to_changes('pack', old, dict(old)), [])
+
+    def test_record_of_other_keys_should_be_set_whole(self):
+        # a part of another type at an index: a change of single keys could not remove `num_vertices` on undo
+        api = ResourceAPI(api=None)
+        old = {'parts': [{'id': 'tv', 'num_vertices': 2, 'data': [1, 2]}, {'id': 'rt', 'data': [0]}]}
+        new = {'parts': [{'id': 'rp', 'num_data': 3, 'data': [1, 2, 3]}, {'id': 'rt', 'data': [1]}]}
+        changes = api._diff_to_changes('crp', old, new)
+        self.assertEqual(
+            [(c['id'], c['op'], c['oldValue'], c['newValue']) for c in changes],
+            [
+                ('crp__parts/0', 'set', old['parts'][0], new['parts'][0]),
+                ('crp__parts/1/data', 'set', [0], [1]),
+            ],
+        )

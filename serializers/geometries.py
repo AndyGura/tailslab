@@ -34,6 +34,7 @@ from serializers.common.three_d import SubMesh, Mesh, export_scenes, Scene, terr
 from serializers.misc.nfs5_car_model import (
     NFS5_CAR_GLOBAL_FILES,
     NFS5_GLARE_TEXTURES,
+    NFS5_MODEL_TEXTURES_FOLDER,
     NFS5_PAGE_LAYERS_FILE,
     NFS5_SPECULAR_TEXTURES,
     nfs5_car_article_info,
@@ -1543,7 +1544,10 @@ def nfs5_track_sound_banks(names: List[str]) -> Dict[int, int]:
 
 
 class CrpGeometrySerializer(BaseFileSerializer):
-    ui = MODEL_UI
+    # a car's or front-end model's export imports back (`deserialize`): the GUI's export has the OBJ
+    ui = UiSerialization(
+        '3D files directory', is_directory=True, reversible=True, settings_patch={'geometry__save_obj': True}
+    )
     linked_files = [
         NFS5_CAR_TEXTURE_PAGES,
         NFS5_CAR_STRIPE_PACKAGES,
@@ -1563,6 +1567,16 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
     def __init__(self):
         super().__init__(is_dir=True)
+
+    def deserialize(self, file_paths: List[str], id=None, block=None, **kwargs) -> dict:
+        """The folder of a car's or front-end model's export, edited, into the CRP loaded under `id`
+        (serializers/misc/nfs5_car_import.py): only what differs from the export as made now changes. The other files
+        it changes (the game's FSH files, the .tpg, packages.ini) are left in `deserialize_related` ({id: data}), the
+        summary in `deserialize_report`"""
+        from serializers.misc.nfs5_car_import import import_nfs5_model
+
+        data, self.deserialize_related, self.deserialize_report = import_nfs5_model(self, file_paths, id, block)
+        return data
 
     @staticmethod
     def _read_ini(file_path: Optional[str]) -> Optional[ConfigParser]:
@@ -1593,14 +1607,17 @@ class CrpGeometrySerializer(BaseFileSerializer):
         mirror offset; `global=k` files from the game's CarModel folder); without it the layout all NFS5 cars share,
         every image. The paint is not applied: the band codes stay in the alpha.
         `pageLayers` (`_write_page_layers`): every image of each page with its rule, for a viewer drawing another
-        style, driver or parts, the showroom's or a night track's images"""
+        style, driver or parts, the showroom's or a night track's images.
+        `self.page_sources` (the import's: a texel of a page goes to the image drawn there): page index -> (file, item
+        index in the file's SHPI, x, y, width, height) of each image drawn on it, the first one wins; the file is
+        ('fsh', FSH part idx) or ('global', k)"""
         from library.loader import path_to_name
         from serializers import ShpiArchiveSerializer, ImageSerializer
 
         misc_choice = block.field_blocks_map['common_parts'].child
         fsh_choice_index = misc_choice.get_choice_index_by_class_name('FSHPart')
         shpi_block = ShpiBlock()
-        # FSH part index -> (alias, image, x, y) of every image, in file order
+        # FSH part index -> (alias, image, x, y, (file, item index)) of every image, in file order
         fsh_images = {}
         for i, x in enumerate(data['common_parts']):
             if x['choice_index'] != fsh_choice_index:
@@ -1609,11 +1626,11 @@ class CrpGeometrySerializer(BaseFileSerializer):
             assert fsh_part['num_data'] == 1
             fsh_data = fsh_part['data'][0]
             fsh_data_id = join_id(id, 'common_parts', str(i), 'data', 'data', '0')
-            textures_path = path_join(path, f'textures/{fsh_part["idx"]}/')
+            textures_path = path_join(path, f'{NFS5_MODEL_TEXTURES_FOLDER}/{fsh_part["idx"]}/')
             exported_files = set(ShpiArchiveSerializer().serialize(fsh_data, textures_path, fsh_data_id, shpi_block))
             aliases = [child['alias'] for child in fsh_data['children']]
             images = []
-            for _, child, item_block, _ in shpi_block.items(fsh_data, EacImage):
+            for item_index, child, item_block, _ in shpi_block.items(fsh_data, EacImage):
                 # reuse the image, exported by archive serializer, if its file name is unambiguous
                 png_path = escape_chars(path_join(textures_path, child['alias'].replace('/', '_'))) + '.png'
                 try:
@@ -1630,13 +1647,20 @@ class CrpGeometrySerializer(BaseFileSerializer):
                     # the page is composed without images which cannot be converted
                     traceback.print_exc()
                     continue
-                images.append((child['alias'], image, *crp_image_atlas_position(child['item']['data'])))
+                images.append(
+                    (
+                        child['alias'],
+                        image,
+                        *crp_image_atlas_position(child['item']['data']),
+                        (('fsh', fsh_part['idx']), item_index),
+                    )
+                )
             fsh_images[fsh_part['idx']] = images
 
         global_images = {}
 
         def file_images(file_index: int, details: dict) -> list:
-            """(alias, image, x, y) of a file (0-based): its CRP FSH part or the global file of `global`"""
+            """(alias, image, x, y, source) of a file (0-based): its CRP FSH part or the global file of `global`"""
             if not details['global']:
                 return fsh_images.get(file_index, [])
             k = details['global']
@@ -1646,7 +1670,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock) if fsh_path else None
                 if shpi is not None:
                     fsh_id, global_block, global_data = shpi
-                    for _, child, item_block, _ in global_block.items(global_data, EacImage):
+                    for item_index, child, item_block, _ in global_block.items(global_data, EacImage):
                         try:
                             image = ImageSerializer().to_image(
                                 child['item']['data'],
@@ -1657,24 +1681,30 @@ class CrpGeometrySerializer(BaseFileSerializer):
                             traceback.print_exc()
                             continue
                         global_images[k].append(
-                            (child['alias'], image, *crp_image_atlas_position(child['item']['data']))
+                            (
+                                child['alias'],
+                                image,
+                                *crp_image_atlas_position(child['item']['data']),
+                                (('global', k), item_index),
+                            )
                         )
             return global_images[k]
 
         def page_layers(tpg) -> Dict[int, list]:
-            """The images of each page in drawing order: (alias, image, x, y, rule)"""
+            """The images of each page in drawing order: (alias, image, x, y, rule, source)"""
             layers = {}
             for page, (file_index, details) in nfs5_page_files(tpg).items():
                 drawn = []
-                for alias, image, x, y in file_images(file_index, details):
+                for alias, image, x, y, source in file_images(file_index, details):
                     rule = nfs5_image_rule(tpg, file_index + 1, alias)
-                    drawn.append((alias, image, x, y, rule))
+                    drawn.append((alias, image, x, y, rule, source))
                     if details['mirror']:
                         offset = details['mirrorOffset']
-                        drawn.append((alias, image, x + offset[0], y + offset[1], rule))
+                        drawn.append((alias, image, x + offset[0], y + offset[1], rule, source))
                 layers[page] = drawn
             return layers
 
+        self.page_sources = {}
         if tpg is not None:
             try:
                 layers = page_layers(tpg)
@@ -1683,19 +1713,27 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 for page, drawn in layers.items():
                     section = f'tpage{page + 1}.details'
                     # the last image drawn wins: compose_texture_page keeps the first of overlapping ones
+                    shown = [x for x in drawn if nfs5_image_rule_passes(x[4], slots)][::-1]
                     pages[page] = (
-                        [(image, x, y) for _, image, x, y, rule in drawn if nfs5_image_rule_passes(rule, slots)][::-1],
+                        [(image, x, y) for _, image, x, y, _, _ in shown],
                         tpg.getint(section, 'width', fallback=0) or None,
                         tpg.getint(section, 'height', fallback=0) or None,
                     )
+                    self.page_sources[page] = [
+                        (*source, x, y, image.width, image.height) for _, image, x, y, _, source in shown
+                    ]
                 if pages:
                     return pages, self._write_page_layers(path, layers)
             except ValueError, ConfigParserError:
                 # malformed .tpg: use the default layout
                 traceback.print_exc()
+                self.page_sources = {}
         pages = {}
         for page_idx, fsh_idx in crp_car_texture_page_sources(list(fsh_images.keys())).items():
-            pages[page_idx] = ([(image, x, y) for _, image, x, y in fsh_images[fsh_idx]], None, None)
+            pages[page_idx] = ([(image, x, y) for _, image, x, y, _ in fsh_images[fsh_idx]], None, None)
+            self.page_sources[page_idx] = [
+                (*source, x, y, image.width, image.height) for _, image, x, y, source in fsh_images[fsh_idx]
+            ]
         return pages, None
 
     @staticmethod
@@ -1713,7 +1751,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         texels = bytearray()
         for page, drawn in sorted(layers.items()):
             entries = []
-            for alias, image, x, y, rule in drawn:
+            for alias, image, x, y, rule, *_ in drawn:
                 if id(image) not in index_of:
                     index_of[id(image)] = len(images)
                     images.append({'width': image.width, 'height': image.height, 'offset': len(texels)})
@@ -1797,7 +1835,9 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path)
-        os.makedirs(path_join(path, 'textures'), exist_ok=True)
+        # a track's textures in `textures/`, a car's or front-end model's in `assets/`
+        textures_folder = 'textures' if data['resource_id'] == 'karT' else NFS5_MODEL_TEXTURES_FOLDER
+        os.makedirs(path_join(path, textures_folder), exist_ok=True)
 
         materials = self._materials(data, block)
         if data['resource_id'] == 'karT' and self.settings.maps__save_as_chunked:
@@ -1831,7 +1871,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 if (page_idx, keep_alpha) not in textures:
                     images, width, height = pages[page_idx]
                     page = compose_texture_page(images, width, height)
-                    page.save(path_join(path, f'textures/{name}.png'))
+                    page.save(path_join(path, f'{textures_folder}/{name}.png'))
                     textures[(page_idx, keep_alpha)] = name
                     alpha_modes[name] = texture_alpha_mode(page) if keep_alpha else 'opaque'
                 if 'Window' in desc:
@@ -1850,14 +1890,14 @@ class CrpGeometrySerializer(BaseFileSerializer):
         scene.name = 'body'
         scene.obj_name = 'geometry'
         scene.sub_meshes = []
-        scene.mtl_texture_path_func = lambda name: f'textures/{name}.png'
+        scene.mtl_texture_path_func = lambda name: f'{textures_folder}/{name}.png'
         is_track = data['resource_id'] == 'karT'
         meshes = list(
             self._build_article_meshes(
                 data, block, used_material_texture, article_index_in_names=True, car=not is_track
             )
         )
-        for _, _, part_info, sub_mesh, _ in meshes:
+        for _, _, part_info, sub_mesh, _, _ in meshes:
             # a track's lower levels of detail only with maps__save_all_lods (mesh names have "_LOD<level>_")
             if is_track and part_info['lod'] != 0 and not self.settings.maps__save_all_lods:
                 continue
@@ -1874,7 +1914,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
             self._export_glare_textures(scene, path, id)
         for sub_mesh in scene.sub_meshes:
             sub_mesh.change_axes(new_y='z', new_z='y')
-        # the GUI's polygon properties: the `tm` material index -> the texture of `textures/` its triangles get, null
+        # the GUI's polygon properties: the `tm` material index -> the texture of the textures folder its triangles get, null
         # for none
         scene.extras['nfs5MaterialTextures'] = {str(k): v for k, v in sorted(material_textures.items())}
 
@@ -1915,7 +1955,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
             info = nfs5_car_model_info(articles, None, None, materials)
         scene.meta_extras['nfs5Car'] = scene.extras['nfs5Car'] = info
         obj_materials = {}
-        for _, _, _, sub_mesh, _ in meshes:
+        for _, _, _, sub_mesh, _, _ in meshes:
             corner_materials = sub_mesh.vertex_byte_attributes.get('_NFS5_MATERIAL')
             if corner_materials and len(corner_materials) == len(sub_mesh.vertices):
                 obj_materials[sub_mesh.name] = [
@@ -1926,7 +1966,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
         # sub-meshes by article, level, texture: frame -> undamaged, damaged
         groups = defaultdict(dict)
-        for i, _, part_info, sub_mesh, sources in meshes:
+        for i, _, part_info, sub_mesh, sources, _ in meshes:
             key = (i, part_info['lod'], sub_mesh.texture_id)
             groups[key][(part_info['animation_index'], part_info['damage'])] = (sub_mesh, sources)
         obj_zones = {}
@@ -1987,7 +2027,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
     def _export_car_specular_textures(self, scene: Scene, path: str, id: Optional[str]):
         """The specular textures of the game's `carcmn.fsh` next to the car (`NFS5_CAR_SPECULAR_TEXTURES`; Porsche.exe
-        0x441a10: `NFS5_SPECULAR_TEXTURES`) as `textures/specular/<alias>.png`, listed in the OBJ's `_extra.json` as
+        0x441a10: `NFS5_SPECULAR_TEXTURES`) as `assets/specular/<alias>.png`, listed in the OBJ's `_extra.json` as
         `nfs5SpecularTextures` ({"race": [3 paths], "frontEnd": [3 paths]}, relative to the export folder, null for a
         missing image): for viewers of the car alone (TailsLab's preview); a game loads the shared file once"""
         from library.loader import path_to_name
@@ -2010,8 +2050,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
             except Exception:
                 traceback.print_exc()
                 continue
-            relative = f'textures/specular/{alias.strip() or "_"}.png'
-            os.makedirs(path_join(path, 'textures/specular'), exist_ok=True)
+            relative = f'{NFS5_MODEL_TEXTURES_FOLDER}/specular/{alias.strip() or "_"}.png'
+            os.makedirs(path_join(path, NFS5_MODEL_TEXTURES_FOLDER, 'specular'), exist_ok=True)
             image.save(path_join(path, relative))
             written[alias] = relative
         if written:
@@ -2072,7 +2112,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
     def _export_glare_textures(self, scene: Scene, path: str, id: Optional[str]):
         """The glare textures of the game's `GameData/Render/common.fsh` (`NFS5_GLARE_TEXTURES_FILE`,
-        `NFS5_GLARE_TEXTURES`) as `textures/glare/<name>.png`, listed in the OBJ's `_extra.json` as
+        `NFS5_GLARE_TEXTURES`) as `assets/glare/<name>.png`, listed in the OBJ's `_extra.json` as
         `nfs5GlareTextures` (name -> path relative to the export folder): for viewers of the model alone (TailsLab's
         preview); a game loads the shared file once"""
         from library.loader import path_to_name
@@ -2096,8 +2136,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
             except Exception:
                 traceback.print_exc()
                 continue
-            relative = f'textures/glare/{alias}.png'
-            os.makedirs(path_join(path, 'textures/glare'), exist_ok=True)
+            relative = f'{NFS5_MODEL_TEXTURES_FOLDER}/glare/{alias}.png'
+            os.makedirs(path_join(path, NFS5_MODEL_TEXTURES_FOLDER, 'glare'), exist_ok=True)
             image.save(path_join(path, relative))
             written[alias] = relative
         if written:
@@ -2112,9 +2152,10 @@ class CrpGeometrySerializer(BaseFileSerializer):
         car: bool = False,
         articles: Optional[set] = None,
     ):
-        """Yields (article index, article name, vertex part info, sub-mesh, vertex sources) of every vertex part and
-        texture of each article: the sub-mesh is in CRP coordinates (Y up), with the article transformation applied;
-        the sources are the `vt` part's vertex index of each of its vertices. Mesh names
+        """Yields (article index, article name, vertex part info, sub-mesh, vertex sources, UV sources) of every vertex
+        part and texture of each article: the sub-mesh is in CRP coordinates (Y up), with the article transformation
+        applied; the sources are the `vt` part's vertex index of each of its vertices, the UV sources the index in the
+        level's `vu` part of its texture coordinates (None: none, [0, 0]). Mesh names
         "<article>[_a<article index>]_LOD<lod>_ai<animation frame>[_<texture>][_damaged]" (`article_index_in_names`:
         with the index, article names repeat: two "DoorOut", "WheelFront"... in a car, "OBJECT01"... in a track).
         `car`: the sub-meshes get the game's vertex normals (the `mn` part of the level's first frame, one per `vt`
@@ -2246,8 +2287,9 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 mesh = Mesh()
                 mesh.name = mesh_name
                 corner_map = {}
-                # the `vt` vertex, (cars) the material and (tracks) the colour of each mesh vertex
+                # the `vt` vertex, `vu` UV, (cars) the material and (tracks) the colour of each mesh vertex
                 corner_vertices = []
+                corner_uvs = []
                 corner_materials = []
                 corner_colors = []
                 for trix in (x for x in tri if x['part_info']['lod'] == lod_level):
@@ -2264,6 +2306,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
                             if key not in corner_map:
                                 corner_map[key] = len(mesh.vertices)
                                 corner_vertices.append(vi)
+                                corner_uvs.append(uvi if uvi is not None and uvi < len(uvs) else None)
                                 corner_materials.append(material_index)
                                 corner_colors.append(color)
                                 mesh.vertices.append(list(vertices[vi]))
@@ -2300,7 +2343,14 @@ class CrpGeometrySerializer(BaseFileSerializer):
                                 [transform_matrix[3], transform_matrix[7], transform_matrix[11], transform_matrix[15]],
                             ]
                         )
-                    yield i, name, vx['part_info'], sub_mesh, [corner_vertices[v] for v in vertex_indices]
+                    yield (
+                        i,
+                        name,
+                        vx['part_info'],
+                        sub_mesh,
+                        [corner_vertices[v] for v in vertex_indices],
+                        [corner_uvs[v] for v in vertex_indices],
+                    )
 
     # the values of an `AUDIO_ELEMENT` (`Nfs5AudioElement`) its dummy carries
     _SOUND_DUMMY_KEYS = (
@@ -2340,7 +2390,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         )
         all_lods = self.settings.maps__save_all_lods
         template_meshes = defaultdict(list)
-        for article_index, _, part_info, sub_mesh, _ in self._build_article_meshes(
+        for article_index, _, part_info, sub_mesh, _, _ in self._build_article_meshes(
             data, block, material_texture, articles=set(layout.templates)
         ):
             if part_info['animation_index'] == 0 and part_info['damage'] == 0 and (part_info['lod'] == 0 or all_lods):
@@ -2495,7 +2545,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         meshes = {k: [] for k in indices}
         names = {k: {} for k in indices}
         articles = {i for i, k in enumerate(layout.article_chunks) if k in wanted}
-        for article_index, name, part_info, sub_mesh, _ in self._build_article_meshes(
+        for article_index, name, part_info, sub_mesh, _, _ in self._build_article_meshes(
             data, block, material_texture, articles=articles
         ):
             if part_info['animation_index'] != 0 or part_info['damage'] != 0:
@@ -2793,7 +2843,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
         worlds = self._track_collision_worlds(file_id) if layout.templates else {}
         template_meshes = defaultdict(list)
-        for article_index, _, part_info, sub_mesh, _ in self._build_article_meshes(
+        for article_index, _, part_info, sub_mesh, _, _ in self._build_article_meshes(
             data, block, material_texture, articles=set(layout.templates)
         ):
             if part_info['animation_index'] == 0 and part_info['damage'] == 0 and part_info['lod'] == 0:

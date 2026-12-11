@@ -46,9 +46,14 @@ NFS5_SPECULAR_TEXTURES = {'race': ['SPC1', 'SPC2', 'SPC3'], 'frontEnd': ['FEDU',
 # up by name by 0x44d320 in the sprite 0x43cdd0)
 NFS5_GLARE_TEXTURES = ['CARG', 'SPIK', 'GLNT', 'FEGL']
 
+# the folder of a car's or front-end model's export holding its textures (`CrpGeometrySerializer`): the texture pages
+# the MTL names, the images of the CRP's FSH parts (`<FSH part idx>/`, imported back), the copies of the game's
+# specular and glare textures
+NFS5_MODEL_TEXTURES_FOLDER = 'assets'
+
 # `nfs5Car.pageLayers.file`: the images of the texture pages, RGBA, rows from the top (`pageLayers.images` offsets),
 # gzip-compressed
-NFS5_PAGE_LAYERS_FILE = 'textures/page_layers.bin.gz'
+NFS5_PAGE_LAYERS_FILE = f'{NFS5_MODEL_TEXTURES_FOLDER}/page_layers.bin.gz'
 
 
 def nfs5_paint_band(alpha: int) -> Optional[int]:

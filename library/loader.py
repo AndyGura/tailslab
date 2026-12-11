@@ -371,6 +371,16 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
             from resources.eac.maps.nfs5_sky import Nfs5SkyBin
 
             return Nfs5SkyBin
+        elif _file_or_archive_item_name(file_path).lower().endswith('.tpg'):
+            # NFS5 car texture pages and body styles GameData/CarModel/<car>.tpg, FEData/Models/<model>.tpg
+            from resources.eac.nfs5_ini import Nfs5TexturePages
+
+            return Nfs5TexturePages
+        elif _file_or_archive_item_name(file_path).lower() == 'packages.ini':
+            # NFS5 stripe packages GameData/CarModel/packages.ini
+            from resources.eac.nfs5_ini import Nfs5StripePackages
+
+            return Nfs5StripePackages
         elif (
             length == 328
             and file_path.lower().endswith('.sim')

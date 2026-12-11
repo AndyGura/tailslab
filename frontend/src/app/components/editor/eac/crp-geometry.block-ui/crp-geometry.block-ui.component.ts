@@ -106,7 +106,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
     this.changes,
     () => (this.isTrack ? undefined : this.resourceId),
     () => this.cdr.markForCheck(),
-    'textures',
+    'assets',
   );
 
   isTrack = false;
@@ -138,11 +138,14 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
   ngOnChanges(changes: SimpleChanges): void {
     if (changes.hasOwnProperty('resourceSchema')) {
       const kinds: any[] = this.resourceSchema?.['spatial_edit'] || [];
+      // a car's or front-end model's export imports back, a track's does not (CrpGeometrySerializer.deserialize)
+      const serialization = this.resourceSchema?.['serialization'];
       const withKinds = (track: boolean) =>
         this.resourceSchema
           ? ({
               ...this.resourceSchema,
               spatial_edit: kinds.filter(k => MODEL_EDIT_KINDS.includes(k.kind) !== track),
+              ...(track && serialization ? { serialization: { ...serialization, reversible: false } } : {}),
             } as BlockSchema)
           : undefined;
       this.trackSchema = withKinds(true);
