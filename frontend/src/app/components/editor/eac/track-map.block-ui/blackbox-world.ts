@@ -50,24 +50,27 @@ export interface BlackBoxLayoutExtra {
   ground: TrackRoad[];
 }
 
-// The files written once (they do not change by an edit of the world), fetched once
+// The files written once (they do not change by an edit of the world), fetched once per version (the layout's
+// `files_version`: another stream or roads file picked)
 const onceFetched = new Map<string, Promise<any>>();
 
-function fetchOnce(path: string): Promise<any> {
-  if (!onceFetched.has(path)) {
+function fetchOnce(path: string, version = ''): Promise<any> {
+  const url = version ? `${path}?v=${version}` : path;
+  if (!onceFetched.has(url)) {
     onceFetched.set(
-      path,
-      fetch(path).then(r => (r.ok ? r.json() : Promise.reject(new Error(`Could not load ${path}`)))),
+      url,
+      fetch(url).then(r => (r.ok ? r.json() : Promise.reject(new Error(`Could not load ${path}`)))),
     );
   }
-  return onceFetched.get(path)!;
+  return onceFetched.get(url)!;
 }
 
 // A world point (z up) in the track viewer's game coordinates (y up)
 export const yUp = (p: number[]): Point3 => ({ x: p[0], y: p[2], z: p[1] });
 
 // The layout of an NFSU / NFSU2 / NFSMW world from the serializer's files ("world_layout.json" and "world_route.json"
-// written again after each change, "world_objects.json", "world_roads.json" and "world_ground.json" once): a "road
+// written again after each change, "world_objects.json", "world_roads.json" and "world_ground.json" once per
+// `files_version`): a "road
 // point" per chunk at its node (the minimap shows them as dots), the road network as the roads, an NFSU race's route
 // and the edges of its ground
 export async function blackBoxLoadLayout(serializedPaths: string[]): Promise<TrackLayout> {
@@ -84,7 +87,7 @@ export async function blackBoxLoadLayout(serializedPaths: string[]): Promise<Tra
   const [objects, roads, ground] = await Promise.all(
     ['world_objects.json', 'world_roads.json', 'world_ground.json'].map(name => {
       const path = find(name);
-      return path ? fetchOnce(path).catch(() => null) : Promise.resolve(null);
+      return path ? fetchOnce(path, world.files_version).catch(() => null) : Promise.resolve(null);
     }),
   );
   const positions = world.chunks.map(c => yUp(c.position));

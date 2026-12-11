@@ -15,6 +15,7 @@ from resources.blackbox.maps.nfsu import NfsuTrackBundle
 from resources.eac.compressions.jdlz import JdlzCompression
 from serializers import get_serializer
 from serializers.blackbox_world import BLACKBOX_WORLD_FORMAT_VERSION
+from serializers.maps import NFSU_TRACK_STREAM
 from serializers.misc.blackbox_world import NFSU_WORLD, blackbox_world, instance_matrix
 
 SAMPLES = os.path.join(os.path.dirname(__file__), '..', '..', 'samples')
@@ -321,6 +322,84 @@ class TestNfsuWorld(unittest.TestCase):
         missing = {r.name: r for r in refs if r.resource_id is None}
         self.assertIn('12345678', missing)
         self.assertTrue(missing['12345678'].missing)
+
+    # the export's files of the stream file it reads
+
+    MESH_NAME = b'XB_CT_2STORYB_2B_00'
+    RENAMED = b'XB_CT_2STORYB_2B_99'
+
+    def renamed_stream(self, path: str):
+        """The stream file with B1's copy of the mesh MESH_NAME (key 3_2) named RENAMED, written to `path`"""
+        with open(self.stream_path, 'rb') as f:
+            stream = f.read()
+        with open(path, 'wb') as f:
+            f.write(stream.replace(self.MESH_NAME, self.RENAMED, 1))
+
+    def export(self, out: str) -> dict:
+        """The world editor's export of both chunks and the meshes of B1's objects: the layout, the names of B1's objects
+        in "world_objects.json", mesh 3_2's JSON name and its vertices' bytes"""
+        serializer = get_serializer(self.block, self.data)
+        result = serializer.serialize_chunks(self.data, out, self.bundle_id, self.block, [0, 1])
+        with open(result['chunks'][0]['files'][0]) as f:
+            keys = sorted({k for o in json.load(f)['objects'] for k in o['meshes'] if k})
+        serializer.serialize_preview_asset(self.data, out, self.bundle_id, self.block, 'meshes', {'keys': keys})
+
+        def read(name: str):
+            with open(next(f for f in result['files'] if f.endswith(name))) as f:
+                return json.load(f)
+
+        with open(os.path.join(out, 'meshes', '3_2.json')) as f:
+            mesh = json.load(f)
+        with open(os.path.join(out, 'meshes', '3_2.bin'), 'rb') as f:
+            vertices = f.read()
+        return {
+            'layout': read('world_layout.json'),
+            'objects': {name for _, name in read('world_objects.json')['chunks'][0]},
+            'mesh': mesh['name'],
+            'vertices': vertices,
+        }
+
+    def test_chunk_export_should_write_the_meshes_and_objects_of_another_stream_file_picked(self):
+        other_path = os.path.join(self.temp_dir.name, 'TRACKS', 'STREAML1RB.BUN')
+        self.renamed_stream(other_path)
+        with tempfile.TemporaryDirectory() as out:
+            before = self.export(out)
+            self.assertEqual(before['mesh'], self.MESH_NAME.decode())
+            self.assertIn(self.MESH_NAME.decode(), before['objects'])
+            NFSU_TRACK_STREAM.pick(self.bundle_id, other_path)
+            try:
+                after = self.export(out)
+            finally:
+                NFSU_TRACK_STREAM.pick(self.bundle_id, None)
+                clear_file_cache(other_path)
+            # the same key is another file's mesh: written again, as the objects, which the GUI fetches again
+            self.assertEqual(after['mesh'], self.RENAMED.decode())
+            self.assertIn(self.RENAMED.decode(), after['objects'])
+            self.assertNotIn(self.MESH_NAME.decode(), after['objects'])
+            self.assertNotEqual(before['layout']['files_version'], after['layout']['files_version'])
+
+    def test_mesh_files_should_follow_the_stream_file_read_again(self):
+        from library.utils.id import path_to_name
+
+        with tempfile.TemporaryDirectory() as out:
+            before = self.export(out)
+            # mesh 3_2 edited in the stream file's tab ("Edit model"): its file follows the edit
+            mesh_id = join_id(path_to_name(self.stream_path), 'chunks/3/data/chunks/2/data')
+            (_, block, data), _ = require_resource(mesh_id)
+            top = max(block.spatial_handles(data, 'vertex'), key=lambda h: h['position'][2])
+            target = [top['position'][0], top['position'][1], top['position'][2] + 5]
+            apply_spatial_moves(mesh_id, block, data, 'vertex', [{'id': top['id'], 'position': target}])
+            self.assertNotEqual(self.export(out)['vertices'], before['vertices'])
+            # the edit discarded: the stream file read again from the disk, the mesh's file as the file has it
+            clear_file_cache(self.stream_path)
+            self.assertEqual(self.export(out)['vertices'], before['vertices'])
+            # the stream file changed on the disk (saved elsewhere): its meshes and objects written again
+            self.renamed_stream(self.stream_path + '.new')
+            os.replace(self.stream_path + '.new', self.stream_path)
+            clear_file_cache(self.stream_path)
+            after = self.export(out)
+            self.assertEqual(after['mesh'], self.RENAMED.decode())
+            self.assertIn(self.RENAMED.decode(), after['objects'])
 
 
 if __name__ == '__main__':

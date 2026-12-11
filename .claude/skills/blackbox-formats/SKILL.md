@@ -587,6 +587,11 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   loads it (`serialize_chunks`, fingerprint: the section's JSON, made for the requested sections only: `export_chunks`
   without pruning) and a mesh when an object first draws it (`serialize_preview_asset` "meshes"); a mesh's pack and
   the texture packs are parsed for it and unloaded again. A whole export writes everything (meshes 256 at a time).
+  "Once" is once per state of the files read (`_export_state`, "world_state.json"): the stream file and texture packs
+  (paths, picked ones too, and states on disk) of "meshes/" and "textures/", with the opened file and the roads file
+  of the files written once (the layout's `files_version`, by which the GUI fetches them again); files of another
+  state are deleted first. A mesh is written again while its pack is loaded in the stream file's tree (an edit) and
+  once more after (`edited`: the edit discarded, the file read again).
   The exports run one at a time (`_EXPORT_LOCK`: pywebview runs each GUI call in a thread of its own, which would parse
   and unload the same lazy packs and write the same files together) and every file is written to a temporary name and
   moved into place (`_write_atomically`): a texture read half written stays black in the viewer. The viewer asks for a

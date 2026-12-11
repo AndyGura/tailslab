@@ -71,6 +71,9 @@ export interface BlackBoxWorldLayout {
   // (`blackBoxZoneGraph`), and the chunks drawn with the camera in no zone (the sections below 100)
   zones?: BlackBoxVisibleZone[];
   outside?: number[];
+  // the state of the files written once ("world_objects.json", "world_roads.json", "world_ground.json"): another one
+  // when they were written again (another stream or roads file)
+  files_version?: string;
 }
 
 /** An NFS HP2 PS2 visible zone: a polygon on the ground (x, y) and the chunks drawn with the camera over it */

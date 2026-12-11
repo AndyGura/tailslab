@@ -24,6 +24,7 @@ import {
   blackBoxBoundary,
   blackBoxHandleArea,
   BlackBoxLayoutExtra,
+  blackBoxLoadLayout,
   blackBoxMeshKey,
   blackBoxOverlays,
   BlackBoxRouteFile,
@@ -343,6 +344,34 @@ describe('Black Box world', () => {
       const root = blackBoxSectionGraph(nodes(), LAYOUT) as BlackBoxSectionGraph;
       const current = root.getNearestDummy(root.nodes(), { x: -300, y: 0, z: 0 });
       expect(current.data.path).toBe('terrain_chunk_0');
+    });
+  });
+
+  describe('blackBoxLoadLayout', () => {
+    it('fetches the files written once again when the layout names another version of them', async () => {
+      let version = 'a';
+      const fetched: string[] = [];
+      spyOn(window, 'fetch').and.callFake(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        fetched.push(url);
+        const body = url.includes('world_layout.json')
+          ? { ...LAYOUT, files_version: version }
+          : url.includes('world_objects.json')
+            ? { chunks: [[['0/0', version]]] }
+            : { roads: [] };
+        return new Response(JSON.stringify(body));
+      });
+      const files = ['/once/world_layout.json', '/once/world_objects.json', '/once/world_roads.json'];
+      const objects = async () => ((await blackBoxLoadLayout(files)).extra as BlackBoxLayoutExtra).objects;
+      expect(await objects()).toEqual([[['0/0', 'a']]]);
+      expect(await objects()).toEqual([[['0/0', 'a']]]);
+      // another stream file picked: the objects written again
+      version = 'b';
+      expect(await objects()).toEqual([[['0/0', 'b']]]);
+      expect(fetched.filter(url => url.includes('world_objects.json'))).toEqual([
+        '/once/world_objects.json?v=a',
+        '/once/world_objects.json?v=b',
+      ]);
     });
   });
 
