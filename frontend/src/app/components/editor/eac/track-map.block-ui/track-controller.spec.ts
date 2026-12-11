@@ -1,5 +1,5 @@
 import { MapGraph } from '@gg-web-engine/core';
-import { PerspectiveCamera, Texture } from 'three';
+import { MeshBasicMaterial, PerspectiveCamera, Texture } from 'three';
 import { BehaviorSubject } from 'rxjs';
 import { TrackController } from '../../../../../nfs-three-lib/track-controller';
 import { TrackMapEntity, TrackMapEntityOptions } from '../../../../../nfs-three-lib/track-map-entity';
@@ -138,6 +138,43 @@ describe('TrackMapEntity', () => {
     await track.retryFailedChunks();
     expect(build.calls.allArgs().map(([chunk]: any[]) => chunk.path)).toEqual(['terrain_chunk_0']);
     track.dispose();
+  });
+
+  it('disposes its terrain materials, their textures, the placeholders and the animation frames', async () => {
+    const track = new TrackMapEntity(new MapGraph(node()), { ...options(), texturesPath: 't' });
+    const t = track as any;
+    const textures: { [path: string]: Texture } = {};
+    spyOn(track.textureLoader, 'loadAsync').and.callFake((async (path: string) => {
+      if (path.includes('MISSING')) {
+        throw new Error('not exported');
+      }
+      return (textures[path] ||= new Texture());
+    }) as any);
+    spyOn(console, 'warn');
+    const disposed = new Map<Texture, number>();
+    const watch = (texture: Texture) =>
+      texture.addEventListener('dispose', () => disposed.set(texture, (disposed.get(texture) || 0) + 1));
+    const plain = track.getTerrainMaterial('ROAD') as MeshBasicMaterial;
+    const shaded = track.getTerrainMaterial('ROAD', true) as MeshBasicMaterial;
+    const missing = track.getTerrainMaterial('MISSING') as MeshBasicMaterial;
+    const materials = [plain, shaded, missing];
+    materials.forEach(m => spyOn(m, 'dispose'));
+    await new Promise(resolve => setTimeout(resolve));
+    // ROAD animated: its second frame a copy of ROAD2 with ROAD's settings
+    t.textureAnimations = { ROAD: { fps: 1, frames: ['ROAD', 'ROAD2'] } };
+    t.animateTextures(0);
+    await new Promise(resolve => setTimeout(resolve));
+    t.animateTextures(1);
+    const frame = plain.map!;
+    expect(frame).not.toBe(textures['t/ROAD.png']);
+    // ROAD's texture, the placeholder, its terrain copy MISSING draws, the frame
+    const owned = [textures['t/ROAD.png'], textures['assets/placeholder_texture.png'], missing.map!, frame];
+    owned.forEach(watch);
+
+    track.dispose();
+    await new Promise(resolve => setTimeout(resolve));
+    expect(materials.map(m => (m.dispose as jasmine.Spy).calls.count())).toEqual([1, 1, 1]);
+    expect(owned.map(texture => disposed.get(texture) || 0)).toEqual([1, 1, 1, 1]);
   });
 });
 

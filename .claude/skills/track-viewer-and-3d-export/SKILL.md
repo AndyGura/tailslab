@@ -51,7 +51,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   type hidden by `TrackMapEntity.setPropTypeShown`), `dispose`; a feature a track lacks is a no-op,
   `track-controller.spec.ts` checks every entity),
   `TrackMapEntity` (`track-map-entity.ts`: a track streamed in chunks along
-  gg-web-engine's `MapGraph3dEntity`, terrain materials and textures, vertex shading, LOD, race objects, texture
+  gg-web-engine's `MapGraph3dEntity`, terrain materials and textures (disposed with the entity, their animation
+  frames and the placeholders too), vertex shading, LOD, race objects, texture
   animations, a chunk reloaded after an edit, a chunk whose files fail to load left out and loaded again by
   `retryFailedChunks` while the camera loads it (the viewer calls it after every change, and asks for a failed batch of chunk files one chunk
   at a time: one record the export cannot write keeps only its chunk out), the loaded chunks' dummies placed in the

@@ -201,6 +201,8 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
   private readonly terrainMaterials: { [key: string]: MeshBasicMaterial } = {};
   // The same drawing the vertex shading (`vertexShadingMaterial`), for meshes with vertex colours
   private readonly shadedTerrainMaterials: { [key: string]: MeshBasicMaterial } = {};
+  // The terrain textures loaded for them (the placeholders apart), disposed with the map
+  private readonly terrainTextures = new Set<Texture>();
   private propsController: TrackPropsController | null = null;
   private readonly lod$: BehaviorSubject<number>;
   private readonly lodLevels$: BehaviorSubject<number[]>;
@@ -652,9 +654,19 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     return this.getPlaceholderTexture();
   }
 
+  // The map and what it made for its chunks: the props' images, the terrain materials, their textures and animation
+  // frames, the placeholders
   override dispose() {
     super.dispose();
     this.propsController?.dispose();
+    for (const material of [...Object.values(this.terrainMaterials), ...Object.values(this.shadedTerrainMaterials)]) {
+      material.dispose();
+    }
+    Object.values(this.animationFrames).forEach(frames => frames.dispose());
+    this.terrainTextures.forEach(texture => texture.dispose());
+    for (const placeholder of [this.placeholderPromise, this.terrainPlaceholderPromise]) {
+      placeholder?.then(texture => texture.dispose()).catch(() => {});
+    }
   }
 
   protected override disposeChunk(node: MapGraphNodeType) {
@@ -701,6 +713,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
           .catch(err => (extra ? this.textureLoader.loadAsync(`${extra}/${file}.png`) : Promise.reject(err)))
           .then(texture => {
             this.setupTerrainTexture(texture);
+            this.terrainTextures.add(texture);
             applyTexture(texture);
           })
           .catch(() => {
