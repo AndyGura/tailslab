@@ -430,6 +430,43 @@ class TestNfs5CarImport(unittest.TestCase):
         )
         self.assertEqual(changed_lines(packages_id), (['band7=2'], []))
 
+    def exported_car(self) -> dict:
+        with open(os.path.join(self.export_again(self.data), 'geometry_extra.json')) as f:
+            return json.load(f)['nfs5Car']
+
+    def test_other_files_are_read_with_their_unsaved_changes(self):
+        self.edit_extra(lambda car: (car['header'].update(hoodExtent=0.2), car['packages'][1].__setitem__(7, 2)))
+        self.run_import()
+        # the GUI applies the import's changes of the .tpg and packages.ini to their trees, unsaved
+        for id, new in self.serializer.deserialize_related.items():
+            (_, _, current), _ = require_resource(id)
+            current.clear()
+            current.update(new)
+        car = self.exported_car()
+        self.assertEqual(car['header']['hoodExtent'], 0.2)
+        self.assertEqual(car['packages'][1][7], 2)
+        self.run_import()
+        self.assertEqual(self.serializer.deserialize_related, {})
+        self.assertEqual(self.serializer.deserialize_report, 'Nothing changed')
+
+    def test_tpg_and_packages_read_as_porsche_exe_reads_them(self):
+        """Names are case-sensitive, the first key of a name wins, a packages.ini without a count has one package"""
+        with open(self.paths[1], 'rb') as f:
+            tpg = f.read()
+        tpg = tpg.replace(
+            b'\r\n[damagezones]', b'HoodExtent=0.5\r\ntrunkextent=-0.2\r\ntrunkextent=-0.4\r\n\r\n[damagezones]', 1
+        )
+        with open(self.paths[1], 'wb') as f:
+            f.write(tpg)
+        with open(self.paths[2], 'wb') as f:
+            f.write(b'[header]\r\n\r\n[package1]\r\nband1=2\r\n')
+        for path in self.paths[1:3]:
+            clear_file_cache(path)
+        car = self.exported_car()
+        self.assertEqual(car['header']['hoodExtent'], 0.15)
+        self.assertEqual(car['header']['trunkExtent'], -0.2)
+        self.assertEqual(car['packages'], [[0, 2] + [0] * 12 + [3, 3, 0, 0]])
+
     def test_object_of_no_level_is_an_error(self):
         with open(self.obj, 'a') as f:
             f.write('\no Spoiler\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf -3 -2 -1\n')

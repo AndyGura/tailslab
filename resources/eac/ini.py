@@ -307,6 +307,54 @@ def parse_porsche_ini(raw: bytes) -> IniText:
     return IniText(raw, sections, case_sensitive=True)
 
 
+class IniLookup:
+    """Key lookups of an INI text as the game makes them (`IniText` of the game's parser: the first section and key a
+    lookup finds, numbers read as `sscanf`), with the method names of `ConfigParser`, for code reading keys by name"""
+
+    def __init__(self, text: IniText):
+        self.text = text
+
+    def sections(self) -> List[str]:
+        """The names a lookup finds a section by, in file order"""
+        names = {}
+        for section in self.text.sections:
+            names.setdefault(self.text.name_key(section.name), section.name)
+        return list(names.values())
+
+    def _key(self, section: str, key: str) -> Optional[IniKey]:
+        found = self.text.section(section)
+        return found.lookup(key) if found else None
+
+    def has_section(self, section: str) -> bool:
+        return self.text.section(section) is not None
+
+    def has_option(self, section: str, key: str) -> bool:
+        return self._key(section, key) is not None
+
+    def get(self, section: str, key: str, fallback=None) -> Optional[str]:
+        found = self._key(section, key)
+        if found is None:
+            return fallback
+        return self.text.raw[found.line.value_start : found.line.end].decode('latin-1')
+
+    def getint(self, section: str, key: str, fallback=None):
+        """The value read with `sscanf("%d")`, `fallback` when the key is missing or holds no number"""
+        value = self.get(section, key)
+        match = _INT_RE.match(value.encode('latin-1')) if value is not None else None
+        return int(match.group(1)) if match else fallback
+
+    def getfloat(self, section: str, key: str, fallback=None):
+        """The value read with `sscanf("%f")`, `fallback` when the key is missing or holds no number"""
+        value = self.get(section, key)
+        match = _FLOAT_RE.match(value.encode('latin-1')) if value is not None else None
+        return float(match.group(1)) if match else fallback
+
+    def items(self, section: str) -> List[Tuple[str, str]]:
+        """(key, value) of the keys a lookup finds in the section, in file order"""
+        found = self.text.section(section)
+        return [(key.name, self.get(section, key.name)) for key in found.keys] if found else []
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Values
 # ---------------------------------------------------------------------------------------------------------------------

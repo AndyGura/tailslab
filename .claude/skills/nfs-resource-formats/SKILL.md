@@ -164,8 +164,9 @@ a block whose footer follows it only in a file of its own or a BIGF item, not in
 fields)` / `IniSectionGroup(IniGroupSection(fields, ...), name_regex, new_name)` of `IniInt` / `IniFloat` /
 `IniString` / `IniArray(child, n, 'key_%d')` values (`default` = the game's value for a missing key); the file block
 reads / writes the text itself and keeps it byte-exact. Parsing rules are NFSHP2.exe's CINI parser (`parse_ini`): for
-another game's INI reader, check its rules first. Exported / imported as JSON by `IniFileSerializer`. Example:
-`resources/eac/nfs6_car_specs.py`.
+another game's INI reader, check its rules first (NFS5's: `parse_porsche_ini`). Exported / imported as JSON by
+`IniFileSerializer`. Code reading keys by name looks them up as the game does with `IniLookup(parse_...(raw))`
+(`ConfigParser`'s method names). Example: `resources/eac/nfs6_car_specs.py`.
 
 ## If no existing block fits: ask before adding a generic one
 

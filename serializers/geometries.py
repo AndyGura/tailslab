@@ -13,7 +13,7 @@ from typing import Any, Callable, List, Tuple, Dict, Optional
 
 from PIL import Image
 
-from library import require_resource_as
+from library import require_resource, require_resource_as
 from library.exceptions import DataIntegrityException
 from library.utils import path_join
 from library.utils.colors import decode_colors, rgba_floats
@@ -27,6 +27,7 @@ from library.utils.id import id_to_path, is_file_id, join_id, parse_item_id, pat
 from resources.blackbox.chunks import find_chunk, find_chunks
 from resources.eac.archives import ShpiBlock, ShppBlock
 from resources.eac.bitmaps import EacImage
+from resources.eac.ini import IniFile, IniLookup, parse_porsche_ini
 from serializers import BaseFileSerializer
 from serializers.base import DIRECTORY_UI, MODEL_UI, UiSerialization, current_resource
 from serializers.bitmaps import nfs6_ps2_texture_settings
@@ -1234,7 +1235,7 @@ class TextureExporter:
         return self.names[key]
 
 
-def crp_car_texture_page_sources(fsh_indices: List[int], tpg: ConfigParser = None) -> Dict[int, int]:
+def crp_car_texture_page_sources(fsh_indices: List[int], tpg: IniLookup = None) -> Dict[int, int]:
     """Maps texture page index (MaterialPartData.tex_page_index) to the index of the FSH part, which content is
     drawn on that page. Uses car's .tpg file if available. Without it, uses the layout all NFS5 cars share:
     FSH part N is file N+1 of .tpg, pages are: exterior (file 1), exterior copy, interior (file 2), extint (file 3),
@@ -1250,11 +1251,11 @@ def crp_car_texture_page_sources(fsh_indices: List[int], tpg: ConfigParser = Non
     for fsh_idx in fsh_indices:
         section = f'file{fsh_idx + 1}.details'
         if tpg.has_option(section, 'tpage'):
-            res[tpg.getint(section, 'tpage') - 1] = fsh_idx
+            res[tpg.getint(section, 'tpage', fallback=0) - 1] = fsh_idx
     for section in tpg.sections():
         match = re.fullmatch(r'tpage(\d+)\.details', section)
         if match and tpg.has_option(section, 'sourcetpage'):
-            source_page = tpg.getint(section, 'sourcetpage') - 1
+            source_page = tpg.getint(section, 'sourcetpage', fallback=0) - 1
             if source_page in res:
                 res[int(match.group(1)) - 1] = res[source_page]
     return res
@@ -1579,24 +1580,29 @@ class CrpGeometrySerializer(BaseFileSerializer):
         return data
 
     @staticmethod
-    def _read_ini(file_path: Optional[str]) -> Optional[ConfigParser]:
-        if not file_path:
+    def _read_ini(linked: LinkedFile, id) -> Optional[IniLookup]:
+        """A linked `.tpg` or `packages.ini` as Porsche.exe reads its keys (`parse_porsche_ini`), the file as it is in
+        its tab (its unsaved changes too); None without one, or when it is no INI file the loader reads"""
+        path = linked.path(id)
+        if not path:
             return None
-        ini = ConfigParser(strict=False, interpolation=None)
         try:
-            ini.read(file_path)
-        except ConfigParserError, UnicodeDecodeError:
+            (_, block, data), _ = require_resource(path_to_name(path))
+        except Exception:
+            traceback.print_exc()
             return None
-        return ini
+        if not isinstance(block, IniFile) or not data:
+            return None
+        return IniLookup(parse_porsche_ini(block.render(data)[0]))
 
-    def _car_files(self, id) -> Tuple[Optional[ConfigParser], Optional[ConfigParser]]:
+    def _car_files(self, id) -> Tuple[Optional[IniLookup], Optional[IniLookup]]:
         """The car's `.tpg` (`NFS5_CAR_TEXTURE_PAGES`) and the game's `packages.ini` (`NFS5_CAR_STRIPE_PACKAGES`)"""
         if not id:
             return None, None
-        return self._read_ini(NFS5_CAR_TEXTURE_PAGES.path(id)), self._read_ini(NFS5_CAR_STRIPE_PACKAGES.path(id))
+        return self._read_ini(NFS5_CAR_TEXTURE_PAGES, id), self._read_ini(NFS5_CAR_STRIPE_PACKAGES, id)
 
     def _load_car_textures(
-        self, data, path, id, block, tpg: Optional[ConfigParser]
+        self, data, path, id, block, tpg: Optional[IniLookup]
     ) -> Tuple[Dict[int, Tuple[list, Optional[int], Optional[int]]], Optional[dict]]:
         """Exports textures from FSH parts and prepares texture pages. Returns texture page index ->
         (images with positions, page width, page height), and `nfs5Car.pageLayers` (None without the `.tpg`). The
@@ -1724,7 +1730,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
                     ]
                 if pages:
                     return pages, self._write_page_layers(path, layers)
-            except ValueError, ConfigParserError:
+            except ValueError:
                 # malformed .tpg: use the default layout
                 traceback.print_exc()
                 self.page_sources = {}

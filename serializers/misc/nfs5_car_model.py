@@ -22,8 +22,9 @@ nfs-three-lib's `Nfs5CarMeshController`).
 import re
 import struct
 import traceback
-from configparser import ConfigParser
 from typing import Dict, List, Optional, Tuple
+
+from resources.eac.ini import IniLookup
 
 # `[fileN.details] global=k`: the FSH file k - 1 of the game's CarModel folder (Porsche.exe 0x443760, table 0x5cdafc)
 NFS5_CAR_GLOBAL_FILES = ['shadow.fsh', 'intglass.fsh', 'suit.fsh', 'head.fsh', 'cabrio.fsh']
@@ -67,7 +68,7 @@ def nfs5_paint_band(alpha: int) -> Optional[int]:
     return 18 - k if k < 10 else 19 - k
 
 
-def nfs5_tpg_slot_entries(tpg: ConfigParser, section: str) -> List[Tuple[int, int]]:
+def nfs5_tpg_slot_entries(tpg: IniLookup, section: str) -> List[Tuple[int, int]]:
     """(slot, value) of the `count` entries of a `.tpg` section (Porsche.exe 0x437b00, 0x439c60): `geometry<i>` (slot
     0..59) or, without it, `texture<i>` + 60; value `type<i>` (default 0)"""
     if not tpg.has_section(section):
@@ -81,7 +82,7 @@ def nfs5_tpg_slot_entries(tpg: ConfigParser, section: str) -> List[Tuple[int, in
     return entries
 
 
-def nfs5_style_slots(tpg: ConfigParser, body_style: int = 0, race_number: bool = False) -> Dict[int, int]:
+def nfs5_style_slots(tpg: IniLookup, body_style: int = 0, race_number: bool = False) -> Dict[int, int]:
     """The geometry configuration of a body style (0-based: section `[style<body_style + 1>]`), slots not listed 0
     (R3DCar_SetBodyStyle 0x437b00): slot -> value. Slot 10 (the race number decals) = 1 with a race number, when the
     style section exists"""
@@ -97,7 +98,7 @@ NFS5_DRIVER_BODIES = [2, 3, 4, 5, 10, 8, 9, 7]
 
 
 def nfs5_race_slots(
-    tpg: ConfigParser,
+    tpg: IniLookup,
     body_style: int = 0,
     driver: Optional[int] = 0,
     cabrio_down: bool = False,
@@ -128,7 +129,7 @@ def nfs5_race_slots(
     return slots
 
 
-def nfs5_image_rule(tpg: ConfigParser, file_index: int, alias: str) -> Optional[dict]:
+def nfs5_image_rule(tpg: IniLookup, file_index: int, alias: str) -> Optional[dict]:
     """The rule of an image of a car's FSH file (1-based `.tpg` file index) as R3DCar_IsImageUsed 0x439c60 reads it:
     the image's section `[file<N>.<alias>]` (alias without trailing spaces), None without one (always drawn):
     `slots` its `count` entries [slot, value], `frontend`, `night`, `testdrive` (-1 when not given)"""
@@ -173,7 +174,7 @@ def nfs5_image_rule_passes(
 
 
 def crp_car_is_image_used(
-    tpg: ConfigParser,
+    tpg: IniLookup,
     file_index: int,
     alias: str,
     slots: Dict[int, int],
@@ -189,7 +190,7 @@ def crp_car_is_image_used(
     )
 
 
-def nfs5_page_files(tpg: ConfigParser) -> Dict[int, Tuple[int, dict]]:
+def nfs5_page_files(tpg: IniLookup) -> Dict[int, Tuple[int, dict]]:
     """Texture page (0-based) -> (file index (0-based), `nfs5_car_file_details`) of the file drawn on it, the source
     page's with `sourcetpage` (Porsche.exe R3DObject_BuildTexturePages 0x442790)"""
     num_files = tpg.getint('header', 'numfiles', fallback=0)
@@ -202,7 +203,7 @@ def nfs5_page_files(tpg: ConfigParser) -> Dict[int, Tuple[int, dict]]:
     return result
 
 
-def nfs5_car_file_details(tpg: ConfigParser, file_index: int) -> dict:
+def nfs5_car_file_details(tpg: IniLookup, file_index: int) -> dict:
     """`[file<N>.details]` of a `.tpg` (1-based): the page, the global file, the mirrored copy (Porsche.exe 0x442790,
     0x443f60)"""
     section = f'file{file_index}.details'
@@ -217,7 +218,7 @@ def nfs5_car_file_details(tpg: ConfigParser, file_index: int) -> dict:
     }
 
 
-def nfs5_car_pages(tpg: ConfigParser) -> List[dict]:
+def nfs5_car_pages(tpg: IniLookup) -> List[dict]:
     """The texture pages of a `.tpg` (Porsche.exe 0x442790): index (0-based), size, texel format (`bpp`), the file drawn
     on it (0-based, the source page's with `sourcetpage`)"""
     num_files = tpg.getint('header', 'numfiles', fallback=0)
@@ -242,14 +243,14 @@ def nfs5_car_pages(tpg: ConfigParser) -> List[dict]:
     return pages
 
 
-def nfs5_car_packages(packages: Optional[ConfigParser]) -> List[List[int]]:
+def nfs5_car_packages(packages: Optional[IniLookup]) -> List[List[int]]:
     """The stripe packages of `packages.ini` (Porsche.exe 0x443760 reads, 0x443db0 applies): per package (0-based, the
     record's `_STRIPEPACKAGE`) the colour (`_COLORCONFIG` index: 0 body, 1 and 2 the accents, 3 the interior) of each
-    of the 18 paint bands, `band<k>` (default 0, bands 14 and 15 default 3)"""
+    of the 18 paint bands, `band<k>` (default 0, bands 14 and 15 default 3); `[header] count` missing: 1"""
     if packages is None:
         return []
     result = []
-    for n in range(1, packages.getint('header', 'count', fallback=0) + 1):
+    for n in range(1, packages.getint('header', 'count', fallback=1) + 1):
         section = f'package{n}'
         result.append(
             [packages.getint(section, f'band{k}', fallback=3 if k in (14, 15) else 0) for k in range(18)]
@@ -269,7 +270,7 @@ def _floats(text: Optional[str], default: List[float]) -> List[float]:
     return values if len(values) == len(default) else default
 
 
-def nfs5_car_tpg_info(tpg: Optional[ConfigParser]) -> dict:
+def nfs5_car_tpg_info(tpg: Optional[IniLookup]) -> dict:
     """What a viewer needs of a car's `.tpg`: the body styles (`[style<n>]` name, slots, `stripe`), the `[header]` keys
     the race reads (CarModel_LoadBoundingPoints 0x441a10: the driver's camera, the door axis, the extents of the hood,
     trunk, pop-up headlights and moving spoiler; defaults as the exe's), `[damagezones]` as it is and the pages"""
@@ -286,13 +287,10 @@ def nfs5_car_tpg_info(tpg: Optional[ConfigParser]) -> dict:
                 'stripe': tpg.getint(section, 'stripe', fallback=0) != 0,
             }
         )
-    get = (lambda key: tpg.get('header', key, fallback=None)) if tpg.has_section('header') else (lambda key: None)
+    get = lambda key: tpg.get('header', key)
 
     def number(key: str, default: float) -> float:
-        try:
-            return float(get(key)) if get(key) is not None else default
-        except ValueError:
-            return default
+        return tpg.getfloat('header', key, fallback=default)
 
     header = {
         'driverCamPos': _floats(get('drivercampos'), [-0.36, 0.4, -0.25]),
@@ -494,8 +492,8 @@ def nfs5_car_material(index: int, data: bytes, methods: Dict[str, dict]) -> dict
 
 def nfs5_car_model_info(
     articles: List[dict],
-    tpg: Optional[ConfigParser],
-    packages: Optional[ConfigParser],
+    tpg: Optional[IniLookup],
+    packages: Optional[IniLookup],
     materials: Optional[List[dict]] = None,
     page_layers: Optional[dict] = None,
 ) -> dict:

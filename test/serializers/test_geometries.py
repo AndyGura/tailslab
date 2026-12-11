@@ -8,7 +8,6 @@ import struct
 import tempfile
 import unittest
 from unittest.mock import ANY
-from configparser import ConfigParser
 
 from PIL import Image
 
@@ -49,6 +48,12 @@ from serializers.common.three_d.glb_morph_targets import (
     read_glb,
     write_glb,
 )
+from resources.eac.ini import IniLookup, parse_porsche_ini
+
+
+def porsche_ini(text: str) -> IniLookup:
+    """An NFS5 `.tpg` / `packages.ini` text as Porsche.exe reads its keys"""
+    return IniLookup(parse_porsche_ini(text.encode('latin-1')))
 
 
 class TestCrpImageAtlasPosition(unittest.TestCase):
@@ -809,8 +814,7 @@ class TestCrpCarTexturePageSources(unittest.TestCase):
         )
 
     def test_layout_from_tpg(self):
-        tpg = ConfigParser(strict=False)
-        tpg.read_string(
+        tpg = porsche_ini(
             """
 [tpage1.details]
 mirrortpage=2
@@ -829,8 +833,7 @@ tpage=3
 
 class TestCrpCarStyle(unittest.TestCase):
     def setUp(self):
-        self.tpg = ConfigParser(strict=False, interpolation=None)
-        self.tpg.read_string(
+        self.tpg = porsche_ini(
             """
 [header]
 numfiles=1
@@ -888,11 +891,10 @@ testdrive=1
         # texture slots follow the 60 geometry slots; slot 10 shows the race number decals
         self.assertEqual(nfs5_style_slots(self.tpg, 0), {8: 3, 64: 1, 10: 0})
         self.assertEqual(nfs5_style_slots(self.tpg, 1, race_number=True), {8: 1, 10: 1})
-        self.assertEqual(nfs5_style_slots(ConfigParser(), 0), {})
+        self.assertEqual(nfs5_style_slots(porsche_ini(''), 0), {})
 
     def test_race_slots(self):
-        tpg = ConfigParser(strict=False, interpolation=None)
-        tpg.read_string('[style1]\ncount=2\ngeometry1=37\ntype1=1\ngeometry2=42\ntype2=1\n')
+        tpg = porsche_ini('[style1]\ncount=2\ngeometry1=37\ntype1=1\ngeometry2=42\ntype2=1\n')
         slots = nfs5_race_slots(tpg, driver=5)
         # the convertible top up (41 = 1), its animated top hidden, the driver's body, arms and hands
         self.assertEqual(
@@ -959,8 +961,7 @@ testdrive=1
         )
 
     def test_packages(self):
-        packages = ConfigParser(strict=False, interpolation=None)
-        packages.read_string('[header]\ncount=2\n[package1]\n[package2]\nband1=1\nband14=2\n')
+        packages = porsche_ini('[header]\ncount=2\n[package1]\n[package2]\nband1=1\nband14=2\n')
         result = nfs5_car_packages(packages)
         self.assertEqual(result[0], [0] * 14 + [3, 3, 0, 0])
         self.assertEqual(result[1][1], 1)

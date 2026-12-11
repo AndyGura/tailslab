@@ -180,8 +180,11 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
 - `.tpg` and `packages.ini` (`resources/eac/nfs5_ini.py`, `Nfs5TexturePages`, `Nfs5StripePackages`: typed `IniFile`s
   read with Porsche.exe's reader, `parse_porsche_ini` of `resources/eac/ini.py`: case-sensitive names, the first key
   of a name wins, `;` ends a value, 100 keys a section; all 48 game `.tpg` and `packages.ini` write back byte-exact).
-  Not read by Porsche.exe: `[damagezones]`, `numstyles`, the header's `file<N>`. The export still reads them with
-  `ConfigParser` (`nfs5_car_tpg_info`).
+  Not read by Porsche.exe: `[damagezones]`, `numstyles`, the header's `file<N>`. The export (and through it the
+  import's baseline and `page_sources`) reads them as the files are in their tabs, unsaved changes too
+  (`CrpGeometrySerializer._read_ini`: `require_resource` of the linked file, its text looked up by `IniLookup` with
+  Porsche.exe's rules; `nfs5_car_tpg_info`, `nfs5_car_packages`: a missing package count is 1); a repeated section
+  is read from its first copy (993's `[damagezones]`).
 - CRP layout (`CrpGeometry`): 16-byte chunks (header, articles, common parts, parts; parts picked by identifier,
   `MagicDispatchBlock`), then the part data at each part's `offset` / `len`: 16-byte aligned, in no fixed order, some at
   4 KB boundaries, zeros between, the file padded to 4 KB. `write` lays the data out again in the order of the offsets
