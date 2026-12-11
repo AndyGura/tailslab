@@ -28,7 +28,17 @@ import {
   Qtrn,
   Renderer3dEntity,
 } from '@gg-web-engine/core';
-import { BehaviorSubject, debounceTime, distinctUntilChanged, filter, skip, Subject, takeUntil, tap } from 'rxjs';
+import {
+  BehaviorSubject,
+  debounceTime,
+  distinctUntilChanged,
+  filter,
+  skip,
+  Subject,
+  Subscription,
+  takeUntil,
+  tap,
+} from 'rxjs';
 import {
   AmbientLight,
   Camera,
@@ -357,6 +367,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   private resizeObserver: ResizeObserver | null = null;
   renderer: Renderer3dEntity<ThreeVisualTypeDocRepo> | null = null;
   map: TrackMapEntity | null = null;
+  // the subscriptions to the map shown, ended when it is unloaded: a map let go of is freed with its textures
+  private mapSubscriptions = new Subscription();
   adapter: TrackMapAdapter | null = null;
   controller!: FreeCameraController;
   // the camera while spatial edit handles are selected: it turns around them
@@ -1552,8 +1564,12 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     map.timeScale = this.animationsPaused ? 0 : 1;
     this.map = map;
     this.sceneOptions = [];
-    map.sceneOptionsChanged$.pipe(takeUntil(this.destroyed$)).subscribe(() => {
-      if (this.map === map) {
+    this.mapSubscriptions = new Subscription();
+    this.mapSubscriptions.add(
+      map.sceneOptionsChanged$.subscribe(() => {
+        if (this.map !== map) {
+          return;
+        }
         for (const option of map.sceneOptions()) {
           const value = this.sceneOptionValues.get(option.key);
           if (value !== undefined && value !== option.value && option.choices.some(c => c.value === value)) {
@@ -1562,21 +1578,25 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         }
         this.sceneOptions = map.sceneOptions();
         this.cdr.markForCheck();
-      }
-    });
-    map.chunksChanged$.pipe(takeUntil(this.destroyed$)).subscribe(node => {
-      if (this.map === map) {
+      }),
+    );
+    this.mapSubscriptions.add(
+      map.chunksChanged$.subscribe(node => {
+        if (this.map !== map) {
+          return;
+        }
         const index = this.chunkIndices.get(node)!;
         this.staleHandleChunks.add(index);
         this.iconHandles.forEach(byChunk => byChunk.delete(index));
         this.scheduleHandleSync();
-      }
-    });
+      }),
+    );
     this.world.addEntity(map);
     this.cdr.markForCheck();
   }
 
   private unloadPreview() {
+    this.mapSubscriptions.unsubscribe();
     this.chunkNodes = [];
     this.chunkIndices.clear();
     this.handlesByChunk.clear();
@@ -2397,6 +2417,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
     this.iconLayers.clear();
     // the world disposes it: handles still asked for are dropped
+    this.mapSubscriptions.unsubscribe();
     this.map = null;
     if (this.skySphere) {
       this.setSkyTexture(null);

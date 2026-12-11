@@ -1,6 +1,7 @@
 import { SimpleChange } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { GgWorld } from '@gg-web-engine/core';
+import { Subject } from 'rxjs';
 import { MeshBasicMaterial, Texture } from 'three';
 import { TrackMapBlockUiComponent } from './track-map.block-ui.component';
 import { ChangesService } from '../../../../services/changes.service';
@@ -122,5 +123,39 @@ describe('TrackMapBlockUiComponent', () => {
     expect(await after('g/TR00.FRD__blocks/3/vertices/2')).toBe(1);
     expect(await after('g/TR00.COL__extrablocks/2')).toBe(1);
     expect(await after('g/level01/comp01.viv__children/0')).toBe(1);
+  });
+
+  it('should let go of a map it unloads', async () => {
+    await waitFor(() => made.renderers.length === 1);
+    const component = fixture.componentInstance as any;
+    component.world.pauseWorld();
+    // stand-ins of the maps, nothing drawn
+    spyOn(component.world, 'addEntity');
+    spyOn(component.world, 'removeEntity');
+    const standIn = () => ({
+      sceneOptionsChanged$: new Subject<void>(),
+      chunksChanged$: new Subject<unknown>(),
+      sceneOptions: () => [],
+      dispose: jasmine.createSpy('dispose'),
+    });
+    const maps = [standIn(), standIn()];
+    Object.assign(component, {
+      resourceData: {},
+      adapter: { mapEntity: () => maps.shift() },
+      terrainChunksObjLocation: 'g/T/',
+      chunkPositions: [{ x: 0, y: 0, z: 0 }],
+    });
+    await component.loadPreview();
+    const first = component.map;
+    expect(first.sceneOptionsChanged$.observed).toBeTrue();
+    expect(first.chunksChanged$.observed).toBeTrue();
+
+    // another map (a linked file picked, the assets refreshed, every section toggled)
+    await component.loadPreview();
+    expect(first.dispose).toHaveBeenCalled();
+    expect(first.sceneOptionsChanged$.observed).toBeFalse();
+    expect(first.chunksChanged$.observed).toBeFalse();
+    expect(component.map.chunksChanged$.observed).toBeTrue();
+    component.map = null;
   });
 });
