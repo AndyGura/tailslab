@@ -338,7 +338,7 @@ class ResourceAPI:
                 if len(n) > 0 and isinstance(n[0], (str, int, float, bool, type(None))):
                     too_different = False
                     changed_items = 0
-                    for oi, ni in enumerate(zip(o, n)):
+                    for oi, ni in zip(o, n):
                         if oi != ni:
                             changed_items += 1
                             if changed_items >= len(n) * 0.33:

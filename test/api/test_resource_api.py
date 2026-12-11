@@ -244,6 +244,13 @@ class TestDiffToChanges(unittest.TestCase):
         )
         self.assertEqual(api._diff_to_changes('pack', old, dict(old)), [])
 
+    def test_one_changed_item_of_a_list_of_numbers_should_be_set_alone(self):
+        api = ResourceAPI(api=None)
+        changes = api._diff_to_changes('crp', {'table': [1, 2, 3, 4, 5, 6]}, {'table': [1, 2, 3, 9, 5, 6]})
+        self.assertEqual(
+            [(c['id'], c['op'], c['oldValue'], c['newValue']) for c in changes], [('crp__table/3', 'set', 4, 9)]
+        )
+
     def test_record_of_other_keys_should_be_set_whole(self):
         # a part of another type at an index: a change of single keys could not remove `num_vertices` on undo
         api = ResourceAPI(api=None)
