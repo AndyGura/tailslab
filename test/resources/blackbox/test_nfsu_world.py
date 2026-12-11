@@ -425,6 +425,29 @@ class TestNfsuWorld(unittest.TestCase):
             self.assertEqual(after['mesh'], self.RENAMED.decode())
             self.assertIn(self.RENAMED.decode(), after['objects'])
 
+    def test_whole_export_should_write_the_sky_domes_mesh(self):
+        from serializers.geometries import bin_hash
+
+        # MESH_NAME made the sky dome SKYDOME: the scenery gives it no model (the sky code draws it), the layout's
+        # `sky` names its mesh
+        with open(self.stream_path, 'rb') as f:
+            stream = f.read()
+        mesh_id = struct.pack('<I', bin_hash(self.MESH_NAME.decode()))
+        with open(self.stream_path, 'wb') as f:
+            f.write(stream.replace(mesh_id, struct.pack('<I', NFSU_WORLD.sky.mesh_id)))
+        clear_file_cache(self.stream_path)
+        self.assertIsNotNone(self.world().sky())
+        serializer = get_serializer(self.block, self.data)
+        with tempfile.TemporaryDirectory() as out:
+            serializer.serialize(self.data, out, self.bundle_id, self.block)
+            with open(os.path.join(out, 'world_layout.json')) as f:
+                sky = json.load(f)['sky']
+            for k in range(2):
+                with open(os.path.join(out, f'section_{k}.json')) as f:
+                    self.assertFalse(any(sky['mesh'] in o['meshes'] for o in json.load(f)['objects']))
+            for extension in ('bin', 'json'):
+                self.assertTrue(os.path.isfile(os.path.join(out, 'meshes', f'{sky["mesh"]}.{extension}')))
+
 
 if __name__ == '__main__':
     unittest.main()

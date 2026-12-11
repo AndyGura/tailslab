@@ -593,7 +593,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (every call: `world_route`) and "world_ground.json" (once: `world_ground`; the track editor above). The GUI's partial export writes a section's JSON when the map
   loads it (`serialize_chunks`, fingerprint: the section's JSON, made for the requested sections only: `export_chunks`
   without pruning) and a mesh when an object first draws it (`serialize_preview_asset` "meshes"); a mesh's pack and
-  the texture packs are parsed for it and unloaded again. A whole export writes everything (meshes 256 at a time).
+  the texture packs are parsed for it and unloaded again. A whole export writes everything (meshes 256 at a time, the sky dome's too: no object draws it).
   "Once" is once per state of the files read (`_export_state`, "world_state.json"): the stream file and texture packs
   (paths, picked ones too, and states on disk) of "meshes/" and "textures/", with the opened file and the roads file
   of the files written once (the layout's `files_version`, by which the GUI fetches them again); files of another

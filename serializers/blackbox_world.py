@@ -319,6 +319,10 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             section = self._section_json(world, k)
             files.append(self._write_json(path, f'section_{k}.json', section))
             keys |= {key for o in section['objects'] for key in o['meshes'] if key}
+        # the sky dome: no object draws it (the sky code does, `undrawn_mesh_ids`), the layout's `sky` names it
+        sky = world.sky()
+        if sky:
+            keys.add(sky[0].key)
         keys = sorted(keys)
         # a batch of meshes at a time: their packs parsed and dropped again
         for start in range(0, len(keys), self.MESH_BATCH):
