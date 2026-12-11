@@ -5,6 +5,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
+  ShaderLib,
   SRGBColorSpace,
   Texture,
   Vector3,
@@ -277,6 +278,29 @@ describe('NfsuCarMeshController', () => {
     view.updateMatrixWorld();
     flare.onBeforeRender(null!, null!, view, null!, null!, null!);
     expect(((flare as Mesh).material as MeshBasicMaterial).color.getHexString(SRGBColorSpace)).toBe('474747');
+  });
+
+  it("alpha tests NFSU's car textures above 0xaa, NFSU2's above 0x5f (Speed1.exe 0x408b20, speed2.exe 0x5bcc30)", () => {
+    const shaded = (game: 'nfsu' | 'nfsu2') => {
+      const name = 'TEST_KIT00_BODY_A__TEST_SKIN1__DEFAULT';
+      const root = new Group();
+      const body = mesh(name, new MeshBasicMaterial({ map: new Texture() }));
+      root.add(body);
+      new NfsuCarMeshController(root, { ...info(), game, objects: { [name]: { ...object, alpha_test: true } } });
+      const material = body.material as MeshBasicMaterial;
+      const shader = {
+        uniforms: {} as Record<string, { value: any }>,
+        vertexShader: ShaderLib.basic.vertexShader,
+        fragmentShader: ShaderLib.basic.fragmentShader,
+      };
+      material.onBeforeCompile(shader as any, null as any);
+      return { code: shader.fragmentShader, key: material.customProgramCacheKey() };
+    };
+    const [nfsu, nfsu2] = [shaded('nfsu'), shaded('nfsu2')];
+    expect(nfsu.code).toContain('<= 170.0');
+    expect(nfsu2.code).toContain('<= 95.0');
+    // a program of its own
+    expect(nfsu2.key).not.toBe(nfsu.key);
   });
 
   it("places NFSU2's wheels with their outer face on the outer edge (speed2.exe 0x620ae0)", () => {

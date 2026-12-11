@@ -23,6 +23,7 @@ import {
 import { NfsuCarEmitter, NfsuCarParticles, NfsuEmitterPlace, NfsuParticleSource } from './nfsu-car-particles';
 import { SCENE_SKY_MEAN_GLSL, SceneSun, sceneSkyCube } from './scene-sky';
 import { CarMeshController } from './car-mesh-controller';
+import { nfsuGameRules } from './nfsu-mesh-controller';
 
 /** The car effect's parameters of a light material (TailsLab's nfsu_light_material_params, Speed1.exe 0x40fae0) */
 export type NfsuLightMaterialParams = {
@@ -1243,6 +1244,9 @@ export class NfsuCarMeshController implements CarMeshController {
     }
     // NFSU2's car effect doubles the specular term (IDI_CAR_FX)
     const specular = this.nfsu2 ? '2.0' : '1.0';
+    // the alpha test passes texel alpha above the game's reference (`nfsuGameRules`: NFSU 0xaa, NFSU2 0x5f, the car
+    // effect's BLENDSTATE of speed2.exe 0x5bcc30)
+    const alphaReference = nfsuGameRules(this.info.game).alphaReference.toFixed(1);
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, uniforms, this.sky);
       shader.uniforms['nfsuMapSrgb'] = {
@@ -1330,7 +1334,7 @@ export class NfsuCarMeshController implements CarMeshController {
             ${envmap === 'none' ? 'env = vec3( 0.0 );' : envmap === 'only' ? 'd = vec4( 0.0 ); specular = vec3( 0.0 );' : ''}
             vec3 rgb = 2.0 * d.rgb + 2.0 * d.a * ( ${specular} * specular + 2.0 * env );
             float a = clamp( 2.0 * d.a, 0.0, 1.0 );
-            if ( ${object.alpha_test ? '1' : '0'} == 1 && floor( texel.a * 255.0 + 0.5 ) <= 170.0 ) {
+            if ( ${object.alpha_test ? '1' : '0'} == 1 && floor( texel.a * 255.0 + 0.5 ) <= ${alphaReference} ) {
               discard;
             }
             gl_FragColor = vec4( sRGBTransferEOTF( vec4( clamp( rgb, 0.0, 1.0 ), 1.0 ) ).rgb, ${
@@ -1340,7 +1344,7 @@ export class NfsuCarMeshController implements CarMeshController {
         );
     };
     material.customProgramCacheKey = () =>
-      `nfsu-car-${envmap}-${object.alpha_test ? 'test' : 'none'}-${object.blend === 'none' ? 'opaque' : 'blend'}-${specular}`;
+      `nfsu-car-${envmap}-${object.alpha_test ? `test${alphaReference}` : 'none'}-${object.blend === 'none' ? 'opaque' : 'blend'}-${specular}`;
     material.needsUpdate = true;
     const previous = mesh.onBeforeRender;
     const wheel = [this.wheelSlot, 'FRONT_BRAKE', 'REAR_BRAKE'].includes(this.slotOfMesh(nfsuMeshName(mesh)) ?? '');
