@@ -58,6 +58,7 @@ from serializers.common.three_d.obj_reader import ObjObject, read_obj
 from serializers.misc.nfs5_car_model import (
     NFS5_LAYER_SKY_MAP,
     NFS5_LAYER_SPECULAR_TEXTURE,
+    nfs5_damage_zones,
     nfs5_layer_parameter_keys,
     nfs5_render_methods,
     nfs5_set_material_float,
@@ -338,16 +339,6 @@ def update_level_planes(parts: _Parts, lod: int, moved: Optional[set] = None):
             culling['data'][first + k] = {'normal': _point(normal), 'threshold': threshold}
 
 
-def vertex_zones(zones_data: dict) -> Dict[int, int]:
-    """vertex -> zone of a `zd` part's data"""
-    result = {}
-    indices = zones_data['vertex_indices']
-    for zone in zones_data['zones']:
-        for v in indices[zone['first_index'] : zone['first_index'] + zone['num_vertices']]:
-            result[v] = zone['zone']
-    return result
-
-
 def set_zones(zone_part: dict, zones: Dict[int, Optional[int]]):
     """A `zd` part's data from vertex -> zone (255 or None: in no zone): the zones in ascending order, their vertices
     ascending"""
@@ -604,7 +595,7 @@ class Nfs5CarImport:
             if zone_part is None:
                 self.ignored.append(f'nfs5DamageZones of {self.level_label(i, lod)} (the level has no damage zones)')
             else:
-                zones_now = vertex_zones(zone_part['data'])
+                zones_now = nfs5_damage_zones(zone_part['data'])
                 if any(zones_now.get(v, 255) != z for v, z in new_zones.items()):
                     zones_now.update(new_zones)
                     set_zones(zone_part, zones_now)
@@ -1085,7 +1076,7 @@ class _LevelBuilder:
         old_damaged = old.level('VertexPart', lod, 0, 8)
         origin = to_new({'x': 0.0, 'y': 0.0, 'z': 0.0})
         old_zone_part = old.zones(lod)
-        old_zones = vertex_zones(old_zone_part['data']) if old_zone_part is not None else {}
+        old_zones = nfs5_damage_zones(old_zone_part['data']) if old_zone_part is not None else {}
         zero_planes = old.planes_zero(lod)
         # the nearest vertex of the level as it was, for the frames, dents and zones without objects of their own
         nearest = (

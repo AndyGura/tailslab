@@ -22,7 +22,8 @@ from resources.eac.geometries.nfs5 import CrpGeometry, crp_stream_indices, crp_t
 from serializers import CrpGeometrySerializer
 from serializers.common.three_d.obj_reader import read_obj
 from serializers.geometries import OBJ_EXPORT_SETTINGS
-from serializers.misc.nfs5_car_import import _Parts, part_id, vertex_zones
+from serializers.misc.nfs5_car_import import _Parts, part_id
+from serializers.misc.nfs5_car_model import nfs5_damage_zones
 
 BODY = 'Body_a30_LOD1_ai0'
 
@@ -275,9 +276,9 @@ class TestNfs5CarImport(unittest.TestCase):
         }
         old_zones = {
             tuple(old_parts.level('VertexPart', 1)['data'][v]['position'].values()): z
-            for v, z in vertex_zones(old_parts.zones(1)['data']).items()
+            for v, z in nfs5_damage_zones(old_parts.zones(1)['data']).items()
         }
-        new_zones = vertex_zones(new_parts.zones(1)['data'])
+        new_zones = nfs5_damage_zones(new_parts.zones(1)['data'])
         for k, (v, d) in enumerate(
             zip(new_parts.level('VertexPart', 1)['data'], new_parts.level('VertexPart', 1, 0, 8)['data'])
         ):
@@ -325,7 +326,7 @@ class TestNfs5CarImport(unittest.TestCase):
         old_world, new_world = vertices(old), vertices(new)
         self.assertNotEqual(old.matrix(1), new.matrix(1))
         old_dents, new_dents = dents(old), dents(new)
-        old_zones, new_zones = vertex_zones(old.zones(1)['data']), vertex_zones(new.zones(1)['data'])
+        old_zones, new_zones = nfs5_damage_zones(old.zones(1)['data']), nfs5_damage_zones(new.zones(1)['data'])
         mismatched = []
         for v, p in enumerate(new_world):
             n = int(np.argmin(np.sum((old_world - p) ** 2, axis=1)))
