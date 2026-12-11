@@ -1807,6 +1807,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   toggleIconKind(kind: string) {
     if (this.hiddenIconKinds.has(kind)) {
       this.hiddenIconKinds.delete(kind);
+      // the handles of the chunks loaded meanwhile
+      this.scheduleHandleSync();
     } else {
       this.hiddenIconKinds.add(kind);
     }

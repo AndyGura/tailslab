@@ -5,6 +5,7 @@ import { Subject } from 'rxjs';
 import { MeshBasicMaterial, Texture } from 'three';
 import { TrackMapBlockUiComponent } from './track-map.block-ui.component';
 import { ChangesService } from '../../../../services/changes.service';
+import { MainService } from '../../../../services/main.service';
 import {
   EDITOR_3D_PROVIDERS,
   trackEditor3dWorlds,
@@ -174,5 +175,35 @@ describe('TrackMapBlockUiComponent', () => {
     expect(component.area$.value).toBe(0);
     const at = component.renderer.position;
     expect(Math.hypot(at.x, at.y)).toBeGreaterThan(300);
+  });
+
+  it('should show the icons of the chunks loaded while their kind was switched off once it is switched on', async () => {
+    await waitFor(() => made.renderers.length === 1);
+    const component = fixture.componentInstance as any;
+    component.world.pauseWorld();
+    const api = TestBed.inject(MainService).api as any;
+    api.spatialHandles = jasmine.createSpy('spatialHandles').and.resolveTo([{ id: 'l0', chunk: 0, position: {} }]);
+    try {
+      const node = {};
+      Object.assign(component, {
+        resourceId: 'g/TR00.FRD',
+        iconKinds: [{ kind: 'lights', icon: 'lightbulb' }],
+        // a stand-in of the map with one chunk loaded
+        map: { loadedChunks: new Map([[node, 'fingerprint']]) },
+      });
+      component.chunkIndices.set(node, 0);
+      // the lights switched off while the chunk loads
+      component.toggleIconKind('lights');
+      await component.syncHandles();
+      expect(api.spatialHandles).not.toHaveBeenCalled();
+
+      component.toggleIconKind('lights');
+      await waitFor(() => api.spatialHandles.calls.count() === 1);
+      expect(api.spatialHandles).toHaveBeenCalledWith('g/TR00.FRD', 'lights', [0]);
+      await waitFor(() => component.iconHandles.get('lights').get(0)?.length === 1);
+    } finally {
+      delete api.spatialHandles;
+      component.map = null;
+    }
   });
 });
