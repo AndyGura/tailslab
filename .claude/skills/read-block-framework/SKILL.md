@@ -164,8 +164,11 @@ the context tree (`unpack_from_bytes` and bare `ReadContext`s are eager).
   `BytesIO` buffer (decompressed data). `source_for_buffer` maps a context buffer to its source; a part
   over any other buffer is read eagerly.
 - File cache (`library/loader.py`): `files_cache` keeps at most `file_cache_size` (General settings,
-  default 16) least recently required files; `pin_file` / `unpin_file` exempt a file (the GUI pins the
-  files open in its tabs, `FileAPI.open_files`, and the files with unsaved changes; `FileAPI.close_file` drops one).
+  default 16) least recently required files, never dropping the one just read (pinned files filling the cache, it
+  stays until the next file is read); `pin_file` / `unpin_file` exempt a file (the GUI pins the
+  files open in its tabs, `FileAPI.open_files`, and the files with unsaved changes; `FileAPI.close_file` drops one;
+  a spatial edit pins every file it changes while it is made, `_ValueChanges.hold`: an edit of more compartments than
+  the cache holds keeps all of them).
   `clear_file_cache` forgets a file and closes its source. A write of a file besides the GUI's save ("Save as race /
   track") goes through `write_game_file` / `copy_game_file`: never over a file open in a tab (`refuse_open_files` of
   every file a save writes before it writes any: a refused save writes none), a copy of one open in a tab is its data
@@ -321,7 +324,11 @@ registry.
   data holds bytes, as read, and a bundle of thousands of deltas copies the field twice).
   `ResourceAPI.spatial_move` takes the moves of all selected handles and applies them as one undoable bundle
   (`apply_spatial_moves`: each move on the data the earlier ones left, a value changed twice is one change; values
-  following all the moves made once after them, `after_batch(key, item, values)`: an NFS6 compartment's floor; a move or
+  following all the moves made once after them, `after_batch(key, item, values)`: an NFS6 compartment's floor, a race
+  route made again once for every point moved (`RouteSpatialEditable.route_move_values`); what the moves and the
+  handles read back share made once, `batch_value(key, make)` (values the moves leave as they are: an NFS5 track's
+  article spheres), what the handles read back share made once, `read_back_value(key, make)` (an NFS5 track's chunk
+  layout and slices, the handles of a route, `route_handle`, and of NFS6's kinds); a move or
   handle read back that raises puts back every value the earlier moves changed, as `apply_spatial_action` and
   `apply_mesh_normals` do) and returns the handles read back; the GUI snaps to them and shows the difference. A block implements single moves only.
   Example: `TriMap` (props, terrain vertices, road points). An edit other than a move (a `route` kind's point added,

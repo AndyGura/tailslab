@@ -19,7 +19,8 @@ same way (`apply_mesh_normals`, `MeshSpatialEditable.mesh_auto_normals`). A mode
 (EAGL models: one bytes field) returns `BytesAt` values, which become 'binary_delta' changes of that field.
 The moves of one change are made one after another (`apply_spatial_moves`); a block finds the copies of a moved thing
 where they were before the change (`value_before_batch`) and makes what follows all of them once at its end
-(`after_batch`).
+(`after_batch`). What the moves of a change share is made once for all of them (`batch_value`: what they leave as it
+is), what the handles read back after it share once for all of those (`read_back_value`: a track's chunk layout).
 """
 
 import math
@@ -248,11 +249,24 @@ class RouteSpatialEditable(SpatialEditable):
             )
         return handles
 
+    def route_handle(self, read_data, handle_id: str) -> SpatialHandle:
+        """The handle of a route point, the route's handles made once for the handles read back after a change"""
+        handles = read_back_value(('route_handles', id(read_data)), lambda: self.route_handles(read_data))
+        return next(h for h in handles if h['id'] == handle_id)
+
     def route_move_values(self, read_data, handle_id: str, position: List[float]) -> Dict[Any, Any]:
-        points, closed = self._route(read_data)
-        points = [list(p) for p in points]
-        points[int(handle_id)] = [position[0], position[1]]
-        return self.race_route_values(read_data, points, closed)
+        """The values of a route point moved: the route made again once for every point a change moves
+        (`after_batch`)"""
+
+        def values(moved: List[Tuple[int, List[float]]]) -> Dict[Any, Any]:
+            points, closed = self._route(read_data)
+            points = [list(p) for p in points]
+            for index, point in moved:
+                points[index] = point
+            return self.race_route_values(read_data, points, closed)
+
+        moved = (int(handle_id), [position[0], position[1]])
+        return {} if after_batch(('route', id(read_data)), moved, values) else values([moved])
 
     def route_action(self, read_data, action: str, args: Dict[str, Any]) -> Tuple[Dict[Any, Any], Dict[str, Any]]:
         """The route's actions: 'insert' (`position` [x, y, ...] after the point `after`, -1: before the first one,
@@ -670,10 +684,18 @@ class VertexRecordSpatialEditable(MeshSpatialEditable):
         none for a mesh without normals"""
         raise NotImplementedError
 
+    # the layouts of the data of the last models a block read (one block reads every file of its class: a track's
+    # compartments edited together)
+    _RECORD_LAYOUTS_KEPT = 64
+
     def _layout(self, read_data) -> VertexRecordLayout:
-        cached = getattr(self, '_record_layout_cache', None)
+        cache = self.__dict__.setdefault('_record_layout_cache', {})
+        cached = cache.pop(id(read_data), None)
         if cached is None or cached[0] is not read_data:
-            cached = self._record_layout_cache = (read_data, self.record_layout(read_data))
+            cached = (read_data, self.record_layout(read_data))
+        cache[id(read_data)] = cached
+        while len(cache) > self._RECORD_LAYOUTS_KEPT:
+            cache.pop(next(iter(cache)))
         return cached[1]
 
     def _position(self, read_data, layout: VertexRecordLayout, vertex: int) -> List[float]:
@@ -875,6 +897,10 @@ def vertices_at(place, vertices: Iterable[Tuple[Any, Any]], distance: float = SA
 
 # the change `apply_spatial_moves` is making
 _BATCH: ContextVar[Optional['_ValueChanges']] = ContextVar('spatial_edit_batch', default=None)
+# the values its moves and the handles read back after it share (`batch_value`)
+_BATCH_MEMO: ContextVar[Optional[Dict[Any, Any]]] = ContextVar('spatial_edit_batch_memo', default=None)
+# the values the handles read back after a change share (`read_back_value`)
+_READ_BACK: ContextVar[Optional[Dict[Any, Any]]] = ContextVar('spatial_edit_read_back', default=None)
 
 
 def value_before_batch(read_data, path: str, current):
@@ -897,6 +923,30 @@ def after_batch(key, item, values: Callable[[List[Any]], Dict[Union[str, Resourc
     return True
 
 
+def batch_value(key, make: Callable[[], Any]):
+    """`make()`, made once for every move and handle read back of the change being made (`apply_spatial_moves`), at
+    each call outside one: for values its moves of one kind leave as they are (the spheres' centres of a track's
+    articles for its terrain vertex moves); `key` names the value and its data (`id(read_data)`)"""
+    memo = _BATCH_MEMO.get()
+    if memo is None:
+        return make()
+    if key not in memo:
+        memo[key] = make()
+    return memo[key]
+
+
+def read_back_value(key, make: Callable[[], Any]):
+    """`make()`, made once for every handle read back after a change (`apply_spatial_moves`, `apply_mesh_normals`: the
+    data is as the change left it), at each call outside one: a track's chunk layout; `key` names the value and its
+    data (`id(read_data)`)"""
+    memo = _READ_BACK.get()
+    if memo is None:
+        return make()
+    if key not in memo:
+        memo[key] = make()
+    return memo[key]
+
+
 def apply_spatial_moves(
     resource_id: str, block: SpatialEditable, read_data, kind: str, moves: List[Dict[str, Any]]
 ) -> Tuple[List[Dict[str, Any]], List[SpatialHandle]]:
@@ -906,16 +956,27 @@ def apply_spatial_moves(
     them (`after_batch`); a value changed by several moves gets one change, from its first old value to its last new
     one. Returns the 'set' changes (ids like the GUI builds them, old values included, for undo) and the handles read
     back from the changed data, in the order of `moves`"""
-    with _ValueChanges(resource_id, read_data) as changes:
-        token = _BATCH.set(changes)
+    changes = _ValueChanges(resource_id, read_data)
+    try:
+        with changes:
+            token, memo_token = _BATCH.set(changes), _BATCH_MEMO.set(changes.memo)
+            try:
+                for move in moves:
+                    changes.apply(
+                        block.spatial_move(read_data, kind, move['id'], move['position'], move.get('rotation'))
+                    )
+                for values, items in changes.after.values():
+                    changes.apply(values(items))
+            finally:
+                _BATCH.reset(token)
+                _BATCH_MEMO.reset(memo_token)
+        memo_token = _BATCH_MEMO.set(changes.memo)
         try:
-            for move in moves:
-                changes.apply(block.spatial_move(read_data, kind, move['id'], move['position'], move.get('rotation')))
-            for values, items in changes.after.values():
-                changes.apply(values(items))
+            handles = changes.read_back(lambda: [block.spatial_handle(read_data, kind, move['id']) for move in moves])
         finally:
-            _BATCH.reset(token)
-    handles = changes.read_back(lambda: [block.spatial_handle(read_data, kind, move['id']) for move in moves])
+            _BATCH_MEMO.reset(memo_token)
+    finally:
+        changes.release()
     return changes.list(), handles
 
 
@@ -924,9 +985,13 @@ def apply_spatial_action(
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Applies an action of a kind (`SpatialEditable.spatial_action`) to `read_data` as one change: its 'set' changes
     (old values included, for undo) and the result of the action"""
-    with _ValueChanges(resource_id, read_data) as changes:
-        values, result = block.spatial_action(read_data, kind, action, args)
-        changes.apply(values)
+    changes = _ValueChanges(resource_id, read_data)
+    try:
+        with changes:
+            values, result = block.spatial_action(read_data, kind, action, args)
+            changes.apply(values)
+    finally:
+        changes.release()
     return changes.list(), result
 
 
@@ -940,19 +1005,25 @@ def apply_mesh_normals(
     vertex with split normals (None: unchanged); made unit vectors, a zero one is left out) as one change, as
     `apply_spatial_moves`: the changes and the vertex handles read back, in the order of `normals`"""
     indices = []
-    with _ValueChanges(resource_id, read_data) as changes:
-        for index, normal in normals.items():
-            if normal and (normal[0] is None or isinstance(normal[0], (list, tuple))):
-                split = [unit_vector(n) if n is not None else None for n in normal]
-                if any(n is not None for n in split):
-                    changes.apply(block.mesh_split_normal_values(read_data, index, split))
+    changes = _ValueChanges(resource_id, read_data)
+    try:
+        with changes:
+            for index, normal in normals.items():
+                if normal and (normal[0] is None or isinstance(normal[0], (list, tuple))):
+                    split = [unit_vector(n) if n is not None else None for n in normal]
+                    if any(n is not None for n in split):
+                        changes.apply(block.mesh_split_normal_values(read_data, index, split))
+                        indices.append(index)
+                    continue
+                unit = unit_vector(normal)
+                if unit is not None:
+                    changes.apply(block.mesh_normal_values(read_data, index, unit))
                     indices.append(index)
-                continue
-            unit = unit_vector(normal)
-            if unit is not None:
-                changes.apply(block.mesh_normal_values(read_data, index, unit))
-                indices.append(index)
-    handles = changes.read_back(lambda: [block.spatial_handle(read_data, 'vertex', str(index)) for index in indices])
+        handles = changes.read_back(
+            lambda: [block.spatial_handle(read_data, 'vertex', str(index)) for index in indices]
+        )
+    finally:
+        changes.release()
     return changes.list(), handles
 
 
@@ -961,7 +1032,9 @@ class _ValueChanges:
     change, from its first old value to its last new one (ids like the GUI builds them, old values included, for
     undo). `BytesAt` values change their bytes field in place (a bytearray until the `with` block ends, bytes again then,
     as read) and get a 'binary_delta' change each (one per field and range). An exception in the `with` block (a later
-    move failing) or in `read_back` undoes every value applied, the data's own objects put back"""
+    move failing) or in `read_back` undoes every value applied, the data's own objects put back. Every file a value is
+    applied to stays in the file cache until `release` (a change moving the vertices of more compartments than the
+    cache holds keeps every one: the ones it changed first are not dropped and read again from the disk)"""
 
     def __init__(self, resource_id: str, read_data):
         self.resource_id = resource_id
@@ -975,6 +1048,11 @@ class _ValueChanges:
         self.before: Dict[Tuple[int, str], Any] = {}
         # the values made once after the moves: key -> (values function, items) (`after_batch`)
         self.after: Dict[Any, Tuple[Callable[[List[Any]], Dict], List[Any]]] = {}
+        # the values the moves share, made once: key -> value (`batch_value`)
+        self.memo: Dict[Any, Any] = {}
+        # the files the change pinned in the file cache, let go by `release` (the GUI's changes service pins those of
+        # the changes it adds)
+        self.held: set = set()
         from library.changes_service import BytesEdits
 
         self.bytes_edits = BytesEdits()
@@ -987,13 +1065,36 @@ class _ValueChanges:
         if exc_type is not None:
             self.revert()
 
+    def hold(self, resource_id: str):
+        """Keeps the file of a resource a value is applied to in the file cache until `release`"""
+        from library.loader import pin_file, pinned_files
+        from library.utils.id import id_to_path, split_id
+
+        name = split_id(resource_id)[0]
+        if name not in pinned_files:
+            pin_file(id_to_path(name))
+            self.held.add(name)
+
+    def release(self):
+        """Lets go the files the change pinned"""
+        from library.loader import unpin_file
+        from library.utils.id import id_to_path
+
+        for name in self.held:
+            unpin_file(id_to_path(name))
+        self.held.clear()
+
     def read_back(self, read: Callable[[], Any]):
-        """`read()` (the handles read back from the changed data), the values undone if it raises"""
+        """`read()` (the handles read back from the changed data, sharing `read_back_value`), the values undone if it
+        raises"""
+        token = _READ_BACK.set({})
         try:
             return read()
         except BaseException:
             self.revert()
             raise
+        finally:
+            _READ_BACK.reset(token)
 
     def revert(self):
         """Every value applied put back, the last edited first"""
@@ -1025,7 +1126,11 @@ class _ValueChanges:
         for path, new_value in new_values.items():
             resource_id, data = self.resource_id, self.read_data
             if isinstance(path, ResourcePath):
+                # pinned before it is read: a file read while the pinned ones fill the cache is dropped at once
+                self.hold(path.resource_id)
                 resource_id, data, path = path.resource_id, self._resource_data(path.resource_id), path.path
+            else:
+                self.hold(resource_id)
             parent_path, _, key = path.rpartition('/')
             parent = data_at_path(data, parent_path) if parent_path else data
             index = int(key) if isinstance(parent, list) else key

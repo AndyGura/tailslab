@@ -4,6 +4,7 @@ import os
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 from library import require_file, require_resource
 from library.loader import clear_file_cache, path_to_name, pin_file, unpin_file
@@ -625,6 +626,25 @@ class TestNfs6LevelPropsAndTerrain(unittest.TestCase):
         self.assertEqual(self._handles('terrain', [0])[0]['position'], moved['position'])
         models = self.block.spatial_models(self.data, 'terrain', [moved['id']], self.id)
         self.assertEqual([(m.name, m.resource_id) for m in models], [('comp02.o', compartment)])
+
+    def test_terrain_vertices_of_more_compartments_than_the_file_cache_holds_should_keep_their_moves(self):
+        moves = []
+        for chunk in (0, 1):
+            handle = self._handles('terrain', [chunk])[0]
+            moves.append({'id': handle['id'], 'position': [handle['position'][0] + 1.0, *handle['position'][1:]]})
+        # the compartments read during the change, each dropping the other from a cache of one file
+        for name in ('comp01.o', 'comp02.o'):
+            clear_file_cache(os.path.join(os.path.dirname(self.level), name))
+        with mock.patch('library.loader._file_cache_size', return_value=1):
+            _, read_back = apply_spatial_moves(self.id, self.block, self.data, 'terrain', moves)
+        for move, handle in zip(moves, read_back):
+            self.assertEqual([round(v, 4) for v in handle['position']], [round(v, 4) for v in move['position']])
+        # the compartments' trees hold the moves
+        for move in moves:
+            self.assertEqual(
+                [round(v, 4) for v in self.block.spatial_handle(self.data, 'terrain', move['id'])['position']],
+                [round(v, 4) for v in move['position']],
+            )
 
     def _floor_at(self, vertex_position, second_position=None):
         """comp02.viv with a floor of two quads, the first with a corner at a vertex of comp02.o (export space) and a

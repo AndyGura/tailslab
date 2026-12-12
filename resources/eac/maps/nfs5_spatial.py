@@ -12,7 +12,14 @@ import math
 import re
 from typing import Dict, List, Optional, Tuple
 
-from library.spatial_edit import ResourcePath, SpatialEditable, SpatialHandle, stored_value
+from library.spatial_edit import (
+    ResourcePath,
+    SpatialEditable,
+    SpatialHandle,
+    batch_value,
+    read_back_value,
+    stored_value,
+)
 from resources.eac.maps.nfs4_spatial import matrix_export_rotation, rotate_export_yaw, yaw_of
 
 NFS5_TRACK_SPATIAL_EDIT_KINDS = [
@@ -191,9 +198,17 @@ def _turn(v, angle: float) -> Point:
 
 
 def _track_chunks(read_data):
+    """The track's chunk layout (`nfs5_track_chunks`), made once for the handles read back after a change"""
     from serializers.misc.nfs5_track_chunks import nfs5_track_chunks
 
-    return nfs5_track_chunks(read_data)
+    return read_back_value(('nfs5_track_chunks', id(read_data)), lambda: nfs5_track_chunks(read_data))
+
+
+def _track_spline(read_data):
+    """The track's slices (`nfs5_track_spline`), made once for the handles read back after a change"""
+    from serializers.misc.nfs5_track_chunks import nfs5_track_spline
+
+    return read_back_value(('nfs5_track_spline', id(read_data)), lambda: nfs5_track_spline(read_data))
 
 
 def _tag_text(tag) -> str:
@@ -395,9 +410,7 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
         }
 
     def _slice_handle(self, read_data, layout, n: int) -> SpatialHandle:
-        from serializers.misc.nfs5_track_chunks import nfs5_track_spline
-
-        k, slices, _ = nfs5_track_spline(read_data)
+        k, slices, _ = _track_spline(read_data)
         section = next((m for m, (first, last) in enumerate(layout.sections) if first <= n <= last), None)
         return {
             'id': str(n),
@@ -729,16 +742,23 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
         return changes
 
     def _articles_near(self, read_data, point: Point) -> List[int]:
-        """The articles whose sphere (and a margin) holds a point (CRP coordinates)"""
+        """The articles whose sphere (and a margin) holds a point (CRP coordinates); the spheres' centres found once
+        for the moves of a change (they move none: a sphere only grows)"""
         from serializers.misc.nfs5_track_chunks import nfs5_article_base, nfs5_article_centre
 
-        near = []
-        for i, article in enumerate(read_data['articles']):
-            _, base = nfs5_article_base(article)
-            centre = nfs5_article_centre(article)
-            if base is not None and math.dist(centre, point) <= base['radius'][0] + _SHARED_VERTEX_REACH:
-                near.append(i)
-        return near
+        def spheres():
+            found = []
+            for i, article in enumerate(read_data['articles']):
+                _, base = nfs5_article_base(article)
+                if base is not None:
+                    found.append((i, base, nfs5_article_centre(article)))
+            return found
+
+        return [
+            i
+            for i, base, centre in batch_value(('nfs5_article_spheres', id(read_data)), spheres)
+            if math.dist(centre, point) <= base['radius'][0] + _SHARED_VERTEX_REACH
+        ]
 
     def _vertex_ranges(self, read_data, mesh, article: int, lod: int) -> List[Tuple[int, int]]:
         """(first vertex, count) of the article's first-frame vertex parts of a level"""
@@ -794,10 +814,8 @@ class Nfs5RacingLineSpatialEditable(_LinkedTrackSpatialEditable):
         }
 
     def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
-        from serializers.misc.nfs5_track_chunks import nfs5_track_spline
-
         track = self._track()
-        return self._handle(read_data, nfs5_track_spline(track)[1], _track_chunks(track), int(handle_id))
+        return self._handle(read_data, _track_spline(track)[1], _track_chunks(track), int(handle_id))
 
     def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict:
         s = int(handle_id)

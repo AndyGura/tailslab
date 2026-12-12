@@ -258,11 +258,17 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         raise ValueError(f'Unknown spatial edit kind {kind}')
 
     def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
+        from library.spatial_edit import read_back_value
+
+        if kind == 'route_point':
+            return self.route_handle(read_data, handle_id)
+        # the handles of the kind (of the vertex's chunk), made once for the handles read back after a change
         if kind == 'terrain':
-            return next(
-                h for h in self._terrain_handles(read_data, [int(handle_id.split('/')[0])]) if h['id'] == handle_id
-            )
-        return next(h for h in self.spatial_handles(read_data, kind) if h['id'] == handle_id)
+            chunk = int(handle_id.split('/')[0])
+            key, make = ('nfs6_handles', id(read_data), kind, chunk), lambda: self._terrain_handles(read_data, [chunk])
+        else:
+            key, make = ('nfs6_handles', id(read_data), kind), lambda: self.spatial_handles(read_data, kind)
+        return next(h for h in read_back_value(key, make) if h['id'] == handle_id)
 
     def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict[Any, Any]:
         from resources.eac.maps import nfs6_level

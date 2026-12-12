@@ -144,3 +144,14 @@ class TestFileCacheBound(unittest.TestCase):
         self.assertNotIn(path_to_name(self.paths[0]), pinned_files)
         self.file_api.close_file(self.paths[1])
         self.assertNotIn(path_to_name(self.paths[1]), pinned_files)
+
+    def test_file_just_read_stays_while_the_pinned_ones_fill_the_cache(self):
+        with mock.patch.dict(os.environ, {'NFS_RESOURCES_CONVERTER_GENERAL_FILE_CACHE_SIZE': '2'}):
+            self.file_api.open_file(self.paths[0], update_recent_files=False)
+            self.file_api.open_file(self.paths[1], update_recent_files=False)
+            (_, _, third) = require_file(self.paths[2])
+            # read again, the same tree (an edit of it is kept), until the next file is read
+            self.assertTrue(require_file(self.paths[2])[2] is third)
+            self.assertIn(path_to_name(self.paths[2]), files_cache)
+        self.file_api.close_file(self.paths[0])
+        self.file_api.close_file(self.paths[1])

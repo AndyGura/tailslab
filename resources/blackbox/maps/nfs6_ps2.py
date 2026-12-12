@@ -2260,7 +2260,9 @@ class Nfs6Ps2TrackBundle(RouteSpatialEditable, Nfs6Ps2ChunkBundle):
         return self.route_handles(read_data, chunks)
 
     def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
-        return next(h for h in self.spatial_handles(read_data, kind) if h['id'] == handle_id)
+        if kind != 'route_point':
+            raise ValueError(f'Unknown spatial edit kind {kind}')
+        return self.route_handle(read_data, handle_id)
 
     def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict[Any, Any]:
         if kind != 'route_point':

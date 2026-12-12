@@ -889,13 +889,15 @@ def _drop_cached_file(name: str, close_source: bool):
 
 
 def _evict_files_cache():
-    """Drops least recently required files over the cache size. Their lazy parts stay readable by whoever still
-    holds the tree (the file is just not shared anymore)"""
+    """Drops least recently required files over the cache size, never the one just read (with the pinned files filling
+    the cache, it stays until the next file is read: its reader's edits of it are kept). Their lazy parts stay
+    readable by whoever still holds the tree (the file is just not shared anymore)"""
     limit = _file_cache_size()
+    newest = next(reversed(files_cache), None)
     for name in list(files_cache.keys()):
         if len(files_cache) <= limit:
             break
-        if name not in pinned_files:
+        if name not in pinned_files and name != newest:
             _drop_cached_file(name, close_source=False)
 
 

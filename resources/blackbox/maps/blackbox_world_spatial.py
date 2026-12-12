@@ -217,7 +217,7 @@ class BlackBoxWorldSpatialEditable(RouteSpatialEditable):
 
     def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
         if kind == 'route_point':
-            return next(h for h in self.route_handles(read_data) if h['id'] == handle_id)
+            return self.route_handle(read_data, handle_id)
         world = self._world(read_data)
         if kind == 'section':
             return self._section_handle(world, int(handle_id))
