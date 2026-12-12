@@ -93,7 +93,7 @@
                   <label class="row">
                     <input
                       type="radio"
-                      [name]="'filter_' + f"
+                      [name]="radioGroup + '_filter_' + f"
                       [checked]="viewFilter.opts.checkedIndex === i"
                       (change)="pickFilterGroup(i, f)" />
                     <span class="name">{{ groupName }}</span>
@@ -197,7 +197,7 @@
                 <label class="row">
                   <input
                     type="radio"
-                    [name]="'control_' + i + '_' + j"
+                    [name]="radioGroup + '_control_' + i + '_' + j"
                     [checked]="c.value === option"
                     (change)="controlChanged(c, option)" />
                   <span class="name">{{ option }}</span>

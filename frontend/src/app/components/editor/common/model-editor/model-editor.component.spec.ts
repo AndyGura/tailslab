@@ -126,4 +126,24 @@ describe('ModelEditorComponent', () => {
     await waitFor(() => !GgWorld.documentWorlds.includes(world));
     expect(made.renderers.every(r => r.disposed)).toBeTrue();
   });
+
+  it("should name its radio groups apart from another editor's: an editor in a hidden tab keeps its pick", () => {
+    const other = TestBed.createComponent(ModelEditorComponent);
+    const radioNames = (f: ComponentFixture<ModelEditorComponent>): string[] =>
+      Array.from(f.nativeElement.querySelectorAll('input[type=radio]') as NodeListOf<HTMLInputElement>).map(
+        input => input.name,
+      );
+    for (const f of [fixture, other]) {
+      f.componentRef.setInput('customControls', [
+        {
+          title: 'Paint',
+          controls: [{ label: 'Colour', type: 'radio', options: ['Red', 'Blue'], value: 'Red', change: () => {} }],
+        },
+      ]);
+      f.detectChanges();
+    }
+    expect(radioNames(fixture).length).toBe(2);
+    expect(radioNames(other).filter(name => radioNames(fixture).includes(name))).toEqual([]);
+    other.destroy();
+  });
 });

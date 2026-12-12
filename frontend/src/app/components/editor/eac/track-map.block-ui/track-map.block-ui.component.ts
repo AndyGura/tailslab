@@ -120,6 +120,7 @@ import { SpatialSelectionPanelComponent } from '../../common/spatial-edit/spatia
 import { AssetLinksComponent } from '../../common/asset-links/asset-links.component';
 import { EditWarningsComponent } from '../../common/edit-warnings/edit-warnings.component';
 import { isFileId, isSameFile, pathToId, splitId } from '../../../../utils/join-id';
+import { uniqueId } from '../../../../utils/unique-id';
 import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
 import { LinkedFile } from '../../../../services/api/api-types';
@@ -452,6 +453,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   private loadToken = 0;
   // the texture archive of the track opened not loaded yet: a load overtaken before it did leaves it to the next one
   private textureArchivePending = false;
+  // the prefix of this viewer's radio group names
+  readonly radioGroup = uniqueId('track_viewer');
   // by handle id
   private readonly spatialPreview = new Map<string, SpatialPreview>();
   private pointerOver = false;

@@ -88,6 +88,7 @@ import { LinkedFilesComponent } from '../linked-files/linked-files.component';
 import { BlockActionsComponent } from '../block-actions/block-actions.component';
 import { MeshNormalsPanelComponent } from './mesh-normals-panel/mesh-normals-panel.component';
 import { LinkedFile } from '../../../../services/api/api-types';
+import { uniqueId } from '../../../../utils/unique-id';
 
 export type {
   EditorControl,
@@ -367,6 +368,8 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   // the OBJ shown: the same one loaded again keeps the camera and the visibility
   private loadedObjPath: string | null = null;
   private _customControls: EditorControlGroup[] = [];
+  // the prefix of this editor's radio group names
+  readonly radioGroup = uniqueId('model_editor');
   // the section of the button clicked (`controlClicked`)
   private clickedGroup: string | null = null;
   // the values set in the preview controls of the model shown
