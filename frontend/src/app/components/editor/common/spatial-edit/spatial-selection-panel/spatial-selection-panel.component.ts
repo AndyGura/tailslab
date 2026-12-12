@@ -115,18 +115,27 @@ export class SpatialSelectionPanelComponent implements OnChanges, OnDestroy {
     }
   }
 
-  // a value typed in: the new transform goes to the data like a gizmo move
-  async applyInputs() {
+  // a value typed in, of the position's component `i`: the selection moves along that axis only, like a gizmo move
+  // (the other inputs hold the place rounded)
+  async applyPosition(i: number) {
     if (!this.controller || !this.selection.length) {
       return;
     }
-    const position = new Vector3(...this.position.map(v => +v || 0));
-    let rotation: Quaternion | null = null;
-    if (this.showRotation) {
-      const [x, y, z] = this.rotationDegrees.map(v => MathUtils.degToRad(+v || 0));
-      rotation = new Quaternion().setFromEuler(new Euler(x, y, z, 'XYZ'));
+    const position = this.controller.pivotPosition;
+    position.setComponent(i, +this.position[i] || 0);
+    await this.controller.moveSelection(position, null);
+  }
+
+  // a value typed in, of the rotation's angle `i` (degrees, XYZ Euler angles): the handle turns about that axis only,
+  // at its place (the other inputs hold the angles rounded)
+  async applyRotation(i: number) {
+    const handle = this.selection[0];
+    if (!this.controller || !this.showRotation || !handle) {
+      return;
     }
-    await this.controller.moveSelection(position, rotation);
+    const euler = new Euler().setFromQuaternion(new Quaternion().fromArray(handle.rotation!), 'XYZ');
+    euler[(['x', 'y', 'z'] as const)[i]] = MathUtils.degToRad(+this.rotationDegrees[i] || 0);
+    await this.controller.moveSelection(this.controller.pivotPosition, new Quaternion().setFromEuler(euler));
   }
 
   snapText(snap: SpatialSnap): string {

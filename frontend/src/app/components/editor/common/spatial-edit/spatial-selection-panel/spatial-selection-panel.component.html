@@ -10,7 +10,7 @@
             step="0.1"
             [disabled]="!axisEditable(axis, false)"
             [(ngModel)]="position[i]"
-            (change)="applyInputs()" />
+            (change)="applyPosition(i)" />
         </label>
       }
     </div>
@@ -25,7 +25,7 @@
                 step="1"
                 [disabled]="!axisEditable(axis, true)"
                 [(ngModel)]="rotationDegrees[i]"
-                (change)="applyInputs()" />
+                (change)="applyRotation(i)" />
               <span class="unit">°</span>
             </label>
           }
