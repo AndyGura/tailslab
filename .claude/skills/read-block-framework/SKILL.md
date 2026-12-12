@@ -173,7 +173,8 @@ the context tree (`unpack_from_bytes` and bare `ReadContext`s are eager).
   stream file); Undo / Redo take the last one whatever its file (the GUI then shows the tab of its file). Each file
   has a saved point (`saved_revisions`: the revision its disk data is; None after a new change dropped the redo
   changes it was saved with): it has unsaved changes while a change of it lies between that point and the revision in
-  memory (`unsaved_files`, endpoint `changes_state`). A change the backend makes (`append_changes`: spatial edits,
+  memory (`unsaved_files`, endpoint `changes_state`; `unsaved_changes(name)`: those changes, what an export cache of
+  a linked file keys on besides its state on disk). A change the backend makes (`append_changes`: spatial edits,
   imports) is added to the history before it is sent to the GUI, which asks for the history's state on getting it; one
   that can't be sent is undone, the history left as it was (the files it pinned let go), and the error raised. `FileAPI.save_file` writes one
   file, its tree in the cache; `close_file` and a reload (`open_file(force_reload)`) drop the file's changes (`forget_file`: a bundle keeps the

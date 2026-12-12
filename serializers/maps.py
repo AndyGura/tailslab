@@ -4951,21 +4951,27 @@ class Nfs6Ps2TrackChunks:
         self.bundle_animations = dict(self.world.animations)
         self.world.lighting_materials = {}
         self.textures_key = None
+        self.textures_changes = []
         self.sceneries, self.pivots = nfs6_ps2_world_chunks(self.world)
         self.zones = nfs6_ps2_visible_zones(nfs6_ps2_bundle_data(data))
 
-    def load_textures(self, id: Optional[str]) -> list:
+    def load_textures(self, resource_id: Optional[str]) -> list:
         """The world's textures made the bundle's and those of its linked texture packs (`NFS6_PS2_TRACK_TEXTURE_PACKS`
-        of the resource `id`), its lighting materials those of `NFS6_PS2_TRACK_LIGHTING`, read again when another file
-        is picked or a file changed on disk; returns the files' key (path, time, size)"""
+        of the resource `resource_id`), its lighting materials those of `NFS6_PS2_TRACK_LIGHTING`, each file as its tree
+        in the file cache has it (open in a tab: with its unsaved changes), read again when another file is picked, a
+        file changed on disk or its unsaved changes are others; returns the files' key (path, time, size, the unsaved
+        changes: kept in `textures_changes`, their ids no other change takes)"""
         from library import require_resource
+        from library.changes_service import ChangesService
         from serializers.geometries import nfs6_ps2_pack_contents
 
-        paths = [x.path(id) for x in NFS6_PS2_TRACK_TEXTURE_PACKS] if id else []
-        lighting_path = NFS6_PS2_TRACK_LIGHTING.path(id) if id else None
+        paths = [x.path(resource_id) for x in NFS6_PS2_TRACK_TEXTURE_PACKS] if resource_id else []
+        lighting_path = NFS6_PS2_TRACK_LIGHTING.path(resource_id) if resource_id else None
+        files = [p if p and os.path.isfile(p) else None for p in [*paths, lighting_path]]
+        changes = [ChangesService.unsaved_changes(path_to_name(p)) if p else [] for p in files]
         key = [
-            [p, os.stat(p).st_mtime_ns, os.stat(p).st_size] if p and os.path.isfile(p) else None
-            for p in [*paths, lighting_path]
+            [p, os.stat(p).st_mtime_ns, os.stat(p).st_size, [id(c) for c in unsaved]] if p else None
+            for p, unsaved in zip(files, changes)
         ]
         if key != self.textures_key:
             self.world.textures = dict(self.bundle_textures)
@@ -4985,7 +4991,7 @@ class Nfs6Ps2TrackChunks:
                     self.world.lighting_materials = nfs6_ps2_pack_contents([lighting_data])[1]
                 except Exception:
                     traceback.print_exc()
-            self.textures_key = key
+            self.textures_key, self.textures_changes = key, changes
         return key
 
 

@@ -252,11 +252,16 @@ class ChangesService:
     def is_unsaved(cls, name: str) -> bool:
         """Whether the data of the file `name` in memory differs from its disk: a change of it between its saved point
         and the revision in memory (made since the save, or undone after it)"""
+        return cls.saved_revisions.get(name, 0) is None or bool(cls.unsaved_changes(name))
+
+    @classmethod
+    def unsaved_changes(cls, name: str) -> List[Dict[str, Any]]:
+        """The changes making the data of the file `name` in memory differ from its disk: those of it between its saved
+        point and the revision in memory (made since the save, or undone after it; with no saved point in the history,
+        every one applied)"""
         saved = cls.saved_revisions.get(name, 0)
-        if saved is None:
-            return True
-        lo, hi = sorted((saved, cls.local_revision))
-        return any(name in change_files(c) for c in cls.changes[lo:hi])
+        lo, hi = (0, cls.local_revision) if saved is None else sorted((saved, cls.local_revision))
+        return [c for c in cls.changes[lo:hi] if name in change_files(c)]
 
     @classmethod
     def unsaved_files(cls) -> Set[str]:

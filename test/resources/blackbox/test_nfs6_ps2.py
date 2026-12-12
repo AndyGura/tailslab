@@ -281,6 +281,52 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
             self.assertFalse(route['closed'])
             self.assertEqual(route['roads'], [])
 
+    def test_chunk_export_should_draw_a_linked_texture_pack_as_its_tab_has_it(self):
+        from library.changes_service import ChangeExecutor, ChangesService
+        from library.utils.id import join_id, path_to_name
+
+        with open(BUNDLE, 'rb') as f:
+            raw = f.read()
+        start = 0
+        while struct.unpack_from('<I', raw, start)[0] != 0xB0300001:
+            start += 8 + struct.unpack_from('<I', raw, start + 4)[0]
+        end = start + 8 + struct.unpack_from('<I', raw, start + 4)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            tracks = os.path.join(folder, 'TRACKS')
+            os.makedirs(tracks)
+            bundle_path, pack_path = os.path.join(tracks, 'TRACKB99.BUN'), os.path.join(tracks, 'TEX99LOCATION.BIN')
+            # the bundle's texture pack moved to the location's
+            with open(bundle_path, 'wb') as f:
+                f.write(raw[:start] + raw[end:])
+            with open(pack_path, 'wb') as f:
+                f.write(raw[start:end])
+            (name, _, data) = require_file(bundle_path)
+            serializer = Nfs6Ps2TrackBundleSerializer()
+            out = os.path.join(folder, 'out')
+            png = os.path.join(out, 'textures', 'd1cb9bb2.png')
+            serializer.serialize_chunks(data, out, id=name, chunks=[0])
+            with open(png, 'rb') as f:
+                before = f.read()
+            # the pack's texels inverted in memory (a texture imported in its tab, not saved)
+            (_, _, pack) = require_file(pack_path)
+            texels = pack['chunks'][0]['data']['sub_chunks'][2]['data']['data']
+            change = {
+                'op': 'set',
+                'id': join_id(path_to_name(pack_path), 'chunks/0/data/sub_chunks/2/data/data'),
+                'newValue': bytes(255 - x for x in texels),
+                'oldValue': texels,
+            }
+            ChangeExecutor.apply_change(change)
+            ChangesService.changes.append(change)
+            ChangesService.local_revision += 1
+            try:
+                serializer.serialize_chunks(data, out, id=name, chunks=[0])
+                with open(png, 'rb') as f:
+                    self.assertNotEqual(f.read(), before)
+            finally:
+                ChangeExecutor.revert_change(change)
+                ChangesService.clear()
+
     def _serialize_race_objects(self, path, chunked):
         """Exports the sample with its second instance drawn in forward races only and a ground polygon under the
         scenery; returns the files' names"""
