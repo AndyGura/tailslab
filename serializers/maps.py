@@ -3668,7 +3668,7 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
                     mesh.change_axes(new_z='y', new_y='z', pivot=True)
                     mesh.pivot_offset = tuple(mesh.pivot_offset[k] + chunk_pos[k] for k in range(3))
                 dummies = [
-                    _nfs4_prop_dummy(f'prop_{k}', model_id, prop, pivot)
+                    self._prop_dummy(f'prop_{k}', prop, model_id, pivot)
                     for k, (model_id, _, prop) in enumerate(props_by_chunk[i])
                 ] + _nfs4_light_dummies(data, i, pivot, glows)
                 scene = terrain_chunk_scene(f'terrain_chunk_{i}', _with_white_vertex_colors(meshes), dummies=dummies)
@@ -3692,33 +3692,6 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
             'chunks': {i: {**state, 'position': _to_export_axes(positions[i])} for i, state in states.items()},
             'files': files,
         }
-
-
-def _nfs4_prop_dummy(name: str, model_id: str, prop: TrackProp, pivot: tuple) -> dict:
-    """The dummy of an NFS4 prop in a chunk at `pivot` (as `EacTrackSerializer._export_track` writes them): position
-    relative to the chunk, export axes; an animated prop's keyframes in the same coordinates"""
-    position, orientation = prop.keyframes[0]
-    properties = {'is_prop': True, 'type': 'model', 'model_ref_id': model_id, **prop.properties}
-    if prop.is_animated:
-        properties['animation'] = json.dumps(
-            {
-                'delay': prop.delay,
-                'frame_duration': animation_frame_duration(prop.delay),
-                'frames': [
-                    {
-                        'position': _to_export_axes([p[k] - pivot[k] for k in range(3)]),
-                        'quaternion': _quaternion_to_export_axes(q),
-                    }
-                    for p, q in prop.keyframes
-                ],
-            }
-        )
-    return {
-        'name': name,
-        'position': _to_export_axes([position[k] - pivot[k] for k in range(3)]),
-        'quaternion': _quaternion_to_export_axes(orientation),
-        'properties': properties,
-    }
 
 
 def nfs4_ai_line_json(data: dict, speeds: Optional[dict]) -> dict:
