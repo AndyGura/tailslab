@@ -286,6 +286,14 @@ class GeoGeometry(MeshSpatialEditable, DeclarativeCompoundBlock):
     def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
         return 'parts/%d/vertices/%d' % self._part_item(read_data, 'vertices', index)
 
+    # the part of a handle as the GUI names the exported meshes' parts (`geoMeshPart`): its index in `parts`, so a
+    # position of two parts' vertices moves the mesh of the picked one only
+    def mesh_vertex_part(self, read_data, index: int) -> Optional[str]:
+        return str(self._part_item(read_data, 'vertices', index)[0])
+
+    def mesh_polygon_part(self, read_data, index: int) -> Optional[str]:
+        return str(self._part_item(read_data, 'polygons', index)[0])
+
     def mesh_polygon_textures(self, read_data, indices: List[int], resource_id: str) -> List:
         # the images of the QFS named as the model (`NFS2_GEO_TEXTURES`), by the polygons' texture names
         from library.texture_refs import archive_textures

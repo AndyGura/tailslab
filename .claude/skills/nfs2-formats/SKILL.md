@@ -47,7 +47,9 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   `GeoGeometryBlockUiComponent` in the model editor, skill `track-viewer-and-3d-export`): `GeoGeometry` is a
   `MeshSpatialEditable` (the vertices and polygons of the 32 parts numbered on from part to part; export space
   [x + pos.x, z + pos.z, y + pos.y] as the OBJ; polygon handles in the drawn order: the stored order with
-  `flip_normal`, else reversed, 3 corners for a triangle); a vertex move is stored relative to its part's `pos`, in
+  `flip_normal`, else reversed, 3 corners for a triangle; a handle's part its index in `parts`, the component's
+  `meshPartFunction` the same index of an exported mesh, `geoMeshPart`: a position two parts share (114 of MCF1.GEO) is
+  a handle of each, moving its own part's mesh); a vertex move is stored relative to its part's `pos`, in
   8.8 fixed point (1/256 m, clamped to +-128 m). `GeoPolygonPropertiesComponent` (`geo-polygon-properties/`) edits
   the selected polygons, of any parts, in one change: texture (the images of the QFS, from the export's MTL),
   animation frames (1 stored as 0), `double_sided`, `flip_normal`, `color_keyed`; it shows the texture with the

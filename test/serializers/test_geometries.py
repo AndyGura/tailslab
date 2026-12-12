@@ -137,6 +137,25 @@ def _geo_parts(**parts):
     return [parts.get(f'part_{i}', _geo_part()) for i in range(32)]
 
 
+class TestGeoHandleParts(unittest.TestCase):
+    def test_handles_should_name_their_part_by_its_index(self):
+        from resources.eac.geometries.nfs2 import GeoGeometry
+
+        triangle = _geo_polygon([0, 1, 2], four=False, flip=True)
+        triangle['mapping']['double_sided'] = False
+        triangle['texture_name'] = 'body'
+        data = {
+            'parts': _geo_parts(
+                part_0=_geo_part([(0, 0, 0), (256, 0, 0), (0, 0, 256)], [triangle]),
+                part_21=_geo_part([(0, 0, 0), (512, 0, 0), (0, 0, 512)], [triangle]),
+            )
+        }
+        block = GeoGeometry()
+        # a position of both parts: a handle of each, of its own part (the GUI's `meshPartFunction`, `geoMeshPart`)
+        self.assertEqual([h['part'] for h in block.spatial_handles(data, 'vertex')], ['0'] * 3 + ['21'] * 3)
+        self.assertEqual([h['part'] for h in block.spatial_handles(data, 'polygon')], ['0', '21'])
+
+
 class TestGeoVertexNormals(unittest.TestCase):
     def assertVector(self, actual, expected):
         self.assertEqual(len(actual), 3)
