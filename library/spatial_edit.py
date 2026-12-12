@@ -24,7 +24,7 @@ import struct
 import time
 from collections import Counter
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
 
 from library.utils.id import join_id
 
@@ -880,7 +880,7 @@ def apply_spatial_moves(
     with _ValueChanges(resource_id, read_data) as changes:
         for move in moves:
             changes.apply(block.spatial_move(read_data, kind, move['id'], move['position'], move.get('rotation')))
-    handles = [block.spatial_handle(read_data, kind, move['id']) for move in moves]
+    handles = changes.read_back(lambda: [block.spatial_handle(read_data, kind, move['id']) for move in moves])
     return changes.list(), handles
 
 
@@ -917,20 +917,25 @@ def apply_mesh_normals(
             if unit is not None:
                 changes.apply(block.mesh_normal_values(read_data, index, unit))
                 indices.append(index)
-    return changes.list(), [block.spatial_handle(read_data, 'vertex', str(index)) for index in indices]
+    handles = changes.read_back(lambda: [block.spatial_handle(read_data, 'vertex', str(index)) for index in indices])
+    return changes.list(), handles
 
 
 class _ValueChanges:
     """New values applied to the data one after another as one change: a value changed several times gets one 'set'
     change, from its first old value to its last new one (ids like the GUI builds them, old values included, for
     undo). `BytesAt` values change their bytes field in place (a bytearray until the `with` block ends, bytes again then,
-    as read) and get a 'binary_delta' change each (one per field and range)"""
+    as read) and get a 'binary_delta' change each (one per field and range). An exception in the `with` block (a later
+    move failing) or in `read_back` undoes every value applied, the data's own objects put back"""
 
     def __init__(self, resource_id: str, read_data):
         self.resource_id = resource_id
         self.read_data = read_data
         self.timestamp = int(time.time() * 1000)
         self.changes: Dict[Any, Dict[str, Any]] = {}
+        # what puts a value back, by the key of its change, in the order of their first edit: (data, path, old value)
+        # of a 'set', (data, path, offset, old bytes) of a range of bytes
+        self._undo: Dict[Any, tuple] = {}
         from library.changes_service import BytesEdits
 
         self.bytes_edits = BytesEdits()
@@ -938,10 +943,43 @@ class _ValueChanges:
     def __enter__(self):
         return self
 
-    def __exit__(self, *exc_info):
-        self.bytes_edits.__exit__(*exc_info)
+    def __exit__(self, exc_type, *exc_info):
+        self.bytes_edits.__exit__(exc_type, *exc_info)
+        if exc_type is not None:
+            self.revert()
+
+    def read_back(self, read: Callable[[], Any]):
+        """`read()` (the handles read back from the changed data), the values undone if it raises"""
+        try:
+            return read()
+        except BaseException:
+            self.revert()
+            raise
+
+    def revert(self):
+        """Every value applied put back, the last edited first"""
+        from library.changes_service import BytesEdits
+
+        with BytesEdits() as edits:
+            for undo in reversed(list(self._undo.values())):
+                data, path = undo[0], undo[1]
+                parent_path, _, key = path.rpartition('/')
+                parent = data_at_path(data, parent_path) if parent_path else data
+                index = int(key) if isinstance(parent, list) else key
+                if len(undo) == 3:
+                    parent[index] = undo[2]
+                else:
+                    edits.replace(parent, index, undo[2], undo[3], undo[3])
+        self._undo.clear()
+        self.changes.clear()
 
     def apply(self, new_values: Dict[Union[str, ResourcePath], Any]):
+        from library.lazy import tree_edit
+
+        with tree_edit():
+            self._apply(new_values)
+
+    def _apply(self, new_values: Dict[Union[str, ResourcePath], Any]):
         import copy
 
         for path, new_value in new_values.items():
@@ -953,7 +991,7 @@ class _ValueChanges:
             index = int(key) if isinstance(parent, list) else key
             change_id = join_id(resource_id, *path.split('/'))
             if _is_bytes_value(new_value):
-                self._apply_bytes(parent, index, change_id, _as_list(new_value))
+                self._apply_bytes(data, path, parent, index, change_id, _as_list(new_value))
                 continue
             old_value = parent[index]
             new_value = _as_bytes(new_value)
@@ -966,6 +1004,7 @@ class _ValueChanges:
                     'op': 'set',
                     'oldValue': copy.deepcopy(_as_bytes(old_value)),
                 }
+                self._undo[change_id] = (data, path, old_value)
             self.changes[change_id]['newValue'] = copy.deepcopy(new_value)
             parent[index] = new_value
 
@@ -975,7 +1014,7 @@ class _ValueChanges:
         (_, _, data), _ = require_resource(resource_id)
         return data
 
-    def _apply_bytes(self, parent, index, change_id: str, patches: List[BytesAt]):
+    def _apply_bytes(self, data, path: str, parent, index, change_id: str, patches: List[BytesAt]):
         field = self.bytes_edits.editable(parent, index)
         for patch in patches:
             end = patch.offset + len(patch.data)
@@ -988,6 +1027,7 @@ class _ValueChanges:
                     'index': patch.offset,
                     'oldPart': list(field[patch.offset : end]),
                 }
+                self._undo[key] = (data, path, patch.offset, bytes(field[patch.offset : end]))
             self.changes[key]['newPart'] = list(patch.data)
             field[patch.offset : end] = patch.data
 

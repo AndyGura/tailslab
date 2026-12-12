@@ -309,8 +309,9 @@ registry.
   (`BytesEdits` of `library/changes_service.py`: a field is a bytearray during one change, bytes again after it, so the
   data holds bytes, as read, and a bundle of thousands of deltas copies the field twice).
   `ResourceAPI.spatial_move` takes the moves of all selected handles and applies them as one undoable bundle
-  (`apply_spatial_moves`: each move on the data the earlier ones left, a value changed twice is one change) and returns
-  the handles read back; the GUI snaps to them and shows the difference. A block implements single moves only.
+  (`apply_spatial_moves`: each move on the data the earlier ones left, a value changed twice is one change; a move or
+  handle read back that raises puts back every value the earlier moves changed, as `apply_spatial_action` and
+  `apply_mesh_normals` do) and returns the handles read back; the GUI snaps to them and shows the difference. A block implements single moves only.
   Example: `TriMap` (props, terrain vertices, road points). An edit other than a move (a `route` kind's point added,
   inserted, deleted, the route closed or reversed) is `SpatialEditable.spatial_action(data, kind, action, args)`:
   (values as a move's, what the GUI gets back: the `ids` to select), applied by `apply_spatial_action` as one change
