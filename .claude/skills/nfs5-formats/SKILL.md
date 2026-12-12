@@ -155,7 +155,9 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   as the AI reads them), `esaB` (`CrpBasePart`: flags, bounds, object tag, levels of detail) and `fd` (colours of the
   triangle corners, by the `fd` rows of the `pr` parts, `idx` = the rows' `level_index`) are parsed. The track export
   gives the corners these colours (RGBA / 255; corners of other colours are vertices of their own), its whole-track
-  mesh names are the cars' `<article>_a<article index>_LOD<lod>_ai0[_<texture>]` (article names repeat: `OBJECT01`).
+  mesh names are the cars' `<article>_a<article index>_LOD<lod>_ai0[_<texture>]` (article names repeat: `OBJECT01`);
+  the chunked export's (chunks, templates, race objects) have a mesh per `tm` material, `..._m<material>_<texture>`
+  (`_build_article_meshes` `split_materials`, `crp_mesh_material`; frontend `nfs5MeshMaterial`).
 - CRP car parts: `zd` (`CrpDamageZonesPart`: the damage zone of each vertex of the `vt` part of the same index), the
   base part's car bytes (`CrpBasePartData` `tag` = slot, value, order, id; `car_*` fields, `light`), `n$`
   (`CullingPart`: a plane per triangle of the level's `pr` parts, `crp_triangle_plane`: the unit normal of
@@ -223,7 +225,8 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   else with the nearest chunk; a slice with the chunk nearest to it. The game has no such unit: Porsche.exe keeps the whole track and draws each article by its own sphere (Base
   `centre` / `radius`) each frame (0x47f890: a quadtree over the articles, the view, the occluder lines of the CRP
   part " siV", the far distance of the camera's slice from `<track>_forward.key` / `_backwards.key`, 600 m at most;
-  each level of detail up to its `draw_distance`), never reading the article names. Next to each chunk's files, `terrain_chunk_<i>.articles.json`
+  each level of detail up to its `draw_distance`), never reading the article names. Chunk meshes:
+  `terrain_chunk_<i>_<j>[_lod<level>]_m<material>_<texture>`. Next to each chunk's files, `terrain_chunk_<i>.articles.json`
   (`format_version` 1, `meshes`: mesh name -> `article` index and `name`) names the CRP article of every mesh: nfs-web
   tells a track's closures (`GUARDRAIL1B03`, `SAWHORSE_RIGID14`, `R_ARROW38`...) from the rest by it. Keep it in step
   with the mesh names.
@@ -309,7 +312,30 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   `Nfs5TrackSoundComponent` (a selected sound source's element: mode, sound, volume, reach, full volume radius,
   intervals, repeats; its bank's name, played, opened in track.viv's tab), `Nfs5TrackSceneElementComponent` (a selected
   trigger's type, length and line ends, a camera's field of view).
-  `Nfs5TrackMapEntity` (nfs-three-lib): the track's chunks, `lights()` / `sounds()` of the loaded chunks' dummies and
+- How the track is drawn (Porsche.exe; nfs-web `decomp/nfs5/port-work/track-look/NOTES.md`): both chunked exports
+  write `track_shading.json` (`_write_track_shading`, `serializers/misc/nfs5_track_shading.py`; `format_version` 1):
+  `materials` (`tm` index -> `nfs5_track_material_shading`: the render method's `Rs` block of the groups of caps 0,
+  EaglRenderState_Apply 0x540660: `blend` (THRASH 0xa = 2, SRCALPHA / INVSRCALPHA), `blend_mode`, `cull` (THRASH 2 =
+  D3D CULLMODE: 0 none, 1 CCW, 2 CW), `z_bias` (THRASH 0x18: x 2^-15 of the screen z, S_ methods -3); `vertex_colors`
+  (the method has the `df` layer: the `fd` colours; FullAmbient / FA_* draw white, `FA` 0x448c30), `uv_animation`
+  ([mode, speed] of the `UV` layer 0x448cc0, ticks of the 128 Hz timer), `two_pass` (FakeSort's `F1` / `F2`)),
+  `slices` (the `DmiS` centres) and `fog` (`nfs5_track_fog`: the keys of the sky settings, linked file
+  `NFS5_TRACK_SKY` = `Sky/<track>.bin` next to the track: 0x30-byte records from 0x1A5C, FUN_0045a490; [] without), and
+  `sky` (null without the `.fsh` / `.txt` next to the `.bin`): "sky/spherical.png" (`serialize_nfs5_sky`, written again
+  when the three files change, `sky/sky_state.json`) with the dome / horizon heights its fog is measured on. Every
+  texture stage is D3D MODULATE (THRASH 0x29 = 8, dx7z 0x600041aa: texel x diffuse, no 2X), alpha test GREATER 10.
+  NOT DRAWN: FakeSort's second pass at the highest graphics setting (drawn once, blended with depth writes), the night
+  tracks' (Industrial, Monaco) `NV` colours and lit-window group (caps 8), the `fd` alpha (375 vertices of 128; the
+  OBJ has none), the sky's far plane (700).
+  `Nfs5TrackMapEntity` (nfs-three-lib): the track's chunks drawn by `track_shading.json` (`nfs5-track-shading.ts`:
+  `nfs5TrackMaterial` per material and texture: display-value texel x the OBJ's colour, the alpha test, blending or
+  opaque, `nfs5TrackSide` (CULL_CCW = three's FrontSide in the export's axes), polygon offset z_bias x 512, the UV
+  shift `nfs5UvShift` each tick; textures filtered bilinearly with mipmaps; without the file the terrain materials),
+  the EXP table fog of the road slice nearest to the camera in x / z (`nfs5NearestSlice`, `nfs5FogAt`: FUN_0045a560's
+  keys around it, densities interpolated then cubed, colours in 16.16, exp(-density x eye depth) per pixel), the sky
+  (`nfs5SkyMaterial`: the image on a sphere at the camera, drawn first without the depth test, fogged by the sky's keys
+  at the eye depth of the horizon cylinder (radius 400) / dome in that direction, `nfs5SkyDistance`); "Scene": the
+  game's sky or the viewer's, the fog, the flares. `lights()` / `sounds()` of the loaded chunks' dummies and
   `soundsInReach` (0x4aef30: the larger of |dx|, |dz| + 0.25 x the smaller, below the reach + 100 m) for a game's
   controller; the lights' flares drawn as 0x451940 (`Nfs5TrackPropsController`, `spawnNfs5Flares` of
   `nfs5-track-flares.ts`: the rules above, blinking by `TrackController.raceTime`; SKIPPED: the flicker of flags 8, the

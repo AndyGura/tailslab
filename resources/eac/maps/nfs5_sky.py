@@ -85,8 +85,8 @@ class Nfs5SkyBin(DeclarativeCompoundBlock):
             {
                 'is_unknown': True,
                 'description': 'Not decoded: 6 values at 0x54, 46 (index, value) pairs (mostly -1, 0) from 0x6C, '
-                'then from 0x1E0 records of 48 bytes (two floats 0..0.3, 0, two equal RGBA colours, a float 0..1, '
-                'an index growing from record to record: track slices?)',
+                'then from 0x1DC a copy of the start of the fog keys at 0x1A5C (records of 48 bytes, see `rest`), '
+                'not read',
             },
         )
         water_dome_rotation = (
@@ -111,7 +111,11 @@ class Nfs5SkyBin(DeclarativeCompoundBlock):
             BytesBlock(length=(REMAINING, 'up to end of file')),
             {
                 'is_unknown': True,
-                'description': 'Not decoded (other sky objects read structs at 0xDDC, 0x1A5C, 0x655C, beyond the '
-                'end of the 3544-byte files), then 0xCB filler',
+                'description': 'Mostly not decoded (other sky objects read structs at 0xDDC and 0x655C, beyond the '
+                'end of the 3544-byte files), then 0xCB filler. At 0x1A5C the fog keys (Porsche.exe FUN_0045a490): '
+                'up to 400 records of 48 bytes, the last followed by one of a negative slice: the road slice the key '
+                "starts at, the sky's and the world's fog density (floats, cubed when drawn), 4 bytes, the sky's "
+                "and the world's fog colour (0xAARRGGBB); the game interpolates the two keys around the camera's "
+                'slice and draws Direct3D EXP fog (TailsLab `nfs5_track_fog`)',
             },
         )

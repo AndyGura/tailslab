@@ -4888,19 +4888,40 @@ NFS6_PS2_TRACK_EXPORT_VERSION = 1
 # call in a thread of its own)
 _NFS6_PS2_TRACK_LOCK = threading.RLock()
 _NFS6_PS2_TRACK_CACHE: Dict[str, 'Nfs6Ps2TrackChunks'] = {}
+# the files the last viewer export wrote on every call (`_layout_and_race_files`): the data, its state, the files
+_NFS6_PS2_RACE_FILES: Dict[str, tuple] = {}
+
+
+def nfs6_ps2_data_state(data: dict) -> tuple:
+    """The state of a track bundle's data in memory, cheap to take: the data object (a file read again is another)
+    and `ChangeExecutor.revision` (every edit applied or undone, of any file, steps it); the same state, the same data"""
+    from library.changes_service import ChangeExecutor
+
+    return id(data), ChangeExecutor.revision
+
+
+# the last world key computed (`nfs6_ps2_world_key`): the data it was of, its state, the key
+_NFS6_PS2_WORLD_KEY: Dict[str, tuple] = {}
 
 
 def nfs6_ps2_world_key(data: dict) -> str:
     """A fingerprint of the world of an NFS Hot Pursuit 2 (PS2) track bundle: every chunk but its race's
-    (`NFS6_PS2_RACE_CHUNK_IDS`), parsed"""
+    (`NFS6_PS2_RACE_CHUNK_IDS`), parsed; computed again only when the data's state changed (`nfs6_ps2_data_state`: the
+    viewer asks for it with every chunk and mesh, a fingerprint of the whole bundle takes 0.3 s)"""
     from library.lazy import load_all
 
+    state = nfs6_ps2_data_state(data)
+    cached = _NFS6_PS2_WORLD_KEY.get('world')
+    if cached is not None and cached[0] is data and cached[1] == state:
+        return cached[2]
     world_chunks = [
         c['data']
         for c in nfs6_ps2_bundle_chunks(data)
         if not (isinstance(c['data'], dict) and c['data'].get('chunk_id') in NFS6_PS2_RACE_CHUNK_IDS)
     ]
-    return fingerprint(NFS6_PS2_TRACK_EXPORT_VERSION, load_all(world_chunks))
+    key = fingerprint(NFS6_PS2_TRACK_EXPORT_VERSION, load_all(world_chunks))
+    _NFS6_PS2_WORLD_KEY['world'] = (data, state, key)
+    return key
 
 
 class Nfs6Ps2TrackChunks:
@@ -5147,14 +5168,11 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
         chunks (`Nfs6Ps2TrackChunks`) when out of date (a chunk's fingerprint: its JSON, so an edit of the race writes
         none again); `files`: the whole track's files of its world (`_whole_track_files`: written when it changed),
         "world_layout.json" with the visible zones, "race_objects.json" (the race directions, `_race_directions_json`),
-        "track_route.json" and "race_route.json" (written on every call). The meshes are asked for apart
+        "track_route.json" and "race_route.json" (`_layout_and_race_files`: written when the bundle's data changed).
+        The meshes are asked for apart
         (`serialize_preview_asset` "meshes"). Returns {'chunk_count', 'chunks': {k: {'fingerprint', 'files',
         'position'}}, 'files'}, positions in game axes (Z up)"""
-        from serializers.misc.nfs6_ps2_world import (
-            NFS6_PS2_WORLD_FORMAT_VERSION,
-            nfs6_ps2_section_json,
-            nfs6_ps2_world_layout,
-        )
+        from serializers.misc.nfs6_ps2_world import NFS6_PS2_WORLD_FORMAT_VERSION, nfs6_ps2_section_json
 
         with _NFS6_PS2_TRACK_LOCK:
             track = nfs6_ps2_track_chunks(data)
@@ -5179,19 +5197,7 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
 
             fingerprints = _LazyFingerprints(len(track.sceneries), lambda k: fingerprint(world_key, section(k)))
             states = export_chunks(path, fingerprints, chunks, write_chunks, prune=False)
-            layout_path = path_join(path, 'world_layout.json')
-            with open(layout_path, 'w') as f:
-                json.dump(
-                    nfs6_ps2_world_layout(track.world, track.sceneries, track.pivots, track.zones),
-                    f,
-                    separators=(',', ':'),
-                )
-            files = (
-                files
-                + [layout_path, self._race_directions_json(track.world, path)]
-                + self._serialize_route(data, track.world, path)
-                + self._serialize_race(data, path)
-            )
+            files = files + self._layout_and_race_files(data, track, path, world_key)
             return {
                 'chunk_count': len(track.sceneries),
                 'chunks': {
@@ -5199,6 +5205,37 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
                 },
                 'files': files,
             }
+
+    def _layout_and_race_files(self, data: dict, track: 'Nfs6Ps2TrackChunks', path: str, world_key: str) -> List[str]:
+        """ "world_layout.json" with the visible zones, "race_objects.json" (`_race_directions_json`),
+        "track_route.json" and "race_route.json", written again only when the bundle's data (`nfs6_ps2_data_state`:
+        an edit of the race), the world or the folder changed (0.4 s of the route's heights and the layout: the viewer
+        asks for chunks two at a time)"""
+        from serializers.misc.nfs6_ps2_world import nfs6_ps2_world_layout
+
+        state = (nfs6_ps2_data_state(data), world_key, path)
+        cached = _NFS6_PS2_RACE_FILES.get('race')
+        if (
+            cached is not None
+            and cached[0] is data
+            and cached[1] == state
+            and all(os.path.isfile(f) for f in cached[2])
+        ):
+            return cached[2]
+        layout_path = path_join(path, 'world_layout.json')
+        with open(layout_path, 'w') as f:
+            json.dump(
+                nfs6_ps2_world_layout(track.world, track.sceneries, track.pivots, track.zones),
+                f,
+                separators=(',', ':'),
+            )
+        files = (
+            [layout_path, self._race_directions_json(track.world, path)]
+            + self._serialize_route(data, track.world, path)
+            + self._serialize_race(data, path)
+        )
+        _NFS6_PS2_RACE_FILES['race'] = (data, state, files)
+        return files
 
     def serialize_preview_asset(self, data: dict, path: str, id: str, block, asset: str, options: dict) -> List[str]:
         """The GUI track viewer's asset "meshes": the files of the meshes `options['keys']` (`write_nfs6_ps2_meshes`),

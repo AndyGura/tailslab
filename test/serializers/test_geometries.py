@@ -2693,6 +2693,133 @@ class TestNfs5TrackChunkExport(unittest.TestCase):
             self.assertEqual((len(layout['chunks']), layout['scene_objects']), (36, {}))
 
 
+class TestNfs5TrackShading(unittest.TestCase):
+    """What Porsche.exe draws an NFS5 track with (serializers/misc/nfs5_track_shading.py, `track_shading.json`): the
+    materials' render states, the sky's fog keys"""
+
+    SAMPLE_DIR = 'test/samples/nfs5_track'
+
+    @staticmethod
+    def _fog_bin(keys) -> bytes:
+        data = bytearray(29148)
+        struct.pack_into('<I', data, 0, 9)
+        at = 0x1A5C
+        for slice_, sky, world, sky_color, color in keys:
+            struct.pack_into('<i2f4x2I', data, at, slice_, sky, world, sky_color, color)
+            at += 0x30
+        struct.pack_into('<i', data, at, -1)
+        return bytes(data)
+
+    def test_fog_keys_are_read_up_to_a_negative_slice(self):
+        from serializers.misc.nfs5_track_shading import nfs5_track_fog
+
+        data = self._fog_bin([(0, 0.15, 0.1, 0xFF8B6757, 0xFF102030), (436, 0.0, 0.2, 0xFF000000, 0xFF405060)])
+        keys = nfs5_track_fog(data)
+        self.assertEqual(
+            [(k['slice'], k['sky_color'], k['color']) for k in keys],
+            [(0, [139, 103, 87], [16, 32, 48]), (436, [0, 0, 0], [64, 80, 96])],
+        )
+        for key, (sky, world) in zip(keys, [(0.15, 0.1), (0.0, 0.2)]):
+            self.assertAlmostEqual(key['sky_density'], sky, places=6)
+            self.assertAlmostEqual(key['density'], world, places=6)
+        # one key, or a file ending before the table (the 3544-byte ones): no fog
+        self.assertEqual(nfs5_track_fog(self._fog_bin([(0, 0.15, 0.1, 0, 0)])), [])
+        self.assertEqual(nfs5_track_fog(b'\x09' + bytes(3543)), [])
+
+    def test_materials_take_the_render_states_of_their_method(self):
+        from serializers.misc.nfs5_track_shading import nfs5_track_material_shading
+
+        method = {
+            'layers': [
+                {'key': 0x64660001, 'type': 6, 'caps': 0},
+                {'key': 0x52730001, 'type': 8, 'caps': 0},
+                {'key': 0x55560001, 'type': 0x8001, 'caps': 0},
+                # a night pass group (caps 8): not drawn
+                {'key': 0x52730003, 'type': 8, 'caps': 8},
+            ],
+            'keys': [0x52730001, 0x52730003, 0x55560001, 0x64660001],
+        }
+        blocks = {0x52730001: struct.pack('<6i', 1, 2, 0, 1, -3, -1), 0x52730003: struct.pack('<6i', 0, 0, 0, 0, 0, 0)}
+        material = bytearray(312)
+        material[0x10:0x18] = b'S_UVAnim'
+        # one parameter, the UV layer's (key 2: its place in the sorted keys): mode 0, speed -6
+        struct.pack_into('<I', material, 8, 1 << 16)
+        struct.pack_into('<3I', material, 0x20, 2, 0, 20)
+        struct.pack_into('<5i', material, 0x30, 0, -6, 0, 0, 0)
+        self.assertEqual(
+            nfs5_track_material_shading(bytes(material), method, blocks),
+            {
+                'method': 'S_UVAnim',
+                'blend': True,
+                'blend_mode': 0,
+                'cull': 1,
+                'z_bias': -3,
+                'vertex_colors': True,
+                'uv_animation': [0, -6],
+                'two_pass': False,
+            },
+        )
+        # no render state block: THRASH's states (opaque, culled); no method: nothing of it
+        shading = nfs5_track_material_shading(bytes(312), None, {})
+        self.assertEqual((shading['blend'], shading['cull'], shading['vertex_colors']), (False, 1, False))
+
+    def test_export_names_each_mesh_by_its_material(self):
+        from serializers.geometries import crp_mesh_material
+
+        self.assertEqual(crp_mesh_material('OBJECT01_a3_LOD0_ai0_m12_rda2'), 12)
+        self.assertEqual(crp_mesh_material('OBJECT01_a3_LOD0_ai0_m7'), 7)
+        self.assertIsNone(crp_mesh_material('OBJECT01_a3_LOD0_ai0_rda2'))
+        with tempfile.TemporaryDirectory() as out:
+            files = TestNfs5TrackChunkExport()._serialize(self.SAMPLE_DIR, out)
+            self.assertIn(os.path.join(out, 'track_shading.json'), files)
+            with open(os.path.join(out, 'track_shading.json')) as f:
+                shading = json.load(f)
+            self.assertEqual(shading['format_version'], 1)
+            self.assertEqual(len(shading['materials']), 107)
+            self.assertEqual(
+                {(m['method'], m['blend'], m['cull']) for m in shading['materials'].values()},
+                {
+                    ('Opaque', False, 1),
+                    ('Normal', True, 1),
+                    ('NormMatState', True, 0),
+                    ('FullAmbMatState', True, 0),
+                    ('FakeSort', True, 0),
+                },
+            )
+            self.assertEqual(len(shading['slices']), 234)
+            # no Sky folder next to the sample
+            self.assertEqual((shading['fog'], shading['sky']), ([], None))
+            with open(os.path.join(out, 'terrain_chunk_0.obj')) as f:
+                meshes = [line.split()[1] for line in f if line.startswith('o ')]
+            self.assertTrue(meshes)
+            for name in meshes:
+                self.assertRegex(name, r'^terrain_chunk_0_\d+_m\d+_[^_]+$')
+                self.assertIn(re.search(r'_m(\d+)_', name).group(1), shading['materials'])
+
+    def test_sky_settings_next_to_the_track_give_the_fog(self):
+        from library.loader import clear_file_cache
+
+        with tempfile.TemporaryDirectory() as tmp:
+            track_dir = os.path.join(tmp, 'Track')
+            os.makedirs(os.path.join(track_dir, 'Sky'))
+            for name in ('skidpad.crp', 'animdefs.txt'):
+                shutil.copy(os.path.join(self.SAMPLE_DIR, name), track_dir)
+            with open(os.path.join(track_dir, 'Sky', 'Skidpad.bin'), 'wb') as f:
+                f.write(self._fog_bin([(0, 0.0, 0.1027, 0xFFFE954D, 0xFFF3A355), (233, 0.0, 0.1027, 0, 0xFFF3A355)]))
+            out = os.path.join(tmp, 'out')
+            try:
+                TestNfs5TrackChunkExport()._serialize(track_dir, out)
+            finally:
+                clear_file_cache(os.path.join(track_dir, 'skidpad.crp'))
+            with open(os.path.join(out, 'track_shading.json')) as f:
+                shading = json.load(f)
+            self.assertEqual([k['slice'] for k in shading['fog']], [0, 233])
+            self.assertEqual(shading['fog'][0]['color'], [243, 163, 85])
+            # no .fsh / .txt next to the settings: no sky image
+            self.assertIsNone(shading['sky'])
+            self.assertFalse(os.path.exists(os.path.join(out, 'sky', 'spherical.png')))
+
+
 class TestNfs5TrackOptionalFiles(unittest.TestCase):
     """The NFS5 track export's optional linked files: one that can't be read leaves its file out, the track is
     exported"""

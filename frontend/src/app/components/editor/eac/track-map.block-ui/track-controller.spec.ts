@@ -70,8 +70,8 @@ describe('TrackController', () => {
       expect(track.sounds()).toEqual([]);
       // the drawing choices known before a world's layout is read (a Black Box world's sky, flares and scenery groups
       // come with it): NFSMW's fog, wind sway and detail settings, NFSU's and NFSU2's road reflection, NFS HP2 PS2's
-      // road specular and environment map, the NFS3 / NFS4 glows, the NFS5 flares, NFS HP2 PC's sky, fog and track
-      // detail, each environment effect switchable off
+      // road specular and environment map, the NFS3 / NFS4 glows, the NFS5 sky, fog and flares, NFS HP2 PC's sky, fog
+      // and track detail, each environment effect switchable off
       const keys: { [game: string]: string[] } = {
         'NFSMW world': ['fog', 'wind', 'world_detail', 'shadow_detail'],
         'NFS HP2 PS2': ['ps2Specular', 'ps2Environment', 'view_mode'],
@@ -79,7 +79,7 @@ describe('TrackController', () => {
         'NFSU2 world': ['reflection'],
         NFS3: ['glows'],
         NFS4: ['glows'],
-        NFS5: ['flares'],
+        NFS5: ['sky', 'fog', 'flares'],
         'NFS HP2 PC': ['sky', 'fog', 'detail'],
       };
       const options = track.sceneOptions();

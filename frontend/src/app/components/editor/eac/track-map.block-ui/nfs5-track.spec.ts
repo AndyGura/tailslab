@@ -22,6 +22,29 @@ import { Nfs5TrackAreaComponent } from './nfs5-track-area/nfs5-track-area.compon
 import { Nfs5TrackSoundComponent } from './nfs5-track-sound/nfs5-track-sound.component';
 import { Nfs5TrackSceneElementComponent } from './nfs5-track-scene-element/nfs5-track-scene-element.component';
 import { Nfs5TrackMapEntity, nfs5SoundReach } from '../../../../../nfs-three-lib/nfs5-track-map-entity';
+import {
+  Nfs5FogKey,
+  nfs5FogAt,
+  nfs5FogFactor,
+  nfs5MeshMaterial,
+  nfs5NearestSlice,
+  nfs5SkyDistance,
+  nfs5TrackMaterial,
+  Nfs5TrackMaterialShading,
+  nfs5TrackPixel,
+  nfs5UvShift,
+} from '../../../../../nfs-three-lib/nfs5-track-shading';
+import {
+  BackSide,
+  DoubleSide,
+  FrontSide,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  Texture,
+  Vector2,
+  Vector3,
+} from 'three';
 
 const tag = (text: string) => ({
   $bytes: [...text]
@@ -262,6 +285,151 @@ describe('NFS5 track', () => {
     expect([sound.sound, sound.mode, sound.distance, sound.ref]).toEqual([814, 1, 50, '0']);
     expect(entity.soundsInReach({ x: 10, y: 160, z: 0 }).length).toBe(1);
     expect(entity.soundsInReach({ x: 10, y: 171, z: 0 }).length).toBe(0);
+  });
+});
+
+describe('NFS5 track shading', () => {
+  const shading = (values: Partial<Nfs5TrackMaterialShading> = {}): Nfs5TrackMaterialShading => ({
+    method: 'Opaque',
+    blend: false,
+    blend_mode: 0,
+    cull: 1,
+    z_bias: 0,
+    vertex_colors: true,
+    uv_animation: null,
+    two_pass: false,
+    ...values,
+  });
+  const key = (slice: number, density: number, color: [number, number, number], sky = 0): Nfs5FogKey => ({
+    slice,
+    sky_density: sky,
+    density,
+    sky_color: [0, 0, 0],
+    color,
+  });
+
+  it("reads a chunk mesh's material from its name", () => {
+    expect(nfs5MeshMaterial('terrain_chunk_3_5_lod0_m12_rda2')).toBe(12);
+    expect(nfs5MeshMaterial('terrain_chunk_3_5_m7_untextured')).toBe(7);
+    expect(nfs5MeshMaterial('terrain_chunk_3_5_lod0_rda2')).toBeNull();
+  });
+
+  it('draws texel x vertex colour, cut by the alpha test, opaque without blending', () => {
+    expect(nfs5TrackPixel(shading(), [1, 0.5, 0.5, 1], [0.5, 0.5, 1, 1])).toEqual([0.5, 0.25, 0.5, 1]);
+    // texels of alpha 10 / 255 and below are not drawn; an opaque material writes alpha 1
+    expect(nfs5TrackPixel(shading(), [1, 1, 1, 10 / 255], [1, 1, 1, 1])).toBeNull();
+    expect(nfs5TrackPixel(shading(), [1, 1, 1, 0.5], [1, 1, 1, 1])![3]).toBe(1);
+    expect(nfs5TrackPixel(shading({ blend: true }), [1, 1, 1, 0.5], [1, 1, 1, 1])![3]).toBe(0.5);
+    // without the `df` layer (FullAmbient) the vertices are white; the fog keeps a share of the pixel
+    expect(nfs5TrackPixel(shading({ vertex_colors: false }), [0.4, 0.4, 0.4, 1], [0, 0, 0, 1])).toEqual([
+      0.4, 0.4, 0.4, 1,
+    ]);
+    const fogged = nfs5TrackPixel(shading(), [1, 1, 1, 1], [1, 1, 1, 1], 0.25, [0, 0, 0])!;
+    expect(fogged.slice(0, 3)).toEqual([0.25, 0.25, 0.25]);
+    expect(nfs5FogFactor(0.001, 1000)).toBeCloseTo(Math.exp(-1), 6);
+  });
+
+  it('interpolates the fog keys around the slice, cubes the density, wraps around the spline', () => {
+    const keys = [key(0, 0.1, [100, 0, 0]), key(100, 0.2, [200, 0, 0]), key(300, 0, [50, 0, 0])];
+    const half = nfs5FogAt(keys, 50, 400, false)!;
+    expect(half.density).toBeCloseTo(0.15 ** 3, 9);
+    expect(half.color).toEqual([150, 0, 0]);
+    // past the last key: towards the first, around the circuit (300 -> 400 = 0)
+    const around = nfs5FogAt([key(0, 0.1, [100, 0, 0]), key(300, 0.2, [200, 0, 0])], 350, 400, false)!;
+    expect(around.density).toBeCloseTo(0.15 ** 3, 9);
+    // a later key of no density keeps the earlier key's colour, a fog of no density is not drawn
+    expect(nfs5FogAt(keys, 250, 400, false)!.color).toEqual([200, 0, 0]);
+    expect(nfs5FogAt(keys, 50, 400, true)).toBeNull();
+    expect(nfs5FogAt([keys[0]], 50, 400, false)).toBeNull();
+  });
+
+  it('finds the road slice nearest to the camera in the ground plane', () => {
+    const slices: [number, number, number][] = [
+      [0, 50, 0],
+      [10, 0, 10],
+      [20, 0, 20],
+    ];
+    expect(nfs5NearestSlice(slices, 11, 12)).toBe(1);
+    expect(nfs5NearestSlice([], 0, 0)).toBe(-1);
+  });
+
+  it('scrolls the textures of the UV layer by the 128 Hz ticks', () => {
+    expect(nfs5UvShift(null, 3)).toEqual([0, 0, 0]);
+    // mode 0: v + frac(ticks x speed x 0.0001), three's v is the game's 1 - v
+    const [, dv] = nfs5UvShift([0, 10], 1);
+    expect(dv).toBeCloseTo(-0.128, 9);
+    expect(nfs5UvShift([0, 10], 10)[1]).toBeCloseTo(-0.28, 9);
+    // mode 2: u + (1 - v) x 0.06 sin(ticks x speed x 0.0002 turns)
+    expect(nfs5UvShift([2, 10], 1)[2]).toBeCloseTo(0.06 * Math.sin(2 * Math.PI * 128 * 10 * 0.0002), 9);
+  });
+
+  it("measures the sky's fog on the horizon band, then on the dome", () => {
+    const sky = {
+      image: 'sky/spherical.png',
+      dome_height: 100,
+      dome_curvature: 0.0002,
+      dome_scale: 1,
+      horizon_top: 200,
+    };
+    expect(nfs5SkyDistance(sky, 0, 1)).toBe(400);
+    // straight up: the dome's height
+    expect(nfs5SkyDistance(sky, 1, 0)).toBeCloseTo(100, 9);
+    expect(nfs5SkyDistance({ ...sky, dome_scale: 1.5 }, 1, 0)).toBeCloseTo(150, 9);
+  });
+
+  it("gives a material its render state's culling, blending and depth bias", () => {
+    const uniforms = { nfs5Fog: { value: new Vector2() }, nfs5FogColor: { value: new Vector3() } };
+    const opaque = nfs5TrackMaterial(shading(), new Texture(), true, uniforms);
+    expect([opaque.side, opaque.transparent, opaque.vertexColors, opaque.polygonOffset]).toEqual([
+      FrontSide,
+      false,
+      true,
+      false,
+    ]);
+    const decal = nfs5TrackMaterial(shading({ blend: true, cull: 0, z_bias: -3 }), null, false, uniforms);
+    expect([decal.side, decal.transparent, decal.vertexColors]).toEqual([DoubleSide, true, false]);
+    expect([decal.polygonOffset, decal.polygonOffsetUnits]).toEqual([true, -1536]);
+    expect(nfs5TrackMaterial(shading({ cull: 2 }), null, true, uniforms).side).toBe(BackSide);
+  });
+
+  it('draws the chunks by the materials of track_shading.json, the fog of the slice nearest to the camera', async () => {
+    const node = { path: 'terrain_chunk_0', position: { x: 0, y: 0, z: 0 }, loadOptions: {} } as any;
+    const mesh = new Mesh();
+    mesh.name = 'terrain_chunk_0_0_m4_rda2';
+    const other = new Mesh();
+    other.name = 'terrain_chunk_0_1_rda2';
+    const object = new Mesh();
+    object.add(mesh, other);
+    const entity = new Nfs5TrackMapEntity(new MapGraph(node), {
+      source: { loadChunk: async () => ({ object, dummies: [], version: '' }) } as any,
+      texturesPath: null,
+    });
+    (entity as any).shading = Promise.resolve({
+      format_version: 1,
+      materials: { 4: shading({ blend: true }) },
+      slices: [
+        [0, 0, 0],
+        [100, 0, 0],
+      ],
+      fog: [key(0, 0.1, [255, 0, 0]), key(1, 0.1, [255, 0, 0])],
+      sky: null,
+    });
+    (entity as any).shadingFile = await (entity as any).shading;
+    const built = await (entity as any).buildChunk(node);
+    expect(built.terrain).toBe(object);
+    expect((mesh.material as MeshBasicMaterial).transparent).toBeTrue();
+    // a mesh without a material in its name: the terrain material
+    expect(other.material).toBe(entity.getTerrainMaterial('rda2'));
+    const camera = new PerspectiveCamera();
+    camera.position.set(90, 0, 5);
+    entity.updateView(camera, 600);
+    const fog = (entity as any).uniforms.nfs5Fog.value as Vector2;
+    expect(fog.x).toBeCloseTo(0.001, 9);
+    expect(fog.y).toBe(1);
+    entity.setSceneOption('fog', 'off');
+    expect(fog.y).toBe(0);
+    expect(entity.sceneOptions().map(o => o.key)).toEqual(['sky', 'fog', 'flares']);
+    entity.dispose();
   });
 });
 

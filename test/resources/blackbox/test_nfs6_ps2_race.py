@@ -456,6 +456,13 @@ class TestNfs6Ps2Race(unittest.TestCase):
         fingerprint = result['chunks'][0]['fingerprint']
         obj = next(f for f in result['chunks'][0]['files'] if f.endswith('section_0.json'))
         written = os.path.getmtime(obj)
+        # the layout and route files are written again only when the data changed: the viewer asks for chunks and
+        # meshes a few at a time
+        route_file = next(f for f in result['files'] if f.endswith('race_route.json'))
+        route_written = os.stat(route_file).st_mtime_ns
+        serializer.serialize_chunks(self.data, out, self.bundle_id, self.block, [0])
+        serializer.serialize_preview_asset(self.data, out, self.bundle_id, self.block, 'meshes', {'keys': []})
+        self.assertEqual(os.stat(route_file).st_mtime_ns, route_written)
         handle = self.block.spatial_handle(self.data, 'route_point', '7')
         apply_spatial_moves(
             self.bundle_id,

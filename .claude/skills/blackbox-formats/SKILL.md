@@ -736,12 +736,15 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `write_nfs6_ps2_meshes`, written by the worlds' `MeshBuffers`: vertex colours as stored, each part's shading `nfs6_ps2_part_shading`: NFSU's world effect
   with game "nfs6_ps2", GS ALPHA 0x0a / 0x44 / 0x48 = none / alpha / additive, the alpha test, clamping, the
   animation, `render_order` 1 for a texture `drawn_late`), "world_layout.json" (the chunks, `zones` with their
-  polygons and chunk lists, `always` = sections 90..99, `outside` = sections below 100) and "race_objects.json" (the
-  directions with objects: the viewer's "Race objects") on every call; the textures of every slot's mesh,
-  "textures.json", the sky and "race_ground.json" once per world ("track_state.json", its key the world's
-  (`nfs6_ps2_world_key`: every chunk but the race's, `NFS6_PS2_RACE_CHUNK_IDS`), the texture packs read and
-  `NFS6_PS2_WORLD_FORMAT_VERSION`; a new key drops the sections and meshes written), "track_route.json" and
-  "race_route.json" on every call (about 0.6 s; the first call about 5 s). The viewer loads the chunks by the visible
+  polygons and chunk lists, `always` = sections 90..99, `outside` = sections below 100), "race_objects.json" (the
+  directions with objects: the viewer's "Race objects"), "track_route.json" and "race_route.json" when the bundle's data
+  changed (`_layout_and_race_files`, `nfs6_ps2_data_state`: the data object and `ChangeExecutor.revision`, which every
+  edit steps; about 0.4 s); the textures of every slot's mesh, "textures.json", the sky and "race_ground.json" once
+  per world ("track_state.json", its key the world's (`nfs6_ps2_world_key`: every chunk but the race's,
+  `NFS6_PS2_RACE_CHUNK_IDS`, a fingerprint of 0.3 s made again only when the data's state changed), the texture packs
+  read and `NFS6_PS2_WORLD_FORMAT_VERSION`; a new key drops the sections and meshes written). The first call takes
+  about 4 s (the world parsed, its textures and sky written), the others a few ms: the viewer asks for chunks two at
+  a time and for meshes a few at a time, one call after another. The viewer loads the chunks by the visible
   zones (`blackBoxZoneGraph`; "Scene" > "Every section" loads all), each object at the slot of its size on the screen
   (`minPixelSizeSlot`, NFSU's rule; "Level of detail" forces a slot), the facades turned towards the camera
   (`nfs6Ps2FacadeMatrix`), the race objects of the direction picked (`nfs6Ps2ObjectShown`: 0x10 never), each mesh part

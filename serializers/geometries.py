@@ -48,6 +48,11 @@ from serializers.misc.nfs5_car_model import (
     nfs5_race_slots,
     nfs5_render_methods,
 )
+from serializers.misc.nfs5_track_shading import (
+    nfs5_render_method_blocks,
+    nfs5_track_fog,
+    nfs5_track_material_shading,
+)
 from serializers.misc.nfs5_track_chunks import (
     nfs5_article_transform,
     nfs5_track_chunks,
@@ -1259,6 +1264,13 @@ def _point_list(p: dict) -> List[float]:
     return [p['x'], p['y'], p['z']]
 
 
+def crp_mesh_material(name: str) -> Optional[int]:
+    """The `tm` material of a CRP mesh built a sub-mesh per material (`_build_article_meshes` with `split_materials`:
+    "..._ai<frame>_m<material>[_<texture>]"), None for another name"""
+    match = re.search(r'_ai\d+_m(\d+)(?:_|$)', name)
+    return int(match.group(1)) if match else None
+
+
 def _crp_texture_tag(value: int) -> str:
     return value.to_bytes(4, 'little').decode('latin-1')
 
@@ -1485,6 +1497,19 @@ NFS5_TRACK_FLARES = LinkedFile(
     applies=_is_nfs5_track,
 )
 
+NFS5_TRACK_SKY = LinkedFile(
+    'nfs5_track_sky',
+    'Sky',
+    "The track's sky settings `Sky/<track>.bin` next to it (`Nfs5SkyBin`, by the track's name, any case): the fog keys "
+    'of the road slices (`track_shading.json` `fog`) and, with the `.fsh` and `.txt` of its name next to it, the sky '
+    'the track viewer draws around the camera (`sky/spherical.png`)',
+    lambda id: find_file_case_insensitive(
+        path_join(os.path.dirname(id_to_path(id)) or '.', 'Sky', f'{_nfs5_track_name(id)}.bin')
+    ),
+    applies=_is_nfs5_track,
+    offer=lambda id: find_files_case_insensitive([path_join(os.path.dirname(id_to_path(id)) or '.', 'Sky', '*.bin')]),
+)
+
 
 def nfs5_track_flares_json(flares: List[dict], tags) -> dict:
     """The flares of `flare.dat` (`Nfs5Flares` records) of the tags `tags` as the track viewer draws them (nfs-three-lib
@@ -1561,6 +1586,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         NFS5_TRACK_START_SCENE,
         NFS5_TRACK_CAMERAS_SCENE,
         NFS5_TRACK_SOUNDS,
+        NFS5_TRACK_SKY,
     ]
 
     def __init__(self):
@@ -2048,6 +2074,129 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 kind: [written.get(alias) for alias in names] for kind, names in NFS5_SPECULAR_TEXTURES.items()
             }
 
+    # change it when `sky/spherical.png` changes for the same sky files, so that the GUI's is written again
+    TRACK_SKY_EXPORT_VERSION = 1
+
+    def _write_track_shading(self, data, block, path: str, file_id: Optional[str]) -> List[str]:
+        """ "track_shading.json" (`format_version` 1): what Porsche.exe draws a track's meshes with
+        (serializers/misc/nfs5_track_shading.py; nfs-three-lib `nfs5-track-shading.ts`): `materials` (`tm` index ->
+        `nfs5_track_material_shading`; a chunk's mesh names its material: `crp_mesh_material`), `slices` (the road
+        spline's "DmiS" slice centres, CRP coordinates: the camera's fog is of the slice nearest to it), `fog` (the fog
+        keys of the sky settings `NFS5_TRACK_SKY`, `nfs5_track_fog`; [] without them) and `sky` (null without the
+        sky's files): `image` the sky "sky/spherical.png" (`_write_track_sky`) and what its fog is measured by: the
+        dome (`dome_height` h, `dome_curvature` k, `dome_scale` s: y = s (h - k (x^2 + z^2)) around the eye) and the
+        horizon band (`horizon_top`: its top above the eye on the cylinder of radius 400)"""
+        import json
+
+        from library.utils.nfs5_sky_to_spherical import read_nfs5_sky_settings
+
+        misc_choice = block.field_blocks_map['common_parts'].child
+        material_block = misc_choice.possible_blocks[misc_choice.get_choice_index_by_class_name('MaterialPart')]
+        methods = nfs5_render_methods(data['common_parts'])
+        blocks = {}
+        materials = {}
+        for part in data['common_parts']:
+            part_data = part['data']
+            if not isinstance(part_data, dict):
+                continue
+            try:
+                if part_data.get('identifier') == 'htMR':
+                    raw = bytes(part_data['data'])
+                    blocks.setdefault(raw[:16].split(b'\0')[0].decode('latin-1'), nfs5_render_method_blocks(raw))
+                elif part_data.get('identifier') == 'tm':
+                    raw = material_block.field_blocks_map['data'].pack(part_data['data'])
+                    name = raw[0x10:0x20].split(b'\0')[0].decode('latin-1')
+                    materials[str(part_data['idx'])] = (raw, name)
+            except struct.error:
+                traceback.print_exc()
+        shading = {}
+        for index, (raw, name) in materials.items():
+            try:
+                shading[index] = nfs5_track_material_shading(raw, methods.get(name), blocks.get(name, {}))
+            except struct.error:
+                traceback.print_exc()
+        _, slices, _ = nfs5_track_spline(data)
+        sky_path = NFS5_TRACK_SKY.path(file_id) if file_id else None
+        settings = b''
+        if sky_path:
+            try:
+                with open(sky_path, 'rb') as f:
+                    settings = f.read()
+            except OSError:
+                traceback.print_exc()
+        written = []
+        sky = None
+        image = self._write_track_sky(sky_path, path) if settings else None
+        dome = read_nfs5_sky_settings(settings)
+        if image and dome:
+            written.append(image)
+            sky = {
+                'image': 'sky/spherical.png',
+                'dome_height': dome.dome_height,
+                'dome_curvature': dome.dome_curvature,
+                'dome_scale': struct.unpack_from('<f', settings, 0xCE4)[0] if len(settings) >= 0xCE8 else 1.0,
+                'horizon_top': dome.horizon_bottom + dome.horizon_height,
+            }
+        os.makedirs(path, exist_ok=True)
+        shading_path = path_join(path, 'track_shading.json')
+        with open(shading_path, 'w') as f:
+            json.dump(
+                {
+                    'format_version': 1,
+                    'materials': shading,
+                    'slices': [[round(s['position'][a], 2) for a in 'xyz'] for s in slices],
+                    'fog': nfs5_track_fog(settings),
+                    'sky': sky,
+                },
+                f,
+            )
+        return [shading_path, *written]
+
+    def _write_track_sky(self, sky_path: str, path: str) -> Optional[str]:
+        """ "sky/spherical.png": the sky of the track's sky settings `sky_path` with the `.fsh` and `.txt` of its name
+        next to it (`serialize_nfs5_sky`), None without them or when it can't be made (an optional file: its error
+        printed). Written again when one of the three changed (`sky/sky_state.json`)"""
+        import json
+
+        from library.utils.nfs5_sky_to_spherical import serialize_nfs5_sky
+        from serializers.archives import ShpiArchiveSerializer
+        from serializers.common.chunk_export import fingerprint
+
+        base = os.path.splitext(sky_path)[0]
+        sources = [sky_path, find_file_case_insensitive(base + '.fsh'), find_file_case_insensitive(base + '.txt')]
+        if not all(sources):
+            return None
+        out = path_join(path, 'sky')
+        image_path = path_join(out, 'spherical.png')
+        state_path = path_join(out, 'sky_state.json')
+        try:
+            key = fingerprint(
+                self.TRACK_SKY_EXPORT_VERSION,
+                [[os.path.basename(x), os.stat(x).st_mtime_ns, os.stat(x).st_size] for x in sources],
+            )
+        except OSError:
+            return None
+        try:
+            with open(state_path) as f:
+                if json.load(f).get('key') == key and os.path.isfile(image_path):
+                    return image_path
+        except OSError, ValueError:
+            pass
+        try:
+            fsh = require_resource_as(path_to_name(sources[1]), ShpiBlock)
+            if fsh is None:
+                return None
+            os.makedirs(out, exist_ok=True)
+            fsh_id, fsh_block, fsh_data = fsh
+            if image_path not in serialize_nfs5_sky(ShpiArchiveSerializer.items(fsh_data, fsh_block), out, fsh_id):
+                return None
+        except Exception:
+            traceback.print_exc()
+            return None
+        with open(state_path, 'w') as f:
+            json.dump({'key': key}, f)
+        return image_path
+
     def _write_track_flares(self, data, path: str, file_id: Optional[str]) -> List[str]:
         """ "flares.json": the flares of `flare.dat` (`NFS5_TRACK_FLARES`) the track's lights name
         (`nfs5_track_flares_json`), and their images of `common.fsh` (`NFS5_GLARE_TEXTURES_FILE`) as
@@ -2125,6 +2274,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         article_index_in_names: bool = False,
         car: bool = False,
         articles: Optional[set] = None,
+        split_materials: bool = False,
     ):
         """Yields (article index, article name, vertex part info, sub-mesh, vertex sources, UV sources) of every vertex
         part and texture of each article: the sub-mesh is in CRP coordinates (Y up), with the article transformation
@@ -2138,7 +2288,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
         index of the vertex's triangles, 255 above 254): the corners of triangles of different materials are vertices
         of their own. Tracks: the sub-meshes get the corner colours of the triangle parts' `fd` rows (`vertex_colors`,
         RGBA / 255 of the `fd` part of the row's level), corners of other colours are vertices of their own. `articles`:
-        the indices of the articles to build, all without"""
+        the indices of the articles to build, all without. `split_materials`: a sub-mesh per `tm` material instead of
+        per texture, named "<...>_ai<animation frame>_m<material>[_<texture>]" (`crp_mesh_material`)"""
         # Identify choice indexes for part types
         choice = block.field_blocks_map['parts'].child
         vertex_choice_index = choice.get_choice_index_by_class_name('VertexPart')
@@ -2289,7 +2440,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
                                     mesh.vertex_normals.append(list(normals[vi]))
                             polygon.append(corner_map[key])
                         mesh.polygons.append(polygon)
-                        mesh.texture_ids.append(texture_id)
+                        mesh.texture_ids.append(str(material_index) if split_materials else texture_id)
                 if not mesh.polygons:
                     continue
                 if any(c is not None for c in corner_colors):
@@ -2299,9 +2450,13 @@ class CrpGeometrySerializer(BaseFileSerializer):
                     ).tolist()
 
                 for sub_mesh, vertex_indices, _ in mesh.split_by_texture_ids():
-                    sub_mesh.name = mesh_name + (
-                        f'_{sub_mesh.texture_id}' if sub_mesh.texture_id != 'untextured' else ''
-                    )
+                    sub_mesh.name = mesh_name
+                    if split_materials:
+                        material_index = int(sub_mesh.texture_id)
+                        sub_mesh.texture_id = material_texture(material_index) or 'untextured'
+                        sub_mesh.name += f'_m{material_index}'
+                    if sub_mesh.texture_id != 'untextured':
+                        sub_mesh.name += f'_{sub_mesh.texture_id}'
                     if car:
                         sub_mesh.vertex_byte_attributes['_NFS5_MATERIAL'] = [
                             [min(corner_materials[v], 255)] for v in vertex_indices
@@ -2339,14 +2494,15 @@ class CrpGeometrySerializer(BaseFileSerializer):
     )
 
     # change it when the chunk files change for the same data, so that the GUI's files are written again
-    TRACK_CHUNK_EXPORT_VERSION = 2
+    TRACK_CHUNK_EXPORT_VERSION = 3
 
     def _serialize_track_chunks(self, data, path, block, material_texture, file_id=None) -> List[str]:
         """Track viewer output: one `terrain_chunk_<i>.obj` per chunk of `nfs5_track_chunks` (a road piece of the race
         route, a chain along it), pivoted at its road piece's centre, with its lights and sound sources as dummies
-        (`_track_chunk_scenes`), plus `track_layout.json` (`_write_track_layout`). Only not animated, not damaged
-        meshes of LOD 0 (every LOD with the setting maps__save_all_lods, mesh names
-        "terrain_chunk_<i>_<j>_lod<level>_<texture>") are exported. With the track's file (`file_id`) the game's
+        (`_track_chunk_scenes`), plus `track_layout.json` (`_write_track_layout`) and `track_shading.json` with the
+        sky (`_write_track_shading`). Only not animated, not damaged meshes of LOD 0 (every LOD with the setting
+        maps__save_all_lods), a mesh per material (names "terrain_chunk_<i>_<j>[_lod<level>]_m<material>_<texture>")
+        are exported. With the track's file (`file_id`) the game's
         collision world goes along (`_serialize_track_collision`). The instance bundle's template articles
         (`track_templates`: drawn by the game only as scene instances or knocked objects' pieces, never where their
         `rt` puts them) are left out of the chunks: each is a `template_<tag>` scene of its own, pivoted at its `rt`
@@ -2365,7 +2521,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         all_lods = self.settings.maps__save_all_lods
         template_meshes = defaultdict(list)
         for article_index, _, part_info, sub_mesh, _, _ in self._build_article_meshes(
-            data, block, material_texture, articles=set(layout.templates)
+            data, block, material_texture, articles=set(layout.templates), split_materials=True
         ):
             if part_info['animation_index'] == 0 and part_info['damage'] == 0 and (part_info['lod'] == 0 or all_lods):
                 template_meshes[article_index].append((part_info['lod'], sub_mesh))
@@ -2376,7 +2532,11 @@ class CrpGeometrySerializer(BaseFileSerializer):
             for j, (lod, sub_mesh) in enumerate(template_meshes[i]):
                 sub_mesh.change_axes(new_y='z', new_z='y')
                 sub_mesh.pivot_offset = (pivot[0], pivot[2], pivot[1])
-                sub_mesh.name = f'{template["name"]}_{j}_' + (f'lod{lod}_' if all_lods else '') + sub_mesh.texture_id
+                sub_mesh.name = (
+                    f'{template["name"]}_{j}_'
+                    + (f'lod{lod}_' if all_lods else '')
+                    + f'm{crp_mesh_material(sub_mesh.name)}_{sub_mesh.texture_id}'
+                )
                 meshes.append(sub_mesh)
             scenes.append(
                 terrain_chunk_scene(
@@ -2412,6 +2572,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
             + self._write_track_ai_lines(path, data, layout, file_id)
             + self._serialize_track_collision(worlds, path, layout.positions)
             + self._write_track_flares(data, path, file_id)
+            + self._write_track_shading(data, block, path, file_id)
         )
 
     def serialize_preview_asset(self, data: dict, path: str, id: str, block, asset: str, options: dict) -> List[str]:
@@ -2448,9 +2609,9 @@ class CrpGeometrySerializer(BaseFileSerializer):
         its "_extra.json", "terrain_chunk_<i>.articles.json"), written for the requested chunks when out of date (a
         chunk's fingerprint: its position, the data of its articles and sound sources, the materials); `files`:
         "track_layout.json" (`_write_track_layout`, without the templates and scene objects), "ai_line.json" /
-        "ai_line_reverse.json" (`_write_track_ai_lines`), "wall_edges.json" (`_write_track_wall_edges`), written on
-        every call, and the race objects
-        (`_serialize_race_objects`), written when they change. Returns {'chunk_count', 'chunks': {i:
+        "ai_line_reverse.json" (`_write_track_ai_lines`), "wall_edges.json" (`_write_track_wall_edges`),
+        "track_shading.json" (`_write_track_shading`), written on every call, the race objects
+        (`_serialize_race_objects`) and the sky "sky/spherical.png", written when they change. Returns {'chunk_count', 'chunks': {i:
         {'fingerprint', 'files', 'position'}}, 'files'}, positions in export axes"""
         import config
         from serializers.common.chunk_export import export_chunks, fingerprint
@@ -2491,6 +2652,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
             + self._write_track_wall_edges(path, id)
             + self._serialize_race_objects(data, block, material_texture, layout, path, id, common)
             + self._write_track_flares(data, path, id)
+            + self._write_track_shading(data, block, path, id)
         )
         return {
             'chunk_count': len(layout.positions),
@@ -2505,8 +2667,9 @@ class CrpGeometrySerializer(BaseFileSerializer):
         self, data, block, material_texture, layout, indices, file_id
     ) -> Tuple[List[Scene], Dict[int, dict]]:
         """The scenes `terrain_chunk_<k>` of the chunks `indices` of `layout` (`nfs5_track_chunks`): the meshes of
-        their articles (not animated, not damaged, of LOD 0 or every LOD with maps__save_all_lods: "terrain_chunk_<k>_
-        <j>[_lod<level>]_<texture>"), pivoted at the chunk's position, and their dummies (`_track_chunk_dummies`). Also
+        their articles (not animated, not damaged, of LOD 0 or every LOD with maps__save_all_lods), one per material:
+        "terrain_chunk_<k>_<j>[_lod<level>]_m<material>_<texture>" (`crp_mesh_material`), pivoted at the chunk's
+        position, and their dummies (`_track_chunk_dummies`). Also
         per chunk its mesh names -> {'article', 'name'} (`_write_chunk_articles`)"""
         all_lods = self.settings.maps__save_all_lods
         wanted = set(indices)
@@ -2514,7 +2677,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         names = {k: {} for k in indices}
         articles = {i for i, k in enumerate(layout.article_chunks) if k in wanted}
         for article_index, name, part_info, sub_mesh, _, _ in self._build_article_meshes(
-            data, block, material_texture, articles=articles
+            data, block, material_texture, articles=articles, split_materials=True
         ):
             if part_info['animation_index'] != 0 or part_info['damage'] != 0:
                 continue
@@ -2525,7 +2688,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
             sub_mesh.change_axes(new_y='z', new_z='y')
             sub_mesh.pivot_offset = (position[0], position[2], position[1])
             lod = f'lod{part_info["lod"]}_' if all_lods else ''
-            sub_mesh.name = f'terrain_chunk_{k}_{len(meshes[k])}_{lod}{sub_mesh.texture_id}'
+            material = crp_mesh_material(sub_mesh.name)
+            sub_mesh.name = f'terrain_chunk_{k}_{len(meshes[k])}_{lod}m{material}_{sub_mesh.texture_id}'
             meshes[k].append(sub_mesh)
             names[k][sub_mesh.name] = {'article': article_index, 'name': name}
         dummies = self._track_chunk_dummies(data, layout, wanted, file_id)
@@ -2759,7 +2923,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
             return {}
 
     # change it when the race object files change for the same data, so that the GUI's files are written again
-    RACE_OBJECTS_EXPORT_VERSION = 1
+    RACE_OBJECTS_EXPORT_VERSION = 2
 
     def _serialize_race_objects(self, data, block, material_texture, layout, path, file_id, materials_key) -> List[str]:
         """The race's scene objects for the track viewer, as the track viewer's race objects of other games
@@ -2812,7 +2976,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         worlds = self._track_collision_worlds(file_id) if layout.templates else {}
         template_meshes = defaultdict(list)
         for article_index, _, part_info, sub_mesh, _, _ in self._build_article_meshes(
-            data, block, material_texture, articles=set(layout.templates)
+            data, block, material_texture, articles=set(layout.templates), split_materials=True
         ):
             if part_info['animation_index'] == 0 and part_info['damage'] == 0 and part_info['lod'] == 0:
                 template_meshes[article_index].append(sub_mesh)
@@ -2847,7 +3011,9 @@ class CrpGeometrySerializer(BaseFileSerializer):
             for j, sub_mesh in enumerate(placed):
                 sub_mesh.change_axes(new_y='z', new_z='y')
                 sub_mesh.pivot_offset = (pivot[0], pivot[2], pivot[1])
-                sub_mesh.name = f'race_objects_{direction}_{j}_{sub_mesh.texture_id}'
+                sub_mesh.name = (
+                    f'race_objects_{direction}_{j}_m{crp_mesh_material(sub_mesh.name)}_{sub_mesh.texture_id}'
+                )
             scenes.append(
                 terrain_chunk_scene(f'race_objects_{direction}', placed, mtl_name=None, skip_mtl_export=False)
             )

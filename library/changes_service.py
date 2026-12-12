@@ -38,8 +38,10 @@ class BytesEdits:
 
 
 class ChangeExecutor:
-    # how many changes were applied or reverted (undo, redo, the GUI's edits): caches of what blocks derive from the
-    # structure of their data compare it (an NFS5 CRP's mesh layout: an undone import adds or removes parts in place)
+    # how many changes were applied or reverted (undo, redo, the GUI's edits; the backend's: spatial edits as their values
+    # are applied, `_ValueChanges` of library/spatial_edit.py, the others added to the history,
+    # `ChangesService.append_changes`): caches of what blocks derive from their data compare it (an NFS5 CRP's mesh
+    # layout: an undone import adds or removes parts in place; the NFS HP2 PS2 track viewer's world key)
     revision = 0
 
     @classmethod
@@ -231,6 +233,8 @@ class ChangesService:
 
         history = list(cls.changes), cls.local_revision, dict(cls.saved_revisions)
         pinned = set(pinned_files)
+        # the data changed by the backend (a spatial edit, a custom action)
+        ChangeExecutor.revision += 1
         if cls.local_revision < len(cls.changes):
             cls._truncate(cls.local_revision)
         cls.changes.extend(changes)

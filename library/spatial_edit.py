@@ -1152,8 +1152,9 @@ class _ValueChanges:
 
     def revert(self):
         """Every value applied put back, the last edited first"""
-        from library.changes_service import BytesEdits
+        from library.changes_service import BytesEdits, ChangeExecutor
 
+        ChangeExecutor.revision += 1
         with BytesEdits() as edits:
             for undo in reversed(list(self._undo.values())):
                 data, path = undo[0], undo[1]
@@ -1169,8 +1170,11 @@ class _ValueChanges:
         self.before.clear()
 
     def apply(self, new_values: Dict[Union[str, ResourcePath], Any]):
+        from library.changes_service import ChangeExecutor
         from library.lazy import tree_edit
 
+        # the data changes: the caches of what is derived from it see another revision
+        ChangeExecutor.revision += 1
         with tree_edit():
             self._apply(new_values)
 

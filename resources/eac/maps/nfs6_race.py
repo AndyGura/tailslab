@@ -223,6 +223,8 @@ class Nfs6Floors:
         import numpy as np
 
         self.quads = quads
+        # the outlines made (`outline`), by the compartments: the viewer asks for the chain's with every chunk
+        self._outlines: Dict[Tuple[int, ...], List[List[float]]] = {}
         self.cells: Dict[Tuple[int, int], List[Tuple[int, int]]] = {}
         for number, corners in quads.items():
             if not len(corners):
@@ -268,7 +270,14 @@ class Nfs6Floors:
         return covered / len(centres)
 
     def outline(self, compartments) -> List[List[float]]:
-        """The edges of the floors of the compartments no other quad of them shares: [x0, y0, z0, x1, y1, z1]"""
+        """The edges of the floors of the compartments no other quad of them shares: [x0, y0, z0, x1, y1, z1] (made
+        once per set of compartments)"""
+        key = tuple(sorted(set(compartments)))
+        if key not in self._outlines:
+            self._outlines[key] = self._outline(key)
+        return self._outlines[key]
+
+    def _outline(self, compartments) -> List[List[float]]:
         counts: Dict[tuple, int] = {}
         edges: Dict[tuple, tuple] = {}
         for number in compartments:
