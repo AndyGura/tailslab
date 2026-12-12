@@ -383,8 +383,13 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
   private handleSync = Promise.resolve();
   // copies of the moved handles' vertices in the loaded meshes, while a move is previewed
   private previewVertices = new Map<string, MeshVertexRef[]>();
-  // the vertices of the loaded meshes, and the meshes holding each vertex handle (by id, until the model is loaded
-  // again: a handle moved since is where the model had it), for hiding the handles of hidden meshes
+  // a move previewed (a drag, a value typed): a model loaded meanwhile is shown once it ends (`pendingModel`), the
+  // preview moving the vertices of the model it started on
+  private previewing = false;
+  private pendingModel: (() => void) | null = null;
+  // the vertices of the loaded meshes (where the previews left them), for the previews of moves, and the meshes
+  // holding each vertex handle (by id, until the model is loaded again: a handle moved since is where the model had
+  // it), for hiding the handles of hidden meshes
   private meshVertices: MeshVertexLookup | null = null;
   private readonly vertexMeshes = new Map<string, Set<Object3D>>();
   // `shownParts`, null after a change of what is shown
@@ -483,6 +488,7 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     this.destroyed = true;
     // a model still loading is not shown
     this.loadToken++;
+    this.pendingModel = null;
     clearInterval(this.animationTimer);
     this.resizeObserver?.disconnect();
     this.groundedSky?.dispose();
@@ -521,19 +527,15 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
       if (token !== this.loadToken) {
         return;
       }
-      this.visibility.setMeshes(object.children, sameModel);
-      this.updateAnimationTimer();
-      this.onObjectLoaded.next(object);
-      this.replaceEntity(object);
-      this.loadedObjPath = objPath;
-      this.updateModelBounds();
-      this.updateGroundedSky(true);
-      this.meshVertices = new MeshVertexLookup([object], this.modelSize * VERTEX_MATCH_SHARE);
-      this.vertexMeshes.clear();
-      this.shownPartsCache = null;
-      this.spatialEdit?.refreshVisibility();
-      if (!sameModel) {
-        this.frameAll(true);
+      const show = () => {
+        if (token === this.loadToken) {
+          this.showModel(object, objPath, sameModel);
+        }
+      };
+      if (this.previewing) {
+        this.pendingModel = show;
+      } else {
+        show();
       }
     } catch (err) {
       console.error('Could not load the model', paths, err);
@@ -543,6 +545,24 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
         this.cdr.markForCheck();
       }
     }
+  }
+
+  private showModel(object: Object3D, objPath: string, sameModel: boolean) {
+    this.visibility.setMeshes(object.children, sameModel);
+    this.updateAnimationTimer();
+    this.onObjectLoaded.next(object);
+    this.replaceEntity(object);
+    this.loadedObjPath = objPath;
+    this.updateModelBounds();
+    this.updateGroundedSky(true);
+    this.meshVertices = new MeshVertexLookup([object], this.modelSize * VERTEX_MATCH_SHARE);
+    this.vertexMeshes.clear();
+    this.shownPartsCache = null;
+    this.spatialEdit?.refreshVisibility();
+    if (!sameModel) {
+      this.frameAll(true);
+    }
+    this.cdr.markForCheck();
   }
 
   // An OBJ file with its MTL, its textures set up as the model's
@@ -1085,12 +1105,12 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
       occluders: () => (this.modelObject ? [this.modelObject] : []),
       isShown: (item, polygon) => this.isHandleShown(item, polygon),
       previewStart: handles => {
-        const object = this.modelObject;
+        this.previewing = true;
         this.previewVertices.clear();
-        if (!object || !this.editKind?.deforms_mesh) {
+        const lookup = this.meshVertices;
+        if (!lookup || !this.editKind?.deforms_mesh) {
           return;
         }
-        const lookup = new MeshVertexLookup([object], this.modelSize * VERTEX_MATCH_SHARE);
         for (const handle of handles) {
           this.previewVertices.set(
             handle.id,
@@ -1111,7 +1131,17 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
           });
         }
       },
-      previewEnd: () => this.previewVertices.clear(),
+      previewEnd: () => {
+        // the moved vertices stay where the preview left them until the model is loaded again
+        for (const refs of this.previewVertices.values()) {
+          this.meshVertices?.update(refs);
+        }
+        this.previewVertices.clear();
+        this.previewing = false;
+        const pending = this.pendingModel;
+        this.pendingModel = null;
+        pending?.();
+      },
       commit: async moves => {
         const kind = this.editKind;
         if (!kind || !this.resourceId) {

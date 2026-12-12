@@ -7,13 +7,17 @@ export interface MeshVertexRef {
   index: number;
 }
 
+type LookupEntry = { ref: MeshVertexRef; position: Vector3 };
+
 /**
  * The vertices of loaded meshes by position, for previewing a move of handles before the files are written again: an
  * exported model splits its vertices by mesh and material (and three.js OBJLoader by triangle corner), so one vertex of
  * the data has copies, all at its position. Positions are world positions, found within `maxDistance`
  */
 export class MeshVertexLookup {
-  private readonly cells = new Map<string, { ref: MeshVertexRef; position: Vector3 }[]>();
+  private readonly cells = new Map<string, LookupEntry[]>();
+  // the entries of a position attribute, by vertex index
+  private readonly entries = new Map<BufferAttribute, LookupEntry[]>();
 
   constructor(
     roots: Object3D[],
@@ -25,16 +29,34 @@ export class MeshVertexLookup {
       root.traverse(o => {
         if (!(o instanceof Mesh)) return;
         const attribute = o.geometry.getAttribute('position') as BufferAttribute;
+        const entries: LookupEntry[] = [];
+        this.entries.set(attribute, entries);
         for (let index = 0; index < attribute.count; index++) {
           position.fromBufferAttribute(attribute, index).applyMatrix4(o.matrixWorld);
-          const key = this.key(position, 0, 0, 0);
-          let cell = this.cells.get(key);
-          if (!cell) {
-            this.cells.set(key, (cell = []));
-          }
-          cell.push({ ref: { mesh: o, attribute, index }, position: position.clone() });
+          const entry = { ref: { mesh: o, attribute, index }, position: position.clone() };
+          entries.push(entry);
+          this.file(entry);
         }
       });
+    }
+  }
+
+  // The vertices `refs` found again at the positions their meshes hold now (moved by `moveMeshVertices`)
+  update(refs: MeshVertexRef[]) {
+    const position = new Vector3();
+    for (const ref of refs) {
+      const entry = this.entries.get(ref.attribute)?.[ref.index];
+      if (!entry) continue;
+      position.fromBufferAttribute(ref.attribute, ref.index).applyMatrix4(ref.mesh.matrixWorld);
+      const key = this.key(entry.position, 0, 0, 0);
+      if (key !== this.key(position, 0, 0, 0)) {
+        const cell = this.cells.get(key)!;
+        cell.splice(cell.indexOf(entry), 1);
+        entry.position.copy(position);
+        this.file(entry);
+      } else {
+        entry.position.copy(position);
+      }
     }
   }
 
@@ -53,6 +75,15 @@ export class MeshVertexLookup {
       }
     }
     return found;
+  }
+
+  private file(entry: LookupEntry) {
+    const key = this.key(entry.position, 0, 0, 0);
+    let cell = this.cells.get(key);
+    if (!cell) {
+      this.cells.set(key, (cell = []));
+    }
+    cell.push(entry);
   }
 
   private key(p: Vector3, dx: number, dy: number, dz: number): string {

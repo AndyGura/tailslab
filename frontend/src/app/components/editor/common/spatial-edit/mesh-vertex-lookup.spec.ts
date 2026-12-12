@@ -25,4 +25,15 @@ describe('MeshVertexLookup', () => {
     expect(b.geometry.getAttribute('position').getX(0)).toBeCloseTo(1, 6);
     expect(lookup.find(new Vector3(9, 9, 9))).toEqual([]);
   });
+
+  it('should find the vertices a move put elsewhere at their new place once filed again', () => {
+    const a = mesh([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const lookup = new MeshVertexLookup([a], 0.005);
+    const moved = lookup.find(new Vector3(1, 0, 0));
+    moveMeshVertices(moved, new Vector3(3, 0, 0));
+    lookup.update(moved);
+    expect(lookup.find(new Vector3(1, 0, 0))).toEqual([]);
+    expect(lookup.find(new Vector3(3, 0, 0)).map(v => v.index)).toEqual([1]);
+    expect(lookup.find(new Vector3(0, 1, 0)).map(v => v.index)).toEqual([2]);
+  });
 });

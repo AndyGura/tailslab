@@ -3,9 +3,12 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { GgWorld, IRenderer3dComponent, Point2 } from '@gg-web-engine/core';
 import { ThreeSceneComponent } from '@gg-web-engine/three';
 import { BehaviorSubject, Subject } from 'rxjs';
+import { BufferAttribute, BufferGeometry, Group, Mesh, Object3D, Vector3 } from 'three';
 import { ModelEditorComponent } from './model-editor.component';
 import { MainService } from '../../../../services/main.service';
 import { ChangesService } from '../../../../services/changes.service';
+import { SpatialHandle } from '../spatial-edit/spatial-edit.types';
+import { SpatialEditHost } from '../spatial-edit/spatial-edit.controller';
 
 // Resolves once `condition` holds (a world is set up asynchronously), failing after 2 s
 export async function waitFor(condition: () => boolean): Promise<void> {
@@ -125,6 +128,75 @@ describe('ModelEditorComponent', () => {
     await waitFor(() => world.isInitialized);
     await waitFor(() => !GgWorld.documentWorlds.includes(world));
     expect(made.renderers.every(r => r.disposed)).toBeTrue();
+  });
+
+  describe('a drag of vertices', () => {
+    // a model of one triangle with a corner at (1, 0, 0)
+    const model = (): Group => {
+      const root = new Group();
+      root.add(
+        new Mesh(
+          new BufferGeometry().setAttribute(
+            'position',
+            new BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), 3),
+          ),
+        ),
+      );
+      return root;
+    };
+    const vertexX = (root: Object3D) =>
+      ((root.children[0] as Mesh).geometry.getAttribute('position') as BufferAttribute).getX(1);
+    const handle = (position: number[]) =>
+      ({ id: '1', position, rotation: null, label: '' }) as unknown as SpatialHandle;
+    let loads: ((object: Object3D) => void)[];
+    let host: SpatialEditHost;
+    let shown: () => Object3D | null;
+
+    beforeEach(async () => {
+      loads = [];
+      const component = fixture.componentInstance as any;
+      spyOn(component, 'loadObj').and.callFake(() => new Promise(resolve => loads.push(resolve)));
+      await waitFor(() => made.renderers.length === 1);
+      component.editKind = { kind: 'vertex', title: 'Vertices', deforms_mesh: true };
+      host = component.spatialEditHost();
+      shown = () => component.modelObject;
+      fixture.componentRef.setInput('paths', ['m.obj', 'm.mtl']);
+      await waitFor(() => loads.length === 1);
+      loads[0](model());
+      await waitFor(() => !!shown());
+    });
+
+    const drag = (from: number[], to: number[]) => {
+      host.previewStart!([handle(from)]);
+      host.preview!([{ handle: handle(from), position: new Vector3().fromArray(to), rotation: null }]);
+    };
+
+    it('should show the model loaded meanwhile once it ends, the drag deforming the model it started on', async () => {
+      const first = shown()!;
+      drag([1, 0, 0], [2, 0, 0]);
+      fixture.componentRef.setInput('paths', ['m.obj', 'm.mtl']);
+      await waitFor(() => loads.length === 2);
+      const next = model();
+      loads[1](next);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(shown() === first)
+        .withContext('the model the drag started on shown')
+        .toBeTrue();
+      host.preview!([{ handle: handle([1, 0, 0]), position: new Vector3(4, 0, 0), rotation: null }]);
+      expect(vertexX(first)).toBeCloseTo(4, 6);
+      host.previewEnd!();
+      expect(shown() === next)
+        .withContext('the model loaded meanwhile shown')
+        .toBeTrue();
+    });
+
+    it('should find the vertices a drag moved where it left them, the model not loaded again yet', () => {
+      drag([1, 0, 0], [2, 0, 0]);
+      host.previewEnd!();
+      drag([2, 0, 0], [3, 0, 0]);
+      host.previewEnd!();
+      expect(vertexX(shown()!)).toBeCloseTo(3, 6);
+    });
   });
 
   it("should name its radio groups apart from another editor's: an editor in a hidden tab keeps its pick", () => {
