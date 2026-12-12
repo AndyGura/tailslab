@@ -1,6 +1,10 @@
 import { Point3 } from '@gg-web-engine/core';
 import { RepeatWrapping, Texture } from 'three';
-import { EacTrackMapEntity } from '../../../../../nfs-three-lib/eac-track-map-entity';
+import {
+  Nfs6ChainFloors,
+  nfs6ChainGraph,
+  Nfs6TrackMapEntity,
+} from '../../../../../nfs-three-lib/nfs6-track-map-entity';
 import {
   BlackBoxRouteFile,
   RaceOverlayTexts,
@@ -29,11 +33,12 @@ export interface Nfs6RouteFile extends BlackBoxRouteFile {
 }
 
 // What `nfs6LoadLayout` read besides the layout: the race route (null for none), the edges of the floors of the race's
-// compartments, the helicopter's flight paths
+// compartments, the helicopter's flight paths, the chain's floors by chunk (null without a chain)
 export interface Nfs6LayoutExtra {
   route: Nfs6RouteFile | null;
   ground: TrackRoad[];
   helicopter: TrackRoad[];
+  chain: Nfs6ChainFloors | null;
 }
 
 export const NFS6_ROUTE_TEXTS: TrackRouteTexts = {
@@ -74,8 +79,8 @@ const roads = (lines: number[][][] | undefined): TrackRoad[] =>
 
 // The layout of an NFS Hot Pursuit 2 PC level from the serializer's files: chunk positions of `terrain_chunks.json`
 // (game coordinates), the race route, the other road paths and the flight paths of `race_route.json` (written again
-// after each change) and the race's compartments' floors (`race_ground.json`). Without a route, the chunk centers,
-// shown as dots. A new route point snaps to the road paths
+// after each change) and the race's compartments' floors (`race_ground.json`: their edges, the chain's chunks and
+// each one's floor). Without a route, the chunk centers, shown as dots. A new route point snaps to the road paths
 export async function nfs6LoadLayout(serializedPaths: string[]): Promise<TrackLayout> {
   const load = (name: string) => fetchExportJson(serializedPaths, name);
   const [chunks, route, ground]: [Point3[] | null, Nfs6RouteFile | null, any] = await Promise.all([
@@ -85,7 +90,12 @@ export async function nfs6LoadLayout(serializedPaths: string[]): Promise<TrackLa
   ]);
   const positions = chunks || [];
   const otherRoads = roads(route?.roads);
-  const extra: Nfs6LayoutExtra = { route, ground: raceGroundEdges(ground), helicopter: roads(route?.helicopter) };
+  const extra: Nfs6LayoutExtra = {
+    route,
+    ground: raceGroundEdges(ground),
+    helicopter: roads(route?.helicopter),
+    chain: ground?.chain?.length && ground.floors ? { chain: ground.chain, floors: ground.floors } : null,
+  };
   const points = route?.points || [];
   return {
     chunkPositions: positions,
@@ -131,23 +141,37 @@ export function nfs6Overlays(layout: TrackLayout | null): TrackOverlay[] {
 
 // NFS Hot Pursuit 2 PC level (tracks/<location>/levelNN/aipaths.dat): one chunk per compartment of the location (the
 // level's own where compartments overlap, `Nfs6AiPathsSerializer.serialize_chunks`), written when the map loads it
-// (an edit of the race writes none), textures come with the chunks; the level's props (level.dat's game objects) are
-// dummies of the chunks with their levelG.o models in "props/" (`EacTrackMapEntity`). Its race route is edited in the
-// mode "Route" and saved as another level of its location, the props in "Props", the compartments' vertices in
-// "Terrain"
+// (an edit of the race writes none), textures come with the chunks; drawn as NFSHP2.exe draws it
+// (`Nfs6TrackMapEntity`: the microcodes, the fog of the camera's node, the sky and the persistent model of
+// persist.viv); the level's props (level.dat's game objects) are dummies of the chunks with their levelG.o models in
+// "props/". Its race route is edited in the mode "Route" and saved as another level of its location, the props in
+// "Props", the compartments' vertices in "Terrain"
 export const NFS6_TRACK_ADAPTER: TrackMapAdapter = {
-  mapEntity: (mapGraph, options) => new EacTrackMapEntity(mapGraph, options),
+  mapEntity: (mapGraph, options) => new Nfs6TrackMapEntity(mapGraph, options),
   loadLayout: nfs6LoadLayout,
   bundledTextures: true,
-  terrainAlphaTest: 0.5,
   hasSkybox: false,
+  // the skies reach 11.3 km from the eye (Tropics)
+  cameraFar: 12000,
   setupTerrainTexture: (texture: Texture) => {
     texture.wrapS = RepeatWrapping;
     texture.wrapT = RepeatWrapping;
     texture.colorSpace = 'srgb';
     texture.anisotropy = 8;
   },
-  chunkGraph: nodes => proximityChunkGraph(nodes, 6),
+  // what the game draws at the camera's node of the chain (`nfs6ChainGraph`), every compartment with the switch; the
+  // compartments around the camera without a chain
+  chunkGraph: (nodes, layout, allChunks) => {
+    const chain = layoutExtra<Nfs6LayoutExtra>(layout)?.chain;
+    return chain && !allChunks ? nfs6ChainGraph(nodes, chain) : proximityChunkGraph(nodes, 6);
+  },
+  allChunksSwitch: {
+    title: 'Every compartment',
+    description:
+      'Every compartment of the location around the camera, not only those the game draws at the node of the ' +
+      "level's chain (drvpath.ini) whose floor holds the camera: its compartment, the next and the previous one and " +
+      'the next but one (Nfs6Track_Draw 0x439810)',
+  },
   loadDepth: 2,
   overlays: (data, files, layout) => nfs6Overlays(layout || null),
   route: layout => raceRouteInfo(layoutExtra<Nfs6LayoutExtra>(layout)?.route, NFS6_ROUTE_TEXTS),

@@ -31,8 +31,8 @@ from library.spatial_edit import BytesAt, DummySpatialEditable, VertexRecordLayo
 #    "car.viv") or "skin" image of "skinNN.fsh" (paint, in "skin.viv") for cars
 #  - "__Model:::<name>" - the model. Car models have geometry names ("ALPHA_OPAQUE_HOODShape",
 #    "ALPHA_TRANS_WINShape~EASVehicleGlass", ...) of render methods "__GPRenderMethod_<name>_<i>" (`_eagl_geometry_names`).
-#    Word 0xCC points to the draw list: two header commands, then (0xA000FFFF, render method + 0x30) per render method
-#    in draw order (index order in "skyg.o")
+#    Word 0xCC points to the draw list: (0xA000FFFF, render method + 0x30) per render method in draw order (index order
+#    in "skyg.o"), in groups of the model's states (`_eagl_draw_groups`)
 #  - "skyg.o" ("__Model:::skyfs", textures of "sky.fsh" in the same "persist.viv") is the location's sky: NamedTexture
 #    meshes around the origin (cloud cap, sky band, horizon ring; Medit, Parkland and Tropics also the sea below the
 #    horizon), drawn alpha blended in index order around the camera, 12.4 below the eye (NFSHP2.exe 0x4387d0, see
@@ -96,6 +96,12 @@ class EaglMesh:
     vertex_stride: int = 0
     normal_offset: Optional[int] = None
     uv_offset: Optional[int] = None
+    # the state group of the model's draw list drawing it ("opaque", "alpha2LOD"...: `_eagl_draw_groups`) and its place
+    # in the draw list, None for a render method the list does not draw
+    group: Optional[str] = None
+    draw_order: Optional[int] = None
+    # ScrollTexture: the texture coordinates' change per second (c17 of its vertex shader, `_eagl_scroll`)
+    scroll: Optional[Tuple[float, float]] = None
 
     @property
     def main_texture_index(self) -> Optional[int]:
@@ -259,10 +265,66 @@ def _eagl_geometry_names(elf: _EaglElf) -> Dict[str, str]:
     return names
 
 
+def _eagl_draw_groups(elf: _EaglElf) -> Dict[int, Tuple[Optional[str], int]]:
+    """Render method offset -> (state group, place in the draw list) of the models' draw lists. The model's states are
+    named at 0xA0 (0x9C of them: "opaque", "opaqueLOD", "alpha1".."alpha5" and their "LOD" ones; some compartments
+    have shape names besides, with no render method), their flags at 0xC4 (a word each, the flag its high half; the
+    first word the draw list's own). The list (NFSHP2.exe's model draw 0x54e390) is a sequence of entries: (0xA000FFFF,
+    render method + 0x30) draws a render method; (0xA00000<level>, 0, n) starts a group whose n words are skipped
+    while its flag is off, the k-th group header having the k-th flag: the first one the whole list's, then one per
+    state in name order. A track compartment (0x437870 / 0x437980) is drawn with only "opaqueLOD" on, then only
+    "opaque", then the alpha states together; the LOD states only at the higher detail levels"""
+    groups = {}
+    for name, model, section_index in elf.symbols:
+        if section_index != elf.data_index or not name.startswith('__Model:::') or model + 0xD0 > len(elf.data):
+            continue
+        count, table, draw_list = elf.u32(model + 0x9C), elf.pointer(model + 0xA0), elf.pointer(model + 0xCC)
+        if draw_list is None or not 0 <= count <= 256:
+            continue
+        names = []
+        for i in range(count if table is not None else 0):
+            name_pointer = elf.pointer(table + 4 * i)
+            names.append(_string_at(elf, name_pointer) if name_pointer is not None else None)
+        offset, header, order, group = draw_list, 0, 0, None
+        first = elf.u32(offset) & 0xFFFF
+        while offset + 8 <= len(elf.data):
+            word = elf.u32(offset)
+            if word & 0xFFFF == 0xFFFF:
+                render_method = elf.pointer(offset + 4)
+                if render_method is not None:
+                    groups.setdefault(render_method - 0x30, (group, order))
+                    order += 1
+                offset += 8
+                continue
+            if word >> 16 != 0xA000 or (header and word & 0xFFFF <= first):
+                break
+            group = names[header - 1] if 0 < header <= len(names) else None
+            header += 1
+            offset += 12
+    return groups
+
+
+def _eagl_scroll(elf: _EaglElf, render_method: int) -> Optional[Tuple[float, float]]:
+    """The scroll of a ScrollTexture render method: its parameter before "gTimeFactor" (the frame counter / 60, set at
+    0x4d0358), 4 floats of which x, y move the texture coordinates per second (`mad oT0, c17, c18.x, v2`)"""
+    previous = None
+    for o in range(render_method, elf.symbol_end(render_method), 4):
+        symbol = elf.relocations.get(o)
+        if symbol is not None and symbol[0].endswith('gTimeFactor'):
+            if previous is None:
+                return None
+            x, y = struct.unpack_from('<2f', elf.data, previous)
+            return x, y
+        if elf.pointer(o) is not None:
+            previous = elf.pointer(o)
+    return None
+
+
 def read_eagl_meshes(data: dict) -> List[EaglMesh]:
     """Meshes of EAGL model (`EaglModel` data), one per render method"""
     elf = _EaglElf(data)
     geometry_names = _eagl_geometry_names(elf)
+    draw_groups = _eagl_draw_groups(elf)
     meshes = []
     for name, rm, section_index in elf.symbols:
         if section_index != elf.data_index or not name.startswith('__RenderMethod:::'):
@@ -302,6 +364,9 @@ def read_eagl_meshes(data: dict) -> List[EaglMesh]:
                     vertex_stride=stride,
                     normal_offset=normal_offset,
                     uv_offset=uv_offset,
+                    group=draw_groups.get(rm, (None, None))[0],
+                    draw_order=draw_groups.get(rm, (None, None))[1],
+                    scroll=_eagl_scroll(elf, rm) if shader == 'ScrollTexture' else None,
                 )
                 meshes.append(mesh)
             elif opcode == 0x07 and len(args) >= 5 and mesh is not None:

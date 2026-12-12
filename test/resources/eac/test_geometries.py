@@ -1,4 +1,5 @@
 import math
+import os
 import re
 import struct
 import unittest
@@ -605,12 +606,14 @@ class TestFce4SpatialEdits(unittest.TestCase):
         self.assertEqual(data['damaged_normals'][1], {'x': 1.0, 'y': 0.0, 'z': 0.0})
 
 
-def build_eagl_model(index_padding=0xFFFF, car=False):
+def build_eagl_model(index_padding=0xFFFF, car=False, states=None, scroll=None):
     """Minimal NFS6 EAGL model (MIPS ELF relocatable object): one render method with "ShadowTexture" shader (shadow
     map "0007", base texture "0042"), a quad of 4 vertices (FVF XYZ | DIFFUSE | TEX2) drawn as a triangle strip of 5
     indices, padded to 6 in the draw command. With `car`, it is a car model like car.o: "EASVehiclePaint" shader with
     texture "skin", vertex buffer declared by command 0x4B with FVF XYZB1 | NORMAL | DIFFUSE | TEX1, and model "car"
-    with geometry names table"""
+    with geometry names table. With `states` (names), the model has these states and a draw list of a group per
+    state, the render method in the last one's; with `scroll` (x, y), the shader is "ScrollTexture" with its scroll
+    parameter before "gTimeFactor" """
     import struct
 
     data = bytearray()
@@ -661,14 +664,30 @@ def build_eagl_model(index_padding=0xFFFF, car=False):
     data += struct.pack('<I', 0x07 << 16 | 6) + struct.pack('<5I', 2, 0xFFFFFFFF, 0xFFFFFFFF, ib, 6)
     relocations.append((draw + 4 * 4, None))
     data += struct.pack('<I', 0x11 << 16 | 1)
+    scroll_vector = len(data)
+    if scroll:
+        data += struct.pack('<4f', *scroll, 0, 0)
     rm = len(data)
     model_name = 'car' if car else 'test'
-    shader = 'EASVehiclePaint__EAGLMicroCode' if car else 'ShadowTexture__EAGLMicroCode'
+    shader = (
+        'EASVehiclePaint__EAGLMicroCode'
+        if car
+        else 'ScrollTexture__EAGLMicroCode'
+        if scroll
+        else 'ShadowTexture__EAGLMicroCode'
+    )
     symbols.append((f'__RenderMethod:::__GPRenderMethod_{model_name}_0', rm))
     data += struct.pack('<12I', commands, 0, 0, 0, 0, 0, 0, 0, 0, geoprim, 0, 0xABCDEFEA)
     relocations.append((rm, None))
     relocations.append((rm + 4 * 9, None))
     relocations.append((rm + 8, shader))
+    if scroll:
+        # the scroll vector (c17) and the time (c18)
+        relocations.append((len(data) + 4, None))
+        data += struct.pack('<2I', 1, scroll_vector)
+        relocations.append((len(data) + 4, '__COORD4:::gTimeFactor'))
+        data += struct.pack('<2I', 1, 0)
+        symbols.append(('__COORD4:::gTimeFactor', None))
     # (count, pointer) parameters: textures, vertex buffer, index buffer with the real index count
     for count, pointer in [(1, x) for x in tars.values()] + [(4, vb), (5, ib)]:
         relocations.append((len(data) + 4, None))
@@ -676,13 +695,35 @@ def build_eagl_model(index_padding=0xFFFF, car=False):
     names_table = len(data)
     data += struct.pack('<I', geometry_name)
     relocations.append((names_table, None))
+    state_names = len(data)
+    for i, name in enumerate(states or []):
+        relocations.append((state_names + 4 * i, None))
+        data += struct.pack('<I', 0)
+    for i, name in enumerate(states or []):
+        struct.pack_into('<I', data, state_names + 4 * i, len(data))
+        data += name.encode() + b'\0'
+    align(4)
+    # the draw list: the list's own group, then a group per state, the render method in the last one
+    draw_list = len(data)
+    if states:
+        groups = [struct.pack('<3I', 0xA0000001, 0, 0) for _ in states[:-1]]
+        data += struct.pack('<3I', 0xA0000000, 0, 3 * len(states) + 2) + b''.join(groups)
+        data += struct.pack('<3I', 0xA0000001, 0, 2) + struct.pack('<2I', 0xA000FFFF, rm + 0x30)
+        relocations.append((len(data) - 4, None))
+        data += bytes(12)
     model = len(data)
     symbols.append((f'__Model:::{model_name}', model))
-    data += bytes(0xA4)
+    data += bytes(0xD0 if states else 0xA4)
     if car:
         # amount of geometries and pointer to the table of their names
         struct.pack_into('<2I', data, model + 0x9C, 1, names_table)
         relocations.append((model + 0xA0, None))
+    elif states:
+        # the states' names and the draw list
+        struct.pack_into('<2I', data, model + 0x9C, len(states), state_names)
+        relocations.append((model + 0xA0, None))
+        struct.pack_into('<I', data, model + 0xCC, draw_list)
+        relocations.append((model + 0xCC, None))
     symbols.append((shader, None))
     return _eagl_elf(bytes(data), symbols, relocations)
 
@@ -781,6 +822,76 @@ class TestEaglModel(unittest.TestCase):
             read_eagl_meshes(EaglModel().unpack_from_bytes(build_eagl_model(index_padding=0)))[0].triangles,
             [(1, 0, 2), (1, 2, 3)],
         )
+
+    def test_eagl_meshes_should_have_their_state_group_and_scroll(self):
+        from resources.eac.geometries.nfs6 import EaglModel, read_eagl_meshes
+
+        mesh = read_eagl_meshes(EaglModel().unpack_from_bytes(build_eagl_model(states=['opaque', 'alpha2'])))[0]
+        # the draw list's k-th group header is the (k - 1)-th state's
+        self.assertEqual((mesh.group, mesh.draw_order, mesh.scroll), ('alpha2', 0, None))
+        mesh = read_eagl_meshes(EaglModel().unpack_from_bytes(build_eagl_model(scroll=(0.0, -0.75))))[0]
+        self.assertEqual(
+            (mesh.shader, mesh.group, mesh.draw_order, mesh.scroll), ('ScrollTexture', None, None, (0, -0.75))
+        )
+
+    def test_nfs6_track_meshes_should_be_written_with_every_texture(self):
+        import json
+        import tempfile
+        from resources.eac.geometries.nfs6 import EaglModel, read_eagl_meshes
+        from serializers.misc.nfs6_track import write_nfs6_meshes
+
+        meshes = read_eagl_meshes(EaglModel().unpack_from_bytes(build_eagl_model(states=['opaque'])))
+        with tempfile.TemporaryDirectory() as folder:
+            files = write_nfs6_meshes(folder, 'chunk', meshes, {'0007': 't0007'}, {'compartment': 3}, 'comp03_')
+            self.assertEqual([os.path.basename(f) for f in files], ['chunk.bin', 'chunk.json'])
+            with open(files[1]) as f:
+                info = json.load(f)
+            with open(files[0], 'rb') as f:
+                buffer = f.read()
+        self.assertEqual((info['format_version'], info['compartment']), (1, 3))
+        # the game's (x, y up, z) as (x, z, y)
+        self.assertEqual(info['box'], [0, 0, 5, 1, 1, 5])
+        part = info['parts'][0]
+        self.assertEqual(
+            {k: part[k] for k in ('name', 'shader', 'group', 'order', 'vertices', 'textures')},
+            {
+                'name': 'comp03_0',
+                'shader': 'ShadowTexture',
+                'group': 'opaque',
+                'order': 0,
+                'vertices': 4,
+                # every texture of the render method, null for one not exported
+                'textures': ['t0007', None],
+            },
+        )
+
+        def floats(name):
+            offset, size = part['buffers'][name]
+            return list(struct.unpack_from(f'<{4 * size}f', buffer, offset))
+
+        self.assertEqual(floats('position')[3:6], [1, 0, 5])
+        # texture i reads the coordinate set n - 1 - i, V from the bottom: the shadow map the second set (0.5, 0.5)
+        self.assertEqual(floats('uv0')[:2], [0.5, 0.5])
+        self.assertEqual(floats('uv1')[2:4], [2, 1])
+        offset, _ = part['buffers']['color']
+        self.assertEqual(list(buffer[offset : offset + 4]), [0x10, 0x20, 0x30, 0xFF])
+        offset, count = part['indices']
+        self.assertEqual(struct.unpack_from(f'<{count}I', buffer, offset), (1, 0, 2, 1, 2, 3))
+
+    def test_nfs6_node_fog_should_take_the_game_s_defaults(self):
+        from serializers.misc.nfs6_track import nfs6_compartment_fogs, nfs6_node_fog
+
+        drvpath = {
+            'nodes': [{'compartmentId': 4}, {'compartmentId': 2}, {'compartmentId': 4}],
+            'effects': [
+                {'section': 'effects1', 'SunFogDensity': 0.32, 'SunFogColorR': 104},
+                {'section': 'Effects2', 'SunFogDensity': 0.5},
+            ],
+        }
+        self.assertEqual(nfs6_node_fog(drvpath, 1), {'density': 0.32, 'sky_density': 0.004, 'color': [104, 131, 123]})
+        self.assertEqual(nfs6_node_fog(drvpath, 0), {'density': 0.07, 'sky_density': 0.004, 'color': [133, 131, 123]})
+        # a compartment's fog is its first node's
+        self.assertEqual({k: v['density'] for k, v in nfs6_compartment_fogs(drvpath).items()}, {4: 0.07, 2: 0.32})
 
     def test_eagl_car_meshes_should_be_read(self):
         from resources.eac.geometries.nfs6 import EaglModel, read_eagl_meshes

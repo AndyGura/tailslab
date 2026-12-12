@@ -567,6 +567,28 @@ class TestNfs6LevelPropsAndTerrain(unittest.TestCase):
         self.block.spatial_edit_resource(self.id, kind)
         return self.block.spatial_handles(self.data, kind, chunks)
 
+    def test_viewer_chunks_should_be_the_compartments_with_their_node_s_fog(self):
+        from serializers import get_serializer
+
+        out = os.path.join(self.tmp.name, 'export')
+        result = get_serializer(self.block, self.data).serialize_chunks(self.data, out, self.id, self.block, [0, 1])
+        self.assertEqual(result['chunk_count'], 2)
+        names = sorted(os.path.basename(f) for f in result['chunks'][1]['files'] if os.path.dirname(f) == out)
+        self.assertEqual(names, ['terrain_chunk_1.bin', 'terrain_chunk_1.json', 'terrain_chunk_1_extra.json'])
+        with open(os.path.join(out, 'terrain_chunk_1.json')) as f:
+            chunk = json.load(f)
+        # the fog of the compartment's node of drvpath.ini, the game's defaults for the keys it lacks
+        self.assertEqual(chunk['compartment'], 2)
+        self.assertEqual(chunk['fog'], {'density': 0.26, 'sky_density': 0.004, 'color': [133, 131, 123]})
+        self.assertEqual([p['shader'] for p in chunk['parts']], ['EASTexture_Skin'])
+        with open(os.path.join(out, 'race_ground.json')) as f:
+            ground = json.load(f)
+        # the chunk of each node and each one's floor: the outline of its quads
+        self.assertEqual(ground['chain'], [0, 1])
+        self.assertEqual(sorted(ground['floors']), ['0', '1'])
+        xs = [x for edge in ground['floors']['1'] for x in (edge[0], edge[2])]
+        self.assertEqual((min(xs), max(xs)), (200.0, 450.0))
+
     def test_props_should_be_the_game_objects_on_their_compartments(self):
         handles = self._handles('prop')
         self.assertEqual([h['id'] for h in handles], ['0', '1'])

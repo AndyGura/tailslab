@@ -1228,14 +1228,25 @@ class Nfs6Race:
         }
 
     def ground_json(self) -> Optional[Dict[str, Any]]:
-        """The edges of the floors of the race's compartments (drvpath.ini's chain): `edges` [x0, y0, z0, x1, y1, z1]
-        (export axes)"""
+        """The floors of the race's compartments (drvpath.ini's chain): `edges` [x0, y0, z0, x1, y1, z1] of all of them
+        (export axes); `chain` the chunk of each node's compartment (`chunk_numbers`, null: none) and `floors` the
+        edges [x0, y0, x1, y1] of each one's own floor by chunk, which the viewer's streaming tests the camera
+        against as the game tests a car (Nfs6Compartment_HoldsPoint 0x43b4f0, x and z)"""
         floors = self.floors()
         chain = _chain_of(self.drvpath()[1])
         if floors is None or not chain:
             return None
         edges = floors.outline(sorted(set(chain)))
-        return {'edges': [[round(float(v), 2) for v in (e[0], e[2], e[1], e[3], e[5], e[4])] for e in edges]}
+        numbers = self.chunk_numbers()
+        chunks = [numbers.index(n) if n in numbers else None for n in chain]
+        return {
+            'edges': [[round(float(v), 2) for v in (e[0], e[2], e[1], e[3], e[5], e[4])] for e in edges],
+            'chain': chunks,
+            'floors': {
+                str(k): [[round(float(v), 1) for v in (e[0], e[2], e[3], e[5])] for e in floors.outline([numbers[k]])]
+                for k in sorted({k for k in chunks if k is not None})
+            },
+        }
 
     # the levels of the location
 

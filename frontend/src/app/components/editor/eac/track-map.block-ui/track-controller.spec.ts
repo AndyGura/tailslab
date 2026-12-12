@@ -4,7 +4,7 @@ import { BehaviorSubject } from 'rxjs';
 import { TrackController } from '../../../../../nfs-three-lib/track-controller';
 import { TrackMapEntity, TrackMapEntityOptions } from '../../../../../nfs-three-lib/track-map-entity';
 import { TnfsTrackMapEntity } from '../../../../../nfs-three-lib/tnfs-track-map-entity';
-import { EacTrackMapEntity } from '../../../../../nfs-three-lib/eac-track-map-entity';
+import { Nfs6TrackMapEntity } from '../../../../../nfs-three-lib/nfs6-track-map-entity';
 import { Nfs2TrackMapEntity } from '../../../../../nfs-three-lib/nfs2-track-map-entity';
 import { Nfs3TrackMapEntity } from '../../../../../nfs-three-lib/nfs3-track-map-entity';
 import { Nfs4TrackMapEntity } from '../../../../../nfs-three-lib/nfs4-track-map-entity';
@@ -41,7 +41,7 @@ const ENTITIES: [string, () => TrackMapEntity][] = [
   ],
   ['NFS4', () => new Nfs4TrackMapEntity(new MapGraph(node()), options())],
   ['NFS5', () => new Nfs5TrackMapEntity(new MapGraph(node()), options())],
-  ['NFS HP2 PC', () => new EacTrackMapEntity(new MapGraph(node()), options())],
+  ['NFS HP2 PC', () => new Nfs6TrackMapEntity(new MapGraph(node()), options())],
   ['NFSU world', () => new BlackBoxWorldMapEntity(new MapGraph(node()), options(), NFSU_WORLD_RULES)],
   ['NFSU2 world', () => new BlackBoxWorldMapEntity(new MapGraph(node()), options(), NFSU2_WORLD_RULES)],
   ['NFSMW world', () => new BlackBoxWorldMapEntity(new MapGraph(node()), options(), NFSMW_WORLD_RULES)],
@@ -70,8 +70,8 @@ describe('TrackController', () => {
       expect(track.sounds()).toEqual([]);
       // the drawing choices known before a world's layout is read (a Black Box world's sky, flares and scenery groups
       // come with it): NFSMW's fog, wind sway and detail settings, NFSU's and NFSU2's road reflection, NFS HP2 PS2's
-      // road specular and environment map, the NFS3 / NFS4 glows and the NFS5 flares, each environment effect
-      // switchable off
+      // road specular and environment map, the NFS3 / NFS4 glows, the NFS5 flares, NFS HP2 PC's sky, fog and track
+      // detail, each environment effect switchable off
       const keys: { [game: string]: string[] } = {
         'NFSMW world': ['fog', 'wind', 'world_detail', 'shadow_detail'],
         'NFS HP2 PS2': ['ps2Specular', 'ps2Environment', 'view_mode'],
@@ -80,6 +80,7 @@ describe('TrackController', () => {
         NFS3: ['glows'],
         NFS4: ['glows'],
         NFS5: ['flares'],
+        'NFS HP2 PC': ['sky', 'fog', 'detail'],
       };
       const options = track.sceneOptions();
       expect(options.map(o => o.key)).toEqual(keys[game] ?? []);

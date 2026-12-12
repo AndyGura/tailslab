@@ -157,18 +157,54 @@ vertex colours), `eac-images-and-audio`.
   walk, the props' placing, `race_ground.json`). The props stand on the floors: the game puts them there at run time.
   The light bytes and edge flags stay; the road paths' heights stay (the game's files have them up to 60 m off the
   floors).
-- The track viewer's export (`Nfs6AiPathsSerializer.serialize_chunks`, adapter `NFS6_TRACK_ADAPTER` of
-  `frontend/.../track-map.block-ui/nfs6-track.ts`, drawn by `EacTrackMapEntity`): chunks of the shown compartments
-  with a model file (`Nfs6Race.chunk_numbers`, which the handles' chunks index too; `chunk_compartments`) with the props over their floors as dummies of `_extra.json` (`model_ref_id`
-  `levelft-<name>-<digest of levelG.o>`: "props/<id>/", an edited levelG.o gives new folders; `gob` the object's
+- The track viewer's export (`Nfs6AiPathsSerializer.serialize_chunks`, `serializers/misc/nfs6_track.py`, adapter
+  `NFS6_TRACK_ADAPTER` of `frontend/.../track-map.block-ui/nfs6-track.ts`, drawn by `Nfs6TrackMapEntity`, below):
+  chunks of the shown compartments with a model file (`Nfs6Race.chunk_numbers`, which the handles' chunks index too;
+  `chunk_compartments`), each "terrain_chunk_<k>.bin" / ".json" (`write_nfs6_meshes`: a part per render method in
+  world coordinates, export axes, its microcode, state group and draw list place, every texture with the coordinates
+  it reads (`uv<i>`), the colours as stored, a ScrollTexture's scroll; the compartment's number and `fog` of its
+  first node of drvpath.ini, `nfs6_compartment_fogs`, null out of the chain) with the props over their floors as
+  dummies of `_extra.json` (`model_ref_id`
+  `levelft-<name>-<digest of levelG.o>`: "props/<id>/", OBJ, an edited levelG.o gives new folders; `gob` the object's
   index); a chunk's fingerprint covers its compartment (the file, its data in memory while it has unsaved changes,
-  `compartment_file_digest`) and its props; textures (the props' prefixed `l`) and `terrain_chunks.json` once per set
-  of compartments (`track_state.json`), `race_route.json` (`Nfs6Race.route_json`: route, grid and line markers, other
-  road paths, helicopter paths, off-floor points, the chain) and `race_ground.json` (the chain's floor outlines) every
-  call; `asset_sources`: `track.fsh` and `level.fsh` (the textures drawn again when one changes in its tab). The
-  conversion (`serialize`) exports the chain's compartments only, without props. Not traced: what the AI places of
+  `compartment_file_digest`), its fog and its props; every texture (the props' prefixed `l`), `terrain_chunks.json`
+  and persist.viv's "sky" (skyg.o, sky.fsh's textures prefixed `s`) and "persistent" (trackg.o) mesh files
+  (`nfs6_persist_models`) once per set of compartments (`track_state.json`), `race_route.json` (`Nfs6Race.route_json`:
+  route, grid and line markers, other road paths, helicopter paths, off-floor points, the chain) and
+  `race_ground.json` (the chain's floor outlines; `chain`: each node's chunk, `floors`: each one's outline edges)
+  every call; `asset_sources`: `track.fsh`, `level.fsh` and `sky.fsh` (the textures drawn again when one changes in
+  its tab). The conversion (`serialize`) exports the chain's compartments only, OBJ / GLB with their main textures,
+  without props. Not traced: what the AI places of
   `level.dat` (`places_1..3`) are, the physics records but their height, `boxes`, `spheres`, the moving objects'
   `paths`; `lightglow.dat` of `compNN.viv` (not read); the AI's use of the paths' third distance and speed.
+- How NFSHP2.exe draws a level (decompiled functions, the microcodes' shader listings and `ett.py`, the reader of
+  `EAGL/eaglrm.o`'s ETT objects, in nfs-web `decomp/nfs6/port-work/track-look/`): every render method by its microcode,
+  technique 0 (vs.1.1 / ps.1.1, EaglEtt_ReadObject 0x5688f0): texels x the vertex colour, no doubling;
+  NamedTexture / Mirror (slot 0) / ScrollTexture (coordinates + scroll x the race seconds, `gTimeFactor` = frames / 60)
+  one texture, NamedGouraud the colour, ShadowTexture / TwoShadows the textures' product (shadow maps of their own
+  coordinates), BlendedOverlay the second texture blended into the first by the third's alpha, BlendedWithShadow the
+  second and third by the fourth's x the first; texture i reads the coordinate set n - 1 - i. The models' states
+  ("State::opaque::State"..., GifState_Apply 0x5538e0) blend SRCALPHA / INVSRCALPHA with alpha test GREATER 16, z
+  LESSEQUAL with writes, no culling; the multi-texture microcodes are opaque without alpha test. A model's draw list
+  (0x54e390, `_eagl_draw_groups`) groups the render methods by state ("opaque", "opaqueLOD", "alpha1".."alpha5" and
+  their LOD ones; the k-th group header the (k - 1)-th state's): Nfs6Track_Draw 0x439810 draws, per view, the current
+  node's compartment, the next, the previous and one more ahead, each with "opaqueLOD" then "opaque" (0x437870), then
+  their alpha states together (0x437980); the LOD states only at graphics details above 1. Then the sky (skyg.o, 12.4
+  below the eye) and trackg.o (Nfs6Persist_DrawSkyAndTrack 0x4387d0), the view cleared to black before (0x4d79d0).
+  Fog (Nfs6Fog_Apply 0x436640 with the current node's `[effectsN]` Sun* keys, 0x43a780): the vertex shaders'
+  2^-(c16.w x the eye depth), c16.w = density x 1.2011224 (mode 2, 0x567bed), density SunFogDensity x 0.01, the sky's
+  SunFogSkyDensity x SunFogDensity x 0.04. Neighbouring compartments repeat their border triangles (and alpha meshes):
+  the fixed draw order keeps the same one in front.
+- `Nfs6TrackMapEntity` (`nfs-three-lib/nfs6-track-map-entity.ts`, its materials `nfs6TrackMaterial` of
+  `nfs6-track-shading.ts`: the microcodes' pixel shaders in display values, `nfs6TrackPixel` their TS twin; spec
+  `nfs6-track.spec.ts`): the chunks' parts in the game's order (`nfs6TrackRenderOrder`, every material blended), the
+  fog of the camera's node (the chain graph's, else the chunk whose box holds the camera), the sky at the camera after
+  the track over the game's black clear, the persistent model, the props (OBJ, `Nfs6TrackPropsController`) as
+  NamedTexture; "Scene": Sky (the game's / the viewer's), Fog, Track detail (the LOD states). The adapter streams the
+  chunks as the game (`nfs6ChainGraph`: the camera's node moved as 0x43a3f0 moves a car's, by the floors of
+  race_ground.json; the node's compartment, the next, the previous and the next but one), "Every compartment" loads
+  all around the camera; the far plane 12 km (the skies reach 11.3 km). Not drawn: the sun glow / flare, the light
+  glows of compNN.viv, Mirror's slot 1 (u mirrored: no track view selects it).
 
 ## NFS Hot Pursuit 2 PC actors and the editing of EAGL models (`resources/eac/geometries/nfs6.py`)
 

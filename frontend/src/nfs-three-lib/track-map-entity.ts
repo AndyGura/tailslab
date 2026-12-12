@@ -293,7 +293,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
   }
 
   // no drawing choices of its own (a Black Box world's sky time: `BlackBoxWorldMapEntity`); `sceneOptionsChanged$`
-  // when they change (a world's sky known once its layout is read)
+  // once spawned and when they change (a world's sky known once its layout is read)
   readonly sceneOptionsChanged$ = new Subject<void>();
 
   sceneOptions(): TrackSceneOption[] {
@@ -352,6 +352,8 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
       this.raceTime += (delta / 1000) * this.timeScale;
       this.animateTextures(this.raceTime);
     });
+    // the options of a track known from the start (NFS3 / NFS4 light glows, NFS HP2 PC's sky and fog)
+    this.sceneOptionsChanged$.next();
   }
 
   // The frame of every animated terrain texture at `time` seconds, on its materials
@@ -611,7 +613,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     this.chunksChanged$.next(node);
   }
 
-  private async spawnChunkProps(node: MapGraphNodeType, dummies: GgDummy[]): Promise<TrackProp[]> {
+  protected async spawnChunkProps(node: MapGraphNodeType, dummies: GgDummy[]): Promise<TrackProp[]> {
     if (!this.propsController || !dummies.length) {
       return [];
     }
