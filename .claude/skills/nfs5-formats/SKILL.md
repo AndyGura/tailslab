@@ -289,8 +289,9 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   - the racing lines (`_racing_line_values`): a road slice's points of `<track>0.lsp` / `1.lsp` move as much in x / z
     as the slice;
   - built when a race loads, nothing to follow: the collision's faces and objects (`nfs5_track_collision.py`). Not
-    followed: the junction weights `<track>.jnc` (read only with a record per junction of the spline: a road move
-    changing the junctions makes the game drop them; the edit warnings say so), the occluder lines of the CRP part
+    followed: the junction weights `<track>.jnc` (`NFS5_TRACK_JUNCTIONS`, read only with a record per junction of the
+    spline: a road move changing the junctions makes the game drop them; the edit warnings say so, counting the records
+    as they are in the file's tab), the occluder lines of the CRP part
     " siV", the far distances of `<track>_forward.key` / `_backwards.key` (per slice: no slice is added or removed);
     `.map` / `.dtx` are not parsed.
   The editor's export is `serialize_chunks` (a chunk's fingerprint:

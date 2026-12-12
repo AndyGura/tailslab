@@ -1422,6 +1422,19 @@ NFS5_TRACK_WALL_EDGES = LinkedFile(
 )
 
 
+NFS5_TRACK_JUNCTIONS = LinkedFile(
+    'nfs5_track_junctions',
+    'Junction weights',
+    "`<track>.jnc` next to the track CRP: the weights of the road's junctions (`Nfs5Junctions`), which Porsche.exe "
+    'reads only when it has a record per junction the road spline makes. The track viewer\'s "Game data" counts its '
+    'records',
+    lambda id: find_file_case_insensitive(
+        path_join(os.path.dirname(id_to_path(id)) or '.', _nfs5_track_name(id) + '.jnc')
+    ),
+    applies=_is_nfs5_track,
+)
+
+
 def _nfs5_racing_line_file(reverse: int):
     def find(id: str) -> Optional[str]:
         folder = os.path.dirname(id_to_path(id)) or '.'
@@ -1558,6 +1571,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         NFS5_TRACK_TEXTURES,
         NFS5_TRACK_COLLISION_FOLDER,
         NFS5_TRACK_WALL_EDGES,
+        NFS5_TRACK_JUNCTIONS,
         NFS5_TRACK_RACING_LINE,
         NFS5_TRACK_RACING_LINE_REVERSE,
         NFS5_TRACK_AUDIO_SCENE,

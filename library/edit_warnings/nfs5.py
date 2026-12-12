@@ -14,8 +14,8 @@ _REACH = 0.01
 def nfs5_track(resource_id: str, block, data: dict) -> Optional[List[Dict[str, Any]]]:
     """- the wall edges of `<track>.edg` whose ends lie on no vertex of the collision's level of detail (Porsche.exe
       keeps the walls of the file where they are: the faces they came from moved);
-    - `<track>.jnc` read by the game only when it has a record per junction the road spline makes (0x481080): a road
-      edit changing the junctions makes the game take its default weights"""
+    - `<track>.jnc` (`NFS5_TRACK_JUNCTIONS`, as in its tab) read by the game only when it has a record per junction the
+      road spline makes (0x481080): a road edit changing the junctions makes the game take its default weights"""
     from serializers.geometries import _is_nfs5_track
 
     if not _is_nfs5_track(resource_id):
@@ -72,14 +72,13 @@ def _wall_edge_warnings(resource_id: str, block, data: dict) -> List[Dict[str, A
 
 
 def _junction_warnings(resource_id: str, data: dict) -> List[Dict[str, Any]]:
-    from library.utils.file_utils import find_file_case_insensitive
-    from library.utils.id import id_to_path
+    from library import require_resource
+    from library.utils.id import path_to_name
+    from serializers.geometries import NFS5_TRACK_JUNCTIONS
     from serializers.misc.nfs5_road_network import nfs5_spline_junctions, nfs5_spline_sections
     from serializers.misc.nfs5_track_chunks import nfs5_track_spline
 
-    crp = id_to_path(resource_id)
-    track = os.path.splitext(os.path.basename(crp))[0]
-    path = find_file_case_insensitive(os.path.join(os.path.dirname(crp) or '.', track + '.jnc'))
+    path = NFS5_TRACK_JUNCTIONS.path(resource_id)
     if not path:
         return []
     _, slices, lengths = nfs5_track_spline(data)
@@ -87,7 +86,11 @@ def _junction_warnings(resource_id: str, data: dict) -> List[Dict[str, Any]]:
         return []
     positions = [s['position'] for s in slices]
     junctions = len(nfs5_spline_junctions(positions, nfs5_spline_sections(positions, lengths)))
-    records = os.path.getsize(path) // 36
+    (_, _, weights), _ = require_resource(path_to_name(path))
+    # a file of no whole number of records isn't read as junction weights: the game's count of it (size / 36)
+    records = len(weights['junctions']) if isinstance(weights, dict) and 'junctions' in weights else None
+    if records is None:
+        records = os.path.getsize(path) // 36
     if junctions == records:
         return []
     return [

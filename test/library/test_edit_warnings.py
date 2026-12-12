@@ -54,6 +54,28 @@ class TestNfs5EditWarnings(unittest.TestCase):
         self.assertEqual([w['title'] for w in warnings], ['Junction weights ignored'])
         self.assertIn('makes 1 junctions', warnings[0]['detail'])
 
+    def test_junction_records_as_they_are_in_their_tab(self):
+        # a record added in the .jnc's tab, not saved
+        (_, _, junctions), _ = require_resource(path_to_name(self.files[2]))
+        junctions['junctions'].append(dict(junctions['junctions'][0]))
+        warnings = edit_warnings(self.id)
+        self.assertEqual([w['title'] for w in warnings], ['Junction weights ignored'])
+        self.assertIn('has 2 records', warnings[0]['detail'])
+
+    def test_the_junction_weights_picked(self):
+        from serializers.geometries import NFS5_TRACK_JUNCTIONS
+
+        other = os.path.join(self.temp_dir.name, 'other.jnc')
+        with open(other, 'wb') as f:
+            f.write(bytes(108))
+        self.files.append(other)
+        NFS5_TRACK_JUNCTIONS.pick(self.id, other)
+        self.addCleanup(NFS5_TRACK_JUNCTIONS.pick, self.id, None)
+        warnings = edit_warnings(self.id)
+        self.assertEqual([w['title'] for w in warnings], ['Junction weights ignored'])
+        self.assertIn('other.jnc has 3 records', warnings[0]['detail'])
+        self.assertEqual(warnings[0]['file'], other)
+
     def test_a_resource_no_checker_knows(self):
         self.assertIsNone(edit_warnings(path_to_name(os.path.join(SAMPLES, 'AL1.FSH'))))
 
