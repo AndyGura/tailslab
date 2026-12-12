@@ -19,6 +19,7 @@ from library.linked_files import LinkedFile
 from library.utils.file_utils import find_file_case_insensitive, find_files_case_insensitive
 from library.utils import path_join
 from library.utils.id import id_to_path, path_to_name
+from resources.blackbox.chunks import find_chunks
 from serializers.base import MODEL_UI, BaseFileSerializer
 from serializers.maps import NFSU2_LOCATION_ROADS, NFSU_TRACK_STREAM, BlackBoxRoad
 from serializers.misc.blackbox_world import (
@@ -943,10 +944,9 @@ class NfsuWorldSerializer(BlackBoxWorldSerializer):
         (0x446400) draws every loaded Z section"""
         _, visible = location_chunk(world.location, VISIBLE_SECTIONS_CHUNK)
         loaded = {2600}
-        for sub in (visible or {}).get('sub_chunks', []):
-            if sub['data'].get('chunk_id') == RACE_LOADED_SECTIONS_CHUNK:
-                for race_list in sub['data'].get('lists', []):
-                    loaded.update(race_list['sections'][: race_list['num_sections']])
+        for race_lists in find_chunks((visible or {}).get('sub_chunks', []), RACE_LOADED_SECTIONS_CHUNK):
+            for race_list in race_lists.get('lists', []):
+                loaded.update(race_list['sections'][: race_list['num_sections']])
         return [k for k, c in enumerate(world.chunks) if c.number // 100 == 26 and c.number in loaded]
 
     def world_roads(self, data: dict, world: BlackBoxWorld, id: str) -> List[BlackBoxRoad]:

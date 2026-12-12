@@ -22,6 +22,7 @@ from dataclasses import dataclass, field, replace
 from typing import Dict, FrozenSet, List, Optional, Tuple
 
 from library.utils.id import join_id
+from resources.blackbox.chunks import find_chunk, find_chunk_index, find_chunks, iter_chunks
 
 SCENERY_CHUNK = 0x80034100
 SCENERY_HEADER_CHUNK = 0x00034101
@@ -326,14 +327,6 @@ class StreamIndex:
 _STREAM_INDEX_CACHE: Dict[Tuple[str, str], Tuple[tuple, StreamIndex]] = {}
 
 
-def chunk_headers(data, start: int, end: int):
-    """(id, payload start, payload end) of the chunks from `start` to `end`"""
-    while start + 8 <= end:
-        chunk_id, length = struct.unpack_from('<II', data, start)
-        yield chunk_id, start + 8, min(start + 8 + length, end)
-        start += 8 + length
-
-
 def mapped_file(path: str):
     """The bytes of a file, mapped (a stream file is up to half a gigabyte); b'' for an empty one"""
     with open(path, 'rb') as f:
@@ -349,19 +342,21 @@ def stream_index(path: str, game: WorldGame) -> StreamIndex:
         return cached[1]
     data = mapped_file(path)
     index = StreamIndex([], [])
-    for top, (chunk_id, start, end) in enumerate(chunk_headers(data, 0, len(data))):
-        index.offsets.append(start - 8)
-        index.ids.append(chunk_id)
-        if chunk_id != GEOMETRY_PACK_CHUNK:
+    for top, chunk in enumerate(iter_chunks(data, 0, len(data))):
+        index.offsets.append(chunk.offset - 8)
+        index.ids.append(chunk.id)
+        if chunk.id != GEOMETRY_PACK_CHUNK:
             continue
-        for k, (sub_id, sub_start, sub_end) in enumerate(chunk_headers(data, start, end)):
-            if sub_id != MESH_DESCRIPTOR_CHUNK:
+        pack_end = min(chunk.end, len(data))
+        for k, sub in enumerate(iter_chunks(data, chunk.offset, pack_end)):
+            if sub.id != MESH_DESCRIPTOR_CHUNK:
                 continue
-            for header_id, header_start, header_end in chunk_headers(data, sub_start, sub_end):
-                if header_id != MESH_HEADER_CHUNK:
+            for header_chunk in iter_chunks(data, sub.offset, min(sub.end, pack_end)):
+                if header_chunk.id != MESH_HEADER_CHUNK:
                     continue
                 # the header's fields start 16-aligned from the beginning of the file (0x11 filler before)
-                header = game.mesh_header(data, header_start + (-header_start % 0x10), header_end)
+                start = header_chunk.offset
+                header = game.mesh_header(data, start + (-start % 0x10), min(header_chunk.end, pack_end))
                 if header is not None:
                     mesh_id, triangles, box_min, box_max, volume, density, name = header
                     # an empty mesh has a volume of -inf (NFSU2): none
@@ -388,18 +383,12 @@ class WorldChunk:
     sceneries: Dict[int, int]
 
 
-def _find_chunk(chunks: list, chunk_id: int) -> Optional[dict]:
-    return next(
-        (x['data'] for x in chunks if isinstance(x['data'], dict) and x['data'].get('chunk_id') == chunk_id), None
-    )
-
-
 def location_chunk(location_data: dict, chunk_id: int) -> Tuple[Optional[int], Optional[dict]]:
-    """(index, data) of the first chunk `chunk_id` of a location bundle, (None, None) without one"""
-    for i, chunk in enumerate(location_data.get('chunks', [])):
-        if isinstance(chunk['data'], dict) and chunk['data'].get('chunk_id') == chunk_id:
-            return i, chunk['data']
-    return None, None
+    """(index, data) of the first chunk `chunk_id` of a location bundle, (None, None) without one. A chunk its block
+    did not take stays raw (`UnknownChunk`, `matches_chunk`): its readers take the fields they want with `get`"""
+    chunks = location_data.get('chunks', [])
+    index = find_chunk_index(chunks, chunk_id)
+    return (None, None) if index is None else (index, chunks[index]['data'])
 
 
 # the data maps chunk of a location bundle (`BlackBoxDataMaps`)
@@ -414,21 +403,19 @@ def data_map(location_data: dict, name: str) -> Optional[dict]:
     from serializers.geometries import bin_hash
 
     _, maps = location_chunk(location_data, DATA_MAPS_CHUNK)
-    for entry in load_all(maps)['maps'] if maps else []:
-        parts = {
-            sub['data']['chunk_id']: sub['data'] for sub in entry['data']['sub_chunks'] if isinstance(sub['data'], dict)
-        }
-        header = parts.get(0x0003B602)
-        if not header or header['name_hash'] != bin_hash(name):
+    for entry in load_all(maps).get('maps', []) if maps else []:
+        parts = entry['data'].get('sub_chunks', [])
+        header = find_chunk(parts, 0x0003B602)
+        if not header or header.get('name_hash') != bin_hash(name):
             continue
-        offsets = parts.get(0x0003B604, {}).get('offsets', [])
-        raw = bytes(parts.get(0x0003B605, {}).get('records', b''))
+        offsets = (find_chunk(parts, 0x0003B604) or {}).get('offsets', [])
+        raw = bytes((find_chunk(parts, 0x0003B605) or {}).get('records', b''))
         size = header['record_size']
         records = [
             [struct.unpack_from('<f', raw, i * size + offset)[0] for offset in offsets]
             for i in range(min(header['num_records'], len(raw) // size if size else 0))
         ]
-        tree = parts.get(0x0003B608) or parts.get(0x0003B607)
+        tree = find_chunk(parts, 0x0003B608) or find_chunk(parts, 0x0003B607)
         return {
             'bounds': [header['min_x'], header['min_y'], header['max_x'], header['max_y']],
             'nodes': [list(node) for node in tree['nodes']] if tree else [],
@@ -455,7 +442,7 @@ class BlackBoxWorld:
         self.game = game
         self.location = location_data
         self.sections_chunk, table = location_chunk(location_data, game.sections_chunk)
-        self.sections: List[dict] = table['sections'] if table else []
+        self.sections: List[dict] = table.get('sections', []) if table else []
         self.stream_path = stream_path
         self.stream_id, _, self.stream = require_file(stream_path)
         self.index = stream_index(stream_path, game)
@@ -472,7 +459,7 @@ class BlackBoxWorld:
                 continue
             section = self.section_of_chunk[top]
             own = section_number(self.sections[section])
-            header = _find_chunk(self.scenery(top)['sub_chunks'], SCENERY_HEADER_CHUNK)
+            header = find_chunk(self.scenery(top)['sub_chunks'], SCENERY_HEADER_CHUNK)
             number = header['section_number'] if header else own
             # the section's own scenery or its props scenery: the section's chunk; another number's: one of its own
             foreign = number not in (own, own - game.drivable_offset)
@@ -518,16 +505,10 @@ class BlackBoxWorld:
     def scenery_parts(self, top: int) -> Tuple[List[dict], List[dict], Optional[int], Optional[int]]:
         """(definitions, instances, index of the instances sub-chunk, index of the cull tree sub-chunk) of a scenery"""
         sub_chunks = self.scenery(top)['sub_chunks']
-        infos, instances, instances_index, tree_index = [], [], None, None
-        for i, chunk in enumerate(sub_chunks):
-            chunk_id = chunk['data'].get('chunk_id') if isinstance(chunk['data'], dict) else None
-            if chunk_id == SCENERY_INFOS_CHUNK:
-                infos = chunk['data'].get('infos', [])
-            elif chunk_id == SCENERY_INSTANCES_CHUNK:
-                instances, instances_index = chunk['data'].get('instances', []), i
-            elif chunk_id == self.game.tree_chunk:
-                tree_index = i
-        return infos, instances, instances_index, tree_index
+        instances_index = find_chunk_index(sub_chunks, SCENERY_INSTANCES_CHUNK)
+        infos = (find_chunk(sub_chunks, SCENERY_INFOS_CHUNK) or {}).get('infos', [])
+        instances = [] if instances_index is None else sub_chunks[instances_index]['data'].get('instances', [])
+        return infos, instances, instances_index, find_chunk_index(sub_chunks, self.game.tree_chunk)
 
     def instance_path(self, top: int, instance: int) -> str:
         """Path of an instance in the stream file's data"""
@@ -575,7 +556,7 @@ class BlackBoxWorld:
         descriptor = pack['chunks'][entry.index]['data']
         if not isinstance(descriptor, dict) or not is_loaded(descriptor):
             return entry
-        header = _find_chunk(descriptor.get('sub_chunks', []), MESH_HEADER_CHUNK)
+        header = find_chunk(descriptor.get('sub_chunks', []), MESH_HEADER_CHUNK)
         if not header or 'bounding_box_min' not in header:
             return entry
         box_min = tuple(header['bounding_box_min']['vector'][axis] for axis in 'xyz')
@@ -623,9 +604,8 @@ class BlackBoxWorld:
             if chunk_id != 0x80135100 or self.section_of_chunk[top] != c.section:
                 continue
             data = self.stream['chunks'][top]['data']
-            for sub in data.get('sub_chunks', []) if isinstance(data, dict) else []:
-                if isinstance(sub['data'], dict) and sub['data'].get('chunk_id') == 0x00135102:
-                    res += sub['data']['flares']
+            for flares in find_chunks(data.get('sub_chunks', []) if isinstance(data, dict) else [], 0x00135102):
+                res += flares.get('flares', [])
         return res
 
     def scenery_groups(self) -> Dict[str, List[str]]:

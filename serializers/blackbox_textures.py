@@ -8,6 +8,7 @@ from typing import Dict, Iterable, List, Optional
 
 from library.texture_refs import TextureRef
 from library.utils.id import id_to_path, join_id
+from resources.blackbox.chunks import find_chunk_indices
 
 
 def blackbox_texture_refs(name_hashes: Iterable[Optional[int]], file_ids: Iterable[Optional[str]]) -> List[TextureRef]:
@@ -68,8 +69,7 @@ def _pack_index(file_id: str) -> tuple:
             # a compressed bundle
             return {
                 k: join_id(file_id, f'data/chunks/{k}/data')
-                for k, chunk in enumerate(data['data']['chunks'])
-                if isinstance(chunk['data'], dict) and chunk['data'].get('chunk_id') == 0xB3300000
+                for k in find_chunk_indices(data['data']['chunks'], 0xB3300000)
             }, None
     except Exception:
         pass

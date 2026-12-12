@@ -251,6 +251,15 @@ class TestNfsu2World(unittest.TestCase):
             with open(next(f for f in result['files'] if f.endswith('world_layout.json'))) as f:
                 self.assertEqual(json.load(f)['groups'], {})
 
+    def test_location_chunks_left_raw_should_read_as_none(self):
+        from serializers.misc.blackbox_world import DATA_MAPS_CHUNK, BlackBoxWorld, data_map
+
+        # a sections table or data maps chunk of a layout its block does not take (`matches_chunk`) stays raw
+        raw = lambda chunk_id: {'data': {'chunk_id': chunk_id, 'chunk_length': 4, 'payload': b'\0' * 4}}
+        location = {'chunks': [raw(NFSU2_WORLD.sections_chunk), raw(DATA_MAPS_CHUNK)]}
+        self.assertEqual(BlackBoxWorld(location, self.stream_path, NFSU2_WORLD).sections, [])
+        self.assertIsNone(data_map(location, 'Normal Fog'))
+
     def test_light_flares_should_be_read_written_back_and_exported_with_their_section(self):
         base = os.path.getsize(SECTION_SAMPLE)
 
@@ -291,10 +300,10 @@ class TestNfsu2World(unittest.TestCase):
         data = mapped_file(self.stream_path)
         start = world.index.offsets[entry.pack]
         _, length = struct.unpack_from('<II', data, start)
-        from serializers.misc.blackbox_world import chunk_headers
+        from resources.blackbox.chunks import iter_chunks
 
-        _, a, b = list(chunk_headers(data, start + 8, start + 8 + length))[entry.index]
-        positions, triangles = raw_mesh_triangles(data, a, b)
+        chunk = list(iter_chunks(data, start + 8, start + 8 + length))[entry.index]
+        positions, triangles = raw_mesh_triangles(data, chunk.offset, chunk.end)
         descriptor = world.stream['chunks'][entry.pack]['data']['chunks'][entry.index]['data']
         (mesh,) = nfsu_geometry_meshes({'chunks': [{'data': descriptor}]})
         self.assertEqual(positions.tolist(), [list(v) for v in mesh.vertices])

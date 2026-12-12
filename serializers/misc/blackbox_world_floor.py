@@ -8,7 +8,8 @@ by the instances of the drivable sections (NFSU: of every section), the heights 
 import struct
 from types import SimpleNamespace
 
-from serializers.misc.blackbox_world import BlackBoxWorld, chunk_headers, mapped_file
+from resources.blackbox.chunks import iter_chunks
+from serializers.misc.blackbox_world import BlackBoxWorld, mapped_file
 
 MESH_CONTAINER_CHUNK = 0x80134100
 MESH_INFO_CHUNK = 0x00134900
@@ -24,11 +25,13 @@ def raw_mesh_triangles(data, start: int, end: int):
     and the faces (uint16 triangles); None when it has none of them"""
     import numpy as np
 
-    for chunk_id, a, b in chunk_headers(data, start, end):
-        if chunk_id != MESH_CONTAINER_CHUNK:
+    for chunk in iter_chunks(data, start, end):
+        if chunk.id != MESH_CONTAINER_CHUNK:
             continue
         info = vertices = faces = None
-        for sub_id, sa, sb in chunk_headers(data, a, b):
+        a, b = chunk.offset, min(chunk.end, end)
+        for sub in iter_chunks(data, a, b):
+            sub_id, sa, sb = sub.id, sub.offset, min(sub.end, b)
             if sub_id == MESH_INFO_CHUNK:
                 info = sa + (-sa % 0x10)
             elif sub_id == MESH_VERTICES_CHUNK:
@@ -93,10 +96,10 @@ class _FloorSource:
         for mesh_id, entry in wanted.items():
             start = world.index.offsets[entry.pack]
             _, length = struct.unpack_from('<II', data, start)
-            for k, (_, a, b) in enumerate(chunk_headers(data, start + 8, start + 8 + length)):
+            for k, chunk in enumerate(iter_chunks(data, start + 8, start + 8 + length)):
                 if k != entry.index:
                     continue
-                parsed = raw_mesh_triangles(data, a, b)
+                parsed = raw_mesh_triangles(data, chunk.offset, min(chunk.end, start + 8 + length))
                 if parsed is not None:
                     positions, triangles = parsed
                     self.meshes[mesh_id] = SimpleNamespace(

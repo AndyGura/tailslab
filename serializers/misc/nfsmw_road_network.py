@@ -5,6 +5,7 @@ through nodes with exactly two segments make one road, a run coming back to its 
 import math
 from typing import Dict, List, Optional, Tuple
 
+from resources.blackbox.chunks import find_chunks
 from resources.blackbox.maps.nfsmw import NFSMW_ROAD_SEGMENT_HANDLE_UNIT, NFSMW_ROAD_SEGMENT_LENGTH_UNIT
 
 Point = Tuple[float, float, float]
@@ -20,11 +21,7 @@ def nfsmw_road_network(data: dict) -> Optional[dict]:
     """The road network chunk of a chunk bundle, None if it has none"""
     if 'chunks' not in data and isinstance(data.get('data'), dict):
         data = data['data']
-    for chunk in data.get('chunks', []):
-        chunk_data = chunk['data']
-        if isinstance(chunk_data, dict) and chunk_data.get('chunk_id') == 0x0003B800 and 'segments' in chunk_data:
-            return chunk_data
-    return None
+    return next((x for x in find_chunks(data.get('chunks', []), 0x0003B800) if 'segments' in x), None)
 
 
 def nfsmw_world_point(p: Dict[str, float]) -> Point:

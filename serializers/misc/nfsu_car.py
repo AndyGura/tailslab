@@ -158,6 +158,7 @@ class NfsuCarData:
     table entry (the meshes' names: `nfsu2_part_mesh_names`; no `meshes`); `game` "nfsu", "nfsu2" or "nfsmw" """
 
     def __init__(self, bundle: dict):
+        from resources.blackbox.chunks import find_chunks
         from serializers.geometries import bin_hash
 
         attribute_names = {bin_hash(x): x for x in [*NFSU_CAR_PART_ATTRIBUTES, *NFSU2_CAR_PART_ATTRIBUTES]}
@@ -175,17 +176,19 @@ class NfsuCarData:
         def attribute_values(items):
             return {attribute_names.get(x['key'], f'0x{x["key"]:08X}'): x['value'] for x in items}
 
-        databases = []
-        for chunk in bundle.get('chunks', []):
-            data = chunk['data']
-            chunk_id = data.get('chunk_id') if isinstance(data, dict) else None
-            if chunk_id == 0x00135200 and 'name_hash' in data:
+        chunks = bundle.get('chunks', [])
+        for data in find_chunks(chunks, 0x00135200):
+            if 'name_hash' in data:
                 self.light_materials[data['name_hash']] = data
-            elif chunk_id == 0x00034600 and 'car_types' in data:
-                self.car_types.update({x['name']: x for x in data['car_types']})
-            elif chunk_id == 0x80034602 and 'sub_chunks' in data:
-                databases.append({x['data'].get('chunk_id'): x['data'] for x in data['sub_chunks']})
-            elif chunk_id == 0x00034607 and 'groups' in data:
+        for data in find_chunks(chunks, 0x00034600):
+            self.car_types.update({x['name']: x for x in data.get('car_types', [])})
+        databases = [
+            {x['data'].get('chunk_id'): x['data'] for x in data['sub_chunks']}
+            for data in find_chunks(chunks, 0x80034602)
+            if 'sub_chunks' in data
+        ]
+        for data in find_chunks(chunks, 0x00034607):
+            if 'groups' in data:
                 self.slot_groups = data['groups']
                 self.slot_group_overrides = {(x['car'], x['slot']): x['groups'] for x in data['overrides']}
         for subs in databases:
@@ -392,7 +395,7 @@ def nfsu_file_texels(path: Optional[str], name_hashes: set) -> Dict[int, np.ndar
     ones read kept while their pack's data is the same"""
     from library import require_file
     from serializers.bitmaps import nfsu_texture_pack_textures, nfsu_texture_to_image
-    from resources.blackbox.chunks import find_chunk
+    from resources.blackbox.chunks import find_chunk, find_chunks
 
     if not path or not name_hashes:
         return {}
@@ -404,10 +407,9 @@ def nfsu_file_texels(path: Optional[str], name_hashes: set) -> Dict[int, np.ndar
     if 'chunks' not in data and isinstance(data.get('data'), dict):
         data = data['data']
     found = {}
-    for chunk in data.get('chunks', []):
-        pack = chunk['data']
-        if pack.get('chunk_id') != 0xB3300000 or len(found) == len(name_hashes):
-            continue
+    for pack in find_chunks(data.get('chunks', []), 0xB3300000):
+        if len(found) == len(name_hashes):
+            break
         data_container = find_chunk(pack['sub_chunks'], 0xB3320000)
         data_chunk = find_chunk(data_container['sub_chunks'], 0x33320002) if data_container else None
         stored = data_chunk['data'] if data_chunk else None
@@ -2108,6 +2110,7 @@ def nfsu_car_json(
       lights; `flares`: `NFSU_LIGHT_FLARES` with the exported texture names; `mesh_chunks`: exported mesh name -> the
       index of its descriptor among the pack's chunks (the GUI asks for the edit handles of the meshes it draws);
       `texture_names`: name hash -> exported texture name (the polygon properties)"""
+    from resources.blackbox.chunks import find_chunk, find_chunk_indices
     from resources.blackbox.geometries.nfsu import nfsu_car_mesh_names, nfsu_car_markers
     from serializers.geometries import bin_hash, nfsu_car_marker_name
 
@@ -2211,14 +2214,10 @@ def nfsu_car_json(
         for kind, layers in (nfsu_car_flares(game) if nfsu2 else NFSU_LIGHT_FLARES).items()
     }
     mesh_chunks = {}
-    for i, chunk in enumerate(data['chunks']):
-        descriptor = chunk['data']
-        if isinstance(descriptor, dict) and descriptor.get('chunk_id') == 0x80134010:
-            header = next(
-                (x['data'] for x in descriptor['sub_chunks'] if x['data'].get('chunk_id') == 0x00134011), None
-            )
-            if header and header['mesh_id'] in mesh_names:
-                mesh_chunks[mesh_names[header['mesh_id']]] = i
+    for i in find_chunk_indices(data['chunks'], 0x80134010):
+        header = find_chunk(data['chunks'][i]['data'].get('sub_chunks', []), 0x00134011)
+        if header and header.get('mesh_id') in mesh_names:
+            mesh_chunks[mesh_names[header['mesh_id']]] = i
     game = meshes[0].game if meshes else 'nfsu'
     return {
         'format_version': 1,

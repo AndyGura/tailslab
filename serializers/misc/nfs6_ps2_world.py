@@ -11,6 +11,8 @@ import json
 import os
 from typing import Dict, List, Optional, Tuple
 
+from resources.blackbox.chunks import find_chunks
+
 # the game of the export's files (`BlackBoxWorldGame` of nfs-three-lib)
 NFS6_PS2_WORLD_GAME = 'nfs6_ps2'
 # the format of the files; bump when it changes
@@ -37,11 +39,8 @@ def nfs6_ps2_visible_zones(bundle_data: dict) -> List[dict]:
     """The visible zones of a track bundle (chunk 0x34106): `number`, `sections` (the section numbers of its list, the
     negative ones left out), `points` ([x, y] of its polygon)"""
     zones = []
-    for chunk in bundle_data.get('chunks', []):
-        data = chunk['data']
-        if not (isinstance(data, dict) and data.get('chunk_id') == 0x34106):
-            continue
-        for zone in data['zones']:
+    for data in find_chunks(bundle_data.get('chunks', []), 0x34106):
+        for zone in data.get('zones', []):
             zones.append(
                 {
                     'number': zone['number'],

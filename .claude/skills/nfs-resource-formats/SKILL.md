@@ -153,7 +153,9 @@ container payload) or `peek_bytes`; a chunk of variable-size records filling its
 `count_records`), names are checked with `is_name_bytes`. A chunk parsed as a lazy part may read its siblings'
 values (`ctx.data('../0/data/faces_amount')`), never how many siblings were read before it: use its index
 (`int(ctx.name)`) for that. Serializers find chunk data in a parsed chunk list with `find_chunk(chunks, id)` /
-`find_chunks`.
+`find_chunks` (their places `find_chunk_index` / `find_chunk_indices`) and walk the chunk headers of raw bytes (a
+mapped stream file) with `iter_chunks`; a chunk its block did not take stays raw (`UnknownChunk`): readers take its
+fields with `get`.
 
 **PSX `CRCF` footer** (`resources/eac/psx.py`): a block of a file ending with one has `crc_footer =
 crc_footer_field()` as its last field and mixes in `PsxCrcFooterMixin` (written with the CRC of the bytes before it);

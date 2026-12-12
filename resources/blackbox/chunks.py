@@ -415,14 +415,25 @@ class RecordsChunk(ChunkBlock):
         return amount is not None and amount >= self.MIN_RECORDS
 
 
+def find_chunk_indices(chunks: list, chunk_id: int) -> List[int]:
+    """The indices of the chunks `chunk_id` in a chunk list of parsed data (a `chunks_field`, `sub_chunks`: delegate
+    values), in order; the id of an unloaded lazy chunk is read without parsing it"""
+    return [i for i, x in enumerate(chunks) if isinstance(x['data'], dict) and x['data'].get('chunk_id') == chunk_id]
+
+
 def find_chunks(chunks: list, chunk_id: int) -> List[dict]:
-    """The data of the chunks `chunk_id` in a chunk list of parsed data (a `chunks_field`, `sub_chunks`: delegate values),
-    in order; the id of an unloaded lazy chunk is read without parsing it"""
-    return [x['data'] for x in chunks if isinstance(x['data'], dict) and x['data'].get('chunk_id') == chunk_id]
+    """The data of the chunks `chunk_id` in a chunk list of parsed data (`find_chunk_indices`), in order"""
+    return [chunks[i]['data'] for i in find_chunk_indices(chunks, chunk_id)]
+
+
+def find_chunk_index(chunks: list, chunk_id: int) -> Optional[int]:
+    """The index of the first chunk `chunk_id` in a chunk list of parsed data (`find_chunks`), None without one"""
+    return next(
+        (i for i, x in enumerate(chunks) if isinstance(x['data'], dict) and x['data'].get('chunk_id') == chunk_id), None
+    )
 
 
 def find_chunk(chunks: list, chunk_id: int) -> Optional[dict]:
     """The data of the first chunk `chunk_id` in a chunk list of parsed data (`find_chunks`), None without one"""
-    return next(
-        (x['data'] for x in chunks if isinstance(x['data'], dict) and x['data'].get('chunk_id') == chunk_id), None
-    )
+    index = find_chunk_index(chunks, chunk_id)
+    return None if index is None else chunks[index]['data']
