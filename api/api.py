@@ -6,7 +6,7 @@ This class initializes and manages all API endpoints.
 import logging
 import os
 import threading
-from typing import List
+from typing import List, Set
 
 from api.bridge import bridge
 from library.edit_warnings import edit_warnings
@@ -144,14 +144,17 @@ class API:
         with self._pending_lock:
             pending, self._pending_paths = self._pending_paths, []
             bridge.frontend_ready.set()
-        self._open_in_tabs(self.file_api.tab_paths() + pending)
+        tabs = [os.path.abspath(p) for p in self.file_api.tab_paths()]
+        self._open_in_tabs(tabs + pending, restored=set(tabs) - set(pending))
 
-    def _open_in_tabs(self, paths: List[str]):
+    def _open_in_tabs(self, paths: List[str], restored: Set[str] = frozenset()):
         """Opens files in tabs of the page. Each is a tab of the window from now on (`FileAPI.add_tab`): a page loaded
-        again before it asked for the file (the dev server reloads it at times right after the start) opens it again"""
+        again before it asked for the file (the dev server reloads it at times right after the start) opens it again.
+        The files of `restored` (the page's tabs, not handed over again) open as restored tabs, which the page doesn't
+        list in its Recent files"""
         for path in dict.fromkeys(os.path.abspath(p) for p in paths):
             self.file_api.add_tab(path)
-            bridge.open_arg_file(path)
+            bridge.open_arg_file(path, path in restored)
 
     def get_version(self) -> str:
         """Return the current application version."""
