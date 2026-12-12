@@ -2482,13 +2482,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
         # the viewer's settings (the class's are shared): OBJ only, every level of detail
         self.settings = config.conversion_config(
-            {
-                'geometry__save_obj': True,
-                'geometry__save_blend': False,
-                'geometry__export_to_gg_web_engine': False,
-                'maps__save_as_chunked': True,
-                'maps__save_all_lods': True,
-            }
+            {**OBJ_EXPORT_SETTINGS, 'maps__save_as_chunked': True, 'maps__save_all_lods': True}
         )
         materials = self._materials(data, block)
         material_texture = self._chunk_material_texture(materials)

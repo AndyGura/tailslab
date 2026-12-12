@@ -10,6 +10,7 @@ from typing import List, Dict, NamedTuple, Optional, Sequence, Tuple
 import config
 from library.linked_files import LinkedFile
 from library.utils import path_join
+from library.utils.class_dict import ClassDict
 from library.utils.file_utils import find_file_case_insensitive, find_files_case_insensitive
 from library.utils.id import id_to_path, join_id, path_to_name, split_id
 from library.utils.colors import decode_colors, rgba_channels, rgba_floats
@@ -30,15 +31,13 @@ from serializers.common.three_d import (
     track_map_scene,
     write_terrain_chunks_json,
 )
-from serializers.geometries import NFS6_PS2_VERTEX_COLOR_ONE
+from serializers.geometries import NFS6_PS2_VERTEX_COLOR_ONE, OBJ_EXPORT_SETTINGS
 from serializers.misc.json_utils import compact_number
 
 general_config = config.general_config()
 
 # export_scenes settings of the GUI track viewer's chunk files: OBJ only
-_GUI_CHUNK_EXPORT_SETTINGS = SimpleNamespace(
-    geometry__save_obj=True, geometry__save_blend=False, geometry__export_to_gg_web_engine=False
-)
+_GUI_CHUNK_EXPORT_SETTINGS = ClassDict.wrap(OBJ_EXPORT_SETTINGS)
 
 
 def _add_back_faces(mesh: SubMesh):
@@ -1921,6 +1920,18 @@ class EacTrackSerializer(BaseFileSerializer):
         mesh.pivot_offset = (-position[0], -position[1], -position[2])
         return mesh.sub_meshes()
 
+    @staticmethod
+    def _export_chunk(path: str, i: int, meshes: List[SubMesh], pivot: tuple, dummies: list) -> List[str]:
+        """The GUI track viewer's chunk file "terrain_chunk_<i>" (OBJ only) of a block's meshes (game axes, relative to
+        the block's position `pivot`) and `dummies`: the meshes turned to export axes, their pivot moved by the
+        block's position, white vertex colours (`terrain_chunk_scene`)"""
+        chunk_position = _to_export_axes(pivot)
+        for mesh in meshes:
+            mesh.change_axes(new_z='y', new_y='z', pivot=True)
+            mesh.pivot_offset = tuple(mesh.pivot_offset[k] + chunk_position[k] for k in range(3))
+        scene = terrain_chunk_scene(f'terrain_chunk_{i}', _with_white_vertex_colors(meshes), dummies=dummies)
+        return export_scenes([scene], path, _GUI_CHUNK_EXPORT_SETTINGS)
+
     def _export_prop_models(self, path: str, models: Dict[str, Mesh], settings=None) -> List[str]:
         """Exports every prop model in its own folder "props/<model id>/", like any other single model exported by the
         converter: "geometry.obj" + "material.mtl" (textures from "textures/" of the track), "body.glb" + "body.meta"
@@ -2502,12 +2513,7 @@ class TrkMapSerializer(EacTrackSerializer):
                     for k, prop in enumerate(props)
                     if prop.model_id in models
                 ]
-                chunk_position = _to_export_axes(pivot)
-                for mesh in meshes:
-                    mesh.change_axes(new_z='y', new_y='z', pivot=True)
-                    mesh.pivot_offset = tuple(mesh.pivot_offset[k] + chunk_position[k] for k in range(3))
-                scene = terrain_chunk_scene(f'terrain_chunk_{i}', _with_white_vertex_colors(meshes), dummies=dummies)
-                written[i] = export_scenes([scene], path, _GUI_CHUNK_EXPORT_SETTINGS)
+                written[i] = self._export_chunk(path, i, meshes, pivot, dummies)
                 # models shared by blocks (the COL's) are not a chunk's files: kept when a chunk's are deleted
                 self._export_prop_models(
                     path,
@@ -3140,12 +3146,8 @@ class FrdMapSerializer(EacTrackSerializer):
         model's folder named by the hash of its data: edited, it is a new folder), written for the requested blocks
         when out of date. Returns {'chunk_count', 'chunks': {i: {'fingerprint', 'files', 'position'}}, 'files': the
         whole track's files (`_write_track_files`)}"""
-        from library.utils.class_dict import ClassDict
-
         # every level of detail (the viewer's switch), OBJ files only
-        self.settings = ClassDict.wrap(
-            {**self.settings, 'maps__save_all_lods': True, **vars(_GUI_CHUNK_EXPORT_SETTINGS)}
-        )
+        self.settings = ClassDict.wrap({**self.settings, 'maps__save_all_lods': True, **OBJ_EXPORT_SETTINGS})
         painter = self._painter(data, id)
         blocks = data['blocks']
 
@@ -3154,11 +3156,7 @@ class FrdMapSerializer(EacTrackSerializer):
             written = {}
             for i in indices:
                 pivot = _point(blocks[i]['position'])
-                chunk_pos = _to_export_axes(pivot)
                 meshes = self._block_meshes(data, i, painter)
-                for mesh in meshes:
-                    mesh.change_axes(new_z='y', new_y='z', pivot=True)
-                    mesh.pivot_offset = tuple(mesh.pivot_offset[k] + chunk_pos[k] for k in range(3))
                 dummies = self._light_dummies(data, i, pivot)
                 models = {}
                 for chunk_i, xobj_i, xobj in chunk_props[i]:
@@ -3168,10 +3166,10 @@ class FrdMapSerializer(EacTrackSerializer):
                         continue
                     models[model_id] = self._xobj_model(xobj, painter)
                     dummies.append(self._prop_dummy(f'prop_xobj_{chunk_i}_{xobj_i}', prop, model_id, pivot))
-                scene = terrain_chunk_scene(f'terrain_chunk_{i}', _with_white_vertex_colors(meshes), dummies=dummies)
-                files = export_scenes([scene], path, _GUI_CHUNK_EXPORT_SETTINGS)
                 # the chunk's models with it: written again, listed (the files of its last version not listed go)
-                written[i] = files + self._export_prop_models(path, models)
+                written[i] = self._export_chunk(path, i, meshes, pivot, dummies) + self._export_prop_models(
+                    path, models
+                )
             return written
 
         states = export_chunks(path, self.chunk_fingerprints(data, id, painter), chunks, write_chunks)
@@ -3633,9 +3631,7 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
         # the viewer's settings (the class's are shared): OBJ only, every level of detail, props as dummies
         self.settings = config.conversion_config(
             {
-                'geometry__save_obj': True,
-                'geometry__save_blend': False,
-                'geometry__export_to_gg_web_engine': False,
+                **OBJ_EXPORT_SETTINGS,
                 'maps__save_as_chunked': True,
                 'maps__add_props_to_obj': False,
                 'maps__save_all_lods': True,
@@ -3662,17 +3658,12 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
             written = {}
             for i in indices:
                 pivot = positions[i]
-                chunk_pos = _to_export_axes(pivot)
                 meshes = self._block_meshes(data['blocks'][i], i, polygon_texture, shading_colors)
-                for mesh in meshes:
-                    mesh.change_axes(new_z='y', new_y='z', pivot=True)
-                    mesh.pivot_offset = tuple(mesh.pivot_offset[k] + chunk_pos[k] for k in range(3))
                 dummies = [
                     self._prop_dummy(f'prop_{k}', prop, model_id, pivot)
                     for k, (model_id, _, prop) in enumerate(props_by_chunk[i])
                 ] + _nfs4_light_dummies(data, i, pivot, glows)
-                scene = terrain_chunk_scene(f'terrain_chunk_{i}', _with_white_vertex_colors(meshes), dummies=dummies)
-                files = export_scenes([scene], path, self.settings)
+                files = self._export_chunk(path, i, meshes, pivot, dummies)
                 files += self._export_prop_models(path, {model_id: model for model_id, model, _ in props_by_chunk[i]})
                 written[i] = files
             return written
