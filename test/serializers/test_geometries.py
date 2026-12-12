@@ -2671,3 +2671,39 @@ class TestNfs5TrackChunkExport(unittest.TestCase):
             self.assertFalse([f for f in files if f.endswith('.collision.json')])
             layout = self._json(out, 'track_layout.json')
             self.assertEqual((len(layout['chunks']), layout['scene_objects']), (36, {}))
+
+
+class TestNfs5TrackOptionalFiles(unittest.TestCase):
+    """The NFS5 track export's optional linked files: one that can't be read leaves its file out, the track is
+    exported"""
+
+    def test_unreadable_flares_should_leave_the_flares_out(self):
+        from unittest import mock
+
+        from library import require_resource_as
+        from library.loader import clear_file_cache, path_to_name
+        from resources.eac.geometries.nfs5 import CrpGeometry
+        from serializers import get_serializer
+
+        samples = os.path.join(os.path.dirname(__file__), '..', 'samples')
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, 'GameData', 'Track')
+            os.makedirs(folder)
+            for name in ('skidpad.crp', 'skidpad.edg', 'animdefs.txt', 'skidpad_audio.scn'):
+                shutil.copy(os.path.join(samples, 'nfs5_track', name), folder)
+            os.makedirs(os.path.join(tmp, 'GameData', 'Render'))
+            # a flare.dat the game's reader can't read
+            flares_path = os.path.join(tmp, 'GameData', 'Render', 'flare.dat')
+            with open(flares_path, 'wb') as f:
+                f.write(b'\xff' * 7)
+            track_path = os.path.join(folder, 'skidpad.crp')
+            try:
+                name, block, data = require_resource_as(path_to_name(track_path), CrpGeometry)
+                serializer = get_serializer(block, data)
+                with mock.patch('traceback.print_exc'):
+                    result = serializer.serialize_chunks(data, os.path.join(tmp, 'out'), name, block, [0])
+                self.assertIn(0, result['chunks'])
+                self.assertFalse(any(f.endswith('flares.json') for f in result['files']))
+            finally:
+                for path in (track_path, flares_path):
+                    clear_file_cache(path)

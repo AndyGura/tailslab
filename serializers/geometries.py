@@ -2077,7 +2077,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
     def _write_track_flares(self, data, path: str, file_id: Optional[str]) -> List[str]:
         """ "flares.json": the flares of `flare.dat` (`NFS5_TRACK_FLARES`) the track's lights name
         (`nfs5_track_flares_json`), and their images of `common.fsh` (`NFS5_GLARE_TEXTURES_FILE`) as
-        "flares/<image>.png" (written when missing); nothing without `flare.dat`"""
+        "flares/<image>.png" (written when missing); nothing without `flare.dat` or with one that can't be read, no
+        images with a `common.fsh` that can't be (optional files: their errors printed, the track exported)"""
         from library import require_resource
         from library.loader import path_to_name
         from resources.eac.maps.nfs5_spatial import nfs5_light_flare, nfs5_track_lights
@@ -2086,7 +2087,11 @@ class CrpGeometrySerializer(BaseFileSerializer):
         flares_path = NFS5_TRACK_FLARES.path(file_id) if file_id else None
         if not flares_path:
             return []
-        (_, _, flares_data), _ = require_resource(path_to_name(flares_path))
+        try:
+            (_, _, flares_data), _ = require_resource(path_to_name(flares_path))
+        except Exception:
+            traceback.print_exc()
+            return []
         if not isinstance(flares_data, dict) or 'flares' not in flares_data:
             return []
         tags = {
@@ -2100,7 +2105,11 @@ class CrpGeometrySerializer(BaseFileSerializer):
         written = [json_path]
         images = {layer['image'] for flare in flares.values() for layer in flare['layers']}
         fsh_path = NFS5_GLARE_TEXTURES_FILE.path(file_id)
-        shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock) if fsh_path and images else None
+        try:
+            shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock) if fsh_path and images else None
+        except Exception:
+            traceback.print_exc()
+            shpi = None
         if shpi is None:
             return written
         fsh_id, fsh_block, fsh_data = shpi

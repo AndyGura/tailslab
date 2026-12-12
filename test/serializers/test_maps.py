@@ -1315,3 +1315,22 @@ class TestTrackGlowTextures(unittest.TestCase):
             self.assertEqual(sorted(os.path.basename(x) for x in written), ['glw0.png', 'glw3.png'])
             self.assertTrue(all(os.path.getsize(x) > 0 for x in written))
         self.assertEqual(write_track_glow_textures(tmp, None), [])
+
+    def test_unreadable_sfx_should_write_nothing(self):
+        import os
+        import tempfile
+        from unittest import mock
+
+        from library.loader import clear_file_cache
+        from serializers.maps import write_track_glow_textures
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # an SFX.FSH no reader takes (a file picked in the linked files panel)
+            sfx = os.path.join(tmp, 'SFX.FSH')
+            with open(sfx, 'wb') as f:
+                f.write(b'\xff' * 7)
+            try:
+                with mock.patch('traceback.print_exc'):
+                    self.assertEqual(write_track_glow_textures(os.path.join(tmp, 'out'), sfx), [])
+            finally:
+                clear_file_cache(sfx)

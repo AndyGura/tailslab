@@ -1714,26 +1714,30 @@ NFS3_TRACK_GLOW = LinkedFile(
 
 def write_track_glow_textures(path: str, sfx_path: Optional[str]) -> List[str]:
     """`glw0.png` and `glw3.png`: the images of the game's `SFX.FSH` (`NFS3_TRACK_GLOW`, `NFS4_TRACK_GLOW`) nfs3.exe and
-    nfs4.exe draw a track light's two glow squares with (nfs-three-lib `TRACK_GLOW_SPRITES`), as they are"""
+    nfs4.exe draw a track light's two glow squares with (nfs-three-lib `TRACK_GLOW_SPRITES`), as they are; none for an
+    `SFX.FSH` that can't be read (an optional file: its error printed, the track exported)"""
     from library import require_resource_as
     from resources.eac.archives import ShpiBlock
     from resources.eac.bitmaps import EacImage
     from serializers import ImageSerializer
 
-    shpi = require_resource_as(path_to_name(sfx_path), ShpiBlock) if sfx_path else None
-    if shpi is None:
-        return []
-    fsh_id, block, data = shpi
     written = []
-    for index, child, item_block, item_data in block.items(data, EacImage):
-        if child['alias'] in ('glw0', 'glw3'):
-            image = ImageSerializer().to_image(
-                item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data')
-            )
-            file_path = path_join(path, f'{child["alias"]}.png')
-            os.makedirs(path, exist_ok=True)
-            ImageSerializer.save_png(image, file_path)
-            written.append(file_path)
+    try:
+        shpi = require_resource_as(path_to_name(sfx_path), ShpiBlock) if sfx_path else None
+        if shpi is None:
+            return []
+        fsh_id, block, data = shpi
+        for index, child, item_block, item_data in block.items(data, EacImage):
+            if child['alias'] in ('glw0', 'glw3'):
+                image = ImageSerializer().to_image(
+                    item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data')
+                )
+                file_path = path_join(path, f'{child["alias"]}.png')
+                os.makedirs(path, exist_ok=True)
+                ImageSerializer.save_png(image, file_path)
+                written.append(file_path)
+    except Exception:
+        traceback.print_exc()
     return written
 
 
@@ -3054,10 +3058,7 @@ class FrdMapSerializer(EacTrackSerializer):
             with open(file_path, 'w') as f:
                 json.dump(value, f, separators=separators)
             written.append(file_path)
-        try:
-            written += write_track_glow_textures(path, NFS3_TRACK_GLOW.path(id) if id else None)
-        except Exception:
-            traceback.print_exc()
+        written += write_track_glow_textures(path, NFS3_TRACK_GLOW.path(id) if id else None)
         return written
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
