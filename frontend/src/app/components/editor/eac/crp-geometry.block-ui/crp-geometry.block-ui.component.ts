@@ -67,6 +67,10 @@ const HITS: [string, Vector3][] = [
 
 const DETAILS = ['Low', 'Medium', 'High'];
 
+// the folder beside a CRP model's OBJ its textures are exported to (serializers/misc/nfs5_car_model.py
+// NFS5_MODEL_TEXTURES_FOLDER)
+export const NFS5_MODEL_TEXTURES_FOLDER = 'assets';
+
 // the sidebar's tabs: the car as the front end's showroom draws it (Nfs5CarMeshController.frontEnd), or in a race
 const TAB_SHOWROOM = 'Showroom';
 const TAB_RACE = 'Race';
@@ -107,7 +111,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
     this.changes,
     () => (this.isTrack ? undefined : this.resourceId),
     () => this.cdr.markForCheck(),
-    'assets',
+    NFS5_MODEL_TEXTURES_FOLDER,
   );
 
   isTrack = false;
