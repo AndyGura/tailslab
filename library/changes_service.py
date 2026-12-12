@@ -225,8 +225,12 @@ class ChangesService:
     def append_changes(cls, changes):
         """Adds changes already applied to the data to the history, then sends them to the GUI (which asks for the
         history's state on getting them). Changes the GUI can't be sent are undone, the history left as it was and the
-        error raised: the data, the history and the GUI stay in step"""
+        error raised: the data, the history and the GUI stay in step (a file they pinned let go again)"""
+        from library.loader import pinned_files, unpin_file
+        from library.utils.id import id_to_path
+
         history = list(cls.changes), cls.local_revision, dict(cls.saved_revisions)
+        pinned = set(pinned_files)
         if cls.local_revision < len(cls.changes):
             cls._truncate(cls.local_revision)
         cls.changes.extend(changes)
@@ -238,6 +242,9 @@ class ChangesService:
             cls.changes, cls.local_revision, cls.saved_revisions = history
             for change in reversed(changes):
                 ChangeExecutor.revert_change(change)
+            unsaved = cls.unsaved_files()
+            for name in set().union(*(change_files(c) for c in changes)) - pinned - unsaved:
+                unpin_file(id_to_path(name))
             _pin_unsaved_files()
             raise
 

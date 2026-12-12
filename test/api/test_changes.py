@@ -348,6 +348,23 @@ class TestBytesEditsReachTheGui(unittest.TestCase):
         with open(self.path, 'rb') as f:
             self.assertEqual(f.read(), moved)
 
+    def test_a_file_a_change_the_gui_cant_be_sent_pinned_is_let_go(self):
+        # a file of no tab (a track editor's linked file): its tree stays in the cache only while it has changes
+        self.file_api.close_file(self.path)
+        self.assertNotIn(self.name, library.loader.pinned_files)
+        self.bridge.on_append_changes.side_effect = TypeError('not JSON serializable')
+        with self.assertRaises(TypeError):
+            self._move([5, 6, 7])
+        self.assertEqual(self._data()['raw'], self.ORIGINAL)
+        self.assertNotIn(self.name, library.loader.pinned_files)
+
+    def test_a_tab_s_file_stays_pinned_after_a_change_the_gui_cant_be_sent(self):
+        self.assertIn(self.name, library.loader.pinned_files)
+        self.bridge.on_append_changes.side_effect = TypeError('not JSON serializable')
+        with self.assertRaises(TypeError):
+            self._move([5, 6, 7])
+        self.assertIn(self.name, library.loader.pinned_files)
+
     def test_a_change_the_gui_cant_be_sent_is_undone(self):
         self._move([2, 3, 4])
         self.file_api.save_file(self.path)

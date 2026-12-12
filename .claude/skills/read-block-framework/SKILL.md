@@ -175,7 +175,7 @@ the context tree (`unpack_from_bytes` and bare `ReadContext`s are eager).
   changes it was saved with): it has unsaved changes while a change of it lies between that point and the revision in
   memory (`unsaved_files`, endpoint `changes_state`). A change the backend makes (`append_changes`: spatial edits,
   imports) is added to the history before it is sent to the GUI, which asks for the history's state on getting it; one
-  that can't be sent is undone, the history left as it was, and the error raised. `FileAPI.save_file` writes one
+  that can't be sent is undone, the history left as it was (the files it pinned let go), and the error raised. `FileAPI.save_file` writes one
   file, its tree in the cache; `close_file` and a reload (`open_file(force_reload)`) drop the file's changes (`forget_file`: a bundle keeps the
   other files' parts, still undoable). The GUI opens a tab for every file a change changes (`filesToOpen$`), beside
   the active one: a file is never saved by another tab's save. The native windows ask before quitting while a file has
