@@ -31,8 +31,9 @@ _NFSU_RACE_POLYGONS = 0x00034132
 # a polygon this close to an object's old box (m) is taken as inside it
 _REACH = 0.25
 
-# (path, mtime, size, top) -> instances of the scenery on disk
-_DISK_CACHE: Dict[Tuple[str, int, int, int], List[dict]] = {}
+# (path, top) -> ((mtime, size) of the file read, instances of the scenery on disk): one entry per scenery, a save
+# replaces it
+_DISK_CACHE: Dict[Tuple[str, int], Tuple[Tuple[int, int], List[dict]]] = {}
 
 
 def _world_checker(resource_id: str, block, data: dict) -> Optional[List[Dict[str, Any]]]:
@@ -114,8 +115,8 @@ def _disk_instances(world, top: int) -> List[dict]:
     from serializers.misc.blackbox_world import mapped_file
 
     stat = os.stat(world.stream_path)
-    key = (world.stream_path, stat.st_mtime_ns, stat.st_size, top)
-    if key not in _DISK_CACHE:
+    key, state = (world.stream_path, top), (stat.st_mtime_ns, stat.st_size)
+    if _DISK_CACHE.get(key, (None,))[0] != state:
         offset = world.index.offsets[top]
         mapped = mapped_file(world.stream_path)
         try:
@@ -128,15 +129,18 @@ def _disk_instances(world, top: int) -> List[dict]:
         buffer = io.BytesIO(bytes(offset % 16) + raw)
         buffer.seek(offset % 16)
         scenery = block.unpack(ReadContext(buffer), read_bytes_amount=len(raw))
-        _DISK_CACHE[key] = next(
-            (
-                c['data'].get('instances', [])
-                for c in scenery['sub_chunks']
-                if c['data'].get('chunk_id') == _INSTANCES_CHUNK
+        _DISK_CACHE[key] = (
+            state,
+            next(
+                (
+                    c['data'].get('instances', [])
+                    for c in scenery['sub_chunks']
+                    if c['data'].get('chunk_id') == _INSTANCES_CHUNK
+                ),
+                [],
             ),
-            [],
         )
-    return _DISK_CACHE[key]
+    return _DISK_CACHE[key][1]
 
 
 def _polygons_in_boxes(world, block, data: dict, tops: List[int], instances: List[dict]) -> int:

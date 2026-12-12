@@ -2,6 +2,7 @@ import os
 import shutil
 import struct
 import tempfile
+import types
 import unittest
 import unittest.mock
 
@@ -145,3 +146,39 @@ class TestNfs6EditWarnings(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestBlackBoxDiskInstances(unittest.TestCase):
+    """The instances of a scenery as the stream file on disk has them, kept once per file and scenery"""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        # NFSU section B36: its scenery chunk at 0x60
+        self.path = os.path.join(self.temp_dir.name, 'STREAML1RA.BUN')
+        shutil.copy(os.path.join(SAMPLES, 'NFSU_B36.BUN'), self.path)
+        self.world = types.SimpleNamespace(
+            stream_path=self.path,
+            index=types.SimpleNamespace(offsets={0: 0x60}),
+            game=types.SimpleNamespace(game='nfsu'),
+        )
+
+    def test_a_file_saved_again_keeps_one_entry(self):
+        from library.edit_warnings import blackbox
+
+        self.assertEqual(len(blackbox._disk_instances(self.world, 0)), 22)
+        mtime = os.stat(self.path).st_mtime_ns
+        for saves in (1, 2, 3):
+            os.utime(self.path, ns=(mtime + saves * 10**9, mtime + saves * 10**9))
+            self.assertEqual(len(blackbox._disk_instances(self.world, 0)), 22)
+        self.assertEqual(sum(1 for key in blackbox._DISK_CACHE if key[0] == self.path), 1)
+
+    def test_the_file_read_again_after_a_save(self):
+        from library.edit_warnings import blackbox
+
+        before = blackbox._disk_instances(self.world, 0)
+        # saved again (unchanged): the instances are read again from the file
+        os.utime(self.path, ns=(os.stat(self.path).st_mtime_ns + 10**9,) * 2)
+        after = blackbox._disk_instances(self.world, 0)
+        self.assertIsNot(before, after)
+        self.assertEqual(before, after)
