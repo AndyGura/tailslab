@@ -266,6 +266,26 @@ class TestNfs4TrackEdits(unittest.TestCase):
             self.assertAlmostEqual(v['z'], -b['z'], places=3)
             self.assertAlmostEqual(v['y'], b['y'], places=3)
 
+    def test_a_turned_knockable_object_lies_turned_as_its_vertices(self):
+        # the knocked object lies turned by RotY(-facing) of its vertices as stored: a turn of its vertices by `yaw`
+        # turns its facing by -yaw (1/256 turns, a signed byte), as NFS3's extra objects
+        block = next(
+            b for b, x in enumerate(self.data['blocks']) if x['xobj'] and x['extra_objects_2']['object_headers']
+        )
+        header = self.data['blocks'][block]['extra_objects_2']['object_headers'][0]
+        header['type'] = 4
+        header['index'] = 0
+        header['facing'] = -128
+        handle = self.block.spatial_handle(self.data, 'prop', f'{block}/2/0')
+        quarter = [0, 0, math.sin(math.pi / 4), math.cos(math.pi / 4)]
+        changes, _ = self.move('prop', handle, rotation=quarter)
+        self.assertEqual(changes[f'blocks/{block}/extra_objects_2/object_headers/0/facing'], 64)
+        self.assertEqual(header['facing'], 64)
+        # a static object's facing is not read: left as it is
+        header['type'] = 1
+        changes, _ = self.move('prop', self.block.spatial_handle(self.data, 'prop', f'{block}/2/0'), rotation=quarter)
+        self.assertNotIn(f'blocks/{block}/extra_objects_2/object_headers/0/facing', changes)
+
     def test_a_light_has_a_glow_and_a_sound_source_a_sound_and_a_mode(self):
         light = next(b['lightsrc'][0] for b in self.data['blocks'] if b['lightsrc'])
         # GT1's 0x190000: glow 0, 0x19 not read

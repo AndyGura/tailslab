@@ -603,7 +603,14 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
             turned = [_add(pivot, rotate_export_yaw(_sub(v, pivot), angle)) for v in vertices]
         else:
             turned = [rotate_export_yaw(v, angle) for v in vertices]
-        return self._object_vertices(object_path, turned)
+        changes = self._object_vertices(object_path, turned)
+        if header['type'] == 4:
+            # a knocked object lies turned by RotY(-facing) of its vertices as stored (0x436a20, NFS3's
+            # `ExtraObjectBlock.facing`): turned by `angle`, its facing turns by -angle (1/256 turns, a signed byte)
+            facing = (header['facing'] - round(angle / (2 * math.pi) * 256) + 128) % 256 - 128
+            if facing != header['facing']:
+                changes[f'{path}/object_headers/{i}/facing'] = facing
+        return changes
 
 
 class Nfs4SpeedFileSpatialEditable(SpatialEditable):

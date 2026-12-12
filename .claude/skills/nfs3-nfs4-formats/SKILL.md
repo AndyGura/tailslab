@@ -436,7 +436,8 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   object, rows v' = v R) and draws the glows (`startStage$`: the start lights, default 0 = the race). Spatial edits (`resources/eac/maps/nfs4_spatial.py`,
   export space [x, z, y] x 1.3): `prop` (extra objects: a move moves `pt` and a knockable's `xobj` reference, a physics
   object's `special_data.location`, an animated one's keyframes, a static one's (type 1) vertices; a turn turns the
-  vertices, a physics object's `transform`, not a billboard), `terrain_vertex` (the first `num_vertices_high` of a
+  vertices and a knockable's (type 4) `facing` by as much the other way (as NFS3's; the game files' copies of one
+  model differ so), a physics object's `transform`, not a billboard), `terrain_vertex` (the first `num_vertices_high` of a
   block; the vertices at the same place in it (terrain pairs of the high-res polygons, block objects' vertices on the
   terrain), the blocks before and after it, its `neighbors` and the blocks of its `neighbour_data` along, as NFS3's;
   `nfs4_road_records` makes the road data again as the tracks
