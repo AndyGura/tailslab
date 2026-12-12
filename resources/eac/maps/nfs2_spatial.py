@@ -16,7 +16,7 @@ from math import sqrt
 from typing import Dict, List, Optional, Tuple
 
 from library.read_blocks import FixedPointBlock
-from library.spatial_edit import SpatialEditable, stored_value, track_blocks_near, vertices_at
+from library.spatial_edit import SpatialEditable, stored_value, track_blocks_near, value_before_batch, vertices_at
 from resources.eac.fields.misc import Point3D, Quaternion
 
 # the stored forms of the values a move changes (as the record fields declare them)
@@ -470,24 +470,33 @@ class Nfs2TrackSpatialEditable(SpatialEditable):
             }
         raise ValueError(f'Unknown spatial edit kind {kind}')
 
+    @staticmethod
+    def _world_before_batch(read_data, blocks, b: int, i: int) -> Dict:
+        """`vertex_world` of vertex `i` of block `b` as it was before the change being made (`value_before_batch`)"""
+        s, k, block = blocks[b]
+        base = read_data['block_positions'][next_block(read_data, b) if i < block['nv8'] else b]
+        v = value_before_batch(read_data, f'superblocks/{s}/blocks/{k}/vertices/{i}', block['vertices'][i])
+        return {c: base[c] + v[c] for c in 'xyz'}
+
     def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict:
         target = from_export(position)
         blocks = trk_blocks(read_data)
         if kind == 'terrain_vertex':
             b, i = (int(x) for x in handle_id.split('/'))
             s, k, block = blocks[b]
-            old = vertex_world(read_data, block, b, i)
             drawn_with = [
                 n for _, numbers in _extrablocks(block, 'block_numbers') for n in numbers['data_records']['data']
             ]
             near = track_blocks_near(b, len(blocks), drawn_with)
             changes = {}
-            # its copies, each stored relative to its own block (the first nv8 vertices of a block: to the next one)
+            # its copies, each stored relative to its own block (the first nv8 vertices of a block: to the next one),
+            # where they were before the change
             places = (
-                ((p, j), vertex_world(read_data, blocks[p][2], p, j))
+                ((p, j), self._world_before_batch(read_data, blocks, p, j))
                 for p in near
                 for j in range(len(blocks[p][2]['vertices']))
             )
+            old = self._world_before_batch(read_data, blocks, b, i)
             for p, j in vertices_at(old, places):
                 ps, pk, other = blocks[p]
                 base = read_data['block_positions'][next_block(read_data, p) if j < other['nv8'] else p]

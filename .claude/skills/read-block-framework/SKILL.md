@@ -310,13 +310,16 @@ registry.
   read back): use it so the handle read back after the move is what the file will contain. A track's terrain vertex
   takes its copies along (the EAC tracks keep a vertex once per block using it): `vertices_at(place, (key, position)
   pairs)` (within `SAME_PLACE` on every axis) over `track_blocks_near(b, count, drawn_with)` (the block, the blocks
-  before and after it, its visibility list; NFS2, NFS3, NFS4). A block keeping its
+  before and after it, its visibility list; NFS2, NFS3, NFS4), each position as it was before the change
+  (`value_before_batch(data, path, current)`: two vertices changing places in one change keep their copies apart). A
+  block keeping its
   positions in raw bytes returns `BytesAt(offset, data)` values (a list of them per bytes field): `_ValueChanges`
   writes them in place as 'binary_delta' changes, one per field and range, which `ChangeExecutor` undoes in place too
   (`BytesEdits` of `library/changes_service.py`: a field is a bytearray during one change, bytes again after it, so the
   data holds bytes, as read, and a bundle of thousands of deltas copies the field twice).
   `ResourceAPI.spatial_move` takes the moves of all selected handles and applies them as one undoable bundle
-  (`apply_spatial_moves`: each move on the data the earlier ones left, a value changed twice is one change; a move or
+  (`apply_spatial_moves`: each move on the data the earlier ones left, a value changed twice is one change; values
+  following all the moves made once after them, `after_batch(key, item, values)`: an NFS6 compartment's floor; a move or
   handle read back that raises puts back every value the earlier moves changed, as `apply_spatial_action` and
   `apply_mesh_normals` do) and returns the handles read back; the GUI snaps to them and shows the difference. A block implements single moves only.
   Example: `TriMap` (props, terrain vertices, road points). An edit other than a move (a `route` kind's point added,

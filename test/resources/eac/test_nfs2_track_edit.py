@@ -91,6 +91,31 @@ class TestNfs2TrackSpatialEdits(unittest.TestCase):
         for b, v in ((1, 30), (2, 40)):
             self.assertEqual(to_export(vertex_world(data, blocks[b][2], b, v)), target)
 
+    def test_vertices_swapped_in_one_change_keep_their_copies_apart(self):
+        # vertices 20 and 21 of block 1, with copies 30 and 31, change places in one change (a turn of a symmetric
+        # selection): the copies are found where the vertices were before the change, not where an earlier move of it
+        # put them
+        name, block, data = _read()
+        _, _, b1 = trk_blocks(data)[1]
+        b1['vertices'][30] = dict(b1['vertices'][20])
+        b1['vertices'][31] = dict(b1['vertices'][21])
+        place_20 = block.spatial_handle(data, 'terrain_vertex', '1/20')['position']
+        place_21 = block.spatial_handle(data, 'terrain_vertex', '1/21')['position']
+        self.assertNotEqual(place_20, place_21)
+        apply_spatial_moves(
+            name,
+            block,
+            data,
+            'terrain_vertex',
+            [
+                {'id': '1/20', 'position': place_21, 'rotation': None},
+                {'id': '1/21', 'position': place_20, 'rotation': None},
+            ],
+        )
+        self.assertEqual(to_export(vertex_world(data, b1, 1, 30)), place_21)
+        self.assertEqual(to_export(vertex_world(data, b1, 1, 31)), place_20)
+        self.assertEqual(to_export(vertex_world(data, b1, 1, 21)), place_20)
+
     def test_a_special_props_track_object_moves_with_it(self):
         name, block, data = _read()
         props = block.spatial_handles(data, 'prop', [1])

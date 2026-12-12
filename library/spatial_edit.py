@@ -17,12 +17,16 @@ undoable change and reads the handles back from the data, so the GUI gets the tr
 re-anchored to another road point) instead of the one it asked for. A model storing vertex normals has them edited the
 same way (`apply_mesh_normals`, `MeshSpatialEditable.mesh_auto_normals`). A model keeping its vertices in raw bytes
 (EAGL models: one bytes field) returns `BytesAt` values, which become 'binary_delta' changes of that field.
+The moves of one change are made one after another (`apply_spatial_moves`); a block finds the copies of a moved thing
+where they were before the change (`value_before_batch`) and makes what follows all of them once at its end
+(`after_batch`).
 """
 
 import math
 import struct
 import time
 from collections import Counter
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
 
@@ -869,17 +873,48 @@ def vertices_at(place, vertices: Iterable[Tuple[Any, Any]], distance: float = SA
     ]
 
 
+# the change `apply_spatial_moves` is making
+_BATCH: ContextVar[Optional['_ValueChanges']] = ContextVar('spatial_edit_batch', default=None)
+
+
+def value_before_batch(read_data, path: str, current):
+    """The value at `path` of `read_data` as it was before the moves of the change being made (`apply_spatial_moves`),
+    `current` (the value now) when none of them changed it or outside a change: the copies of a moved track vertex are
+    found where they were, so two vertices changing places in one change (a turn of a symmetric selection) keep their
+    copies apart"""
+    batch = _BATCH.get()
+    return current if batch is None else batch.before.get((id(read_data), path), current)
+
+
+def after_batch(key, item, values: Callable[[List[Any]], Dict[Union[str, ResourcePath], Any]]) -> bool:
+    """Adds `item` to the items of `key` in the change being made (`apply_spatial_moves`): `values(items)` (the items in
+    the order they were added) is applied once after its moves, on the data they left (a compartment floor following
+    every vertex moved, its grid made once). False outside a change: the caller makes its values at once"""
+    batch = _BATCH.get()
+    if batch is None:
+        return False
+    batch.after.setdefault(key, (values, []))[1].append(item)
+    return True
+
+
 def apply_spatial_moves(
     resource_id: str, block: SpatialEditable, read_data, kind: str, moves: List[Dict[str, Any]]
 ) -> Tuple[List[Dict[str, Any]], List[SpatialHandle]]:
     """Applies moves of several handles (`{'id', 'position', 'rotation'}`) to `read_data` as one change: each move is
-    made on the data the earlier ones left (a terrain vertex chain keeps the vertices moved before), a value changed by
-    several moves gets one change, from its first old value to its last new one. Returns the 'set' changes (ids like
-    the GUI builds them, old values included, for undo) and the handles read back from the changed data, in the order
-    of `moves`"""
+    made on the data the earlier ones left (a terrain vertex chain keeps the vertices moved before; the copies of a
+    moved thing found where they were before the change, `value_before_batch`), then the values made once for all of
+    them (`after_batch`); a value changed by several moves gets one change, from its first old value to its last new
+    one. Returns the 'set' changes (ids like the GUI builds them, old values included, for undo) and the handles read
+    back from the changed data, in the order of `moves`"""
     with _ValueChanges(resource_id, read_data) as changes:
-        for move in moves:
-            changes.apply(block.spatial_move(read_data, kind, move['id'], move['position'], move.get('rotation')))
+        token = _BATCH.set(changes)
+        try:
+            for move in moves:
+                changes.apply(block.spatial_move(read_data, kind, move['id'], move['position'], move.get('rotation')))
+            for values, items in changes.after.values():
+                changes.apply(values(items))
+        finally:
+            _BATCH.reset(token)
     handles = changes.read_back(lambda: [block.spatial_handle(read_data, kind, move['id']) for move in moves])
     return changes.list(), handles
 
@@ -936,6 +971,10 @@ class _ValueChanges:
         # what puts a value back, by the key of its change, in the order of their first edit: (data, path, old value)
         # of a 'set', (data, path, offset, old bytes) of a range of bytes
         self._undo: Dict[Any, tuple] = {}
+        # the values before the change of the paths it set: (id of the data, path) -> value (`value_before_batch`)
+        self.before: Dict[Tuple[int, str], Any] = {}
+        # the values made once after the moves: key -> (values function, items) (`after_batch`)
+        self.after: Dict[Any, Tuple[Callable[[List[Any]], Dict], List[Any]]] = {}
         from library.changes_service import BytesEdits
 
         self.bytes_edits = BytesEdits()
@@ -972,6 +1011,7 @@ class _ValueChanges:
                     edits.replace(parent, index, undo[2], undo[3], undo[3])
         self._undo.clear()
         self.changes.clear()
+        self.before.clear()
 
     def apply(self, new_values: Dict[Union[str, ResourcePath], Any]):
         from library.lazy import tree_edit
@@ -1005,6 +1045,7 @@ class _ValueChanges:
                     'oldValue': copy.deepcopy(_as_bytes(old_value)),
                 }
                 self._undo[change_id] = (data, path, old_value)
+                self.before[(id(data), path)] = old_value
             self.changes[change_id]['newValue'] = copy.deepcopy(new_value)
             parent[index] = new_value
 

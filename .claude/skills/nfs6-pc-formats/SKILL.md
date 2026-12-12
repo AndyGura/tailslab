@@ -152,7 +152,8 @@ vertex colours), `eac-images-and-audio`.
   compartment's own model editor (`EaglMeshSpatialEditable.spatial_move` for a `compNN.o` next to its `compNN.viv`,
   `is_compartment_model`), takes the floor corners at it (1 mm) along, the moved quads' normals and the grid made
   again (`compartment_floor_values`: `BytesAt` of the item, the whole item when the grid's size changed;
-  `compNN.viv` opens in its own tab). `location_floors` reads a floor with unsaved changes from memory (the route
+  `compNN.viv` opens in its own tab); the vertices moved in one change once after them (`compartment_floor_follows`,
+  `after_batch`), each matched against the floor as it was (two vertices changing places keep their corners apart). `location_floors` reads a floor with unsaved changes from memory (the route
   walk, the props' placing, `race_ground.json`). The props stand on the floors: the game puts them there at run time.
   The light bytes and edge flags stay; the road paths' heights stay (the game's files have them up to 60 m off the
   floors).

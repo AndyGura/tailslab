@@ -137,6 +137,28 @@ class TestNfs4TrackEdits(unittest.TestCase):
             b, v = int(copy.split('/')[1]), int(copy.split('/')[3])
             self.assertEqual(self.data['blocks'][b]['vertices'][v], self.data['blocks'][4]['vertices'][127])
 
+    def test_vertices_swapped_in_one_change_keep_their_copies_apart(self):
+        # vertex 1 of block 5 is vertex 9 of block 6, and vertex 127 of block 4 its vertices 130 and 17 and block 3's
+        # vertex 26: 5/1 and 4/127 change places in one change (a turn of a symmetric selection). The copies are found
+        # where the vertices were before the change, not where an earlier move of it put them
+        first = self.block.spatial_handle(self.data, 'terrain_vertex', '5/1')['position']
+        second = self.block.spatial_handle(self.data, 'terrain_vertex', '4/127')['position']
+        apply_spatial_moves(
+            self.name,
+            self.block,
+            self.data,
+            'terrain_vertex',
+            [
+                {'id': '5/1', 'position': second, 'rotation': None},
+                {'id': '4/127', 'position': first, 'rotation': None},
+            ],
+        )
+        blocks = self.data['blocks']
+        self.assertEqual(blocks[6]['vertices'][9], blocks[5]['vertices'][1])
+        for b, v in ((4, 130), (4, 17), (3, 26)):
+            self.assertEqual(blocks[b]['vertices'][v], blocks[4]['vertices'][127])
+        self.assertNotEqual(blocks[5]['vertices'][1], blocks[4]['vertices'][127])
+
     def _road_vertex(self, b):
         """The road polygon vertex of block `b` with the highest x (on the border of its box)"""
         block = self.data['blocks'][b]

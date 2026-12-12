@@ -110,6 +110,35 @@ class TestNfs3TrackSpatialEdits(unittest.TestCase):
         self.assertEqual(data['blocks'][2]['vertices'][w], data['blocks'][1]['vertices'][v])
         self.assertAlmostEqual(data['blocks'][1]['vertices'][v]['y'], position[2] + 1, places=4)
 
+    def test_terrain_vertices_swapped_in_one_change_keep_their_copies_apart(self):
+        # a turn of a symmetric selection: two vertices of block 1, each with a copy in block 2, change places. The
+        # copies are found where the vertices were before the change, not where an earlier move of it put them
+        name, block, data = _read()
+        b1, b2 = data['blocks'][1]['vertices'], data['blocks'][2]['vertices']
+        pairs = [
+            (v, w)
+            for v in range(data['blocks'][1]['num_vertices_obj'], data['blocks'][1]['num_vertices_high'])
+            for w, other in enumerate(b2)
+            if all(abs(other[c] - b1[v][c]) < 1e-3 for c in 'xyz')
+        ]
+        (a, a_copy), (b, b_copy) = pairs[0], next(p for p in pairs if b1[p[0]] != b1[pairs[0][0]])
+        place_a = block.spatial_handle(data, 'terrain_vertex', f'1/{a}')['position']
+        place_b = block.spatial_handle(data, 'terrain_vertex', f'1/{b}')['position']
+        apply_spatial_moves(
+            name,
+            block,
+            data,
+            'terrain_vertex',
+            [
+                {'id': f'1/{a}', 'position': place_b, 'rotation': None},
+                {'id': f'1/{b}', 'position': place_a, 'rotation': None},
+            ],
+        )
+        self.assertEqual(block.spatial_handle(data, 'terrain_vertex', f'1/{a}')['position'], place_b)
+        self.assertEqual(block.spatial_handle(data, 'terrain_vertex', f'1/{b}')['position'], place_a)
+        self.assertEqual(b2[a_copy], b1[a])
+        self.assertEqual(b2[b_copy], b1[b])
+
     def test_a_terrain_vertex_takes_its_copies_across_the_start_and_in_the_blocks_drawn_with_it_along(self):
         name, block, data = _read()
         blocks = data['blocks']

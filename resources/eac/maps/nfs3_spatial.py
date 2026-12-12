@@ -7,7 +7,14 @@ chunks; a chunk is a block (slice s is in block s // 8, as nfs3.exe finds it: sl
 from math import atan2, cos, pi, sin, sqrt
 from typing import Dict, List, Optional, Tuple
 
-from library.spatial_edit import SAME_PLACE, SpatialEditable, stored_value, track_blocks_near, vertices_at
+from library.spatial_edit import (
+    SAME_PLACE,
+    SpatialEditable,
+    stored_value,
+    track_blocks_near,
+    value_before_batch,
+    vertices_at,
+)
 
 # the kinds of `FrdMap`, in the order of the GUI's edit modes
 FRD_SPATIAL_EDIT_KINDS = [
@@ -279,13 +286,15 @@ class FrdSpatialEditable(SpatialEditable):
             return self._xobj_move(read_data, handle_id, target, rotation)
         if kind == 'terrain_vertex':
             b, v = (int(x) for x in handle_id.split('/'))
-            old = blocks[b]['vertices'][v]
             new = stored_value(self._field('blocks', '*', 'vertices', '*'), target)
-            if new == old:
+            if new == blocks[b]['vertices'][v]:
                 return {}
-            # the copies of the vertex in the block (its lower levels, its objects) and in the blocks around it
+            # the copies of the vertex in the block (its lower levels, its objects) and in the blocks around it, where
+            # they were before the change
             near = track_blocks_near(b, len(blocks), blocks[b]['neighbour_data'][0::2])
-            places = ((f'blocks/{nb}/vertices/{nv}', p) for nb in near for nv, p in enumerate(blocks[nb]['vertices']))
+            paths = ((f'blocks/{nb}/vertices/{nv}', p) for nb in near for nv, p in enumerate(blocks[nb]['vertices']))
+            places = ((path, value_before_batch(read_data, path, p)) for path, p in paths)
+            old = value_before_batch(read_data, f'blocks/{b}/vertices/{v}', blocks[b]['vertices'][v])
             return {path: new for path in vertices_at(old, places)}
         if kind in ('light', 'sound'):
             field = 'lightsrc' if kind == 'light' else 'soundsrc'

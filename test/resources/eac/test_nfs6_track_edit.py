@@ -611,15 +611,16 @@ class TestNfs6LevelPropsAndTerrain(unittest.TestCase):
         models = self.block.spatial_models(self.data, 'terrain', [moved['id']], self.id)
         self.assertEqual([(m.name, m.resource_id) for m in models], [('comp02.o', compartment)])
 
-    def _floor_at(self, vertex_position):
+    def _floor_at(self, vertex_position, second_position=None):
         """comp02.viv with a floor of two quads, the first with a corner at a vertex of comp02.o (export space) and a
-        border edge, and its grid"""
+        border edge, the second 40 m away (or with a corner at `second_position`), and its grid"""
         from resources.eac.maps.nfs6_floor import floor_file_point, mesh_sim_grid, mesh_sim_normal
 
         x, y, z = floor_file_point(vertex_position)
+        x2, y2, z2 = floor_file_point(second_position) if second_position else (x + 40, y, z)
         quads = [
             [(x, y, z), (x + 4, y, z), (x + 4, y, z - 4), (x, y, z - 4)],
-            [(x + 40, y, z), (x + 44, y, z), (x + 44, y, z - 4), (x + 40, y, z - 4)],
+            [(x2, y2, z2), (x2 + 4, y2, z2), (x2 + 4, y2, z2 - 4), (x2, y2, z2 - 4)],
         ]
         raw = struct.pack('<II', len(quads), 0)
         for q, corners in enumerate(quads):
@@ -675,6 +676,35 @@ class TestNfs6LevelPropsAndTerrain(unittest.TestCase):
         self.assertEqual(
             [round(v, 4) for v in struct.unpack_from('<3f', raw, 8)], [round(v, 4) for v in floor_file_point(again)]
         )
+
+    def test_vertices_swapped_in_one_change_should_keep_their_floor_corners_apart(self):
+        # a turn of a symmetric selection: two vertices of comp02.o change places. The floor's corners are found where
+        # the vertices were before the change, not where an earlier move of it put them, and the grid made once
+        from resources.eac.maps.nfs6_floor import floor_file_point, mesh_sim_grid
+
+        compartment = path_to_name(os.path.join(os.path.dirname(self.level), 'comp02.o'))
+        (_, model, model_data), _ = require_resource(compartment)
+        model.spatial_edit_resource(compartment, 'vertex')
+        handles = model.spatial_handles(model_data, 'vertex')
+        a = handles[0]
+        b = next(h for h in handles if max(abs(p - q) for p, q in zip(h['position'], a['position'])) > 1)
+        viv_id, _ = self._floor_at(a['position'], b['position'])
+        changes, _ = apply_spatial_moves(
+            compartment,
+            model,
+            model_data,
+            'vertex',
+            [
+                {'id': a['id'], 'position': b['position'], 'rotation': None},
+                {'id': b['id'], 'position': a['position'], 'rotation': None},
+            ],
+        )
+        raw = self._mesh_sim(viv_id)
+        corners = [list(struct.unpack_from('<12f', raw, 8 + q * 64)) for q in range(2)]
+        corners = [[c[k : k + 3] for k in range(0, 12, 3)] for c in corners]
+        self.assertEqual([round(v, 3) for v in corners[0][0]], [round(v, 3) for v in floor_file_point(b['position'])])
+        self.assertEqual([round(v, 3) for v in corners[1][0]], [round(v, 3) for v in floor_file_point(a['position'])])
+        self.assertEqual(raw[8 + 128 :], mesh_sim_grid(corners, [True, False]))
 
     def test_floor_grid_should_list_the_quads_of_each_cell_borders_first(self):
         from resources.eac.maps.nfs6_floor import mesh_sim_grid

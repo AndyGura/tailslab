@@ -41,17 +41,19 @@ Point = Sequence[float]
 def mesh_sim_moved(raw: bytes, moves: List[Tuple[Point, Point]]) -> bytes:
     """The floor `raw` with its corners at the moved points (old, new: the file's coordinates) moved along, the normals
     of the changed quads and the grid made again; `raw` itself when no corner is at a moved point (or a file without
-    a grid: its records only)"""
+    a grid: its records only). Every move's corners are those at its old point in `raw` (two points changing places
+    keep their corners apart)"""
     count = int.from_bytes(raw[:4], 'little')
     end = 8 + count * _RECORD
     if count == 0 or len(raw) < end or not moves:
         return raw
     records = np.frombuffer(raw, dtype='<f4', count=count * 16, offset=8).reshape(count, 16)
-    corners = records[:, :12].reshape(count, 4, 3).copy()
+    before = records[:, :12].reshape(count, 4, 3)
+    corners = before.copy()
     changed = np.zeros(count, dtype=bool)
     for old, new in moves:
         old32 = np.array(old, dtype=np.float32)
-        at = np.all(np.abs(corners - old32) <= FLOOR_CORNER_REACH, axis=2)
+        at = np.all(np.abs(before - old32) <= FLOOR_CORNER_REACH, axis=2)
         if at.any():
             corners[at] = np.array(new, dtype=np.float32)
             changed |= at.any(axis=1)
@@ -176,6 +178,24 @@ def compartment_floor_values(compartment_id: str, moves: List[Tuple[Point, Point
     if len(new) != len(raw):
         return {path: new}
     return {path: _changed_runs(raw, new)}
+
+
+def compartment_floor_follows(compartment_id: str, vertex: str, old: Point, new: Point) -> Dict[Any, Any]:
+    """The values of the floor of the compartment model `compartment_id` for its drawn vertex `vertex` moved (old, new:
+    export positions): in a change of several moves (`after_batch`) made once after them (`compartment_floor_values`
+    of every vertex moved, from where it was before the change; the floor matched as it was, the grid made once),
+    else at once"""
+    from library.spatial_edit import after_batch
+
+    def values(items: List[Tuple[str, Point, Point]]) -> Dict[Any, Any]:
+        moves: Dict[str, Tuple[Point, Point]] = {}
+        for moved, before, after in items:
+            moves[moved] = (moves[moved][0] if moved in moves else before, after)
+        return compartment_floor_values(compartment_id, list(moves.values()))
+
+    if after_batch(('compartment floor', compartment_id), (vertex, old, new), values):
+        return {}
+    return values([(vertex, old, new)])
 
 
 def _changed_runs(old: bytes, new: bytes, gap: int = 16) -> List[Any]:

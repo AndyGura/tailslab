@@ -9,7 +9,7 @@ Export space = the files the track serializer writes for the viewer: the game's 
 import math
 from typing import Dict, List, Optional
 
-from library.spatial_edit import SpatialEditable, stored_value, track_blocks_near, vertices_at
+from library.spatial_edit import SpatialEditable, stored_value, track_blocks_near, value_before_batch, vertices_at
 
 NFS4_TRACK_SCALE = 1.3
 
@@ -489,16 +489,18 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
     def _move_vertex(self, read_data, handle_id: str, target: Dict) -> Dict:
         b, i = (int(x) for x in handle_id.split('/'))
         vertex_block = self._field_block('blocks', '*', 'vertices', '*')
-        old = read_data['blocks'][b]['vertices'][i]
         new = stored_value(vertex_block, target)
-        if new == old:
+        if new == read_data['blocks'][b]['vertices'][i]:
             return {}
         blocks = read_data['blocks']
         header = read_data['blocks_headers'][b]
         drawn_with = list(header['neighbors']) + [n['block'] for n in header['neighbour_data']]
         near = track_blocks_near(b, len(blocks), drawn_with)
         moved = {}
-        places = (((o, j), p) for o in near for j, p in enumerate(blocks[o]['vertices']))
+        # the copies where they were before the change
+        before = lambda o, j, p: value_before_batch(read_data, f'blocks/{o}/vertices/{j}', p)
+        places = (((o, j), before(o, j, p)) for o in near for j, p in enumerate(blocks[o]['vertices']))
+        old = before(b, i, read_data['blocks'][b]['vertices'][i])
         for other, j in vertices_at(old, places):
             moved.setdefault(other, {})[j] = new
         changes = {}
