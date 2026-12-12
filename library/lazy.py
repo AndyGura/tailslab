@@ -25,6 +25,10 @@ from typing import Any, Callable, Dict, FrozenSet, Optional
 # one lock for all deferred parses: they reuse open file handles and the shared context tree
 LOAD_LOCK = threading.RLock()
 
+# the edits of parsed data made so far (`tree_edit`), counted under LOAD_LOCK: a reader that parsed a part to read it
+# unloads it again only while none was made (`unload_unedited`)
+_edit_count = 0
+
 # counters for tests and profiling
 stats = {'parses': 0}
 
@@ -361,6 +365,31 @@ def is_loaded(node) -> bool:
     return not isinstance(node, LazyDict) or node._loaded
 
 
+@contextmanager
+def tree_edit():
+    """An edit of parsed data (a change applied or undone, a spatial edit's values written): counted, and no part is
+    unloaded meanwhile"""
+    global _edit_count
+    with LOAD_LOCK:
+        _edit_count += 1
+        yield
+
+
+def edit_count() -> int:
+    return _edit_count
+
+
+def unload_unedited(parts, since: int) -> bool:
+    """The `LazyDict`s `parts` a reader parsed unloaded again, unless parsed data was edited since `since` (`edit_count()`
+    before they were parsed: an edit of another thread may have changed them, which unloading would drop)"""
+    with LOAD_LOCK:
+        if _edit_count != since:
+            return False
+        for part in parts:
+            part.unload()
+        return True
+
+
 def load_all(tree):
     """Load every lazy part of a tree (in place) and return the tree"""
     stack = [tree]
@@ -378,15 +407,17 @@ def load_all(tree):
 @contextmanager
 def transient(node):
     """Load a lazy part for the duration of the block, then drop its parsed content again (changes made inside the
-    block are dropped as well). Keeps memory at one part when walking a big file"""
+    block are dropped as well), unless an edit was made meanwhile (`unload_unedited`). Keeps memory at one part when
+    walking a big file"""
     if not isinstance(node, LazyDict) or node._loaded:
         yield node
         return
+    edits = edit_count()
     node.load()
     try:
         yield node
     finally:
-        node.unload()
+        unload_unedited([node], edits)
 
 
 def lazy_unpack(

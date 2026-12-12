@@ -1,6 +1,7 @@
 from typing import Any, Callable, Dict, List, Optional, Set
 
 from library import require_resource
+from library.lazy import tree_edit
 from library.utils.id import split_id, split_last_id_part
 from library.utils.logging_setup import R
 from serializers.misc.json_utils import convert_bytes
@@ -43,12 +44,12 @@ class ChangeExecutor:
 
     @classmethod
     def apply_change(cls, change):
-        with BytesEdits() as edits:
+        with tree_edit(), BytesEdits() as edits:
             cls._apply(change, edits)
 
     @classmethod
     def revert_change(cls, change):
-        with BytesEdits() as edits:
+        with tree_edit(), BytesEdits() as edits:
             cls._revert(change, edits)
 
     @classmethod

@@ -9,7 +9,7 @@ from typing import Dict, Any, List, Optional
 
 from library import require_resource
 from library.changes_service import ChangesService
-from library.lazy import LazyDict, load_all
+from library.lazy import LazyDict, load_all, tree_edit
 from library.spatial_edit import apply_mesh_normals, apply_spatial_action, apply_spatial_moves
 from library.read_blocks.optional import OptionalBlock, TrailingOptionalBlock
 from library.utils import path_join
@@ -115,7 +115,8 @@ class ResourceAPI:
         # Snapshot the data before the action runs, so we can diff it afterwards and record
         # the mutations as changes in the changes model and notify the frontend.
         before = copy.deepcopy(read_data)
-        action_func(name=name, read_data=read_data, id=resource_id, **args)
+        with tree_edit():
+            action_func(name=name, read_data=read_data, id=resource_id, **args)
         # the action already applied the mutations to read_data in place
         self._append_bundle(self._diff_to_changes(resource_id, before, read_data))
 

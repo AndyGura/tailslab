@@ -152,6 +152,10 @@ the context tree (`unpack_from_bytes` and bare `ReadContext`s are eager).
   unloaded twin, equal to the original without parsing; `clear()` marks it loaded without parsing.
 - Writing: a block holding a lazy part writes `slot.raw()` while it is unloaded (`unloaded_slot(data)`),
   so untouched parts round-trip byte for byte. Validation of a part runs when it loads.
+- Unloading: `unload()` drops a part's parsed content and its changes. A reader that parses a part only to read it
+  (an export) unloads it with `unload_unedited(parts, since)` (or `transient`), which keeps it while an edit was made
+  since `edit_count()` was taken: every edit of parsed data runs in `tree_edit()` (the changes service's apply and
+  undo, spatial edits' values, custom actions, imports), counted under `LOAD_LOCK`, so no part is unloaded meanwhile.
 - Sources: `FileSource` per file (`open_file_source` in `require_file`, `close_file_source` in
   `clear_file_cache` and before saving over a file; a changed or closed file raises
   `FileChangedError`/`SourceClosedError`; `release_file_source` when the file cache evicts a file: trees

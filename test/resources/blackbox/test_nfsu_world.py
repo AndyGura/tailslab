@@ -5,6 +5,7 @@ import struct
 import tempfile
 import unittest
 from io import BytesIO
+from unittest.mock import patch
 
 from library import require_file, require_resource
 from library.changes_service import ChangesService
@@ -447,6 +448,34 @@ class TestNfsuWorld(unittest.TestCase):
                     self.assertFalse(any(sky['mesh'] in o['meshes'] for o in json.load(f)['objects']))
             for extension in ('bin', 'json'):
                 self.assertTrue(os.path.isfile(os.path.join(out, 'meshes', f'{sky["mesh"]}.{extension}')))
+
+    def test_mesh_edited_while_the_export_parses_its_pack_should_keep_the_edit(self):
+        from library.utils.id import path_to_name
+        from serializers.blackbox_world import BlackBoxWorldSerializer
+
+        serializer = get_serializer(self.block, self.data)
+        mesh_id = join_id(path_to_name(self.stream_path), 'chunks/3/data/chunks/2/data')
+        moved = {}
+        write_mesh = BlackBoxWorldSerializer._write_mesh
+
+        def edit_meanwhile(this, *args, **kwargs):
+            # "Edit model" in the stream file's tab moves a vertex of the pack the export parsed (another GUI call's
+            # thread) while the export writes its meshes
+            if not moved:
+                (_, block, data), _ = require_resource(mesh_id)
+                top = max(block.spatial_handles(data, 'vertex'), key=lambda h: h['position'][2])
+                moved['position'] = [top['position'][0], top['position'][1], top['position'][2] + 5]
+                moved['id'] = top['id']
+                apply_spatial_moves(mesh_id, block, data, 'vertex', [{'id': top['id'], 'position': moved['position']}])
+            return write_mesh(this, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as out, patch.object(BlackBoxWorldSerializer, '_write_mesh', edit_meanwhile):
+            serializer.serialize_preview_asset(self.data, out, self.bundle_id, self.block, 'meshes', {'keys': ['3_2']})
+        self.assertTrue(moved)
+        (_, block, data), _ = require_resource(mesh_id)
+        vertex = next(h for h in block.spatial_handles(data, 'vertex') if h['id'] == moved['id'])
+        for axis in range(3):
+            self.assertAlmostEqual(vertex['position'][axis], moved['position'][axis], places=3)
 
 
 if __name__ == '__main__':

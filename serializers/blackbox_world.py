@@ -685,13 +685,15 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         return files
 
     def _write_parsed_meshes(self, world: BlackBoxWorld, path: str, todo: list, id: str) -> List[str]:
-        """The files of the meshes of `todo` ([key, index entry]) and of the textures they draw"""
-        from library.lazy import is_loaded
+        """The files of the meshes of `todo` ([key, index entry]) and of the textures they draw; the packs parsed for
+        them unloaded again unless an edit was made meanwhile (another GUI call's: it may be in them)"""
+        from library.lazy import edit_count, is_loaded, unload_unedited
         from serializers.geometries import nfsu_geometry_meshes
 
         files = []
         parsed = []
         unload = []
+        edits = edit_count()
         for key, entry in todo:
             pack = world.stream['chunks'][entry.pack]['data']
             if not is_loaded(pack):
@@ -716,8 +718,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             name = self._texture_png(path, texture_id, textures)
             if name:
                 files.append(path_join(path, 'textures', f'{name}.png'))
-        for pack in unload:
-            pack.unload()
+        unload_unedited(unload, edits)
         return files
 
     def _write_mesh(self, path: str, key: str, entry, mesh, textures: dict, animations: dict) -> List[str]:
@@ -842,8 +843,8 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
     ) -> Dict[int, tuple]:
         """The textures the meshes draw (their parts', their materials' maps, the frames of their animations) and the
         `extra` ones: name hash -> (texture info, Direct3D format, data), from the stream file's packs (the packs holding
-        them parsed and unloaded again), then the game's `texture_packs`"""
-        from library.lazy import is_loaded
+        them parsed and unloaded again unless an edit was made meanwhile), then the game's `texture_packs`"""
+        from library.lazy import edit_count, is_loaded, unload_unedited
         from serializers.bitmaps import nfsu_texture_pack_textures
         from serializers.geometries import nfsmw_material_maps, nfsu_bundle_texture_index, nfsu_bundle_textures
 
@@ -875,6 +876,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         for top, hashes in sorted(by_pack.items()):
             pack = world.stream['chunks'][top]['data']
             was_loaded = is_loaded(pack)
+            edits = edit_count()
             try:
                 for info, d3d_format, data in nfsu_texture_pack_textures(pack, name_hashes=hashes):
                     if info['name_hash'] in hashes:
@@ -883,7 +885,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             except Exception:
                 traceback.print_exc()
             if not was_loaded:
-                pack.unload()
+                unload_unedited([pack], edits)
         for linked in self.texture_packs:
             missing = wanted - set(found)
             linked_path = linked.path(id) if missing else None

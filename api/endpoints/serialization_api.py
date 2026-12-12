@@ -11,6 +11,7 @@ from typing import Any, Dict, List
 
 from library import require_resource
 from library.changes_service import ChangesService
+from library.lazy import tree_edit
 from library.utils import path_join
 from library.utils.file_utils import remove_file_or_directory
 from serializers import get_serializer
@@ -246,6 +247,7 @@ class SerializationAPI:
             resource = updated_data
         else:
             before = copy.deepcopy(resource)
-            resource.clear()
-            resource.update(updated_data)
+            with tree_edit():
+                resource.clear()
+                resource.update(updated_data)
         return self.api.resource_api._diff_to_changes(id, before, resource)
