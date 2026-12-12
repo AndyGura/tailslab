@@ -75,7 +75,8 @@ vertex colours), `eac-images-and-audio`.
   it by the scene instead: the sky / ground colors are means of `scene.background` (`SCENE_SKY_MEAN_GLSL`), the sun
   that one; `sceneReflection` reflects `scene.background` instead of the sphere map. The GUI lights the car with
   Parkland's lighting.ini by default (lighting radio: the locations or the viewer's sky; reflection: track / showroom
-  environment map or the viewer's sky; road light level 1). Not
+  environment map or the viewer's sky; road light level 1; the environment maps and glow images loaded again for each
+  model shown: the export writes them again under the same names, after a pick of another `Cars/common.fsh`). Not
   ported: damage texture, fog, technique sampler states, draw order within a pass, addon visibility. A model whose
   meshes have no `eaglShader` property (an older export) keeps its materials (`hasGameShading` false). `baseUrl`
   gives the skins' folder for a GLB (embedded textures); `speed` can be set every frame, negative in reverse. nfs-web

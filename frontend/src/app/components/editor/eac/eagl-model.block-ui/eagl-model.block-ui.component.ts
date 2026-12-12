@@ -75,8 +75,12 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
   private get meshController(): Nfs6CarMeshController | null {
     return this.shown.value;
   }
-  // environment maps by URL, owned by the component
-  private readonly environmentMaps = new Map<string, Texture>();
+  // the environment maps and glow images of the model shown by URL, owned by the component: the export writes them
+  // again under the same names (Cars/common.fsh, the locations' staticenvmap.fsh picked), so each model loaded has its
+  // own, fetched past the browser's copy (`textureVersion`), the ones before disposed with its controller
+  private environmentMaps = new Map<string, Texture>();
+  private textureVersion = '';
+  private textureLoads = 0;
 
   // a car model (exported with skins.json: `is_eagl_car_model`), else an actor, a track compartment or a sky
   get isCar(): boolean {
@@ -143,6 +147,8 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
       if (!meshController) {
         return;
       }
+      this.disposeTextures();
+      this.textureVersion = `?v=${Date.now()}.${++this.textureLoads}`;
       // relative to lighting.json
       const lightingDir = (lightingPath || '').replace(/[^/]*$/, '');
       let environment = ENVIRONMENT_TRACK;
@@ -252,7 +258,7 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
     let texture = this.environmentMaps.get(url);
     if (!texture) {
       // texels as stored: the shader reads them as the game does
-      texture = new TextureLoader().load(url);
+      texture = new TextureLoader().load(url + this.textureVersion);
       this.environmentMaps.set(url, texture);
     }
     return texture;
@@ -263,7 +269,7 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
     const key = `glow:${url}`;
     let texture = this.environmentMaps.get(key);
     if (!texture) {
-      texture = new TextureLoader().load(url);
+      texture = new TextureLoader().load(url + this.textureVersion);
       texture.colorSpace = SRGBColorSpace;
       this.environmentMaps.set(key, texture);
     }
@@ -288,9 +294,13 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
   ngOnDestroy(): void {
     this.preview.destroy();
     this.shown.dispose();
+    this.disposeTextures();
+  }
+
+  private disposeTextures() {
     for (const texture of this.environmentMaps.values()) {
       texture.dispose();
     }
-    this.environmentMaps.clear();
+    this.environmentMaps = new Map();
   }
 }
