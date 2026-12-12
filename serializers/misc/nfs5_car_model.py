@@ -12,7 +12,7 @@ nfs-three-lib's `Nfs5CarMeshController`).
   0x43c1b0).
 - The texture pages are built once, as the model loads (R3DObject_BuildTexturePages 0x442790): each `[fileN.details]
   tpage` page gets its file's FSH images in file order, a later image over an earlier one, each image whose
-  `[fileN.<alias>]` section passes (R3DCar_IsImageUsed 0x439c60, `crp_car_is_image_used`), with `mirror=1` a second
+  `[fileN.<alias>]` section passes (R3DCar_IsImageUsed 0x439c60, `nfs5_image_rule_passes` of its `nfs5_image_rule`), with `mirror=1` a second
   copy at (`mirroroffsetx`, `mirroroffsety`) (0x443f60); the file is the CRP's FSH part or, with `global=k`, the global
   file k of `NFS5_CAR_GLOBAL_FILES`. The paint tints the band coded texels as they are drawn (0x444130,
   `nfs5_paint_band`).
@@ -171,23 +171,6 @@ def nfs5_image_rule_passes(
         elif rule['testdrive'] == 1:
             used = False
     return used
-
-
-def crp_car_is_image_used(
-    tpg: IniLookup,
-    file_index: int,
-    alias: str,
-    slots: Dict[int, int],
-    night: int = 0,
-    skidpad: bool = False,
-    factory_mission: bool = False,
-    front_end: bool = False,
-) -> bool:
-    """Whether an image of a car's FSH file (1-based `.tpg` file index) is drawn onto its texture page (Porsche.exe
-    R3DCar_IsImageUsed 0x439c60): `nfs5_image_rule_passes` of its `nfs5_image_rule`"""
-    return nfs5_image_rule_passes(
-        nfs5_image_rule(tpg, file_index, alias), slots, front_end, night, skidpad, factory_mission
-    )
 
 
 def nfs5_page_files(tpg: IniLookup) -> Dict[int, Tuple[int, dict]]:

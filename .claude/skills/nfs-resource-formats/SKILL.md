@@ -407,7 +407,8 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
    `write_wav_with_meta` + `loop_meta` (`serializers/audios.py`); archive items: `export_child`, `write_skipped`,
    `unique_name` (`serializers/base.py`); track scenes: `track_map_scene`, `terrain_chunk_scene`, `road_path_curve`,
    `write_terrain_chunks_json`. NFS5 car atlases overlap alternative image variants (roof, decals, ...):
-   `crp_car_is_image_used` keeps those of the car's default `.tpg` `[styleN]`. CRP alpha is not
+   `nfs5_image_rule_passes` (of each image's `nfs5_image_rule`, R3DCar_IsImageUsed) keeps those of the car's default
+   `.tpg` `[styleN]`. CRP alpha is not
    transparency except for `CarWheel`/`CarWindow` materials, so other pages are written opaque
    (`page_<n>.png` vs `page_<n>_alpha.png`). Meshes without a texture still need a material
    (`untextured`), otherwise OBJ readers carry over the previous `usemtl`.
@@ -433,7 +434,7 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
    `Nfs5SkyBin`): skills `nfs6-pc-formats` / `nfs5-formats`.
    NFS6 cars (`cars/<car>/car.viv`: `car.o`, `carRigid.o`, `carM.o`, `carRigidM.o`, `shadow.o`, `skeleton.o`,
    `car.fsh`; paint in `skin.viv` next to it: `skin00.fsh`.. with a "skin" image each, labels from `[skinNN]
-   color_id` of `vehicle.ini`) are the same EAGL objects, recognised by `EASVehicle*` shaders (`is_nfs6_car_model`):
+   color_id` of `vehicle.ini`) are the same EAGL objects, recognised by `EASVehicle*` shaders (`is_eagl_car_model`):
    `EaglModelSerializer._serialize_car` / `nfs6_car_scene` name meshes `<lod>_<index>_<geometry name>` (names from
    the model's geometry table, `nfs6_car_part_lod_prefix`), write car textures opaque (their alpha is a reflection
    mask), every skin to `textures/skins/` plus `skins.json`, skeleton bones as dummies, and give meshes with one

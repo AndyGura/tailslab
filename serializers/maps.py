@@ -17,7 +17,6 @@ from library.utils.colors import decode_colors, rgba_channels, rgba_floats
 from resources.blackbox.chunks import find_chunk, find_chunks
 from resources.eac.maps import RoadSplinePoint
 from resources.eac.maps.nfs6 import NFS6_LEVEL_DATA, NFS6_LEVEL_DRVPATH, NFS6_ROUTE_TRACK_FOLDER
-from resources.eac.utils import rotate_list
 from serializers import BaseFileSerializer
 from serializers.base import MODEL_UI
 from serializers.common.chunk_export import export_chunks, fingerprint
@@ -1273,8 +1272,6 @@ class TrackProp:
         self.delay = delay
         # None: the chunk nearest to the first keyframe
         self.chunk_index = chunk_index
-        # the prop is not confirmed to look like this in game (GUI hides it unless "show hidden fields" is on)
-        self.is_unknown = False
         # more properties of the prop's dummy
         self.properties = {}
 
@@ -1470,24 +1467,6 @@ def _add_slot_quads(model: Mesh, quads: List[Tuple[str, List[list]]]):
 
 # UVs of a track polygon whose texture is not known
 DEFAULT_QUAD_UVS = [[0, 1], [1, 1], [1, 0], [0, 0]]
-
-
-def nfs3_col_alignment_uvs(alignment) -> List[List[float]]:
-    """UVs of the 4 polygon vertices of a NFS3 COL prop by its textures_map `alignment` (enum name, or the value
-    when it has none), not verified in nfs3.exe: (0,1), (1,1), (1,0), (0,0) shifted by 1, 2 or 3 vertices for
-    rotate_*, mirrored for flip_h / flip_v, unchanged for other values"""
-    uvs = DEFAULT_QUAD_UVS
-    if str(alignment).startswith('rotate_90'):
-        uvs = rotate_list(uvs, 1)
-    elif str(alignment).startswith('rotate_180'):
-        uvs = rotate_list(uvs, 2)
-    elif str(alignment).startswith('rotate_270'):
-        uvs = rotate_list(uvs, 3)
-    elif alignment == 'flip_h':
-        uvs = [uvs[1], uvs[0], uvs[3], uvs[2]]
-    elif alignment == 'flip_v':
-        uvs = [uvs[3], uvs[2], uvs[1], uvs[0]]
-    return [list(uv) for uv in uvs]
 
 
 def _add_quads(
@@ -1970,8 +1949,6 @@ class EacTrackSerializer(BaseFileSerializer):
         chunk's position in a chunked export), in export axes"""
         position, orientation = prop.keyframes[0]
         properties = {'is_prop': True, 'type': 'model', 'model_ref_id': model_id, **prop.properties}
-        if prop.is_unknown:
-            properties['is_unknown'] = True
         if prop.is_animated:
             # positions are in the same coordinates as the dummy/mesh position: relative to the chunk position
             # when the track is saved as chunks

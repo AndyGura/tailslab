@@ -30,7 +30,6 @@ from serializers.geometries import (
 )
 from serializers.common.three_d import SubMesh
 from serializers.misc.nfs5_car_model import (
-    crp_car_is_image_used,
     nfs5_car_packages,
     nfs5_car_tpg_info,
     nfs5_damage_zones,
@@ -905,21 +904,23 @@ testdrive=1
 
     def test_image_selection_in_a_race(self):
         slots = nfs5_style_slots(self.tpg, 0)
-        self.assertFalse(crp_car_is_image_used(self.tpg, 1, 'top', slots))
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'top1', slots))
+        self.assertFalse(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'top'), slots))
+        self.assertTrue(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'top1'), slots))
         # the race number decal is drawn (its articles show by slot 10)
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'dec', slots))
+        self.assertTrue(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'dec'), slots))
         # the race's images, not the showroom's
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'fro', slots))
-        self.assertFalse(crp_car_is_image_used(self.tpg, 1, 'frf', slots))
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'sid', slots))
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'top', {}))
+        self.assertTrue(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'fro'), slots))
+        self.assertFalse(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'frf'), slots))
+        self.assertTrue(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'sid'), slots))
+        self.assertTrue(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'top'), {}))
         # night images at night only; test drive images on the skid pad of a factory mission only
-        self.assertFalse(crp_car_is_image_used(self.tpg, 1, 'gnl', slots))
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'gnl', slots, night=1))
-        self.assertFalse(crp_car_is_image_used(self.tpg, 1, 'fag', slots))
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'fag', slots, skidpad=True, factory_mission=True))
-        self.assertFalse(crp_car_is_image_used(self.tpg, 1, 'fag', slots, skidpad=True))
+        self.assertFalse(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'gnl'), slots))
+        self.assertTrue(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'gnl'), slots, night=1))
+        self.assertFalse(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'fag'), slots))
+        self.assertTrue(
+            nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'fag'), slots, skidpad=True, factory_mission=True)
+        )
+        self.assertFalse(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'fag'), slots, skidpad=True))
 
     def test_image_rules(self):
         self.assertIsNone(nfs5_image_rule(self.tpg, 1, 'sid'))

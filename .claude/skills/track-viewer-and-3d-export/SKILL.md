@@ -448,6 +448,5 @@ viewer adapter for a new format), the game skills for what each export writes.
   `FUT_0`; NFS3 TRK004 `H_30`): the GUI and nfs-web take a mesh's texture after its last `__` (`meshTextureName`,
   nfs-three-lib), else after its last `_` (TNFS, NFS5, NFS6, NFS HP2 PS2 names, whose textures hold none). NFS4's indexes skip the `<mirrored>` copies.
   NFS2 UVs come from the COL textures_map `alignment` bit field as nfs2sen.exe computes them (`nfs2_texture_uvs`:
-  mirror, then turn, Tex_OrientCorners 0x475164); NFS3 COL props keep the enum reading (`nfs3_col_alignment_uvs`,
-  not verified in nfs3.exe). Animated textures (`flags.animated`, `animation_frames` / `animation_delay`) are exported
+  mirror, then turn, Tex_OrientCorners 0x475164). Animated textures (`flags.animated`, `animation_frames` / `animation_delay`) are exported
   with their first frame only.
