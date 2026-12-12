@@ -1885,7 +1885,7 @@ class NfsuCarRendering:
         from serializers.geometries import bin_hash, nfsu_meshes_export
 
         others = [bin_hash(other) for _, other, _ in self.light_slots.values() if bin_hash(other) in self.textures]
-        return nfsu_meshes_export(
+        paths, exporter = nfsu_meshes_export(
             meshes,
             self.textures,
             path,
@@ -1902,6 +1902,7 @@ class NfsuCarRendering:
                 **self.window_names,
             },
         )
+        return paths, exporter.names
 
 
 def nfsu_car_export(data: dict, path: str, id: str, settings, paths: Dict[str, Optional[str]]) -> List[str]:

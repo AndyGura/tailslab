@@ -402,7 +402,8 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
    files panel then shows it and a file picked there is what the preview and the GUI export read. An item of the
    resource's own archive (the SHPI after an ORIP in a CFM, `car.fce`'s TGAs in `car.viv`) is no linked file. An
    SHPI is loaded with `require_resource_as(path_to_name(<path>), ShpiBlock)` (through an `EacCompressedBlock`). Textures exported on
-   first use: `TextureExporter(path, image_of, name_of)` (`.name(key)`, `.alpha_modes`); WAVs:
+   first use: `TextureExporter(path, image_of, name_of)` (`.name(key)`, `.alpha_modes`); images of an FSH by alias:
+   `fsh_images_by_alias` + `fsh_image` (`export_fsh_textures`: into `textures/`); WAVs:
    `write_wav_with_meta` + `loop_meta` (`serializers/audios.py`); archive items: `export_child`, `write_skipped`,
    `unique_name` (`serializers/base.py`); track scenes: `track_map_scene`, `terrain_chunk_scene`, `road_path_curve`,
    `write_terrain_chunks_json`. NFS5 car atlases overlap alternative image variants (roof, decals, ...):

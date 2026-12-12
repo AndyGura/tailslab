@@ -2025,24 +2025,15 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
         fsh_path = NFS5_CAR_SPECULAR_TEXTURES.path(id)
         shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock) if fsh_path else None
-        if shpi is None:
-            return
-        fsh_id, fsh_block, fsh_data = shpi
         written = {}
-        for _, child, item_block, _ in fsh_block.items(fsh_data, EacImage):
-            alias = child['alias']
-            if alias in written or not any(alias in names for names in NFS5_SPECULAR_TEXTURES.values()):
-                continue
-            try:
-                image = ImageSerializer().to_image(
-                    child['item']['data'], item_block, join_id(fsh_id, 'children', alias, 'item', 'data')
-                )
-            except Exception:
-                traceback.print_exc()
+        wanted = {alias for names in NFS5_SPECULAR_TEXTURES.values() for alias in names}
+        for alias, item in fsh_images_by_alias(shpi, wanted).items():
+            image = fsh_image(item)
+            if image is None:
                 continue
             relative = f'{NFS5_MODEL_TEXTURES_FOLDER}/specular/{alias.strip() or "_"}.png'
             os.makedirs(path_join(path, NFS5_MODEL_TEXTURES_FOLDER, 'specular'), exist_ok=True)
-            image.save(path_join(path, relative))
+            ImageSerializer.save_png(image, path_join(path, relative))
             written[alias] = relative
         if written:
             scene.extras['nfs5SpecularTextures'] = {
@@ -2085,27 +2076,14 @@ class CrpGeometrySerializer(BaseFileSerializer):
         except Exception:
             traceback.print_exc()
             shpi = None
-        if shpi is None:
-            return written
-        fsh_id, fsh_block, fsh_data = shpi
-        done = set()
-        for _, child, item_block, _ in fsh_block.items(fsh_data, EacImage):
-            # the game looks the names up as they are: common.fsh has a road texture `spik` besides `SPIK`
-            alias = child['alias']
-            if alias in done or alias not in images:
-                continue
-            done.add(alias)
+        for alias, item in fsh_images_by_alias(shpi, images).items():
             image_path = path_join(path, 'flares', f'{alias}.png')
             if not os.path.isfile(image_path):
-                try:
-                    image = ImageSerializer().to_image(
-                        child['item']['data'], item_block, join_id(fsh_id, 'children', alias, 'item', 'data')
-                    )
-                except Exception:
-                    traceback.print_exc()
+                image = fsh_image(item)
+                if image is None:
                     continue
                 os.makedirs(os.path.dirname(image_path), exist_ok=True)
-                image.save(image_path)
+                ImageSerializer.save_png(image, image_path)
             written.append(image_path)
         return written
 
@@ -2119,25 +2097,14 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
         fsh_path = NFS5_GLARE_TEXTURES_FILE.path(id) if id else None
         shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock) if fsh_path else None
-        if shpi is None:
-            return
-        fsh_id, fsh_block, fsh_data = shpi
         written = {}
-        for _, child, item_block, _ in fsh_block.items(fsh_data, EacImage):
-            # the game looks the names up as they are: common.fsh also has a road texture `spik`
-            alias = child['alias']
-            if alias in written or alias not in NFS5_GLARE_TEXTURES:
-                continue
-            try:
-                image = ImageSerializer().to_image(
-                    child['item']['data'], item_block, join_id(fsh_id, 'children', alias, 'item', 'data')
-                )
-            except Exception:
-                traceback.print_exc()
+        for alias, item in fsh_images_by_alias(shpi, NFS5_GLARE_TEXTURES).items():
+            image = fsh_image(item)
+            if image is None:
                 continue
             relative = f'{NFS5_MODEL_TEXTURES_FOLDER}/glare/{alias}.png'
             os.makedirs(path_join(path, NFS5_MODEL_TEXTURES_FOLDER, 'glare'), exist_ok=True)
-            image.save(path_join(path, relative))
+            ImageSerializer.save_png(image, path_join(path, relative))
             written[alias] = relative
         if written:
             scene.extras['nfs5GlareTextures'] = written
@@ -3155,8 +3122,8 @@ def nfsu_meshes_export(
     "textures/<texture name>.png" (`NfsuMesh.object_suffix` after it). A texture of no pack is the one `runtime_texture(texture id, mesh)` gives (default:
     NFSMW's run time slots, `nfsmw_car_runtime_texture`), or one of `images` (name hash -> name, PIL image, alpha mode:
     an NFSU car's skin); the textures of `also` are written too; `texture_names`: full names of textures (the stored
-    ones are cut to 24 characters) by name hash. Returns the written paths and the exporter's texture names by name
-    hash"""
+    ones are cut to 24 characters) by name hash. Returns the written paths and the `TextureExporter` (`names`: the
+    texture names by name hash; `name` writes another texture)"""
     from serializers.bitmaps import nfsu_texture_to_image
 
     images = images or {}
@@ -3214,7 +3181,7 @@ def nfsu_meshes_export(
             exporter.alpha_modes[texture_name] = alpha_mode
     scene.mtl_texture_names = sorted(x for x in set(exporter.names.values()) if x != 'untextured')
     scene.mtl_texture_alpha_modes = exporter.alpha_modes
-    return export_scenes([scene], path, settings), exporter.names
+    return export_scenes([scene], path, settings), exporter
 
 
 class NfsuBinGeometrySerializer(BaseFileSerializer):
@@ -3633,25 +3600,6 @@ NFSU_PROP_TEXTURE_PACKS = [
 ]
 
 
-def _nfsu_texture_file(path: str, textures: dict, names: dict, texture_id: int) -> Optional[str]:
-    """The exported name of a texture no object is drawn with (an animation frame, an NFSMW normal or specular map),
-    written to "textures/" of `path` if it was not; None when no texture pack holds it"""
-    from serializers.bitmaps import nfsu_texture_to_image
-
-    if texture_id not in names:
-        if texture_id not in textures:
-            return None
-        name = re.sub(r'[^A-Za-z0-9_]', '_', textures[texture_id][0]['name']) or f'{texture_id:08x}'
-        if name in names.values():
-            name += f'_{texture_id:08x}'
-        from serializers import ImageSerializer
-
-        os.makedirs(path_join(path, 'textures'), exist_ok=True)
-        ImageSerializer.save_png(nfsu_texture_to_image(*textures[texture_id]), path_join(path, f'textures/{name}.png'))
-        names[texture_id] = name
-    return names[texture_id]
-
-
 def nfsu_part_shading(
     mesh: 'NfsuMesh',
     part: int,
@@ -3717,15 +3665,22 @@ class NfsuSolidSerializer(BaseFileSerializer):
         packs = [x.path(id) for x in NFSU_PROP_TEXTURE_PACKS if x.is_used_by(id)] if id else []
         for texture_id, texture in find_nfsu_car_textures('', [x for x in packs if x]).items():
             textures.setdefault(texture_id, texture)
-        paths, names = nfsu_meshes_export(meshes, textures, path, self.settings, name='model', normals=True)
-        exporter_names = dict(names)
+        paths, exporter = nfsu_meshes_export(meshes, textures, path, self.settings, name='model', normals=True)
+        drawn = dict(exporter.names)
+
+        def texture_file(texture_id: int) -> Optional[str]:
+            # a texture no object is drawn with (an animation frame, an NFSMW normal or specular map), written to
+            # "textures/" on its first use; None when no texture pack holds it
+            name = exporter.name(texture_id)
+            return name if name != 'untextured' else None
+
         objects = {}
         for mesh in meshes:
             for part, (texture_id, _) in enumerate(mesh.parts):
-                objects[f'{mesh.name}__{names.get(texture_id, "untextured")}'] = nfsu_part_shading(
-                    mesh, part, textures, animations, lambda x: _nfsu_texture_file(path, textures, exporter_names, x)
+                objects[f'{mesh.name}__{drawn.get(texture_id, "untextured")}'] = nfsu_part_shading(
+                    mesh, part, textures, animations, texture_file
                 )
-        names = exporter_names
+        names = exporter.names
         model_path = path_join(path, 'model.json')
         with open(model_path, 'w') as f:
             json.dump(
@@ -4070,19 +4025,14 @@ class Fce3GeometrySerializer(BaseFileSerializer):
 
     def _export_light_textures(self, path: str, id: str):
         """`assets/<name>.png` of the `FCE_LIGHT_TEXTURE_NAMES` images of `light_textures`, as they are"""
-        sfx_path = self.light_textures.path(id) if self.light_textures.is_used_by(id) else None
-        shpi = require_resource_as(path_to_name(sfx_path), ShpiBlock) if sfx_path else None
-        if shpi is None:
-            return
         from serializers import ImageSerializer
 
-        fsh_id, block, data = shpi
-        for index, child, item_block, item_data in block.items(data, EacImage):
-            if child['alias'] in FCE_LIGHT_TEXTURE_NAMES:
-                image = ImageSerializer().to_image(
-                    item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data')
-                )
-                ImageSerializer.save_png(image, path_join(path, f'assets/{child["alias"]}.png'))
+        sfx_path = self.light_textures.path(id) if self.light_textures.is_used_by(id) else None
+        shpi = require_resource_as(path_to_name(sfx_path), ShpiBlock) if sfx_path else None
+        for alias, item in fsh_images_by_alias(shpi, FCE_LIGHT_TEXTURE_NAMES).items():
+            image = fsh_image(item)
+            if image is not None:
+                ImageSerializer.save_png(image, path_join(path, f'assets/{alias}.png'))
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path)
@@ -4513,6 +4463,35 @@ def find_eagl_texture_archive(id: str) -> Optional[Tuple[str, ShpiBlock, dict]]:
         return None
 
 
+def fsh_images_by_alias(archive: Optional[Tuple[str, ShpiBlock, dict]], aliases) -> Dict[str, tuple]:
+    """The first image of each of `aliases` in the SHPI archive `archive` ((FSH id, block, data), None: no images), in
+    the archive's order: alias -> (image data, image block, image id) for `fsh_image`. Aliases match as they are (the
+    games look them up so: NFS5 common.fsh has a road texture `spik` besides the glare `SPIK`)"""
+    if archive is None:
+        return {}
+    fsh_id, shpi_block, shpi_data = archive
+    images = {}
+    for index, child, item_block, item_data in shpi_block.items(shpi_data, EacImage):
+        if child['alias'] in aliases and child['alias'] not in images:
+            images[child['alias']] = (item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data'))
+    return images
+
+
+def fsh_image(image: tuple, png: bool = False) -> Optional[Image.Image]:
+    """An image of `fsh_images_by_alias` as the converter exports it: RGBA, with `png` as it is saved to PNG
+    (`ImageSerializer.to_png_image`: an 8Bit image indexed); None when it can't be decoded (its error printed)"""
+    from serializers import ImageSerializer
+
+    image_data, image_block, image_id = image
+    try:
+        if png:
+            return ImageSerializer().to_png_image(image_data, image_block, image_id)
+        return ImageSerializer().to_image(image_data, image_block, image_id)
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
 def export_fsh_textures(
     archive: Optional[Tuple[str, ShpiBlock, dict]], aliases, path: str, name_prefix: str = ''
 ) -> Tuple[Dict[str, str], Dict[str, str]]:
@@ -4522,21 +4501,12 @@ def export_fsh_textures(
 
     if archive is None:
         return {}, {}
-    fsh_id, shpi_block, shpi_data = archive
-    images = {}
-    for _, child, item_block, _ in shpi_block.items(shpi_data, EacImage):
-        if child['alias'] not in images:
-            images[child['alias']] = (child['item']['data'], item_block, join_id(fsh_id, 'children', child['alias']))
+    images = fsh_images_by_alias(archive, set(aliases))
     os.makedirs(path_join(path, 'textures'), exist_ok=True)
     names, alpha_modes = {}, {}
     for alias in aliases:
-        if alias not in images:
-            continue
-        image_data, image_block, image_id = images[alias]
-        try:
-            image = ImageSerializer().to_png_image(image_data, image_block, image_id)
-        except Exception:
-            traceback.print_exc()
+        image = fsh_image(images[alias], png=True) if alias in images else None
+        if image is None:
             continue
         name = name_prefix + eagl_texture_file_name(alias)
         ImageSerializer.save_png(image, path_join(path, f'textures/{name}.png'))
@@ -5784,35 +5754,48 @@ class Nfs6Ps2ModelExport:
         # the game takes "Default" for an unknown name hash (SLUS_203.62 0x116a30)
         self.default_lighting = next((x for x in lighting.values() if x['name'] == 'Default'), None)
         self.slot = slot or (lambda texture_id: None)
-        self.materials: Dict[Optional[int], str] = {}
-        self.alpha_modes: Dict[str, str] = {}
+        # the textures by their first use: name hash -> material ("untextured": none)
+        self.exporter = TextureExporter(path, self._image_of, self._name_of)
+        self.materials: Dict[Optional[int], str] = self.exporter.names
+        self.alpha_modes: Dict[str, str] = self.exporter.alpha_modes
         self.texture_settings: Dict[str, dict] = {}
         self.mesh_lighting: Dict[str, dict] = {}
         self.used_lighting: Dict[str, dict] = {}
 
-    def save(self, texture, file_name: str) -> Image.Image:
-        """The texture saved to "textures/<file_name>.png", as stored: the GS draws texture * colour / 0x80
-        (Nfs6Ps2CarMeshController), many texels are above 0x7f"""
-        from serializers.bitmaps import ImageSerializer, nfs6_ps2_texture_to_image
+    @staticmethod
+    def stored_image(texture) -> Image.Image:
+        """The texture as stored: the GS draws texture * colour / 0x80 (Nfs6Ps2CarMeshController), many texels are
+        above 0x7f"""
+        from serializers.bitmaps import nfs6_ps2_texture_to_image
 
-        image = nfs6_ps2_texture_to_image(*texture).convert('RGBA')
+        return nfs6_ps2_texture_to_image(*texture).convert('RGBA')
+
+    def save(self, texture, file_name: str) -> Image.Image:
+        """The texture saved to "textures/<file_name>.png", as stored (`stored_image`)"""
+        from serializers.bitmaps import ImageSerializer
+
+        image = self.stored_image(texture)
         ImageSerializer.save_png(image, path_join(self.texture_dir, f'{file_name}.png'))
         return image
 
+    def _texture(self, texture_id: Optional[int]):
+        slot = self.slot(texture_id)
+        return slot[1] if slot else self.textures.get(texture_id)
+
+    def _image_of(self, texture_id: Optional[int]) -> Optional[Image.Image]:
+        texture = self._texture(texture_id)
+        return self.stored_image(texture) if texture is not None else None
+
+    def _name_of(self, texture_id: Optional[int], taken) -> str:
+        slot = self.slot(texture_id)
+        return slot[0] if slot else re.sub(r'[^0-9A-Za-z_-]', '_', self.textures[texture_id][0]['name'])
+
     def material(self, texture_id: Optional[int]) -> str:
         if texture_id not in self.materials:
-            self.materials[texture_id] = 'untextured'
-            slot = self.slot(texture_id)
-            texture = slot[1] if slot else self.textures.get(texture_id)
-            if texture is not None:
-                name = slot[0] if slot else re.sub(r'[^0-9A-Za-z_-]', '_', texture[0]['name'])
-                try:
-                    self.alpha_modes[name] = texture_alpha_mode(self.save(texture, name))
-                    self.materials[texture_id] = name
-                    self.texture_settings[name] = nfs6_ps2_texture_settings(texture[0])
-                except Exception:
-                    traceback.print_exc()
-                if not slot and texture_id in self.animations and self.materials[texture_id] != 'untextured':
+            name = self.exporter.name(texture_id)
+            if name != 'untextured':
+                self.texture_settings[name] = nfs6_ps2_texture_settings(self._texture(texture_id)[0])
+                if not self.slot(texture_id) and texture_id in self.animations:
                     fps, frames = self.animations[texture_id]
                     frame_names = [self.material(x) if x in self.textures else None for x in frames]
                     self.texture_settings[name]['animation'] = {

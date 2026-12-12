@@ -1725,24 +1725,18 @@ def write_track_glow_textures(path: str, sfx_path: Optional[str]) -> List[str]:
     `SFX.FSH` that can't be read (an optional file: its error printed, the track exported)"""
     from library import require_resource_as
     from resources.eac.archives import ShpiBlock
-    from resources.eac.bitmaps import EacImage
     from serializers import ImageSerializer
+    from serializers.geometries import fsh_image, fsh_images_by_alias
 
     written = []
     try:
         shpi = require_resource_as(path_to_name(sfx_path), ShpiBlock) if sfx_path else None
-        if shpi is None:
-            return []
-        fsh_id, block, data = shpi
-        for index, child, item_block, item_data in block.items(data, EacImage):
-            if child['alias'] in ('glw0', 'glw3'):
-                image = ImageSerializer().to_image(
-                    item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data')
-                )
-                file_path = path_join(path, f'{child["alias"]}.png')
+        for alias, item in fsh_images_by_alias(shpi, ('glw0', 'glw3')).items():
+            image = fsh_image(item)
+            if image is not None:
+                written.append(path_join(path, f'{alias}.png'))
                 os.makedirs(path, exist_ok=True)
-                ImageSerializer.save_png(image, file_path)
-                written.append(file_path)
+                ImageSerializer.save_png(image, written[-1])
     except Exception:
         traceback.print_exc()
     return written
