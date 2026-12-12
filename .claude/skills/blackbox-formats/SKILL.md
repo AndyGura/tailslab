@@ -128,7 +128,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `NFSU2_CAR_PART_ATTRIBUTES`. GLOBALB writes back byte-exact.
 - Mesh names of a part (`nfsu2_part_mesh_names`, speed2.exe 0x634800): 2 mesh groups x levels of detail A..D;
   templated `<prefix><middle text><value text>_<letter>` (SKYLINE + `_KIT01` + `_FRONT_BUMPER` + `_A`; rims `BBS` +
-  `_STYLE01_15_23`), else mesh ids. `NfsuCarData` reads the parts in NFSU's form (`game` "nfsu2", `meshes` 8 ids).
+  `_STYLE01_15_23`), else mesh ids. `NfsuCarData` reads the parts in NFSU's form (`game` "nfsu2"; the meshes by these names, no ids).
 - What a car offers (`nfsu2_car_slots`, `nfsu2_slot_parts`): per car slot the parts of its part slot in its two groups
   (own first), but the car's own parts with EXCLUDE_UG1 / UG2 / SUV on such cars (0x61b670), rims of the car type's tyre
   size and rim range; traffic cars only their own (body, tyre). The stock part: the first of level 0. Dependencies

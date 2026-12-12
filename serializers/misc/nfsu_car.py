@@ -153,9 +153,9 @@ NFSU2_DEFAULT_VINYL_COLORS = ['VINYL_L1_COLOR09', 'VINYL_L1_COLOR02', 'VINYL_L2_
 class NfsuCarData:
     """The car data of a GLOBALB bundle (`NfsuChunkBundle` data, also inside its JDLZ wrapper): light materials by name
     hash, car types by name, parts (`NfsuCarPart` fields, `name` the shown name, `attributes` by attribute name or
-    hash). NFSU2's part database (`Nfsu2CarPartDatabase`) gives its parts in the same form: `car` the hash of the car or
-    group, `level` and `index` (the group) of `level_group`, `meshes` the mesh ids of its 2 meshes x levels of detail
-    A..D (`nfsu2_part_meshes`); `game` "nfsu" or "nfsu2" """
+    hash). NFSU2's and NFSMW's part database (`Nfsu2CarPartDatabase`) gives its parts in the same form: `car` the hash
+    of the car or group, `car_name` its name, `level` and `index` (the group) of `level_group`, `model_entry` its model
+    table entry (the meshes' names: `nfsu2_part_mesh_names`; no `meshes`); `game` "nfsu", "nfsu2" or "nfsmw" """
 
     def __init__(self, bundle: dict):
         from serializers.geometries import bin_hash
@@ -226,7 +226,6 @@ class NfsuCarData:
                         'name': self.text(part['name_offset']),
                         'attributes': attribute_values(own),
                         'model_entry': model,
-                        'meshes': nfsu2_part_meshes(self, part, model, names_by_hash.get(car_hash)),
                     }
                 )
 
@@ -237,27 +236,6 @@ class NfsuCarData:
 def nfsu2_lod_letter(model: dict, index: int) -> str:
     """The level of detail letter of value `index` of a model table entry: NFSU2's 2 meshes x A..D, NFSMW's A..E"""
     return 'ABCDE'[index] if len(model['values']) == 5 else 'ABCD'[index % 4]
-
-
-def nfsu2_part_meshes(car_data: NfsuCarData, part: dict, model: Optional[dict], car: Optional[str]) -> List[int]:
-    """The mesh ids of an NFSU2 part (`Nfsu2CarPart`) by its model table entry (`Nfsu2CarPartModel`): 2 meshes x
-    levels of detail A..D, 0 for none; templated: `bin_hash` of `<car>` (the part's `templated`) + the entry's `base`
-    text + the value's text + `_<letter>`"""
-    from serializers.geometries import bin_hash
-
-    if model is None:
-        return [0] * 8
-    meshes = []
-    for i, value in enumerate(model['values']):
-        if value == 0xFFFFFFFF:
-            meshes.append(0)
-        elif model['templated']:
-            prefix = (car or '') if part['templated'] else ''
-            base, end = car_data.text(model['base']) or '', car_data.text(value & 0xFFFF) or ''
-            meshes.append(bin_hash(f'{prefix}{base}{end}_{nfsu2_lod_letter(model, i)}'))
-        else:
-            meshes.append(value)
-    return meshes
 
 
 _CAR_DATA: Dict[str, Tuple[dict, int, NfsuCarData]] = {}
@@ -452,8 +430,8 @@ def nfsu_file_texels(path: Optional[str], name_hashes: set) -> Dict[int, np.ndar
 
 
 def nfsu_car_parts(car_data: NfsuCarData, car: str) -> List[dict]:
-    """The parts of the car `car` (by its name hash), in the database's order; NFSU2's templated by `car` when the
-    database has no car type of that name"""
+    """The parts of the car `car` (by its name hash), in the database's order; NFSU2's and NFSMW's named by `car` (their
+    meshes templated by it) when the database has no car type of that name"""
     from serializers.geometries import bin_hash
 
     car_hash = bin_hash(car)
@@ -462,7 +440,7 @@ def nfsu_car_parts(car_data: NfsuCarData, car: str) -> List[dict]:
         if part['car'] != car_hash:
             continue
         if car_data.game in ('nfsu2', 'nfsmw') and part['car_name'] is None:
-            part = {**part, 'car_name': car, 'meshes': nfsu2_part_meshes(car_data, part, part['model_entry'], car)}
+            part = {**part, 'car_name': car}
         parts.append(part)
     return parts
 

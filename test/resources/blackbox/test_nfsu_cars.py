@@ -271,8 +271,8 @@ class TestNfsu2CarData(unittest.TestCase):
         paint = car_data.parts[1]
         self.assertEqual((bumper['name'], bumper['car_name'], bumper['level']), ('STOCK', 'SKYLINE', 0))
         self.assertEqual(
-            bumper['meshes'][:4],
-            [bin_hash(f'SKYLINE_KIT00_FRONT_BUMPER_{x}') for x in 'ABC'] + [0],
+            nfsu2_part_mesh_names(car_data, bumper, {})[:4],
+            [f'SKYLINE_KIT00_FRONT_BUMPER_{x}' for x in 'ABC'] + [None],
         )
         self.assertEqual((paint['name'], paint['level'], paint['index']), ('GLOSS_L1_COLOR01', 1, 1))
         self.assertEqual(paint['attributes'], {'RED': 200, 'GREEN': 10, 'BLUE': 20})
@@ -320,6 +320,46 @@ class TestNfsu2CarData(unittest.TestCase):
         offered = nfsu2_slot_parts(car_data, 'SKYLINE', 'SPOILER')
         self.assertEqual([x['part'] for x in offered], [1, 3])
         self.assertEqual(nfsu2_part_mesh_names(car_data, offered[1], {})[:2], ['SPOILER_STYLE01_SPOILER_A', None])
+
+    def test_rims_should_be_named_by_their_brand(self):
+        # a rim's templated mesh names start with its BRAND_NAME (`templated` 2: the WHEEL_MANUFACTURER part's name);
+        # the version 6 parts keep no mesh ids of their own: `nfsu2_part_mesh_names` gives the meshes
+        from resources.blackbox.nfsu_cars import NFSU2_CAR_PART_SLOTS
+
+        names, (bbs, rim, style, size) = _names4('BBS', 'STYLE01', '_STYLE01', '_15_23')
+        cars = [bin_hash('WHEELS')]
+        attributes = [(bin_hash('BRAND_NAME'), bin_hash('BBS'))]
+        lists = [1, 0]
+        models = [struct.pack('<BBH8I', 1, 0, style, size, *[0xFFFFFFFF] * 7)]
+        wheel, manufacturer = NFSU2_CAR_PART_SLOTS.index('WHEEL'), NFSU2_CAR_PART_SLOTS.index('WHEEL_MANUFACTURER')
+        parts = [
+            struct.pack('<IBBBBHHH', 1, manufacturer, 0, 0, 0, bbs, 0xFFFF, 0xFFFF),
+            struct.pack('<IBBBBHHH', 2, wheel, 0, 2, 0, rim, 0, 0),
+        ]
+        header = struct.pack(
+            '<15I', 0, 0, 6, 0, 0, 0, 0, 0, len(attributes), 0, len(cars), 0, len(models), 0, len(parts)
+        )
+        parts_data = b''.join(parts)
+        bundle = _chunk(
+            0x80034602,
+            _chunk(0x34603, header)
+            + _chunk(0x34606, names)
+            + _chunk(0x3460C, struct.pack(f'<{len(lists)}H', *lists))
+            + _chunk(0x34605, b''.join(struct.pack('<II', *x) for x in attributes))
+            + _chunk(0x3460A, b''.join(models))
+            + _chunk(0x3460B, struct.pack('<I', *cars))
+            + _chunk(0x34604, parts_data + b'\0' * (-len(parts_data) % 4)),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'GLOBALB.BUN')
+            with open(path, 'wb') as f:
+                f.write(bundle)
+            (_, _, read) = require_file(path, lazy=False)
+            car_data = NfsuCarData(read)
+        rim_part = car_data.parts[1]
+        self.assertEqual(rim_part['car_name'], 'WHEELS')
+        self.assertEqual(nfsu2_part_mesh_names(car_data, rim_part, {})[:2], ['BBS_STYLE01_15_23_A', None])
+        self.assertTrue(all('meshes' not in x for x in car_data.parts))
 
     def test_light_slots_should_show_the_textures_of_the_light_parts(self):
         # speed2.exe 0x631e20: `<TEXTURE_NAME>_OFF` / `_GLASS_OFF`, the centre brake light the car's
@@ -399,7 +439,7 @@ class TestNfsmwCarData(unittest.TestCase):
             car_data = NfsuCarData(read)
         self.assertEqual(car_data.game, 'nfsmw')
         [part] = nfsu_car_parts(car_data, 'RX8')
-        self.assertEqual(part['meshes'], [bin_hash(f'RX8_KIT00_BODY_{x}') for x in 'ABCD'] + [0])
+        self.assertEqual(nfsu2_part_mesh_names(car_data, part, {}), [f'RX8_KIT00_BODY_{x}' for x in 'ABCD'] + [None])
 
     def test_roof_scoops_should_be_offered_with_their_marker_only(self):
         # ROOF (car and part slot 62): "NO ROOF SCOOP" (level 0, no model) and a scoop of level 1, drawn at the BASE
