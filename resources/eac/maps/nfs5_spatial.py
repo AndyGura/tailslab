@@ -16,11 +16,14 @@ from library.spatial_edit import (
     ResourcePath,
     SpatialEditable,
     SpatialHandle,
+    TrackLinkedSpatialEditable,
     batch_value,
     read_back_value,
     stored_value,
+    track_linked_resource,
+    yaw_of,
 )
-from resources.eac.maps.nfs4_spatial import matrix_export_rotation, rotate_export_yaw, yaw_of
+from resources.eac.maps.nfs4_spatial import matrix_export_rotation, rotate_export_yaw
 
 NFS5_TRACK_SPATIAL_EDIT_KINDS = [
     {
@@ -275,17 +278,9 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
         if kind not in _LINKED_KINDS:
             return super().spatial_edit_resource(resource_id, kind)
         import serializers.geometries
-        from library import require_resource
-        from library.utils.id import path_to_name
 
-        path = getattr(serializers.geometries, _LINKED_KINDS[kind]).path(resource_id)
-        if not path:
-            return resource_id
-        linked_id = path_to_name(path)
-        (_, linked_block, _), _ = require_resource(linked_id)
         # the slices the AI line lies along, the chunks of the sound sources
-        linked_block.track_id = resource_id
-        return linked_id
+        return track_linked_resource(resource_id, getattr(serializers.geometries, _LINKED_KINDS[kind]))
 
     # the block's parts
 
@@ -769,22 +764,7 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
         ]
 
 
-class _LinkedTrackSpatialEditable(SpatialEditable):
-    """A file of a track whose handles lie on it (the racing lines, the audio scene): `Nfs5TrackSpatialEditable`
-    hands the track's resource id over as `track_id`"""
-
-    track_id: Optional[str] = None
-
-    def _track(self):
-        from library import require_resource
-
-        if not self.track_id:
-            raise ValueError('Edited through its track')
-        (_, _, track), _ = require_resource(self.track_id)
-        return track
-
-
-class Nfs5RacingLineSpatialEditable(_LinkedTrackSpatialEditable):
+class Nfs5RacingLineSpatialEditable(TrackLinkedSpatialEditable):
     """The racing line of `<track>0.lsp` / `<track>1.lsp` (`Nfs5AiRacingLine`), the kinds `ai_line` /
     `ai_line_reverse` of its track: a point per slice, its x and z, at the height of the slice; a move keeps x and z"""
 
@@ -834,7 +814,7 @@ _SCENE_KIND_ELEMENTS = {
 _TRIGGER_TYPES = {1: 'finish', 2: 'start', 6: 'camera switch'}
 
 
-class Nfs5TrackSceneSpatialEditable(_LinkedTrackSpatialEditable):
+class Nfs5TrackSceneSpatialEditable(TrackLinkedSpatialEditable):
     """The elements of a track scene (`Nfs5TrackScene`) the kinds of its track move: `sound` the `AUDIO_ELEMENT`s'
     positions, `trigger` the `TRIGGER_ELEMENT`s' (the two ends of the line along), `camera` the `CAMERA_ELEMENT`s'"""
 

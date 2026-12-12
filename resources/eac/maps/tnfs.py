@@ -17,7 +17,7 @@ from library.read_blocks import (
     SizeOf,
 )
 from library.read_blocks.misc.value_validators import Eq, Or
-from library.spatial_edit import SpatialEditable, stored_value
+from library.spatial_edit import SpatialEditable, stored_value, yaw_of
 from resources.eac.fields.misc import Point3D
 from resources.eac.fields.numbers import Nfs1Angle14, Nfs1Angle8, Nfs1TimeField
 from resources.eac.psx import PsxCrcFooterMixin, crc_footer_field
@@ -903,9 +903,7 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
                 ),
             }
             if rotation is not None:
-                # heading of the rotated x axis around the vertical (export z) axis
-                qx, qy, qz, qw = rotation
-                yaw = atan2(2 * (qx * qy + qw * qz), 1 - 2 * (qy * qy + qz * qz))
+                yaw = yaw_of(rotation)
                 changes[f'props/{k}/rotation'] = stored_value(
                     self._field_block('props', '*', 'rotation'), -yaw - point['orientation']
                 )

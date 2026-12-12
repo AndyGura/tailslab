@@ -38,6 +38,23 @@ _FLAGS_OFFSET = 60
 Point = Sequence[float]
 
 
+def viv_mesh_sim(viv_data) -> Tuple[Optional[int], Optional[bytes]]:
+    """(index in its children, bytes) of the "mesh.sim" item of a compartment's "compNN.viv" (its floor), (None, None)
+    without one or one not read as bytes"""
+    for k, child in enumerate(viv_data.get('children', [])):
+        if (child.get('alias') or '').lower() == 'mesh.sim':
+            raw = child['item']['data']
+            return (k, bytes(raw)) if isinstance(raw, (bytes, bytearray)) else (None, None)
+    return None, None
+
+
+def mesh_sim_corners(raw: bytes, count: int) -> np.ndarray:
+    """The corners (count, 4, 3) of the first `count` quads of a "mesh.sim" (float32, the file's coordinates; a view
+    of `raw`)"""
+    records = np.frombuffer(raw, dtype='<f4', count=count * 16, offset=8).reshape(count, _RECORD // 4)
+    return records[:, :12].reshape(count, 4, 3)
+
+
 def mesh_sim_moved(raw: bytes, moves: List[Tuple[Point, Point]]) -> bytes:
     """The floor `raw` with its corners at the moved points (old, new: the file's coordinates) moved along, the normals
     of the changed quads and the grid made again; `raw` itself when no corner is at a moved point (or a file without
@@ -47,8 +64,7 @@ def mesh_sim_moved(raw: bytes, moves: List[Tuple[Point, Point]]) -> bytes:
     end = 8 + count * _RECORD
     if count == 0 or len(raw) < end or not moves:
         return raw
-    records = np.frombuffer(raw, dtype='<f4', count=count * 16, offset=8).reshape(count, 16)
-    before = records[:, :12].reshape(count, 4, 3)
+    before = mesh_sim_corners(raw, count)
     corners = before.copy()
     changed = np.zeros(count, dtype=bool)
     for old, new in moves:
@@ -163,14 +179,9 @@ def compartment_floor_values(compartment_id: str, moves: List[Tuple[Point, Point
     viv_id = path_to_name(viv)
     (_, _, data), _ = require_resource(viv_id)
     load_all(data)
-    k, child = next(
-        ((k, c) for k, c in enumerate(data.get('children', [])) if (c.get('alias') or '').lower() == 'mesh.sim'),
-        (None, None),
-    )
-    raw = child['item']['data'] if child else None
-    if not isinstance(raw, (bytes, bytearray)):
+    k, raw = viv_mesh_sim(data)
+    if raw is None:
         return {}
-    raw = bytes(raw)
     new = mesh_sim_moved(raw, [(floor_file_point(old), floor_file_point(new)) for old, new in moves])
     if new == raw:
         return {}

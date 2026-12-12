@@ -4,16 +4,20 @@
 (`spatial_edit_resource`). Export space = the game's axes with y and z swapped, as the FRD serializer writes the
 chunks; a chunk is a block (slice s is in block s // 8, as nfs3.exe finds it: slice >> 3)"""
 
-from math import atan2, cos, pi, sin, sqrt
+from math import cos, pi, sin, sqrt
 from typing import Dict, List, Optional, Tuple
 
 from library.spatial_edit import (
     SAME_PLACE,
     SpatialEditable,
+    TrackLinkedSpatialEditable,
     stored_value,
     track_blocks_near,
+    track_linked_resource,
     value_before_batch,
     vertices_at,
+    xyz_cross,
+    yaw_of,
 )
 
 # the kinds of `FrdMap`, in the order of the GUI's edit modes
@@ -100,12 +104,6 @@ def _near(a: Dict, b: Dict, distance: float = SAME_PLACE) -> bool:
     return all(abs(a[c] - b[c]) <= distance for c in 'xyz')
 
 
-def _yaw(rotation) -> float:
-    """Heading of the rotated x axis around the vertical (export z) axis"""
-    qx, qy, qz, qw = rotation
-    return atan2(2 * (qx * qy + qw * qz), 1 - 2 * (qy * qy + qz * qz))
-
-
 def _wrapped_byte(value: int) -> int:
     """`value` as a signed byte, -128..127"""
     return (value + 128) % 256 - 128
@@ -114,14 +112,6 @@ def _wrapped_byte(value: int) -> int:
 def _normalized(v: Dict) -> Dict:
     length = sqrt(sum(v[c] ** 2 for c in 'xyz')) or 1
     return {c: v[c] / length for c in 'xyz'}
-
-
-def _cross(a: Dict, b: Dict) -> Dict:
-    return {
-        'x': a['y'] * b['z'] - a['z'] * b['y'],
-        'y': a['z'] * b['x'] - a['x'] * b['z'],
-        'z': a['x'] * b['y'] - a['y'] * b['x'],
-    }
 
 
 class FrdSpatialEditable(SpatialEditable):
@@ -137,19 +127,14 @@ class FrdSpatialEditable(SpatialEditable):
     def spatial_edit_resource(self, resource_id: str, kind: str) -> str:
         if kind not in ('road_point', 'col_prop', 'ai_line'):
             return resource_id
-        from library import require_resource
         from library.utils.id import path_to_name
         from serializers.maps import NFS3_TRACK_COL, NFS3_TRACK_SPEEDS
 
-        path = (NFS3_TRACK_SPEEDS if kind == 'ai_line' else NFS3_TRACK_COL).path(resource_id)
-        if not path:
-            return resource_id
-        edited_id = path_to_name(path)
         if kind == 'ai_line':
-            (_, speeds_block, _), _ = require_resource(edited_id)
             # the slices the AI line lies across
-            speeds_block.track_id = resource_id
-        return edited_id
+            return track_linked_resource(resource_id, NFS3_TRACK_SPEEDS)
+        path = NFS3_TRACK_COL.path(resource_id)
+        return path_to_name(path) if path else resource_id
 
     # extra objects
 
@@ -344,7 +329,7 @@ class FrdSpatialEditable(SpatialEditable):
                         changes[f'blocks/{b}/polyobj/{r}/position'] = stored_value(
                             self._field('blocks', '*', 'polyobj', '*', 'position'), new
                         )
-        yaw = _yaw(rotation) if rotation is not None else 0.0
+        yaw = yaw_of(rotation) if rotation is not None else 0.0
         if abs(yaw) > 1e-6:
             # the game lies a knocked object down with RotY(-facing) first (row vectors, 1/256 turns): the yaw its
             # vertices are stored turned by. Turned here by RotY(-yaw), they are turned by facing - yaw
@@ -458,8 +443,8 @@ class Nfs3ColSpatialEditable(SpatialEditable):
             a = positions.get(m, records[m]['position'])
             b = positions.get((m + 1) % n, records[(m + 1) % n]['position'])
             forward = _normalized({c: b[c] - a[c] for c in 'xyz'})
-            right = _normalized(_cross(records[m]['normal'], forward))
-            normal = _normalized(_cross(forward, right))
+            right = _normalized(xyz_cross(records[m]['normal'], forward))
+            normal = _normalized(xyz_cross(forward, right))
             for name, vector in (('forward', forward), ('right', right), ('normal', normal)):
                 changes[f'{path}/{m}/{name}'] = stored_value(vector_block, vector)
         return changes
@@ -490,12 +475,10 @@ def nfs3_lane_place(n: int, s: int) -> Tuple[str, int]:
     return ('lanes', s - 1) if s > 0 else ('speeds', n // 2)
 
 
-class Nfs3SpeedsSpatialEditable(SpatialEditable):
+class Nfs3SpeedsSpatialEditable(TrackLinkedSpatialEditable):
     """The AI line of SPEEDSF.BIN (`Nfs3SpeedsFile`), the kind `ai_line` of its track (`FrdSpatialEditable` hands the
     track's resource id over as `track_id`): a point per slice, in the middle of the slice's lane (against the border
     for an edge lane: `nfs3_lane_offset`) across the COL slice; a move stores the lane nearest to the point"""
-
-    track_id: Optional[str] = None
 
     def _slices(self) -> List[Dict]:
         from library import require_resource

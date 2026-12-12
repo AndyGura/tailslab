@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional,
 from library.utils.id import join_id
 
 if TYPE_CHECKING:
+    from library.linked_files import LinkedFile
     from library.texture_refs import ModelRef, TextureRef
 
 # A spatial edit kind, as declared in a block's schema `spatial_edit` list:
@@ -156,6 +157,38 @@ class SpatialEditable:
 
 # route points are shown this far (m) over the ground under them
 ROUTE_HANDLE_LIFT = 0.5
+
+
+class TrackLinkedSpatialEditable(SpatialEditable):
+    """A file next to a track whose handles lie on the track (a racing line across its slices, an audio scene's
+    sources in its chunks): the track's kind edits it (`spatial_edit_resource`), handing the track's resource id over
+    as `track_id` (`track_linked_resource`)"""
+
+    track_id: Optional[str] = None
+
+    def _track(self):
+        """The data of the track"""
+        from library import require_resource
+
+        if not self.track_id:
+            raise ValueError('Edited through its track')
+        (_, _, track), _ = require_resource(self.track_id)
+        return track
+
+
+def track_linked_resource(resource_id: str, linked: Optional['LinkedFile']) -> str:
+    """The resource a track's kind edits in a file next to it (`SpatialEditable.spatial_edit_resource`): the linked
+    file's, its block (`TrackLinkedSpatialEditable`) told the track's id; the track's own without the file"""
+    from library import require_resource
+    from library.utils.id import path_to_name
+
+    path = linked.path(resource_id) if linked else None
+    if not path:
+        return resource_id
+    linked_id = path_to_name(path)
+    (_, block, _), _ = require_resource(linked_id)
+    block.track_id = resource_id
+    return linked_id
 
 
 def route_spatial_edit_kind(description: str) -> dict:
@@ -834,6 +867,27 @@ def unit_vector(vector: Vector) -> Optional[Vector]:
     """`vector` scaled to length 1, None for a zero one"""
     length = math.sqrt(sum(float(c) ** 2 for c in vector))
     return [float(c) / length for c in vector] if length > 1e-9 else None
+
+
+def cross_vector(a: Vector, b: Vector) -> Vector:
+    """The cross product a x b of [x, y, z] vectors"""
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def xyz_cross(a: Dict, b: Dict) -> Dict:
+    """The cross product a x b of {'x', 'y', 'z'} vectors (the games' points)"""
+    return {
+        'x': a['y'] * b['z'] - a['z'] * b['y'],
+        'y': a['z'] * b['x'] - a['x'] * b['z'],
+        'z': a['x'] * b['y'] - a['y'] * b['x'],
+    }
+
+
+def yaw_of(rotation: List[float]) -> float:
+    """The heading of an export space quaternion [x, y, z, w]: of the turned x axis around the vertical (export z)
+    axis"""
+    qx, qy, qz, qw = rotation
+    return math.atan2(2 * (qx * qy + qw * qz), 1 - 2 * (qy * qy + qz * qz))
 
 
 def data_at_path(data, path: str):

@@ -9,7 +9,17 @@ Export space = the files the track serializer writes for the viewer: the game's 
 import math
 from typing import Dict, List, Optional
 
-from library.spatial_edit import SpatialEditable, stored_value, track_blocks_near, value_before_batch, vertices_at
+from library.spatial_edit import (
+    SpatialEditable,
+    TrackLinkedSpatialEditable,
+    stored_value,
+    track_blocks_near,
+    track_linked_resource,
+    value_before_batch,
+    vertices_at,
+    xyz_cross,
+    yaw_of,
+)
 
 NFS4_TRACK_SCALE = 1.3
 
@@ -119,14 +129,6 @@ def _length(a: Dict) -> float:
     return math.sqrt(_dot(a, a))
 
 
-def _cross(a: Dict, b: Dict) -> Dict:
-    return {
-        'x': a['y'] * b['z'] - a['z'] * b['y'],
-        'y': a['z'] * b['x'] - a['x'] * b['z'],
-        'z': a['x'] * b['y'] - a['y'] * b['x'],
-    }
-
-
 def _with_length(a: Dict, length: float) -> Dict:
     current = _length(a)
     return _scale(a, length / current) if current > 1e-9 else a
@@ -199,7 +201,7 @@ def _road_vectors(corners: List[Dict], record: Dict) -> Dict:
     """The normal and forward vectors of a road polygon as the tracks have them: the normal of the corners 0, 1, 3
     (-(c1 - c0) x (c3 - c0), the way the stored one points), the forward the edge c3 -> c0 in the polygon's plane"""
     c0, c1, _, c3 = corners
-    normal = _scale(_cross(_sub(c1, c0), _sub(c3, c0)), -1)
+    normal = _scale(xyz_cross(_sub(c1, c0), _sub(c3, c0)), -1)
     if _length(normal) < 1e-9:
         return {}
     normal = _with_length(normal, 1)
@@ -287,11 +289,6 @@ def rotate_export_yaw(v: Dict, angle: float) -> Dict:
     return {'x': x * cos - y * sin, 'y': z, 'z': x * sin + y * cos}
 
 
-def yaw_of(rotation: List[float]) -> float:
-    qx, qy, qz, qw = rotation
-    return math.atan2(2 * (qx * qy + qw * qz), 1 - 2 * (qy * qy + qz * qz))
-
-
 def matrix_export_rotation(m: List[float]) -> List[float]:
     """The export space quaternion [x, y, z, w] of a physics object's transform (rotating row vectors: v' = v M)"""
     from serializers.maps import _matrix_to_quaternion, _quaternion_to_export_axes
@@ -309,17 +306,9 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
         if kind not in _AI_LINE_FILES:
             return resource_id
         import serializers.maps
-        from library import require_resource
-        from library.utils.id import path_to_name
 
-        path = getattr(serializers.maps, _AI_LINE_FILES[kind]).path(resource_id)
-        if not path:
-            return resource_id
-        speeds_id = path_to_name(path)
-        (_, speeds_block, _), _ = require_resource(speeds_id)
         # the slices the AI line lies across
-        speeds_block.track_id = resource_id
-        return speeds_id
+        return track_linked_resource(resource_id, getattr(serializers.maps, _AI_LINE_FILES[kind]))
 
     def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
         # the textures are in the track's QFS (`NFS4_TRACK_TEXTURES`)
@@ -480,7 +469,7 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
             unit = _with_length(direction, 1)
             normal = _sub(record['normal'], _scale(unit, _dot(record['normal'], unit)))
             normal = _with_length(normal, _length(record['normal']))
-            right = _with_length(_cross(normal, forward), _length(record['right']))
+            right = _with_length(xyz_cross(normal, forward), _length(record['right']))
             changes[f'vroad/{m}/forward'] = stored_value(vector_block, forward)
             changes[f'vroad/{m}/normal'] = stored_value(vector_block, normal)
             changes[f'vroad/{m}/right'] = stored_value(vector_block, right)
@@ -615,20 +604,10 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
         return changes
 
 
-class Nfs4SpeedFileSpatialEditable(SpatialEditable):
+class Nfs4SpeedFileSpatialEditable(TrackLinkedSpatialEditable):
     """The AI line of `spdFA.bin` (`Nfs4SpeedFile`), the kind `ai_line` of its track (`Nfs4TrackSpatialEditable`
     hands the track's resource id over as `track_id`): a point per slice, the slice centre + its right vector x
     `line_offsets` of the slice; a move keeps the part of it across the road"""
-
-    track_id: Optional[str] = None
-
-    def _track(self):
-        from library import require_resource
-
-        if not self.track_id:
-            raise ValueError('The AI line is edited through its track')
-        (_, _, track), _ = require_resource(self.track_id)
-        return track
 
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[Dict]:
         track = self._track()

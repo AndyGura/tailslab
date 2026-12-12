@@ -16,7 +16,15 @@ from math import sqrt
 from typing import Dict, List, Optional, Tuple
 
 from library.read_blocks import FixedPointBlock
-from library.spatial_edit import SpatialEditable, stored_value, track_blocks_near, value_before_batch, vertices_at
+from library.spatial_edit import (
+    SpatialEditable,
+    cross_vector,
+    stored_value,
+    track_blocks_near,
+    unit_vector,
+    value_before_batch,
+    vertices_at,
+)
 from resources.eac.fields.misc import Point3D, Quaternion
 
 # the stored forms of the values a move changes (as the record fields declare them)
@@ -338,27 +346,18 @@ def prop_changes(prefix: str, holder: Dict, e: int, r: int, target: Dict, rotati
     return changes
 
 
-def _unit(v: List[float]) -> Optional[List[float]]:
-    length = sqrt(sum(c * c for c in v))
-    return [c / length for c in v] if length > 1e-9 else None
-
-
-def _cross(a: List[float], b: List[float]) -> List[float]:
-    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-
-
 def slice_frame(forward: List[float], old_right: List[float]) -> Optional[Tuple[List[float], List[float]]]:
     """The right and normal vectors of a slice heading `forward` (a unit vector), keeping the bank of `old_right`: the
     old right vector made perpendicular to the new forward one; normal = forward x right, as the game's slices
     have them"""
     dot = sum(old_right[k] * forward[k] for k in range(3))
-    right = _unit([old_right[k] - dot * forward[k] for k in range(3)])
+    right = unit_vector([old_right[k] - dot * forward[k] for k in range(3)])
     if right is None:
         # the old right vector along the new forward one: a horizontal one
-        right = _unit([forward[2], 0.0, -forward[0]])
+        right = unit_vector([forward[2], 0.0, -forward[0]])
     if right is None:
         return None
-    return right, _cross(forward, right)
+    return right, cross_vector(forward, right)
 
 
 def _stored_vector(v: List[float]) -> Dict:
@@ -606,7 +605,7 @@ class Nfs2ColSpatialEditable(SpatialEditable):
             for m in ((n - 1) % count, n):
                 a = positions.get(m, slices[m]['position'])
                 b = positions.get((m + 1) % count, slices[(m + 1) % count]['position'])
-                forward = _unit([b[c] - a[c] for c in 'xyz'])
+                forward = unit_vector([b[c] - a[c] for c in 'xyz'])
                 if forward is None:
                     continue
                 frame = slice_frame(forward, [slices[m]['right'][c] for c in 'xyz'])

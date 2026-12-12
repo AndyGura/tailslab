@@ -206,10 +206,11 @@ def compartment_floor_quads(mesh_sim: bytes):
     file has the world's: z negated)"""
     import numpy as np
 
+    from resources.eac.maps.nfs6_floor import mesh_sim_corners
+
     count = int.from_bytes(mesh_sim[:4], 'little')
     count = min(count, max(0, (len(mesh_sim) - 8) // 64))
-    records = np.frombuffer(mesh_sim, dtype='<f4', count=count * 16, offset=8).reshape(count, 16)
-    corners = records[:, :12].reshape(count, 4, 3).astype(np.float64)
+    corners = mesh_sim_corners(mesh_sim, count).astype(np.float64)
     corners[:, :, 2] *= -1
     return corners
 
@@ -323,11 +324,11 @@ def _floor_file_key(path: str) -> list:
 
     if ChangesService.is_unsaved(path_to_name(path)):
         from library import require_file
+        from resources.eac.maps.nfs6_floor import viv_mesh_sim
 
         _, _, data = require_file(path)
-        child = next((c for c in data.get('children', []) if (c.get('alias') or '').lower() == 'mesh.sim'), None)
-        raw = child['item']['data'] if child else None
-        return [path, 'memory', hashlib.sha1(bytes(raw)).hexdigest() if isinstance(raw, (bytes, bytearray)) else None]
+        _, raw = viv_mesh_sim(data)
+        return [path, 'memory', hashlib.sha1(raw).hexdigest() if raw is not None else None]
     stat = os.stat(path)
     return [path, stat.st_mtime_ns, stat.st_size]
 
@@ -337,6 +338,7 @@ def location_floors(folder: str) -> Nfs6Floors:
     memory"""
     from library import require_file
     from library.lazy import load_all
+    from resources.eac.maps.nfs6_floor import viv_mesh_sim
 
     vivs = {n: viv for n, (_, viv) in location_compartments(folder).items() if viv}
     key = [[n, *_floor_file_key(p)] for n, p in vivs.items()]
@@ -349,12 +351,9 @@ def location_floors(folder: str) -> Nfs6Floors:
             try:
                 _, _, data = require_file(path)
                 load_all(data)
-                child = next(
-                    (c for c in data.get('children', []) if (c.get('alias') or '').lower() == 'mesh.sim'), None
-                )
-                raw = child['item']['data'] if child else None
-                if isinstance(raw, (bytes, bytearray)):
-                    quads[number] = compartment_floor_quads(bytes(raw))
+                _, raw = viv_mesh_sim(data)
+                if raw is not None:
+                    quads[number] = compartment_floor_quads(raw)
             except Exception:
                 import traceback
 
