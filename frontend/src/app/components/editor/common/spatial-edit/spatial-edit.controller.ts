@@ -112,13 +112,57 @@ function handleRotation(handle: SpatialHandle): Quaternion {
   return new Quaternion().fromArray(handle.rotation || [0, 0, 0, 1]);
 }
 
-// The edges of polygons (corner lists) as line segments
-function outlineGeometry(polygons: Vector3[][]): BufferGeometry {
-  const positions: number[] = [];
+// The edges of a polygon (its corners) as line segments, written in `positions` from `start`
+function writeOutline(positions: Float32Array, start: number, corners: Vector3[]) {
+  corners.forEach((corner, k) => {
+    corner.toArray(positions, start + k * 6);
+    corners[(k + 1) % corners.length].toArray(positions, start + k * 6 + 3);
+  });
+}
+
+// The edges of polygons (corner lists, null: not drawn) as line segments; `starts` gets where each polygon's edges
+// start in the positions, -1 for one not drawn
+function outlineGeometry(polygons: (Vector3[] | null)[], starts?: Int32Array): BufferGeometry {
+  let length = 0;
   for (const corners of polygons) {
-    corners.forEach((corner, k) => positions.push(...corner.toArray(), ...corners[(k + 1) % corners.length].toArray()));
+    length += corners ? corners.length * 6 : 0;
+  }
+  const positions = new Float32Array(length);
+  let at = 0;
+  polygons.forEach((corners, i) => {
+    if (starts) {
+      starts[i] = corners ? at : -1;
+    }
+    if (corners) {
+      writeOutline(positions, at, corners);
+      at += corners.length * 6;
+    }
+  });
+  return new BufferGeometry().setAttribute('position', new BufferAttribute(positions, 3));
+}
+
+// Lines from the handles at `positionOf` along their normals, `length` long; `starts` gets where each handle's lines
+// start in the positions
+function normalLinesGeometry(
+  handles: SpatialHandle[],
+  positionOf: (handle: SpatialHandle) => Vector3,
+  length: number,
+  starts?: Map<string, number>,
+): BufferGeometry {
+  const positions: number[] = [];
+  for (const handle of handles) {
+    starts?.set(handle.id, positions.length);
+    const start = positionOf(handle);
+    for (const normal of handleNormals(handle)) {
+      const end = new Vector3().fromArray(normal).multiplyScalar(length).add(start);
+      positions.push(...start.toArray(), ...end.toArray());
+    }
   }
   return new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+}
+
+function sameFlags(a: boolean[] | null, b: boolean[]): boolean {
+  return !!a && a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
 // Polygons (corner lists, counter-clockwise from their front) as triangle fans
@@ -192,6 +236,16 @@ export class SpatialEditController {
   private pickTriangles: number[] = [];
   // vertex positions of a move being previewed, by handle id: the polygon overlays follow them
   private previewPositions: Map<string, Vector3> | null = null;
+  // whether the host shows each handle and each polygon (`isShown`), worked out again once they or what the host shows
+  // change, null: not yet
+  private handlesShown: boolean[] | null = null;
+  private polygonsShown: boolean[] | null = null;
+  // a drag's step writes the edges of the polygons of the moved vertices only, and their normal lines: where each
+  // polygon's edges start in the outlines (-1: not drawn), the polygons of each vertex handle (null: not yet), where
+  // each shown handle's normal lines start
+  private outlineStarts = new Int32Array(0);
+  private vertexPolygons: Map<string, number[]> | null = null;
+  private readonly normalStarts = new Map<string, number>();
   // picks ignore the occluders and markers show through them: `selectThrough`, or a `see_through` kind
   private through = false;
   private throughSelected = false;
@@ -223,7 +277,6 @@ export class SpatialEditController {
   private boxSelecting = false;
   private hoverFrame: number | null = null;
   private dragging = false;
-  // the pivot and the selection when a move started
   // the move being made: the pivot and handles it started from, the kind they are of
   private moveStart: {
     position: Vector3;
@@ -351,6 +404,7 @@ export class SpatialEditController {
       this.gizmo.detach();
     }
     this.kind = kind;
+    this.handlesShown = this.polygonsShown = null;
     this.updateThrough();
     this.updateMarkerStyle();
     this.select([]);
@@ -369,6 +423,7 @@ export class SpatialEditController {
   // Selected handles stay selected, with the handle of the same id
   setHandles(handles: SpatialHandle[]) {
     this.handles = handles;
+    this.handlesShown = null;
     this.handleIndex.clear();
     handles.forEach((h, i) => this.handleIndex.set(h.id, i));
     this.refreshPickObjects();
@@ -392,6 +447,8 @@ export class SpatialEditController {
   // none. Selected polygons stay selected, with the polygon of the same id
   setPolygons(polygons: SpatialHandle[]) {
     this.polygons = polygons;
+    this.polygonsShown = null;
+    this.vertexPolygons = null;
     this.polygonIndex.clear();
     polygons.forEach((p, i) => this.polygonIndex.set(p.id, i));
     this.setHover(null);
@@ -451,6 +508,12 @@ export class SpatialEditController {
   // The host's `isShown` changed (meshes hidden or shown): markers and outlines of the shown ones only, the hidden ones
   // leave the selection
   refreshVisibility() {
+    const [handlesBefore, polygonsBefore] = [this.handlesShown, this.polygonsShown];
+    this.handlesShown = this.polygonsShown = null;
+    if (sameFlags(handlesBefore, this.handleFlags()) && sameFlags(polygonsBefore, this.polygonFlags())) {
+      // nothing else shown or hidden (an animation's frame of the same meshes)
+      return;
+    }
     const selection = this.itemSelection;
     const shown = selection.filter(item => this.isShown(item));
     if (shown.length !== selection.length) {
@@ -465,8 +528,40 @@ export class SpatialEditController {
   private updateMarkers() {
     this.setMarkers(
       this.markers,
-      this.handles.filter(h => this.isShown(h, false)).map(h => h.position),
+      this.shownHandles().map(h => h.position),
     );
+  }
+
+  private handleFlags(): boolean[] {
+    return (this.handlesShown ??= this.handles.map(h => this.isShown(h, false)));
+  }
+
+  private polygonFlags(): boolean[] {
+    return (this.polygonsShown ??= this.polygons.map(p => this.isShown(p, true)));
+  }
+
+  private shownHandles(): SpatialHandle[] {
+    const flags = this.handleFlags();
+    return this.handles.filter((_, i) => flags[i]);
+  }
+
+  // the polygons with a corner at each vertex handle
+  private polygonsOfVertices(): Map<string, number[]> {
+    if (!this.vertexPolygons) {
+      const map = new Map<string, number[]>();
+      this.polygons.forEach((polygon, i) => {
+        for (const id of polygon.vertices ?? []) {
+          const list = map.get(id);
+          if (list) {
+            list.push(i);
+          } else {
+            map.set(id, [i]);
+          }
+        }
+      });
+      this.vertexPolygons = map;
+    }
+    return this.vertexPolygons;
   }
 
   setGizmoMode(mode: GizmoMode) {
@@ -682,19 +777,66 @@ export class SpatialEditController {
   // The normal lines: from the vertices where they are now (a previewed move) along their normals
   private updateNormals(selection: SpatialHandle[] = this.selection$.value) {
     const shown = this.normalsShown && !!this.kind?.normals;
-    const lines = (handles: SpatialHandle[]) => {
-      const positions: number[] = [];
-      for (const handle of handles) {
-        for (const normal of handleNormals(handle)) {
-          const start = this.previewPositions?.get(handle.id) ?? handlePosition(handle);
-          const end = new Vector3().fromArray(normal).multiplyScalar(this.normalLength).add(start);
-          positions.push(...start.toArray(), ...end.toArray());
-        }
+    const at = (handle: SpatialHandle) => this.previewPositions?.get(handle.id) ?? handlePosition(handle);
+    this.normalStarts.clear();
+    this.setGeometry(
+      this.normalLines,
+      normalLinesGeometry(shown ? this.shownHandles() : [], at, this.normalLength, this.normalStarts),
+    );
+    this.setGeometry(this.selectedNormalLines, normalLinesGeometry(shown ? selection : [], at, this.normalLength));
+  }
+
+  // A drag's step: the edges of the polygons of the moved vertices and the moved vertices' normal lines written where
+  // they are, the selected polygons and normals drawn again
+  private updateDraggedOverlays() {
+    const moved = this.previewPositions;
+    if (!moved) {
+      return;
+    }
+    const outlines = this.outlines.geometry.getAttribute('position') as BufferAttribute;
+    const vertexPolygons = this.polygonsOfVertices();
+    const polygons = new Set<number>();
+    for (const id of moved.keys()) {
+      vertexPolygons.get(id)?.forEach(i => polygons.add(i));
+    }
+    for (const i of polygons) {
+      const start = this.outlineStarts[i] ?? -1;
+      if (start >= 0) {
+        writeOutline(outlines.array as Float32Array, start, this.polygonCorners(this.polygons[i]));
       }
-      return new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
-    };
-    this.setGeometry(this.normalLines, lines(shown ? this.handles.filter(h => this.isShown(h, false)) : []));
-    this.setGeometry(this.selectedNormalLines, lines(shown ? selection : []));
+    }
+    outlines.needsUpdate = polygons.size > 0;
+    const selected = this.polygonMode ? this.polygonSelection$.value.map(p => this.polygonCorners(p)) : [];
+    this.setGeometry(this.selectedOutlines, outlineGeometry(selected));
+    this.setGeometry(this.selectedFill, fillGeometry(selected));
+    if (!this.normalsShown || !this.kind?.normals) {
+      return;
+    }
+    const normals = this.normalLines.geometry.getAttribute('position') as BufferAttribute;
+    for (const [id, position] of moved) {
+      const start = this.normalStarts.get(id);
+      const handle = this.handleById(id);
+      if (start === undefined || !handle) {
+        continue;
+      }
+      handleNormals(handle).forEach((normal, k) => {
+        position.toArray(normals.array as Float32Array, start + k * 6);
+        new Vector3()
+          .fromArray(normal)
+          .multiplyScalar(this.normalLength)
+          .add(position)
+          .toArray(normals.array as Float32Array, start + k * 6 + 3);
+      });
+      normals.needsUpdate = true;
+    }
+    this.setGeometry(
+      this.selectedNormalLines,
+      normalLinesGeometry(
+        this.selection$.value,
+        handle => moved.get(handle.id) ?? handlePosition(handle),
+        this.normalLength,
+      ),
+    );
   }
 
   // The hovered handle or polygon, null for none
@@ -716,8 +858,10 @@ export class SpatialEditController {
     this.outlines.visible = editing;
     this.selectedOutlines.visible = this.selectedFill.visible = polygonMode;
     // the corners of the shown polygons, null for a hidden one
-    const corners = editing ? this.polygons.map(p => (this.isShown(p, true) ? this.polygonCorners(p) : null)) : [];
-    this.setGeometry(this.outlines, outlineGeometry(corners.filter((c): c is Vector3[] => !!c)));
+    const shown = editing ? this.polygonFlags() : [];
+    const corners = editing ? this.polygons.map((p, i) => (shown[i] ? this.polygonCorners(p) : null)) : [];
+    this.outlineStarts = new Int32Array(corners.length);
+    this.setGeometry(this.outlines, outlineGeometry(corners, this.outlineStarts));
     const selected = polygonMode ? this.polygonSelection$.value.map(p => this.polygonCorners(p)) : [];
     this.setGeometry(this.selectedOutlines, outlineGeometry(selected));
     this.setGeometry(this.selectedFill, fillGeometry(selected));
@@ -1034,7 +1178,7 @@ export class SpatialEditController {
       moves.map(m => m.position.toArray() as [number, number, number]),
     );
     this.previewPositions = new Map(moves.map(m => [m.handle.id, m.position]));
-    this.updateOverlays();
+    this.updateDraggedOverlays();
     this.host.preview?.(moves);
   }
 

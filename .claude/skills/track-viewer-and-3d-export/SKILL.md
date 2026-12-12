@@ -156,7 +156,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   (undo included: a kind's handles may be another resource's of the file, an NFS6 car's dummies its skeleton.o's). A drag previews by
   moving the mesh vertices at the moved handles' positions (`MeshVertexLookup`; of the handle's part, see below), the
   commit is one change, the
-  serializer's export reloads. Polygon outlines are drawn while editing (a depth bias keeps them over their faces).
+  serializer's export reloads. Polygon outlines are drawn while editing (a depth bias keeps them over their faces; a drag's step writes the
+  edges and normal lines of the moved vertices in place, what the host shows is asked again when it changes,
+  `refreshVisibility`, the overlays drawn again only when it differs).
   Handles of meshes the outliner hides have no marker or outline, are not picked (select all included) and leave the
   selection (`SpatialEditHost.isShown`, `refreshVisibility`): a vertex is in the meshes with a vertex at its position,
   a polygon in the meshes holding all of its corners (matched when the model loads, cached by vertex id until the

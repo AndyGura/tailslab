@@ -268,6 +268,13 @@ describe('SpatialEditController', () => {
     ];
     const back = [vertex('4', [3, -1, -10]), vertex('5', [3, 1, -10]), vertex('6', [5, 0, -10])];
 
+    // the edges of polygons as line positions, at their corners
+    function outlineOf(polygons: SpatialHandle[]): number[] {
+      return polygons.flatMap(p =>
+        p.corners!.flatMap((corner, k) => [...corner, ...p.corners![(k + 1) % p.corners!.length]]),
+      );
+    }
+
     function setup(twoSidedBack = false) {
       (controller as any).camera.updateMatrixWorld();
       controller.setKind(POLYGON_KIND);
@@ -317,6 +324,40 @@ describe('SpatialEditController', () => {
       setup(true);
       clickAt(new Vector3(3.5, 0, -10));
       expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['1']);
+    });
+
+    it("should draw a drag's edges and normals where the moved vertices are, as drawing them all again does", () => {
+      const normal = (v: SpatialHandle): SpatialHandle => ({ ...v, normal: [0, 0, 1] }) as SpatialHandle;
+      controller.setKind({ ...MESH_VERTEX_KIND, normals: true } as SpatialEditKind);
+      controller.setHandles([...quad, ...back].map(normal));
+      controller.setPolygons([
+        polygon('0', quad),
+        polygon('1', back),
+        polygon('2', [quad[1], back[0], back[1], quad[2]]),
+      ]);
+      controller.showNormals = true;
+      controller.selectById('1');
+      const ctl = controller as any;
+      const positions = (lines: string) => Array.from(ctl[lines].geometry.getAttribute('position').array as number[]);
+      ctl.dragging = true;
+      ctl.startMove();
+      ctl.pivot.position.add(new Vector3(0.5, 0.25, 1));
+      ctl.onDragMove();
+      const dragged = ['outlines', 'normalLines', 'selectedNormalLines'].map(positions);
+      // vertex 1's edges in the quads 0 and 2 moved
+      const before = outlineOf([
+        polygon('0', quad),
+        polygon('1', back),
+        polygon('2', [quad[1], back[0], back[1], quad[2]]),
+      ]);
+      expect(dragged[0].length).toBe(before.length);
+      expect(dragged[0]).not.toEqual(before);
+      ctl.updateOverlays();
+      expect(['outlines', 'normalLines', 'selectedNormalLines'].map(positions)).toEqual(dragged);
+      // nothing else shown or hidden: the outlines are not drawn again
+      const outlines = ctl.outlines.geometry;
+      controller.refreshVisibility();
+      expect(ctl.outlines.geometry).toBe(outlines);
     });
 
     it('should leave out the handles and polygons the host hides', () => {
