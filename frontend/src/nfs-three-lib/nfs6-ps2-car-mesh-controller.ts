@@ -1,6 +1,5 @@
 import {
   AdditiveBlending,
-  BufferAttribute,
   BufferGeometry,
   DoubleSide,
   Material,
@@ -9,7 +8,6 @@ import {
   MeshBasicMaterial,
   NormalBlending,
   Object3D,
-  PerspectiveCamera,
   RepeatWrapping,
   Scene,
   SRGBColorSpace,
@@ -21,6 +19,7 @@ import {
 } from 'three';
 import { SCENE_SKY_MEAN_GLSL, SceneSun, sceneSkyCube } from './scene-sky';
 import { CarMeshController } from './car-mesh-controller';
+import { faceCamera, flareQuadGeometry, halfWidthTan, viewDepth } from './flare-quad';
 import { TextureAnimation, TextureAnimationFrames } from './texture-animation';
 
 /** A paint of the car: "skins.json" of the TailsLab export */
@@ -991,13 +990,7 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
     if (!this.info.flares?.length) {
       return;
     }
-    const geometry = new BufferGeometry();
-    geometry.setAttribute(
-      'position',
-      new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3),
-    );
-    geometry.setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
-    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    const geometry = flareQuadGeometry();
     this.flareGeometry = geometry;
     const settings = this.info.textures?.['HEADLIGHTFLAREINNER'];
     const texture = this.info.flare_texture ? this.texture(this.info.flare_texture) : null;
@@ -1005,10 +998,7 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
     const toCamera = new Vector3();
     const direction = new Vector3();
     const clip = new Vector4();
-    const right = new Vector3();
-    const up = new Vector3();
     const p = new Vector3();
-    const viewPoint = new Vector3();
     for (const flare of this.info.flares) {
       NFS6_PS2_FLARE_TYPES[flare.type]?.forEach((params, layer) => {
         const material = new MeshBasicMaterial({
@@ -1050,20 +1040,16 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
           toCamera.subVectors(camera, p).normalize();
           direction.set(...flare.direction).transformDirection(root.matrixWorld);
           const cosine = twoSided ? Math.abs(toCamera.dot(direction)) : toCamera.dot(direction);
-          const depth = -viewPoint.copy(p).applyMatrix4(view.matrixWorldInverse).z;
-          const tanHalf = view instanceof PerspectiveCamera ? Math.tan((view.fov * Math.PI) / 360) * view.aspect : 1;
           const { half, color } = nfs6Ps2FlareLayer(
             params,
             strength,
             cosine,
-            depth,
-            NFS6_PS2_SCREEN_WIDTH / 2 / tanHalf,
+            viewDepth(view, p),
+            NFS6_PS2_SCREEN_WIDTH / 2 / halfWidthTan(view),
           );
           material.opacity = inView && strength > 0 && half > 0 ? color[3] / 128 : 0;
           material.color.setRGB(color[0] / 128, color[1] / 128, color[2] / 128);
-          right.setFromMatrixColumn(view.matrixWorld, 0).normalize().multiplyScalar(half);
-          up.setFromMatrixColumn(view.matrixWorld, 1).normalize().multiplyScalar(half);
-          mesh.matrixWorld.makeBasis(right, up, toCamera).setPosition(p.addScaledVector(toCamera, params.offset));
+          faceCamera(mesh.matrixWorld, view, half, toCamera, p.addScaledVector(toCamera, params.offset));
         };
         root.add(mesh);
         this.flares.push({ flare, layer, mesh, position });

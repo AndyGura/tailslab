@@ -5,7 +5,6 @@ import {
   Box3,
   DataTexture,
   DoubleSide,
-  LinearFilter,
   Material,
   Matrix3,
   Matrix4,
@@ -23,6 +22,7 @@ import {
 } from 'three';
 import { SceneSun, sceneSkyCube } from './scene-sky';
 import { CarMeshController } from './car-mesh-controller';
+import { roundGlowTexture } from './glow-texture';
 import {
   Nfs5CarData,
   Nfs5CarArticle,
@@ -1774,24 +1774,9 @@ export class Nfs5CarMeshController implements CarMeshController {
     }
   }
 
-  /** A round falloff (computed, no canvas) */
+  /** A round falloff (computed, no canvas), filtered linearly */
   private getGlareTexture(): DataTexture {
-    if (!this.glareTexture) {
-      const size = 32;
-      const data = new Uint8Array(size * size * 4);
-      for (let y = 0; y < size; y++) {
-        for (let x = 0; x < size; x++) {
-          const d = Math.hypot((x + 0.5) / size - 0.5, (y + 0.5) / size - 0.5) * 2;
-          const a = Math.max(0, 1 - d) ** 2;
-          data.set([255, 255, 255, Math.round(a * 255)], (y * size + x) * 4);
-        }
-      }
-      this.glareTexture = new DataTexture(data, size, size, RGBAFormat);
-      this.glareTexture.magFilter = LinearFilter;
-      this.glareTexture.minFilter = LinearFilter;
-      this.glareTexture.needsUpdate = true;
-    }
-    return this.glareTexture;
+    return (this.glareTexture ??= roundGlowTexture(true));
   }
 
   private ownGeometry(geometry: BufferGeometry): BufferGeometry {

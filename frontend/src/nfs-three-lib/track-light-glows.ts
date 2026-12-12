@@ -1,18 +1,9 @@
 import { Entity3d, GgDummy, Point3 } from '@gg-web-engine/core';
-import { ThreeDisplayObjectComponent, ThreeTypeDoc } from '@gg-web-engine/three';
-import { takeUntil } from 'rxjs';
-import {
-  AdditiveBlending,
-  BufferAttribute,
-  BufferGeometry,
-  DataTexture,
-  Group,
-  Mesh,
-  RGBAFormat,
-  ShaderMaterial,
-  Texture,
-} from 'three';
+import { ThreeTypeDoc } from '@gg-web-engine/three';
+import { AdditiveBlending, BufferAttribute, BufferGeometry, Group, Mesh, ShaderMaterial, Texture } from 'three';
 import { onOffSceneOption, TrackSceneOption } from './track-controller';
+import { sharedRoundGlow } from './glow-texture';
+import { LIGHT_SQUARE_FRAGMENT_SHADER, LIGHT_SQUARE_UVS, lightSquaresEntity, setSquaresLit } from './light-squares';
 
 // the scene option of an NFS3 / NFS4 track's light glows, and the dummy type of a chunk's glows (`spawnTrackLightGlows`
 // in the props controllers)
@@ -169,14 +160,6 @@ export function trackGlowCorners(
   ];
 }
 
-// The texture corners of v0..v3 in three.js' (the loaded images are flipped: v up)
-const CORNER_UVS = [
-  [0, 1],
-  [1, 1],
-  [1, 0],
-  [0, 0],
-];
-
 // `trackGlowCorners` on the GPU, in the viewer's camera space (y up: the games' y is -y)
 const VERTEX_SHADER = `
 attribute float corner;
@@ -216,45 +199,14 @@ void main() {
 }
 `;
 
-const FRAGMENT_SHADER = `
-uniform sampler2D map;
-varying vec2 vUv;
-varying vec4 vColor;
-void main() {
-  vec4 texel = texture2D(map, vUv);
-  gl_FragColor = texel * vColor;
-}
-`;
-
 // the glow entities made, for their names
 let spawnedGlows = 0;
-
-// A round glow standing in for the game's texture until it is loaded (or without it), one for every glow
-let fallbackGlow: Texture | null = null;
-
-function fallbackGlowTexture(): Texture {
-  if (fallbackGlow) {
-    return fallbackGlow;
-  }
-  const size = 32;
-  const pixels = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const d = Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) / (size / 2);
-      const i = (y * size + x) * 4;
-      pixels[i] = pixels[i + 1] = pixels[i + 2] = 255;
-      pixels[i + 3] = Math.round(255 * Math.max(0, 1 - d) ** 2);
-    }
-  }
-  fallbackGlow = new DataTexture(pixels, size, size, RGBAFormat);
-  fallbackGlow.needsUpdate = true;
-  return fallbackGlow;
-}
 
 function glowMaterial(sprite: TrackGlowSprite, texture: Promise<Texture | null>, unitScale: number): ShaderMaterial {
   const material = new ShaderMaterial({
     uniforms: {
-      map: { value: fallbackGlowTexture() },
+      // a round glow until the game's image is loaded (or without it)
+      map: { value: sharedRoundGlow() },
       unitScale: { value: unitScale },
       screenSize: { value: sprite.screenSize },
       worldSize: { value: sprite.worldSize },
@@ -262,7 +214,7 @@ function glowMaterial(sprite: TrackGlowSprite, texture: Promise<Texture | null>,
       turn: { value: [sprite.turnX, sprite.turnY, sprite.turnBias] },
     },
     vertexShader: VERTEX_SHADER,
-    fragmentShader: FRAGMENT_SHADER,
+    fragmentShader: LIGHT_SQUARE_FRAGMENT_SHADER,
     blending: AdditiveBlending,
     transparent: true,
     depthWrite: false,
@@ -307,7 +259,7 @@ export function spawnTrackLightGlows(
       const v = i * 4 + k;
       positions.set([glow.position.x, glow.position.y, glow.position.z], v * 3);
       corners[v] = k;
-      uvs.set(CORNER_UVS[k], v * 2);
+      uvs.set(LIGHT_SQUARE_UVS[k], v * 2);
       colors.set(glow.color, v * 4);
       sizes[v] = glow.size;
     }
@@ -333,11 +285,9 @@ export function spawnTrackLightGlows(
     mesh.name = `${group.name}_${sprite.image}`;
     group.add(mesh);
   }
-  const entity = new Entity3d<ThreeTypeDoc>({ object3D: new ThreeDisplayObjectComponent(group) });
-  entity.position = chunkPosition;
   let lastTick = -1;
   let lastStage = NaN;
-  const update = (elapsed: number) => {
+  return lightSquaresEntity(group, chunkPosition, elapsed => {
     const seconds = options.time ? options.time() : elapsed / 1000;
     const tick = Math.floor(seconds * options.ticksPerSecond);
     const stage = options.startStage ? options.startStage() : 0;
@@ -346,19 +296,6 @@ export function spawnTrackLightGlows(
     }
     lastTick = tick;
     lastStage = stage;
-    let changed = false;
-    glows.forEach((glow, i) => {
-      const value = isTrackLightLit(glow, tick, stage) ? 1 : 0;
-      if (lit[i * 4] !== value) {
-        lit.fill(value, i * 4, i * 4 + 4);
-        changed = true;
-      }
-    });
-    if (changed) {
-      litAttribute.needsUpdate = true;
-    }
-  };
-  update(0);
-  entity.tick$.pipe(takeUntil(entity.onRemoved$)).subscribe(([elapsed]) => update(elapsed));
-  return entity;
+    setSquaresLit(litAttribute, i => isTrackLightLit(glows[i], tick, stage));
+  });
 }

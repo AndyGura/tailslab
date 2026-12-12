@@ -6,13 +6,11 @@ import {
   DoubleSide,
   LinearFilter,
   Material,
-  Matrix3,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
   NormalBlending,
   Object3D,
-  PerspectiveCamera,
   Scene,
   SRGBColorSpace,
   Texture,
@@ -21,9 +19,17 @@ import {
   Vector4,
 } from 'three';
 import { NfsuCarEmitter, NfsuCarParticles, NfsuEmitterPlace, NfsuParticleSource } from './nfsu-car-particles';
-import { SCENE_SKY_MEAN_GLSL, SceneSun, sceneSkyCube } from './scene-sky';
+import { SCENE_SKY_MEAN_GLSL, SceneSun } from './scene-sky';
 import { CarMeshController } from './car-mesh-controller';
-import { nfsuGameRules } from './nfsu-mesh-controller';
+import {
+  NFSU_MAP_TEXEL_GLSL,
+  NFSU_SKY_GLSL,
+  nfsuGameRules,
+  nfsuMapSrgbUniform,
+  nfsuSkyUniforms,
+  updateNfsuSky,
+} from './nfsu-mesh-controller';
+import { faceCamera, flareQuadGeometry, halfWidthTan, viewDepth } from './flare-quad';
 
 /** The car effect's parameters of a light material (TailsLab's nfsu_light_material_params, Speed1.exe 0x40fae0) */
 export type NfsuLightMaterialParams = {
@@ -627,11 +633,7 @@ export class NfsuCarMeshController implements CarMeshController {
   private readonly materials: Material[] = [];
   private readonly textures: Texture[] = [];
   private readonly textureLoader = new TextureLoader();
-  private readonly sky = {
-    nfsuCube: { value: null as Texture | null },
-    nfsuCubeMatrix: { value: new Matrix3() },
-    nfsuHasSky: { value: 0 },
-  };
+  private readonly sky = nfsuSkyUniforms();
   private readonly paintUniforms = lightUniforms();
   // NFSMW's 3 directional lights in the world (`NFSMW_LIGHTS`)
   private readonly nfsmwLights = {
@@ -1262,18 +1264,12 @@ export class NfsuCarMeshController implements CarMeshController {
     const alphaReference = nfsuGameRules(this.info.game).alphaReference.toFixed(1);
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, uniforms, this.sky);
-      shader.uniforms['nfsuMapSrgb'] = {
-        get value() {
-          return material.map?.colorSpace === SRGBColorSpace ? 1 : 0;
-        },
-      };
+      shader.uniforms['nfsuMapSrgb'] = nfsuMapSrgbUniform(material);
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <fog_pars_vertex>',
           `#include <fog_pars_vertex>
-          uniform samplerCube nfsuCube;
-          uniform mat3 nfsuCubeMatrix;
-          uniform float nfsuHasSky;
+          ${NFSU_SKY_GLSL}
           uniform vec4 nfsuDiffuseMin;
           uniform vec4 nfsuDiffuseRange;
           uniform vec3 nfsuSpecularMin;
@@ -1316,10 +1312,8 @@ export class NfsuCarMeshController implements CarMeshController {
         .replace(
           '#include <fog_pars_fragment>',
           `#include <fog_pars_fragment>
-          uniform samplerCube nfsuCube;
-          uniform mat3 nfsuCubeMatrix;
-          uniform float nfsuHasSky;
-          uniform float nfsuMapSrgb;
+          ${NFSU_SKY_GLSL}
+          ${NFSU_MAP_TEXEL_GLSL}
           uniform vec3 nfsuEnvmapMin;
           uniform vec3 nfsuEnvmapRange;
           varying vec4 vNfsuDiffuse;
@@ -1331,10 +1325,7 @@ export class NfsuCarMeshController implements CarMeshController {
           `#include <opaque_fragment>
           {
             #ifdef USE_MAP
-            vec4 texel = texture2D( map, vMapUv );
-            if ( nfsuMapSrgb > 0.5 ) {
-              texel = vec4( sRGBTransferOETF( texel ).rgb, texel.a );
-            }
+            vec4 texel = nfsuMapTexel( vMapUv );
             #else
             vec4 texel = vec4( 1.0 );
             #endif
@@ -1382,11 +1373,7 @@ export class NfsuCarMeshController implements CarMeshController {
     const lights = this.nfsmwLights;
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, uniforms, this.sky, lights);
-      shader.uniforms['nfsuMapSrgb'] = {
-        get value() {
-          return material.map?.colorSpace === SRGBColorSpace ? 1 : 0;
-        },
-      };
+      shader.uniforms['nfsuMapSrgb'] = nfsuMapSrgbUniform(material);
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <fog_pars_vertex>',
@@ -1432,10 +1419,8 @@ export class NfsuCarMeshController implements CarMeshController {
         .replace(
           '#include <fog_pars_fragment>',
           `#include <fog_pars_fragment>
-          uniform samplerCube nfsuCube;
-          uniform mat3 nfsuCubeMatrix;
-          uniform float nfsuHasSky;
-          uniform float nfsuMapSrgb;
+          ${NFSU_SKY_GLSL}
+          ${NFSU_MAP_TEXEL_GLSL}
           uniform vec3 nfsuEnvmapMin;
           uniform vec3 nfsuEnvmapRange;
           uniform vec3 nfsmwLightDirections[ 3 ];
@@ -1450,10 +1435,7 @@ export class NfsuCarMeshController implements CarMeshController {
           `#include <opaque_fragment>
           {
             #ifdef USE_MAP
-            vec4 texel = texture2D( map, vMapUv );
-            if ( nfsuMapSrgb > 0.5 ) {
-              texel = vec4( sRGBTransferOETF( texel ).rgb, texel.a );
-            }
+            vec4 texel = nfsuMapTexel( vMapUv );
             #else
             vec4 texel = vec4( 1.0 );
             #endif
@@ -1526,9 +1508,7 @@ export class NfsuCarMeshController implements CarMeshController {
   }
 
   private updateScene(scene: Scene) {
-    const cube = sceneSkyCube(scene, this.sky.nfsuCubeMatrix.value);
-    this.sky.nfsuCube.value = cube;
-    this.sky.nfsuHasSky.value = cube ? 1 : 0;
+    updateNfsuSky(this.sky, scene);
     if (this.nfsmw) {
       // the car's light rig turned with the car into the world
       this.root.updateWorldMatrix(true, false);
@@ -1547,22 +1527,13 @@ export class NfsuCarMeshController implements CarMeshController {
 
   /** The flares of the head and brake light markers of the light meshes of level A */
   private setupFlares() {
-    const geometry = new BufferGeometry();
-    geometry.setAttribute(
-      'position',
-      new BufferAttribute(new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]), 3),
-    );
-    geometry.setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
-    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    const geometry = flareQuadGeometry();
     this.flareGeometry = geometry;
     const textures = new Map<string, Texture>();
     const camera = new Vector3();
     const toCamera = new Vector3();
     const direction = new Vector3();
     const position = new Vector3();
-    const right = new Vector3();
-    const up = new Vector3();
-    const viewPoint = new Vector3();
     this.info.markers.forEach((marker, index) => {
       const kind = marker.name.endsWith('_HEADLIGHT')
         ? 'headlight'
@@ -1605,13 +1576,11 @@ export class NfsuCarMeshController implements CarMeshController {
           direction
             .set(marker.matrix[8], marker.matrix[9], marker.matrix[10])
             .transformDirection(this.root.matrixWorld);
-          const depth = -viewPoint.copy(position).applyMatrix4(view.matrixWorldInverse).z;
-          const tanHalf = view instanceof PerspectiveCamera ? Math.tan((view.fov * Math.PI) / 360) * view.aspect : 1;
           const { size, color } = nfsuFlareLayer(
             layer,
             intensity,
             toCamera.dot(direction),
-            (depth * 2 * tanHalf) / NFSU_SCREEN_WIDTH,
+            (viewDepth(view, position) * 2 * halfWidthTan(view)) / NFSU_SCREEN_WIDTH,
             this._bulb?.color ?? this.info.no_bulb_color ?? null,
           );
           // NFSU2: moved to the camera (speed2.exe 0x490920)
@@ -1619,9 +1588,7 @@ export class NfsuCarMeshController implements CarMeshController {
           material.opacity = size > 0 ? color[3] : 0;
           // the game's colour as the screen shows it
           material.color.setRGB(color[0], color[1], color[2], SRGBColorSpace);
-          right.setFromMatrixColumn(view.matrixWorld, 0).normalize().multiplyScalar(size);
-          up.setFromMatrixColumn(view.matrixWorld, 1).normalize().multiplyScalar(size);
-          mesh.matrixWorld.makeBasis(right, up, toCamera).setPosition(position);
+          faceCamera(mesh.matrixWorld, view, size / 2, toCamera, position);
         };
         this.root.add(mesh);
         this.flares.push(mesh);

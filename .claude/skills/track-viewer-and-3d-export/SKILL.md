@@ -32,7 +32,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   `Nfs2CarMeshController`, `NfsuMeshController` (NFSU props and scenery objects), `FceCarMeshController` (NFS3 / NFS4 paint in the fragment shader, by the paint mask's
   alpha; NFS3 / NFS4 chrome; FCE3 lit by the game's normals, `_game_normal`; the lights `FceCarLights` in
   `fce-car-lights.ts`, FCE4 parts `Fce4CarParts`), `Nfs5CarMeshController` (NFS5 CRP cars as Porsche.exe draws them, the front end's rooms too with every light on, its specular pass
-  included, its rules in `nfs5-car-parts.ts`; skill `nfs5-formats`), `Nfs6Ps2CarMeshController` (NFS HP2 PS2 cars, their light flares), `Nfs6CarMeshController` (NFS HP2 PC
+  included, its rules in `nfs5-car-parts.ts`; skill `nfs5-formats`), `Nfs6Ps2CarMeshController` (NFS HP2 PS2 cars, their light flares: squares facing the camera, `flare-quad.ts`, as
+  `NfsuCarMeshController`'s), `Nfs6CarMeshController` (NFS HP2 PC
   cars, their light glows), `NfsuCarMeshController` (NFSU cars: parts by slot, the car effect with light materials, the
   composited skin, brake lights and flares; skill `blackbox-formats`), `scene-sky.ts` (a scene's sky cube and the sun of a gg-web-engine procedural sky, for car shaders lit by the
   scene; the `scene.userData` keys of NFS4's sky top colour and track light, `SCENE_SKY_TOP_COLOR` and
@@ -86,7 +87,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   `blackbox-formats`) with their props controllers
   (`TrackPropsController`, `TnfsTrackPropsController`; the images their props draw, the light glows' and NFS5's
   flares', loaded once for every chunk, `TrackPropsController.texture`, and disposed with the track's entity; one
-  generated round glow stands in for every glow image not loaded): nfs-web is to play its tracks with them.
+  generated round glow, `sharedRoundGlow` of `glow-texture.ts`, stands in for every glow image not loaded, an FCE car's
+  too; the light glows' and NFS5 flares' squares share `light-squares.ts`): nfs-web is to play its tracks with them.
   A game's entity drawing its chunks itself overrides `buildChunk` / `addChunk` (`BuiltChunk.extra`: what it read) and
   the hooks `updateView` (the camera and the view's height in pixels, every frame), `handleAt` (the handle drawn where
   a ray hit `terrainObjects`) and `previewMove` (a drag's handle drawn where it is moved to, until its chunk is loaded

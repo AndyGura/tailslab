@@ -196,11 +196,59 @@ const nfsmwSwayGlsl = `
     return nfsmwAxisRotation( vec3( 0.0, 0.0, 1.0 ), a ) * nfsmwAxisRotation( u, -a );
   }`;
 
+/**
+ * The uniforms of a scene's sky in the shaders of the Black Box meshes and cars (NFSU_SKY_GLSL): its cube texture
+ * (sceneSkyCube), the matrix looking a world direction up in it, 1 with a sky; set by updateNfsuSky
+ */
+export type NfsuSkyUniforms = {
+  nfsuCube: { value: Texture | null };
+  nfsuCubeMatrix: { value: Matrix3 };
+  nfsuHasSky: { value: number };
+};
+
+export const nfsuSkyUniforms = (): NfsuSkyUniforms => ({
+  nfsuCube: { value: null },
+  nfsuCubeMatrix: { value: new Matrix3() },
+  nfsuHasSky: { value: 0 },
+});
+
+/** Sets `sky` to the sky of `scene` (sceneSkyCube), returned */
+export function updateNfsuSky(sky: NfsuSkyUniforms, scene: Scene): Texture | null {
+  const cube = sceneSkyCube(scene, sky.nfsuCubeMatrix.value);
+  sky.nfsuCube.value = cube;
+  sky.nfsuHasSky.value = cube ? 1 : 0;
+  return cube;
+}
+
+/** GLSL: the declarations of NfsuSkyUniforms */
+export const NFSU_SKY_GLSL = `
+uniform samplerCube nfsuCube;
+uniform mat3 nfsuCubeMatrix;
+uniform float nfsuHasSky;`;
+
+/** The uniform `nfsuMapSrgb` of a material (NFSU_MAP_TEXEL_GLSL): 1 while its map is an sRGB texture */
+export const nfsuMapSrgbUniform = (material: Material) => ({
+  get value() {
+    return (material as MeshBasicMaterial).map?.colorSpace === SRGBColorSpace ? 1 : 0;
+  },
+});
+
+/**
+ * GLSL (fragment): `nfsuMapTexel( uv )` with a map (USE_MAP), a texel of the map in display values (the GPU decodes an
+ * sRGB texture to linear: `nfsuMapSrgb`, nfsuMapSrgbUniform)
+ */
+export const NFSU_MAP_TEXEL_GLSL = `
+uniform float nfsuMapSrgb;
+#ifdef USE_MAP
+vec4 nfsuMapTexel( vec2 uv ) {
+  vec4 texel = texture2D( map, uv );
+  return nfsuMapSrgb > 0.5 ? vec4( sRGBTransferOETF( texel ).rgb, texel.a ) : texel;
+}
+#endif`;
+
 /** Uniforms shared by the shaded materials */
 class SceneUniforms {
-  readonly cube = { value: null as Texture | null };
-  readonly cubeMatrix = { value: new Matrix3() };
-  readonly hasSky = { value: 0 };
+  readonly sky = nfsuSkyUniforms();
   // NFSMW: towards the sun, world (z up)
   readonly sunDirection = { value: new Vector3(...NFSMW_SUNNY_LIGHTING.sunDirection).normalize() };
 }
@@ -471,9 +519,7 @@ function nfsuEffectInShader(
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
     Object.assign(shader.uniforms, {
-      nfsuCube: scene.cube,
-      nfsuCubeMatrix: scene.cubeMatrix,
-      nfsuHasSky: scene.hasSky,
+      ...scene.sky,
       nfsuUvOffset: uvOffset,
       nfsmwSunDirection: scene.sunDirection,
       nfsmwNormalMap: { value: setup.normalMap },
@@ -528,18 +574,12 @@ function nfsuEffectInShader(
         return setup.clock ? setup.clock() : (performance.now() - start) / 1000;
       },
     };
-    shader.uniforms['nfsuMapSrgb'] = {
-      get value() {
-        return (material as MeshBasicMaterial).map?.colorSpace === SRGBColorSpace ? 1 : 0;
-      },
-    };
+    shader.uniforms['nfsuMapSrgb'] = nfsuMapSrgbUniform(material);
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <fog_pars_vertex>',
         `#include <fog_pars_vertex>
-        uniform samplerCube nfsuCube;
-        uniform mat3 nfsuCubeMatrix;
-        uniform float nfsuHasSky;
+        ${NFSU_SKY_GLSL}
         uniform vec3 nfsmwSunDirection;
         varying vec4 vNfsuColor;
         varying vec3 vNfsuWorld;
@@ -681,10 +721,7 @@ function nfsuEffectInShader(
       .replace(
         '#include <fog_pars_fragment>',
         `#include <fog_pars_fragment>
-        uniform samplerCube nfsuCube;
-        uniform mat3 nfsuCubeMatrix;
-        uniform float nfsuHasSky;
-        uniform float nfsuMapSrgb;
+        ${NFSU_SKY_GLSL}
         uniform vec2 nfsuUvOffset;
         uniform vec3 nfsmwSunDirection;
         uniform sampler2D nfsmwNormalMap;
@@ -710,13 +747,7 @@ function nfsuEffectInShader(
         varying float vNfsuFogDepth;
         varying vec3 vNfsmwExtinction;
         varying vec3 vNfsmwInscatter;
-        #ifdef USE_MAP
-        // a texel of the map in display values (the GPU decodes an sRGB texture to linear)
-        vec4 nfsuMapTexel( vec2 uv ) {
-          vec4 texel = texture2D( map, uv );
-          return nfsuMapSrgb > 0.5 ? vec4( sRGBTransferOETF( texel ).rgb, texel.a ) : texel;
-        }
-        #endif
+        ${NFSU_MAP_TEXEL_GLSL}
         varying vec4 vNfsuColor;
         varying vec3 vNfsuWorld;
         varying vec3 vNfsmwNormal;
@@ -968,9 +999,7 @@ export class NfsuMeshController {
   }
 
   private updateScene(scene: Scene) {
-    const sky = sceneSkyCube(scene, this.scene.cubeMatrix.value);
-    this.scene.cube.value = sky;
-    this.scene.hasSky.value = sky ? 1 : 0;
+    updateNfsuSky(this.scene.sky, scene);
   }
 
   dispose() {

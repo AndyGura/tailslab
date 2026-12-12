@@ -1,6 +1,5 @@
 import { Entity3d, GgDummy, Point3 } from '@gg-web-engine/core';
-import { ThreeDisplayObjectComponent, ThreeTypeDoc } from '@gg-web-engine/three';
-import { takeUntil } from 'rxjs';
+import { ThreeTypeDoc } from '@gg-web-engine/three';
 import {
   AdditiveBlending,
   BufferAttribute,
@@ -11,6 +10,7 @@ import {
   ShaderMaterial,
   Texture,
 } from 'three';
+import { LIGHT_SQUARE_FRAGMENT_SHADER, LIGHT_SQUARE_UVS, lightSquaresEntity, setSquaresLit } from './light-squares';
 
 /**
  * A flare of NFS5's `GameData/Render/flare.dat` as the converter exports it ("flares.json", `nfs5_track_flares_json`):
@@ -95,18 +95,12 @@ export function nfs5FlareDraw(
 }
 
 // The squares' corners before their turn, in the camera's right / up: v0 up - right, v1 up + right, v2 right - up,
-// v3 -right - up (0x44f6e0), and their texture corners (0, 0), (1, 0), (1, 1), (0, 1) in three.js' (v up)
+// v3 -right - up (0x44f6e0), their texture corners (0, 0), (1, 0), (1, 1), (0, 1) (LIGHT_SQUARE_UVS)
 const CORNERS = [
   [-1, 1],
   [1, 1],
   [1, -1],
   [-1, -1],
-];
-const CORNER_UVS = [
-  [0, 1],
-  [1, 1],
-  [1, 0],
-  [0, 0],
 ];
 
 // `nfs5FlareDraw`, `nfs5FlareDepth` on the GPU, in the viewer's camera space (z: the camera's back axis)
@@ -160,15 +154,6 @@ void main() {
   gl_Position = projectionMatrix * vec4(vertex * (pulled / z), 1.0);
   vColor = vec4(flareColor.rgb, flareColor.a * alpha);
   vUv = cornerUv;
-}
-`;
-
-const FRAGMENT_SHADER = `
-uniform sampler2D map;
-varying vec2 vUv;
-varying vec4 vColor;
-void main() {
-  gl_FragColor = texture2D(map, vUv) * vColor;
 }
 `;
 
@@ -226,7 +211,7 @@ export function spawnNfs5Flares(
         const v = q * 4 + c;
         positions.set([light.position.x, light.position.y, light.position.z], v * 3);
         corners.set(CORNERS[c], v * 2);
-        uvs.set(CORNER_UVS[c], v * 2);
+        uvs.set(LIGHT_SQUARE_UVS[c], v * 2);
         colors.set(flare.layers[k].color, v * 4);
         sizes[v] = flare.layers[k].size;
         directions.set(direction, v * 3);
@@ -249,7 +234,7 @@ export function spawnNfs5Flares(
     const material = new ShaderMaterial({
       uniforms: { map: { value: null } },
       vertexShader: VERTEX_SHADER,
-      fragmentShader: FRAGMENT_SHADER,
+      fragmentShader: LIGHT_SQUARE_FRAGMENT_SHADER,
       blending: AdditiveBlending,
       transparent: true,
       depthWrite: false,
@@ -274,31 +259,16 @@ export function spawnNfs5Flares(
     mesh.name = `${group.name}_${image}`;
     group.add(mesh);
   }
-  const entity = new Entity3d<ThreeTypeDoc>({ object3D: new ThreeDisplayObjectComponent(group) });
-  entity.position = chunkPosition;
   let lastTick = -1;
-  const update = () => {
+  return lightSquaresEntity(group, chunkPosition, () => {
     const tick = Math.floor(time() * NFS5_SIM_TICKS_PER_SECOND);
     if (tick === lastTick) {
       return;
     }
     lastTick = tick;
-    const litLights = lights.map(light => (nfs5FlareLit(flares[light.flare], tick) ? 1 : 0));
+    const litLights = lights.map(light => nfs5FlareLit(flares[light.flare], tick));
     for (const { attribute, lights: squareLights } of litAttributes) {
-      const array = attribute.array as Float32Array;
-      let changed = false;
-      squareLights.forEach((i, q) => {
-        if (array[q * 4] !== litLights[i]) {
-          array.fill(litLights[i], q * 4, q * 4 + 4);
-          changed = true;
-        }
-      });
-      if (changed) {
-        attribute.needsUpdate = true;
-      }
+      setSquaresLit(attribute, q => litLights[squareLights[q]]);
     }
-  };
-  update();
-  entity.tick$.pipe(takeUntil(entity.onRemoved$)).subscribe(() => update());
-  return entity;
+  });
 }

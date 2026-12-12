@@ -19,6 +19,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
+import { sharedRoundGlow } from './glow-texture';
 
 /**
  * The lights of an NFS3 / NFS4 car model (car.fce: FCE3, FCE4) as nfs3.exe / nfs4.exe draw them (CarDraw_Lights: nfs3
@@ -283,26 +284,8 @@ export const fceBeamScrollStep = (version: 3 | 4, scroll: number, ticks: number,
 export const fceGlowRotation = (version: 3 | 4, x: number, y: number, z: number): number =>
   version === 3 ? 135 + (90 * x) / z : 45 + (45 * (x + y)) / z;
 
-// generated textures for a car without the game's (SFX.FSH glw3, glw1)
-let fallbackGlow: DataTexture | null = null;
+// a generated beam texture for a car without the game's (SFX.FSH glw1; the glow's: sharedRoundGlow)
 let fallbackBeam: DataTexture | null = null;
-
-function glowFallback(): DataTexture {
-  if (!fallbackGlow) {
-    const size = 32;
-    const data = new Uint8Array(size * size * 4);
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const r = Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) / (size / 2);
-        data.set([255, 255, 255, byte(255 * Math.max(1 - r, 0) ** 2)], (y * size + x) * 4);
-      }
-    }
-    fallbackGlow = new DataTexture(data, size, size);
-    fallbackGlow.colorSpace = SRGBColorSpace;
-    fallbackGlow.needsUpdate = true;
-  }
-  return fallbackGlow;
-}
 
 function beamFallback(): DataTexture {
   if (!fallbackBeam) {
@@ -420,7 +403,7 @@ export class FceCarLights {
     this._glowTexture = texture;
     this.glowMap?.dispose();
     // the quad's corners turn the texture over (Fx_GlowSprite's corners in a THREE.Sprite: rotated and mirrored)
-    this.glowMap = (texture ?? glowFallback()).clone();
+    this.glowMap = (texture ?? sharedRoundGlow()).clone();
     this.glowMap.repeat.set(-1, 1);
     this.glowMap.offset.set(1, 0);
     this.glowMap.needsUpdate = true;
