@@ -645,7 +645,7 @@ class TriMapSerializer(BaseFileSerializer):
         try:
             fam_dir = os.path.relpath(fam_path, os.path.dirname(id_to_path(id)) or '.').replace('\\', '/')
         except TypeError, ValueError:
-            fam_dir = f'../ETRACKFM/{id.split("/")[-1][:3]}_001.FAM'
+            fam_dir = f'../ETRACKFM/{os.path.basename(id_to_path(id))[:3]}_001.FAM'
         return lambda x: f'../{fam_dir}/{x}.png'
 
     def _terrain_chunks(self, data, id, block, is_opened, texture_names: list) -> List['TriMapSerializer.TerrainChunk']:

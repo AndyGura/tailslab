@@ -23,7 +23,7 @@ from library.utils.file_utils import (
     find_folder_case_insensitive,
 )
 from library.linked_files import LinkedFile, linked_texture_pack_applies
-from library.utils.id import id_to_path, is_file_id, join_id, parse_item_id, path_to_name, split_id, split_last_id_part
+from library.utils.id import id_to_path, is_file_id, join_id, parse_item_id, path_to_name, split_id
 from resources.blackbox.chunks import find_chunk, find_chunks
 from resources.eac.archives import ShpiBlock, ShppBlock
 from resources.eac.bitmaps import EacImage
@@ -65,6 +65,13 @@ OBJ_EXPORT_SETTINGS = {
     'geometry__save_blend': False,
     'geometry__export_to_gg_web_engine': False,
 }
+
+
+def _next_archive_item_id(id: str) -> Optional[str]:
+    """The id of the item after the archive item `id` in its archive (`<archive>__children/<i + 1>/item/data`), None
+    for the id of no archive item"""
+    item = parse_item_id(id)
+    return join_id(item[0], 'children', str(item[1] + 1), 'item', 'data') if item else None
 
 
 class OripGeometrySerializer(BaseFileSerializer):
@@ -148,9 +155,10 @@ class OripGeometrySerializer(BaseFileSerializer):
         # shpi is always next block
         from library import require_resource
 
-        shpi_id = id.split('/')
-        shpi_id[-3] = str(int(shpi_id[-3]) + 1)
-        (shpi_id, textures_shpi_block, textures_shpi_data), _ = require_resource('/'.join(shpi_id))
+        shpi_id = _next_archive_item_id(id)
+        if shpi_id is None:
+            raise DataIntegrityException('Cannot find SHPI archive for ORIP geometry')
+        (shpi_id, textures_shpi_block, textures_shpi_data), _ = require_resource(shpi_id)
         if not textures_shpi_data or not isinstance(textures_shpi_block, ShpiBlock):
             raise DataIntegrityException('Cannot find SHPI archive for ORIP geometry')
         return (shpi_id, textures_shpi_block, textures_shpi_data)
@@ -735,11 +743,9 @@ class OrixGeometrySerializer(OripGeometrySerializer):
                 raise DataIntegrityException('Cannot find Z<track>_PSH.FAM of the props')
             psh_id = join_id(path_to_name(psh_path), split_id(id)[1])
         else:
-            psh_id = self._archive_sibling_id(id, '.psh')
+            psh_id = self._archive_sibling_id(id, '.psh') or _next_archive_item_id(id)
             if psh_id is None:
-                parts = id.split('/')
-                parts[-3] = str(int(parts[-3]) + 1)
-                psh_id = '/'.join(parts)
+                raise DataIntegrityException('Cannot find PSH archive for ORIX geometry')
         (psh_id, psh_block, psh_data), _ = require_resource(psh_id)
         if not psh_data or not isinstance(psh_block, ShppBlock):
             raise DataIntegrityException('Cannot find PSH archive for ORIX geometry')
@@ -753,13 +759,10 @@ class OrixGeometrySerializer(OripGeometrySerializer):
         without such an item, or for a model which is no archive item"""
         from library import require_resource
 
-        if is_file_id(id) or 'children/' not in id:
+        item = parse_item_id(id)
+        if item is None:
             return None
-        archive_path, _, entry_path = id.rpartition('children/')
-        if not entry_path.split('/')[0].isdigit():
-            return None
-        index = int(entry_path.split('/')[0])
-        archive_id, _ = split_last_id_part(archive_path + 'children')
+        archive_id, index = item
         (_, _, archive_data), _ = require_resource(archive_id)
         children = (archive_data.get('children') if isinstance(archive_data, dict) else None) or []
         alias = children[index].get('alias') if index < len(children) else None
@@ -885,11 +888,12 @@ def _nfs2_geo_textures_path(id: str) -> Optional[str]:
     folders up from the archive"""
     from library import require_resource
 
-    file_id, local_path = split_id(id)
-    if os.path.basename(id_to_path(id)).upper() == 'CARDATA.VIV' and local_path.startswith('children/'):
-        (_, _, viv_data), _ = require_resource(file_id)
-        name = os.path.splitext(viv_data['children'][int(local_path.split('/')[1])]['alias'])[0]
-        folder = os.path.dirname(id_to_path(id)) or '.'
+    item = parse_item_id(id)
+    if item and is_file_id(item[0]) and os.path.basename(id_to_path(item[0])).upper() == 'CARDATA.VIV':
+        archive_id, index = item
+        (_, _, viv_data), _ = require_resource(archive_id)
+        name = os.path.splitext(viv_data['children'][index]['alias'])[0]
+        folder = os.path.dirname(id_to_path(archive_id)) or '.'
         return find_file_case_insensitive(
             os.path.normpath(path_join(folder, '..', '..', 'CARMODEL', 'PC', f'{name}.QFS'))
         )
