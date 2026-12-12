@@ -403,6 +403,35 @@ class TestNfsuWorld(unittest.TestCase):
         for axis in range(3):
             self.assertAlmostEqual(moved['position'][axis], expected[axis], places=2)
 
+    def test_warnings_should_list_the_objects_whose_boxes_an_edited_mesh_outgrew(self):
+        from library.edit_warnings import edit_warnings
+        from library.utils.id import path_to_name
+
+        world = self.world()
+        (top, i, _, info) = next(o for o in world.chunk_objects(1) if world.pivot_mesh(o[3], 1) is not None)
+        mesh = world.pivot_mesh(info, 1)
+        mesh_id = join_id(path_to_name(self.stream_path), f'chunks/{mesh.pack}/data/chunks/{mesh.index}/data')
+        (_, block, data), _ = require_resource(mesh_id)
+        vertices = block.spatial_handles(data, 'vertex')
+        # a vertex moved inside the mesh's box: every object's box still holds the mesh
+        vertex = vertices[0]
+        centre = [(a + b) / 2 for a, b in zip(mesh.box_min, mesh.box_max)]
+        inside = [p + (c - p) / 2 for p, c in zip(vertex['position'], centre)]
+        apply_spatial_moves(mesh_id, block, data, 'vertex', [{'id': vertex['id'], 'position': inside}])
+        self.assertEqual(edit_warnings(self.bundle_id), [])
+        # its highest vertex 6 m up: the object of B36 drawing this copy sticks out of its box, B1's draws the other copy
+        vertex = max(vertices, key=lambda h: h['position'][2])
+        target = [vertex['position'][0], vertex['position'][1], vertex['position'][2] + 6]
+        apply_spatial_moves(mesh_id, block, data, 'vertex', [{'id': vertex['id'], 'position': target}])
+        warnings = edit_warnings(self.bundle_id)
+        self.assertEqual([w['title'] for w in warnings], [f'{mesh.name} edited: 1 object outside its box'])
+        self.assertTrue(warnings[0]['detail'].startswith(f'B36: {mesh.name} (instance {i}).'))
+        self.assertEqual(warnings[0]['file'], self.stream_path)
+        # turned, the object's box is made again from the mesh
+        handle = next(h for h in self.handles('object') if h['id'] == f'{top}/{i}')
+        self.move('object', handle, handle['position'], [0.0, 0.0, math.sin(math.pi / 8), math.cos(math.pi / 8)])
+        self.assertEqual(edit_warnings(self.bundle_id), [])
+
     def test_mesh_files_should_follow_the_stream_file_read_again(self):
         from library.utils.id import path_to_name
 

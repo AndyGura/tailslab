@@ -654,6 +654,10 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   each the mesh chunk of the stream file's geometry pack (`<stream>__chunks/<pack>/data/chunks/<index>/data`), opened in
   the stream file's tab in `NfsuSolidBlockUiComponent`. An edit there redraws only that mesh in the world
   (`blackBoxMeshKey`, `BlackBoxWorldMapEntity.reloadMeshes`: the export writes a loaded mesh again when asked for).
+  The objects' stored boxes and cull trees stay as they were: the edit warnings add-on lists the objects drawing an
+  edited copy as their pivot mesh whose box it grew out of by more than 5 cm beyond the file's
+  (`library/edit_warnings/blackbox_mesh_boxes.py`; the game culls by them); turning an object makes its box again from
+  the mesh, a move shifts it as it is.
 - Mesh ids no file holds (`BlackBoxWorld.missing_mesh_ids`): some definitions' slots name meshes that are in no file
   of the game. NFSMW L2RA has 24 such ids in 491 references, NFSU2 L4RA 38 in 666, NFSU's city 35 in 442. They are
   in no pack of the stream files, `GLOBAL/InGameA.bun` / `InGameCommon.bun` / `INGAMEB.BUN` or any other file;

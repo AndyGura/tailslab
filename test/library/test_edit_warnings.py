@@ -139,9 +139,22 @@ class TestNfs6EditWarnings(unittest.TestCase):
         def fail(resource_id, block, data):
             raise ValueError('broken')
 
-        with unittest.mock.patch.dict(module.CHECKERS, {'Nfs6AiPaths': fail}):
+        with unittest.mock.patch.dict(module.CHECKERS, {'Nfs6AiPaths': [fail]}):
             with self.assertLogs(level='ERROR'):
                 self.assertIsNone(edit_warnings(self.id))
+
+    def test_a_failing_checker_keeps_the_others_warnings(self):
+        from library import edit_warnings as module
+
+        def fail(resource_id, block, data):
+            raise ValueError('broken')
+
+        def warn(resource_id, block, data):
+            return [{'title': 'Out of date', 'detail': '', 'file': ''}]
+
+        with unittest.mock.patch.dict(module.CHECKERS, {'Nfs6AiPaths': [fail, warn]}):
+            with self.assertLogs(level='ERROR'):
+                self.assertEqual([w['title'] for w in edit_warnings(self.id)], ['Out of date'])
 
 
 if __name__ == '__main__':
