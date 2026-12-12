@@ -1719,6 +1719,34 @@ NFS3_TRACK_GLOW = LinkedFile(
 )
 
 
+def export_prop_models(path: str, models: Dict[str, List[SubMesh]], texture_path, settings) -> List[str]:
+    """Every prop model `models` (model id -> its meshes, game axes) in its own folder "props/<model id>/", like any
+    other single model exported by the converter: "geometry.obj" + "material.mtl" (`texture_path(texture)`: the
+    path of a texture from the model's folder, the track's "textures/"), as `settings` ask"""
+    if not models:
+        return []
+    scenes = []
+    for model_id in sorted(models):
+        meshes = models[model_id]
+        for mesh in meshes:
+            mesh.change_axes(new_z='y', new_y='z')
+        scenes.append(
+            Scene(
+                name='body',
+                sub_meshes=meshes,
+                obj_name='geometry',
+                mtl_name='material',
+                mtl_texture_names=sorted({m.texture_id for m in meshes if m.texture_id}),
+                mtl_texture_path_func=texture_path,
+                bake_textures=False,
+                directory=f'{model_id}/',
+            )
+        )
+    props_path = path_join(path, 'props/')
+    os.makedirs(props_path, exist_ok=True)
+    return export_scenes(scenes, props_path, settings)
+
+
 def write_track_glow_textures(path: str, sfx_path: Optional[str]) -> List[str]:
     """`glw0.png` and `glw3.png`: the images of the game's `SFX.FSH` (`NFS3_TRACK_GLOW`, `NFS4_TRACK_GLOW`) nfs3.exe and
     nfs4.exe draw a track light's two glow squares with (nfs-three-lib `TRACK_GLOW_SPRITES`), as they are; none for an
@@ -1927,33 +1955,14 @@ class EacTrackSerializer(BaseFileSerializer):
         return export_scenes([scene], path, _GUI_CHUNK_EXPORT_SETTINGS)
 
     def _export_prop_models(self, path: str, models: Dict[str, Mesh], settings=None) -> List[str]:
-        """Exports every prop model in its own folder "props/<model id>/", like any other single model exported by the
-        converter: "geometry.obj" + "material.mtl" (textures from "textures/" of the track), "body.glb" + "body.meta"
-        for gg-web-engine (without materials: the game assigns track textures by mesh name "<model>__<texture>",
-        like for terrain chunks). `settings`: of the export (default the serializer's: the GUI's partial export
-        writes OBJ only)"""
-        if not models:
-            return []
-        scenes = []
-        for model_id in sorted(models):
-            meshes = self._prop_meshes(models[model_id], model_id, ((0, 0, 0), None))
-            for mesh in meshes:
-                mesh.change_axes(new_z='y', new_y='z')
-            scenes.append(
-                Scene(
-                    name='body',
-                    sub_meshes=meshes,
-                    obj_name='geometry',
-                    mtl_name='material',
-                    mtl_texture_names=sorted({m.texture_id for m in meshes if m.texture_id}),
-                    mtl_texture_path_func=lambda x: f'../../textures/{material_texture(x)}.png',
-                    bake_textures=False,
-                    directory=f'{model_id}/',
-                )
-            )
-        props_path = path_join(path, 'props/')
-        os.makedirs(props_path, exist_ok=True)
-        return export_scenes(scenes, props_path, settings or self.settings)
+        """Exports every prop model in its own folder "props/<model id>/" (`export_prop_models`), "body.glb" +
+        "body.meta" for gg-web-engine without materials: the game assigns track textures by mesh name
+        "<model>__<texture>", like for terrain chunks. `settings`: of the export (default the serializer's: the GUI's
+        partial export writes OBJ only)"""
+        meshes = {model_id: self._prop_meshes(model, model_id, ((0, 0, 0), None)) for model_id, model in models.items()}
+        return export_prop_models(
+            path, meshes, lambda x: f'../../textures/{material_texture(x)}.png', settings or self.settings
+        )
 
     @staticmethod
     def _prop_dummy(name: str, prop: TrackProp, model_id: str, pivot: tuple) -> dict:
@@ -3832,28 +3841,11 @@ def _nfs6_export_prop_models(path: str, models: Dict[str, list], texture_names: 
     controller gives them the terrain's materials)"""
     from serializers.geometries import eagl_sub_meshes
 
-    if not models:
-        return []
-    scenes = []
-    for model_id in sorted(models):
-        meshes = eagl_sub_meshes(models[model_id], texture_names, f'{model_id.split("-")[1]}_')
-        for mesh in meshes:
-            mesh.change_axes(new_z='y', new_y='z')
-        scenes.append(
-            Scene(
-                name='body',
-                sub_meshes=meshes,
-                obj_name='geometry',
-                mtl_name='material',
-                mtl_texture_names=sorted({m.texture_id for m in meshes if m.texture_id}),
-                mtl_texture_path_func=lambda x: f'../../textures/{x}.png',
-                bake_textures=False,
-                directory=f'{model_id}/',
-            )
-        )
-    props_path = path_join(path, 'props/')
-    os.makedirs(props_path, exist_ok=True)
-    return export_scenes(scenes, props_path, _GUI_CHUNK_EXPORT_SETTINGS)
+    meshes = {
+        model_id: eagl_sub_meshes(model, texture_names, f'{model_id.split("-")[1]}_')
+        for model_id, model in models.items()
+    }
+    return export_prop_models(path, meshes, lambda x: f'../../textures/{x}.png', _GUI_CHUNK_EXPORT_SETTINGS)
 
 
 class Nfs6AiPathsSerializer(BaseFileSerializer):
@@ -5054,13 +5046,16 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
         trunc(fps x seconds) % frames in its place"""
         from serializers.bitmaps import nfs6_ps2_texture_settings
 
+        def entry(texture_id: int) -> dict:
+            info = world.textures[texture_id][0]
+            return {'name': info['name'], 'alpha_fix': info['alpha_fix'], **nfs6_ps2_texture_settings(info)}
+
         settings = {}
         drawn = [x for x in exporter.names.items()]
         for texture_id, name in drawn:
             if name == 'untextured' or texture_id not in world.textures:
                 continue
-            info = world.textures[texture_id][0]
-            settings[name] = {'name': info['name'], 'alpha_fix': info['alpha_fix'], **nfs6_ps2_texture_settings(info)}
+            settings[name] = entry(texture_id)
             if texture_id in world.animations:
                 fps, frames = world.animations[texture_id]
                 frame_names = [exporter.name(x) if x in world.textures else None for x in frames]
@@ -5071,18 +5066,31 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
         for texture_id, name in exporter.names.items():
             # the frames no mesh draws
             if name != 'untextured' and name not in settings and texture_id in world.textures:
-                info = world.textures[texture_id][0]
-                settings[name] = {
-                    'name': info['name'],
-                    'alpha_fix': info['alpha_fix'],
-                    **nfs6_ps2_texture_settings(info),
-                }
+                settings[name] = entry(texture_id)
         if not settings:
             return []
         out_path = path_join(path, 'textures.json')
         with open(out_path, 'w') as f:
             json.dump(dict(sorted(settings.items())), f, separators=(',', ':'))
         return [out_path]
+
+    @staticmethod
+    def _race_direction_objects(world: NfsuWorld, flag: int) -> List[dict]:
+        """The instances of the track's sceneries the game draws in races of the direction `flag` only
+        (`Nfs6Ps2World.race_direction_flags`): mesh name, scenery section, position in game coordinates, Z up"""
+        objects = []
+        for section_number, infos, instances in world.sceneries:
+            for instance in instances:
+                if instance['info_index'] < len(infos) and instance['flags'] & world.race_direction_flags == flag:
+                    mesh = world.meshes.get(infos[instance['info_index']]['mesh_ids'][0])
+                    objects.append(
+                        {
+                            'mesh': mesh.name if mesh else None,
+                            'section': section_number,
+                            'position': [round(float(instance['position'][k]), 3) for k in 'xyz'],
+                        }
+                    )
+        return objects
 
     def race_object_scenes(self, world: NfsuWorld, exporter, path: str, chunked: bool) -> Tuple[list, List[str]]:
         """The objects the game draws in races of one direction only (`Nfs6Ps2World.race_direction_flags`), left out of
@@ -5096,20 +5104,10 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
         scenes, layout = [], {}
         for direction, flag in NFS6_PS2_RACE_DIRECTIONS:
             parts = {}
-            objects = []
             for section_number, infos, instances in world.sceneries:
                 for key, part in world.scenery_parts(infos, instances, with_colors=True, race_direction=flag).items():
                     parts.setdefault(key, []).append(part)
-                for instance in instances:
-                    if instance['info_index'] < len(infos) and instance['flags'] & world.race_direction_flags == flag:
-                        mesh = world.meshes.get(infos[instance['info_index']]['mesh_ids'][0])
-                        objects.append(
-                            {
-                                'mesh': mesh.name if mesh else None,
-                                'section': section_number,
-                                'position': [round(float(instance['position'][k]), 3) for k in 'xyz'],
-                            }
-                        )
+            objects = self._race_direction_objects(world, flag)
             if not parts:
                 layout[direction] = None
                 continue
@@ -5230,18 +5228,7 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
         objects of their chunks, by the direction picked); null for a direction without"""
         layout = {}
         for direction, flag in NFS6_PS2_RACE_DIRECTIONS:
-            objects = []
-            for section_number, infos, instances in world.sceneries:
-                for instance in instances:
-                    if instance['info_index'] < len(infos) and instance['flags'] & world.race_direction_flags == flag:
-                        mesh = world.meshes.get(infos[instance['info_index']]['mesh_ids'][0])
-                        objects.append(
-                            {
-                                'mesh': mesh.name if mesh else None,
-                                'section': section_number,
-                                'position': [round(float(instance['position'][k]), 3) for k in 'xyz'],
-                            }
-                        )
+            objects = Nfs6Ps2TrackBundleSerializer._race_direction_objects(world, flag)
             layout[direction] = {'x': 0, 'y': 0, 'z': 0, 'objects': objects} if objects else None
         out_path = path_join(path, 'race_objects.json')
         with open(out_path, 'w') as f:
