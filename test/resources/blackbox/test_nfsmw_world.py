@@ -137,6 +137,9 @@ class TestNfsmwWorld(unittest.TestCase):
                 self.assertEqual(header['mesh_id'], mesh_id)
                 self.assertEqual(header['mesh_name'], entry.name)
                 self.assertEqual(header['faces_amount'], entry.triangles)
+                # the volume of the header's box and the triangles per unit of it, as NFSU2's
+                self.assertAlmostEqual(header['volume_density'][0], entry.volume, places=2)
+                self.assertGreater(entry.volume, 0)
                 self.assertAlmostEqual(header['volume_density'][1], entry.density, places=4)
                 self.assertEqual(_xyz(header['bounding_box_min']['vector']), list(entry.box_min))
         self.assertEqual(len(index.meshes), 2)

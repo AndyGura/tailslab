@@ -103,8 +103,8 @@ class WorldGame:
         """(mesh id, triangle count, box min, box max, volume, density, name) of the mesh header fields at `p` (16-aligned,
         after the filler) up to `end`; None when too short. NFSU (176 bytes): uint32 triangles at 0x14, 28 name bytes at
         0x94 (no volume, no density: 0); NFSU2 (192 bytes): uint32 triangles at 0x14, the volume of the box and the
-        triangle density at 0x94 / 0x98, 28 name bytes at 0xA4; NFSMW: uint16 triangles, the density at 0x9C, the name
-        from 0xA0 (no volume: 0)"""
+        triangle density at 0x94 / 0x98, 28 name bytes at 0xA4; NFSMW: uint16 triangles, the volume and density at 0x98 /
+        0x9C, the name from 0xA0"""
         if self.game == 'nfsu':
             if end - p < 0xB0:
                 return None
@@ -121,7 +121,7 @@ class WorldGame:
             if end - p < 0xA1:
                 return None
             mesh_id, triangles = struct.unpack_from('<IH', data, p + 0x10)
-            volume, density = 0.0, struct.unpack_from('<f', data, p + 0x9C)[0]
+            volume, density = struct.unpack_from('<2f', data, p + 0x98)
             name_bytes = bytes(data[p + 0xA0 : end])
         box_min = struct.unpack_from('<3f', data, p + 0x20)
         box_max = struct.unpack_from('<3f', data, p + 0x30)
@@ -564,9 +564,8 @@ class BlackBoxWorld:
         volume, density = entry.volume, entry.density
         if len(header.get('nfsu2_volume_density') or []) == 2:
             volume, density = header['nfsu2_volume_density']
-        elif header.get('volume_density'):
-            # NFSMW: the density as the index reads it, at 0x9C
-            density = header['volume_density'][1]
+        elif len(header.get('volume_density') or []) == 2:
+            volume, density = header['volume_density']
         volume, density = (x if math.isfinite(x) else 0.0 for x in (volume, density))
         if (box_min, box_max, volume, density) == (entry.box_min, entry.box_max, entry.volume, entry.density):
             return entry
