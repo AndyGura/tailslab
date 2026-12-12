@@ -729,7 +729,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   map loads them (their objects: the instance's slot meshes, matrix, position, box, radius, flags, `pixels` =
   `min_pixel_sizes`, `facades`; fingerprint the world's key and the JSON, so an edit of the race writes none again),
   "meshes/<mesh id:08x>.bin / .json" when an object first draws them (`serialize_preview_asset` "meshes",
-  `write_nfs6_ps2_meshes`: vertex colours as stored, each part's shading `nfs6_ps2_part_shading`: NFSU's world effect
+  `write_nfs6_ps2_meshes`, written by the worlds' `MeshBuffers`: vertex colours as stored, each part's shading `nfs6_ps2_part_shading`: NFSU's world effect
   with game "nfs6_ps2", GS ALPHA 0x0a / 0x44 / 0x48 = none / alpha / additive, the alpha test, clamping, the
   animation, `render_order` 1 for a texture `drawn_late`), "world_layout.json" (the chunks, `zones` with their
   polygons and chunk lists, `always` = sections 90..99, `outside` = sections below 100) and "race_objects.json" (the

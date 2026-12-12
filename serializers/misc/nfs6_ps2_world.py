@@ -254,14 +254,14 @@ def write_nfs6_ps2_meshes(world, path: str, keys: List[str]) -> List[str]:
     bytes / 127, not normalized), then the triangles of each part (uint32 x 3); the JSON `name`, `mesh_id`,
     `triangles`, `density`, `game`, `vertices`, `buffers`, `parts` (`object` "p<part>", `indices`, `texture`,
     `nfs6_ps2_part_shading` and `ps2`: `nfs6_ps2_part_passes`). A part is the triangles of one texture and one set of
-    passes (with their lighting material). Written when missing: a mesh changes with the world, whose change drops
-    them"""
+    passes (with their lighting material). Written when missing (`MeshBuffers`, at once: the GUI never reads one half
+    written): a mesh changes with the world, whose change drops them"""
     import numpy as np
     from library.utils import path_join
     from library.utils.colors import rgba_channels
+    from serializers.blackbox_world import MeshBuffers
 
     folder = path_join(path, 'meshes')
-    os.makedirs(folder, exist_ok=True)
     files = []
     for key in dict.fromkeys(keys):
         try:
@@ -275,17 +275,7 @@ def write_nfs6_ps2_meshes(world, path: str, keys: List[str]) -> List[str]:
             files += [bin_path, json_path]
             continue
         count = len(mesh.vertices)
-        arrays, buffers, offset = [], {}, 0
-
-        def add(name: Optional[str], array: np.ndarray, components: int) -> int:
-            nonlocal offset
-            at = offset
-            raw = array.tobytes()
-            arrays.append(raw)
-            offset += len(raw)
-            if name:
-                buffers[name] = [at, components]
-            return at
+        buffers = MeshBuffers()
 
         # the triangles by texture and passes, in draw order
         by_part: Dict[tuple, list] = {}
@@ -305,51 +295,45 @@ def write_nfs6_ps2_meshes(world, path: str, keys: List[str]) -> List[str]:
                 by_part[(texture_id, None)] = list(triangles)
                 passes_of[(texture_id, None)] = None
 
-        add('position', np.asarray(mesh.vertices, dtype='<f4').reshape(-1, 3), 3)
-        uvs = np.asarray(mesh.uvs, dtype='<f4').reshape(-1, 2).copy()
-        uvs[:, 1] = 1 - uvs[:, 1]
-        add('uv', uvs, 2)
+        buffers.add('position', np.asarray(mesh.vertices, dtype='<f4').reshape(-1, 3), 3)
+        buffers.add_uvs('uv', mesh.uvs)
         colors = getattr(mesh, 'colors', None)
         if colors is None or len(colors) != count:
             colors = [world.default_vertex_color] * count
-        add('color', rgba_channels(colors), 4)
+        buffers.add('color', rgba_channels(colors), 4)
         normals = getattr(mesh, 'normals', None)
         if any(passes_of.values()) and normals is not None and len(normals) == count:
-            add('normal', np.array([n if n is not None else (0, 0, 0) for n in normals], dtype='<f4') / 127, 3)
+            normals = np.array([n if n is not None else (0, 0, 0) for n in normals], dtype='<f4') / 127
+            buffers.add('normal', normals, 3)
         parts = []
         for part, (part_key, triangles) in enumerate(by_part.items()):
             texture_id = part_key[0]
-            indices = np.asarray(triangles, dtype='<u4').reshape(-1, 3)
-            indices = indices[(indices < count).all(axis=1)]
-            if not len(indices):
+            indices = buffers.add_triangles(triangles, count)
+            if indices is None:
                 continue
             entry = {
                 'object': f'p{part}',
-                'indices': [add(None, indices, 1), int(indices.size)],
+                'indices': indices,
                 'texture': nfs6_ps2_texture_name(world, texture_id),
                 **nfs6_ps2_part_shading(world, texture_id),
             }
             passes = passes_of[part_key]
-            if passes and 'normal' in buffers:
+            if passes and 'normal' in buffers.buffers:
                 entry['ps2'] = passes
             parts.append(entry)
-        with open(bin_path, 'wb') as f:
-            f.write(b''.join(arrays))
-        with open(json_path, 'w') as f:
-            json.dump(
-                {
-                    'format_version': NFS6_PS2_WORLD_FORMAT_VERSION,
-                    'name': mesh.name,
-                    'mesh_id': mesh.mesh_id,
-                    'triangles': int(sum(len(t) for _, t in mesh.parts)),
-                    'density': 0,
-                    'game': NFS6_PS2_WORLD_GAME,
-                    'vertices': count,
-                    'buffers': buffers,
-                    'parts': parts,
-                },
-                f,
-                separators=(',', ':'),
-            )
-        files += [bin_path, json_path]
+        files += buffers.write(
+            folder,
+            key,
+            {
+                'format_version': NFS6_PS2_WORLD_FORMAT_VERSION,
+                'name': mesh.name,
+                'mesh_id': mesh.mesh_id,
+                'triangles': int(sum(len(t) for _, t in mesh.parts)),
+                'density': 0,
+                'game': NFS6_PS2_WORLD_GAME,
+                'vertices': count,
+                'buffers': buffers.buffers,
+                'parts': parts,
+            },
+        )
     return files

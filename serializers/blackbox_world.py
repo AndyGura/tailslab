@@ -200,6 +200,65 @@ def _write_atomically(file_path: str, write) -> str:
     return file_path
 
 
+def write_json_atomically(file_path: str, value) -> str:
+    """`value` as compact JSON, written at once (`_write_atomically`)"""
+
+    def write(temporary: str):
+        with open(temporary, 'w') as f:
+            json.dump(value, f, separators=(',', ':'))
+
+    return _write_atomically(file_path, write)
+
+
+class MeshBuffers:
+    """The vertex attributes and triangles of a mesh's "meshes/<key>.bin": little endian arrays one after another,
+    `buffers` attribute -> [byte offset, components] (the GUI's `blackBoxMeshGeometry`)"""
+
+    def __init__(self):
+        self.arrays: List[bytes] = []
+        self.buffers: Dict[str, list] = {}
+        self.size = 0
+
+    def add(self, name: Optional[str], array, components: int) -> int:
+        """`array` appended, under `name` in `buffers` (None: not an attribute); its byte offset"""
+        at = self.size
+        raw = array.tobytes()
+        self.arrays.append(raw)
+        self.size += len(raw)
+        if name:
+            self.buffers[name] = [at, components]
+        return at
+
+    def add_uvs(self, name: str, uvs) -> int:
+        """Texture coordinates float32 x 2 with V from the bottom, as an OBJ's"""
+        import numpy as np
+
+        uvs = np.asarray(uvs, dtype='<f4').reshape(-1, 2).copy()
+        uvs[:, 1] = 1 - uvs[:, 1]
+        return self.add(name, uvs, 2)
+
+    def add_triangles(self, triangles, vertices: int) -> Optional[list]:
+        """A part's triangles (uint32 x 3; those of a vertex past `vertices` left out): its `indices` [byte offset,
+        count], None without one"""
+        import numpy as np
+
+        indices = np.asarray(triangles, dtype='<u4').reshape(-1, 3)
+        indices = indices[(indices < vertices).all(axis=1)]
+        return [self.add(None, indices, 1), int(indices.size)] if len(indices) else None
+
+    def write(self, folder: str, key: str, info: dict) -> List[str]:
+        """ "<key>.bin" of the arrays and "<key>.json" of `info` (its `buffers` these), both written at once"""
+        os.makedirs(folder, exist_ok=True)
+        bin_path = path_join(folder, f'{key}.bin')
+
+        def write(temporary: str):
+            with open(temporary, 'wb') as f:
+                f.write(b''.join(self.arrays))
+
+        _write_atomically(bin_path, write)
+        return [bin_path, write_json_atomically(path_join(folder, f'{key}.json'), info)]
+
+
 # texture infos read from the packs (name hash -> (texture info, Direct3D format)), by file and its state on disk: a
 # texture whose PNG is written is drawn again without parsing its pack; the animated textures of a stream file
 _TEXTURE_CACHE: Dict[tuple, Dict[int, tuple]] = {}
@@ -420,12 +479,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
     @staticmethod
     def _write_json(path: str, name: str, value) -> str:
         os.makedirs(path, exist_ok=True)
-
-        def write(temporary: str):
-            with open(temporary, 'w') as f:
-                json.dump(value, f, separators=(',', ':'))
-
-        return _write_atomically(path_join(path, name), write)
+        return write_json_atomically(path_join(path, name), value)
 
     def _whole_world_files(self, data: dict, world: BlackBoxWorld, path: str, id: str, state: dict) -> List[str]:
         files = [
@@ -722,7 +776,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
                 parsed.append((key, entry, meshes[0]))
             else:
                 # an empty mesh (no vertices: an inverted header box, 0 triangles): drawn as nothing
-                files += self._write_mesh_files(path, key, entry, None, [], {}, [])
+                files += self._write_mesh_files(path, key, entry, None, MeshBuffers(), [])
         sky_textures = self._sky_textures(world, [key for key, _, _ in parsed])
         textures = self._textures(world, path, parsed, id, sky_textures)
         animations = self._animations(world)
@@ -749,64 +803,37 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             return self._texture_png(path, texture_id, textures)
 
         count = len(mesh.vertices)
-        arrays, buffers, offset = [], {}, 0
-
-        def add(name: Optional[str], array: np.ndarray, components: int) -> int:
-            nonlocal offset
-            at = offset
-            raw = array.tobytes()
-            arrays.append(raw)
-            offset += len(raw)
-            if name:
-                buffers[name] = [at, components]
-            return at
-
-        add('position', np.asarray(mesh.vertices, dtype='<f4').reshape(-1, 3), 3)
+        buffers = MeshBuffers()
+        buffers.add('position', np.asarray(mesh.vertices, dtype='<f4').reshape(-1, 3), 3)
         if mesh.normals and len(mesh.normals) == count:
-            add('normal', np.asarray(mesh.normals, dtype='<f4').reshape(-1, 3), 3)
-        uvs = np.asarray(mesh.uvs, dtype='<f4').reshape(-1, 2).copy()
-        uvs[:, 1] = 1 - uvs[:, 1]
-        add('uv', uvs, 2)
+            buffers.add('normal', np.asarray(mesh.normals, dtype='<f4').reshape(-1, 3), 3)
+        buffers.add_uvs('uv', mesh.uvs)
         if getattr(mesh, 'uvs1', None) and len(mesh.uvs1) == count:
             # NFSMW's sky vertices: the coordinates of the sky effect's SKY_TEXTURE_MISC_1 / _3, V as the first's
-            uvs1 = np.asarray(mesh.uvs1, dtype='<f4').reshape(-1, 2).copy()
-            uvs1[:, 1] = 1 - uvs1[:, 1]
-            add('uv1', uvs1, 2)
+            buffers.add_uvs('uv1', mesh.uvs1)
         if mesh.colors is not None and len(mesh.colors) == count:
             # 4 bytes a vertex: the arrays after it stay 4-byte aligned
-            add('color', rgba_channels(mesh.colors), 4)
+            buffers.add('color', rgba_channels(mesh.colors), 4)
         parts = []
         for part, (texture_id, triangles) in enumerate(mesh.parts):
-            indices = np.asarray(triangles, dtype='<u4').reshape(-1, 3)
-            indices = indices[(indices < count).all(axis=1)]
-            if not len(indices):
+            indices = buffers.add_triangles(triangles, count)
+            if indices is None:
                 continue
             parts.append(
                 {
                     'object': f'p{part}',
-                    'indices': [add(None, indices, 1), int(indices.size)],
+                    'indices': indices,
                     'texture': texture_file(texture_id),
                     **nfsu_part_shading(mesh, part, textures, animations, texture_file),
                 }
             )
-        return self._write_mesh_files(path, key, entry, mesh, arrays, buffers, parts)
+        return self._write_mesh_files(path, key, entry, mesh, buffers, parts)
 
-    def _write_mesh_files(
-        self, path: str, key: str, entry, mesh, arrays: list, buffers: dict, parts: list
-    ) -> List[str]:
-        """ "meshes/<key>.bin" of the arrays and "meshes/<key>.json" of a mesh (None: an empty one)"""
-        folder = path_join(path, 'meshes')
-        os.makedirs(folder, exist_ok=True)
-        bin_path = path_join(folder, f'{key}.bin')
-
-        def write(temporary: str):
-            with open(temporary, 'wb') as f:
-                f.write(b''.join(arrays))
-
-        _write_atomically(bin_path, write)
-        json_path = self._write_json(
-            folder,
-            f'{key}.json',
+    def _write_mesh_files(self, path: str, key: str, entry, mesh, buffers: MeshBuffers, parts: list) -> List[str]:
+        """ "meshes/<key>.bin" of the buffers and "meshes/<key>.json" of a mesh (None: an empty one)"""
+        return buffers.write(
+            path_join(path, 'meshes'),
+            key,
             {
                 'format_version': BLACKBOX_WORLD_FORMAT_VERSION,
                 'name': mesh.name if mesh else entry.name,
@@ -815,7 +842,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
                 'density': entry.density,
                 'game': mesh.game if mesh else self.world_game.game,
                 'vertices': len(mesh.vertices) if mesh else 0,
-                'buffers': buffers,
+                'buffers': buffers.buffers,
                 'parts': parts,
                 # NFSMW: the header's flags (0x80 the wind sway of trees), the markers' type and position (the scenery's
                 # light flares)
@@ -827,7 +854,6 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
                 ),
             },
         )
-        return [bin_path, json_path]
 
     # textures
 
