@@ -168,7 +168,7 @@ export class PaletteBlockUiComponent extends SubscribableGuiComponent implements
   destroyed$: Subject<void> = new Subject<void>();
 
   ngAfterViewInit(): void {
-    this.valueChange$.pipe(takeUntil(this.destroyed$), auditTime(150)).subscribe(([index, value]) => {
+    this.valueChange$.pipe(auditTime(150), takeUntil(this.destroyed$)).subscribe(([index, value]) => {
       this.onValueSet(value, 'colors', 'data', index);
     });
   }

@@ -73,8 +73,15 @@ from .nfs_common import (
     Nfs3MapColFile,
 )
 from .nfs5 import (
+    Nfs5AudioElement,
+    Nfs5CameraElement,
+    Nfs5Flare,
+    Nfs5Flares,
+    Nfs5GeomElement,
+    Nfs5TriggerElement,
     Nfs5Junction,
     Nfs5Junctions,
+    Nfs5TrackScene,
     Nfs5WallEdge,
     Nfs5WallEdges,
 )
@@ -84,6 +91,14 @@ from .nfs6 import (
     Nfs6AiPath,
     Nfs6AiPathGraph,
     Nfs6AiPaths,
+    Nfs6LevelData,
+    Nfs6LevelGob,
+    Nfs6LevelGobDefinitions,
+    Nfs6LevelGobModel,
+    Nfs6LevelGobReference,
+    Nfs6LevelObjects,
+    Nfs6LevelPlacement,
+    Nfs6DrvPathIni,
 )
 from .tnfs import (
     RoadSplinePoint,
@@ -95,4 +110,5 @@ from .tnfs import (
     TerrainEntry,
     AIEntry,
     TriMap,
+    TnfsPsxTriMap,
 )

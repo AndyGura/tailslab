@@ -1,3 +1,5 @@
+from typing import Dict, List
+
 from library.read_blocks import (
     DeclarativeCompoundBlock,
     UTF8Block,
@@ -8,8 +10,9 @@ from library.read_blocks import (
     DecimalBlock,
     CountOf,
 )
+from library.spatial_edit import stored_value
 from resources.eac.fields.misc import Point3D
-from resources.eac.geometries.nfs3 import Fce3Geometry, FceColor
+from resources.eac.geometries.nfs3 import Fce3Geometry, FceColor, FceMeshSpatialEditable
 
 # size of FCE4 header. Offsets of all data tables are relative to it
 FCE4_HEADER_SIZE = 0x2038
@@ -173,7 +176,7 @@ def _offset_field(table: str, description: str):
     )
 
 
-class Fce4Geometry(DeclarativeCompoundBlock):
+class Fce4Geometry(FceMeshSpatialEditable, DeclarativeCompoundBlock):
     block_description = (
         'FCE 3D model, version 4 (NFS4: High Stakes, Motor City Online). Used for cars '
         '(car.fce in car.viv), dashboards (dash.fce), police officers, helicopter, menu models. Consists of up '
@@ -181,7 +184,7 @@ class Fce4Geometry(DeclarativeCompoundBlock):
         'which are used for lights, license plates, smoke and water effects. In addition to FCE3, every vertex '
         'has a "damaged" position, used when car is crashed. Coordinate system: X points right, Y up, Z '
         'forward. The unit is meter. Texture is a TGA image car00.tga, which is located next to car.fce in '
-        'car.viv. Alpha channel of the texture defines which car color is applied to the pixel (nfs4.exe '
+        'car.viv, or the pages of an .art file (`num_arts`). Alpha channel of the texture defines which car color is applied to the pixel (nfs4.exe '
         '0x4ee620): 0xff none, 0xc4..0xfe primary, 0x80..0xc3 interior, 0x40..0x7f secondary, 0x01..0x3f driver '
         'hair, 0 a transparent pixel. The interior, secondary and hair colors are those of the color set whose '
         'primary color is the nearest to the chosen one (0x4ef310). A painted pixel is shaded as in NFS3 '
@@ -198,7 +201,13 @@ class Fce4Geometry(DeclarativeCompoundBlock):
         unk0 = Fce3Geometry.Fields.unk0
         num_triangles = Fce3Geometry.Fields.num_triangles
         num_vertices = Fce3Geometry.Fields.num_vertices
-        num_arts = Fce3Geometry.Fields.num_arts
+        num_arts = (
+            Fce3Geometry.Fields.num_arts[0],
+            {
+                'description': 'Number of texture pages ("arts"). nfs4.exe (Fce_LoadModel 0x4efb80) loads '
+                '`<model>00.tga` for a model of 1 when there is one, else the pages of `<model>.art` (`FceArtTextures`)'
+            },
+        )
         vertices_offset = _offset_field(
             'vertices',
             'Offset of vertices table, relative to header end (0x2038). Tables go one after another in order: '
@@ -292,18 +301,20 @@ class Fce4Geometry(DeclarativeCompoundBlock):
         )
         unk1 = (BytesBlock(length=260), {'is_unknown': True})
         dummy_names = (
-            ArrayBlock(child=UTF8Block(length=64), length=16),
+            ArrayBlock(child=UTF8Block(length=64, encoding='latin-1'), length=16),
             {
                 'description': 'Names of dummies (header +0xa28, 16 x 64 bytes; bytes after the terminating zero are '
                 'leftovers). The name defines what the dummy is. Special names: ":LICENSE", ":LICMED", ":LICLOW" '
                 '(license plate in high/medium/low LOD), ":LICENSE_EURO" (long license plate), ":SMOKE" (smoke when '
-                'shifting gears), ":WATER" (water generator). Other dummies are lights, where every letter is a '
-                'property: 1st (name[0]) is kind ("H": headlight, "T": taillight, "B": brake light, "R": reverse '
-                'light, "P": direction indicator, "S": siren; nfs4.exe 0x44e620 takes the lights of these 6 kinds and '
-                'of them only "H": with the lights on in a night race the head light glows, left or right by the '
-                'dummy\'s x), 2nd is color ("W": white, "R": red, "B": blue, "O": orange, "Y": yellow), 3rd is "Y"/"N" '
-                'for breakable or not, 4th (name[3]) is the blink pattern ("O": shining in the first half of each '
-                'period, "E": in the second, "N" or no letter: always), 5th is intensity 0..9, 6th (name[5]) a digit '
+                'shifting gears), ":WATER" (water generator). Other dummies are lights, drawn by CarDraw_Lights '
+                '0x50a3b0 (glows, beams in fog), where every letter is a property: 1st (name[0]) is kind ("H": '
+                'headlight, "T": taillight, "B": brake light, "R": reverse light, "P": parking light, "S": siren; '
+                'nfs4.exe 0x44e620 takes the lights of these 6 kinds and of them only "H": with the lights on in a '
+                'night race the head light glows, left or right by the dummy\'s x), 2nd is color ("W": white, "R": '
+                'red, "B": blue, "O": orange, "Y": yellow; others white), 3rd: not "N" for a reflection on a wet road '
+                '(Car_DamageVisual breaks the lights but sirens whatever it is), 4th (name[3]) is the blink pattern '
+                '("O": shining in the first half of each period, "E": in the second, "N" or no letter: always), 5th '
+                "(name[4]) a digit k: the glow's size x k / 5 (5 when not a digit), 6th (name[5]) a digit "
                 'd: the blink period, 2^d sim ticks (5 when not a digit: 32 ticks, half a second), 7th (name[6]) a '
                 'digit: the phase, x 3 ticks (0 when not a digit). The light shines while (tick + 3 x phase) % '
                 'period / period <= 0.5 for "O", above it for "E". nfs4.exe 0x44e620 blinks the head lights of police '
@@ -314,7 +325,7 @@ class Fce4Geometry(DeclarativeCompoundBlock):
             },
         )
         part_names = (
-            ArrayBlock(child=UTF8Block(length=64), length=64),
+            ArrayBlock(child=UTF8Block(length=64, encoding='latin-1'), length=64),
             {
                 'description': 'Names of parts. For car models, the role of the part is defined by its name: '
                 + ', '.join(f'"{name}": {description}' for name, description in FCE4_PART_NAMES)
@@ -324,8 +335,10 @@ class Fce4Geometry(DeclarativeCompoundBlock):
         vertices = _vector_table('Vertex positions, relative to position of their part')
         normals = _vector_table(
             'Vertex normals, the ones the chrome pass reads (CarDraw_Part 0x4f0e00 -> CarDraw_EnvMapUVs 0x4f09d0, '
-            'sphere map coordinates as nfs3.exe). Exported for the parts with chrome (see the triangle `flags`): OBJ '
-            '`vn`, GLB vertex attribute `_GAME_NORMAL` (game axes swapped as the vertices)'
+            'sphere map coordinates as nfs3.exe), and the ones nfs4.exe lights the vertices by (the car lighting '
+            'option, CarDraw_LightVertices 0x4f0860 as nfs3.exe: every part CarDraw_Part draws, the props too). '
+            'Exported for every part: OBJ `vn`, GLB vertex attribute `_GAME_NORMAL` (game axes swapped as the '
+            'vertices)'
         )
         triangles = (
             ArrayBlock(child=Fce4Triangle(), length='num_triangles'),
@@ -358,13 +371,16 @@ class Fce4Geometry(DeclarativeCompoundBlock):
             'Vertex positions of crashed car, relative to position of their part. nfs4.exe blends the vertices of '
             '":HB", ":MB", ":LB", ":OL" and ":OT" (only those, Car_DamageVisual 0x44a510) from `undamaged_vertices` to '
             "these by their damage weight (`reserve4`, Fce_DamageVertices 0x4ed390); the other parts' damaged "
-            'positions are not used. Exported as a copy of every mesh, "<mesh>_damaged", and on the GLB meshes of '
-            'those parts as the morph target "damaged" (the delta to `vertices`; models with damaged positions only)'
+            'positions are not used, nor those of the models other than cars (nfs4.exe damages car models only: '
+            'Car_DamageVisual from Crash_Sparks, Fce_ApplyDamageWeights 0x4ed8a0 from the car setup; `HayBale.fce` '
+            'has some). Exported for car models (car.fce, car1.fce..car3.fce) with damaged positions: a copy of every '
+            'mesh, "<mesh>_damaged", and on the GLB meshes of those parts the morph target "damaged" (the delta to '
+            '`vertices`)'
         )
         damaged_normals = _vector_table(
             'Vertex normals of crashed car: Fce_DamageVertices (nfs4.exe 0x4ed390) blends `normals` of the damaged '
             'parts from `undamaged_normals` to these by the damage weight of the vertex, as the positions, not '
-            'normalized. Exported for the parts with chrome: GLB vertex attribute `_GAME_NORMAL_DAMAGED` of the '
+            'normalized. Exported with the damaged positions: GLB vertex attribute `_GAME_NORMAL_DAMAGED` of the '
             'meshes with the morph target "damaged" (the same vertices), OBJ `vn` of the "<mesh>_damaged" copies'
         )
         reserve4 = (
@@ -402,3 +418,24 @@ class Fce4Geometry(DeclarativeCompoundBlock):
             ),
             {'is_unknown': True},
         )
+
+    # vertex and normal editing (`FceMeshSpatialEditable`): a moved vertex takes its run time copy
+    # (`undamaged_vertices`, the position Fce_DamageVertices blends from) along, and its damaged position moves by as
+    # much (a dent keeps its shape, an undamaged vertex stays undamaged); a normal its run time copy
+    # (`undamaged_normals`), the damaged normal stays
+
+    def mesh_vertex_values(self, read_data, index: int, position: List[float]) -> Dict:
+        values = super().mesh_vertex_values(read_data, index, position)
+        moved = values[f'vertices/{index}']
+        old = read_data['vertices'][index]
+        damaged = read_data['damaged_vertices'][index]
+        values[f'undamaged_vertices/{index}'] = moved
+        values[f'damaged_vertices/{index}'] = stored_value(
+            self.field_blocks_map['damaged_vertices'].child, {k: damaged[k] + moved[k] - old[k] for k in 'xyz'}
+        )
+        return values
+
+    def mesh_normal_values(self, read_data, index: int, normal: List[float]) -> Dict:
+        values = super().mesh_normal_values(read_data, index, normal)
+        values[f'undamaged_normals/{index}'] = values[f'normals/{index}']
+        return values

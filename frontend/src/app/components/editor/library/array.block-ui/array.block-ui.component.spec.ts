@@ -270,5 +270,18 @@ describe('ArrayBlockUiComponent', () => {
       expect(lastCallArg.indexA).toBe(0);
       expect(lastCallArg.indexB).toBe(1);
     });
+
+    it('should neither add, remove nor move the items of an array of fixed items', async () => {
+      // the NFS5 scene's elements: their values are written over the text's elements in file order
+      component.resourceSchema = { ...component.resourceSchema, fixed_items: true };
+
+      expect(component.enableArrayEditing).toBeFalse();
+      expect(component.enableReordering).toBeFalse();
+      await component.addItem();
+      component.removeItem(1);
+      component.moveItemUp(2);
+      component.moveItemDown(0);
+      expect(mockChangesService.appendChanges).not.toHaveBeenCalled();
+    });
   });
 });

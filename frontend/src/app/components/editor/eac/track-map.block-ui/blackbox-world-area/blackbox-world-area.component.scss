@@ -1,0 +1,79 @@
+@use '../../../common/model-editor/editor-3d';
+
+:host {
+  display: block;
+}
+
+.section {
+  @include editor-3d.section;
+}
+
+.properties {
+  @include editor-3d.properties;
+  row-gap: 4px;
+}
+
+// a property: a dim key, then its value
+.row {
+  display: flex;
+  align-items: baseline;
+  column-gap: 4px;
+  min-height: 20px;
+
+  > .key {
+    width: 4.8rem;
+    flex-shrink: 0;
+    color: editor-3d.$text-dim;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  > .text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &.wrap {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+
+// the title of a group of fields (the run time slots, the rotation matrix)
+.group {
+  margin: 6px 0 2px;
+  color: editor-3d.$text-dim;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+// the rotation matrix: a row per row of the matrix, its 3 values and the row's length (the scale along that axis)
+.matrix {
+  display: grid;
+  grid-template-columns: 1.6rem repeat(3, minmax(0, 1fr)) 3.2rem;
+  gap: 2px 3px;
+  align-items: center;
+
+  .axis {
+    color: editor-3d.$text-dim;
+  }
+
+  input {
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+    text-align: right;
+    padding: 1px 3px;
+  }
+
+  .scale {
+    color: editor-3d.$text-dim;
+    text-align: right;
+    white-space: nowrap;
+  }
+}

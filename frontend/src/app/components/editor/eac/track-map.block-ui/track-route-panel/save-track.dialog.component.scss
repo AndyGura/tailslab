@@ -1,0 +1,38 @@
+.hint {
+  opacity: 0.8;
+  font-size: 13px;
+}
+
+.slots {
+  display: flex;
+  flex-direction: column;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.slot {
+  display: grid;
+  grid-template-columns: auto 3.5rem 1fr auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 3px 4px;
+  border-radius: 3px;
+  cursor: pointer;
+
+  &.selected {
+    background: rgba(74, 144, 226, 0.25);
+  }
+
+  .race {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .file {
+    opacity: 0.7;
+    font-size: 12px;
+  }
+}
+
+.warning {
+  color: #ff8a80;
+}

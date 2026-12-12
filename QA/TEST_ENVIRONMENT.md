@@ -139,7 +139,10 @@ that session). Two things to know before reaching for this:
 The dev server can run on any port (`npx ng serve --port 4300`, then `dev_server_url='http://localhost:4300'`): the
 proxy only fixes the backend's 8000, and 4200 may already belong to another project's `ng serve`. Start the backend with
 `HOME=<scratch dir>` to keep the test's recent files and settings out of the user's `~/nfs-resources-converter-settings.ini`
-(confirmed 2026-11-21).
+(confirmed 2026-11-21). While the user's own `./test.sh` GUI holds 4200 and 8000, run a second pair beside it: a proxy
+file outside the repo pointing `/eel` and `/resources` at 8001, `npx ng serve --port 4300 --proxy-config <that file>`,
+and the backend with `g._DEV_SERVER_PORT = 8001` before `run_gui_editor(..., dev_server_url='http://localhost:4300')`;
+the tracked `proxy.conf.json` stays as it is (confirmed 2026-12-07).
 
 To switch files, kill the backend and start it again with the new path, then reload the tab (confirmed live
 2026-10-15). With `ng serve`, `window.ng` works, so an import (Deserialize) can skip the file dialog:
@@ -198,10 +201,12 @@ shows up there before it shows up in the picture.
   headless=True)`, no SwiftShader flags: WebGL renders on the GPU; `pip install playwright` into a scratch venv, no
   browser download). The backend started with `run_gui_editor` exits when the page closes: start it again for every
   run. For a 3D viewer view: open an archive item by clicking its label (`pg.get_by_text('KBNR.POR', exact=True)`),
-  hide the overlays (`app-obj-viewer #controls, app-view-mode-toolbar { display: none }` with `add_style_tag`), set
-  the orbit camera with `ng.getComponent(document.querySelector('app-obj-viewer')).controller.spherical = {phi, theta,
-  radius}` (Z up; a car's front at +y) and screenshot `app-obj-viewer canvas` (confirmed 2026-11-18, Skyline Memorial
-  cars).
+  screenshot `app-model-editor canvas` (the sidebar is hidden by the header's sidebar button or N with the pointer
+  over the editor), or the whole page to see the editor's panels. The camera is the renderer of
+  `ng.getComponent(document.querySelector('app-model-editor'))` turned by its `SelectionOrbit` (Z up; a car's front at
+  +y): `frameAll(true)` is the home view. Edit modes: click the header's Vertices / Polygons, then click or drag in the
+  viewport (`pg.mouse`), drag the gizmo's arrows; `pg.locator('circle.uvCorner')` are the texture coordinate corners of
+  a selected ORIP polygon (confirmed 2026-12-07, TNFS PC props).
 - The container's Node may be older than `frontend/package.json`'s `engines` range; `npm install
   node@24` into a scratch directory and put its `node_modules/.bin` first on `PATH`.
 - Stop the servers with a pattern that can't match your own shell's command line

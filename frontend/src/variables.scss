@@ -1,3 +1,6 @@
-$header-height: 64px;
-$viewport-height: calc(100vh - $header-height);
+$toolbar-height: 64px;
+// the toolbar and, with several files open, the tab bar under it (`--app-header-height`, set by AppComponent)
+$tab-bar-height: 32px;
+$header-height: var(--app-header-height, #{$toolbar-height});
+$viewport-height: calc(100vh - #{$header-height});
 $viewport-padding: 1rem;

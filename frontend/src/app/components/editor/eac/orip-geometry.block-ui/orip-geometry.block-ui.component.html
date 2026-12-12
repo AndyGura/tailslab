@@ -1,8 +1,9 @@
-<app-obj-viewer
-  [paths]="previewPaths$ | async"
+<app-model-editor
+  [car]="isCar"
+  [fill]="true"
+  [paths]="preview.paths$ | async"
+  [exporting]="!!(preview.exporting$ | async)"
   [customControls]="customControls"
-  (onObjectLoaded)="onObjectLoaded($event)"></app-obj-viewer>
-<app-compound-block-ui
   [resourceId]="resourceId"
   [resourceName]="resourceName"
   [resourceSchema]="resourceSchema"
@@ -10,4 +11,18 @@
   [resourceDescription]="resourceDescription"
   [hideName]="hideName"
   [hideBlockActions]="hideBlockActions"
-  [disabled]="disabled"></app-compound-block-ui>
+  [disabled]="disabled"
+  [customSelectionProperties]="hasPolygonProperties"
+  (onObjectLoaded)="onObjectLoaded($event)"
+  (polygonSelectionChange)="selectedPolygons = $event"
+  (linkedFilesChange)="preview.load(false)">
+  <app-orip-polygon-properties
+    editorSelection
+    [resourceId]="resourceId"
+    [resourceSchema]="resourceSchema"
+    [data]="resourceData"
+    [polygons]="selectedPolygons"
+    [texturesPath]="preview.texturesPath"
+    [textureNames]="textureNames"
+    [disabled]="disabled"></app-orip-polygon-properties>
+</app-model-editor>

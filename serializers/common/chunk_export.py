@@ -1,8 +1,10 @@
 """Partial export of a chunked track for the GUI's track viewer: only the chunks it shows are written, and only when
 the data they are made of changed.
 
-A serializer supporting it implements `serialize_chunks(data, path, id, block, chunks)` with `export_chunks`: it
-gives a fingerprint of every chunk (a hash of the data the chunk's files are made of, so an edit changes the
+A serializer supporting it implements `serialize_chunks(data, path, id, block, chunks)` with `export_chunks`, returning
+{'chunk_count', 'chunks': {i: {'fingerprint', 'files', 'position'}}, 'files'}: `files` are the files of the whole
+track the viewer reads besides the chunks (the layout of a track whose road is in a linked file: `track_route.json`;
+overlays), written again on every call, cheaply. It gives a fingerprint of every chunk (a hash of the data the chunk's files are made of, so an edit changes the
 fingerprints of the chunks it shows in only) and a function writing some chunks. `<path>/chunks_state.json` keeps
 the fingerprint and the files of every chunk on disk. A requested chunk is written when its fingerprint differs (or a
 file is missing); a chunk not requested keeps its files, unless its fingerprint changed: then they are deleted, and it
@@ -12,7 +14,7 @@ is written when requested again.
 import hashlib
 import json
 import os
-from typing import Any, Callable, Dict, Iterable, List
+from typing import Any, Callable, Dict, Iterable, List, Sequence
 
 STATE_FILE_NAME = 'chunks_state.json'
 
@@ -24,12 +26,15 @@ def fingerprint(*parts: Any) -> str:
 
 def export_chunks(
     path: str,
-    fingerprints: List[str],
+    fingerprints: Sequence[str],
     requested: Iterable[int],
     write_chunks: Callable[[List[int]], Dict[int, List[str]]],
+    prune: bool = True,
 ) -> Dict[int, Dict[str, Any]]:
     """Writes the requested chunks that are out of date. `write_chunks` gets their indices (ascending) and returns the
-    files written for each. Returns {index: {'fingerprint', 'files'}} of the requested chunks"""
+    files written for each. Returns {index: {'fingerprint', 'files'}} of the requested chunks. Without `prune` the
+    files of a chunk not requested stay as they are (its fingerprint is not asked for: `fingerprints` may compute them
+    on access, a world of hundreds of chunks), a requested chunk is written again when it changed"""
     state_path = os.path.join(path, STATE_FILE_NAME)
     try:
         with open(state_path) as f:
@@ -39,7 +44,7 @@ def export_chunks(
     requested = sorted({i for i in requested if 0 <= i < len(fingerprints)})
     requested_set = set(requested)
     for i in list(state):
-        if i < len(fingerprints) and (state[i]['fingerprint'] == fingerprints[i] or i in requested_set):
+        if i < len(fingerprints) and (not prune or i in requested_set or state[i]['fingerprint'] == fingerprints[i]):
             continue
         for file_path in state.pop(i)['files']:
             if os.path.isfile(file_path):

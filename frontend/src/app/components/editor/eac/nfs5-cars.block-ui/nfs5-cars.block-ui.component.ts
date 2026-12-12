@@ -40,6 +40,7 @@ import {
 import { nfs5PartPrice } from '../nfs5-car-parts.block-ui/nfs5-parts';
 import { MatTooltip } from '@angular/material/tooltip';
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
+import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
 import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { MatIconButton, MatButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
@@ -86,6 +87,7 @@ const PART_TYPES: { [t: number]: string } = {
   imports: [
     MatTooltip,
     BlockActionsComponent,
+    LinkedFilesComponent,
     CompoundBlockUiComponent,
     MatIconButton,
     MatIcon,
@@ -329,12 +331,12 @@ export class Nfs5CarsBlockUiComponent extends CarSpecEditorBase implements OnIni
 
   // ---------- parts ----------
 
-  private async loadParts() {
+  async loadParts() {
     if (!this.resourceId || !this.main?.api) return;
-    const loaded = await loadNfs5Parts(this.main.api, this.dir);
+    const loaded = await loadNfs5Parts(this.main.api, this.resourceId);
     this.partsPath = loaded?.path || null;
     this.parts = loaded?.byId || null;
-    this.partsNote = loaded ? '' : 'nfs5.prt is not next to this file: the parts are listed by id only.';
+    this.partsNote = loaded ? '' : 'No nfs5.prt (linked file): the parts are listed by id only.';
     this.buildParts();
     this.findLinkedFiles().then();
     this.cdr.markForCheck();

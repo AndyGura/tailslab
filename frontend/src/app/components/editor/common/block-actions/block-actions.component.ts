@@ -2,7 +2,12 @@ import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Input } from '@a
 import { MainService } from '../../../../services/main.service';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { CustomAction, Resource } from '../../types';
-import { lastIdPart } from '../../../../utils/join-id';
+import { lastIdPart, splitId } from '../../../../utils/join-id';
+import { blockClassStr } from '../../../../utils/block_class_str';
+import {
+  NotImplementedDialogComponent,
+  NotImplementedDialogData,
+} from '../not-implemented.dialog/not-implemented.dialog.component';
 import { CustomActionService } from '../../../../services/custom-action.service';
 import { MatDialog } from '@angular/material/dialog';
 import { firstValueFrom } from 'rxjs';
@@ -39,9 +44,34 @@ export class BlockActionsComponent {
   @Input()
   public size: 'default' | 'small' = 'default';
 
+  // the import button is drawn for a block without an import too: it tells it is not implemented and offers to ask
+  // for it on GitHub
+  @Input()
+  public importFallback = false;
+
+  // text buttons "Import", "Export", "Actions" for a dark toolbar (the 3D editors), else icon buttons
+  @Input()
+  public labelled = false;
+
+  // the import changes nothing (a read-only view)
+  @Input()
+  public disabled?: boolean;
+
   public isSerializing = false;
   public isDeserializing = false;
   public isCustomActionRunning = false;
+
+  get importTitle(): string {
+    return 'Deserialize from ' + (this.resource?.schema?.serialization?.file_type || 'common format');
+  }
+
+  get exportTitle(): string {
+    return 'Serialize to ' + (this.resource?.schema?.serialization?.file_type || 'common format');
+  }
+
+  get importDisabled(): boolean {
+    return this.isDeserializing || (!!this.disabled && !!this.resource?.schema?.serialization?.reversible);
+  }
 
   get customActions(): CustomAction[] {
     return (this.resource?.schema?.custom_actions || []).filter(
@@ -138,6 +168,35 @@ export class BlockActionsComponent {
       this.isDeserializing = false;
       this.cdr.markForCheck();
     }
+  }
+
+  // The import, or for a block without one the message that it is not implemented
+  import() {
+    if (this.resource?.schema?.serialization?.reversible) {
+      this.deserialize().then();
+    } else {
+      this.showImportNotImplemented();
+    }
+  }
+
+  // An import this block has no serializer for: the user can ask for it
+  showImportNotImplemented() {
+    if (!this.resource) {
+      return;
+    }
+    const fileType = this.resource.schema?.serialization?.file_type || 'common format';
+    const blockClass = blockClassStr(this.resource.schema);
+    const fileName = lastIdPart(splitId(this.resource.id)[0]);
+    const extension = fileName.includes('.') ? fileName.substring(fileName.lastIndexOf('.')) : '';
+    this.dialog.open<NotImplementedDialogComponent, NotImplementedDialogData>(NotImplementedDialogComponent, {
+      data: {
+        title: `Deserialize from ${fileType}`,
+        issueTitle: `Import of ${blockClass} from ${fileType}`,
+        issueBody:
+          `The GUI exports ${blockClass}${extension ? ` (in ${extension} files)` : ''} to ${fileType} but cannot ` +
+          'import it back. Describe here what you would edit and in which program',
+      },
+    });
   }
 
   /** Shows the import guide unless the user turned it off; false when they cancel the import */

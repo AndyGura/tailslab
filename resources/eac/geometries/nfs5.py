@@ -1,4 +1,8 @@
+import bisect
+import math
+from collections import Counter
 from os import SEEK_CUR
+from typing import Dict, List, Optional, Tuple
 
 from library.context import ReadContext, WriteContext
 from library.read_blocks import (
@@ -17,8 +21,10 @@ from library.read_blocks import (
 )
 from library.read_blocks.misc.value_validators import Eq, Or
 from library.read_blocks.strings import NullTerminatedUTF8Block
+from library.spatial_edit import DummySpatialEditable, MeshSpatialEditable, SpatialHandle, float32, stored_value
 from resources.eac.archives.shpi_block import ShpiBlock
 from resources.eac.fields.misc import Point3D
+from resources.eac.maps.nfs5_spatial import Nfs5TrackSpatialEditable
 
 # CRP = an EAGL chunk tree (Porsche.exe, nfs-web `decomp/nfs5/Porsche.exe.gzf`; chunk search 0x59f7c0 / 0x59f5e0,
 # children 0x59f870, leaf data 0x43c6d0). Every chunk is 16 bytes {u32 id, u32 info, u32 count, u32 offset}: TailsLab
@@ -301,18 +307,24 @@ class TextPart4(DeclarativeCompoundBlock):
 
 
 class CullingPartData(DeclarativeCompoundBlock):
-    block_description = 'Polygon culling rule?'
+    block_description = (
+        "The plane of a triangle (`crp_triangle_plane`): with the triangle's corners a, b, c in the order of its "
+        '`pr` part, the unit normal of (c - a) x (b - a) and the threshold normal . a; (0, 1, 0) and the y of a for a '
+        "triangle without area. Every record of the game's car and front-end CRPs is that or all zeros (the animated "
+        'articles: the driver, the convertible top, the wipers...)'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
-        normal = (
-            Point3D(child=DecimalBlock(length=4)),
-            {'description': 'Normalized direction vector (plane normal?)'},
-        )
-        threshold = (DecimalBlock(length=4), {'description': 'Threshold value (plane distance?)'})
+        normal = (Point3D(child=DecimalBlock(length=4)), {'description': 'Unit normal of the triangle'})
+        threshold = (DecimalBlock(length=4), {'description': 'normal . (first corner)'})
 
 
 class CullingPart(DeclarativeCompoundBlock):
-    block_description = 'A part referencing to an array of [CullingPartData](#cullingpartdata) blocks'
+    block_description = (
+        'Part "n$" (cars) of a level of detail: the planes of the triangles of its `pr` parts '
+        '([CullingPartData](#cullingpartdata)), one per triangle, in the order of the triangles; a `pr` part takes '
+        "its triangles' planes from the `n$` row (offset / 16, length / 16). Some `pr` parts have no such row"
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         part_info = _PART_INFO
@@ -525,6 +537,125 @@ class VertexColorInfoRow(DeclarativeCompoundBlock):
         index_stream = (IntegerBlock(length=2), {'description': _INDEX_STREAM_DESCRIPTION})
 
 
+def _crp_rotation(m: List[float]) -> List[List[float]]:
+    """The 3x3 part of a CRP `rt` transformation (16 floats, row vectors), as column vectors: x' = a[0] . p + m12"""
+    return [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]]
+
+
+def _cofactors(a: List[List[float]]) -> List[List[float]]:
+    """Cofactor matrix of a 3x3 matrix: det x inverse transpose"""
+    return [
+        [
+            a[(r + 1) % 3][(c + 1) % 3] * a[(r + 2) % 3][(c + 2) % 3]
+            - a[(r + 1) % 3][(c + 2) % 3] * a[(r + 2) % 3][(c + 1) % 3]
+            for c in range(3)
+        ]
+        for r in range(3)
+    ]
+
+
+def _unit(v: List[float]) -> List[float]:
+    length = math.sqrt(sum(x * x for x in v)) or 1
+    return [x / length for x in v]
+
+
+def crp_transform_point(m: List[float], p: List[float]) -> List[float]:
+    """A point moved by a CRP `rt` transformation (16 floats, row vectors: x' = m0 x + m4 y + m8 z + m12, as
+    `Mesh.apply_transform_matrix` takes it; every `rt` of the game files is affine)"""
+    a = _crp_rotation(m)
+    return [sum(a[r][c] * p[c] for c in range(3)) + m[12 + r] for r in range(3)]
+
+
+def crp_inverse_transform_point(m: List[float], p: List[float]) -> List[float]:
+    """The point a CRP `rt` transformation moves to `p` (`crp_transform_point` undone)"""
+    a = _crp_rotation(m)
+    cof = _cofactors(a)
+    det = sum(a[0][c] * cof[0][c] for c in range(3))
+    d = [p[r] - m[12 + r] for r in range(3)]
+    # inverse = cofactors transposed / det
+    return [sum(cof[r][c] * d[r] for r in range(3)) / det for c in range(3)]
+
+
+def crp_transform_normals(normals: List[List[float]], m: List[float]) -> List[List[float]]:
+    """Normals turned by a CRP `rt` transformation (16 floats, row vectors: x' = m0 x + m4 y + m8 z + m12, as
+    `Mesh.apply_transform_matrix` takes it): by the inverse transpose of its 3x3 part, unit length"""
+    a = _crp_rotation(m)
+    # cofactor matrix = det x inverse transpose; the determinant's sign keeps the sides
+    cof = _cofactors(a)
+    det = sum(a[0][c] * cof[0][c] for c in range(3))
+    sign = -1 if det < 0 else 1
+    return [_unit([sign * sum(cof[r][c] * n[c] for c in range(3)) for r in range(3)]) for n in normals]
+
+
+def crp_inverse_transform_normal(m: List[float], n: List[float]) -> List[float]:
+    """The unit normal `crp_transform_normals` turns into `n`: by the transpose of the 3x3 part"""
+    a = _crp_rotation(m)
+    return _unit([sum(a[r][c] * n[r] for r in range(3)) for c in range(3)])
+
+
+def crp_primitive_triangles(primitive_type: int, count: int) -> List[Tuple[int, int, int]]:
+    """Triangles (as positions of the part) of the primitives of a CRP `pr` part with `count` positions
+    (`TrianglePartData.primitive_type`): a triangle list as it is, a strip with every second triangle reversed (as
+    Direct3D draws strips; checked against the triangle lists sharing their edges), quads as the triangles 0 1 2 and
+    0 2 3 (as Porsche.exe's collision splits them, 0x4750b0). Lines (and unknown types) give none"""
+    if primitive_type == 3:
+        return [(i, i + 1, i + 2) for i in range(0, count - 2, 3)]
+    if primitive_type == 1:
+        return [(k + 1, k, k + 2) if k % 2 else (k, k + 1, k + 2) for k in range(count - 2)]
+    if primitive_type == 4:
+        return [t for i in range(0, count - 3, 4) for t in ((i, i + 1, i + 2), (i, i + 2, i + 3))]
+    return []
+
+
+def crp_triangle_cross(a: List[float], b: List[float], c: List[float]) -> List[float]:
+    """(c - a) x (b - a) of a car triangle with the corners a, b, c in the order of its `pr` part: the side of its
+    `n$` plane and of the game's normals, as long as twice the triangle's area"""
+    u = [b[k] - a[k] for k in range(3)]
+    v = [c[k] - a[k] for k in range(3)]
+    return [v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]]
+
+
+def crp_triangle_plane(a: List[float], b: List[float], c: List[float]) -> Tuple[List[float], float]:
+    """The `n$` record of a car triangle with the corners a, b, c (in the order of the `pr` part, CRP coordinates):
+    the unit normal of (c - a) x (b - a) and the threshold normal . a, as 32-bit floats; a triangle without area gets
+    (0, 1, 0) and the y of a (the records of the game's car and front-end CRPs that are not all zeros, within 1e-5)"""
+    n = crp_triangle_cross(a, b, c)
+    length = math.sqrt(sum(x * x for x in n))
+    if length == 0:
+        return [0.0, 1.0, 0.0], float32(a[1])
+    n = [float32(x / length) for x in n]
+    return n, float32(sum(n[k] * a[k] for k in range(3)))
+
+
+def crp_bounding_sphere(points: List[List[float]]) -> List[float]:
+    """`unk_floats` of the `pr` parts of a car level: a sphere holding every vertex of the level's `vt` part (centre
+    x, y, z, radius; the game's are 0.000002..0.0006 larger than the farthest vertex), here around the centre of the
+    vertices' box, as 32-bit floats; zeros without vertices"""
+    if not points:
+        return [0.0, 0.0, 0.0, 0.0]
+    centre = [float32((min(p[k] for p in points) + max(p[k] for p in points)) / 2) for k in range(3)]
+    radius = max(math.dist(centre, p) for p in points)
+    # the next float up: the 32-bit radius holds the farthest vertex too
+    radius = float32(radius * (1 + 1e-6) + 1e-6)
+    return [*centre, radius]
+
+
+def crp_stream_indices(part_data: dict, count: int, row: dict, stride: int) -> Optional[List[int]]:
+    """Index into the stream of the info row `row` (vertices: stride 16, UVs: 8, ...) of each of the `count`
+    positions of a CRP `pr` part (Porsche.exe 0x5a0bc0): the byte of the index table of the row's `index_stream`
+    (0xffff: the position itself) + the row's offset / stride. None if the part lacks that index table"""
+    base = row['offset'] // stride
+    if row['index_stream'] == 0xFFFF:
+        return [base + i for i in range(count)]
+    if row['index_stream'] >= len(part_data['index_rows']):
+        return None
+    tables = part_data['index_table'] + part_data['uv_index_table']
+    start = part_data['index_rows'][row['index_stream']]['offset']
+    if start + count > len(tables):
+        return None
+    return [x + base for x in tables[start : start + count]]
+
+
 # info row block (index in `info_rows` possible blocks) by row type: 0 `vt`, 1 `nm`, 2 `uv`, 3 `fd`
 _INFO_ROW_BLOCKS_BY_TYPE = {0: 3, 1: 1, 2: 2, 3: 4}
 (_CULLING_INFO_ROW, _OTHER_INFO_ROW) = (0, 5)
@@ -585,7 +716,14 @@ class TrianglePartData(DeclarativeCompoundBlock):
             {'description': 'Material index: the [MaterialPart](#materialpart) with this `idx`'},
         )
         unk0 = (IntegerBlock(length=2), {'is_unknown': True})
-        unk_floats = (ArrayBlock(length=4, child=DecimalBlock(length=4)), {'is_unknown': True})
+        unk_floats = (
+            ArrayBlock(length=4, child=DecimalBlock(length=4)),
+            {
+                'description': 'A sphere holding every vertex of the `vt` part of the level (centre x, y, z, radius; '
+                "cars: the same in every `pr` part of the level, `crp_bounding_sphere`; a track prop's moves and turns "
+                'with it)'
+            },
+        )
         unk_zeros = (BytesBlock(length=16), {'is_unknown': True})
         num_info_rows = (
             IntegerBlock(length=4),
@@ -682,7 +820,12 @@ class EffectPartData(DeclarativeCompoundBlock):
     block_description = (
         'An effect of an article. Type 5 is a light glare of a car, drawn while its light is on (Porsche.exe '
         "R3DCarLOD_DrawGlares 0x43d800, the sprite 0x43cdd0): the light is the article's `light` (base part, "
-        "[CrpBasePartData](#crpbasepartdata)), the glare follows the article's pivot"
+        "[CrpBasePartData](#crpbasepartdata)), the glare follows the article's pivot. The game draws it as a square "
+        "sprite facing the camera at `position`, its half side the length of `width` x f: f = the light's intensity x "
+        'the facing (the cosine between the normal `height` x `width` and the direction to the camera; drawn above '
+        '0.1), stretched along `height` as the screen shows it, turned by the direction of the glare from the centre '
+        'of the screen; additive (source alpha, one), its alpha f, pulled towards the camera by about 0.61 m x f (a '
+        'depth bias of f x -20000 x near x far / (far - near) / distance^2 / 32768), no depth writes'
     )
 
     class Fields(DeclarativeCompoundBlock.Fields):
@@ -707,11 +850,22 @@ class EffectPartData(DeclarativeCompoundBlock):
         mirror = (
             IntegerBlock(length=4),
             {
-                'description': 'Flags: bit 3 (8) = the glare is drawn a second time mirrored to the other side (x, '
-                'the width / height / depth x negated), for the light `mirror_light` (Porsche.exe 0x43d800)'
+                'description': 'Flags: bit 3 (8) = the glare is drawn a second time mirrored to the other side '
+                '(the x of the position, height and depth and the whole width negated: its normal still points out), '
+                'for the light `mirror_light` (Porsche.exe 0x43d800)'
             },
         )
-        info_unk0 = (IntegerBlock(length=1), {'is_unknown': True})
+        glare_type = (
+            IntegerBlock(length=1),
+            {
+                'description': "The glare's type, 0..19 (Porsche.exe's table 0x5cd73c, the sprite 0x43cdd0): its "
+                'textures of `GameData/Render/common.fsh` (types 0..9 `CARG` in the glow colour, then `SPIK` in the '
+                'source colour, type 4 `GLNT`; 10..19 `FEGL` only) and whether it shows only when it faces the camera '
+                '(types 4, 5, 11: the facing becomes (facing - 0.95) x 20). The cars have 0 headlights, 1 brake '
+                'lights, 2 reverse lights, 3 indicators, 4 glints of chrome (wheels, mirrors, handles: light 9, off in '
+                'a race)',
+            },
+        )
         info_unk1 = (IntegerBlock(length=1), {'is_unknown': True})
         mirror_light = (
             IntegerBlock(length=1),
@@ -1141,12 +1295,12 @@ class ArticlePart(DeclarativeCompoundBlock):
             },
         )
         num_parts = (
-            IntegerBlock(length=4),
+            IntegerBlock(length=4, programmatic_value=CountOf('parts')),
             {
                 'description': 'An amount of parts, linked to this article. Porsche.exe finds them by id: the `rt` '
                 'part 0 (TransformationPart) puts the article into the instance bundle, `tqnA` into the animated '
                 'one; collidable articles are those of the static bundle without the no-collision flags of their '
-                'base part ([CrpBasePartData](#crpbasepartdata))'
+                'base part ([CrpBasePartData](#crpbasepartdata)). Written as the count of `parts`'
             },
         )
         local_offset = (
@@ -1154,7 +1308,9 @@ class ArticlePart(DeclarativeCompoundBlock):
             {
                 'description': 'A local offset from the beginning of this article to the first linked part, '
                 'divided by 16. So the first part index in parts array for this article is: '
-                'local_offset + this article index - len(articles) - len(common_parts)'
+                'local_offset + this article index - len(articles) - len(common_parts). Written from the parts of '
+                'the articles before it: every game file has the parts of its articles one after another, in article '
+                'order'
             },
         )
         parts = (ArrayBlock(child=crp_part_block(), length=(0, '?')), {'usage': 'ui'})
@@ -1167,10 +1323,454 @@ def determine_num_parts(ctx, **_):
 
 
 # CRP part data starting at a 4 KB boundary, and the file end
-_CRP_PAGE = 0x1000
+CRP_PAGE = 0x1000
 
 
-class CrpGeometry(DeclarativeCompoundBlock):
+class _CrpMeshLayout:
+    """Where the vertices, normals and triangles of `CrpMeshSpatialEditable` are in the data, numbered as its handles:
+    the vertices of every `vt` part without damage (each animation frame and level of detail), in article and part
+    order; the triangles of every `pr` part on the vertices of its article's `vt` part of the same level, first frame
+    (as the export's meshes); the `n$` plane of each triangle by its vertices, the `pr` parts of each level (their
+    spheres). Built from the parts, not their values: vertex moves leave it as it is"""
+
+    def __init__(self, block, data):
+        choice = block.field_blocks_map['parts'].child
+        kind = {
+            choice.get_choice_index_by_class_name(name): name
+            for name in (
+                'VertexPart',
+                'NormalPart',
+                'UVPart',
+                'TrianglePart',
+                'TransformationPart',
+                'TextPart4',
+                'CullingPart',
+            )
+        }
+        info_rows = (
+            choice.possible_blocks[choice.get_choice_index_by_class_name('TrianglePart')]
+            .field_blocks_map['data']
+            .field_blocks_map['info_rows']
+            .child
+        )
+        vertex_row = info_rows.get_choice_index_by_class_name('VertexInfoRow')
+        uv_row = info_rows.get_choice_index_by_class_name('UVInfoRow')
+        culling_row = info_rows.get_choice_index_by_class_name('CullingInfoRow')
+        # per `vt` part: (article, part, level, frame, first vertex)
+        self.vertex_parts: List[Tuple[int, int, int, int, int]] = []
+        self.starts: List[int] = []
+        self.count = 0
+        # by (article, level): the part of the first frame's vertices (index in `vertex_parts`), the `rt`, `mn` and
+        # `uv` parts (index in the article's parts)
+        self.base: Dict[Tuple[int, int], int] = {}
+        self.transforms: Dict[Tuple[int, int], int] = {}
+        self.normals: Dict[Tuple[int, int], int] = {}
+        self.uvs: Dict[Tuple[int, int], int] = {}
+        self.names: List[str] = []
+        # per triangle: (article, `pr` part, triangle of the part, vertex numbers, UV indices or None)
+        self.polygons: List[Tuple[int, int, int, List[int], Optional[List[int]]]] = []
+        # (article, level, UV index) -> triangles using it
+        self.uv_users: Counter = Counter()
+        # by (article, level): the `n$` part (index in the article's parts), the `pr` parts; by (article, level, `vt`
+        # vertex): the planes of the triangles on it, (`n$` record, the triangle's `vt` vertices)
+        self.cullings: Dict[Tuple[int, int], int] = {}
+        self.triangle_parts: Dict[Tuple[int, int], List[int]] = {}
+        self.planes: Dict[Tuple[int, int, int], List[Tuple[int, Tuple[int, int, int]]]] = {}
+        triangle_parts = []
+        for i, article in enumerate(data['articles']):
+            parts = article['parts']
+            self.names.append(
+                next(
+                    (
+                        x['data']['data']
+                        for x in parts
+                        if kind.get(x['choice_index']) == 'TextPart4' and x['data']['identifier'] == 'emaN'
+                    ),
+                    f'article_{i}',
+                )
+            )
+            for j, part in enumerate(parts):
+                name = kind.get(part['choice_index'])
+                if name is None or name == 'TextPart4':
+                    continue
+                info = part['data']['part_info']
+                lod = info['lod']
+                if name == 'VertexPart' and info['damage'] == 0:
+                    if info['animation_index'] == 0:
+                        self.base.setdefault((i, lod), len(self.vertex_parts))
+                    self.vertex_parts.append((i, j, lod, info['animation_index'], self.count))
+                    self.starts.append(self.count)
+                    self.count += len(part['data']['data'])
+                elif name == 'TransformationPart':
+                    self.transforms.setdefault((i, lod), j)
+                elif name == 'UVPart':
+                    self.uvs.setdefault((i, lod), j)
+                elif name == 'NormalPart' and info['animation_index'] == 0 and info['damage'] == 0:
+                    self.normals.setdefault((i, lod), j)
+                elif name == 'CullingPart':
+                    self.cullings.setdefault((i, lod), j)
+                elif name == 'TrianglePart':
+                    triangle_parts.append((i, j, lod, part['data']))
+                    self.triangle_parts.setdefault((i, lod), []).append(j)
+        for i, j, lod, part in triangle_parts:
+            base = self.base.get((i, lod))
+            if base is None:
+                continue
+            _, vertex_part, _, _, first = self.vertex_parts[base]
+            num_vertices = len(data['articles'][i]['parts'][vertex_part]['data']['data'])
+            part_data = part['data']
+            rows = {x['choice_index']: x['data'] for x in part_data['info_rows']}
+            if vertex_row not in rows:
+                continue
+            count = part['num_data']
+            vertex_indices = crp_stream_indices(part_data, count, rows[vertex_row], 16)
+            if vertex_indices is None:
+                continue
+            uv_indices = crp_stream_indices(part_data, count, rows[uv_row], 8) if uv_row in rows else None
+            for k, triangle in enumerate(crp_primitive_triangles(part_data['primitive_type'], count)):
+                corners = [vertex_indices[c] for c in triangle]
+                if culling_row in rows and all(v < num_vertices for v in corners):
+                    record = rows[culling_row]['offset'] // 16 + k
+                    for v in set(corners):
+                        self.planes.setdefault((i, lod, v), []).append((record, tuple(corners)))
+                # as the export: no triangles repeating a vertex (the joints of strips) or past the vertices
+                if len(set(corners)) != 3 or any(v >= num_vertices for v in corners):
+                    continue
+                uvs = [uv_indices[c] for c in triangle] if uv_indices else None
+                self.polygons.append((i, j, k, [first + v for v in corners], uvs))
+                for uv in set(uvs or []):
+                    self.uv_users[(i, lod, uv)] += 1
+
+    @staticmethod
+    def signature(block, data) -> tuple:
+        """What the layout is built from: the parts' kinds, levels, frames and damage, the `vt` parts' lengths, the
+        names, the `pr` parts' primitives, info rows and index tables; not the values a vertex move changes"""
+        choice = block.field_blocks_map['parts'].child
+        vertex = choice.get_choice_index_by_class_name('VertexPart')
+        triangle = choice.get_choice_index_by_class_name('TrianglePart')
+        text = choice.get_choice_index_by_class_name('TextPart4')
+
+        def part_signature(part):
+            kind, part_data = part['choice_index'], part['data']
+            if kind == text:
+                return kind, part_data['identifier'], part_data['data']
+            info = part_data.get('part_info')
+            levels = tuple(info.get(k) for k in ('lod', 'animation_index', 'damage')) if info else None
+            if kind == vertex:
+                return kind, levels, len(part_data['data'])
+            if kind == triangle:
+                triangles = part_data['data']
+                return (
+                    kind,
+                    levels,
+                    part_data['num_data'],
+                    triangles['primitive_type'],
+                    tuple(
+                        (x['choice_index'], x['data']['offset'], x['data'].get('index_stream'))
+                        for x in triangles['info_rows']
+                    ),
+                    tuple(x['offset'] for x in triangles['index_rows']),
+                    tuple(triangles['index_table']),
+                    tuple(triangles['uv_index_table']),
+                )
+            return kind, levels
+
+        return tuple(part_signature(p) for a in data['articles'] for p in a['parts'])
+
+    def vertex(self, index: int) -> Tuple[int, int, int, int, int]:
+        """(article, `vt` part, level, frame, vertex of the part) of vertex `index`"""
+        i, j, lod, frame, first = self.vertex_parts[bisect.bisect_right(self.starts, index) - 1]
+        return i, j, lod, frame, index - first
+
+
+class CrpMeshSpatialEditable(DummySpatialEditable, MeshSpatialEditable):
+    """The mesh of a CRP car or front-end model as its export (`CrpGeometrySerializer`, `_build_article_meshes`)
+    writes it, for the GUI's vertex and polygon editing: the `vt` vertices of every article, level of detail and
+    animation frame (not the damage offsets: a damaged copy keeps its offsets) through the article's `rt`
+    transformation of the level, axes x, z, y; the triangles of the `pr` parts (stored corner order); handle parts
+    `<article>/<level>/<frame>` (the levels and frames share vertex positions); the `mn` normals of the levels' first
+    frame (one per vertex) turned by `rt`, as the export's `vn`; the corners' `uv` items. A move is stored back through
+    the inverse transformation. The dummies are the light glares (effect parts of type 5, the export's `glares`) at
+    their article's `rt` of level 1 (the glare articles have that level only), ids `<article>/<glare of the article>`;
+    a mirrored glare's copy follows"""
+
+    mesh_has_normals = True
+    dummy_spatial_edit_description = (
+        'Move the light glares: the sprites the game draws at the lights (head, brake, reverse lights, indicators), '
+        "the chrome's glints; a mirrored glare's copy on the other side follows"
+    )
+
+    def _glares(self, read_data) -> List[Tuple[int, int, int]]:
+        """(article, part, glare of the article) of each light glare"""
+        choice = self.field_blocks_map['parts'].child
+        effect = choice.get_choice_index_by_class_name('EffectPart')
+        glares = []
+        for i, article in enumerate(read_data['articles']):
+            n = 0
+            for j, part in enumerate(article['parts']):
+                if part['choice_index'] == effect and part['data']['data']['unk0'] == 5:
+                    glares.append((i, j, n))
+                    n += 1
+        return glares
+
+    def _glare_matrix(self, read_data, layout: _CrpMeshLayout, article: int) -> Optional[List[float]]:
+        # as the export's preview: the `rt` of level 1, else the article's first
+        if (article, 1) not in layout.transforms:
+            lods = sorted(lod for i, lod in layout.transforms if i == article)
+            return self._matrix(read_data, layout, article, lods[0]) if lods else None
+        return self._matrix(read_data, layout, article, 1)
+
+    def dummy_handles(self, read_data) -> List[SpatialHandle]:
+        layout = self._layout(read_data)
+        handles = []
+        for i, j, n in self._glares(read_data):
+            glare = self._part(read_data, i, j)['data']
+            p = glare['position']
+            point = [p['x'], p['y'], p['z']]
+            m = self._glare_matrix(read_data, layout, i)
+            if m is not None:
+                point = crp_transform_point(m, point)
+            mirrored = ' and its mirrored copy' if glare['mirror'] & 8 else ''
+            handles.append(
+                {
+                    'id': f'{i}/{n}',
+                    'chunk': 0,
+                    'position': [point[0], point[2], point[1]],
+                    'rotation': None,
+                    'label': f'Glare {n} of {layout.names[i].strip()} #{i}{mirrored}',
+                    'data_path': f'articles/{i}/parts/{j}/data/data',
+                }
+            )
+        return handles
+
+    def dummy_values(self, read_data, handle_id: str, position: List[float]) -> Dict:
+        layout = self._layout(read_data)
+        article, n = (int(x) for x in handle_id.split('/'))
+        _, j, _ = next(g for g in self._glares(read_data) if g[0] == article and g[2] == n)
+        point = [position[0], position[2], position[1]]
+        m = self._glare_matrix(read_data, layout, article)
+        if m is not None:
+            point = crp_inverse_transform_point(m, point)
+        position_block = (
+            self.field_blocks_map['parts']
+            .child.possible_blocks[self.field_blocks_map['parts'].child.get_choice_index_by_class_name('EffectPart')]
+            .field_blocks_map['data']
+            .field_blocks_map['position']
+        )
+        target = {'x': point[0], 'y': point[1], 'z': point[2]}
+        return {f'articles/{article}/parts/{j}/data/data/position': stored_value(position_block, target)}
+
+    def _layout(self, read_data) -> _CrpMeshLayout:
+        """One layout per loaded file and structure of its parts (`_CrpMeshLayout.signature`): an import adds and
+        removes parts, the undo of one changes them in place (checked when a change was applied or reverted since,
+        `ChangeExecutor.revision`)"""
+        from library.changes_service import ChangeExecutor
+
+        articles = read_data['articles']
+        cached = getattr(self, '_crp_mesh_layout', None)
+        if cached is not None and cached[0] is articles and cached[1] == ChangeExecutor.revision:
+            return cached[3]
+        signature = _CrpMeshLayout.signature(self, read_data)
+        layout = cached[3] if cached is not None and cached[0] is articles and cached[2] == signature else None
+        if layout is None:
+            layout = _CrpMeshLayout(self, read_data)
+        self._crp_mesh_layout = (articles, ChangeExecutor.revision, signature, layout)
+        return layout
+
+    @staticmethod
+    def _part(read_data, article: int, part: int):
+        return read_data['articles'][article]['parts'][part]['data']
+
+    def _matrix(self, read_data, layout: _CrpMeshLayout, article: int, lod: int) -> Optional[List[float]]:
+        j = layout.transforms.get((article, lod))
+        return self._part(read_data, article, j)['data'] if j is not None else None
+
+    def _vertex_position(self, read_data, layout: _CrpMeshLayout, index: int) -> List[float]:
+        i, j, lod, _, k = layout.vertex(index)
+        p = self._part(read_data, i, j)['data'][k]['position']
+        point = [p['x'], p['y'], p['z']]
+        m = self._matrix(read_data, layout, i, lod)
+        if m is not None:
+            point = crp_transform_point(m, point)
+        return [point[0], point[2], point[1]]
+
+    def _vertex_normal(self, read_data, layout: _CrpMeshLayout, index: int) -> Optional[List[float]]:
+        i, j, lod, frame, k = layout.vertex(index)
+        normal_part = layout.normals.get((i, lod))
+        if frame != 0 or normal_part is None:
+            return None
+        normals = self._part(read_data, i, normal_part)['data']
+        if len(normals) != len(self._part(read_data, i, j)['data']):
+            return None
+        n = normals[k]['normal']
+        normal = [n['x'], n['y'], n['z']]
+        m = self._matrix(read_data, layout, i, lod)
+        normal = crp_transform_normals([normal], m)[0] if m is not None else _unit(normal)
+        return [normal[0], normal[2], normal[1]]
+
+    def mesh_vertices(self, read_data) -> List[Optional[List[float]]]:
+        layout = self._layout(read_data)
+        return [self._vertex_position(read_data, layout, index) for index in range(layout.count)]
+
+    def mesh_vertex_normals(self, read_data) -> List[Optional[List[float]]]:
+        layout = self._layout(read_data)
+        return [self._vertex_normal(read_data, layout, index) for index in range(layout.count)]
+
+    def mesh_polygons(self, read_data) -> List[Optional[Dict]]:
+        return [{'vertices': vertices, 'two_sided': False} for _, _, _, vertices, _ in self._layout(read_data).polygons]
+
+    def mesh_vertex_values(self, read_data, index: int, position: List[float]) -> Dict:
+        layout = self._layout(read_data)
+        i, j, lod, frame, k = layout.vertex(index)
+        point = [float(position[0]), float(position[2]), float(position[1])]
+        m = self._matrix(read_data, layout, i, lod)
+        if m is not None:
+            point = crp_inverse_transform_point(m, point)
+        position_block = (
+            self.field_blocks_map['parts']
+            .child.possible_blocks[self.field_blocks_map['parts'].child.get_choice_index_by_class_name('VertexPart')]
+            .field_blocks_map['data']
+            .child.field_blocks_map['position']
+        )
+        stored = stored_value(position_block, {'x': point[0], 'y': point[1], 'z': point[2]})
+        values = {f'articles/{i}/parts/{j}/data/data/{k}/position': stored}
+        if frame == 0:
+            values.update(self._level_values(read_data, layout, i, j, lod, k, [stored['x'], stored['y'], stored['z']]))
+        return values
+
+    def _level_values(self, read_data, layout: _CrpMeshLayout, i: int, j: int, lod: int, k: int, point) -> Dict:
+        """What follows a move of vertex k of a level's first frame to `point` (CRP coordinates, before `rt`): the `n$`
+        planes of the triangles on it (unless the level's are all zeros, an animated article's), the sphere of the
+        level's `pr` parts when the vertex leaves it"""
+        values = {}
+        vertices = self._part(read_data, i, j)['data']
+
+        def position(v: int) -> List[float]:
+            return point if v == k else [vertices[v]['position'][c] for c in 'xyz']
+
+        culling = layout.cullings.get((i, lod))
+        planes = self._part(read_data, i, culling)['data'] if culling is not None else []
+        zero = {'normal': {'x': 0.0, 'y': 0.0, 'z': 0.0}, 'threshold': 0.0}
+        if planes and not all(p == zero for p in planes):
+            for record, corners in layout.planes.get((i, lod, k), []):
+                if record < len(planes):
+                    normal, threshold = crp_triangle_plane(*(position(v) for v in corners))
+                    values[f'articles/{i}/parts/{culling}/data/data/{record}'] = {
+                        'normal': {'x': normal[0], 'y': normal[1], 'z': normal[2]},
+                        'threshold': threshold,
+                    }
+        parts = layout.triangle_parts.get((i, lod), [])
+        if parts:
+            sphere = self._part(read_data, i, parts[0])['data']['unk_floats']
+            if math.dist(sphere[:3], point) > sphere[3]:
+                sphere = crp_bounding_sphere([position(v) for v in range(len(vertices))])
+                for part in parts:
+                    values[f'articles/{i}/parts/{part}/data/data/unk_floats'] = list(sphere)
+        return values
+
+    def mesh_normal_values(self, read_data, index: int, normal: List[float]) -> Dict:
+        layout = self._layout(read_data)
+        i, _, lod, frame, k = layout.vertex(index)
+        j = layout.normals.get((i, lod))
+        if frame != 0 or j is None or k >= len(self._part(read_data, i, j)['data']):
+            return {}
+        n = [float(normal[0]), float(normal[2]), float(normal[1])]
+        m = self._matrix(read_data, layout, i, lod)
+        if m is not None:
+            n = crp_inverse_transform_normal(m, n)
+        normal_block = (
+            self.field_blocks_map['parts']
+            .child.possible_blocks[self.field_blocks_map['parts'].child.get_choice_index_by_class_name('NormalPart')]
+            .field_blocks_map['data']
+            .child.field_blocks_map['normal']
+        )
+        target = {'x': n[0], 'y': n[1], 'z': n[2]}
+        return {f'articles/{i}/parts/{j}/data/data/{k}/normal': stored_value(normal_block, target)}
+
+    def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
+        if kind != 'vertex':
+            return super().spatial_handle(read_data, kind, handle_id)
+        # one vertex, not the whole mesh: a move of every vertex reads each one back
+        layout = self._layout(read_data)
+        index = int(handle_id)
+        return self._vertex_handle(
+            read_data,
+            index,
+            self._vertex_position(read_data, layout, index),
+            {index: self._vertex_normal(read_data, layout, index)},
+        )
+
+    def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
+        i, j, _, _, k = self._layout(read_data).vertex(index)
+        return f'articles/{i}/parts/{j}/data/data/{k}'
+
+    def mesh_polygon_textures(self, read_data, indices: List[int], resource_id: str) -> List:
+        # a track's material names an image of the track's FSH (`NFS5_TRACK_TEXTURES`); a car's a texture page, composed
+        # when drawn from the images of the .tpg
+        from library.texture_refs import TextureRef, archive_textures
+        from library.utils.id import path_to_name
+        from serializers.geometries import NFS5_TRACK_TEXTURES, CrpGeometrySerializer, _crp_texture_tag
+
+        layout = self._layout(read_data)
+        materials = CrpGeometrySerializer._materials(read_data, self)
+        pages = []
+        for index in indices:
+            i, j, _, _, _ = layout.polygons[index]
+            material = materials.get(self._part(read_data, i, j)['data']['material_index'])
+            if material:
+                pages.append(material['tex_page_index'])
+        if read_data['resource_id'] == 'karT':
+            fsh_path = NFS5_TRACK_TEXTURES.path(resource_id)
+            names = [_crp_texture_tag(page).strip() for page in pages]
+            return archive_textures(fsh_path and path_to_name(fsh_path), names, "the track's FSH")
+        return [
+            TextureRef(f'Page {page}', missing='A car texture page is composed from the images of the .tpg when drawn')
+            for page in dict.fromkeys(pages)
+        ]
+
+    def mesh_polygon_data_path(self, read_data, index: int) -> Optional[str]:
+        i, j, _, _, _ = self._layout(read_data).polygons[index]
+        return f'articles/{i}/parts/{j}/data'
+
+    def mesh_vertex_part(self, read_data, index: int) -> Optional[str]:
+        i, _, lod, frame, _ = self._layout(read_data).vertex(index)
+        return f'{i}/{lod}/{frame}'
+
+    def mesh_polygon_part(self, read_data, index: int) -> Optional[str]:
+        i, j, _, _, _ = self._layout(read_data).polygons[index]
+        return f'{i}/{self._part(read_data, i, j)["part_info"]["lod"]}/0'
+
+    def mesh_vertex_label(self, read_data, index: int) -> str:
+        layout = self._layout(read_data)
+        i, _, lod, frame, k = layout.vertex(index)
+        return f'Vertex {k} of {layout.names[i]} #{i} LOD{lod}' + (f' frame {frame}' if frame else '')
+
+    def mesh_polygon_label(self, read_data, index: int) -> str:
+        layout = self._layout(read_data)
+        i, j, k, _, _ = layout.polygons[index]
+        lod = self._part(read_data, i, j)['part_info']['lod']
+        return f'Triangle {k} of {layout.names[i]} #{i} LOD{lod}, part {j}'
+
+    def mesh_polygon_uvs(self, read_data, index: int) -> Optional[List[Optional[Dict]]]:
+        layout = self._layout(read_data)
+        i, j, _, _, uvs = layout.polygons[index]
+        lod = self._part(read_data, i, j)['part_info']['lod']
+        uv_part = layout.uvs.get((i, lod))
+        if uvs is None or uv_part is None:
+            return None
+        num_uvs = len(self._part(read_data, i, uv_part)['data'])
+        return [
+            {
+                'path': f'articles/{i}/parts/{uv_part}/data/data/{uv}',
+                'shared': layout.uv_users[(i, lod, uv)] > 1,
+            }
+            if uv < num_uvs
+            else None
+            for uv in uvs
+        ]
+
+
+class CrpGeometry(Nfs5TrackSpatialEditable, CrpMeshSpatialEditable, DeclarativeCompoundBlock):
     block_description = (
         'A set of 3D meshes, used for cars and tracks. Materials are parsed only partially. '
         'Contains many part blocks, '
@@ -1262,7 +1862,8 @@ class CrpGeometry(DeclarativeCompoundBlock):
             ),
             {
                 'usage': 'io,doc',
-                'description': 'Array of parts, ordered by article, for each article it is also ordered by type (identifier):<br/>'
+                'description': 'Array of parts, ordered by article, for each article it is also ordered by type (identifier); '
+                'written as the parts of the articles (their `parts`), one article after another:<br/>'
                 '- "minA" ("Anim") - the frame counts of the article\'s quaternion and vertex animations, tracks only<br/>'
                 '- "tqnA" ("Anqt") - the quaternion animation\'s frames (0x34 bytes each, see [UnkPart4](#unkpart4)); '
                 'the article goes to the animated bundle unless it has a `rt` part, tracks only<br/>'
@@ -1317,24 +1918,37 @@ class CrpGeometry(DeclarativeCompoundBlock):
         ctx.buffer.seek(end)
         return data
 
+    @staticmethod
+    def with_article_parts(data) -> dict:
+        """`data` with `parts` made of the parts of the articles, one article after another, and each article's
+        `local_offset` counted from them (its `num_parts` is the count of its `parts`): the articles' parts are what an
+        edit changes (the GUI's data has no `parts`), an article's parts may be added or removed"""
+        num_articles, num_common = len(data['articles']), len(data['common_parts'])
+        articles, parts = [], []
+        for i, article in enumerate(data['articles']):
+            articles.append({**article, 'local_offset': num_articles + num_common + len(parts) - i})
+            parts.extend(article['parts'])
+        return {**data, 'articles': articles, 'parts': parts}
+
     def write(self, data, ctx: WriteContext = None, name: str = '') -> bytes:
         """The chunks, then the data of the parts in the order of the offsets read (`raw_data`): 16-byte aligned,
         data read at a 4 KB boundary starting at one again, the file padded to 4 KB. A part's data takes its `len`
-        bytes (a material or effect reads past a shorter `len`)"""
+        bytes (a material or effect reads past a shorter `len`). The parts are the articles' (`with_article_parts`)"""
+        data = self.with_article_parts(data)
         res = bytearray(super().write(data, ctx, name))
         self_ctx = WriteContext(data=data, name=name, block=self, parent=ctx)
         for chunk, path, block, part in sorted(self._part_chunks(data), key=lambda x: 16 * x[0] + x[3]['offset']):
             header = 16 * chunk
             # the data length as written: the 24 bits above the info byte `unk0`
             length = int.from_bytes(res[header + 5 : header + 8], 'little')
-            alignment = _CRP_PAGE if (header + part['offset']) % _CRP_PAGE == 0 else 16
+            alignment = CRP_PAGE if (header + part['offset']) % CRP_PAGE == 0 else 16
             position = -(-len(res) // alignment) * alignment
             res += bytes(position - len(res))
             part_ctx = WriteContext(data=part, name=path, block=block, parent=self_ctx)
             packed = block.field_blocks_map['data'].pack(part['data'], ctx=part_ctx, name='data')
             res += packed[:length].ljust(length, b'\0')
             res[header + 12 : header + 16] = (position - header).to_bytes(4, 'little')
-        res += bytes(-len(res) % _CRP_PAGE)
+        res += bytes(-len(res) % CRP_PAGE)
         return bytes(res)
 
     def estimate_packed_size(self, data, ctx: WriteContext = None) -> int:

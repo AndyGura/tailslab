@@ -1,19 +1,17 @@
-<mat-selection-list
-  [multiple]="false"
-  (selectionChange)="selectedValue = $event.source.selectedOptions.selected[0].value">
-  @for (key of keys; track key) {
-    <mat-list-option [value]="key" [selected]="selectedValue == key">
-      @if (resources[key].schema; as schema) {
-        <mat-icon matListItemIcon>{{ fileFormatIcon(schema.block_class_mro) }}</mat-icon>
-      } @else {
-        <mat-icon matListItemIcon>error</mat-icon>
-      }
-      {{ key }}
-    </mat-list-option>
-  }
-</mat-selection-list>
+<app-list-panel>
+  <div class="list-label">
+    {{ label }} · {{ rows.length }}
+    <app-list-hide-button></app-list-hide-button>
+  </div>
+  <app-entry-list
+    class="entries"
+    [items]="rows"
+    [selectedKey]="selectedValue"
+    maxHeight="calc(100vh - 188px)"
+    (select)="selectedValue = $event"></app-entry-list>
+</app-list-panel>
 @if (selectedValue) {
-  <mat-card>
+  <app-detail-pane>
     <app-editor [resourceOrError]="resources[selectedValue]"></app-editor>
-  </mat-card>
+  </app-detail-pane>
 }

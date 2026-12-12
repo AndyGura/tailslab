@@ -23,7 +23,9 @@ class FileDialogAPI:
         """
         self.api = api
 
-    def open_file_dialog(self, multiple: bool = False, file_types: Optional[List[str]] = None) -> List[str]:
+    def open_file_dialog(
+        self, multiple: bool = False, file_types: Optional[List[str]] = None, directory: Optional[str] = None
+    ) -> List[str]:
         """
         Open a file dialog and return the selected file paths.
 
@@ -31,11 +33,15 @@ class FileDialogAPI:
             multiple: Whether to allow selecting multiple files
             file_types: Filters in pywebview's format, e.g. ['Images (*.png;*.jpg)', 'All files (*.*)'], the first
                 one is preselected. All files when empty
+            directory: The folder the dialog opens in (the system's choice when None or not a folder)
 
         Returns:
             The list of selected file paths
         """
+        import os
+
         file_types = list(file_types or [])
+        directory = directory if directory and os.path.isdir(directory) else None
         window = bridge.get_window()
         if window is None:
             # No native web view (Linux/Eel): fall back to a Tk file dialog,
@@ -56,6 +62,8 @@ class FileDialogAPI:
                 for description, patterns in (re.match(r'^(.*)\((.*)\)\s*$', x).groups() for x in file_types)
             ]
             options = {'filetypes': tk_file_types} if tk_file_types else {}
+            if directory:
+                options['initialdir'] = directory
             if multiple:
                 selection = askopenfilenames(**options)
                 if selection:
@@ -70,6 +78,7 @@ class FileDialogAPI:
 
         selection = window.create_file_dialog(
             webview.FileDialog.OPEN,
+            directory=directory or '',
             allow_multiple=multiple,
             file_types=tuple(file_types),
         )
@@ -161,7 +170,12 @@ class FileDialogAPI:
             return result[0]
         return result
 
-    def select_directory_dialog(self) -> str:
+    def select_directory_dialog(self, directory: Optional[str] = None) -> str:
+        """A folder picked in a dialog opening in `directory` (the system's choice when None or not a folder), '' when
+        canceled"""
+        import os
+
+        initial = directory if directory and os.path.isdir(directory) else None
         window = bridge.get_window()
         if window is None:
             # No native web view (Linux/Eel): fall back to a Tk directory dialog.
@@ -170,12 +184,12 @@ class FileDialogAPI:
 
             root = tk.Tk()
             root.withdraw()
-            directory = filedialog.askdirectory()
+            directory = filedialog.askdirectory(**({'initialdir': initial} if initial else {}))
             root.destroy()
             return directory or ''
         import webview
 
-        selection = window.create_file_dialog(webview.FileDialog.FOLDER)
+        selection = window.create_file_dialog(webview.FileDialog.FOLDER, directory=initial or '')
         if not selection:
             return ''
         if isinstance(selection, (list, tuple)):

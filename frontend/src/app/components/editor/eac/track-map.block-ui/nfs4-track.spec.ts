@@ -1,5 +1,18 @@
-import { nfs4Roads, nfs4SplinePoints } from './nfs4-track';
-import { NFS4_TRACK_ADAPTER } from './track-map-adapters';
+import {
+  NFS4_TRACK_ADAPTER,
+  nfs4AreaShapes,
+  nfs4BlockProps,
+  nfs4HandleArea,
+  nfs4HandlePanels,
+  nfs4IsClosed,
+  nfs4Overlays,
+  nfs4Roads,
+  nfs4SplinePoints,
+} from './nfs4-track';
+import { formatNfs4Glow, parseNfs4Glows, setNfs4Glow } from './nfs4-linked';
+import { nfs4BankSounds, Nfs4TrackSourceComponent } from './nfs4-track-source/nfs4-track-source.component';
+import { nfs4BillboardTurn } from '../../../../../nfs-three-lib/nfs4-track-map-entity';
+import { isTrackLightLit, trackLightGlow } from '../../../../../nfs-three-lib/track-light-glows';
 
 // A straight road of 12 slices along +z, 10 apart. Slices 2..4 open on the right onto 10..8 (a shortcut whose ends
 // link each other), slices 6..7 on the left onto 11..10 (one end only)
@@ -45,5 +58,193 @@ describe('NFS4 track', () => {
     expect(NFS4_TRACK_ADAPTER.splinePoints!(data).length).toBe(12);
     expect(NFS4_TRACK_ADAPTER.roads!(data).length).toBe(2);
     expect(NFS4_TRACK_ADAPTER.chunkPositions!(data).length).toBe(2);
+  });
+
+  // 2 blocks of 8 slices along +z, 10 apart (open: the ends are far apart), the right vector +x (63 / 64 long), walls 5
+  // left and 7 right, a lane 3 wide each side; block 0 has a knockable object and a light, block 1 a vertex
+  function track() {
+    const vroad = Array.from({ length: 16 }, (_, i) => ({
+      ref_point: { x: 0, y: 0, z: i * 10 },
+      forward: { x: 0, y: 0, z: 63 / 64 },
+      right: { x: 63 / 64, y: 0, z: 0 },
+      left_wall: 5,
+      right_wall: 7,
+      left_lane_width: 3,
+      right_lane_width: 3,
+      left_lanes: 1,
+      right_lanes: 1,
+      left_link: -1,
+      right_link: -1,
+    }));
+    const noObjects = { object_headers: [], objects: [] };
+    const block = (b: number) => ({
+      vertices: [{ x: 2, y: 0, z: b * 80 + 71 }],
+      lightsrc: b === 0 ? [{ position: { x: 1, y: 2, z: 33 }, glow: 0, unk: 0xffff }] : [],
+      soundsrc: [],
+      xobj: [{ pt: { x: 4, y: 0, z: 12 } }],
+      extra_objects_0:
+        b === 0
+          ? { object_headers: [{ type: 4, index: 0, pt: { x: 4, y: 0, z: 12 } }], objects: [{ vertices: [] }] }
+          : noObjects,
+      extra_objects_1: noObjects,
+      extra_objects_2: noObjects,
+      extra_objects_3: noObjects,
+    });
+    return {
+      vroad,
+      blocks_headers: [0, 1].map(b => ({ position: { x: 0, y: 0, z: b * 80 + 35 }, num_slices: 8 })),
+      blocks: [block(0), block(1)],
+      global_objects_0: noObjects,
+      global_objects_1: {
+        object_headers: [{ type: 6, pt: { x: 0, y: 0, z: 150 } }],
+        objects: [{ vertices: [], special_data: { location: { x: 0, y: 0, z: 150 } } }],
+      },
+    };
+  }
+
+  it('outlines the block between its walls to the next block, the slice from wall to wall, lanes and walls as posts', () => {
+    const shapes = nfs4AreaShapes(track(), 3)!;
+    // the right wall of slices 0..8, the left one back, closed; metres
+    expect(shapes.outline.length).toBe(19);
+    expect(shapes.outline[0].x).toBeCloseTo(7 * 1.3);
+    expect(shapes.outline[8].z).toBeCloseTo(80 * 1.3);
+    expect(shapes.outline[9].x).toBeCloseTo(-5 * 1.3);
+    expect(shapes.slice[0].x).toBeCloseTo(-6.5);
+    expect(shapes.posts.map(p => [p.kind, Math.round(p.position.x * 10) / 10])).toEqual([
+      ['verge', -3.9],
+      ['verge', 3.9],
+      ['barrier', -6.5],
+      ['barrier', 9.1],
+    ]);
+    expect(nfs4AreaShapes(track(), 16)).toBeNull();
+  });
+
+  it('gives the slice of a handle: its own, the nearest of its block to a vertex, an object, a light', () => {
+    const data = track();
+    expect(nfs4IsClosed(data)).toBeFalse();
+    expect(nfs4HandleArea(data, 'road_point', '5')).toBe(5);
+    expect(nfs4HandleArea(data, 'ai_line', '9')).toBe(9);
+    expect(nfs4HandleArea(data, 'ai_line_reverse', '10')).toBe(10);
+    expect(nfs4HandleArea(data, 'terrain_vertex', '1/0')).toBe(15);
+    expect(nfs4HandleArea(data, 'light', '0/0')).toBe(3);
+    expect(nfs4HandleArea(data, 'prop', '0/0/0')).toBe(1);
+    // a global object: the nearest slice of its nearest block
+    expect(nfs4HandleArea(data, 'prop', 'g1/0')).toBe(15);
+  });
+
+  it("lists a block's objects, the global ones nearest to it too, and shows an object with its collision reference", () => {
+    const data = track();
+    expect(nfs4BlockProps(data, 3)).toEqual([{ id: '0/0/0', label: '#0/0/0 knockable' }]);
+    expect(nfs4BlockProps(data, 12)).toEqual([{ id: 'g1/0', label: 'Global #g1/0 physics' }]);
+    expect(nfs4HandlePanels(data, 'prop', '0/0/0')[0].fields).not.toContain('type');
+    expect(nfs4HandlePanels(data, 'prop', '0/0/0').map(p => p.path)).toEqual([
+      'blocks/0/extra_objects_0/object_headers/0',
+      'blocks/0/xobj/0',
+    ]);
+    expect(nfs4HandlePanels(data, 'prop', 'g1/0').map(p => p.path)).toEqual([
+      'global_objects_1/object_headers/0',
+      'global_objects_1/objects/0/special_data',
+    ]);
+    expect(nfs4HandlePanels(data, 'road_point', '2')).toEqual([]);
+  });
+
+  it('draws the lane centres and the walls of the slices, the AI lines of the files', async () => {
+    const [aiLine, reverseLine, lanes, walls] = await nfs4Overlays(track(), []);
+    expect(aiLine.lines).toEqual([]);
+    expect(reverseLine.key).toBe('ai_line_reverse');
+    expect(reverseLine.lines).toEqual([]);
+    expect(lanes.lines.map(l => [l.points.length, Math.round(l.points[0].x * 100) / 100])).toEqual([
+      [16, 1.95],
+      [16, -1.95],
+    ]);
+    expect(walls.lines.length).toBe(2);
+  });
+
+  it("shows a light's and a sound source's position in their data panel, the rest in their section", () => {
+    const data = track();
+    expect(nfs4HandlePanels(data, 'light', '0/0')).toEqual([
+      { title: 'Light source 0 of block 0', path: 'blocks/0/lightsrc/0', fields: ['position', 'unk'] },
+    ]);
+    expect(NFS4_TRACK_ADAPTER.handleComponent!('light')).toBe(Nfs4TrackSourceComponent);
+    expect(NFS4_TRACK_ADAPTER.handleComponent!('sound')).toBe(Nfs4TrackSourceComponent);
+    expect(NFS4_TRACK_ADAPTER.handleComponent!('prop')).toBeNull();
+  });
+
+  it("reads the glows of [track glows] over the game's and writes a glow back into its line", () => {
+    const text = '[light]\r\nAmbientRed=100\r\n[Track Glows]\r\nGLOW1=[200, 1, 2, 3], 1, 5, 27, 4.5, (2, 3), T2\r\n';
+    const glows = parseNfs4Glows(text);
+    expect(glows.length).toBe(32);
+    expect(glows[1]).toEqual({
+      alpha: 200,
+      red: 1,
+      green: 2,
+      blue: 3,
+      blinks: 1,
+      blink_shift: 5,
+      blink_phase: 27,
+      size: 4.5,
+      on_seconds: 2,
+      off_seconds: 3,
+      start_stage: 2,
+    });
+    // the game's glow 7: red, blinking every 2 s
+    expect([glows[7].red, glows[7].blinks, glows[7].blink_shift, glows[7].size]).toEqual([255, 1, 6, 3.125]);
+    // the key's line replaced (its spelling kept), a missing one added to the section, the line breaks kept
+    let edited = setNfs4Glow(text, 1, { ...glows[1], size: 6 });
+    expect(edited).toContain('GLOW1=[200,1,2,3], 1, 5, 27, 6.00, (2, 3), T2\r\n');
+    edited = setNfs4Glow(edited, 4, { ...glows[4], red: 9 });
+    expect(edited.split('\r\n').slice(3, 5)).toEqual([
+      'GLOW1=[200,1,2,3], 1, 5, 27, 6.00, (2, 3), T2',
+      'glow4=' + formatNfs4Glow({ ...glows[4], red: 9 }),
+    ]);
+    expect(parseNfs4Glows(edited)[4].red).toBe(9);
+    expect(parseNfs4Glows(setNfs4Glow('', 0, glows[1]))[0]).toEqual(glows[1]);
+  });
+
+  it('lists the sounds of the track sound bank by their slots', () => {
+    const tags = (samples: number, loop: boolean) => [
+      { tag: 'num_samples', value: samples },
+      { tag: 'sampling_rate', value: 11025 },
+      ...(loop ? [{ tag: 'loop_end', value: samples - 1 }] : []),
+    ];
+    const bank = {
+      items_descr: [76, 0, 120, 0, 152],
+      items: [{ tags: tags(11025, true) }, { tags: tags(22050, false) }, { tags: [] }],
+    };
+    expect(nfs4BankSounds(bank)).toEqual([
+      { index: 0, seconds: 1, loops: true },
+      { index: 2, seconds: 2, loops: false },
+      { index: 4, seconds: null, loops: false },
+    ]);
+  });
+
+  it("turns a billboard to face the camera: the model's +y from the camera to it", () => {
+    // camera south of it: as stored; west of it: a quarter turn clockwise (+y to +x)
+    expect(nfs4BillboardTurn({ x: 0, y: 10, z: 0 }, { x: 0, y: 0, z: 5 })).toBeCloseTo(0);
+    const turn = nfs4BillboardTurn({ x: 10, y: 0, z: 0 }, { x: 0, y: 0, z: 0 });
+    expect([-Math.sin(turn), Math.cos(turn)].map(v => Math.round(v * 1000) / 1000)).toEqual([1, 0]);
+  });
+
+  it('lights a glow by its blinking, on / off times and start light stage', () => {
+    const glow = trackLightGlow({
+      name: 'light_0_0',
+      position: { x: 1, y: 2, z: 3 },
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+      type: 'light',
+      color: '#ff8000',
+      alpha: 0.5,
+      size: 5,
+      blink_bit: 6,
+      blink_phase: 0,
+    } as any)!;
+    expect(glow.color).toEqual([1, 128 / 255, 0, 0.5]);
+    // off while bit 6 of the tick is 1: 64 ticks lit, 64 off
+    expect([0, 63, 64, 127, 128].map(t => isTrackLightLit(glow, t, 0))).toEqual([true, true, false, false, true]);
+    const timed = { ...glow, blinkBit: -1, onTicks: 128, offTicks: 64 };
+    expect([0, 127, 128, 191, 192].map(t => isTrackLightLit(timed, t, 0))).toEqual([true, true, false, false, true]);
+    // T2: lit in the last second before the start only
+    const start = { ...glow, blinkBit: -1, startStage: 2 };
+    expect([0, 1, 2, 3].map(stage => isTrackLightLit(start, 0, stage))).toEqual([false, true, false, false]);
+    expect(trackLightGlow({ name: 'prop_0', type: 'model' } as any)).toBeNull();
   });
 });

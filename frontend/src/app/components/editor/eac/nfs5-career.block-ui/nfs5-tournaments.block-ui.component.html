@@ -10,6 +10,11 @@
       schema: resourceSchema,
     }"></app-block-actions>
 }
+<app-linked-files
+  variant="panel"
+  [resourceId]="resourceId"
+  [disabled]="disabled"
+  (changed)="loadLookups()"></app-linked-files>
 
 <ng-template #fields let-names>
   <app-compound-block-ui

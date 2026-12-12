@@ -1,3 +1,4 @@
+import gzip
 import json
 import math
 import os
@@ -6,12 +7,11 @@ import shutil
 import struct
 import tempfile
 import unittest
-from configparser import ConfigParser
+from unittest.mock import ANY
 
 from PIL import Image
 
 from serializers.geometries import (
-    track_templates,
     compose_texture_page,
     crp_car_texture_page_sources,
     crp_image_atlas_position,
@@ -30,10 +30,12 @@ from serializers.geometries import (
 )
 from serializers.common.three_d import SubMesh
 from serializers.misc.nfs5_car_model import (
-    crp_car_is_image_used,
     nfs5_car_packages,
     nfs5_car_tpg_info,
     nfs5_damage_zones,
+    nfs5_image_rule,
+    nfs5_image_rule_passes,
+    nfs5_page_files,
     nfs5_paint_band,
     nfs5_race_slots,
     nfs5_style_slots,
@@ -45,6 +47,12 @@ from serializers.common.three_d.glb_morph_targets import (
     read_glb,
     write_glb,
 )
+from resources.eac.ini import IniLookup, parse_porsche_ini
+
+
+def porsche_ini(text: str) -> IniLookup:
+    """An NFS5 `.tpg` / `packages.ini` text as Porsche.exe reads its keys"""
+    return IniLookup(parse_porsche_ini(text.encode('latin-1')))
 
 
 class TestCrpImageAtlasPosition(unittest.TestCase):
@@ -127,6 +135,25 @@ def _geo_part(vertices=(), polygons=(), num_vrtx=None, num_plgn=None):
 def _geo_parts(**parts):
     """32 GEO parts, `part_<n>` given, the others empty"""
     return [parts.get(f'part_{i}', _geo_part()) for i in range(32)]
+
+
+class TestGeoHandleParts(unittest.TestCase):
+    def test_handles_should_name_their_part_by_its_index(self):
+        from resources.eac.geometries.nfs2 import GeoGeometry
+
+        triangle = _geo_polygon([0, 1, 2], four=False, flip=True)
+        triangle['mapping']['double_sided'] = False
+        triangle['texture_name'] = 'body'
+        data = {
+            'parts': _geo_parts(
+                part_0=_geo_part([(0, 0, 0), (256, 0, 0), (0, 0, 256)], [triangle]),
+                part_21=_geo_part([(0, 0, 0), (512, 0, 0), (0, 0, 512)], [triangle]),
+            )
+        }
+        block = GeoGeometry()
+        # a position of both parts: a handle of each, of its own part (the GUI's `meshPartFunction`, `geoMeshPart`)
+        self.assertEqual([h['part'] for h in block.spatial_handles(data, 'vertex')], ['0'] * 3 + ['21'] * 3)
+        self.assertEqual([h['part'] for h in block.spatial_handles(data, 'polygon')], ['0', '21'])
 
 
 class TestGeoVertexNormals(unittest.TestCase):
@@ -805,8 +832,7 @@ class TestCrpCarTexturePageSources(unittest.TestCase):
         )
 
     def test_layout_from_tpg(self):
-        tpg = ConfigParser(strict=False)
-        tpg.read_string(
+        tpg = porsche_ini(
             """
 [tpage1.details]
 mirrortpage=2
@@ -825,8 +851,7 @@ tpage=3
 
 class TestCrpCarStyle(unittest.TestCase):
     def setUp(self):
-        self.tpg = ConfigParser(strict=False, interpolation=None)
-        self.tpg.read_string(
+        self.tpg = porsche_ini(
             """
 [header]
 numfiles=1
@@ -884,11 +909,10 @@ testdrive=1
         # texture slots follow the 60 geometry slots; slot 10 shows the race number decals
         self.assertEqual(nfs5_style_slots(self.tpg, 0), {8: 3, 64: 1, 10: 0})
         self.assertEqual(nfs5_style_slots(self.tpg, 1, race_number=True), {8: 1, 10: 1})
-        self.assertEqual(nfs5_style_slots(ConfigParser(), 0), {})
+        self.assertEqual(nfs5_style_slots(porsche_ini(''), 0), {})
 
     def test_race_slots(self):
-        tpg = ConfigParser(strict=False, interpolation=None)
-        tpg.read_string('[style1]\ncount=2\ngeometry1=37\ntype1=1\ngeometry2=42\ntype2=1\n')
+        tpg = porsche_ini('[style1]\ncount=2\ngeometry1=37\ntype1=1\ngeometry2=42\ntype2=1\n')
         slots = nfs5_race_slots(tpg, driver=5)
         # the convertible top up (41 = 1), its animated top hidden, the driver's body, arms and hands
         self.assertEqual(
@@ -899,21 +923,41 @@ testdrive=1
 
     def test_image_selection_in_a_race(self):
         slots = nfs5_style_slots(self.tpg, 0)
-        self.assertFalse(crp_car_is_image_used(self.tpg, 1, 'top', slots))
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'top1', slots))
+        self.assertFalse(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'top'), slots))
+        self.assertTrue(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'top1'), slots))
         # the race number decal is drawn (its articles show by slot 10)
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'dec', slots))
+        self.assertTrue(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'dec'), slots))
         # the race's images, not the showroom's
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'fro', slots))
-        self.assertFalse(crp_car_is_image_used(self.tpg, 1, 'frf', slots))
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'sid', slots))
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'top', {}))
+        self.assertTrue(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'fro'), slots))
+        self.assertFalse(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'frf'), slots))
+        self.assertTrue(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'sid'), slots))
+        self.assertTrue(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'top'), {}))
         # night images at night only; test drive images on the skid pad of a factory mission only
-        self.assertFalse(crp_car_is_image_used(self.tpg, 1, 'gnl', slots))
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'gnl', slots, night=1))
-        self.assertFalse(crp_car_is_image_used(self.tpg, 1, 'fag', slots))
-        self.assertTrue(crp_car_is_image_used(self.tpg, 1, 'fag', slots, skidpad=True, factory_mission=True))
-        self.assertFalse(crp_car_is_image_used(self.tpg, 1, 'fag', slots, skidpad=True))
+        self.assertFalse(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'gnl'), slots))
+        self.assertTrue(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'gnl'), slots, night=1))
+        self.assertFalse(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'fag'), slots))
+        self.assertTrue(
+            nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'fag'), slots, skidpad=True, factory_mission=True)
+        )
+        self.assertFalse(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'fag'), slots, skidpad=True))
+
+    def test_image_rules(self):
+        self.assertIsNone(nfs5_image_rule(self.tpg, 1, 'sid'))
+        self.assertEqual(
+            nfs5_image_rule(self.tpg, 1, 'top1 '),
+            {'slots': [[8, 3], [8, 4]], 'frontend': -1, 'night': -1, 'testdrive': -1},
+        )
+        self.assertEqual(nfs5_image_rule(self.tpg, 1, 'dec')['slots'], [[64, 1]])
+        frf = nfs5_image_rule(self.tpg, 1, 'frf')
+        gnl = nfs5_image_rule(self.tpg, 1, 'gnl')
+        # the showroom draws its images, and those of any time of day (0x439c60 reads `night` in a race only)
+        self.assertTrue(nfs5_image_rule_passes(frf, {}, front_end=True))
+        self.assertFalse(nfs5_image_rule_passes(nfs5_image_rule(self.tpg, 1, 'fro'), {}, front_end=True))
+        self.assertTrue(nfs5_image_rule_passes(gnl, {}, front_end=True))
+        self.assertTrue(nfs5_image_rule_passes(None, {}))
+        # off the skid pad a test drive image of 0 is drawn, of 1 not
+        self.assertTrue(nfs5_image_rule_passes({'slots': [], 'frontend': -1, 'night': -1, 'testdrive': 0}, {}))
+        self.assertEqual(nfs5_page_files(self.tpg), {0: (0, ANY), 1: (0, ANY)})
 
     def test_tpg_info(self):
         info = nfs5_car_tpg_info(self.tpg)
@@ -937,8 +981,7 @@ testdrive=1
         )
 
     def test_packages(self):
-        packages = ConfigParser(strict=False, interpolation=None)
-        packages.read_string('[header]\ncount=2\n[package1]\n[package2]\nband1=1\nband14=2\n')
+        packages = porsche_ini('[header]\ncount=2\n[package1]\n[package2]\nband1=1\nband14=2\n')
         result = nfs5_car_packages(packages)
         self.assertEqual(result[0], [0] * 14 + [3, 3, 0, 0])
         self.assertEqual(result[1][1], 1)
@@ -1055,7 +1098,7 @@ class TestCrpGeometrySerializer(unittest.TestCase):
             self._serialize('test/samples/356b.crp', out)
             # wheel and window materials keep the alpha channel, other pages are opaque
             for page, size in [('0', 256), ('1', 256), ('2', 256), ('3', 128), ('3_alpha', 128), ('4_alpha', 64)]:
-                with Image.open(os.path.join(out, 'textures', f'page_{page}.png')) as img:
+                with Image.open(os.path.join(out, 'assets', f'page_{page}.png')) as img:
                     self.assertEqual(img.size, (size, size))
             with open(os.path.join(out, 'material.mtl')) as f:
                 mtl = f.read()
@@ -1078,6 +1121,47 @@ class TestCrpGeometrySerializer(unittest.TestCase):
             # triangle parts without index rows
             self.assertIn('\no Needle1_a57_LOD1_ai0_', obj)
             self.assertIn('\no InteriorDoorInGlass_a43_LOD1_ai0_', obj)
+
+    def test_texture_of_every_material(self):
+        with tempfile.TemporaryDirectory() as out:
+            self._serialize('test/samples/356b.crp', out)
+            with open(os.path.join(out, 'geometry_extra.json')) as f:
+                textures = json.load(f)['nfs5MaterialTextures']
+            # the materials of the meshes, their pages as the MTL names them
+            self.assertEqual(textures['0'], 'page_0')
+            for name in textures.values():
+                if name is not None:
+                    self.assertTrue(os.path.isfile(os.path.join(out, 'assets', f'{name}.png')), name)
+
+    def test_front_end_models_are_no_cars(self):
+        import shutil
+        from library.utils.id import join_id, path_to_name
+        from serializers.geometries import (
+            NFS5_CAR_SPECULAR_TEXTURES,
+            NFS5_CAR_STRIPE_PACKAGES,
+            NFS5_CAR_TEXTURE_PAGES,
+            is_nfs5_front_end_model,
+        )
+
+        self.assertTrue(is_nfs5_front_end_model('C---DRIVE/NFS5/FEData/Models/dealer2a.crp__data'))
+        self.assertTrue(is_nfs5_front_end_model('/nfs5/fedata/models/garage.crp'))
+        self.assertFalse(is_nfs5_front_end_model('/nfs5/GameData/CarModel/356_1.crp__data'))
+        self.assertFalse(is_nfs5_front_end_model('/nfs5/Models/garage.crp'))
+        with tempfile.TemporaryDirectory() as root:
+            models = os.path.join(root, 'FEData', 'Models')
+            os.makedirs(models)
+            shutil.copy('test/samples/356b.crp', os.path.join(models, 'room.crp'))
+            room = join_id(path_to_name(os.path.join(models, 'room.crp')), 'data')
+            car = join_id('test/samples/356b.crp', 'data')
+            # the front end reads the room's .tpg, nothing of the car files
+            self.assertEqual(
+                [
+                    f.is_used_by(room)
+                    for f in (NFS5_CAR_TEXTURE_PAGES, NFS5_CAR_STRIPE_PACKAGES, NFS5_CAR_SPECULAR_TEXTURES)
+                ],
+                [True, False, False],
+            )
+            self.assertTrue(all(f.is_used_by(car) for f in (NFS5_CAR_TEXTURE_PAGES, NFS5_CAR_STRIPE_PACKAGES)))
 
     def test_car_model_data(self):
         from library import require_resource_as
@@ -1107,7 +1191,7 @@ class TestCrpGeometrySerializer(unittest.TestCase):
         _, crp_block, crp_data = require_resource_as(path_to_name('test/samples/356b.crp'), CrpGeometry)
         meshes = list(serializer._build_article_meshes(crp_data, crp_block, lambda m: None, True))
         serializer._add_car_model_data(Scene(), crp_data, crp_block, meshes, None, None)
-        by_name = {sub_mesh.name: (sub_mesh, sources) for _, _, _, sub_mesh, sources in meshes}
+        by_name = {sub_mesh.name: (sub_mesh, sources) for _, _, _, sub_mesh, sources, _ in meshes}
         body, sources = by_name['Body_a30_LOD1_ai0']
         damaged, _ = by_name['Body_a30_LOD1_ai0_damaged']
         self.assertEqual(len(body.morph_targets['damaged']), len(body.vertices))
@@ -1118,14 +1202,17 @@ class TestCrpGeometrySerializer(unittest.TestCase):
         self.assertTrue(animated and all('frame1' in m.morph_targets for m in animated))
         # the game's normals and the materials of the vertices; the render methods' reflection layers
         materials = extra['nfs5Car']['materials']
-        self.assertEqual(extra['nfs5Car']['formatVersion'], 2)
+        self.assertEqual(extra['nfs5Car']['formatVersion'], 3)
+        # no .tpg next to the sample: no page layers
+        self.assertNotIn('pageLayers', extra['nfs5Car'])
+        self.assertTrue(all('type' in g for g in glares))
         by_method = {m['method']: m for m in materials}
         self.assertEqual(by_method['CarExtEnv']['specular']['passes'], [2, 4])
         self.assertEqual(by_method['CarWindow']['specular']['passes'], [0])
         self.assertIsNone(by_method['CarExt']['specular'])
         self.assertTrue({m['specular']['param'] for m in materials if m['specular']} <= {0.0, 0.5, 1.0})
         meshes = list(serializer._build_article_meshes(crp_data, crp_block, lambda m: None, True, car=True))
-        body = next(sub_mesh for _, _, _, sub_mesh, _ in meshes if sub_mesh.name == 'Body_a30_LOD1_ai0')
+        body = next(sub_mesh for _, _, _, sub_mesh, _, _ in meshes if sub_mesh.name == 'Body_a30_LOD1_ai0')
         self.assertEqual(len(body.vertex_normals), len(body.vertices))
         self.assertAlmostEqual(sum(x * x for x in body.vertex_normals[0]), 1, 4)
         corner_materials = body.vertex_byte_attributes['_NFS5_MATERIAL']
@@ -1134,6 +1221,50 @@ class TestCrpGeometrySerializer(unittest.TestCase):
         self.assertTrue({v[0] for v in corner_materials} <= {m['index'] for m in materials})
         corners = extra['nfs5Materials']['Body_a30_LOD1_ai0_page_0']
         self.assertEqual(len(corners), len(extra['nfs5DamageZones']['Body_a30_LOD1_ai0_page_0']))
+
+    def test_page_layers(self):
+        """The images of the pages with their rules: the race's composition of them is the exported page"""
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy('test/samples/356b.crp', tmp)
+            with open(os.path.join(tmp, '356b.tpg'), 'w') as f:
+                f.write(
+                    '[header]\nnumfiles=1\nnumtpages=2\n[tpage1.details]\nwidth=256\nheight=256\n'
+                    '[tpage2.details]\nwidth=256\nheight=256\nsourcetpage=1\n[file1.details]\ntpage=1\n'
+                    '[style1]\nname=Coupe\ncount=1\ngeometry1=7\ntype1=0\n'
+                    '[style2]\nname=Cabrio\ncount=1\ngeometry1=7\ntype1=3\n'
+                    '[file1.top]\ncount=1\ngeometry1=7\ntype1=0\n[file1.top1]\ncount=1\ngeometry1=7\ntype1=3\n'
+                    '[file1.lit1]\nfrontend=1\n'
+                )
+            out = os.path.join(tmp, 'out')
+            self._serialize(os.path.join(tmp, '356b.crp'), out)
+            with open(os.path.join(out, 'geometry_extra.json')) as f:
+                layers = json.load(f)['nfs5Car']['pageLayers']
+            with gzip.open(os.path.join(out, layers['file']), 'rb') as f:
+                texels = f.read()
+            with Image.open(os.path.join(out, 'assets', 'page_0.png')) as png:
+                exported = png.convert('RGBA').tobytes()
+        images = layers['images']
+        self.assertEqual(len(texels), sum(i['width'] * i['height'] * 4 for i in images))
+        self.assertEqual(layers['pages']['0'], layers['pages']['1'])
+        rules = {layer['alias']: layer['rule'] for layer in layers['pages']['0']}
+        self.assertEqual(rules['top1']['slots'], [[7, 3]])
+        self.assertEqual(rules['lit1']['frontend'], 1)
+        self.assertIsNone(rules['ext'])
+
+        def compose(slots):
+            page = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
+            for layer in layers['pages']['0']:
+                if nfs5_image_rule_passes(layer['rule'], slots):
+                    image = images[layer['image']]
+                    data = texels[image['offset'] : image['offset'] + image['width'] * image['height'] * 4]
+                    page.paste(
+                        Image.frombytes('RGBA', (image['width'], image['height']), data), (layer['x'], layer['y'])
+                    )
+            return page.tobytes()
+
+        # the export's page is the race's of the first style
+        self.assertEqual(compose({7: 0}), exported)
+        self.assertNotEqual(compose({7: 3}), exported)
 
     def test_malformed_tpg_falls_back_to_default_layout(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1255,7 +1386,7 @@ class TestCrpTrackVertexColors(unittest.TestCase):
         block, data = self._article(color_rows, colors)
         return [
             sub_mesh
-            for _, _, _, sub_mesh, _ in CrpGeometrySerializer()._build_article_meshes(
+            for _, _, _, sub_mesh, _, _ in CrpGeometrySerializer()._build_article_meshes(
                 data, block, lambda material: 'cla2', article_index_in_names=True
             )
         ]
@@ -1306,6 +1437,38 @@ class TestEaglVertexColors(unittest.TestCase):
         self.assertEqual(unlit.vertex_colors, [])
 
 
+def serialize_fce_file(tmp_dir: str, fce_name: str, art: bytes = None, tga_names=(), num_arts=2, build=None):
+    """The model of `build` (default `build_fce3_data`) as a file `fce_name` with an .art and TGA files next to it,
+    exported: (output path, `fceTexturePages`, `fceTextureVFromBottom`)"""
+    from library import require_resource
+    from library.loader import clear_file_cache, path_to_name
+    from serializers import get_serializer
+    from test.resources.eac.test_geometries import build_fce3_data
+
+    block, data = (build or build_fce3_data)()
+    data['num_arts'] = num_arts
+    data['triangles'][2]['tex_page'] = 1
+    fce_path = os.path.join(tmp_dir, fce_name)
+    with open(fce_path, 'wb') as f:
+        f.write(block.pack(data))
+    if art is not None:
+        with open(os.path.join(tmp_dir, fce_name.rsplit('.', 1)[0] + '.ART'), 'wb') as f:
+            f.write(art)
+    for name in tga_names:
+        Image.new('RGBA', (4, 4), (0, 255, 0, 255)).save(os.path.join(tmp_dir, name), format='TGA')
+    clear_file_cache(fce_path)
+    (fce_id, block, data), _ = require_resource(path_to_name(fce_path))
+    serializer = get_serializer(block, data)
+    serializer.patch_settings(
+        {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+    )
+    out_path = os.path.join(tmp_dir, 'out/')
+    serializer.serialize(data, out_path, id=fce_id, block=block)
+    with open(os.path.join(out_path, 'geometry_extra.json')) as f:
+        extra = json.load(f)
+    return out_path, extra['fceTexturePages'], extra['fceTextureVFromBottom']
+
+
 class TestFce3GeometrySerializer(unittest.TestCase):
     def setUp(self):
         self.tmp_dir = tempfile.mkdtemp()
@@ -1313,7 +1476,7 @@ class TestFce3GeometrySerializer(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp_dir)
 
-    def _serialize_car_viv(self, build_data=None, fce_name='car.fce', textures=None):
+    def _serialize_car_viv(self, build_data=None, fce_name='car.fce', textures=None, folder=''):
         from io import BytesIO
 
         from library import require_resource
@@ -1339,7 +1502,8 @@ class TestFce3GeometrySerializer(unittest.TestCase):
             }
             for alias, item_bytes in [(fce_name, fce_block.pack(fce_data))] + tga_items
         ]
-        viv_path = os.path.join(self.tmp_dir, 'car.viv')
+        viv_path = os.path.join(self.tmp_dir, folder, 'car.viv')
+        os.makedirs(os.path.dirname(viv_path), exist_ok=True)
         with open(viv_path, 'wb') as f:
             f.write(bigf.pack(bigf_data))
         clear_file_cache(viv_path)
@@ -1365,9 +1529,9 @@ class TestFce3GeometrySerializer(unittest.TestCase):
         self.assertIn('map_Kd assets/car00.png', mtl)
         self.assertIn('newmtl car00_translucent', mtl)
         self.assertIn('alpha_mode blend', mtl)
-        # alpha channel of car texture is not transparency
+        # texel alpha 0: no 1555 alpha bit, drawn transparent (nfs3.exe 0x49cd00); the paint mask keeps the alpha
         with Image.open(os.path.join(out_path, 'assets/car00.png')) as png:
-            self.assertEqual(png.convert('RGBA').getpixel((0, 0)), (255, 0, 0, 255))
+            self.assertEqual(png.convert('RGBA').getpixel((0, 0)), (255, 0, 0, 0))
         with Image.open(os.path.join(out_path, 'assets/car00_paint_mask.png')) as png:
             self.assertEqual(png.convert('RGBA').getpixel((0, 0)), (255, 0, 0, 0))
         # vertices are shared by triangle corners with the same UV: quad has 5 of them (vertex 2 has different UV in
@@ -1378,6 +1542,94 @@ class TestFce3GeometrySerializer(unittest.TestCase):
         self.assertIn('v 1.0 4.0 2.0', obj)
         # V goes from bottom to top, as in OBJ
         self.assertIn('vt 0.0 0.25', obj)
+
+    def test_paint_mask_alpha_of_car_texture_should_be_opaque(self):
+        # alpha 1..254 paints the texel (primary, secondary), 255 keeps it: all of them opaque in the game
+        for alpha in (1, 100, 128, 254, 255):
+            out_path = self._serialize_car_viv(textures=[('car00.tga', (0, 255, 0, alpha))])
+            with Image.open(os.path.join(out_path, 'assets/car00.png')) as png:
+                self.assertEqual(png.convert('RGBA').getpixel((0, 0)), (0, 255, 0, 255))
+            with Image.open(os.path.join(out_path, 'assets/car00_paint_mask.png')) as png:
+                self.assertEqual(png.convert('RGBA').getpixel((0, 0)), (0, 255, 0, alpha))
+
+    def _write_sfx_fsh(self, *folder: str) -> dict:
+        """An SFX.FSH of glw3, glw1 and shad in `folder` of the temporary folder: the colours of its images"""
+        from resources.eac.archives import ShpiBlock
+        from serializers.archives import ShpiArchiveSerializer
+
+        images = os.path.join(self.tmp_dir, 'sfx')
+        os.makedirs(images)
+        colors = {'glw3': (255, 255, 255, 200), 'glw1': (10, 20, 30, 40), 'shad': (0, 0, 0, 255)}
+        for name, color in colors.items():
+            Image.new('RGBA', (2, 2), color).save(os.path.join(images, f'{name}.png'))
+        render = os.path.join(self.tmp_dir, *folder)
+        os.makedirs(render)
+        shpi = ShpiBlock()
+        with open(os.path.join(render, 'SFX.FSH'), 'wb') as f:
+            f.write(shpi.pack(ShpiArchiveSerializer().deserialize([images], id=None, block=shpi)))
+        return colors
+
+    def test_exports_the_light_textures_of_sfx_fsh_with_a_car(self):
+        # the game's GameData/Render/Pc/SFX.FSH (FCE3_LIGHT_TEXTURES): glw3 (glows) and glw1 (beams), as they are
+        colors = self._write_sfx_fsh('GameData', 'Render', 'Pc')
+        car = os.path.join('GameData', 'CarModel', 'Diab')
+        out_path = self._serialize_car_viv(folder=car)
+        for name in ('glw3', 'glw1'):
+            with Image.open(os.path.join(out_path, f'assets/{name}.png')) as png:
+                self.assertEqual(png.convert('RGBA').getpixel((0, 0)), colors[name])
+        self.assertFalse(os.path.exists(os.path.join(out_path, 'assets/shad.png')))
+        # a prop has no lights
+        shutil.rmtree(out_path)
+        out_path = self._serialize_car_viv(fce_name='CONE.FCE', folder=car)
+        self.assertFalse(os.path.exists(os.path.join(out_path, 'assets/glw3.png')))
+
+    def test_exports_the_light_textures_of_nfs4_sfx_fsh_with_a_car(self):
+        # nfs4.exe: Data/GameArt/SFX.FSH (FCE4_LIGHT_TEXTURES)
+        from test.resources.eac.test_geometries import build_fce4_data
+
+        colors = self._write_sfx_fsh('Data', 'GameArt')
+        out_path = self._serialize_car_viv(build_data=build_fce4_data, folder=os.path.join('Data', 'Cars', 'Ldia'))
+        with Image.open(os.path.join(out_path, 'assets/glw3.png')) as png:
+            self.assertEqual(png.convert('RGBA').getpixel((0, 0)), colors['glw3'])
+
+    def test_exports_levels_of_detail_of_the_cone(self):
+        def objects(fce_name):
+            with open(os.path.join(self._serialize_car_viv(fce_name=fce_name), 'geometry.obj')) as f:
+                return re.findall(r'^o (.*)$', f.read(), re.MULTILINE)
+
+        # nfs3.exe draws CONE.FCE's part 0, 1 or 2 by the distance; other models' parts are no levels
+        self.assertEqual(objects('CONE.FCE'), ['hp_0_HB__car00', 'mp_1_HLFW__car00_translucent'])
+        self.assertEqual(objects('COP0.FCE'), ['part_0_HB__car00', 'part_1_HLFW__car00_translucent'])
+
+    def test_exports_the_texture_pages_of_the_art_file(self):
+        # page 0: 2 x 1 texels BGRA (red opaque, blue transparent), page 1: none
+        art = struct.pack('<II', 2, 1) + bytes([0, 0, 255, 255, 255, 0, 0, 0]) + struct.pack('<II', 0, 0)
+        # nfs3.exe takes the .art of a model of two pages: CONE.TGA is not `CONE00.tga` anyway
+        out_path, pages, v_from_bottom = serialize_fce_file(self.tmp_dir, 'CONE.FCE', art, ['CONE.TGA'])
+        self.assertEqual(pages, ['CONE_0', None])
+        # the rows of an .art page are the texture's from its first one: V from the top
+        self.assertFalse(v_from_bottom)
+        with Image.open(os.path.join(out_path, 'assets/CONE_0.png')) as png:
+            rgba = png.convert('RGBA')
+            self.assertEqual([rgba.getpixel((0, 0)), rgba.getpixel((1, 0))], [(255, 0, 0, 255), (0, 0, 255, 0)])
+        with open(os.path.join(out_path, 'geometry.obj')) as f:
+            obj = f.read()
+        # page 1 has no texture
+        self.assertEqual(re.findall(r'^o (.*)$', obj, re.MULTILINE), ['hp_0_HB__CONE_0', 'mp_1_HLFW'])
+        # v 0.25 from the top: the OBJ's V goes from the bottom
+        self.assertIn('vt 0.0 0.75', obj)
+
+    def test_takes_the_tga_of_a_model_of_one_page(self):
+        art = struct.pack('<II', 1, 1) + bytes(4)
+        _, pages, v_from_bottom = serialize_fce_file(self.tmp_dir, 'COP9.FCE', art, ['COP900.TGA'], num_arts=1)
+        self.assertEqual((pages, v_from_bottom), (['COP900'], True))
+        _, pages, _ = serialize_fce_file(self.tmp_dir, 'COP8.FCE', art, [], num_arts=1)
+        self.assertEqual(pages, ['COP8_0'])
+
+    def test_extra_json_names_the_texture_pages(self):
+        textures = [('car00.tga', (255, 0, 0, 255)), ('car01.tga', (0, 255, 0, 255))]
+        with open(os.path.join(self._serialize_car_viv(textures=textures), 'geometry_extra.json')) as f:
+            self.assertEqual(json.load(f)['fceTexturePages'], ['car00', 'car01'])
 
     def test_exports_game_normals_and_chrome_classes(self):
         import json
@@ -1471,7 +1723,9 @@ class TestFce3GeometrySerializer(unittest.TestCase):
 
         self.assertEqual(set(self._exported_meta_extras(build_fce3_data)), {'collisionHalfSize', 'fceColors'})
         with open(os.path.join(self._serialize_car_viv(), 'geometry_extra.json')) as f:
-            self.assertEqual(set(json.load(f)), {'curves', 'dummies', 'objects'})
+            self.assertEqual(
+                set(json.load(f)), {'curves', 'dummies', 'objects', 'fceTexturePages', 'fceTextureVFromBottom'}
+            )
 
 
 # FCE4 triangle flag bits by name (`Fce4Triangle.flags`)
@@ -1768,7 +2022,7 @@ class TestFce4GeometrySerializer(unittest.TestCase):
             },
         )
 
-    def test_game_normals_of_the_chrome_parts(self):
+    def test_game_normals_of_every_part(self):
         scene, out_path = self._exported_scene(self._chrome_model)
         meshes = {m.name: m for m in scene.sub_meshes}
         # FCE normals in the export axes (x, z, y)
@@ -1785,11 +2039,13 @@ class TestFce4GeometrySerializer(unittest.TestCase):
         # ":OC" is not damaged by the game
         self.assertEqual(meshes['hp_1_OC__car00_high_chrome'].morph_target_normals, {})
         self.assertEqual(len(meshes['hp_1_OC__car00_high_chrome'].vertex_normals), 3)
+        # the parts without chrome have them too: the game lights every part by them
         for name in ('hp_2_HLFW__car00', 'hp_3_OD__car00', 'hp_3_OD__car00_damaged'):
-            self.assertEqual(meshes[name].vertex_normals, [], name)
+            self.assertEqual(meshes[name].vertex_normals, [[0.0, 0.0, 1.0]] * 3, name)
+        self.assertTrue(meshes['hp_2_HLFW__car00'].glb_game_normals)
         with open(os.path.join(out_path, 'geometry.obj')) as f:
             obj = f.read()
-        self.assertEqual(len(re.findall(r'^vn ', obj, re.MULTILINE)), 2 * (3 + 3 + 3) + 2 * 3)
+        self.assertEqual(len(re.findall(r'^vn ', obj, re.MULTILINE)), 2 * (3 + 3 + 3 + 3 + 3 + 3))
 
     def test_damaged_normals_in_glb(self):
         scene, _ = self._exported_scene(self._chrome_model)
@@ -1809,14 +2065,16 @@ class TestFce4GeometrySerializer(unittest.TestCase):
         self.assertNotIn('_GAME_NORMAL', nodes['hp_0_HB__car00_damaged']['primitives'][0]['attributes'])
         self.assertNotIn('_GAME_NORMAL_DAMAGED', nodes['hp_1_OC__car00_high_chrome']['primitives'][0]['attributes'])
         self.assertIn('_GAME_NORMAL', nodes['hp_1_OC__car00_high_chrome']['primitives'][0]['attributes'])
-        self.assertEqual(set(nodes['hp_2_HLFW__car00']['primitives'][0]['attributes']), {'POSITION', 'TEXCOORD_0'})
+        self.assertIn('_GAME_NORMAL', nodes['hp_2_HLFW__car00']['primitives'][0]['attributes'])
+        self.assertNotIn('_GAME_NORMAL_DAMAGED', nodes['hp_2_HLFW__car00']['primitives'][0]['attributes'])
 
-    def test_no_chrome_on_other_models(self):
+    def test_no_chrome_nor_damage_on_other_models(self):
         out_path = self._serialize_car_viv(self._chrome_model, fce_name='dash.fce')
         with open(os.path.join(out_path, 'geometry.obj')) as f:
             obj = f.read()
-        self.assertEqual(re.findall(r'^vn ', obj, re.MULTILINE), [])
-        self.assertNotRegex(obj, r'_matte|_high_chrome')
+        # the normals of every vertex: the game lights every part by them; nfs4.exe damages car models only
+        self.assertEqual(len(re.findall(r'^vn ', obj, re.MULTILINE)), len(re.findall(r'^v ', obj, re.MULTILINE)))
+        self.assertNotRegex(obj, r'_matte|_high_chrome|_damaged')
 
     def test_window_class_of_flags(self):
         from serializers.geometries import fce4_window_class
@@ -1976,6 +2234,27 @@ class TestFce4GeometrySerializer(unittest.TestCase):
             ['hp', 'mp', 'lp', 'tp', 'hp', 'hp', 'part'],
         )
 
+    def test_exports_the_levels_and_art_pages_of_the_cone(self):
+        from test.resources.eac.test_geometries import build_fce4_data
+
+        # page 0: 1 x 1 texels BGRA, page 1: none
+        art = struct.pack('<II', 1, 1) + bytes([0, 0, 255, 255]) + struct.pack('<II', 0, 0)
+        out_path, pages, v_from_bottom = serialize_fce_file(
+            self.tmp_dir, 'cone.fce', art, ['cone.TGA'], build=build_fce4_data
+        )
+        self.assertEqual((pages, v_from_bottom), (['cone_0', None], False))
+        with open(os.path.join(out_path, 'geometry.obj')) as f:
+            obj = f.read()
+        # NFS3's cone levels; the damaged position of vertex 2 makes no copies: nfs4.exe damages car models only
+        self.assertEqual(
+            re.findall(r'^o (.*)$', obj, re.MULTILINE),
+            ['hp_0_HB__cone_0_window_breakaway', 'hp_0_HB__cone_0', 'mp_1_HLFW'],
+        )
+        # v 0.25 from the top: the OBJ's V goes from the bottom
+        self.assertIn('vt 0.0 0.75', obj)
+        # the normals of every part
+        self.assertEqual(len(re.findall(r'^vn ', obj, re.MULTILINE)), len(re.findall(r'^v ', obj, re.MULTILINE)))
+
     def test_upgrade_model_uses_own_texture(self):
         from test.resources.eac.test_geometries import build_fce4_data
 
@@ -1994,6 +2273,61 @@ class TestFce4GeometrySerializer(unittest.TestCase):
         with open(os.path.join(out_path, 'geometry.obj')) as f:
             # car1.fce is a car model too: part roles by name
             self.assertIn('o hp_0_HB__car100\n', f.read())
+
+
+NFS6_ACTOR_SAMPLE_DIR = 'test/samples/nfs6_actors/actors'
+
+
+class TestNfs6ActorSerializer(unittest.TestCase):
+    def test_actor_model(self):
+        from library import require_resource
+        from library.utils.id import path_to_name
+        from serializers import get_serializer
+
+        (model_id, block, data), _ = require_resource(
+            path_to_name(os.path.join(NFS6_ACTOR_SAMPLE_DIR, 'Camera', 'Model1', 'model.o'))
+        )
+        serializer = get_serializer(block, data)
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as out:
+            serializer.serialize(data, out, id=model_id, block=block)
+            # the texture of A1_Cam1.adf: Tex1.fsh
+            self.assertTrue(os.path.exists(os.path.join(out, 'textures', '0000.png')))
+            with open(os.path.join(out, 'geometry.obj')) as f:
+                obj = f.read()
+        self.assertEqual(re.findall(r'^o (.*)$', obj, re.MULTILINE), ['mesh_0_0000'])
+        # the game's normals
+        self.assertEqual(len(re.findall(r'^vn ', obj, re.MULTILINE)), 184)
+
+    def test_actor_texture_file_of_its_definition(self):
+        from library.utils.id import path_to_name
+        from serializers.geometries import NFS6_MODEL_TEXTURES, nfs6_actor_texture_archive_name
+
+        with tempfile.TemporaryDirectory() as root:
+            model_dir = os.path.join(root, 'actors', 'Cop', 'Model2')
+            os.makedirs(model_dir)
+            os.makedirs(os.path.join(root, 'actors', 'ActorDef'))
+            model = os.path.join(model_dir, 'model.o')
+            shutil.copy(os.path.join(NFS6_ACTOR_SAMPLE_DIR, 'Camera', 'Model1', 'model.o'), model)
+            for name in ['Tex1.fsh', 'Tex3.fsh']:
+                shutil.copy(os.path.join(NFS6_ACTOR_SAMPLE_DIR, 'Camera', 'Model1', 'Tex1.fsh'), model_dir + '/' + name)
+            # without a definition: Tex1.fsh, as the game's drivers
+            self.assertEqual(nfs6_actor_texture_archive_name(model), 'Tex1.fsh')
+            for name, actor, model_number, texture in [
+                ('A.adf', 'Cop', 1, 4),
+                ('B.adf', 'cop', 2, 3),
+                ('C.adf', 'Cop', 2, 1),
+            ]:
+                with open(os.path.join(root, 'actors', 'ActorDef', name), 'w') as f:
+                    f.write(
+                        f'[actor]\r\nactorName={actor}\r\nmodelNumber={model_number}\r\ntextureNumber={texture}\r\n'
+                    )
+            # the first definition of this actor and model
+            self.assertEqual(nfs6_actor_texture_archive_name(model), 'Tex3.fsh')
+            self.assertEqual(NFS6_MODEL_TEXTURES.path(path_to_name(model)), os.path.join(model_dir, 'Tex3.fsh'))
+        self.assertIsNone(nfs6_actor_texture_archive_name('tracks/Alpine/level00/levelG.o'))
 
 
 NFS6_CAR_SAMPLE_DIR = 'test/samples/claude_tmp/nfs6_car'
@@ -2057,7 +2391,14 @@ class TestNfs6CarSerializer(unittest.TestCase):
         with open(path, 'wb') as f:
             f.write(build_eagl_model(car=True))
         with open(os.path.join(car_dir, 'vehicle.ini'), 'w') as f:
-            f.write("'comment\n[effects]\nspecular_hotspot_exponent=55.0\n[vehicletype]\ntype=primary\n")
+            f.write(
+                "'comment\n[effects]\nspecular_hotspot_exponent=55.0\n[vehicletype]\ntype=primary\n"
+                '[brakelights]\nglow_num=2\nattach_bone1=LIGHT_TAIL_LEFT1\nattach_glow1=1\n'
+                '[headlights]\nglow_num=0\n'
+                '[lightglows]\nglow_num=2\n[lightglow0]\nglow_sizex=2.6\nglow_sizey=2.6\nglow_blue=255\n'
+                'glow_alpha=128\nglow_flashfreq=0.13\nglow_shape=0002\n'
+                '[LIGHTGLOW1]\nglow_sizex=0.3\nglow_sizey=0.3\nglow_red=255\nglow_alpha=160\nglow_shape=0003\n'
+            )
         for level in ['level01', 'level00']:
             os.makedirs(os.path.join(self.tmp_dir, 'tracks', 'Alpine', level))
         with open(os.path.join(self.tmp_dir, 'tracks', 'Alpine', 'level00', 'lighting.ini'), 'w') as f:
@@ -2083,6 +2424,30 @@ class TestNfs6CarSerializer(unittest.TestCase):
                     'environment_map': None,
                 }
             ],
+        )
+        # the light glows of vehicle.ini, as NFSHP2.exe reads them (missing keys 0, a missing bone "unknown.bone");
+        # no Cars/common.fsh: no images
+        self.assertEqual(
+            lighting['light_glows'],
+            [
+                {
+                    'shape': '0002',
+                    'size': [2.6, 2.6],
+                    'color': [0, 0, 255, 128],
+                    'flash_frequency': 0.13,
+                    'texture': None,
+                },
+                {'shape': '0003', 'size': [0.3, 0.3], 'color': [255, 0, 0, 160], 'flash_frequency': 0, 'texture': None},
+            ],
+        )
+        self.assertEqual(
+            lighting['light_groups'],
+            {
+                'brake': [{'bone': 'LIGHT_TAIL_LEFT1', 'glow': 1}, {'bone': 'unknown.bone', 'glow': 0}],
+                'cop': [],
+                'head': [],
+                'reverse': [],
+            },
         )
 
     def test_skin_specular(self):
@@ -2164,6 +2529,8 @@ class TestNfs5TrackTemplates(unittest.TestCase):
                 self._article(0x8000, b'DMGD', (0, 0, 0), damage=8),
             ]
         }
+        from serializers.misc.nfs5_track_chunks import track_templates
+
         templates = track_templates(data)
         self.assertEqual(sorted(templates), [1, 2, 3, 4])
         self.assertEqual(templates[1]['name'], 'template_BX01')
@@ -2178,7 +2545,7 @@ class TestNfs5ChunkRoadPieces(unittest.TestCase):
     """The road pieces that make the chunks of an NFS5 track: those of the race route, in driving order"""
 
     def test_pieces_of_every_section_on_the_route_in_driving_order(self):
-        from serializers.geometries import nfs5_chunk_road_pieces
+        from serializers.misc.nfs5_track_chunks import nfs5_chunk_road_pieces
 
         # the route drives section 9 first, then section 1 against its piece numbers; section 2 leaves the route
         route = [(0, 6.0 * k) for k in range(40)]
@@ -2324,3 +2691,39 @@ class TestNfs5TrackChunkExport(unittest.TestCase):
             self.assertFalse([f for f in files if f.endswith('.collision.json')])
             layout = self._json(out, 'track_layout.json')
             self.assertEqual((len(layout['chunks']), layout['scene_objects']), (36, {}))
+
+
+class TestNfs5TrackOptionalFiles(unittest.TestCase):
+    """The NFS5 track export's optional linked files: one that can't be read leaves its file out, the track is
+    exported"""
+
+    def test_unreadable_flares_should_leave_the_flares_out(self):
+        from unittest import mock
+
+        from library import require_resource_as
+        from library.loader import clear_file_cache, path_to_name
+        from resources.eac.geometries.nfs5 import CrpGeometry
+        from serializers import get_serializer
+
+        samples = os.path.join(os.path.dirname(__file__), '..', 'samples')
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, 'GameData', 'Track')
+            os.makedirs(folder)
+            for name in ('skidpad.crp', 'skidpad.edg', 'animdefs.txt', 'skidpad_audio.scn'):
+                shutil.copy(os.path.join(samples, 'nfs5_track', name), folder)
+            os.makedirs(os.path.join(tmp, 'GameData', 'Render'))
+            # a flare.dat the game's reader can't read
+            flares_path = os.path.join(tmp, 'GameData', 'Render', 'flare.dat')
+            with open(flares_path, 'wb') as f:
+                f.write(b'\xff' * 7)
+            track_path = os.path.join(folder, 'skidpad.crp')
+            try:
+                name, block, data = require_resource_as(path_to_name(track_path), CrpGeometry)
+                serializer = get_serializer(block, data)
+                with mock.patch('traceback.print_exc'):
+                    result = serializer.serialize_chunks(data, os.path.join(tmp, 'out'), name, block, [0])
+                self.assertIn(0, result['chunks'])
+                self.assertFalse(any(f.endswith('flares.json') for f in result['files']))
+            finally:
+                for path in (track_path, flares_path):
+                    clear_file_cache(path)

@@ -5,7 +5,6 @@ import {
   Box3,
   DataTexture,
   DoubleSide,
-  LinearFilter,
   Material,
   Matrix3,
   Matrix4,
@@ -17,15 +16,20 @@ import {
   Scene,
   SRGBColorSpace,
   Texture,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from 'three';
-import { sceneSkyCube } from './scene-sky';
+import { SceneSun, sceneSkyCube } from './scene-sky';
+import { CarMeshController } from './car-mesh-controller';
+import { roundGlowTexture } from './glow-texture';
 import {
   Nfs5CarData,
   Nfs5CarArticle,
   Nfs5CarGlare,
+  Nfs5ImageRule,
   Nfs5Lights,
+  NFS5_ALPHA_REF,
   NFS5_ANIMATION_COUNT,
   NFS5_COCKPIT_DRIVER_LOD,
   NFS5_COCKPIT_ZONE_LIMITS,
@@ -35,6 +39,9 @@ import {
   NFS5_DRAW_DRIVER,
   NFS5_DRAW_STEERING_WHEEL,
   NFS5_DRAW_WHEELS,
+  NFS5_GLARE_DEPTH_BIAS,
+  NFS5_GLARE_MIN_STRENGTH,
+  NFS5_GLARE_TYPES,
   NFS5_OUTSIDE_DRIVER_LOD,
   NFS5_PIVOT_COUNT,
   NFS5_SKY_SPECULAR_ALPHA,
@@ -42,10 +49,12 @@ import {
   NFS5_WHEEL_LODS,
   NFS5_ZONES,
   nfs5Bands,
+  nfs5ComposePage,
   nfs5HitZones,
   nfs5LayerDrawn,
   nfs5Lights,
-  nfs5RaceSlots,
+  nfs5PageLayersDrawn,
+  nfs5GeometrySlots,
   nfs5RenderCaps,
   nfs5SpecularLevel,
   nfs5ZoneDamageAfterHit,
@@ -75,6 +84,8 @@ const NFS5_HIDDEN_ARTICLES_REGEX =
 const PAGE_MATERIAL_REGEX = /^page_(\d+)(_alpha)?(?:\.?\d{3})?$/;
 
 const TURN = 2 * Math.PI;
+// a door open in the showroom (FUN_004c0520: 255 steps of 0.15 / 255 turns, constants 0x5b58e8, 0x5b58e4 negative)
+const DOOR_OPEN_TURNS = 0.15;
 
 export type Nfs5MeshNameInfo = {
   article: string;
@@ -128,13 +139,34 @@ type DamageMesh = {
   zones: Uint8Array;
 };
 
+/**
+ * A light glare (the `index`th of its article, its mirrored copy): its sprites (the glow's, then the source's,
+ * `NFS5_GLARE_TYPES`), their uniforms (glareSpriteInShader)
+ */
 type GlareMesh = {
-  mesh: Mesh;
+  sprites: { mesh: Mesh; texture: string; pass: number }[];
   article: Nfs5CarArticle;
+  glare: Nfs5CarGlare;
+  index: number;
+  mirrored: boolean;
   light: number;
   base: Matrix4;
   transform: Matrix4;
   inverse: Matrix4;
+  uniforms: GlareUniforms;
+};
+
+/**
+ * A glare in the model's axes (glareSpriteInShader): the centre, its height and normal (height x width, the glare's
+ * axes) as offsets from it, the lengths of the width and height of the effect, the light's intensity, a facing type
+ */
+type GlareUniforms = {
+  nfs5GlareCentre: { value: Vector3 };
+  nfs5GlareHeight: { value: Vector3 };
+  nfs5GlareNormal: { value: Vector3 };
+  nfs5GlareLengths: { value: Vector2 };
+  nfs5GlareIntensity: { value: number };
+  nfs5GlareFacing: { value: number };
 };
 
 type Animation = { frame: number; next: number; fraction: number; max: number };
@@ -166,7 +198,7 @@ const enum ReflectionMode {
  * [_damaged]", X left, Y backward (the car front is at -Y), Z up (the CRP's x, z, y). The model data (`car`, the
  * export's `nfs5Car`) gives each article's slot, flags, pivot, animation and transformation:
  * - An article shows when the car's geometry configuration has its value at its slot (R3DCarLOD_Build 0x43c1b0;
- *   `slots`, from the body style, the race and the parts: `nfs5RaceSlots`), at the level of detail the draw passes
+ *   `slots`, from the body style, the race or the front end and the parts: `nfs5GeometrySlots`), at the level of detail the draw passes
  *   take for its draw flags and the view (R3DCar_Draw 0x444e00), only the first animation frame and never the damaged
  *   copies (the frames and the dents are blended into the first frame's mesh).
  * - A pivot turns its articles about their origin (the CRP `rt` part): x, then y, then z in the article's axes,
@@ -174,9 +206,15 @@ const enum ReflectionMode {
  * - The animations blend the frames (GLB morph targets "frame<n>", the OBJ's frame meshes), the damage blends the
  *   damaged offsets (GLB morph target "damaged", the OBJ's copies) by the zone of each vertex.
  * Without the model data the controller only spins and steers the wheels, and `defaultExteriorFilter` guesses a look.
+ * CarMeshController: the lights' inputs (`setLights`), the damage of every zone alike; no sirens (a cop's roof lights
+ * are always on), no nitrous; lit by the scene's sky (the specular pass), not by a sun. The showroom's doors, hood,
+ * trunk, moving spoiler and convertible top are its own.
  */
-export class Nfs5CarMeshController {
+export class Nfs5CarMeshController implements CarMeshController {
   private readonly entries: MeshEntry[] = [];
+  private readonly entryByMesh = new Map<Object3D, MeshEntry>();
+  // the meshes the app hides (`setHiddenMeshes`)
+  private hiddenMeshes: ReadonlySet<Object3D> = new Set();
   private readonly animated: AnimatedMesh[] = [];
   private readonly damageMeshes: DamageMesh[] = [];
   private readonly glares: GlareMesh[] = [];
@@ -264,6 +302,7 @@ export class Nfs5CarMeshController {
         inverse: transform.clone().invert(),
       };
       this.entries.push(entry);
+      this.entryByMesh.set(entry.mesh, entry);
     }
     this.wheelRadius = this.measureWheelRadius() ?? WHEEL_RADIUS;
     for (const entry of this.entries) {
@@ -289,7 +328,7 @@ export class Nfs5CarMeshController {
     this.applySlots();
     // the driver sits straight, the arms on a straight steering wheel
     this.updateAnimations();
-    this.update();
+    this.refresh();
   }
 
   // ---- mesh names
@@ -348,8 +387,17 @@ export class Nfs5CarMeshController {
    * draw flags, the first frame, not a damaged copy
    */
   isShown(mesh: Object3D): boolean {
-    const entry = this.entries.find(e => e.mesh === mesh);
+    const entry = this.entryByMesh.get(mesh);
     return !!entry && this.entryShown(entry);
+  }
+
+  /**
+   * Meshes the app hides (a viewer's outliner): never drawn, the others as the car's rules draw them (`isShown`); a
+   * mesh's `visible` is the two together
+   */
+  setHiddenMeshes(hidden: ReadonlySet<Object3D>) {
+    this.hiddenMeshes = new Set(hidden);
+    this.refresh();
   }
 
   /** Whether the model data came with the model: every state below works, else only the wheels */
@@ -394,7 +442,7 @@ export class Nfs5CarMeshController {
   }
 
   private _cabrioDown = false;
-  /** The convertible top down (record +0x50c `_CABRIODOWN`: slot 41 = 2 x slot 37, up 2 x slot 37 - 1; 0x43ae50) */
+  /** A race's convertible top down (record +0x50c `_CABRIODOWN`: slot 41 = 2 x slot 37, up 2 x slot 37 - 1; 0x43ae50) */
   get cabrioDown(): boolean {
     return this._cabrioDown;
   }
@@ -448,21 +496,40 @@ export class Nfs5CarMeshController {
     return this.slotValues[index] ?? 0;
   }
 
-  /** The slots with articles, the values the model has for each */
-  get slotChoices(): { slot: number; values: number[]; articles: string[] }[] {
-    const bySlot = new Map<number, { values: Set<number>; articles: Set<string> }>();
+  /**
+   * The slots of the geometry configuration the model has variants of, and what each value draws: the articles of the
+   * slot (0..59) and the images whose `.tpg` rules read the slot (the texture slots 60..119 have images only).
+   * `articles[i]` / `images[i]` are drawn at `values[i]`
+   */
+  get slotChoices(): { slot: number; values: number[]; articles: string[][]; images: string[][] }[] {
+    const bySlot = new Map<number, Map<number, { articles: Set<string>; images: Set<string> }>>();
+    const at = (slot: number, value: number) => {
+      const values = bySlot.get(slot) ?? bySlot.set(slot, new Map()).get(slot)!;
+      return values.get(value) ?? values.set(value, { articles: new Set(), images: new Set() }).get(value)!;
+    };
     for (const a of this.car?.articles ?? []) {
-      if (a.slot === undefined || !a.lods.length) {
-        continue;
+      if (a.slot !== undefined && a.lods.length) {
+        at(a.slot, a.value ?? 0).articles.add(a.name.trim());
       }
-      const s = bySlot.get(a.slot) ?? { values: new Set<number>(), articles: new Set<string>() };
-      s.values.add(a.value ?? 0);
-      s.articles.add(a.name.trim());
-      bySlot.set(a.slot, s);
+    }
+    for (const layers of Object.values(this.car?.pageLayers?.pages ?? {})) {
+      for (const layer of layers) {
+        for (const [slot, value] of layer.rule?.slots ?? []) {
+          at(slot, value).images.add(layer.alias);
+        }
+      }
     }
     return [...bySlot.entries()]
       .sort(([a], [b]) => a - b)
-      .map(([slot, s]) => ({ slot, values: [...s.values].sort((a, b) => a - b), articles: [...s.articles] }));
+      .map(([slot, byValue]) => {
+        const values = [...byValue.keys()].sort((a, b) => a - b);
+        return {
+          slot,
+          values,
+          articles: values.map(v => [...byValue.get(v)!.articles]),
+          images: values.map(v => [...byValue.get(v)!.images]),
+        };
+      });
   }
 
   private styleSlot(slot: number): number {
@@ -474,7 +541,8 @@ export class Nfs5CarMeshController {
     if (!this.car) {
       return;
     }
-    const slots = nfs5RaceSlots(this.car.styles[this._bodyStyle]?.slots ?? null, {
+    const slots = nfs5GeometrySlots(this.car.styles[this._bodyStyle]?.slots ?? null, {
+      frontEnd: this._frontEnd,
       driver: this._driver,
       cabrioDown: this._cabrioDown,
       raceNumber: this._raceNumber,
@@ -485,7 +553,8 @@ export class Nfs5CarMeshController {
       this.slotValues[i] = slots[i];
     }
     this.applyPaint();
-    this.update();
+    this.composePages();
+    this.refresh();
   }
 
   // ---- view and level of detail
@@ -504,18 +573,21 @@ export class Nfs5CarMeshController {
   set view(value: Nfs5View) {
     this._view = value;
     this.applyDamage();
-    this.update();
+    this.refresh();
   }
 
   private _lod = 0;
-  /** The level of detail by distance (R3DCar+0x2c0), 0 the most detailed (the CRP's level 1) .. 6 */
+  /**
+   * The level of detail by distance (R3DCar+0x2c0), 0 the most detailed (the CRP's level 1) .. 6; the front end keeps it
+   * 0 (0x439f90)
+   */
   get lod(): number {
     return this._lod;
   }
 
   set lod(value: number) {
     this._lod = Math.max(0, Math.min(6, Math.round(value)));
-    this.update();
+    this.refresh();
   }
 
   private _detail = 2;
@@ -528,7 +600,7 @@ export class Nfs5CarMeshController {
     this._detail = Math.max(0, Math.min(2, Math.round(value)));
     this.updateAnimations();
     this.applyDamage();
-    this.update();
+    this.refresh();
   }
 
   /** The CRP levels (1..7) the draw passes take for an article (R3DCar_Draw 0x444e00, R3DCarLOD_Draw 0x43c830) */
@@ -637,7 +709,7 @@ export class Nfs5CarMeshController {
   setNeedles(tachometer: number, speedometer: number) {
     this.pivots[0xb][2] = tachometer;
     this.pivots[0xc][2] = speedometer;
-    this.update();
+    this.refresh();
   }
 
   private updateWheels() {
@@ -664,7 +736,7 @@ export class Nfs5CarMeshController {
       Math.min(NFS5_STEERING_WHEEL_LIMIT, this.pivots[1][1] + this.pivots[2][1]),
     );
     this.updateArms();
-    this.update();
+    this.refresh();
   }
 
   // ---- lids, doors, spoiler
@@ -678,7 +750,7 @@ export class Nfs5CarMeshController {
   set hoodOpen(value: number) {
     this._hoodOpen = value;
     this.pivots[8][0] = (this.car?.header.hoodExtent ?? 0) * value;
-    this.update();
+    this.refresh();
   }
 
   private _trunkOpen = 0;
@@ -690,13 +762,22 @@ export class Nfs5CarMeshController {
   set trunkOpen(value: number) {
     this._trunkOpen = value;
     this.pivots[9][0] = (this.car?.header.trunkExtent ?? 0) * value;
-    this.update();
+    this.refresh();
   }
 
-  /** A door's angle in turns about the `.tpg` `dooraxis` (pivots 6 left, 7 right: the axis x negated; front end) */
-  setDoorOpen(side: 'left' | 'right', turns: number) {
-    this.pivots[side === 'left' ? 6 : 7][1] = turns;
-    this.update();
+  private readonly doorsOpen = { left: 0, right: 0 };
+  /**
+   * A door open 0..1 as the showroom opens it (FUN_004c0520): pivot 6 (left) 0.15 turns x this, pivot 7 (right) -0.15
+   * turns x this, both about the `.tpg` `dooraxis`, its x negated for the right door (R3DCarLOD_Draw 0x43c830)
+   */
+  setDoorOpen(side: 'left' | 'right', open: number) {
+    this.doorsOpen[side] = open;
+    this.pivots[side === 'left' ? 6 : 7][1] = (side === 'left' ? 1 : -1) * DOOR_OPEN_TURNS * open;
+    this.refresh();
+  }
+
+  doorOpen(side: 'left' | 'right'): number {
+    return this.doorsOpen[side];
   }
 
   private _moveSpoiler = 0;
@@ -711,7 +792,7 @@ export class Nfs5CarMeshController {
   set moveSpoiler(value: number) {
     this._moveSpoiler = value;
     this.pivots[0x10][0] = (this.car?.header.moveSpoilerExtent ?? 0) * value;
-    this.update();
+    this.refresh();
   }
 
   private _wing = 0;
@@ -725,7 +806,7 @@ export class Nfs5CarMeshController {
 
   set wing(value: number) {
     this._wing = value;
-    this.setAnimation(2, value * this.animations[2].max);
+    this.setAnimation(2, value * this.lastFrame(2));
   }
 
   // ---- animations
@@ -760,6 +841,11 @@ export class Nfs5CarMeshController {
     return this.animations[animation]?.max ?? 0;
   }
 
+  // the last frame an article of the animation has (frame `max` is none's: R3DCarLOD_Animate leaves them as they are)
+  private lastFrame(animation: number): number {
+    return Math.max(0, this.animationFrames(animation) - 1);
+  }
+
   private _horn = false;
   /** The horn held (car+0xd86): the right arm's frame 19 (0x438440) */
   get horn(): boolean {
@@ -773,8 +859,8 @@ export class Nfs5CarMeshController {
 
   private _cabrioFrame = 0;
   /**
-   * The front end's convertible top (animation 1, `Cabrio`, slot 37; the race shows `CabrioUp` / `CabrioDown`
-   * instead): 0 up .. 1 down
+   * The front end's convertible top (animation 1, `Cabrio`, slot 37: drawn with `frontEnd`; the race shows `CabrioUp`
+   * / `CabrioDown` instead): 0 up .. 1 down
    */
   get cabrioAnimation(): number {
     return this._cabrioFrame;
@@ -782,7 +868,7 @@ export class Nfs5CarMeshController {
 
   set cabrioAnimation(value: number) {
     this._cabrioFrame = value;
-    this.setAnimation(1, value * this.animations[1].max);
+    this.setAnimation(1, value * this.lastFrame(1));
   }
 
   private driverMotion = { lateral: 0, longitudinal: 0, reverse: false };
@@ -863,6 +949,16 @@ export class Nfs5CarMeshController {
     this.updateLights();
   }
 
+  /**
+   * Every light on at full intensity, as the front end lights its 3D rooms (`FEData/Models/*.crp`, loaded through the car
+   * model code: FUN_004d1160 kind 2 calls R3DCar_SetLightOn for lights 0..19 and never updates them); `setLights` and
+   * the damage set them by the car's rules again
+   */
+  setAllLightsOn() {
+    this.lights = { on: new Array(20).fill(true), intensity: new Array(20).fill(1) };
+    this.refresh();
+  }
+
   /** Light flags and intensities (R3DCar+0x2d4, +0x2d8), 14 lights: `nfs5Lights` */
   get lightState(): Nfs5Lights {
     return this.lights;
@@ -883,6 +979,74 @@ export class Nfs5CarMeshController {
     return this.glares.length > 0;
   }
 
+  // CarMeshController
+
+  // whether a glare of the car is one of these lights (nfs5Lights)
+  private hasLight(...lights: number[]): boolean {
+    return this.glares.some(g => lights.includes(g.light));
+  }
+
+  /** Lights 0 / 1 (or pop-up headlights) */
+  get hasHeadlights(): boolean {
+    return this.hasLight(0, 1) || this.hasPopUpHeadlights;
+  }
+
+  get headlightsOn(): boolean {
+    return this.lightInput.headlights;
+  }
+
+  /** The pop-up headlights raised at once (`setLights` `popUp`: the game raises them over 1000 ms) */
+  set headlightsOn(value: boolean) {
+    this.setLights({ headlights: value, popUp: this.hasPopUpHeadlights ? (value ? 1 : 0) : this.lightInput.popUp });
+  }
+
+  /** Lights 2 / 3, 10 / 11 */
+  get hasBrakeLights(): boolean {
+    return this.hasLight(2, 3, 10, 11);
+  }
+
+  get brakeLightsOn(): boolean {
+    return this.lightInput.brake;
+  }
+
+  set brakeLightsOn(value: boolean) {
+    this.setLights({ brake: value });
+  }
+
+  /** Light 8 */
+  get hasReverseLights(): boolean {
+    return this.hasLight(8);
+  }
+
+  get reverseLightsOn(): boolean {
+    return this.lightInput.reverse;
+  }
+
+  set reverseLightsOn(value: boolean) {
+    this.setLights({ reverse: value });
+  }
+
+  readonly hasSiren = false;
+  sirenActive = false;
+  readonly hasNitrous = false;
+  nitrous = false;
+
+  /** The most damaged zone, 0..1 (zone damage 0..100) */
+  get damage(): number {
+    return Math.max(0, ...this.zoneDamage) / 100;
+  }
+
+  /** Every zone damaged alike (x 100, `setDamage`): the dents, the lights above 30; 0 repairs */
+  set damage(value: number) {
+    this.setDamage(new Array(NFS5_ZONES).fill(Math.max(0, Math.min(1, value)) * 100));
+  }
+
+  /** Lit by the scene's sky (the specular pass), not by a sun */
+  sceneLighting: SceneSun | null = null;
+
+  /** The wheels, animations and glares change by their own clocks */
+  update(_deltaMs: number): void {}
+
   get hasPopUpHeadlights(): boolean {
     return (this.car?.header.headlightExtent ?? 0) !== 0;
   }
@@ -901,7 +1065,7 @@ export class Nfs5CarMeshController {
       },
       this.zoneDamage,
     );
-    this.update();
+    this.refresh();
   }
 
   // ---- damage
@@ -1036,7 +1200,9 @@ export class Nfs5CarMeshController {
    * body's 0) and the game draws them so: an overlay (a lamp's lens, a decal, the license plate, the gauges) lies on the triangles of an
    * article drawn before it (the body's lamp, the trunk, the dash) and covers them. three.js has no such rule for
    * surfaces at the same depth: each mesh is drawn in its article's order (`renderOrder`) and the later orders are
-   * pulled towards the camera by their rank (polygon offset), on copies of the materials
+   * pulled towards the camera (polygon offset, on copies of the materials) by their rank in depth units, a later order
+   * over an earlier one at the same depth. No slope factor: it pulls faces seen edge on (a tyre's tread, the wheel well,
+   * a door's edge) by their depth across a pixel, centimetres, through the body in front of them
    */
   private setupDrawOrder() {
     const orderOf = (entry: MeshEntry) => ((entry.article?.order ?? 0) << 24) >> 24;
@@ -1050,7 +1216,7 @@ export class Nfs5CarMeshController {
       if (!copy) {
         copy = material.clone();
         copy.polygonOffset = true;
-        copy.polygonOffsetFactor = -rank;
+        copy.polygonOffsetFactor = 0;
         copy.polygonOffsetUnits = -rank;
         byRank.set(rank, copy);
         this.ownMaterials.add(copy);
@@ -1080,10 +1246,114 @@ export class Nfs5CarMeshController {
         }
         const format = pages.get(+match[1])?.format ?? 1555;
         this.materials.set(material, format);
-        paintInShader(material, format, this.bandUniforms, this.paintEnabledUniform);
+        // R3DCarLOD_Draw 0x43c830: every article alpha tested (greater than the reference)
+        material.alphaTest = (NFS5_ALPHA_REF + 0.5) / 255;
+        pageTexelsInShader(material, format, this.bandUniforms, this.paintEnabledUniform);
+        const page = +match[1];
+        this.pageMaterials.set(page, [...(this.pageMaterials.get(page) ?? []), material]);
       }
     }
     this.applyPaint();
+  }
+
+  // ---- texture pages
+
+  /** The materials of each texture page (`page_<n>`), the pages composed for them (`key`: the layers drawn) */
+  private readonly pageMaterials = new Map<number, Material[]>();
+  private readonly pageTextures = new Map<number, { key: string; texture: DataTexture }>();
+  private pageTexels: Uint8Array | null = null;
+
+  /**
+   * The images of the texture pages: the uncompressed `pageLayers.file` of the model data (`nfs5Car.pageLayers`). The
+   * controller then composes each page as R3DObject_BuildTexturePages 0x442790 does for the geometry configuration
+   * (the body style, the driver, the convertible top, the parts' slots), the front end flag and the time of day, again
+   * whenever one of them changes (a race composes them once, as the model loads). Without them the model's own pages
+   * stay: the race's of the first body style
+   */
+  setPageTexels(texels: Uint8Array | null) {
+    this.pageTexels = texels;
+    this.composePages();
+  }
+
+  private _frontEnd = false;
+  /**
+   * The car as the front end draws it (0x65b928: the showroom, the 3D rooms) instead of a race: the style's animated
+   * convertible top (slot 37, `cabrioAnimation`), no `CabrioUp` / `CabrioDown`, no driver (R3DCar_SetupGeometry
+   * 0x43ae50: `nfs5GeometrySlots`), the `.tpg`'s front end images (`frontend=1`, R3DCar_IsImageUsed 0x439c60)
+   */
+  get frontEnd(): boolean {
+    return this._frontEnd;
+  }
+
+  set frontEnd(value: boolean) {
+    this._frontEnd = value;
+    this.applySlots();
+  }
+
+  private _night = 0;
+  /** The track's time of day for the images of the `.tpg` (`night=`, 0x628a28: 0 day, 1 night; a race's only) */
+  get night(): number {
+    return this._night;
+  }
+
+  set night(value: number) {
+    this._night = value;
+    this.composePages();
+  }
+
+  private get imageRules(): Nfs5ImageRule[] {
+    return Object.values(this.car?.pageLayers?.pages ?? {}).flatMap(layers =>
+      layers.map(l => l.rule).filter((r): r is Nfs5ImageRule => !!r),
+    );
+  }
+
+  /** Whether the `.tpg` has images of a night track (lit gauges) */
+  get hasNightTextures(): boolean {
+    return this.imageRules.some(r => r.night > 0);
+  }
+
+  private composePages() {
+    const layers = this.car?.pageLayers;
+    const texels = this.pageTexels;
+    if (!layers || !texels || this.disposed) {
+      return;
+    }
+    const options = { frontEnd: this._frontEnd, night: this._night };
+    for (const page of this.car!.pages) {
+      const materials = this.pageMaterials.get(page.index) ?? [];
+      const source = (materials[0] as MeshBasicMaterial | undefined)?.map;
+      if (!source || !page.width || !page.height) {
+        continue;
+      }
+      const drawn = nfs5PageLayersDrawn(layers, page.index, this.slotValues, options);
+      const key = drawn.map(l => `${l.image}@${l.x},${l.y}`).join(';');
+      const current = this.pageTextures.get(page.index);
+      if (current?.key === key) {
+        continue;
+      }
+      // the model's map gives the texture's settings: rows from the bottom with its flipY (TextureLoader's)
+      const original = current ? current.texture.userData['nfs5Original'] : source;
+      const texture = new DataTexture(
+        nfs5ComposePage(layers, drawn, texels, page.width, page.height, original.flipY),
+        page.width,
+        page.height,
+        RGBAFormat,
+      );
+      texture.userData['nfs5Original'] = original;
+      texture.colorSpace = original.colorSpace;
+      texture.wrapS = original.wrapS;
+      texture.wrapT = original.wrapT;
+      texture.magFilter = original.magFilter;
+      texture.minFilter = original.minFilter;
+      texture.generateMipmaps = original.generateMipmaps;
+      texture.anisotropy = original.anisotropy;
+      texture.needsUpdate = true;
+      for (const material of materials) {
+        (material as MeshBasicMaterial).map = texture;
+      }
+      current?.texture.dispose();
+      this.pageTextures.set(page.index, { key, texture });
+    }
   }
 
   // ---- reflections
@@ -1348,71 +1618,165 @@ export class Nfs5CarMeshController {
       return;
     }
     for (const article of this.car.articles) {
-      for (const glare of article.glares ?? []) {
-        this.addGlare(root, article, glare, article.light ?? 0, false);
+      (article.glares ?? []).forEach((glare, index) => {
+        this.addGlare(root, article, glare, index, article.light ?? 0, false);
         if (glare.mirrored) {
-          this.addGlare(root, article, glare, glare.mirrorLight, true);
+          this.addGlare(root, article, glare, index, glare.mirrorLight, true);
         }
-      }
+      });
     }
+    this.applyGlareTextures();
   }
 
-  /** A glare's quad: position + (+-1) x width + (+-1) x height in the article's axes (0x43cdd0's corners) */
-  private addGlare(root: Object3D, article: Nfs5CarArticle, glare: Nfs5CarGlare, light: number, mirrored: boolean) {
-    const sign = mirrored ? -1 : 1;
-    const p = new Vector3(sign * glare.position[0], glare.position[1], glare.position[2]);
-    const w = new Vector3(sign * glare.width[0], glare.width[1], glare.width[2]);
-    const h = new Vector3(sign * glare.height[0], glare.height[1], glare.height[2]);
+  /**
+   * A glare's sprites (R3DCarLOD_DrawGlares 0x43d800, the sprite 0x43cdd0: glareSpriteInShader): one per texture of its
+   * type (`NFS5_GLARE_TYPES`), the glow in the glow colour, the source in the source colour, the same quad, additive
+   * (THRASH state 0x38 = 1: source alpha, one), alpha tested (state 0x24 = 10), no depth writes (state 0x39 = 0). The
+   * mirrored copy negates the x of the position, height and depth and the whole width (its normal still points out)
+   */
+  private addGlare(
+    root: Object3D,
+    article: Nfs5CarArticle,
+    glare: Nfs5CarGlare,
+    index: number,
+    light: number,
+    mirrored: boolean,
+  ) {
     const transform = this.articleTransform(article, 1);
-    const corners = [
-      [-1, -1],
-      [1, -1],
-      [1, 1],
-      [-1, 1],
-    ].map(([u, v]) =>
-      p.clone().addScaledVector(w, u).addScaledVector(h, v).applyMatrix4(transform).applyMatrix4(this.toModel),
-    );
-    const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(new Float32Array(corners.flatMap(c => [c.x, c.y, c.z])), 3));
-    geometry.setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
-    geometry.setIndex([0, 1, 2, 0, 2, 3]);
-    this.ownGeometries.add(geometry);
-    const color = glare.sourceColor & 0xffffff;
-    const material = new MeshBasicMaterial({
-      color,
-      map: this.getGlareTexture(),
-      transparent: true,
-      blending: AdditiveBlending,
-      depthWrite: false,
-      side: DoubleSide,
+    const type = NFS5_GLARE_TYPES[glare.type ?? 0] ?? NFS5_GLARE_TYPES[0];
+    const uniforms: GlareUniforms = {
+      nfs5GlareCentre: { value: new Vector3() },
+      nfs5GlareHeight: { value: new Vector3() },
+      nfs5GlareNormal: { value: new Vector3() },
+      nfs5GlareLengths: { value: new Vector2() },
+      nfs5GlareIntensity: { value: 1 },
+      nfs5GlareFacing: { value: type.facing ? 1 : 0 },
+    };
+    this.placeGlare(uniforms, transform, glare, new Vector3(...glare.position), mirrored);
+    const geometry = this.getGlareGeometry();
+    const sprites: GlareMesh['sprites'] = [];
+    type.textures.forEach((texture, pass) => {
+      if (!texture) {
+        return;
+      }
+      const material = new MeshBasicMaterial({
+        color: (pass === 0 ? glare.glowColor : glare.sourceColor) & 0xffffff,
+        transparent: true,
+        blending: AdditiveBlending,
+        depthWrite: false,
+        side: DoubleSide,
+        alphaTest: (NFS5_ALPHA_REF + 0.5) / 255,
+      });
+      glareSpriteInShader(material, uniforms);
+      this.ownMaterials.add(material);
+      const mesh = new Mesh(geometry, material);
+      mesh.name = `${article.name.trim()}_a${article.index}__glare${mirrored ? '_mirrored' : ''}${pass ? '_source' : ''}`;
+      mesh.visible = false;
+      mesh.matrixAutoUpdate = false;
+      // the vertex shader places the quad
+      mesh.frustumCulled = false;
+      root.add(mesh);
+      sprites.push({ mesh, texture, pass });
     });
-    this.ownMaterials.add(material);
-    const mesh = new Mesh(geometry, material);
-    mesh.name = `${article.name.trim()}_a${article.index}__glare${mirrored ? '_mirrored' : ''}`;
-    mesh.visible = false;
-    mesh.matrixAutoUpdate = false;
-    root.add(mesh);
-    this.glares.push({ mesh, article, light, base: new Matrix4(), transform, inverse: transform.clone().invert() });
+    this.glares.push({
+      sprites,
+      article,
+      glare,
+      index,
+      mirrored,
+      light,
+      base: new Matrix4(),
+      transform,
+      inverse: transform.clone().invert(),
+      uniforms,
+    });
   }
 
-  /** A round falloff (computed, no canvas) */
-  private getGlareTexture(): DataTexture {
-    if (!this.glareTexture) {
-      const size = 32;
-      const data = new Uint8Array(size * size * 4);
-      for (let y = 0; y < size; y++) {
-        for (let x = 0; x < size; x++) {
-          const d = Math.hypot((x + 0.5) / size - 0.5, (y + 0.5) / size - 0.5) * 2;
-          const a = Math.max(0, 1 - d) ** 2;
-          data.set([255, 255, 255, Math.round(a * 255)], (y * size + x) * 4);
-        }
+  /**
+   * A glare's uniforms for the glare at `position` (the article's axes, the CRP's): the mirrored copy negates the x of
+   * the position, height and depth and the whole width
+   */
+  private placeGlare(
+    uniforms: GlareUniforms,
+    transform: Matrix4,
+    glare: Nfs5CarGlare,
+    position: Vector3,
+    mirrored: boolean,
+  ) {
+    const sign = mirrored ? -1 : 1;
+    const p = new Vector3(sign * position.x, position.y, position.z);
+    const w = new Vector3(...glare.width).multiplyScalar(sign);
+    const h = new Vector3(sign * glare.height[0], glare.height[1], glare.height[2]);
+    const toModel = (v: Vector3) => v.clone().applyMatrix4(transform).applyMatrix4(this.toModel);
+    const centre = toModel(p);
+    uniforms.nfs5GlareCentre.value.copy(centre);
+    uniforms.nfs5GlareHeight.value.copy(toModel(p.clone().add(h)).sub(centre));
+    uniforms.nfs5GlareNormal.value.copy(toModel(p.clone().add(new Vector3().crossVectors(h, w))).sub(centre));
+    uniforms.nfs5GlareLengths.value.set(w.length(), h.length());
+  }
+
+  /**
+   * A dummy (a light glare, `<article index>/<glare of the article>`) shown at `position` (the model's axes) while the
+   * model editor drags it: its sprites and those of its mirrored copy follow
+   */
+  moveDummy(id: string, position: [number, number, number]) {
+    const [article, index] = id.split('/').map(Number);
+    for (const g of this.glares) {
+      if (g.article.index === article && g.index === index) {
+        const local = new Vector3(...position).applyMatrix4(this.fromModel).applyMatrix4(g.inverse);
+        this.placeGlare(g.uniforms, g.transform, g.glare, local, g.mirrored);
       }
-      this.glareTexture = new DataTexture(data, size, size, RGBAFormat);
-      this.glareTexture.magFilter = LinearFilter;
-      this.glareTexture.minFilter = LinearFilter;
-      this.glareTexture.needsUpdate = true;
     }
-    return this.glareTexture;
+  }
+
+  private glareGeometry: BufferGeometry | null = null;
+
+  /** The corners of a glare's quad (glareSpriteInShader turns them to the camera), texture rows from the top at y -1 */
+  private getGlareGeometry(): BufferGeometry {
+    if (!this.glareGeometry) {
+      const geometry = new BufferGeometry();
+      geometry.setAttribute(
+        'position',
+        new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3),
+      );
+      geometry.setAttribute('uv', new BufferAttribute(new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]), 2));
+      geometry.setIndex([0, 1, 2, 0, 2, 3]);
+      this.ownGeometries.add(geometry);
+      this.glareGeometry = geometry;
+    }
+    return this.glareGeometry;
+  }
+
+  private _glareTextures: { [name: string]: Texture | null } = {};
+
+  /**
+   * The glare textures by name (`NFS5_GLARE_TYPES`: `GameData/Render/common.fsh` `CARG`, `SPIK`, `GLNT`, `FEGL`; TailsLab's
+   * export `assets/glare/<name>.png`, `nfs5GlareTextures` of the `_extra.json`), not owned. A glow without its texture
+   * is a round falloff, a source without its texture is not drawn
+   */
+  get glareTextures(): { [name: string]: Texture | null } {
+    return this._glareTextures;
+  }
+
+  set glareTextures(value: { [name: string]: Texture | null }) {
+    this._glareTextures = { ...value };
+    this.applyGlareTextures();
+    this.updateGlares();
+  }
+
+  private applyGlareTextures() {
+    for (const g of this.glares) {
+      for (const sprite of g.sprites) {
+        (sprite.mesh.material as MeshBasicMaterial).map =
+          this._glareTextures[sprite.texture] ?? (sprite.pass === 0 ? this.getGlareTexture() : null);
+        (sprite.mesh.material as MeshBasicMaterial).needsUpdate = true;
+      }
+    }
+  }
+
+  /** A round falloff (computed, no canvas), filtered linearly */
+  private getGlareTexture(): DataTexture {
+    return (this.glareTexture ??= roundGlowTexture(true));
   }
 
   private ownGeometry(geometry: BufferGeometry): BufferGeometry {
@@ -1510,13 +1874,13 @@ export class Nfs5CarMeshController {
       .multiply(base);
   }
 
-  private update() {
+  private refresh() {
     if (this.disposed || !this.car) {
       return;
     }
     for (const entry of this.entries) {
       const shown = this.entryShown(entry);
-      entry.mesh.visible = shown;
+      entry.mesh.visible = shown && !this.hiddenMeshes.has(entry.mesh);
       const pivot = entry.article?.pivot ?? 0;
       if (shown || pivot) {
         entry.mesh.matrixAutoUpdate = false;
@@ -1532,15 +1896,20 @@ export class Nfs5CarMeshController {
       return;
     }
     for (const g of this.glares) {
-      // R3DCarLOD_DrawGlares 0x43d800: its light on; the glare articles have level 1 only (their level record), the
-      // pass drawing them is not traced: shown outside at lod 0
+      // R3DCarLOD_DrawGlares 0x43d800: the glare articles of the level (their slot's value: R3DCarLOD_Build 0x43c1b0),
+      // the light on, its intensity (0x443690) scaling the sprite. The glare articles have level 1 only (their level
+      // record), the pass drawing them is not traced: shown outside at lod 0
+      const a = g.article;
       const inLevel = this._view === 'outside' && this._lod === 0;
-      const on = this._showGlares && inLevel && !!this.lights.on[g.light];
-      g.mesh.visible = on;
-      if (on) {
-        (g.mesh.material as MeshBasicMaterial).opacity = this.lights.intensity[g.light] ?? 1;
-        this.placed(g.article.pivot ?? 0, g.transform, g.inverse, g.base, g.mesh.matrix);
-        g.mesh.matrixWorldNeedsUpdate = true;
+      const inConfiguration = a.slot === undefined || this.slotValues[a.slot] === (a.value ?? 0);
+      const on = this._showGlares && inLevel && inConfiguration && !!this.lights.on[g.light];
+      g.uniforms.nfs5GlareIntensity.value = this.lights.intensity[g.light] ?? 1;
+      for (const sprite of g.sprites) {
+        sprite.mesh.visible = on && !!(sprite.mesh.material as MeshBasicMaterial).map;
+        if (sprite.mesh.visible) {
+          this.placed(a.pivot ?? 0, g.transform, g.inverse, g.base, sprite.mesh.matrix);
+          sprite.mesh.matrixWorldNeedsUpdate = true;
+        }
       }
     }
   }
@@ -1552,7 +1921,7 @@ export class Nfs5CarMeshController {
       this.animationTimer = null;
     }
     for (const g of this.glares) {
-      g.mesh.removeFromParent();
+      g.sprites.forEach(sprite => sprite.mesh.removeFromParent());
     }
     for (const geometry of this.ownGeometries) {
       geometry.dispose();
@@ -1560,19 +1929,30 @@ export class Nfs5CarMeshController {
     for (const material of this.ownMaterials) {
       material.dispose();
     }
+    for (const { texture } of this.pageTextures.values()) {
+      texture.dispose();
+    }
     this.glareTexture?.dispose();
   }
 }
 
 /**
- * The material tints the band coded texels of its page in the fragment shader (reading a canvas back gets noise from
- * anti-fingerprinting), as CarTex_BlitTinted 0x444130 tints them into the page: k = (A + 1) x 20 >> 8 of the texel's
- * alpha A; k 0, 10, 20 untinted (the alpha kept: 1555 pages A != 0, 4444 A >> 4), else band 18 - k (k < 10) or 19 - k,
- * colour band x the texel's red >> 8, opaque. 4444 pages are copied untinted (0x444130 tints 32-bit images into 32 and
- * 1555 pages only). Each texel is tinted before filtering: a linearly filtered map is sampled texel by texel (base
- * level), as the game's page holds the tinted texels
+ * The material draws the texels of its page as the game's page holds them, in the fragment shader (reading a canvas
+ * back gets noise from anti-fingerprinting), as CarTex_BlitTinted 0x444130 writes them into the page: k = (A + 1) x 20
+ * >> 8 of the texel's alpha A; k 0, 10, 20 untinted, the alpha kept (`nfs5PageAlpha`: 1555 pages A != 0, 4444 A >> 4,
+ * 32-bit A), else band 18 - k (k < 10) or 19 - k, colour band x the texel's red >> 8, opaque. 4444 pages are copied
+ * untinted (0x444130 tints 32-bit images into 32 and 1555 pages only). The colour is tinted while painting is on
+ * (`enabled`; off: the texel's own, the bands' grey shades), the alpha always the page's: the game's alpha test
+ * (`NFS5_ALPHA_REF`, the material's `alphaTest`) cuts out a 1555 page's texels of alpha 0. Each texel is tinted before
+ * filtering: a linearly filtered map is sampled texel by texel (base level), as the game's page holds the tinted
+ * texels
  */
-function paintInShader(material: Material, format: number, bands: { value: Vector3[] }, enabled: { value: number }) {
+function pageTexelsInShader(
+  material: Material,
+  format: number,
+  bands: { value: Vector3[] },
+  enabled: { value: number },
+) {
   const previous = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
@@ -1604,6 +1984,9 @@ function paintInShader(material: Material, format: number, bands: { value: Vecto
                   : 'return sampled;'
             }
           }
+          if ( nfs5PaintEnabled < 0.5 ) {
+            return vec4( sampled.rgb, 1.0 );
+          }
           int band = int( k < 10.0 ? 18.0 - k : 19.0 - k );
           float red = floor( sRGBTransferOETF( sampled ).r * 255.0 + 0.5 );
           vec3 painted = floor( nfs5Bands[ band ] * red / 256.0 );
@@ -1614,7 +1997,7 @@ function paintInShader(material: Material, format: number, bands: { value: Vecto
         '#include <map_fragment>',
         `#include <map_fragment>
         #ifdef USE_MAP
-        if ( nfs5PaintEnabled > 0.5 ) {
+        {
           vec4 painted;
           if ( nfs5PaintFiltered > 0.5 ) {
             ivec2 size = textureSize( map, 0 );
@@ -1635,7 +2018,7 @@ function paintInShader(material: Material, format: number, bands: { value: Vecto
         #endif`,
       );
   };
-  material.customProgramCacheKey = () => `${previousKey.call(material)}|nfs5-paint-${format}`;
+  material.customProgramCacheKey = () => `${previousKey.call(material)}|nfs5-page-${format}`;
   material.needsUpdate = true;
 }
 
@@ -1785,5 +2168,87 @@ function reflectionInShader(material: Material, uniforms: ReflectionUniforms) {
       );
   };
   material.customProgramCacheKey = () => `${previousKey.call(material)}|nfs5-specular`;
+  material.needsUpdate = true;
+}
+
+/**
+ * A glare's sprite as Porsche.exe draws it (0x43cdd0), in the vertex shader from the glare (`uniforms`, the model's axes)
+ * and the camera drawing it, the quad's corners (+-1, +-1) in `position`:
+ * - strength f: `nfs5GlareStrength` of the normal turned into the camera's axes; not drawn at `NFS5_GLARE_MIN_STRENGTH`
+ *   or below;
+ * - a quad facing the camera at the centre (the camera's right and up), each corner turned by (a - b), scaled by (sx,
+ *   sy), turned by b (row vectors: Mat4_RotDegrees 0x539bd0, 0x539b30): a = the angle of the centre on the screen
+ *   (its direction from the middle), b = the angle of the height on the screen (its screen delta d), sx = (|width| -
+ *   |d| x depth x (|height| / |width| - 1)) x f, sy = |width| x f. GUESS: the game's turns are counter-clockwise on
+ *   the screen (EAGL's Math_RotAxis not checked);
+ * - its depth biased (`nfs5GlareDepth`): each corner moved along its ray from the camera, so it stays where it is on
+ *   the screen;
+ * - alpha floor(f x 255) / 255 (the vertex colour's alpha), times the texel's.
+ */
+function glareSpriteInShader(material: Material, uniforms: GlareUniforms) {
+  const previous = material.onBeforeCompile;
+  const previousKey = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    previous.call(material, shader, renderer);
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <fog_pars_vertex>',
+        `#include <fog_pars_vertex>
+        uniform vec3 nfs5GlareCentre;
+        uniform vec3 nfs5GlareHeight;
+        uniform vec3 nfs5GlareNormal;
+        uniform vec2 nfs5GlareLengths;
+        uniform float nfs5GlareIntensity;
+        uniform float nfs5GlareFacing;
+        varying float vNfs5GlareAlpha;
+        mat2 nfs5Turn( float angle ) {
+          return mat2( cos( angle ), sin( angle ), -sin( angle ), cos( angle ) );
+        }`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `// not drawn: behind the camera
+        vec4 mvPosition = vec4( 0.0, 0.0, 1.0, 1.0 );
+        vNfs5GlareAlpha = 0.0;
+        {
+          vec3 c = ( modelViewMatrix * vec4( nfs5GlareCentre, 1.0 ) ).xyz;
+          vec3 h = ( modelViewMatrix * vec4( nfs5GlareCentre + nfs5GlareHeight, 1.0 ) ).xyz;
+          vec3 n = normalize( ( modelViewMatrix * vec4( nfs5GlareCentre + nfs5GlareNormal, 1.0 ) ).xyz - c );
+          float f = min( n.z, 1.0 );
+          if ( nfs5GlareFacing > 0.5 ) {
+            f = ( f - 0.95 ) * 20.0;
+          }
+          f *= nfs5GlareIntensity;
+          if ( f > ${glslFloats([NFS5_GLARE_MIN_STRENGTH])} && c.z < 0.0 && h.z < 0.0 ) {
+            float depth = -c.z;
+            vec2 d = h.xy / -h.z - c.xy / depth;
+            float a = c.x == 0.0 && c.y == 0.0 ? 0.0 : atan( c.y, c.x );
+            float b = d.x == 0.0 && d.y == 0.0 ? 0.0 : atan( d.y, d.x );
+            vec2 size = vec2(
+              nfs5GlareLengths.x - length( d ) * depth * ( nfs5GlareLengths.y / nfs5GlareLengths.x - 1.0 ),
+              nfs5GlareLengths.x ) * f;
+            vec3 corner = c + vec3( nfs5Turn( b ) * ( size * ( nfs5Turn( a - b ) * position.xy ) ), 0.0 );
+            float z = -corner.z;
+            float biased = 1.0 / ( 1.0 / z - ${glslFloats([NFS5_GLARE_DEPTH_BIAS])} * f / dot( c, c ) );
+            mvPosition = vec4( corner * ( biased / z ), 1.0 );
+            vNfs5GlareAlpha = floor( f * 255.0 ) / 255.0;
+          }
+        }
+        gl_Position = projectionMatrix * mvPosition;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <fog_pars_fragment>',
+        `#include <fog_pars_fragment>
+        varying float vNfs5GlareAlpha;`,
+      )
+      .replace(
+        '#include <alphatest_fragment>',
+        `diffuseColor.a *= vNfs5GlareAlpha;
+        #include <alphatest_fragment>`,
+      );
+  };
+  material.customProgramCacheKey = () => `${previousKey.call(material)}|nfs5-glare`;
   material.needsUpdate = true;
 }

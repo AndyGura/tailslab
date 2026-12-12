@@ -1,0 +1,40 @@
+<app-list-panel>
+  <div class="pack-header">
+    <span class="key-label" [title]="resourceSchema?.block_description || ''">{{ title }}</span>
+    <div class="flex-spacer"></div>
+    @if (resourceSchema && !hideBlockActions) {
+      <app-block-actions
+        class="item-actions"
+        [resource]="{ id: resourceId!, name: resourceName!, data: resourceData, schema: resourceSchema }"
+        size="small"></app-block-actions>
+    }
+    <app-list-hide-button></app-list-hide-button>
+  </div>
+  <div class="list-label">Textures · {{ textures.length }}</div>
+  <app-entry-list
+    class="entries"
+    [items]="rows"
+    [selectedKey]="selected?.path"
+    (select)="selectPath($event)"></app-entry-list>
+</app-list-panel>
+<app-detail-pane>
+  @if (error) {
+    <p class="block-description">{{ error }}</p>
+  } @else if (texture) {
+    <app-image-viewer
+      [resourceId]="texture.id"
+      [resourceName]="texture.name"
+      [resourceData]="texture.data"
+      [resourceSchema]="texture.schema"
+      [customStats]="textureStats"
+      [hideBlockActions]="!!hideBlockActions"
+      [hideCustomActions]="true"
+      height="var(--image-viewer-height)"></app-image-viewer>
+  } @else if (loading || selected) {
+    <div class="child-loading">
+      <mat-spinner mode="indeterminate" [diameter]="40"></mat-spinner>
+    </div>
+  } @else {
+    <p class="block-description">No textures</p>
+  }
+</app-detail-pane>

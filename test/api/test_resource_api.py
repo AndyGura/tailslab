@@ -222,3 +222,96 @@ class TestCreateNewFile(unittest.TestCase):
                 else:
                     inner_block = block.possible_blocks[data['choice_index']]
                     self.assertEqual(inner_block.__class__.__name__, class_name)
+
+
+class TestDiffToChanges(unittest.TestCase):
+    def test_changed_bytes_should_be_a_binary_delta_of_the_changed_range(self):
+        api = ResourceAPI(api=None)
+        old = {'name': 'TRACK', 'data': b'\x00' * 1000 + b'abcd' + b'\x01' * 1000}
+        new = {'name': 'TRACK', 'data': b'\x00' * 1000 + b'aXYZd' + b'\x01' * 1000}
+        changes = api._diff_to_changes('pack', old, new)
+        self.assertEqual(
+            [{k: v for k, v in c.items() if k != 'timestamp'} for c in changes],
+            [
+                {
+                    'id': 'pack__data',
+                    'op': 'binary_delta',
+                    'index': 1001,
+                    'oldPart': list(b'bc'),
+                    'newPart': list(b'XYZ'),
+                }
+            ],
+        )
+        self.assertEqual(api._diff_to_changes('pack', old, dict(old)), [])
+
+    def test_one_changed_item_of_a_list_of_numbers_should_be_set_alone(self):
+        api = ResourceAPI(api=None)
+        changes = api._diff_to_changes('crp', {'table': [1, 2, 3, 4, 5, 6]}, {'table': [1, 2, 3, 9, 5, 6]})
+        self.assertEqual(
+            [(c['id'], c['op'], c['oldValue'], c['newValue']) for c in changes], [('crp__table/3', 'set', 4, 9)]
+        )
+
+    def test_root_of_other_keys_should_be_set_key_by_key(self):
+        # the root has no parent to be set in: its keys are
+        api = ResourceAPI(api=None)
+        changes = api._diff_to_changes('crp', {'a': 1, 'b': 2}, {'a': 1, 'c': 3})
+        self.assertEqual(
+            sorted((c['id'], c['op'], c['oldValue'], c['newValue']) for c in changes),
+            [('crp__b', 'set', 2, None), ('crp__c', 'set', None, 3)],
+        )
+
+    def test_record_of_other_keys_should_be_set_whole(self):
+        # a part of another type at an index: a change of single keys could not remove `num_vertices` on undo
+        api = ResourceAPI(api=None)
+        old = {'parts': [{'id': 'tv', 'num_vertices': 2, 'data': [1, 2]}, {'id': 'rt', 'data': [0]}]}
+        new = {'parts': [{'id': 'rp', 'num_data': 3, 'data': [1, 2, 3]}, {'id': 'rt', 'data': [1]}]}
+        changes = api._diff_to_changes('crp', old, new)
+        self.assertEqual(
+            [(c['id'], c['op'], c['oldValue'], c['newValue']) for c in changes],
+            [
+                ('crp__parts/0', 'set', old['parts'][0], new['parts'][0]),
+                ('crp__parts/1/data', 'set', [0], [1]),
+            ],
+        )
+
+
+class TestImportOfOtherRootKeys(unittest.TestCase):
+    """An import whose data has other keys at its root than the file read: undone and redone by the GUI"""
+
+    def setUp(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.path = os.path.join(temp_dir.name, 'test.bin')
+        with open(self.path, 'wb') as f:
+            f.write(bytes([0x01, 0x05, 0x00]))
+        self.addCleanup(clear_file_cache, self.path)
+        original = library.loader.probe_block_class
+
+        def probe(binary_file, file_path=None, length=None, resources_to_pick=None):
+            if file_path and file_path.endswith('test.bin'):
+                return TrailingOptionalApiTestBlock
+            return original(binary_file, file_path, length, resources_to_pick)
+
+        library.loader.probe_block_class = probe
+        library.probe_block_class = probe
+        self.addCleanup(setattr, library.loader, 'probe_block_class', original)
+        self.addCleanup(setattr, library, 'probe_block_class', original)
+        self.addCleanup(setattr, ChangesService, 'ws_instance', ChangesService.ws_instance)
+        ChangesService.ws_instance = mock.Mock()
+        self.addCleanup(ChangesService.clear)
+        self.name = FileAPI(api=None).open_file(self.path, update_recent_files=False)['name']
+
+    def test_import_should_be_undone_and_redone(self):
+        from api.endpoints.serialization_api import SerializationAPI
+
+        api = SerializationAPI(api=mock.Mock(resource_api=ResourceAPI(api=None)))
+        (_, _, data), _ = library.require_resource(self.name)
+        changes = api._apply_deserialized(self.name, data, {'marker': 2, 'other': 7})
+        ChangesService.append_changes([{'id': '', 'timestamp': 0, 'op': 'bundle', 'changes': changes}])
+        self.assertEqual(data, {'marker': 2, 'other': 7})
+        ChangesService.on_fe_update({'newLocalRevision': 0, 'newChanges': [], 'poppedChanges': 0})
+        self.assertEqual(library.require_file(self.path)[2]['marker'], 1)
+        self.assertEqual(library.require_file(self.path)[2]['trailing_field'], 5)
+        ChangesService.on_fe_update({'newLocalRevision': 1, 'newChanges': [], 'poppedChanges': 0})
+        self.assertEqual(library.require_file(self.path)[2]['marker'], 2)
+        self.assertEqual(library.require_file(self.path)[2]['other'], 7)

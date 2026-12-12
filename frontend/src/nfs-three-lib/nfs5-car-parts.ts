@@ -25,7 +25,29 @@ export type Nfs5CarData = {
   packages: number[][];
   /** the CRP's `tm` materials (format 2): the meshes' `_nfs5_material` (the OBJ's `nfs5Materials`) index them */
   materials?: Nfs5CarMaterial[];
+  /** the images of every texture page and their rules (format 3, a model with its `.tpg`): `nfs5ComposePage` */
+  pageLayers?: Nfs5PageLayers;
 };
+
+/**
+ * The images of the texture pages (TailsLab's `_write_page_layers`): `file` (relative to the export folder) holds every
+ * image once, RGBA, rows from the top, gzip-compressed; `images` their size and byte offset in the uncompressed data;
+ * `pages` page index -> the images drawn onto it in order (a later one replaces the texels under it), each at its top
+ * left texel `x`, `y` with the `.tpg` rule drawing it (null: always)
+ */
+export type Nfs5PageLayers = {
+  file: string;
+  images: { width: number; height: number; offset: number }[];
+  pages: { [page: string]: Nfs5PageLayer[] };
+};
+
+export type Nfs5PageLayer = { image: number; x: number; y: number; alias: string; rule: Nfs5ImageRule | null };
+
+/**
+ * A `.tpg` image section `[file<N>.<alias>]` (TailsLab's `nfs5_image_rule`): `slots` [slot, value] entries (one must
+ * match the geometry configuration; none: any), `frontend`, `night`, `testdrive` (-1 not given)
+ */
+export type Nfs5ImageRule = { slots: [number, number][]; frontend: number; night: number; testdrive: number };
 
 /**
  * A CRP `tm` material (TailsLab's `nfs5_car_material`): its render method (the CRP's `htMR` part of that name, EAGL:
@@ -95,12 +117,21 @@ export type Nfs5CarGlare = {
   mirrorLight: number;
   /** its flare on the road at night (0x43d4f0) */
   nightFlare: boolean;
+  /** `NFS5_GLARE_TYPES` (format 3; older exports: 0) */
+  type?: number;
 };
 
 /** A `.tpg` `[style<n>]`: slots (texture slots + 60) and values */
 export type Nfs5CarStyle = { name: string; slots: [number, number][]; stripe: boolean };
 
 export type Nfs5CarPage = { index: number; width: number; height: number; format: number; file: number | null };
+
+/**
+ * The alpha test of every car article: R3DCarLOD_Draw 0x43c830 sets THRASH state 0x24 = 10 (dx7z.dll 0x60003f9c:
+ * D3DRENDERSTATE_ALPHATESTENABLE, ALPHAREF 10, ALPHAFUNC GREATER, the driver's initial 5): texels of alpha 10 / 255 and
+ * below are not drawn (`nfs5PageAlpha`: a 1555 page's alpha 0 texels)
+ */
+export const NFS5_ALPHA_REF = 10;
 
 /** R3DCar_Draw 0x444e00 passes: the draw flags (base part `car_draw_flags`) of each */
 export const NFS5_DRAW_BODY = 0x10;
@@ -161,6 +192,18 @@ export const NFS5_WHEEL_LODS = [
   [0, 0, 0, 0, 1, 5, 6],
   [0, 0, 0, 0, 1, 5, 6],
 ];
+/** 0x439f90: the race's most detailed `lod` by the car detail (table 0x5cd5b8), the distance adding to it */
+export const NFS5_RACE_LOD_MIN = [3, 3, 2];
+
+/**
+ * The `lod` (R3DCar+0x2c0) a race draws a car at by the car detail, from the nearest to the farthest (0x439f90): from
+ * `NFS5_RACE_LOD_MIN`, one more detailed in a replay at medium / high detail (Game_Replay >= 2), at most 6, 5 at high
+ * detail. Never 0, the front end's: a traffic car (car flag 0x10) starts from 0, an opponent at low detail (flag 8)
+ * from 4, a machine with less than 40 MB of memory one less detailed
+ */
+export function nfs5RaceLodRange(detail: number, replay: boolean): [number, number] {
+  return [NFS5_RACE_LOD_MIN[detail] - (replay && detail > 0 ? 1 : 0), detail < 2 ? 6 : 5];
+}
 
 /** 0x438440: the steering wheel turns by the front wheels' angles summed, at most 4.5 / 23 turn (0x5b369c / 0x5b3590) */
 export const NFS5_STEERING_WHEEL_LIMIT = 4.5 / 23;
@@ -201,16 +244,19 @@ const ZONE_LIGHTS: [number, number[]][] = [
 export const NFS5_DRIVER_BODIES = [2, 3, 4, 5, 10, 8, 9, 7];
 
 /**
- * The geometry configuration of a car in a race (120 slots: 0..59 geometry, 60..119 texture): all 0, the style's
- * slots (R3DCar_SetBodyStyle 0x437b00), slot 10 = the race number decals (when the style exists); then
- * R3DCar_SetupGeometry 0x43ae50: slot 41 = 2 x slot 37 (the convertible top down) or 2 x slot 37 - 1 (up), slot 37 = 0
- * (the animated top is the front end's), the driver (slot 9 the body, 43 the arms and legs, 56 the hands; null: an
- * empty car, car flag 0x10, slot 9 = 0), slot 42 = 0, slot 59 = the passenger (record +0x520), the parts' GEOMCONFIG
- * entries >= 0 over them, slot 58 = the tiny car cheat (the antenna). SKIPPED: a factory driver mission's drivers
+ * The geometry configuration of a car (120 slots: 0..59 geometry, 60..119 texture): all 0, the style's slots
+ * (R3DCar_SetBodyStyle 0x437b00), slot 10 = the race number decals (when the style exists); then R3DCar_SetupGeometry
+ * 0x43ae50, in a race: slot 41 = 2 x slot 37 (the convertible top down) or 2 x slot 37 - 1 (up), slot 37 = 0 (the
+ * animated top is the front end's), the driver (slot 9 the body, 43 the arms and legs, 56 the hands; null: an empty
+ * car, car flag 0x10, slot 9 = 0), slot 42 = 0, slot 59 = the passenger (record +0x520); in the front end (`frontEnd`,
+ * 0x65b928: the showroom): slots 41 and 6 = 0, the style's slot 37 (the animated top), no driver nor passenger set;
+ * then the parts' GEOMCONFIG entries >= 0 over them, slot 58 = the tiny car cheat (the antenna). SKIPPED: a factory
+ * driver mission's drivers
  */
-export function nfs5RaceSlots(
+export function nfs5GeometrySlots(
   style: [number, number][] | null,
   options: {
+    frontEnd?: boolean;
     driver?: number | null;
     cabrioDown?: boolean;
     raceNumber?: boolean;
@@ -228,21 +274,26 @@ export function nfs5RaceSlots(
   if (style) {
     slots[10] = options.raceNumber ? 1 : 0;
   }
-  const top = slots[37];
-  slots[41] = options.cabrioDown ? 2 * top : 2 * top - 1;
-  slots[37] = 0;
-  const driver = options.driver === undefined ? 0 : options.driver;
-  if (driver === null) {
-    slots[9] = 0;
-  } else if (driver >= 0 && driver < 8) {
-    slots[9] = NFS5_DRIVER_BODIES[driver];
-    slots[43] = Math.floor(driver / 4) * 2 + 2;
-    slots[56] = Math.floor(driver / 4) + 1;
+  if (options.frontEnd) {
+    slots[41] = 0;
+    slots[6] = 0;
   } else {
-    slots[9] = slots[43] = slots[56] = 1;
+    const top = slots[37];
+    slots[41] = options.cabrioDown ? 2 * top : 2 * top - 1;
+    slots[37] = 0;
+    const driver = options.driver === undefined ? 0 : options.driver;
+    if (driver === null) {
+      slots[9] = 0;
+    } else if (driver >= 0 && driver < 8) {
+      slots[9] = NFS5_DRIVER_BODIES[driver];
+      slots[43] = Math.floor(driver / 4) * 2 + 2;
+      slots[56] = Math.floor(driver / 4) + 1;
+    } else {
+      slots[9] = slots[43] = slots[56] = 1;
+    }
+    slots[42] = 0;
+    slots[59] = options.passenger ?? 0;
   }
-  slots[42] = 0;
-  slots[59] = options.passenger ?? 0;
   (options.geometryConfig ?? []).forEach((value, slot) => {
     if (value >= 0 && slot < 120) {
       slots[slot] = value;
@@ -511,3 +562,155 @@ export const NFS5_SKY_SPECULAR_ALPHA: number[][] = [
   [0, 0.001, 0.005, 0.005, 0.007, 0.031, 0.082, 0.261, 0.338, 0.26],
   [0, 0, 0, 0, 0, 0, 0.028, 0.153, 0.357, 0.308],
 ];
+
+/**
+ * The alpha a page texel of stored alpha `a` (0..255, the band code of a painted texel) is drawn with
+ * (CarTex_BlitTinted 0x444130 into the page): a painted texel (`nfs5PaintBand` not null) is opaque on a 1555 or 32-bit
+ * page; an untinted texel keeps its alpha: on a 1555 page 1 bit (a > 0), on a 4444 page a >> 4 (4444 pages are
+ * copied untinted), on a 32-bit page a. 0..1
+ */
+export function nfs5PageAlpha(a: number, format: number): number {
+  if (format === 4444) {
+    return (a >> 4) / 15;
+  }
+  if (nfs5PaintBand(a) !== null) {
+    return 1;
+  }
+  return format === 1555 ? (a > 0 ? 1 : 0) : a / 255;
+}
+
+/** Where a car is drawn, for the `.tpg` image rules (`nfs5ImageUsed`) */
+export type Nfs5PageOptions = {
+  /** the front end (0x65b928: the showroom) */
+  frontEnd?: boolean;
+  /** the track's time of day (0x628a28: 0 day), a race only */
+  night?: number;
+  /** on the skid pad (the test drive) */
+  skidpad?: boolean;
+  /** a factory driver mission (game type 9) */
+  factoryMission?: boolean;
+};
+
+/**
+ * Whether an image of a rule is drawn onto its page (R3DCar_IsImageUsed 0x439c60, TailsLab's `nfs5_image_rule_passes`):
+ * no rule: drawn; `slots` entries: one of them must match the geometry configuration `slots`; `frontend` must be 1 in
+ * the front end, 0 in a race; `night` (a race only) the track's time of day; `testdrive`: on the skid pad 1 in a
+ * factory driver mission, else 0; elsewhere 1 is not drawn
+ */
+export function nfs5ImageUsed(rule: Nfs5ImageRule | null, slots: number[], options: Nfs5PageOptions = {}): boolean {
+  if (!rule) {
+    return true;
+  }
+  const frontEnd = !!options.frontEnd;
+  let used = !rule.slots.length || rule.slots.some(([slot, value]) => (slots[slot] ?? 0) === value);
+  if (rule.frontend >= 0 && rule.frontend !== (frontEnd ? 1 : 0)) {
+    used = false;
+  }
+  if (!frontEnd && rule.night >= 0 && rule.night !== (options.night ?? 0)) {
+    used = false;
+  }
+  if (rule.testdrive >= 0) {
+    if (options.skidpad) {
+      if (rule.testdrive !== (options.factoryMission ? 1 : 0)) {
+        used = false;
+      }
+    } else if (rule.testdrive === 1) {
+      used = false;
+    }
+  }
+  return used;
+}
+
+/**
+ * The layers of a page drawn for a geometry configuration (`nfs5ImageUsed`), in drawing order (R3DObject_BuildTexturePages
+ * 0x442790, R3DCar_DrawFileImages 0x443f60)
+ */
+export function nfs5PageLayersDrawn(
+  layers: Nfs5PageLayers,
+  page: number,
+  slots: number[],
+  options: Nfs5PageOptions = {},
+): Nfs5PageLayer[] {
+  return (layers.pages[String(page)] ?? []).filter(l => nfs5ImageUsed(l.rule, slots, options));
+}
+
+/**
+ * A texture page (RGBA, `width` x `height`) of the layers `drawn` (`nfs5PageLayersDrawn`) from `texels` (the
+ * uncompressed `pageLayers.file`): each image copied over the texels under it, alpha too, clipped to the page; texels of
+ * no image 0. `bottomUp`: rows from the bottom (a map with `flipY` of three.js, e.g. TextureLoader's)
+ */
+export function nfs5ComposePage(
+  layers: Nfs5PageLayers,
+  drawn: Nfs5PageLayer[],
+  texels: Uint8Array,
+  width: number,
+  height: number,
+  bottomUp = false,
+): Uint8Array {
+  const page = new Uint8Array(width * height * 4);
+  for (const layer of drawn) {
+    const image = layers.images[layer.image];
+    if (!image) {
+      continue;
+    }
+    const x0 = Math.max(0, layer.x);
+    const x1 = Math.min(width, layer.x + image.width);
+    if (x1 <= x0) {
+      continue;
+    }
+    for (let y = Math.max(0, layer.y); y < Math.min(height, layer.y + image.height); y++) {
+      const from = image.offset + ((y - layer.y) * image.width + (x0 - layer.x)) * 4;
+      const row = bottomUp ? height - 1 - y : y;
+      page.set(texels.subarray(from, from + (x1 - x0) * 4), (row * width + x0) * 4);
+    }
+  }
+  return page;
+}
+
+/**
+ * The glare types (0x5cd73c, 24 bytes each: flags, then the names of the two sprites' textures, looked up in
+ * `GameData/Render/common.fsh` by 0x44d320): `facing` the glare shows only when it faces the camera (flag byte 0: the
+ * facing f becomes (f - 0.95) x 20), `textures` the glow's (glow colour) and the source's (source colour, null: none).
+ * Types 0..9 the race's (0 headlights, 1 brake lights, 2 reverse lights, 3 indicators, 4 glints of chrome in the
+ * cars), 10..19 the front end's
+ */
+export const NFS5_GLARE_TYPES: { facing: boolean; textures: [string, string | null] }[] = [
+  ...Array.from({ length: 10 }, (_, t) => ({
+    facing: t === 4 || t === 5,
+    textures: ['CARG', t === 4 ? 'GLNT' : 'SPIK'] as [string, string | null],
+  })),
+  ...Array.from({ length: 10 }, (_, t) => ({ facing: t === 1, textures: ['FEGL', null] as [string, string | null] })),
+];
+
+/**
+ * The strength f of a glare (the sprite 0x43cdd0): its normal `n` (height x width, turned into the camera's axes)
+ * against the camera's direction (0, 0, -1): -dot, at most 1; a facing type (`NFS5_GLARE_TYPES`) (f - 0.95) x 20; times
+ * the light's intensity. Drawn above 0.1: its sprite is f times as large, its alpha f
+ */
+export function nfs5GlareStrength(viewNormal: { z: number }, type: number, intensity: number): number {
+  let f = Math.min(1, viewNormal.z);
+  if (NFS5_GLARE_TYPES[type]?.facing) {
+    f = (f - 0.95) * 20;
+  }
+  return f * intensity;
+}
+
+/** The sprite 0x43cdd0 draws a glare of strength (`nfs5GlareStrength`) above this */
+export const NFS5_GLARE_MIN_STRENGTH = 0.1;
+
+/**
+ * The depth bias of a glare's sprite (0x43cdd0 -> THRASH state 0x18, dx7z.dll 0x60005177: x 1 / 32768 added to each
+ * vertex's screen z): round(f x -20000 x k / d^2) with k = near x far / (far - near) of the camera (0x628130+0xc,
+ * 0x467230) and d the distance of the glare: the screen z of a view depth z is far / (far - near) - k / z, so the sprite
+ * is drawn as if 0.61 x f nearer to the camera (`nfs5GlareDepth`), whatever the camera's near and far
+ */
+export const NFS5_GLARE_DEPTH_BIAS = -20000 / 32768;
+
+/**
+ * The view depth a vertex of a glare's sprite at view depth `z` is drawn at (`NFS5_GLARE_DEPTH_BIAS`): 1 / z' = 1 / z -
+ * bias x f / d^2, `distanceSq` the glare centre's squared distance from the camera. SKIPPED: the game rounds the bias to
+ * whole units of its camera (none beyond about 140 m)
+ */
+export function nfs5GlareDepth(z: number, strength: number, distanceSq: number): number {
+  return 1 / (1 / z - (NFS5_GLARE_DEPTH_BIAS * strength) / distanceSq);
+}

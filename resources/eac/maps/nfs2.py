@@ -1,4 +1,7 @@
+from typing import List
+
 from library.context import ReadContext, WriteContext
+from library.linked_files import LinkedFile
 from library.read_blocks import (
     REMAINING,
     DeclarativeCompoundBlock,
@@ -15,7 +18,8 @@ from library.read_blocks import (
 from library.read_blocks.archives import pack_items_at_offsets, read_items_at_offsets
 from library.read_blocks.misc.value_validators import Eq
 from resources.eac.fields.misc import Point3D
-from resources.eac.maps.nfs_common import ColPolygon, ColExtraBlock
+from resources.eac.maps.nfs_common import ColPolygon, ColExtraBlock, CollisionExtraDataRecord
+from resources.eac.maps.nfs2_spatial import NFS2_TRACK_SPATIAL_EDIT_KINDS, Nfs2TrackSpatialEditable
 
 
 class TrkBlock(DeclarativeCompoundBlock):
@@ -257,7 +261,39 @@ class TrkSuperBlock(DeclarativeCompoundBlock):
         blocks = (ArrayBlock(child=TrkBlock(), length='num_blocks'), {'description': 'Blocks'})
 
 
-class TrkMap(DeclarativeCompoundBlock):
+def _nfs2_speeds_files(id: str, patterns) -> List[str]:
+    """The files of GAMEDATA/TRACKS/SPEEDS (next to the folder of the track) named by `patterns(track file name)`"""
+    import os
+
+    from library.utils import path_join
+    from library.utils.file_utils import find_files_case_insensitive
+    from library.utils.id import id_to_path
+
+    path = id_to_path(id)
+    folder = path_join(os.path.dirname(os.path.dirname(path)) or '.', 'SPEEDS')
+    track = os.path.splitext(os.path.basename(path))[0]
+    return find_files_case_insensitive([path_join(folder, x) for x in patterns(track)])
+
+
+# The AI files of a track the GUI's track editor shows and edits with the slices (the arcade ones by default; the
+# simulation and backward ones offered)
+NFS2_AI_SPEEDS = LinkedFile(
+    'nfs2_ai_speeds',
+    'AI speeds',
+    "`SPEEDS/<track>.QAS` (arcade; .QPS simulation, B: backward): the AI racers' target speed of every two slices",
+    lambda id: _nfs2_speeds_files(id, lambda t: [f'{t}.QAS', f'{t}.ASP']),
+    offer=lambda id: _nfs2_speeds_files(id, lambda t: [f'{t}*.Q?S', f'{t}*.?SP']),
+)
+NFS2_AI_LANES = LinkedFile(
+    'nfs2_ai_lanes',
+    'AI lanes',
+    '`SPEEDS/<track>.QAL` (arcade; .QPL simulation, B: backward): the lane the AI racers prefer at every slice',
+    lambda id: _nfs2_speeds_files(id, lambda t: [f'{t}.QAL', f'{t}.ALN']),
+    offer=lambda id: _nfs2_speeds_files(id, lambda t: [f'{t}*.Q?L', f'{t}*.?LN']),
+)
+
+
+class TrkMap(DeclarativeCompoundBlock, Nfs2TrackSpatialEditable):
     block_description = (
         'Main track file. The track is split into blocks (segments), grouped by 8 into '
         'superblocks. Each block has a terrain mesh at 3 resolutions and extrablocks '
@@ -265,6 +301,21 @@ class TrkMap(DeclarativeCompoundBlock):
         'accompanying COL file, which points to images in <track>0.QFS'
     )
     serializer = 'TrkMapSerializer'
+    # the GUI's track editor reads them (not the export)
+    linked_files = [NFS2_AI_SPEEDS, NFS2_AI_LANES]
+
+    @property
+    def schema(self):
+        return {
+            **super().schema,
+            'spatial_edit': NFS2_TRACK_SPATIAL_EDIT_KINDS,
+            # the records of the linked files the GUI's track editor shows (their fields' descriptions)
+            'linked_schemas': {
+                'col_slice': CollisionExtraDataRecord().schema,
+                'ai_speed': Nfs2AiSpeedRecord().schema,
+                'ai_lanes': Nfs2AiLanes().schema,
+            },
+        }
 
     class Fields(DeclarativeCompoundBlock.Fields):
         resource_id = (UTF8Block(length=4, value_validator=Eq('TRAC')), {'description': 'Resource ID'})
@@ -355,7 +406,7 @@ class Nfs2AiSpeeds(DeclarativeCompoundBlock):
     block_description = (
         'AI target speeds of the track slices (NFS2, NFS2 SE GAMEDATA/TRACKS/SPEEDS/TR<nn>.ASP (arcade), .PSP '
         '(simulation); TR<nn>.QAS / .QPS the same RefPack or QFS3 packed, which nfs2sen.exe loads, AiSpeeds_Load '
-        '0x42f120, into 0x4c4cf4). TR<nn>B.* are the backward versions, loaded instead of TR<nn>.* when the track '
+        '0x42f120, into 0x4c4cf4: .QPS in the simulation style, .QAS in the others, as the lanes files). TR<nn>B.* are the backward versions, loaded instead of TR<nn>.* when the track '
         'is driven backward (GameSetup `backward`; the name built with "%sTr%02d%s.%s" and "b"). One record per two slices of the COL collision_data ([CollisionExtraDataRecord]'
         '(#collisionextradatarecord)): (n / 2) * 2 + 2 bytes for n slices (integer division), the size the game '
         'allocates when the file is missing; for an even n the last record is never read'
@@ -373,8 +424,10 @@ class Nfs2AiLanes(DeclarativeCompoundBlock):
     block_description = (
         'Lanes the AI racers prefer per track slice (NFS2, NFS2 SE GAMEDATA/TRACKS/SPEEDS/TR<nn>.ALN (arcade), .PLN '
         '(simulation); TR<nn>.QAL / .QPL the same QFS3 packed, which nfs2sen.exe loads, AiSpeeds_Load 0x42f120, '
-        'into 0x4c4cf8). TR<nn>B.* are the backward versions, loaded instead of TR<nn>.* when the track is driven '
-        'backward (GameSetup `backward`; the name built with "%sTr%02d%s.%s" and "b"). One byte per slice of the COL collision_data '
+        'into 0x4c4cf8: .QPL in the simulation style (g_gs_style 0), .QAL in the others (arcade 1; AiSpeeds_Init '
+        '0x42f070, the extensions stored one letter lower at 0x4c4cfc, "pok" / "p`k"); the raw copies are not read). '
+        "TR02.QAL is all 0: in TR02's arcade races the racers vote for no lane. TR<nn>B.* are the backward "
+        'versions, loaded instead of TR<nn>.* when the track is driven backward (GameSetup `backward`; the name built with "%sTr%02d%s.%s" and "b"). One byte per slice of the COL collision_data '
         '([CollisionExtraDataRecord](#collisionextradatarecord)), all 0 without the file (0x42f0f0)'
     )
     serializer = 'JsonSerializer'
@@ -384,9 +437,10 @@ class Nfs2AiLanes(DeclarativeCompoundBlock):
             ArrayBlock(child=IntegerBlock(length=1, is_signed=False), byte_length=(REMAINING, 'file size')),
             {
                 'description': "A lane number per slice, the game's lane numbering: 0..6 the lanes left of the slice "
-                'line (6 the nearest), 7..13 those right of it (7 the nearest); 0 = no preference. An AI racer '
-                'votes for the lane of the slice speed x 0.3 / 65536 slices ahead (behind in a backward race) '
-                '(AI_VoteFileLane 0x42a9d0): left, stay or right of its own lane. 0..13 and 16 (TR08.QPL) in the '
+                'line (6 the nearest), 7..13 those right of it (7 the nearest); 0 = no preference (the vote is '
+                'skipped, lane 0 cannot be asked for). An AI racer votes for the lane of the slice speed x 0.3 / '
+                '65536 slices ahead (behind in a backward race) (AI_VoteFileLane 0x42a9d0): left, stay or right of '
+                'its own lane. 0..13 and 16 (TR08.QPL) in the '
                 'NFS2 and NFS2 SE files',
             },
         )

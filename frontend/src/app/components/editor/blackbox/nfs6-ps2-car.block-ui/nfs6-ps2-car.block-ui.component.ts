@@ -1,113 +1,75 @@
-import {
-  AfterViewInit,
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
-import { GuiComponent } from '../../gui.component';
-import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { Object3D } from 'three';
 import {
-  ObjViewerCustomControl,
+  EditorControlGroup,
   ViewFilterOpts,
-  ObjViewerComponent,
-} from '../../common/obj-viewer/obj-viewer.component';
-import { steeringControl, wheelSpeedControl } from '../../common/obj-viewer/car-preview-controls';
+  ModelEditorComponent,
+} from '../../common/model-editor/model-editor.component';
+import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
+import { loadExportJson, ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
 import {
   Nfs6Ps2CarInfo,
   Nfs6Ps2CarMeshController,
   Nfs6Ps2CarSkin,
 } from '../../../../../nfs-three-lib/nfs6-ps2-car-mesh-controller';
-import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
-import { VIEWER_SKY } from '../../common/obj-viewer/viewer-sky';
+import { nfs6Ps2ShadingControls } from '../nfs6-ps2-shading-controls';
 import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { AsyncPipe } from '@angular/common';
+import { ProceduralSky3dOpts } from '@gg-web-engine/core';
+import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
+import { VIEWER_SKY } from '../../common/model-editor/viewer-sky';
 
-// lighting of the front end's car showroom (NFS6_PS2_FRONTEND_LIGHTING) or of the viewer's sky
-const LIGHTING_SHOWROOM = 'Showroom';
-const LIGHTING_SCENE = 'Scene';
-
-// NFS Hot Pursuit 2 PS2 car model (CARS/<car>/GEOMETRY.LZC): 3D preview of the serialized OBJ with LOD filter, paint
-// switcher, lights and wheel controls (`Nfs6Ps2CarMeshController`), lit as in the front end or by the viewer's sky
+// NFS Hot Pursuit 2 PS2 car model (CARS/<car>/GEOMETRY.LZC): 3D preview of the serialized OBJ (`ModelPreviewExport`)
+// with LOD filter, paint switcher, wheel controls and the lights ("NFS6 PS2 lights": the light textures and flares of
+// `Nfs6Ps2CarMeshController`), lit as in the front end or by the viewer's sky; the position markers moved in the
+// "Dummies" edit mode, the flares following the drag
 @Component({
   selector: 'app-nfs6-ps2-car-block-ui',
   templateUrl: './nfs6-ps2-car.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ObjViewerComponent, CompoundBlockUiComponent, AsyncPipe],
+  imports: [ModelEditorComponent, CompoundBlockUiComponent, AsyncPipe],
 })
-export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
-  previewPaths$: BehaviorSubject<[string, string] | null> = new BehaviorSubject<[string, string] | null>(null);
+export class Nfs6Ps2CarBlockUiComponent extends ModelBlockUiBase<Nfs6Ps2CarMeshController> {
+  readonly preview = new ModelPreviewExport(
+    this.mainService,
+    this.changes,
+    () => this.resourceId,
+    () => this.cdr.markForCheck(),
+    'textures',
+  );
 
-  readonly cdr = inject(ChangeDetectorRef);
+  customControls: EditorControlGroup[] = [];
 
-  customControls: ObjViewerCustomControl[] = [];
+  // the viewer's sky now (the editor's day / night toggle): its sun lights the model with the scene's lighting
+  private sky: ProceduralSky3dOpts = VIEWER_SKY;
 
-  private carPath: string | null = null;
-  private skinsPath: string | null = null;
-  private meshController: Nfs6Ps2CarMeshController | null = null;
-
-  private readonly destroyed$: Subject<void> = new Subject<void>();
-
-  async ngAfterViewInit() {
-    this.changes.change$
-      .pipe(
-        takeUntil(this.destroyed$),
-        filter(x => !!(this.resourceId && x.startsWith(this.resourceId))),
-        debounceTime(150),
-      )
-      .subscribe(async () => {
-        await this.loadPreview();
-      });
-  }
-
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
-      this.loadPreview().then();
-    }
-  }
-
-  private async loadPreview() {
-    this.previewPaths$.next(null);
-    if (this.resourceId) {
-      const paths = await this.mainService.api.serializeResource(this.resourceId, null, {
-        geometry__save_obj: true,
-        geometry__save_blend: false,
-        geometry__export_to_gg_web_engine: false,
-      });
-      this.carPath = paths.find(x => x.endsWith('/car.json')) || null;
-      this.skinsPath = paths.find(x => x.endsWith('/skins.json')) || null;
-      this.previewPaths$.next([paths.find(x => x.endsWith('.obj'))!, paths.find(x => x.endsWith('.mtl'))!]);
-    }
+  // the export's file ending with `suffix`, null without
+  private exported(suffix: string): string | null {
+    return this.preview.files.find(x => x.endsWith(suffix)) ?? null;
   }
 
   async onObjectLoaded(obj: Object3D) {
-    this.meshController?.dispose();
-    this.meshController = null;
+    const load = this.shown.start();
     this.customControls = [];
-    if (!this.carPath) {
+    const carPath = this.exported('/car.json');
+    if (!carPath) {
       this.cdr.markForCheck();
       return;
     }
     try {
-      const loadJson = async (path: string | null) => {
-        try {
-          return path ? await (await fetch(path)).json() : null;
-        } catch (err) {
-          console.warn(`Cannot load ${path}`, err);
-          return null;
-        }
-      };
-      const info: Nfs6Ps2CarInfo = await loadJson(this.carPath);
-      const skins: Nfs6Ps2CarSkin[] = (await loadJson(this.skinsPath)) || [];
-      const baseUrl = this.carPath.substring(0, this.carPath.lastIndexOf('/') + 1);
+      const info: Nfs6Ps2CarInfo = await loadExportJson(carPath);
+      const skins: Nfs6Ps2CarSkin[] = (await loadExportJson(this.exported('/skins.json'))) || [];
+      const baseUrl = carPath.substring(0, carPath.lastIndexOf('/') + 1);
       // OBJLoader reads the vertex colours as sRGB
-      const meshController = new Nfs6Ps2CarMeshController(obj, info, skins, baseUrl, { srgbVertexColors: true });
-      this.meshController = meshController;
-      const controls: ObjViewerCustomControl['controls'] = [];
+      const meshController = this.shown.make(
+        load,
+        () => new Nfs6Ps2CarMeshController(obj, info, skins, baseUrl, { srgbVertexColors: true }),
+      );
+      if (!meshController) {
+        return;
+      }
+      const controls: EditorControlGroup['controls'] = [];
       if (meshController.skin && skins.length > 1) {
         const label = (skin: Nfs6Ps2CarSkin) => `${skin.label} (${skin.name})`;
         controls.push({
@@ -119,56 +81,52 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements AfterVie
         });
       }
       if (meshController.hasGameShading) {
-        controls.push(
-          {
-            label: 'Lighting',
-            type: 'radio',
-            options: [LIGHTING_SHOWROOM, LIGHTING_SCENE],
-            value: LIGHTING_SHOWROOM,
-            change: v => (meshController.sceneLighting = v === LIGHTING_SCENE ? proceduralSkySun(VIEWER_SKY) : null),
-          },
-          {
-            // the viewer's sky: the game reflects a run time render of the surroundings
-            label: 'Reflections',
-            type: 'checkbox',
-            value: meshController.envEnabled,
-            change: v => (meshController.envEnabled = v),
-          },
-          {
-            label: 'Race materials',
-            type: 'checkbox',
-            value: meshController.raceMaterials,
-            change: v => (meshController.raceMaterials = v),
-          },
-        );
+        controls.push(...nfs6Ps2ShadingControls(meshController, () => this.sky));
       }
-      if (meshController.hasLights) {
-        controls.push(
-          {
-            label: 'Headlights',
-            type: 'checkbox',
-            value: meshController.headlightsOn,
-            change: v => (meshController.headlightsOn = v),
-          },
-          {
-            label: 'Brake lights',
-            type: 'checkbox',
-            value: meshController.brakeLightsOn,
-            change: v => (meshController.brakeLightsOn = v),
-          },
-        );
-      }
-      if (meshController.hasWheels) {
-        controls.push(
-          wheelSpeedControl(v => (meshController.speed = v)),
-          steeringControl(v => (meshController.steeringAngle = v)),
-        );
-      }
-      this.customControls = controls.length > 0 ? [{ title: 'Car features', controls }] : [];
+      // the siren's modes are the PS2 game's own
+      const features = carFeatureControls(meshController, ['siren']);
+      const lights = this.lightControls(meshController);
+      this.customControls = [
+        ...(features.length > 0 ? [{ title: CAR_FEATURES_TITLE, controls: features }] : []),
+        ...(controls.length > 0 ? [{ title: 'NFS6 PS2 car', controls }] : []),
+        ...(lights.length > 0 ? [{ title: 'NFS6 PS2 lights', controls: lights }] : []),
+      ];
     } catch (err) {
       console.error(err);
     }
     this.cdr.markForCheck();
+  }
+
+  /**
+   * The car's state the game draws the lights by (CarModel_Draw: the flares, UpdateLightStateTextures: the "on"
+   * textures) that is the PS2 game's own: a night race, a traffic car (tail lights on), the siren's modes of a police
+   * car (a car with siren flares); the headlights, braking and reverse gear are the car features (`carFeatureControls`)
+   */
+  private lightControls(c: Nfs6Ps2CarMeshController): EditorControlGroup['controls'] {
+    const checkbox = (label: string, key: 'night' | 'traffic') => ({
+      label,
+      type: 'checkbox' as const,
+      value: c.lights[key],
+      change: (v: boolean) => c.setLights({ [key]: v }),
+    });
+    const controls: EditorControlGroup['controls'] = [];
+    if (c.hasHeadlights) {
+      controls.push(checkbox('Night race (headlights at 0.75)', 'night'));
+    }
+    if (c.hasBrakeLights) {
+      controls.push(checkbox('Traffic car (tail lights at 0.7)', 'traffic'));
+    }
+    if (c.hasSiren) {
+      const modes = ['Off', 'Pursuit', "Player's police car"];
+      controls.push({
+        label: 'Siren',
+        type: 'radio',
+        options: modes,
+        value: modes[c.lights.siren],
+        change: v => c.setLights({ siren: Math.max(0, modes.indexOf(v)) }),
+      });
+    }
+    return controls;
   }
 
   // object name: <lod>_<part>__<material>. The wheel blur discs (drawn at speed instead of the tyres) and the scuffs
@@ -191,9 +149,10 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements AfterVie
     },
   ];
 
-  ngOnDestroy(): void {
-    this.meshController?.dispose();
-    this.destroyed$.next();
-    this.destroyed$.complete();
+  onSkyChange(sky: ProceduralSky3dOpts) {
+    this.sky = sky;
+    if (this.meshController?.sceneLighting) {
+      this.meshController.sceneLighting = proceduralSkySun(sky);
+    }
   }
 }

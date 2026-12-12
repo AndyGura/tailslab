@@ -1,0 +1,73 @@
+@if (files.length) {
+  @if (variant === 'sidebar') {
+    <details class="section" [open]="sectionOpen" (toggle)="onToggle($event)">
+      <summary>
+        <span class="title">Linked files</span>
+        @if (missingCount) {
+          <span class="missingCount" matTooltip="Files the export reads that are not found or set to none">
+            {{ missingCount }} missing
+          </span>
+        }
+      </summary>
+      <ng-container *ngTemplateOutlet="rows"></ng-container>
+    </details>
+  } @else {
+    <div class="box">
+      <div class="heading">
+        <mat-icon>link</mat-icon>
+        <span class="title">Linked files</span>
+        <span class="hint">read from other files, found next to this one</span>
+        @if (missingCount) {
+          <span class="missingCount">{{ missingCount }} missing</span>
+        }
+      </div>
+      <ng-container *ngTemplateOutlet="rows"></ng-container>
+    </div>
+  }
+}
+
+<ng-template #rows>
+  <div class="rows">
+    @for (file of files; track file.key) {
+      <div class="row" [class.missing]="isMissing(file)" [class.picked]="file.picked !== null">
+        <span class="label" [matTooltip]="tooltip(file)" matTooltipClass="multiline-tooltip">
+          {{ file.label }}
+          @if (file.picked !== null) {
+            <span class="pickedMark">picked</span>
+          }
+          @if (source(file); as src) {
+            <span class="sourceMark" [class]="'sourceMark ' + src" [matTooltip]="sourceTooltip(file)">
+              {{ src === 'disk' ? 'disk' : src === 'tab' ? 'tab' : 'tab ●' }}
+            </span>
+          }
+        </span>
+        <div class="controls">
+          <select
+            [title]="file.path || 'None'"
+            [disabled]="busy || !!disabled"
+            (change)="onSelect(file, $any($event.target).value)">
+            <option [value]="AUTO" [selected]="selectValue(file) === AUTO">{{ autoLabel(file) }}</option>
+            @for (option of otherOptions(file); track option) {
+              <option [value]="option" [title]="option" [selected]="selectValue(file) === option">
+                {{ label(option) }}
+              </option>
+            }
+            <option [value]="NONE" [selected]="selectValue(file) === NONE">None</option>
+          </select>
+          <button
+            class="iconButton"
+            [disabled]="busy || !!disabled"
+            (click)="browse(file)"
+            [matTooltip]="file.folder ? 'Pick another folder' : 'Pick another file'">
+            <mat-icon>{{ file.folder ? 'folder_open' : 'file_open' }}</mat-icon>
+          </button>
+          @if (file.path && !file.folder) {
+            <button class="iconButton openButton" (click)="openInTab(file)" matTooltip="Open in a tab, to edit it">
+              <mat-icon>open_in_new</mat-icon>
+            </button>
+          }
+        </div>
+      </div>
+    }
+  </div>
+</ng-template>

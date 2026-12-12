@@ -1,0 +1,1 @@
+import{t as C}from"./chunk-Dd-2uTKU.js";var c=`Showroom`;var i=`Scene`;function s(e,t){return[{label:`Lighting`,type:`radio`,options:[c,i],value:c,change:a=>e.sceneLighting=a===i?C(t()):null},{label:`Reflections`,type:`checkbox`,value:e.envEnabled,change:a=>e.envEnabled=a},{label:`Race materials`,type:`checkbox`,value:e.raceMaterials,change:a=>e.raceMaterials=a}]}export{s as t};

@@ -1,0 +1,47 @@
+@use '../../model-editor/editor-3d';
+
+:host {
+  display: block;
+  font-size: 12px;
+}
+
+.selection {
+  display: flex;
+  flex-direction: column;
+  row-gap: 4px;
+
+  .label {
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .fields {
+    @include editor-3d.fields;
+  }
+
+  .snap {
+    display: flex;
+    align-items: center;
+    column-gap: 4px;
+    color: editor-3d.$snap;
+
+    mat-icon {
+      font-size: 16px;
+      width: 16px;
+      height: 16px;
+    }
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    align-items: center;
+
+    button {
+      @include editor-3d.button;
+    }
+  }
+}

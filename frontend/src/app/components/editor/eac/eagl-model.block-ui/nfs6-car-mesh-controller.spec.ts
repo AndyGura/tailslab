@@ -18,12 +18,16 @@ import {
   WebGLRenderer,
 } from 'three';
 import {
+  NFS6_LIGHT_GROUP_FACING,
   Nfs6CarLighting,
   Nfs6CarMeshController,
   Nfs6Location,
   nfs6BentNormal,
   nfs6Brightness,
   nfs6CarBlend,
+  nfs6GlowAlpha,
+  nfs6GlowFlashStep,
+  nfs6GlowQuad,
   nfs6HemisphereAmbient,
   nfs6HotSpecular,
   nfs6Lit,
@@ -97,6 +101,91 @@ describe('Nfs6CarMeshController', () => {
     const light = car.getObjectByName('LIGHT_TAIL_LEFT1')!;
     expect(light.position.toArray()).toEqual([-0.5, -2.1, 0.2]);
     expect(car.getObjectByName('EXHAUST_1')).toBeUndefined();
+  });
+
+  it('draws the glows of the light groups switched on at their bones', () => {
+    const lighting: Nfs6CarLighting = {
+      light_glows: [
+        {
+          shape: '0002',
+          texture: 'textures/glows/0002.png',
+          size: [2.6, 2.6],
+          color: [0, 0, 255, 128],
+          flash_frequency: 0.13,
+        },
+        {
+          shape: '0003',
+          texture: 'textures/glows/0003.png',
+          size: [0.3, 0.3],
+          color: [255, 0, 0, 160],
+          flash_frequency: 0,
+        },
+      ],
+      light_groups: {
+        brake: [
+          { bone: 'LIGHT_TAIL_LEFT1', glow: 1 },
+          { bone: 'unknown.bone', glow: 1 },
+        ],
+        cop: [{ bone: 'LIGHT_COP_B', glow: 0 }],
+        head: [],
+        // a glow of no [lightglowN]: none
+        reverse: [{ bone: 'LIGHT_TAIL_LEFT2', glow: 5 }],
+      },
+    };
+    const controller = new Nfs6CarMeshController(
+      car,
+      [
+        { name: 'LIGHT_TAIL_LEFT1', position: [-0.5, -2.1, 0.2] },
+        { name: 'LIGHT_COP_B', position: [0.3, 0, 1.2] },
+      ],
+      [],
+      lighting,
+    );
+    expect(controller.lightGroups).toEqual(['brake', 'cop']);
+    const brake = car.getObjectByName('light_glow_brake_1_LIGHT_TAIL_LEFT1') as Mesh;
+    const cop = car.getObjectByName('light_glow_cop_1_LIGHT_COP_B') as Mesh;
+    expect([brake.visible, cop.visible]).toEqual([false, false]);
+    controller.setLightGroupOn('brake', true);
+    expect([brake.visible, cop.visible]).toEqual([true, false]);
+    expect(controller.isLightGroupOn('brake')).toBeTrue();
+    // at its bone, across the car (the normal backwards); a bone of no dummy: the car's origin
+    expect(new Vector3().setFromMatrixPosition(brake.matrix).toArray()).toEqual([-0.5, -2.1, 0.2]);
+    expect(new Vector3(0, 1, 0).transformDirection(brake.matrix).toArray()).toEqual([0, -1, 0]);
+    const unknown = car.getObjectByName('light_glow_brake_2_unknown.bone') as Mesh;
+    expect(new Vector3().setFromMatrixPosition(unknown.matrix).toArray()).toEqual([0, 0, 0]);
+    const material = brake.material as MeshBasicMaterial;
+    expect([material.blending, material.depthWrite, material.transparent]).toEqual([AdditiveBlending, false, true]);
+    expect(material.color.getHex(SRGBColorSpace)).toBe(0xff0000);
+    const texture = new Texture();
+    controller.glowTextures = { 'textures/glows/0003.png': texture };
+    expect(material.map).toBe(texture);
+    expect((cop.material as MeshBasicMaterial).map).toBeNull();
+    // a dragged bone (the dummies, by name) takes its glows along
+    controller.moveDummy('light_tail_left1', [-0.6, -2.2, 0.3]);
+    expect(new Vector3().setFromMatrixPosition(brake.matrix).toArray()).toEqual([-0.6, -2.2, 0.3]);
+    expect(new Vector3().setFromMatrixPosition(cop.matrix).toArray()).toEqual([0.3, 0, 1.2]);
+    controller.dispose();
+    expect(brake.parent).toBeNull();
+  });
+
+  it('fades and flashes the glows as the exe', () => {
+    const quad = nfs6GlowQuad([0.3, 0.3]).flat();
+    [-0.15, 0, -0.15, -0.15, 0, 0.15, 0.15, 0, 0.15, 0.15, 0, -0.15].forEach((x, i) => expect(quad[i]).toBeCloseTo(x));
+    // a brake light seen from behind, at 60 degrees, from the front
+    const facing = NFS6_LIGHT_GROUP_FACING.brake;
+    expect(nfs6GlowAlpha(160, true, facing, [0, -1, 0])).toBe(160);
+    expect(nfs6GlowAlpha(160, true, facing, [0, -0.5, Math.sqrt(0.75)])).toBe(80);
+    expect(nfs6GlowAlpha(160, true, facing, [0, -0.3, Math.sqrt(0.91)])).toBe(48);
+    expect(nfs6GlowAlpha(160, true, facing, [0, 1, 0])).toBe(0);
+    // the cop lights turn to the camera
+    expect(nfs6GlowAlpha(128, false, NFS6_LIGHT_GROUP_FACING.cop, [0, -1, 0])).toBe(128);
+    const flash = { hidden: false, turned: 1 };
+    nfs6GlowFlashStep(flash, 0.13, 1.1);
+    expect(flash).toEqual({ hidden: false, turned: 1 });
+    nfs6GlowFlashStep(flash, 0.13, 1.15);
+    expect(flash).toEqual({ hidden: true, turned: 1.15 });
+    nfs6GlowFlashStep(flash, 0, 5);
+    expect(flash).toEqual({ hidden: true, turned: 1.15 });
   });
 
   it('has default skin when the model uses skin texture', () => {

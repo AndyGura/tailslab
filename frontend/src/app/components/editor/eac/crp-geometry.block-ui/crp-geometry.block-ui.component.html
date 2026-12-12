@@ -1,26 +1,45 @@
-@if (isTrack$ | async) {
+@if (isTrack) {
   <app-track-map-block-ui
     [resourceId]="resourceId"
     [resourceName]="resourceName"
-    [resourceSchema]="resourceSchema"
+    [resourceSchema]="trackSchema"
     [resourceData]="resourceData"
     [resourceDescription]="resourceDescription"
     [hideName]="hideName"
     [hideBlockActions]="hideBlockActions"
     [disabled]="disabled"></app-track-map-block-ui>
 } @else {
-  <app-obj-viewer
-    [paths]="previewPaths$ | async"
+  <app-model-editor
+    [car]="!isFrontEndModel"
+    [fill]="true"
+    [paths]="preview.paths$ | async"
+    [exporting]="!!(preview.exporting$ | async)"
     [visibilityGroupFunction]="previewObjectGroupFunc"
+    [meshPartFunction]="meshPartFunc"
     [customControls]="customControls"
-    (onObjectLoaded)="onObjectLoaded($event)"></app-obj-viewer>
-  <app-compound-block-ui
+    [customControlTabs]="customControlTabs"
+    [meshDrawRule]="meshDrawRule"
     [resourceId]="resourceId"
     [resourceName]="resourceName"
-    [resourceSchema]="resourceSchema"
+    [resourceSchema]="modelSchema"
     [resourceData]="resourceData"
     [resourceDescription]="resourceDescription"
     [hideName]="hideName"
     [hideBlockActions]="hideBlockActions"
-    [disabled]="disabled"></app-compound-block-ui>
+    [disabled]="disabled"
+    [customSelectionProperties]="true"
+    (onObjectLoaded)="onObjectLoaded($event)"
+    (polygonSelectionChange)="selectedPolygons = $event"
+    (handlesPreview)="onHandlesPreview($event)"
+    (linkedFilesChange)="preview.load(false)">
+    <app-crp-polygon-properties
+      editorSelection
+      [resourceId]="resourceId"
+      [resourceSchema]="resourceSchema"
+      [data]="resourceData"
+      [polygons]="selectedPolygons"
+      [texturesPath]="preview.texturesPath"
+      [materialTextures]="materialTextures"
+      [disabled]="disabled"></app-crp-polygon-properties>
+  </app-model-editor>
 }

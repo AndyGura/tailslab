@@ -1,4 +1,13 @@
-import { PerspectiveCamera, Quaternion, Scene, Vector3 } from 'three';
+import {
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  PlaneGeometry,
+  PointsMaterial,
+  Quaternion,
+  Scene,
+  Vector3,
+} from 'three';
 import { SpatialEditController, SpatialEditHost, SpatialMove } from './spatial-edit.controller';
 import { SpatialEditKind, SpatialHandle } from './spatial-edit.types';
 
@@ -57,6 +66,26 @@ describe('SpatialEditController', () => {
     expect(controller.snap$.value!.distance).toBeCloseTo(0.01, 5);
     // the preview ends where the data is
     expect(previewed[previewed.length - 1][0].position.toArray()).toEqual([1, 2, 3]);
+  });
+
+  it('should leave the handles of another kind picked while a move was committed alone', async () => {
+    let answer!: (handles: SpatialHandle[]) => void;
+    (controller as any).host.commit = (moves: SpatialMove[]) => {
+      commits.push(moves);
+      return new Promise<SpatialHandle[]>(resolve => (answer = resolve));
+    };
+    controller.setKind(VERTEX_KIND);
+    controller.setHandles([handle('3', [0, 0, 0])]);
+    controller.selectById('3');
+    const committed = controller.moveSelection(new Vector3(1, 0, 0), null);
+    // the dummies' mode picked before the backend answers: a dummy of the same id
+    controller.setKind(PROP_KIND);
+    controller.setHandles([handle('3', [9, 9, 9])]);
+    previewed = [];
+    answer([handle('3', [1, 0, 0])]);
+    await committed;
+    expect(previewed).toEqual([]);
+    expect(controller.selection$.value).toEqual([]);
   });
 
   it('should not commit a move to the same place', async () => {
@@ -198,6 +227,179 @@ describe('SpatialEditController', () => {
     expect(ids()).toEqual([]);
   });
 
+  describe('with polygons', () => {
+    const POLYGON_KIND: SpatialEditKind = {
+      kind: 'polygon',
+      title: 'Polygons',
+      translate_axes: 'xyz',
+      rotate_axes: 'xyz',
+      polygons_of: 'vertex',
+    };
+    const MESH_VERTEX_KIND: SpatialEditKind = {
+      kind: 'vertex',
+      title: 'Vertices',
+      translate_axes: 'xyz',
+      rotate_axes: 'xyz',
+    };
+
+    function vertex(id: string, position: [number, number, number]): SpatialHandle {
+      return { id, chunk: 0, position, rotation: null, label: `Vertex ${id}` };
+    }
+
+    function polygon(id: string, vertices: SpatialHandle[], twoSided = false): SpatialHandle {
+      return {
+        id,
+        chunk: 0,
+        position: [0, 0, 0],
+        rotation: null,
+        label: `Polygon ${id}`,
+        corners: vertices.map(v => v.position),
+        vertices: vertices.map(v => v.id),
+        two_sided: twoSided,
+      };
+    }
+
+    // a quad facing the camera (it looks along -z from the origin) and a triangle facing away, 10 m in front of it
+    const quad = [
+      vertex('0', [-1, -1, -10]),
+      vertex('1', [1, -1, -10]),
+      vertex('2', [1, 1, -10]),
+      vertex('3', [-1, 1, -10]),
+    ];
+    const back = [vertex('4', [3, -1, -10]), vertex('5', [3, 1, -10]), vertex('6', [5, 0, -10])];
+
+    // the edges of polygons as line positions, at their corners
+    function outlineOf(polygons: SpatialHandle[]): number[] {
+      return polygons.flatMap(p =>
+        p.corners!.flatMap((corner, k) => [...corner, ...p.corners![(k + 1) % p.corners!.length]]),
+      );
+    }
+
+    function setup(twoSidedBack = false) {
+      (controller as any).camera.updateMatrixWorld();
+      controller.setKind(POLYGON_KIND);
+      controller.setHandles([...quad, ...back]);
+      controller.setPolygons([
+        polygon('0', quad),
+        polygon('1', back, twoSidedBack),
+        polygon('2', [quad[1], back[0], back[1], quad[2]]),
+      ]);
+    }
+
+    function clickAt(position: Vector3) {
+      const v = position.clone().project((controller as any).camera);
+      const rect = canvas.getBoundingClientRect();
+      const p = {
+        clientX: rect.left + ((v.x + 1) / 2) * rect.width,
+        clientY: rect.top + ((1 - v.y) / 2) * rect.height,
+      };
+      for (const type of ['pointerdown', 'pointerup']) {
+        canvas.dispatchEvent(new PointerEvent(type, { button: 0, bubbles: true, pointerId: 1, ...p }));
+      }
+    }
+
+    it('should select the vertices of the selected polygons, each once, and move them in one commit', async () => {
+      setup();
+      controller.selectById('0', '2');
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['0', '2']);
+      expect(controller.selection$.value.map(h => h.id)).toEqual(['0', '1', '2', '3', '4', '5']);
+      const pivot = controller.pivotPosition;
+      await controller.moveSelection(pivot.clone().add(new Vector3(0, 0, 1)), null);
+      expect(commits.length).toBe(1);
+      expect(commits[0].map(m => m.handle.id)).toEqual(['0', '1', '2', '3', '4', '5']);
+      // vertices have no rotation of their own
+      expect(commits[0].every(m => m.rotation === null)).toBeTrue();
+      // the polygons stay selected, their corners where the vertices are now
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['0', '2']);
+      expect(controller.polygonCorners(controller.polygonSelection$.value[0])[0].toArray()).toEqual([-1, -1, -9]);
+    });
+
+    it('should pick the polygon drawn under the pointer, from its front only unless it is two-sided', () => {
+      setup();
+      clickAt(new Vector3(0, 0, -10));
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['0']);
+      // the triangle faces away: a click there picks nothing
+      clickAt(new Vector3(3.5, 0, -10));
+      expect(controller.polygonSelection$.value).toEqual([]);
+      setup(true);
+      clickAt(new Vector3(3.5, 0, -10));
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['1']);
+    });
+
+    it("should draw a drag's edges and normals where the moved vertices are, as drawing them all again does", () => {
+      const normal = (v: SpatialHandle): SpatialHandle => ({ ...v, normal: [0, 0, 1] }) as SpatialHandle;
+      controller.setKind({ ...MESH_VERTEX_KIND, normals: true } as SpatialEditKind);
+      controller.setHandles([...quad, ...back].map(normal));
+      controller.setPolygons([
+        polygon('0', quad),
+        polygon('1', back),
+        polygon('2', [quad[1], back[0], back[1], quad[2]]),
+      ]);
+      controller.showNormals = true;
+      controller.selectById('1');
+      const ctl = controller as any;
+      const positions = (lines: string) => Array.from(ctl[lines].geometry.getAttribute('position').array as number[]);
+      ctl.dragging = true;
+      ctl.startMove();
+      ctl.pivot.position.add(new Vector3(0.5, 0.25, 1));
+      ctl.onDragMove();
+      const dragged = ['outlines', 'normalLines', 'selectedNormalLines'].map(positions);
+      // vertex 1's edges in the quads 0 and 2 moved
+      const before = outlineOf([
+        polygon('0', quad),
+        polygon('1', back),
+        polygon('2', [quad[1], back[0], back[1], quad[2]]),
+      ]);
+      expect(dragged[0].length).toBe(before.length);
+      expect(dragged[0]).not.toEqual(before);
+      ctl.updateOverlays();
+      expect(['outlines', 'normalLines', 'selectedNormalLines'].map(positions)).toEqual(dragged);
+      // nothing else shown or hidden: the outlines are not drawn again
+      const outlines = ctl.outlines.geometry;
+      controller.refreshVisibility();
+      expect(ctl.outlines.geometry).toBe(outlines);
+    });
+
+    it('should leave out the handles and polygons the host hides', () => {
+      const hidden = new Set<string>();
+      (controller as any).host.isShown = (item: SpatialHandle, isPolygon: boolean) =>
+        !hidden.has(`${isPolygon ? 'p' : 'v'}${item.id}`);
+      setup();
+      controller.selectAll();
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['0', '1', '2']);
+      // the triangle's mesh hidden: it leaves the selection, is not drawn, picked nor selected again
+      hidden.add('p1');
+      controller.refreshVisibility();
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['0', '2']);
+      const outlines = (controller as any).outlines.geometry.getAttribute('position');
+      // the edges of the two quads
+      expect(outlines.count).toBe(16);
+      controller.selectAll();
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['0', '2']);
+      // vertices: no marker for a hidden one
+      controller.setKind(MESH_VERTEX_KIND);
+      controller.setHandles([...quad, ...back]);
+      hidden.add('v6');
+      controller.refreshVisibility();
+      expect((controller as any).markers.geometry.getAttribute('position').count).toBe(6);
+      controller.selectAll();
+      expect(controller.selection$.value.map(h => h.id)).toEqual(['0', '1', '2', '3', '4', '5']);
+    });
+
+    it('should keep the selected polygons across new polygons of the same id, and select them all', () => {
+      setup();
+      controller.selectById('1');
+      controller.setPolygons([polygon('1', back), polygon('0', quad)]);
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['1']);
+      controller.selectAll();
+      expect(controller.polygonSelection$.value.map(p => p.id)).toEqual(['1', '0']);
+      // the vertices are picked again in a kind of vertices
+      controller.setKind(MESH_VERTEX_KIND);
+      expect(controller.polygonSelection$.value).toEqual([]);
+      expect(controller.polygonMode).toBeFalse();
+    });
+  });
+
   it('should move the selection to its centre in one commit', async () => {
     controller.setKind({ ...VERTEX_KIND, translate_axes: 'xy' });
     controller.setHandles([handle('1', [0, 0, 5]), handle('2', [4, 2, 1]), handle('3', [8, 4, 0])]);
@@ -210,5 +412,41 @@ describe('SpatialEditController', () => {
       [4, 2, 1],
       [4, 2, 0],
     ]);
+  });
+
+  it('should pick the handles of a see-through kind behind the occluders, their markers drawn through them', () => {
+    const camera = (controller as any).camera as PerspectiveCamera;
+    camera.updateMatrixWorld();
+    // a wall 5 m in front of the camera, a handle 10 m
+    const wall = new Mesh(new PlaneGeometry(10, 10), new MeshBasicMaterial());
+    wall.position.set(0, 0, -5);
+    wall.updateMatrixWorld();
+    (controller as any).host.occluders = () => [wall];
+    const click = () => {
+      const v = new Vector3(0, 0, -10).project(camera);
+      const rect = canvas.getBoundingClientRect();
+      const p = {
+        clientX: rect.left + ((v.x + 1) / 2) * rect.width,
+        clientY: rect.top + ((1 - v.y) / 2) * rect.height,
+      };
+      for (const type of ['pointerdown', 'pointerup']) {
+        canvas.dispatchEvent(new PointerEvent(type, { button: 0, bubbles: true, pointerId: 1, ...p }));
+      }
+    };
+    const depthTest = () => ((controller as any).markers.material as PointsMaterial).depthTest;
+    controller.setKind(PROP_KIND);
+    controller.setHandles([handle('1', [0, 0, -10])]);
+    click();
+    expect(controller.selection$.value).toEqual([]);
+    expect(depthTest()).toBeTrue();
+    controller.setKind({ ...PROP_KIND, kind: 'dummy', see_through: true });
+    controller.setHandles([handle('1', [0, 0, -10])]);
+    click();
+    expect(controller.selection$.value.map(h => h.id)).toEqual(['1']);
+    expect(depthTest()).toBeFalse();
+    // the user's choice stays as it was
+    expect(controller.selectThrough).toBeFalse();
+    controller.setKind(PROP_KIND);
+    expect(depthTest()).toBeTrue();
   });
 });

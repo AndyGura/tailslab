@@ -1,12 +1,20 @@
 import math
 import os
+import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
+from library import require_file
+from library.loader import clear_file_cache
+from library.utils import eac_horizon_to_spherical
+from library.utils.id import path_to_name
+
 from library.utils.eac_horizon_to_spherical import (
     horizon_archive_kind,
+    nfs2_sky,
     nfs2se_sky,
     nfs3_sky,
     nfs4_sky,
@@ -15,6 +23,7 @@ from library.utils.eac_horizon_to_spherical import (
     ring_colors,
 )
 from resources.eac.horizons import (
+    parse_nfs2_horizon_settings,
     parse_nfs2se_horizon_settings,
     parse_nfs3_horizon_settings,
     parse_nfs4_sky_settings,
@@ -113,6 +122,39 @@ class TestNfs2SeSky(unittest.TestCase):
         self.assertEqual(list(out[0, 10, :3]), expected)
 
 
+class TestNfs2Sky(unittest.TestCase):
+    def setUp(self):
+        # TR02.HRZ (software renderer): angle 300 degrees, mirror, flat projection 1000, base -700, height 1000, pixmap
+        # base 40 %, sky colour (56, 80, 131), base colour (45, 72, 94)
+        self.settings = parse_nfs2_horizon_settings(read_sample('NFS2_TR02.HRZ'))
+        self.out = render_horizon_sky(nfs2_sky(self.settings, strips()), WIDTH, HEIGHT).astype(int)
+
+    def test_sector_k_from_heading_angle_plus_k_sixteenths(self):
+        rotation = ((300 << 16) // 360) / 65536
+        eye = HEIGHT // 2
+        for k in range(16):
+            strip = k if k < 8 else 15 - k
+            self.assertEqual(self.out[eye, column(rotation + (k + 0.5) / 16), 0], 20 * strip + 10, k)
+
+    def test_strips_stretched_from_the_pixmap_base_to_the_top(self):
+        bottom = -700 + 1000 * ((40 << 16) // 100) / 65536
+        c = column(0.4)
+        strip = self.out[HEIGHT // 2, c, 0]
+        self.assertEqual(self.out[row(math.atan(300 / 1000)) + 2, c, 0], strip)
+        self.assertEqual(self.out[row(math.atan(bottom / 1000)) - 2, c, 0], strip)
+        self.assertEqual(list(self.out[row(math.atan(300 / 1000)) - 2, c, :3]), [56, 80, 131])
+        self.assertEqual(list(self.out[row(math.atan(bottom / 1000)) + 2, c, :3]), [45, 72, 94])
+
+    def test_sky_colour_up_to_the_top_base_colour_down_to_the_bottom(self):
+        for c in (0, WIDTH // 3, WIDTH - 1):
+            self.assertEqual(list(self.out[0, c, :3]), [56, 80, 131])
+            self.assertEqual(list(self.out[HEIGHT - 1, c, :3]), [45, 72, 94])
+
+    def test_black_horizon(self):
+        out = render_horizon_sky(nfs2_sky(self.settings._replace(black_horizon=1), strips()), 64, 32)
+        self.assertEqual(out[..., :3].max(), 0)
+
+
 class TestNfs3Sky(unittest.TestCase):
     def setUp(self):
         self.settings = parse_nfs3_horizon_settings(read_sample('NFS3_3TR00.HRZ'))
@@ -204,11 +246,57 @@ class TestArchiveKind(unittest.TestCase):
                 for name in files:
                     open(os.path.join(tmp, directory, name), 'w').close()
             self.assertEqual(horizon_archive_kind(f'{tmp}/GAMEDATA/TRACKS/SE/TR020.QFS__data'), 'nfs2se')
-            self.assertIsNone(horizon_archive_kind(f'{tmp}/GAMEDATA/TRACKS/PC/TR020.QFS'))
+            self.assertEqual(horizon_archive_kind(f'{tmp}/GAMEDATA/TRACKS/PC/TR020.QFS'), 'nfs2')
             self.assertEqual(horizon_archive_kind(f'{tmp}/GameData/Tracks/TRK001/TR010.QFS'), 'nfs3')
             self.assertIsNone(horizon_archive_kind(f'{tmp}/GameData/Tracks/TRK001/TR011.QFS'))
             self.assertEqual(horizon_archive_kind(f'{tmp}/Data/Tracks/Hometown/sky.qfs'), 'nfs4')
             self.assertIsNone(horizon_archive_kind(None))
+
+
+class TestSkyFilesAsInTheirTabs(unittest.TestCase):
+    """The settings file of a sky (`EAC_SKY_SETTINGS`) is read as it is in its tab, unsaved edits included, or the one
+    picked in the linked files panel"""
+
+    def setUp(self):
+        self.tmp = _temporary_directory_for_ids()
+        self.addCleanup(self.tmp.cleanup)
+        folder = os.path.join(self.tmp.name, 'GAMEDATA', 'TRACKS', 'PC')
+        os.makedirs(folder)
+        self.archive = os.path.join(folder, 'TR020.QFS')
+        open(self.archive, 'w').close()
+        self.hrz = os.path.join(folder, 'TR02.HRZ')
+        shutil.copy(os.path.join(SAMPLES, 'NFS2_TR02.HRZ'), self.hrz)
+        self.id = path_to_name(self.archive)
+        self.addCleanup(clear_file_cache, self.hrz)
+
+    def _settings_drawn(self):
+        """The settings `serialize_horizon_sky` draws the sky of"""
+        drawn = []
+        with (
+            mock.patch.object(eac_horizon_to_spherical, 'nfs2_sky', side_effect=lambda s, _: drawn.append(s)),
+            mock.patch.object(eac_horizon_to_spherical, 'render_horizon_sky'),
+            mock.patch.object(eac_horizon_to_spherical, 'save_spherical'),
+        ):
+            eac_horizon_to_spherical.serialize_horizon_sky([], self.tmp.name, self.id)
+        return drawn[0]
+
+    def test_an_unsaved_edit_of_the_settings(self):
+        _, _, data = require_file(self.hrz)
+        data['text'] = data['text'].replace('1500,', '1700,', 1)
+        self.assertEqual(self._settings_drawn().radius, 1700)
+
+    def test_the_settings_file_picked(self):
+        from library.utils.eac_horizon_to_spherical import EAC_SKY_SETTINGS
+
+        other = os.path.join(self.tmp.name, 'OTHER.HRZ')
+        with open(os.path.join(SAMPLES, 'NFS2_TR02.HRZ')) as f:
+            text = f.read()
+        with open(other, 'w') as f:
+            f.write(text.replace('1500,', '1200,', 1))
+        self.addCleanup(clear_file_cache, other)
+        EAC_SKY_SETTINGS.pick(self.id, other)
+        self.addCleanup(EAC_SKY_SETTINGS.pick, self.id, None)
+        self.assertEqual(self._settings_drawn().radius, 1200)
 
 
 if __name__ == '__main__':

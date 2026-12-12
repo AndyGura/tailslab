@@ -58,7 +58,7 @@ tnfsse/SIMDATA/MISC/TR6INFO		NotImplementedError:
 tnfsse/SIMDATA/MISC/TR7INFO		NotImplementedError: 
 tnfsse/SIMDATA/MISC/TRXINFO		NotImplementedError: 
 
---- Read-again failures (Test 3): 56 ---
+--- Read-again failures (Test 3): 39 ---
 nfs2se/SETUP/ENGLISH/_INST32I.EX_		Read-again data differs from original data
 nfs2se/SETUP/SPANISH/_INST32I.EX_		Read-again data differs from original data
 nfs2se/UTILITY/MP/_INST32I.EX_		Read-again data differs from original data
@@ -78,11 +78,6 @@ nfs6/audio/speech/english/frontend.viv		Read-again data differs from original da
 nfs6/audio/speech/english/radio.viv		Read-again data differs from original data
 nfs6/audio/speech/english/rtrloc.viv		Read-again data differs from original data
 nfs6/audio/speech/english/speechdr.viv		Read-again data differs from original data
-tnfs_psx/ZAL2.TRI		Read-again data differs from original data
-tnfs_psx/ZCL1.TRI		Read-again data differs from original data
-tnfs_psx/ZCL2.TRI		Read-again data differs from original data
-tnfs_psx/ZCL3.TRI		Read-again data differs from original data
-tnfs_psx/ZCY3.TRI		Read-again data differs from original data
 tnfs_psx/ZERGO12.PFN		Read-again data differs from original data
 tnfs_psx/ZERGO16.PFN		Read-again data differs from original data
 tnfs_psx/ZERGO18.PFN		Read-again data differs from original data
@@ -91,11 +86,6 @@ tnfs_psx/ZKANJI.PFN		Read-again data differs from original data
 tnfs_psx/ZNFS.PFN		Read-again data differs from original data
 tnfs_psx/ZOSAKA10.PFN		Read-again data differs from original data
 tnfs_psx/ZOSAKA14.PFN		Read-again data differs from original data
-tnfs_skyline_memorial/ZAL2.TRI		Read-again data differs from original data
-tnfs_skyline_memorial/ZCL1.TRI		Read-again data differs from original data
-tnfs_skyline_memorial/ZCL2.TRI		Read-again data differs from original data
-tnfs_skyline_memorial/ZCL3.TRI		Read-again data differs from original data
-tnfs_skyline_memorial/ZCY3.TRI		Read-again data differs from original data
 tnfs_skyline_memorial/ZERGO12.PFN		Read-again data differs from original data
 tnfs_skyline_memorial/ZERGO16.PFN		Read-again data differs from original data
 tnfs_skyline_memorial/ZERGO18.PFN		Read-again data differs from original data
@@ -107,19 +97,10 @@ tnfs_skyline_memorial/ZOSAKA14.PFN		Read-again data differs from original data
 tnfsse/GAMEDATA/CONFIG/CONFIG.DAT		Read-again data differs from original data
 tnfsse/SIMDATA/CARFAMS/LDIABLO.CFM		Read-again data differs from original data
 tnfsse/SIMDATA/CARFAMS/MP911T.CFM		Read-again data differs from original data
-tnfsse/SIMDATA/MISC/AL2.TRI		Read-again data differs from original data
-tnfsse/SIMDATA/MISC/AL22.TRI		Read-again data differs from original data
-tnfsse/SIMDATA/MISC/AL3.TRI		Read-again data differs from original data
-tnfsse/SIMDATA/MISC/CL1.TRI		Read-again data differs from original data
-tnfsse/SIMDATA/MISC/CL2.TRI		Read-again data differs from original data
-tnfsse/SIMDATA/MISC/CL3.TRI		Read-again data differs from original data
-tnfsse/SIMDATA/MISC/CY3.TRI		Read-again data differs from original data
 tnfsse/SIMDATA/SOUNDBNK/COLL_SB.BNK		Read-again data differs from original data
 
---- Comparison failures (Test 4): 96 ---
-nfs2/gamedata/tmptrk/main.trk		Output length (966706) differs from input length (1126400)
-nfs3/GameData/Render/PC/CONE.ART		Output length (16) differs from input length (32788)
-nfs4/Data/GameArt/median.art		Output length (16) differs from input length (8728)
+--- Comparison failures (Test 4): 80 ---
+nfs2/GAMEDATA/TMPTRK/MAIN.TRK		Output length (966706) differs from input length (1126400)
 nfs5/GameData/Sounds/993Tcoupe36.spl		Output length (16) differs from input length (52)
 tnfs_psx/MOVIES/Z512TRAV.XA		Output length (32) differs from input length (13922304)
 tnfs_psx/MOVIES/Z911AV.XA		Output length (32) differs from input length (14135296)
@@ -152,12 +133,9 @@ tnfs_psx/MOVIES/ZWIN6AV.XA		Output length (32) differs from input length (564838
 tnfs_psx/MOVIES/ZWIN7AV.XA		Output length (32) differs from input length (4206592)
 tnfs_psx/MOVIES/ZZR1AV.XA		Output length (32) differs from input length (14102528)
 tnfs_psx/SHOWCASE.CNK		Output length (42) differs from input length (3032864)
-tnfs_psx/ZAL1.TRI		Output length (257448) differs from input length (257460)
 tnfs_psx/ZAL3A.LGT		Output length (16) differs from input length (23868)
 tnfs_psx/ZAL3B.LGT		Output length (16) differs from input length (23868)
 tnfs_psx/ZAL3C.LGT		Output length (16) differs from input length (23868)
-tnfs_psx/ZCY1.TRI		Output length (245928) differs from input length (245940)
-tnfs_psx/ZCY2.TRI		Output length (234408) differs from input length (234420)
 tnfs_psx/ZROCK1.CNK		Output length (42) differs from input length (4167112)
 tnfs_psx/ZROCK2.CNK		Output length (42) differs from input length (4079520)
 tnfs_psx/ZROCK3.CNK		Output length (42) differs from input length (4306136)
@@ -171,17 +149,10 @@ tnfs_psx/ZTECHNO3.CNK		Output length (42) differs from input length (4524544)
 tnfs_psx/ZTECHNO4.CNK		Output length (42) differs from input length (5207696)
 tnfs_psx/ZTECHNO5.CNK		Output length (42) differs from input length (4897528)
 tnfs_psx/ZTECHNO6.CNK		Output length (42) differs from input length (4598064)
-tnfs_psx/ZTR1.TRI		Output length (144552) differs from input length (144564)
-tnfs_psx/ZTR2.TRI		Output length (181416) differs from input length (181428)
-tnfs_psx/ZTR3.TRI		Output length (181416) differs from input length (181428)
-tnfs_psx/ZTR4.TRI		Output length (181416) differs from input length (181428)
 tnfs_skyline_memorial/SHOWCASE.CNK		Output length (42) differs from input length (3032864)
-tnfs_skyline_memorial/ZAL1.TRI		Output length (257448) differs from input length (257460)
 tnfs_skyline_memorial/ZAL3A.LGT		Output length (16) differs from input length (23868)
 tnfs_skyline_memorial/ZAL3B.LGT		Output length (16) differs from input length (23868)
 tnfs_skyline_memorial/ZAL3C.LGT		Output length (16) differs from input length (23868)
-tnfs_skyline_memorial/ZCY1.TRI		Output length (245928) differs from input length (245940)
-tnfs_skyline_memorial/ZCY2.TRI		Output length (234408) differs from input length (234420)
 tnfs_skyline_memorial/ZROCK1.CNK		Output length (42) differs from input length (4167112)
 tnfs_skyline_memorial/ZROCK2.CNK		Output length (42) differs from input length (4079520)
 tnfs_skyline_memorial/ZROCK3.CNK		Output length (42) differs from input length (4306136)
@@ -195,10 +166,6 @@ tnfs_skyline_memorial/ZTECHNO3.CNK		Output length (42) differs from input length
 tnfs_skyline_memorial/ZTECHNO4.CNK		Output length (42) differs from input length (5207696)
 tnfs_skyline_memorial/ZTECHNO5.CNK		Output length (42) differs from input length (4897528)
 tnfs_skyline_memorial/ZTECHNO6.CNK		Output length (42) differs from input length (4598064)
-tnfs_skyline_memorial/ZTR1.TRI		Output length (144552) differs from input length (144564)
-tnfs_skyline_memorial/ZTR2.TRI		Output length (181416) differs from input length (181428)
-tnfs_skyline_memorial/ZTR3.TRI		Output length (181416) differs from input length (181428)
-tnfs_skyline_memorial/ZTR4.TRI		Output length (181416) differs from input length (181428)
 tnfsse/FRONTEND/GSPEECH/CON4_B16.EAS		Output length (104914) differs from input length (104916)
 tnfsse/FRONTEND/MUSIC/CREDITS.ASF		Output length (3683886) differs from input length (9134864)
 tnfsse/FRONTEND/MUSIC/PAUSE.ASF		Output length (706600) differs from input length (1415844)
@@ -214,23 +181,23 @@ tnfsse/SIMDATA/SOUNDBNK/COLLSBMT.BNK		Output length (438796) differs from input 
 tnfsse/SIMDATA/SOUNDBNK/COLLSBWT.BNK		Output length (434092) differs from input length (279340)
 tnfsse/SIMDATA/SOUNDBNK/OSUPMB3D.BNK		Output length (26638) differs from input length (17744)
 
---- Read failures (Test 1): 62 ---
-nfs2/fedata/pc/stats/med.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/med.ssf/colors] Block read went out of available size
-nfs2/fedata/pc/stats/mono.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/mono.ssf/colors] Block read went out of available size
-nfs2/fedata/pc/stats/myst.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/myst.ssf/colors] Block read went out of available size
-nfs2/fedata/pc/stats/nort.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/nort.ssf/colors] Block read went out of available size
-nfs2/fedata/pc/stats/oval.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/oval.ssf/colors] Block read went out of available size
-nfs2/fedata/pc/stats/oz.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/oz.ssf/colors] Block read went out of available size
-nfs2/fedata/pc/stats/pac.ssf		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/fedata/pc/stats/pac.ssf/colors] Block read went out of available size
-nfs2/gamedata/sim/aicardt/compress.bat		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/sim/aicardt/compress.bat/bitmap] Block read went out of available size
-nfs2/gamedata/sim/aicardt/espr.dta		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/sim/aicardt/espr.dta/bitmap] Block read went out of available size
-nfs2/gamedata/sim/aicardt/ff50.aii		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/sim/aicardt/ff50.aii/bitmap] Block read went out of available size
-nfs2/gamedata/sim/aicardt/ff50.car		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/sim/aicardt/ff50.car/bitmap] Block read went out of available size
-nfs2/gamedata/sim/aicardt/idgo.dta		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/sim/aicardt/idgo.dta/bitmap] Block read went out of available size
-nfs2/gamedata/tracks/speeds/tr00.spl		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/tracks/speeds/tr00.spl/bitmap] Block read went out of available size
-nfs2/gamedata/tracks/speeds/tr05.spd		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/tracks/speeds/tr05.spd/bitmap] Block read went out of available size
-nfs2/gamedata/tracks/speeds/tr06.spl		ValueError: Unknown compression algorithm: 09 fb
-nfs2/gamedata/tracks/speeds/tr08.spd		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/gamedata/tracks/speeds/tr08.spd/bitmap] Block read went out of available size
+--- Read failures (Test 1): 56 ---
+nfs2/FEDATA/PC/STATS/MED.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/MED.SSF/colors] Block read went out of available size
+nfs2/FEDATA/PC/STATS/MONO.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/MONO.SSF/colors] Block read went out of available size
+nfs2/FEDATA/PC/STATS/MYST.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/MYST.SSF/colors] Block read went out of available size
+nfs2/FEDATA/PC/STATS/NORT.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/NORT.SSF/colors] Block read went out of available size
+nfs2/FEDATA/PC/STATS/OVAL.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/OVAL.SSF/colors] Block read went out of available size
+nfs2/FEDATA/PC/STATS/OZ.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/OZ.SSF/colors] Block read went out of available size
+nfs2/FEDATA/PC/STATS/PAC.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/FEDATA/PC/STATS/PAC.SSF/colors] Block read went out of available size
+nfs2/GAMEDATA/SIM/AICARDT/COMPRESS.BAT		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/SIM/AICARDT/COMPRESS.BAT/bitmap] Block read went out of available size
+nfs2/GAMEDATA/SIM/AICARDT/ESPR.DTA		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/SIM/AICARDT/ESPR.DTA/bitmap] Block read went out of available size
+nfs2/GAMEDATA/SIM/AICARDT/FF50.AII		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/SIM/AICARDT/FF50.AII/bitmap] Block read went out of available size
+nfs2/GAMEDATA/SIM/AICARDT/FF50.CAR		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/SIM/AICARDT/FF50.CAR/bitmap] Block read went out of available size
+nfs2/GAMEDATA/SIM/AICARDT/IDGO.DTA		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/SIM/AICARDT/IDGO.DTA/bitmap] Block read went out of available size
+nfs2/GAMEDATA/TRACKS/SPEEDS/TR00.SPL		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/TRACKS/SPEEDS/TR00.SPL/bitmap] Block read went out of available size
+nfs2/GAMEDATA/TRACKS/SPEEDS/TR05.SPD		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/TRACKS/SPEEDS/TR05.SPD/bitmap] Block read went out of available size
+nfs2/GAMEDATA/TRACKS/SPEEDS/TR06.SPL		ValueError: Unknown compression algorithm: 09 fb
+nfs2/GAMEDATA/TRACKS/SPEEDS/TR08.SPD		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2/GAMEDATA/TRACKS/SPEEDS/TR08.SPD/bitmap] Block read went out of available size
 nfs2se/FEDATA/PC/CONFIG/CONFIG.DAT		UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb9 in position 5: invalid start byte
 nfs2se/FEDATA/PC/STATS/LAST.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2se/FEDATA/PC/STATS/LAST.SSF/colors] Block read went out of available size
 nfs2se/FEDATA/PC/STATS/MED.SSF		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfs2se/FEDATA/PC/STATS/MED.SSF/colors] Block read went out of available size
@@ -269,13 +236,7 @@ nfsu/Global/Street.bin		EndOfBufferException: [//Users/andy/Development/nfs-reso
 nfsu/Tracks/Racer.bin		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfsu/Tracks/Racer.bin/bitmap] Block read went out of available size
 nfsu/files/custom.mp3		ValueError: Unknown compression algorithm: ff fb
 nfsu/fx/blank.tag		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/nfsu/fx/blank.tag/pivot] Block read went out of available size
-tnfs_psx/ZAL3.TRI		DataIntegrityException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/tnfs_psx/ZAL3.TRI] Expected Always == "SJBO", found OBJS at objs_hdr
-tnfs_psx/ZTR5.TRI		DataIntegrityException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/tnfs_psx/ZTR5.TRI] Expected Always == "SJBO", found OBJS at objs_hdr
-tnfs_psx/ZTR6.TRI		DataIntegrityException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/tnfs_psx/ZTR6.TRI] Expected Always == "SJBO", found OBJS at objs_hdr
 tnfs_saturn_gtr/SOUNDS/NFSSEQ.BNK		UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe0 in position 1: invalid continuation byte
 tnfs_saturn_gtr/manifest.json		EndOfBufferException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/tnfs_saturn_gtr/manifest.json/bitmap] Block read went out of available size
-tnfs_skyline_memorial/ZAL3.TRI		DataIntegrityException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/tnfs_skyline_memorial/ZAL3.TRI] Expected Always == "SJBO", found OBJS at objs_hdr
-tnfs_skyline_memorial/ZTR5.TRI		DataIntegrityException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/tnfs_skyline_memorial/ZTR5.TRI] Expected Always == "SJBO", found OBJS at objs_hdr
-tnfs_skyline_memorial/ZTR6.TRI		DataIntegrityException: [//Users/andy/Development/nfs-resources-converter/test/resources/../../games/tnfs_skyline_memorial/ZTR6.TRI] Expected Always == "SJBO", found OBJS at objs_hdr
 
 --- Compressor round-trip failures: 0 ---

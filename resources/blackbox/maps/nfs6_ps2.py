@@ -1,4 +1,4 @@
-from typing import Dict
+from typing import Any, Dict, List, Optional
 
 from library.read_blocks import (
     REMAINING,
@@ -13,11 +13,28 @@ from library.read_blocks import (
     CountOf,
 )
 from library.read_blocks.strings import UTF8Block
+from library.linked_files import LinkedFile
+from library.spatial_edit import (
+    DummySpatialEditable,
+    RouteSpatialEditable,
+    SpatialHandle,
+    route_spatial_edit_kind,
+    stored_value,
+)
+from library.utils.id import id_to_path
 from resources.blackbox.bitmaps.nfs6_ps2 import Nfs6Ps2TexturePack
-from resources.blackbox.geometries.nfs6_ps2 import Nfs6Ps2CollisionVolumes, Nfs6Ps2LightingMaterials, Nfs6Ps2SolidPack
+from resources.blackbox.geometries.nfs6_ps2 import (
+    Nfs6Ps2CollisionVolumes,
+    Nfs6Ps2LightingMaterials,
+    Nfs6Ps2PositionMarker,
+    Nfs6Ps2PositionMarkers,
+    Nfs6Ps2SolidPack,
+)
 from resources.eac.fields.misc import Point2D, Point3D
 from resources.eac.fields.numbers import IntegerAngleBlock
-from resources.blackbox.chunks import ChunkBlock, ZeroChunk, chunks_field, records_to_chunk_end
+from resources.blackbox.bitmaps.texture_anims import TextureAnimPack
+from resources.blackbox.chunks import ChunkBlock, ZeroChunk, chunks_field, peek_sub_chunk_bytes, records_to_chunk_end
+from resources.blackbox.maps.scenery import SceneryTreeNodes
 
 # NFS Hot Pursuit 2 (PS2) sceneries: loader SLUS_203.62 0x14ecdc. The world of a track is the scenery instances of
 # TRACKS/TRACKB<track>.LZC (track = location * 10 + variant), meshes of its mesh packs, textures of
@@ -25,39 +42,84 @@ from resources.blackbox.chunks import ChunkBlock, ZeroChunk, chunks_field, recor
 
 
 class Nfs6Ps2SceneryHeader(ChunkBlock):
-    block_description = 'Scenery header: number of the section it belongs to'
+    block_description = (
+        'Scenery header (ScenerySectionHeader): number of the section it belongs to. The game uses it in place as the '
+        "section's run time record (LoaderScenery SLUS_203.62 0x14ecd0)"
+    )
 
     CHUNK_ID = 0x00034101
     ALIGNMENT = 0x10
 
     class Fields(ChunkBlock.Fields):
-        runtime_pointers = (BytesBlock(length=8), {'description': 'Written by the game', 'is_unknown': True})
+        runtime_pointers = (
+            BytesBlock(length=8),
+            {
+                'description': 'Run time slots, 0 in the files: links of the list of loaded sections (0x3302b8: '
+                'sections below 90 at its end, the others at its start)',
+                'is_unknown': True,
+            },
+        )
         section_number = (
             IntegerBlock(length=4),
-            {'description': "Number of the section: index in the game's table of sceneries (0x2f8fe8)"},
+            {
+                'description': "Number of the section: index in the game's table of loaded sections (0x2f8fe8). "
+                'GrandSceneryCullInfo::WhatSectionsShouldWeDraw (0x150950): in a visible zone of the camera (chunk '
+                "0x34106) the sections 90..99 and the zone's list, outside every zone the sections below 100"
+            },
         )
-        unk = (BytesBlock(length=44), {'is_unknown': True})
+        unk = (
+            BytesBlock(length=44),
+            {
+                'description': '8 zero bytes (no reader found), the pointers and amounts of the definitions, instances '
+                'and cull tree nodes (run time slots), 8 zero bytes (no reader found), the views drawing the section '
+                'this frame (run time slot, GrandSceneryCullInfo::BatchCullViews 0x150bb0); 0 in every file',
+                'is_unknown': True,
+            },
+        )
 
 
 class Nfs6Ps2SceneryInfo(DeclarativeCompoundBlock):
-    block_description = 'Scenery object definition: which mesh to draw'
+    block_description = (
+        'Scenery object definition: which mesh to draw, by level of detail. ScenerySectionHeader::DrawAScenery '
+        '(SLUS_203.62 0x14fe18) draws the first of slots 0..2 with a mesh whose `min_pixel_sizes` is at most the '
+        'projected size of the object (none below the last one)'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         mesh_ids = (
             ArrayBlock(child=IntegerBlock(length=4), length=3),
             {
-                'description': 'Mesh ids (`mesh_id` of mesh headers), 0 for none. The first one is the drawn mesh, '
-                'the others probably levels of detail'
+                'description': 'Mesh ids (`mesh_id` of mesh headers), 0 for none: slot 0 the full detail mesh, 1 and 2 '
+                'lower levels of detail (XT_CACTUSA_M1A_00 / _M1B_00 / _M1C_00)'
             },
         )
-        flags = (IntegerBlock(length=4), {'is_unknown': True})
-        unk0 = (IntegerBlock(length=4), {'is_unknown': True})
+        min_pixel_sizes = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=3),
+            {
+                'description': 'Per slot, the least projected size in pixels the mesh is drawn at: K x R / (d - R) '
+                '(K when d - R <= R), R = `radius` + 4, d the distance of the camera to the instance position, K the '
+                "view's pixel scale (eView +8, as eView::GetPixelSize 0x1075b8); an object behind the camera by more "
+                'than R or of a size below 2 is not drawn. Slot 0 mostly 16, cactuses 70 / 50 / 10'
+            },
+        )
+        padding = (IntegerBlock(length=2), {'description': '0 in every file, no reader found', 'is_unknown': True})
         model_pointers = (
             ArrayBlock(child=IntegerBlock(length=4), length=3),
-            {'description': 'Written by the game: models of the meshes', 'is_unknown': True},
+            {'description': 'Run time slots, 0 in the files: the model of each slot', 'is_unknown': True},
         )
-        unk1 = (IntegerBlock(length=4), {'is_unknown': True})
-        radius = (DecimalBlock(length=4), {'is_unknown': True})
+        facades = (
+            ArrayBlock(child=IntegerBlock(length=1), length=3),
+            {
+                'description': 'Per slot, 1: a facade, turned about z towards the camera instead of the instance '
+                'rotation (CreateFacadeMatrix 0x14fda8: the heading from the camera to the instance position): slot 0 '
+                'of the flowering trees XT_FLOWERINGTREEA_* and the boats COH_BOAT*; else 0'
+            },
+        )
+        padding1 = (IntegerBlock(length=1), {'description': '0 in every file, no reader found', 'is_unknown': True})
+        radius = (
+            DecimalBlock(length=4),
+            {'description': 'Bounding sphere radius around the instance position, for the level of detail'},
+        )
 
 
 class Nfs6Ps2SceneryInfos(ChunkBlock):
@@ -122,14 +184,22 @@ class Nfs6Ps2SceneryInstances(ChunkBlock):
 
 
 class Nfs6Ps2Scenery(ChunkBlock):
-    block_description = 'Scenery of a section: object definitions referencing meshes by id, and their instances'
+    block_description = (
+        'Scenery of a section: object definitions referencing meshes by id, their placements in the world and a cull '
+        'tree of them (LoaderScenery SLUS_203.62 0x14ecd0)'
+    )
 
     CHUNK_ID = 0x80034100
 
+    def peek_label(self, ctx):
+        # the section of the header (`Nfs6Ps2SceneryHeader`, aligned to 16 bytes: its number after 8 bytes)
+        header = peek_sub_chunk_bytes(ctx, [0x00034101], 8, 4, alignment=0x10)
+        return f'Section {int.from_bytes(header, "little")}' if header and len(header) == 4 else None
+
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field(
-            [Nfs6Ps2SceneryHeader(), Nfs6Ps2SceneryInfos(), Nfs6Ps2SceneryInstances()],
-            'Header, definitions, instances and chunk 0x34104 (24-byte records, unknown)',
+            [Nfs6Ps2SceneryHeader(), Nfs6Ps2SceneryInfos(), Nfs6Ps2SceneryInstances(), SceneryTreeNodes()],
+            'Header, definitions, instances and the cull tree',
         )
 
 
@@ -156,20 +226,28 @@ class Nfs6Ps2TrackPathRecord(DeclarativeCompoundBlock):
         num_points = (IntegerBlock(length=2), {'description': 'Amount of points: end_point - first_point'})
         start_distance = (
             DecimalBlock(length=4),
-            {'description': 'Distance along the race route at the start of the path (0 for the race route)'},
+            {
+                'description': 'Distance along the race route at the start of the path (0 for the race route). NFS HP2 '
+                "PS2: a branch's start and end lie a few to 30 m from its first and last points' projections on the "
+                'route; its track editor keeps these offsets when the route changes '
+                '(resources/blackbox/maps/nfs6_ps2_race.py)'
+            },
         )
         end_distance = (
             DecimalBlock(length=4),
             {
                 'description': 'Distance along the race route at the end of the path; of path 0: the length of the '
-                'race route (TrackPathManager::Init 0x2078e8)'
+                'race route (TrackPathManager::Init 0x2078e8), the arc length of its spline (NFS HP2 PS2: 16 chords a '
+                "segment, CalibrateLength 0x23dc00, an open path's spline going one segment past its last point: within "
+                '0.02 m on every track)'
             },
         )
         scale = (
             DecimalBlock(length=4),
             {
                 'description': "Metres of the race route per metre of the path (1 for the race route): a car's "
-                "route distance = start_distance + distance along the path's spline x scale"
+                "route distance = start_distance + distance along the path's spline x scale; a branch's (end_distance "
+                "- start_distance) / its spline's length on every NFS HP2 PS2 track"
             },
         )
         first_position = (
@@ -219,14 +297,16 @@ class Nfs6Ps2TrackPathPoint(DeclarativeCompoundBlock):
             ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=3),
             {
                 'description': 'Indexes of near points of other paths, -1 for none (TrackPathManager::UpdatePosition '
-                '0x208048)'
+                "0x208048: a car's coordinate goes over to one nearer than its point). NFS HP2 PS2: none on the "
+                'points flagged 0x100 nor on the tracks of one path; near ones, not always the nearest: its track '
+                'editor makes them the three nearest points of other paths (those without 0x100)'
             },
         )
         distance = (
             DecimalBlock(length=4),
             {
-                'description': 'Distance along the race route (a branch: of the route where it starts; 0 at the closing '
-                'point of a loop)'
+                'description': "Distance along the race route: the arc length of its path's spline (a branch's: "
+                'start_distance + its arc length x scale; 0 at the closing point of a loop)'
             },
         )
 
@@ -468,7 +548,9 @@ class Nfs6Ps2TrackPositionMarker(DeclarativeCompoundBlock):
                 '"SplitTimeBoundary2" on every track, "SplitTimeBoundary3" on tracks 13, 16, 33, 36, 41..46, 63, 66, '
                 '"ForwardFinishLine" and "BackwardFinishLine" on the point to point tracks (x3, x6). A boundary '
                 'without its marker is put at a percentage of the lap (start 5 %, splits start + 33 % / + 66 %, no '
-                'third split, finish start + 95 %); a marker gives the lap percentage of its track path coordinate'
+                'third split, finish start + 95 %); a marker gives the lap percentage of its track path coordinate. '
+                "The tracks' grids: car i 10 + 7.5 i m behind its start line, two columns about 5 m apart; a loop's "
+                'backward start line 72.5 m before the forward one (both grids between them)'
             },
         )
         index = (
@@ -537,7 +619,11 @@ class Nfs6Ps2TrackRoutePoint(DeclarativeCompoundBlock):
         )
         distance = (
             DecimalBlock(length=4),
-            {'description': 'Distance along the race route (TrackRoute::GetDistanceAway 0x1c16a0)'},
+            {
+                'description': 'Distance along the race route (TrackRoute::GetDistanceAway 0x1c16a0): a '
+                'TrackPathCoordinate walked along the route from its first point (as TrackRoute::SetFirstAndLast '
+                "0x1c2600 walks it), within 0.06 m of the files' on every track; made again by the track editor"
+            },
         )
         flags = (
             IntegerBlock(length=4),
@@ -1969,11 +2055,84 @@ class Nfs6Ps2ThisTrackInfo(ChunkBlock):
         track = (Nfs6Ps2TrackInfo(), {'description': 'The track'})
 
 
+class Nfs6Ps2VisibleZone(DeclarativeCompoundBlock):
+    block_description = (
+        'Visible zone (VisibleZone): a polygon on the ground and the sections drawn while the camera is over it. The '
+        'loader (LoaderScenery SLUS_203.62 0x14ecd0) lists the records in place (0x3302c0); '
+        "GrandSceneryCullInfo::WhatSectionsShouldWeDraw (0x150950) takes the camera's zone (FindVisibleZone 0x14f2b0: "
+        "the first zone whose polygon holds the camera's x, y, then moved to the front of the list) and draws the "
+        "loaded sections 90..99 and the loaded sections of the zone's list; with the camera in no zone, every loaded "
+        'section below 100'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        runtime_links = (
+            BytesBlock(length=8),
+            {
+                'description': 'Run time slots: the links of the list of zones (0x3302c0), set by the loader; values '
+                'of the tool that wrote the files',
+                'is_unknown': True,
+            },
+        )
+        number = (
+            IntegerBlock(length=4, is_signed=True),
+            {
+                'description': "The zone's number, a section number below 100 (the section it covers: most zones "
+                "list it); the camera's zone's is kept at 0x3302b0 (no other reader found)"
+            },
+        )
+        center = (
+            Point2D(child=DecimalBlock(length=4)),
+            {'description': 'A point in the zone (x, y; no reader found)', 'is_unknown': True},
+        )
+        debug_object = (
+            BytesBlock(length=4),
+            {
+                'description': 'Run time slot: the object of the debug tool showing the zone (VisibleZone::UpdateCaffeine '
+                '0x14f3d8), set to 0 by the loader; values of the tool that wrote the files',
+                'is_unknown': True,
+            },
+        )
+        num_sections = (
+            IntegerBlock(length=4),
+            {'description': 'How many of `sections` the zone draws (VisibleZone::FindIndexTo 0x14f340)'},
+        )
+        sections = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=64),
+            {
+                'description': 'The sections drawn in the zone besides 90..99 (the first `num_sections`; a negative '
+                'one or a section not loaded: none), the rest 0'
+            },
+        )
+        num_points = (IntegerBlock(length=4), {'description': 'How many of `points` the polygon has'})
+        points = (
+            ArrayBlock(child=Point2D(child=DecimalBlock(length=4)), length=16),
+            {
+                'description': 'The polygon (x, y in world coordinates; IsPointInPoly), the first `num_points`, the rest 0'
+            },
+        )
+
+
+class Nfs6Ps2VisibleZones(ChunkBlock):
+    block_description = (
+        "Visible zones of a track: which sections are drawn where the camera is (`Nfs6Ps2VisibleZone`); the zones' "
+        'numbers are sections below 100, their lists sections below 100 and the sections 1xx and 2xx near them (some '
+        'lists are empty: only the sections 90..99 drawn there)'
+    )
+
+    CHUNK_ID = 0x00034106
+
+    class Fields(ChunkBlock.Fields):
+        zones = (records_to_chunk_end(Nfs6Ps2VisibleZone(), 0x120), {'description': 'Zones'})
+
+
 NFS6_PS2_BUNDLE_CHUNK_BLOCKS = [
     ZeroChunk(),
     Nfs6Ps2SolidPack(),
     Nfs6Ps2TexturePack(),
+    TextureAnimPack(),
     Nfs6Ps2Scenery(),
+    Nfs6Ps2VisibleZones(),
     Nfs6Ps2TrackPath(),
     Nfs6Ps2TrackPositionMarkers(),
     Nfs6Ps2TrackRoutes(),
@@ -1983,6 +2142,7 @@ NFS6_PS2_BUNDLE_CHUNK_BLOCKS = [
     Nfs6Ps2TopologyTreePolygons(),
     Nfs6Ps2TopologyTreeIndexes(),
     Nfs6Ps2CollisionVolumes(),
+    Nfs6Ps2PositionMarkers(),
     Nfs6Ps2CarTypeInfos(),
     Nfs6Ps2LightingMaterials(),
     Nfs6Ps2CarSkins(),
@@ -1998,9 +2158,10 @@ class Nfs6Ps2ChunkBundle(DeclarativeCompoundBlock):
     block_description = (
         'NFS Hot Pursuit 2 (PS2) chunk bundle (*.BUN, *.BIN, uncompressed *.LZC): a '
         'sequence of chunks, each having 32-bit id, 32-bit payload length and payload; chunks with the highest '
-        'bit of id set are containers of other chunks. Mesh packs, texture packs, sceneries, the physics data '
-        '(track paths and routes, start grid markers, ground polygons, collision volumes, car types) and the '
-        'lighting materials and paints are decoded, other chunks are kept as raw bytes'
+        'bit of id set are containers of other chunks. Mesh packs, texture packs and their animations, sceneries, '
+        'the physics data '
+        '(track paths and routes, start grid markers, ground polygons, collision volumes, car types), the car '
+        "models' position markers and the lighting materials and paints are decoded, other chunks are kept as raw bytes"
     )
     serializer = 'Nfs6Ps2ChunkBundleSerializer'
 
@@ -2008,19 +2169,149 @@ class Nfs6Ps2ChunkBundle(DeclarativeCompoundBlock):
         chunks = chunks_field(NFS6_PS2_BUNDLE_CHUNK_BLOCKS, 'Chunks', byte_length=(REMAINING, 'until the end of file'))
 
 
-class Nfs6Ps2TrackBundle(Nfs6Ps2ChunkBundle):
+def _nfs6_ps2_track_settings(id: str) -> Optional[str]:
+    from resources.blackbox.maps.nfs6_ps2_race import nfs6_ps2_globalb_path
+
+    return nfs6_ps2_globalb_path(id_to_path(id))
+
+
+NFS6_PS2_TRACK_SETTINGS = LinkedFile(
+    'nfs6_ps2_track_settings',
+    'Track settings',
+    '"GLOBAL/GLOBALB.LZC" (or ".BUN") of the game folder: the settings of every track (chunk 0x34201): the tracks the '
+    'edited track can be saved as ("Save as track…": those of its location and kind, by name) and the copy of its '
+    'settings the saved bundle gets',
+    _nfs6_ps2_track_settings,
+)
+
+NFS6_PS2_ROUTE_SPATIAL_EDIT_KIND = route_spatial_edit_kind(
+    "The race progress, laps, timing lines and the grid follow it (the game's spline through its points); the track "
+    'path branches, the start grids and timing lines and the route distances of the AI and traffic routes are made '
+    'again with it. Reverse makes the backward race the forward one (the AI routes, signposts and direction objects '
+    'too)'
+)
+
+
+class Nfs6Ps2TrackBundle(RouteSpatialEditable, Nfs6Ps2ChunkBundle):
+    """A track bundle; its race route edited in the track viewer (`RouteSpatialEditable`, the kind `route_point`:
+    resources/blackbox/maps/nfs6_ps2_race.py) and saved as another track of its location (`track_slots`,
+    `save_track`). The route's handles are in the chunks of the viewer's export (`nfs6_ps2_track_chunks`), the
+    nearest one's"""
+
     serializer = 'Nfs6Ps2TrackBundleSerializer'
+    linked_files = [NFS6_PS2_TRACK_SETTINGS]
 
     @property
     def schema(self) -> Dict:
+        schema = super().schema
         return {
-            **super().schema,
+            **schema,
             'block_description': 'Track bundle (TRACKS/TRACKB<track>.LZC, uncompressed; TRACKB<track>.BUN): '
             'sceneries and meshes of the world of the track, with its race data (track paths, routes, start grid, '
             'the ground and wall polygons of the physics, collision volumes of the props, ...). '
-            'Textures are in TRACKS/TEX<track>LOCATION.BIN and TEX<track>TRACK.BIN. '
-            + super().schema['block_description'],
+            'Textures are in TRACKS/TEX<track>LOCATION.BIN and TEX<track>TRACK.BIN. ' + schema['block_description'],
+            'spatial_edit': [*schema.get('spatial_edit', []), NFS6_PS2_ROUTE_SPATIAL_EDIT_KIND],
         }
+
+    # the race route (resources/blackbox/maps/nfs6_ps2_race.py)
+
+    def race_route(self, read_data):
+        from resources.blackbox.maps.nfs6_ps2_race import nfs6_ps2_route
+
+        points, closed = nfs6_ps2_route(read_data)
+        return (points, closed) if len(points) > 1 else None
+
+    def race_route_values(self, read_data, points, closed, start=None):
+        from resources.blackbox.maps.nfs6_ps2_race import nfs6_ps2_route_values
+
+        return nfs6_ps2_route_values(read_data, points, closed, start)
+
+    def race_route_reversed_values(self, read_data, points, closed):
+        from resources.blackbox.maps.nfs6_ps2_race import nfs6_ps2_route_values
+
+        reversed_points = [points[0], *points[:0:-1]] if closed else points[::-1]
+        return nfs6_ps2_route_values(read_data, reversed_points, closed, reverse=True)
+
+    def race_route_heights(self, read_data, points):
+        from resources.blackbox.maps.nfs6_ps2_race import route_heights
+        from serializers.maps import nfs6_ps2_floor_heights
+
+        return route_heights(read_data, points, lambda xy: nfs6_ps2_floor_heights(read_data, xy))
+
+    def race_route_distances(self, read_data, points, closed):
+        from resources.blackbox.maps.nfs6_ps2_race import route_spline
+
+        return route_spline(points, closed).distances
+
+    def race_route_chunks(self, read_data, points):
+        from serializers.maps import nfs6_ps2_track_chunks
+
+        pivots = nfs6_ps2_track_chunks(read_data).pivots
+        if not pivots:
+            return [0] * len(points)
+        return [
+            min(range(len(pivots)), key=lambda k: (pivots[k][0] - p[0]) ** 2 + (pivots[k][1] - p[1]) ** 2)
+            for p in points
+        ]
+
+    def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
+        if kind != 'route_point':
+            raise ValueError(f'Unknown spatial edit kind {kind}')
+        return self.route_handles(read_data, chunks)
+
+    def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
+        if kind != 'route_point':
+            raise ValueError(f'Unknown spatial edit kind {kind}')
+        return self.route_handle(read_data, handle_id)
+
+    def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict[Any, Any]:
+        if kind != 'route_point':
+            raise ValueError(f'Unknown spatial edit kind {kind}')
+        return self.route_move_values(read_data, handle_id, position)
+
+    def spatial_action(self, read_data, kind: str, action: str, args: Dict[str, Any]):
+        if kind != 'route_point':
+            return super().spatial_action(read_data, kind, action, args)
+        return self.route_action(read_data, action, args)
+
+    # saving as another track
+
+    def track_slots(self, read_data, resource_id: str):
+        from resources.blackbox.maps.nfs6_ps2_race import track_slots
+
+        if self.race_route(read_data) is None:
+            return []
+        return track_slots(read_data, id_to_path(resource_id), NFS6_PS2_TRACK_SETTINGS.path(resource_id))
+
+    def save_track(self, read_data, resource_id: str, race: int):
+        """The track as `race` (`track_slots`): its bundle TRACKB<race> written with this one's compression, its copy
+        of its settings the track's of GLOBALB, and this track's textures TEX<race>TRACK.BIN, TEX<race>LOCATION.BIN"""
+        import os
+        from library import require_file
+        from resources.blackbox.maps.nfs6_ps2_race import save_track, track_infos, track_number
+        from resources.blackbox.maps.nfsu_race import UncompressedFile
+
+        slot = next((s for s in self.track_slots(read_data, resource_id) if s['race'] == race), None)
+        if slot is None:
+            raise ValueError(f'The track cannot be saved as track {race}: not a track of its kind and location')
+        path = id_to_path(resource_id)
+        if slot['current'] or os.path.abspath(slot['path']) == os.path.abspath(path):
+            raise ValueError('This is the opened track: save it with Save')
+        infos = track_infos(NFS6_PS2_TRACK_SETTINGS.path(resource_id))
+        info = infos[race - 1] if 0 < race <= len(infos) else None
+        _, root_block, root_data = require_file(path)
+        if root_data is read_data:
+            root_block, root_data = UncompressedFile(root_block), {'data': read_data}
+        return save_track(
+            root_block,
+            root_data,
+            read_data,
+            race,
+            slot['path'],
+            os.path.dirname(path),
+            track_number(read_data, path),
+            info,
+        )
 
 
 def is_nfs6_ps2_bundle(chunk_ids) -> bool:
@@ -2033,8 +2324,46 @@ def is_nfs6_ps2_track_bundle(chunk_ids) -> bool:
     return 0x80034000 in chunk_ids and 0x80034100 in chunk_ids
 
 
-class Nfs6Ps2CarGeometry(Nfs6Ps2ChunkBundle):
+class Nfs6Ps2CarGeometry(DummySpatialEditable, Nfs6Ps2ChunkBundle):
+    """A car model; its dummies (`DummySpatialEditable`) are the position markers (chunk 0x34013), in the export's
+    axes: the flares' places (`nfs6_ps2_marker_to_export`)"""
+
     serializer = 'Nfs6Ps2CarSerializer'
+    dummy_spatial_edit_description = (
+        'Move the position markers: the light flares (headlights, brake, reverse and siren lights), the exhausts, '
+        'engine, mirrors, license plates, windows'
+    )
+
+    def dummy_handles(self, read_data) -> List[SpatialHandle]:
+        from serializers.geometries import (
+            NFS6_PS2_CAR_FLARES,
+            NFS6_PS2_MARKER_NAMES,
+            nfs6_ps2_car_markers,
+            nfs6_ps2_marker_to_export,
+        )
+
+        handles = []
+        for index, (path, marker, offset) in enumerate(nfs6_ps2_car_markers(read_data)):
+            name_hash = marker['name_hash']
+            name = NFS6_PS2_CAR_FLARES.get(name_hash, (NFS6_PS2_MARKER_NAMES.get(name_hash, f'0x{name_hash:08X}'),))[0]
+            handles.append(
+                {
+                    'id': str(index),
+                    'chunk': 0,
+                    'position': nfs6_ps2_marker_to_export(marker['position'], offset),
+                    'rotation': None,
+                    'label': f'Marker {index} ({name})',
+                    'data_path': path,
+                }
+            )
+        return handles
+
+    def dummy_values(self, read_data, handle_id: str, position: List[float]) -> Dict[str, Any]:
+        from serializers.geometries import nfs6_ps2_car_markers, nfs6_ps2_marker_from_export
+
+        path, _, offset = nfs6_ps2_car_markers(read_data)[int(handle_id)]
+        position_block = Nfs6Ps2PositionMarker().field_blocks_map['position']
+        return {f'{path}/position': stored_value(position_block, nfs6_ps2_marker_from_export(position, offset))}
 
     @property
     def schema(self) -> Dict:
@@ -2049,3 +2378,25 @@ class Nfs6Ps2CarGeometry(Nfs6Ps2ChunkBundle):
 def is_nfs6_ps2_car_bundle(chunk_ids) -> bool:
     """A car model bundle starts with chunk 0x34013 and has a mesh pack"""
     return bool(chunk_ids) and chunk_ids[0] == 0x00034013 and 0x80034000 in chunk_ids
+
+
+class Nfs6Ps2ModelBundle(Nfs6Ps2ChunkBundle):
+    serializer = 'Nfs6Ps2ModelBundleSerializer'
+
+    @property
+    def schema(self) -> Dict:
+        return {
+            **super().schema,
+            'block_description': 'Bundle of models: a bundle with mesh packs, no track or car model. '
+            'GLOBAL/INGAMEB.LZC (the race props: markers, spike belt, smoke bomb, rocket, road block barrel, shaking '
+            'bushes, ticket book; the drivers, levels of detail A, B, C), FRONTEND/FRONTB.LZC (the front end: '
+            "platform, the tracks' minis, car cover), GLOBAL/CHARACTERSA.BIN (the drivers), a car's DASHGEOM.BIN (its "
+            'dashboard). Textures are in its own texture pack, GLOBAL/DRIVTEX.BIN (the drivers), CARS/TEXTURES.BIN '
+            "and GLOBAL/GLOBALB.LZC (the dashboards), the race location's TRACKS/TEX<track>LOCATION.BIN (the shaking "
+            'bushes). ' + super().schema['block_description'],
+        }
+
+
+def is_nfs6_ps2_model_bundle(chunk_ids) -> bool:
+    """A bundle of models (not a track's or a car's) has a mesh pack"""
+    return 0x80034000 in chunk_ids

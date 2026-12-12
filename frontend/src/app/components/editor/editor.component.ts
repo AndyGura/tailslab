@@ -187,6 +187,20 @@ export class EditorComponent implements OnDestroy {
       import('./blackbox/nfs6-ps2-car.block-ui/nfs6-ps2-car.block-ui.component').then(
         m => m.Nfs6Ps2CarBlockUiComponent,
       ),
+    Nfs6Ps2Mesh: () =>
+      import('./blackbox/nfs6-ps2-mesh.block-ui/nfs6-ps2-mesh.block-ui.component').then(
+        m => m.Nfs6Ps2MeshBlockUiComponent,
+      ),
+    // plain chunk bundles of both NFS HP2 PS2 and NFSU / NFSU2 / NFSMW and the packs in them, as archives of their
+    // chunks
+    Nfs6Ps2SolidPack: () =>
+      import('./blackbox/chunk-bundle.block-ui/chunk-bundle.block-ui.component').then(
+        m => m.ChunkBundleBlockUiComponent,
+      ),
+    Nfs6Ps2ChunkBundle: () =>
+      import('./blackbox/chunk-bundle.block-ui/chunk-bundle.block-ui.component').then(
+        m => m.ChunkBundleBlockUiComponent,
+      ),
     Nfs6Ps2CarTypeInfos: () =>
       import('./blackbox/nfs6-ps2-car-types.block-ui/nfs6-ps2-car-types.block-ui.component').then(
         m => m.Nfs6Ps2CarTypesBlockUiComponent,
@@ -195,10 +209,30 @@ export class EditorComponent implements OnDestroy {
       import('./eac/eacs-audio.block-ui/eacs-audio.block-ui.component').then(m => m.EacsAudioBlockUiComponent),
 
     // NFSU-specific blocks
+    NfsuChunkBundle: () =>
+      import('./blackbox/chunk-bundle.block-ui/chunk-bundle.block-ui.component').then(
+        m => m.ChunkBundleBlockUiComponent,
+      ),
+    // the texture packs of both, as image archives
+    Nfs6Ps2TexturePack: () =>
+      import('./blackbox/texture-pack.block-ui/texture-pack.block-ui.component').then(
+        m => m.TexturePackBlockUiComponent,
+      ),
+    NfsuTexturePack: () =>
+      import('./blackbox/texture-pack.block-ui/texture-pack.block-ui.component').then(
+        m => m.TexturePackBlockUiComponent,
+      ),
     NfsuBinGeometry: () =>
       import('./blackbox/nfsu-bin-geometry.block-ui/nfsu-bin-geometry.block-ui.component').then(
         m => m.NfsuBinGeometryBlockUiComponent,
       ),
+    // a geometry pack of a chunk bundle (INGAMEB.BUN, the stream files' sections): its meshes, each in the model editor
+    NfsuSolidPack: () =>
+      import('./blackbox/chunk-bundle.block-ui/chunk-bundle.block-ui.component').then(
+        m => m.ChunkBundleBlockUiComponent,
+      ),
+    NfsuMeshDescriptorChunk: () =>
+      import('./blackbox/nfsu-solid.block-ui/nfsu-solid.block-ui.component').then(m => m.NfsuSolidBlockUiComponent),
   };
 
   _resourceId?: string;

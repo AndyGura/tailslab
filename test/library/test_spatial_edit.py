@@ -1,0 +1,160 @@
+import json
+import unittest
+
+from library.changes_service import BytesEdits
+from library.spatial_edit import (
+    BytesAt,
+    _ValueChanges,
+    apply_mesh_normals,
+    apply_spatial_action,
+    apply_spatial_moves,
+)
+from serializers.misc.json_utils import convert_bytes
+
+
+class TestValueChanges(unittest.TestCase):
+    def test_bytes_values_are_binary_deltas(self):
+        data = {'raw': b'abcdefgh', 'items': [1]}
+        with _ValueChanges('res', data) as changes:
+            changes.apply({'raw': [BytesAt(2, b'XY'), BytesAt(6, b'Z')]})
+            # the same range again: one change from its first old bytes to its last new ones; an empty list is a value
+            changes.apply({'raw': BytesAt(2, b'QR'), 'items': []})
+        # bytes, as read: the GUI gets them
+        self.assertIs(type(data['raw']), bytes)
+        self.assertEqual(data['raw'], b'abQRefZh')
+        self.assertEqual(data['items'], [])
+        self.assertEqual(
+            [{k: v for k, v in c.items() if k != 'timestamp'} for c in changes.list()],
+            [
+                {'id': 'res__raw', 'op': 'binary_delta', 'index': 2, 'oldPart': list(b'cd'), 'newPart': list(b'QR')},
+                {'id': 'res__raw', 'op': 'binary_delta', 'index': 6, 'oldPart': list(b'g'), 'newPart': list(b'Z')},
+                {'id': 'res__items', 'op': 'set', 'oldValue': [1], 'newValue': []},
+            ],
+        )
+        json.dumps(convert_bytes(data))
+        # undone
+        with BytesEdits() as edits:
+            for change in reversed(changes.list()[:2]):
+                edits.replace(data, 'raw', change['index'], change['newPart'], change['oldPart'])
+        self.assertIs(type(data['raw']), bytes)
+        self.assertEqual(data['raw'], b'abcdefgh')
+
+    def test_a_field_set_after_its_bytes_changed_keeps_bytes(self):
+        # a floor's grid resized by a later move of the same change: its whole item set after `BytesAt`s of it
+        data = {'raw': b'abcd'}
+        with _ValueChanges('res', data) as changes:
+            changes.apply({'raw': BytesAt(1, b'XY')})
+            changes.apply({'raw': bytearray(b'aXYde')})
+        self.assertIs(type(data['raw']), bytes)
+        listed = changes.list()
+        self.assertEqual([c['op'] for c in listed], ['binary_delta', 'set'])
+        self.assertIs(type(listed[1]['oldValue']), bytes)
+        self.assertIs(type(listed[1]['newValue']), bytes)
+        self.assertEqual((listed[1]['oldValue'], listed[1]['newValue']), (b'aXYd', b'aXYde'))
+        json.dumps(convert_bytes(listed))
+
+    def test_bytes_are_kept_when_a_move_fails(self):
+        data = {'raw': b'abcd'}
+        with self.assertRaises(ValueError):
+            with _ValueChanges('res', data) as changes:
+                changes.apply({'raw': BytesAt(1, b'XY')})
+                raise ValueError('a later move failed')
+        self.assertIs(type(data['raw']), bytes)
+        self.assertEqual(data['raw'], b'abcd')
+
+    def test_unchanged_bytes_make_no_change(self):
+        data = {'raw': b'abcd'}
+        with _ValueChanges('res', data) as changes:
+            changes.apply({'raw': BytesAt(1, b'XY')})
+            changes.apply({'raw': BytesAt(1, b'bc')})
+        self.assertEqual(changes.list(), [])
+
+
+class _PointsBlock:
+    """Moves of points `points/<id>` (and of byte `id` of `raw`); `fail_move` / `fail_handle`: the id whose move or
+    read-back raises"""
+
+    def __init__(self, fail_move=None, fail_handle=None):
+        self.fail_move = fail_move
+        self.fail_handle = fail_handle
+
+    def spatial_move(self, data, kind, id, position, rotation=None):
+        if id == self.fail_move:
+            raise ValueError('this move fails')
+        return {f'points/{id}': position[0], 'raw': BytesAt(int(id), b'X'), 'group': {'moved': id}}
+
+    def spatial_handle(self, data, kind, id):
+        if id == self.fail_handle:
+            raise ValueError('this handle fails')
+        return {'id': id, 'position': [data['points'][int(id)], 0, 0]}
+
+    def spatial_action(self, data, kind, action, args):
+        # the second value's path is not in the data
+        return {'points/0': 9.0, 'missing/0': 1}, {'ids': []}
+
+    def mesh_normal_values(self, data, index, normal):
+        if str(index) == self.fail_move:
+            raise ValueError('this normal fails')
+        return {f'points/{index}': normal[0]}
+
+
+def _points_data():
+    return {'points': [1.0, 2.0, 3.0], 'raw': b'abc', 'group': {'moved': None}}
+
+
+class TestFailedEditsLeaveTheData(unittest.TestCase):
+    def _moves(self, *ids):
+        return [{'id': id, 'position': [10.0 + int(id), 0, 0]} for id in ids]
+
+    def test_moves_before_a_failing_move_are_undone(self):
+        data = _points_data()
+        with self.assertRaises(ValueError):
+            apply_spatial_moves('res', _PointsBlock(fail_move='2'), data, 'point', self._moves('0', '1', '2'))
+        self.assertEqual(data, _points_data())
+        self.assertIs(type(data['raw']), bytes)
+
+    def test_moves_are_undone_when_a_handle_cannot_be_read_back(self):
+        data = _points_data()
+        with self.assertRaises(ValueError):
+            apply_spatial_moves('res', _PointsBlock(fail_handle='1'), data, 'point', self._moves('0', '1'))
+        self.assertEqual(data, _points_data())
+        self.assertIs(type(data['raw']), bytes)
+
+    def test_normals_before_a_failing_normal_are_undone(self):
+        data = _points_data()
+        with self.assertRaises(ValueError):
+            apply_mesh_normals('res', _PointsBlock(fail_move='1'), data, {0: [0, 0, 1], 1: [0, 1, 0]})
+        self.assertEqual(data, _points_data())
+
+    def test_an_action_failing_halfway_is_undone(self):
+        data = _points_data()
+        with self.assertRaises(KeyError):
+            apply_spatial_action('res', _PointsBlock(), data, 'point', 'insert', {})
+        self.assertEqual(data, _points_data())
+
+    def test_a_value_set_again_through_its_parent_is_undone(self):
+        data = {'a': {'b': 1}, 'c': b'xy'}
+        original = data['a']
+        with self.assertRaises(ValueError):
+            with _ValueChanges('res', data) as changes:
+                changes.apply({'a/b': 2, 'c': BytesAt(0, b'Q')})
+                changes.apply({'a': {'b': 3, 'd': 4}, 'c': BytesAt(1, b'R')})
+                changes.apply({'a/b': 5, 'c': BytesAt(0, b'S')})
+                raise ValueError('a later move failed')
+        self.assertEqual(data, {'a': {'b': 1}, 'c': b'xy'})
+        # the data's own objects, not copies
+        self.assertIs(data['a'], original)
+
+    def test_moves_that_succeed_are_kept(self):
+        data = _points_data()
+        changes, handles = apply_spatial_moves('res', _PointsBlock(), data, 'point', self._moves('0', '1'))
+        self.assertEqual(data['points'], [10.0, 11.0, 3.0])
+        self.assertEqual(data['raw'], b'XXc')
+        self.assertEqual([h['position'][0] for h in handles], [10.0, 11.0])
+        self.assertEqual(len(changes), 5)
+
+
+class TestConvertBytes(unittest.TestCase):
+    def test_every_bytes_type_is_sent_as_bytes(self):
+        for value in (b'ab', bytearray(b'ab'), memoryview(b'ab')):
+            self.assertEqual(convert_bytes({'raw': value}), {'raw': {'$bytes': [97, 98]}})

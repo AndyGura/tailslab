@@ -1,8 +1,19 @@
-<app-obj-viewer
-  [paths]="previewPaths$ | async"
+<app-model-editor
+  [car]="true"
+  [resourceId]="resourceId"
+  [resourceName]="resourceName"
+  [resourceSchema]="resourceSchema"
+  [resourceData]="resourceData"
+  [hideBlockActions]="hideBlockActions"
+  [disabled]="disabled"
+  [paths]="preview.paths$ | async"
+  [exporting]="!!(preview.exporting$ | async)"
   [viewFilters]="previewViewFilters"
   [customControls]="customControls"
-  (onObjectLoaded)="onObjectLoaded($event)"></app-obj-viewer>
+  (onObjectLoaded)="onObjectLoaded($event)"
+  (skyChange)="onSkyChange($event)"
+  (handlesPreview)="onHandlesPreview($event)"
+  (linkedFilesChange)="preview.load(false)"></app-model-editor>
 <app-compound-block-ui
   [resourceId]="resourceId"
   [resourceName]="resourceName"
@@ -10,5 +21,5 @@
   [resourceData]="resourceData"
   [resourceDescription]="resourceDescription"
   [hideName]="hideName"
-  [hideBlockActions]="hideBlockActions"
+  [hideBlockActions]="true"
   [disabled]="disabled"></app-compound-block-ui>

@@ -235,16 +235,20 @@ describe('Fce4CarParts', () => {
   it('cracks the windows of the hit side and breaks the glass away above half damage', () => {
     const car = new Group();
     const glass = new Texture();
-    // two triangles: the first one is hit
+    // two triangles: the first one is hit. The model editor's alpha test: texels of alpha under one half cut out
     const front = mesh(
       'hp_0_HB__car00_translucent_window_front',
       [0, 2, 1, 0.1, 2, 1, 0, 2, 1.1, 5, 0, 1, 5.1, 0, 1, 5, 0, 1.1],
+      new MeshBasicMaterial({ alphaTest: 0.5 }),
     );
     const breakaway = mesh('hp_0_HB__car00_translucent_window_front_breakaway', [5, 5, 1, 5.1, 5, 1, 5, 5, 1.1]);
     const side = mesh('hp_0_HB__car00_translucent_window_left', [-5, 0, 1, -5, 0.1, 1, -5, 0, 1.1]);
     car.add(front, breakaway, side);
     const c = controller(car, { brokenGlassTexture: glass });
     expect((front.material as MeshBasicMaterial).opacity).toBeCloseTo(FCE4_TRANSLUCENT_ALPHA, 6);
+    // scaled by the vertex alpha: the glass is drawn, its texels of alpha 0 still cut out
+    expect((front.material as MeshBasicMaterial).alphaTest).toBeCloseTo(FCE4_TRANSLUCENT_ALPHA / 2, 6);
+    expect((side.material as MeshBasicMaterial).alphaTest).toBe(0);
     const weak = c.parts!.hit({ x: 0, y: 2, z: 1 }, 0.4, 0.5);
     // the front side cracks: both front triangles, the break away one too; the left side does not
     expect(weak.windowsCracked).toBe(3);
@@ -283,16 +287,16 @@ describe('Fce4CarParts', () => {
     // the license plate first, never the siren, nothing out of the radius
     expect(strong.dummiesBroken).toEqual([1, 0]);
     expect([...c.parts!.brokenDummies]).toEqual([1, 0]);
-    const lights = body.children.find(o => o instanceof Group)!;
-    expect(lights.children.find(o => o.name === 'HWYN550')!.visible).toBeFalse();
-    expect(lights.children.find(o => o.name === 'TRYN550')!.visible).toBeTrue();
+    // the controller's lights draw no broken one
+    const lights = c.lights!;
+    expect([lights.isBroken(0), lights.isBroken(3)]).toEqual([true, false]);
     expect(strong.mirrorsBroken).toEqual([]);
     const mirrorHit = c.parts!.hit({ x: -1, y: 0.4, z: 0.8 }, 0.1, 0.3);
     expect(mirrorHit.mirrorsBroken).toEqual(['OLM']);
     expect(drawn(car, mirror)).toBeFalse();
     c.parts!.repair();
     expect(drawn(car, mirror)).toBeTrue();
-    expect(lights.children.find(o => o.name === 'HWYN550')!.visible).toBeTrue();
+    expect(lights.isBroken(0)).toBeFalse();
     c.dispose();
   });
 

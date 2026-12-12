@@ -1,12 +1,16 @@
 import { Injectable, NgZone } from '@angular/core';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { BlockData, BlockSchema, CustomAction, Resource, ResourceError } from '../../components/editor/types';
-import { ChangeEntry, ChangesFeUpdate } from '../changes.service';
+import { ChangeEntry, ChangesFeUpdate, ChangesState } from '../changes.service';
 import {
   ChunkExportResult,
   SpatialHandle,
   SpatialMoveRequest,
+  MeshNormalRequest,
+  SpatialActionResult,
   SpatialMoveResult,
+  AssetRef,
+  TrackSlot,
 } from '../../components/editor/common/spatial-edit/spatial-edit.types';
 import {
   ConversionConfig,
@@ -14,7 +18,9 @@ import {
   ExecutableDetectionResult,
   ExecutableKind,
   GeneralConfig,
+  LinkedFile,
   NewFileFormats,
+  PackTextureEntry,
 } from './api-types';
 import { findNestedObjects } from '../../utils/find-nested-object';
 
@@ -23,17 +29,12 @@ declare const eel: { expose: (func: Function, alias: string) => void } & { [key:
 @Injectable()
 export class ApiDelegateImplService {
   // public state and events
-  public readonly openedResource$: BehaviorSubject<Resource | ResourceError | null> = new BehaviorSubject<
-    Resource | ResourceError | null
-  >(null);
-  public readonly openedResourcePath$: BehaviorSubject<string | null> = new BehaviorSubject<string | null>(null);
   public readonly recentFiles$: BehaviorSubject<string[]> = new BehaviorSubject<string[]>([]);
   public readonly version$: BehaviorSubject<string> = new BehaviorSubject<string>('');
-  public readonly onFileOpened$: Subject<void> = new Subject<void>();
   public readonly apiError$: Subject<string> = new Subject<string>();
 
   // incoming calls handlers
-  public readonly openArgFile$: Subject<[string]> = new Subject<[string]>();
+  public readonly openArgFile$: Subject<[string, boolean?]> = new Subject<[string, boolean?]>();
   public readonly onAppendChanges$: Subject<[ChangeEntry[]]> = new Subject<[ChangeEntry[]]>();
   public readonly conversionProgress$: BehaviorSubject<[number, number]> = new BehaviorSubject<[number, number]>([
     0, 0,
@@ -43,8 +44,6 @@ export class ApiDelegateImplService {
     eel.expose(this.wrapHandler(this.openArgFile$), 'open_arg_file');
     eel.expose(this.wrapHandler(this.conversionProgress$), 'update_conversion_progress');
     eel.expose(this.wrapHandler(this.onAppendChanges$), 'on_append_changes');
-
-    this.openArgFile$.subscribe(async ([path]) => this.openFile(path));
 
     this.wrapCall('on_angular_ready').then();
     this.syncRecentFiles().then();
@@ -63,19 +62,24 @@ export class ApiDelegateImplService {
   }
 
   // File API
-  public async openFile(path: string, forceReload: boolean = false) {
-    if (!path) {
-      return;
-    }
-    this.openedResource$.next(null);
-    this.openedResourcePath$.next(path);
-    const res: Omit<Resource, 'id'> | Omit<ResourceError, 'id'> = await this.wrapCall('open_file', path, forceReload);
+  public async openFile(
+    path: string,
+    forceReload: boolean = false,
+    updateRecentFiles: boolean = true,
+  ): Promise<Resource | ResourceError> {
+    const res: Omit<Resource, 'id'> | Omit<ResourceError, 'id'> = await this.wrapCall(
+      'open_file',
+      path,
+      forceReload,
+      updateRecentFiles,
+    );
     if (res.schema) {
       this.fixRecursiveSchema(res.schema);
     }
-    this.openedResource$.next({ ...res, id: res['name'] });
-    this.onFileOpened$.next();
-    await this.syncRecentFiles();
+    if (updateRecentFiles) {
+      await this.syncRecentFiles();
+    }
+    return { ...res, id: res['name'] } as Resource | ResourceError;
   }
 
   public async openFileWithSystemApp(path: string) {
@@ -90,44 +94,24 @@ export class ApiDelegateImplService {
     return this.wrapCall('find_files', patterns);
   }
 
-  // the size of the saved file in bytes
-  public async saveFile(): Promise<number | null> {
-    const current = this.openedResource$.getValue();
-    if (!current) return null;
-    const { data, size } = await this.wrapCall('save_file', this.openedResourcePath$.getValue());
-    this.openedResource$.next({
-      id: current.id,
-      name: current.name,
-      schema: current.schema,
-      data,
-    });
-    return size;
+  public async saveFile(path: string): Promise<{ data: BlockData; size: number }> {
+    return this.wrapCall('save_file', path);
   }
 
   public async newFileFormats(): Promise<NewFileFormats> {
     return this.wrapCall('new_file_formats');
   }
 
-  public async createNewFile(path: string, format: string) {
+  public async createNewFile(path: string, format: string): Promise<void> {
     await this.wrapCall('create_new_file', path, format);
-    this.openedResource$.next(null);
-    this.openedResourcePath$.next(path);
-    const res: Omit<Resource, 'id'> | Omit<ResourceError, 'id'> = await this.wrapCall('open_file', path, true);
-    if (res.schema) {
-      this.fixRecursiveSchema(res.schema);
-    }
-    this.openedResource$.next({ ...res, id: res['name'] });
-    this.onFileOpened$.next();
-    await this.syncRecentFiles();
   }
 
-  public async closeFile(): Promise<{ success: boolean; message: string }> {
-    const result = await this.wrapCall('close_file');
-    if (result.success) {
-      this.openedResource$.next(null);
-      this.openedResourcePath$.next(null);
-    }
-    return result;
+  public async closeFile(path: string): Promise<{ success: boolean; message: string }> {
+    return this.wrapCall('close_file', path);
+  }
+
+  public async setActiveFile(path: string | null): Promise<void> {
+    return this.wrapCall('set_active_file', path);
   }
 
   // Resource API
@@ -155,8 +139,57 @@ export class ApiDelegateImplService {
     return this.wrapCall('spatial_move', id, kind, moves);
   }
 
-  public async serializeChunks(id: string, chunks: number[]): Promise<ChunkExportResult> {
-    return this.wrapCall('serialize_chunks', id, chunks);
+  public async spatialAction(
+    id: string,
+    kind: string,
+    action: string,
+    args: { [key: string]: any },
+  ): Promise<SpatialActionResult> {
+    return this.wrapCall('spatial_action', id, kind, action, args);
+  }
+
+  public async spatialTextures(id: string, kind: string, handleIds: string[]): Promise<AssetRef[]> {
+    return this.wrapCall('spatial_textures', id, kind, handleIds);
+  }
+
+  public async spatialModels(id: string, kind: string, handleIds: string[]): Promise<AssetRef[]> {
+    return this.wrapCall('spatial_models', id, kind, handleIds);
+  }
+
+  public async trackSlots(id: string): Promise<TrackSlot[]> {
+    return this.wrapCall('track_slots', id);
+  }
+
+  public async saveTrack(id: string, race: number): Promise<{ files: string[] }> {
+    return this.wrapCall('save_track', id, race);
+  }
+
+  public async meshNormals(id: string, normals: MeshNormalRequest[]): Promise<{ changed: boolean }> {
+    return this.wrapCall('mesh_normals', id, normals);
+  }
+
+  public async meshAutoNormals(id: string, vertices: string[] | null): Promise<{ changed: boolean }> {
+    return this.wrapCall('mesh_auto_normals', id, vertices);
+  }
+
+  public async serializePreviewAsset(id: string, asset: string, options: { [key: string]: any }): Promise<string[]> {
+    return this.wrapCall('serialize_preview_asset', id, asset, options);
+  }
+
+  public async serializeChunks(id: string, chunks: number[], refresh = false): Promise<ChunkExportResult> {
+    return this.wrapCall('serialize_chunks', id, chunks, refresh);
+  }
+
+  public async assetSources(id: string): Promise<string[]> {
+    return this.wrapCall('asset_sources', id);
+  }
+
+  public async areaTextures(id: string): Promise<{ [group: string]: { [textureId: string]: string } }> {
+    return this.wrapCall('area_textures', id);
+  }
+
+  public async editWarnings(id: string): Promise<{ title: string; detail: string; file: string | null }[] | null> {
+    return this.wrapCall('edit_warnings', id);
   }
 
   public async paletteUsage(paletteId: string): Promise<number[]> {
@@ -169,8 +202,20 @@ export class ApiDelegateImplService {
     return this.wrapCall('archive_image_stats', imageId);
   }
 
+  public async texturePackTextures(packId: string): Promise<PackTextureEntry[]> {
+    return this.wrapCall('texture_pack_textures', packId);
+  }
+
   public async getTrailingOptionalFieldData(id: string): Promise<any> {
     return this.wrapCall('get_trailing_optional_field_data', id);
+  }
+
+  public async linkedFiles(id: string): Promise<LinkedFile[]> {
+    return this.wrapCall('linked_files', id);
+  }
+
+  public async pickLinkedFile(id: string, key: string, path: string | null): Promise<LinkedFile[]> {
+    return this.wrapCall('pick_linked_file', id, key, path);
   }
 
   // Serialization API
@@ -262,8 +307,8 @@ export class ApiDelegateImplService {
   }
 
   // Changes API
-  public async getRevisions(): Promise<[number, number]> {
-    return this.wrapCall('get_revisions');
+  public async changesState(): Promise<ChangesState> {
+    return this.wrapCall('changes_state');
   }
 
   public async getChanges(): Promise<ChangeEntry[]> {
@@ -275,16 +320,20 @@ export class ApiDelegateImplService {
   }
 
   // File dialog API
-  public async openFileDialog(multiple: boolean = false, fileTypes: string[] = []): Promise<string[]> {
-    return this.wrapCall('open_file_dialog', multiple, fileTypes);
+  public async openFileDialog(
+    multiple: boolean = false,
+    fileTypes: string[] = [],
+    directory: string | null = null,
+  ): Promise<string[]> {
+    return this.wrapCall('open_file_dialog', multiple, fileTypes, directory);
   }
 
   public async saveFileDialog(fileName?: string): Promise<string | null> {
     return this.wrapCall('save_file_dialog', fileName || null);
   }
 
-  public async selectDirectoryDialog(): Promise<string | null> {
-    return this.wrapCall('select_directory_dialog');
+  public async selectDirectoryDialog(directory: string | null = null): Promise<string | null> {
+    return this.wrapCall('select_directory_dialog', directory);
   }
 
   // shortcuts

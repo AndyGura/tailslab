@@ -1,0 +1,104 @@
+<details class="section" open>
+  <summary>
+    <span class="title" [title]="title">{{ title }}</span>
+  </summary>
+  <div class="body">
+    @for (line of info; track line) {
+      <div class="info">{{ line }}</div>
+    }
+    <ng-content></ng-content>
+    @if (flags.length) {
+      <div class="checks">
+        @for (f of flags; track f.key) {
+          <label [matTooltip]="f.description" matTooltipPosition="left">
+            <input
+              type="checkbox"
+              [disabled]="disabled"
+              [checked]="f.state === true"
+              [indeterminate]="f.state === null"
+              (change)="flagChange.emit({ key: f.key, on: $any($event.target).checked })" />
+            {{ f.label }}
+          </label>
+        }
+      </div>
+    }
+  </div>
+</details>
+
+@if (texture) {
+  <details class="section" open>
+    <summary><span class="title">Texture coordinates</span></summary>
+    <div class="body">
+      <svg
+        #uvSvg
+        class="uvMap"
+        [attr.viewBox]="uvViewBox"
+        (pointermove)="drag($event, uvSvg)"
+        (pointerup)="endDrag()"
+        (pointercancel)="endDrag()">
+        <image
+          [attr.href]="texture.url"
+          x="0"
+          y="0"
+          [attr.width]="texture.width"
+          [attr.height]="texture.height"
+          preserveAspectRatio="none" />
+        <polygon class="uvPolygon" [attr.points]="uvPoints" />
+        @for (uv of shownUvs; track $index; let k = $index) {
+          <circle
+            class="uvCorner"
+            [class.editable]="uv.editable && !disabled"
+            [class.dragged]="dragCorner === k"
+            [attr.cx]="uv.u"
+            [attr.cy]="uv.v"
+            [attr.r]="handleRadius"
+            (pointerdown)="startDrag(k, $event)" />
+          <text class="uvLabel" [attr.x]="uv.u" [attr.y]="uv.v" [attr.font-size]="handleRadius * 1.3">{{ k }}</text>
+        }
+      </svg>
+      <div class="info">{{ texture.width }} x {{ texture.height }} texels</div>
+      @if (editableUvs) {
+        @for (uv of uvs; track $index; let k = $index) {
+          <div class="uvRow">
+            <span class="corner">{{ k }}</span>
+            <label>
+              <span class="axis">U</span>
+              <input
+                type="number"
+                [step]="uvStep"
+                [disabled]="disabled || !uv.editable"
+                [value]="uv.u"
+                (change)="setUv(k, +$any($event.target).value, uv.v)" />
+            </label>
+            <label>
+              <span class="axis">V</span>
+              <input
+                type="number"
+                [step]="uvStep"
+                [disabled]="disabled || !uv.editable"
+                [value]="uv.v"
+                (change)="setUv(k, uv.u, +$any($event.target).value)" />
+            </label>
+            @if (uv.shared) {
+              <mat-icon class="shared" matTooltip="Other polygons use this texture coordinate too: they change with it"
+                >link</mat-icon
+              >
+            }
+          </div>
+        }
+      }
+      @if (uvHint) {
+        <div class="hint">{{ uvHint }}</div>
+      }
+    </div>
+  </details>
+}
+
+<ng-content select="[sections]"></ng-content>
+
+@if (fieldsResource; as resource) {
+  <details class="section">
+    <summary><span class="title">Fields</span></summary>
+    <app-compact-fields [resource]="resource" [disabled]="disabled"></app-compact-fields>
+  </details>
+}

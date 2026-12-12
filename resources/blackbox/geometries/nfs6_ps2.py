@@ -1,3 +1,6 @@
+import struct
+from typing import Any, Dict, List, Optional
+
 from library.read_blocks import (
     ArrayBlock,
     BytesBlock,
@@ -9,8 +12,21 @@ from library.read_blocks import (
 )
 from library.read_blocks.misc.value_validators import Eq
 from library.read_blocks.strings import UTF8Block
+from library.spatial_edit import (
+    BytesAt,
+    VertexRecordLayout,
+    VertexRecordSpatialEditable,
+    moved_bounding_boxes,
+)
 from resources.eac.fields.misc import Point3D
-from resources.blackbox.chunks import ChunkBlock, chunk_rest, chunks_field, records_to_chunk_end
+from resources.blackbox.chunks import (
+    ChunkBlock,
+    chunk_rest,
+    chunks_field,
+    file_label,
+    peek_sub_chunk_text,
+    records_to_chunk_end,
+)
 
 # NFS Hot Pursuit 2 (PS2, Black Box) meshes ("solids"): loader SLUS_203.62 0x1036c8. Vertex data is a VIF code stream
 # for the VU1 microprogram of the game (.vutext, uploaded at VU1 address 0): see `nfs6_ps2_mesh` in
@@ -107,13 +123,17 @@ class Nfs6Ps2MeshDrawGroup(DeclarativeCompoundBlock):
             IntegerBlock(length=2),
             {
                 'description': 'The VIF ITOP value of the packets, bits of what the VU1 microprogram does (SLUS_203.62 '
-                '.vutext 0x3d): 0x80 lighting (0x333: the vertex colours become ambient + diffuse + specular of 3 '
-                'directional lights from the vertex normals, scaled by the vertex colours, see '
-                '`Nfs6Ps2LightingParameters`), 0x100 environment map pass (0x42b: every triangle drawn again with a '
-                'sphere map of the reflection vector, added by an alpha from the material), 0x40 an unused third '
-                'pass, 0x200 clipping (set by the game). 0x4000: the packets have vertex normals. The game removes '
-                '0x100 when environment maps are off and 0x80 / 0x100 for a mesh drawn without lights, skips draw '
-                'groups with 0x400 in the normal draw (0x10dd58) and adds 4 for textures with `vertex_lit_env` set'
+                '.vutext 0x3d; 0x1c0: the camera ray reflected by the vertex normals first, 0x2c4): 0x80 lighting '
+                '(0x333: the vertex colours become ambient + diffuse + specular of 3 directional lights from the '
+                'vertex normals, scaled by the vertex colours, see `Nfs6Ps2LightingParameters`), 0x40 the specular '
+                "pass of the tracks' roads (0xc3: the main pass's vertex alpha becomes paint_alpha + "
+                '(paint_alpha_specular - paint_alpha) x the paint specular of light 0, the sun; the GIF tag 0x320 '
+                'then draws the strips again with SPECULARFALLOFF of TEX<track>TRACK.BIN added by the destination '
+                'alpha, View_UploadVuState 0x10ac50), 0x100 environment map pass (0x42b: every triangle drawn again '
+                'with a sphere map of the reflection vector, added by an alpha from the material), 0x200 clipping '
+                '(set by the game). 0x4000: the packets have vertex normals. The game removes 0x100 when environment '
+                'maps are off and 0x1c0 for a mesh drawn without lights, skips draw groups with 0x400 in the normal '
+                'draw (0x10dd58) and adds 4 for textures with `vertex_lit_env` set'
             },
         )
         bounding_box_min = (Point3D(child=DecimalBlock(length=4)), {'description': 'Bounding box of the vertices'})
@@ -180,10 +200,172 @@ class Nfs6Ps2MeshLightingMaterials(ChunkBlock):
         )
 
 
-class Nfs6Ps2Mesh(ChunkBlock):
+class _Nfs6Ps2MeshLayout(VertexRecordLayout):
+    """The vertices and triangles of an NFS HP2 PS2 mesh as the model editor edits them (`Nfs6Ps2MeshSpatialEditable`):
+    the vertex records of its VIF packets (`nfs6_ps2_mesh` with their offsets), the triangles in draw order"""
+
+    def __init__(self, data: dict):
+        import numpy as np
+
+        from serializers.geometries import nfs6_ps2_mesh
+
+        def index_of(chunk_id: int) -> Optional[int]:
+            return next((i for i, x in enumerate(data['sub_chunks']) if x['data'].get('chunk_id') == chunk_id), None)
+
+        self.vif_index = index_of(0x00034005)
+        self.vif_path = f'sub_chunks/{self.vif_index}/data/data'
+        self.header_path = f'sub_chunks/{index_of(0x00034003)}/data'
+        self.draw_groups_path = f'sub_chunks/{index_of(0x00034004)}/data/draw_groups'
+        self.mesh = nfs6_ps2_mesh(data, offsets=True)
+        if self.mesh is None:
+            super().__init__([])
+            return
+        super().__init__([(self.mesh.vertices, self.mesh.normals, self.mesh.triangles)])
+        # 32-bit fields of the positions of every record, for the bounding boxes (records without one: their first)
+        self.position_fields = np.array(
+            [
+                [(o if o is not None else x['position'][0]) // 4 for o in x['position']]
+                for x in self.mesh.vertex_offsets
+            ],
+            dtype=np.int64,
+        ).reshape(-1, 3)
+        self.record_draw_groups = np.array(self.mesh.vertex_groups, dtype=np.int64)
+
+
+class Nfs6Ps2MeshSpatialEditable(VertexRecordSpatialEditable):
+    """Vertex, triangle and normal edits of an NFS HP2 PS2 mesh (`Nfs6Ps2Mesh`, the model editor): a vertex is a place
+    of the mesh (`_Nfs6Ps2MeshLayout`, `VertexRecordSpatialEditable`); a move writes the 32-bit floats of its records
+    and the bounding boxes of the mesh header and of the draw groups it is in (the extent of their vertices + 0.01 in
+    99% of the meshes: their sides move with the extent);
+    the normals are the signed bytes (127 = 1.0) of the draw groups with `vu_flags` 0x4000; a triangle has the texture
+    coordinates of its corners' records (two floats, in the order "u, v" or "v, u": `order`). Every vertex value is a
+    `BytesAt` of the VIF data. Export space: the mesh's own coordinates (`Nfs6Ps2MeshSerializer`); one mesh, the
+    handles have no part"""
+
+    def record_layout(self, read_data) -> _Nfs6Ps2MeshLayout:
+        return _Nfs6Ps2MeshLayout(read_data)
+
+    def _vif(self, read_data, layout: _Nfs6Ps2MeshLayout):
+        return read_data['sub_chunks'][layout.vif_index]['data']['data']
+
+    def _offsets(self, read_data, record: int) -> Dict[str, Any]:
+        return self._layout(read_data).mesh.vertex_offsets[record]
+
+    def record_position(self, read_data, mesh: int, record: int) -> List[float]:
+        layout = self._layout(read_data)
+        vif = self._vif(read_data, layout)
+        return [
+            struct.unpack_from('<f', vif, o)[0] if o is not None else 0.0
+            for o in self._offsets(read_data, record)['position']
+        ]
+
+    def record_normal(self, read_data, mesh: int, record: int) -> Optional[List[float]]:
+        offsets = self._offsets(read_data, record)['normal']
+        if offsets is None or None in offsets:
+            return None
+        vif = self._vif(read_data, self._layout(read_data))
+        return [struct.unpack_from('<b', vif, o)[0] / 127 for o in offsets]
+
+    def record_position_values(self, read_data, mesh: int, records: List[int], position: List[float]) -> Dict[str, Any]:
+        layout = self._layout(read_data)
+        stored = [struct.pack('<f', c) for c in position]
+        patches = [
+            BytesAt(o, stored[c])
+            for r in records
+            for c, o in enumerate(self._offsets(read_data, r)['position'])
+            if o is not None
+        ]
+        return {layout.vif_path: patches, **self._bounding_boxes(read_data, layout, records, position)}
+
+    def _bounding_boxes(self, read_data, layout: _Nfs6Ps2MeshLayout, records: List[int], position) -> Dict[str, Any]:
+        """The bounding boxes of the mesh header and of the draw groups of `records` with these records at `position`
+        (`moved_bounding_boxes`)"""
+        import numpy as np
+
+        vif = self._vif(read_data, layout)
+        fields = np.frombuffer(vif, dtype='<f4', count=len(vif) // 4)
+        before = fields[layout.position_fields].astype(np.float64)
+        boxes = [(f'{layout.header_path}/bounding_box_min', f'{layout.header_path}/bounding_box_max', slice(None))]
+        for group in sorted({int(layout.record_draw_groups[r]) for r in records}):
+            path = f'{layout.draw_groups_path}/{group}'
+            boxes.append((f'{path}/bounding_box_min', f'{path}/bounding_box_max', layout.record_draw_groups == group))
+        return moved_bounding_boxes(read_data, before, records, position, boxes)
+
+    def record_normal_values(self, read_data, mesh: int, records: List[int], normal: List[float]) -> Dict[str, Any]:
+        stored = [struct.pack('<b', max(-127, min(127, round(c * 127)))) for c in normal]
+        patches = []
+        for r in records:
+            offsets = self._offsets(read_data, r)['normal']
+            if offsets is not None and None not in offsets:
+                patches += [BytesAt(o, stored[c]) for c, o in enumerate(offsets)]
+        return {self._layout(read_data).vif_path: patches} if patches else {}
+
+    def mesh_vertex_part(self, read_data, index: int) -> Optional[str]:
+        return None
+
+    def mesh_polygon_part(self, read_data, index: int) -> Optional[str]:
+        return None
+
+    def _draw_group(self, layout: _Nfs6Ps2MeshLayout, record: int) -> int:
+        return layout.mesh.vertex_groups[record]
+
+    def mesh_vertex_label(self, read_data, index: int) -> str:
+        layout = self._layout(read_data)
+        records = sorted(layout.records(index))
+        groups = sorted({self._draw_group(layout, r) for r in records})
+        label = f'Vertex {records[0]} of draw group{"s" if len(groups) > 1 else ""} {", ".join(map(str, groups))}'
+        return label + (f', {len(records)} records' if len(records) > 1 else '')
+
+    def mesh_polygon_label(self, read_data, index: int) -> str:
+        layout = self._layout(read_data)
+        _, triangle, _, records = layout.polygons[index]
+        return f'Triangle {triangle} of draw group {self._draw_group(layout, records[0])}'
+
+    def mesh_polygon_uvs(self, read_data, index: int) -> Optional[List[Optional[Dict[str, Any]]]]:
+        layout = self._layout(read_data)
+        _, _, _, records = layout.polygons[index]
+        vif = self._vif(read_data, layout)
+        uvs = []
+        for r in records:
+            offset, order = self._offsets(read_data, r)['uv']
+            if offset is None:
+                uvs.append(None)
+                continue
+            a, b = struct.unpack_from('<2f', vif, offset)
+            u, v = (a, b) if order == 'uv' else (b, a)
+            uvs.append(
+                {
+                    'bytes_path': layout.vif_path,
+                    'offset': offset,
+                    'order': order,
+                    'u': u,
+                    'v': v,
+                    'shared': layout.record_users[0][r] > 1,
+                }
+            )
+        return uvs
+
+    def mesh_polygon_properties(self, read_data, index: int) -> Optional[Dict[str, Any]]:
+        layout = self._layout(read_data)
+        group = self._draw_group(layout, layout.polygons[index][3][0])
+        draw_group = layout.mesh.draw_groups[group]
+        return {
+            'draw_group': group,
+            'texture_id': draw_group['texture_id'],
+            'vu_flags': draw_group['vu_flags'],
+            'material_hash': draw_group['material_hash'],
+        }
+
+
+class Nfs6Ps2Mesh(Nfs6Ps2MeshSpatialEditable, ChunkBlock):
     block_description = 'Mesh: header, textures, draw groups and VIF data'
+    serializer = 'Nfs6Ps2MeshSerializer'
 
     CHUNK_ID = 0x80034002
+
+    def peek_label(self, ctx):
+        # the name of the header (`Nfs6Ps2MeshHeader`, aligned to 16 bytes: after 8 bytes, the id and the version)
+        return peek_sub_chunk_text(ctx, [0x00034003], 16, 24, alignment=0x10)
 
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field(
@@ -200,8 +382,13 @@ class Nfs6Ps2Mesh(ChunkBlock):
 
 class Nfs6Ps2SolidPack(ChunkBlock):
     block_description = 'Mesh pack (Black Box "solid list"): a header and meshes, found by their mesh id'
+    serializer = 'Nfs6Ps2SolidPackSerializer'
 
     CHUNK_ID = 0x80034000
+
+    def peek_label(self, ctx):
+        # the file of the header's path: "eLabInGame"
+        return file_label(peek_sub_chunk_text(ctx, [0x00034001]))
 
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field([Nfs6Ps2SolidPackHeader(), Nfs6Ps2Mesh()], 'Header and meshes')
@@ -522,3 +709,72 @@ class Nfs6Ps2CollisionVolumes(ChunkBlock):
             ],
             'For each polyhedron: the polyhedron, its vertices, edges, faces and Voronoi planes',
         )
+
+
+class Nfs6Ps2PositionMarker(DeclarativeCompoundBlock):
+    block_description = 'A named position on a car model (ePositionMarker, 32 bytes, used in place)'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        list_node = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {
+                'description': 'Written by the game: next and previous of the markers list (0x330d70, '
+                'LoaderPositionMarkers SLUS_203.62 0x1a7e90); 11 and 11 in every file'
+            },
+        )
+        name_hash = (
+            IntegerBlock(length=4),
+            {
+                'description': 'What the marker is, a name hash (`bin_hash` of the name where it is known: '
+                '"HEADLIGHT_LEFT", "BRAKELIGHT_LEFT", "EXHAUST", "ENGINE"...). CarRenderInfo::CreateCarLightFlares '
+                '0x120360 makes a light flare of the markers 0xacec665c / 0x4ae7f96f (left / right headlight), '
+                '0x7efcf06f / 0x5f09c5e2 / 0x34970013 (left / right / centre brake light), 0xbea9aee6 / 0x944e5339 '
+                '(left / right reverse light), 0x1e4150b4 / 0xe662c161 / 0xb4348dba (red / blue / white siren '
+                'light), "HEADLIGHT_LEFT" / "HEADLIGHT_RIGHT" (the headlights flashing with the siren)'
+            },
+        )
+        owner_hash = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Name hash of the model ("911TURBO"): the car finds its markers by it '
+                '(eFindPositionMarker 0x1a7f78)'
+            },
+        )
+        position = (
+            Point3D(child=DecimalBlock(length=4)),
+            {
+                'description': 'Position in the axes of the meshes (X forward, Y left, Z up). A light flare is drawn '
+                'at it minus the translation of the body mesh "<model>_A" (the last row of its header transform, '
+                "CarRenderInfo +0x30, 0x11e860): MCLAREN's is (0.151, -0.003, -0.488), the others' nearly 0"
+            },
+        )
+        kind = (
+            IntegerBlock(length=1),
+            {
+                'description': 'The flare type of a light marker (0 headlight, 1 brake light, 2 reverse light, 4..6 '
+                'siren red, blue, white), 0 for the other markers. Not read by CreateCarLightFlares (it goes by the '
+                'name hash)'
+            },
+        )
+        direction = (
+            IntegerBlock(length=1),
+            {
+                'description': 'The direction the light shines to, index into the table 0x2e01f8: 0 forward (+X), '
+                '1 backward, 2 left (+Y), 3 right, 4 forward, 5 left. The flare is the brightest seen from there '
+                '(eRenderLightFlare 0x1164f0)'
+            },
+        )
+        unused = (IntegerBlock(length=2), {'description': '0 in every file'})
+
+
+class Nfs6Ps2PositionMarkers(ChunkBlock):
+    block_description = (
+        'Position markers of a car model, the first chunk of its GEOMETRY (LoaderPositionMarkers SLUS_203.62 '
+        '0x1a7e90): the lights (the flares, CarRenderInfo::CreateCarLightFlares 0x120360), the exhausts, the engine...'
+    )
+
+    CHUNK_ID = 0x00034013
+    ALIGNMENT = 0x10
+
+    class Fields(ChunkBlock.Fields):
+        markers = (records_to_chunk_end(Nfs6Ps2PositionMarker(), 32), {'description': 'Markers'})

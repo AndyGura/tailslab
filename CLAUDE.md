@@ -26,21 +26,22 @@ It's a "3-in-1" project — a single Python format definition simultaneously pro
 ## Game and format notes (skills)
 
 What a game's files are, what the game does with them (with executable addresses), what the export writes, which file
-names / mesh names / JSON keys nfs-web reads (keep those stable) and which GUI component edits them is in one skill per
-game or area. Load the skill before changing the blocks, serializers or GUI components of its area, and put new notes
-of that kind into it, not into this file.
+names / mesh names / JSON keys nfs-web reads and which GUI component edits them is in one skill per game or area. Load
+the skill before changing the blocks, serializers or GUI components of its area, and put new notes of that kind into
+it, not into this file. nfs-web runs only TNFS live: keep the TNFS names stable; the other games' change as the work
+needs (never leave a feature undone to keep them), the skill noting the new ones.
 
 | Area | Skill |
 |---|---|
 | TNFS PC / 3DO: `*.TRI` track export, FAM horizon, CFM car models (ORIP, `car_colors.json`, OBJ import), PBS / PDN car specs, `SOUNDBNK/*.BNK` | `tnfs-pc-formats` |
 | TNFS PlayStation (PSH, ORIX, VSM / WSM, VH / VB), Over Drivin' Skyline Memorial (C0FB, GRO), Over Drivin' GT-R (Sega Saturn) | `tnfs-console-formats` |
-| NFS2 / NFS2 SE: sky, GEO car models, car physics and AI data, `.DES`, `replay.rpy`, TRK `collision.json` | `nfs2-formats` |
+| NFS2 / NFS2 SE: sky, track editor (TRK / COL edits, sound sources, AI files), GEO car models, car physics and AI data, `.DES`, `replay.rpy`, TRK `collision.json` | `nfs2-formats` |
 | NFS3 / NFS4: skies, FCE car models, `carp.txt`, `fedata`, FRD tracks and their data files | `nfs3-nfs4-formats` |
-| NFS5: sky, car data files (`.sim`, `.ais`, `nfs5.car`...), CRP cars and tracks | `nfs5-formats` |
-| NFS Hot Pursuit 2 PC: sky, EAGL cars and their shaders, car INI files | `nfs6-pc-formats` |
-| Black Box: NFSU / NFSU2 / NFSMW race paths and roads, NFS Hot Pursuit 2 PlayStation 2 (everything) | `blackbox-formats` |
+| NFS5: sky, car data files (`.sim`, `.ais`, `nfs5.car`...), CRP cars (their import from the export folder, `.tpg`, `packages.ini`) and tracks (the track editor, its lights, sound sources and racing lines) | `nfs5-formats` |
+| NFS Hot Pursuit 2 PC: sky, tracks and their editor (`levelNN`: `aipaths.dat`, `level.dat`, `drvpath.ini`), EAGL cars and their shaders, actors, the editing of EAGL models, car INI files | `nfs6-pc-formats` |
+| Black Box: NFSU, NFSU2 and NFSMW cars (parts by slot, shared parts and rims, NFSMW's wheels of `attributes.bin`, nitrous and damage effects, the car skin with paints and vinyls, `GLOBALB` part database and light materials, lights and flares), NFSU, NFSU2 and NFSMW props and scenery objects (geometry, texture packs, effects, streaming), NFSU / NFSU2 / NFSMW race paths and roads, the NFSU, NFSU2 and NFSMW worlds (`TRACKS/TRACKBnnnn.lzc`, `TRACKS/L4R*.BUN`, `TRACKS/L2RA.BUN` and their stream files: the world editor, its streamed export), NFS Hot Pursuit 2 PlayStation 2 (everything) | `blackbox-formats` |
 | SHPI / FSH images (export, import, palettes), `BNKl` sound banks, music streams and maps | `eac-images-and-audio` |
-| The GUI's track viewer (editing, camera, minimap), `nfs-three-lib`, levels of detail, vertex colours, track texture names | `track-viewer-and-3d-export` |
+| The GUI's 3D editors: model editor (layout, outliner, vertex / polygon editing) and track viewer (editing, camera, minimap), `nfs-three-lib`, levels of detail, vertex colours, track texture names | `track-viewer-and-3d-export` |
 
 ## The core idea
 
@@ -63,25 +64,27 @@ docs and a working GUI editor for free.
 |---|---|
 | `library/read_blocks/` | Generic, reusable binary-parsing primitives — the framework. `archives.py`: `ArchiveBlock`, the read / write / size template of offset-table archives (WWWW, BIGF, SHPI, the NFS HP2 PS2 jukebox), skill `nfs-resource-formats`. `text.py`: `TextFileBlock` (a text file parsed and rendered whole, `source_text_field`) and `ParsedByParent` (its value blocks, typing fields for the GUI and docs only). |
 | `library/context.py` | `ReadContext`/`WriteContext`/`DocumentationContext` passed through the block tree while reading/writing/documenting. |
-| `library/lazy.py` | Lazy parts: `LazyDict` archive entries / bundle chunks parsed on first access, untouched ones written back as original bytes; file and memory sources. `require_file` is lazy by default (`lazy_loading` setting). The GUI receives unloaded parts as `__lazy__` markers and fetches them with `load_lazy_part` when shown. |
-| `library/loader.py` | File-type auto-detection (`probe_block_class`) by extension/magic bytes; top-level `require_file`/`require_resource` with an in-process file cache bounded by the `file_cache_size` setting (least recently required files dropped, `pin_file` keeps the GUI's open file). |
-| `library/changes_service.py` | Tracks unsaved GUI edits against the loaded data tree. |
-| `library/spatial_edit.py` | Spatial edits: blocks declaring `spatial_edit` kinds in their schema (`SpatialEditable`) take "moved handle X to position / rotation" events from a 3D viewer, return the native values to change, and the handle is read back as stored (one undoable change). Skill `read-block-framework`. |
+| `library/lazy.py` | Lazy parts: `LazyDict` archive entries / bundle chunks parsed on first access, untouched ones written back as original bytes, a part parsed to be read unloaded again only while no edit was made (`tree_edit`, `unload_unedited`); file and memory sources. `require_file` is lazy by default (`lazy_loading` setting). The GUI receives unloaded parts as `__lazy__` markers and fetches them with `load_lazy_part` when shown. |
+| `library/loader.py` | File-type auto-detection (`probe_block_class`) by extension/magic bytes; top-level `require_file`/`require_resource` with an in-process file cache bounded by the `file_cache_size` setting (least recently required files dropped, `pin_file` keeps the files open in the GUI's tabs); `write_game_file` / `copy_game_file`: the files "Save as race / track" writes, never one open in a tab. |
+| `library/changes_service.py` | The GUI's one history of edits, of every file open in a tab (`FileAPI.open_files`; an edit may change several files: a world's section and its stream file), applied to the files' trees in the file cache; a saved point per file (`saved_revisions`, `unsaved_files`); a closed tab's or reloaded file's changes dropped (`forget_file`). Saving writes the file of one tab only (`FileAPI.save_file`): an edit of another file (a track editor's linked files) opens it in a tab of its own, saved from there. The GUI side: `OpenFilesService` (the tabs), `MainService` (open, save, close, `revealResource`), `ChangesService` (frontend `services/`); a GUI launch with a file while TailsLab runs hands it to the running window (`actions/single_instance.py`). |
+| `library/linked_files.py` | Linked files: the files besides its own one a resource's export (serializer `linked_files`) or GUI editor (block `linked_files`) reads, each a `LinkedFile` (found by the game's names, `path(id)`; `optional`: read only when picked); the GUI's linked files panel (`common/linked-files/`, endpoints `linked_files` / `pick_linked_file`) shows them and picks another file for every resource of the same file, which preview and GUI export then read (a file open in a tab as it is there, with its unsaved changes; the panel marks it and opens it in a tab); `linked_texture_pack_applies`: texture packs listed while they hold textures the resource's own bundle lacks. Skill `nfs-resource-formats`. |
+| `library/spatial_edit.py` | Spatial edits: blocks declaring `spatial_edit` kinds in their schema (`SpatialEditable`) take "moved handle X to position / rotation" events from a 3D viewer, return the native values to change, and the handle is read back as stored (one undoable change); `MeshSpatialEditable` gives a model the kinds `vertex` / `polygon` from three methods describing its mesh (and the editing of its vertex normals, `mesh_has_normals`); a model keeping its vertices in raw bytes returns `BytesAt` values ('binary_delta' changes); a model of vertex records (EAGL, NFS HP2 PS2 meshes, NFSU mesh descriptors) is a `VertexRecordSpatialEditable` (`VertexRecordLayout`: a vertex is a place of a mesh, split normals by the records' normals; `moved_bounding_boxes` keeps stored boxes in step); `DummySpatialEditable` gives a model the kind `dummy` (the points a car's lights are drawn at; a dummy with a `part` shows with the meshes of its part); a kind may be another resource's of the same file (`spatial_edit_resource`: an NFS6 car's dummies are its skeleton.o's bones), a move may change another resource too (`ResourcePath`: an NFSU2 / NFSMW world's section, its location bundle and stream file); edits other than moves are `spatial_action`s (a `route` kind's points added or deleted, `RouteSpatialEditable`: an NFSU race's route, an NFS HP2 PS2 track's); the textures handles draw are `spatial_textures` (`library/texture_refs.py`: `TextureRef`s, a texture in an archive's export found by its path, `ResourceSerializer.exported_resource`; Black Box textures by name hash, `serializers/blackbox_textures.py`), the models a track's props draw `spatial_models` (`ModelRef`s: a TNFS FAM's ORIP, a Black Box stream file's mesh), the GUI's "Edit texture" / "Edit model" (`common/asset-links/`) opening them in their file's tab. Skill `read-block-framework`. |
 | `library/utils/asm_runner.py` | 32-bit x86 snippet interpreter (IDA syntax) used to execute and progressively port disassembled game routines; production code never uses it, the ASM-driven decompressor twins in `test/resources/eac/archives/test_compressed_block.py` do. |
 | `resources/eac/` | EA Canada format definitions built from `read_blocks` primitives (bitmaps, archives, fonts, audio, geometries, maps, car specs, TNFS and NFS2 SE replays). Shared across many NFS titles. `compressions/` holds the pure-Python decompressors and compressors (RefPack, QFS2, QFS3, NFSU's JDLZ, NFSU2's HUFF = QFS3 behind a 16-byte header, NFS HP2 PS2's COMP) behind `EacCompressedBlock`, which writes a resource back with the algorithm it was read with (`compression_flags` in its data, new data gets RefPack); a format of one algorithm passes it as `compression` with its own `possible_blocks` (`NfsuJdlzCompressedBlock`, `Nfs6Ps2CompressedBlock`). Formats, game addresses and compressor notes: `resources/eac_compressions.md`. Compressor output is checked with the games' ASM decoders in `test_compressed_block.py`. |
 | `resources/eac/maps/`, `resources/eac/geometries/` | Per-game specializations (`tnfs.py`, `nfs2.py`, `nfs3.py`, `nfs5.py`, ...). |
 | `resources/common/` | Vendor-neutral formats: Targa image (also a fallback), PCX image, Sega Saturn sound driver tone banks. |
-| `resources/blackbox/` | Blackbox-studio (later NFS titles) formats, NFS Underground 1, 2 and Most Wanted, NFS Hot Pursuit 2 PS2 (`nfs6_ps2.py` modules, skill `blackbox-formats`): `chunks.py` (the chunk kit: `ChunkBlock`, chunk walks and peeks, dispatch by chunk id; skill `nfs-resource-formats`), `geometries/` (car and world geometry packs), `bitmaps/` (texture packs, TPK), `maps/` (chunk bundles, scenery, streaming sections; `NfsuTrackBundle` is a race's `TRACKBnnnn.lzc` or an NFSU2/NFSMW location bundle `LxRA.BUN`), `audios/` (NFS HP2 PS2 music `JUKEBOXM.JBC`), `archives.py` (JDLZ-compressed files). |
+| `resources/blackbox/` | Blackbox-studio (later NFS titles) formats, NFS Underground 1, 2 and Most Wanted, NFS Hot Pursuit 2 PS2 (`nfs6_ps2.py` modules, skill `blackbox-formats`): `chunks.py` (the chunk kit: `ChunkBlock`, chunk walks and peeks, dispatch by chunk id; skill `nfs-resource-formats`), `geometries/` (car and world geometry packs), `bitmaps/` (texture packs, TPK), `maps/` (chunk bundles, scenery, streaming sections; `NfsuTrackBundle` is a race's `TRACKBnnnn.lzc`, the NFSU2 / NFSMW location bundles `LxRA.BUN` its subclasses: the worlds), `nfsu_cars.py` (NFSU's, NFSU2's and NFSMW's car part databases, light materials, car types, slot groups of `GLOBALB`), `effects.py` (the particle emitter library of NFSU's and NFSU2's `GLOBALB`: the car effects), `audios/` (NFS HP2 PS2 music `JUKEBOXM.JBC`), `archives.py` (JDLZ-compressed files). |
 | `resources/eac/fields/` | Small reusable domain blocks: `Point2D`/`Point3D`/`RGBBlock`, angle/time fields. |
 | `resources/*.md` | **Auto-generated** per-game docs (`generate_resource_doc.py`). Never hand-edit — edit the block definitions/descriptions and regenerate. |
 | `serializers/` | Turn parsed block data into common output formats and back. One serializer class per resource kind, named by a block's `serializer` class attribute and exported by `serializers/__init__.py`. |
 | `api/` | Python↔JS bridge (pywebview/eel) exposing library + serializers to the GUI. |
-| `frontend/` | Angular GUI. `.../editor/library/*.block-ui` = generic components, one per `read_blocks` base class. `.../editor/eac/*` and `.../editor/common/*` = bespoke rich viewers (image, 3D geometry, map, audio, font, hex/targa, TNFS / NFS2 / NFS3 car specs) and widgets they share (`curve-editor` = editable SVG charts, `stat-tiles`). `common/obj-viewer/viewer-sky.ts` = the baked gg-web-engine procedural sky every 3D viewer uses as background and environment light (a track's own skybox sphere is drawn over it). `src/nfs-three-lib/` = three.js code shared with nfs-web, copied there as it is. |
+| `frontend/` | Angular GUI. `.../editor/library/*.block-ui` = generic components, one per `read_blocks` base class. `.../editor/eac/*` and `.../editor/common/*` = bespoke rich viewers (image, 3D geometry, map, audio, font, hex/targa, TNFS / NFS2 / NFS3 car specs) and widgets they share (`curve-editor` = editable SVG charts, `stat-tiles`, `entry-list` = the virtualized list of every container editor: archives, chunk bundles, texture packs, sound banks, record lists; `list-panel` + `detail-pane` = a container editor's two sides: the list, resizable and hidden with the lists outside it, and the selected entry's editor). `common/model-editor/` = the 3D model editor every model component uses (`ModelEditorComponent` in the Blender-like layout `Editor3dShellComponent`: header with "3D" / "Data" tabs, viewport, sidebar, status bar; the track viewer uses the same layout; `common/compact-fields/` = a block's fields as compact rows in their sidebars; skill `track-viewer-and-3d-export`) and `viewer-sky.ts`, the sky every 3D viewer uses as background and environment light: by day a baked gg-web-engine procedural sky, at night a car's a city panorama (CC0, `assets/editor/sky/`, made by `generate_viewer_night_sky.py`, projected onto a ground under the car), the props' and tracks' the procedural night sky; the toolbar toggles them, a track's own skybox sphere is drawn over them. `src/nfs-three-lib/` = three.js code shared with nfs-web, copied there as it is. |
 | `actions/` | OS-integration entry points (convert all, open in GUI editor, uncompress) wired to file-manager context menus / installers. |
 | `test/` | unittest suite mirroring `library/`/`resources/`. `test/golden_corpus/` + `test/test_gui_golden_corpus.sh` = manual smoke test that opens every sample file through `run.py`. |
 | `icons/` | App icon source (`tailslab.png`) and the per-platform icons made from it by `icons/generate_icons.py` (also writes the GUI's favicon and `assets/logo.png`). |
 | `QA/` | QA knowledge base for testing the GUI application: application/UI maps, test strategy/plan, regression procedure, known issues, environment setup (incl. how to get a browser-automatable instance of the desktop GUI), and test history. Start at `QA/CLAUDE_QA_INSTRUCTIONS.md`. |
 | `generate_resource_doc.py` | Regenerates `resources/*.md` from block schemas. |
+| `generate_viewer_night_sky.py` | Writes the car viewers' night sky (`frontend/src/assets/editor/sky/night_*.jpg`) from a CC0 city panorama it downloads; run by hand. |
 
 ## Dev environment
 
@@ -174,7 +177,9 @@ When you do:
   block's id field has an `Eq` / `Or` validator, the first block in order accepting the bytes is read (`fallback`: the
   index of an unknown-record block, else an unknown id raises). No hand-written choice function.
 - Serializers (`serializers/base.py`): the GUI convert panel entry is a class attribute `ui = UiSerialization(...)`
-  (`JSON_UI`, `REVERSIBLE_JSON_UI`, `PNG_UI`, `REVERSIBLE_PNG_UI`, `DIRECTORY_UI`; `ui_serialization()` sends it), a
+  (`JSON_UI`, `REVERSIBLE_JSON_UI`, `PNG_UI`, `REVERSIBLE_PNG_UI`, `DIRECTORY_UI`, `MODEL_UI` of every 3D model / track
+  serializer; `ui_serialization()` sends it; a GUI export takes the converter's selected preset with the entry's
+  `settings_patch` over it, `SerializationAPI.serialize_resource`: the serializers share their settings), a
   file output's path `self.output_path(path, id)`, the data an import replaces `current_resource(id, block)`. JSON:
   `JsonSerializer` (the fields the GUI shows), `ReversibleJsonSerializer` (imports back, `merge_json_values`; hooks
   `json_value` / `json_to_data`, `with_bin` also writes `<name>.bin`), `CompleteJsonSerializer` (every field). Shared
@@ -192,7 +197,9 @@ When you do:
   fixed order) are told apart by their positions (`_mesh_nodes`).
   Lookups: `require_resource_as(id, ShpiBlock)` (through compressed wrappers), `find_chunk(s)` (data of chunks by id,
   `resources/blackbox/chunks.py`), `find_file_case_insensitive` / `find_folder_case_insensitive`
-  (`library/utils/file_utils.py`). Colours: `library/utils/colors.py` (`decode_colors` / `encode_colors` of whole
+  (`library/utils/file_utils.py`); a file next to the resource the export reads is a `LinkedFile`
+  (`library/linked_files.py`), read with `LINKED.path(id)`, never looked up by hand: the GUI then shows it and can
+  pick another one. Colours: `library/utils/colors.py` (`decode_colors` / `encode_colors` of whole
   arrays: packed ARGB formats, BGR555, DOS 6-bit; `rgba_channels`, `rgba_floats`, `rgba_image`, `image_rgba`,
   `rgb_palette`), never per pixel.
 - Resource ids (`library/utils/id.py`, `frontend/src/app/utils/join-id.ts`, the same rules): a file's id is
@@ -202,10 +209,9 @@ When you do:
   with `split_id` / `is_file_id` / `id_to_path` / `split_last_id_part` / `parse_item_id` (archive id and index of
   an archive item), never by splitting `__` by hand.
 - `frontend/src/nfs-three-lib/` (README there) is copied into the nfs-web game as it is: its files import only each
-  other and `three`, `@gg-web-engine/core`, `rxjs`, nothing else of the frontend, and hold no specs. The car mesh
-  controllers (`*-car-mesh-controller.ts`) and track props controllers (`*track-props-controller.ts`) of
-  `frontend/.../editor/eac/` are copied there too: keep them free of GUI services. What it holds: skill
-  `track-viewer-and-3d-export`.
+  other, `@gg-web-engine/three` (preferred over `three` wherever the engine wraps the thing), `three` for what the
+  engine doesn't wrap, `@gg-web-engine/core` and `rxjs`, nothing else of the frontend, and hold no specs. What it
+  holds: skill `track-viewer-and-3d-export`.
 - Conversion settings presets (`config.py`): "No preset" is the `[Conversion]` section, a user-defined preset is a
   `[Conversion: <name>]` section with the conversion settings and input / output paths (everything but
   `selected_preset`, see `CONVERSION_NON_PRESET_KEYS`); a setting missing in a preset takes the built-in default.

@@ -21,7 +21,7 @@ new parsing primitives. Skim the cheat-sheet below before reaching for `read-blo
 | `resources/eac/` | EA Canada formats shared across many NFS titles: `bitmaps.py` (EacImage/EacPalette), `psx_bitmaps.py` (PSX TNFS PsxImage/PsxClut; PSX TNFS models are `OrixGeometry` in `geometries/tnfs.py`, the ORIP blocks with PSX polygons / materials, CLAUDE.md "TNFS PlayStation"), `psx.py` (PSX `CRCF` footer, TNFS PSX `.INF` horizon settings, the Japanese disc's car Gouraud colours `.GRO`), `psx_audios.py` (PSX TNFS sound banks `.VH` / `.VB` and "VAGp" samples, decoded with `decode_spu_sample` of `library/utils/audio_ps_adpcm_codec.py`; CLAUDE.md "TNFS PlayStation"), `horizons.py` (sky settings as text + a `parse` function to a NamedTuple, exported as JSON by `EacHorizonSettingsSerializer`: NFS2 / NFS2 SE / NFS3 `.HRZ`, NFS4 `Tr.ini`; their `spherical.png`: CLAUDE.md "NFS2 SE sky".."NFS4 sky"), `archives/` (SHPI/SHPP (PSX)/WWWW/BIGF/C0FB (compact BIGF, a `BigfBlock` subclass: its header sizes are `HEADER_FIELDS_LENGTH` / `DESCRIPTION_FIELDS_LENGTH`)/SoundBank (TNFS)/EaSoundBank (NFS2-NFS6 `BNKl`)/compressed), `fonts.py`, `audios.py`, `videos.py`, `geometries/`, `maps/`, `car_specs.py` (TNFS PC PBS/PDN, TNFS 3DO `.BigSpecsFam`, NFS2 SE `p<car>.DAT`, `simtune.dat`, car AI `<car>.dat`, AI `TRAFCFG.DAT` / `PRSONAL.DAT`, NFS5 `.sim` / `.ais` / `nfs5.prt` / `nfs5.car` (NFS5's career files `nfs5.fac` / `nfs5.trn` / `nfs5.per` in `nfs5_career.py`), NFS3 / NFS4 `carp.txt`: a text format whose top-level block reads / writes the text itself, its fields typed by text value blocks for the GUI and docs, CLAUDE.md "NFS3 car physics" / "NFS4 car physics"), `field_descriptions.py` (EA's developers' field descriptions `.DES`, `EaFieldDescriptions`: records nested by `Chain` groups, built per depth as `CompoundBlock` instances; fixed-size text fields with garbage after the zero as `DesTextBlock` + `DesTextRestBlock`; `block_layout` lists the leaves of any fixed-size block with their offsets), `fedata.py` (NFS3 / NFS4 `fedata.<lang>` car showroom data, `FeDataTextTable` for an offset table of null-terminated texts, CLAUDE.md "NFS3 / NFS4 car showroom data"), `ini.py` (typed INI text files), `nfs6_car_specs.py` (NFS HP2 PC car `.ini` files, `cartable.viv` CRDl tables), `configs.py`, `replays.py` (TNFS SE `.RPL` race replay, NFS2 SE `replay.rpy`: `Nfs2ReplayPlane` is a local `ArrayBlock` subclass reading / writing a packed record as its unpacked values), `misc.py`, `compressions/` (RefPack, QFS2, QFS3, JDLZ, HUFF, COMP decompressors and compressors; porting new ones from disassembly → skill `asm-runner-porting`). |
 | `resources/eac/maps/{tnfs,nfs2,nfs3,nfs4,nfs5,nfs5_sky,nfs6,nfs_common}.py`, `resources/eac/geometries/{tnfs,nfs2,nfs3,nfs4,nfs5,nfs6}.py` | Per-game specializations of a shared concept. |
 | `resources/common/bitmaps/targa_image.py`, `pcx_image.py`, `resources/common/audios/saturn_tone_bank.py` | Vendor-neutral formats: TGA (an `AutoDetectBlock` fallback), PCX (`PcxImage`, a `TargaImage` subclass: bytes decoded by Pillow), Sega Saturn sound driver tone banks (`SaturnToneBank`). |
-| `resources/blackbox/` | Blackbox-studio (NFS Underground) chunk bundles: every file is a tree of u32 id + u32 length chunks (bit 0x80000000 = container), payloads padded with 0x11 bytes to 16-byte (vertices, textures: 128-byte) absolute file offsets. `chunks.py` is the chunk kit (cheat-sheet below): `ChunkBlock`, `chunk_delegate`/`chunks_field` to dispatch chunks by id (unknown ids fall back to raw bytes; chunks are lazy parts seeded with their `chunk_id`/`header` id, so code picking chunks by id parses only the matches), chunk walks and peeks; its `walk_nfsu_chunk_ids` is what the loader uses to recognise a bundle. A car `GEOMETRY.BIN` (`NfsuBinGeometry`) is the geometry pack chunk (`chunks`, `data_length` = their size) and the chunks after it (`trailing_chunks`: padding, 0x80034020). Geometry packs (`geometries/nfsu.py`), texture packs (`bitmaps/nfsu.py`), scenery and streaming sections (`maps/nfsu.py`); NFSU race bundles also the track paths 0x80034147 (`NfsuTrackPath`, sub-chunks of NFS HP2 PS2's layout) and roads 0x34121 (`NfsuRoads`). NFSU2 reuses the chunk ids with other layouts: the geometry blocks branch on the mesh header version (0x13 NFSU, 0x16 NFSU2) and chunk lengths; when one id has two layouts (scenery 0x80034100, section table 0x34107), `chunk_delegate` asks each candidate block's `matches_chunk(ctx)` (peek helpers in `chunks.py`). NFSU2 section table is chunk 0x34110 of `TRACKS/LxRA.BUN`; NFSU2 roads 0x34121 (`maps/nfsu2.py` `Nfsu2Roads`, in `TRACKS/ROUTESLxRy/Routes*.bin`); NFSU2 and NFSMW car `TEXTURES.BIN` packs compress every texture separately (0x33310003 entries, JDLZ or HUFF, texture info + format in the last 156 bytes); NFSU keeps 20-byte texture data locations under that id (`NfsuTextureLocations`, told apart by `matches_chunk`). NFS Most Wanted (`Nfsmw*` blocks) keeps the ids again: mesh header with null-terminated name (also version 0x16, told from NFSU2 by its fixed 28-byte name at offset 164), 48-byte mesh info, 104-byte materials with an effect id, one vertex buffer chunk per run of materials with the same effect (`nfsmw_vertex_buffer_materials`; vertex size 36/44/60 by effect), material names (0x134C02), scenery with 24-byte-named definitions and 64-byte instances, 92-byte section table entries, the road network chunk 0x3b800 of `L2RA.BUN` (`maps/nfsmw.py` `NfsmwRoadNetwork`, a "CARP" pack; CLAUDE.md section). In geometry packs the vertex/faces/materials chunks match when the container's first chunk is an NFSMW mesh info. NFSMW car meshes reference run time texture slots (`HEADLIGHT_LEFT`, `WINDOW_LEFT_FRONT`, ...): `nfsmw_car_runtime_texture` in `serializers/geometries.py` maps them to the car's textures; the body paint `<CAR>_SKIN1` stays untextured. Texture and mesh ids are `bin_hash` of the name. NFS Hot Pursuit 2 PS2 (`Nfs6Ps2*` in the `nfs6_ps2.py` modules, own bundle classes; CLAUDE.md section) is the same chunk tree for the PS2: meshes are VIF packets for the VU1, textures GS-swizzled (`library/utils/ps2.py`); its music `SOUND/JUKEBOXM.JBC` is no chunk bundle (`audios/nfs6_ps2.py`, an `ArchiveBlock` of PS-ADPCM songs, `library/utils/audio_ps_adpcm_codec.py`). |
+| `resources/blackbox/` | Blackbox-studio (NFS Underground) chunk bundles: every file is a tree of u32 id + u32 length chunks (bit 0x80000000 = container), payloads padded with 0x11 bytes to 16-byte (vertices, textures: 128-byte) absolute file offsets. `chunks.py` is the chunk kit (cheat-sheet below): `ChunkBlock`, `chunk_delegate`/`chunks_field` to dispatch chunks by id (unknown ids fall back to raw bytes; chunks are lazy parts seeded with their `chunk_id`/`header` id and `chunk_length`, so code picking chunks by id parses only the matches), chunk walks and peeks; its `walk_nfsu_chunk_ids` is what the loader uses to recognise a bundle. GUI: a plain bundle (`NfsuChunkBundle`, `Nfs6Ps2ChunkBundle`; a track bundle shows it under its track viewer, the car bundles have a viewer of their own) opens as an archive of its chunks (`ChunkBundleBlockUiComponent`, `frontend/.../editor/blackbox/chunk-bundle.block-ui/`, a subclass of `ArchiveBlockUiComponent`; also the meshes of a pack in a bundle: an NFS HP2 PS2 mesh pack's `sub_chunks`, an NFSU geometry pack's `chunks`, `NfsuSolidPack`; a class name ending in "Bundle" is a bundle, else a pack): each chunk labelled by its name (`chunk_delegate` gives a chunk the `Slot.label` of its block's `peek_label(ctx)`, read from the header bytes without parsing: `peek_sub_chunk_bytes` / `peek_sub_chunk_text`, `file_label`; a bundle may rename them after reading, NFSU stream files by section, `label_stream_sections`; the GUI gets it as `__label__`, also for a loaded chunk, `lazyLabel`; else the `name` / `file_path` of a loaded header sub-chunk, a block named `...Header`) and the first phrase of its block's description (up to `: `, ` (`, `, `, `. `: write it as the chunk's name, "Mesh pack (...)", "Collision volumes: ..."), its size; `ZeroChunk`s not listed, `UnknownChunk`s ("Undecoded chunk", with the id) on demand ("Show n undecoded"); the selected chunk in its own editor, the first with a bespoke editor selected first; moved and removed, not renamed or added. A new chunk with a name in its header gets a `peek_label`. Texture packs (`NfsuTexturePack`, `Nfs6Ps2TexturePack`) open as image archives (`TexturePackBlockUiComponent`: the textures listed by `texture_pack_textures`, the selected one in the image viewer as a resource of its own). A texture's resource is its record (`NfsuTextureInfo`, `NfsuCompressedTexture`, `Nfs6Ps2TextureInfo`; `serializers/misc/pack_textures.py`, `PackTextureSerializer`): exported as an `EacImage` (PNG, indexed for a palette, mipmaps `_mm_<n>.png`), imported from an image of its size into its stored format (DXT1/3/5 `encode_dxt`, A8R8G8B8, P8 (the stored palette kept when it holds the image's colours) / PS2 4 and 8-bit palettes `quantize_images_to_8bit`, PS2 32-bit, swizzled `swizzle` in `library/utils/ps2.py`, alpha halved on the PS2), the mipmaps made again from it (box filter), the pack's data changed with it (`deserialize_related`); an import of the image the texture shows changes nothing. Level layouts: NFSU keeps `num_mipmap_levels` levels (the full-size one counted) back to back; the PS2 `num_mipmaps` + 1, level n > 0 at `levels[n - 1].next_level_offset` 256-byte blocks, swizzled by `levels[n].swizzled` (six level records: a seventh level is unswizzled). A compressed texture's new data takes the old one's place, the textures after it moved by a multiple of 0x80 when it does not fit. A car `GEOMETRY.BIN` (`NfsuBinGeometry`) is the geometry pack chunk (`chunks`, `data_length` = their size) and the chunks after it (`trailing_chunks`: padding, 0x80034020). Geometry packs (`geometries/nfsu.py`), texture packs (`bitmaps/nfsu.py`), scenery and streaming sections (`maps/nfsu.py`); blocks of the same layout in NFSU and NFS HP2 PS2 live in shared modules under the game's own class names: the animated textures `TextureAnimPack` (`bitmaps/texture_anims.py`), the scenery cull tree `SceneryTreeNodes` (`maps/scenery.py`); NFSU race bundles also the track paths 0x80034147 (`NfsuTrackPath`, sub-chunks of NFS HP2 PS2's layout) and roads 0x34121 (`NfsuRoads`). NFSU2 reuses the chunk ids with other layouts: the geometry blocks branch on the mesh header version (0x13 NFSU, 0x16 NFSU2) and chunk lengths; when one id has two layouts (scenery 0x80034100, section table 0x34107), `chunk_delegate` asks each candidate block's `matches_chunk(ctx)` (peek helpers in `chunks.py`). NFSU2 section table is chunk 0x34110 of `TRACKS/LxRA.BUN`; NFSU2 roads 0x34121 (`maps/nfsu2.py` `Nfsu2Roads`, in `TRACKS/ROUTESLxRy/Routes*.bin`); NFSU2 and NFSMW car `TEXTURES.BIN` packs compress every texture separately (0x33310003 entries, JDLZ or HUFF, texture info + format in the last 156 bytes, 0x40-aligned); NFSU car packs keep 20-byte locations under that id (`NfsuTextureLocations`, told apart by `matches_chunk`, in the order of the infos) of every texture JDLZ-compressed apart, back to back, the infos' placements counting in the textures uncompressed (`nfsu_texture_pack_textures`: each texture's own uncompressed bytes); the other NFSU packs keep plain data. NFS Most Wanted (`Nfsmw*` blocks) keeps the ids again: mesh header with null-terminated name (also version 0x16, told from NFSU2 by its fixed 28-byte name at offset 164), 48-byte mesh info, 104-byte materials with an effect id, one vertex buffer chunk per run of materials with the same effect (`nfsmw_vertex_buffer_materials`; vertex size 36/44/60 by effect), material names (0x134C02), scenery with 24-byte-named definitions and 64-byte instances, 92-byte section table entries, the road network chunk 0x3b800 of `L2RA.BUN` (`maps/nfsmw.py` `NfsmwRoadNetwork`, a "CARP" pack; CLAUDE.md section). In geometry packs the vertex/faces/materials chunks match when the container's first chunk is an NFSMW mesh info. NFSMW car meshes reference run time texture slots (`HEADLIGHT_LEFT`, `WINDOW_LEFT_FRONT`, ...): `nfsmw_car_runtime_texture` in `serializers/geometries.py` maps them to the car's textures; the body paint `<CAR>_SKIN1` stays untextured. Texture and mesh ids are `bin_hash` of the name. NFS Hot Pursuit 2 PS2 (`Nfs6Ps2*` in the `nfs6_ps2.py` modules, own bundle classes; CLAUDE.md section) is the same chunk tree for the PS2: meshes are VIF packets for the VU1, textures GS-swizzled (`library/utils/ps2.py`); its music `SOUND/JUKEBOXM.JBC` is no chunk bundle (`audios/nfs6_ps2.py`, an `ArchiveBlock` of PS-ADPCM songs, `library/utils/audio_ps_adpcm_codec.py`). |
 | `resources/eac/fields/misc.py`, `resources/eac/fields/numbers.py` | Small reusable domain blocks: `Point2D`/`Point3D`/`RGBBlock`, `Nfs1Angle8`/`Nfs1Angle14`, `Nfs1TimeField`. Check here before writing a new one. |
 
 ## Cheat-sheet: existing blocks (import from `library.read_blocks` unless noted)
@@ -95,7 +95,8 @@ new parsing primitives. Skim the cheat-sheet below before reaching for `read-blo
   several block types, storing `{'choice_index', 'data'}`. With `part_length(ctx)` (exact byte length
   known before parsing) `data` is a lazy part in lazy read context, seeded by `part_seed(ctx, block)`. `AutoDetectBlock(possible_blocks)` — auto-detect via
   `library.probe_block_class` (used e.g. inside `ShpiBlock` item slots).
-  `EnumLookupDelegateBlock(enum_field, blocks)` — picks by looking up a sibling enum field's value.
+  `EnumLookupDelegateBlock(enum_field, blocks)` — picks by looking up a sibling enum field's value (its schema's
+  `enum_field`: the GUI's compact fields show that enum read-only, a code changing it converts the data too).
   `MagicDispatchBlock(possible_blocks, field='identifier', fallback=None)` — picks by a magic id: the first block in
   order whose `field` (an `Eq` / `Or` validator on it, after fixed-size fields only) accepts the bytes at its offset;
   `fallback` = index of an unknown-record block (it needs no such field), else an unknown id raises. NFS5 CRP parts
@@ -152,7 +153,9 @@ container payload) or `peek_bytes`; a chunk of variable-size records filling its
 `count_records`), names are checked with `is_name_bytes`. A chunk parsed as a lazy part may read its siblings'
 values (`ctx.data('../0/data/faces_amount')`), never how many siblings were read before it: use its index
 (`int(ctx.name)`) for that. Serializers find chunk data in a parsed chunk list with `find_chunk(chunks, id)` /
-`find_chunks`.
+`find_chunks` (their places `find_chunk_index` / `find_chunk_indices`) and walk the chunk headers of raw bytes (a
+mapped stream file) with `iter_chunks`; a chunk its block did not take stays raw (`UnknownChunk`): readers take its
+fields with `get`.
 
 **PSX `CRCF` footer** (`resources/eac/psx.py`): a block of a file ending with one has `crc_footer =
 crc_footer_field()` as its last field and mixes in `PsxCrcFooterMixin` (written with the CRC of the bytes before it);
@@ -162,9 +165,12 @@ a block whose footer follows it only in a file of its own or a BIGF item, not in
 **Typed INI text files** (`resources/eac/ini.py`): `IniFile` + `ini_fields_class([...])` with `IniSection(section,
 fields)` / `IniSectionGroup(IniGroupSection(fields, ...), name_regex, new_name)` of `IniInt` / `IniFloat` /
 `IniString` / `IniArray(child, n, 'key_%d')` values (`default` = the game's value for a missing key); the file block
-reads / writes the text itself and keeps it byte-exact. Parsing rules are NFSHP2.exe's CINI parser (`parse_ini`): for
-another game's INI reader, check its rules first. Exported / imported as JSON by `IniFileSerializer`. Example:
-`resources/eac/nfs6_car_specs.py`.
+reads / writes the text itself and keeps it byte-exact. A group item is written under its `section` name, else
+`new_name(i)`; a name the group's regex does not take (an unnamed item of a group without `new_name`) is a
+`DataIntegrityException` on write, as it would not read back as the group's item. Parsing rules are NFSHP2.exe's CINI parser (`parse_ini`): for
+another game's INI reader, check its rules first (NFS5's: `parse_porsche_ini`). Exported / imported as JSON by
+`IniFileSerializer`. Code reading keys by name looks them up as the game does with `IniLookup(parse_...(raw))`
+(`ConfigParser`'s method names). Example: `resources/eac/nfs6_car_specs.py`.
 
 ## If no existing block fits: ask before adding a generic one
 
@@ -303,7 +309,10 @@ anyway and misaligns everything read after it. `EacImage.action_convert_to_8bit`
 share `_clear_8bit_palette_fields` for the latter.
 
 `resources.eac.utils.quantize_images_to_8bit`/`build_8bit_palette` quantize one or more RGBA
-`PIL.Image`s onto one shared palette (reserving a genuinely-transparent entry for alpha-0 pixels)
+`PIL.Image`s onto one shared palette (reserving a genuinely-transparent entry for alpha-0 pixels;
+with `keep_alpha`, for 32-bit palettes, the images' colours kept exactly when they fit, the first image's
+when the mipmaps after it blend them, a `palette_hint` kept in its order when it holds them, a transparent
+pixel mapped to the nearest transparent entry: an NFSU vinyl mask's grey levels are stored with alpha 0)
 and build the resulting `EacPalette` - reuse them for any new from-RGBA-to-8Bit action instead of
 re-deriving a quantizer; `ShpiBlock.action_convert_to_8bit` and `EacImage.action_convert_to_8bit`
 both do.
@@ -381,19 +390,30 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
    custom properties) become glTF node extras; `SubMesh.vertex_byte_attributes` (glTF name -> unsigned bytes per vertex) become application-specific unsigned byte normalized GLB attributes (`_PSX_GOURAUD`, the Japanese PSX cars' Gouraud colours; `add_glb_vertex_attributes`, matched by position and UV, a warning where that is ambiguous); `Scene.export_normals=False` writes the GLB without NORMAL / TANGENT
    (TNFS terrain, cars and props, drawn unlit by nfs-web). `ImageSerializer().to_image(data, block, id)` returns a
    PIL image of any `EacImage` (palette resolved from `id`), e.g. to compose texture atlases (see
-   `compose_texture_page` in `serializers/geometries.py` for NFS5 CRP texture pages). A texture
-   file that sits next to the model (track `.fsh`, car `.tpg`) is found with `find_file_case_insensitive` and loaded
-   with `require_resource_as(path_to_name(<path>), ShpiBlock)` (through an `EacCompressedBlock`). Textures exported on
-   first use: `TextureExporter(path, image_of, name_of)` (`.name(key)`, `.alpha_modes`); WAVs:
+   `compose_texture_page` in `serializers/geometries.py` for NFS5 CRP texture pages). A file the export reads besides
+   the resource's own one (track `.fsh`, car `.tpg`, the QFS of a GEO, a folder of TGAs) is a linked file
+   (`library/linked_files.py`): a module-level `LinkedFile(key, label, description, find, folder=, applies=, offer=,
+   optional=)` next to the serializer (`find(id)`: the path(s) the game's names give, with `find_file_case_insensitive`;
+   `applies(id)`: whether this resource reads it at all; `offer(id)`: more files the GUI offers, never read unless
+   picked; `optional`: a file read when one is picked, with no automatic choice, which the GUI does not count as
+   missing: the race location of the NFS HP2 PS2 props; texture packs listed only while they hold textures the
+   resource's own bundle lacks: `linked_texture_pack_applies`), listed in the serializer's `linked_files` (a block's `linked_files` for files its GUI editor reads, the
+   NFS5 `nfs5.car` / `nfs5.prt`), and read with `LINKED.path(id)` only, never looked up by hand: the GUI's linked
+   files panel then shows it and a file picked there is what the preview and the GUI export read. An item of the
+   resource's own archive (the SHPI after an ORIP in a CFM, `car.fce`'s TGAs in `car.viv`) is no linked file. An
+   SHPI is loaded with `require_resource_as(path_to_name(<path>), ShpiBlock)` (through an `EacCompressedBlock`). Textures exported on
+   first use: `TextureExporter(path, image_of, name_of)` (`.name(key)`, `.alpha_modes`); images of an FSH by alias:
+   `fsh_images_by_alias` + `fsh_image` (`export_fsh_textures`: into `textures/`); WAVs:
    `write_wav_with_meta` + `loop_meta` (`serializers/audios.py`); archive items: `export_child`, `write_skipped`,
    `unique_name` (`serializers/base.py`); track scenes: `track_map_scene`, `terrain_chunk_scene`, `road_path_curve`,
    `write_terrain_chunks_json`. NFS5 car atlases overlap alternative image variants (roof, decals, ...):
-   `crp_car_is_image_used` keeps those of the car's default `.tpg` `[styleN]`. CRP alpha is not
+   `nfs5_image_rule_passes` (of each image's `nfs5_image_rule`, R3DCar_IsImageUsed) keeps those of the car's default
+   `.tpg` `[styleN]`. CRP alpha is not
    transparency except for `CarWheel`/`CarWindow` materials, so other pages are written opaque
    (`page_<n>.png` vs `page_<n>_alpha.png`). Meshes without a texture still need a material
    (`untextured`), otherwise OBJ readers carry over the previous `usemtl`.
    NFS3 `car.fce` (`Fce3Geometry`) textures are the TGA siblings in the same BIGF archive (`car.viv`) or folder
-   (`_find_fce_siblings`), written opaque plus `<name>_paint_mask.png` (TGA alpha < 255 marks paintable pixels,
+   (`_find_fce_siblings`, the folder: linked file `FCE_TEXTURES_FOLDER`), written opaque plus `<name>_paint_mask.png` (TGA alpha < 255 marks paintable pixels,
    used by the GUI color pickers); part roles come from part index (`fce_part_lod_prefix`). NFS4 `car.fce`
    (`Fce4Geometry`, version `0x00101014`/`0x00101015` in the first 4 bytes, which is how the `.FCE` loader branch tells
    it from FCE3) goes through `Fce4GeometrySerializer`, a subclass that takes part roles from part names
@@ -406,15 +426,15 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
    NFS6 track geometry (`compNN.o`, `levelG.o`, `trackg.o`, `skyg.o`) is an EAGL MIPS ELF object (`EaglModel` in
    `resources/eac/geometries/nfs6.py`, detected by the `\x7fELF` magic): the block keeps the raw sections, and
    `read_eagl_meshes` walks `__RenderMethod` symbols and `.data` relocations to vertex/index buffers (format notes in
-   that file's header comment). Textures are FSH aliases looked up by `find_eagl_texture_archive` (same BIGF, sibling
-   file, then `persist.viv`); FSH images there are DXT1/DXT3/DXT5 (`library/utils/dxt.py`, which caches decoded
+   that file's header comment). Textures are FSH aliases looked up by `find_eagl_texture_archive` (same BIGF, else the
+   linked file `NFS6_MODEL_TEXTURES`: sibling file, then `persist.viv`); FSH images there are DXT1/DXT3/DXT5 (`library/utils/dxt.py`, which caches decoded
    pixels so unchanged images write back byte-exact). The model `__Model:::<name>` header points (+0xCC) to a command
    list `a000ffff, <render method + 0x30>` per render method: their draw order (`skyfs_0` first in `skyg.o`).
    Skies (`spherical.png` of NFS6 `persist.viv` `sky.fsh`, NFS5 `Track/Sky/<track>.fsh` + `.txt` + `.bin`
    `Nfs5SkyBin`): skills `nfs6-pc-formats` / `nfs5-formats`.
    NFS6 cars (`cars/<car>/car.viv`: `car.o`, `carRigid.o`, `carM.o`, `carRigidM.o`, `shadow.o`, `skeleton.o`,
    `car.fsh`; paint in `skin.viv` next to it: `skin00.fsh`.. with a "skin" image each, labels from `[skinNN]
-   color_id` of `vehicle.ini`) are the same EAGL objects, recognised by `EASVehicle*` shaders (`is_nfs6_car_model`):
+   color_id` of `vehicle.ini`) are the same EAGL objects, recognised by `EASVehicle*` shaders (`is_eagl_car_model`):
    `EaglModelSerializer._serialize_car` / `nfs6_car_scene` name meshes `<lod>_<index>_<geometry name>` (names from
    the model's geometry table, `nfs6_car_part_lod_prefix`), write car textures opaque (their alpha is a reflection
    mask), every skin to `textures/skins/` plus `skins.json`, skeleton bones as dummies, and give meshes with one
@@ -423,7 +443,7 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
    shows the "ND 4 SPD" license plate of the McLaren F1 sample mirrored. The GUI viewer is `eagl-model.block-ui`
    with `Nfs6CarMeshController` (skin switcher, wheels/brakes by name and position, light bones), active when the
    serializer returns `skins.json`.
-   Mesh names `<name>_ai<frame>` mark morph animation frames: the GUI `obj-viewer` collapses them
+   Mesh names `<name>_ai<frame>` mark morph animation frames: the GUI model editor collapses them
    into one list entry with a play button via `visibilityGroupFunction`/`animationFrameFunction`.
    Track props: with `maps__add_props_to_obj` a track serializer bakes props into the terrain meshes; without it
    (the GUI track viewer, and nfs-web, which loads the gg-web-engine export) every prop is a dummy of its terrain
@@ -543,7 +563,8 @@ showing the selected spline point's data. For another game's chunked track, add 
 
 Props are spawned by props controllers, which are copied into nfs-web as they are (like the car mesh controllers),
 so they depend only on three.js, gg-web-engine and rxjs (plus `setupNfs1Texture`): `TrackPropsController`
-(`track-props-controller.ts`; NFS2-NFS4 models from `props/<model>/`, keyframe animation) and
+(`track-props-controller.ts`; NFS2-NFS4 models from `props/<model>/`, keyframe animation as the games play it,
+`trackPropPose`, at the track's race time `TrackPropsAssets.animationTime`) and
 `TnfsTrackPropsController` (`tnfs-track-props-controller.ts`; FAM models and bitmaps with frame animation, mirrored
 tracks). They take dummies in gg-web-engine meta format (`GgDummy`) and a `TrackPropsAssets` (model by folder,
 texture, terrain material by texture name), which `TrackMapWorldEntity` implements with OBJ/MTL files and nfs-web
@@ -552,41 +573,42 @@ with its gg-web-engine loader; the viewer reads a chunk's dummies from its `_ext
 `chunkPositions` and the texture archive settings are optional. Without `chunkPositions` the
 component reads chunk pivots from the `terrain_chunks.json` the serializer writes next to the chunk
 OBJs; with `bundledTextures` the serializer writes the textures itself (`<chunks dir>/textures/`)
-and there is no texture picker. NFS6 uses both: a route is `levelNN/aipaths.dat`, its serializer
-(`Nfs6AiPathsSerializer`) exports the compartments listed in `drvpath.ini` with their textures, and
-`nfs6-route.ts` derives the spline as the longest chain of the AI path graph.
+and there is no texture archive. NFS6 uses both: a route is `levelNN/aipaths.dat`, its serializer's
+`serialize_chunks` (`Nfs6AiPathsSerializer`) exports every compartment of the location with their textures, and the
+route (`race_route.json`) is the road paths the game's race distances follow (skill `nfs6-pc-formats`).
 
 Chunks are loaded around the camera along a graph: by default a chain in chunk order (a road), up to
 `loadDepth` (40) hops. A city sets `chunkGraph: proximityChunkGraph` (k nearest chunks, clusters joined)
 and a small `loadDepth`. Without `splinePoints`/`chunkPositions` the spline is the chunk positions from
-`terrain_chunks.json`, drawn as dots on the minimap (as with `minimapPointsOnly` or a layout's `pointsOnly`). NFSU uses
-all of these: a race bundle `TRACKBnnnn.lzc` (NFSU2, NFSMW: location bundle `LxRA.BUN`) lists the streamed sections,
-and `NfsuTrackBundleSerializer` reads every section's scenery from the `STREAM*.BUN` next to it
-(`find_nfsu_stream_file`) and writes one chunk per scenery, in game coordinates (Z up), with its textures. Its
-`track_paths(data)` gives the race route and the other roads (`BlackBoxRoad`, a height None = from the world:
-`nfsu_ground_heights`), which `_serialize_route` writes to `track_route.json`; the Black Box adapters read it with
-`loadTrackRouteLayout` (no route: chunk centres as dots). A game keeping its paths elsewhere overrides `track_paths`
-(NFS HP2 PS2 does) or gets a branch of its own in it (NFSMW: `nfsmw_track_paths`, the road network, no route; NFSU2:
-`nfsu2_track_paths`, the roads of `ROUTES<bundle>/RoutesAll.bin` next to the bundle, found by `NfsuWorld.bundle_path`,
-no route).
+`terrain_chunks.json`, drawn as dots on the minimap (as with `minimapPointsOnly` or a layout's `pointsOnly`). NFS HP2
+PS2 uses all of these: `Nfs6Ps2TrackBundleSerializer` (a `BlackBoxTrackBundleSerializer`) writes one chunk per scenery
+of the track bundle, in game coordinates (Z up), with its textures; its `track_paths(data)` gives the race route and the
+other roads (`BlackBoxRoad`, a height None = from the world: `nfsu_ground_heights`), which `_serialize_route` writes to
+`track_route.json`, read by `loadTrackRouteLayout` (no route: chunk centres as dots). The Black Box open worlds (an NFSU
+race bundle `TRACKBnnnn.lzc`, NFSU2 / NFSMW location bundles `LxRA.BUN`: the streamed sections of the `STREAM*.BUN` next
+to them, linked file `NFSU_TRACK_STREAM`, `find_nfsu_stream_file`) have a world editor of their own (skill
+`blackbox-formats`: `BlackBoxWorldSerializer`, the world adapters of `blackbox-world.ts`).
 
 When the block data that reaches the GUI doesn't carry the layout (NFS5 `CrpGeometry` tracks: the
 mesh parts are `io,doc`-only), the adapter implements `loadLayout(serializedPaths)` instead: the
 serializer, called with `maps__save_as_chunked`, writes the chunks plus a `track_layout.json` (chunk
 positions, road headings, loop flag), and the viewer reads it after serializing. `CrpGeometry` is
 shared by cars and tracks, so `CrpGeometryBlockUiComponent` embeds `app-track-map-block-ui` for
-"karT" data instead of being re-registered. NFS5 chunking (`CrpGeometrySerializer._serialize_track_chunks`)
+"karT" data instead of being re-registered (with the schema without the model's `spatial_edit` kinds). NFS5 chunking (`CrpGeometrySerializer._serialize_track_chunks`)
 relies on article names `<RD|CNK|OBJ><road piece number><L|C|R> (<section> ...)`: one chunk per "RD"
 piece of the race route, in driving order; roads off the route and unnamed articles go to the nearest chunk, the
 instance bundle's template articles to `template_<tag>` scenes of their own (skill `nfs5-formats`);
 `terrain_chunk_<i>.articles.json` maps each chunk mesh name to its article (index and name).
 
-The texture picker lists every file matching the adapter's `textureArchivePatterns`, found by the
-backend's `find_files` endpoint (`find_files_case_insensitive` in `library/utils/file_utils.py`:
-wildcards in the file name only, letter case ignored, since game files ship as "tr0.qfs",
-"TRN0.qFS" etc.). The first match is loaded; "Browse..." opens a native file dialog for anything else.
+The texture archive is a linked file of the track serializer (`library/linked_files.py`), named by the adapter's
+`textureArchive` key: the viewer loads the file the backend reads (`linkedFiles`), the track's linked files panel
+(`LinkedFilesComponent`, over the viewport) shows it and the serializer's other linked files (COL, HRZ, ...) and picks
+others (the other QFS / FAM / FSH files of the folder are its `offer`, "Browse" any file). After a pick the viewer
+exports the track again (`onLinkedFilesChanged`): the serializer's texture names and the loaded textures come from
+the same archive. Files are looked up with `find_files_case_insensitive` (`library/utils/file_utils.py`: wildcards
+in the file name only, letter case ignored, since game files ship as "tr0.qfs", "TRN0.qFS" etc.).
 
-In `TrackMapBlockUiComponent.onTextureArchiveSelected`, the `serializeResource(path)` call is needed
+In `TrackMapBlockUiComponent.loadTextureArchive`, the `serializeResource(path)` call is needed
 even when the adapter has no skybox and nothing reads its return value. The call has a load-bearing
 **side effect**: it's what makes the backend actually write the archive's texture PNGs (and, for
 FAM, props) to disk (under `resources/<path>/`, which the dev-server proxy and production static
@@ -600,9 +622,9 @@ preview, not just the build/compile step.
 Don't assume the texture archive's path can always be derived purely from the track file's own
 name, either. NFS4 has a reverse-direction track ("Trn.FRD") that doesn't always ship its own
 archive; its polygons reference the forward track's ("Tr.FRD") "Tr0.QFS" instead (see
-`_require_nfs4_texture_archive` in `serializers/maps.py`, which the FRD serializer uses to resolve
-texture names, and the matching `NFS4_TRACK_ADAPTER.textureArchivePatterns`). Both try the derived
-path first and fall back to the forward track's archive; both look files up ignoring letter case.
+the linked file `NFS4_TRACK_TEXTURES` in `serializers/maps.py`, which the FRD serializer uses to resolve texture
+names and the viewer loads): it tries the derived path first and falls back to the forward track's archive, ignoring
+letter case.
 
 ### Overriding a few fields inside an existing bespoke viewer
 
@@ -642,9 +664,20 @@ a value.
 - `app-stat-tiles` (`stat-tiles/`): a row of key figures (`StatTile`: label, value, sub line, hint). A tile with
   `id` + `edit` shows an inline number input and emits `tileChange`; the host maps it onto fields (e.g. a peak
   torque that scales the torque table).
+- `app-entry-list` (`entry-list/`): the list of every container editor (archives and chunk bundles, texture packs,
+  sound banks, `app-record-list`). Its rows are `EntryListItem`s (label, detail, sub line, icon, badge, muted, group
+  headers, `EntryListAction` buttons disabled per row) the host makes once per change of its data, never per row in a
+  template; only the rows in view are in the page (CDK virtual scrolling, rows of a fixed `itemSize`); arrows, page
+  up / down, home and end move the selection; its width fits its names (the rows with the longest texts laid out out
+  of view). A new list of entries uses it.
+- `app-list-panel` (`list-panel/`) and `app-detail-pane` (`detail-pane/`): the two sides of a container editor
+  (archives and chunk bundles, texture packs, sound banks); the pane holds the selected entry's editor in a card and
+  gives the nesting depth. The list panel is as wide as its content, up to a third of the editor, or as dragged at its
+  edge (kept for the session per nesting depth; a double click fits it again). `app-list-hide-button`, in the list's
+  title row, hides the list and the lists outside it (`HiddenLists`: a stack of hides); a tab laid over the editor's
+  left edge takes back the last hide. A 3D editor's maximize button hides the lists around it the same way.
 - `app-record-list` (`record-list/`): a filterable, grouped list of a record file's records (cars, parts...) for
-  editors that show one record beside it (`RecordListItem`: index, label, sub line, tag, group); arrows move the
-  selection. The NFS5 database editors (`nfs5-cars.block-ui`, `nfs5-car-parts.block-ui`, `nfs5-career.block-ui`) use
+  editors that show one record beside it (`RecordListItem`: index, label, sub line, tag, group), in `app-entry-list`. The NFS5 database editors (`nfs5-cars.block-ui`, `nfs5-car-parts.block-ui`, `nfs5-career.block-ui`) use
   it, with the record's own tabs and an "All fields" `<app-compound-block-ui>` on the array's `child_schema`.
 - `app-slider-field` (`slider-field/`): a number with a slider over its usual range (`SliderSpec`: min, max, step,
   display `scale` and unit), for bounded factors and fractions; emits `valueChange` on release or a typed value.

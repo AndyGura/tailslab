@@ -1,23 +1,12 @@
-import {
-  AfterViewInit,
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
-import { GuiComponent } from '../../gui.component';
-import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { BufferAttribute, Mesh, MeshBasicMaterial, Object3D, Texture } from 'three';
 import {
-  ObjViewerControl,
-  ObjViewerCustomControl,
-  ObjViewerComponent,
-} from '../../common/obj-viewer/obj-viewer.component';
+  EditorControl,
+  EditorControlGroup,
+  ModelEditorComponent,
+} from '../../common/model-editor/model-editor.component';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
-import { steeringControl, wheelSpeedControl } from '../../common/obj-viewer/car-preview-controls';
+import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import {
   TnfsCarColors,
   TnfsCarMeshController,
@@ -27,8 +16,21 @@ import {
   createTnfsCarMeshController,
   PSX_GOURAUD_ATTRIBUTE,
 } from '../../../../../nfs-three-lib/tnfs-skyline-memorial-car-mesh-controller';
-import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { AsyncPipe } from '@angular/common';
+import { OripPolygonPropertiesComponent } from './orip-polygon-properties/orip-polygon-properties.component';
+import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
+
+// exported material names which are no FSH bitmap names (`orip_material_names` in serializers/geometries.py)
+const FLAT_MATERIAL_PREFIX = 'flat_';
+const COLOR_KEY_SUFFIXES = ['__cutout', '__opaque'];
+
+// The FSH bitmap names of an ORIP export: the MTL has a material for every bitmap
+function bitmapNames(materialNames: string[]): string[] {
+  return materialNames.filter(
+    name => !name.startsWith(FLAT_MATERIAL_PREFIX) && !COLOR_KEY_SUFFIXES.some(s => name.endsWith(s)),
+  );
+}
 
 // how the preview draws palette indices 250..253: as the game does on a car, on a cop (idle, in a chase), or as the PNGs
 const LIGHT_BAR_OPTIONS: Record<string, [TnfsLightBarMode, boolean]> = {
@@ -67,47 +69,59 @@ export async function addPsxGouraudColors(obj: Object3D, extraPath: string): Pro
   });
 }
 
+// TNFS models (ORIP: PC cars and props; ORIX: PSX, Skyline Memorial, Saturn) in the model editor: their vertices and
+// polygons are edited there, the polygons' properties in `OripPolygonPropertiesComponent` (ORIP and PSX ORIX; the
+// selected polygon of a Saturn model shows its fields)
 @Component({
   selector: 'app-orip-geometry-block-ui',
   templateUrl: './orip-geometry.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ObjViewerComponent, CompoundBlockUiComponent, AsyncPipe],
+  imports: [ModelEditorComponent, OripPolygonPropertiesComponent, AsyncPipe],
+  host: { class: 'full-screen-editor' },
 })
-export class OripGeometryBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
-  previewPaths$: BehaviorSubject<[string, string] | null> = new BehaviorSubject<[string, string] | null>(null);
+export class OripGeometryBlockUiComponent extends ModelBlockUiBase<TnfsCarMeshController> {
+  readonly preview = new ModelPreviewExport(
+    this.mainService,
+    this.changes,
+    () => this.resourceId,
+    () => {
+      this.textureNames = bitmapNames(this.preview.materialNames);
+      this.cdr.markForCheck();
+    },
+  );
 
-  customControls: ObjViewerCustomControl[] = [];
+  customControls: EditorControlGroup[] = [];
+  // the polygons selected in the editor, the FSH bitmap names of the export for their properties
+  textureNames: string[] = [];
 
-  readonly cdr = inject(ChangeDetectorRef);
-  private meshController: TnfsCarMeshController | null = null;
-  private tyresTimer: number | undefined = undefined;
-  destroyed$: Subject<void> = new Subject<void>();
-
-  ngAfterViewInit(): void {
-    this.changes.change$
-      .pipe(
-        takeUntil(this.destroyed$),
-        filter(x => !!(this.resourceId && x.startsWith(this.resourceId))),
-        debounceTime(150),
-      )
-      .subscribe(async () => {
-        await this.loadPreview();
-      });
+  // the polygons of an ORIP and of a PSX ORIX have the properties panel
+  // a PSX car model (ORIX of a VSM / WSM car archive): no palette, the game writes over CLUT entries
+  get isPsxCar(): boolean {
+    return !!this.resourceId && /\.(VSM|WSM)__/i.test(this.resourceId);
   }
 
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
-      this.loadPreview().then();
-    }
+  // a Saturn model (`MODELS/<car>/high.orix` / `low.orix`, every one a car's): no palette, the game writes over colour
+  // 0 of a texture
+  get isSaturnCar(): boolean {
+    return !!this.resourceSchema?.block_class_mro?.startsWith('TnfsSaturnOrixGeometry');
   }
 
-  ngOnDestroy(): void {
-    this.disposeMeshController();
-    this.destroyed$.next();
-    this.destroyed$.complete();
+  // a car (an ORIP of a CFM, a console car), else a prop (an ORIP of a FAM)
+  get isCar(): boolean {
+    return !!this.resourceId && (this.resourceId.includes('.CFM__') || this.isPsxCar || this.isSaturnCar);
+  }
+
+  get hasPolygonProperties(): boolean {
+    const mro = this.resourceSchema?.block_class_mro;
+    return !!mro && (mro.startsWith('OripGeometry') || mro.startsWith('OrixGeometry'));
+  }
+
+  protected override resourceChanged() {
+    this.textureNames = [];
   }
 
   async onObjectLoaded(obj: Object3D) {
+    const load = this.shown.start();
     // TNFS draws texels unfiltered (PC and PSX), and the car colors are replaced by exact texel color
     obj.traverse(o => {
       if (o instanceof Mesh) {
@@ -121,11 +135,10 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements AfterV
         }
       }
     });
-    // a PSX car model (ORIX of a VSM / WSM car archive): no palette, the game writes over CLUT entries
-    const isPsxCar = !!this.resourceId && /\.(VSM|WSM)__/i.test(this.resourceId);
-    if (this.resourceId && (this.resourceId.includes('.CFM__') || isPsxCar)) {
+    const isConsoleCar = this.isPsxCar || this.isSaturnCar;
+    if (this.isCar) {
       try {
-        const objPath = this.previewPaths$.value![0];
+        const objPath = this.preview.paths$.value![0];
         const assetsPath = objPath.substring(0, objPath.lastIndexOf('/')) + `/assets`;
         // written by the converter next to the textures, as nfs-web gets it
         let carColors: TnfsCarColors | null = null;
@@ -135,97 +148,55 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements AfterV
         } catch {
           carColors = null;
         }
-        if (isPsxCar) {
+        if (this.isPsxCar) {
           await addPsxGouraudColors(obj, objPath.substring(0, objPath.lastIndexOf('/')) + '/geometry_extra.json');
         }
-        this.disposeMeshController();
-        // the preview shows indices 250..253 black, as the game draws them on cars (PSX: as in the textures)
-        const meshController = createTnfsCarMeshController(obj, carColors, assetsPath, !isPsxCar);
-        this.meshController = meshController;
-        // the tyre textures animate as if the car drove along x at the wheel speed, as nfs-web's /car-tex-debug
-        let speed = 0;
-        let x = 0;
+        // the preview shows indices 250..253 black, as the game draws them on cars (PSX, Saturn: as in the textures)
+        const meshController = this.shown.make(load, () =>
+          createTnfsCarMeshController(obj, carColors, assetsPath, !isConsoleCar),
+        );
+        if (!meshController) {
+          return;
+        }
+        // the tyre textures and the siren by the controller's update (the tyres as if the car drove at the wheel speed)
         const dt = 1000 / 30;
-        this.tyresTimer = setInterval(() => {
-          x += (speed * 1.25 * dt) / 1000;
-          meshController.updateTyres(dt, speed, 0, 0, { x, y: 0, z: 0 });
-          meshController.updateLights(dt);
-        }, dt) as any as number;
+        this.shown.every(() => meshController.update(dt), dt);
+        // the light bar's modes are TNFS's own: not the shared siren switch
+        const lightBar: EditorControl[] = isConsoleCar
+          ? carColors?.light_bar
+            ? [
+                {
+                  label: 'Siren flashing (cop)',
+                  type: 'checkbox',
+                  value: false,
+                  change: (v: boolean) => {
+                    meshController.lightBar = v ? 'siren' : 'black';
+                    meshController.sirenActive = v;
+                  },
+                },
+              ]
+            : []
+          : [
+              {
+                label: 'Colors 250-253 (light bar)',
+                type: 'radio',
+                options: Object.keys(LIGHT_BAR_OPTIONS),
+                value: 'Black (car)',
+                change: (v: string) => {
+                  const [mode, sirenActive] = LIGHT_BAR_OPTIONS[v];
+                  meshController.lightBar = mode;
+                  meshController.sirenActive = sirenActive;
+                },
+              },
+            ];
         this.customControls = [
-          {
-            title: 'TNFS car features',
-            controls: [
-              // PSX: only the models with such CLUT entries have the lights
-              ...(!isPsxCar || carColors?.tail_lights
-                ? [
-                    {
-                      label: 'Brake lights on',
-                      type: 'checkbox',
-                      value: false,
-                      change: (v: boolean) => {
-                        meshController.tailLightsOn = v;
-                      },
-                    } as ObjViewerControl,
-                  ]
-                : []),
-              ...(isPsxCar
-                ? carColors?.light_bar
-                  ? [
-                      {
-                        label: 'Siren flashing (cop)',
-                        type: 'checkbox',
-                        value: false,
-                        change: (v: boolean) => {
-                          meshController.lightBar = v ? 'siren' : 'black';
-                          meshController.sirenActive = v;
-                        },
-                      } as ObjViewerControl,
-                    ]
-                  : []
-                : [
-                    {
-                      label: 'Colors 250-253 (light bar)',
-                      type: 'radio',
-                      options: Object.keys(LIGHT_BAR_OPTIONS),
-                      value: 'Black (car)',
-                      change: (v: string) => {
-                        const [mode, sirenActive] = LIGHT_BAR_OPTIONS[v];
-                        meshController.lightBar = mode;
-                        meshController.sirenActive = sirenActive;
-                      },
-                    } as ObjViewerControl,
-                  ]),
-              ...(meshController.hasWheels
-                ? [wheelSpeedControl(v => (speed = v)), steeringControl(v => (meshController.steeringAngle = v))]
-                : []),
-            ],
-          },
-        ];
+          { title: CAR_FEATURES_TITLE, controls: carFeatureControls(meshController, ['siren']) },
+          { title: 'TNFS light bar', controls: lightBar },
+        ].filter(group => group.controls.length > 0);
         this.cdr.markForCheck();
       } catch (err) {
         // pass
       }
-    }
-  }
-
-  private disposeMeshController() {
-    clearInterval(this.tyresTimer);
-    this.tyresTimer = undefined;
-    this.meshController?.dispose();
-    this.meshController = null;
-  }
-
-  private serializerSettings = {
-    geometry__save_obj: true,
-    geometry__save_blend: false,
-    geometry__export_to_gg_web_engine: false,
-  };
-
-  private async loadPreview() {
-    this.previewPaths$.next(null);
-    if (this.resourceId) {
-      const paths = await this.mainService.api.serializeResource(this.resourceId, null, this.serializerSettings);
-      this.previewPaths$.next([paths.find(x => x.endsWith('.obj'))!, paths.find(x => x.endsWith('.mtl'))!]);
     }
   }
 }

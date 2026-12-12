@@ -1,0 +1,145 @@
+@use '../model-editor/editor-3d';
+
+// colours by the background: inherit the text colour, translucent fields and borders
+:host {
+  display: block;
+  font-size: 13px;
+}
+
+:host(.panel) {
+  align-self: stretch;
+  margin-bottom: 8px;
+}
+
+// no linked files: no room taken, nor a gap of the editor's layout
+:host(.empty) {
+  display: none;
+}
+
+.box {
+  border: 1px solid rgba(127, 127, 127, 0.35);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  column-gap: 6px;
+  margin-bottom: 4px;
+
+  mat-icon {
+    font-size: 18px;
+    width: 18px;
+    height: 18px;
+    opacity: 0.7;
+  }
+
+  .title {
+    font-weight: 500;
+  }
+
+  .hint {
+    opacity: 0.6;
+    font-size: 12px;
+  }
+}
+
+.section {
+  @include editor-3d.section;
+}
+
+.missingCount {
+  margin-left: auto;
+  color: #e69500;
+  font-size: 12px;
+  font-weight: normal;
+  white-space: nowrap;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  row-gap: 6px;
+}
+
+:host(.panel) .rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  column-gap: 16px;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  row-gap: 2px;
+  min-width: 0;
+
+  &.missing .label {
+    color: #e69500;
+  }
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  column-gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.pickedMark {
+  font-size: 11px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background-color: rgba(74, 144, 226, 0.25);
+}
+
+// where the file's data comes from: the disk, a tab, a tab with unsaved changes
+.sourceMark {
+  font-size: 11px;
+  padding: 0 4px;
+  margin-left: 4px;
+  border-radius: 3px;
+  opacity: 0.7;
+  background-color: rgba(255, 255, 255, 0.1);
+
+  &.tab {
+    opacity: 1;
+    background-color: rgba(76, 175, 80, 0.3);
+  }
+
+  &.unsaved {
+    opacity: 1;
+    background-color: rgba(255, 171, 64, 0.35);
+  }
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  column-gap: 4px;
+
+  select {
+    flex: 1;
+    min-width: 0;
+    background-color: rgba(127, 127, 127, 0.12);
+    border: 1px solid rgba(127, 127, 127, 0.35);
+    border-radius: 3px;
+    color: inherit;
+    font: inherit;
+    padding: 2px 3px;
+  }
+}
+
+:host(.sidebar) .controls select option {
+  background-color: editor-3d.$field-background;
+}
+
+.iconButton {
+  @include editor-3d.button;
+  padding: 2px 4px;
+}

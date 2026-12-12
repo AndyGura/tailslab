@@ -13,6 +13,9 @@ export const splitId = (id: string): [string, string] => {
 // whether a resource id is the id of a file (the file's data), not of a resource in it
 export const isFileId = (id: string) => !id.includes(ID_SEPARATOR);
 
+// whether two resource ids are of the same file
+export const isSameFile = (a: string, b: string) => splitId(a)[0] === splitId(b)[0];
+
 // the path of the file holding a resource
 export const idToPath = (id: string) =>
   splitId(id)[0]
@@ -23,6 +26,11 @@ export const idToPath = (id: string) =>
 export const pathToId = (path: string) => path.replace(/\\/g, '/').replace(/:/g, '---DRIVE').replace(/__/g, '_%5F');
 
 export const joinId = (a: string, ...b: (string | number)[]) => a + (isFileId(a) ? ID_SEPARATOR : '/') + b.join('/');
+
+// whether resource id `id` is `baseId` or of a resource in it, matched on whole keys (`children/12` is not in
+// `children/1`)
+export const isIdWithin = (id: string, baseId: string) =>
+  id === baseId || id.startsWith(baseId + (isFileId(baseId) ? ID_SEPARATOR : '/'));
 
 export const idSuffix = (baseId: string, id: string) => {
   if (baseId === id) {

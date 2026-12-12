@@ -1,0 +1,38 @@
+@use '../../../common/model-editor/editor-3d';
+
+:host {
+  display: block;
+  font-size: 12px;
+}
+
+.section {
+  @include editor-3d.section;
+}
+
+.body {
+  @include editor-3d.properties;
+}
+
+.info {
+  color: editor-3d.$text-dim;
+}
+
+.field {
+  @include editor-3d.property-field;
+
+  input[type='color'] {
+    width: 36px;
+    height: 20px;
+    padding: 0;
+    flex: none;
+    cursor: pointer;
+  }
+
+  .swatch {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+    border-radius: 2px;
+    border: 1px solid editor-3d.$border;
+  }
+}

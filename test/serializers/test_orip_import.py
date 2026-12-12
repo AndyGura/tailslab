@@ -168,6 +168,18 @@ class TestOripImportRoundTrip(unittest.TestCase):
                 # the textures of the export are the ones of the SHPI: it stays as it is
                 self.assertNotIn('Textures', report)
 
+    def test_export_lists_every_file_it_writes(self):
+        file_id, _, _ = require_file('test/samples/TSUPRA.CFM')
+        orip_id = ORIP_ID.format(file_id, 0)
+        (_, block, data), _ = require_resource(orip_id)
+        serializer = OripGeometrySerializer()
+        serializer.patch_settings(serializer.ui_serialization()['reversible_settings_patch'])
+        with tempfile.TemporaryDirectory() as tmp:
+            files = serializer.serialize(data, tmp + '/', orip_id, block)
+            written = {os.path.join(d, f) for d, _, names in os.walk(tmp) for f in names}
+        # the textures of the SHPI and its car_colors.json in "assets/" too
+        self.assertEqual({os.path.normpath(x) for x in files}, {os.path.normpath(x) for x in written})
+
     def test_lookup_only_materials_are_kept(self):
         data, imported, _ = export_and_import('test/samples/TSUPRA.CFM', 0)
         names = {m['name'].rstrip(b'\0') for m in imported['materials']}

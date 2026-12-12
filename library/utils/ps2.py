@@ -10,7 +10,7 @@ like the GS does.
 """
 
 import struct
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 _BLOCK32 = [
     [0, 1, 4, 5, 16, 17, 20, 21],
@@ -370,23 +370,46 @@ def unswizzle(data: bytes, width: int, height: int, bits_per_pixel: int) -> byte
     PSMT8 / PSMT4"""
     import numpy as np
 
+    stored, pixels = _gs_pages(width, height, bits_per_pixel)
+    memory = np.zeros(int(stored.max()) + 1 if len(stored) else 4, dtype=np.uint8)
+    memory[stored] = np.frombuffer(data[: len(stored)].ljust(len(stored), b'\0'), dtype=np.uint8)
+    if bits_per_pixel == 8:
+        return memory[np.clip(pixels, 0, len(memory) - 1)].tobytes()
+    values = memory[np.clip(pixels >> 1, 0, len(memory) - 1)]
+    return ((values >> ((pixels & 1) * 4)) & 15).astype(np.uint8).tobytes()
+
+
+def _gs_pages(width: int, height: int, bits_per_pixel: int):
+    """GS memory addresses of a texture stored as PSMCT32 and read as PSMT8 / PSMT4 (`unswizzle`): of each stored byte
+    (4 per 32-bit pixel, row by row) and of each pixel (row by row; PSMT4: nibbles)"""
+    import numpy as np
+
     width32 = width // 2
     height32 = height // 2 if bits_per_pixel == 8 else height // 4
     buffer_width32 = max(1, (width32 + 63) // 64)
     ys, xs = np.mgrid[0:height32, 0:width32]
-    addresses = _word_address_32(xs, ys, buffer_width32).reshape(-1) * 4
-    memory = np.zeros(int(addresses.max()) + 4 if len(addresses) else 4, dtype=np.uint8)
-    words = np.frombuffer(data[: width32 * height32 * 4].ljust(width32 * height32 * 4, b'\0'), dtype=np.uint8)
-    for k in range(4):
-        memory[addresses + k] = words[k::4]
+    words = _word_address_32(xs, ys, buffer_width32).reshape(-1) * 4
+    stored = (words[:, None] + np.arange(4)).reshape(-1)
     buffer_width = max(2, (width + 63) // 64)
     ys, xs = np.mgrid[0:height, 0:width]
+    pixels = (_byte_address_8 if bits_per_pixel == 8 else _nibble_address_4)(xs, ys, buffer_width).reshape(-1)
+    return stored, pixels
+
+
+def swizzle(indexes: bytes, width: int, height: int, bits_per_pixel: int) -> bytes:
+    """The stored bytes of palette indexes (one byte per pixel, row by row) of a 8-bit or 4-bit texture: `unswizzle`
+    the other way round"""
+    import numpy as np
+
+    stored, pixels = _gs_pages(width, height, bits_per_pixel)
+    values = np.frombuffer(indexes, dtype=np.uint8)
     if bits_per_pixel == 8:
-        source = _byte_address_8(xs, ys, buffer_width).reshape(-1)
-        return memory[np.clip(source, 0, len(memory) - 1)].tobytes()
-    nibbles = _nibble_address_4(xs, ys, buffer_width).reshape(-1)
-    values = memory[np.clip(nibbles >> 1, 0, len(memory) - 1)]
-    return ((values >> ((nibbles & 1) * 4)) & 15).astype(np.uint8).tobytes()
+        memory = np.zeros(int(max(stored.max(), pixels.max())) + 1, dtype=np.uint8)
+        memory[pixels] = values
+    else:
+        memory = np.zeros(int(max(stored.max(), pixels.max() >> 1)) + 1, dtype=np.uint8)
+        np.bitwise_or.at(memory, pixels >> 1, ((values & 15) << ((pixels & 1) * 4)).astype(np.uint8))
+    return memory[stored].tobytes()
 
 
 def csm1_index(index: int) -> int:
@@ -420,13 +443,9 @@ _UNPACK_FORMATS = {
 _VIF_MSCAL = (0x14, 0x15, 0x17)
 
 
-def vif_packets(data: bytes) -> List[Dict[int, List[int]]]:
-    """VU memory (qword address -> 4 integer fields) written by the UNPACK commands of a VIF code stream, one dict per
-    microprogram call (MSCAL / MSCALF / MSCNT). 32-bit components are kept as raw 32-bit values, 16 and 8-bit ones
-    are sign or zero extended (the UNPACK's USN bit), V4-5 colours are expanded to 4 fields of 8 bits (alpha 0 or
-    0x80). Addresses ignore the FLG bit (double buffering), only UNPACK, NOP and MSCAL* commands are expected"""
-    packets = []
-    memory = {}
+def _vif_unpacks(data: bytes):
+    """The UNPACK commands of a VIF code stream: (VU address, element count, components, bits per component (5: a V4-5
+    colour), unsigned, offset of the elements in `data`) each, None for a microprogram call (MSCAL / MSCALF / MSCNT)"""
     i = 0
     while i + 4 <= len(data):
         (code,) = struct.unpack_from('<I', data, i)
@@ -438,31 +457,65 @@ def vif_packets(data: bytes) -> List[Dict[int, List[int]]]:
             components, bits = _UNPACK_FORMATS[cmd & 0x0F]
             # a V4-5 element is 16 bits: RGBA 5551
             element_bits = 16 if bits == 5 else bits * components
-            size = (element_bits * num + 31) // 32 * 4
-            raw = data[i : i + size]
-            i += size
-            address = imm & 0x3FF
-            unsigned = bool(imm & 0x4000)
-            for k in range(num):
-                field = memory.setdefault(address + k, [0, 0, 0, 0])
-                if bits == 32:
-                    values = struct.unpack_from(f'<{components}I', raw, k * 4 * components)
-                elif bits == 16:
-                    values = struct.unpack_from(f'<{components}{"H" if unsigned else "h"}', raw, k * 2 * components)
-                elif bits == 8:
-                    values = struct.unpack_from(f'<{components}{"B" if unsigned else "b"}', raw, k * components)
-                else:
-                    (color,) = struct.unpack_from('<H', raw, k * 2)
-                    values = (
-                        (color & 31) << 3,
-                        ((color >> 5) & 31) << 3,
-                        ((color >> 10) & 31) << 3,
-                        (color >> 15) << 7,
-                    )
-                field[: len(values)] = values
+            yield imm & 0x3FF, num, components, bits, bool(imm & 0x4000), i
+            i += (element_bits * num + 31) // 32 * 4
         elif cmd in _VIF_MSCAL:
+            yield None
+
+
+def vif_packets(data: bytes) -> List[Dict[int, List[int]]]:
+    """VU memory (qword address -> 4 integer fields) written by the UNPACK commands of a VIF code stream, one dict per
+    microprogram call (MSCAL / MSCALF / MSCNT). 32-bit components are kept as raw 32-bit values, 16 and 8-bit ones
+    are sign or zero extended (the UNPACK's USN bit), V4-5 colours are expanded to 4 fields of 8 bits (alpha 0 or
+    0x80). Addresses ignore the FLG bit (double buffering), only UNPACK, NOP and MSCAL* commands are expected"""
+    packets = []
+    memory = {}
+    for unpack in _vif_unpacks(data):
+        if unpack is None:
             packets.append(memory)
             memory = {}
+            continue
+        address, num, components, bits, unsigned, start = unpack
+        raw = data[start : start + ((16 if bits == 5 else bits * components) * num + 31) // 32 * 4]
+        for k in range(num):
+            field = memory.setdefault(address + k, [0, 0, 0, 0])
+            if bits == 32:
+                values = struct.unpack_from(f'<{components}I', raw, k * 4 * components)
+            elif bits == 16:
+                values = struct.unpack_from(f'<{components}{"H" if unsigned else "h"}', raw, k * 2 * components)
+            elif bits == 8:
+                values = struct.unpack_from(f'<{components}{"B" if unsigned else "b"}', raw, k * components)
+            else:
+                (color,) = struct.unpack_from('<H', raw, k * 2)
+                values = (
+                    (color & 31) << 3,
+                    ((color >> 5) & 31) << 3,
+                    ((color >> 10) & 31) << 3,
+                    (color >> 15) << 7,
+                )
+            field[: len(values)] = values
+    return packets
+
+
+def vif_field_offsets(data: bytes) -> List[Dict[int, List[Optional[int]]]]:
+    """Where the fields of `vif_packets` are in `data`, to write them back: per microprogram call, VU qword address ->
+    the byte offset of each of the 4 fields (None: written by no UNPACK) of its 32 / 16 / 8 bits; the 4 fields of a
+    V4-5 colour share the offset of its 16 bits"""
+    packets = []
+    memory = {}
+    for unpack in _vif_unpacks(data):
+        if unpack is None:
+            packets.append(memory)
+            memory = {}
+            continue
+        address, num, components, bits, _, start = unpack
+        for k in range(num):
+            field = memory.setdefault(address + k, [None, None, None, None])
+            if bits == 5:
+                field[:] = [start + k * 2] * 4
+            else:
+                size = bits // 8
+                field[:components] = [start + (k * components + c) * size for c in range(components)]
     return packets
 
 

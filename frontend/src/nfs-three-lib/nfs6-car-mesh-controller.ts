@@ -1,8 +1,12 @@
 import {
   AdditiveBlending,
+  BufferAttribute,
+  BufferGeometry,
+  DoubleSide,
   Group,
   Material,
   Matrix3,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   NormalBlending,
@@ -11,10 +15,11 @@ import {
   SphereGeometry,
   SRGBColorSpace,
   Texture,
-  TextureLoader,
   Vector3,
 } from 'three';
+import { AssetTextureLoader } from './asset-texture-loader';
 import { SCENE_SKY_MEAN_GLSL, SceneSun, sceneSkyCube } from './scene-sky';
+import { CarMeshController } from './car-mesh-controller';
 
 export type Nfs6CarDummy = { name: string; position: [number, number, number] };
 
@@ -44,6 +49,26 @@ export type Nfs6Location = {
   environment_map?: string | null;
 };
 
+/** A light glow, vehicle.ini [lightglowN] (NFSHP2.exe VehicleLightGlow_ReadGlows 0x430900) */
+export type Nfs6CarLightGlow = {
+  // glow_shape, the image name in Cars/common.fsh ("0001".."0003")
+  shape: string;
+  // that image, relative to the export folder; null: none (the quad in its colour)
+  texture?: string | null;
+  // glow_sizex, glow_sizey (m)
+  size: [number, number];
+  // glow_red, glow_green, glow_blue, glow_alpha (0..255)
+  color: [number, number, number, number];
+  // glow_flashfreq (s): shown and hidden in turn for this long, 0: steady
+  flash_frequency: number;
+};
+
+/** The light groups of vehicle.ini ([brakelights]..., VehicleLightGlow_ReadGroup 0x430cf0) */
+export type Nfs6CarLightGroup = 'brake' | 'cop' | 'head' | 'reverse';
+
+/** A glow of a light group: [<group>] attach_bone<n> (a skeleton bone, the dummy of that name), attach_glow<n> */
+export type Nfs6CarLightGroupGlow = { bone: string; glow: number };
+
 /** "lighting.json" of EaglModelSerializer's car export */
 export type Nfs6CarLighting = {
   vehicle_type?: string | null;
@@ -51,6 +76,8 @@ export type Nfs6CarLighting = {
   // Cars/common.fsh "refl", the frontend's environment map
   environment_map?: string | null;
   locations?: Nfs6Location[];
+  light_glows?: Nfs6CarLightGlow[];
+  light_groups?: { [group in Nfs6CarLightGroup]?: Nfs6CarLightGroupGlow[] };
 };
 
 /** Microcode of a car mesh: EASVehiclePaint, EASVehicleRubber, EASVehicleGlass, EASVehicleGeneric */
@@ -69,10 +96,78 @@ export type Nfs6CarMeshProperties = {
 // wheel radius (m) for the spin rate at a speed
 const WHEEL_RADIUS = 0.33;
 
+// the car's up axis (the export's Z)
+const UP = new Vector3(0, 0, 1);
+
 // geometry names of wheels ("ALPHA_OPAQUE_RUBBER_1Shape", "ALPHA_OPAQUE_RUBBER_LOD_WHEEL_2Shape") and brake calipers
 // ("ALPHA_OPAQUE_BRAKE_3Shape"). Which wheel is which is not in the name, it is taken from the mesh position
 const NFS6_WHEEL_REGEX = /^(?:hp|mp|lp)_\d+_\w*RUBBER/i;
 const NFS6_BRAKE_REGEX = /^(?:hp|mp|lp)_\d+_\w*BRAKE/i;
+
+/**
+ * The direction each light group's glows are the brightest seen from (VehicleLightGlow_ReadGroup 0x430cf0, table
+ * 0x693380; the export's axes: X right, Y forward, Z up): behind the car for the brake and reverse lights, in front
+ * of it for the cop lights and headlights
+ */
+export const NFS6_LIGHT_GROUP_FACING: { [group in Nfs6CarLightGroup]: [number, number, number] } = {
+  brake: [0, -1, 0],
+  cop: [0, 1, 0],
+  head: [0, 1, 0],
+  reverse: [0, -1, 0],
+};
+
+/**
+ * Whether a group's glows are quads on the car fading by the view angle (0x430eb0 sets glow +0xe4 for the groups 0, 2,
+ * 3, 0x430fa0 copies it to each glow it draws): all but the cop lights, which turn to the camera
+ */
+export const nfs6LightGroupFades = (group: Nfs6CarLightGroup): boolean => group !== 'cop';
+
+/**
+ * The corners of a glow's quad in its own axes (0x430900, drawn as the triangles 0 1 2, 2 3 0 by 0x540ac0): x from
+ * -sizey / 2 over sizex, z from -sizex / 2 over sizey (the game mixes the two; every game file has square glows), the
+ * normal y. Texture coordinates (D3D's, v = 0 the top row): (0, 0), (0, 1), (1, 1), (1, 0)
+ */
+export const nfs6GlowQuad = (size: [number, number]): [number, number, number][] => {
+  const [sx, sy] = size;
+  const x = -sy / 2;
+  const z = -sx / 2;
+  return [
+    [x, 0, z],
+    [x, 0, z + sy],
+    [x + sx, 0, z + sy],
+    [x + sx, 0, z],
+  ];
+};
+
+/**
+ * Alpha (0..255) of a glow drawn at an angle (0x540ac0): a fading glow's alpha x the cosine between its group's facing
+ * and the direction to the camera (none behind it), truncated; the others' as it is
+ */
+export const nfs6GlowAlpha = (
+  alpha: number,
+  fades: boolean,
+  facing: [number, number, number],
+  toCamera: [number, number, number],
+): number => {
+  if (!fades) {
+    return alpha;
+  }
+  const cosine = Math.max(0, facing[0] * toCamera[0] + facing[1] * toCamera[1] + facing[2] * toCamera[2]);
+  return Math.trunc(cosine * Math.fround(alpha * Math.fround(1 / 255)) * 255);
+};
+
+/**
+ * The flashing of a glow (0x540ac0, per drawn glow): `flash_frequency` seconds after the last turn (the time its
+ * group was switched on at first, 0x431090) it turns hidden or shown again. Time: the game's frame counter / 60
+ */
+export type Nfs6GlowFlash = { hidden: boolean; turned: number };
+
+export const nfs6GlowFlashStep = (flash: Nfs6GlowFlash, frequency: number, time: number): void => {
+  if (frequency > 0 && flash.turned + frequency <= time) {
+    flash.turned = time;
+    flash.hidden = !flash.hidden;
+  }
+};
 
 // skeleton bones, drawn as lights
 const NFS6_LIGHT_COLORS: [RegExp, number][] = [
@@ -453,21 +548,36 @@ function vehicleShaderInMaterial(material: Material, uniforms: Nfs6CarUniforms, 
 
 /**
  * Animates NFS6 car model (car.o) in preview: steers and spins wheels (brake calipers steer only), switches skins,
- * shows light bones, and draws every mesh as NFSHP2.exe does (vehicleShaderInMaterial, by its "eaglShader" /
+ * shows light bones, draws the light glows of vehicle.ini by the light groups switched on (setLightGroupOn, the
+ * images glowTextures) and every mesh as NFSHP2.exe does (vehicleShaderInMaterial, by its "eaglShader" /
  * "eaglBlend" properties), lit by a track location's lighting.ini and environment map, or by the scene's sky
  * (sceneLighting, sceneReflection). Expects meshes, exported by
  * EaglModelSerializer for a car: "<lod>_<index>_<geometry name>", X right, Y forward, Z up, game normals (`normal` of
  * an OBJ, `_game_normal` of a GLB), glass vertex colors (`color`). The paint is the texture "textures/skin.png", every
  * skin has its own texture. Materials are cloned per microcode and blend (an OBJ's are shared per texture). Depends
- * only on three.js, so it can be reused outside the GUI
+ * only on three.js, so it can be reused outside the GUI.
+ * CarMeshController: the lights are the light groups' glows (head, brake, reverse, cop: the siren); no nitrous or
+ * damage (the PC game's car models have no damaged parts); lit by `sceneLighting`
  */
-export class Nfs6CarMeshController {
+export class Nfs6CarMeshController implements CarMeshController {
   private wheels: { meshes: Mesh[]; isFront: boolean; spins: boolean }[] = [];
   private lights: Group | null = null;
+  // the light groups' glows (setupGlows) at their bones' positions, the groups switched on, the flashing of each glow of
+  // light_glows
+  private readonly glows: {
+    group: Nfs6CarLightGroup;
+    glow: Nfs6CarLightGlow;
+    index: number;
+    mesh: Mesh;
+    bone: string;
+    position: Vector3;
+  }[] = [];
+  private readonly groupsOn = new Set<Nfs6CarLightGroup>();
+  private readonly glowFlashes = new Map<number, Nfs6GlowFlash>();
   private spinAngle = 0;
   // materials, which use the skin texture
   private skinMaterials: MeshBasicMaterial[] = [];
-  private readonly textureLoader = new TextureLoader();
+  private readonly textureLoader = new AssetTextureLoader();
   private animationTimer: any = null;
   private baseUrl: string | null = null;
   private readonly uniforms = new Nfs6CarUniforms();
@@ -616,6 +726,129 @@ export class Nfs6CarMeshController {
     return !!this.lights;
   }
 
+  /** The light groups with glows (vehicle.ini [brakelights], [coplights], [headlights], [reverselights]) */
+  get lightGroups(): Nfs6CarLightGroup[] {
+    return (['brake', 'cop', 'head', 'reverse'] as Nfs6CarLightGroup[]).filter(g =>
+      this.glows.some(x => x.group === g),
+    );
+  }
+
+  /**
+   * The glows of a light group shown, as NFSHP2.exe switches them in a race (0x42c040): "brake" while braking, "cop"
+   * with the siren, "reverse" in reverse gear; "head" never (the game keeps the headlight glows off)
+   */
+  isLightGroupOn(group: Nfs6CarLightGroup): boolean {
+    return this.groupsOn.has(group);
+  }
+
+  setLightGroupOn(group: Nfs6CarLightGroup, on: boolean) {
+    if (on === this.groupsOn.has(group)) {
+      return;
+    }
+    if (on) {
+      this.groupsOn.add(group);
+      // the flashing starts again (0x431090)
+      const now = this.glowTime();
+      for (const x of this.glows.filter(x => x.group === group)) {
+        this.glowFlash(x.index).turned = now;
+      }
+    } else {
+      this.groupsOn.delete(group);
+    }
+    for (const x of this.glows) {
+      x.mesh.visible = this.groupsOn.has(x.group);
+    }
+  }
+
+  // CarMeshController: the light groups
+
+  get hasHeadlights(): boolean {
+    return this.lightGroups.includes('head');
+  }
+
+  get headlightsOn(): boolean {
+    return this.isLightGroupOn('head');
+  }
+
+  set headlightsOn(value: boolean) {
+    this.setLightGroupOn('head', value);
+  }
+
+  get hasBrakeLights(): boolean {
+    return this.lightGroups.includes('brake');
+  }
+
+  get brakeLightsOn(): boolean {
+    return this.isLightGroupOn('brake');
+  }
+
+  set brakeLightsOn(value: boolean) {
+    this.setLightGroupOn('brake', value);
+  }
+
+  get hasReverseLights(): boolean {
+    return this.lightGroups.includes('reverse');
+  }
+
+  get reverseLightsOn(): boolean {
+    return this.isLightGroupOn('reverse');
+  }
+
+  set reverseLightsOn(value: boolean) {
+    this.setLightGroupOn('reverse', value);
+  }
+
+  get hasSiren(): boolean {
+    return this.lightGroups.includes('cop');
+  }
+
+  get sirenActive(): boolean {
+    return this.isLightGroupOn('cop');
+  }
+
+  set sirenActive(value: boolean) {
+    this.setLightGroupOn('cop', value);
+  }
+
+  readonly hasNitrous = false;
+  nitrous = false;
+  readonly hasDamage = false;
+  damage = 0;
+
+  /** The wheels and the glows' flashing change by their own clocks */
+  update(_deltaMs: number): void {}
+
+  /**
+   * A dummy (a skeleton bone, by name) shown at `position` (the model's axes) while the model editor drags it: its
+   * light bone and the glows at it follow (the bones under it only when the model is loaded again)
+   */
+  moveDummy(name: string, position: [number, number, number]) {
+    const key = name.toLowerCase();
+    for (const glow of this.glows) {
+      if (glow.bone.toLowerCase() === key) {
+        glow.position.set(...position);
+        glow.mesh.matrix.setPosition(glow.position);
+      }
+    }
+    for (const light of this.lights?.children ?? []) {
+      if (light.name.toLowerCase() === key) {
+        light.position.set(...position);
+      }
+    }
+  }
+
+  /**
+   * The glow images by their "texture" of lighting.json (Cars/common.fsh "0001".., as sRGB), not owned. A glow without
+   * its image is a quad of its colour
+   */
+  set glowTextures(value: { [path: string]: Texture | null }) {
+    for (const { glow, mesh } of this.glows) {
+      const material = mesh.material as MeshBasicMaterial;
+      material.map = (glow.texture && value[glow.texture]) || null;
+      material.needsUpdate = true;
+    }
+  }
+
   /** Whether the meshes have the game's shaders: an export without "eaglShader" properties keeps its materials */
   get hasGameShading(): boolean {
     return this._hasGameShading;
@@ -655,6 +888,7 @@ export class Nfs6CarMeshController {
       }
       mesh.add(this.lights);
     }
+    this.setupGlows(mesh, dummies);
     if (this.skins.length > 0 && this.skinMaterials.length > 0) {
       this._skin = this.skins[0].name;
     }
@@ -812,6 +1046,106 @@ export class Nfs6CarMeshController {
     u.brightness.value = nfs6Brightness(this._lightLevel);
   }
 
+  /**
+   * The glows of the light groups (VehicleLightGlow 0x430fa0 / 0x540ac0): a quad per group glow at its bone (a bone
+   * missing from the dummies: the root, the car's origin), the glow's image times its colour, added (source alpha, one:
+   * blend mode 2 of 0x4307c0) without depth writes (0x5575c0), after the car. A fading group's quad lies across the
+   * car facing its group's direction, its alpha by the view angle (nfs6GlowAlpha); a cop light's turns to the camera
+   * (0x54c420: up, the direction from the camera). Shown while the group is on, hidden in the off turns of a flashing
+   * glow (nfs6GlowFlashStep)
+   */
+  private setupGlows(root: Object3D, dummies: Nfs6CarDummy[]) {
+    const glows = this.lighting?.light_glows ?? [];
+    const groups = this.lighting?.light_groups ?? {};
+    const positions = new Map(dummies.map(d => [d.name.toLowerCase(), d.position]));
+    for (const group of ['brake', 'cop', 'head', 'reverse'] as Nfs6CarLightGroup[]) {
+      (groups[group] ?? []).forEach(({ bone, glow: index }, n) => {
+        const glow = glows[index];
+        if (!glow) {
+          return;
+        }
+        const material = new MeshBasicMaterial({
+          transparent: true,
+          blending: AdditiveBlending,
+          depthWrite: false,
+          side: DoubleSide,
+        });
+        material.color.setRGB(glow.color[0] / 255, glow.color[1] / 255, glow.color[2] / 255, SRGBColorSpace);
+        const mesh = new Mesh(this.glowGeometry(glow.size), material);
+        mesh.name = `light_glow_${group}_${n + 1}_${bone}`;
+        mesh.visible = false;
+        mesh.matrixAutoUpdate = false;
+        mesh.renderOrder = 3;
+        // the quad is placed every frame
+        mesh.frustumCulled = false;
+        const position = new Vector3(...(positions.get(bone.toLowerCase()) ?? [0, 0, 0]));
+        const fades = nfs6LightGroupFades(group);
+        const facing = NFS6_LIGHT_GROUP_FACING[group];
+        if (fades) {
+          // the car's axes turned 90 degrees about x (0x54d870): x right, the normal backwards, z down
+          mesh.matrix.makeBasis(new Vector3(1, 0, 0), new Vector3(0, -1, 0), new Vector3(0, 0, -1));
+        }
+        mesh.matrix.setPosition(position);
+        const camera = new Vector3();
+        const toCamera = new Vector3();
+        const y = new Vector3();
+        const z = new Vector3();
+        mesh.onBeforeRender = (renderer, scene, view) => {
+          const flash = this.glowFlash(index);
+          nfs6GlowFlashStep(flash, glow.flash_frequency, this.glowTime());
+          root.updateWorldMatrix(true, false);
+          camera.setFromMatrixPosition(view.matrixWorld).applyMatrix4(this.inverse.copy(root.matrixWorld).invert());
+          toCamera.subVectors(camera, position).normalize();
+          if (!fades) {
+            // 0x54c420 (up, d = the direction from the camera, 0, 4): x up, z d x up, y up x z: upright, turned about
+            // the up axis to the camera
+            z.crossVectors(toCamera, UP).negate().normalize();
+            y.crossVectors(UP, z).normalize();
+            mesh.matrix.makeBasis(UP, y, z);
+          }
+          mesh.matrix.setPosition(position);
+          mesh.matrixWorld.multiplyMatrices(root.matrixWorld, mesh.matrix);
+          const alpha = nfs6GlowAlpha(glow.color[3], fades, facing, toCamera.toArray());
+          material.opacity = flash.hidden ? 0 : alpha / 255;
+        };
+        root.add(mesh);
+        this.glows.push({ group, glow, index, mesh, bone, position });
+      });
+    }
+  }
+
+  private readonly inverse = new Matrix4();
+  private readonly glowGeometries = new Map<string, BufferGeometry>();
+
+  /** A glow's quad (nfs6GlowQuad), shared by the glows of one size */
+  private glowGeometry(size: [number, number]): BufferGeometry {
+    const key = size.join(',');
+    let geometry = this.glowGeometries.get(key);
+    if (!geometry) {
+      geometry = new BufferGeometry();
+      geometry.setAttribute('position', new BufferAttribute(new Float32Array(nfs6GlowQuad(size).flat()), 3));
+      // three.js: v = 1 is the top row
+      geometry.setAttribute('uv', new BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 1, 1]), 2));
+      geometry.setIndex([0, 1, 2, 2, 3, 0]);
+      this.glowGeometries.set(key, geometry);
+    }
+    return geometry;
+  }
+
+  private glowFlash(index: number): Nfs6GlowFlash {
+    let flash = this.glowFlashes.get(index);
+    if (!flash) {
+      flash = { hidden: false, turned: this.glowTime() };
+      this.glowFlashes.set(index, flash);
+    }
+    return flash;
+  }
+
+  /** The game's glow clock: its frame counter / 60, s */
+  private glowTime(): number {
+    return Math.floor((performance.now() * 60) / 1000) / 60;
+  }
+
   /** Color of light bone, null if bone is not a light */
   private static lightColor(name: string): number | null {
     return NFS6_LIGHT_COLORS.find(([regex]) => regex.test(name))?.[1] ?? null;
@@ -830,6 +1164,13 @@ export class Nfs6CarMeshController {
     if (this.animationTimer) {
       clearInterval(this.animationTimer);
       this.animationTimer = null;
+    }
+    for (const { mesh } of this.glows) {
+      mesh.removeFromParent();
+      (mesh.material as Material).dispose();
+    }
+    for (const geometry of this.glowGeometries.values()) {
+      geometry.dispose();
     }
   }
 }

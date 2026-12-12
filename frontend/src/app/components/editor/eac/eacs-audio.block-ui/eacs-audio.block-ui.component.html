@@ -22,6 +22,11 @@
       }"></app-block-actions>
   }
 </div>
+<app-linked-files
+  variant="panel"
+  [resourceId]="resourceId"
+  [disabled]="disabled"
+  (changed)="loadAudio()"></app-linked-files>
 <app-compound-block-ui
   [resourceId]="resourceId"
   [resourceName]="resourceName"

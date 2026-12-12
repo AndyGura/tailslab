@@ -8,10 +8,10 @@ import {
   OnDestroy,
   Output,
 } from '@angular/core';
-import { BehaviorSubject, combineLatest, fromEvent, Observable, Subject } from 'rxjs';
-import { map, takeUntil } from 'rxjs/operators';
+import { BehaviorSubject, combineLatest, fromEvent, Subject } from 'rxjs';
+import { takeUntil } from 'rxjs/operators';
 import { Pnt2, Pnt3, Point2, Point3 } from '@gg-web-engine/core';
-import { NgStyle, AsyncPipe } from '@angular/common';
+import { AsyncPipe } from '@angular/common';
 
 type Projection = 'x' | 'nx' | 'y' | 'ny' | 'z' | 'nz';
 
@@ -21,23 +21,34 @@ export interface MinimapRoad {
   closed: boolean;
 }
 
+// length of the camera's look direction line, px
+const DIRECTION_LENGTH = 16;
+
+/**
+ * The map of a track seen from above, in a 3D editor's sidebar: the road spline, the other roads, the selected area
+ * (`highlight`, `marker`) and the camera (`pointer`, looking along `pointerDirection`). The track keeps its shape (one
+ * scale for both axes). A click on the map picks the nearest spline point (`splinePick`, also while dragging along);
+ * dragging the camera moves it (`pointerChange`), with Shift along the nearest road
+ */
 @Component({
   selector: 'app-minimap',
   templateUrl: './minimap.component.html',
   styleUrls: ['./minimap.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgStyle, AsyncPipe],
+  imports: [AsyncPipe],
 })
 export class MinimapComponent implements AfterViewInit, OnDestroy {
   _roadSpline$: BehaviorSubject<Point3[]> = new BehaviorSubject<Point3[]>([]);
   _roads$: BehaviorSubject<MinimapRoad[]> = new BehaviorSubject<MinimapRoad[]>([]);
   _pointer$: BehaviorSubject<Point3 | null> = new BehaviorSubject<Point3 | null>(null);
+  _pointerDirection$: BehaviorSubject<Point3 | null> = new BehaviorSubject<Point3 | null>(null);
+  _highlight$: BehaviorSubject<Point3[]> = new BehaviorSubject<Point3[]>([]);
+  _marker$: BehaviorSubject<Point3 | null> = new BehaviorSubject<Point3 | null>(null);
   _projection$: BehaviorSubject<Projection> = new BehaviorSubject<Projection>('nz');
 
-  _roadSplineProjected$: BehaviorSubject<Point2[]> = new BehaviorSubject<Point2[]>([]);
   // the polylines of the main spline (closing point included) and of the other roads, projected; with the 3D points
   private lines: { points: Point3[]; projected: Point2[] }[] = [];
-  _pointerProjected$: BehaviorSubject<Point2> = new BehaviorSubject<Point2>(Pnt2.O);
+  private splineProjected: Point2[] = [];
 
   @Input('roadSpline') set roadSpline(value: Point3[]) {
     this._roadSpline$.next(value);
@@ -50,6 +61,21 @@ export class MinimapComponent implements AfterViewInit, OnDestroy {
 
   @Input('pointer') set pointer(value: Point3 | null) {
     this._pointer$.next(value);
+  }
+
+  // where the camera looks, a vector
+  @Input() set pointerDirection(value: Point3 | null) {
+    this._pointerDirection$.next(value);
+  }
+
+  // the selected part of the track (a chunk's spline points), drawn over it
+  @Input() set highlight(value: Point3[] | null) {
+    this._highlight$.next(value || []);
+  }
+
+  // the selected spline point
+  @Input() set marker(value: Point3 | null) {
+    this._marker$.next(value);
   }
 
   @Input('projection') set projection(value: Projection) {
@@ -72,6 +98,8 @@ export class MinimapComponent implements AfterViewInit, OnDestroy {
     return this._pointsOnly$.value;
   }
   @Output() pointerChange = new EventEmitter<Point3>();
+  // the index of the spline point picked on the map
+  @Output() splinePick = new EventEmitter<number>();
 
   svgSize$: BehaviorSubject<Point2> = new BehaviorSubject({ x: 100, y: 100 });
   scalingSquare$: BehaviorSubject<{ x: number; y: number; width: number; height: number }> = new BehaviorSubject<{
@@ -83,24 +111,18 @@ export class MinimapComponent implements AfterViewInit, OnDestroy {
   mapPolyline$: BehaviorSubject<string> = new BehaviorSubject<string>('');
   mapRoadPolylines$: BehaviorSubject<string[]> = new BehaviorSubject<string[]>([]);
   mapPoints$: BehaviorSubject<Point2[]> = new BehaviorSubject<Point2[]>([]);
+  mapHighlight$: BehaviorSubject<string> = new BehaviorSubject<string>('');
+  mapMarker$: BehaviorSubject<Point2 | null> = new BehaviorSubject<Point2 | null>(null);
   mapPointer$: BehaviorSubject<Point2 | null> = new BehaviorSubject<Point2 | null>(null);
+  // the end of the camera's direction line
+  mapPointerLook$: BehaviorSubject<Point2 | null> = new BehaviorSubject<Point2 | null>(null);
 
   private isShiftPressed = false;
 
-  get trackLength$(): Observable<number> {
-    return this._roadSpline$.pipe(
-      map(s => {
-        let ret = 0;
-        for (let i = 1; i < s.length; i++) {
-          ret += Pnt3.dist(s[i], s[i - 1]);
-        }
-        return ret;
-      }),
-    );
-  }
-
   private readonly destroyed$: Subject<void> = new Subject<void>();
+  // dragging the camera, or picking spline points along the track
   private isDragging = false;
+  private isPicking = false;
 
   constructor(private readonly ref: ElementRef) {}
 
@@ -140,6 +162,31 @@ export class MinimapComponent implements AfterViewInit, OnDestroy {
     return { x: point[xKey], y: invertY ? -point[yKey] : point[yKey] };
   }
 
+  // The scale of the map (the same for both axes) and the margins centring it in the svg
+  private fit(): { scale: number; left: number; bottom: number } {
+    const square = this.scalingSquare$.value;
+    const size = this.svgSize$.value;
+    const scale = Math.min(size.x / (square.width || 1), size.y / (square.height || 1));
+    return {
+      scale,
+      left: (size.x - square.width * scale) / 2,
+      bottom: (size.y - square.height * scale) / 2,
+    };
+  }
+
+  // svg coordinates (y down) of a projected point
+  private toSvg(p: Point2): Point2 {
+    const square = this.scalingSquare$.value;
+    const { scale, left, bottom } = this.fit();
+    return { x: left + (p.x - square.x) * scale, y: this.svgSize$.value.y - bottom - (p.y - square.y) * scale };
+  }
+
+  private fromSvg(p: Point2): Point2 {
+    const square = this.scalingSquare$.value;
+    const { scale, left, bottom } = this.fit();
+    return { x: (p.x - left) / scale + square.x, y: (this.svgSize$.value.y - bottom - p.y) / scale + square.y };
+  }
+
   ngAfterViewInit() {
     fromEvent(window, 'keydown')
       .pipe(takeUntil(this.destroyed$))
@@ -157,82 +204,60 @@ export class MinimapComponent implements AfterViewInit, OnDestroy {
       });
     combineLatest([this._roadSpline$, this._roads$, this._splineClosed$, this._pointsOnly$, this._projection$])
       .pipe(takeUntil(this.destroyed$))
-      .subscribe(([roadSpline, roads, splineClosed, pointsOnly, _]) => {
+      .subscribe(([roadSpline, roads, splineClosed, pointsOnly]) => {
         const closedPoints = (points: Point3[], closed: boolean) =>
           closed && points.length > 1 ? [...points, points[0]] : points;
         this.lines = [
           ...(pointsOnly ? [] : [closedPoints(roadSpline, splineClosed)]),
           ...roads.map(road => closedPoints(road.points, road.closed)),
         ].map(points => ({ points, projected: points.map(p => this.project(p)) }));
-        this._roadSplineProjected$.next(roadSpline.map(p => this.project(p)));
+        this.splineProjected = roadSpline.map(p => this.project(p));
+        const points = [...this.splineProjected, ...this.lines.flatMap(line => line.projected)];
+        let minPoint: Point2 = { x: Number.MAX_SAFE_INTEGER, y: Number.MAX_SAFE_INTEGER };
+        let maxPoint: Point2 = { x: Number.MIN_SAFE_INTEGER, y: Number.MIN_SAFE_INTEGER };
+        points.forEach(p => {
+          minPoint = { x: Math.min(minPoint.x, p.x), y: Math.min(minPoint.y, p.y) };
+          maxPoint = { x: Math.max(maxPoint.x, p.x), y: Math.max(maxPoint.y, p.y) };
+        });
+        const size: Point2 = { x: maxPoint.x - minPoint.x, y: maxPoint.y - minPoint.y };
+        // +10% margins
+        this.scalingSquare$.next({
+          x: minPoint.x - size.x * 0.1,
+          y: minPoint.y - size.y * 0.1,
+          width: size.x * 1.2,
+          height: size.y * 1.2,
+        });
       });
-    combineLatest([this._pointer$, this._projection$])
+    const polyline = (line: Point3[]) =>
+      line
+        .map(p => this.toSvg(this.project(p)))
+        .map(v => Math.round(v.x) + ',' + Math.round(v.y))
+        .join(' ');
+    combineLatest([this.scalingSquare$, this.svgSize$])
       .pipe(takeUntil(this.destroyed$))
-      .subscribe(([pointer, _]) => {
-        this._pointerProjected$.next(this.project(pointer || Pnt3.O));
+      .subscribe(() => {
+        this.mapPoints$.next(this.pointsOnly ? this.splineProjected.map(p => this.toSvg(p)) : []);
+        this.mapRoadPolylines$.next(this.lines.slice(this.pointsOnly ? 0 : 1).map(line => polyline(line.points)));
+        this.mapPolyline$.next(this.pointsOnly || !this.lines.length ? '' : polyline(this.lines[0].points));
       });
-    this._roadSplineProjected$
-      .pipe(
-        takeUntil(this.destroyed$),
-        map((spline: Point2[]) => {
-          const points = [...spline, ...this.lines.flatMap(line => line.projected)];
-          let minPoint: Point2 = { x: Number.MAX_SAFE_INTEGER, y: Number.MAX_SAFE_INTEGER };
-          let maxPoint: Point2 = { x: Number.MIN_SAFE_INTEGER, y: Number.MIN_SAFE_INTEGER };
-          points.forEach(p => {
-            minPoint = { x: Math.min(minPoint.x, p.x), y: Math.min(minPoint.y, p.y) };
-            maxPoint = { x: Math.max(maxPoint.x, p.x), y: Math.max(maxPoint.y, p.y) };
-          });
-          const roadActualSize: Point2 = { x: maxPoint.x - minPoint.x, y: maxPoint.y - minPoint.y };
-          // +10% margins
-          return {
-            x: minPoint.x - roadActualSize.x * 0.1,
-            y: minPoint.y - roadActualSize.y * 0.1,
-            width: roadActualSize.x * 1.2,
-            height: roadActualSize.y * 1.2,
-          };
-        }),
-      )
-      .subscribe(this.scalingSquare$);
-
-    combineLatest([this._roadSplineProjected$, this.scalingSquare$, this.svgSize$, this._splineClosed$])
-      .pipe(
-        takeUntil(this.destroyed$),
-        map(([points, scalingSquare, svgSize, splineClosed]) => {
-          const toSvg = (p: Point2): Point2 => ({
-            x: ((p.x - scalingSquare.x) * svgSize.x) / scalingSquare.width,
-            y: ((scalingSquare.y - p.y) * svgSize.y) / scalingSquare.height + svgSize.y,
-          });
-          const polyline = (line: Point2[]) => line.map(v => Math.round(v.x) + ',' + Math.round(v.y)).join(' ');
-          const polygonToDraw: Point2[] = points.map(toSvg);
-          this.mapPoints$.next(this.pointsOnly ? polygonToDraw : []);
-          this.mapRoadPolylines$.next(
-            this.lines.slice(this.pointsOnly ? 0 : 1).map(line => polyline(line.projected.map(toSvg))),
-          );
-          if (this.pointsOnly) {
-            return '';
-          }
-          if (splineClosed && polygonToDraw.length) {
-            polygonToDraw.push(polygonToDraw[0]);
-          }
-          return polyline(polygonToDraw);
-        }),
-      )
-      .subscribe(this.mapPolyline$);
-
-    combineLatest([this._pointerProjected$, this.scalingSquare$.asObservable(), this.svgSize$])
-      .pipe(
-        takeUntil(this.destroyed$),
-        map(([point, scalingSquare, svgSize]) => {
-          if (!point) {
-            return null;
-          }
-          return {
-            x: ((point.x - scalingSquare.x) * svgSize.x) / scalingSquare.width,
-            y: ((scalingSquare.y - point.y) * svgSize.y) / scalingSquare.height + svgSize.y,
-          };
-        }),
-      )
-      .subscribe(this.mapPointer$);
+    combineLatest([this._highlight$, this._marker$, this.scalingSquare$, this.svgSize$])
+      .pipe(takeUntil(this.destroyed$))
+      .subscribe(([highlight, marker]) => {
+        this.mapHighlight$.next(polyline(highlight));
+        this.mapMarker$.next(marker ? this.toSvg(this.project(marker)) : null);
+      });
+    combineLatest([this._pointer$, this._pointerDirection$, this.scalingSquare$, this.svgSize$])
+      .pipe(takeUntil(this.destroyed$))
+      .subscribe(([pointer, direction]) => {
+        const at = pointer ? this.toSvg(this.project(pointer)) : null;
+        this.mapPointer$.next(at);
+        // the direction on the map: towards where a point ahead of the camera is drawn
+        const ahead = at && direction ? Pnt2.sub(this.toSvg(this.project(Pnt3.add(pointer!, direction))), at) : null;
+        const length = ahead ? Pnt2.len(ahead) : 0;
+        this.mapPointerLook$.next(
+          at && ahead && length > 1e-6 ? Pnt2.add(at, Pnt2.scalarMult(ahead, DIRECTION_LENGTH / length)) : null,
+        );
+      });
 
     const updateSize = () => {
       this.svgSize$.next({ x: this.ref.nativeElement.clientWidth, y: this.ref.nativeElement.clientHeight });
@@ -247,18 +272,51 @@ export class MinimapComponent implements AfterViewInit, OnDestroy {
   }
 
   startDrag(event: MouseEvent) {
+    event.stopPropagation();
     this.isDragging = true;
     this.updatePointer(event);
+  }
+
+  startPick(event: MouseEvent) {
+    if (event.button !== 0) {
+      return;
+    }
+    this.isPicking = true;
+    this.pick(event);
   }
 
   drag(event: MouseEvent) {
     if (this.isDragging) {
       this.updatePointer(event);
+    } else if (this.isPicking) {
+      this.pick(event);
     }
   }
 
   endDrag() {
     this.isDragging = false;
+    this.isPicking = false;
+  }
+
+  // The svg point under the mouse, projected
+  private eventPoint(event: MouseEvent): Point2 | null {
+    const rect = this.ref.nativeElement.querySelector('svg')?.getBoundingClientRect();
+    return rect ? this.fromSvg({ x: event.clientX - rect.left, y: event.clientY - rect.top }) : null;
+  }
+
+  // The spline point nearest to the mouse
+  private pick(event: MouseEvent) {
+    const at = this.eventPoint(event);
+    if (!at || !this.splineProjected.length) {
+      return;
+    }
+    let nearest = 0;
+    this.splineProjected.forEach((p, i) => {
+      if (Pnt2.dist(p, at) < Pnt2.dist(this.splineProjected[nearest], at)) {
+        nearest = i;
+      }
+    });
+    this.splinePick.emit(nearest);
   }
 
   // The nearest point of the drawn lines: line, segment index in it and position along the segment; line -1 for none
@@ -300,30 +358,20 @@ export class MinimapComponent implements AfterViewInit, OnDestroy {
   }
 
   private updatePointer(event: MouseEvent) {
-    const boundingRect = this.ref.nativeElement.querySelector('svg')?.getBoundingClientRect();
-    if (boundingRect) {
-      const localPos = {
-        x: event.clientX - boundingRect.left,
-        y: boundingRect.height - event.clientY + boundingRect.top,
-      };
-      const scalingSquare = this.scalingSquare$.getValue();
-      const svgSize = this.svgSize$.getValue();
-
-      const oldPtr = this._pointerProjected$.getValue() || Pnt2.O;
-      let newPtr = {
-        x: localPos.x * (scalingSquare.width / svgSize.x) + scalingSquare.x,
-        y: localPos.y * (scalingSquare.height / svgSize.y) + scalingSquare.y,
-      };
-
-      if (this.isShiftPressed) {
-        const oldClosest = this.closestProjectedPoint(oldPtr);
-        const newClosest = this.closestProjectedPoint(newPtr);
-        if (oldClosest && newClosest) {
-          newPtr = Pnt2.add(Pnt2.sub(oldPtr, oldClosest), newClosest);
-        }
-      }
-      const elevation = this.projectionZ(this._pointer$.getValue() || Pnt3.O) - this.getRoadSplineProjectionZ(oldPtr);
-      this.pointerChange.emit(this.unproject(newPtr, elevation + this.getRoadSplineProjectionZ(newPtr)));
+    let newPtr = this.eventPoint(event);
+    if (!newPtr) {
+      return;
     }
+    const pointer = this._pointer$.getValue() || Pnt3.O;
+    const oldPtr = this.project(pointer);
+    if (this.isShiftPressed) {
+      const oldClosest = this.closestProjectedPoint(oldPtr);
+      const newClosest = this.closestProjectedPoint(newPtr);
+      if (oldClosest && newClosest) {
+        newPtr = Pnt2.add(Pnt2.sub(oldPtr, oldClosest), newClosest);
+      }
+    }
+    const elevation = this.projectionZ(pointer) - this.getRoadSplineProjectionZ(oldPtr);
+    this.pointerChange.emit(this.unproject(newPtr, elevation + this.getRoadSplineProjectionZ(newPtr)));
   }
 }

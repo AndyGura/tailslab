@@ -1,0 +1,11 @@
+@if (selected.length) {
+  <app-polygon-properties-panel
+    [title]="title"
+    [info]="info"
+    [texture]="texture"
+    [uvs]="uvs"
+    [uvDecimals]="uvDecimals"
+    [uvHint]="uvHint"
+    [disabled]="disabled"
+    (uvChange)="setUv($event.corner, $event.u, $event.v)"></app-polygon-properties-panel>
+}

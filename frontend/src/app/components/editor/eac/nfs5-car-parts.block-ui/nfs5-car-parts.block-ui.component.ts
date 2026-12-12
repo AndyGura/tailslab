@@ -18,13 +18,12 @@ import {
   nfs5PowerHp,
 } from '../nfs5-car-physics.block-ui/nfs5-car-physics';
 import {
-  dirOf,
-  findNfs5File,
+  linkedNfs5File,
   loadNfs5File,
+  NFS5_CARS_FILE,
   nfs5PendingSelection,
   takePendingSelection,
 } from '../nfs5-car-physics.block-ui/nfs5-files';
-import { idToPath } from '../../../../utils/join-id';
 import {
   NFS5_TYRE_TYPES,
   Nfs5Part,
@@ -38,6 +37,7 @@ import {
 } from './nfs5-parts';
 import { MatTooltip } from '@angular/material/tooltip';
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
+import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
 import { MatButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { MatTabGroup, MatTab, MatTabContent } from '@angular/material/tabs';
@@ -66,6 +66,7 @@ export type Nfs5PartCarUse = { carIndex: number; carId: number; name: string; st
   imports: [
     MatTooltip,
     BlockActionsComponent,
+    LinkedFilesComponent,
     RecordListComponent,
     MatButton,
     MatIcon,
@@ -388,14 +389,15 @@ export class Nfs5CarPartsBlockUiComponent extends CarSpecEditorBase implements O
       .then(() => this.onSelect(Math.max(0, Math.min(index, this.parts.length - 1))));
   }
 
-  // ---------- the cars using the part (nfs5.car next to the file) ----------
+  // ---------- the cars using the part (the linked nfs5.car) ----------
 
-  private async loadCars() {
+  async loadCars() {
     if (!this.resourceId || !this.main?.api) return;
-    const dir = dirOf(idToPath(this.resourceId));
-    this.carsPath = await findNfs5File(this.main.api, dir, ['nfs5.car']);
+    this.carsPath = await linkedNfs5File(this.main.api, this.resourceId, NFS5_CARS_FILE);
     if (!this.carsPath) {
-      this.carsNote = 'nfs5.car is not next to this file: the cars using a part are not shown.';
+      this.cars = null;
+      this.carUses = [];
+      this.carsNote = 'No nfs5.car (linked file): the cars using a part are not shown.';
       this.cdr.markForCheck();
       return;
     }

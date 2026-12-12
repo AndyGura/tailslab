@@ -25,6 +25,10 @@ from typing import Any, Callable, Dict, FrozenSet, Optional
 # one lock for all deferred parses: they reuse open file handles and the shared context tree
 LOAD_LOCK = threading.RLock()
 
+# the edits of parsed data made so far (`tree_edit`), counted under LOAD_LOCK: a reader that parsed a part to read it
+# unloads it again only while none was made (`unload_unedited`)
+_edit_count = 0
+
 # counters for tests and profiling
 stats = {'parses': 0}
 
@@ -141,7 +145,19 @@ class Slot:
     `parse_fn(ctx, slot)` parses the part with `ctx` being a detached copy of `parent_ctx`, positioned at `offset`.
     `keys` are the keys the parsed dict will have (None if unknown), `seed` the values known without parsing"""
 
-    __slots__ = ('source', 'offset', 'length', 'item_length', 'parse_fn', 'parent_ctx', 'keys', 'seed', 'args', 'hint')
+    __slots__ = (
+        'source',
+        'offset',
+        'length',
+        'item_length',
+        'parse_fn',
+        'parent_ctx',
+        'keys',
+        'seed',
+        'args',
+        'hint',
+        'label',
+    )
 
     def __init__(
         self,
@@ -166,6 +182,8 @@ class Slot:
         self.args = args
         # what the part probably is, known without parsing it (a block class name), for the GUI's unloaded entries
         self.hint = None
+        # the part's name, known without parsing it (a Black Box chunk's: the name in its header), for the GUI
+        self.label = None
 
     def parse(self) -> dict:
         with LOAD_LOCK, self.source.open() as buffer:
@@ -347,6 +365,31 @@ def is_loaded(node) -> bool:
     return not isinstance(node, LazyDict) or node._loaded
 
 
+@contextmanager
+def tree_edit():
+    """An edit of parsed data (a change applied or undone, a spatial edit's values written): counted, and no part is
+    unloaded meanwhile"""
+    global _edit_count
+    with LOAD_LOCK:
+        _edit_count += 1
+        yield
+
+
+def edit_count() -> int:
+    return _edit_count
+
+
+def unload_unedited(parts, since: int) -> bool:
+    """The `LazyDict`s `parts` a reader parsed unloaded again, unless parsed data was edited since `since` (`edit_count()`
+    before they were parsed: an edit of another thread may have changed them, which unloading would drop)"""
+    with LOAD_LOCK:
+        if _edit_count != since:
+            return False
+        for part in parts:
+            part.unload()
+        return True
+
+
 def load_all(tree):
     """Load every lazy part of a tree (in place) and return the tree"""
     stack = [tree]
@@ -364,15 +407,17 @@ def load_all(tree):
 @contextmanager
 def transient(node):
     """Load a lazy part for the duration of the block, then drop its parsed content again (changes made inside the
-    block are dropped as well). Keeps memory at one part when walking a big file"""
+    block are dropped as well), unless an edit was made meanwhile (`unload_unedited`). Keeps memory at one part when
+    walking a big file"""
     if not isinstance(node, LazyDict) or node._loaded:
         yield node
         return
+    edits = edit_count()
     node.load()
     try:
         yield node
     finally:
-        node.unload()
+        unload_unedited([node], edits)
 
 
 def lazy_unpack(
@@ -383,10 +428,11 @@ def lazy_unpack(
     read_bytes_amount=None,
     seed: Dict = None,
     keys: Optional[FrozenSet[str]] = None,
+    label: Optional[str] = None,
 ):
     """Read `block` at the buffer position, the way `block.unpack(ctx, name, read_bytes_amount)` does, but as an
     unloaded `LazyDict` if the context is lazy. `length` is the exact amount of bytes the block takes in the file: the
-    buffer is moved past them. Returns parsed data as is if the context is not lazy"""
+    buffer is moved past them; `label` its `Slot.label`. Returns parsed data as is if the context is not lazy"""
     if not getattr(ctx, 'lazy', False):
         return block.unpack(ctx, name, read_bytes_amount)
     source = source_for_buffer(ctx.buffer)
@@ -403,6 +449,7 @@ def lazy_unpack(
         seed=seed,
         args=(block, name, read_bytes_amount),
     )
+    slot.label = label
     ctx.buffer.seek(offset + length)
     return LazyDict(slot)
 
@@ -432,6 +479,17 @@ def unloaded_hint(data) -> Optional[str]:
     """`Slot.hint` of an unloaded part, None for anything else"""
     slot = unloaded_slot(data)
     return slot.hint if slot is not None else None
+
+
+def unloaded_label(data) -> Optional[str]:
+    """`Slot.label` of an unloaded part, None for anything else"""
+    slot = unloaded_slot(data)
+    return slot.label if slot is not None else None
+
+
+def part_label(data) -> Optional[str]:
+    """`Slot.label` of a lazy part, loaded or not, None for anything else"""
+    return data.slot.label if isinstance(data, LazyDict) else None
 
 
 def unloaded_slot(data) -> Optional[Slot]:

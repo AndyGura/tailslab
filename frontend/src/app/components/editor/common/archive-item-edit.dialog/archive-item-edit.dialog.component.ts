@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, Inject, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, forwardRef, Inject, inject } from '@angular/core';
 import { MainService } from '../../../../services/main.service';
 import {
   MAT_DIALOG_DATA,
@@ -20,6 +20,7 @@ export interface ArchiveItemEditDialogData {
   name: string;
 }
 
+// forwardRef: CompoundBlockUiComponent imports EditorComponent, which imports the archive editor opening this dialog
 @Component({
   selector: 'app-archive-item-edit-dialog',
   templateUrl: './archive-item-edit.dialog.component.html',
@@ -29,7 +30,7 @@ export interface ArchiveItemEditDialogData {
     MatDialogTitle,
     CdkScrollable,
     MatDialogContent,
-    CompoundBlockUiComponent,
+    forwardRef(() => CompoundBlockUiComponent),
     MatDialogActions,
     MatButton,
     AsyncPipe,

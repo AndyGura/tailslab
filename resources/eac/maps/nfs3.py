@@ -1,3 +1,6 @@
+from typing import Dict, List
+
+from library.linked_files import LinkedFile
 from library.read_blocks import (
     FittedBytesBlock,
     REMAINING,
@@ -17,6 +20,7 @@ from library.read_blocks import (
 )
 from library.read_blocks.misc.value_validators import Eq
 from resources.eac.fields.misc import Point3D, Quaternion
+from resources.eac.maps.nfs3_spatial import FRD_SPATIAL_EDIT_KINDS, FrdSpatialEditable, Nfs3SpeedsSpatialEditable
 
 
 class FrdPositionBlock(DeclarativeCompoundBlock):
@@ -200,25 +204,104 @@ class FrdPolyObjRef(DeclarativeCompoundBlock):
 
 
 class FrdSoundSource(DeclarativeCompoundBlock):
-    block_description = 'A sound source placed in the block'
+    block_description = (
+        "A sound source placed in the block: a sound of the track's sound bank played around it. nfs3.exe (0x41bb50, "
+        "each frame) goes through the blocks visible from the car's block (`neighbour_data`) and plays the FIRST "
+        'sound source of each block having one (0x41d210; a second one of a block is never played), at the volume '
+        'min(127, 262144 / d²), d the distance in metres (full up to 45 m, 1 at 512 m), panned by its direction'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         position = (
             Point3D(child=FixedPointBlock(length=4, fraction_bits=16, is_signed=True)),
             {'description': 'Position of the sound source'},
         )
-        type = (IntegerBlock(length=4, is_signed=False), {'description': 'Sound type', 'is_unknown': True})
+        sound = (
+            IntegerBlock(length=2, is_signed=False),
+            {
+                'description': "The sound: a slot of the track's sound bank, bank slot 3 (0x413bc0 loads "
+                '`GameData/Audio/SFX/TR3D<nn>.BNK` with 3D sound, else `TRAM<nn>.BNK`, `TRAMB<nn>.BNK` for tracks '
+                'from 9 on, with the suffix `N` at night, `W` in the rain, `NW` both; 0x417080 plays from the bank '
+                'of slot 3 for the voices 0x12 / 0x13). Slots 0..20 in the NFS3 tracks. On Hometown (track 0) sound '
+                '4 starts only half of the times (0x416fc0)'
+            },
+        )
+        mode = (
+            IntegerBlock(length=2, is_signed=False),
+            {
+                'description': 'How the sound plays (0x41d210): 1 at random moments (voice 0x13: when bits 3..5 of '
+                'the frame counter 0x5f1fa8 equal a random 0..7, drawn again after each start: about once every 64 '
+                'frames), any other value continuously (voice 0x12: one sound at a time, of the first block in the '
+                'list having one; stopped when no block has one). 0 or 1 in the NFS3 tracks'
+            },
+        )
+
+
+# The light types of the NFS3 track light sources, the table at nfs3.exe 0x55e3dc (12 bytes each: colour 0xAARRGGBB,
+# u16 blinking, u8 bit, u8 phase, float size), indexed by the type's low 4 bits: name, colour, size (of the two glows:
+# `glw0` of half diagonal 0.025 x size of the focal length, a fixed size on the screen; `glw3` of 0.2625 x size metres),
+# blinking (bit, phase in sim ticks: lit while bit `bit` of sim tick + phase is 0) or None
+NFS3_TRACK_LIGHT_TYPES = [
+    ('white', 0xFFDEEAEB, 5.0, None),
+    ('white_dim', 0xB9FFFFFF, 4.5, None),
+    ('warm_white', 0xFFFFFFD2, 5.0, None),
+    ('cyan', 0xFF80E5F0, 4.5, None),
+    ('amber', 0xFFD9C45E, 5.0, None),
+    ('red_blinking', 0xFFDF1616, 5.0, (6, 0)),
+    ('red_blinking_fast', 0xFFDF1616, 5.0, (5, 27)),
+    ('bright_red_blinking', 0xFFFF0000, 3.125, (6, 0)),
+    ('grey_blue', 0xFFA3B1BE, 3.75, None),
+    ('red', 0xFFDF1616, 3.125, None),
+    ('red_dim', 0xBADF1616, 2.5, None),
+    ('blue', 0xFF1E95E3, 2.5, None),
+    ('blue_blinking', 0xFF1E95E3, 3.125, (6, 0)),
+    ('yellow', 0xFFE0E027, 3.75, None),
+    ('white_2', 0xFFDEEAEB, 5.0, None),
+    ('white_3', 0xFFDEEAEB, 5.0, None),
+]
+
+
+def _nfs3_light_type_description(index: int) -> str:
+    name, color, size, blink = NFS3_TRACK_LIGHT_TYPES[index]
+    rgb = f'#{color & 0xFFFFFF:06X}' + (f' alpha {color >> 24}' if color >> 24 != 0xFF else '')
+    blinking = (
+        f', blinking {(1 << blink[0]) / 64:g} s on / off' + (f' (phase {blink[1]})' if blink[1] else '')
+        if blink
+        else ''
+    )
+    return f'{index} `{name}`: {rgb}, size {size:g}{blinking}'
 
 
 class FrdLightSource(DeclarativeCompoundBlock):
-    block_description = 'A light source placed in the block'
+    block_description = (
+        'A light source placed in the block: a glow nfs3.exe draws (0x41c9f0 -> 0x491190, for every block drawn, day '
+        'and night, unless the effects detail is off) as two additive squares (polygon flags 1, SRCALPHA / ONE) made on '
+        'the screen around its centre, both turned by (x / z + 1) / 4 turns as it moves across the screen: `SFX.FSH` '
+        "image `glw0` of the type's colour faded by (256 - z) / 256 and of a fixed size on the screen (half diagonal "
+        "0.025 x size x the focal length), and `glw3` of the type's colour and of a fixed size in the world (half "
+        "diagonal 0.2625 x size metres: the vertices' rhw 1.05 / z x size x 0.25). z is the depth in metres, drawn "
+        'from 1 to 256 m with the centre on the screen; both are z tested as if at z / 1.05 (rhw 1.05 / z, the '
+        "track's 1 / z), in front of the lamp they sit in. A car within 16 m of a light of the slices around it gets "
+        'its colour added to its ambient light (0x4b9550)'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         position = (
             Point3D(child=FixedPointBlock(length=4, fraction_bits=16, is_signed=True)),
             {'description': 'Position of the light source'},
         )
-        type = (IntegerBlock(length=4, is_signed=False), {'description': 'Light type', 'is_unknown': True})
+        type = (
+            EnumByteBlock(enum_names=[(i, t[0]) for i, t in enumerate(NFS3_TRACK_LIGHT_TYPES)]),
+            {
+                'description': 'The light type: its colour, size and blinking, of the table at nfs3.exe 0x55e3dc '
+                '(type & 15; blinking at 64 sim ticks per second):<br/>- '
+                + '<br/>- '.join(_nfs3_light_type_description(i) for i in range(len(NFS3_TRACK_LIGHT_TYPES)))
+            },
+        )
+        unk = (
+            IntegerBlock(length=3, is_signed=False),
+            {'description': 'The high bytes of the type: 0 in every NFS3 track, never read (0x491190 takes type & 15)'},
+        )
 
 
 class FrdBlock(DeclarativeCompoundBlock):
@@ -601,15 +684,17 @@ class ExtraObjectDataCrossType3(DeclarativeCompoundBlock):
         anim_delay = (
             IntegerBlock(length=2),
             {
-                'description': 'Delay between keyframes (animation speed). Unit is not confirmed, the converter '
-                'assumes 1/64 of a second'
+                'description': 'Delay between keyframes (animation speed): sim ticks (64 per second, 0 at the race '
+                "start) per keyframe, 6 when 0 or above 400 (nfs3.exe Anim_Keyframe 0x40f4b0, from the extra objects' "
+                'drawing 0x41ca40 at g_sim_tick 0x7d3684, looping)'
             },
         )
         animdata = (
             ArrayBlock(child=AnimData(), length='num_animdata'),
             {
-                'description': 'Animation keyframes, played in a loop. Object vertices are relative to the position '
-                'and orientation of the current keyframe'
+                'description': 'Animation keyframes, played in a loop: key k = (t / per) % (n - 1) blended with key '
+                'k + 1 by (t % per) / per (0x4b70f0), from key 0 to key n - 1, then key 0 again. Object vertices are '
+                'relative to the position and orientation of the current keyframe'
             },
         )
 
@@ -714,7 +799,43 @@ class TextureBlock(DeclarativeCompoundBlock):
         )
 
 
-class FrdMap(DeclarativeCompoundBlock):
+def _nfs3_track_sound_banks(id: str, patterns: List[str]) -> List[str]:
+    """The files `patterns` (`{nn}`: the number of the track `TR<nn>.FRD`, 2 hex digits as nfs3.exe 0x413bc0 names the
+    banks) of `Audio/SFX` in a folder above the track's (`GameData/Tracks/TRK<nnn>/` -> `GameData/Audio/SFX/`)"""
+    import os
+    import re
+
+    from library.utils.file_utils import find_files_case_insensitive
+    from library.utils.id import id_to_path
+
+    path = id_to_path(id)
+    match = re.match(r'tr(\d+)\.frd$', os.path.basename(path), re.IGNORECASE)
+    if not match:
+        return []
+    number = f'{int(match.group(1)):02X}'
+    folder = os.path.dirname(path)
+    for _ in range(4):
+        folder = os.path.dirname(folder)
+        found = find_files_case_insensitive(
+            [os.path.join(folder, 'Audio', 'SFX', p.format(nn=number)) for p in patterns]
+        )
+        if found:
+            return found
+    return []
+
+
+NFS3_TRACK_SOUNDS = LinkedFile(
+    'nfs3_track_sounds',
+    'Sound bank',
+    "`GameData/Audio/SFX/TR3D<nn>.BNK`: the sounds of the track's sound sources (`FrdSoundSource.sound`), which the "
+    "GUI's area panel lists and plays. The game takes `TRAM<nn>.BNK` without 3D sound, the banks with the suffix `N`, "
+    '`W`, `NW` at night, in the rain, both',
+    lambda id: _nfs3_track_sound_banks(id, ['TR3D{nn}.BNK', 'TRAMB{nn}.BNK', 'TRAM{nn}.BNK']),
+    offer=lambda id: _nfs3_track_sound_banks(id, ['TR3D{nn}*.BNK', 'TRAM{nn}*.BNK', 'TRAMB{nn}*.BNK']),
+)
+
+
+class FrdMap(DeclarativeCompoundBlock, FrdSpatialEditable):
     block_description = (
         'Main track file. The track is split into blocks (segments). Each block has its '
         'own vertex table ([FrdBlock](#frdblock)) and polygons at 3 levels of detail '
@@ -723,6 +844,26 @@ class FrdMap(DeclarativeCompoundBlock):
         'the `texture_blocks` table, which points to images in <track>0.QFS'
     )
     serializer = 'FrdMapSerializer'
+    # the GUI's track editor reads them (not the export)
+    linked_files = [NFS3_TRACK_SOUNDS]
+
+    @property
+    def schema(self) -> Dict:
+        return {
+            **super().schema,
+            'spatial_edit': FRD_SPATIAL_EDIT_KINDS,
+            # the light source types (`FrdLightSource.type`) for the GUI's area panel
+            'light_types': [
+                {
+                    'name': name,
+                    'color': f'#{color & 0xFFFFFF:06x}',
+                    'alpha': round((color >> 24) / 255, 4),
+                    'size': size,
+                    'blink_seconds': (1 << blink[0]) / 64 if blink else None,
+                }
+                for name, color, size, blink in NFS3_TRACK_LIGHT_TYPES
+            ],
+        }
 
     class Fields(DeclarativeCompoundBlock.Fields):
         unk = (BytesBlock(length=28), {'description': 'Unknown header', 'is_unknown': True})
@@ -791,7 +932,7 @@ def is_nfs3_speeds_file_size(size: int) -> bool:
     return n > 0 and n // 2 + 1 + n == size
 
 
-class Nfs3SpeedsFile(DeclarativeCompoundBlock):
+class Nfs3SpeedsFile(DeclarativeCompoundBlock, Nfs3SpeedsSpatialEditable):
     block_description = (
         'AI speeds and lanes of the track slices (GameData/Tracks/TRK<nnn>/SPEEDSF.BIN '
         'forward, SPEEDSR.BIN reversed track), loaded whole by nfs3.exe 0x40e000: two arrays over the n track '

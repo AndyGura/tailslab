@@ -93,6 +93,14 @@ class TestOrixGeometrySerializer(unittest.TestCase):
                 {'tail_lights': {'texture_color': '#00ff00', 'textures': ['J020'], 'off': '#420000', 'on': '#ff0000'}},
             )
 
+    def test_export_lists_every_file_it_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'model') + '/'
+            _, files = export('ZTSUPRA.VSM', 2, path)
+            written = {os.path.join(d, f) for d, _, names in os.walk(path) for f in names}
+            # the textures of the PSH and its car_colors.json in "assets/" too
+            self.assertEqual({os.path.normpath(x) for x in files}, {os.path.normpath(x) for x in written})
+
     def test_low_poly_model_uvs(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'model') + '/'

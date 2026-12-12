@@ -1,0 +1,44 @@
+@use '../../../common/model-editor/editor-3d';
+
+// the colour of the light's glow
+.swatch {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1px solid editor-3d.$separator;
+}
+
+.values {
+  .colorField {
+    flex: 0 0 auto;
+    padding: 0;
+
+    input[type='color'] {
+      width: 36px;
+      height: 20px;
+      padding: 0;
+      border: none;
+      background: none;
+      cursor: pointer;
+    }
+  }
+
+  .check {
+    flex: 0 0 auto;
+    padding: 0 4px;
+
+    input {
+      width: auto;
+    }
+  }
+}
+
+.play {
+  @include editor-3d.button;
+  padding: 1px 2px;
+}
+
+.hint.warning {
+  color: editor-3d.$snap;
+}

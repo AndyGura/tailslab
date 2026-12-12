@@ -1,0 +1,212 @@
+<details class="section" open>
+  <summary>
+    <span class="title">Slice {{ splineIndex }}</span>
+  </summary>
+  @if (slice; as s) {
+    <div class="properties">
+      <div class="row">
+        <span class="key" [matTooltip]="sliceDescription('position')">Position</span>
+        <div class="values">
+          @for (axis of ['x', 'y', 'z']; track axis) {
+            <label>
+              <span class="axis">{{ axis.toUpperCase() }}</span>
+              <input
+                type="number"
+                step="0.1"
+                [value]="rounded(s['position'][axis], 2)"
+                [disabled]="disabled"
+                (change)="sliceNumber('position/' + axis, $any($event.target))" />
+            </label>
+          }
+        </div>
+      </div>
+
+      <div class="row header">
+        <span class="key"></span>
+        <span class="column">Left</span>
+        <span class="column">Right</span>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="sliceDescription('left_border')">Border</span>
+        <div class="values">
+          @for (side of ['left', 'right']; track side) {
+            <label>
+              <input
+                type="number"
+                step="0.25"
+                min="0"
+                [value]="rounded(s[side + '_border'], 2)"
+                [disabled]="disabled"
+                (change)="sliceNumber(side + '_border', $any($event.target))" />
+              <span class="unit">m</span>
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="sliceDescription('flags')">Wall</span>
+        <div class="values">
+          @for (side of ['left', 'right']; track side) {
+            <label>
+              <select [disabled]="disabled" (change)="setWall($any(side), +$any($event.target).value)">
+                @for (value of wallValues; track value) {
+                  <option [value]="value" [selected]="wall($any(side)) === value">{{ wallLabel(value) }}</option>
+                }
+              </select>
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="sliceDescription('lanes')">Lanes</span>
+        <div class="values">
+          @for (side of ['left', 'right']; track side) {
+            <label [matTooltip]="sliceDescription('lanes', side + '_count')">
+              <input
+                type="number"
+                min="0"
+                max="15"
+                [value]="s['lanes'][side + '_count']"
+                [disabled]="disabled"
+                (change)="sliceNumber('lanes/' + side + '_count', $any($event.target), true)" />
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="sliceDescription('left_lane_width')">Lane width</span>
+        <div class="values">
+          @for (side of ['left', 'right']; track side) {
+            <label>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                [value]="rounded(s[side + '_lane_width'], 2)"
+                [disabled]="disabled"
+                (change)="sliceNumber(side + '_lane_width', $any($event.target))" />
+              <span class="unit">m</span>
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="sliceDescription('open_lanes')">Open lanes</span>
+        <app-track-lane-strip
+          [lanes]="openLanes"
+          [centre]="7"
+          [isOpen]="laneOpen"
+          [title]="laneTitle"
+          [outside]="laneOutside"
+          [disabled]="disabled"
+          (toggle)="toggleLane($event)"></app-track-lane-strip>
+      </div>
+    </div>
+    @if (sliceResource) {
+      <app-compact-fields
+        [resource]="sliceResource"
+        [fieldNames]="['normal', 'forward', 'right', 'unk0', 'block_idx', 'unk3']"
+        [disabled]="disabled"></app-compact-fields>
+    }
+  } @else if (colId) {
+    <div class="hint">Reading the slice of the COL file...</div>
+  } @else {
+    <div class="hint">No COL file: the slices are its records. Pick one in "Linked files"</div>
+  }
+</details>
+
+@if (speeds || lanes) {
+  <details class="section" open>
+    <summary>
+      <span class="title">AI of slice {{ splineIndex }}</span>
+    </summary>
+    <div class="properties">
+      @if (speedRecord; as r) {
+        <div class="row">
+          <span class="key" [matTooltip]="aiDescription('ai_speed', 'speed')">Speed</span>
+          <div class="values">
+            <label>
+              <input
+                type="number"
+                min="0"
+                max="255"
+                [value]="r['speed']"
+                [disabled]="disabled"
+                (change)="setSpeed($any($event.target))" />
+              <span class="unit">m/s</span>
+            </label>
+          </div>
+          <span class="info">{{ kmh(r['speed']) }}</span>
+        </div>
+      }
+      @if (aiLane !== null) {
+        <div class="row">
+          <span class="key" [matTooltip]="aiDescription('ai_lanes', 'lanes')">Racers lane</span>
+          <div class="values">
+            <label>
+              <select [disabled]="disabled" (change)="setAiLane(+$any($event.target).value)">
+                @for (lane of laneOptions; track lane) {
+                  <option [value]="lane" [selected]="aiLane === lane">{{ laneLabel(lane) }}</option>
+                }
+              </select>
+            </label>
+          </div>
+        </div>
+      }
+      <div class="info">
+        From {{ speeds?.name || 'no speeds file' }}, {{ lanes?.name || 'no lanes file' }} (pick others in "Linked
+        files": simulation, backward)
+      </div>
+    </div>
+  </details>
+}
+
+@if (block; as b) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Block {{ blockIndex }}</span>
+    </summary>
+    <div class="properties">
+      @if (blockPosition; as p) {
+        <div class="row">
+          <span class="key" [matTooltip]="trkDescription('block_positions')">Position</span>
+          <div class="values">
+            @for (axis of ['x', 'y', 'z']; track axis) {
+              <label>
+                <span class="axis">{{ axis.toUpperCase() }}</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  [value]="rounded(p[axis], 2)"
+                  [disabled]="disabled"
+                  (change)="trkNumber('block_positions/' + blockIndex + '/' + axis, $any($event.target))" />
+              </label>
+            }
+          </div>
+        </div>
+      }
+      <div class="row">
+        <span class="key" [matTooltip]="blockDescription('first_slice')">First slice</span>
+        <div class="values">
+          <label>
+            <input
+              type="number"
+              [value]="b.block['first_slice']"
+              [disabled]="disabled"
+              (change)="trkNumber(b.path + '/first_slice', $any($event.target), true)" />
+          </label>
+        </div>
+      </div>
+      <div class="info" [matTooltip]="blockDescription('nv8')">
+        Vertices: {{ b.block['nv8'] }} of the next block, {{ b.block['nv1'] }} own (low {{ b.block['nv4'] }}, medium
+        {{ b.block['nv2'] }})
+      </div>
+      <div class="info" [matTooltip]="blockDescription('high_polygons')">
+        Polygons + extra: high {{ polygons(b.block, 'high') }}, medium {{ polygons(b.block, 'medium') }}, low
+        {{ polygons(b.block, 'low') }}
+      </div>
+      <div class="info">Track objects: {{ trackObjects(b.block) }}</div>
+      <div class="hint">The block's vertices move in the Terrain edit mode, its props in Props</div>
+    </div>
+  </details>
+}

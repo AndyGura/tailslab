@@ -1,0 +1,10 @@
+@use '../../../common/model-editor/editor-3d';
+
+:host {
+  display: block;
+  font-size: 12px;
+}
+
+.field {
+  @include editor-3d.property-field;
+}

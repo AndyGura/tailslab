@@ -1,0 +1,147 @@
+@use '../editor-3d';
+
+:host {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 14rem);
+  min-height: 320px;
+  background-color: editor-3d.$panel-background;
+  color: editor-3d.$text;
+  border: 1px solid editor-3d.$border;
+  overflow: hidden;
+  font-size: 12px;
+
+  &.fill {
+    height: 100%;
+    min-height: 0;
+    box-sizing: border-box;
+  }
+}
+
+button {
+  @include editor-3d.button;
+}
+
+.header,
+.viewHeader {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  column-gap: 6px;
+  min-height: 32px;
+  padding: 2px 6px;
+  border-bottom: 1px solid editor-3d.$border;
+  user-select: none;
+
+  .spacer {
+    flex-grow: 1;
+  }
+}
+
+// the block: tabs, actions, maximize
+.header {
+  .tabs {
+    display: flex;
+    gap: 2px;
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+
+    &:not(:empty) {
+      padding-right: 6px;
+      border-right: 1px solid editor-3d.$separator;
+    }
+  }
+}
+
+// the 3D view: editing tools, view options; the editors' toolbars hide their button labels when it is narrow
+.viewHeader {
+  container: editor-3d-header / inline-size;
+  background-color: editor-3d.$panel-background-alt;
+
+  .tools {
+    display: flex;
+    align-items: center;
+    column-gap: 6px;
+    min-width: 0;
+  }
+
+  // the view options | the layout
+  .separator {
+    align-self: stretch;
+    width: 1px;
+    margin: 4px 0;
+    background-color: editor-3d.$separator;
+  }
+}
+
+@container editor-3d-header (max-width: 820px) {
+  .label {
+    display: none;
+  }
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.viewport {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.sidebar {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: editor-3d.$panel-background-alt;
+  border-left: 1px solid editor-3d.$border;
+
+  .resizer {
+    position: absolute;
+    left: -3px;
+    top: 0;
+    bottom: 0;
+    width: 6px;
+    cursor: col-resize;
+    z-index: 1;
+  }
+
+  .sidebarContent {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
+
+.status {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 22px;
+  padding: 0 8px;
+  border-top: 1px solid editor-3d.$border;
+  color: editor-3d.$text-dim;
+  font-size: 11px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+// the block's fields, as the other editors show them
+.data {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 1rem;
+  background-color: var(--mat-sys-surface, #ffffff);
+  color: var(--mat-sys-on-surface, #000000);
+  font-size: initial;
+}

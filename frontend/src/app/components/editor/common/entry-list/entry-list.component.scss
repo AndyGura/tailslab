@@ -1,0 +1,159 @@
+:host {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+// the rows with the longest texts, laid out out of view: `contentWidth`
+.measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+// a line as wide as the names: what the list adds to the width of a panel fitting its content (the viewport adds none)
+.content-width {
+  flex-shrink: 0;
+  height: 0;
+  max-width: 100%;
+}
+
+.viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  outline: none;
+
+  // the rows as wide as the list (the labels cut with an ellipsis), not as their content
+  ::ng-deep .cdk-virtual-scroll-content-wrapper {
+    width: 100%;
+  }
+}
+
+.slot {
+  box-sizing: border-box;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  column-gap: 8px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0 8px 0 16px;
+  cursor: pointer;
+  font: var(--mat-sys-body-large);
+  color: var(--mat-sys-on-surface, rgba(0, 0, 0, 0.87));
+  user-select: none;
+
+  &:hover {
+    background: rgba(0, 0, 0, 0.04);
+  }
+
+  &.selected {
+    background: #e0e0e0;
+  }
+
+  &.muted .label {
+    color: rgba(0, 0, 0, 0.4);
+  }
+}
+
+.type-icon {
+  flex-shrink: 0;
+  margin-right: 4px;
+  color: var(--mat-sys-on-surface-variant, rgba(0, 0, 0, 0.54));
+
+  &.dimmed {
+    opacity: 0.5;
+  }
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.label-line {
+  display: flex;
+  align-items: baseline;
+  column-gap: 8px;
+  min-width: 0;
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.detail {
+  font-size: 11px;
+  opacity: 0.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex-shrink: 2;
+}
+
+.sub {
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.badge {
+  flex-shrink: 0;
+  font-size: 11px;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.actions {
+  display: flex;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.group-header {
+  display: flex;
+  align-items: flex-end;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0 8px 4px;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: rgba(0, 0, 0, 0.6);
+  background: #f3f3f3;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+// many short records (`RecordListComponent`): smaller text
+:host(.dense) {
+  .row {
+    padding: 0 8px;
+    font: inherit;
+    font-size: 13px;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+  }
+
+  .label-line {
+    align-items: center;
+  }
+}

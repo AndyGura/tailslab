@@ -1,42 +1,77 @@
+import gzip
 import logging
 import math
+import mmap
+import json
 import os
 import re
 import struct
 import traceback
 from collections import defaultdict
 from configparser import ConfigParser, Error as ConfigParserError
-from typing import List, Tuple, Dict, Optional
+from typing import Any, Callable, List, Tuple, Dict, Optional
 
 from PIL import Image
 
-from library import require_resource_as
+from library import require_resource, require_resource_as
 from library.exceptions import DataIntegrityException
 from library.utils import path_join
 from library.utils.colors import decode_colors, rgba_floats
-from library.utils.file_utils import find_file_case_insensitive, find_folder_case_insensitive
-from library.utils.id import is_file_id, join_id, parse_item_id, split_id, split_last_id_part
+from library.utils.file_utils import (
+    find_file_case_insensitive,
+    find_files_case_insensitive,
+    find_folder_case_insensitive,
+)
+from library.linked_files import LinkedFile, linked_texture_pack_applies
+from library.utils.id import id_to_path, is_file_id, join_id, parse_item_id, path_to_name, split_id
 from resources.blackbox.chunks import find_chunk, find_chunks
 from resources.eac.archives import ShpiBlock, ShppBlock
 from resources.eac.bitmaps import EacImage
+from resources.eac.ini import IniFile, IniLookup, parse_porsche_ini
 from serializers import BaseFileSerializer
-from serializers.base import UiSerialization, current_resource
+from serializers.base import DIRECTORY_UI, MODEL_UI, UiSerialization, current_resource
 from serializers.bitmaps import nfs6_ps2_texture_settings
 from serializers.common.three_d import SubMesh, Mesh, export_scenes, Scene, terrain_chunk_scene
 from serializers.misc.nfs5_car_model import (
     NFS5_CAR_GLOBAL_FILES,
+    NFS5_GLARE_TEXTURES,
+    NFS5_MODEL_TEXTURES_FOLDER,
+    NFS5_PAGE_LAYERS_FILE,
     NFS5_SPECULAR_TEXTURES,
-    crp_car_is_image_used,
     nfs5_car_article_info,
-    nfs5_car_file_details,
     nfs5_car_material,
     nfs5_car_model_info,
     nfs5_damage_zones,
+    nfs5_image_rule,
+    nfs5_image_rule_passes,
+    nfs5_page_files,
     nfs5_race_slots,
-    nfs5_render_method,
+    nfs5_render_methods,
 )
-from serializers.misc.nfs5_road_network import nfs5_track_roads
+from serializers.misc.nfs5_track_chunks import (
+    nfs5_article_transform,
+    nfs5_track_chunks,
+    nfs5_track_spline,
+    nfs5_transform_point,
+)
+from resources.eac.geometries.nfs5 import crp_primitive_triangles, crp_stream_indices, crp_transform_normals
+from resources.eac.geometries.nfs6 import eagl_texture_file_name, is_eagl_car_model
 from serializers.misc.path_utils import escape_chars
+
+
+# conversion settings of a GUI export written as OBJ + MTL only
+OBJ_EXPORT_SETTINGS = {
+    'geometry__save_obj': True,
+    'geometry__save_blend': False,
+    'geometry__export_to_gg_web_engine': False,
+}
+
+
+def _next_archive_item_id(id: str) -> Optional[str]:
+    """The id of the item after the archive item `id` in its archive (`<archive>__children/<i + 1>/item/data`), None
+    for the id of no archive item"""
+    item = parse_item_id(id)
+    return join_id(item[0], 'children', str(item[1] + 1), 'item', 'data') if item else None
 
 
 class OripGeometrySerializer(BaseFileSerializer):
@@ -45,11 +80,7 @@ class OripGeometrySerializer(BaseFileSerializer):
         'OBJ + MTL directory',
         is_directory=True,
         reversible=True,
-        settings_patch={
-            'geometry__save_obj': True,
-            'geometry__save_blend': False,
-            'geometry__export_to_gg_web_engine': False,
-        },
+        settings_patch=OBJ_EXPORT_SETTINGS,
         # the GUI shows its OBJ import guide (rules of the import) before the folder is picked
         import_guide='orip_obj',
     )
@@ -124,9 +155,10 @@ class OripGeometrySerializer(BaseFileSerializer):
         # shpi is always next block
         from library import require_resource
 
-        shpi_id = id.split('/')
-        shpi_id[-3] = str(int(shpi_id[-3]) + 1)
-        (shpi_id, textures_shpi_block, textures_shpi_data), _ = require_resource('/'.join(shpi_id))
+        shpi_id = _next_archive_item_id(id)
+        if shpi_id is None:
+            raise DataIntegrityException('Cannot find SHPI archive for ORIP geometry')
+        (shpi_id, textures_shpi_block, textures_shpi_data), _ = require_resource(shpi_id)
         if not textures_shpi_data or not isinstance(textures_shpi_block, ShpiBlock):
             raise DataIntegrityException('Cannot find SHPI archive for ORIP geometry')
         return (shpi_id, textures_shpi_block, textures_shpi_data)
@@ -263,8 +295,10 @@ class OripGeometrySerializer(BaseFileSerializer):
 
         from serializers import ShpiArchiveSerializer
 
-        ShpiArchiveSerializer().serialize(textures_shpi_data, path_join(path, 'assets/'), shpi_id, textures_shpi_block)
-        return export_scenes([scene], path, self.settings)
+        textures = ShpiArchiveSerializer().serialize(
+            textures_shpi_data, path_join(path, 'assets/'), shpi_id, textures_shpi_block
+        )
+        return textures + export_scenes([scene], path, self.settings)
 
     def deserialize(self, file_paths: List[str], id=None, block=None, **kwargs) -> dict:
         """The ORIP loaded under `id` with the geometry of an OBJ + MTL (a folder holding one OBJ, "geometry.obj"
@@ -670,32 +704,50 @@ def orix_gouraud_polygons(data: dict, gouraud_records: Optional[Dict[int, list]]
     return result
 
 
+def _is_tnfs_psx_prop(id: str) -> bool:
+    return split_id(id)[0].upper().endswith('_POR.FAM')
+
+
+def _tnfs_psx_prop_textures_path(id: str) -> Optional[str]:
+    path = id_to_path(id)
+    return find_file_case_insensitive(f'{path[:-7]}PSH{path[-4:]}')
+
+
+TNFS_PSX_PROP_TEXTURES = LinkedFile(
+    'tnfs_psx_prop_textures',
+    'Textures',
+    "`Z<track>_PSH.FAM` next to the props: the PSH of the same item index holds the prop's images",
+    _tnfs_psx_prop_textures_path,
+    applies=_is_tnfs_psx_prop,
+)
+
+
 class OrixGeometrySerializer(OripGeometrySerializer):
     """PSX TNFS geometry (`OrixGeometry`: car models of `.VSM` / `.WSM`, track props of `_POR.FAM`), exported like the
     PC one (`OripGeometrySerializer`: mesh names by label, texture and partition, fx dummies, steering morphs), with
     the images of the PSH next to it as textures: most polygons have an image of their own"""
 
-    ui = UiSerialization('OBJ + MTL directory', is_directory=True)
+    ui = UiSerialization('OBJ + MTL directory', is_directory=True, settings_patch=OBJ_EXPORT_SETTINGS)
+    linked_files = [TNFS_PSX_PROP_TEXTURES]
 
     def deserialize(self, file_paths: List[str], id=None, block=None, **kwargs) -> dict:
         raise NotImplementedError('Importing PSX geometry is not supported')
 
     def require_shpi(self, id):
         """The PSH of the model: the item of a car archive named as the model with the extension `.psh` (the item
-        after the model without one), the item of the same index of `Z<track>_PSH.FAM` for a prop of
-        `Z<track>_POR.FAM`"""
+        after the model without one), the item of the same index of `Z<track>_PSH.FAM` (`TNFS_PSX_PROP_TEXTURES`) for
+        a prop of `Z<track>_POR.FAM`"""
         from library import require_resource
 
-        file_id, item_path = split_id(id)
-        if file_id.upper().endswith('_POR.FAM'):
-            is_lower = file_id[-7:-4].islower()
-            psh_id = join_id(f'{file_id[:-7]}{"psh" if is_lower else "PSH"}{file_id[-4:]}', item_path)
+        if _is_tnfs_psx_prop(id):
+            psh_path = TNFS_PSX_PROP_TEXTURES.path(id)
+            if psh_path is None:
+                raise DataIntegrityException('Cannot find Z<track>_PSH.FAM of the props')
+            psh_id = join_id(path_to_name(psh_path), split_id(id)[1])
         else:
-            psh_id = self._archive_sibling_id(id, '.psh')
+            psh_id = self._archive_sibling_id(id, '.psh') or _next_archive_item_id(id)
             if psh_id is None:
-                parts = id.split('/')
-                parts[-3] = str(int(parts[-3]) + 1)
-                psh_id = '/'.join(parts)
+                raise DataIntegrityException('Cannot find PSH archive for ORIX geometry')
         (psh_id, psh_block, psh_data), _ = require_resource(psh_id)
         if not psh_data or not isinstance(psh_block, ShppBlock):
             raise DataIntegrityException('Cannot find PSH archive for ORIX geometry')
@@ -709,13 +761,10 @@ class OrixGeometrySerializer(OripGeometrySerializer):
         without such an item, or for a model which is no archive item"""
         from library import require_resource
 
-        if is_file_id(id) or 'children/' not in id:
+        item = parse_item_id(id)
+        if item is None:
             return None
-        archive_path, _, entry_path = id.rpartition('children/')
-        if not entry_path.split('/')[0].isdigit():
-            return None
-        index = int(entry_path.split('/')[0])
-        archive_id, _ = split_last_id_part(archive_path + 'children')
+        archive_id, index = item
         (_, _, archive_data), _ = require_resource(archive_id)
         children = (archive_data.get('children') if isinstance(archive_data, dict) else None) or []
         alias = children[index].get('alias') if index < len(children) else None
@@ -832,35 +881,50 @@ class OrixGeometrySerializer(OripGeometrySerializer):
 
         from serializers import ShppArchiveSerializer
 
-        ShppArchiveSerializer().serialize(psh_data, path_join(path, 'assets/'), psh_id, psh_block)
-        return export_scenes([scene], path, self.settings)
+        textures = ShppArchiveSerializer().serialize(psh_data, path_join(path, 'assets/'), psh_id, psh_block)
+        return textures + export_scenes([scene], path, self.settings)
+
+
+def _nfs2_geo_textures_path(id: str) -> Optional[str]:
+    """`<model>.QFS` next to NFS2 `<model>.GEO`; for an NFS2 SE model of `CARDATA.VIV`, `CARMODEL/PC/<model>.QFS` two
+    folders up from the archive"""
+    from library import require_resource
+
+    item = parse_item_id(id)
+    if item and is_file_id(item[0]) and os.path.basename(id_to_path(item[0])).upper() == 'CARDATA.VIV':
+        archive_id, index = item
+        (_, _, viv_data), _ = require_resource(archive_id)
+        name = os.path.splitext(viv_data['children'][index]['alias'])[0]
+        folder = os.path.dirname(id_to_path(archive_id)) or '.'
+        return find_file_case_insensitive(
+            os.path.normpath(path_join(folder, '..', '..', 'CARMODEL', 'PC', f'{name}.QFS'))
+        )
+    return find_file_case_insensitive(f'{os.path.splitext(id_to_path(id))[0]}.QFS')
+
+
+NFS2_GEO_TEXTURES = LinkedFile(
+    'nfs2_geo_textures',
+    'Textures',
+    'The QFS named as the model: `<model>.QFS` next to an NFS2 `.GEO`, `CARMODEL/PC/<model>.QFS` for a model of NFS2 '
+    "SE's `CARDATA.VIV`",
+    _nfs2_geo_textures_path,
+)
 
 
 class GeoGeometrySerializer(BaseFileSerializer):
+    ui = MODEL_UI
+
     def __init__(self):
         super().__init__(is_dir=True)
 
-    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
-        from library import require_resource
+    linked_files = [NFS2_GEO_TEXTURES]
 
-        if 'CARDATA.VIV' in id:
-            # NFS2 SE
-            local_id = id[id.index('__children/') + 11 :]
-            idx = int(local_id[: local_id.index('/')])
-            (_, _, viv_data), _ = require_resource(id[: id.find('__children')])
-            qfs_name = viv_data['children'][idx]['alias'].upper()
-            qfs_id = path_join(id[: id.find('CARDATA.VIV')], f'../../CARMODEL/PC/{qfs_name[:-4]}.QFS')
-        else:
-            # NFS2
-            qfs_id = id[:-4] + '.QFS'
-        (shpi_id, textures_shpi_block, textures_shpi_data), _ = require_resource(qfs_id)
-        # unwrap QFS
-        shpi_id += '__data'
-        (textures_shpi_block, textures_shpi_data) = textures_shpi_block.get_child_block_with_data(
-            textures_shpi_data, 'data'
-        )
-        if not textures_shpi_data or not isinstance(textures_shpi_block, ShpiBlock):
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        qfs_path = NFS2_GEO_TEXTURES.path(id)
+        shpi = require_resource_as(path_to_name(qfs_path), ShpiBlock) if qfs_path else None
+        if shpi is None:
             raise DataIntegrityException('Cannot find QFS archive for GEO geometry')
+        shpi_id, textures_shpi_block, textures_shpi_data = shpi
         super().serialize(data, path)
         meshes = []
         object_properties = {}
@@ -937,8 +1001,10 @@ class GeoGeometrySerializer(BaseFileSerializer):
 
         from serializers import ShpiArchiveSerializer
 
-        ShpiArchiveSerializer().serialize(textures_shpi_data, path_join(path, 'assets/'), shpi_id, textures_shpi_block)
-        return export_scenes([scene], path, self.settings)
+        textures = ShpiArchiveSerializer().serialize(
+            textures_shpi_data, path_join(path, 'assets/'), shpi_id, textures_shpi_block
+        )
+        return textures + export_scenes([scene], path, self.settings)
 
 
 def geo_sub_mesh_properties(part_index: int, polygons: List[dict], name: str = '') -> dict:
@@ -1152,7 +1218,7 @@ class TextureExporter:
         return self.names[key]
 
 
-def crp_car_texture_page_sources(fsh_indices: List[int], tpg: ConfigParser = None) -> Dict[int, int]:
+def crp_car_texture_page_sources(fsh_indices: List[int], tpg: IniLookup = None) -> Dict[int, int]:
     """Maps texture page index (MaterialPartData.tex_page_index) to the index of the FSH part, which content is
     drawn on that page. Uses car's .tpg file if available. Without it, uses the layout all NFS5 cars share:
     FSH part N is file N+1 of .tpg, pages are: exterior (file 1), exterior copy, interior (file 2), extint (file 3),
@@ -1168,11 +1234,11 @@ def crp_car_texture_page_sources(fsh_indices: List[int], tpg: ConfigParser = Non
     for fsh_idx in fsh_indices:
         section = f'file{fsh_idx + 1}.details'
         if tpg.has_option(section, 'tpage'):
-            res[tpg.getint(section, 'tpage') - 1] = fsh_idx
+            res[tpg.getint(section, 'tpage', fallback=0) - 1] = fsh_idx
     for section in tpg.sections():
         match = re.fullmatch(r'tpage(\d+)\.details', section)
         if match and tpg.has_option(section, 'sourcetpage'):
-            source_page = tpg.getint(section, 'sourcetpage') - 1
+            source_page = tpg.getint(section, 'sourcetpage', fallback=0) - 1
             if source_page in res:
                 res[int(match.group(1)) - 1] = res[source_page]
     return res
@@ -1182,111 +1248,379 @@ def _find_sibling_file(file_path: str, file_name: str) -> Optional[str]:
     return find_file_case_insensitive(path_join(os.path.dirname(file_path) or '.', file_name))
 
 
+def _find_files_next_to(file_path: str, pattern: str) -> List[str]:
+    """The files next to `file_path` matching `pattern` (wildcards in the name, any letter case)"""
+    from library.utils.file_utils import find_files_case_insensitive
+
+    return find_files_case_insensitive([path_join(os.path.dirname(file_path) or '.', pattern)])
+
+
 def _point_list(p: dict) -> List[float]:
     return [p['x'], p['y'], p['z']]
-
-
-def crp_transform_normals(normals: List[List[float]], m: List[float]) -> List[List[float]]:
-    """Normals turned by a CRP `rt` transformation (16 floats, row vectors: x' = m0 x + m4 y + m8 z + m12, as
-    `Mesh.apply_transform_matrix` takes it): by the inverse transpose of its 3x3 part, unit length"""
-    a = [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]]
-    # cofactor matrix = det x inverse transpose; the determinant's sign keeps the sides
-    cof = [
-        [
-            a[(r + 1) % 3][(c + 1) % 3] * a[(r + 2) % 3][(c + 2) % 3]
-            - a[(r + 1) % 3][(c + 2) % 3] * a[(r + 2) % 3][(c + 1) % 3]
-            for c in range(3)
-        ]
-        for r in range(3)
-    ]
-    det = sum(a[0][c] * cof[0][c] for c in range(3))
-    sign = -1 if det < 0 else 1
-    result = []
-    for n in normals:
-        t = [sign * sum(cof[r][c] * n[c] for c in range(3)) for r in range(3)]
-        length = math.sqrt(sum(x * x for x in t)) or 1
-        result.append([x / length for x in t])
-    return result
-
-
-def crp_primitive_triangles(primitive_type: int, count: int) -> List[Tuple[int, int, int]]:
-    """Triangles (as positions of the part) of the primitives of a CRP `pr` part with `count` positions
-    (`TrianglePartData.primitive_type`): a triangle list as it is, a strip with every second triangle reversed (as
-    Direct3D draws strips; checked against the triangle lists sharing their edges), quads as the triangles 0 1 2 and
-    0 2 3 (as Porsche.exe's collision splits them, 0x4750b0). Lines (and unknown types) give none"""
-    if primitive_type == 3:
-        return [(i, i + 1, i + 2) for i in range(0, count - 2, 3)]
-    if primitive_type == 1:
-        return [(k + 1, k, k + 2) if k % 2 else (k, k + 1, k + 2) for k in range(count - 2)]
-    if primitive_type == 4:
-        return [t for i in range(0, count - 3, 4) for t in ((i, i + 1, i + 2), (i, i + 2, i + 3))]
-    return []
-
-
-def crp_stream_indices(part_data: dict, count: int, row: dict, stride: int) -> Optional[List[int]]:
-    """Index into the stream of the info row `row` (vertices: stride 16, UVs: 8, ...) of each of the `count`
-    positions of a CRP `pr` part (Porsche.exe 0x5a0bc0): the byte of the index table of the row's `index_stream`
-    (0xffff: the position itself) + the row's offset / stride. None if the part lacks that index table"""
-    base = row['offset'] // stride
-    if row['index_stream'] == 0xFFFF:
-        return [base + i for i in range(count)]
-    if row['index_stream'] >= len(part_data['index_rows']):
-        return None
-    tables = part_data['index_table'] + part_data['uv_index_table']
-    start = part_data['index_rows'][row['index_stream']]['offset']
-    if start + count > len(tables):
-        return None
-    return [x + base for x in tables[start : start + count]]
 
 
 def _crp_texture_tag(value: int) -> str:
     return value.to_bytes(4, 'little').decode('latin-1')
 
 
+def _is_nfs5_track(id: str) -> bool:
+    from library import require_resource
+
+    (_, _, data), _ = require_resource(id)
+    return isinstance(data, dict) and data.get('resource_id') == 'karT'
+
+
+def is_nfs5_front_end_model(id: Optional[str]) -> bool:
+    """Whether a CRP is a model of the front end's 3D rooms, `FEData/Models/*.crp` (the dealerships, factory, garage,
+    victory room, track and its wall): Porsche.exe loads these through the car model code from the front end's models
+    folder (FUN_004d1160 kind 2, the path global 0x65b34c; the cars, kind 0, from CarModel, 0x65b300) with every light
+    on (R3DCar_SetLightOn for lights 0..19), no paint colours (-1) and stripe package 0"""
+    if not id:
+        return False
+    folder = os.path.dirname(id_to_path(id))
+    return (
+        os.path.basename(folder).lower() == 'models' and os.path.basename(os.path.dirname(folder)).lower() == 'fedata'
+    )
+
+
+def _is_nfs5_model(id: str) -> bool:
+    """A CRP drawn by the car model code: a car or a front-end model"""
+    return not _is_nfs5_track(id)
+
+
+def _is_nfs5_car(id: str) -> bool:
+    return _is_nfs5_model(id) and not is_nfs5_front_end_model(id)
+
+
+def _game_file_above(*relative: str):
+    """A `LinkedFile.find` of the file `relative` (any case) in a folder above the one of the resource's file, up to
+    4 levels: NFS3 `GameData/Render/Pc/SFX.FSH` from `GameData/CarModel/<car>/car.viv` (the pursuit cars'
+    `CarModel/Traffic/PURSUIT/<n>/car.viv`), NFS4 `Data/GameArt/SFX.FSH` from `Data/Cars/<car>/car.viv`"""
+
+    def find(id: str) -> Optional[str]:
+        folder = os.path.dirname(id_to_path(id))
+        for _ in range(4):
+            folder = os.path.dirname(folder)
+            found = find_file_case_insensitive(os.path.join(folder, *relative))
+            if found:
+                return found
+        return None
+
+    return find
+
+
+def _crp_sibling(file_name: str):
+    """A `LinkedFile.find` of the file `file_name` next to the CRP"""
+    return lambda id: _find_sibling_file(id_to_path(id), file_name)
+
+
+NFS5_CAR_TEXTURE_PAGES = LinkedFile(
+    'nfs5_car_texture_pages',
+    'Texture pages',
+    "`<car>.tpg` next to the CRP (a front-end model's too): the images of the car's FSH parts and of the global files "
+    'each texture page of a race gets, the body styles (without it: the layout every NFS5 car shares, every image)',
+    lambda id: _find_sibling_file(id_to_path(id), os.path.splitext(os.path.basename(id_to_path(id)))[0] + '.tpg'),
+    applies=_is_nfs5_model,
+)
+NFS5_CAR_STRIPE_PACKAGES = LinkedFile(
+    'nfs5_car_stripe_packages',
+    'Stripe packages',
+    '`packages.ini` next to the CRP: the paint bands of each stripe package (`nfs5Car` of the export)',
+    _crp_sibling('packages.ini'),
+    applies=_is_nfs5_car,
+)
+# by `NFS5_CAR_GLOBAL_FILES` index
+NFS5_CAR_GLOBAL_TEXTURES = [
+    LinkedFile(
+        f'nfs5_car_global_{os.path.splitext(name)[0]}',
+        name,
+        f'`{name}` next to the CRP: the global file {i + 1} of the `.tpg` (`global={i + 1}`), drawn on the texture '
+        f'pages naming it',
+        _crp_sibling(name),
+        applies=_is_nfs5_car,
+    )
+    for i, name in enumerate(NFS5_CAR_GLOBAL_FILES)
+]
+NFS5_CAR_SPECULAR_TEXTURES = LinkedFile(
+    'nfs5_car_specular_textures',
+    'Specular textures',
+    '`carcmn.fsh` next to the CRP: the specular textures of the race and front end (`assets/specular/`)',
+    _crp_sibling('carcmn.fsh'),
+    applies=_is_nfs5_car,
+)
+NFS5_GLARE_TEXTURES_FILE = LinkedFile(
+    'nfs5_glare_textures',
+    'Glare textures',
+    "The game's `GameData/Render/common.fsh`: the images Porsche.exe draws the light glares of the cars with "
+    '(`CARG`, `SPIK`, `GLNT`, `FEGL`, exported as `assets/glare/<name>.png`) and the flares of the track lights '
+    'with (`GLAR`, `SPIK`, `BLUR`, the images `flare.dat` names, as `flares/<name>.png`)',
+    _game_file_above('GameData', 'Render', 'common.fsh'),
+)
+
+
+def _nfs5_track_texture_files(id: str) -> List[str]:
+    """The FSH files the track CRP names (its `TextPart2` parts) next to it"""
+    from library import require_resource
+
+    (_, block, data), _ = require_resource(id)
+    text_choice_index = block.field_blocks_map['common_parts'].child.get_choice_index_by_class_name('TextPart2')
+    names = [x['data']['data'] for x in data['common_parts'] if x['choice_index'] == text_choice_index]
+    return [_find_sibling_file(id_to_path(id), name) for name in names]
+
+
+NFS5_TRACK_TEXTURES = LinkedFile(
+    'nfs5_track_textures',
+    'Textures',
+    'The FSH the track CRP names, next to it (`<track>.fsh`): the images of its materials',
+    _nfs5_track_texture_files,
+    applies=_is_nfs5_track,
+    offer=lambda id: _find_files_next_to(id_to_path(id), '*.fsh'),
+)
+NFS5_TRACK_COLLISION_FOLDER = LinkedFile(
+    'nfs5_track_collision_folder',
+    'Collision files',
+    "The folder with `animdefs.txt`, `<track>.edg` and the track's `.scn` files, the CRP's own: the collision worlds "
+    'of `collision.json` (the export only, the viewer does not draw them) and the race objects of their scenes (the '
+    'finish banners, drawn by the viewer too)',
+    lambda id: os.path.dirname(id_to_path(id)) or '.',
+    folder=True,
+    applies=_is_nfs5_track,
+)
+
+
+def _nfs5_track_name(id: str) -> str:
+    """The track's name: its CRP's file name without the extension (`monaco1`)"""
+    return os.path.splitext(os.path.basename(id_to_path(id)))[0]
+
+
+NFS5_TRACK_WALL_EDGES = LinkedFile(
+    'nfs5_track_wall_edges',
+    'Wall edges',
+    "`<track>.edg` of the collision files folder: the walls of the track's collision (`Nfs5WallEdges`). The track "
+    "editor's terrain and prop moves move the edges at the vertices they move along",
+    lambda id: find_file_case_insensitive(
+        path_join(NFS5_TRACK_COLLISION_FOLDER.path(id) or '.', _nfs5_track_name(id) + '.edg')
+    ),
+    applies=_is_nfs5_track,
+)
+
+
+NFS5_TRACK_JUNCTIONS = LinkedFile(
+    'nfs5_track_junctions',
+    'Junction weights',
+    "`<track>.jnc` next to the track CRP: the weights of the road's junctions (`Nfs5Junctions`), which Porsche.exe "
+    'reads only when it has a record per junction the road spline makes. The track viewer\'s "Game data" counts its '
+    'records',
+    lambda id: find_file_case_insensitive(
+        path_join(os.path.dirname(id_to_path(id)) or '.', _nfs5_track_name(id) + '.jnc')
+    ),
+    applies=_is_nfs5_track,
+)
+
+
+def _nfs5_racing_line_file(reverse: int):
+    def find(id: str) -> Optional[str]:
+        folder = os.path.dirname(id_to_path(id)) or '.'
+        return find_file_case_insensitive(path_join(folder, 'racer', 'work', f'{_nfs5_track_name(id)}{reverse}.lsp'))
+
+    return find
+
+
+NFS5_TRACK_RACING_LINE = LinkedFile(
+    'nfs5_track_racing_line',
+    'Racing line',
+    "`racer/work/<track>0.lsp` next to the track: the AI racers' line of a forward race (the track editor's \"AI "
+    'line", `ai_line.json`)',
+    _nfs5_racing_line_file(0),
+    applies=_is_nfs5_track,
+)
+NFS5_TRACK_RACING_LINE_REVERSE = LinkedFile(
+    'nfs5_track_racing_line_reverse',
+    'Racing line (reversed)',
+    "`racer/work/<track>1.lsp` next to the track: the AI racers' line of a reversed race (the track editor's \"AI "
+    'line (reversed)", `ai_line_reverse.json`)',
+    _nfs5_racing_line_file(1),
+    applies=_is_nfs5_track,
+)
+NFS5_TRACK_AUDIO_SCENE = LinkedFile(
+    'nfs5_track_audio_scene',
+    'Audio scene',
+    "The track's scene file of sound sources next to it, `<track>_audio.scn` (`<track>_aud.scn` of industrial; any "
+    "case): the sound sources of the chunks' dummies and of the track editor",
+    lambda id: [
+        _find_sibling_file(id_to_path(id), f'{_nfs5_track_name(id)}{suffix}.scn') for suffix in ('_audio', '_aud')
+    ],
+    applies=_is_nfs5_track,
+    offer=lambda id: _find_files_next_to(id_to_path(id), f'{_nfs5_track_name(id)}*.scn'),
+)
+
+
+NFS5_TRACK_START_SCENE = LinkedFile(
+    'nfs5_track_start_scene',
+    'Start scene',
+    "The track's start file next to it, `<track>_fstart.scn` (any case): its trigger lines (the start and the finish) "
+    'of the track editor; a reversed race reads `<track>_bstart.scn`, picked here',
+    lambda id: _find_sibling_file(id_to_path(id), f'{_nfs5_track_name(id)}_fstart.scn'),
+    applies=_is_nfs5_track,
+    optional=True,
+    offer=lambda id: _find_files_next_to(id_to_path(id), f'{_nfs5_track_name(id)}*.scn'),
+)
+
+NFS5_TRACK_CAMERAS_SCENE = LinkedFile(
+    'nfs5_track_cameras_scene',
+    'Cameras scene',
+    "The track's cameras file next to it, `<track>_cameras.scn` (any case): the trackside cameras of the track editor",
+    lambda id: _find_sibling_file(id_to_path(id), f'{_nfs5_track_name(id)}_cameras.scn'),
+    applies=_is_nfs5_track,
+    optional=True,
+    offer=lambda id: _find_files_next_to(id_to_path(id), f'{_nfs5_track_name(id)}*.scn'),
+)
+
+NFS5_TRACK_FLARES = LinkedFile(
+    'nfs5_track_flares',
+    'Light flares',
+    "The game's `GameData/Render/flare.dat` (`Nfs5Flares`): the flares Porsche.exe draws the track's lights with "
+    '(0x451940), by the tag of each light; exported as `flares.json`',
+    _game_file_above('GameData', 'Render', 'flare.dat'),
+    applies=_is_nfs5_track,
+)
+
+
+def nfs5_track_flares_json(flares: List[dict], tags) -> dict:
+    """The flares of `flare.dat` (`Nfs5Flares` records) of the tags `tags` as the track viewer draws them (nfs-three-lib
+    `nfs5-track-flares.ts`): per tag `flags`, `phase`, `on_ticks`, `off_ticks` and its drawn `layers` (`image` of
+    `common.fsh`, `color` [r, g, b, a] 0..1, `size` the square's side in metres)"""
+    out = {}
+    wanted = set(tags)
+    for flare in flares:
+        tag = flare['tag'][::-1]
+        if tag not in wanted or tag in out:
+            continue
+        out[tag] = {
+            'flags': flare['flags'],
+            'phase': flare['phase'],
+            'on_ticks': flare['on_ticks'],
+            'off_ticks': flare['off_ticks'],
+            'layers': [
+                {
+                    'image': texture[::-1],
+                    'color': [((color >> s) & 255) / 255 for s in (16, 8, 0, 24)],
+                    'size': round(size * 0.1, 4),
+                }
+                for texture, color, size in zip(flare['textures'], flare['colors'], flare['sizes'])
+                if texture[::-1] != 'null'
+            ],
+        }
+    return out
+
+
+NFS5_TRACK_SOUNDS = LinkedFile(
+    'nfs5_track_sounds',
+    'Track sounds',
+    '`GameData/Sounds/track.viv`: the sound banks of the sound sources (Porsche.exe 0x4affd0: a bank is the number '
+    'its name ends with, `crows1_006.bnk` the sound 6), played by the track editor',
+    lambda id: find_file_case_insensitive(
+        path_join(os.path.dirname(os.path.dirname(id_to_path(id))) or '.', 'Sounds', 'track.viv')
+    ),
+    applies=_is_nfs5_track,
+    optional=True,
+)
+
+
+def nfs5_track_sound_banks(names: List[str]) -> Dict[int, int]:
+    """The track sound table of Porsche.exe 0x4affd0 from the item names of `track.viv`: sound -> the index of its bank,
+    a bank's sound `atoi` of its name's last 7 characters (`299.bnk`), a later bank of a sound replacing an earlier one,
+    sounds 0..999"""
+    table = {}
+    for index, name in enumerate(names):
+        match = re.match(r'\s*([+-]?\d+)', name[-7:] if len(name) >= 7 else name)
+        sound = int(match.group(1)) if match else 0
+        if 0 <= sound < 1000:
+            table[sound] = index
+    return table
+
+
 class CrpGeometrySerializer(BaseFileSerializer):
+    # a car's or front-end model's export imports back (`deserialize`): the GUI's export has the OBJ
+    ui = UiSerialization(
+        '3D files directory', is_directory=True, reversible=True, settings_patch={'geometry__save_obj': True}
+    )
+    linked_files = [
+        NFS5_CAR_TEXTURE_PAGES,
+        NFS5_CAR_STRIPE_PACKAGES,
+        *NFS5_CAR_GLOBAL_TEXTURES,
+        NFS5_CAR_SPECULAR_TEXTURES,
+        NFS5_GLARE_TEXTURES_FILE,
+        NFS5_TRACK_TEXTURES,
+        NFS5_TRACK_COLLISION_FOLDER,
+        NFS5_TRACK_WALL_EDGES,
+        NFS5_TRACK_JUNCTIONS,
+        NFS5_TRACK_RACING_LINE,
+        NFS5_TRACK_RACING_LINE_REVERSE,
+        NFS5_TRACK_AUDIO_SCENE,
+        NFS5_TRACK_START_SCENE,
+        NFS5_TRACK_CAMERAS_SCENE,
+        NFS5_TRACK_SOUNDS,
+    ]
+
     def __init__(self):
         super().__init__(is_dir=True)
 
+    def deserialize(self, file_paths: List[str], id=None, block=None, **kwargs) -> dict:
+        """The folder of a car's or front-end model's export, edited, into the CRP loaded under `id`
+        (serializers/misc/nfs5_car_import.py): only what differs from the export as made now changes. The other files
+        it changes (the game's FSH files, the .tpg, packages.ini) are left in `deserialize_related` ({id: data}), the
+        summary in `deserialize_report`"""
+        from serializers.misc.nfs5_car_import import import_nfs5_model
+
+        data, self.deserialize_related, self.deserialize_report = import_nfs5_model(self, file_paths, id, block)
+        return data
+
     @staticmethod
-    def _read_ini(file_path: Optional[str]) -> Optional[ConfigParser]:
-        if not file_path:
+    def _read_ini(linked: LinkedFile, id) -> Optional[IniLookup]:
+        """A linked `.tpg` or `packages.ini` as Porsche.exe reads its keys (`parse_porsche_ini`), the file as it is in
+        its tab (its unsaved changes too); None without one, or when it is no INI file the loader reads"""
+        path = linked.path(id)
+        if not path:
             return None
-        ini = ConfigParser(strict=False, interpolation=None)
         try:
-            ini.read(file_path)
-        except ConfigParserError, UnicodeDecodeError:
+            (_, block, data), _ = require_resource(path_to_name(path))
+        except Exception:
+            traceback.print_exc()
             return None
-        return ini
+        if not isinstance(block, IniFile) or not data:
+            return None
+        return IniLookup(parse_porsche_ini(block.render(data)[0]))
 
-    def _car_files(self, id) -> Tuple[Optional[ConfigParser], Optional[ConfigParser], Optional[str]]:
-        """The car's `.tpg` and the game's `packages.ini` next to the CRP, and the CRP's folder"""
-        from library.loader import id_to_path
-
+    def _car_files(self, id) -> Tuple[Optional[IniLookup], Optional[IniLookup]]:
+        """The car's `.tpg` (`NFS5_CAR_TEXTURE_PAGES`) and the game's `packages.ini` (`NFS5_CAR_STRIPE_PACKAGES`)"""
         if not id:
-            return None, None, None
-        crp_path = id_to_path(id)
-        tpg = self._read_ini(_find_sibling_file(crp_path, os.path.splitext(os.path.basename(crp_path))[0] + '.tpg'))
-        packages = self._read_ini(_find_sibling_file(crp_path, 'packages.ini'))
-        return tpg, packages, os.path.dirname(crp_path) or '.'
+            return None, None
+        return self._read_ini(NFS5_CAR_TEXTURE_PAGES, id), self._read_ini(NFS5_CAR_STRIPE_PACKAGES, id)
 
     def _load_car_textures(
-        self, data, path, id, block, tpg: Optional[ConfigParser], car_dir: Optional[str]
-    ) -> Dict[int, Tuple[list, Optional[int], Optional[int]]]:
+        self, data, path, id, block, tpg: Optional[IniLookup]
+    ) -> Tuple[Dict[int, Tuple[list, Optional[int], Optional[int]]], Optional[dict]]:
         """Exports textures from FSH parts and prepares texture pages. Returns texture page index ->
-        (images with positions, page width, page height). The images are in drawing order (`compose_texture_page`:
-        the first one wins): with the car's `.tpg` the pages a race draws for the first body style (Porsche.exe
-        R3DObject_BuildTexturePages 0x442790, R3DCar_DrawFileImages 0x443f60: each image of the page's file in file order,
-        a later one over an earlier one, each `crp_car_is_image_used` by `nfs5_race_slots` (driver 0, the roof up) on a
-        day track; `mirror=1`
-        a second copy at the mirror offset; `global=k` files from the game's CarModel folder); without it the
-        layout all NFS5 cars share, every image. The paint is not applied: the band codes stay in the alpha"""
+        (images with positions, page width, page height), and `nfs5Car.pageLayers` (None without the `.tpg`). The
+        images are in drawing order (`compose_texture_page`: the first one wins): with the car's `.tpg` the pages a race
+        draws for the first body style (Porsche.exe R3DObject_BuildTexturePages 0x442790, R3DCar_DrawFileImages
+        0x443f60: each image of the page's file in file order, a later one over an earlier one, each passing its
+        `nfs5_image_rule` by `nfs5_race_slots` (driver 0, the roof up) on a day track; `mirror=1` a second copy at the
+        mirror offset; `global=k` files from the game's CarModel folder); without it the layout all NFS5 cars share,
+        every image. The paint is not applied: the band codes stay in the alpha.
+        `pageLayers` (`_write_page_layers`): every image of each page with its rule, for a viewer drawing another
+        style, driver or parts, the showroom's or a night track's images.
+        `self.page_sources` (the import's: a texel of a page goes to the image drawn there): page index -> (file, item
+        index in the file's SHPI, x, y, width, height) of each image drawn on it, the first one wins; the file is
+        ('fsh', FSH part idx) or ('global', k)"""
         from library.loader import path_to_name
         from serializers import ShpiArchiveSerializer, ImageSerializer
 
         misc_choice = block.field_blocks_map['common_parts'].child
         fsh_choice_index = misc_choice.get_choice_index_by_class_name('FSHPart')
         shpi_block = ShpiBlock()
-        # FSH part index -> (alias, image, x, y) of every image, in file order
+        # FSH part index -> (alias, image, x, y, (file, item index)) of every image, in file order
         fsh_images = {}
         for i, x in enumerate(data['common_parts']):
             if x['choice_index'] != fsh_choice_index:
@@ -1295,11 +1629,11 @@ class CrpGeometrySerializer(BaseFileSerializer):
             assert fsh_part['num_data'] == 1
             fsh_data = fsh_part['data'][0]
             fsh_data_id = join_id(id, 'common_parts', str(i), 'data', 'data', '0')
-            textures_path = path_join(path, f'textures/{fsh_part["idx"]}/')
+            textures_path = path_join(path, f'{NFS5_MODEL_TEXTURES_FOLDER}/{fsh_part["idx"]}/')
             exported_files = set(ShpiArchiveSerializer().serialize(fsh_data, textures_path, fsh_data_id, shpi_block))
             aliases = [child['alias'] for child in fsh_data['children']]
             images = []
-            for _, child, item_block, _ in shpi_block.items(fsh_data, EacImage):
+            for item_index, child, item_block, _ in shpi_block.items(fsh_data, EacImage):
                 # reuse the image, exported by archive serializer, if its file name is unambiguous
                 png_path = escape_chars(path_join(textures_path, child['alias'].replace('/', '_'))) + '.png'
                 try:
@@ -1316,27 +1650,30 @@ class CrpGeometrySerializer(BaseFileSerializer):
                     # the page is composed without images which cannot be converted
                     traceback.print_exc()
                     continue
-                images.append((child['alias'], image, *crp_image_atlas_position(child['item']['data'])))
+                images.append(
+                    (
+                        child['alias'],
+                        image,
+                        *crp_image_atlas_position(child['item']['data']),
+                        (('fsh', fsh_part['idx']), item_index),
+                    )
+                )
             fsh_images[fsh_part['idx']] = images
 
         global_images = {}
 
         def file_images(file_index: int, details: dict) -> list:
-            """(alias, image, x, y) of a file (0-based): its CRP FSH part or the global file of `global`"""
+            """(alias, image, x, y, source) of a file (0-based): its CRP FSH part or the global file of `global`"""
             if not details['global']:
                 return fsh_images.get(file_index, [])
             k = details['global']
             if k not in global_images:
                 global_images[k] = []
-                fsh_path = (
-                    _find_sibling_file(path_join(car_dir, 'x'), NFS5_CAR_GLOBAL_FILES[k - 1])
-                    if car_dir and 0 < k <= len(NFS5_CAR_GLOBAL_FILES)
-                    else None
-                )
+                fsh_path = NFS5_CAR_GLOBAL_TEXTURES[k - 1].path(id) if 0 < k <= len(NFS5_CAR_GLOBAL_TEXTURES) else None
                 shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock) if fsh_path else None
                 if shpi is not None:
                     fsh_id, global_block, global_data = shpi
-                    for _, child, item_block, _ in global_block.items(global_data, EacImage):
+                    for item_index, child, item_block, _ in global_block.items(global_data, EacImage):
                         try:
                             image = ImageSerializer().to_image(
                                 child['item']['data'],
@@ -1347,67 +1684,99 @@ class CrpGeometrySerializer(BaseFileSerializer):
                             traceback.print_exc()
                             continue
                         global_images[k].append(
-                            (child['alias'], image, *crp_image_atlas_position(child['item']['data']))
+                            (
+                                child['alias'],
+                                image,
+                                *crp_image_atlas_position(child['item']['data']),
+                                (('global', k), item_index),
+                            )
                         )
             return global_images[k]
 
-        def race_pages(tpg):
-            slots = nfs5_race_slots(tpg)
-            pages = {}
-            for page in range(tpg.getint('header', 'numtpages', fallback=0)):
-                source = tpg.getint(f'tpage{page + 1}.details', 'sourcetpage', fallback=page + 1)
-                file_index = next(
-                    (
-                        f
-                        for f in range(tpg.getint('header', 'numfiles', fallback=0))
-                        if nfs5_car_file_details(tpg, f + 1)['tpage'] == source
-                    ),
-                    None,
-                )
-                if file_index is None:
-                    continue
-                details = nfs5_car_file_details(tpg, file_index + 1)
+        def page_layers(tpg) -> Dict[int, list]:
+            """The images of each page in drawing order: (alias, image, x, y, rule, source)"""
+            layers = {}
+            for page, (file_index, details) in nfs5_page_files(tpg).items():
                 drawn = []
-                for alias, image, x, y in file_images(file_index, details):
-                    if not crp_car_is_image_used(tpg, file_index + 1, alias, slots):
-                        continue
-                    drawn.append((image, x, y))
+                for alias, image, x, y, source in file_images(file_index, details):
+                    rule = nfs5_image_rule(tpg, file_index + 1, alias)
+                    drawn.append((alias, image, x, y, rule, source))
                     if details['mirror']:
-                        drawn.append((image, x + details['mirrorOffset'][0], y + details['mirrorOffset'][1]))
-                section = f'tpage{page + 1}.details'
-                width = tpg.getint(section, 'width', fallback=0) or None
-                height = tpg.getint(section, 'height', fallback=0) or None
-                # the last image drawn wins: compose_texture_page keeps the first of overlapping ones
-                pages[page] = (drawn[::-1], width, height)
-            return pages
+                        offset = details['mirrorOffset']
+                        drawn.append((alias, image, x + offset[0], y + offset[1], rule, source))
+                layers[page] = drawn
+            return layers
 
+        self.page_sources = {}
         if tpg is not None:
             try:
-                pages = race_pages(tpg)
+                layers = page_layers(tpg)
+                slots = nfs5_race_slots(tpg)
+                pages = {}
+                for page, drawn in layers.items():
+                    section = f'tpage{page + 1}.details'
+                    # the last image drawn wins: compose_texture_page keeps the first of overlapping ones
+                    shown = [x for x in drawn if nfs5_image_rule_passes(x[4], slots)][::-1]
+                    pages[page] = (
+                        [(image, x, y) for _, image, x, y, _, _ in shown],
+                        tpg.getint(section, 'width', fallback=0) or None,
+                        tpg.getint(section, 'height', fallback=0) or None,
+                    )
+                    self.page_sources[page] = [
+                        (*source, x, y, image.width, image.height) for _, image, x, y, _, source in shown
+                    ]
                 if pages:
-                    return pages
-            except ValueError, ConfigParserError:
+                    return pages, self._write_page_layers(path, layers)
+            except ValueError:
                 # malformed .tpg: use the default layout
                 traceback.print_exc()
+                self.page_sources = {}
         pages = {}
         for page_idx, fsh_idx in crp_car_texture_page_sources(list(fsh_images.keys())).items():
-            pages[page_idx] = ([(image, x, y) for _, image, x, y in fsh_images[fsh_idx]], None, None)
-        return pages
+            pages[page_idx] = ([(image, x, y) for _, image, x, y, _ in fsh_images[fsh_idx]], None, None)
+            self.page_sources[page_idx] = [
+                (*source, x, y, image.width, image.height) for _, image, x, y, source in fsh_images[fsh_idx]
+            ]
+        return pages, None
+
+    @staticmethod
+    def _write_page_layers(path: str, layers: Dict[int, list]) -> dict:
+        """`nfs5Car.pageLayers` of the images of each texture page in drawing order, (alias, image, x, y, rule):
+        `file` (`NFS5_PAGE_LAYERS_FILE`, relative to the export folder) holds every image once, RGBA, rows from the
+        top, gzip-compressed (2 MB of a car's 450 KB: the driver's suit and head pages hold an image per driver);
+        `images` their width, height and byte offset in the uncompressed data; `pages` page index -> the layers drawn onto it
+        in order, a later one replacing the texels under it (`image`, `x`, `y` of its top left texel on the page,
+        `alias`, `rule`: `nfs5_image_rule`, null: always drawn). Nfs5CarMeshController composes a page as
+        R3DObject_BuildTexturePages 0x442790 does from its geometry configuration"""
+        index_of = {}
+        images = []
+        pages = {}
+        texels = bytearray()
+        for page, drawn in sorted(layers.items()):
+            entries = []
+            for alias, image, x, y, rule, *_ in drawn:
+                if id(image) not in index_of:
+                    index_of[id(image)] = len(images)
+                    images.append({'width': image.width, 'height': image.height, 'offset': len(texels)})
+                    texels += image.convert('RGBA').tobytes()
+                entries.append({'image': index_of[id(image)], 'x': x, 'y': y, 'alias': alias.rstrip(' '), 'rule': rule})
+            pages[str(page)] = entries
+        with open(path_join(path, NFS5_PAGE_LAYERS_FILE), 'wb') as file:
+            # no time stamp: the same export gives the same bytes
+            file.write(gzip.compress(bytes(texels), mtime=0))
+        return {'file': NFS5_PAGE_LAYERS_FILE, 'images': images, 'pages': pages}
 
     def _load_track_textures(self, data, path, id, block, tags) -> Tuple[Dict[int, str], Dict[str, str]]:
-        """Exports textures, referenced by materials, from FSH file(s) next to the track CRP. Returns material
-        texture tag (as integer) -> name of exported texture, and name of exported texture -> its alpha mode"""
-        from library.loader import id_to_path, path_to_name
+        """Exports textures, referenced by materials, from the FSH file of the track CRP (`NFS5_TRACK_TEXTURES`).
+        Returns material texture tag (as integer) -> name of exported texture, and name of exported texture -> its alpha
+        mode"""
+        from library.loader import path_to_name
         from serializers import ImageSerializer
 
         if not id:
             return {}, {}
-        misc_choice = block.field_blocks_map['common_parts'].child
-        text_choice_index = misc_choice.get_choice_index_by_class_name('TextPart2')
-        fsh_names = [x['data']['data'] for x in data['common_parts'] if x['choice_index'] == text_choice_index]
         images = {}
-        for fsh_name in fsh_names:
-            fsh_path = _find_sibling_file(id_to_path(id), fsh_name)
+        for fsh_path in [NFS5_TRACK_TEXTURES.path(id)]:
             if not fsh_path:
                 continue
             shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock)
@@ -1442,27 +1811,40 @@ class CrpGeometrySerializer(BaseFileSerializer):
             alpha_modes[name] = texture_alpha_mode(image)
         return textures, alpha_modes
 
-    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
-        super().serialize(data, path)
-        os.makedirs(path_join(path, 'textures'), exist_ok=True)
-
+    @staticmethod
+    def _materials(data, block) -> Dict[int, dict]:
+        """The materials (`tm` common parts) by index"""
         misc_choice = block.field_blocks_map['common_parts'].child
         material_choice_index = misc_choice.get_choice_index_by_class_name('MaterialPart')
-        materials = {
+        return {
             x['data']['idx']: x['data']['data']
             for x in data['common_parts']
             if x['choice_index'] == material_choice_index
         }
-        if data['resource_id'] == 'karT' and self.settings.maps__save_as_chunked:
-            # the track viewer textures chunks from the track's FSH file itself: material name is the FSH alias
-            def material_texture(material_index):
-                material = materials.get(material_index)
-                if not material:
-                    return None
-                # no "_" in the name: the track viewer takes the material from the last "_"-separated part of mesh name
-                return re.sub(r'[^0-9A-Za-z-]', '-', _crp_texture_tag(material['tex_page_index']).strip()) or None
 
-            return self._serialize_track_chunks(data, path, block, material_texture, file_id=id)
+    @staticmethod
+    def _chunk_material_texture(materials: Dict[int, dict]):
+        """The texture of a material in the chunked track export: the FSH alias of the track's texture file (the track
+        viewer exports the file and loads `<alias>.png`), no "_" in it: the viewer takes the material from the last
+        "_"-separated part of a mesh name"""
+
+        def material_texture(material_index):
+            material = materials.get(material_index)
+            if not material:
+                return None
+            return re.sub(r'[^0-9A-Za-z-]', '-', _crp_texture_tag(material['tex_page_index']).strip()) or None
+
+        return material_texture
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        super().serialize(data, path)
+        # a track's textures in `textures/`, a car's or front-end model's in `assets/`
+        textures_folder = 'textures' if data['resource_id'] == 'karT' else NFS5_MODEL_TEXTURES_FOLDER
+        os.makedirs(path_join(path, textures_folder), exist_ok=True)
+
+        materials = self._materials(data, block)
+        if data['resource_id'] == 'karT' and self.settings.maps__save_as_chunked:
+            return self._serialize_track_chunks(data, path, block, self._chunk_material_texture(materials), file_id=id)
 
         if data['resource_id'] == 'karT':
             textures, alpha_modes = self._load_track_textures(
@@ -1474,8 +1856,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 return textures.get(material['tex_page_index']) if material else None
 
         else:
-            tpg, packages, car_dir = self._car_files(id)
-            pages = self._load_car_textures(data, path, id, block, tpg, car_dir)
+            tpg, packages = self._car_files(id)
+            pages, page_layers = self._load_car_textures(data, path, id, block, tpg)
             textures = {}
             alpha_modes = {}
 
@@ -1492,7 +1874,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 if (page_idx, keep_alpha) not in textures:
                     images, width, height = pages[page_idx]
                     page = compose_texture_page(images, width, height)
-                    page.save(path_join(path, f'textures/{name}.png'))
+                    page.save(path_join(path, f'{textures_folder}/{name}.png'))
                     textures[(page_idx, keep_alpha)] = name
                     alpha_modes[name] = texture_alpha_mode(page) if keep_alpha else 'opaque'
                 if 'Window' in desc:
@@ -1500,16 +1882,29 @@ class CrpGeometrySerializer(BaseFileSerializer):
                     alpha_modes[name] = 'blend'
                 return name
 
+        # the texture of every material the meshes use (`nfs5MaterialTextures`)
+        material_textures = {}
+
+        def used_material_texture(material_index):
+            material_textures[material_index] = material_texture(material_index)
+            return material_textures[material_index]
+
         scene = Scene()
         scene.name = 'body'
         scene.obj_name = 'geometry'
         scene.sub_meshes = []
-        scene.mtl_texture_path_func = lambda name: f'textures/{name}.png'
+        scene.mtl_texture_path_func = lambda name: f'{textures_folder}/{name}.png'
         is_track = data['resource_id'] == 'karT'
         meshes = list(
-            self._build_article_meshes(data, block, material_texture, article_index_in_names=True, car=not is_track)
+            self._build_article_meshes(
+                data, block, used_material_texture, article_index_in_names=True, car=not is_track
+            )
         )
-        for _, _, part_info, sub_mesh, _ in meshes:
+        if kwargs.get('built_meshes') is not None:
+            # the import (serializers/misc/nfs5_car_import.py) compares the meshes as this export makes them, in its
+            # axes (the morph targets and zones `_add_car_model_data` adds left aside)
+            kwargs['built_meshes'].extend(meshes)
+        for _, _, part_info, sub_mesh, _, _ in meshes:
             # a track's lower levels of detail only with maps__save_all_lods (mesh names have "_LOD<level>_")
             if is_track and part_info['lod'] != 0 and not self.settings.maps__save_all_lods:
                 continue
@@ -1519,16 +1914,22 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 continue
             scene.sub_meshes.append(sub_mesh)
         if not is_track:
-            self._add_car_model_data(scene, data, block, meshes, tpg, packages)
-            self._export_car_specular_textures(scene, path, car_dir)
+            self._add_car_model_data(scene, data, block, meshes, tpg, packages, page_layers)
+            # the front end's models have no reflection layers
+            if not is_nfs5_front_end_model(id):
+                self._export_car_specular_textures(scene, path, id)
+            self._export_glare_textures(scene, path, id)
         for sub_mesh in scene.sub_meshes:
             sub_mesh.change_axes(new_y='z', new_z='y')
+        # the GUI's polygon properties: the `tm` material index -> the texture of the textures folder its triangles get, null
+        # for none
+        scene.extras['nfs5MaterialTextures'] = {str(k): v for k, v in sorted(material_textures.items())}
 
         scene.mtl_texture_names = sorted({m.texture_id for m in scene.sub_meshes if m.texture_id != 'untextured'})
         scene.mtl_texture_alpha_modes = alpha_modes
         return export_scenes([scene], path, self.settings)
 
-    def _add_car_model_data(self, scene: Scene, data, block, meshes, tpg, packages):
+    def _add_car_model_data(self, scene: Scene, data, block, meshes, tpg, packages, page_layers=None):
         """What a viewer needs to draw a car as Porsche.exe does (nfs-three-lib `Nfs5CarMeshController`):
         - `nfs5Car` (`.meta` and the OBJ's `_extra.json`): `nfs5_car_model_info`, the articles by index (mesh names
           carry it: "<article>_a<index>_LOD<lod>_ai<frame>...").
@@ -1539,7 +1940,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
           face corner, in file order, as three.js OBJLoader makes its vertices).
         - `nfs5Car.materials`: the `tm` materials with their reflection layers (`nfs5_car_material`); the meshes'
           `_NFS5_MATERIAL` (`_build_article_meshes`), in the OBJ `nfs5Materials` (mesh name -> material per face
-          corner, as `nfs5DamageZones`)."""
+          corner, as `nfs5DamageZones`).
+        - `nfs5Car.pageLayers` (`_write_page_layers`)."""
         choice = block.field_blocks_map['parts'].child
         names = {i: b.__class__.__name__ for i, b in enumerate(choice.possible_blocks)}
         articles = []
@@ -1553,14 +1955,14 @@ class CrpGeometrySerializer(BaseFileSerializer):
                     zones_of[(i, d['idx'])] = nfs5_damage_zones(d['data'])
         materials = self._car_materials(data, block)
         try:
-            info = nfs5_car_model_info(articles, tpg, packages, materials)
+            info = nfs5_car_model_info(articles, tpg, packages, materials, page_layers)
         except ValueError:
             # malformed .tpg or packages.ini
             traceback.print_exc()
             info = nfs5_car_model_info(articles, None, None, materials)
         scene.meta_extras['nfs5Car'] = scene.extras['nfs5Car'] = info
         obj_materials = {}
-        for _, _, _, sub_mesh, _ in meshes:
+        for _, _, _, sub_mesh, _, _ in meshes:
             corner_materials = sub_mesh.vertex_byte_attributes.get('_NFS5_MATERIAL')
             if corner_materials and len(corner_materials) == len(sub_mesh.vertices):
                 obj_materials[sub_mesh.name] = [
@@ -1571,7 +1973,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
         # sub-meshes by article, level, texture: frame -> undamaged, damaged
         groups = defaultdict(dict)
-        for i, _, part_info, sub_mesh, sources in meshes:
+        for i, _, part_info, sub_mesh, sources, _ in meshes:
             key = (i, part_info['lod'], sub_mesh.texture_id)
             groups[key][(part_info['animation_index'], part_info['damage'])] = (sub_mesh, sources)
         obj_zones = {}
@@ -1608,17 +2010,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
         """`nfs5Car.materials`: every `tm` material (`nfs5_car_material`) by the CRP's render methods (`htMR`)"""
         misc_choice = block.field_blocks_map['common_parts'].child
         material_block = misc_choice.possible_blocks[misc_choice.get_choice_index_by_class_name('MaterialPart')]
-        methods = {}
+        methods = nfs5_render_methods(data['common_parts'])
         materials = []
-        for part in data['common_parts']:
-            part_data = part['data']
-            if part_data.get('identifier') == 'htMR':
-                try:
-                    method = nfs5_render_method(bytes(part_data['data']))
-                except struct.error:
-                    traceback.print_exc()
-                    continue
-                methods.setdefault(method['name'], method)
         for part in data['common_parts']:
             part_data = part['data']
             if part_data.get('identifier') != 'tm':
@@ -1630,46 +2023,113 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 traceback.print_exc()
         return sorted(materials, key=lambda m: m['index'])
 
-    def _export_car_specular_textures(self, scene: Scene, path: str, car_dir: Optional[str]):
-        """The specular textures of the game's `carcmn.fsh` next to the car (Porsche.exe 0x441a10:
-        `NFS5_SPECULAR_TEXTURES`) as `textures/specular/<alias>.png`, listed in the OBJ's `_extra.json` as
+    def _export_car_specular_textures(self, scene: Scene, path: str, id: Optional[str]):
+        """The specular textures of the game's `carcmn.fsh` next to the car (`NFS5_CAR_SPECULAR_TEXTURES`; Porsche.exe
+        0x441a10: `NFS5_SPECULAR_TEXTURES`) as `assets/specular/<alias>.png`, listed in the OBJ's `_extra.json` as
         `nfs5SpecularTextures` ({"race": [3 paths], "frontEnd": [3 paths]}, relative to the export folder, null for a
         missing image): for viewers of the car alone (TailsLab's preview); a game loads the shared file once"""
         from library.loader import path_to_name
         from serializers import ImageSerializer
 
-        fsh_path = _find_sibling_file(path_join(car_dir, 'x'), 'carcmn.fsh') if car_dir else None
+        fsh_path = NFS5_CAR_SPECULAR_TEXTURES.path(id)
         shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock) if fsh_path else None
-        if shpi is None:
-            return
-        fsh_id, fsh_block, fsh_data = shpi
         written = {}
-        for _, child, item_block, _ in fsh_block.items(fsh_data, EacImage):
-            alias = child['alias']
-            if alias in written or not any(alias in names for names in NFS5_SPECULAR_TEXTURES.values()):
+        wanted = {alias for names in NFS5_SPECULAR_TEXTURES.values() for alias in names}
+        for alias, item in fsh_images_by_alias(shpi, wanted).items():
+            image = fsh_image(item)
+            if image is None:
                 continue
-            try:
-                image = ImageSerializer().to_image(
-                    child['item']['data'], item_block, join_id(fsh_id, 'children', alias, 'item', 'data')
-                )
-            except Exception:
-                traceback.print_exc()
-                continue
-            relative = f'textures/specular/{alias.strip() or "_"}.png'
-            os.makedirs(path_join(path, 'textures/specular'), exist_ok=True)
-            image.save(path_join(path, relative))
+            relative = f'{NFS5_MODEL_TEXTURES_FOLDER}/specular/{alias.strip() or "_"}.png'
+            os.makedirs(path_join(path, NFS5_MODEL_TEXTURES_FOLDER, 'specular'), exist_ok=True)
+            ImageSerializer.save_png(image, path_join(path, relative))
             written[alias] = relative
         if written:
             scene.extras['nfs5SpecularTextures'] = {
                 kind: [written.get(alias) for alias in names] for kind, names in NFS5_SPECULAR_TEXTURES.items()
             }
 
+    def _write_track_flares(self, data, path: str, file_id: Optional[str]) -> List[str]:
+        """ "flares.json": the flares of `flare.dat` (`NFS5_TRACK_FLARES`) the track's lights name
+        (`nfs5_track_flares_json`), and their images of `common.fsh` (`NFS5_GLARE_TEXTURES_FILE`) as
+        "flares/<image>.png" (written when missing); nothing without `flare.dat` or with one that can't be read, no
+        images with a `common.fsh` that can't be (optional files: their errors printed, the track exported)"""
+        from library import require_resource
+        from library.loader import path_to_name
+        from resources.eac.maps.nfs5_spatial import nfs5_light_flare, nfs5_track_lights
+        from serializers import ImageSerializer
+
+        flares_path = NFS5_TRACK_FLARES.path(file_id) if file_id else None
+        if not flares_path:
+            return []
+        try:
+            (_, _, flares_data), _ = require_resource(path_to_name(flares_path))
+        except Exception:
+            traceback.print_exc()
+            return []
+        if not isinstance(flares_data, dict) or 'flares' not in flares_data:
+            return []
+        tags = {
+            nfs5_light_flare(data['articles'][i]['parts'][j]['data']['data']) for i, j, _ in nfs5_track_lights(data)
+        }
+        flares = nfs5_track_flares_json(flares_data['flares'], tags)
+        os.makedirs(path, exist_ok=True)
+        json_path = path_join(path, 'flares.json')
+        with open(json_path, 'w') as f:
+            json.dump(flares, f)
+        written = [json_path]
+        images = {layer['image'] for flare in flares.values() for layer in flare['layers']}
+        fsh_path = NFS5_GLARE_TEXTURES_FILE.path(file_id)
+        try:
+            shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock) if fsh_path and images else None
+        except Exception:
+            traceback.print_exc()
+            shpi = None
+        for alias, item in fsh_images_by_alias(shpi, images).items():
+            image_path = path_join(path, 'flares', f'{alias}.png')
+            if not os.path.isfile(image_path):
+                image = fsh_image(item)
+                if image is None:
+                    continue
+                os.makedirs(os.path.dirname(image_path), exist_ok=True)
+                ImageSerializer.save_png(image, image_path)
+            written.append(image_path)
+        return written
+
+    def _export_glare_textures(self, scene: Scene, path: str, id: Optional[str]):
+        """The glare textures of the game's `GameData/Render/common.fsh` (`NFS5_GLARE_TEXTURES_FILE`,
+        `NFS5_GLARE_TEXTURES`) as `assets/glare/<name>.png`, listed in the OBJ's `_extra.json` as
+        `nfs5GlareTextures` (name -> path relative to the export folder): for viewers of the model alone (TailsLab's
+        preview); a game loads the shared file once"""
+        from library.loader import path_to_name
+        from serializers import ImageSerializer
+
+        fsh_path = NFS5_GLARE_TEXTURES_FILE.path(id) if id else None
+        shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock) if fsh_path else None
+        written = {}
+        for alias, item in fsh_images_by_alias(shpi, NFS5_GLARE_TEXTURES).items():
+            image = fsh_image(item)
+            if image is None:
+                continue
+            relative = f'{NFS5_MODEL_TEXTURES_FOLDER}/glare/{alias}.png'
+            os.makedirs(path_join(path, NFS5_MODEL_TEXTURES_FOLDER, 'glare'), exist_ok=True)
+            ImageSerializer.save_png(image, path_join(path, relative))
+            written[alias] = relative
+        if written:
+            scene.extras['nfs5GlareTextures'] = written
+
     def _build_article_meshes(
-        self, data, block, material_texture, article_index_in_names: bool = False, car: bool = False
+        self,
+        data,
+        block,
+        material_texture,
+        article_index_in_names: bool = False,
+        car: bool = False,
+        articles: Optional[set] = None,
     ):
-        """Yields (article index, article name, vertex part info, sub-mesh, vertex sources) of every vertex part and
-        texture of each article: the sub-mesh is in CRP coordinates (Y up), with the article transformation applied;
-        the sources are the `vt` part's vertex index of each of its vertices. Mesh names
+        """Yields (article index, article name, vertex part info, sub-mesh, vertex sources, UV sources) of every vertex
+        part and texture of each article: the sub-mesh is in CRP coordinates (Y up), with the article transformation
+        applied; the sources are the `vt` part's vertex index of each of its vertices, the UV sources the index in the
+        level's `vu` part of its texture coordinates (None: none, [0, 0]). Mesh names
         "<article>[_a<article index>]_LOD<lod>_ai<animation frame>[_<texture>][_damaged]" (`article_index_in_names`:
         with the index, article names repeat: two "DoorOut", "WheelFront"... in a car, "OBJECT01"... in a track).
         `car`: the sub-meshes get the game's vertex normals (the `mn` part of the level's first frame, one per `vt`
@@ -1677,7 +2137,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
         methods), turned by the article transformation, and the vertex byte attribute `_NFS5_MATERIAL` (the CRP `tm`
         index of the vertex's triangles, 255 above 254): the corners of triangles of different materials are vertices
         of their own. Tracks: the sub-meshes get the corner colours of the triangle parts' `fd` rows (`vertex_colors`,
-        RGBA / 255 of the `fd` part of the row's level), corners of other colours are vertices of their own"""
+        RGBA / 255 of the `fd` part of the row's level), corners of other colours are vertices of their own. `articles`:
+        the indices of the articles to build, all without"""
         # Identify choice indexes for part types
         choice = block.field_blocks_map['parts'].child
         vertex_choice_index = choice.get_choice_index_by_class_name('VertexPart')
@@ -1726,6 +2187,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
             ]
 
         for i, article in enumerate(data['articles']):
+            if articles is not None and i not in articles:
+                continue
             names = [x['data'] for x in article['parts'] if x['choice_index'] == name_choice_index]
             if len(names) == 0:
                 name = 'article_' + str(i)
@@ -1798,8 +2261,9 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 mesh = Mesh()
                 mesh.name = mesh_name
                 corner_map = {}
-                # the `vt` vertex, (cars) the material and (tracks) the colour of each mesh vertex
+                # the `vt` vertex, `vu` UV, (cars) the material and (tracks) the colour of each mesh vertex
                 corner_vertices = []
+                corner_uvs = []
                 corner_materials = []
                 corner_colors = []
                 for trix in (x for x in tri if x['part_info']['lod'] == lod_level):
@@ -1816,6 +2280,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
                             if key not in corner_map:
                                 corner_map[key] = len(mesh.vertices)
                                 corner_vertices.append(vi)
+                                corner_uvs.append(uvi if uvi is not None and uvi < len(uvs) else None)
                                 corner_materials.append(material_index)
                                 corner_colors.append(color)
                                 mesh.vertices.append(list(vertices[vi]))
@@ -1852,139 +2317,67 @@ class CrpGeometrySerializer(BaseFileSerializer):
                                 [transform_matrix[3], transform_matrix[7], transform_matrix[11], transform_matrix[15]],
                             ]
                         )
-                    yield i, name, vx['part_info'], sub_mesh, [corner_vertices[v] for v in vertex_indices]
+                    yield (
+                        i,
+                        name,
+                        vx['part_info'],
+                        sub_mesh,
+                        [corner_vertices[v] for v in vertex_indices],
+                        [corner_uvs[v] for v in vertex_indices],
+                    )
 
-    # track article name: <RD|CNK|OBJ><4-digit road piece number><L|C|R> (<section> <description>)
-    _TRACK_ARTICLE_NAME_REGEX = re.compile(r'^(RD|CNK|OBJ)(\d{4})[LCR]\s*\((\d+)\s')
+    # the values of an `AUDIO_ELEMENT` (`Nfs5AudioElement`) its dummy carries
+    _SOUND_DUMMY_KEYS = (
+        'mode',
+        'sound',
+        'distance',
+        'inner_distance',
+        'interval',
+        'interval_random',
+        'repeats',
+        'repeats_random',
+    )
+
+    # change it when the chunk files change for the same data, so that the GUI's files are written again
+    TRACK_CHUNK_EXPORT_VERSION = 2
 
     def _serialize_track_chunks(self, data, path, block, material_texture, file_id=None) -> List[str]:
-        """Track viewer output: one `terrain_chunk_<i>.obj` per road piece of the race route (`nfs5_chunk_road_pieces`:
-        a chain along the route), pivoted at the road piece center, plus `track_layout.json` with chunk positions (in
-        CRP coordinates, Y up) and road headings, the race route (`route`, slices of the road spline), whether it is a
-        circuit (`closed`) and the other roads (`roads`), see `nfs5_track_roads`. Only not animated, not damaged
+        """Track viewer output: one `terrain_chunk_<i>.obj` per chunk of `nfs5_track_chunks` (a road piece of the race
+        route, a chain along it), pivoted at its road piece's centre, with its lights and sound sources as dummies
+        (`_track_chunk_scenes`), plus `track_layout.json` (`_write_track_layout`). Only not animated, not damaged
         meshes of LOD 0 (every LOD with the setting maps__save_all_lods, mesh names
-        "terrain_chunk_<i>_<j>_lod<level>_<texture>") are exported. An article named with a road piece number goes to
-        the chunk of the road piece of its section it is numbered in, when that piece is a chunk; every other article
-        (the roads off the route, unnamed objects) to the chunk with the nearest center. The game itself has no such
-        units: Porsche.exe draws each article by its own distance (0x47f890, up to the far distance of the camera's
-        slice, 600 m at most), so a consumer loading the chunks around the camera has what the game draws there.
-        With the track's file (`file_id`) the game's collision world goes along (`_serialize_track_collision`). The
-        instance bundle's template articles (`track_templates`: drawn by the game only as scene instances or knocked
-        objects' pieces, never where their `rt` puts them) are left out of the chunks: each is a `template_<tag>` scene
-        of its own, pivoted at its `rt` position, listed in `track_layout.json` `templates` (`name`, `tag`, `article`,
-        the `rt` `position` and `rows` in CRP coordinates; the same as `template` in the scene's `.meta`). The race's
-        scene objects (the GEOM_ELEMENTs of the track's scene files, `Nfs5CollisionWorld.scene_instances`: the finish
-        banners `FNSH` in the game's tracks) are
-        `track_layout.json` `scene_objects`: per race direction (`forward`, `backward`) a list of `template` (the
-        template scene's name, null when it has no exported mesh), `article`, `tag`, `position` and `rows` (CRP
-        coordinates, the scale in the rows): the game draws the template's vertices as stored through them, v' = v
-        `rows` + `position` (the exported template scene has its own `rt` applied: undo its `rows` first). Each chunk's
-        `terrain_chunk_<i>.articles.json` names the CRP article of every mesh of the chunk: `{"format_version": 1,
-        "meshes": {<mesh name>: {"article": <article index>, "name": <article name>}}}` (a track's closures, barriers
-        and signs are articles of their own: `GUARDRAIL1B03`, `SAWHORSE_RIGID14`, `R_ARROW38`...)"""
-        import bisect
-        import json
-        import math
-
-        all_lods = self.settings.maps__save_all_lods
-        templates = track_templates(data)
-        articles = defaultdict(list)
-        template_meshes = defaultdict(list)
-        names = {}
-        # sub-mesh -> its level of detail, its article index
-        mesh_lods = {}
-        mesh_articles = {}
-        for article_index, name, part_info, sub_mesh, _ in self._build_article_meshes(data, block, material_texture):
-            if part_info['animation_index'] != 0 or part_info['damage'] != 0:
-                continue
-            if part_info['lod'] != 0 and not all_lods:
-                continue
-            (template_meshes if article_index in templates else articles)[article_index].append(sub_mesh)
-            names[article_index] = name
-            mesh_lods[id(sub_mesh)] = part_info['lod']
-            mesh_articles[id(sub_mesh)] = article_index
-
-        def center(meshes):
-            # of LOD 0, so that chunks are where they are without the lower levels
-            vertices = [v for m in meshes if mesh_lods[id(m)] == 0 for v in m.vertices] or [
-                v for m in meshes for v in m.vertices
-            ]
-            return tuple(sum(v[k] for v in vertices) / len(vertices) for k in range(3))
-
-        parsed = {i: self._TRACK_ARTICLE_NAME_REGEX.match(names[i]) for i in articles}
-        # the race route and the other roads, from the road spline
-        spline_parts = {
-            x['data']['identifier']: x['data']['data']
-            for x in data['common_parts']
-            if isinstance(x['data'], dict) and x['data'].get('identifier') in ('DmiS', 'TmiS')
-        }
-        roads = nfs5_track_roads(spline_parts.get('DmiS') or [], spline_parts.get('TmiS') or [])
-        # the road pieces (section, number): several articles of the same road piece are merged into one chunk
-        pieces = defaultdict(list)
-        for i, m in parsed.items():
-            if m and m.group(1) == 'RD':
-                pieces[(m.group(3), int(m.group(2)))].extend(articles[i])
-        piece_centers = {key: center(meshes) for key, meshes in pieces.items()}
-        chunk_pieces = nfs5_chunk_road_pieces(
-            piece_centers, [(p['position']['x'], p['position']['z']) for p in roads['route']], roads['closed']
+        "terrain_chunk_<i>_<j>_lod<level>_<texture>") are exported. With the track's file (`file_id`) the game's
+        collision world goes along (`_serialize_track_collision`). The instance bundle's template articles
+        (`track_templates`: drawn by the game only as scene instances or knocked objects' pieces, never where their
+        `rt` puts them) are left out of the chunks: each is a `template_<tag>` scene of its own, pivoted at its `rt`
+        position, listed in `track_layout.json` `templates` (`name`, `tag`, `article`, the `rt` `position` and `rows`
+        in CRP coordinates; the same as `template` in the scene's `.meta`). The race's scene objects (the
+        GEOM_ELEMENTs of the track's scene files, `Nfs5CollisionWorld.scene_instances`: the finish banners `FNSH` in
+        the game's tracks) are `track_layout.json` `scene_objects`: per race direction (`forward`, `backward`) a list
+        of `template` (the template scene's name, null when it has no exported mesh), `article`, `tag`, `position` and
+        `rows` (CRP coordinates, the scale in the rows): the game draws the template's vertices as stored through
+        them, v' = v `rows` + `position` (the exported template scene has its own `rt` applied: undo its `rows`
+        first)"""
+        layout = nfs5_track_chunks(data)
+        scenes, chunk_articles = self._track_chunk_scenes(
+            data, block, material_texture, layout, range(len(layout.positions)), file_id
         )
-        chunk_positions = [piece_centers[key] for key in chunk_pieces]
-        if not chunk_positions:
-            chunk_positions = [center([sm for meshes in articles.values() for sm in meshes])] if articles else []
-        chunk_of_piece = {key: k for k, key in enumerate(chunk_pieces)}
-        section_numbers = defaultdict(list)
-        for section, number in sorted(pieces):
-            section_numbers[section].append(number)
-        chunks = [[] for _ in chunk_positions]
-        for i, meshes in articles.items():
-            m = parsed[i]
-            chunk_index = None
-            if m and m.group(3) in section_numbers:
-                # with the road piece of its section it is numbered in, when that one is a chunk
-                numbers = section_numbers[m.group(3)]
-                number = numbers[max(bisect.bisect_right(numbers, int(m.group(2))) - 1, 0)]
-                chunk_index = chunk_of_piece.get((m.group(3), number))
-            if chunk_index is None:
-                c = center(meshes)
-                chunk_index = min(range(len(chunk_positions)), key=lambda k: math.dist(chunk_positions[k], c))
-            chunks[chunk_index].extend(meshes)
-
-        def heading(k):
-            if len(chunk_positions) < 2:
-                return 0
-            a, b = (
-                (chunk_positions[k], chunk_positions[k + 1]) if k < len(chunk_positions) - 1 else chunk_positions[-2:]
-            )
-            return math.atan2(b[0] - a[0], b[2] - a[2])
-
-        steps = [math.dist(chunk_positions[k], chunk_positions[k + 1]) for k in range(len(chunk_positions) - 1)]
-        is_closed = bool(steps) and math.dist(chunk_positions[0], chunk_positions[-1]) < 2 * max(steps)
-
-        worlds = self._track_collision_worlds(file_id) if chunk_positions else {}
-        scenes = []
-        # per chunk: mesh name -> the article it came from
-        chunk_articles = []
-        for k, meshes in enumerate(chunks):
-            position = chunk_positions[k]
-            mesh_article_names = {}
-            for j, sub_mesh in enumerate(meshes):
-                sub_mesh.change_axes(new_y='z', new_z='y')
-                sub_mesh.pivot_offset = (position[0], position[2], position[1])
-                lod = f'lod{mesh_lods[id(sub_mesh)]}_' if all_lods else ''
-                sub_mesh.name = f'terrain_chunk_{k}_{j}_{lod}{sub_mesh.texture_id}'
-                article_index = mesh_articles[id(sub_mesh)]
-                mesh_article_names[sub_mesh.name] = {'article': article_index, 'name': names[article_index]}
-            chunk_articles.append(mesh_article_names)
-            scenes.append(terrain_chunk_scene(f'terrain_chunk_{k}', meshes, mtl_name=None, skip_mtl_export=False))
-        exported_templates = {i: templates[i] for i in sorted(template_meshes)}
+        all_lods = self.settings.maps__save_all_lods
+        template_meshes = defaultdict(list)
+        for article_index, _, part_info, sub_mesh, _, _ in self._build_article_meshes(
+            data, block, material_texture, articles=set(layout.templates)
+        ):
+            if part_info['animation_index'] == 0 and part_info['damage'] == 0 and (part_info['lod'] == 0 or all_lods):
+                template_meshes[article_index].append((part_info['lod'], sub_mesh))
+        exported_templates = {i: layout.templates[i] for i in sorted(template_meshes)}
         for i, template in exported_templates.items():
-            meshes = template_meshes[i]
             pivot = template['position']
-            for j, sub_mesh in enumerate(meshes):
+            meshes = []
+            for j, (lod, sub_mesh) in enumerate(template_meshes[i]):
                 sub_mesh.change_axes(new_y='z', new_z='y')
                 sub_mesh.pivot_offset = (pivot[0], pivot[2], pivot[1])
-                lod = f'lod{mesh_lods[id(sub_mesh)]}_' if all_lods else ''
-                sub_mesh.name = f'{template["name"]}_{j}_{lod}{sub_mesh.texture_id}'
+                sub_mesh.name = f'{template["name"]}_{j}_' + (f'lod{lod}_' if all_lods else '') + sub_mesh.texture_id
+                meshes.append(sub_mesh)
             scenes.append(
                 terrain_chunk_scene(
                     template['name'],
@@ -1995,59 +2388,345 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 )
             )
         exported = export_scenes(scenes, path, self.settings)
-        for k, mesh_article_names in enumerate(chunk_articles):
+        exported += self._write_chunk_articles(path, chunk_articles)
+        worlds = self._track_collision_worlds(file_id) if layout.positions else {}
+        scene_objects = {
+            direction: [
+                {
+                    'template': exported_templates[article]['name'] if article in exported_templates else None,
+                    'article': article,
+                    'tag': struct.pack('<i', tag).rstrip(b'\x00').decode('latin-1'),
+                    'position': [float(x) for x in position],
+                    'rows': [float(x) for x in rows],
+                }
+                for article, tag, rows, position in world.scene_instances
+            ]
+            for direction, world in worlds.items()
+        }
+        layout_path = self._write_track_layout(
+            path, layout, templates=list(exported_templates.values()), scene_objects=scene_objects
+        )
+        return (
+            exported
+            + [layout_path]
+            + self._write_track_ai_lines(path, data, layout, file_id)
+            + self._serialize_track_collision(worlds, path, layout.positions)
+            + self._write_track_flares(data, path, file_id)
+        )
+
+    def serialize_preview_asset(self, data: dict, path: str, id: str, block, asset: str, options: dict) -> List[str]:
+        """'sound' (a track's, `options['sound']`): the bank of the track sound table (`NFS5_TRACK_SOUNDS`,
+        `nfs5_track_sound_banks`) exported into "sounds/<sound>/" (its WAV, every bank holds one sound) with
+        "bank.json" (`name`, `resource_id` of the bank in `track.viv`); nothing for a sound without a bank"""
+        if asset != 'sound':
+            raise ValueError(f'No preview asset {asset}')
+        from library import require_file, require_resource
+        from serializers import get_serializer
+
+        sound = int(options.get('sound', -1))
+        viv_path = NFS5_TRACK_SOUNDS.path(id)
+        if viv_path is None:
+            return []
+        _, _, viv = require_file(viv_path)
+        table = nfs5_track_sound_banks([child['alias'] for child in viv['children']])
+        if sound not in table:
+            return []
+        index = table[sound]
+        bank_id = join_id(path_to_name(viv_path), f'children/{index}/item/data')
+        (bank_id, bank_block, bank_data), _ = require_resource(bank_id)
+        out = path_join(path, 'sounds', str(sound)) + '/'
+        os.makedirs(out, exist_ok=True)
+        written = get_serializer(bank_block, bank_data).serialize(bank_data, out, id=bank_id, block=bank_block)
+        info_path = path_join(out, 'bank.json')
+        with open(info_path, 'w') as f:
+            json.dump({'name': viv['children'][index]['alias'], 'resource_id': bank_id}, f)
+        return [*(written or []), info_path]
+
+    def serialize_chunks(self, data: dict, path: str, id=None, block=None, chunks: List[int] = ()) -> Dict:
+        """The GUI track editor's export of a track CRP (serializers/common/chunk_export.py): per chunk of
+        `nfs5_track_chunks` "terrain_chunk_<i>.obj" (every level of detail, its lights and sound sources as dummies of
+        its "_extra.json", "terrain_chunk_<i>.articles.json"), written for the requested chunks when out of date (a
+        chunk's fingerprint: its position, the data of its articles and sound sources, the materials); `files`:
+        "track_layout.json" (`_write_track_layout`, without the templates and scene objects), "ai_line.json" /
+        "ai_line_reverse.json" (`_write_track_ai_lines`), "wall_edges.json" (`_write_track_wall_edges`), written on
+        every call, and the race objects
+        (`_serialize_race_objects`), written when they change. Returns {'chunk_count', 'chunks': {i:
+        {'fingerprint', 'files', 'position'}}, 'files'}, positions in export axes"""
+        import config
+        from serializers.common.chunk_export import export_chunks, fingerprint
+
+        # the viewer's settings (the class's are shared): OBJ only, every level of detail
+        self.settings = config.conversion_config(
+            {**OBJ_EXPORT_SETTINGS, 'maps__save_as_chunked': True, 'maps__save_all_lods': True}
+        )
+        materials = self._materials(data, block)
+        material_texture = self._chunk_material_texture(materials)
+        layout = nfs5_track_chunks(data)
+        members = [[] for _ in layout.positions]
+        for i, k in enumerate(layout.article_chunks):
+            if k is not None:
+                members[k].append(i)
+        sounds = [[] for _ in layout.positions]
+        for element in self._track_audio_elements(id) if layout.positions else []:
+            sounds[layout.nearest(element['position']['x'], element['position']['z'])].append(element)
+        common = fingerprint(self.TRACK_CHUNK_EXPORT_VERSION, {str(k): v for k, v in materials.items()})
+        fingerprints = [
+            fingerprint(common, layout.positions[k], members[k], [data['articles'][i] for i in members[k]], sounds[k])
+            for k in range(len(layout.positions))
+        ]
+
+        def write_chunks(indices: List[int]) -> Dict[int, List[str]]:
+            scenes, chunk_articles = self._track_chunk_scenes(data, block, material_texture, layout, indices, id)
+            return {
+                k: export_scenes([scene], path, self.settings)
+                + self._write_chunk_articles(path, {k: chunk_articles[k]})
+                for k, scene in zip(indices, scenes)
+            }
+
+        states = export_chunks(path, fingerprints, chunks, write_chunks)
+        os.makedirs(path, exist_ok=True)
+        files = (
+            [self._write_track_layout(path, layout)]
+            + self._write_track_ai_lines(path, data, layout, id)
+            + self._write_track_wall_edges(path, id)
+            + self._serialize_race_objects(data, block, material_texture, layout, path, id, common)
+            + self._write_track_flares(data, path, id)
+        )
+        return {
+            'chunk_count': len(layout.positions),
+            'chunks': {
+                i: {**state, 'position': [layout.positions[i][0], layout.positions[i][2], layout.positions[i][1]]}
+                for i, state in states.items()
+            },
+            'files': files,
+        }
+
+    def _track_chunk_scenes(
+        self, data, block, material_texture, layout, indices, file_id
+    ) -> Tuple[List[Scene], Dict[int, dict]]:
+        """The scenes `terrain_chunk_<k>` of the chunks `indices` of `layout` (`nfs5_track_chunks`): the meshes of
+        their articles (not animated, not damaged, of LOD 0 or every LOD with maps__save_all_lods: "terrain_chunk_<k>_
+        <j>[_lod<level>]_<texture>"), pivoted at the chunk's position, and their dummies (`_track_chunk_dummies`). Also
+        per chunk its mesh names -> {'article', 'name'} (`_write_chunk_articles`)"""
+        all_lods = self.settings.maps__save_all_lods
+        wanted = set(indices)
+        meshes = {k: [] for k in indices}
+        names = {k: {} for k in indices}
+        articles = {i for i, k in enumerate(layout.article_chunks) if k in wanted}
+        for article_index, name, part_info, sub_mesh, _, _ in self._build_article_meshes(
+            data, block, material_texture, articles=articles
+        ):
+            if part_info['animation_index'] != 0 or part_info['damage'] != 0:
+                continue
+            if part_info['lod'] != 0 and not all_lods:
+                continue
+            k = layout.article_chunks[article_index]
+            position = layout.positions[k]
+            sub_mesh.change_axes(new_y='z', new_z='y')
+            sub_mesh.pivot_offset = (position[0], position[2], position[1])
+            lod = f'lod{part_info["lod"]}_' if all_lods else ''
+            sub_mesh.name = f'terrain_chunk_{k}_{len(meshes[k])}_{lod}{sub_mesh.texture_id}'
+            meshes[k].append(sub_mesh)
+            names[k][sub_mesh.name] = {'article': article_index, 'name': name}
+        dummies = self._track_chunk_dummies(data, layout, wanted, file_id)
+        scenes = [
+            terrain_chunk_scene(
+                f'terrain_chunk_{k}', meshes[k], mtl_name=None, skip_mtl_export=False, dummies=dummies.get(k, [])
+            )
+            for k in indices
+        ]
+        return scenes, names
+
+    def _track_chunk_dummies(self, data, layout, wanted: set, file_id) -> Dict[int, List[dict]]:
+        """The dummies of the chunks `wanted`, export axes relative to the chunk's position: its lights (`nfs5_track_lights`:
+        `type` "light", `flare` the tag of the flare of `GameData/Render/flare.dat` the game draws it with
+        (`nfs5_light_flare`, `flares.json`: `_write_track_flares`), `direction` (the effect's `width` turned as its
+        article, export axes: the facing of the flare), `article`, `light_ref` its handle of the track editor's
+        "Lights") and the sound sources
+        of the track's audio scene nearest to it (`NFS5_TRACK_AUDIO_SCENE`: `type` "sound", the values of its
+        `AUDIO_ELEMENT` of `_SOUND_DUMMY_KEYS`, `sound_ref` its handle of "Sounds")"""
+        from resources.eac.maps.nfs5_spatial import nfs5_light_flare, nfs5_track_lights
+
+        dummies = defaultdict(list)
+
+        def relative(k, p):
+            pivot = layout.positions[k]
+            return [p[0] - pivot[0], p[2] - pivot[2], p[1] - pivot[1]]
+
+        for i, j, n in nfs5_track_lights(data):
+            k = layout.article_chunks[i]
+            if k not in wanted:
+                continue
+            effect = data['articles'][i]['parts'][j]['data']['data']
+            matrix = nfs5_article_transform(data['articles'][i])[1]
+            position = nfs5_transform_point(matrix, _point_list(effect['position']))
+            # the light's direction (the effect's `width`: up on most lights) turned as the article
+            tip = nfs5_transform_point(matrix, _point_list(effect['width']))
+            origin = nfs5_transform_point(matrix, (0.0, 0.0, 0.0))
+            direction = [tip[a] - origin[a] for a in range(3)]
+            dummies[k].append(
+                {
+                    'name': f'light_{i}_{n}',
+                    'position': relative(k, position),
+                    'properties': {
+                        'type': 'light',
+                        'flare': nfs5_light_flare(effect),
+                        'direction': [round(direction[a], 4) for a in (0, 2, 1)],
+                        'article': i,
+                        'light_ref': f'{i}/{n}',
+                    },
+                }
+            )
+        for n, element in enumerate(self._track_audio_elements(file_id) if layout.positions else []):
+            position = _point_list(element['position'])
+            k = layout.nearest(position[0], position[2])
+            if k in wanted:
+                dummies[k].append(
+                    {
+                        'name': f'sound_{n}',
+                        'position': relative(k, position),
+                        'properties': {
+                            'type': 'sound',
+                            'sound_ref': str(n),
+                            **{key: element[key] for key in self._SOUND_DUMMY_KEYS},
+                        },
+                    }
+                )
+        return dummies
+
+    @staticmethod
+    def _track_audio_elements(file_id) -> List[dict]:
+        """The sound sources of the track's audio scene (`NFS5_TRACK_AUDIO_SCENE`, `Nfs5TrackScene`), none without it"""
+        from library import require_resource
+
+        scene_path = NFS5_TRACK_AUDIO_SCENE.path(file_id) if file_id else None
+        if not scene_path:
+            return []
+        try:
+            (_, _, scene), _ = require_resource(path_to_name(scene_path))
+        except Exception:
+            traceback.print_exc()
+            return []
+        return scene.get('audio_elements', []) if isinstance(scene, dict) else []
+
+    @staticmethod
+    def _write_chunk_articles(path: str, chunk_articles: Dict[int, dict]) -> List[str]:
+        """Next to each chunk's files, `terrain_chunk_<i>.articles.json` (`format_version` 1, `meshes`: mesh name ->
+        `article` index and `name`) names the CRP article of every mesh: nfs-web tells a track's closures, barriers
+        and signs (`GUARDRAIL1B03`, `SAWHORSE_RIGID14`, `R_ARROW38`...) from the rest by it"""
+        import json
+
+        files = []
+        for k, meshes in sorted(chunk_articles.items()):
             articles_path = path_join(path, f'terrain_chunk_{k}.articles.json')
             with open(articles_path, 'w') as f:
-                json.dump({'format_version': 1, 'meshes': mesh_article_names}, f)
-            exported.append(articles_path)
+                json.dump({'format_version': 1, 'meshes': meshes}, f)
+            files.append(articles_path)
+        return files
+
+    @staticmethod
+    def _write_track_layout(path: str, layout, **extra) -> str:
+        """`track_layout.json` of the chunks of `layout` (`nfs5_track_chunks`), CRP coordinates (Y up): `chunks` (their
+        `position` and `orientation`: the road's heading to the next chunk), `route` (the race route's slices,
+        `nfs5_track_roads`: `position`, `orientation`, `slice`, its `chunk`), `closed`, `roads` (every other section
+        between its junction centres), `sections` ([first slice, last slice] of the spline's sections),
+        `article_chunks` (the chunk of every article, null for a template), and the keys of `extra`"""
+        import json
+
         layout_path = path_join(path, 'track_layout.json')
         with open(layout_path, 'w') as f:
             json.dump(
                 {
-                    'closed': roads['closed'] if roads['route'] else is_closed,
+                    'closed': layout.closed,
                     'chunks': [
-                        {'position': {'x': p[0], 'y': p[1], 'z': p[2]}, 'orientation': heading(k)}
-                        for k, p in enumerate(chunk_positions)
+                        {'position': {'x': p[0], 'y': p[1], 'z': p[2]}, 'orientation': o}
+                        for p, o in zip(layout.positions, layout.orientations)
                     ],
-                    'route': roads['route'],
-                    'roads': roads['roads'],
-                    'templates': list(exported_templates.values()),
-                    'scene_objects': {
-                        direction: [
-                            {
-                                'template': exported_templates[article]['name']
-                                if article in exported_templates
-                                else None,
-                                'article': article,
-                                'tag': struct.pack('<i', tag).rstrip(b'\x00').decode('latin-1'),
-                                'position': [float(x) for x in position],
-                                'rows': [float(x) for x in rows],
-                            }
-                            for article, tag, rows, position in world.scene_instances
-                        ]
-                        for direction, world in worlds.items()
-                    },
+                    'route': layout.route,
+                    'roads': layout.roads,
+                    'sections': layout.sections,
+                    'article_chunks': layout.article_chunks,
+                    **extra,
                 },
                 f,
             )
-        return exported + [layout_path] + self._serialize_track_collision(worlds, path, chunk_positions)
+        return layout_path
+
+    @staticmethod
+    def _write_track_wall_edges(path: str, file_id) -> List[str]:
+        """`wall_edges.json`: the wall edges of `NFS5_TRACK_WALL_EDGES` (`Nfs5WallEdges`, as edited: open in a tab),
+        `lines`: [{`points`: the two ends, `closed`: false}], CRP coordinates (Y up); no lines without the file"""
+        import json
+        from library import require_resource
+
+        edges_path = NFS5_TRACK_WALL_EDGES.path(file_id) if file_id else None
+        lines = []
+        if edges_path:
+            try:
+                (_, _, edges), _ = require_resource(path_to_name(edges_path))
+                lines = [
+                    {
+                        'points': [{k: round(edge[end][k], 2) for k in 'xyz'} for end in ('p0', 'p1')],
+                        'closed': False,
+                    }
+                    for edge in edges['edges']
+                ]
+            except Exception:
+                traceback.print_exc()
+        os.makedirs(path, exist_ok=True)
+        out = path_join(path, 'wall_edges.json')
+        with open(out, 'w') as f:
+            json.dump({'lines': lines}, f, separators=(',', ':'))
+        return [out]
+
+    @staticmethod
+    def _write_track_ai_lines(path: str, data, layout, file_id) -> List[str]:
+        """`ai_line.json` / `ai_line_reverse.json`: the racing lines of `NFS5_TRACK_RACING_LINE` /
+        `NFS5_TRACK_RACING_LINE_REVERSE` (`Nfs5AiRacingLine`) along the sections of the road spline, `lines`: [{`points`,
+        `closed`}], a point per slice at the slice's height, CRP coordinates (Y up); no lines without the file"""
+        import json
+        from library import require_resource
+
+        _, slices, _ = nfs5_track_spline(data)
+        files = []
+        for name, linked in (('ai_line', NFS5_TRACK_RACING_LINE), ('ai_line_reverse', NFS5_TRACK_RACING_LINE_REVERSE)):
+            line_path = linked.path(file_id) if file_id else None
+            points = []
+            if line_path:
+                try:
+                    (_, _, line), _ = require_resource(path_to_name(line_path))
+                    points = line['points']
+                except Exception:
+                    traceback.print_exc()
+            lines = []
+            for first, last in layout.sections if points else []:
+                run = [
+                    {'x': points[s]['x'], 'y': slices[s]['position']['y'], 'z': points[s]['z']}
+                    for s in range(first, min(last + 1, len(points), len(slices)))
+                ]
+                if len(run) > 1:
+                    lines.append({'points': run, 'closed': layout.closed and len(layout.sections) == 1})
+            files.append(path_join(path, f'{name}.json'))
+            os.makedirs(path, exist_ok=True)
+            with open(files[-1], 'w') as f:
+                json.dump({'lines': lines}, f)
+        return files
 
     @staticmethod
     def _track_collision_worlds(file_id) -> dict:
         """The collision worlds of the track of the CRP `file_id` as Porsche.exe builds them (`build_collision_world`:
-        the decompressed CRP, its `.edg`, the folder's `animdefs.txt` and the track's scene files), `forward` and
-        `backward` (a reversed race: its start scene is `<track>_bstart.scn`). Empty without the track's file or its
-        `animdefs.txt`, or when the files cannot be read as the game's (the error is printed): the track is exported
-        without its collision"""
+        the decompressed CRP, its `.edg`, the `animdefs.txt` and the track's scene files of the collision files folder
+        `NFS5_TRACK_COLLISION_FOLDER`), `forward` and `backward` (a reversed race: its start scene is
+        `<track>_bstart.scn`). Empty without the track's file or its `animdefs.txt`, or when the files cannot be read as
+        the game's (the error is printed): the track is exported without its collision"""
         import io
-        from library.loader import id_to_path
         from resources.eac.compressions.ref_pack import RefPackCompression
         from serializers.misc.nfs5_track_collision import build_collision_world
 
         crp_path = id_to_path(file_id) if file_id else None
-        if not crp_path or not os.path.isfile(crp_path):
+        folder = NFS5_TRACK_COLLISION_FOLDER.path(file_id) if file_id else None
+        if not crp_path or not os.path.isfile(crp_path) or not folder:
             return {}
-        folder = os.path.dirname(crp_path) or '.'
         track = os.path.splitext(os.path.basename(crp_path))[0]
 
         def read(file_path):
@@ -2056,13 +2735,13 @@ class CrpGeometrySerializer(BaseFileSerializer):
             with open(file_path, 'rb') as f:
                 return f.read()
 
-        animdefs = read(_find_sibling_file(crp_path, 'animdefs.txt'))
+        animdefs = read(find_file_case_insensitive(path_join(folder, 'animdefs.txt')))
         if animdefs is None:
             return {}
         try:
             raw = read(crp_path)
             crp = bytes(RefPackCompression().uncompress(io.BytesIO(raw), len(raw))) if raw[1:2] == b'\xfb' else raw
-            edg = read(_find_sibling_file(crp_path, track + '.edg'))
+            edg = read(find_file_case_insensitive(path_join(folder, track + '.edg')))
             if edg is None:
                 logging.warning(f'{crp_path}: no {track}.edg next to it, the collision is exported without walls')
             # the track's own scene files (the folder holds every track's)
@@ -2078,6 +2757,115 @@ class CrpGeometrySerializer(BaseFileSerializer):
         except Exception:
             traceback.print_exc()
             return {}
+
+    # change it when the race object files change for the same data, so that the GUI's files are written again
+    RACE_OBJECTS_EXPORT_VERSION = 1
+
+    def _serialize_race_objects(self, data, block, material_texture, layout, path, file_id, materials_key) -> List[str]:
+        """The race's scene objects for the track viewer, as the track viewer's race objects of other games
+        (`raceObjectScenes`): per race direction (`forward`, `backward`) the scene "race_objects_<direction>" of the
+        scene instances of its collision world (`_track_collision_worlds`, `Nfs5CollisionWorld.scene_instances`: the
+        finish banners FNSH of the game's point to point tracks, none on the Monaco circuits and the skidpad). Each
+        instance draws its template's level of detail 0 as the game does, v' = v rows + position of the template's
+        stored vertices (the template's meshes are built with its `rt` applied: undone first); the scene is pivoted at
+        the centre of their box. "race_objects.json": `format_version` 1, per direction the pivot `x`, `y`, `z` (CRP
+        coordinates, Y up) and `objects` (`template`, `tag`, `position`), null without objects. Written again when the
+        template articles, the materials, the CRP file or the track's scene files change (`race_objects_state.json`)"""
+        import copy
+        import json
+        import numpy as np
+        from serializers.common.chunk_export import fingerprint
+
+        crp_path = id_to_path(file_id) if file_id else None
+        folder = NFS5_TRACK_COLLISION_FOLDER.path(file_id) if file_id else None
+        track = os.path.splitext(os.path.basename(crp_path))[0].upper() if crp_path else ''
+
+        def stat(file_path):
+            try:
+                s = os.stat(file_path)
+                return [os.path.basename(file_path), s.st_mtime_ns, s.st_size]
+            except OSError:
+                return None
+
+        inputs = [stat(crp_path)] if crp_path else []
+        if folder and os.path.isdir(folder):
+            inputs += [
+                stat(path_join(folder, name))
+                for name in sorted(os.listdir(folder))
+                if name.lower() == 'animdefs.txt' or (name.upper().endswith('.SCN') and name.upper().startswith(track))
+            ]
+        key = fingerprint(
+            self.RACE_OBJECTS_EXPORT_VERSION,
+            materials_key,
+            inputs,
+            [data['articles'][i] for i in sorted(layout.templates)],
+        )
+        state_path = path_join(path, 'race_objects_state.json')
+        try:
+            with open(state_path) as f:
+                state = json.load(f)
+        except OSError, ValueError:
+            state = {}
+        if state.get('key') == key and all(os.path.isfile(f) for f in state.get('files', [])):
+            return state['files']
+
+        worlds = self._track_collision_worlds(file_id) if layout.templates else {}
+        template_meshes = defaultdict(list)
+        for article_index, _, part_info, sub_mesh, _, _ in self._build_article_meshes(
+            data, block, material_texture, articles=set(layout.templates)
+        ):
+            if part_info['animation_index'] == 0 and part_info['damage'] == 0 and part_info['lod'] == 0:
+                template_meshes[article_index].append(sub_mesh)
+        scenes, race_layout = [], {}
+        for direction in ('forward', 'backward'):
+            placed, objects = [], []
+            for article, tag, rows, position in worlds[direction].scene_instances if direction in worlds else []:
+                template = layout.templates.get(article)
+                objects.append(
+                    {
+                        'template': template['name'] if template else None,
+                        'tag': struct.pack('<i', tag).rstrip(b'\x00').decode('latin-1'),
+                        'position': [float(x) for x in position],
+                    }
+                )
+                if template is None:
+                    continue
+                undo_rows = np.linalg.inv(np.array(template['rows'], dtype=np.float64).reshape(3, 3))
+                undo_position = np.array(template['position'], dtype=np.float64)
+                instance_rows = np.array(rows, dtype=np.float64).reshape(3, 3)
+                instance_position = np.array(position, dtype=np.float64)
+                for sub_mesh in template_meshes.get(article, []):
+                    copied = copy.deepcopy(sub_mesh)
+                    stored = (np.array(copied.vertices, dtype=np.float64) - undo_position) @ undo_rows
+                    copied.vertices = (stored @ instance_rows + instance_position).tolist()
+                    placed.append(copied)
+            if not placed:
+                race_layout[direction] = None
+                continue
+            vertices = np.concatenate([np.array(m.vertices, dtype=np.float64) for m in placed])
+            pivot = (vertices.min(axis=0) + vertices.max(axis=0)) / 2
+            for j, sub_mesh in enumerate(placed):
+                sub_mesh.change_axes(new_y='z', new_z='y')
+                sub_mesh.pivot_offset = (pivot[0], pivot[2], pivot[1])
+                sub_mesh.name = f'race_objects_{direction}_{j}_{sub_mesh.texture_id}'
+            scenes.append(
+                terrain_chunk_scene(f'race_objects_{direction}', placed, mtl_name=None, skip_mtl_export=False)
+            )
+            race_layout[direction] = {
+                'x': float(pivot[0]),
+                'y': float(pivot[1]),
+                'z': float(pivot[2]),
+                'objects': objects,
+            }
+        os.makedirs(path, exist_ok=True)
+        files = export_scenes(scenes, path, self.settings) if scenes else []
+        layout_path = path_join(path, 'race_objects.json')
+        with open(layout_path, 'w') as f:
+            json.dump({'format_version': 1, **race_layout}, f)
+        files.append(layout_path)
+        with open(state_path, 'w') as f:
+            json.dump({'key': key, 'files': files}, f)
+        return files
 
     @staticmethod
     def _serialize_track_collision(worlds: dict, path: str, chunk_positions) -> List[str]:
@@ -2098,100 +2886,112 @@ class CrpGeometrySerializer(BaseFileSerializer):
         return files
 
 
-# How far from the race route (m, in x / z) the centre of a road piece of it may lie: the pieces of the route are
-# within 15 m of a slice on every track of the game, the nearest pieces of the roads leaving it 18 m and more away
-NFS5_ROUTE_PIECE_REACH = 16.0
-
-
-def nfs5_chunk_road_pieces(piece_centers: Dict[tuple, tuple], route: List[tuple], closed: bool) -> List[tuple]:
-    """The road pieces of an NFS5 track that make its terrain chunks, in chunk order. `piece_centers`: the centre (x,
-    y, z) of every road piece (section, number) of the track (articles named `RD<number> (<section> ...)`: 8 slices,
-    48 m of a road each); `route`: x, z of the slices of the race route in driving order (`nfs5_track_roads`). The
-    chunks are the pieces of the route (within `NFS5_ROUTE_PIECE_REACH` of a slice), in the order of their slices: a
-    race drives through sections of several numbers (11 on Autobahn, the Monte Carlo circuits partly against the
-    piece numbers). A circuit (`closed`) starts with the first piece of the section with the most pieces on it.
-    Without a route, or with no piece on it: the pieces of the section with the most pieces, by number"""
-    import numpy as np
-
-    def largest_section(keys):
-        counts = defaultdict(int)
-        for section, _ in keys:
-            counts[section] += 1
-        return max(counts, key=lambda section: (counts[section], section))
-
-    keys = sorted(piece_centers)
-    if not keys:
-        return []
-    on_route = []
-    if route:
-        slices = np.array(route, dtype=np.float64)
-        for key in keys:
-            distances = np.hypot(slices[:, 0] - piece_centers[key][0], slices[:, 1] - piece_centers[key][2])
-            nearest = int(distances.argmin())
-            if distances[nearest] <= NFS5_ROUTE_PIECE_REACH:
-                on_route.append((nearest, key))
-    if not on_route:
-        section = largest_section(keys)
-        return [key for key in keys if key[0] == section]
-    pieces = [key for _, key in sorted(on_route)]
-    if closed:
-        section = largest_section(pieces)
-        start = pieces.index(min(key for key in pieces if key[0] == section))
-        pieces = pieces[start:] + pieces[:start]
-    return pieces
-
-
-def track_templates(data: dict) -> Dict[int, dict]:
-    """The template articles of an NFS5 track CRP by article index: Base flags 0x8000 on an article with a `rt` part 0
-    (level of detail, animation index and damage 0: the part id 0x74720000 the game looks up; Porsche.exe 0x4781a0: the instance bundle's templates, drawn only as scene instances or as pieces of a knocked
-    object, e.g. the exploding crate's planks BX01..BX15). Each: `name` (`template_<tag>`, `_a<index>` added for a tag
-    that repeats), `tag`, `article`, `position` (the `rt` translation) and `rows` (its 3x3 part, rows: v' = v M) in CRP
-    coordinates (Y up)"""
-    found = {}
-    for i, article in enumerate(data['articles']):
-        parts = [x['data'] for x in article['parts'] if isinstance(x['data'], dict)]
-        base = next((p['data'] for p in parts if p.get('identifier') == 'esaB'), None)
-        rt = next((p['data'] for p in parts if p.get('identifier') == 'rt' and not any(p['part_info'].values())), None)
-        if not base or not (base['flags'] & 0x8000) or rt is None:
-            continue
-        tag = base['tag']
-        tag = (tag.decode('latin-1') if isinstance(tag, bytes) else str(tag)).rstrip('\x00')
-        found[i] = {
-            'tag': tag,
-            'article': i,
-            'position': [rt[12], rt[13], rt[14]],
-            'rows': [rt[0], rt[1], rt[2], rt[4], rt[5], rt[6], rt[8], rt[9], rt[10]],
-        }
-    tag_counts = defaultdict(int)
-    for t in found.values():
-        tag_counts[t['tag']] += 1
-    for t in found.values():
-        safe = re.sub(r'[^0-9A-Za-z-]', '-', t['tag']) or 'none'
-        t['name'] = f'template_{safe}' + (f'_a{t["article"]}' if tag_counts[t['tag']] > 1 else '')
-    return found
-
-
-def find_nfsu_car_textures(geometry_path: str) -> dict:
-    """Textures of NFS Underground car GEOMETRY.BIN: texture packs of TEXTURES.BIN next to it, of the shared
-    CARS/TEXTURES.BIN one folder up and of GLOBAL/GLOBALB.LZC of the game (chrome, grilles, exhaust etc.; also looked
-    up in the game folder itself). Name hash -> (texture info, Direct3D format, data)"""
-    import os
-    from library import require_file
+def nfsu_car_texture_files(geometry_path: str) -> List[List[str]]:
+    """The texture files of NFS Underground car GEOMETRY.BIN, by kind: TEXTURES.BIN next to it, the shared
+    CARS/TEXTURES.BIN one folder up, GLOBAL/GLOBALB.LZC of the game (chrome, grilles, exhaust etc.; also looked up in
+    the game folder itself, and as GLOBAL/GLOBALB.BUN)"""
     from library.utils.file_utils import find_files_case_insensitive
-    from serializers.bitmaps import nfsu_texture_pack_textures
 
     directory = os.path.dirname(geometry_path)
     cars_directory = os.path.dirname(directory)
     game_directory = os.path.dirname(cars_directory)
+    return [
+        find_files_case_insensitive([path_join(directory, 'TEXTURES.BIN')]),
+        find_files_case_insensitive([path_join(cars_directory, 'TEXTURES.BIN')]),
+        find_files_case_insensitive(
+            [
+                path_join(game_directory, 'GLOBAL', 'GLOBALB.LZC'),
+                path_join(game_directory, 'GLOBALB.LZC'),
+                path_join(game_directory, 'GLOBAL', 'GLOBALB.BUN'),
+            ]
+        ),
+    ]
+
+
+def _is_nfsu_car_geometry(id: str) -> bool:
+    return is_file_id(id) and os.path.basename(id_to_path(id)).upper() == 'GEOMETRY.BIN'
+
+
+NFSU_CAR_TEXTURE_FILES = [
+    LinkedFile(
+        'nfsu_car_textures',
+        'Car textures',
+        '"TEXTURES.BIN" next to the car\'s "GEOMETRY.BIN": the textures of the car',
+        lambda id: nfsu_car_texture_files(id_to_path(id))[0],
+        applies=_is_nfsu_car_geometry,
+    ),
+    LinkedFile(
+        'nfsu_shared_car_textures',
+        'Shared car textures',
+        '"CARS/TEXTURES.BIN": the textures every car uses',
+        lambda id: nfsu_car_texture_files(id_to_path(id))[1],
+        applies=_is_nfsu_car_geometry,
+    ),
+    LinkedFile(
+        'nfsu_global_textures',
+        'Global textures',
+        '"GLOBAL/GLOBALB.LZC" (or ".BUN") of the game: chrome, grilles, exhausts..., the light flares; NFSU: the car '
+        'parts, paints and vinyls, the light materials, the wheels of the car type',
+        lambda id: nfsu_car_texture_files(id_to_path(id))[2],
+        applies=_is_nfsu_car_geometry,
+    ),
+]
+NFSU2_RIM_TEXTURES = LinkedFile(
+    'nfsu2_rim_textures',
+    'Rim textures',
+    '"CARS/WHEELS/TEXTURES.BIN" of NFSU2 / NFSMW: the textures of the shared rims (the other shared part folders\' '
+    'TEXTURES.BIN are empty)',
+    lambda id: find_file_case_insensitive(
+        path_join(os.path.dirname(os.path.dirname(id_to_path(id))), 'WHEELS', 'TEXTURES.BIN')
+    ),
+    applies=lambda id: _is_nfsu_car_geometry(id) and _nfsu_car_game(id) in ('nfsu2', 'nfsmw'),
+)
+NFSMW_CAR_ATTRIBUTES = LinkedFile(
+    'nfsmw_car_attributes',
+    'Car attributes',
+    '"GLOBAL/attributes.bin" of NFS Most Wanted: the attrib database, the wheels of the car (`ecar`, `tires`), its '
+    'nitrous emitters',
+    lambda id: find_files_case_insensitive(
+        [path_join(os.path.dirname(os.path.dirname(os.path.dirname(id_to_path(id)))), 'GLOBAL', 'attributes.bin')]
+    ),
+    # an NFSMW car's (a CARS/<car>/GEOMETRY.BIN of a game whose GLOBAL holds it)
+    applies=lambda id: _is_nfsu_car_geometry(id) and _nfsu_car_game(id) == 'nfsmw',
+)
+NFSU_CAR_EFFECT_TEXTURES = LinkedFile(
+    'nfsu_car_effect_textures',
+    'Effect textures',
+    '"GLOBAL/INGAMEB.BUN" (NFSU, NFSMW "InGameB.bun"; NFSU2 "GLOBAL/InGameCommon.bun"): the textures of the car '
+    "effects' particles (the nitrous flames, the NOS purge, the glass)",
+    lambda id: find_files_case_insensitive(
+        [
+            path_join(os.path.dirname(os.path.dirname(os.path.dirname(id_to_path(id)))), 'GLOBAL', name)
+            for name in ('InGameCommon.bun', 'INGAMEB.BUN')
+        ]
+    ),
+    applies=_is_nfsu_car_geometry,
+)
+NFSU_CAR_VINYLS = LinkedFile(
+    'nfsu_car_vinyls',
+    'Car vinyls',
+    '"VINYLS.BIN" next to the car\'s "GEOMETRY.BIN": the vinyls painted on the car skin',
+    lambda id: find_files_case_insensitive([path_join(os.path.dirname(id_to_path(id)), 'VINYLS.BIN')]),
+    applies=_is_nfsu_car_geometry,
+)
+
+
+def find_nfsu_car_textures(geometry_path: str, texture_paths: Optional[List[Optional[str]]] = None) -> dict:
+    """Textures of NFS Underground car GEOMETRY.BIN: texture packs of the files `texture_paths`, by default
+    `nfsu_car_texture_files` (every file found). Name hash -> (texture info, Direct3D format, data), the first file
+    holding a texture wins; empty files are left out (NFSU2's traffic cars and shared part folders have an empty
+    TEXTURES.BIN)"""
+    from library import require_file
+    from serializers.bitmaps import nfsu_texture_pack_textures
+
+    if texture_paths is None:
+        texture_paths = [x for paths in nfsu_car_texture_files(geometry_path) for x in paths]
     textures = {}
-    for pattern in [
-        path_join(directory, 'TEXTURES.BIN'),
-        path_join(cars_directory, 'TEXTURES.BIN'),
-        path_join(game_directory, 'GLOBAL', 'GLOBALB.LZC'),
-        path_join(game_directory, 'GLOBALB.LZC'),
-        path_join(game_directory, 'GLOBAL', 'GLOBALB.BUN'),
-    ]:
-        for texture_path in find_files_case_insensitive([pattern]):
+    for texture_path in texture_paths:
+        if texture_path and os.path.isfile(texture_path) and os.path.getsize(texture_path) > 0:
             try:
                 (_, _, data) = require_file(texture_path)
                 if 'chunks' not in data and isinstance(data.get('data'), dict):
@@ -2206,12 +3006,81 @@ def find_nfsu_car_textures(geometry_path: str) -> dict:
     return textures
 
 
-def bin_hash(name: str) -> int:
-    """Black Box hash of a name (texture, mesh): h = h * 33 + character, starting from 0xFFFFFFFF"""
-    h = 0xFFFFFFFF
+def bin_hash(name: str, seed: int = 0xFFFFFFFF) -> int:
+    """Black Box hash of a name (texture, mesh): h = h * 33 + character, starting from 0xFFFFFFFF (`seed`: the hash of
+    a name `name` continues)"""
+    h = seed
     for c in name.encode():
         h = (h * 33 + c) & 0xFFFFFFFF
     return h
+
+
+# the names of NFS Underground car mesh markers (`NfsuMeshMarkers`) by name hash (Speed1.exe: the lights and exhausts
+# 0x56cc40 / 0x56dc30, the windows, side mirrors and radiator its damage zones, table 0x6f0404)
+NFSU_CAR_MARKER_NAMES = {
+    bin_hash(x): x
+    for x in (
+        *[
+            f'{side}_{thing}'
+            for thing in ('HEADLIGHT', 'BRAKELIGHT', 'EXHAUST')
+            for side in ('LEFT', 'RIGHT', 'CENTRE')
+        ],
+        'REAR_LICENSE_PLATE',
+        'FRONT_LICENSE_PLATE',
+        'FRONT_WINDOW',
+        'REAR_WINDOW',
+        *[f'{side}_{end}_WINDOW' for side in ('LEFT', 'RIGHT') for end in ('FRONT', 'REAR')],
+        'LEFT_SIDE_MIRROR',
+        'RIGHT_SIDE_MIRROR',
+        'RADIATOR',
+        # NFSU2 (speed2.exe 0x638190): the places of the shared parts, the exhaust and license plate markers, the
+        # NOS purges, neon tubes and trunk audio components
+        'SPOILER',
+        'ROOF_SCOOP',
+        'MIRROR_BODY_LEFT',
+        'MIRROR_BODY_RIGHT',
+        'MARKER_BRAKE',
+        'EXHAUST',
+        'EXHAUST_LEFT',
+        'EXHAUST_RIGHT',
+        'LICENSE_PLATE_REAR',
+        'LICENSE_PLATE_FRONT',
+        'NOS_PURGE_LEFT',
+        'NOS_PURGE_RIGHT',
+        *[
+            f'{place}_NEON_{n}_{end}'
+            for place in ('FRONT', 'SIDE', 'REAR')
+            for n in range(3)
+            for end in ('START', 'END')
+        ],
+        *[f'CABIN_NEON_{end}_{n}' for n in range(6) for end in ('START', 'END')],
+        *[f'ENGINE_NEON_{end}_{n}' for n in range(5) for end in ('START', 'END')],
+        *[f'MARKER_TRUNK_NEON_{end}_{n}' for n in range(4) for end in ('START', 'END')],
+        *[f'MARKER_AUDIO_COMP_{n}' for n in range(12)],
+        # NFSMW (speed.exe 0x74df10, 0x755800): the reverse lights, the cop lights, the spoilers' second place, the
+        # brakes' depth in the wheels
+        'LEFT_REVERSE',
+        'RIGHT_REVERSE',
+        *[f'COPLIGHT{x}' for x in ('RED', 'BLUE', 'WHITE', 'BRIGHTRED', 'BRIGHTBLUE', 'ORANGE')],
+        'SPOILER2',
+        'FRONT_BRAKE',
+        'REAR_BRAKE',
+        # NFSMW: the hood, trunk and doors of the NIS model COPMIDSIZEINT (not read by the car's drawing)
+        'HOOD',
+        'TRUNK',
+        *[
+            f'{end}_{side}_DOOR{state}'
+            for end in ('FRONT', 'REAR')
+            for side in ('LEFT', 'RIGHT')
+            for state in ('', '_OPEN')
+        ],
+    )
+}
+
+
+def nfsu_car_marker_name(name_hash: int) -> str:
+    """The name of an NFS Underground car mesh marker, its hash for an unknown one"""
+    return NFSU_CAR_MARKER_NAMES.get(name_hash, f'0x{name_hash:08X}')
 
 
 # NFS Most Wanted car texture slots filled by the game at run time -> textures of the car showing them in the
@@ -2243,63 +3112,598 @@ def nfsmw_car_runtime_texture(texture_id: int, mesh_name: str, textures: dict) -
     return texture_id
 
 
+def nfsu_meshes_export(
+    meshes: List['NfsuMesh'],
+    textures: dict,
+    path: str,
+    settings,
+    name: str = 'body',
+    normals: bool = False,
+    runtime_texture=None,
+    images: Optional[Dict[int, Tuple[str, Any, str]]] = None,
+    also: List[int] = (),
+    texture_names: Optional[Dict[int, str]] = None,
+):
+    """NFS Underground meshes (`nfsu_geometry_meshes`) as one scene: every mesh one object per texture, named
+    "<mesh name>__<texture name>", with its vertex colours (RGBA / 255) and, with `normals`, the normals of the meshes
+    having them (OBJ `vn`); textures (name hash -> (texture info, Direct3D format, data)) saved to
+    "textures/<texture name>.png" (`NfsuMesh.object_suffix` after it). A texture of no pack is the one `runtime_texture(texture id, mesh)` gives (default:
+    NFSMW's run time slots, `nfsmw_car_runtime_texture`), or one of `images` (name hash -> name, PIL image, alpha mode:
+    an NFSU car's skin); the textures of `also` are written too; `texture_names`: full names of textures (the stored
+    ones are cut to 24 characters) by name hash. Returns the written paths and the `TextureExporter` (`names`: the
+    texture names by name hash; `name` writes another texture)"""
+    from serializers.bitmaps import nfsu_texture_to_image
+
+    images = images or {}
+    if runtime_texture is None:
+
+        def runtime_texture(texture_id, nfsu_mesh):
+            return nfsmw_car_runtime_texture(texture_id, nfsu_mesh.name, textures)
+
+    def texture_file_name(texture_id, taken):
+        if texture_id in images:
+            return images[texture_id][0]
+        stored = (texture_names or {}).get(texture_id) or textures[texture_id][0]['name']
+        name = re.sub(r'[^A-Za-z0-9_]', '_', stored) or f'{texture_id:08x}'
+        return name + f'_{texture_id:08x}' if name in taken else name
+
+    def image_of(texture_id):
+        if texture_id in images:
+            return images[texture_id][1]
+        return nfsu_texture_to_image(*textures[texture_id], indexed=True) if texture_id in textures else None
+
+    exporter = TextureExporter(path, image_of, texture_file_name)
+
+    scene = Scene()
+    scene.name = name
+    scene.obj_name = 'geometry'
+    scene.mtl_texture_path_func = lambda name: f'textures/{name}.png'
+    scene.sub_meshes = []
+
+    for nfsu_mesh in meshes:
+        mesh = Mesh()
+        mesh.name = nfsu_mesh.name
+        mesh.vertices = [list(v) for v in nfsu_mesh.vertices]
+        mesh.vertex_uvs = [list(uv) for uv in nfsu_mesh.uvs]
+        mesh.vertex_colors = rgba_floats(nfsu_mesh.colors).tolist()
+        if normals and nfsu_mesh.normals:
+            mesh.vertex_normals = [list(n) for n in nfsu_mesh.normals]
+        for texture_id, triangles in nfsu_mesh.parts:
+            if texture_id not in textures and texture_id not in images:
+                texture_id = runtime_texture(texture_id, nfsu_mesh)
+            name = exporter.name(texture_id)
+            for t in triangles:
+                if all(i < len(mesh.vertices) for i in t):
+                    mesh.polygons.append(list(t))
+                    mesh.texture_ids.append(name)
+        if not mesh.polygons:
+            continue
+        for sub_mesh in mesh.sub_meshes():
+            sub_mesh.name = f'{nfsu_mesh.name}__{sub_mesh.texture_id}{nfsu_mesh.object_suffix}'
+            scene.sub_meshes.append(sub_mesh)
+
+    for texture_id in also:
+        exporter.name(texture_id)
+    for texture_id, (texture_name, _, alpha_mode) in images.items():
+        if exporter.names.get(texture_id) == texture_name:
+            exporter.alpha_modes[texture_name] = alpha_mode
+    scene.mtl_texture_names = sorted(x for x in set(exporter.names.values()) if x != 'untextured')
+    scene.mtl_texture_alpha_modes = exporter.alpha_modes
+    return export_scenes([scene], path, settings), exporter
+
+
 class NfsuBinGeometrySerializer(BaseFileSerializer):
-    """NFS Underground car geometry: every mesh (car part) is exported as one OBJ object per texture, named
-    "<mesh name>__<texture name>", with its vertex colours (RGBA / 255). Textures are taken from TEXTURES.BIN files of
-    the car and of all cars (see `find_nfsu_car_textures`) and saved to "textures/<texture name>.png"""
+    """NFS Underground / NFSU2 / NFSMW car geometry: every mesh (car part) is exported as one OBJ object per texture,
+    named "<mesh name>__<texture name>" (the full mesh name, `nfsu_car_mesh_names`), with its vertex colours (RGBA /
+    255) (`nfsu_meshes_export`). Textures are taken from TEXTURES.BIN files of the car and of all cars (see
+    `find_nfsu_car_textures`, `NFSU_CAR_TEXTURE_FILES`) and saved to "textures/<texture name>.png"; "model.json" has
+    the `game` ("nfsu2", "nfsmw"; NFSU2's shared part files). An NFSU / NFSU2 car (`serializers/misc/nfsu_car.py`,
+    `nfsu_car_export`): the meshes under
+    their full names, the car skin, the light textures, "car.json" (parts by slot, paints, vinyls, shading, wheels,
+    markers) from GLOBALB; `serialize_preview_asset` "skin" composites the skin of other paints and vinyls
+    (VINYLS.BIN, `NFSU_CAR_VINYLS`) for the GUI"""
+
+    ui = MODEL_UI
+
+    linked_files = NFSU_CAR_TEXTURE_FILES + [
+        NFSU2_RIM_TEXTURES,
+        NFSU_CAR_VINYLS,
+        NFSMW_CAR_ATTRIBUTES,
+        NFSU_CAR_EFFECT_TEXTURES,
+    ]
+
+    def __init__(self):
+        super().__init__(is_dir=True)
+
+    @staticmethod
+    def _car_paths(id: str) -> Dict[str, Optional[str]]:
+        keys = ('car_textures', 'shared_textures', 'global')
+        return {
+            **{k: x.path(id) for k, x in zip(keys, NFSU_CAR_TEXTURE_FILES)},
+            'rim_textures': NFSU2_RIM_TEXTURES.path(id),
+            'vinyls': NFSU_CAR_VINYLS.path(id),
+            'attributes': NFSMW_CAR_ATTRIBUTES.path(id),
+            'effects': NFSU_CAR_EFFECT_TEXTURES.path(id),
+        }
+
+    def _is_car(self, id: str, game: str) -> bool:
+        """Whether the file is a car's (car.json): an NFSU one, an NFSU2 one of a car type of GLOBALB (not the shared
+        part files of CARS/SPOILER, WHEELS...: libraries of meshes)"""
+        from serializers.misc.nfsu_car import nfsu_car_data
+
+        if game == 'nfsu':
+            return True
+        if game not in ('nfsu2', 'nfsmw'):
+            return False
+        car_data = nfsu_car_data(self._car_paths(id)['global'])
+        car = os.path.basename(os.path.dirname(id_to_path(id))).upper()
+        return car_data is None or car in car_data.car_types
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        import json
+
+        from library.loader import id_to_path
+        from resources.blackbox.geometries.nfsu import nfsu_car_mesh_names
+        from serializers.misc.nfsu_car import nfsu_car_export
+
+        super().serialize(data, path)
+
+        meshes = nfsu_geometry_meshes(data)
+        if id and is_file_id(id) and meshes and self._is_car(id, meshes[0].game):
+            return nfsu_car_export(data, path, id, self.settings, self._car_paths(id))
+        # the names of the car's dummies (their parts)
+        names = nfsu_car_mesh_names(data)
+        for mesh in meshes:
+            mesh.name = names.get(mesh.mesh_id, mesh.name)
+        textures = (
+            find_nfsu_car_textures(id_to_path(id), [x.path(id) for x in NFSU_CAR_TEXTURE_FILES])
+            if id and is_file_id(id)
+            else {}
+        )
+        paths = nfsu_meshes_export(meshes, textures, path, self.settings)[0]
+        model_path = path_join(path, 'model.json')
+        with open(model_path, 'w') as f:
+            json.dump({'format_version': 1, 'game': meshes[0].game if meshes else 'nfsu'}, f)
+        return paths + [model_path]
+
+    def serialize_preview_asset(self, data: dict, path: str, id: str, block, asset: str, options: dict) -> List[str]:
+        """The GUI preview's asset `asset` of an NFSU / NFSU2 car: "skin", the car skin for the choices `options`
+        (`nfsu_car_skin_image`), written to "textures/<CAR>_SKIN1_preview.png" of `path`; "part", the meshes
+        `options['meshes']` of the NFSU2 shared part file `options['file']` (`nfsu2_shared_part_export`), written to
+        "parts/<file>/" of `path`"""
+        from library.loader import id_to_path
+        from serializers.misc.nfsu_car import nfsu2_shared_part_export, nfsu_car_data, nfsu_car_skin_image
+
+        paths = self._car_paths(id)
+        car = os.path.basename(os.path.dirname(id_to_path(id))).upper()
+        if asset == 'part':
+            file = str(options.get('file') or '')
+            meshes = [str(x) for x in options.get('meshes') or [] if x]
+            folder = path_join(path, 'parts', re.sub(r'[^A-Za-z0-9_]', '_', file))
+            return nfsu2_shared_part_export(
+                car,
+                os.path.dirname(os.path.dirname(id_to_path(id))),
+                file,
+                meshes,
+                folder,
+                self.settings,
+                paths,
+            )
+        if asset != 'skin':
+            raise ValueError(f'No preview asset {asset}')
+        image = nfsu_car_skin_image(
+            car,
+            nfsu_car_data(paths['global']),
+            paths['car_textures'],
+            paths['shared_textures'],
+            paths['vinyls'],
+            options,
+        )
+        if image is None:
+            return []
+        os.makedirs(path_join(path, 'textures'), exist_ok=True)
+        file_path = path_join(path, 'textures', f'{car}_SKIN1_preview.png')
+        image.save(file_path)
+        return [file_path]
+
+
+_NFSU_PACK_INDEX_CACHE: Dict[str, Tuple[tuple, Dict[int, int]]] = {}
+
+
+def nfsu_bundle_texture_index(path: str) -> Dict[int, int]:
+    """Name hash -> index of the top-level texture pack chunk (0xB3300000) of a Black Box chunk bundle file holding the
+    texture (the first one), read from the packs' hashes chunks (0x33310002) without parsing the packs; cached until
+    the file changes. Empty for a file of no packs"""
+    stat = os.stat(path)
+    key = (stat.st_mtime_ns, stat.st_size)
+    cached = _NFSU_PACK_INDEX_CACHE.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    index = {}
+    with open(path, 'rb') as f:
+        # mapped, not read: a stream file is hundreds of megabytes
+        data = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) if stat.st_size else b''
+
+    def chunks(start: int, end: int):
+        while start + 8 <= end:
+            chunk_id, length = struct.unpack_from('<II', data, start)
+            yield chunk_id, start + 8, min(start + 8 + length, end)
+            start += 8 + length
+
+    for i, (chunk_id, start, end) in enumerate(chunks(0, len(data))):
+        if chunk_id != 0xB3300000:
+            continue
+        for sub_id, sub_start, sub_end in chunks(start, end):
+            if sub_id == 0xB3310000:
+                for info_id, info_start, info_end in chunks(sub_start, sub_end):
+                    if info_id == 0x33310002:
+                        for offset in range(info_start, info_end - 7, 8):
+                            index.setdefault(struct.unpack_from('<I', data, offset)[0], i)
+    if isinstance(data, mmap.mmap):
+        data.close()
+    _NFSU_PACK_INDEX_CACHE[path] = (key, index)
+    return index
+
+
+def nfsu_bundle_textures(file_id: str, hashes: set) -> dict:
+    """The textures of `hashes` held by the texture packs of the chunk bundle file `file_id` (`nfsu_bundle_texture_index`,
+    only the packs holding them parsed): name hash -> (texture info, Direct3D format, data)"""
+    from library import require_resource
+    from serializers.bitmaps import nfsu_texture_pack_textures
+
+    path = id_to_path(file_id)
+    if not os.path.isfile(path):
+        return {}
+    index = nfsu_bundle_texture_index(path)
+    textures = {}
+    for pack in sorted({index[x] for x in hashes if x in index}):
+        try:
+            (_, _, pack_data), _ = require_resource(join_id(file_id, f'chunks/{pack}/data'))
+            for info, d3d_format, image_data in nfsu_texture_pack_textures(pack_data):
+                textures.setdefault(info['name_hash'], (info, d3d_format, image_data))
+        except Exception:
+            traceback.print_exc()
+    return textures
+
+
+def nfsu_bundle_animations(file_id: str) -> Dict[int, Tuple[int, List[int]]]:
+    """The animated textures (`TextureAnimPack` chunks, `texture_anim_pack_frames`) of a chunk bundle file, only those
+    chunks parsed"""
+    from library import require_file, require_resource
+    from serializers.bitmaps import texture_anim_pack_frames
+
+    path = id_to_path(file_id)
+    if not os.path.isfile(path):
+        return {}
+    animations = {}
+    try:
+        (_, _, data) = require_file(path)
+        for i, chunk in enumerate(data.get('chunks', [])):
+            if not isinstance(chunk['data'], dict) or chunk['data'].get('chunk_id') != 0xB0300100:
+                continue
+            (_, _, animated), _ = require_resource(join_id(file_id, f'chunks/{i}/data'))
+            for texture_hash, animation in texture_anim_pack_frames(animated).items():
+                animations.setdefault(texture_hash, animation)
+    except Exception:
+        traceback.print_exc()
+    return animations
+
+
+# the NFSMW effects with a TEXTUREOFFSET, which scroll their textures (speed.exe 0x6c68b0)
+NFSMW_SCROLLED_EFFECTS = ('world', 'worldreflect', 'worldnormalmap', 'sky')
+
+
+def nfsu_texture_shading(info: Optional[dict], game: str) -> dict:
+    """How a texture of these texture info values is drawn in "model.json" (speed.exe 0x6c68b0 for NFSMW): `alpha_test`
+    (`alpha_usage_type` 1), `blend` ("none" 0, "additive" 2 and 6 (DESTALPHA, ONE), "inverse_multiply" NFSMW's 3 (ZERO,
+    INVSRCCOLOR), else "alpha"; the destination alpha of 5 / 6 taken as the source's); NFSMW only: `cull` (the back
+    faces of an opaque texture without alpha test and `flags` bit 1 are culled) and `clamp` ([U, V]: clamped where
+    `tilable_uv` has no repeat bit)"""
+    blend = info['alpha_blend_type'] if info else 0
+    alpha_test = bool(info and info['alpha_usage_type'] == 1)
+    shading = {
+        'alpha_test': alpha_test,
+        'blend': (
+            'none'
+            if not blend
+            else 'additive'
+            if blend in (2, 6)
+            else 'inverse_multiply'
+            if blend == 3 and game == 'nfsmw'
+            else 'alpha'
+        ),
+    }
+    if game == 'nfsmw' and info:
+        shading['cull'] = not blend and not alpha_test and not info['flags'] & 2
+        shading['clamp'] = [not info['tilable_uv'] & 1, not info['tilable_uv'] & 2]
+    return shading
+
+
+def nfsu_texture_scroll(info: dict, game: str = 'nfsu') -> Optional[dict]:
+    """How NFSU (Speed1.exe 0x40f3d0), NFSU2 (speed2.exe 0x5bcc30, 0x48b450) or NFSMW (speed.exe 0x6c68b0) scrolls a
+    texture of these texture info values, None for none: `type` (1 smooth, 2 in steps of `step` seconds, 3 fixed),
+    `speed` (texture lengths per second, S and T: the values / 32768, NFSU2's and NFSMW's / 1024), `offset` (type 3);
+    the offset added to the texture coordinates is the fraction of time x speed"""
+    scroll_type = info.get('scroll_type', 0)
+    if not scroll_type:
+        return None
+    unit = 32768 if game == 'nfsu' else 1024
+    return {
+        'type': scroll_type,
+        'speed': [info['scroll_speed_s'] / unit, info['scroll_speed_t'] / unit],
+        'step': info['scroll_time_step'] / 256,
+        'offset': [-info['offset_s'] / unit, -info['offset_t'] / unit],
+    }
+
+
+# NFSU2 draws the triangles of these textures with the runwaylight effect (speed2.exe 0x5c5930): SFX_PULSEBLINKA_BK,
+# SFX_PULSEBLINKPLANE_DM, the airport's runway lights
+NFSU2_RUNWAY_LIGHT_TEXTURES = {0x06D57415, 0xBD3D01A8}
+
+
+# the effects of `NfsuMeshController` NFSMW's material effects (`NFSMW_EFFECTS`) are drawn with: the "nofog" variants
+# look the same without fog
+NFSMW_CONTROLLER_EFFECTS = {
+    'WorldShader': 'world',
+    'WorldNoFogShader': 'world',
+    'WorldReflectShader': 'worldreflect',
+    'WorldNormalMap': 'worldnormalmap',
+    'NormalMapNoFog': 'worldnormalmap',
+    'GlossyWindow': 'glossywindow',
+    'billboardshader': 'tree',
+    'skyshader': 'sky',
+    'WorldBoneShader': 'worldbone',
+    'CarShader': 'car',
+}
+
+
+def nfsu_object_effect(mesh: 'NfsuMesh', part: int) -> str:
+    """The effect the game draws part `part` of a mesh with: NFSU / NFSU2 the mesh's (`nfsu_mesh_effect`; NFSU2 remaps
+    the runway light textures to "runwaylight"), NFSMW its material's (`NFSMW_CONTROLLER_EFFECTS`; speed.exe 0x6da9b0
+    remaps it only for other render targets than the screen). The other remaps of NFSU2 (speed2.exe 0x5c5930) follow
+    the game's state (headlights, reflections, depth of field) or give the same look without fog (added textures:
+    worldnofog); its sky effect skymorph applies to a model "SKYDOME" no file holds"""
+    from resources.blackbox.geometries.nfsu import NFSMW_EFFECTS, nfsu_mesh_effect
+
+    if mesh.game == 'nfsmw' and part < len(mesh.materials):
+        effect = mesh.materials[part]['effect']
+        return NFSMW_CONTROLLER_EFFECTS.get(NFSMW_EFFECTS[effect] if effect < len(NFSMW_EFFECTS) else '', 'world')
+    if mesh.game == 'nfsu2' and mesh.parts[part][0] in NFSU2_RUNWAY_LIGHT_TEXTURES:
+        return 'runwaylight'
+    return nfsu_mesh_effect(mesh.flags)
+
+
+# the NFSMW effects drawn with the normal and specular maps of their materials (NormalMapTexture, SPECULARMAPTEXTURE)
+NFSMW_MAPPED_EFFECTS = ('worldreflect', 'worldnormalmap')
+
+
+def nfsmw_material_maps(mesh: 'NfsuMesh', part: int) -> Dict[str, int]:
+    """Texture ids of the normal and specular maps NFSMW draws part `part` of a mesh with (`normal`, `specular`), none
+    for another game or effect"""
+    if mesh.game != 'nfsmw' or nfsu_object_effect(mesh, part) not in NFSMW_MAPPED_EFFECTS:
+        return {}
+    material = mesh.materials[part]
+    slots = {'normal': material['normal_texture_index'], 'specular': material['specular_texture_index']}
+    return {k: mesh.texture_ids[i] for k, i in slots.items() if i < len(mesh.texture_ids)}
+
+
+def _nfsu_game_dir(id: str) -> str:
+    """The game folder of a resource of an NFSU file in one of its folders (GLOBAL/INGAMEB.BUN, TRACKS/STREAML1RA.BUN)"""
+    return os.path.dirname(os.path.dirname(id_to_path(split_id(id)[0] if not is_file_id(id) else id)))
+
+
+def nfsu_file_texture_hashes(path: Optional[str]) -> set:
+    """The name hashes of the textures of an NFSU texture pack file (a chunk bundle, raw or JDLZ-compressed), none for
+    None"""
+    from library import require_file
+
+    if not path:
+        return set()
+    try:
+        index = nfsu_bundle_texture_index(path)
+        if index:
+            return set(index)
+        return set(find_nfsu_car_textures('', [path]))
+    except Exception:
+        traceback.print_exc()
+        return set()
+
+
+def _nfsu_solid_texture_needs(id: str) -> Optional[Tuple[set, set]]:
+    """`linked_texture_pack_applies` needs of an NFSU mesh descriptor (`NfsuMeshDescriptorChunk`): the textures of its
+    texture list the bundle holding it lacks"""
+    from library import require_resource
+
+    (_, _, data), _ = require_resource(id)
+    textures = find_chunk(data['sub_chunks'], 0x00_13_40_12) if isinstance(data, dict) else None
+    hashes = {x['value'] for x in textures['items']} if textures else set()
+    file_path = id_to_path(split_id(id)[0])
+    held = set(nfsu_bundle_texture_index(file_path)) if os.path.isfile(file_path) else set()
+    return hashes - held, set()
+
+
+def _nfsu_prop_pack_applies(key: str):
+    return linked_texture_pack_applies(
+        key, lambda: NFSU_PROP_TEXTURE_PACKS, _nfsu_solid_texture_needs, nfsu_file_texture_hashes
+    )
+
+
+def _nfsu_car_game(id: str) -> str:
+    """`_nfsu_game` of a car's CARS/<car>/GEOMETRY.BIN"""
+    return _nfsu_game(path_to_name(os.path.dirname(id_to_path(id))))
+
+
+def _nfsu_game(id: str) -> str:
+    """The Black Box game of the folder of the file of `id`: "nfsu2" (GLOBAL/InGameCommon.bun), "nfsmw"
+    (GLOBAL/attributes.bin), else NFSU's"""
+    folder = path_join(_nfsu_game_dir(id), 'GLOBAL')
+    if find_file_case_insensitive(path_join(folder, 'InGameCommon.bun')):
+        return 'nfsu2'
+    return 'nfsmw' if find_file_case_insensitive(path_join(folder, 'attributes.bin')) else 'nfsu'
+
+
+# the in-game bundle of each game: the race props and the world textures they share
+NFSU_INGAME_BUNDLES = {'nfsu': 'INGAMEB.BUN', 'nfsu2': 'InGameCommon.bun', 'nfsmw': 'InGameA.bun'}
+
+
+def _nfsu2_location_textures(id: str) -> Optional[str]:
+    """NFSU2's dynamic textures of the location (TRACKS/LOC<n>DYNTEX.BIN) of a stream file STREAML<n>R<x>.BUN, or the
+    only such file of the game for another file"""
+    tracks = find_folder_case_insensitive(path_join(_nfsu_game_dir(id), 'TRACKS'))
+    if not tracks:
+        return None
+    match = re.match(r'STREAML(\d+)R', os.path.basename(id_to_path(split_id(id)[0])), re.IGNORECASE)
+    if match:
+        found = find_file_case_insensitive(path_join(tracks, f'LOC{match.group(1)}DYNTEX.BIN'))
+    else:
+        names = sorted(x for x in os.listdir(tracks) if re.fullmatch(r'LOC\d+DYNTEX\.BIN', x, re.IGNORECASE))
+        found = path_join(tracks, names[0]) if len(names) == 1 else None
+    # NFSMW's TRACKS/LOC2DYNTEX.BIN is empty
+    return found if found and os.path.getsize(found) else None
+
+
+NFSU_PROP_TEXTURE_PACKS = [
+    LinkedFile(
+        'nfsu_ingame_textures',
+        'In-game textures',
+        '"GLOBAL/INGAMEB.BUN" (NFSU2: "GLOBAL/InGameCommon.bun", NFSMW: "GLOBAL/InGameA.bun"): the props of the races '
+        '(markers, barriers) and textures of the world they share',
+        lambda id: find_file_case_insensitive(
+            path_join(_nfsu_game_dir(id), 'GLOBAL', NFSU_INGAME_BUNDLES[_nfsu_game(id)])
+        ),
+        applies=_nfsu_prop_pack_applies('nfsu_ingame_textures'),
+    ),
+    LinkedFile(
+        'nfsu_global_textures_props',
+        'Global textures',
+        '"GLOBAL/GLOBALB.LZC" (or ".BUN"): textures every race loads',
+        lambda id: next(
+            iter(
+                find_files_case_insensitive(
+                    [
+                        path_join(_nfsu_game_dir(id), 'GLOBAL', 'GLOBALB.BUN'),
+                        path_join(_nfsu_game_dir(id), 'GLOBAL', 'GLOBALB.LZC'),
+                    ]
+                )
+            ),
+            None,
+        ),
+        applies=_nfsu_prop_pack_applies('nfsu_global_textures_props'),
+    ),
+    LinkedFile(
+        'nfsu2_location_textures',
+        'Location textures',
+        'NFSU2 "TRACKS/LOC<n>DYNTEX.BIN": the dynamic textures of the location (the race map, signs)',
+        _nfsu2_location_textures,
+        applies=_nfsu_prop_pack_applies('nfsu2_location_textures'),
+    ),
+    LinkedFile(
+        'nfsu_race_textures',
+        'Race textures',
+        'NFSU "TRACKS/TEX<race>TRACK.BIN": the textures of one race (signs, banners), picked in the editor',
+        lambda id: None,
+        applies=lambda id: _nfsu_game(id) == 'nfsu' and _nfsu_prop_pack_applies('nfsu_race_textures')(id),
+        optional=True,
+    ),
+]
+
+
+def nfsu_part_shading(
+    mesh: 'NfsuMesh',
+    part: int,
+    textures: dict,
+    animations: Dict[int, Tuple[int, List[int]]],
+    texture_file: Callable[[int], Optional[str]],
+) -> dict:
+    """How the game draws part `part` of a mesh, for `NfsuMeshController` ("model.json" `objects`): `effect`
+    (`nfsu_object_effect`); `alpha_test`, `blend` and for NFSMW `cull` and `clamp` (`nfsu_texture_shading` of its
+    texture's info, `textures`: name hash -> (texture info, ...)); `scroll` (`nfsu_texture_scroll`) of a texture of an
+    effect that scrolls; NFSMW `normal_map` / `specular_map`: the exported names of the material's maps
+    (`nfsmw_material_maps`); `animation` (`animations`: name hash -> (fps, frame hashes)): `fps` and the exported names
+    of its `frames`. `texture_file(name hash)`: the exported name of a texture (written if it was not), None when no
+    pack holds it"""
+    texture_id = mesh.parts[part][0]
+    effect = nfsu_object_effect(mesh, part)
+    info = textures[texture_id][0] if texture_id in textures else None
+    shading = {'effect': effect, **nfsu_texture_shading(info, mesh.game)}
+    scrolled = NFSMW_SCROLLED_EFFECTS if mesh.game == 'nfsmw' else ('world', 'runwaylight')
+    scroll = nfsu_texture_scroll(info, mesh.game) if info and effect in scrolled else None
+    if scroll:
+        shading['scroll'] = scroll
+    for key, x in nfsmw_material_maps(mesh, part).items():
+        name = texture_file(x)
+        if name:
+            shading[f'{key}_map'] = name
+    if texture_id in animations and texture_id in textures:
+        fps, hashes = animations[texture_id]
+        shading['animation'] = {'fps': fps, 'frames': [texture_file(x) for x in hashes]}
+    return shading
+
+
+class NfsuSolidSerializer(BaseFileSerializer):
+    """NFS Underground mesh descriptor (`NfsuMeshDescriptorChunk`, a prop or scenery object of a geometry pack in a
+    chunk bundle) in its own coordinates (`nfsu_meshes_export`), textured from the texture packs of the bundle holding
+    it and the linked ones (`NFSU_PROP_TEXTURE_PACKS`), with "model.json" for the GUI's game shading
+    (`NfsuMeshController`): `game` ("nfsu", "nfsu2", "nfsmw": `NfsuMesh.game`; NFSU2's world effects do not double the
+    alpha and test it against 0x5f, NFSMW's are lit), `objects` (exported object name -> `effect`,
+    `nfsu_object_effect`; `alpha_test`, `blend` and for NFSMW `cull` and `clamp`: `nfsu_texture_shading`; `scroll`:
+    `nfsu_texture_scroll` of a texture of an effect that scrolls; NFSMW `normal_map` / `specular_map`: the exported
+    names of the material's maps, written to "textures/" (`nfsmw_material_maps`); `animation`: the texture's animation
+    of its bundle,
+    `nfsu_bundle_animations`: `fps` and the exported names of its `frames`, written to "textures/") and `texture_names`
+    (name hash -> exported name, for the polygon properties)"""
+
+    ui = MODEL_UI
+    linked_files = NFSU_PROP_TEXTURE_PACKS
 
     def __init__(self):
         super().__init__(is_dir=True)
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
-        from library.loader import id_to_path
-        from serializers.bitmaps import nfsu_texture_to_image
+        import json
 
-        super().serialize(data, path)
+        super().serialize(data, path, id, block, **kwargs)
+        meshes = nfsu_geometry_meshes({'chunks': [{'data': data}]})
+        needed = {texture_id for mesh in meshes for texture_id, _ in mesh.parts if texture_id is not None}
+        needed |= {x for mesh in meshes for k in range(len(mesh.parts)) for x in nfsmw_material_maps(mesh, k).values()}
+        bundle_id = split_id(id)[0] if id and not is_file_id(id) else None
+        animations = nfsu_bundle_animations(bundle_id) if bundle_id else {}
+        frames = {x for texture_id in needed if texture_id in animations for x in animations[texture_id][1]}
+        textures = nfsu_bundle_textures(bundle_id, needed | frames) if bundle_id else {}
+        packs = [x.path(id) for x in NFSU_PROP_TEXTURE_PACKS if x.is_used_by(id)] if id else []
+        for texture_id, texture in find_nfsu_car_textures('', [x for x in packs if x]).items():
+            textures.setdefault(texture_id, texture)
+        paths, exporter = nfsu_meshes_export(meshes, textures, path, self.settings, name='model', normals=True)
+        drawn = dict(exporter.names)
 
-        textures = find_nfsu_car_textures(id_to_path(id)) if id and is_file_id(id) else {}
+        def texture_file(texture_id: int) -> Optional[str]:
+            # a texture no object is drawn with (an animation frame, an NFSMW normal or specular map), written to
+            # "textures/" on its first use; None when no texture pack holds it
+            name = exporter.name(texture_id)
+            return name if name != 'untextured' else None
 
-        def texture_file_name(texture_id, taken):
-            name = re.sub(r'[^A-Za-z0-9_]', '_', textures[texture_id][0]['name']) or f'{texture_id:08x}'
-            return name + f'_{texture_id:08x}' if name in taken else name
-
-        exporter = TextureExporter(
-            path,
-            lambda texture_id: (
-                nfsu_texture_to_image(*textures[texture_id], indexed=True) if texture_id in textures else None
-            ),
-            texture_file_name,
-        )
-
-        scene = Scene()
-        scene.name = 'body'
-        scene.obj_name = 'geometry'
-        scene.mtl_texture_path_func = lambda name: f'textures/{name}.png'
-        scene.sub_meshes = []
-
-        for nfsu_mesh in nfsu_geometry_meshes(data):
-            mesh = Mesh()
-            mesh.name = nfsu_mesh.name
-            mesh.vertices = [list(v) for v in nfsu_mesh.vertices]
-            mesh.vertex_uvs = [list(uv) for uv in nfsu_mesh.uvs]
-            mesh.vertex_colors = rgba_floats(nfsu_mesh.colors).tolist()
-            for texture_id, triangles in nfsu_mesh.parts:
-                if texture_id not in textures:
-                    texture_id = nfsmw_car_runtime_texture(texture_id, nfsu_mesh.name, textures)
-                name = exporter.name(texture_id)
-                for t in triangles:
-                    if all(i < len(mesh.vertices) for i in t):
-                        mesh.polygons.append(list(t))
-                        mesh.texture_ids.append(name)
-            if not mesh.polygons:
-                continue
-            for sub_mesh in mesh.sub_meshes():
-                sub_mesh.name = f'{nfsu_mesh.name}__{sub_mesh.texture_id}'
-                scene.sub_meshes.append(sub_mesh)
-
-        scene.mtl_texture_names = sorted(x for x in set(exporter.names.values()) if x != 'untextured')
-        scene.mtl_texture_alpha_modes = exporter.alpha_modes
-        return export_scenes([scene], path, self.settings)
+        objects = {}
+        for mesh in meshes:
+            for part, (texture_id, _) in enumerate(mesh.parts):
+                objects[f'{mesh.name}__{drawn.get(texture_id, "untextured")}'] = nfsu_part_shading(
+                    mesh, part, textures, animations, texture_file
+                )
+        names = exporter.names
+        model_path = path_join(path, 'model.json')
+        with open(model_path, 'w') as f:
+            json.dump(
+                {
+                    'format_version': 1,
+                    'game': meshes[0].game if meshes else 'nfsu',
+                    'objects': objects,
+                    'texture_names': {
+                        str(texture_id): name for texture_id, name in names.items() if name != 'untextured'
+                    },
+                },
+                f,
+                indent=2,
+            )
+        return paths + [model_path]
 
 
 def fce_part_lod_prefix(part_index: int) -> str:
@@ -2314,6 +3718,25 @@ def fce_part_lod_prefix(part_index: int) -> str:
     if part_index == 11:
         return 'tp'
     return 'part'
+
+
+# FCE models other than cars whose parts are levels of detail, by file name: the level of each part. nfs3.exe loads
+# CONE.FCE at the race start (0x493ef0) and draws one of its parts at the cones of the slices around the camera by
+# their distance (0x494170): part 0 (`ConeH`) closer than 25 m, part 1 (`ConeM`) closer than 50 m, part 2 (`ConeL`)
+# up to 100 m. NFS4's `Data/GameArt/cone.fce` (FCE4) has the same parts; nfs4.exe loads no cone (no reference to the
+# name)
+FCE_LOD_MODELS = {'cone.fce': ('hp', 'mp', 'lp')}
+
+
+def fce_lod_model_prefix(part_index: int, file_name: str | None) -> str:
+    """Level of detail of a part of an FCE model other than a car (`FCE_LOD_MODELS`), else 'part'"""
+    levels = FCE_LOD_MODELS.get((file_name or '').lower(), ())
+    return levels[part_index] if part_index < len(levels) else 'part'
+
+
+def is_fce_car_file(file_name: str | None) -> bool:
+    """Whether an FCE file is a car model: car.fce, NFS4's upgrade levels car1.fce..car3.fce"""
+    return re.fullmatch(r'car\d*\.fce', (file_name or '').lower()) is not None
 
 
 def fce4_part_lod_prefix(part_name: str) -> str:
@@ -2361,11 +3784,110 @@ def fce4_window_class(flags: int) -> Tuple[Tuple[str, ...], bool] | None:
     return tuple(side for bit, side in FCE4_WINDOW_SIDES if flags & (1 << bit)), bool(flags & 0x400)
 
 
+FCE_TEXTURES_FOLDER = LinkedFile(
+    'fce_textures_folder',
+    'Textures folder',
+    "The TGA files of the folder of an FCE outside a car.viv: `<model>0N.tga` are the model's texture pages (all of "
+    'them in name order without such files)',
+    lambda id: os.path.dirname(id_to_path(id)) or '.',
+    folder=True,
+    applies=is_file_id,
+)
+
+
+def _fce_art_path(id: str) -> Optional[str]:
+    """`<model>.art` next to the FCE file `id`, any case"""
+    path = id_to_path(id)
+    return find_file_case_insensitive(os.path.splitext(path)[0] + '.art')
+
+
+FCE_ART_TEXTURES = LinkedFile(
+    'fce_art_textures',
+    'Texture pages (.art)',
+    'The texture pages of an FCE file of several pages, or without `<model>00.tga`: `<model>.art` next to it '
+    '(`FceArtTextures`)',
+    _fce_art_path,
+    applies=is_file_id,
+)
+
+
+def _fce_file_name(id: str) -> Optional[str]:
+    """The name of the FCE file `id`: its item name in the archive (car.viv), else its file name"""
+    from library import require_resource
+
+    item_id = parse_item_id(id)
+    if item_id:
+        (_, _, archive_data), _ = require_resource(item_id[0])
+        children = (archive_data or {}).get('children', [])
+        return children[item_id[1]]['alias'] if item_id[1] < len(children) else None
+    return os.path.basename(id_to_path(id)) if is_file_id(id) else None
+
+
+# the SFX.FSH images the games draw a car's lights with (Sfx_LoadTextures: nfs3 0x4d5370, nfs4 0x533a80): `glw3` the
+# glow of every light (Fx_GlowSprite: nfs3 0x492370, nfs4 0x4e3020), `glw1` the headlight beams in fog
+# (Fx_HeadlightBeam: nfs3 0x492980, nfs4 0x4e3610)
+FCE_LIGHT_TEXTURE_NAMES = ('glw3', 'glw1')
+
+FCE3_LIGHT_TEXTURES = LinkedFile(
+    'fce3_light_textures',
+    'Light textures (SFX.FSH)',
+    "The game's `GameData/Render/Pc/SFX.FSH`: the images nfs3.exe draws a car's lights with, `glw3` (the glow of "
+    'every light) and `glw1` (the headlight beams in fog), exported as `assets/glw3.png` and `assets/glw1.png`',
+    _game_file_above('Render', 'Pc', 'SFX.FSH'),
+    applies=lambda id: is_fce_car_file(_fce_file_name(id)),
+)
+FCE4_LIGHT_TEXTURES = LinkedFile(
+    'fce4_light_textures',
+    'Light textures (SFX.FSH)',
+    "The game's `Data/GameArt/SFX.FSH`: the images nfs4.exe draws a car's lights with, `glw3` (the glow of every "
+    'light) and `glw1` (the headlight beams in fog), exported as `assets/glw3.png` and `assets/glw1.png`',
+    _game_file_above('GameArt', 'SFX.FSH'),
+    applies=lambda id: is_fce_car_file(_fce_file_name(id)),
+)
+
+
+def fce_alpha_key_mask(image: Image.Image) -> Image.Image:
+    """Alpha 0 transparent, any other value opaque: the 1555 alpha bit nfs3.exe makes of a texel (Car_ConvertTexture
+    0x49cd00)"""
+    return image.getchannel('A').point(lambda a: 0 if a == 0 else 255)
+
+
+def fce_art_page_image(page: dict) -> Optional[Image.Image]:
+    """An `FceArtPage` as an RGBA image (its alpha as stored), None for a page without a texture (a size of 0)"""
+    import numpy as np
+
+    width, height = page['width'], page['height']
+    if not width or not height:
+        return None
+    texels = np.frombuffer(page['texels'], np.uint8).reshape(height, width, 4)
+    return Image.fromarray(np.ascontiguousarray(texels[:, :, [2, 1, 0, 3]]), 'RGBA')
+
+
+class FceArtTexturesSerializer(BaseFileSerializer):
+    """An `.art` file to a folder of `<page>.png` (the alpha as stored; a page without a texture is left out)"""
+
+    ui = DIRECTORY_UI
+
+    def __init__(self):
+        super().__init__(is_dir=True)
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        super().serialize(data, path)
+        output = []
+        for index, page in enumerate(data['pages']):
+            image = fce_art_page_image(page)
+            if image is not None:
+                file_path = path_join(path, f'{index}.png')
+                image.save(file_path)
+                output.append(file_path)
+        return output
+
+
 def _find_fce_siblings(id: str) -> Tuple[Optional[str], List[Tuple[str, bytes]]]:
     """Finds file name of FCE model and its TGA textures: TGA items of the same BIGF archive (car.viv), or TGA files
-    next to FCE file. Returns (FCE file name, list of (texture name without extension, TGA bytes) sorted by name)"""
+    of `FCE_TEXTURES_FOLDER` (the folder of the FCE file). Returns (FCE file name, list of (texture name without
+    extension, TGA bytes) sorted by name)"""
     from library import require_resource
-    from library.loader import id_to_path
 
     if not id:
         return None, []
@@ -2383,10 +3905,9 @@ def _find_fce_siblings(id: str) -> Tuple[Optional[str], List[Tuple[str, bytes]]]
             if alias.lower().endswith('.tga') and isinstance(item_data, bytes):
                 textures.append((alias[:-4], item_data))
     elif is_file_id(id):
-        file_path = id_to_path(id)
-        file_name = os.path.basename(file_path)
-        directory = os.path.dirname(file_path) or '.'
-        for sibling in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
+        file_name = os.path.basename(id_to_path(id))
+        directory = FCE_TEXTURES_FOLDER.path(id)
+        for sibling in sorted(os.listdir(directory)) if directory and os.path.isdir(directory) else []:
             if sibling.lower().endswith('.tga'):
                 with open(path_join(directory, sibling), 'rb') as f:
                     textures.append((sibling[:-4], f.read()))
@@ -2394,6 +3915,10 @@ def _find_fce_siblings(id: str) -> Tuple[Optional[str], List[Tuple[str, bytes]]]
 
 
 class Fce3GeometrySerializer(BaseFileSerializer):
+    ui = MODEL_UI
+    linked_files = [FCE_TEXTURES_FOLDER, FCE_ART_TEXTURES, FCE3_LIGHT_TEXTURES]
+    # the textures of the car's lights (a car model only)
+    light_textures: Optional[LinkedFile] = FCE3_LIGHT_TEXTURES
     # FCE3 texture V goes from bottom to top of the texture, FCE4 from top to bottom
     v_from_bottom = True
     # True: the part positions go to the `.meta` and the OBJ's extra JSON as `fcePartPositions`
@@ -2402,11 +3927,13 @@ class Fce3GeometrySerializer(BaseFileSerializer):
     def __init__(self):
         super().__init__(is_dir=True)
 
-    def _part_prefix(self, part_index: int, part_name: str, is_car: bool) -> str:
+    def _part_prefix(self, part_index: int, part_name: str, file_name: str | None) -> str:
         # role of car.fce part is defined by its index
-        return fce_part_lod_prefix(part_index) if is_car else 'part'
+        if is_fce_car_file(file_name):
+            return fce_part_lod_prefix(part_index)
+        return fce_lod_model_prefix(part_index, file_name)
 
-    def _vertex_tables(self, data: dict) -> List[Tuple[str, str, str]]:
+    def _vertex_tables(self, data: dict, is_car: bool) -> List[Tuple[str, str, str]]:
         """Mesh variants to export: list of (mesh name suffix, name of vertex positions table, name of the normals
         table or None)"""
         return [('', 'vertices', 'normals')]
@@ -2428,9 +3955,9 @@ class Fce3GeometrySerializer(BaseFileSerializer):
         return 'high' if triangle['flags']['high_chrome'] else 'normal'
 
     def _chrome_part(self, part_name: str, is_car: bool) -> bool:
-        """Whether a part's triangles are split by `_chrome_class` and its vertices get the normals of `_vertex_tables`
-        (the chrome pass reads them). FCE3: every part (nfs3.exe draws the chrome over part 0 only, which
-        FceCarMeshController picks)"""
+        """Whether a part's triangles are split by `_chrome_class`. FCE3: every part (nfs3.exe draws the chrome over
+        part 0 only, which FceCarMeshController picks). The normals of `_vertex_tables` go to every part: both games
+        light the vertices by them"""
         return True
 
     def _glb_game_normals(self, name_suffix: str) -> bool:
@@ -2447,10 +3974,12 @@ class Fce3GeometrySerializer(BaseFileSerializer):
         """Mesh name suffix and node extras of a `_window_class`"""
         return '', None
 
-    def _morph_target_tables(self, data: dict, part_name: str, name_suffix: str) -> List[Tuple[str, str, str]]:
+    def _morph_target_tables(
+        self, data: dict, part_name: str, name_suffix: str, is_car: bool
+    ) -> List[Tuple[str, str, str]]:
         """Morph targets of the meshes of a part's variant (`_vertex_tables` suffix): list of (target name, name of
         the vertex positions table it moves the vertices to, name of the normals table there or None; the normals go
-        to the GLB as `_GAME_NORMAL_<TARGET>` for a `_chrome_part`)"""
+        to the GLB as `_GAME_NORMAL_<TARGET>`)"""
         return []
 
     def _vertex_turns(self, data: dict, part_index: int, part_name: str, name_suffix: str) -> List[bool] | None:
@@ -2458,56 +3987,100 @@ class Fce3GeometrySerializer(BaseFileSerializer):
         `_FCE_TURNS`), None: no turning vertices"""
         return None
 
-    def _transparency_mask(self, image: Image.Image) -> Image.Image:
-        """Alpha channel of exported texture. FCE3 textures are opaque"""
-        return Image.new('L', image.size, 255)
+    def _art_textures(self, id: str, data: dict, file_name: Optional[str], textures) -> Optional[list]:
+        """The texture pages of `<model>.art` (`FCE_ART_TEXTURES`) as `_export_textures` takes them, None for the TGA
+        files: nfs3.exe (Car_LoadModel 0x49d450) loads `<model>00.tga` for a model of one texture page when there is
+        one, else the pages of the .art"""
+        from resources.eac.geometries import FceArtTextures
 
-    def _export_textures(self, path: str, textures: List[Tuple[str, bytes]]) -> List[str]:
-        """Exports TGA textures to PNG. Returns texture name for every texture page, in the given order"""
-        from io import BytesIO
+        stem = (file_name or '').rsplit('.', 1)[0]
+        if data['num_arts'] == 1 and any(name.lower() == f'{stem}00'.lower() for name, _ in textures):
+            return None
+        art_path = FCE_ART_TEXTURES.path(id) if FCE_ART_TEXTURES.is_used_by(id) else None
+        art = require_resource_as(path_to_name(art_path), FceArtTextures) if art_path else None
+        if art is None:
+            return None
+        art_stem = os.path.splitext(os.path.basename(art_path))[0]
+        return [
+            (f'{art_stem}_{k}', lambda page=page: fce_art_page_image(page)) for k, page in enumerate(art[2]['pages'])
+        ]
 
+    def _export_textures(self, path: str, textures) -> List[Optional[str]]:
+        """Exports the texture pages, (name, function giving the RGBA image or None for none), to PNG. Returns the
+        texture name of every texture page, None for one without a texture. A texel of alpha 0 is transparent
+        (`fce_alpha_key_mask`: the car textures' wheel rims, tiny level of detail and underside, the officers' green
+        badge backgrounds of their .art pages), the others opaque"""
         names = []
-        for name, tga_bytes in textures:
+        for name, load in textures:
             name = re.sub(r'[^0-9A-Za-z_-]', '_', name) or 'texture'
             try:
-                image = Image.open(BytesIO(tga_bytes)).convert('RGBA')
+                image = load()
             except Exception:
                 traceback.print_exc()
+                image = None
+            if image is None:
+                names.append(None)
                 continue
-            # alpha channel of car textures is not transparency, but a paint mask. FCE3 (nfs3.exe 0x49cd00, car
-            # texture upload): 1..127 primary color, 128..254 secondary color, 255 the texel as it is, 0 a texel
-            # without the 1555 alpha bit. Kept in a separate file for the paint (nfs-three-lib fce3TexelColor)
+            # alpha channel of car textures is a paint mask but for 0. FCE3 (nfs3.exe 0x49cd00, car texture upload):
+            # 1..127 primary color, 128..254 secondary color, 255 the texel as it is, 0 a texel without the 1555 alpha
+            # bit, which the game draws transparent (every car polygon is blended by texel alpha x vertex alpha,
+            # 0x4b59f0). Kept in a separate file for the paint (nfs-three-lib fce3TexelColor)
             image.save(path_join(path, f'assets/{name}_paint_mask.png'))
-            image.putalpha(self._transparency_mask(image))
+            image.putalpha(fce_alpha_key_mask(image))
             image.save(path_join(path, f'assets/{name}.png'))
             names.append(name)
         return names
 
+    def _export_light_textures(self, path: str, id: str):
+        """`assets/<name>.png` of the `FCE_LIGHT_TEXTURE_NAMES` images of `light_textures`, as they are"""
+        from serializers import ImageSerializer
+
+        sfx_path = self.light_textures.path(id) if self.light_textures.is_used_by(id) else None
+        shpi = require_resource_as(path_to_name(sfx_path), ShpiBlock) if sfx_path else None
+        for alias, item in fsh_images_by_alias(shpi, FCE_LIGHT_TEXTURE_NAMES).items():
+            image = fsh_image(item)
+            if image is not None:
+                ImageSerializer.save_png(image, path_join(path, f'assets/{alias}.png'))
+
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path)
         os.makedirs(path_join(path, 'assets'), exist_ok=True)
+        from io import BytesIO
+
         file_name, textures = _find_fce_siblings(id)
         # texture page N of model <name>.fce is <name>0N.tga (car.fce: car00.tga, car1.fce: car100.tga, dash.fce:
         # dash00.tga). If there are no such files, all TGA files in alphabetical order are texture pages
         stem = re.escape((file_name or '').rsplit('.', 1)[0])
         own_textures = [x for x in textures if stem and re.fullmatch(stem + r'\d\d', x[0], re.IGNORECASE)]
-        texture_pages = self._export_textures(path, own_textures or textures)
-        # NFS4 car.viv has a model per upgrade level: car.fce, car1.fce, car2.fce, car3.fce
-        is_car = re.fullmatch(r'car\d*\.fce', (file_name or '').lower()) is not None
+        art_pages = self._art_textures(id, data, file_name, textures)
+        # nfs3.exe makes the texture of the rows as stored, the TGA origin left aside (Car_LoadTexture 0x49d320): V
+        # from the first row, the bottom of a car's TGA, the top of an .art page
+        v_from_bottom = self.v_from_bottom and art_pages is None
+        if art_pages is not None:
+            texture_pages = self._export_textures(path, art_pages)
+        else:
+            tga_pages = [
+                (name, lambda tga=tga: Image.open(BytesIO(tga)).convert('RGBA'))
+                for name, tga in own_textures or textures
+            ]
+            texture_pages = self._export_textures(path, tga_pages)
+        is_car = is_fce_car_file(file_name)
+        if is_car and self.light_textures:
+            self._export_light_textures(path, id)
 
         scene = Scene()
         scene.name = 'body'
         scene.obj_name = 'geometry'
         scene.mtl_name = 'material'
         alpha_modes = {}
-        vertex_tables = self._vertex_tables(data)
+        vertex_tables = self._vertex_tables(data, is_car)
         # mesh name -> 1 (turns) or 0 per face corner, in the order the OBJ writes the faces and their corners
         fce_turns = {}
         part_positions = {}
 
         for part_index in range(min(data['num_parts'], 64)):
             part_name = data['part_names'][part_index].split('\x00')[0]
-            mesh_name = f'{self._part_prefix(part_index, part_name, is_car)}_{part_index}'
+            mesh_name = f'{self._part_prefix(part_index, part_name, file_name)}_{part_index}'
             sanitized_name = re.sub(r'[^0-9A-Za-z-]+', '_', part_name).strip('_')
             if sanitized_name:
                 mesh_name += f'_{sanitized_name}'
@@ -2531,13 +4104,13 @@ class Fce3GeometrySerializer(BaseFileSerializer):
                 (t, c) for t in vertex_tables for c in triangle_classes.items()
             ):
                 vertices = part_table(vertex_table)
-                normals = part_table(normal_table) if normal_table and chrome_part else None
+                normals = part_table(normal_table) if normal_table else None
                 class_suffix, class_properties = self.CHROME_CLASSES.get(chrome_class, ('', None))
                 window_suffix, window_properties = self._window_class_extras(window_class)
                 properties = {**(class_properties or {}), **(window_properties or {})}
                 morph_tables = [
-                    (target, part_table(table), part_table(target_normals) if target_normals and chrome_part else None)
-                    for target, table, target_normals in self._morph_target_tables(data, part_name, name_suffix)
+                    (target, part_table(table), part_table(target_normals) if target_normals else None)
+                    for target, table, target_normals in self._morph_target_tables(data, part_name, name_suffix, is_car)
                 ]
                 turns = self._vertex_turns(data, part_index, part_name, name_suffix)
                 # per mesh vertex: the delta to each morph target's position and the normal there, whether it turns
@@ -2552,7 +4125,7 @@ class Fce3GeometrySerializer(BaseFileSerializer):
                     if any(vi < 0 or vi >= len(vertices) for vi in triangle['vertex_indices']):
                         continue
                     page = triangle['tex_page']
-                    texture_id = texture_pages[page] if 0 <= page < len(texture_pages) else 'untextured'
+                    texture_id = (texture_pages[page] if 0 <= page < len(texture_pages) else None) or 'untextured'
                     if triangle['flags']['semi_transparent'] and texture_id != 'untextured':
                         texture_id += '_translucent'
                         alpha_modes[texture_id] = 'blend'
@@ -2563,7 +4136,7 @@ class Fce3GeometrySerializer(BaseFileSerializer):
                             corner_map[key] = len(mesh.vertices)
                             vertex = vertices[vi]
                             mesh.vertices.append([vertex['x'], vertex['y'], vertex['z']])
-                            mesh.vertex_uvs.append([u, 1 - v if self.v_from_bottom else v])
+                            mesh.vertex_uvs.append([u, 1 - v if v_from_bottom else v])
                             if normals is not None:
                                 normal = normals[vi]
                                 mesh.vertex_normals.append([normal['x'], normal['y'], normal['z']])
@@ -2635,6 +4208,10 @@ class Fce3GeometrySerializer(BaseFileSerializer):
             scene.extras['fcePartPositions'] = part_positions
         if fce_turns:
             scene.extras['fceTurns'] = fce_turns
+        # the image of each texture page (`tex_page`), `assets/<name>.png` (None, a page past them: untextured), and where
+        # V starts on them, for the GUI's polygon properties
+        scene.extras['fceTexturePages'] = texture_pages
+        scene.extras['fceTextureVFromBottom'] = v_from_bottom
         scene.mtl_texture_names = sorted({m.texture_id for m in scene.sub_meshes if m.texture_id != 'untextured'})
         scene.mtl_texture_path_func = lambda name: f'assets/{name.removesuffix("_translucent")}.png'
         scene.mtl_texture_alpha_modes = {name: alpha_modes.get(name, 'cutout') for name in scene.mtl_texture_names}
@@ -2657,6 +4234,13 @@ class Fce3GeometrySerializer(BaseFileSerializer):
 
 
 class Fce4GeometrySerializer(Fce3GeometrySerializer):
+    # the texture pages as nfs3.exe picks them (`_art_textures`): nfs4.exe's Fce_LoadModel 0x4efb80 loads
+    # `<model>00.tga` for a model of one page when the file is there, else the pages of `<model>.art` (0x4ef730); the
+    # pursuit objects HayBale / Median (0x522780) and the flare (0x4302a0) read their .art the same way
+    linked_files = [FCE_TEXTURES_FOLDER, FCE_ART_TEXTURES, FCE4_LIGHT_TEXTURES]
+    light_textures = FCE4_LIGHT_TEXTURES
+    # nfs4.exe turns a TGA's rows top side up (MrC_ObjectInitTGA 0x4ef920: by the image descriptor) and takes an .art
+    # page's as stored (0x4ef730), both from the top: V from the top
     v_from_bottom = False
     # the pivots nfs4.exe turns ":OS", ":OD" and ":OH" about
     export_part_positions = True
@@ -2672,12 +4256,14 @@ class Fce4GeometrySerializer(Fce3GeometrySerializer):
         suffix = '_window' + ''.join(f'_{side}' for side in sides) + ('_breakaway' if breaks_away else '')
         return suffix, {'fceWindow': {'sides': list(sides), 'breaksAway': breaks_away}}
 
-    def _morph_target_tables(self, data: dict, part_name: str, name_suffix: str) -> List[Tuple[str, str, str]]:
+    def _morph_target_tables(
+        self, data: dict, part_name: str, name_suffix: str, is_car: bool
+    ) -> List[Tuple[str, str, str]]:
         # nfs4.exe blends the vertices of these parts from the undamaged to the damaged positions, and their normals
         # from the undamaged to the damaged normals by the same weight (Fce_DamageVertices 0x4ed390: header tables
         # +0x2c / +0x34 -> +0x14, +0x30 / +0x38 -> +0x18; called for these parts only by Car_DamageVisual 0x44a510;
         # Fce_ApplyDamageWeights 0x4ed8a0 the same). Only for a model with damaged positions, as the "_damaged" copies
-        if not name_suffix and part_name.upper() in FCE4_DAMAGED_PARTS and len(self._vertex_tables(data)) > 1:
+        if not name_suffix and part_name.upper() in FCE4_DAMAGED_PARTS and len(self._vertex_tables(data, is_car)) > 1:
             return [('damaged', 'damaged_vertices', 'damaged_normals')]
         return []
 
@@ -2698,18 +4284,19 @@ class Fce4GeometrySerializer(Fce3GeometrySerializer):
             for key in ('primary', 'interior', 'secondary', 'driver_hair')
         }
 
-    def _transparency_mask(self, image: Image.Image) -> Image.Image:
-        # texture alpha 0 is transparency (wheel rims, steering wheel), other values are paint mask
-        return image.getchannel('A').point(lambda a: 0 if a == 0 else 255)
-
-    def _part_prefix(self, part_index: int, part_name: str, is_car: bool) -> str:
+    def _part_prefix(self, part_index: int, part_name: str, file_name: str | None) -> str:
         # role of car.fce part is defined by its name
-        return fce4_part_lod_prefix(part_name) if is_car else 'part'
+        if is_fce_car_file(file_name):
+            return fce4_part_lod_prefix(part_name)
+        return fce_lod_model_prefix(part_index, file_name)
 
-    def _vertex_tables(self, data: dict) -> List[Tuple[str, str, str]]:
-        # crashed car model is exported as a copy of every mesh, "<mesh>_damaged". The chrome pass reads the `normals`
-        # table (CarDraw_Part 0x4f0e00 -> CarDraw_EnvMapUVs 0x4f09d0: header +0x18), the copies get the damaged ones
-        if data['damaged_vertices'] != data['vertices']:
+    def _vertex_tables(self, data: dict, is_car: bool) -> List[Tuple[str, str, str]]:
+        # crashed car model is exported as a copy of every mesh, "<mesh>_damaged": nfs4.exe damages car models only
+        # (Car_DamageVisual 0x44a510 from Crash_Sparks, Fce_ApplyDamageWeights 0x4ed8a0 from the car setup), the
+        # damaged positions of the others (HayBale.fce) are unused. The lighting and the chrome pass read the `normals`
+        # table (CarDraw_Part 0x4f0e00 -> CarDraw_LightVertices 0x4f0860, CarDraw_EnvMapUVs 0x4f09d0: header +0x18),
+        # the copies get the damaged ones
+        if is_car and data['damaged_vertices'] != data['vertices']:
             return [('', 'vertices', 'normals'), ('_damaged', 'damaged_vertices', 'damaged_normals')]
         return [('', 'vertices', 'normals')]
 
@@ -2744,47 +4331,173 @@ def _find_bigf_child(archive_id: str, alias: str) -> Optional[str]:
     return None
 
 
-def find_eagl_texture_archive(id: str, model_file_name: str = None) -> Optional[Tuple[str, ShpiBlock, dict]]:
-    """Finds FSH file with textures of NFS6 EAGL model with given resource id: in the same BIGF archive (models in
-    "persist.viv"), next to the model file, or in "persist.viv" next to the model or in the parent folder (track
-    compartments in track folder, "levelG.o" in "levelNN" sub-folder). Returns (id, block, data) of SHPI or None"""
-    from library import require_resource
-    from library.loader import id_to_path, path_to_name
-
-    if not id:
+def nfs6_actor_texture_archive_name(model_path: str) -> Optional[str]:
+    """FSH file with the textures of an NFS6 actor model ("actors/<actor>/Model<m>/model.o"), None for a model which is
+    no actor's. NFSHP2.exe 0x401000 reads "Tex<t>.fsh" next to it, t the "textureNumber" of the actor's definition
+    "actors/ActorDef/<name>.adf" ("[actor]": "actorName", "modelNumber"): of the first one (by file name) naming this
+    actor and model, "Tex1.fsh" (as the car drivers, 0x42e490) without one"""
+    folder = os.path.dirname(model_path)
+    model = re.fullmatch(r'model(\d+)', os.path.basename(folder), re.IGNORECASE)
+    if not model or os.path.basename(model_path).lower() != 'model.o':
         return None
-    candidates = []
+    actor = os.path.basename(os.path.dirname(folder))
+    definitions = find_folder_case_insensitive(path_join(os.path.dirname(os.path.dirname(folder)), 'ActorDef'))
+    from library.utils.file_utils import find_files_case_insensitive
+
+    for definition in find_files_case_insensitive([path_join(definitions, '*.adf')]) if definitions else []:
+        ini = _read_nfs6_ini(definition)
+        section = next((x for x in (ini.sections() if ini else []) if x.lower() == 'actor'), None)
+        if (
+            section
+            and ini.get(section, 'actorName', fallback='').strip().lower() == actor.lower()
+            and _nfs6_ini_number(ini, section, 'modelNumber', integer=True) == int(model.group(1))
+        ):
+            return f'Tex{_nfs6_ini_number(ini, section, "textureNumber", integer=True) or 0}.fsh'
+    return 'Tex1.fsh'
+
+
+def _eagl_model_texture_archive_name(id: str) -> str:
+    _, file_name, file_path = _eagl_model_location(id)
+    return nfs6_actor_texture_archive_name(file_path) or eagl_texture_archive_name(file_name)
+
+
+def _eagl_own_archive_textures(id: str) -> Optional[str]:
+    """Id of the FSH item with the textures of the NFS6 EAGL model `id` in the model's own BIGF archive (models in
+    "persist.viv", car models in "car.viv"), None for none"""
     item_id = parse_item_id(id)
-    if item_id:
-        (_, _, archive_data), _ = require_resource(item_id[0])
-        children = (archive_data or {}).get('children', [])
-        if model_file_name is None and item_id[1] < len(children):
-            model_file_name = children[item_id[1]]['alias']
-        fsh_name = eagl_texture_archive_name(model_file_name)
-        candidates.append(lambda: _find_bigf_child(item_id[0], fsh_name))
-        file_path = id_to_path(id)
-    else:
-        file_path = id_to_path(id)
-        fsh_name = eagl_texture_archive_name(model_file_name or file_path)
+    return _find_bigf_child(item_id[0], _eagl_model_texture_archive_name(id)) if item_id else None
+
+
+def _eagl_texture_files(id: str) -> List[str]:
+    """Files with the FSH of the textures of NFS6 EAGL model `id` (`eagl_texture_archive_name`): the FSH file next to
+    the model, then "persist.viv" holding it next to the model or in the parent folder (track compartments in the
+    track folder, "levelG.o" in a "levelNN" sub-folder)"""
+    fsh_name = _eagl_model_texture_archive_name(id)
+    file_path = id_to_path(id)
     directory = os.path.dirname(file_path)
-    candidates.append(lambda: (lambda p: path_to_name(p) if p else None)(_find_sibling_file(file_path, fsh_name)))
+    files = [_find_sibling_file(file_path, fsh_name)]
     for folder in [directory, os.path.dirname(directory)]:
-        candidates.append(
-            lambda folder=folder: (lambda p: _find_bigf_child(path_to_name(p), fsh_name) if p else None)(
-                _find_sibling_file(path_join(folder, 'persist.viv'), 'persist.viv')
-            )
-        )
-    for candidate in candidates:
+        viv_path = _find_sibling_file(path_join(folder, 'persist.viv'), 'persist.viv')
         try:
-            fsh_id = candidate()
-            if not fsh_id:
-                continue
-            shpi = require_resource_as(fsh_id, ShpiBlock)
-            if shpi is not None:
-                return shpi
+            if viv_path and _find_bigf_child(path_to_name(viv_path), fsh_name):
+                files.append(viv_path)
         except Exception:
             traceback.print_exc()
-    return None
+    return files
+
+
+NFS6_MODEL_TEXTURES = LinkedFile(
+    'nfs6_model_textures',
+    'Textures',
+    'The FSH of the model\'s textures ("<x>g.o": "<x>.fsh", track compartments: "track.fsh", an actor\'s '
+    '"Model<m>/model.o": "Tex<t>.fsh" of its ".adf"), next to it or in a "persist.viv" next to it or one folder up',
+    _eagl_texture_files,
+    applies=lambda id: _eagl_own_archive_textures(id) is None,
+    offer=lambda id: _find_files_next_to(id_to_path(id), '*.fsh'),
+)
+
+
+def _is_nfs6_car(id: str) -> bool:
+    from library import require_resource
+    from resources.eac.geometries.nfs6 import read_eagl_meshes
+
+    (_, _, data), _ = require_resource(id)
+    return is_eagl_car_model(read_eagl_meshes(data))
+
+
+def _nfs6_car_sibling(file_name: str):
+    """A `LinkedFile.find` of the file `file_name` next to the car's car.viv"""
+    return lambda id: _find_sibling_file(_eagl_model_location(id)[2], file_name)
+
+
+NFS6_CAR_SKINS = LinkedFile(
+    'nfs6_car_skins',
+    'Skins',
+    '"skin.viv" next to the car\'s "car.viv": the paint jobs, an FSH each with the "skin" image (`skins.json`)',
+    _nfs6_car_sibling('skin.viv'),
+    applies=_is_nfs6_car,
+)
+NFS6_CAR_INI = LinkedFile(
+    'nfs6_car_ini',
+    'Car data',
+    '"vehicle.ini" next to the car\'s "car.viv": the colour names of the skins and their specular lighting, the '
+    'vehicle type, the specular hot spot, the light glows (`skins.json`, `lighting.json`)',
+    _nfs6_car_sibling('vehicle.ini'),
+    applies=_is_nfs6_car,
+)
+NFS6_CAR_ENVIRONMENT_MAP = LinkedFile(
+    'nfs6_car_environment_map',
+    'Environment map',
+    '"Cars/common.fsh": its "refl" image, the sphere map of the car\'s materials, and the light glow shapes '
+    '("0001".., `lighting.json`)',
+    lambda id: find_file_case_insensitive(
+        path_join(os.path.dirname(os.path.dirname(_eagl_model_location(id)[2])), 'common.fsh')
+    ),
+    applies=_is_nfs6_car,
+)
+NFS6_TRACKS_FOLDER = LinkedFile(
+    'nfs6_tracks_folder',
+    'Tracks folder',
+    'The game\'s "tracks" folder (next to "Cars"): the light ("levelNN/lighting.ini") and environment map '
+    '("staticenvmap.fsh") of each location (`lighting.json`)',
+    lambda id: find_folder_case_insensitive(
+        path_join(os.path.dirname(os.path.dirname(os.path.dirname(_eagl_model_location(id)[2]))), 'tracks')
+    ),
+    folder=True,
+    applies=_is_nfs6_car,
+)
+
+
+def find_eagl_texture_archive(id: str) -> Optional[Tuple[str, ShpiBlock, dict]]:
+    """Finds FSH file with textures of NFS6 EAGL model with given resource id: in the same BIGF archive (models in
+    "persist.viv"), else in the file of `NFS6_MODEL_TEXTURES` (an FSH file, or "persist.viv" holding it). Returns (id,
+    block, data) of SHPI or None"""
+    if not id:
+        return None
+    try:
+        fsh_id = _eagl_own_archive_textures(id)
+        if fsh_id is None:
+            file_path = NFS6_MODEL_TEXTURES.path(id)
+            if not file_path:
+                return None
+            file_id = path_to_name(file_path)
+            shpi = require_resource_as(file_id, ShpiBlock)
+            if shpi is not None:
+                return shpi
+            fsh_id = _find_bigf_child(file_id, _eagl_model_texture_archive_name(id))
+        return require_resource_as(fsh_id, ShpiBlock) if fsh_id else None
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
+def fsh_images_by_alias(archive: Optional[Tuple[str, ShpiBlock, dict]], aliases) -> Dict[str, tuple]:
+    """The first image of each of `aliases` in the SHPI archive `archive` ((FSH id, block, data), None: no images), in
+    the archive's order: alias -> (image data, image block, image id) for `fsh_image`. Aliases match as they are (the
+    games look them up so: NFS5 common.fsh has a road texture `spik` besides the glare `SPIK`)"""
+    if archive is None:
+        return {}
+    fsh_id, shpi_block, shpi_data = archive
+    images = {}
+    for index, child, item_block, item_data in shpi_block.items(shpi_data, EacImage):
+        if child['alias'] in aliases and child['alias'] not in images:
+            images[child['alias']] = (item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data'))
+    return images
+
+
+def fsh_image(image: tuple, png: bool = False) -> Optional[Image.Image]:
+    """An image of `fsh_images_by_alias` as the converter exports it: RGBA, with `png` as it is saved to PNG
+    (`ImageSerializer.to_png_image`: an 8Bit image indexed); None when it can't be decoded (its error printed)"""
+    from serializers import ImageSerializer
+
+    image_data, image_block, image_id = image
+    try:
+        if png:
+            return ImageSerializer().to_png_image(image_data, image_block, image_id)
+        return ImageSerializer().to_image(image_data, image_block, image_id)
+    except Exception:
+        traceback.print_exc()
+        return None
 
 
 def export_fsh_textures(
@@ -2796,23 +4509,14 @@ def export_fsh_textures(
 
     if archive is None:
         return {}, {}
-    fsh_id, shpi_block, shpi_data = archive
-    images = {}
-    for _, child, item_block, _ in shpi_block.items(shpi_data, EacImage):
-        if child['alias'] not in images:
-            images[child['alias']] = (child['item']['data'], item_block, join_id(fsh_id, 'children', child['alias']))
+    images = fsh_images_by_alias(archive, set(aliases))
     os.makedirs(path_join(path, 'textures'), exist_ok=True)
     names, alpha_modes = {}, {}
     for alias in aliases:
-        if alias not in images:
+        image = fsh_image(images[alias], png=True) if alias in images else None
+        if image is None:
             continue
-        image_data, image_block, image_id = images[alias]
-        try:
-            image = ImageSerializer().to_png_image(image_data, image_block, image_id)
-        except Exception:
-            traceback.print_exc()
-            continue
-        name = name_prefix + re.sub(r'[^0-9A-Za-z-]', '-', alias.strip())
+        name = name_prefix + eagl_texture_file_name(alias)
         ImageSerializer.save_png(image, path_join(path, f'textures/{name}.png'))
         names[alias] = name
         alpha_modes[name] = texture_alpha_mode(image)
@@ -2827,10 +4531,13 @@ def eagl_vertex_colors(mesh) -> List[List[float]]:
     return rgba_floats(mesh.colors).tolist()
 
 
-def eagl_sub_meshes(meshes, texture_names: Dict[str, str], mesh_name_prefix: str, pivot=(0, 0, 0)) -> List[SubMesh]:
+def eagl_sub_meshes(
+    meshes, texture_names: Dict[str, str], mesh_name_prefix: str, pivot=(0, 0, 0), normals: bool = False
+) -> List[SubMesh]:
     """One SubMesh per EAGL mesh, textured with its main texture, in game coordinates relative to `pivot`, with the
     vertex colours of its vertex format (`eagl_vertex_colors`: the track compartments' and props' baked lighting, the
-    sky's colours). Mesh names end with "_<texture name>" (texture names have no "_")"""
+    sky's colours), with `normals` the normals of a vertex format with them. Mesh names end with "_<texture name>"
+    (texture names have no "_")"""
     sub_meshes = []
     for i, m in enumerate(meshes):
         if not m.triangles:
@@ -2842,12 +4549,17 @@ def eagl_sub_meshes(meshes, texture_names: Dict[str, str], mesh_name_prefix: str
         uvs = m.main_uvs
         sm.vertex_uvs = [[u, v] for (u, v) in uvs] if uvs else [[0, 0]] * len(m.vertices)
         sm.vertex_colors = eagl_vertex_colors(m)
+        if normals and len(m.normals) == len(m.vertices):
+            sm.vertex_normals = [list(n) for n in m.normals]
         sm.polygons = [list(t) for t in m.triangles]
         sub_meshes.append(sm)
     return sub_meshes
 
 
 class EaglModelSerializer(BaseFileSerializer):
+    ui = MODEL_UI
+    linked_files = [NFS6_MODEL_TEXTURES, NFS6_CAR_SKINS, NFS6_CAR_INI, NFS6_CAR_ENVIRONMENT_MAP, NFS6_TRACKS_FOLDER]
+
     def __init__(self):
         super().__init__(is_dir=True)
 
@@ -2856,7 +4568,7 @@ class EaglModelSerializer(BaseFileSerializer):
 
         super().serialize(data, path)
         meshes = read_eagl_meshes(data)
-        if is_nfs6_car_model(meshes):
+        if is_eagl_car_model(meshes):
             return self._serialize_car(data, meshes, path, id)
         archive = find_eagl_texture_archive(id)
         texture_names, alpha_modes = export_fsh_textures(
@@ -2866,7 +4578,8 @@ class EaglModelSerializer(BaseFileSerializer):
             name='model',
             obj_name='geometry',
             mtl_name='material',
-            sub_meshes=eagl_sub_meshes(meshes, texture_names, 'mesh_'),
+            # the game's normals (actors: OBJ `vn`), which the model editor edits
+            sub_meshes=eagl_sub_meshes(meshes, texture_names, 'mesh_', normals=True),
             mtl_texture_names=list(texture_names.values()),
             mtl_texture_path_func=lambda name: f'textures/{name}.png',
             mtl_texture_alpha_modes=alpha_modes,
@@ -2909,11 +4622,6 @@ def _eagl_model_location(id: str) -> Tuple[Optional[str], Optional[str], str]:
     children = (archive_data or {}).get('children', [])
     alias = children[item_id[1]]['alias'] if item_id[1] < len(children) else None
     return item_id[0], alias, id_to_path(id)
-
-
-def is_nfs6_car_model(meshes) -> bool:
-    """NFS6 car models (car.o, carRigid.o etc.) are drawn with "EASVehicle*" microcodes"""
-    return any(m.shader.startswith('EASVehicle') for m in meshes)
 
 
 def nfs6_car_part_lod_prefix(geometry_name: str) -> str:
@@ -2988,18 +4696,16 @@ def nfs6_skin_specular(ini: Optional[ConfigParser], skin_name: str) -> Optional[
 
 
 def find_nfs6_car_skins(id: str) -> List[Tuple[str, str, Optional[dict], Tuple[str, ShpiBlock, dict]]]:
-    """Skins of NFS6 car: FSH files of "skin.viv" next to car's "car.viv" ("skin00.fsh", ..., "skinhp.fsh" for the
-    hot pursuit version, "skincop.fsh"), each has a "skin" image. Returns list of (skin name, label, specular
-    lighting (`nfs6_skin_specular`), (FSH id, block, data)), label is "color_id" of [skinNN] section of
-    "vehicle.ini" next to car.viv ("red", "silver", ...) or skin name"""
+    """Skins of NFS6 car: FSH files of "skin.viv" next to car's "car.viv" (`NFS6_CAR_SKINS`: "skin00.fsh", ...,
+    "skinhp.fsh" for the hot pursuit version, "skincop.fsh"), each has a "skin" image. Returns list of (skin name,
+    label, specular lighting (`nfs6_skin_specular`), (FSH id, block, data)), label is "color_id" of [skinNN] section
+    of "vehicle.ini" next to car.viv (`NFS6_CAR_INI`: "red", "silver", ...) or skin name"""
     from library import require_resource
-    from library.loader import path_to_name
 
-    _, _, file_path = _eagl_model_location(id)
-    skin_viv = _find_sibling_file(file_path, 'skin.viv')
+    skin_viv = NFS6_CAR_SKINS.path(id)
     if not skin_viv:
         return []
-    ini = _read_nfs6_ini(_find_sibling_file(file_path, 'vehicle.ini'))
+    ini = _read_nfs6_ini(NFS6_CAR_INI.path(id))
     labels = {}
     if ini:
         labels = {x.lower(): ini.get(x, 'color_id') for x in ini.sections() if ini.has_option(x, 'color_id')}
@@ -3019,18 +4725,26 @@ def find_nfs6_car_skins(id: str) -> List[Tuple[str, str, Optional[dict], Tuple[s
     return skins
 
 
-def _find_nfs6_car_skeleton(id: str):
-    """Bones of "skeleton.o" in the same car.viv as the car model, or next to the model file"""
-    from library import require_resource
+def nfs6_car_skeleton_id(id: str) -> Optional[str]:
+    """Resource id of "skeleton.o" in the same car.viv as the NFS6 car model `id`, or next to the model file; None
+    without one"""
     from library.loader import path_to_name
-    from resources.eac.geometries.nfs6 import read_eagl_skeleton
 
     archive_id, _, file_path = _eagl_model_location(id)
+    skeleton_id = _find_bigf_child(archive_id, 'skeleton.o') if archive_id else None
+    if skeleton_id is None:
+        skeleton_path = _find_sibling_file(file_path, 'skeleton.o')
+        skeleton_id = path_to_name(skeleton_path) if skeleton_path else None
+    return skeleton_id
+
+
+def _find_nfs6_car_skeleton(id: str):
+    """Bones of "skeleton.o" of the car model (`nfs6_car_skeleton_id`)"""
+    from library import require_resource
+    from resources.eac.geometries.nfs6 import read_eagl_skeleton
+
     try:
-        skeleton_id = _find_bigf_child(archive_id, 'skeleton.o') if archive_id else None
-        if skeleton_id is None:
-            skeleton_path = _find_sibling_file(file_path, 'skeleton.o')
-            skeleton_id = path_to_name(skeleton_path) if skeleton_path else None
+        skeleton_id = nfs6_car_skeleton_id(id)
         if skeleton_id is None:
             return []
         (_, _, skeleton_data), _ = require_resource(skeleton_id)
@@ -3055,6 +4769,60 @@ def _nfs6_fsh_file(file_path: Optional[str]) -> Optional[Tuple[str, ShpiBlock, d
 
 # environment map textures of the car export, "textures/environment/<name>.png"
 NFS6_ENVIRONMENT_MAP_DIR = 'environment'
+# light glow textures of the car export, "textures/glows/<shape>.png"
+NFS6_LIGHT_GLOW_DIR = 'glows'
+# vehicle.ini sections of the light groups and their "light_groups" keys, in the order of NFSHP2.exe's group table
+# 0x693370 (the group index of VehicleLightGlow_ReadGroup 0x430cf0)
+NFS6_LIGHT_GROUPS = [
+    ('brakelights', 'brake'),
+    ('coplights', 'cop'),
+    ('headlights', 'head'),
+    ('reverselights', 'reverse'),
+]
+
+
+def _nfs6_ini_string(ini: Optional[ConfigParser], section: str, option: str) -> Optional[str]:
+    """Value of an ini option (section in any case), None if missing"""
+    section = next((x for x in (ini.sections() if ini else []) if x.lower() == section.lower()), None)
+    if section is None or not ini.has_option(section, option):
+        return None
+    return ini.get(section, option).strip()
+
+
+def nfs6_car_light_glows(ini: Optional[ConfigParser]) -> Tuple[List[dict], Dict[str, List[dict]]]:
+    """The light glows of a car's vehicle.ini as NFSHP2.exe reads them (VehicleLightGlow_Load 0x4307c0):
+    - glows ([lightglows] glow_num sections [lightglow0].., 0x430900): "shape" (glow_shape, the texture name in
+      Cars/common.fsh, "" for none), "size" ([glow_sizex, glow_sizey] in m), "color" ([glow_red, glow_green,
+      glow_blue, glow_alpha], 0..255), "flash_frequency" (glow_flashfreq in s, 0 = steady); a missing key is 0.
+      glow_fadeonangle is left out: the drawing 0x430fa0 sets it from the group
+    - groups (`NFS6_LIGHT_GROUPS`, 0x430cf0): [<group>] glow_num entries {"bone": attach_bone<n> (from 1, the skeleton
+      bone the glow is drawn at, missing: "unknown.bone"), "glow": attach_glow<n> (index into the glows, missing: 0)}
+    """
+    glows = []
+    for i in range(_nfs6_ini_number(ini, 'lightglows', 'glow_num', integer=True) or 0):
+        section = f'lightglow{i}'
+
+        def number(key, integer=False):
+            return _nfs6_ini_number(ini, section, key, integer=integer) or 0
+
+        glows.append(
+            {
+                'shape': _nfs6_ini_string(ini, section, 'glow_shape') or '',
+                'size': [number('glow_sizex'), number('glow_sizey')],
+                'color': [number(f'glow_{x}', integer=True) & 0xFF for x in ('red', 'green', 'blue', 'alpha')],
+                'flash_frequency': number('glow_flashfreq'),
+            }
+        )
+    groups = {}
+    for section, key in NFS6_LIGHT_GROUPS:
+        groups[key] = [
+            {
+                'bone': _nfs6_ini_string(ini, section, f'attach_bone{n}') or 'unknown.bone',
+                'glow': _nfs6_ini_number(ini, section, f'attach_glow{n}', integer=True) or 0,
+            }
+            for n in range(1, (_nfs6_ini_number(ini, section, 'glow_num', integer=True) or 0) + 1)
+        ]
+    return glows, groups
 
 
 def nfs6_car_lighting(id: str, path: str) -> dict:
@@ -3068,11 +4836,13 @@ def nfs6_car_lighting(id: str, path: str) -> dict:
       track's axes) of its lighting.ini (levelNN folders, the lowest one: all levels have the same) as 0..255 ints,
       and "environment_map": the first image of its staticenvmap.fsh, which replaces gTextureEnviro in a race at
       graphics detail 1..3 (0x412bc0, 0x431280)
-    Environment maps are saved to "<path>/textures/environment/", paths relative to `path`"""
-    _, _, file_path = _eagl_model_location(id)
-    car_dir = os.path.dirname(file_path)
-    cars_dir = os.path.dirname(car_dir)
-    ini = _read_nfs6_ini(_find_sibling_file(file_path, 'vehicle.ini'))
+    - "light_glows", "light_groups": the light glows of vehicle.ini (`nfs6_car_light_glows`), each glow with
+      "texture": its shape's image of Cars/common.fsh (the pack of the vehicle renderer +0x13308 the glows look their
+      shape up in, 0x4313c0), null without it
+    Environment maps are saved to "<path>/textures/environment/", glow shapes to "<path>/textures/glows/", paths
+    relative to `path`. The files are the linked files `NFS6_CAR_INI`, `NFS6_CAR_ENVIRONMENT_MAP`,
+    `NFS6_TRACKS_FOLDER`"""
+    ini = _read_nfs6_ini(NFS6_CAR_INI.path(id))
     vehicle_type = None
     if ini:
         section = next((x for x in ini.sections() if x.lower() == 'vehicletype'), None)
@@ -3090,15 +4860,24 @@ def nfs6_car_lighting(id: str, path: str) -> dict:
         names, _ = export_fsh_textures(archive, [alias], path, name_prefix=f'{NFS6_ENVIRONMENT_MAP_DIR}/{name}-')
         return f'textures/{names[alias]}.png' if alias in names else None
 
+    common = _nfs6_fsh_file(NFS6_CAR_ENVIRONMENT_MAP.path(id))
+    glows, groups = nfs6_car_light_glows(ini)
+    if glows:
+        os.makedirs(path_join(path, 'textures', NFS6_LIGHT_GLOW_DIR), exist_ok=True)
+    glow_names, _ = export_fsh_textures(
+        common, sorted({x['shape'] for x in glows if x['shape']}), path, name_prefix=f'{NFS6_LIGHT_GLOW_DIR}/'
+    )
+    for glow in glows:
+        glow['texture'] = f'textures/{glow_names[glow["shape"]]}.png' if glow['shape'] in glow_names else None
     lighting = {
         'vehicle_type': vehicle_type,
         'specular_hotspot_exponent': _nfs6_ini_number(ini, 'effects', 'specular_hotspot_exponent'),
-        'environment_map': export_first_image(
-            _nfs6_fsh_file(find_file_case_insensitive(path_join(cars_dir, 'common.fsh'))), 'common', 'refl'
-        ),
+        'environment_map': export_first_image(common, 'common', 'refl'),
         'locations': [],
+        'light_glows': glows,
+        'light_groups': groups,
     }
-    tracks_dir = find_folder_case_insensitive(path_join(os.path.dirname(cars_dir), 'tracks'))
+    tracks_dir = NFS6_TRACKS_FOLDER.path(id)
     for location in sorted(os.listdir(tracks_dir)) if tracks_dir else []:
         location_dir = path_join(tracks_dir, location)
         if not os.path.isdir(location_dir):
@@ -3167,6 +4946,8 @@ def nfs6_car_scene(data: dict, meshes, path: str, id: str) -> Tuple[Scene, List[
     (`nfs6_skin_specular`, null if none)}"""
     from collections import Counter
 
+    from resources.eac.geometries.nfs6 import is_eagl_dummy_bone
+
     texture_path = path_join(path, 'textures')
     os.makedirs(path_join(texture_path, 'skins'), exist_ok=True)
     texture_names, _ = export_fsh_textures(
@@ -3209,7 +4990,7 @@ def nfs6_car_scene(data: dict, meshes, path: str, id: str) -> Tuple[Scene, List[
     dummies = [
         {'name': bone.name, 'position': list(bone.position)}
         for bone in _find_nfs6_car_skeleton(id)
-        if not re.match(r'(Root|false_?root\d*|joint\d+|DAMAGE\d+)$', bone.name, re.IGNORECASE)
+        if is_eagl_dummy_bone(bone.name)
     ]
     texture_ids = sorted({m.texture_id for m in sub_meshes if m.texture_id != 'untextured'})
     scene = Scene(
@@ -3233,10 +5014,32 @@ class NfsuMesh:
     def __init__(self, mesh_id: int, name: str):
         self.mesh_id = mesh_id
         self.name = name
+        # the mesh info chunk's flags (`NfsuMeshChunk.flags`: the effect)
+        self.flags = 0
+        # the game of the mesh: "nfsu" (mesh header version 0x13), "nfsu2" (0x16), "nfsmw" (`NfsmwMeshHeaderChunk`)
+        self.game = 'nfsu'
         self.vertices: List[Tuple[float, float, float]] = []
+        # the vertex normals of the car and worldbone vertex layouts, None for the world ones
+        self.normals: Optional[List[Tuple[float, float, float]]] = None
         self.uvs: List[Tuple[float, float]] = []
         self.colors = None
         self.parts: List[Tuple[Optional[int], List[List[int]]]] = []
+        # NFSMW: the material of each part (`NfsmwMeshMaterial`: its effect and texture slots, indexes of
+        # `texture_ids`, the mesh's texture list), empty for NFSU / NFSU2
+        self.materials: List[dict] = []
+        self.texture_ids: List[int] = []
+        # NFSU / NFSU2: the flags of the material of each part (`NfsuMeshMaterial.flags`) and the name hash of its
+        # light material (None for none)
+        self.part_flags: List[int] = []
+        self.part_light_materials: List[Optional[int]] = []
+        # added to the names of the exported objects ("<mesh name>__<texture name><suffix>")
+        self.object_suffix = ''
+        # NFSMW: the mesh header's flags (`NfsmwMeshHeaderChunk.flags`: 0x80 the trees' wind sway), the second texture
+        # coordinates of the 44-byte sky vertices (None without), the markers (`NfsuMeshMarker`) as (type, position less
+        # the header's transform translation: in the vertices' frame, as the scenery's light flares place them)
+        self.header_flags = 0
+        self.uvs1: Optional[List[Tuple[float, float]]] = None
+        self.markers: List[Tuple[int, Tuple[float, float, float]]] = []
 
 
 def nfsu_vertex_colors(vertices: list):
@@ -3267,27 +5070,46 @@ def nfsu_geometry_meshes(geometry_data: dict) -> List[NfsuMesh]:
         faces_chunk = find_chunk(container['sub_chunks'], 0x00_13_4B_03)
         materials_chunk = find_chunk(container['sub_chunks'], 0x00_13_4B_02)
         if materials_chunk is not None and materials_chunk['materials'] and 'effect' in materials_chunk['materials'][0]:
-            mesh = _nfsmw_mesh(header, texture_ids, container, faces_chunk, materials_chunk['materials'])
+            light_materials = find_chunk(sub_chunks, 0x00_13_40_13)
+            light_materials = [x['value'] for x in light_materials['items']] if light_materials else []
+            mesh = _nfsmw_mesh(
+                header, texture_ids, container, faces_chunk, materials_chunk['materials'], light_materials
+            )
             if mesh is not None:
+                mesh.markers = _nfsmw_mesh_markers(header, find_chunk(sub_chunks, 0x00_13_40_1A))
                 meshes.append(mesh)
             continue
         if vertices_chunk is None or faces_chunk is None or not isinstance(vertices_chunk['vertices']['data'], list):
             continue
         mesh = NfsuMesh(header['mesh_id'], header['mesh_name'])
+        mesh.game = 'nfsu2' if header.get('version') == 0x16 else 'nfsu'
+        mesh_info = find_chunk(container['sub_chunks'], 0x00_13_49_00)
+        mesh.flags = mesh_info.get('flags', 0) if mesh_info else 0
         vertices = vertices_chunk['vertices']['data']
         mesh.vertices = [(v['position']['x'], v['position']['y'], v['position']['z']) for v in vertices]
         mesh.uvs = [(v['u'], v['v']) for v in vertices]
         mesh.colors = nfsu_vertex_colors(vertices)
+        if vertices and 'normal' in vertices[0]:
+            mesh.normals = [(v['normal']['x'], v['normal']['y'], v['normal']['z']) for v in vertices]
         faces = faces_chunk['faces']
         materials = materials_chunk['materials'] if materials_chunk else []
+        light_materials = find_chunk(sub_chunks, 0x00_13_40_13)
+        light_materials = [x['value'] for x in light_materials['items']] if light_materials else []
         if not materials:
             mesh.parts.append((texture_ids[0] if texture_ids else None, faces))
+            mesh.part_flags.append(0)
+            mesh.part_light_materials.append(None)
         for material in materials:
             start = material['indices_offset'] // 3
             end = start + material['indices_amount'] // 3
             texture_index = material['texture_index']
             mesh.parts.append(
                 (texture_ids[texture_index] if 0 <= texture_index < len(texture_ids) else None, faces[start:end])
+            )
+            light_index = material['light_material_index']
+            mesh.part_flags.append(material['flags'])
+            mesh.part_light_materials.append(
+                light_materials[light_index] if light_index < len(light_materials) else None
             )
         meshes.append(mesh)
     return meshes
@@ -3319,7 +5141,7 @@ def nfs6_ps2_strip_skips(num_vertices: int, mask: List[int]) -> List[bool]:
     return skips
 
 
-def nfs6_ps2_mesh(mesh_data: dict) -> Optional[NfsuMesh]:
+def nfs6_ps2_mesh(mesh_data: dict, offsets: bool = False) -> Optional[NfsuMesh]:
     """Mesh of NFS Hot Pursuit 2 (PS2) mesh chunk (`Nfs6Ps2Mesh` data), in its local coordinates, with RGBA vertex
     colours (`colors`, 0xRRGGBBAA, 0x80 = 1.0: the GS multiplies the texture by colour / 0x80), vertex normals (`normals`, signed
     bytes, 127 = 1.0: the VU1 divides them by 127; None in draw groups without `vu_flags` 0x4000) and the draw group of
@@ -3332,8 +5154,11 @@ def nfs6_ps2_mesh(mesh_data: dict) -> Optional[NfsuMesh]:
     from addr 2 positions in groups of 4 vertices: x of the 4, y of the 4, z of the 4 (the last group with fewer
     fields), from 0x20 UVs (two vertices per qword: u, v of the first, v, u of the second), from 0x34 RGBA 5551
     colours (one per qword), from 0x5c normals as signed bytes in groups like the positions (`vu_flags` 0x4000 only,
-    read by .vutext 0x2c4)"""
-    from library.utils.ps2 import as_float, vif_packets
+    read by .vutext 0x2c4). `triangles`: every triangle in draw order (`parts` holds them by texture). With `offsets`,
+    `vertex_offsets` says where each vertex's values are in the VIF data (`vif_field_offsets`), to write them back:
+    {'position': offsets of x, y, z (32-bit floats), 'uv': (offset, 'uv' or 'vu': the order of its two floats),
+    'normal': offsets of x, y, z (signed bytes) or None}"""
+    from library.utils.ps2 import as_float, vif_field_offsets, vif_packets
 
     sub_chunks = mesh_data['sub_chunks']
     header = find_chunk(sub_chunks, 0x00034003)
@@ -3350,6 +5175,8 @@ def nfs6_ps2_mesh(mesh_data: dict) -> Optional[NfsuMesh]:
     mesh.normals = []
     mesh.vertex_groups = []
     mesh.draw_groups = []
+    mesh.triangles = []
+    mesh.vertex_offsets = []
     parts = {}
     for group in draw_groups['draw_groups']:
         index = group['texture_index']
@@ -3365,7 +5192,9 @@ def nfs6_ps2_mesh(mesh_data: dict) -> Optional[NfsuMesh]:
         has_normals = bool(group['vu_flags'] & 0x4000)
         triangles = parts.setdefault(texture_id, [])
         offset = group['data_offset']
-        for memory in vif_packets(vif['data'][offset : offset + group['num_qwords'] * 16]):
+        packets = vif['data'][offset : offset + group['num_qwords'] * 16]
+        field_offsets = vif_field_offsets(packets) if offsets else []
+        for p, memory in enumerate(vif_packets(packets)):
             num_vertices = memory.get(0, [0])[0] & 0xFF
             skips = nfs6_ps2_strip_skips(num_vertices, memory.get(1, [0, 0, 0, 0]))
             base = len(mesh.vertices)
@@ -3386,6 +5215,21 @@ def nfs6_ps2_mesh(mesh_data: dict) -> Optional[NfsuMesh]:
                     else None
                 )
                 mesh.vertex_groups.append(len(mesh.draw_groups) - 1)
+                if offsets:
+                    fields = field_offsets[p]
+
+                    def at(address: int, field: int) -> Optional[int]:
+                        found = fields.get(address, [None] * 4)[field]
+                        return None if found is None else offset + found
+
+                    uv_field = 0 if k % 2 == 0 else 2
+                    mesh.vertex_offsets.append(
+                        {
+                            'position': [at(2 + 3 * group_index + c, lane) for c in range(3)],
+                            'uv': (at(0x20 + k // 2, uv_field), 'uv' if k % 2 == 0 else 'vu'),
+                            'normal': [at(0x5C + 3 * group_index + c, lane) for c in range(3)] if has_normals else None,
+                        }
+                    )
             strip_start = 0
             for k in range(num_vertices):
                 if skips[k] and (k == 0 or not skips[k - 1]):
@@ -3395,6 +5239,7 @@ def nfs6_ps2_mesh(mesh_data: dict) -> Optional[NfsuMesh]:
                         triangles.append([base + k - 2, base + k - 1, base + k])
                     else:
                         triangles.append([base + k - 1, base + k - 2, base + k])
+                    mesh.triangles.append(triangles[-1])
     mesh.parts = [(texture_id, triangles) for texture_id, triangles in parts.items() if triangles]
     return mesh
 
@@ -3446,18 +5291,152 @@ def nfs6_ps2_paint_label(image: Image.Image) -> str:
     return 'purple'
 
 
-def nfs6_ps2_car_files(geometry_path: str) -> Tuple[List[str], List[str]]:
-    """(GLOBAL/GLOBALB bundles, texture packs) of NFS Hot Pursuit 2 (PS2) car model CARS/<car>/GEOMETRY.LZC: the car
-    types table and the shared car textures (windows, tyres, brakes, license plates) are in GLOBALB, the textures of
-    every car in CARS/TEXTURES.BIN"""
+def _nfs6_ps2_data_dir(id: str) -> str:
+    """The game's data folder (ZZDATA) of the NFS Hot Pursuit 2 (PS2) file of `id`: the nearest of its folder and the
+    two above it holding the folder GLOBAL, else the folder two up (a car's CARS/<car>/GEOMETRY.LZC)"""
+    folder = os.path.dirname(id_to_path(id))
+    candidates = [folder, os.path.dirname(folder), os.path.dirname(os.path.dirname(folder))]
+    return next((x for x in candidates if find_folder_case_insensitive(path_join(x, 'GLOBAL'))), candidates[2])
+
+
+def _nfs6_ps2_globalb_files(id: str) -> List[str]:
     from library.utils.file_utils import find_files_case_insensitive
 
-    cars_dir = os.path.dirname(os.path.dirname(geometry_path))
-    global_dir = path_join(os.path.dirname(cars_dir), 'GLOBAL')
-    globalb = find_files_case_insensitive([path_join(global_dir, 'GLOBALB.BUN')]) or find_files_case_insensitive(
-        [path_join(global_dir, 'GLOBALB.LZC')]
+    global_dir = path_join(_nfs6_ps2_data_dir(id), 'GLOBAL')
+    return find_files_case_insensitive([path_join(global_dir, 'GLOBALB.BUN'), path_join(global_dir, 'GLOBALB.LZC')])
+
+
+def nfs6_ps2_mesh_packs(bundle: dict) -> List[dict]:
+    """The mesh packs (`Nfs6Ps2SolidPack` data) of an NFS Hot Pursuit 2 (PS2) bundle"""
+    from serializers.maps import nfs6_ps2_bundle_chunks
+
+    return [
+        c['data']
+        for c in nfs6_ps2_bundle_chunks(bundle)
+        if isinstance(c['data'], dict) and c['data'].get('chunk_id') == 0x80034000
+    ]
+
+
+def nfs6_ps2_pack_bundle(id: str) -> Optional[dict]:
+    """The data of the NFS Hot Pursuit 2 (PS2) bundle holding the mesh pack `id` (a chunk of its "chunks") or the mesh
+    `id` (a chunk of a mesh pack's "sub_chunks"), None for one of no bundle"""
+    from library import require_resource
+
+    file_id, path = split_id(id)
+    match = re.fullmatch(r'(?:(.*)/)?chunks/\d+/data(?:/sub_chunks/\d+/data)?', path or '')
+    if not match:
+        return None
+    (_, _, data), _ = require_resource(join_id(file_id, *match.group(1).split('/')) if match.group(1) else file_id)
+    return data
+
+
+def _nfs6_ps2_texture_needs(meshes: List[dict], bundle: Optional[dict]) -> Tuple[set, bool]:
+    """The name hashes of the textures NFS Hot Pursuit 2 (PS2) meshes (`Nfs6Ps2Mesh` data) draw which the texture packs
+    of the bundle holding them lack, and whether a draw group is lit (VU1 flag 0x80: the lighting materials of
+    GLOBALB)"""
+    drawn, lit = set(), False
+    for mesh in meshes:
+        textures = find_chunk(mesh['sub_chunks'], 0x00034006)
+        drawn |= {x[0] for x in textures['textures']} if textures else set()
+        groups = find_chunk(mesh['sub_chunks'], 0x00034004)
+        lit = lit or any(g['vu_flags'] & 0x80 for g in (groups['draw_groups'] if groups else []))
+    return drawn - set(nfs6_ps2_pack_contents([bundle] if bundle else [])[0]), lit
+
+
+def _nfs6_ps2_pack_meshes(mesh_packs: List[dict]) -> List[dict]:
+    return [mesh for pack in mesh_packs for mesh in find_chunks(pack['sub_chunks'], 0x80034002)]
+
+
+def _nfs6_ps2_pack_texture_hashes(path: Optional[str]) -> set:
+    """The name hashes of the textures of an NFS Hot Pursuit 2 (PS2) texture pack file, none for None"""
+    from library import require_resource
+
+    if not path:
+        return set()
+    try:
+        (_, _, data), _ = require_resource(path_to_name(path))
+        return set(nfs6_ps2_pack_contents([data])[0])
+    except Exception:
+        traceback.print_exc()
+        return set()
+
+
+def _nfs6_ps2_texture_pack_needs(id: str) -> Optional[Tuple[set, set]]:
+    """`linked_texture_pack_applies` needs of NFS Hot Pursuit 2 (PS2) models: none (every pack) for a car, for a bundle
+    of models (`Nfs6Ps2ModelBundle`), a mesh pack (`Nfs6Ps2SolidPack`) or a mesh (`Nfs6Ps2Mesh`) the textures its bundle
+    lacks, and GLOBALB for lit meshes (its lighting materials)"""
+    from library import require_resource
+    from resources.blackbox.geometries.nfs6_ps2 import Nfs6Ps2Mesh, Nfs6Ps2SolidPack
+    from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2ModelBundle
+
+    (_, block, data), _ = require_resource(id)
+    if isinstance(block, Nfs6Ps2Mesh):
+        missing, lit = _nfs6_ps2_texture_needs([data], nfs6_ps2_pack_bundle(id))
+    elif isinstance(block, Nfs6Ps2SolidPack):
+        missing, lit = _nfs6_ps2_texture_needs(_nfs6_ps2_pack_meshes([data]), nfs6_ps2_pack_bundle(id))
+    elif isinstance(block, Nfs6Ps2ModelBundle):
+        missing, lit = _nfs6_ps2_texture_needs(_nfs6_ps2_pack_meshes(nfs6_ps2_mesh_packs(data)), data)
+    else:
+        return None
+    return missing, {'nfs6_ps2_globalb'} if lit else set()
+
+
+def _nfs6_ps2_model_pack_applies(key: str):
+    """`LinkedFile.applies` of a texture pack of `NFS6_PS2_MODEL_TEXTURE_PACKS` (`linked_texture_pack_applies`)"""
+    return linked_texture_pack_applies(
+        key, lambda: NFS6_PS2_MODEL_TEXTURE_PACKS, _nfs6_ps2_texture_pack_needs, _nfs6_ps2_pack_texture_hashes
     )
-    return globalb, find_files_case_insensitive([path_join(cars_dir, 'TEXTURES.BIN')]) + globalb
+
+
+NFS6_PS2_CAR_TEXTURES = LinkedFile(
+    'nfs6_ps2_car_textures',
+    'Car textures',
+    '"CARS/TEXTURES.BIN": the textures of every car (also of the dashboards)',
+    lambda id: find_file_case_insensitive(path_join(_nfs6_ps2_data_dir(id), 'CARS', 'TEXTURES.BIN')),
+    applies=_nfs6_ps2_model_pack_applies('nfs6_ps2_car_textures'),
+)
+NFS6_PS2_GLOBALB = LinkedFile(
+    'nfs6_ps2_globalb',
+    'Global data',
+    '"GLOBAL/GLOBALB.BUN" (or ".LZC"): the car types table (wheels, paints), the lighting materials, the textures '
+    'every car shares (windows, tyres, brakes, license plates)',
+    _nfs6_ps2_globalb_files,
+    applies=_nfs6_ps2_model_pack_applies('nfs6_ps2_globalb'),
+)
+NFS6_PS2_DRIVER_TEXTURES = LinkedFile(
+    'nfs6_ps2_driver_textures',
+    'Driver textures',
+    '"GLOBAL/DRIVTEX.BIN": the textures of the drivers (bodies, faces), signs and props several locations share',
+    lambda id: find_file_case_insensitive(path_join(_nfs6_ps2_data_dir(id), 'GLOBAL', 'DRIVTEX.BIN')),
+    applies=_nfs6_ps2_model_pack_applies('nfs6_ps2_driver_textures'),
+)
+
+
+def _nfs6_ps2_track_location_pack(id: str) -> List[str]:
+    """TRACKS/TEX<track>LOCATION.BIN of a resource of TRACKS/TRACKB<track>.LZC (or .BUN), none for another file"""
+    from serializers.maps import _nfs6_ps2_track_pack
+
+    return _nfs6_ps2_track_pack(lambda track: [f'TEX{track}LOCATION.BIN'])(id)
+
+
+NFS6_PS2_LOCATION_TEXTURES = LinkedFile(
+    'nfs6_ps2_race_location_textures',
+    'Location textures',
+    'A location\'s "TRACKS/TEX<track>LOCATION.BIN": the textures some props take from the location of the race (the '
+    "shaking bushes BUSHSHAKE_A / _B: the packs of locations 1 and 6, location 4's BUSHSHAKE_A only), the meshes of a "
+    "track bundle from their track's (found next to it). None read for the other files without a pick",
+    _nfs6_ps2_track_location_pack,
+    applies=_nfs6_ps2_model_pack_applies('nfs6_ps2_race_location_textures'),
+    offer=lambda id: _find_files_next_to(path_join(_nfs6_ps2_data_dir(id), 'TRACKS', 'x'), 'TEX*LOCATION.BIN'),
+    optional=True,
+)
+# the texture packs of a bundle of models besides its own, in the order they are searched
+NFS6_PS2_MODEL_TEXTURE_PACKS = [
+    NFS6_PS2_GLOBALB,
+    NFS6_PS2_DRIVER_TEXTURES,
+    NFS6_PS2_CAR_TEXTURES,
+    NFS6_PS2_LOCATION_TEXTURES,
+]
 
 
 def nfs6_ps2_texture_by_name(textures: Dict[int, tuple], name: str):
@@ -3473,15 +5452,17 @@ def nfs6_ps2_texture_by_name(textures: Dict[int, tuple], name: str):
 def nfs6_ps2_car_texture_slots(model_name: str) -> Dict[int, str]:
     """Texture slots of NFS Hot Pursuit 2 (PS2) car meshes, filled by the game (SLUS_203.62 0x11e860, names of
     0x188790): name hash -> material name. "skin" / "skin_b" are the paint (<car>_SKIN<n>, <car>_SKIN<n>B of the
-    chosen paint), the windows take WINDOW (WINDOW_DAMAGE0..2 when broken), the lights <car>_HEADLIGHT,
-    <car>_BRAKELIGHT (their _ON and _DAMAGE0 textures at run time)"""
+    chosen paint), the windows take WINDOW (WINDOW_DAMAGE0..2 when broken), the lights' slots of each side
+    "headlight_left", "headlight_right", "brakelight_left", "brakelight_right" take <car>_HEADLIGHT, <car>_BRAKELIGHT
+    (their _ON and _DAMAGE0 textures at run time, each side's apart: UpdateLightStateTextures 0x120130 flashes the
+    headlights in turn with the siren)"""
     slots = {
         bin_hash(f'{model_name}_SKIN1'): 'skin',
         bin_hash(f'{model_name}_SKIN1B'): 'skin_b',
-        bin_hash(f'{model_name}_HEADLIGHT_LEFT'): 'headlight',
-        bin_hash(f'{model_name}_HEADLIGHT_RIGHT'): 'headlight',
-        bin_hash(f'{model_name}_BRAKELIGHT_LEFT'): 'brakelight',
-        bin_hash(f'{model_name}_BRAKELIGHT_RIGHT'): 'brakelight',
+        bin_hash(f'{model_name}_HEADLIGHT_LEFT'): 'headlight_left',
+        bin_hash(f'{model_name}_HEADLIGHT_RIGHT'): 'headlight_right',
+        bin_hash(f'{model_name}_BRAKELIGHT_LEFT'): 'brakelight_left',
+        bin_hash(f'{model_name}_BRAKELIGHT_RIGHT'): 'brakelight_right',
     }
     for window in ['FRONT', 'REAR', 'LEFT_FRONT', 'LEFT_REAR', 'RIGHT_FRONT', 'RIGHT_REAR']:
         slots[bin_hash(f'WINDOW_{window}')] = 'window'
@@ -3601,6 +5582,312 @@ def nfs6_ps2_lighting_vectors(parameters: dict) -> List[float]:
     ]
 
 
+def nfs6_ps2_pack_contents(bundles: List[dict]) -> Tuple[Dict[int, tuple], Dict[int, dict]]:
+    """The textures (name hash -> (texture info, image data)) and lighting materials (name hash -> material) of NFS Hot
+    Pursuit 2 (PS2) bundles' data, the first of a name hash kept"""
+    from serializers.bitmaps import nfs6_ps2_texture_pack_textures
+    from serializers.maps import nfs6_ps2_bundle_chunks
+
+    textures, lighting = {}, {}
+    for data in bundles:
+        for chunk in nfs6_ps2_bundle_chunks(data):
+            chunk_data = chunk['data']
+            if not isinstance(chunk_data, dict):
+                continue
+            if chunk_data.get('chunk_id') == 0xB0300001:
+                for info, image_data in nfs6_ps2_texture_pack_textures(chunk_data):
+                    textures.setdefault(info['name_hash'], (info, image_data))
+            elif chunk_data.get('chunk_id') == 0x0003401E:
+                for x in chunk_data['materials']:
+                    lighting.setdefault(x['name_hash'], x)
+    return textures, lighting
+
+
+def nfs6_ps2_texture_animations(bundles: List[dict]) -> Dict[int, Tuple[int, List[int]]]:
+    """The animated textures of NFS Hot Pursuit 2 (PS2) bundles' data (`texture_anim_pack_frames` of their
+    `TextureAnimPack` chunks; the game finds the frames in every loaded texture pack), the first of a name hash kept"""
+    from serializers.bitmaps import texture_anim_pack_frames
+    from serializers.maps import nfs6_ps2_bundle_chunks
+
+    animations = {}
+    for data in bundles:
+        for chunk in nfs6_ps2_bundle_chunks(data):
+            if isinstance(chunk['data'], dict) and chunk['data'].get('chunk_id') == 0xB0300100:
+                for texture_hash, animation in texture_anim_pack_frames(chunk['data']).items():
+                    animations.setdefault(texture_hash, animation)
+    return animations
+
+
+def nfs6_ps2_bundle_files(paths: List[Optional[str]]) -> List[dict]:
+    """The data of the NFS Hot Pursuit 2 (PS2) bundle files at `paths` (None and files failing to load skipped)"""
+    from library import require_resource
+
+    bundles = []
+    for path in paths:
+        if not path:
+            continue
+        try:
+            (_, _, data), _ = require_resource(path_to_name(path))
+            bundles.append(data)
+        except Exception:
+            traceback.print_exc()
+    return bundles
+
+
+# The light flares of NFS Hot Pursuit 2 (PS2) car position markers (`Nfs6Ps2PositionMarker`) by name hash, as
+# CarRenderInfo::CreateCarLightFlares (SLUS_203.62 0x120360) picks them: the light ("light" of car.json "flares", the
+# state CarModel_Draw 0x120ef8 draws it by) and the flare type (index into the flare parameters 0x2d62d8)
+NFS6_PS2_CAR_FLARES = {
+    0xACEC665C: ('headlight_left', 0),
+    0x4AE7F96F: ('headlight_right', 0),
+    0x7EFCF06F: ('brakelight_left', 1),
+    0x5F09C5E2: ('brakelight_right', 1),
+    0x34970013: ('brakelight_centre', 1),
+    0xBEA9AEE6: ('reverse_left', 2),
+    0x944E5339: ('reverse_right', 2),
+    0x1E4150B4: ('siren_red', 4),
+    0xE662C161: ('siren_blue', 5),
+    0xB4348DBA: ('siren_white', 6),
+    # "HEADLIGHT_LEFT", "HEADLIGHT_RIGHT": the headlights flashing with the siren
+    0xA7E6EA53: ('siren_headlight_left', 8),
+    0xA532FC46: ('siren_headlight_right', 7),
+}
+# directions of the markers' `direction` index (X forward, Y left, Z up), SLUS_203.62 0x2e01f8, zeros after
+NFS6_PS2_FLARE_DIRECTIONS = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (1, 0, 0), (0, 1, 0)]
+
+
+# names of the other position markers (`bin_hash` of the names in SLUS_203.62's strings): the dummies' labels
+NFS6_PS2_MARKER_NAMES = {
+    bin_hash(name): name
+    for name in [
+        'EXHAUST',
+        'RADIATOR',
+        'ENGINE',
+        'SIDE_MIRROR_LEFT',
+        'SIDE_MIRROR_RIGHT',
+        'LICENSE_PLATE_FRONT',
+        'LICENSE_PLATE_REAR',
+        'BRAKELIGHT_LEFT',
+        'BRAKELIGHT_RIGHT',
+        'WINDOW_LEFT_FRONT',
+        'WINDOW_RIGHT_FRONT',
+        'WINDOW_LEFT_REAR',
+        'WINDOW_RIGHT_REAR',
+        'WINDOW_REAR',
+    ]
+}
+
+
+def nfs6_ps2_car_markers(bundle_data: dict) -> List[Tuple[str, dict, Tuple[float, float, float]]]:
+    """The position markers of an NFS Hot Pursuit 2 (PS2) car model (its bundle's data, chunk 0x34013), in order:
+    (the marker's path in the data, the marker, the translation of the body mesh "<model>_A" of the marker's model
+    (`owner_hash`): the last row of its header transform, CarRenderInfo +0x30; (0, 0, 0) without one). A light flare
+    is drawn at the marker minus it"""
+    from serializers.maps import nfs6_ps2_bundle_chunks
+
+    prefix = '' if 'chunks' in bundle_data else 'data/'
+    markers, bodies = [], {}
+    for i, chunk in enumerate(nfs6_ps2_bundle_chunks(bundle_data)):
+        chunk_data = chunk['data']
+        if not isinstance(chunk_data, dict):
+            continue
+        if chunk_data.get('chunk_id') == 0x00034013:
+            markers += [(f'{prefix}chunks/{i}/data/markers/{j}', m) for j, m in enumerate(chunk_data['markers'])]
+        elif chunk_data.get('chunk_id') == 0x80034000:
+            for mesh in find_chunks(chunk_data['sub_chunks'], 0x80034002):
+                header = find_chunk(mesh['sub_chunks'], 0x00034003)
+                body = re.fullmatch(r'(.+)_A', header['name'].split('\x00')[0]) if header else None
+                if body:
+                    bodies.setdefault(bin_hash(body.group(1)), tuple(header['transform'][12:15]))
+    return [(path, m, bodies.get(m['owner_hash'], (0.0, 0.0, 0.0))) for path, m in markers]
+
+
+def nfs6_ps2_marker_to_export(position: dict, offset: Tuple[float, float, float]) -> List[float]:
+    """A position marker's place minus the body translation (`nfs6_ps2_car_markers`), X right, Y forward, Z up as the
+    meshes of `Nfs6Ps2CarSerializer`"""
+    x, y, z = position['x'] - offset[0], position['y'] - offset[1], position['z'] - offset[2]
+    return [-y, x, z]
+
+
+def nfs6_ps2_marker_from_export(position: List[float], offset: Tuple[float, float, float]) -> dict:
+    """The marker's place `nfs6_ps2_marker_to_export` gives `position`"""
+    return {'x': position[1] + offset[0], 'y': -position[0] + offset[1], 'z': position[2] + offset[2]}
+
+
+def nfs6_ps2_car_flares(bundle_data: dict) -> List[dict]:
+    """The light flares of an NFS Hot Pursuit 2 (PS2) car model (its bundle's data), in the order of its position
+    markers: {"marker" (its index in `nfs6_ps2_car_markers`, the id of its dummy), "light", "type"
+    (`NFS6_PS2_CAR_FLARES`), "position" (the marker's minus the translation of the body mesh "<model>_A",
+    `nfs6_ps2_marker_to_export`), "direction" (`NFS6_PS2_FLARE_DIRECTIONS`)}, X right, Y forward, Z up as the meshes of
+    `Nfs6Ps2CarSerializer`"""
+    flares = []
+    for index, (_, marker, offset) in enumerate(nfs6_ps2_car_markers(bundle_data)):
+        if marker['name_hash'] not in NFS6_PS2_CAR_FLARES:
+            continue
+        light, flare_type = NFS6_PS2_CAR_FLARES[marker['name_hash']]
+        dx, dy, dz = (
+            NFS6_PS2_FLARE_DIRECTIONS[marker['direction']]
+            if marker['direction'] < len(NFS6_PS2_FLARE_DIRECTIONS)
+            else (0, 0, 0)
+        )
+        flares.append(
+            {
+                'marker': index,
+                'light': light,
+                'type': flare_type,
+                'position': nfs6_ps2_marker_to_export(marker['position'], offset),
+                'direction': [-dy, dx, dz],
+            }
+        )
+    return flares
+
+
+class Nfs6Ps2ModelExport:
+    """What the NFS Hot Pursuit 2 (PS2) model exports share (`Nfs6Ps2CarSerializer`, `Nfs6Ps2ModelBundleSerializer`): the
+    textures of the texture packs (`nfs6_ps2_pack_contents`) saved to "<path>/textures/" as stored on their first use
+    (`material`: a material per texture, named after it (`slot`: the name and texture of a texture slot the game fills,
+    the cars' paint, windows, lights), with its alpha mode and GS settings; `animations`: the texture animations,
+    `nfs6_ps2_texture_animations`, an animated texture's settings get `animation`: `fps` and the materials of its
+    `frames`, written as the others), the objects of a mesh (`objects`: one per
+    material, lighting material and VU1 flag set, with the game normals / 127 and the vertex colours) with their
+    lighting, and the keys of `Nfs6Ps2CarMeshController`'s info JSON (`info`: "textures", "meshes",
+    "lighting_materials")"""
+
+    def __init__(self, path: str, textures: Dict[int, tuple], lighting: Dict[int, dict], slot=None, animations=None):
+        self.texture_dir = path_join(path, 'textures')
+        os.makedirs(self.texture_dir, exist_ok=True)
+        self.textures = textures
+        self.animations = animations or {}
+        self.lighting = lighting
+        # the game takes "Default" for an unknown name hash (SLUS_203.62 0x116a30)
+        self.default_lighting = next((x for x in lighting.values() if x['name'] == 'Default'), None)
+        self.slot = slot or (lambda texture_id: None)
+        # the textures by their first use: name hash -> material ("untextured": none)
+        self.exporter = TextureExporter(path, self._image_of, self._name_of)
+        self.materials: Dict[Optional[int], str] = self.exporter.names
+        self.alpha_modes: Dict[str, str] = self.exporter.alpha_modes
+        self.texture_settings: Dict[str, dict] = {}
+        self.mesh_lighting: Dict[str, dict] = {}
+        self.used_lighting: Dict[str, dict] = {}
+
+    @staticmethod
+    def stored_image(texture) -> Image.Image:
+        """The texture as stored: the GS draws texture * colour / 0x80 (Nfs6Ps2CarMeshController), many texels are
+        above 0x7f"""
+        from serializers.bitmaps import nfs6_ps2_texture_to_image
+
+        return nfs6_ps2_texture_to_image(*texture).convert('RGBA')
+
+    def save(self, texture, file_name: str) -> Image.Image:
+        """The texture saved to "textures/<file_name>.png", as stored (`stored_image`)"""
+        from serializers.bitmaps import ImageSerializer
+
+        image = self.stored_image(texture)
+        ImageSerializer.save_png(image, path_join(self.texture_dir, f'{file_name}.png'))
+        return image
+
+    def _texture(self, texture_id: Optional[int]):
+        slot = self.slot(texture_id)
+        return slot[1] if slot else self.textures.get(texture_id)
+
+    def _image_of(self, texture_id: Optional[int]) -> Optional[Image.Image]:
+        texture = self._texture(texture_id)
+        return self.stored_image(texture) if texture is not None else None
+
+    def _name_of(self, texture_id: Optional[int], taken) -> str:
+        slot = self.slot(texture_id)
+        return slot[0] if slot else re.sub(r'[^0-9A-Za-z_-]', '_', self.textures[texture_id][0]['name'])
+
+    def material(self, texture_id: Optional[int]) -> str:
+        if texture_id not in self.materials:
+            name = self.exporter.name(texture_id)
+            if name != 'untextured':
+                self.texture_settings[name] = nfs6_ps2_texture_settings(self._texture(texture_id)[0])
+                if not self.slot(texture_id) and texture_id in self.animations:
+                    fps, frames = self.animations[texture_id]
+                    frame_names = [self.material(x) if x in self.textures else None for x in frames]
+                    self.texture_settings[name]['animation'] = {
+                        'fps': fps,
+                        'frames': [None if x == 'untextured' else x for x in frame_names],
+                    }
+        return self.materials[texture_id]
+
+    def use_lighting(self, name_hash: Optional[int]) -> Optional[dict]:
+        """The lighting material of a name hash ("Default" for an unknown one), kept for `info`"""
+        light = self.lighting.get(name_hash, self.default_lighting)
+        if light:
+            self.used_lighting[light['name']] = light
+        return light
+
+    def objects(self, part_name: str, mesh, vertex, normal) -> List[SubMesh]:
+        """Objects "<part_name>__<material>" of `mesh`, one per material, lighting material and VU1 flag set (vertices
+        belong to one draw group; several texture slots take one material, the cars' windows), the second, third.. of
+        one material "<part_name>__<material>__<n>"; `vertex`: a position of the mesh in the export's axes, `normal`
+        a normal's signed bytes turned to them (divided by 127 after)"""
+        by_key = {}
+        for texture_id, triangles in mesh.parts:
+            for t in triangles:
+                group = mesh.draw_groups[mesh.vertex_groups[t[0]]]
+                if group['material_hash'] == bin_hash('CARSKIN'):
+                    # the paint's lighting material (the "lighting_material" of the car's skin)
+                    light_name = 'CARSKIN'
+                else:
+                    light = self.use_lighting(group['material_hash'])
+                    light_name = light['name'] if light else None
+                by_key.setdefault((self.material(texture_id), light_name, group['vu_flags']), []).append(t)
+        sub_meshes = []
+        counts = {}
+        for (material_name, light_name, vu_flags), triangles in by_key.items():
+            counts[material_name] = counts.get(material_name, 0) + 1
+            used = sorted({i for t in triangles for i in t})
+            remap = {old: new for new, old in enumerate(used)}
+            sm = SubMesh()
+            sm.texture_id = material_name
+            sm.name = f'{part_name}__{material_name}'
+            if counts[material_name] > 1:
+                sm.name += f'__{counts[material_name]}'
+            sm.vertices = [vertex(mesh.vertices[i]) for i in used]
+            if all(mesh.normals[i] is not None for i in used):
+                sm.vertex_normals = [[c / 127 for c in normal(mesh.normals[i])] for i in used]
+            sm.vertex_uvs = [list(mesh.uvs[i]) for i in used]
+            sm.vertex_colors = rgba_floats([mesh.colors[i] for i in used], NFS6_PS2_VERTEX_COLOR_ONE).tolist()
+            sm.polygons = [[remap[i] for i in t] for t in triangles]
+            sub_meshes.append(sm)
+            self.mesh_lighting[sm.name] = {'lighting_material': light_name, 'vu_flags': vu_flags}
+        return sub_meshes
+
+    def scene(self, sub_meshes: List[SubMesh], name: str, dummies=None) -> Scene:
+        return Scene(
+            name=name,
+            obj_name='geometry',
+            mtl_name='material',
+            sub_meshes=sub_meshes,
+            mtl_texture_names=sorted({m.texture_id for m in sub_meshes if m.texture_id != 'untextured'}),
+            mtl_texture_path_func=lambda texture: f'textures/{texture}.png',
+            mtl_texture_alpha_modes=self.alpha_modes,
+            dummies=dummies or [],
+        )
+
+    def info(self) -> dict:
+        return {
+            'textures': self.texture_settings,
+            'meshes': self.mesh_lighting,
+            'lighting_materials': {
+                # "Default" for any other (Nfs6Ps2CarMeshController, as the game)
+                name: {
+                    'frontend': nfs6_ps2_lighting_vectors(x['frontend']),
+                    'race': nfs6_ps2_lighting_vectors(x['race']),
+                }
+                for name, x in sorted(
+                    {
+                        **({'Default': self.default_lighting} if self.default_lighting else {}),
+                        **self.used_lighting,
+                    }.items()
+                )
+            },
+        }
+
+
 class Nfs6Ps2CarSerializer(BaseFileSerializer):
     """NFS Hot Pursuit 2 (PS2) car model (CARS/<car>/GEOMETRY.LZC): every part (`nfs6_ps2_car_parts`) as objects
     "<lod>_<part>__<material>" (lod hp, mp, lp, vlp; parts body, tire_fl.., brake_fl.., wheel_blur_fl..,
@@ -3610,16 +5897,24 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
     GS colour / 0xFF: OBJ "v" colours, GLB COLOR_0 with alpha / 0x80). Textures are saved as stored (half brightness:
     the GS draws texture * colour / 0x80, alpha doubled as by `nfs6_ps2_texture_to_image`), the game's shading is
     `Nfs6Ps2CarMeshController`'s. Materials are texture names, but the texture slots of the game
-    (`nfs6_ps2_car_texture_slots`): "skin" (the first paint), "skin_b", "window", "headlight", "brakelight".
-    "skins.json" lists the paints ({"name", "label", "texture", "texture_b", "paint_name", "lighting_material"}:
+    (`nfs6_ps2_car_texture_slots`): "skin" (the first paint), "skin_b", "window", "headlight_left",
+    "headlight_right", "brakelight_left", "brakelight_right". "skins.json" lists the paints ({"name", "label", "texture", "texture_b", "paint_name", "lighting_material"}:
     textures in "textures/skins/", the game's paint name and lighting material of `Nfs6Ps2CarSkin`), "car.json" the
-    wheels ({"name", "position", "radius"}), the light textures ("textures/lights/"), the GS settings of every
+    wheels ({"name", "position", "radius"}), the light textures ("lights": {"headlight" | "brakelight" |
+    "reverselight": {"off", "on", "damaged"}}, in "textures/lights/"; the slots of both sides take them), the light
+    flares ("flares",
+    `nfs6_ps2_car_flares`) and their texture ("flare_texture": GLOBALB's HEADLIGHTFLAREINNER, its GS settings in
+    "textures" under its name), the GS settings of every
     material's texture ("textures": {material: {"alpha_blend", "vertex_lit_env", "alpha_test", "repeat": [u, v]}},
-    `Nfs6Ps2TextureInfo`), the
+    `Nfs6Ps2TextureInfo`; an animated texture's "animation": {"fps", "frames": [material...]}, `Nfs6Ps2ModelExport`), the
     lighting of every object ("meshes": {object: {"lighting_material", "vu_flags"}}; "CARSKIN": the paint's) and the
     lighting materials they name ("lighting_materials": {name: {"frontend", "race": `nfs6_ps2_lighting_vectors`}},
     from GLOBAL/GLOBALB).
     Wheels are also dummies "wheel_<fl|fr|rr|rl>"."""
+
+    ui = MODEL_UI
+
+    linked_files = [NFS6_PS2_CAR_TEXTURES, NFS6_PS2_GLOBALB]
 
     def __init__(self):
         super().__init__(is_dir=True)
@@ -3627,9 +5922,6 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         import json
 
-        from library import require_resource
-        from library.loader import id_to_path, path_to_name
-        from serializers.bitmaps import ImageSerializer, nfs6_ps2_texture_pack_textures, nfs6_ps2_texture_to_image
         from serializers.maps import nfs6_ps2_bundle_chunks
 
         super().serialize(data, path, id, block, **kwargs)
@@ -3643,27 +5935,19 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
             # the model name is the prefix of the body meshes "<car>_A"
             bodies = [m.name[:-2] for m in meshes if re.fullmatch(r'.+_[A-D]', m.name)]
             model_name = bodies[0].upper() if bodies else model_name
-        globalb, texture_packs = nfs6_ps2_car_files(geometry_path) if geometry_path else ([], [])
-        textures = {}
+        bundles = nfs6_ps2_bundle_files([x.path(id) for x in (NFS6_PS2_CAR_TEXTURES, NFS6_PS2_GLOBALB)] if id else [])
+        textures, lighting = nfs6_ps2_pack_contents(bundles)
+        animations = nfs6_ps2_texture_animations(bundles)
         car_type = None
         car_type_index = None
         model_car_types = []
-        lighting = {}
         car_skins = []
-        for pack_path in texture_packs:
-            try:
-                (_, _, pack_data), _ = require_resource(path_to_name(pack_path))
-            except Exception:
-                traceback.print_exc()
-                continue
+        for pack_data in bundles:
             for chunk in nfs6_ps2_bundle_chunks(pack_data):
                 chunk_data = chunk['data']
                 if not isinstance(chunk_data, dict):
                     continue
-                if chunk_data.get('chunk_id') == 0xB0300001:
-                    for info, image_data in nfs6_ps2_texture_pack_textures(chunk_data):
-                        textures.setdefault(info['name_hash'], (info, image_data))
-                elif chunk_data.get('chunk_id') == 0x00034600 and car_type is None:
+                if chunk_data.get('chunk_id') == 0x00034600 and car_type is None:
                     car_type_index, car_type = next(
                         ((i, x) for i, x in enumerate(chunk_data['car_types']) if x['model_name'] == model_name),
                         (None, None),
@@ -3672,25 +5956,10 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
                     model_car_types = [x for x in chunk_data['car_types'] if x['model_name'] == model_name]
                 elif chunk_data.get('chunk_id') == 0x00034601:
                     car_skins += chunk_data['skins']
-                elif chunk_data.get('chunk_id') == 0x0003401E:
-                    for x in chunk_data['materials']:
-                        lighting.setdefault(x['name_hash'], x)
         wheels = car_type['wheels'] if car_type else []
-        # the game takes "Default" for an unknown name hash (SLUS_203.62 0x116a30)
-        default_lighting = next((x for x in lighting.values() if x['name'] == 'Default'), None)
-
-        texture_dir = path_join(path, 'textures')
-        os.makedirs(path_join(texture_dir, 'skins'), exist_ok=True)
-        os.makedirs(path_join(texture_dir, 'lights'), exist_ok=True)
 
         def named(name: str):
             return nfs6_ps2_texture_by_name(textures, name)
-
-        def save(texture, file_name: str) -> Image.Image:
-            # as stored: the GS draws texture * colour / 0x80 (Nfs6Ps2CarMeshController), many texels are above 0x7f
-            image = nfs6_ps2_texture_to_image(*texture).convert('RGBA')
-            ImageSerializer.save_png(image, path_join(texture_dir, f'{file_name}.png'))
-            return image
 
         def doubled(image: Image.Image) -> Image.Image:
             r, g, b, a = image.split()
@@ -3700,85 +5969,49 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
             'skin': f'{model_name}_SKIN1',
             'skin_b': f'{model_name}_SKIN1B',
             'window': 'WINDOW',
-            'headlight': f'{model_name}_HEADLIGHT',
-            'brakelight': f'{model_name}_BRAKELIGHT',
+            'headlight_left': f'{model_name}_HEADLIGHT',
+            'headlight_right': f'{model_name}_HEADLIGHT',
+            'brakelight_left': f'{model_name}_BRAKELIGHT',
+            'brakelight_right': f'{model_name}_BRAKELIGHT',
         }
         slots = nfs6_ps2_car_texture_slots(model_name)
-        materials = {}
-        alpha_modes = {}
-        texture_settings = {}
-
-        def material(texture_id) -> str:
-            if texture_id not in materials:
-                materials[texture_id] = 'untextured'
-                slot = slots.get(texture_id)
-                texture = named(slot_textures[slot]) if slot else textures.get(texture_id)
-                if texture is not None:
-                    name = slot or re.sub(r'[^0-9A-Za-z_-]', '_', texture[0]['name'])
-                    try:
-                        alpha_modes[name] = texture_alpha_mode(save(texture, name))
-                        materials[texture_id] = name
-                        texture_settings[name] = nfs6_ps2_texture_settings(texture[0])
-                    except Exception:
-                        traceback.print_exc()
-            return materials[texture_id]
+        export = Nfs6Ps2ModelExport(
+            path,
+            textures,
+            lighting,
+            lambda texture_id: (
+                (slots[texture_id], named(slot_textures[slots[texture_id]])) if texture_id in slots else None
+            ),
+            animations,
+        )
+        os.makedirs(path_join(export.texture_dir, 'skins'), exist_ok=True)
+        os.makedirs(path_join(export.texture_dir, 'lights'), exist_ok=True)
 
         sub_meshes = []
-        mesh_lighting = {}
-        used_lighting = {}
         for part_name, mesh, (turned, position) in nfs6_ps2_car_parts(model_name, meshes, wheels):
-            # several texture slots take one material (the windows): one object per material, lighting material and
-            # VU1 flags (vertices belong to one draw group)
-            by_key = {}
-            for texture_id, triangles in mesh.parts:
-                for t in triangles:
-                    group = mesh.draw_groups[mesh.vertex_groups[t[0]]]
-                    if group['material_hash'] == bin_hash('CARSKIN'):
-                        # the paint's lighting material (car.json "lighting_material" of the skin)
-                        light_name = 'CARSKIN'
-                    else:
-                        light = lighting.get(group['material_hash'], default_lighting)
-                        light_name = light['name'] if light else None
-                        if light:
-                            used_lighting[light['name']] = light
-                    by_key.setdefault((material(texture_id), light_name, group['vu_flags']), []).append(t)
-            counts = {}
-            for (material_name, light_name, vu_flags), triangles in by_key.items():
-                counts[material_name] = counts.get(material_name, 0) + 1
-                used = sorted({i for t in triangles for i in t})
-                remap = {old: new for new, old in enumerate(used)}
-                sm = SubMesh()
-                sm.texture_id = material_name
-                sm.name = f'{part_name}__{material_name}'
-                if counts[material_name] > 1:
-                    sm.name += f'__{counts[material_name]}'
-                vertices = []
-                for x, y, z in (mesh.vertices[i] for i in used):
-                    if turned:
-                        x, y = -x, -y
-                    x, y, z = x + position[0], y + position[1], z + position[2]
-                    # car X forward, Y left -> X right, Y forward
-                    vertices.append([-y, x, z])
-                sm.vertices = vertices
-                if all(mesh.normals[i] is not None for i in used):
-                    normals = []
-                    for x, y, z in (mesh.normals[i] for i in used):
-                        if turned:
-                            x, y = -x, -y
-                        normals.append([-y / 127, x / 127, z / 127])
-                    sm.vertex_normals = normals
-                sm.vertex_uvs = [list(mesh.uvs[i]) for i in used]
-                sm.vertex_colors = rgba_floats([mesh.colors[i] for i in used], NFS6_PS2_VERTEX_COLOR_ONE).tolist()
-                sm.polygons = [[remap[i] for i in t] for t in triangles]
-                sub_meshes.append(sm)
-                mesh_lighting[sm.name] = {'lighting_material': light_name, 'vu_flags': vu_flags}
+
+            def vertex(v, turned=turned, position=position):
+                x, y, z = v
+                if turned:
+                    x, y = -x, -y
+                x, y, z = x + position[0], y + position[1], z + position[2]
+                # car X forward, Y left -> X right, Y forward
+                return [-y, x, z]
+
+            def normal(n, turned=turned):
+                x, y, z = n
+                if turned:
+                    x, y = -x, -y
+                return [-y, x, z]
+
+            sub_meshes += export.objects(part_name, mesh, vertex, normal)
 
         skins = []
         for n in range(1, 10):
             skin = named(f'{model_name}_SKIN{n}')
             if skin is None:
                 continue
-            image = save(skin, f'skins/{model_name}_SKIN{n}')
+            image = export.save(skin, f'skins/{model_name}_SKIN{n}')
             entry = {
                 'name': f'SKIN{n}',
                 'label': nfs6_ps2_paint_label(doubled(image)),
@@ -3789,15 +6022,14 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
                 (x for x in car_skins if x['car_type_index'] == car_type_index and x['skin_number'] == n),
                 car_skins[0] if car_skins else None,
             )
-            light = lighting.get(paint['lighting_material_hash'], default_lighting) if paint else None
+            light = export.use_lighting(paint['lighting_material_hash']) if paint else None
             if paint:
                 entry['paint_name'] = paint['name']
             if light:
                 entry['lighting_material'] = light['name']
-                used_lighting[light['name']] = light
             skin_b = named(f'{model_name}_SKIN{n}B')
             if skin_b is not None:
-                save(skin_b, f'skins/{model_name}_SKIN{n}B')
+                export.save(skin_b, f'skins/{model_name}_SKIN{n}B')
                 entry['texture_b'] = f'textures/skins/{model_name}_SKIN{n}B.png'
             skins.append(entry)
         lights = {}
@@ -3806,10 +6038,15 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
             for state, suffix in [('off', ''), ('on', '_ON'), ('damaged', '_DAMAGE0')]:
                 texture = named(f'{model_name}_{light}{suffix}')
                 if texture is not None:
-                    save(texture, f'lights/{model_name}_{light}{suffix}')
+                    export.save(texture, f'lights/{model_name}_{light}{suffix}')
                     states[state] = f'textures/lights/{model_name}_{light}{suffix}.png'
             if states:
                 lights[light.lower()] = states
+        # the texture of every flare (eLightUpdateTextures 0x116488: texture 0 of the flare parameters)
+        flare_texture = named('HEADLIGHTFLAREINNER')
+        if flare_texture is not None:
+            export.save(flare_texture, 'lights/HEADLIGHTFLAREINNER')
+            export.texture_settings['HEADLIGHTFLAREINNER'] = nfs6_ps2_texture_settings(flare_texture[0])
         wheel_names = {0: 'fl', 1: 'fr', 2: 'rr', 3: 'rl'}
         car_wheels = [
             {
@@ -3819,15 +6056,8 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
             }
             for w in wheels
         ]
-        scene = Scene(
-            name='body',
-            obj_name='geometry',
-            mtl_name='material',
-            sub_meshes=sub_meshes,
-            mtl_texture_names=sorted({m.texture_id for m in sub_meshes if m.texture_id != 'untextured'}),
-            mtl_texture_path_func=lambda name: f'textures/{name}.png',
-            mtl_texture_alpha_modes=alpha_modes,
-            dummies=[{'name': f'wheel_{w["name"]}', 'position': w['position']} for w in car_wheels],
+        scene = export.scene(
+            sub_meshes, 'body', [{'name': f'wheel_{w["name"]}', 'position': w['position']} for w in car_wheels]
         )
         paths = export_scenes([scene], path, self.settings)
         skins_path = path_join(path, 'skins.json')
@@ -3841,18 +6071,9 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
                     'car_type': car_type['name'] if car_type else None,
                     'wheels': car_wheels,
                     'lights': lights,
-                    'textures': texture_settings,
-                    'meshes': mesh_lighting,
-                    'lighting_materials': {
-                        # "Default" for any other (Nfs6Ps2CarMeshController, as the game)
-                        name: {
-                            'frontend': nfs6_ps2_lighting_vectors(x['frontend']),
-                            'race': nfs6_ps2_lighting_vectors(x['race']),
-                        }
-                        for name, x in sorted(
-                            {**({'Default': default_lighting} if default_lighting else {}), **used_lighting}.items()
-                        )
-                    },
+                    'flares': nfs6_ps2_car_flares(data),
+                    'flare_texture': ('textures/lights/HEADLIGHTFLAREINNER.png' if flare_texture is not None else None),
+                    **export.info(),
                 },
                 f,
                 indent=2,
@@ -3866,9 +6087,106 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
         return paths + [skins_path, car_path, car_types_path]
 
 
-def _nfsmw_mesh(header: dict, texture_ids: list, container: dict, faces_chunk, materials: list) -> Optional[NfsuMesh]:
+class Nfs6Ps2ModelBundleSerializer(BaseFileSerializer):
+    """NFS Hot Pursuit 2 (PS2) bundle of models (`Nfs6Ps2ModelBundle`: GLOBAL/INGAMEB, FRONTEND/FRONTB, the drivers, the
+    dashboards): every mesh of its mesh packs in its own axes, as stored (Z up; the game places each mesh where it draws
+    it: the meshes overlap), objects "<mesh>__<material>[__<n>]" as the car's (`Nfs6Ps2ModelExport`; a mesh name
+    repeated in the bundle gets "_2", "_3"..), the textures of the bundle's texture packs, then of the linked ones
+    (`NFS6_PS2_MODEL_TEXTURE_PACKS`), and "model.json": the info JSON of `Nfs6Ps2CarMeshController` ("model": the
+    file name; no wheels, lights or paints)"""
+
+    ui = MODEL_UI
+    linked_files = NFS6_PS2_MODEL_TEXTURE_PACKS
+
+    def __init__(self):
+        super().__init__(is_dir=True)
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        super().serialize(data, path, id, block, **kwargs)
+        meshes = [m for pack in nfs6_ps2_mesh_packs(data) for m in nfs6_ps2_solid_pack_meshes(pack)]
+        return _serialize_nfs6_ps2_meshes(meshes, data, path, id, self.settings)
+
+
+class Nfs6Ps2SolidPackSerializer(BaseFileSerializer):
+    """NFS Hot Pursuit 2 (PS2) mesh pack (`Nfs6Ps2SolidPack`, a chunk of a bundle): its meshes as the export of a bundle
+    of models (`Nfs6Ps2ModelBundleSerializer`), with the textures of the bundle holding it"""
+
+    ui = MODEL_UI
+    linked_files = NFS6_PS2_MODEL_TEXTURE_PACKS
+
+    def __init__(self):
+        super().__init__(is_dir=True)
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        super().serialize(data, path, id, block, **kwargs)
+        bundle = nfs6_ps2_pack_bundle(id) if id else None
+        return _serialize_nfs6_ps2_meshes(nfs6_ps2_solid_pack_meshes(data), bundle, path, id, self.settings)
+
+
+class Nfs6Ps2MeshSerializer(BaseFileSerializer):
+    """NFS Hot Pursuit 2 (PS2) mesh (`Nfs6Ps2Mesh`, a chunk of a mesh pack): as the export of a bundle of models
+    (`Nfs6Ps2ModelBundleSerializer`), with the textures of the bundle holding its pack"""
+
+    ui = MODEL_UI
+    linked_files = NFS6_PS2_MODEL_TEXTURE_PACKS
+
+    def __init__(self):
+        super().__init__(is_dir=True)
+
+    def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        super().serialize(data, path, id, block, **kwargs)
+        mesh = nfs6_ps2_mesh(data)
+        bundle = nfs6_ps2_pack_bundle(id) if id else None
+        return _serialize_nfs6_ps2_meshes([mesh] if mesh else [], bundle, path, id, self.settings)
+
+
+def _serialize_nfs6_ps2_meshes(meshes: List[NfsuMesh], bundle: Optional[dict], path: str, id, settings) -> List[str]:
+    """NFS Hot Pursuit 2 (PS2) meshes (`nfs6_ps2_mesh`) in their own axes, textured from the texture packs of the
+    bundle holding them and the linked ones of `id` (`NFS6_PS2_MODEL_TEXTURE_PACKS`), with "model.json" (see
+    `Nfs6Ps2ModelBundleSerializer`; and the names of the textures and lighting materials by name hash)"""
+    import json
+
+    packs = [x.path(id) for x in NFS6_PS2_MODEL_TEXTURE_PACKS if x.is_used_by(id)] if id else []
+    bundles = ([bundle] if bundle else []) + nfs6_ps2_bundle_files(packs)
+    textures, lighting = nfs6_ps2_pack_contents(bundles)
+    export = Nfs6Ps2ModelExport(path, textures, lighting, animations=nfs6_ps2_texture_animations(bundles))
+    sub_meshes = []
+    names = {}
+    for mesh in meshes:
+        name = re.sub(r'[^0-9A-Za-z_-]', '_', mesh.name.split('\0')[0]) or 'mesh'
+        names[name] = names.get(name, 0) + 1
+        if names[name] > 1:
+            name += f'_{names[name]}'
+        sub_meshes += export.objects(name, mesh, list, list)
+    paths = export_scenes([export.scene(sub_meshes, 'models')], path, settings)
+    model_path = path_join(path, 'model.json')
+    with open(model_path, 'w') as f:
+        json.dump(
+            {
+                'model': os.path.basename(id_to_path(id)) if id else None,
+                'car_type': None,
+                'wheels': [],
+                'lights': {},
+                **export.info(),
+                # for the GUI's polygon properties, which get the name hashes of a draw group
+                'texture_names': {
+                    str(texture_id): name
+                    for texture_id, name in export.materials.items()
+                    if texture_id is not None and name != 'untextured'
+                },
+                'lighting_material_names': {str(name_hash): x['name'] for name_hash, x in export.lighting.items()},
+            },
+            f,
+            indent=2,
+        )
+    return paths + [model_path]
+
+
+def _nfsmw_mesh(
+    header: dict, texture_ids: list, container: dict, faces_chunk, materials: list, light_materials: list = ()
+) -> Optional[NfsuMesh]:
     """NFS Most Wanted mesh: vertex buffers are concatenated, triangles of every material are shifted by the offset of
-    its buffer"""
+    its buffer; the parts' light materials (by name hash) of the light materials chunk"""
     from resources.blackbox.geometries.nfsu import nfsmw_vertex_buffer_materials
 
     buffers = [x['vertices']['data'] for x in find_chunks(container['sub_chunks'], 0x00_13_4B_01)]
@@ -3876,12 +6194,19 @@ def _nfsmw_mesh(header: dict, texture_ids: list, container: dict, faces_chunk, m
     if faces_chunk is None or len(buffers) != len(groups) or not all(isinstance(b, list) for b in buffers):
         return None
     mesh = NfsuMesh(header['mesh_id'], header['mesh_name'])
+    mesh.game = 'nfsmw'
+    mesh.header_flags = header.get('flags', 0)
+    mesh.texture_ids = texture_ids
     buffer_offsets = []
     for vertices in buffers:
         buffer_offsets.append(len(mesh.vertices))
         mesh.vertices.extend((v['position']['x'], v['position']['y'], v['position']['z']) for v in vertices)
         mesh.uvs.extend((v['u'], v['v']) for v in vertices)
+    if buffers and all(not vertices or ('uv2' in vertices[0] and 'tangent' not in vertices[0]) for vertices in buffers):
+        mesh.uvs1 = [(v['uv2'][0], v['uv2'][1]) for vertices in buffers for v in vertices]
     mesh.colors = nfsu_vertex_colors([v for vertices in buffers for v in vertices])
+    if all(not vertices or 'normal' in vertices[0] for vertices in buffers):
+        mesh.normals = [(v['normal']['x'], v['normal']['y'], v['normal']['z']) for vs in buffers for v in vs]
     material_buffer = {i: g for g, group in enumerate(groups) for i in group}
     faces = faces_chunk['faces']
     start = 0
@@ -3895,8 +6220,26 @@ def _nfsmw_mesh(header: dict, texture_ids: list, container: dict, faces_chunk, m
                 [[x + offset for x in t] for t in faces[start:end]],
             )
         )
+        mesh.materials.append(material)
+        light_index = material['light_material_index']
+        mesh.part_flags.append(material['flags'])
+        mesh.part_light_materials.append(light_materials[light_index] if light_index < len(light_materials) else None)
         start = end
     return mesh
+
+
+def _nfsmw_mesh_markers(header: dict, markers_chunk: Optional[dict]) -> List[Tuple[int, Tuple[float, float, float]]]:
+    """(type, position) of an NFSMW mesh's markers (chunk 0x0013401A): the marker's translation less the translation of
+    the header's transform, as speed.exe's scenery cull places a light flare of each (0x729120: marker +0x40 - solid
+    +0x70, then the instance's matrix)"""
+    if not markers_chunk:
+        return []
+    transform = header.get('transform') or [0.0] * 16
+    pivot = transform[12:15] if len(transform) >= 15 else [0.0, 0.0, 0.0]
+    return [
+        (m['type'], tuple(float(m['matrix'][12 + k]) - float(pivot[k]) for k in range(3)))
+        for m in markers_chunk.get('markers', [])
+    ]
 
 
 # the wheel labels the game looks up (TNFS PC, PSX, Saturn)
@@ -4004,6 +6347,20 @@ def subdivide_bilinear_quads(sub_model: SubMesh, texture_size: Tuple[int, int], 
     sub_model.polygons = polygons
 
 
+def _tnfs_saturn_car_bundle_path(id: str) -> Optional[str]:
+    from serializers.tnfs_saturn import tnfs_saturn_car_bundle_path
+
+    return tnfs_saturn_car_bundle_path(id_to_path(id))
+
+
+TNFS_SATURN_CAR_BUNDLE = LinkedFile(
+    'tnfs_saturn_car_bundle',
+    'Car bundle',
+    '`CARS/<car>.ALL` of the model `MODELS/<car>/*.orix`: its texture banks (high-poly, low-poly)',
+    _tnfs_saturn_car_bundle_path,
+)
+
+
 class TnfsSaturnOrixGeometrySerializer(OrixGeometrySerializer):
     """Sega Saturn TNFS (Over Drivin' GT-R) car model (`TnfsSaturnOrixGeometry`, `MODELS/<car>/high.orix` /
     `low.orix`), exported like the PC and PSX models (mesh names by label, texture and partition, fx dummies, steering
@@ -4012,16 +6369,17 @@ class TnfsSaturnOrixGeometrySerializer(OrixGeometrySerializer):
     the position of their polygons (`tnfs_wheel_labels_by_position`: the PGC10 labels its left front wheel `rt_frnt`),
     `car_colors.json` with the brake light colour next to the PNGs in `assets/` (high-poly)"""
 
+    linked_files = [TNFS_SATURN_CAR_BUNDLE]
+
     def require_shpi(self, id):
         """(bank id, texture bank block, {'children': [{'alias': exported name, 'item': {'data': {width, height}}}]})
         of the model's textures"""
         from library import require_file
-        from library.loader import id_to_path
         from resources.eac.tnfs_saturn import tnfs_saturn_texture_name
-        from serializers.tnfs_saturn import tnfs_saturn_car_bundle_path, tnfs_saturn_texture_file_name
+        from serializers.tnfs_saturn import tnfs_saturn_texture_file_name
 
         orix_path = id_to_path(id)
-        bundle_path = tnfs_saturn_car_bundle_path(orix_path)
+        bundle_path = TNFS_SATURN_CAR_BUNDLE.path(id)
         if bundle_path is None:
             raise DataIntegrityException(f'Cannot find the car bundle CARS/<car>.ALL of {orix_path}')
         bundle_id, bundle_block, bundle_data = require_file(bundle_path)

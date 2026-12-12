@@ -1,9 +1,9 @@
 ---
 name: nfs6-pc-formats
-description: "Use when working on NFS Hot Pursuit 2 (NFS6) PC files: the sky (`persist.viv`: `skyg.o` + `sky.fsh`), EAGL car models (`car.viv` `car.o`: shaders, `lighting.json`, `skins.json`, `Nfs6CarMeshController`), the typed car INI files (`car.ini`, `vehicle.ini`..., `IniFile`) and the `cartable.viv` engine audio tables. Verified in NFSHP2.exe. The PlayStation 2 game is in blackbox-formats."
+description: "Use when working on NFS Hot Pursuit 2 (NFS6) PC files: the sky (`persist.viv`: `skyg.o` + `sky.fsh`), the tracks and their editor (`tracks/<location>/levelNN/`: `aipaths.dat`, `level.dat`, `drvpath.ini`, the compartments' floors `compNN.viv`, the race route saved as another level), EAGL car models (`car.viv` `car.o`: shaders, `lighting.json`, `skins.json`, `Nfs6CarMeshController`), EAGL actor models (`actors/<actor>/Model<m>/model.o`, `Tex<t>.fsh` of the `.adf`), the model editor's EAGL vertex / triangle / normal editing, the typed car INI files (`car.ini`, `vehicle.ini`..., `IniFile`) and the `cartable.viv` engine audio tables. Verified in NFSHP2.exe. The PlayStation 2 game is in blackbox-formats."
 ---
 
-# NFS Hot Pursuit 2 (PC): sky, EAGL cars, car INI files
+# NFS Hot Pursuit 2 (PC): sky, tracks, EAGL models, car INI files
 
 > Keep this file in sync with the codebase: if something here is wrong, stale, or missing, fix it
 > as part of your change. Describe only the current state, dry and reference-like — never
@@ -51,19 +51,194 @@ vertex colours), `eac-images-and-audio`.
   alpha) in `geometry_extra.json` `objects` / GLB node extras; `skins.json` (`specular`: the skin's vehicle.ini keys,
   `nfs6_skin_specular`); `lighting.json` (`nfs6_car_lighting`: vehicle type, hot spot exponent, the common.fsh
   environment map, per `tracks/<location>` its lighting.ini values and environment map, textures in
-  `textures/environment/`).
+  `textures/environment/`; the light glows `light_glows` / `light_groups`, below).
+- Light glows (vehicle.ini, VehicleLightGlow_Load 0x4307c0): `[lightglows]` glow_num sections `[lightglow<n>]` (size,
+  colour, alpha, flash frequency, shape = an image of `Cars/common.fsh` `0001`..`0003`, the pack the vehicle renderer
+  keeps at +0x13308, 0x4313c0) and four groups `[brakelights]`, `[coplights]`, `[headlights]`, `[reverselights]`
+  (0x430cf0: `attach_bone<n>` a skeleton bone, `attach_glow<n>` a glow index; directions 0x693380). The game switches
+  the groups per frame (0x42c040): brake while braking, cop with the siren, reverse in reverse gear, head never (the
+  headlight glows of `f50`, `vanq`, `vx220` are not drawn; the PC game has no other headlights). Drawing (0x430fa0,
+  0x540ac0): blend source alpha / one, no depth writes; the brake, head and reverse glows a quad across the car at the
+  bone, fixed to the car (0x42c010 passes the vehicle's orientation +0xf40, turned 90 degrees about x by 0x54d870; no
+  camera term: seen from the side it is edge-on), alpha x the cosine of the view angle to the group's direction
+  (truncated); the cop glows an upright quad turned about the up axis to the camera (0x54c420); a flashing glow hidden and shown in turn every `glow_flashfreq` s (the
+  frame counter / 60), from when its group was switched on (0x431090). The export: `lighting.json` `light_glows`
+  (`shape`, `texture`: `textures/glows/<shape>.png` or null, `size`, `color` RGBA, `flash_frequency`) and
+  `light_groups` (`brake`, `cop`, `head`, `reverse`: `bone`, `glow`), `nfs6_car_light_glows`. `Nfs6CarMeshController`
+  draws them (`setLightGroupOn`, `glowTextures`; a bone missing from the dummies: the origin; its `CarMeshController`
+  lights are the groups); the GUI's "Car features" (braking, reverse gear, siren) and "NFS6 lights" (the headlights,
+  noted as never on). The glows sit at the bones' bind pose positions
+  (0x430eb0: the pose's bone matrix, 0x42f010, through the car's matrix).
 - `Nfs6CarMeshController` (`nfs-three-lib`) replaces the materials' lighting with these shaders (helpers
   `nfs6Lit`, `nfs6PixelColor`... tested in `eagl-model.block-ui/nfs6-car-mesh-controller.spec.ts`, also by rendering),
   world up = +z, sun position in the track export's axes (`nfs6TrackToWorld`). `sceneLighting` (a `SceneSun`) lights
   it by the scene instead: the sky / ground colors are means of `scene.background` (`SCENE_SKY_MEAN_GLSL`), the sun
   that one; `sceneReflection` reflects `scene.background` instead of the sphere map. The GUI lights the car with
   Parkland's lighting.ini by default (lighting radio: the locations or the viewer's sky; reflection: track / showroom
-  environment map or the viewer's sky; road light level 1). Not
+  environment map or the viewer's sky; road light level 1; the environment maps and glow images loaded again for each
+  model shown: the export writes them again under the same names, after a pick of another `Cars/common.fsh`). Not
   ported: damage texture, fog, technique sampler states, draw order within a pass, addon visibility. A model whose
   meshes have no `eaglShader` property (an older export) keeps its materials (`hasGameShading` false). `baseUrl`
   gives the skins' folder for a GLB (embedded textures); `speed` can be set every frame, negative in reverse. nfs-web
   (`Nfs6CarModel`) uses it with the location `lighting.json` picks and its environment map, and reads the mesh names,
   properties and JSON files: keep them stable.
+
+## NFS Hot Pursuit 2 PC tracks and their editor (`tracks/<location>/`, `resources/eac/maps/nfs6.py`, `nfs6_race.py`)
+
+- A location folder (Alpine, Medit, Parkland, Tropics) holds every compartment (`compNN.o` the EAGL model, `compNN.viv`
+  its floor `mesh.sim` and light glows), `persist.viv` (textures, sky) and one folder per race `levelNN`: the track
+  of Tracks.ini `id`, NN = id % 3, + 3 for the reversed race (0x4d7f90). A level: `aipaths.dat` (`Nfs6AiPaths`: the
+  road paths and helicopter paths), `level.dat` (`Nfs6LevelData`: the game objects 0x4d8080, then the places read by
+  0x4d90f0: grid, AI places, start / finish line, objects, boxes), `drvpath.ini` (`Nfs6DrvPathIni`: the compartment
+  chain and each node's fog), `levelG.o` + `level.fsh` (props), `lighting.ini`; `level.rob` is not read. Every
+  `level.dat` and `drvpath.ini` of the game writes back byte-exact. Coordinates: the AI paths, `level.dat` and the
+  EAGL models share them; the physics' world and `mesh.sim` have z negated (so do `drvpath.ini`'s cop positions).
+- The race (NFSHP2.exe, decompiled functions and probes in nfs-web `decomp/nfs6/port-work/track-editor/`, the rules in
+  `nfs6_race.py`'s docstring): the road paths make a graph (ends within 1 m on every axis meet); every node gets a race
+  distance from the first line of `level.dat` kept (0x4ca680, 0x4bb7c0), walking back along the path of the lowest
+  `path_type` ending at each node (a tie: file order); a car's race distance is its path's node distances
+  interpolated: a circuit counts a lap where it jumps from < 10 % to > 90 % of the lap, a point to point race ends where
+  it drops below 0 (0x4c2c20: the line is its finish). The route the editor shows is that walk (`race_walk`),
+  stopping at a node with a distance: a loop when that is the line path's start (it starts at its path of the lowest
+  index), else the route starts at the node before it. The track streams the chain of `drvpath.ini` around each
+  view's current node (current, next, previous, one more ahead drawn; 0x439810, 0x43a150): a car on no floor quad of
+  those three compartments is lost (0x43a3f0, `chain_follows`). Compartments overlap (variants of a place: a junction
+  with or without barriers, start areas): the files' chains pick one each.
+- The editor (`Nfs6AiPaths` a `RouteSpatialEditable`; the level's other files by the resource id, which
+  `spatial_edit_resource` records): the track viewer shows every compartment of the location, one chunk each
+  (`shown_compartments`: the level's own, then those overlapping them by less than 80 %, number order; made once per
+  level, track folder and drvpath.ini picked in Linked files, so the route's edits of the chain keep the chunks), the
+  `route_point` edits of NFSU's editor. `Nfs6Race.route_values`: the route written as type 1 paths first in the file,
+  split at the other paths' ends at its points (those ends move with their points; a point to point race's from its
+  finish on not: the walk back from the finish takes the last path whole) and at a loop's first point;
+  `level.dat`'s line and grid (and their tree 99 copies) kept while the route within 25 m of them is unchanged, else
+  made again (a circuit's grid 8.5 + 16.7 i m behind the line, 3.3 m to the sides by turns; a point to point race's
+  finish kept or 80 m before the end, its grid front at the start point, kept, or 125 m), `drvpath.ini` kept while its
+  chain streams the route, else made from the compartments the route passes (`compartment_chain`: node 0 at the
+  grid, the level's own compartments first, then the one the route stays on longest; each node's fog the level's node
+  of the same compartment's, the cop players' start nodes from their positions). Reverse turns the other paths too
+  (points reversed, widths swapped, the third distance negated); the other paths ending at an open route's first
+  point are turned to start there (else the walk would carry on along them). The values of `level.dat` and
+  `drvpath.ini` are `ResourcePath`s of those files: an edit changing them opens them in tabs of their own, saved from
+  there (Save of `aipaths.dat` writes it only). "Save as
+  track…" (`track_slots`, `save_as_level`):
+  the other levels 0..5 of the location of the route's kind (Tracks.ini `loop` of the track id % 3), the three files
+  written and the level's other files copied. An unchanged route writes only the road paths on all 24 levels.
+- The level's props (`resources/eac/maps/nfs6_level.py`, decompiled functions and probes in nfs-web
+  `decomp/nfs6/port-work/track-editor/props/`): LevelManager_Load 0x4d90f0 reads level.dat's game objects
+  (GobDefs_Parse 0x4d8080: `Nfs6LevelGob` objects of 36 bytes, `Nfs6LevelGobReference` records, physics records
+  `table_78`, `Nfs6LevelGobModel` model records), then dlopens `levelG.o` (textures `level.fsh`). An object (GOBManager
+  0x433f40) draws the first EAGL model of levelG.o whose name holds its model record's name (strstr, 0x4d6fa0:
+  "000287" -> `levelft.000287`, the render methods `__GPRenderMethod_levelft.000287_<i>`; one name of every
+  Mediterranean level has none) turned by the transpose of its quaternion's matrix (0x5ffa30; signs face along their
+  roads so: `probe_turn.py`), at its position: a kind 0 object (all of them) is put on the floor under it raised by its
+  physics record's height (+0x3c), which the files hold already. Positions are the AI paths' (z not negated).
+- The editor's other kinds (`Nfs6AiPaths`): `prop` (`NFS6_PROP_SPATIAL_EDIT_KIND`: the game objects, in the chunk
+  whose floor holds them; moved over the ground, put on the floor under them + their height as the game does, turned
+  about the vertical; export rotation (x, z, y, w) of the file's (x, y, z, w); `ResourcePath`s of level.dat, which
+  opens in its tab; `match` `gob`), `terrain` (`NFS6_TERRAIN_SPATIAL_EDIT_KIND`: the vertices of the chunk's
+  compartment, its `EaglModel` kind `vertex` through `ResourcePath`s of `compNN.o`, which opens in its tab; ids
+  `<chunk>/<vertex>`; the floor follows, below). "Edit model": a prop's levelG.o (the
+  whole file, its models are no entries an editor selects), a vertex's compartment; "Edit texture": a prop model's
+  images of `level.fsh`, a vertex's polygons' of `track.fsh` (`persist.viv`).
+- The floors (`resources/eac/maps/nfs6_floor.py`; the decompiled functions in nfs-web
+  `decomp/nfs6/port-work/track-editor/d_track_funcs.c`): `compNN.viv` mesh.sim, separate geometry whose corners lie
+  on the compartment's drawn vertices (2470 of the 2472 of Parkland comp01): 64-byte quads (most of them triangles,
+  their last corner repeated; corners stored to 1 cm), each with light bytes, a normal (x 32767 truncated: the
+  diagonals' cross product, negated, 96 % of the files' exactly, small triangles' not) and edge flags, then a grid
+  (0x43ba80: 32 m cells centred on the least corner, round(extent / 32) + 1 of them; each cell lists the quads whose
+  x / z box meets it, the ones with a border edge swapped in first: the same bytes as every file of the game, all
+  113). A moved drawn vertex of a compartment, in the track viewer's terrain mode (`terrain_move_values`) or the
+  compartment's own model editor (`EaglMeshSpatialEditable.spatial_move` for a `compNN.o` next to its `compNN.viv`,
+  `is_compartment_model`), takes the floor corners at it (1 mm) along, the moved quads' normals and the grid made
+  again (`compartment_floor_values`: `BytesAt` of the item, the whole item when the grid's size changed;
+  `compNN.viv` opens in its own tab); the vertices moved in one change once after them (`compartment_floor_follows`,
+  `after_batch`), each matched against the floor as it was (two vertices changing places keep their corners apart). `location_floors` reads a floor with unsaved changes from memory (the route
+  walk, the props' placing, `race_ground.json`). The props stand on the floors: the game puts them there at run time.
+  The light bytes and edge flags stay; the road paths' heights stay (the game's files have them up to 60 m off the
+  floors).
+- The track viewer's export (`Nfs6AiPathsSerializer.serialize_chunks`, `serializers/misc/nfs6_track.py`, adapter
+  `NFS6_TRACK_ADAPTER` of `frontend/.../track-map.block-ui/nfs6-track.ts`, drawn by `Nfs6TrackMapEntity`, below):
+  chunks of the shown compartments with a model file (`Nfs6Race.chunk_numbers`, which the handles' chunks index too;
+  `chunk_compartments`), each "terrain_chunk_<k>.bin" / ".json" (`write_nfs6_meshes`: a part per render method in
+  world coordinates, export axes, its microcode, state group and draw list place, every texture with the coordinates
+  it reads (`uv<i>`), the colours as stored, a ScrollTexture's scroll; the compartment's number and `fog` of its
+  first node of drvpath.ini, `nfs6_compartment_fogs`, null out of the chain) with the props over their floors as
+  dummies of `_extra.json` (`model_ref_id`
+  `levelft-<name>-<digest of levelG.o>`: "props/<id>/", OBJ, an edited levelG.o gives new folders; `gob` the object's
+  index); a chunk's fingerprint covers its compartment (the file, its data in memory while it has unsaved changes,
+  `compartment_file_digest`), its fog and its props; every texture (the props' prefixed `l`), `terrain_chunks.json`
+  and persist.viv's "sky" (skyg.o, sky.fsh's textures prefixed `s`) and "persistent" (trackg.o) mesh files
+  (`nfs6_persist_models`) once per set of compartments (`track_state.json`), `race_route.json` (`Nfs6Race.route_json`:
+  route, grid and line markers, other road paths, helicopter paths, off-floor points, the chain) and
+  `race_ground.json` (the chain's floor outlines; `chain`: each node's chunk, `floors`: each one's outline edges)
+  every call; `asset_sources`: `track.fsh`, `level.fsh` and `sky.fsh` (the textures drawn again when one changes in
+  its tab). The conversion (`serialize`) exports the chain's compartments only, OBJ / GLB with their main textures,
+  without props. Not traced: what the AI places of
+  `level.dat` (`places_1..3`) are, the physics records but their height, `boxes`, `spheres`, the moving objects'
+  `paths`; `lightglow.dat` of `compNN.viv` (not read); the AI's use of the paths' third distance and speed.
+- How NFSHP2.exe draws a level (decompiled functions, the microcodes' shader listings and `ett.py`, the reader of
+  `EAGL/eaglrm.o`'s ETT objects, in nfs-web `decomp/nfs6/port-work/track-look/`): every render method by its microcode,
+  technique 0 (vs.1.1 / ps.1.1, EaglEtt_ReadObject 0x5688f0): texels x the vertex colour, no doubling;
+  NamedTexture / Mirror (slot 0) / ScrollTexture (coordinates + scroll x the race seconds, `gTimeFactor` = frames / 60)
+  one texture, NamedGouraud the colour, ShadowTexture / TwoShadows the textures' product (shadow maps of their own
+  coordinates), BlendedOverlay the second texture blended into the first by the third's alpha, BlendedWithShadow the
+  second and third by the fourth's x the first; texture i reads the coordinate set n - 1 - i. The models' states
+  ("State::opaque::State"..., GifState_Apply 0x5538e0) blend SRCALPHA / INVSRCALPHA with alpha test GREATER 16, z
+  LESSEQUAL with writes, no culling; the multi-texture microcodes are opaque without alpha test. A model's draw list
+  (0x54e390, `_eagl_draw_groups`) groups the render methods by state ("opaque", "opaqueLOD", "alpha1".."alpha5" and
+  their LOD ones; the k-th group header the (k - 1)-th state's): Nfs6Track_Draw 0x439810 draws, per view, the current
+  node's compartment, the next, the previous and one more ahead, each with "opaqueLOD" then "opaque" (0x437870), then
+  their alpha states together (0x437980); the LOD states only at graphics details above 1. Then the sky (skyg.o, 12.4
+  below the eye) and trackg.o (Nfs6Persist_DrawSkyAndTrack 0x4387d0), the view cleared to black before (0x4d79d0).
+  Fog (Nfs6Fog_Apply 0x436640 with the current node's `[effectsN]` Sun* keys, 0x43a780): the vertex shaders'
+  2^-(c16.w x the eye depth), c16.w = density x 1.2011224 (mode 2, 0x567bed), density SunFogDensity x 0.01, the sky's
+  SunFogSkyDensity x SunFogDensity x 0.04. Neighbouring compartments repeat their border triangles (and alpha meshes):
+  the fixed draw order keeps the same one in front.
+- `Nfs6TrackMapEntity` (`nfs-three-lib/nfs6-track-map-entity.ts`, its materials `nfs6TrackMaterial` of
+  `nfs6-track-shading.ts`: the microcodes' pixel shaders in display values, `nfs6TrackPixel` their TS twin; spec
+  `nfs6-track.spec.ts`): the chunks' parts in the game's order (`nfs6TrackRenderOrder`, every material blended), the
+  fog of the camera's node (the chain graph's, else the chunk whose box holds the camera), the sky at the camera after
+  the track over the game's black clear, the persistent model, the props (OBJ, `Nfs6TrackPropsController`) as
+  NamedTexture; "Scene": Sky (the game's / the viewer's), Fog, Track detail (the LOD states). The adapter streams the
+  chunks as the game (`nfs6ChainGraph`: the camera's node moved as 0x43a3f0 moves a car's, by the floors of
+  race_ground.json; the node's compartment, the next, the previous and the next but one), "Every compartment" loads
+  all around the camera; the far plane 12 km (the skies reach 11.3 km). Not drawn: the sun glow / flare, the light
+  glows of compNN.viv, Mirror's slot 1 (u mirrored: no track view selects it).
+
+## NFS Hot Pursuit 2 PC actors and the editing of EAGL models (`resources/eac/geometries/nfs6.py`)
+
+- Actors `actors/<actor>/Model<m>/model.o` (people, animals, the cop and perp figures, the drivers, `Tr00`..`Tr11`,
+  `EventTree2`; skinned, `EASTexture_Skin`, with `animbank.o` next to the model folder, not read): NFSHP2.exe 0x401000
+  reads the actor's definition `actors/ActorDef/<name>.adf` (`[actor]`: `actorName`, `modelNumber`, `textureNumber`)
+  and the textures `Tex<textureNumber>.fsh` next to the model (the car drivers: `Model1`, `Tex1.fsh`, 0x42e490).
+  `nfs6_actor_texture_archive_name` (`serializers/geometries.py`): of the first definition by file name naming the
+  actor and model, `Tex1.fsh` without one; the linked file `NFS6_MODEL_TEXTURES` offers the other `Tex*.fsh`. The
+  export of a model which is no car writes the normals of a vertex format with them (actors: OBJ `vn`).
+- Model editor (`EaglModelBlockUiComponent`, every EAGL model: cars, actors, track compartments, sky; the car controls
+  and LOD filter for a car only): `EaglMeshSpatialEditable` (`_EaglMeshLayout`, a `VertexRecordLayout` read once per
+  loaded model; positions, normals and texture coordinates read from the bytes each time; skill
+  `read-block-framework`). A vertex is a place of a mesh (render method): its
+  vertex records there (texture seams, hard edges, the two sides of a double-sided face) move together; the records
+  are grouped by the normal they have when read (split normals: a group per flat face and side, a smooth surface's
+  records one group); "Auto normals" per group, each triangle's side the one its corners' normals face (the Dog
+  actor's strips wind both ways: 36 of its 216 triangles). Triangles: the strips' ones, corners in the export's order
+  (a car's reversed); parts: the mesh index of the exported names (`mesh_<i>_<texture>`, a car's
+  `<lod>_<i>_<geometry>`); texture coordinates: the main texture's UV set. Export space: a car (x, -z, y), the other
+  models (x, z, y) of the game's axes. Every change is a `BytesAt` of `sections_data` (the `.data` section).
+  `EaglPolygonPropertiesComponent` (`eagl-polygon-properties/`): the meshes of the selected triangles (one shader and
+  texture each), the UVs of one triangle in texels (a byte change of its records' floats, `float32Bytes`).
+  Dummies (`EaglSkeletonSpatialEditable`, the edit kind `dummy`): a car model's are the bones of the skeleton.o of its
+  car.viv (else next to it, then opened in a tab of its own by a move; `spatial_edit_resource`,
+  `nfs6_car_skeleton_id`), the export's dummies
+  (`is_eagl_dummy_bone`), ids the bone names, car export axes; a model with meshes has none (an actor's skeleton skins
+  them). A move writes the bone's local translation (record +0x20, in the parent's axes) and its inverse bind pose
+  translation (+0x60), and the inverse bind poses of the bones under it (they move along: the cop lights under
+  `copjoint`); bone names are unique per skeleton in every car. The glows and light bones follow a drag
+  (`Nfs6CarMeshController.moveDummy`).
+- "Edit texture" of an EAGL model's triangles (`EaglMeshSpatialEditable.mesh_polygon_textures`): the main texture of
+  their mesh in the model's FSH (`find_eagl_texture_archive`); a car's `skin`: the image `skin` of each skin's FSH
+  (`find_nfs6_car_skins`). The track viewer of a level selects no props: it offers none.
 
 ## NFS Hot Pursuit 2 PC car specs (`Cars/<car>/*.ini`, `Cars/*.ini`, `Cars/cartable.viv`)
 

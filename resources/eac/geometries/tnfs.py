@@ -1,4 +1,5 @@
 from math import floor
+from typing import Dict, List, Optional
 
 from library.context import ReadContext, WriteContext
 from library.exceptions import DataIntegrityException
@@ -20,6 +21,7 @@ from library.read_blocks import (
 )
 from library.read_blocks.misc.value_validators import Eq
 from library.read_blocks.strings import NullTerminatedUTF8Block
+from library.spatial_edit import MeshSpatialEditable, stored_value
 from resources.eac.fields.byte_order import big_endian_copy, derive_fields
 from resources.eac.fields.misc import Point3D
 from resources.eac.psx import PsxCrcFooter, PsxItemCrcFooterMixin
@@ -265,8 +267,87 @@ class NamedIndex(DeclarativeCompoundBlock):
         return super().write(data, ctx, name)
 
 
+class TnfsModelSpatialEditable(MeshSpatialEditable):
+    """Spatial edits (library/spatial_edit.py) of a TNFS model, ORIP or ORIX: vertices and polygons. Export space =
+    the model's axes with y and z swapped, as `OripGeometrySerializer` and its subclasses write the OBJ: [x, z, y]"""
+
+    @staticmethod
+    def _shape_vertex_count(read_data) -> int:
+        # `num_shape_vrtx` as it will be written: the vertices without the morph delta vectors
+        return len(read_data['vertices']['data']) - sum(m['num_vertices'] for m in read_data['morphs'])
+
+    def mesh_vertices(self, read_data) -> List[Optional[List[float]]]:
+        count = self._shape_vertex_count(read_data)
+        return [[v['x'], v['z'], v['y']] if i < count else None for i, v in enumerate(read_data['vertices']['data'])]
+
+    def mesh_polygons(self, read_data) -> List[Optional[Dict]]:
+        count = self._shape_vertex_count(read_data)
+        vmap = read_data['vmap']
+        polygons = []
+        for polygon in read_data['polygons']:
+            corners = polygon['polygon_type'] & 7
+            offset = polygon['offset_3d']
+            mapping = polygon['mapping']
+            if corners not in (3, 4) or offset + corners > len(vmap):
+                polygons.append(None)
+                continue
+            indices = vmap[offset : offset + corners]
+            if any(i >= count for i in indices):
+                polygons.append(None)
+                continue
+            # the drawn side, as the serializer writes the faces: reversed from the second corner with `flip_normal`
+            if mapping['flip_normal'] and not mapping['two_sided']:
+                indices = [indices[1], indices[0]] + indices[2:][::-1]
+            polygons.append({'vertices': indices, 'two_sided': bool(mapping['two_sided'])})
+        return polygons
+
+    def mesh_vertex_values(self, read_data, index: int, position: List[float]) -> Dict:
+        point_block = self.field_blocks_map['vertices'].possible_blocks[read_data['vertices']['choice_index']].child
+        target = {'x': float(position[0]), 'y': float(position[2]), 'z': float(position[1])}
+        return {f'vertices/data/{index}': stored_value(point_block, target)}
+
+    def mesh_vertex_data_path(self, read_data, index: int) -> Optional[str]:
+        return f'vertices/data/{index}'
+
+    def mesh_polygon_data_path(self, read_data, index: int) -> Optional[str]:
+        return f'polygons/{index}'
+
+    def mesh_polygon_textures(self, read_data, indices: List[int], resource_id: str) -> List:
+        # the images of the archive next to the model (a CFM's or FAM's SHPI, the PSX PSH, the Saturn texture bank:
+        # the serializer's `require_shpi`), by the polygons' materials
+        from library.texture_refs import TextureRef
+        from library.utils.id import join_id
+        from serializers import get_serializer
+        from serializers.geometries import orip_material_texture
+
+        serializer = get_serializer(self, read_data)
+        try:
+            textures_id, _, textures = serializer.require_shpi(resource_id)
+        except Exception as ex:
+            return [TextureRef('Textures', missing=f'The textures of the model are not found: {ex}')]
+        names = [x['alias'] for x in textures['children']]
+        materials = serializer._material_names(read_data, names)
+        refs = []
+        for name in dict.fromkeys(orip_material_texture(materials[i]) for i in indices if 0 <= i < len(materials)):
+            if not name:
+                continue
+            if name not in names:
+                refs.append(TextureRef(name, missing='Not in the textures of the model'))
+            elif getattr(serializer, 'texture_bank', None) is not None:
+                refs.append(TextureRef(name, join_id(textures_id, 'textures', str(names.index(name)))))
+            else:
+                refs.append(TextureRef(name, join_id(textures_id, 'children', str(names.index(name)), 'item', 'data')))
+        return refs
+
+    def mesh_polygon_label(self, read_data, index: int) -> str:
+        polygon = read_data['polygons'][index]
+        kind = {3: 'triangle', 4: 'quad'}.get(polygon['polygon_type'] & 7, 'polygon')
+        labels = [x['name'] for x in read_data['labels'] if x['index'] == index]
+        return f'Polygon {index} ({kind}{"".join(f", {label}" for label in labels)})'
+
+
 # TODO check additional info in http://3dodev.com/documentation/file_formats/games/nfs
-class OripGeometry(DeclarativeCompoundBlock):
+class OripGeometry(TnfsModelSpatialEditable, DeclarativeCompoundBlock):
     block_description = (
         'Geometry block for 3D model with few materials: TNFS car models (CFM) and track '
         'props (FAM). Exported to OBJ + MTL, and imported from them: the polygons, labels and partitions of the OBJ '
@@ -700,7 +781,7 @@ class OrixMaterial(DeclarativeCompoundBlock):
         )
 
 
-class OrixGeometry(PsxItemCrcFooterMixin, DeclarativeCompoundBlock):
+class OrixGeometry(PsxItemCrcFooterMixin, TnfsModelSpatialEditable, DeclarativeCompoundBlock):
     block_description = (
         'Geometry block of the PSX TNFS: car models (`<car>.por` / `<car>l.por` of the car '
         'archives `.VSM` / `.WSM`) and track props (`Z<track>_POR.FAM`). The PSX counterpart of ORIP: the same '

@@ -1,4 +1,22 @@
+@use '../model-editor/editor-3d';
+
 :host {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+}
+
+// "Import", "Export", "Actions" (the 3D editors' header)
+.labelledButton {
+  @include editor-3d.button;
+  color: editor-3d.$text;
+
+  mat-spinner {
+    margin: 1px;
+    --mat-progress-spinner-active-indicator-color: #{editor-3d.$text};
+  }
+
+  .dropDown {
+    margin-left: -4px;
+  }
 }

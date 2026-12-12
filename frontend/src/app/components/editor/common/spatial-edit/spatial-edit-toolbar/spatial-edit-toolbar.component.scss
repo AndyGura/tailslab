@@ -1,0 +1,61 @@
+@use '../../model-editor/editor-3d';
+
+:host {
+  display: flex;
+  flex-direction: column;
+  row-gap: 6px;
+  font-size: 12px;
+  user-select: none;
+
+  &.bar {
+    flex-direction: row;
+    align-items: center;
+    column-gap: 6px;
+
+    .tools {
+      border-top: none;
+      padding-top: 0;
+      border-left: 1px solid editor-3d.$separator;
+      padding-left: 6px;
+
+      .spacer {
+        display: none;
+      }
+    }
+  }
+}
+
+button {
+  @include editor-3d.button;
+}
+
+// in a narrow editor header (`Editor3dShellComponent`) the icons stay, the labels go
+@container editor-3d-header (max-width: 820px) {
+  .label {
+    display: none;
+  }
+}
+
+.modes,
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  align-items: center;
+}
+
+.tools {
+  border-top: 1px solid editor-3d.$separator;
+  padding-top: 6px;
+
+  .spacer {
+    flex-grow: 1;
+  }
+
+  .status {
+    display: flex;
+    align-items: center;
+    column-gap: 4px;
+    color: editor-3d.$text-dim;
+  }
+}

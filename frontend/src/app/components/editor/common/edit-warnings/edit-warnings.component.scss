@@ -1,0 +1,49 @@
+@use '../model-editor/editor-3d';
+
+:host {
+  display: block;
+  font-size: 12px;
+}
+
+.section {
+  @include editor-3d.section;
+}
+
+.badge {
+  width: 14px;
+  height: 14px;
+  font-size: 14px;
+  margin-left: 6px;
+  color: #f0b429;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  row-gap: 8px;
+}
+
+.warning {
+  .title {
+    display: flex;
+    align-items: center;
+    column-gap: 4px;
+    font-weight: 500;
+    color: #f0b429;
+
+    mat-icon {
+      width: 14px;
+      height: 14px;
+      font-size: 14px;
+    }
+  }
+
+  .detail {
+    opacity: 0.8;
+    margin-left: 18px;
+  }
+}
+
+.hint {
+  opacity: 0.6;
+}

@@ -1,0 +1,299 @@
+@if (slice) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Slice {{ splineIndex }}</span>
+    </summary>
+    <div class="properties">
+      <div class="row">
+        <span class="key" [matTooltip]="descriptions['position']">Position</span>
+        <div class="values">
+          @for (axis of ['x', 'y', 'z']; track axis) {
+            <label>
+              <span class="axis">{{ axis.toUpperCase() }}</span>
+              <input
+                type="number"
+                step="0.1"
+                [value]="rounded(value('position', axis), 2)"
+                [disabled]="disabled"
+                (change)="setSliceNumber(['position', axis], $any($event.target))" />
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row header">
+        <span class="key"></span>
+        <span class="column">Left</span>
+        <span class="column">Right</span>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="descriptions['borders']">Border</span>
+        <div class="values">
+          @for (side of ['left_border', 'right_border']; track side) {
+            <label>
+              <input
+                type="number"
+                step="0.5"
+                [value]="rounded(value(side), 3)"
+                [disabled]="disabled"
+                (change)="setSliceNumber([side], $any($event.target))" />
+              <span class="unit">m</span>
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="descriptions['walls']">Wall</span>
+        <div class="values">
+          @for (side of ['left', 'right']; track side) {
+            <label>
+              <input
+                type="number"
+                min="0"
+                max="15"
+                [value]="value('walls', side)"
+                [disabled]="disabled"
+                (change)="setSliceNumber(['walls', side], $any($event.target), true)" />
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="descriptions['lanes']">Lanes</span>
+        <div class="values">
+          @for (side of ['left', 'right']; track side) {
+            <label>
+              <input
+                type="number"
+                min="0"
+                max="7"
+                [value]="value('lanes', side)"
+                [disabled]="disabled"
+                (change)="setSliceNumber(['lanes', side], $any($event.target), true)" />
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="descriptions['widths']">Lane width</span>
+        <div class="values">
+          @for (side of ['left_lane_width', 'right_lane_width']; track side) {
+            <label>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                max="127.5"
+                [value]="value(side)"
+                [disabled]="disabled"
+                (change)="setSliceNumber([side], $any($event.target))" />
+              <span class="unit">m</span>
+            </label>
+          }
+        </div>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="descriptions['open_lanes']">Open lanes</span>
+        <div class="laneChips">
+          @for (lane of lanes; track lane) {
+            <button
+              type="button"
+              class="laneChip"
+              [class.open]="isLaneOpen(lane)"
+              [class.road]="isRoadLane(lane)"
+              [class.gap]="lane === 7"
+              [disabled]="disabled"
+              [matTooltip]="
+                'Lane ' + lane + (isRoadLane(lane) ? ' (a road lane)' : '') + (isLaneOpen(lane) ? ': open' : ': closed')
+              "
+              (click)="toggleLane(lane)">
+              {{ lane }}
+            </button>
+          }
+        </div>
+      </div>
+      @for (vector of ['forward', 'right', 'normal']; track vector) {
+        <div class="row">
+          <span class="key" [matTooltip]="descriptions['vectors']">{{
+            vector === 'forward' ? 'Forward' : vector === 'right' ? 'Right' : 'Normal'
+          }}</span>
+          <div class="values">
+            @for (axis of ['x', 'y', 'z']; track axis) {
+              <label>
+                <span class="axis">{{ axis.toUpperCase() }}</span>
+                <input
+                  type="number"
+                  step="0.0078125"
+                  min="-1"
+                  max="1"
+                  [value]="rounded(value(vector, axis), 3)"
+                  [disabled]="disabled"
+                  (change)="setSliceNumber([vector, axis], $any($event.target))" />
+              </label>
+            }
+          </div>
+        </div>
+      }
+      <div class="row">
+        <span class="key" [matTooltip]="descriptions['unk1']">Unknown 1</span>
+        <div class="values">
+          <label>
+            <input
+              type="number"
+              min="0"
+              max="255"
+              [value]="value('unk1')"
+              [disabled]="disabled"
+              (change)="setSliceNumber(['unk1'], $any($event.target), true)" />
+          </label>
+        </div>
+      </div>
+      <div class="hint">In the COL file; the Road edit mode moves the slice</div>
+    </div>
+  </details>
+}
+
+@if (aiLane !== null || aiSpeed !== null) {
+  <details class="section" open>
+    <summary>
+      <span class="title">AI on slice {{ splineIndex }}</span>
+    </summary>
+    <div class="properties">
+      <div class="row">
+        <span
+          class="key"
+          matTooltip="SPEEDSF.BIN: the lane the AI is told to drive on the slice (0..13 across it, 6 / 7 the nearest left / right of the centre; an edge lane, one beyond the road's lanes, against the border)"
+          >Lane</span
+        >
+        <div class="values">
+          <label>
+            <input
+              type="number"
+              min="0"
+              max="13"
+              [value]="aiLane"
+              [disabled]="disabled"
+              (change)="setAiLane($any($event.target))" />
+          </label>
+        </div>
+        <span class="info">{{ aiLane !== null && aiLane < 7 ? 'left' : 'right' }}</span>
+      </div>
+      <div class="row">
+        <span
+          class="key"
+          matTooltip="SPEEDSF.BIN: the AI's target speed, one byte for two slices (slice s reads byte s / 2: slices {{
+            splineIndex - (splineIndex % 2)
+          }} and {{ splineIndex - (splineIndex % 2) + 1 }})"
+          >Speed</span
+        >
+        <div class="values">
+          <label>
+            <input
+              type="number"
+              min="0"
+              max="255"
+              [value]="aiSpeed"
+              [disabled]="disabled"
+              (change)="setAiSpeed($any($event.target))" />
+            <span class="unit">m/s</span>
+          </label>
+        </div>
+        <span class="info">{{ kmh(aiSpeed) }}</span>
+      </div>
+    </div>
+  </details>
+}
+
+@if (lights.length) {
+  <details class="section lightSources" open>
+    <summary>
+      <span class="title">Light sources of block {{ block }}</span>
+    </summary>
+    <div class="properties">
+      @for (light of lights; track $index) {
+        <div class="row">
+          <span class="key" [matTooltip]="lightTooltip">Light {{ $index }}</span>
+          <span
+            class="swatch"
+            [style.background-color]="lightType(light['type'])?.color"
+            [style.opacity]="lightType(light['type'])?.alpha"></span>
+          <div class="values">
+            <select [disabled]="disabled" (change)="setLightType($index, $any($event.target).value)">
+              @for (type of lightTypes; track type.name) {
+                <option [value]="type.name" [selected]="type.name === light['type']">{{ type.name }}</option>
+              }
+            </select>
+          </div>
+          <span class="info wide">{{ lightInfo(light['type']) }}</span>
+        </div>
+      }
+      <div class="hint">
+        Two glows of SFX.FSH: <code>glw0</code> of a fixed size on the screen, fading out to 256 m, and
+        <code>glw3</code> of a fixed size in the world; the types are nfs3.exe's
+      </div>
+    </div>
+  </details>
+}
+
+@if (sounds.length) {
+  <details class="section soundSources" open>
+    <summary>
+      <span class="title">Sound sources of block {{ block }}</span>
+    </summary>
+    <div class="properties">
+      @for (source of sounds; track $index) {
+        <div class="row">
+          <span class="key" [matTooltip]="soundTooltip">Sound {{ $index }}</span>
+          <div class="values">
+            <select [disabled]="disabled" (change)="setSound($index, 'sound', +$any($event.target).value)">
+              @for (sound of soundOptions(source['sound']); track sound.slot) {
+                <option [value]="sound.slot" [selected]="sound.slot === source['sound']">{{ sound.label }}</option>
+              }
+            </select>
+            <button
+              type="button"
+              class="play"
+              [disabled]="!soundUrl(source['sound'])"
+              [matTooltip]="'Play sound ' + source['sound'] + ' of ' + (bankName || 'the bank')"
+              (click)="play(source['sound'])">
+              ▶
+            </button>
+          </div>
+        </div>
+        <div class="row">
+          <span class="key"></span>
+          <div class="values">
+            <select [disabled]="disabled" (change)="setSound($index, 'mode', +$any($event.target).value)">
+              <option [value]="0" [selected]="source['mode'] !== 1">Plays continuously</option>
+              <option [value]="1" [selected]="source['mode'] === 1">Plays at random moments</option>
+            </select>
+          </div>
+        </div>
+        @if ($index > 0) {
+          <div class="hint warn">Never played: nfs3.exe plays the first sound source of a block only</div>
+        }
+      }
+      <div class="hint">
+        {{ bankName ? 'Sounds of ' + bankName : 'No sound bank found (GameData/Audio/SFX/TR3D&lt;nn&gt;.BNK)' }}; full
+        volume up to 45 m, silent from 512 m
+      </div>
+    </div>
+  </details>
+}
+
+@if (positionResource; as position) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Slice {{ splineIndex }} in block {{ block }}</span>
+    </summary>
+    <app-compact-fields [resource]="position" [disabled]="disabled"></app-compact-fields>
+  </details>
+}
+
+@if (blockResource; as blockData) {
+  <details class="section">
+    <summary>
+      <span class="title">Block {{ block }}</span>
+    </summary>
+    <app-compact-fields [resource]="blockData" [fieldNames]="blockFields" [disabled]="disabled"></app-compact-fields>
+  </details>
+}

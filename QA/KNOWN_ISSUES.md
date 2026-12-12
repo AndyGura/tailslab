@@ -148,7 +148,7 @@ recovery was attempted (e.g. forcing a GC, or explicitly disposing the WebGL con
 
 **Why this matters even if it turns out to be a test-tooling artifact**: it's exactly the
 signature you'd see from a WebGL context / render-loop not being disposed on component teardown
-(`obj-viewer`, minimap, or the `gg-web-engine` library they're built on) — worth a real developer
+(the model editor, minimap, or the `gg-web-engine` library they're built on) — worth a real developer
 checking whether `ngOnDestroy` on those components calls something like `renderer.dispose()` /
 `cancelAnimationFrame()` and removes the canvas's GL context, before dismissing this as tooling
 noise.

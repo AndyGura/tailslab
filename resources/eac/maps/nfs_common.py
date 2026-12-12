@@ -7,14 +7,18 @@ from library.read_blocks import (
     EnumByteBlock,
     EnumLookupDelegateBlock,
     BytesBlock,
+    DecimalBlock,
     FixedPointBlock,
     SubByteCompoundBlock,
     CountOf,
     OwnSize,
+    Padding,
 )
 from library.read_blocks.archives import pack_items_at_offsets, read_items_at_offsets
 from library.read_blocks.misc.value_validators import Eq
 from resources.eac.fields.misc import RGBBlock, Point3D, Quaternion
+from resources.eac.maps.nfs2_spatial import Nfs2ColSpatialEditable
+from resources.eac.maps.nfs3_spatial import Nfs3ColSpatialEditable
 
 
 # Bits of the NFS2 COL textures_map `alignment` byte (record byte +3), most significant first, as nfs2sen.exe's
@@ -250,10 +254,11 @@ class AnimatedPropPosition(DeclarativeCompoundBlock):
         anim_delay = (
             IntegerBlock(length=2),
             {
-                'description': 'Delay between frames (animation speed). NFS2 SE: sim ticks (64 per second) per '
-                'keyframe, 6 when 0 or above 400 (nfs2sen.exe 0x42f700, which the prop drawing 0x435d10 calls with '
-                'the record itself as a CAN script, looped at the sim tick); not confirmed for NFS3, the converter '
-                'assumes 1/64 of a second there too',
+                'description': 'Delay between frames (animation speed): sim ticks (64 per second) per keyframe, 6 '
+                'when 0 or above 400 (nfs2sen.exe Anim_Play 0x42f700, which the prop drawing 0x435d10 calls with the '
+                'record itself as a CAN script, looped at the sim tick; nfs3.exe 0x40f4b0 alike). The sim tick is 0 '
+                'at the race start (0x45f400) and a restart: the animations run from the race start, none waits for a '
+                "trigger (the ships and planes of the tracks too: where they are depends on the race's time)",
             },
         )
         frames = (
@@ -582,13 +587,17 @@ class CollisionExtraDataRecord(DeclarativeCompoundBlock):
         flags = (
             IntegerBlock(length=1, is_signed=False),
             {
-                'description': 'Two 4-bit wall types (NFS2, NFS2 SE: 0x11, 0x44, 0x22 most often): high nibble the '
-                'left road edge, low nibble the right one. NFS2 SE (nfs2sen.exe 0x458650): 0 = no wall on that side, '
-                'otherwise the car hits a wall at `left_border` / `right_border` (0.25 m inside) and the nibble becomes '
-                'its crash type; 6 = a car more than 3 m above the ground gets a tumble kick instead; 7 = a fast car '
-                'is thrown up (tracks 6 and 7 only, switched off in the shipped game). When either nibble is 2 the '
-                'vertical dynamics (newton, 0x44e170) treat the slice as having a ceiling: a car more than 10 m above '
-                'the ground hits it',
+                'description': 'Two 4-bit wall types (NFS2, NFS2 SE: 0x11, 0x44, 0x22 most often, 0..7 in the files): '
+                'high nibble the left road edge, low nibble the right one. NFS2 SE (nfs2sen.exe Physics_SliceWalls '
+                '0x458650): 0 = no wall on that side, otherwise the car hits a wall at `left_border` / `right_border` '
+                '(0.25 m inside) and the nibble becomes its crash type (event 0x40000 | type), which picks the sounds '
+                'in the crash handler (0x43fde0) from two tables of 8: the scrape of a fast hit (0x4c56c8: 0, 4, 4, '
+                '6, 4, 8, 0, 6 for types 0..7, sound 4 with crash event 0xc) and the crash of a hard one (0x4c56e8: '
+                '4, 4, 4, 10, 4, 11, 10, 10). So 1, 2 and 4 are the same wall (sound set A), 3 and 7 sound alike '
+                '(set B), 5 has its own (set C, TR04 only). 6 = a car more than 3 m above the ground gets a tumble '
+                'kick instead; 7 = a fast car is thrown up (tracks 6 and 7 only, switched off in the shipped game). '
+                'When either nibble is 2 the vertical dynamics (newton, 0x44e170) treat the slice as having a '
+                'ceiling: a car more than 10 m above the ground hits it. 8..15 would read past the tables',
             },
         )
         lanes = (
@@ -797,6 +806,77 @@ class Nfs3CollisionExtraDataRecord(DeclarativeCompoundBlock):
         )
 
 
+class SoundSourceExtraDataRecord(DeclarativeCompoundBlock):
+    block_description = (
+        'A record of the sound_sources extrablock (type 17, NFS2, NFS2 SE TRK blocks: TR03 to TR07): a sound source '
+        'of the track, one per block. Every sim tick nfs2sen.exe (0x436980) goes through the blocks around the '
+        "one the view is in (its slot's neighbour list) and plays the first record of each one's sound_sources "
+        '(0x435b40): volume 127 up to about 45 m, then falling as 1 / distance squared (0x10000 / ((d >> 12)^2 >> '
+        "10), d the distance in 16.16), panned by the source's direction; with no source near the ambient channel "
+        'stops (0x433260)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        position = (
+            Point3D(child=FixedPointBlock(length=4, fraction_bits=16, is_signed=True)),
+            {'description': 'Global position of the sound source in meters'},
+        )
+        sound = (
+            IntegerBlock(length=2, is_signed=False),
+            {
+                'description': "The sound played: a sample of the track's ambient sound bank "
+                '(GAMEDATA/AUDIO/SFX/PC/TRAMB<nn>.BNK, loaded by 0x433ba0; the tracks use samples 0 to 4, below '
+                'the sample count of their bank)'
+            },
+        )
+        mode = (
+            IntegerBlock(length=2, is_signed=False),
+            {
+                'description': '1: played now and then (when (frame & 0x3f) >> 3 equals a random number 0..7, '
+                'drawn again after each play); else played all the time, the first such source of the blocks '
+                'around the view only'
+            },
+        )
+
+
+class PointExtraDataRecord(DeclarativeCompoundBlock):
+    block_description = (
+        'A record of the extrablock type 10 (NFS2 SE TR04, TR05, TR08; NFS2 TR05, TR08): a point with a number, '
+        'the layout of a sound source. nfs2sen.exe and nfs2sea.exe load the extrablock with its block (slot +0x480, '
+        '0x437420) and never read it: what it is for is not known. Some stand next to a sound source (TR04 block '
+        '100, TR05 blocks 78 and 222), others in a row 30 m above the road (TR08 blocks 103 to 108)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        position = (
+            Point3D(child=FixedPointBlock(length=4, fraction_bits=16, is_signed=True)),
+            {'description': 'Global position of the point in meters'},
+        )
+        value = (
+            IntegerBlock(length=2, is_signed=False),
+            {'description': '1, 2 or 4 in the tracks', 'is_unknown': True},
+        )
+        unk = (IntegerBlock(length=2, is_signed=False), {'description': '0 in the tracks', 'is_unknown': True})
+
+
+class Unknown14ExtraDataRecord(DeclarativeCompoundBlock):
+    block_description = (
+        'A record of the extrablock type 14 (NFS2 TR07 only, blocks 150 to 220; not in NFS2 SE). No code of '
+        'nfs2sen.exe or nfs2sea.exe asks for this type (their extrablock lookups, 0x461b50, are of the types 4 to '
+        '13 and 17 to 19): the game does not read it'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        distances = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=False), length=4),
+            {'description': '0, 100, 200, 250 in every record', 'is_unknown': True},
+        )
+        values = (
+            ArrayBlock(child=IntegerBlock(length=1, is_signed=False), length=4),
+            {'description': '15, 15, 13, 10 or 15, 13, 16, 18', 'is_unknown': True},
+        )
+
+
 def _num_data_records(ctx) -> int:
     # records of an unknown type are kept as raw bytes: their number stays as read
     records = ctx.data('data_records/data')
@@ -824,9 +904,12 @@ class ColExtraBlock(DeclarativeCompoundBlock):
                     (7, 'props_7'),
                     (8, 'prop_descriptions'),
                     (9, 'road_lines'),
+                    (10, 'points_10'),
                     (11, 'track_objects'),
                     (13, 'road_vectors'),
+                    (14, 'unknown_14'),
                     (15, 'collision_data'),
+                    (17, 'sound_sources'),
                     (18, 'props_18'),
                     (19, 'props_19'),
                 ]
@@ -835,7 +918,8 @@ class ColExtraBlock(DeclarativeCompoundBlock):
                 'description': 'Type of the data records. textures_map, props_7, prop_descriptions and '
                 'collision_data are found in COL file; polygon_map, block_numbers, median_polygons, '
                 'props_18, prop_descriptions, road_lines, track_objects and road_vectors in TRK blocks. NFS2 and NFS2 SE '
-                'TRK blocks also have types 10, 14 and 17 (meaning unknown, kept as raw bytes)'
+                'TRK blocks also have sound_sources (type 17), points_10 (type 10, not read by the game) and, NFS2 TR07 '
+                'only, unknown_14 (type 14, not read by the game)'
             },
         )
         unk = (IntegerBlock(length=1, value_validator=Eq(0)), {'is_unknown': True})
@@ -854,9 +938,12 @@ class ColExtraBlock(DeclarativeCompoundBlock):
                     ArrayBlock(child=PropExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=PropDescriptionExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=RoadLineExtraDataRecord(), length='num_data_records'),
+                    ArrayBlock(child=PointExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=TrackObjectExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=RoadVectorsExtraDataRecord(), length='num_data_records'),
+                    ArrayBlock(child=Unknown14ExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=CollisionExtraDataRecord(), length='num_data_records'),
+                    ArrayBlock(child=SoundSourceExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=PropExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=PropExtraDataRecord(), length='num_data_records'),
                     BytesBlock(length=lambda ctx: ctx.data('block_size') - 8),
@@ -869,7 +956,7 @@ class ColExtraBlock(DeclarativeCompoundBlock):
         )
 
 
-class MapColFile(DeclarativeCompoundBlock):
+class MapColFile(DeclarativeCompoundBlock, Nfs2ColSpatialEditable):
     block_description = (
         'Track additional data (COL file), a list of extrablocks: textures map (used by '
         'polygons of the TRK file), track-wide props with their 3D models and collision '
@@ -934,6 +1021,63 @@ class MapColFile(DeclarativeCompoundBlock):
         return super().write({**written, 'extrablock_offsets': offsets, 'extrablocks_bytes': raw}, ctx, name)
 
 
+class Nfs3ColVertex(DeclarativeCompoundBlock):
+    block_description = 'A vertex of an NFS3 COL prop model: the vertex of an FRD extra object with its shading'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        position = (Point3D(child=DecimalBlock(length=4)), {'description': 'Position, relative to the prop position'})
+        shading = (
+            IntegerBlock(length=4, is_signed=False),
+            {'description': 'Vertex shading colour 0xAARRGGBB, as `vertex_shading` of the FRD extra object'},
+        )
+
+
+class Nfs3ColPolygon(DeclarativeCompoundBlock):
+    block_description = 'A polygon of an NFS3 COL prop model'
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        texture = (
+            IntegerBlock(length=2, is_signed=False),
+            {
+                'description': "Index of the textures_map item of the COL file (the FRD extra object's polygon has "
+                'the `texture_blocks` item of the same QFS image)'
+            },
+        )
+        vertices = (
+            ArrayBlock(child=IntegerBlock(length=1, is_signed=False), length=4),
+            {'description': 'Indexes of the 4 vertices, as the FRD extra object polygon'},
+        )
+
+
+class Nfs3PropDescriptionExtraDataRecord(DeclarativeCompoundBlock):
+    block_description = (
+        '3D model of an NFS3 COL prop: in every NFS3 track the model of props_7 record i (its `prop_descr_idx`) is a '
+        'copy of the model of the FRD global extra object i (the last chunk of `extraobject_blocks`: its vertices, '
+        'shading and polygons, the textures by the COL textures_map), as its keyframes are; TR02 has two models no '
+        'record uses. nfs3.exe loads the extrablock (0x41dcc0) and never reads it: it draws the FRD extra objects'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        block_size = (
+            IntegerBlock(length=4, is_signed=False, programmatic_value=OwnSize()),
+            {'description': 'Block size in bytes'},
+        )
+        num_vertices = (
+            IntegerBlock(length=2, is_signed=False, programmatic_value=CountOf('vertices')),
+            {'description': 'Amount of vertices'},
+        )
+        num_polygons = (
+            IntegerBlock(length=2, is_signed=False, programmatic_value=CountOf('polygons')),
+            {'description': 'Amount of polygons'},
+        )
+        vertices = (ArrayBlock(child=Nfs3ColVertex(), length='num_vertices'), {'description': 'Vertices'})
+        polygons = (ArrayBlock(child=Nfs3ColPolygon(), length='num_polygons'), {'description': 'Polygons'})
+        padding = (
+            Padding(to='block_size'),
+            {'description': 'Unused space: 2 bytes after an odd number of polygons (a size of whole 4 bytes)'},
+        )
+
+
 class Nfs3ColExtraBlock(ColExtraBlock):
     block_description = (
         'A typed container of data records of the NFS3 COL file: the extrablock of NFS2 '
@@ -946,8 +1090,10 @@ class Nfs3ColExtraBlock(ColExtraBlock):
             EnumByteBlock(enum_names=ColExtraBlock.Fields.type[0].enum_names),
             {
                 'description': 'Type of the data records. The NFS3 COL files have textures_map, prop_descriptions, '
-                'props_7, collision_data and (TR02) props_18; nfs3.exe reads only types 2 (textures_map), 7 '
-                '(props_7), 8 (prop_descriptions) and 15 (collision_data) (0x41dcc0)'
+                'props_7, collision_data and (TR02) props_18; nfs3.exe loads only types 2 (textures_map), 7 '
+                '(props_7), 8 (prop_descriptions) and 15 (collision_data) (0x41dcc0). It never reads '
+                'prop_descriptions; props_7 present, it draws the FRD global extra objects (0x41cdc0) and plays their '
+                'sounds along the props_7 keyframes (0x410e30)'
             },
         )
         unk = ColExtraBlock.Fields.unk
@@ -961,11 +1107,14 @@ class Nfs3ColExtraBlock(ColExtraBlock):
                     ArrayBlock(child=PolygonMapExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=MedianExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=PropExtraDataRecord(), length='num_data_records'),
-                    ArrayBlock(child=PropDescriptionExtraDataRecord(), length='num_data_records'),
+                    ArrayBlock(child=Nfs3PropDescriptionExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=RoadLineExtraDataRecord(), length='num_data_records'),
+                    ArrayBlock(child=PointExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=TrackObjectExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=RoadVectorsExtraDataRecord(), length='num_data_records'),
+                    ArrayBlock(child=Unknown14ExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=Nfs3CollisionExtraDataRecord(), length='num_data_records'),
+                    ArrayBlock(child=SoundSourceExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=PropExtraDataRecord(), length='num_data_records'),
                     ArrayBlock(child=PropExtraDataRecord(), length='num_data_records'),
                     BytesBlock(length=lambda ctx: ctx.data('block_size') - 8),
@@ -978,7 +1127,7 @@ class Nfs3ColExtraBlock(ColExtraBlock):
         )
 
 
-class Nfs3MapColFile(MapColFile):
+class Nfs3MapColFile(Nfs3ColSpatialEditable, MapColFile):
     block_description = (
         'Track additional data of NFS3 (COL file), a list of extrablocks: textures map '
         '(used by the polygons of the COL props), track-wide props with their 3D models and the track slices '

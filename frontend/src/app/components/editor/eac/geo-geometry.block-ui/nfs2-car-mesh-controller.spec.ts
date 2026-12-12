@@ -8,7 +8,7 @@ import {
   nfs2RecolorPaletteEntry,
 } from '../../../../../nfs-three-lib/nfs2-car-mesh-controller';
 
-function carMesh(): Group {
+export function carMesh(): Group {
   const car = new Group();
   for (const part of [1, 11, 12, 13, 14, 15, 16, 17, 18, 19]) {
     const material = new MeshBasicMaterial({ map: new Texture() });
@@ -58,10 +58,10 @@ describe('Nfs2CarMeshController', () => {
     const lightMap = () => ((car.getObjectByName('part_hp_11__l000') as Mesh).material as MeshBasicMaterial).map!;
     const standing = tyreMap();
     const lightsOff = lightMap();
-    controller.update(nfs2DrawStateOf(25, 0, false), 1);
+    controller.applyDrawState(nfs2DrawStateOf(25, 0, false), 1);
     expect(tyreMap()).not.toBe(standing);
     expect(tyreMap().name).toBe('m300');
-    controller.update(nfs2DrawStateOf(0, 0, true), 2);
+    controller.applyDrawState(nfs2DrawStateOf(0, 0, true), 2);
     expect(tyreMap()).toBe(standing);
     expect(lightMap()).not.toBe(lightsOff);
     expect(lightMap().name).toBe('l100');
@@ -77,9 +77,9 @@ describe('Nfs2CarMeshController', () => {
     });
     expect(controller.hasBrakeLights).toBeTrue();
     const lightMap = () => ((car.getObjectByName('part_hp_11__l000') as Mesh).material as MeshBasicMaterial).map!;
-    controller.update(nfs2DrawStateOf(0, 0, true), 1);
+    controller.applyDrawState(nfs2DrawStateOf(0, 0, true), 1);
     expect(lightMap().name).toBe('l100');
-    controller.update(nfs2DrawStateOf(0, 0, false), 2);
+    controller.applyDrawState(nfs2DrawStateOf(0, 0, false), 2);
     expect(lightMap().name).not.toBe('l100');
     controller.dispose();
   });
@@ -116,7 +116,7 @@ describe('Nfs2CarMeshController', () => {
     expect(car.getObjectByName('part_hp_12__m000__reflection')).toBeUndefined();
     // the shaded brake lights follow the frames
     const lights = car.getObjectByName('part_hp_11__l000') as Mesh;
-    controller.update(nfs2DrawStateOf(0, 0, true), 1);
+    controller.applyDrawState(nfs2DrawStateOf(0, 0, true), 1);
     expect((lights.material as MeshBasicMaterial).map!.name).toBe('l100');
     controller.voodooReflections = false;
     expect(body.material).toBe(plain);

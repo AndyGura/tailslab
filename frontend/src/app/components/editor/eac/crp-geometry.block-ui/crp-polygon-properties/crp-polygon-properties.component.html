@@ -1,0 +1,33 @@
+@if (data && selected.length) {
+  <app-polygon-properties-panel
+    [title]="title"
+    [info]="info"
+    [texture]="texture"
+    [uvs]="uvs"
+    [uvDecimals]="uvDecimals"
+    uvHint="CRP holds the texture coordinates as shares of the texture size, V from the top"
+    [fieldsResource]="fieldsResource"
+    [disabled]="disabled"
+    (uvChange)="setUv($event.corner, $event.u, $event.v)">
+    <label
+      class="field"
+      [matTooltip]="
+        'The material of the triangle parts (pr) of the selection: a part has one, all of its triangles take a new one (' +
+        parts.length +
+        (parts.length === 1 ? ' part, ' : ' parts, ') +
+        partTriangles +
+        ' triangles)'
+      "
+      matTooltipPosition="left">
+      <span class="key">Material</span>
+      <select [disabled]="disabled" (change)="setMaterial(+$any($event.target).value)">
+        @if (materialIndex === null) {
+          <option value="" selected disabled>Mixed</option>
+        }
+        @for (option of materialOptions; track option.index) {
+          <option [value]="option.index" [selected]="option.index === materialIndex">{{ option.label }}</option>
+        }
+      </select>
+    </label>
+  </app-polygon-properties-panel>
+}

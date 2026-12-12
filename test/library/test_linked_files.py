@@ -1,0 +1,159 @@
+import os
+import shutil
+import tempfile
+import unittest
+
+from api.endpoints.resource_api import ResourceAPI
+from api.endpoints.serialization_api import SerializationAPI
+from library.exceptions import DataIntegrityException
+from library.linked_files import LINKED_FILES, LinkedFile, forget_picked_files, linked_file
+from library.utils.id import join_id, path_to_name
+from serializers.base import ResourceSerializer
+from serializers.geometries import OBJ_EXPORT_SETTINGS, OrixGeometrySerializer
+
+
+class TestLinkedFile(unittest.TestCase):
+    def setUp(self):
+        self.tmp_dir = tempfile.mkdtemp()
+        for name in ['MODEL.DAT', 'TEX.FSH', 'OTHER.FSH', 'MORE.FSH']:
+            open(os.path.join(self.tmp_dir, name), 'wb').close()
+        self.model_id = path_to_name(os.path.join(self.tmp_dir, 'MODEL.DAT'))
+        self.linked = LinkedFile(
+            'test_linked_file',
+            'Textures',
+            'test',
+            lambda id: [os.path.join(self.tmp_dir, 'MISSING.FSH'), os.path.join(self.tmp_dir, 'TEX.FSH')],
+            applies=lambda id: 'children/1/' not in id,
+            offer=lambda id: [os.path.join(self.tmp_dir, x) for x in ['TEX.FSH', 'OTHER.FSH', 'MORE.FSH']],
+        )
+
+    def tearDown(self):
+        forget_picked_files()
+        del LINKED_FILES['test_linked_file']
+        shutil.rmtree(self.tmp_dir)
+
+    def _path(self, name: str) -> str:
+        return os.path.join(self.tmp_dir, name).replace('\\', '/')
+
+    def test_found(self):
+        # the existing files only, the first one read
+        self.assertEqual(self.linked.candidates(self.model_id), [self._path('TEX.FSH')])
+        self.assertEqual(self.linked.path(self.model_id), self._path('TEX.FSH'))
+        self.assertEqual(
+            self.linked.options(self.model_id), [self._path(x) for x in ['TEX.FSH', 'OTHER.FSH', 'MORE.FSH']]
+        )
+        self.assertIsNone(self.linked.picked(self.model_id))
+        self.assertIs(linked_file('test_linked_file'), self.linked)
+        with self.assertRaises(AssertionError):
+            LinkedFile('test_linked_file', 'Again', '', lambda id: None)
+
+    def test_picked_for_every_resource_of_the_file(self):
+        item_id = join_id(self.model_id, 'children', '0', 'item', 'data')
+        self.linked.pick(item_id, self._path('OTHER.FSH'))
+        # another resource of the same file reads it too
+        self.assertEqual(self.linked.path(self.model_id), self._path('OTHER.FSH'))
+        self.assertEqual(self.linked.picked(item_id), self._path('OTHER.FSH'))
+        # another file still reads the one found next to it
+        other_id = path_to_name(self._path('OTHER.DAT'))
+        self.assertIsNone(self.linked.picked(other_id))
+        self.linked.pick(item_id, '')
+        self.assertIsNone(self.linked.path(item_id))
+        self.assertEqual(self.linked.picked(item_id), '')
+        self.linked.pick(item_id, None)
+        self.assertEqual(self.linked.path(item_id), self._path('TEX.FSH'))
+
+    def test_applies(self):
+        self.assertTrue(self.linked.is_used_by(join_id(self.model_id, 'children', '0', 'item', 'data')))
+        self.assertFalse(self.linked.is_used_by(join_id(self.model_id, 'children', '1', 'item', 'data')))
+        self.assertFalse(self.linked.is_used_by(None))
+
+    def test_optional(self):
+        optional = LinkedFile(
+            'test_optional_file',
+            'Location',
+            'test',
+            lambda id: None,
+            offer=lambda id: [os.path.join(self.tmp_dir, 'OTHER.FSH')],
+            optional=True,
+        )
+        try:
+            info = optional.info(self.model_id)
+            # none read automatically, the files offered to pick
+            self.assertEqual((info['optional'], info['found'], info['path']), (True, None, None))
+            self.assertEqual(info['options'], [self._path('OTHER.FSH')])
+            optional.pick(self.model_id, self._path('OTHER.FSH'))
+            self.assertEqual(optional.path(self.model_id), self._path('OTHER.FSH'))
+            self.assertFalse(self.linked.info(self.model_id)['optional'])
+        finally:
+            del LINKED_FILES['test_optional_file']
+
+
+class TestLinkedFilesApi(unittest.TestCase):
+    """The textures of TNFS PSX props (`Z<track>_PSH.FAM` next to `Z<track>_POR.FAM`) through the GUI's endpoints: the
+    export reads the file picked in the GUI"""
+
+    def setUp(self):
+        self.tmp_dir = tempfile.mkdtemp()
+        self.resource_api = ResourceAPI(api=None)
+        self.prop_id = join_id(path_to_name('test/samples/ZAL1_POR.FAM'), 'children', '0', 'item', 'data')
+        # an export sets the settings the serializers share to the converter's selected preset: the next tests get
+        # them back
+        self.settings = dict(ResourceSerializer.settings)
+
+    def tearDown(self):
+        ResourceSerializer.settings.clear()
+        ResourceSerializer.settings.update(self.settings)
+        forget_picked_files()
+        shutil.rmtree(self.tmp_dir)
+
+    def test_linked_files(self):
+        [textures] = self.resource_api.linked_files(self.prop_id)
+        self.assertEqual(textures['key'], 'tnfs_psx_prop_textures')
+        self.assertEqual(textures['found'], 'test/samples/ZAL1_PSH.FAM')
+        self.assertEqual(textures['path'], 'test/samples/ZAL1_PSH.FAM')
+        self.assertIsNone(textures['picked'])
+        # the PSH of a car model is in the model's own archive: no linked file
+        car_model_id = join_id(path_to_name('test/samples/ZKHGC.VSM'), 'children', '3', 'item', 'data')
+        self.assertEqual(self.resource_api.linked_files(car_model_id), [])
+
+    def test_export_reads_the_picked_file(self):
+        copy = os.path.join(self.tmp_dir, 'COPY_PSH.FAM').replace('\\', '/')
+        shutil.copy('test/samples/ZAL1_PSH.FAM', copy)
+        self.resource_api.api = type('Api', (), {'static_path': self.tmp_dir})()
+        [textures] = self.resource_api.pick_linked_file(self.prop_id, 'tnfs_psx_prop_textures', copy)
+        self.assertEqual(textures['picked'], copy)
+        self.assertEqual(textures['path'], copy)
+        psh_id, _, _ = OrixGeometrySerializer().require_shpi(self.prop_id)
+        self.assertTrue(psh_id.startswith(path_to_name(copy)))
+        # as the GUI exports it: with the settings patch of the serializer's GUI entry
+        settings = OrixGeometrySerializer.ui.settings_patch
+        exported = SerializationAPI(api=None).serialize_resource(
+            self.prop_id, os.path.join(self.tmp_dir, 'out'), settings
+        )
+        self.assertTrue(any(x.endswith('.obj') for x in exported))
+
+        self.resource_api.pick_linked_file(self.prop_id, 'tnfs_psx_prop_textures', '')
+        with self.assertRaises(DataIntegrityException):
+            SerializationAPI(api=None).serialize_resource(self.prop_id, os.path.join(self.tmp_dir, 'none'), settings)
+
+        [textures] = self.resource_api.pick_linked_file(self.prop_id, 'tnfs_psx_prop_textures', None)
+        self.assertEqual(textures['path'], 'test/samples/ZAL1_PSH.FAM')
+
+    def test_export_takes_the_conversion_settings_not_the_last_preview(self):
+        from config import conversion_config, get_selected_conversion_preset
+
+        api = SerializationAPI(api=type('Api', (), {'static_path': self.tmp_dir})())
+        # the serializers share their settings: a preview patches them
+        api.serialize_resource(self.prop_id, None, {'geometry__save_obj': True, 'maps__tnfs_chunks_per_file': 7})
+        self.assertEqual(ResourceSerializer.settings['maps__tnfs_chunks_per_file'], 7)
+        exported = api.serialize_resource(self.prop_id, os.path.join(self.tmp_dir, 'out'), OBJ_EXPORT_SETTINGS)
+        self.assertTrue(any(x.endswith('.obj') for x in exported))
+        expected = conversion_config(preset=get_selected_conversion_preset())
+        self.assertEqual(
+            ResourceSerializer.settings['maps__tnfs_chunks_per_file'], expected['maps__tnfs_chunks_per_file']
+        )
+        self.assertFalse(ResourceSerializer.settings['geometry__save_blend'])
+
+
+if __name__ == '__main__':
+    unittest.main()

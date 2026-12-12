@@ -1,49 +1,95 @@
 import unittest
 from unittest.mock import patch
 
-from serializers.maps import _require_nfs4_texture_archive
+from serializers.maps import NFS4_TRACK_TEXTURES, _require_nfs4_texture_archive
 
 
-class TestRequireNfs4TextureArchive(unittest.TestCase):
+class TestNfs4TrackTextures(unittest.TestCase):
+    """The texture archive of an NFS4 track file (`NFS4_TRACK_TEXTURES`): the one named as the track file, for a night
+    track without its own the day one; any letter case"""
+
     def setUp(self):
-        # No file lookup on disk: the gitignored games/nfs4 folder, where present, has these files in another case
-        patcher = patch('library.utils.file_utils.find_files_case_insensitive', return_value=[])
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        import tempfile
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _files(self, *names):
+        import os
+
+        for name in names:
+            open(os.path.join(self.tmp.name, name), 'wb').close()
+
+    def _found(self, track_file):
+        import os
+
+        from library.utils.id import path_to_name
+
+        found = NFS4_TRACK_TEXTURES.candidates(path_to_name(os.path.join(self.tmp.name, track_file)))
+        return [os.path.basename(x) for x in found]
 
     def test_uses_own_archive_when_present(self):
-        with patch('library.require_resource') as mock_require:
-            mock_require.return_value = 'result'
-            result = _require_nfs4_texture_archive('games/nfs4/Data/Tracks/Coastal/Trn.frd')
-            self.assertEqual(result, 'result')
-            mock_require.assert_called_once_with('games/nfs4/Data/Tracks/Coastal/Trn0.QFS__data')
+        self._files('Trn0.QFS', 'Tr0.QFS')
+        self.assertEqual(self._found('Trn.frd'), ['Trn0.QFS', 'Tr0.QFS'])
 
     def test_falls_back_to_forward_track_archive_when_own_is_missing(self):
         # GT1/GT2/Park's reverse tracks ("Trn.FRD") have no dedicated "Trn0.QFS" - they reuse the
         # forward track's "Tr0.QFS" instead.
-        def side_effect(id):
-            if id == 'games/nfs4/Data/Tracks/GT1/Trn0.QFS__data':
-                raise FileNotFoundError(2, 'No such file or directory')
-            return 'result'
-
-        with patch('library.require_resource', side_effect=side_effect) as mock_require:
-            result = _require_nfs4_texture_archive('games/nfs4/Data/Tracks/GT1/Trn.frd')
-            self.assertEqual(result, 'result')
-            mock_require.assert_any_call('games/nfs4/Data/Tracks/GT1/Trn0.QFS__data')
-            mock_require.assert_called_with('games/nfs4/Data/Tracks/GT1/Tr0.QFS__data')
+        self._files('tr0.qfs', 'sky.qfs')
+        self.assertEqual(self._found('Trn.frd'), ['tr0.qfs'])
 
     def test_forward_track_has_no_fallback(self):
-        with patch(
-            'library.require_resource', side_effect=FileNotFoundError(2, 'No such file or directory')
-        ) as mock_require:
-            with self.assertRaises(FileNotFoundError):
-                _require_nfs4_texture_archive('games/nfs4/Data/Tracks/GT1/Tr.frd')
-            mock_require.assert_called_once_with('games/nfs4/Data/Tracks/GT1/Tr0.QFS__data')
+        self._files('Trn0.QFS', 'sky.qfs')
+        self.assertEqual(self._found('Tr.frd'), [])
 
     def test_raises_when_no_candidate_exists(self):
-        with patch('library.require_resource', side_effect=FileNotFoundError(2, 'No such file or directory')):
-            with self.assertRaises(FileNotFoundError):
-                _require_nfs4_texture_archive('games/nfs4/Data/Tracks/GT1/Trn.frd')
+        import os
+
+        from library.utils.id import path_to_name
+
+        with self.assertRaises(FileNotFoundError):
+            _require_nfs4_texture_archive(path_to_name(os.path.join(self.tmp.name, 'Trn.frd')))
+
+
+class TestNfs2TrackTextures(unittest.TestCase):
+    """The texture archives offered for an NFS2 track (`NFS2_TRACK_TEXTURES`): the QFS files next to it; an NFS2 SE
+    track (`TRACKS/SE/`) also gets the software renderer's `TRACKS/PC/<track>*.QFS`"""
+
+    def setUp(self):
+        import tempfile
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _files(self, *names):
+        import os
+
+        for name in names:
+            path = os.path.join(self.tmp.name, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, 'wb').close()
+
+    def _info(self, track_file):
+        import os
+
+        from library.utils.id import path_to_name
+        from serializers.maps import NFS2_TRACK_TEXTURES
+
+        info = NFS2_TRACK_TEXTURES.info(path_to_name(os.path.join(self.tmp.name, track_file)))
+        relative = lambda x: os.path.relpath(x, self.tmp.name).replace(os.sep, '/')
+        return relative(info['path']), sorted(relative(x) for x in info['options'])
+
+    def test_se_track_offers_the_software_renderers_textures(self):
+        self._files('SE/TR08.TRK', 'SE/TR080.QFS', 'SE/TR080M.QFS', 'PC/tr080.qfs', 'PC/TR080M.QFS', 'PC/TR020.QFS')
+        path, options = self._info('SE/TR08.TRK')
+        self.assertEqual('SE/TR080.QFS', path)
+        self.assertEqual(['PC/TR080M.QFS', 'PC/tr080.qfs', 'SE/TR080.QFS', 'SE/TR080M.QFS'], options)
+
+    def test_nfs2_track_offers_the_files_next_to_it(self):
+        self._files('PC/TR08.TRK', 'PC/TR080.QFS', 'PC/TR020.QFS', 'SE/TR080.QFS')
+        path, options = self._info('PC/TR08.TRK')
+        self.assertEqual('PC/TR080.QFS', path)
+        self.assertEqual(['PC/TR020.QFS', 'PC/TR080.QFS'], options)
 
 
 class TestTrackPropRotation(unittest.TestCase):
@@ -64,6 +110,17 @@ class TestTrackPropRotation(unittest.TestCase):
             actual = _rotate_by_quaternion((x, y, z, w), _to_export_axes(v))
             for a, b in zip(expected, actual):
                 self.assertAlmostEqual(a, b)
+
+
+class TestAnimationFrameDuration(unittest.TestCase):
+    def test_ticks_per_keyframe_as_the_games_read_them(self):
+        from serializers.maps import animation_frame_duration
+
+        # nfs2sen.exe 0x42f700, nfs3.exe 0x40f4b0, nfs4.exe 0x41ec50: 6 sim ticks when 0 or above 400, 64 per second
+        self.assertEqual(6 / 64, animation_frame_duration(0))
+        self.assertEqual(6 / 64, animation_frame_duration(401))
+        self.assertEqual(1 / 64, animation_frame_duration(1))
+        self.assertEqual(400 / 64, animation_frame_duration(400))
 
 
 class TestEacTrackSerializers(unittest.TestCase):
@@ -110,16 +167,16 @@ class TestEacTrackSerializers(unittest.TestCase):
             self.assertEqual(animation['frame_duration'], 6 / 64)
             self.assertEqual(len(animation['frames']), 17)
             self.assertEqual(animation['frames'][0]['position'], windmill['position'])
-            # COL objects of NFS3 don't have known textures
-            col_dummies = []
+            # the COL props are copies of the global extra objects: not exported; the 22 light sources are dummies
+            dummies = []
             for name in os.listdir(out):
                 if name.endswith('_extra.json'):
                     with open(os.path.join(out, name)) as f:
-                        col_dummies += [
-                            d for d in json.load(f)['dummies'] if d['properties']['model_ref_id'].startswith('col_')
-                        ]
-            self.assertEqual(len(col_dummies), 2)
-            self.assertTrue(all(d['properties']['is_unknown'] for d in col_dummies))
+                        dummies += json.load(f)['dummies']
+            self.assertFalse([d for d in dummies if d['properties'].get('model_ref_id', '').startswith('col_')])
+            self.assertEqual(len([d for d in dummies if d['properties']['type'] == 'light']), 22)
+            with open(os.path.join(out, 'texture_animations.json')) as f:
+                self.assertEqual(list(json.load(f)), ['0168@4x3'])
 
     def test_frd_route_should_be_the_col_slices(self):
         import json
@@ -457,6 +514,10 @@ class TestEacTrackSerializers(unittest.TestCase):
                 if name.endswith('_extra.json'):
                     with open(os.path.join(out, name)) as f:
                         dummies += json.load(f)['dummies']
+            # the 242 light sources (`nfs4_light_dummy`), the props
+            lights = [d for d in dummies if d['properties']['type'] == 'light']
+            self.assertEqual(len(lights), 242)
+            dummies = [d for d in dummies if d['properties']['type'] == 'model']
             # 350 tree billboards of the blocks and 95 physics props of the global chunk
             self.assertEqual(len(dummies), 445)
             models = {d['properties']['model_ref_id'] for d in dummies}
@@ -652,13 +713,11 @@ class TestEacTrackSerializers(unittest.TestCase):
 
         _, _, col = require_file('test/golden_corpus/TR02.COL')
         numbers = sorted({r['texture_number'] for r in col['extrablocks'][0]['data_records']['data']})[:3]
-        require_sibling = maps._require_track_sibling
+        require_textures = maps._require_linked_textures
 
-        def sibling_with_repeated_names(id, *file_names, sub_id=''):
+        def textures_with_repeated_names(id, linked):
             # the track QFS with three images used by the track named alike, as in NFS2 SE TR060.QFS
-            (qfs_id, qfs_block, qfs_data), rest = require_sibling(id, *file_names, sub_id=sub_id)
-            if not file_names[0].upper().endswith('.QFS'):
-                return (qfs_id, qfs_block, qfs_data), rest
+            (qfs_id, qfs_block, qfs_data), rest = require_textures(id, linked)
             qfs_data = deepcopy(qfs_data)
             for i, number in enumerate(numbers):
                 qfs_data['children'][number]['alias'] = ['DUPE', 'DUPE', 'dupe'][i]
@@ -666,7 +725,7 @@ class TestEacTrackSerializers(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch.object(maps, '_require_track_sibling', sibling_with_repeated_names),
+            patch.object(maps, '_require_linked_textures', textures_with_repeated_names),
         ):
             out = os.path.join(tmp, 'tr02')
             self._serialize(
@@ -747,9 +806,6 @@ class TestEacTrackSerializers(unittest.TestCase):
             }
             expected = {tuple(round((s >> k & 0xFF) / 255, 4) for k in (16, 8, 0)) for s in xobj['vertex_shading']}
             self.assertTrue(prop_colors and prop_colors <= expected)
-            # COL props have no shading
-            for v in self._obj_colored_vertices(os.path.join(out, 'props', 'col_0', 'geometry.obj')):
-                self.assertEqual(len(v), 3)
 
     def _obj_face_corners(self, path):
         """Faces of an OBJ as lists of ((x, y, z), (u, v)) corners"""
@@ -1009,6 +1065,35 @@ class TestEacTrackSerializers(unittest.TestCase):
             self.assertEqual(nfs4_ambient_percent(path_to_name(f'{tmp}/Tr.frd')), (110, 120, 130))
             self.assertEqual(nfs4_ambient_percent(path_to_name(f'{tmp}/Trn.frd')), (80, 100, 100))
 
+    def test_ambient_light_should_be_read_as_the_settings_tab_has_it(self):
+        import os
+        import shutil
+        import tempfile
+
+        from library import require_file
+        from library.loader import clear_file_cache, path_to_name
+        from serializers.maps import nfs3_ambient_percent, nfs4_ambient_percent
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = tmp.replace('\\', '/')
+            track = f'{tmp}/Data/Tracks/Redrock'
+            os.makedirs(track)
+            hrz, ini = os.path.join(tmp, '3TR00.HRZ'), os.path.join(track, 'Tr.ini')
+            shutil.copy('test/samples/NFS3_3TR00.HRZ', hrz)
+            with open(ini, 'w') as f:
+                f.write('[light]\r\nAmbientRed=100\r\nAmbientGreen=100\r\nAmbientBlue=100\r\n')
+            try:
+                # edited in their tabs, not saved
+                _, _, data = require_file(hrz)
+                data['text'] = data['text'].rstrip().rstrip('0123456789,') + '50,60,70\r\n'
+                _, _, data = require_file(ini)
+                data['text'] = '[light]\r\nAmbientRed=10\r\nAmbientGreen=10\r\nAmbientBlue=10\r\n'
+                self.assertEqual(nfs3_ambient_percent(path_to_name(f'{tmp}/TR00.FRD')), (50, 60, 70))
+                self.assertEqual(nfs4_ambient_percent(path_to_name(f'{track}/Tr.frd')), (10, 10, 10))
+            finally:
+                clear_file_cache(hrz)
+                clear_file_cache(ini)
+
     def test_prop_models_with_other_colors_should_stay_apart(self):
         from serializers.common.three_d import Mesh
         from serializers.maps import _deduplicate_models
@@ -1147,3 +1232,105 @@ class TestTriMapSerializer(unittest.TestCase):
             self.assertFalse(os.path.exists(f'{path}/terrain_chunk_11.obj'))
             self.assertTrue(os.path.exists(f'{path}/terrain_chunk_13.obj'))
             self.assertEqual(os.path.getmtime(f'{path}/terrain_chunk_12.obj'), mtime)
+
+
+class TestNfs2TrackPropModels(unittest.TestCase):
+    """The NFS2 track viewer's prop models: a changed prop description, the COL's or a block's, changes the chunks
+    drawing it and gets a model folder of its own (the viewer keeps the models it loaded by folder)"""
+
+    def test_changed_prop_descriptions_should_change_their_chunks_and_model_folders(self):
+        import json
+        import os
+        import tempfile
+
+        from library import require_file, require_resource
+        from library.loader import clear_file_cache
+        from resources.eac.maps.nfs2_spatial import trk_blocks
+        from serializers import get_serializer
+
+        trk, col = 'test/samples/NFS2_TR02_CUT.TRK', 'test/samples/NFS2_TR02_CUT.COL'
+        for x in (trk, col):
+            clear_file_cache(x)
+
+        def model_ids(result, chunk):
+            extra = next(f for f in result['chunks'][chunk]['files'] if f.endswith('_extra.json'))
+            with open(extra) as f:
+                return {
+                    d['properties']['prop_id' if 'prop_id' in d['properties'] else 'col_prop_id']: d['properties'][
+                        'model_ref_id'
+                    ]
+                    for d in json.load(f)['dummies']
+                }
+
+        try:
+            name, block, data = require_file(trk, lazy=False)
+            serializer = get_serializer(block, data)
+            with tempfile.TemporaryDirectory() as path:
+                first = serializer.serialize_chunks(data, path, name, block, [0, 1, 2])
+                before = {i: model_ids(first, i) for i in (1, 2)}
+                # the COL's description 0 (its prop 2/0 drawn in block 2), block 1's description 7 (its props_7 record 0)
+                (_, _, col_data), _ = require_resource(block.spatial_edit_resource(name, 'road_point'))
+                for descriptions, k in (
+                    (col_data, 0),
+                    (trk_blocks(data)[1][2], 7),
+                ):
+                    record = next(x for x in descriptions['extrablocks'] if x['type'] == 'prop_descriptions')
+                    record['data_records']['data'][k]['vertices'][0]['x'] += 1
+                second = serializer.serialize_chunks(data, path, name, block, [0, 1, 2])
+                changed = [
+                    i for i in range(3) if first['chunks'][i]['fingerprint'] != second['chunks'][i]['fingerprint']
+                ]
+                self.assertEqual(changed, [1, 2])
+                after = {i: model_ids(second, i) for i in (1, 2)}
+                self.assertNotEqual(before[2]['2/0'], after[2]['2/0'])
+                self.assertEqual(before[2]['2/3/1'], after[2]['2/3/1'])
+                self.assertNotEqual(before[1]['1/3/0'], after[1]['1/3/0'])
+                self.assertEqual(before[1]['1/3/1'], after[1]['1/3/1'])
+                self.assertTrue(os.path.isdir(os.path.join(path, 'props', after[1]['1/3/0'])))
+        finally:
+            for x in (trk, col):
+                clear_file_cache(x)
+
+
+class TestTrackGlowTextures(unittest.TestCase):
+    """`write_track_glow_textures`: the two images of SFX.FSH the NFS3 / NFS4 track lights are drawn with"""
+
+    def test_writes_glw0_and_glw3(self):
+        import os
+        import shutil
+        import tempfile
+
+        from library import require_file
+        from serializers.maps import write_track_glow_textures
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sfx = os.path.join(tmp, 'SFX.FSH')
+            shutil.copy(os.path.join(os.path.dirname(__file__), '..', 'samples', 'GVERTBST.FSH'), sfx)
+            # SFX.FSH's images by their names: two of the sample's renamed in memory
+            _, _, data = require_file(sfx)
+            data['children'][0]['alias'] = 'glw0'
+            data['children'][2]['alias'] = 'glw3'
+            out = os.path.join(tmp, 'out')
+            written = write_track_glow_textures(out, sfx)
+            self.assertEqual(sorted(os.path.basename(x) for x in written), ['glw0.png', 'glw3.png'])
+            self.assertTrue(all(os.path.getsize(x) > 0 for x in written))
+        self.assertEqual(write_track_glow_textures(tmp, None), [])
+
+    def test_unreadable_sfx_should_write_nothing(self):
+        import os
+        import tempfile
+        from unittest import mock
+
+        from library.loader import clear_file_cache
+        from serializers.maps import write_track_glow_textures
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # an SFX.FSH no reader takes (a file picked in the linked files panel)
+            sfx = os.path.join(tmp, 'SFX.FSH')
+            with open(sfx, 'wb') as f:
+                f.write(b'\xff' * 7)
+            try:
+                with mock.patch('traceback.print_exc'):
+                    self.assertEqual(write_track_glow_textures(os.path.join(tmp, 'out'), sfx), [])
+            finally:
+                clear_file_cache(sfx)
