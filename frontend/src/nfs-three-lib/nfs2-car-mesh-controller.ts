@@ -653,7 +653,7 @@ interface AnimatedMaterial {
 }
 
 /** The GEO part of a mesh: TailsLab's extras, else its name (part_hp_<i>, part_mp_<i>, part_lp_<i>, part_res_<i>) */
-function partOf(mesh: Mesh): number | null {
+export function geoMeshPart(mesh: Object3D): number | null {
   const part = mesh.userData?.['geo_part'];
   if (typeof part === 'number') {
     return part;
@@ -790,7 +790,7 @@ export class Nfs2CarMeshController implements CarMeshController {
     const meshes: { mesh: Mesh; part: number }[] = [];
     mesh.traverse(o => {
       if (o instanceof Mesh) {
-        const part = partOf(o);
+        const part = geoMeshPart(o);
         if (part !== null && part < 26) {
           meshes.push({ mesh: o, part });
         }

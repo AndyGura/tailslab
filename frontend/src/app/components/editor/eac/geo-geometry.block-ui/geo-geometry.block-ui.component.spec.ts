@@ -4,6 +4,7 @@ import { Nfs2CarMeshController } from '../../../../../nfs-three-lib/nfs2-car-mes
 import { modelComponentFixture } from '../../common/model-editor/model-editor.component.spec';
 import { EditorControl } from '../../common/model-editor/model-editor.types';
 import { carMesh } from './nfs2-car-mesh-controller.spec';
+import { Mesh } from 'three';
 
 describe('GeoGeometryBlockUiComponent', () => {
   let fixture: ComponentFixture<GeoGeometryBlockUiComponent>;
@@ -47,5 +48,14 @@ describe('GeoGeometryBlockUiComponent', () => {
     expect(drawn).not.toHaveBeenCalled();
     expect(painted).not.toHaveBeenCalled();
     fixture.destroy();
+  });
+
+  it("should tell the part of an exported mesh as the handles' parts name it: its index in the parts", () => {
+    const named = (name: string) => Object.assign(new Mesh(), { name });
+    expect(
+      ['part_hp_3_b000', 'part_mp_1_b000', 'part_lp_0_b000', 'part_res_2_b000', 'glass'].map(name =>
+        component.meshPartFunc(named(name)),
+      ),
+    ).toEqual(['3', '21', '23', '28', null]);
   });
 });

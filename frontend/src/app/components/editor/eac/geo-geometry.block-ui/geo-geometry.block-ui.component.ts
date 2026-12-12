@@ -15,7 +15,7 @@ import {
 } from '../../common/model-editor/model-editor.component';
 import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import { Object3D } from 'three';
-import { Nfs2CarMeshController } from '../../../../../nfs-three-lib/nfs2-car-mesh-controller';
+import { geoMeshPart, Nfs2CarMeshController } from '../../../../../nfs-three-lib/nfs2-car-mesh-controller';
 import { AsyncPipe } from '@angular/common';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
@@ -100,6 +100,13 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements OnChang
     const parts: any[] = this.resourceData?.parts ?? [];
     return parts.some((part, i) => (i < 20 || i > 22) && part.polygons?.length);
   }
+
+  // the part of an exported mesh as the vertex and polygon handles name it (`GeoGeometry.mesh_vertex_part`): its index
+  // in `parts`. A position shared by two parts' vertices is a handle of each, moving that part's mesh only
+  readonly meshPartFunc = (object: Object3D): string | null => {
+    const part = geoMeshPart(object);
+    return part === null ? null : `${part}`;
+  };
 
   previewObjectGroupFunc(object: Object3D): string {
     try {
