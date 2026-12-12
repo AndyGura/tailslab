@@ -8,6 +8,7 @@ from typing import List, Tuple
 import numpy as np
 
 from library import require_file
+from library.loader import clear_file_cache
 from resources.blackbox.maps.nfsu import NfsuChunkBundle
 from resources.blackbox.nfsu_cars import NFSU_CAR_PART_SLOTS
 from serializers.geometries import bin_hash
@@ -606,6 +607,31 @@ class TestNfsmwCarData(unittest.TestCase):
         self.assertEqual(
             part['light_materials']['LICENSEPLATE'], json.loads(json.dumps(nfsmw_light_material_params(material)))
         )
+
+    def test_shared_part_file_should_be_found_in_any_letter_case(self):
+        # a case-sensitive file system with the game's folders in lower case: CARS/PLATES/GEOMETRY.BIN is
+        # cars/plates/geometry.bin there
+        from unittest.mock import patch
+
+        from serializers.misc.nfsu_car import nfsu_file_mesh_names
+
+        isfile = os.path.isfile
+
+        def case_sensitive_isfile(path):
+            directory, name = os.path.split(path)
+            return isfile(path) and name in os.listdir(directory or '.')
+
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, 'cars', 'plates'))
+            with (
+                open('test/samples/NFSMW_PLATES_GEOMETRY.BIN', 'rb') as f,
+                open(os.path.join(folder, 'cars', 'plates', 'geometry.bin'), 'wb') as out,
+            ):
+                out.write(f.read())
+            with patch('os.path.isfile', case_sensitive_isfile):
+                names = nfsu_file_mesh_names(os.path.join(folder, 'cars', 'PLATES', 'GEOMETRY.BIN'))
+            clear_file_cache(os.path.join(folder, 'cars', 'plates', 'geometry.bin'))
+        self.assertIn('LICENSE_PLATE_STYLE01_A', names.values())
 
     def test_window_slots_should_keep_their_names_to_crack_by_their_zones(self):
         # speed.exe draws every window slot WINDOW_<side> with WINDOW_FRONT: the exported objects keep the slot's name

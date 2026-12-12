@@ -139,8 +139,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   hood off: PARTS_ANIMATIONS.BIN, EAGL animations, is not read), TOP's FULLROOF with a roof scoop on 240SX, CIVIC, RSX,
   G35 (`full_roof`), the decals never (no decal chosen), the rear brakes / wheels by the front parts.
 - Shared parts: meshes in `CARS/<group>/GEOMETRY.BIN` (SPOILER, SPOILER_HATCH / _SUV, ROOF, MIRRORS_*, EXHAUST, BRAKES,
-  PLATES), rims in `CARS/WHEELS/GEOMETRY_<brand>.BIN` (`nfsu2_part_file`; textures of `CARS/WHEELS/TEXTURES.BIN`, the
-  other folders' TEXTURES.BIN are empty). Placed: spoiler, roof scoop, aftermarket mirrors at the BASE mesh's markers
+  PLATES), rims in `CARS/WHEELS/GEOMETRY_<brand>.BIN` (`nfsu2_part_file`, found in any letter case; textures of
+  `CARS/WHEELS/TEXTURES.BIN`, the car's linked file `NFSU2_RIM_TEXTURES`, the other folders' TEXTURES.BIN are empty). Placed: spoiler, roof scoop, aftermarket mirrors at the BASE mesh's markers
   SPOILER, ROOF_SCOOP, MIRROR_BODY_LEFT / _RIGHT (the right one's matrix [5] negated), exhausts and the license plate at
   the exhaust / rear plate markers (RotY(90) x marker); wheels (`nfsu2WheelMatrix`): the mesh's y = 0 face on the
   signed outer edge (the wide body one with a wide body kit), an aftermarket rim scaled across by the car type's width

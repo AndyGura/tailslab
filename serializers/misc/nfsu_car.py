@@ -608,12 +608,14 @@ _SHARED_MESH_NAMES: Dict[str, Tuple[tuple, Dict[int, str]]] = {}
 
 
 def nfsu_file_mesh_names(path: str) -> Dict[int, str]:
-    """The full mesh names of a car geometry file (`nfsu_car_mesh_names`) by mesh id, cached until the file changes;
-    empty for none"""
+    """The full mesh names of a car geometry file (`nfsu_car_mesh_names`; its folders and name in any letter case) by
+    mesh id, cached until the file changes; empty for none"""
     from library import require_file
+    from library.utils.file_utils import find_file_case_insensitive
     from resources.blackbox.geometries.nfsu import nfsu_car_mesh_names
 
-    if not path or not os.path.isfile(path):
+    path = find_file_case_insensitive(path) if path else None
+    if not path:
         return {}
     stat = os.stat(path)
     key = (stat.st_mtime_ns, stat.st_size)
@@ -1993,23 +1995,23 @@ def nfsu2_shared_part_export(
     paths: Dict[str, Optional[str]],
 ) -> List[str]:
     """The export of the meshes `meshes_wanted` (full names) of a shared NFSU2 part file `file` (relative to the CARS
-    folder `cars_folder`, `nfsu2_part_file`) to `path`, the car's files `paths`: geometry.obj as the car's (`NfsuCarRendering`, textures
-    also of the TEXTURES.BIN next to the file: the rims') and part.json (`objects` and `light_materials` as car.json's,
-    `markers`: those of the meshes, as car.json's)"""
+    folder `cars_folder`, `nfsu2_part_file`; its folders and name in any letter case) to `path`, the car's files
+    `paths`: geometry.obj as the car's (`NfsuCarRendering`, textures also of `rim_textures`, `NFSU2_RIM_TEXTURES`) and
+    part.json (`objects` and `light_materials` as car.json's, `markers`: those of the meshes, as car.json's)"""
     import json
 
     from library import require_file
     from library.utils import path_join
-    from library.utils.file_utils import find_files_case_insensitive
+    from library.utils.file_utils import find_file_case_insensitive
     from resources.blackbox.geometries.nfsu import nfsu_car_markers, nfsu_car_mesh_names
     from serializers.geometries import find_nfsu_car_textures, nfsu_car_marker_name, nfsu_geometry_meshes
 
     if not _NFSU2_SHARED_PART_FILE.fullmatch(file):
         raise ValueError(f'No shared part file {file}')
-    found = find_files_case_insensitive([path_join(cars_folder, *file.split('/'))])
+    found = find_file_case_insensitive(path_join(cars_folder, *file.split('/')))
     if not found:
         return []
-    (_, _, data) = require_file(found[0])
+    (_, _, data) = require_file(found)
     names = nfsu_car_mesh_names(data)
     wanted = set(meshes_wanted)
     meshes = []
@@ -2017,9 +2019,7 @@ def nfsu2_shared_part_export(
         mesh.name = names.get(mesh.mesh_id, mesh.name)
         if mesh.name in wanted:
             meshes.append(mesh)
-    # most shared folders have an empty TEXTURES.BIN (their textures are in CARS/TEXTURES.BIN), WHEELS the rims'
-    folder_textures = find_files_case_insensitive([path_join(os.path.dirname(found[0]), 'TEXTURES.BIN')])
-    texture_paths = [paths.get('car_textures'), paths.get('shared_textures'), *folder_textures, paths.get('global')]
+    texture_paths = [paths.get(x) for x in ('car_textures', 'shared_textures', 'rim_textures', 'global')]
     textures = find_nfsu_car_textures('', texture_paths)
     rendering = NfsuCarRendering(car, [x.name for x in meshes], paths, textures)
     meshes = nfsu_split_by_light_material(meshes, rendering.light_materials)

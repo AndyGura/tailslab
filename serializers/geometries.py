@@ -2983,6 +2983,16 @@ NFSU_CAR_TEXTURE_FILES = [
         applies=_is_nfsu_car_geometry,
     ),
 ]
+NFSU2_RIM_TEXTURES = LinkedFile(
+    'nfsu2_rim_textures',
+    'Rim textures',
+    '"CARS/WHEELS/TEXTURES.BIN" of NFSU2 / NFSMW: the textures of the shared rims (the other shared part folders\' '
+    'TEXTURES.BIN are empty)',
+    lambda id: find_file_case_insensitive(
+        path_join(os.path.dirname(os.path.dirname(id_to_path(id))), 'WHEELS', 'TEXTURES.BIN')
+    ),
+    applies=lambda id: _is_nfsu_car_geometry(id) and _nfsu_car_game(id) in ('nfsu2', 'nfsmw'),
+)
 NFSMW_CAR_ATTRIBUTES = LinkedFile(
     'nfsmw_car_attributes',
     'Car attributes',
@@ -3242,7 +3252,12 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
 
     ui = MODEL_UI
 
-    linked_files = NFSU_CAR_TEXTURE_FILES + [NFSU_CAR_VINYLS, NFSMW_CAR_ATTRIBUTES, NFSU_CAR_EFFECT_TEXTURES]
+    linked_files = NFSU_CAR_TEXTURE_FILES + [
+        NFSU2_RIM_TEXTURES,
+        NFSU_CAR_VINYLS,
+        NFSMW_CAR_ATTRIBUTES,
+        NFSU_CAR_EFFECT_TEXTURES,
+    ]
 
     def __init__(self):
         super().__init__(is_dir=True)
@@ -3252,6 +3267,7 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
         keys = ('car_textures', 'shared_textures', 'global')
         return {
             **{k: x.path(id) for k, x in zip(keys, NFSU_CAR_TEXTURE_FILES)},
+            'rim_textures': NFSU2_RIM_TEXTURES.path(id),
             'vinyls': NFSU_CAR_VINYLS.path(id),
             'attributes': NFSMW_CAR_ATTRIBUTES.path(id),
             'effects': NFSU_CAR_EFFECT_TEXTURES.path(id),
