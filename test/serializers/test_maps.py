@@ -1205,6 +1205,64 @@ class TestTriMapSerializer(unittest.TestCase):
             self.assertEqual(os.path.getmtime(f'{path}/terrain_chunk_12.obj'), mtime)
 
 
+class TestNfs2TrackPropModels(unittest.TestCase):
+    """The NFS2 track viewer's prop models: a changed prop description, the COL's or a block's, changes the chunks
+    drawing it and gets a model folder of its own (the viewer keeps the models it loaded by folder)"""
+
+    def test_changed_prop_descriptions_should_change_their_chunks_and_model_folders(self):
+        import json
+        import os
+        import tempfile
+
+        from library import require_file, require_resource
+        from library.loader import clear_file_cache
+        from resources.eac.maps.nfs2_spatial import trk_blocks
+        from serializers import get_serializer
+
+        trk, col = 'test/samples/NFS2_TR02_CUT.TRK', 'test/samples/NFS2_TR02_CUT.COL'
+        for x in (trk, col):
+            clear_file_cache(x)
+
+        def model_ids(result, chunk):
+            extra = next(f for f in result['chunks'][chunk]['files'] if f.endswith('_extra.json'))
+            with open(extra) as f:
+                return {
+                    d['properties']['prop_id' if 'prop_id' in d['properties'] else 'col_prop_id']: d['properties'][
+                        'model_ref_id'
+                    ]
+                    for d in json.load(f)['dummies']
+                }
+
+        try:
+            name, block, data = require_file(trk, lazy=False)
+            serializer = get_serializer(block, data)
+            with tempfile.TemporaryDirectory() as path:
+                first = serializer.serialize_chunks(data, path, name, block, [0, 1, 2])
+                before = {i: model_ids(first, i) for i in (1, 2)}
+                # the COL's description 0 (its prop 2/0 drawn in block 2), block 1's description 7 (its props_7 record 0)
+                (_, _, col_data), _ = require_resource(block.spatial_edit_resource(name, 'road_point'))
+                for descriptions, k in (
+                    (col_data, 0),
+                    (trk_blocks(data)[1][2], 7),
+                ):
+                    record = next(x for x in descriptions['extrablocks'] if x['type'] == 'prop_descriptions')
+                    record['data_records']['data'][k]['vertices'][0]['x'] += 1
+                second = serializer.serialize_chunks(data, path, name, block, [0, 1, 2])
+                changed = [
+                    i for i in range(3) if first['chunks'][i]['fingerprint'] != second['chunks'][i]['fingerprint']
+                ]
+                self.assertEqual(changed, [1, 2])
+                after = {i: model_ids(second, i) for i in (1, 2)}
+                self.assertNotEqual(before[2]['2/0'], after[2]['2/0'])
+                self.assertEqual(before[2]['2/3/1'], after[2]['2/3/1'])
+                self.assertNotEqual(before[1]['1/3/0'], after[1]['1/3/0'])
+                self.assertEqual(before[1]['1/3/1'], after[1]['1/3/1'])
+                self.assertTrue(os.path.isdir(os.path.join(path, 'props', after[1]['1/3/0'])))
+        finally:
+            for x in (trk, col):
+                clear_file_cache(x)
+
+
 class TestTrackGlowTextures(unittest.TestCase):
     """`write_track_glow_textures`: the two images of SFX.FSH the NFS3 / NFS4 track lights are drawn with"""
 

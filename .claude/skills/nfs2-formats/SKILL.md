@@ -172,9 +172,11 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   (float32 noise). An edit of the COL opens it in a
   tab of its own, saved from there (saving the TRK writes the TRK only).
 - `TrkMapSerializer.serialize_chunks`: a chunk per block ("terrain_chunk_<i>", every level of detail and the road
-  lines; props as dummies with `prop_id` / `col_prop_id`, the handles' ids, their models in "props/<model>/"; the
-  `lin` textures in "textures/"), fingerprints of the block, its and the next block's positions, its slices, the COL
-  props drawn in it, the texture map and QFS names (`chunk_fingerprints`); `files`: "track_route.json"
+  lines; props as dummies with `prop_id` / `col_prop_id`, the handles' ids, their models in "props/<model>/", the
+  model `col_<description>_<digest>` / `block_<i>_<description>_<digest>`: a changed description gets a folder of its
+  own, the viewer keeping the models it loaded by folder; the `lin` textures in "textures/"), fingerprints of the
+  block, its and the next block's positions, its slices, the COL props drawn in it with their models' ids, the
+  texture map and QFS names (`chunk_fingerprints`); `files`: "track_route.json"
   (`nfs2_track_route`: block positions, the slices with their right vector, borders, lanes, block and `ai_lane`;
   `ai_lanes_file` the lanes file read).
   The full export (`serialize`) builds its blocks with the same helpers (`_track_inputs`, `_block_meshes`,

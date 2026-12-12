@@ -1800,9 +1800,13 @@ def _description_texture_names(descriptions: list, record: dict, get_texture) ->
 
 
 def _prop_records(
-    records: list, descriptions: list, model_prefix: str, get_texture, chunk_index
+    records: list, descriptions: list, model_prefix: str, get_texture, chunk_index, hashed: bool = False
 ) -> Tuple[List[TrackProp], Dict[str, Mesh]]:
-    """NFS2/NFS3 prop placements (props_7/props_18 extrablock records) and the models they use"""
+    """NFS2/NFS3 prop placements (props_7/props_18 extrablock records) and the models they use; `hashed`: model ids
+    ending with a digest of their description (the GUI's chunk export: a changed model gets a folder of its own, the
+    viewer keeps the models it loaded by folder)"""
+    from serializers.common.chunk_export import fingerprint
+
     props = []
     models = {}
     for record in records:
@@ -1810,6 +1814,8 @@ def _prop_records(
         if descr_idx >= len(descriptions):
             continue
         model_id = f'{model_prefix}{descr_idx}'
+        if hashed:
+            model_id = f'{model_id}_{fingerprint(descriptions[descr_idx])[:8]}'
         position = record['position']['data']
         # a record whose `type` was changed alone keeps the position of its old type's block: left out
         if (
@@ -2332,7 +2338,7 @@ class TrkMapSerializer(EacTrackSerializer):
     def _block_props(self, inputs, block_i: int, ids: bool = False) -> Tuple[List[TrackProp], Dict[str, Mesh]]:
         """The props of a block's props_7 / props_18 / props_19 with their models; `ids`: each with the property
         `prop_id`, "<block>/<extrablock>/<record>", the handle of the GUI's prop edits
-        (resources/eac/maps/nfs2_spatial.py)"""
+        (resources/eac/maps/nfs2_spatial.py), and model ids ending with a digest of their description (`_prop_records`)"""
         from resources.eac.maps.nfs2_spatial import PROP_LISTS as NFS2_PROP_LISTS
         from resources.eac.maps.nfs2_spatial import prop_records as nfs2_prop_records
 
@@ -2348,7 +2354,7 @@ class TrkMapSerializer(EacTrackSerializer):
         props, models = [], {}
         for e, r, record in nfs2_prop_records(block):
             record_props, record_models = _prop_records(
-                [record], descriptions, f'block_{block_i}_', inputs.get_texture, block_i
+                [record], descriptions, f'block_{block_i}_', inputs.get_texture, block_i, hashed=True
             )
             for prop in record_props:
                 prop.properties['prop_id'] = f'{block_i}/{e}/{r}'
@@ -2358,7 +2364,9 @@ class TrkMapSerializer(EacTrackSerializer):
 
     def _col_props_by_block(self, inputs) -> Dict[int, Tuple[List[TrackProp], Dict[str, Mesh]]]:
         """The track-wide props of the COL by the block of the slice nearest to them (where the GUI's track editor
-        draws and edits them), each with the property `col_prop_id`: "<extrablock>/<record>" of the COL"""
+        draws and edits them), each with the property `col_prop_id`: "<extrablock>/<record>" of the COL, model ids
+        ending with a digest of their description (`_prop_records`: the fingerprints of the blocks drawing them change
+        with them)"""
         from resources.eac.maps.nfs2_spatial import prop_position as nfs2_prop_position
         from resources.eac.maps.nfs2_spatial import prop_records as nfs2_prop_records
 
@@ -2377,7 +2385,9 @@ class TrkMapSerializer(EacTrackSerializer):
                 default=None,
             )
             block_i = nearest['block_idx'] if nearest else 0
-            record_props, record_models = _prop_records([record], descriptions, 'col_', inputs.get_texture, block_i)
+            record_props, record_models = _prop_records(
+                [record], descriptions, 'col_', inputs.get_texture, block_i, hashed=True
+            )
             for prop in record_props:
                 prop.properties['col_prop_id'] = f'{e}/{r}'
             props, models = result.setdefault(block_i, ([], {}))
@@ -2421,7 +2431,8 @@ class TrkMapSerializer(EacTrackSerializer):
     def chunk_fingerprints(self, data, id, inputs=None) -> List[str]:
         """Per block: hash of the data its chunk file is made of: the block (its vertices, polygons, extrablocks), its
         position and the next block's (its first `nv8` vertices are relative to it), its slices (the road lines lie
-        on their vectors), the COL props drawn in it, the COL texture map and the QFS image names"""
+        on their vectors), the COL props drawn in it and their models (their ids: digests of their descriptions), the COL
+        texture map and the QFS image names"""
         inputs = inputs or self._track_inputs(data, id)
         common = fingerprint(self.CHUNK_EXPORT_VERSION, inputs.texture_map, inputs.texture_names)
         col_props_by_block = self._col_props_by_block(inputs)
