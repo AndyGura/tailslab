@@ -962,8 +962,9 @@ class TnfsPsxTriMapSerializer(TriMapSerializer):
     after the rally one when picked) as "background/<PSH name>/<image>" (terrain, fences) and "foreground/<PSH
     name>/<image>" (prop bitmaps), the prop models (ORIX of `Z<track>_POR.FAM`, `OrixGeometrySerializer`) as
     "props/<model>/0/", and the horizon of the time of day as "spherical.png" (`ShppArchiveSerializer.serialize_sky`).
-    The GUI's chunked export writes them into its folder ("textures/", `_write_textures`), the whole export next to the
-    TRI's files"""
+    The GUI's chunked export writes them into its folder ("textures/", `_write_textures`), the whole export into
+    "textures/" next to the TRI's files (the models by its settings, the horizon with
+    `maps__save_spherical_skybox_texture`)"""
 
     PROP_MODELS_FILE = 'Z<track>_POR.FAM'
 
@@ -1117,10 +1118,13 @@ class TnfsPsxTriMapSerializer(TriMapSerializer):
                 paths.append(psh_fam)
         return [path_to_name(p) for p in dict.fromkeys(paths)]
 
-    def _write_textures(self, data: dict, path: str, id: str) -> List[str]:
+    def _write_textures(
+        self, data: dict, path: str, id: str, settings=_GUI_CHUNK_EXPORT_SETTINGS, sky: bool = True
+    ) -> List[str]:
         """Writes the images the game draws (terrain and fences into "background/<PSH name>/", prop bitmaps into
-        "foreground/<PSH name>/"), the models of the props placed ("props/<model>/0/") and the horizon ("spherical.png")
-        into the folder `path`; returns the files written"""
+        "foreground/<PSH name>/"), the models of the props placed ("props/<model>/0/", exported with `settings`: the
+        GUI's chunk export OBJ only) and with `sky` the horizon ("spherical.png") into the folder `path`; returns the
+        files written"""
         from serializers import ShppArchiveSerializer
         from serializers.bitmaps import PsxImageSerializer
 
@@ -1151,7 +1155,7 @@ class TnfsPsxTriMapSerializer(TriMapSerializer):
                 prop_id, prop_block, prop_data, serializer = self._prop_model(id, model_index)
             except Exception:
                 continue
-            serializer.settings = _GUI_CHUNK_EXPORT_SETTINGS
+            serializer.settings = settings
             try:
                 written += serializer.serialize(
                     prop_data, path_join(path, 'props', str(model_index), '0') + '/', id=prop_id, block=prop_block
@@ -1159,13 +1163,13 @@ class TnfsPsxTriMapSerializer(TriMapSerializer):
             except Exception:
                 traceback.print_exc()
         time_of_day = TNFS_PSX_TRACK_TEXTURES.path(id)
-        sky = next((psh for p, psh in files if p == time_of_day), None)
-        if sky is not None:
+        horizon = next((psh for p, psh in files if p == time_of_day), None) if sky else None
+        if horizon is not None:
             from library import require_file
 
             psh_block = require_file(time_of_day)[1]
             written += ShppArchiveSerializer().serialize_sky(
-                ShppArchiveSerializer.items(sky, psh_block), path, path_to_name(time_of_day)
+                ShppArchiveSerializer.items(horizon, psh_block), path, path_to_name(time_of_day)
             )
         return written
 
@@ -1219,13 +1223,17 @@ class TnfsPsxTriMapSerializer(TriMapSerializer):
         return sky
 
     def _mtl_texture_path_func(self, data: dict, path: str, id: str):
-        # the textures written next to the TRI's files
-        self._write_textures(data, path_join(path, 'textures'), id)
+        # the textures written next to the TRI's files (`serialize`)
         return lambda x: f'textures/{x}.png'
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        """The PC TRI's export with the textures and prop models into "textures/" (`_write_textures`, the models by the
+        export's settings, the horizon with `maps__save_spherical_skybox_texture`)"""
         self._textures(id)
-        return super().serialize(data, path, id, block, **kwargs)
+        files = super().serialize(data, path, id, block, **kwargs)
+        return files + self._write_textures(
+            data, path_join(path, 'textures'), id, self.settings, self.settings.maps__save_spherical_skybox_texture
+        )
 
 
 def _merge_meshes_by_texture(meshes: List[SubMesh], name_prefix: str) -> List[SubMesh]:

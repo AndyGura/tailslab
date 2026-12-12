@@ -98,8 +98,9 @@ Related skills: `tnfs-pc-formats` (the PC files these ports derive from: ORIP, P
   `foreground/<PSH name>/<image>` (bitmap props' `texture`), `background/missing/<id>` without an image (the viewer's
   placeholder), models `props/<model>/0/` (the ORIX export) as a PC FAM's export lays them out; `_write_textures`
   writes them (the chunked GUI export into its `textures/` folder once per state of the files read,
-  `textures_state.json`, the sky into `sky/<PSH name>/spherical.png`; the whole export into `textures/` next to the
-  TRI's files, the MTL pointing there). "Edit texture": `texture_refs` (the image of the PSH it came from, a model's
+  `textures_state.json`, the models OBJ only, the sky into `sky/<PSH name>/spherical.png`; the whole export into
+  `textures/` next to the TRI's files, the MTL pointing there, the models by its settings, the sky with
+  `maps__save_spherical_skybox_texture`, the files in its list). "Edit texture": `texture_refs` (the image of the PSH it came from, a model's
   in its `_PSH.FAM` item); "Edit model": the ORIX of `Z<track>_POR.FAM` (`_prop_model`, `PROP_MODELS_FILE`);
   `asset_sources` (the PSH files, the POR and PSH FAM files) make the viewer draw the textures and prop models again
   when one changes in its tab.

@@ -120,6 +120,47 @@ class TestTnfsPsxTrack(unittest.TestCase):
         finally:
             shutil.rmtree(out, ignore_errors=True)
 
+    def test_whole_export_writes_the_textures_by_its_settings_and_lists_them(self):
+        from unittest import mock
+
+        from serializers import ShppArchiveSerializer
+        from serializers.geometries import OrixGeometrySerializer
+
+        _, block, data = require_file(self.tri_path)
+        out = tempfile.mkdtemp()
+        serializer = get_serializer(block, data)
+        serializer.patch_settings(
+            {
+                'geometry__save_obj': True,
+                'geometry__save_blend': False,
+                'geometry__export_to_gg_web_engine': False,
+                'maps__save_as_chunked': False,
+                'maps__save_spherical_skybox_texture': False,
+                'maps__add_props_to_obj': False,
+            }
+        )
+        models_settings = []
+        serialize_model = OrixGeometrySerializer.serialize
+
+        def recorded(model_serializer, *args, **kwargs):
+            models_settings.append(model_serializer.settings)
+            return serialize_model(model_serializer, *args, **kwargs)
+
+        try:
+            with (
+                mock.patch.object(OrixGeometrySerializer, 'serialize', recorded),
+                mock.patch.object(ShppArchiveSerializer, 'serialize_sky', return_value=[]) as sky,
+            ):
+                files = [os.path.relpath(x, out) for x in serializer.serialize(data, out, id=self.id, block=block)]
+            self.assertIn(os.path.join('textures', 'background', 'ZAL1A', '06A0.png'), files)
+            self.assertIn(os.path.join('textures', 'props', '0', '0', 'geometry.obj'), files)
+            # the props' models by the export's settings, no sky without `maps__save_spherical_skybox_texture`
+            self.assertTrue(models_settings)
+            self.assertTrue(all(x is serializer.settings for x in models_settings))
+            sky.assert_not_called()
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
     def test_edit_texture_finds_the_images_in_their_files(self):
         _, block, data = require_file(self.tri_path)
         props = [k for k, p in enumerate(data['props']) if p['road_point_idx'] >= 0]
