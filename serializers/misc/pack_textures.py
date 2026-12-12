@@ -62,7 +62,8 @@ class PackTexture:
         self.record_path = record_path
         self.index = index
 
-    def png_levels(self) -> List[Image.Image]:
+    def png_levels(self, mipmaps: bool = True) -> List[Image.Image]:
+        """The full-size image and, with `mipmaps`, its mipmaps"""
         raise NotImplementedError
 
     def encoded(self, levels: List[Image.Image]) -> Tuple[dict, Dict[str, dict]]:
@@ -86,7 +87,7 @@ class PackTexture:
         image = image.convert('RGBA')
         if image.size != (self.width, self.height):
             raise ValueError(f'The texture is {self.width}x{self.height}: import an image of that size')
-        if image.tobytes() == self.png_levels()[0].convert('RGBA').tobytes():
+        if image.tobytes() == self.png_levels(mipmaps=False)[0].convert('RGBA').tobytes():
             return dict(self.record), {}
         return self.encoded(_mip_images(image, self.level_sizes))
 
@@ -167,7 +168,7 @@ class NfsuPackTexture(PackTexture):
                 offset += width * height * (1 if self.palettized else 4)
         return offsets
 
-    def png_levels(self) -> List[Image.Image]:
+    def png_levels(self, mipmaps: bool = True) -> List[Image.Image]:
         from serializers.bitmaps import nfsu_texture_to_image
 
         return [
@@ -177,7 +178,7 @@ class NfsuPackTexture(PackTexture):
                 self.buffer,
                 indexed=True,
             )
-            for (w, h), offset in zip(self.level_sizes, self._level_offsets())
+            for (w, h), offset in zip(self.level_sizes[: None if mipmaps else 1], self._level_offsets())
         ]
 
     def encoded(self, levels: List[Image.Image]) -> Tuple[dict, Dict[str, dict]]:
@@ -276,12 +277,22 @@ class Nfs6Ps2PackTexture(PackTexture):
             'levels': [self._level(n)],
         }
 
-    def png_levels(self) -> List[Image.Image]:
+    def _held_levels(self) -> int:
+        """The number of levels the data chunk holds: a last mipmap may lie past it (12 textures of the games' packs:
+        TEX41LOCATION.BIN's WOOD_SHNGLS1A)"""
+        length = len(self.data_chunk['data'])
+        for n, ((width, height), offset) in enumerate(zip(self.level_sizes, self._level_offsets())):
+            if offset + width * height * self.bits // 8 > length:
+                return max(1, n)
+        return len(self.level_sizes)
+
+    def png_levels(self, mipmaps: bool = True) -> List[Image.Image]:
+        """The full-size image and, with `mipmaps`, the mipmaps the data chunk holds"""
         from serializers.bitmaps import nfs6_ps2_texture_to_image
 
         return [
             nfs6_ps2_texture_to_image(self._level_info(n), self.data_chunk['data'], indexed=True)
-            for n in range(len(self.level_sizes))
+            for n in range(self._held_levels() if mipmaps else 1)
         ]
 
     def encoded(self, levels: List[Image.Image]) -> Tuple[dict, Dict[str, dict]]:
@@ -315,7 +326,7 @@ class Nfs6Ps2PackTexture(PackTexture):
                 else:
                     values = np.frombuffer(level, dtype=np.uint8).reshape(-1, 2)
                     pixels.append((values[:, 0] | (values[:, 1] << 4)).astype(np.uint8).tobytes())
-        for offset, level in zip(self._level_offsets(), pixels):
+        for offset, level in zip(self._level_offsets()[: self._held_levels()], pixels):
             data[offset : offset + len(level)] = level
         data_id = self.resource_id('sub_chunks', self.data_index, 'data')
         return dict(self.record), {data_id: {**self.data_chunk, 'data': bytes(data)}}

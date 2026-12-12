@@ -557,6 +557,31 @@ class TestPackTextures(unittest.TestCase):
                 sizes.append(image.size)
         self.assertEqual(sizes, [(128, 64), (64, 32), (32, 16), (16, 8)])
 
+    def test_mipmap_past_the_data_should_be_left_out(self):
+        from serializers.misc.pack_textures import pack_texture
+
+        # TEX41LOCATION.BIN's WOOD_SHNGLS1A: its last mipmap placed past the data chunk
+        _, _, _, pack_id = self.open_pack('NFS6PS2_TRACKB99.BUN', 0xB0300001)
+        id = next(x for x in self.texture_ids(pack_id) if pack_texture(x).name == 'ST_BACKLARGESIGN')
+        texture = pack_texture(id)
+        length = len(texture.data_chunk['data'])
+        texture.info['levels'][2]['next_level_offset'] = (length - texture.info['image_placement']) // 256 + 1
+        self.assertEqual(len(self.export(id)), 1)
+        files = self.export(id, mipmaps=True)
+        self.assertEqual(len(files), 3)
+        # imported back: nothing changed
+        self.api.deserialize_resource(id, [files[0]])
+        self.assertEqual(ChangesService.changes, [])
+        # another image: the levels the data holds written, its length kept
+        with Image.open(files[0]) as exported:
+            noise = Image.frombytes('RGBA', exported.size, os.urandom(exported.width * exported.height * 4))
+        noise.putalpha(255)
+        edited = os.path.join(self.temp_dir.name, 'edited.png')
+        noise.save(edited)
+        self.api.deserialize_resource(id, [edited])
+        self.assertEqual(len(pack_texture(id).data_chunk['data']), length)
+        ChangesService.clear()
+
     def test_reimported_exports_should_change_nothing(self):
         for sample, chunk_id in self.PACKS:
             with self.subTest(sample):

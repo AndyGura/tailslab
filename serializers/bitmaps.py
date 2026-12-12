@@ -667,7 +667,7 @@ class PackTextureSerializer(BaseFileSerializer):
         from serializers.misc.pack_textures import pack_texture
 
         super().serialize(data, path, id=id, block=block)
-        levels = pack_texture(id).png_levels()
+        levels = pack_texture(id).png_levels(self.settings.images__save_mipmaps)
         file_path = escaped_file_path(path, '.png')
         ImageSerializer.save_png(levels[0], file_path)
         files = [file_path]
