@@ -12,6 +12,7 @@ from library.read_blocks import (
     SubByteCompoundBlock,
     CountOf,
     OwnSize,
+    Padding,
 )
 from library.read_blocks.archives import pack_items_at_offsets, read_items_at_offsets
 from library.read_blocks.misc.value_validators import Eq
@@ -1072,7 +1073,7 @@ class Nfs3PropDescriptionExtraDataRecord(DeclarativeCompoundBlock):
         vertices = (ArrayBlock(child=Nfs3ColVertex(), length='num_vertices'), {'description': 'Vertices'})
         polygons = (ArrayBlock(child=Nfs3ColPolygon(), length='num_polygons'), {'description': 'Polygons'})
         padding = (
-            BytesBlock(length=lambda ctx: ctx.data('block_size') - ctx.local_buffer_pos),
+            Padding(to='block_size'),
             {'description': 'Unused space: 2 bytes after an odd number of polygons (a size of whole 4 bytes)'},
         )
 

@@ -1,7 +1,7 @@
 import os
 
 from library.linked_files import LinkedFile
-from library.utils.id import id_to_path, path_to_name
+from library.utils.id import id_to_path, parse_item_id, path_to_name
 from resources.eac.archives import ShpiBlock, WwwwBlock
 from resources.eac.bitmaps import EacPalette
 
@@ -40,16 +40,19 @@ def _get_palette_from_wwww(wwww_id, wwww_block: WwwwBlock, wwww_data, max_index=
             palette_block, palette_data = _get_palette_from_wwww(None, block, data, skip_parent_check=True)
             if palette_block:
                 break
-    if not palette_block and not skip_parent_check and 'children' in wwww_id:
+    item = None if skip_parent_check else parse_item_id(wwww_id)
+    if not palette_block and item:
         from library import require_resource
 
-        (parent_id, parent_block, parent_data), _ = require_resource(wwww_id[: wwww_id.rindex('children')])
-        return _get_palette_from_wwww(parent_id, parent_block, parent_data, max_index=int(wwww_id.split('/')[-3]))
+        # the items before it in the archive holding it
+        (parent_id, parent_block, parent_data), _ = require_resource(item[0])
+        return _get_palette_from_wwww(parent_id, parent_block, parent_data, max_index=item[1])
     return palette_block, palette_data
 
 
 def _shpi_id_of_image(id: str) -> str:
-    return id[: max(id.rfind('__children'), id.rfind('/children'))]
+    """The id of the SHPI holding the image `id` (an archive item's data)"""
+    return parse_item_id(id)[0]
 
 
 def _uses_tnfs_control_art_palette(id: str) -> bool:
@@ -85,8 +88,8 @@ TNFS_CONTROL_ART_PALETTE = LinkedFile(
 def determine_palette_for_8_bit_bitmap(block, data: dict, id: str):
     from library import require_resource
 
-    # if not is SHPI
-    if id.rfind('__children') == -1 and id.rfind('/children') == -1:
+    # not an archive item: not a SHPI's image
+    if parse_item_id(id) is None:
         if data.get('embedded_palette'):
             return EacPalette(), data['embedded_palette']
         return None, None

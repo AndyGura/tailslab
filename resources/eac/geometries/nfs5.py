@@ -1295,7 +1295,7 @@ class ArticlePart(DeclarativeCompoundBlock):
             },
         )
         num_parts = (
-            IntegerBlock(length=4),
+            IntegerBlock(length=4, programmatic_value=CountOf('parts')),
             {
                 'description': 'An amount of parts, linked to this article. Porsche.exe finds them by id: the `rt` '
                 'part 0 (TransformationPart) puts the article into the instance bundle, `tqnA` into the animated '
@@ -1921,18 +1921,12 @@ class CrpGeometry(Nfs5TrackSpatialEditable, CrpMeshSpatialEditable, DeclarativeC
     @staticmethod
     def with_article_parts(data) -> dict:
         """`data` with `parts` made of the parts of the articles, one article after another, and each article's
-        `num_parts` and `local_offset` counted from them: the articles' parts are what an edit changes (the GUI's
-        data has no `parts`), an article's parts may be added or removed"""
+        `local_offset` counted from them (its `num_parts` is the count of its `parts`): the articles' parts are what an
+        edit changes (the GUI's data has no `parts`), an article's parts may be added or removed"""
         num_articles, num_common = len(data['articles']), len(data['common_parts'])
         articles, parts = [], []
         for i, article in enumerate(data['articles']):
-            articles.append(
-                {
-                    **article,
-                    'num_parts': len(article['parts']),
-                    'local_offset': num_articles + num_common + len(parts) - i,
-                }
-            )
+            articles.append({**article, 'local_offset': num_articles + num_common + len(parts) - i})
             parts.extend(article['parts'])
         return {**data, 'articles': articles, 'parts': parts}
 
