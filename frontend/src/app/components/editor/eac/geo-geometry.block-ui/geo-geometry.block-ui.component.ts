@@ -1,13 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
-import { GuiComponent } from '../../gui.component';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import {
   EditorControlGroup,
   ViewFilterOpts,
@@ -18,9 +9,8 @@ import { Object3D } from 'three';
 import { geoMeshPart, Nfs2CarMeshController } from '../../../../../nfs-three-lib/nfs2-car-mesh-controller';
 import { AsyncPipe } from '@angular/common';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
-import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { GeoPolygonPropertiesComponent } from './geo-polygon-properties/geo-polygon-properties.component';
-import { ShownModelController } from '../../common/model-editor/shown-model-controller';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
 
 // NFS2 GEO models (cars, props) in the model editor: their vertices and polygons are edited there, the polygons'
 // properties in `GeoPolygonPropertiesComponent`
@@ -31,8 +21,7 @@ import { ShownModelController } from '../../common/model-editor/shown-model-cont
   imports: [ModelEditorComponent, GeoPolygonPropertiesComponent, AsyncPipe],
   host: { class: 'full-screen-editor' },
 })
-export class GeoGeometryBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
-  readonly cdr = inject(ChangeDetectorRef);
+export class GeoGeometryBlockUiComponent extends ModelBlockUiBase<Nfs2CarMeshController> {
   readonly preview = new ModelPreviewExport(
     this.mainService,
     this.changes,
@@ -40,19 +29,7 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements OnChang
     () => this.cdr.markForCheck(),
   );
 
-  private readonly shown = new ShownModelController<Nfs2CarMeshController>();
   customControls: EditorControlGroup[] = [];
-  // the polygons selected in the editor
-  selectedPolygons: SpatialHandle[] = [];
-
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId')) {
-      this.selectedPolygons = [];
-      this.preview.load(true).then();
-    } else if (changes.hasOwnProperty('resourceData')) {
-      this.preview.load(false).then();
-    }
-  }
 
   onObjectLoaded(obj: Object3D) {
     const load = this.shown.start();
@@ -135,9 +112,4 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements OnChang
       }
     },
   };
-
-  ngOnDestroy(): void {
-    this.shown.dispose();
-    this.preview.destroy();
-  }
 }

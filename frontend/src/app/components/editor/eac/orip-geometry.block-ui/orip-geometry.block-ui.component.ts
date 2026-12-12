@@ -1,13 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
-import { GuiComponent } from '../../gui.component';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { BufferAttribute, Mesh, MeshBasicMaterial, Object3D, Texture } from 'three';
 import {
   EditorControl,
@@ -26,10 +17,9 @@ import {
   PSX_GOURAUD_ATTRIBUTE,
 } from '../../../../../nfs-three-lib/tnfs-skyline-memorial-car-mesh-controller';
 import { AsyncPipe } from '@angular/common';
-import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { OripPolygonPropertiesComponent } from './orip-polygon-properties/orip-polygon-properties.component';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
-import { ShownModelController } from '../../common/model-editor/shown-model-controller';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
 
 // exported material names which are no FSH bitmap names (`orip_material_names` in serializers/geometries.py)
 const FLAT_MATERIAL_PREFIX = 'flat_';
@@ -89,8 +79,7 @@ export async function addPsxGouraudColors(obj: Object3D, extraPath: string): Pro
   imports: [ModelEditorComponent, OripPolygonPropertiesComponent, AsyncPipe],
   host: { class: 'full-screen-editor' },
 })
-export class OripGeometryBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
-  readonly cdr = inject(ChangeDetectorRef);
+export class OripGeometryBlockUiComponent extends ModelBlockUiBase<TnfsCarMeshController> {
   readonly preview = new ModelPreviewExport(
     this.mainService,
     this.changes,
@@ -103,15 +92,7 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
 
   customControls: EditorControlGroup[] = [];
   // the polygons selected in the editor, the FSH bitmap names of the export for their properties
-  selectedPolygons: SpatialHandle[] = [];
   textureNames: string[] = [];
-
-  private readonly shown = new ShownModelController<TnfsCarMeshController>();
-
-  // the controller of the model shown
-  private get meshController(): TnfsCarMeshController | null {
-    return this.shown.value;
-  }
 
   // the polygons of an ORIP and of a PSX ORIX have the properties panel
   // a PSX car model (ORIX of a VSM / WSM car archive): no palette, the game writes over CLUT entries
@@ -135,19 +116,8 @@ export class OripGeometryBlockUiComponent extends GuiComponent implements OnChan
     return !!mro && (mro.startsWith('OripGeometry') || mro.startsWith('OrixGeometry'));
   }
 
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId')) {
-      this.selectedPolygons = [];
-      this.textureNames = [];
-      this.preview.load(true).then();
-    } else if (changes.hasOwnProperty('resourceData')) {
-      this.preview.load(false).then();
-    }
-  }
-
-  ngOnDestroy(): void {
-    this.shown.dispose();
-    this.preview.destroy();
+  protected override resourceChanged() {
+    this.textureNames = [];
   }
 
   async onObjectLoaded(obj: Object3D) {

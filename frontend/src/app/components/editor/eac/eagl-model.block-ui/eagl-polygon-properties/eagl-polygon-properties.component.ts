@@ -1,13 +1,9 @@
-import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import {
-  PolygonPropertiesBase,
-  PolygonUv,
-  TextureImage,
-} from '../../../common/model-editor/polygon-properties/polygon-properties';
+  distinctValues,
+  VertexRecordPolygonProperties,
+} from '../../../common/model-editor/polygon-properties/vertex-record-polygon-properties';
 import { PolygonPropertiesPanelComponent } from '../../../common/model-editor/polygon-properties/polygon-properties-panel.component';
-
-// decimals of the texture coordinates in texels: EAGL holds 32-bit floats
-const UV_DECIMALS = 2;
 
 // A triangle's `properties` (`EaglMeshSpatialEditable.mesh_polygon_properties`): its mesh (render method), the mesh's
 // geometry name, shader, main texture and the name of the texture's exported PNG
@@ -20,55 +16,36 @@ type EaglTriangle = {
   texture_file: string | null;
 };
 
-// the different values of the selection, sorted
-const values = <T>(items: T[]): T[] => [...new Set(items)].sort();
-
 /**
  * Properties of the selected triangles of an NFS6 EAGL model, the model editor's selection panel: their meshes (a render
  * method: one shader and texture for all of its triangles), the texture coordinates of one triangle (of the main
- * texture's UV set in its corners' vertex records, which the triangles next to it in the strip use too; shares of the
- * texture size, V from the top; shown and edited in texels). The triangles have no data of their own: their handles
- * carry them (`properties`, `uvs`), a UV edit is a change of the model's bytes
+ * texture's UV set in its corners' vertex records, which the triangles next to it in the strip use too)
  */
 @Component({
   selector: 'app-eagl-polygon-properties',
-  templateUrl: './eagl-polygon-properties.component.html',
-  styleUrls: ['./eagl-polygon-properties.component.scss'],
+  templateUrl: '../../../common/model-editor/polygon-properties/vertex-record-polygon-properties.component.html',
+  styleUrls: ['../../../common/model-editor/polygon-properties/vertex-record-polygon-properties.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [PolygonPropertiesPanelComponent],
 })
-export class EaglPolygonPropertiesComponent extends PolygonPropertiesBase {
-  // the textures the export wrote (the MTL's material names): a triangle's texture is shown when it is one of them
-  @Input() exportedTextures: string[] = [];
+export class EaglPolygonPropertiesComponent extends VertexRecordPolygonProperties<EaglTriangle> {
+  readonly uvHint =
+    "EAGL vertex records hold the texture coordinates (the main texture's UV set) as shares of the texture size, V from the top; a record is a corner of the triangles next to it in the strip too";
 
-  readonly uvDecimals = UV_DECIMALS;
-
-  texture: TextureImage | null = null;
-  info: string[] = [];
-  uvs: PolygonUv[] = [];
-
-  // corner `corner` of the one selected triangle at texel (u, v): its vertex record's two floats, one change
-  setUv(corner: number, u: number, v: number) {
-    this.setTexelUv(corner, this.uvs, u, v, this.texture);
-  }
-
-  protected override refresh() {
-    const triangles: EaglTriangle[] = this.selected.map(p => p.data);
-    const meshes = values(triangles.map(t => t.mesh));
+  protected infoLines(triangles: EaglTriangle[]): string[] {
+    const meshes = distinctValues(triangles.map(t => t.mesh));
     const name = (t: EaglTriangle) => (t.geometry || '').split('~')[0] || t.render_method;
     const mesh = meshes.length === 1 ? triangles[0] : null;
-    this.info = [
+    return [
       mesh
         ? `Mesh ${mesh.mesh}: ${name(mesh)}`
         : `Meshes ${meshes.slice(0, 4).join(', ')}${meshes.length > 4 ? '...' : ''}`,
-      `Shader ${values(triangles.map(t => t.shader)).join(', ')}`,
-      `Texture ${values(triangles.map(t => t.texture ?? 'none')).join(', ')}`,
+      `Shader ${distinctValues(triangles.map(t => t.shader)).join(', ')}`,
+      `Texture ${distinctValues(triangles.map(t => t.texture ?? 'none')).join(', ')}`,
     ];
-    const file = this.single ? (this.single.data as EaglTriangle).texture_file : null;
-    this.texture =
-      file && this.texturesPath && this.exportedTextures.includes(file)
-        ? this.textureImage(`${this.texturesPath}/${file}.png`)
-        : null;
-    this.uvs = this.texelUvs(this.texture, UV_DECIMALS);
+  }
+
+  protected textureFile(triangle: EaglTriangle): string | null {
+    return triangle.texture_file;
   }
 }

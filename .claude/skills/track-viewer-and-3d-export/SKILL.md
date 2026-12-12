@@ -123,8 +123,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   their titles: an NFSU car's parts by upgrade level, its vinyls by group), a status bar (key hints, selection count). "Data" shows the block's fields
   (`CompoundBlockUiComponent`). With `fill` it fills its host, a `full-screen-editor` host (also inside an archive
   item's card); without it, a fixed height with the block's fields under it (the components not yet moved to it).
-  A model component exports its model with `ModelPreviewExport` (`model-preview-export.ts`; ORIP / ORIX, GEO, FCE,
-  CRP, EAGL, NFS HP2 PS2 meshes): OBJ + MTL, one export at a time after the edits made so far reached the backend, again after an edit of
+  A model component (ORIP / ORIX, GEO, FCE, CRP, EAGL, NFSU and NFS HP2 PS2 meshes and cars) extends
+  `ModelBlockUiBase` (`model-block-ui-base.ts`: its export, the controller of the model shown, the selected polygons,
+  a dragged dummy given to the controller's `moveDummy`) and exports its model with `ModelPreviewExport`
+  (`model-preview-export.ts`; `loadExportJson` / `loadExportTexture` read the export's files): OBJ + MTL, one export at a time after the edits made so far reached the backend, again after an edit of
   the block (the model shown meanwhile), every exported file (`files`), the textures folder next to the OBJ
   (`assets`, CRP and EAGL `textures`), the OBJ's extra JSON (`extraPath`) and the MTL's material names; `exporting$`
   (the editor's `exporting` input): until a model is shown the viewport hides its canvas and shows the spinner alone,
@@ -191,8 +193,11 @@ viewer adapter for a new format), the game skills for what each export writes.
   format's `[sections]`, the fields of one polygon, compact); the format component holds only its fields and how a value is
   written. ORIP / ORIX: `OripPolygonPropertiesComponent` (skills `tnfs-pc-formats`, `tnfs-console-formats`), NFS2
   GEO: `GeoPolygonPropertiesComponent` (skill `nfs2-formats`), FCE3 / FCE4: `FcePolygonPropertiesComponent` (skill
-  `nfs3-nfs4-formats`), CRP: `CrpPolygonPropertiesComponent` (skill `nfs5-formats`), EAGL:
-  `EaglPolygonPropertiesComponent` (skill `nfs6-pc-formats`).
+  `nfs3-nfs4-formats`), CRP: `CrpPolygonPropertiesComponent` (skill `nfs5-formats`); the models of vertex records (EAGL
+  `EaglPolygonPropertiesComponent`, skill `nfs6-pc-formats`; NFSU meshes `NfsuPolygonPropertiesComponent`, NFS HP2 PS2
+  meshes `Nfs6Ps2PolygonPropertiesComponent`, skill `blackbox-formats`) extend `VertexRecordPolygonProperties`
+  (`vertex-record-polygon-properties.ts`, one template: what the selected triangles' groups share, the texture of one
+  triangle and its vertex records' texture coordinates).
 
 ## Linked files panel (`common/linked-files/`)
 

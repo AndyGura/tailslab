@@ -1,4 +1,5 @@
 import { BehaviorSubject, buffer, debounceTime, filter, Subject, takeUntil } from 'rxjs';
+import { SRGBColorSpace, Texture, TextureLoader } from 'three';
 import { ChangesService } from '../../../../services/changes.service';
 import { MainService } from '../../../../services/main.service';
 import { LinkedFile } from '../../../../services/api/api-types';
@@ -17,6 +18,29 @@ export function mtlMaterialNames(mtl: string): string[] {
     .split('\n')
     .filter(line => line.startsWith('newmtl '))
     .map(line => line.substring('newmtl '.length).trim());
+}
+
+// A JSON file of the export (written again by each export: not taken from the browser's cache), null when it can't be
+// read
+export async function loadExportJson(path: string | null): Promise<any> {
+  try {
+    return path ? await (await fetch(`${path}?v=${Date.now()}`)).json() : null;
+  } catch (err) {
+    console.warn(`Cannot load ${path}`, err);
+    return null;
+  }
+}
+
+// A texture of the export, its texels the game's colours (sRGB), null when it can't be loaded (an export may write
+// none: `glw*.png` without the game's SFX.FSH)
+export async function loadExportTexture(url: string): Promise<Texture | null> {
+  try {
+    const texture = await new TextureLoader().loadAsync(url);
+    texture.colorSpace = SRGBColorSpace;
+    return texture;
+  } catch {
+    return null;
+  }
 }
 
 /**

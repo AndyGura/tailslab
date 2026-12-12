@@ -1,23 +1,13 @@
-import {
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
-import { GuiComponent } from '../../gui.component';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { Object3D } from 'three';
 import {
   EditorControlGroup,
-  HandlesPreview,
   ViewFilterOpts,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
 import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
-import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
-import { ShownModelController } from '../../common/model-editor/shown-model-controller';
+import { loadExportJson, ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
 import {
   Nfs6Ps2CarInfo,
   Nfs6Ps2CarMeshController,
@@ -40,8 +30,7 @@ import { VIEWER_SKY } from '../../common/model-editor/viewer-sky';
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [ModelEditorComponent, CompoundBlockUiComponent, AsyncPipe],
 })
-export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
-  readonly cdr = inject(ChangeDetectorRef);
+export class Nfs6Ps2CarBlockUiComponent extends ModelBlockUiBase<Nfs6Ps2CarMeshController> {
   readonly preview = new ModelPreviewExport(
     this.mainService,
     this.changes,
@@ -54,21 +43,6 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChange
 
   // the viewer's sky now (the editor's day / night toggle): its sun lights the model with the scene's lighting
   private sky: ProceduralSky3dOpts = VIEWER_SKY;
-
-  private readonly shown = new ShownModelController<Nfs6Ps2CarMeshController>();
-
-  // the controller of the model shown
-  private get meshController(): Nfs6Ps2CarMeshController | null {
-    return this.shown.value;
-  }
-
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId')) {
-      this.preview.load(true).then();
-    } else if (changes.hasOwnProperty('resourceData')) {
-      this.preview.load(false).then();
-    }
-  }
 
   // the export's file ending with `suffix`, null without
   private exported(suffix: string): string | null {
@@ -84,17 +58,8 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChange
       return;
     }
     try {
-      // written again by each export
-      const loadJson = async (path: string | null) => {
-        try {
-          return path ? await (await fetch(`${path}?v=${Date.now()}`)).json() : null;
-        } catch (err) {
-          console.warn(`Cannot load ${path}`, err);
-          return null;
-        }
-      };
-      const info: Nfs6Ps2CarInfo = await loadJson(carPath);
-      const skins: Nfs6Ps2CarSkin[] = (await loadJson(this.exported('/skins.json'))) || [];
+      const info: Nfs6Ps2CarInfo = await loadExportJson(carPath);
+      const skins: Nfs6Ps2CarSkin[] = (await loadExportJson(this.exported('/skins.json'))) || [];
       const baseUrl = carPath.substring(0, carPath.lastIndexOf('/') + 1);
       // OBJLoader reads the vertex colours as sRGB
       const meshController = this.shown.make(
@@ -184,23 +149,10 @@ export class Nfs6Ps2CarBlockUiComponent extends GuiComponent implements OnChange
     },
   ];
 
-  /** A dragged position marker (the spatial edit kind `dummy`) takes its light flare along until the model is loaded
-   * again */
-  onHandlesPreview(preview: HandlesPreview) {
-    if (preview.kind === 'dummy') {
-      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(id, position));
-    }
-  }
-
   onSkyChange(sky: ProceduralSky3dOpts) {
     this.sky = sky;
     if (this.meshController?.sceneLighting) {
       this.meshController.sceneLighting = proceduralSkySun(sky);
     }
-  }
-
-  ngOnDestroy(): void {
-    this.preview.destroy();
-    this.shown.dispose();
   }
 }

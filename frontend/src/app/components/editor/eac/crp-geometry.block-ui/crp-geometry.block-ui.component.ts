@@ -1,23 +1,13 @@
-import {
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
-import { GuiComponent } from '../../gui.component';
+import { ChangeDetectionStrategy, Component, SimpleChanges } from '@angular/core';
 import {
   EditorControl,
   EditorControlGroup,
   EditorControlTabs,
-  HandlesPreview,
   MeshDrawRule,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
 import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
-import { Object3D, SRGBColorSpace, Texture, TextureLoader, Vector3 } from 'three';
+import { Object3D, Texture, Vector3 } from 'three';
 import {
   NFS5_ANIMATIONS,
   NFS5_ZONE_NAMES,
@@ -28,9 +18,8 @@ import {
 } from '../../../../../nfs-three-lib/nfs5-car-mesh-controller';
 import { TrackMapBlockUiComponent } from '../track-map.block-ui/track-map.block-ui.component';
 import { AsyncPipe } from '@angular/common';
-import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
-import { ShownModelController } from '../../common/model-editor/shown-model-controller';
-import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
+import { loadExportTexture, ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
 import { BlockSchema } from '../../types';
 import { idToPath } from '../../../../utils/join-id';
 import { CrpPolygonPropertiesComponent } from './crp-polygon-properties/crp-polygon-properties.component';
@@ -103,8 +92,7 @@ const isFrontEndModelPath = (path: string): boolean => /(^|[\\/])fedata[\\/]mode
   imports: [TrackMapBlockUiComponent, ModelEditorComponent, CrpPolygonPropertiesComponent, AsyncPipe],
   host: { '[class.full-screen-editor]': '!isTrack' },
 })
-export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
-  readonly cdr = inject(ChangeDetectorRef);
+export class CrpGeometryBlockUiComponent extends ModelBlockUiBase<Nfs5CarMeshController> {
   // a track is no model: it is exported by the track viewer
   readonly preview = new ModelPreviewExport(
     this.mainService,
@@ -128,24 +116,15 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
   private showroom = false;
   // the Race tab's replay (kept for the next models)
   private replay = false;
-  // the polygons selected in the editor
-  selectedPolygons: SpatialHandle[] = [];
   // the texture of each material (`nfs5MaterialTextures` of the export's extra JSON)
   materialTextures: { [material: string]: string | null } = {};
-
-  private readonly shown = new ShownModelController<Nfs5CarMeshController>();
-
-  // the controller of the model shown
-  private get meshController(): Nfs5CarMeshController | null {
-    return this.shown.value;
-  }
 
   // the export's specular textures (`nfs5SpecularTextures`), by level
   private specularTextures: { race: (Texture | null)[]; frontEnd: (Texture | null)[] } | null = null;
 
   private reflections = REFLECTIONS_RACE;
 
-  ngOnChanges(changes: SimpleChanges): void {
+  override ngOnChanges(changes: SimpleChanges): void {
     if (changes.hasOwnProperty('resourceSchema')) {
       const kinds: any[] = this.resourceSchema?.['spatial_edit'] || [];
       // a car's or front-end model's export imports back, a track's does not (CrpGeometrySerializer.deserialize): a
@@ -167,12 +146,7 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
     if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
       this.isTrack = this.resourceData?.resource_id === 'karT';
     }
-    if (changes.hasOwnProperty('resourceId')) {
-      this.selectedPolygons = [];
-      this.preview.load(true).then();
-    } else if (changes.hasOwnProperty('resourceData')) {
-      this.preview.load(false).then();
-    }
+    super.ngOnChanges(changes);
   }
 
   // the part of a mesh, as the handles of `CrpMeshSpatialEditable` name it: "<article>/<level>/<frame>"; a damaged copy
@@ -293,16 +267,11 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
     if (!path || !this.preview.extraPath) {
       return null;
     }
-    try {
-      const texture = await new TextureLoader().loadAsync(
-        new URL(path, new URL(this.preview.extraPath, location.href)).href,
-      );
-      texture.colorSpace = SRGBColorSpace;
-      return texture;
-    } catch (err) {
-      console.warn('Cannot load the NFS5 texture', path, err);
-      return null;
+    const texture = await loadExportTexture(new URL(path, new URL(this.preview.extraPath, location.href)).href);
+    if (!texture) {
+      console.warn('Cannot load the NFS5 texture', path);
     }
+    return texture;
   }
 
   /** The export's copies of the game's specular textures (paths relative to the `_extra.json`), null without */
@@ -767,17 +736,9 @@ export class CrpGeometryBlockUiComponent extends GuiComponent implements OnChang
     return controls;
   }
 
-  /** A dragged light glare (the spatial edit kind `dummy`) takes its sprites along until the model is loaded again */
-  onHandlesPreview(preview: HandlesPreview) {
-    if (preview.kind === 'dummy') {
-      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(id, position));
-    }
-  }
-
-  ngOnDestroy(): void {
-    this.shown.dispose();
+  override ngOnDestroy(): void {
     this.disposeSpecularTextures();
     this.disposeGlareTextures();
-    this.preview.destroy();
+    super.ngOnDestroy();
   }
 }

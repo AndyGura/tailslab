@@ -53,7 +53,7 @@ import { ViewModeToolbarComponent } from './view-mode-toolbar/view-mode-toolbar.
 import { setViewerSky, VIEWER_AMBIENT_SHARE, viewerSky, ViewerGroundedSky, ViewerSkyTime } from './viewer-sky';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
 import { parseColorInputValue } from '../../../../utils/parse-color-input-value';
-import { isSameFile, joinId } from '../../../../utils/join-id';
+import { isSameFile } from '../../../../utils/join-id';
 import { Editor3dShellComponent, Editor3dView } from './editor-3d-shell/editor-3d-shell.component';
 import {
   EditorControl,
@@ -69,6 +69,7 @@ import { SelectionOrbit } from '../spatial-edit/selection-orbit';
 import { SpatialEditController, SpatialEditHost } from '../spatial-edit/spatial-edit.controller';
 import {
   handleNoun,
+  ensureDataPath,
   handleResource,
   movedKind,
   SpatialEditKind,
@@ -1049,19 +1050,7 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
       return;
     }
     // the lazy parts on its path loaded first (the position markers chunk of an NFS HP2 PS2 car)
-    const keys = handle.data_path.split('/');
-    const loaded = keys
-      .map((_, i) => keys.slice(0, i + 1))
-      .reduce(
-        (previous, path) =>
-          previous.then(async data => {
-            const child = data?.[path[path.length - 1]];
-            await this.mainService.ensureLoaded(joinId(resourceId, ...path), child);
-            return child;
-          }),
-        Promise.resolve(resourceData as any),
-      );
-    loaded.then(() => {
+    ensureDataPath(this.mainService, resourceId, resourceData, handle.data_path).then(() => {
       if (handle === (this.polygonMode ? this.polygonSelection[0] : this.selection[0])) {
         this.selectionDetail = handleResource(resourceId, resourceData, this.resourceSchema, handle);
         this.cdr.markForCheck();

@@ -1,29 +1,17 @@
-import {
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-  ViewChild,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, ViewChild } from '@angular/core';
 import { AsyncPipe } from '@angular/common';
 import { Object3D } from 'three';
-import { GuiComponent } from '../../gui.component';
 import {
   EditorControl,
   EditorControlGroup,
-  HandlesPreview,
   MeshDrawRule,
   ModelEditorComponent,
   ViewFilterOpts,
 } from '../../common/model-editor/model-editor.component';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
-import { ShownModelController } from '../../common/model-editor/shown-model-controller';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
 import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import { ViewerSkyTime } from '../../common/model-editor/viewer-sky';
-import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { NfsuPolygonPropertiesComponent } from '../nfsu-solid.block-ui/nfsu-polygon-properties/nfsu-polygon-properties.component';
 import {
   NfsuCarInfo,
@@ -123,8 +111,7 @@ const partsFilter = (): ViewFilterOpts => ({
   imports: [ModelEditorComponent, AsyncPipe, NfsuPolygonPropertiesComponent],
   host: { class: 'full-screen-editor' },
 })
-export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
-  readonly cdr = inject(ChangeDetectorRef);
+export class NfsuBinGeometryBlockUiComponent extends ModelBlockUiBase<NfsuCarMeshController> {
   @ViewChild(ModelEditorComponent) editor?: ModelEditorComponent;
   readonly preview = new ModelPreviewExport(
     this.mainService,
@@ -143,15 +130,7 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
   // the sky the car is shown under first: night for NFSU and NFSU2 (their races), day for NFSMW
   defaultSky: ViewerSkyTime = 'night';
   // the triangles selected in the editor, texture names by name hash (car.json `texture_names`)
-  selectedPolygons: SpatialHandle[] = [];
   textureNames: { [hash: string]: string } = {};
-
-  private readonly shown = new ShownModelController<NfsuCarMeshController>();
-
-  // the controller of the model shown
-  private get meshController(): NfsuCarMeshController | null {
-    return this.shown.value;
-  }
 
   // the loaded model and the pack chunk of each of its meshes (car.json `mesh_chunks`)
   private model: Object3D | null = null;
@@ -164,13 +143,8 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
   // the last skin asked for: a later answer replaces an earlier one only
   private skinRequest = 0;
 
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId')) {
-      this.vinyls = new Array(VINYL_LAYERS).fill(null);
-      this.preview.load(true).then();
-    } else if (changes.hasOwnProperty('resourceData')) {
-      this.preview.load(false).then();
-    }
+  protected override resourceChanged() {
+    this.vinyls = new Array(VINYL_LAYERS).fill(null);
   }
 
   // one list entry per mesh, whatever amount of textures it has
@@ -544,18 +518,5 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
     } catch (err) {
       console.error('Could not make the car skin', err);
     }
-  }
-
-  /** A dragged marker (the spatial edit kind `dummy`) takes its flares and exhaust along until the model is loaded
-   * again */
-  onHandlesPreview(preview: HandlesPreview) {
-    if (preview.kind === 'dummy') {
-      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(id, position));
-    }
-  }
-
-  ngOnDestroy(): void {
-    this.preview.destroy();
-    this.shown.dispose();
   }
 }

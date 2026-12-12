@@ -1,22 +1,12 @@
-import {
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
-import { GuiComponent } from '../../gui.component';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import {
   EditorControl,
   EditorControlGroup,
-  HandlesPreview,
   ViewFilterOpts,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
 import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
-import { Box3, BufferAttribute, Mesh, Object3D, SRGBColorSpace, Texture, TextureLoader, Vector3 } from 'three';
+import { Box3, BufferAttribute, Mesh, Object3D, Texture, Vector3 } from 'three';
 import {
   FceCarMeshController,
   FceColor,
@@ -29,9 +19,8 @@ import {
 import { Fce4CarParts } from '../../../../../nfs-three-lib/fce4-car-parts';
 import { FceCarLights, FceHeadlights } from '../../../../../nfs-three-lib/fce-car-lights';
 import { AsyncPipe } from '@angular/common';
-import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
-import { ShownModelController } from '../../common/model-editor/shown-model-controller';
-import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
+import { loadExportTexture, ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
 import { FcePolygonPropertiesComponent } from './fce-polygon-properties/fce-polygon-properties.component';
 
 const rgbOf = ([r, g, b]: [number, number, number]): number => (r << 16) | (g << 8) | b;
@@ -44,17 +33,6 @@ const HEADLIGHTS: [string, FceHeadlights][] = [
   ['Low beams', 1],
   ['High beams', 2],
 ];
-
-/** A texture of the export's `assets/`, null when the export has none (`glw*.png` without the game's SFX.FSH) */
-async function loadAsset(url: string): Promise<Texture | null> {
-  try {
-    const texture = await new TextureLoader().loadAsync(url);
-    texture.colorSpace = SRGBColorSpace;
-    return texture;
-  } catch {
-    return null;
-  }
-}
 
 const WHEELS: [string, FceWheelPosition | null][] = [
   ['None', null],
@@ -85,8 +63,7 @@ const angleControl = (label: string, min: number, max: number, change: (radians:
   imports: [ModelEditorComponent, FcePolygonPropertiesComponent, AsyncPipe],
   host: { class: 'full-screen-editor' },
 })
-export class FceGeometryBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
-  readonly cdr = inject(ChangeDetectorRef);
+export class FceGeometryBlockUiComponent extends ModelBlockUiBase<FceCarMeshController> {
   readonly preview = new ModelPreviewExport(
     this.mainService,
     this.changes,
@@ -95,30 +72,13 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
   );
 
   customControls: EditorControlGroup[] = [];
-  // the polygons selected in the editor
-  selectedPolygons: SpatialHandle[] = [];
   // the image of each texture page and where V starts on them (`fceTexturePages`, `fceTextureVFromBottom` of the
   // export's extra JSON)
   texturePages: (string | null)[] = [];
   textureVFromBottom = true;
 
-  private readonly shown = new ShownModelController<FceCarMeshController>();
-
-  // the controller of the model shown
-  private get meshController(): FceCarMeshController | null {
-    return this.shown.value;
-  }
   // the lights' textures of the loaded model (glow, beam)
   private lightTextures: (Texture | null)[] = [];
-
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId')) {
-      this.selectedPolygons = [];
-      this.preview.load(true).then();
-    } else if (changes.hasOwnProperty('resourceData')) {
-      this.preview.load(false).then();
-    }
-  }
 
   async onObjectLoaded(obj: Object3D) {
     const load = this.shown.start();
@@ -212,7 +172,10 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
         // the game's textures, `assets/glw3.png` and `assets/glw1.png` of the export (Fce3GeometrySerializer)
         const objPath = this.preview.paths$.value?.[0] ?? '';
         const assets = `${objPath.substring(0, objPath.lastIndexOf('/'))}/assets`;
-        const [glow, beam] = await Promise.all([loadAsset(`${assets}/glw3.png`), loadAsset(`${assets}/glw1.png`)]);
+        const [glow, beam] = await Promise.all([
+          loadExportTexture(`${assets}/glw3.png`),
+          loadExportTexture(`${assets}/glw1.png`),
+        ]);
         if (this.meshController === meshController) {
           lights.glowTexture = glow;
           lights.beamTexture = beam;
@@ -225,13 +188,6 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
       this.cdr.markForCheck();
     } catch (err) {
       console.error(err);
-    }
-  }
-
-  /** A dragged dummy (the spatial edit kind `dummy`) takes its light along until the model is loaded again */
-  onHandlesPreview(preview: HandlesPreview) {
-    if (preview.kind === 'dummy') {
-      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(id, position));
     }
   }
 
@@ -452,9 +408,8 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements OnChang
     this.lightTextures = [];
   }
 
-  ngOnDestroy(): void {
-    this.shown.dispose();
+  override ngOnDestroy(): void {
     this.disposeLightTextures();
-    this.preview.destroy();
+    super.ngOnDestroy();
   }
 }

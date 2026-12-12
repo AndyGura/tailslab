@@ -1,17 +1,7 @@
-import {
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
-import { GuiComponent } from '../../gui.component';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { Object3D, SRGBColorSpace, Texture, TextureLoader } from 'three';
 import {
   EditorControlGroup,
-  HandlesPreview,
   ViewFilterOpts,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
@@ -25,9 +15,8 @@ import {
 } from '../../../../../nfs-three-lib/nfs6-car-mesh-controller';
 import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
 import { VIEWER_SKY } from '../../common/model-editor/viewer-sky';
-import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
-import { ShownModelController } from '../../common/model-editor/shown-model-controller';
-import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
+import { loadExportJson, ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
 import { EaglPolygonPropertiesComponent } from './eagl-polygon-properties/eagl-polygon-properties.component';
 import { AsyncPipe } from '@angular/common';
 import { ProceduralSky3dOpts } from '@gg-web-engine/core';
@@ -51,8 +40,7 @@ const ENVIRONMENT_SCENE = 'Scene';
   imports: [ModelEditorComponent, EaglPolygonPropertiesComponent, AsyncPipe],
   host: { class: 'full-screen-editor' },
 })
-export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
-  readonly cdr = inject(ChangeDetectorRef);
+export class EaglModelBlockUiComponent extends ModelBlockUiBase<Nfs6CarMeshController> {
   readonly preview = new ModelPreviewExport(
     this.mainService,
     this.changes,
@@ -63,18 +51,10 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
 
   customControls: EditorControlGroup[] = [];
   previewViewFilters: ViewFilterOpts[] = [];
-  // the polygons selected in the editor
-  selectedPolygons: SpatialHandle[] = [];
 
   // the viewer's sky now (the editor's day / night toggle): its sun lights the model with the scene's lighting
   private sky: ProceduralSky3dOpts = VIEWER_SKY;
 
-  private readonly shown = new ShownModelController<Nfs6CarMeshController>();
-
-  // the controller of the model shown
-  private get meshController(): Nfs6CarMeshController | null {
-    return this.shown.value;
-  }
   // the environment maps and glow images of the model shown by URL, owned by the component: the export writes them
   // again under the same names (Cars/common.fsh, the locations' staticenvmap.fsh picked), so each model loaded has its
   // own, fetched past the browser's copy (`textureVersion`), the ones before disposed with its controller
@@ -85,15 +65,6 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
   // a car model (exported with skins.json: `is_eagl_car_model`), else an actor, a track compartment or a sky
   get isCar(): boolean {
     return !!this.exported('/skins.json');
-  }
-
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId')) {
-      this.selectedPolygons = [];
-      this.preview.load(true).then();
-    } else if (changes.hasOwnProperty('resourceData')) {
-      this.preview.load(false).then();
-    }
   }
 
   // the part of a mesh, as the handles of `EaglMeshSpatialEditable` name it: the mesh index of "mesh_<i>_<texture>", a
@@ -126,20 +97,11 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
       return;
     }
     try {
-      // written again by each export
-      const loadJson = async (path: string | null) => {
-        try {
-          return path ? await (await fetch(`${path}?v=${Date.now()}`)).json() : null;
-        } catch (err) {
-          console.warn(`Cannot load ${path}`, err);
-          return null;
-        }
-      };
-      const extra = await loadJson(this.preview.extraPath);
+      const extra = await loadExportJson(this.preview.extraPath);
       const dummies: Nfs6CarDummy[] = extra?.dummies || [];
       const objects: { [name: string]: Nfs6CarMeshProperties } | null = extra?.objects || null;
-      const skins: Nfs6CarSkin[] = (await loadJson(skinsPath)) || [];
-      const lighting: Nfs6CarLighting | null = await loadJson(lightingPath);
+      const skins: Nfs6CarSkin[] = (await loadExportJson(skinsPath)) || [];
+      const lighting: Nfs6CarLighting | null = await loadExportJson(lightingPath);
       const meshController = this.shown.make(
         load,
         () => new Nfs6CarMeshController(obj, dummies, skins, lighting, objects),
@@ -276,14 +238,6 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
     return texture;
   }
 
-  /** A dragged bone (the spatial edit kind `dummy`, skeleton.o's) takes its light bone and glows along until the model
-   * is loaded again */
-  onHandlesPreview(preview: HandlesPreview) {
-    if (preview.kind === 'dummy') {
-      preview.moves.forEach(({ id, position }) => this.meshController?.moveDummy(id, position));
-    }
-  }
-
   onSkyChange(sky: ProceduralSky3dOpts) {
     this.sky = sky;
     if (this.meshController?.sceneLighting) {
@@ -291,10 +245,9 @@ export class EaglModelBlockUiComponent extends GuiComponent implements OnChanges
     }
   }
 
-  ngOnDestroy(): void {
-    this.preview.destroy();
-    this.shown.dispose();
+  override ngOnDestroy(): void {
     this.disposeTextures();
+    super.ngOnDestroy();
   }
 
   private disposeTextures() {

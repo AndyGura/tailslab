@@ -1,21 +1,11 @@
-import {
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { AsyncPipe } from '@angular/common';
 import { Object3D } from 'three';
-import { GuiComponent } from '../../gui.component';
 import { EditorControlGroup, ModelEditorComponent } from '../../common/model-editor/model-editor.component';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
-import { ShownModelController } from '../../common/model-editor/shown-model-controller';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
 import { Nfs6Ps2CarInfo, Nfs6Ps2CarMeshController } from '../../../../../nfs-three-lib/nfs6-ps2-car-mesh-controller';
 import { nfs6Ps2ShadingControls } from '../nfs6-ps2-shading-controls';
-import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { Nfs6Ps2PolygonPropertiesComponent } from './nfs6-ps2-polygon-properties/nfs6-ps2-polygon-properties.component';
 import { ProceduralSky3dOpts } from '@gg-web-engine/core';
 import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
@@ -40,8 +30,7 @@ type Nfs6Ps2MeshNames = {
   imports: [ModelEditorComponent, AsyncPipe, Nfs6Ps2PolygonPropertiesComponent],
   host: { class: 'full-screen-editor' },
 })
-export class Nfs6Ps2MeshBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
-  readonly cdr = inject(ChangeDetectorRef);
+export class Nfs6Ps2MeshBlockUiComponent extends ModelBlockUiBase<Nfs6Ps2CarMeshController> {
   readonly preview = new ModelPreviewExport(
     this.mainService,
     this.changes,
@@ -51,26 +40,10 @@ export class Nfs6Ps2MeshBlockUiComponent extends GuiComponent implements OnChang
   );
 
   customControls: EditorControlGroup[] = [];
-  selectedPolygons: SpatialHandle[] = [];
   names: Nfs6Ps2MeshNames = {};
 
   // the viewer's sky now (the editor's day / night toggle): its sun lights the model with the scene's lighting
   private sky: ProceduralSky3dOpts = VIEWER_SKY;
-
-  private readonly shown = new ShownModelController<Nfs6Ps2CarMeshController>();
-
-  // the controller of the model shown
-  private get meshController(): Nfs6Ps2CarMeshController | null {
-    return this.shown.value;
-  }
-
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId')) {
-      this.preview.load(true).then();
-    } else if (changes.hasOwnProperty('resourceData')) {
-      this.preview.load(false).then();
-    }
-  }
 
   async onObjectLoaded(obj: Object3D) {
     const load = this.shown.start();
@@ -105,10 +78,5 @@ export class Nfs6Ps2MeshBlockUiComponent extends GuiComponent implements OnChang
     if (this.meshController?.sceneLighting) {
       this.meshController.sceneLighting = proceduralSkySun(sky);
     }
-  }
-
-  ngOnDestroy(): void {
-    this.preview.destroy();
-    this.shown.dispose();
   }
 }

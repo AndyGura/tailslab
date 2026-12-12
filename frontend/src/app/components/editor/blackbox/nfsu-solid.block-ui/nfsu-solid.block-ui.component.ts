@@ -1,23 +1,13 @@
-import {
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { AsyncPipe } from '@angular/common';
 import { Object3D } from 'three';
-import { GuiComponent } from '../../gui.component';
 import { ModelEditorComponent } from '../../common/model-editor/model-editor.component';
 import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
-import { ShownModelController } from '../../common/model-editor/shown-model-controller';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
 import { NfsuMeshController, NfsuModelInfo } from '../../../../../nfs-three-lib/nfsu-mesh-controller';
 import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
 import { ProceduralSky3dOpts } from '@gg-web-engine/core';
 import { VIEWER_NIGHT_SKY, ViewerSkyTime } from '../../common/model-editor/viewer-sky';
-import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { NfsuPolygonPropertiesComponent } from './nfsu-polygon-properties/nfsu-polygon-properties.component';
 
 // NFS Underground / NFSU2 / NFSMW mesh descriptor ("solid": a chunk of a geometry pack, listed by
@@ -33,8 +23,7 @@ import { NfsuPolygonPropertiesComponent } from './nfsu-polygon-properties/nfsu-p
   imports: [ModelEditorComponent, AsyncPipe, NfsuPolygonPropertiesComponent],
   host: { class: 'full-screen-editor' },
 })
-export class NfsuSolidBlockUiComponent extends GuiComponent implements OnChanges, OnDestroy {
-  readonly cdr = inject(ChangeDetectorRef);
+export class NfsuSolidBlockUiComponent extends ModelBlockUiBase<NfsuMeshController> {
   readonly preview = new ModelPreviewExport(
     this.mainService,
     this.changes,
@@ -43,27 +32,11 @@ export class NfsuSolidBlockUiComponent extends GuiComponent implements OnChanges
     'textures',
   );
 
-  selectedPolygons: SpatialHandle[] = [];
   textureNames: { [hash: string]: string } = {};
   // the sky the mesh is shown under first: night for NFSU and NFSU2 (their races), day for NFSMW
   defaultSky: ViewerSkyTime = 'night';
   // the viewer's sky now (the editor's day / night toggle): NFSMW's sun is its
   private sky: ProceduralSky3dOpts = VIEWER_NIGHT_SKY;
-
-  private readonly shown = new ShownModelController<NfsuMeshController>();
-
-  // the controller of the model shown
-  private get meshController(): NfsuMeshController | null {
-    return this.shown.value;
-  }
-
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId')) {
-      this.preview.load(true).then();
-    } else if (changes.hasOwnProperty('resourceData')) {
-      this.preview.load(false).then();
-    }
-  }
 
   async onObjectLoaded(obj: Object3D) {
     const load = this.shown.start();
@@ -100,10 +73,5 @@ export class NfsuSolidBlockUiComponent extends GuiComponent implements OnChanges
     if (this.meshController) {
       this.meshController.sunDirection = proceduralSkySun(sky).direction;
     }
-  }
-
-  ngOnDestroy(): void {
-    this.preview.destroy();
-    this.shown.dispose();
   }
 }
