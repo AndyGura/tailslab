@@ -166,8 +166,9 @@ the context tree (`unpack_from_bytes` and bare `ReadContext`s are eager).
   default 16) least recently required files; `pin_file` / `unpin_file` exempt a file (the GUI pins the
   files open in its tabs, `FileAPI.open_files`, and the files with unsaved changes; `FileAPI.close_file` drops one).
   `clear_file_cache` forgets a file and closes its source. A write of a file besides the GUI's save ("Save as race /
-  track") goes through `write_game_file` / `copy_game_file`: never over a file open in a tab, a copy of one open in a
-  tab is its data in memory.
+  track") goes through `write_game_file` / `copy_game_file`: never over a file open in a tab (`refuse_open_files` of
+  every file a save writes before it writes any: a refused save writes none), a copy of one open in a tab is its data
+  in memory.
 - Changes (`library/changes_service.py`, frontend `services/changes.service.ts`): one history for the window, of every
   file open in a tab. A change is the edit of one or several files (a bundle: an NFSU2 / NFSMW world's section and its
   stream file); Undo / Redo take the last one whatever its file (the GUI then shows the tab of its file). Each file

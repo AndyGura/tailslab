@@ -812,20 +812,22 @@ def save_race(
     the race `race` to `path`: its race lists made the race's (`race_number_values`); with `textures_path` (the
     opened race's TRACKS/TEX<race>TRACK.BIN) also its textures as TEX<race>TRACK.BIN next to it. The files written"""
     import os
+    from library.loader import copy_game_file, refuse_open_files
     from library.utils.file_utils import find_file_case_insensitive
 
-    bundle = with_values(read_data, race_number_values(read_data, race))
-    write_file(path, root_block.pack({**root_data, 'data': bundle}))
-    files = [path]
+    target = None
     if textures_path:
         target = find_file_case_insensitive(os.path.join(os.path.dirname(path), f'TEX{race}TRACK.BIN')) or os.path.join(
             os.path.dirname(path), f'TEX{race}TRACK.BIN'
         )
-        if os.path.abspath(target) != os.path.abspath(textures_path):
-            from library.loader import copy_game_file
-
-            copy_game_file(textures_path, target)
-            files.append(target)
+        if os.path.abspath(target) == os.path.abspath(textures_path):
+            target = None
+    files = [path, *([target] if target else [])]
+    refuse_open_files(files)
+    bundle = with_values(read_data, race_number_values(read_data, race))
+    write_file(path, root_block.pack({**root_data, 'data': bundle}))
+    if target:
+        copy_game_file(textures_path, target)
     return files
 
 

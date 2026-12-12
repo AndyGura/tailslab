@@ -7,7 +7,7 @@ import unittest
 from io import BytesIO
 
 from library import require_file, require_resource
-from library.loader import clear_file_cache
+from library.loader import clear_file_cache, pin_file, unpin_file
 from library.spatial_edit import apply_spatial_action, apply_spatial_moves
 from library.utils.id import join_id
 from resources.blackbox.maps import nfs6_ps2_race as race
@@ -423,6 +423,21 @@ class TestNfs6Ps2Race(unittest.TestCase):
         with open(os.path.join(os.path.dirname(self.path), 'TEX12TRACK.BIN'), 'rb') as f:
             self.assertEqual(f.read(), b'TEX11TRACK.BIN')
         clear_file_cache(saved_path)
+
+    def test_track_with_its_textures_open_in_a_tab_should_be_written_none(self):
+        folder = os.path.dirname(self.path)
+        for name in ('TEX11TRACK.BIN', 'TEX11LOCATION.BIN', 'TEX12LOCATION.BIN'):
+            with open(os.path.join(folder, name), 'wb') as f:
+                f.write(name.encode())
+        textures = os.path.join(folder, 'TEX12LOCATION.BIN')
+        pin_file(textures)
+        try:
+            with self.assertRaisesRegex(Exception, 'open in a tab'):
+                self.block.save_track(self.data, self.bundle_id, 12)
+        finally:
+            unpin_file(textures)
+        self.assertFalse(os.path.exists(os.path.join(folder, 'TRACKB12.LZC')))
+        self.assertFalse(os.path.exists(os.path.join(folder, 'TEX12TRACK.BIN')))
 
     def test_viewer_export_should_write_no_chunk_again_after_a_route_edit(self):
         serializer = get_serializer(self.block, self.data)

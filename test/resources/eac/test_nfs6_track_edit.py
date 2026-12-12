@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from library import require_file, require_resource
-from library.loader import clear_file_cache, path_to_name
+from library.loader import clear_file_cache, path_to_name, pin_file, unpin_file
 from library.spatial_edit import apply_spatial_action, apply_spatial_moves
 from resources.eac.maps import nfs6_race as race
 from resources.eac.maps.nfs6 import Nfs6AiPaths, Nfs6DrvPathIni, Nfs6LevelData
@@ -465,6 +465,21 @@ class TestNfs6RouteEdits(unittest.TestCase):
             self.block.save_track(self.data, self.id, 0)
         for name in ('aipaths.dat', 'level.dat', 'drvpath.ini'):
             clear_file_cache(os.path.join(target, name))
+
+    def test_level_with_a_file_open_in_a_tab_should_be_written_none(self):
+        apply_spatial_action(self.id, self.block, self.data, 'route_point', 'close', {'closed': False})
+        target = os.path.join(os.path.dirname(self.level), 'level04')
+        os.makedirs(target)
+        open_one = os.path.join(target, 'level.dat')
+        with open(open_one, 'wb') as f:
+            f.write(b'old')
+        pin_file(open_one)
+        try:
+            with self.assertRaisesRegex(Exception, 'open in a tab'):
+                self.block.save_track(self.data, self.id, 4)
+        finally:
+            unpin_file(open_one)
+        self.assertEqual(os.listdir(target), ['level.dat'])
 
     def test_viewer_files_should_be_written(self):
         from serializers import get_serializer

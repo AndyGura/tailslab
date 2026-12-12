@@ -826,7 +826,7 @@ def save_track(
     the track `track` to `path`: its copy of its settings (0x34200) the track's record of GLOBALB `info` (else its
     number made `track`'s); with `textures_folder` and `from_track` also the opened track's textures
     (TEX<track>TRACK.BIN, TEX<track>LOCATION.BIN of that folder) as the track's. The files written"""
-    from library.loader import copy_game_file
+    from library.loader import copy_game_file, refuse_open_files
     from library.utils.file_utils import find_file_case_insensitive
 
     values = {}
@@ -836,9 +836,7 @@ def save_track(
             values[f'chunks/{top}/data/track'] = dict(info)
         else:
             values[f'chunks/{top}/data/track/track_number'] = track
-    bundle = with_values(read_data, values)
-    write_file(path, root_block.pack({**root_data, 'data': bundle}))
-    files = [path]
+    copies = []
     if textures_folder and from_track is not None:
         target_folder = os.path.dirname(path)
         for pattern in TRACK_TEXTURES:
@@ -848,10 +846,14 @@ def save_track(
             target = find_file_case_insensitive(os.path.join(target_folder, pattern.format(track))) or os.path.join(
                 target_folder, pattern.format(track)
             )
-            if os.path.abspath(target) == os.path.abspath(source):
-                continue
-            copy_game_file(source, target)
-            files.append(target)
+            if os.path.abspath(target) != os.path.abspath(source):
+                copies.append((source, target))
+    files = [path, *(target for _, target in copies)]
+    refuse_open_files(files)
+    bundle = with_values(read_data, values)
+    write_file(path, root_block.pack({**root_data, 'data': bundle}))
+    for source, target in copies:
+        copy_game_file(source, target)
     return files
 
 

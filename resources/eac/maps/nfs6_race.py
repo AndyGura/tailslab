@@ -1274,7 +1274,7 @@ class Nfs6Race:
         """Writes the race, as edited, as the level `level` of the location (`track_slots`): its aipaths.dat,
         level.dat and drvpath.ini, the opened level's other files (props, their textures, lighting) copied"""
         from library import require_file
-        from library.loader import copy_game_file
+        from library.loader import copy_game_file, refuse_open_files
         from resources.blackbox.maps.nfsu_race import write_file
 
         slot = next((s for s in self.track_slots() if s['race'] == level), None)
@@ -1285,22 +1285,21 @@ class Nfs6Race:
         if slot['current'] or os.path.normcase(os.path.abspath(target)) == os.path.normcase(os.path.abspath(source)):
             raise ValueError('This is the opened level: save it with Save')
         os.makedirs(target, exist_ok=True)
-        written = []
-        for path in (self.path, self.level_path, self.drvpath_path):
-            if not path:
-                continue
+        own_files = [p for p in (self.path, self.level_path, self.drvpath_path) if p]
+        own = {os.path.basename(p).lower() for p in own_files}
+        copied = [
+            name
+            for name in sorted(os.listdir(source))
+            if name.lower() not in own and os.path.isfile(os.path.join(source, name))
+        ]
+        written = [os.path.join(target, _file_name_in(target, os.path.basename(p))) for p in own_files]
+        written += [os.path.join(target, _file_name_in(target, name)) for name in copied]
+        refuse_open_files(written)
+        for path, out in zip(own_files, written):
             _, block, data = require_file(path)
-            out = os.path.join(target, _file_name_in(target, os.path.basename(path)))
             write_file(out, block.pack(data))
-            written.append(out)
-        own = {os.path.basename(p).lower() for p in (self.path, self.level_path, self.drvpath_path) if p}
-        for name in sorted(os.listdir(source)):
-            src = os.path.join(source, name)
-            if name.lower() in own or not os.path.isfile(src):
-                continue
-            out = os.path.join(target, _file_name_in(target, name))
-            copy_game_file(src, out)
-            written.append(out)
+        for name, out in zip(copied, written[len(own_files) :]):
+            copy_game_file(os.path.join(source, name), out)
         return written
 
 

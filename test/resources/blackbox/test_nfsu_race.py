@@ -8,7 +8,7 @@ from io import BytesIO
 
 from library import require_file, require_resource
 from library.changes_service import ChangesService
-from library.loader import clear_file_cache
+from library.loader import clear_file_cache, pin_file, unpin_file
 from library.spatial_edit import apply_spatial_action, apply_spatial_moves
 from library.utils.id import join_id
 from resources.blackbox.maps import nfsu_race
@@ -332,6 +332,19 @@ class TestNfsuRace(unittest.TestCase):
         self.assertEqual(nfsu_race.race_number(saved), 1002)
         with open(files[1], 'rb') as f:
             self.assertEqual(f.read(), b'textures of race 1001')
+
+    def test_race_with_its_textures_open_in_a_tab_should_be_written_none(self):
+        tracks = os.path.join(self.temp_dir.name, 'TRACKS')
+        textures = os.path.join(tracks, 'TEX1002TRACK.BIN')
+        with open(textures, 'wb') as f:
+            f.write(b'old')
+        pin_file(textures)
+        try:
+            with self.assertRaisesRegex(Exception, 'open in a tab'):
+                self.block.save_track(self.data, self.bundle_id, 1002)
+        finally:
+            unpin_file(textures)
+        self.assertFalse(os.path.exists(os.path.join(tracks, 'TRACKB1002.lzc')))
 
 
 class TestNfsuRouteMarkers(unittest.TestCase):

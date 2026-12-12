@@ -2,7 +2,7 @@ from collections import OrderedDict
 from io import BufferedReader, BytesIO, SEEK_CUR
 import os
 from os.path import getsize
-from typing import Optional, Set, Tuple
+from typing import Iterable, Optional, Set, Tuple
 
 from library.read_blocks import DataBlock, OptionalBlock
 from library.utils.id import id_to_path, join_id, path_to_name, split_id
@@ -911,6 +911,12 @@ def refuse_open_file(path: str):
     would lose them, or leave the tab showing other data than the disk"""
     if path_to_name(path) in pinned_files:
         raise Exception(f'{path} is open in a tab: close it first')
+
+
+def refuse_open_files(paths: Iterable[str]):
+    """`refuse_open_file` of every file a save writes, before it writes any: a save refused writes none of them"""
+    for path in paths:
+        refuse_open_file(path)
 
 
 def write_game_file(path: str, data: bytes):
