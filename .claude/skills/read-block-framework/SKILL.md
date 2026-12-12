@@ -94,7 +94,8 @@ Commonly overridden:
   parameter's doc text (size) and, for children with a numeric `size_doc_str`, `<doc> / <item size>` items.
   `stop_before(ctx)` / `stop_after(item)` (functions or `(function, doc)`): items one by one up to
   `ReadContext.read_end`, ended before an item (`ctx.peek(n)`) or after one; the doc text is the length,
-  the size is length x item size.
+  the size is length x item size. `fixed_items=True`: the items are the file's own (the schema's `fixed_items`: the
+  GUI's array editor offers no add, remove or move; an NFS5 scene's elements, written over their text in order).
 - `REMAINING` (`library/read_blocks/basic.py`): a length parameter taking the bytes the block is read with
   (`read_bytes_amount`, `read_length(param, ctx, read_bytes_amount)`), else `ctx.read_bytes_remaining` of the
   parent: `BytesBlock` (the raw choice of archive items), `UTF8Block`, `ArrayBlock(byte_length=REMAINING)`.

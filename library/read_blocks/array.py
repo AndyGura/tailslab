@@ -26,13 +26,25 @@ class ArrayBlock(DataBlockWithChildren, DataBlock, ABC):
     #   the array may read (`ReadContext.read_end`) or until `stop_before(ctx)` is True before an item (the array's
     #   read context, the buffer at the item: `ctx.peek(n)` gives the bytes ahead; a terminator after the array) or
     #   `stop_after(item)` after it (a terminator that is the last item)
-    def __init__(self, child: DataBlock, length=None, byte_length=None, stop_before=None, stop_after=None, **kwargs):
+    # - `fixed_items`: the items are the file's own, none added, removed or moved (the schema's `fixed_items`: the GUI's
+    #   array editor offers none of them; an NFS5 scene's elements, written over their text in file order)
+    def __init__(
+        self,
+        child: DataBlock,
+        length=None,
+        byte_length=None,
+        stop_before=None,
+        stop_after=None,
+        fixed_items: bool = False,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
         self.child = child
         self._length = length
         self.byte_length = byte_length
         self.stop_before = stop_before
         self.stop_after = stop_after
+        self.fixed_items = fixed_items
 
     @property
     def is_terminated(self) -> bool:
@@ -47,6 +59,8 @@ class ArrayBlock(DataBlockWithChildren, DataBlock, ABC):
         }
         if self.byte_length is None and not self.is_terminated and is_static_param(self._length):
             schema['length'] = self._length[0] if isinstance(self._length, tuple) else self._length
+        if self.fixed_items:
+            schema['fixed_items'] = True
         return schema
 
     # For auto-generated documentation only

@@ -653,19 +653,19 @@ class Nfs5TrackScene(Nfs5TrackSceneSpatialEditable, TextFileBlock):
     class Fields(DeclarativeCompoundBlock.Fields):
         source_text = source_text_field('the other elements, spacing and names')
         audio_elements = (
-            ArrayBlock(child=Nfs5AudioElement(), length=None),
+            ArrayBlock(child=Nfs5AudioElement(), length=None, fixed_items=True),
             {'description': 'The sound sources (`AUDIO_ELEMENT` of versions 1..4), in file order'},
         )
         geom_elements = (
-            ArrayBlock(child=Nfs5GeomElement(), length=None),
+            ArrayBlock(child=Nfs5GeomElement(), length=None, fixed_items=True),
             {'description': 'The objects (`GEOM_ELEMENT` of versions 4, 5), in file order'},
         )
         trigger_elements = (
-            ArrayBlock(child=Nfs5TriggerElement(), length=None),
+            ArrayBlock(child=Nfs5TriggerElement(), length=None, fixed_items=True),
             {'description': 'The trigger lines (`TRIGGER_ELEMENT` of versions 3..5), in file order'},
         )
         camera_elements = (
-            ArrayBlock(child=Nfs5CameraElement(), length=None),
+            ArrayBlock(child=Nfs5CameraElement(), length=None, fixed_items=True),
             {'description': 'The cameras (`CAMERA_ELEMENT` of version 4), in file order'},
         )
 

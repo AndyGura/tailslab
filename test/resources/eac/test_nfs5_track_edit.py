@@ -534,6 +534,10 @@ class TestNfs5TrackEdits(unittest.TestCase):
         with self.assertRaises(DataIntegrityException):
             block.write(added)
         self.assertEqual(block.write(data), raw)
+        # the GUI offers no add, remove or move of the elements
+        fields = {f['name']: f['schema'] for f in block.schema['fields']}
+        for key in ('audio_elements', 'geom_elements', 'trigger_elements', 'camera_elements'):
+            self.assertTrue(fields[key].get('fixed_items'), key)
 
     def test_the_chunks_hold_the_lights_and_sound_sources_and_are_written_again_only_where_they_changed(self):
         i = self.instance_with_lights()

@@ -109,6 +109,11 @@ class TestArray(unittest.TestCase):
         field = ArrayBlock(length=(2, '2 items'), child=IntegerBlock(length=4))
         self.assertEqual(field.size_doc_str, '2 items*4')
 
+    def test_fixed_items_in_schema(self):
+        self.assertNotIn('fixed_items', ArrayBlock(length=2, child=IntegerBlock(length=1)).schema)
+        field = ArrayBlock(length=None, child=IntegerBlock(length=1), fixed_items=True)
+        self.assertTrue(field.schema['fixed_items'])
+
 
 class TestLengthPrefixedArray(unittest.TestCase):
     def test_array_unpack(self):
