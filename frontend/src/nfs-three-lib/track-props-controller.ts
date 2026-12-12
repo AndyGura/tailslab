@@ -95,7 +95,6 @@ function quaternionFromWxyz(q: number[] | undefined): Point4 {
  *   "quaternion": [w, x, y, z]}, ...]}`, positions in the same coordinates as the dummy position. The prop loops
  *   through the keyframes as the games do (`trackPropPose`) at the race time (`TrackPropsAssets.animationTime`), the
  *   first one is where the dummy is
- * - `is_unknown` (optional): the converter is not sure the prop looks like this in the game
  */
 export class TrackPropsController {
   // the images of `texture` by path
@@ -139,7 +138,7 @@ export class TrackPropsController {
     if ((dummy.type || 'model') !== 'model' || dummy.model_ref_id === undefined) {
       return null;
     }
-    let isUnknown = !!dummy.is_unknown;
+    let isUnknown = false;
     let object = await this.assets.loadModel(`${this.propsPath}/${dummy.model_ref_id}`, false);
     if (object) {
       this.applyTerrainMaterials(object);
