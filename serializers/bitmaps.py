@@ -145,8 +145,7 @@ class ImageSerializer(BaseFileSerializer):
         if self.settings.images__save_texts and data.get('text'):
             text_serializer = ShpiTextSerializer()
             text_path = f'{file_path[:-4]}_extra'
-            text_serializer.serialize(data['text'], text_path, block=ShpiText(), id=id + '/text')
-            saved_files.append(text_path)
+            saved_files += text_serializer.serialize(data['text'], text_path, block=ShpiText(), id=id + '/text')
         return saved_files
 
     def deserialize(self, file_paths: List[str], id=None, block=None, **kwargs):

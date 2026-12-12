@@ -295,8 +295,10 @@ class OripGeometrySerializer(BaseFileSerializer):
 
         from serializers import ShpiArchiveSerializer
 
-        ShpiArchiveSerializer().serialize(textures_shpi_data, path_join(path, 'assets/'), shpi_id, textures_shpi_block)
-        return export_scenes([scene], path, self.settings)
+        textures = ShpiArchiveSerializer().serialize(
+            textures_shpi_data, path_join(path, 'assets/'), shpi_id, textures_shpi_block
+        )
+        return textures + export_scenes([scene], path, self.settings)
 
     def deserialize(self, file_paths: List[str], id=None, block=None, **kwargs) -> dict:
         """The ORIP loaded under `id` with the geometry of an OBJ + MTL (a folder holding one OBJ, "geometry.obj"
@@ -879,8 +881,8 @@ class OrixGeometrySerializer(OripGeometrySerializer):
 
         from serializers import ShppArchiveSerializer
 
-        ShppArchiveSerializer().serialize(psh_data, path_join(path, 'assets/'), psh_id, psh_block)
-        return export_scenes([scene], path, self.settings)
+        textures = ShppArchiveSerializer().serialize(psh_data, path_join(path, 'assets/'), psh_id, psh_block)
+        return textures + export_scenes([scene], path, self.settings)
 
 
 def _nfs2_geo_textures_path(id: str) -> Optional[str]:
@@ -999,8 +1001,10 @@ class GeoGeometrySerializer(BaseFileSerializer):
 
         from serializers import ShpiArchiveSerializer
 
-        ShpiArchiveSerializer().serialize(textures_shpi_data, path_join(path, 'assets/'), shpi_id, textures_shpi_block)
-        return export_scenes([scene], path, self.settings)
+        textures = ShpiArchiveSerializer().serialize(
+            textures_shpi_data, path_join(path, 'assets/'), shpi_id, textures_shpi_block
+        )
+        return textures + export_scenes([scene], path, self.settings)
 
 
 def geo_sub_mesh_properties(part_index: int, polygons: List[dict], name: str = '') -> dict:

@@ -2057,7 +2057,9 @@ class EacTrackSerializer(BaseFileSerializer):
             (shpi_id, shpi_block, shpi_data), _ = texture_archive()
             from serializers import ShpiArchiveSerializer
 
-            ShpiArchiveSerializer().serialize(shpi_data, path_join(path, 'textures/'), shpi_id, shpi_block)
+            exported_files += ShpiArchiveSerializer().serialize(
+                shpi_data, path_join(path, 'textures/'), shpi_id, shpi_block
+            )
         except Exception:
             traceback.print_exc()
 

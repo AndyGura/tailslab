@@ -373,6 +373,24 @@ class TestMipmapExport(unittest.TestCase):
         self.assertEqual(sizes, [(2, 4), (1, 2), (1, 1)])
 
 
+class TestImageTextExport(unittest.TestCase):
+    def test_attached_text_file_is_listed_as_written(self):
+        block = EacImage()
+        image = block.new_data()
+        image.update(width=1, height=1, bitmap=[0xFF0000FF], text={'text': 'A 90 B 10 R 5 ROTATE'})
+        serializer = ImageSerializer()
+        saved = serializer.settings.images__save_texts
+        serializer.patch_settings({'images__save_texts': True})
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                files = serializer.serialize(image, os.path.join(tmp, 'SUN0.png'), id='SUN0', block=block)
+                written = {os.path.join(tmp, f) for f in os.listdir(tmp)}
+        finally:
+            serializer.patch_settings({'images__save_texts': saved})
+        self.assertEqual(set(files), written)
+        self.assertIn(os.path.join(tmp, 'SUN0_extra.txt'), files)
+
+
 class TestIndexedExport(unittest.TestCase):
     """8Bit images are saved as indexed PNGs which decode to the RGBA of `to_image`"""
 
