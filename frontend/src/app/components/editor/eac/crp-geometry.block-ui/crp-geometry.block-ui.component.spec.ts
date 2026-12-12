@@ -1,3 +1,4 @@
+import { SimpleChange } from '@angular/core';
 import { ComponentFixture } from '@angular/core/testing';
 import { Group } from 'three';
 import { CrpGeometryBlockUiComponent } from './crp-geometry.block-ui.component';
@@ -12,6 +13,26 @@ describe('CrpGeometryBlockUiComponent', () => {
     fixture = modelComponentFixture(CrpGeometryBlockUiComponent);
     component = fixture.componentInstance;
     component.preview.extraPath = '/out/356b/356b_extra.json';
+  });
+
+  it("should export a track with the converter's settings: no import, none of the car's settings patch", () => {
+    const serialization = {
+      file_type: '3D files directory',
+      is_directory: true,
+      output_file_name_suffix: null,
+      reversible: true,
+      reversible_settings_patch: { geometry__save_obj: true },
+    };
+    const schema = { block_class_mro: 'CrpGeometry', serialization, spatial_edit: [] } as any;
+    component.resourceSchema = schema;
+    component.ngOnChanges({ resourceSchema: new SimpleChange(undefined, schema, true) });
+    expect(component.trackSchema?.serialization).toEqual({
+      ...serialization,
+      reversible: false,
+      reversible_settings_patch: {},
+    });
+    // a car's or front-end model's export imports back: OBJ files
+    expect(component.modelSchema?.serialization).toEqual(serialization);
   });
 
   it('should dispose every controller it made when destroyed, loads of its model overlapping', async () => {
