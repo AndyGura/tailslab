@@ -78,10 +78,13 @@ class IniSectionText:
         name_start: int,
         name_end: int,
         case_sensitive: bool = False,
+        first_line_wins: bool = False,
     ):
         self.name = name
-        # lookups compare names exactly and a key's first line wins (Porsche.exe), else ignoring case (CINI)
+        # lookups compare names exactly (Porsche.exe), else ignoring case (CINI)
         self.case_sensitive = case_sensitive
+        # a key of several lines has its first line's value (Porsche.exe), else its last one's (CINI)
+        self.first_line_wins = first_line_wins
         self.header_start = header_start  # line start of the header
         self.header_end = header_end  # end of the header line with its line break
         self.name_start = name_start
@@ -93,7 +96,7 @@ class IniSectionText:
     def add(self, line: IniKeyLine):
         key = self._by_name.get(line.key)
         if key is None:
-            key = self._by_name[line.key] = IniKey(line.key, first_line_wins=self.case_sensitive)
+            key = self._by_name[line.key] = IniKey(line.key, first_line_wins=self.first_line_wins)
             self.keys.append(key)
         key.lines.append(line)
 
@@ -285,6 +288,7 @@ def parse_porsche_ini(raw: bytes) -> IniText:
                     name_start=name_start,
                     name_end=name_end,
                     case_sensitive=True,
+                    first_line_wins=True,
                 )
                 sections.append(section)
         elif section is not None:
