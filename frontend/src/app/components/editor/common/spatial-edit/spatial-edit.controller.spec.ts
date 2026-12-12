@@ -68,6 +68,26 @@ describe('SpatialEditController', () => {
     expect(previewed[previewed.length - 1][0].position.toArray()).toEqual([1, 2, 3]);
   });
 
+  it('should leave the handles of another kind picked while a move was committed alone', async () => {
+    let answer!: (handles: SpatialHandle[]) => void;
+    (controller as any).host.commit = (moves: SpatialMove[]) => {
+      commits.push(moves);
+      return new Promise<SpatialHandle[]>(resolve => (answer = resolve));
+    };
+    controller.setKind(VERTEX_KIND);
+    controller.setHandles([handle('3', [0, 0, 0])]);
+    controller.selectById('3');
+    const committed = controller.moveSelection(new Vector3(1, 0, 0), null);
+    // the dummies' mode picked before the backend answers: a dummy of the same id
+    controller.setKind(PROP_KIND);
+    controller.setHandles([handle('3', [9, 9, 9])]);
+    previewed = [];
+    answer([handle('3', [1, 0, 0])]);
+    await committed;
+    expect(previewed).toEqual([]);
+    expect(controller.selection$.value).toEqual([]);
+  });
+
   it('should not commit a move to the same place', async () => {
     controller.setKind(PROP_KIND);
     controller.setHandles([handle('1', [1, 2, 3])]);

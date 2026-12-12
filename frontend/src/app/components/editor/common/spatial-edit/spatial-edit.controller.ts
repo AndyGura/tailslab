@@ -224,7 +224,13 @@ export class SpatialEditController {
   private hoverFrame: number | null = null;
   private dragging = false;
   // the pivot and the selection when a move started
-  private moveStart: { position: Vector3; rotation: Quaternion; handles: SpatialHandle[] } | null = null;
+  // the move being made: the pivot and handles it started from, the kind they are of
+  private moveStart: {
+    position: Vector3;
+    rotation: Quaternion;
+    handles: SpatialHandle[];
+    kind: SpatialEditKind | null;
+  } | null = null;
   private readonly listeners: [EventTarget, string, (e: any) => void][] = [];
 
   constructor(
@@ -791,7 +797,12 @@ export class SpatialEditController {
 
   private startMove() {
     const handles = this.selection$.value;
-    this.moveStart = { position: this.pivot.position.clone(), rotation: this.pivot.quaternion.clone(), handles };
+    this.moveStart = {
+      position: this.pivot.position.clone(),
+      rotation: this.pivot.quaternion.clone(),
+      handles,
+      kind: this.kind,
+    };
     this.host.previewStart?.(handles);
   }
 
@@ -1052,6 +1063,13 @@ export class SpatialEditController {
       } finally {
         this.committing$.next(false);
       }
+    }
+    if (this.kind !== start.kind) {
+      // another kind picked meanwhile: its handles are shown, the moved ones are no more (an id of them may be one of
+      // the new kind's)
+      this.host.previewEnd?.();
+      this.previewPositions = null;
+      return;
     }
     // the transforms the data holds
     this.host.preview?.(
