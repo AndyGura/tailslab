@@ -609,6 +609,13 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
             changes[f'articles/{i}/parts/{j}/data/data/position'] = stored_value(
                 effect_block, _dict(place(_xyz(part['data']['position'])))
             )
+        # the spheres of the triangle parts (holding their level's vertices) move and turn with them
+        sphere_block = self._part_block('TrianglePart').field_blocks_map['unk_floats']
+        for j, part in nfs5_parts(article, 'rp'):
+            sphere = part['data']['unk_floats']
+            changes[f'articles/{i}/parts/{j}/data/data/unk_floats'] = stored_value(
+                sphere_block, [*place(tuple(sphere[:3])), sphere[3]]
+            )
         base_block = self._part_block('CrpBasePart')
         base_path = f'articles/{i}/parts/{base_j}/data/data'
         if turned and placed:

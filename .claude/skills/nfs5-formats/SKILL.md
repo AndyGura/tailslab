@@ -266,7 +266,8 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
 - Track editor (`resources/eac/maps/nfs5_spatial.py`, `Nfs5TrackSpatialEditable`, the first base of `CrpGeometry`;
   export space = CRP coordinates with y and z swapped): Props (`nfs5_track_props`: the articles with an object tag but
   the templates; an instance moves and turns by its `rt` parts, any other by its vertices (every level and frame, a
-  damaged part's offsets turned only), its effects and its Base box and centre; turned around the vertical axis),
+  damaged part's offsets turned only), its effects, its `pr` parts' spheres (`unk_floats`, holding their level's
+  vertices on tracks as on cars) and its Base box and centre; turned around the vertical axis),
   Terrain (the vertices of the other articles, frame 0, handle `lods` its level; the same corner of the articles whose
   sphere is near it moves along; the Base box and radius grow to hold it), Road (the
   `DmiS` slices: every slice of the game has its forward vector the unit direction to the next slice of its section

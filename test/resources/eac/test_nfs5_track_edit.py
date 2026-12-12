@@ -165,6 +165,31 @@ class TestNfs5TrackEdits(unittest.TestCase):
         self.assertAlmostEqual(base['box_min']['x'], min(t[0] for t in every), places=3)
         self.assertEqual(self.block.spatial_handle(self.data, 'prop', str(i))['rotation'], [0.0, 0.0, 0.0, 1.0])
 
+    def test_a_moved_prop_takes_the_spheres_of_its_triangle_parts_along(self):
+        i = nfs5_track_props(self.data)[0]
+        article = self.data['articles'][i]
+        triangles = nfs5_parts(article, 'rp')
+        self.assertTrue(triangles)
+        before = [list(part['data']['unk_floats']) for _, part in triangles]
+        handle = self.block.spatial_handle(self.data, 'prop', str(i))
+        moved = self.move('prop', handle, (20, -10, 3))[1]
+        self.move('prop', moved, rotation=[0.0, 0.0, math.sin(math.pi / 8), math.cos(math.pi / 8)])
+        _, base = nfs5_article_base(article)
+        centre = _xyz(base['centre'])
+        levels = {}
+        for _, part in nfs5_parts(article, 'tv'):
+            info = part['part_info']
+            if not info['damage'] and not info['animation_index']:
+                levels.setdefault(info['lod'], []).extend(_xyz(v['position']) for v in part['data'])
+        for (_, part), old in zip(triangles, before):
+            sphere = part['data']['unk_floats']
+            # moved by (20, 3, -10) in the CRP's axes, then turned an eighth about the vertical through the base centre
+            self.assertAlmostEqual(sphere[3], old[3], places=4)
+            moved_centre = [old[0] + 20, old[1] + 3, old[2] - 10]
+            self.assertAlmostEqual(math.dist(sphere[:3], centre), math.dist(moved_centre, centre), places=3)
+            for p in levels[part['part_info']['lod']]:
+                self.assertLessEqual(math.dist(sphere[:3], p), sphere[3] + 1e-3)
+
     def test_an_instance_moves_and_turns_by_its_transforms_with_its_lights(self):
         i = self.instance_with_lights()
         self.assertIn(i, nfs5_track_props(self.data))

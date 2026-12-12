@@ -719,8 +719,9 @@ class TrianglePartData(DeclarativeCompoundBlock):
         unk_floats = (
             ArrayBlock(length=4, child=DecimalBlock(length=4)),
             {
-                'description': 'Cars: a sphere holding every vertex of the `vt` part of the level (centre x, y, z, '
-                'radius; the same in every `pr` part of the level, `crp_bounding_sphere`)'
+                'description': 'A sphere holding every vertex of the `vt` part of the level (centre x, y, z, radius; '
+                "cars: the same in every `pr` part of the level, `crp_bounding_sphere`; a track prop's moves and turns "
+                'with it)'
             },
         )
         unk_zeros = (BytesBlock(length=16), {'is_unknown': True})
