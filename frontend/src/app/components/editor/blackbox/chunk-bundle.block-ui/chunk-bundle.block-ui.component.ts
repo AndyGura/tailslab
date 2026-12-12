@@ -14,6 +14,7 @@ import { BlockActionsComponent } from '../../common/block-actions/block-actions.
 import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { EditorComponent } from '../../editor.component';
 import { EntryListComponent } from '../../common/entry-list/entry-list.component';
+import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
 import { BlockSchema } from '../../types';
 import { fileFormatIcon } from '../../../../utils/file-format-icon';
 import { isLazyStub, lazyLabel } from '../../../../utils/lazy';
@@ -103,6 +104,7 @@ export function chunkTitle(schema: BlockSchema | undefined, data: any): string {
     DetailPaneComponent,
     CompoundBlockUiComponent,
     MatProgressSpinner,
+    LinkedFilesComponent,
     forwardRef(() => EditorComponent),
   ],
 })

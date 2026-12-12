@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, forwardRef } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, forwardRef, Input } from '@angular/core';
 import { BlockData, BlockSchema } from '../../types';
 import { isFileId, joinId } from '../../../../utils/join-id';
 import { fileFormatIcon } from '../../../../utils/file-format-icon';
@@ -25,6 +25,7 @@ import {
 } from '../../common/entry-list/entry-list.component';
 import { ListHideButtonComponent, ListPanelComponent } from '../../common/list-panel/list-panel.component';
 import { DetailPaneComponent } from '../../common/detail-pane/detail-pane.component';
+import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
 
 // an unloaded entry (`isLazyStub`) has `alias` only, until it is selected
 type ArchiveChildData = {
@@ -53,7 +54,7 @@ const ROW_ACTIONS_WITH_EDIT: EntryListAction[] = [{ id: 'edit', icon: 'edit', to
 /**
  * An archive (`ArchiveBlock`: WWWW, SHPI, BIGF, C0FB...): its entries on the left (named by their alias; edited, moved,
  * removed, added) in `EntryListComponent` (in a `ListPanelComponent`), the selected one on the right in its own editor
- * (in a `DetailPaneComponent`), the archive's own fields first. A subclass shows another list of entries the same way
+ * (in a `DetailPaneComponent`), the archive's own fields with its linked files first. A subclass shows another list of entries the same way
  * (`entriesField` and the entry methods): `ChunkBundleBlockUiComponent`. The rows (`rows`: label, detail, icon... of
  * the entry methods) are made once per change of the entries, not per check: a file of thousands of entries stays fast
  */
@@ -75,10 +76,14 @@ const ROW_ACTIONS_WITH_EDIT: EntryListAction[] = [{ id: 'edit', icon: 'edit', to
     DetailPaneComponent,
     CompoundBlockUiComponent,
     MatProgressSpinner,
+    LinkedFilesComponent,
     forwardRef(() => EditorComponent),
   ],
 })
 export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: string]: any }> {
+  // the block's linked files (`app-linked-files`: a track texture archive's sky files) shown with its own fields; false
+  // in a host showing them itself (the track viewer's data view)
+  @Input() linkedFilesPanel = true;
   // the field of the block with the entries, their title (a subclass may set them from the block: `setupSchema`)
   entriesField: string = 'children';
   entriesLabel: string = 'Children';

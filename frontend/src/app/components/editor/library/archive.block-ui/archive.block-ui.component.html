@@ -70,18 +70,23 @@
   </app-list-panel>
   @if (selectedValue) {
     <app-detail-pane>
-      @if (selectedValue === '___headers___' && !hasHeaderFields) {
-        <p class="block-description">{{ resourceSchema?.block_description }}</p>
-      } @else if (selectedValue === '___headers___') {
-        <app-compound-block-ui
-          [resourceId]="resourceId"
-          [resourceName]="resourceName"
-          [resourceData]="resourceData"
-          [resourceSchema]="resourceSchema"
-          [resourceDescription]="resourceDescription"
-          [hideName]="hideName"
-          [hideBlockActions]="true"
-          [fieldBlacklist]="[entriesField]"></app-compound-block-ui>
+      @if (selectedValue === '___headers___') {
+        @if (linkedFilesPanel) {
+          <app-linked-files variant="panel" [resourceId]="resourceId" [disabled]="disabled"></app-linked-files>
+        }
+        @if (!hasHeaderFields) {
+          <p class="block-description">{{ resourceSchema?.block_description }}</p>
+        } @else {
+          <app-compound-block-ui
+            [resourceId]="resourceId"
+            [resourceName]="resourceName"
+            [resourceData]="resourceData"
+            [resourceSchema]="resourceSchema"
+            [resourceDescription]="resourceDescription"
+            [hideName]="hideName"
+            [hideBlockActions]="true"
+            [fieldBlacklist]="[entriesField]"></app-compound-block-ui>
+        }
       } @else if (isEntryLoading(selectedValue[1])) {
         <div class="child-loading">
           <mat-spinner mode="indeterminate" [diameter]="40"></mat-spinner>

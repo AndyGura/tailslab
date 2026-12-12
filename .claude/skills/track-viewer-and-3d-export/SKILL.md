@@ -214,7 +214,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   process: preview and GUI export read it. `variant="sidebar"` is a section of a 3D editor's sidebar (folded at first,
   unfolding it holds for the next editor; the model editor puts it first and emits `linkedFilesChange`: each model
   component exports its model again),
-  `variant="panel"` a box over another editor (track viewer, image, audio, NFS5 data editors); `changed` after a
+  `variant="panel"` a box over another editor (image, audio, NFS5 data editors; an archive's or chunk bundle's with
+  its own fields, the headers row selected: a track texture archive's sky files, `linkedFilesPanel` false in the
+  track viewer's data view, whose sidebar has them); `changed` after a
   pick, `loaded` with the list. Each file read has a mark of where its data comes from (`source`: "disk"; "tab": open
   in a tab, read as it is there; "tab ●": with unsaved changes, read with them) and an Open button (`openInTab`: its
   tab, opened or shown). A model export reads a linked file open in a tab as it is there and is made again after an
