@@ -1,6 +1,7 @@
 import re
 from typing import Dict, List, Optional, Tuple
 
+from library.exceptions import DataIntegrityException
 from library.read_blocks import (
     REMAINING,
     ArrayBlock,
@@ -680,11 +681,18 @@ class Nfs5TrackScene(Nfs5TrackSceneSpatialEditable, TextFileBlock):
 
     def render(self, data) -> Tuple[bytes, Dict[str, int]]:
         """The text as read, the changed values of its typed elements written over their words: `%f` (6 decimals),
-        `%d`"""
+        `%d`. The elements stay those of the text: an element array of another length raises (its values would go to
+        the elements of the text in file order, the ones after an added or removed element shifted into the next
+        one's)"""
         raw = data['source_text'].encode('latin-1')
         read = _scn_elements(raw)
         patches = []
-        for key, versions in _SCN_ELEMENTS.values():
+        for word, (key, versions) in _SCN_ELEMENTS.items():
+            if len(data.get(key, [])) != len(read[key]):
+                raise DataIntegrityException(
+                    f'{len(data.get(key, []))} {word.decode()}s given for the {len(read[key])} of the scene text: '
+                    'elements can not be added or removed, only their values changed'
+                )
             kinds = dict(_SCN_ELEMENT_FIELDS[key])
             for (old, spans), new in zip(read[key], data.get(key, [])):
                 for span_key, span in spans.items():

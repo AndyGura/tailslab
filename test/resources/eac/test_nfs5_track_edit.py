@@ -10,6 +10,7 @@ from unittest import mock
 from api.endpoints.file_api import FileAPI
 from library import require_resource
 from library.changes_service import ChangesService
+from library.exceptions import DataIntegrityException
 from library.loader import clear_file_cache, require_resource_as
 from library.spatial_edit import apply_spatial_moves
 from library.utils.id import join_id, path_to_name
@@ -474,6 +475,22 @@ class TestNfs5TrackEdits(unittest.TestCase):
         self.assertEqual(block.unpack_from_bytes(written)['audio_elements'][0]['interval'], 120)
         # 100.000000 -> 75.500000, 50 -> 120
         self.assertEqual(len(written), len(raw))
+
+    def test_the_scene_refuses_elements_added_or_removed(self):
+        # the text keeps its elements: a value is written over the one of its element in file order, an element added
+        # or removed would shift the values of the ones after it into another element's text
+        with open(self.scene_path, 'rb') as f:
+            raw = f.read()
+        block = Nfs5TrackScene()
+        data = block.unpack_from_bytes(raw)
+        count = len(data['audio_elements'])
+        removed = {**data, 'audio_elements': data['audio_elements'][1:]}
+        with self.assertRaisesRegex(DataIntegrityException, f'{count - 1} AUDIO_ELEMENT.*{count}'):
+            block.write(removed)
+        added = {**data, 'audio_elements': data['audio_elements'] + [dict(data['audio_elements'][0])]}
+        with self.assertRaises(DataIntegrityException):
+            block.write(added)
+        self.assertEqual(block.write(data), raw)
 
     def test_the_chunks_hold_the_lights_and_sound_sources_and_are_written_again_only_where_they_changed(self):
         i = self.instance_with_lights()

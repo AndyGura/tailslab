@@ -258,7 +258,8 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   replacing an earlier one; every bank holds one sound): `CrpGeometrySerializer.serialize_preview_asset` "sound"
   exports it into "sounds/<sound>/" with "bank.json". `Nfs5TrackScene` also types the scene files' `GEOM_ELEMENT`s
   (versions 4, 5), `TRIGGER_ELEMENT`s (3..5) and `CAMERA_ELEMENT`s (4) by their readers (`_SCN_ELEMENTS`: the fields
-  of each version, written over their words; every one of the 78 game files writes back byte-exact).
+  of each version, written over their words; every one of the 78 game files writes back byte-exact). The elements
+  stay those of the text: a write of an element array of another length raises (no element is added or removed).
   `ai_line.json` / `ai_line_reverse.json` (`_write_track_ai_lines`): the racing lines `racer/work/<track>0.lsp` /
   `<track>1.lsp` (linked files `NFS5_TRACK_RACING_LINE`, `NFS5_TRACK_RACING_LINE_REVERSE`) along the sections, a point
   per slice at the slice's height (both files index the points by slice).
