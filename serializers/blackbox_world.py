@@ -10,6 +10,7 @@ sections around the camera (`serialize_chunks`) and for the meshes their objects
 import json
 import os
 import threading
+import time
 import traceback
 from collections.abc import Sequence
 from typing import Dict, Iterable, List, Optional
@@ -174,12 +175,24 @@ NFSMW_WORLD_TEXTURE_PACKS = [
 _EXPORT_LOCK = threading.RLock()
 
 
+# Windows refuses to replace a file open without FILE_SHARE_DELETE (the GUI's server sending it): tried again meanwhile
+_REPLACE_ATTEMPTS = 20
+_REPLACE_WAIT = 0.05
+
+
 def _write_atomically(file_path: str, write) -> str:
     """`write(temporary path)`, then the file moved to `file_path` at once: the GUI never reads a file half written"""
     temporary = f'{file_path}.{os.getpid()}.{threading.get_ident()}.tmp'
     try:
         write(temporary)
-        os.replace(temporary, file_path)
+        for attempt in range(_REPLACE_ATTEMPTS):
+            try:
+                os.replace(temporary, file_path)
+                break
+            except PermissionError:
+                if attempt == _REPLACE_ATTEMPTS - 1:
+                    raise
+                time.sleep(_REPLACE_WAIT)
     finally:
         if os.path.exists(temporary):
             os.remove(temporary)

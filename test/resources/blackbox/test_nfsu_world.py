@@ -478,5 +478,30 @@ class TestNfsuWorld(unittest.TestCase):
             self.assertAlmostEqual(vertex['position'][axis], moved['position'][axis], places=3)
 
 
+class TestWriteAtomically(unittest.TestCase):
+    def test_file_open_without_delete_sharing_should_be_replaced_once_closed(self):
+        from serializers import blackbox_world
+
+        replace = os.replace
+        attempts = []
+
+        def replace_once_closed(source, destination):
+            # Windows: the GUI's server sends the file meanwhile (open without FILE_SHARE_DELETE)
+            attempts.append(destination)
+            if len(attempts) < 3:
+                raise PermissionError(13, 'The process cannot access the file', destination)
+            replace(source, destination)
+
+        with tempfile.TemporaryDirectory() as out:
+            file_path = os.path.join(out, 'world_layout.json')
+            with open(file_path, 'w') as f:
+                f.write('old')
+            with patch.object(blackbox_world.os, 'replace', replace_once_closed):
+                blackbox_world._write_atomically(file_path, lambda temporary: open(temporary, 'w').write('new'))
+            with open(file_path) as f:
+                self.assertEqual(f.read(), 'new')
+            self.assertEqual(os.listdir(out), ['world_layout.json'])
+
+
 if __name__ == '__main__':
     unittest.main()

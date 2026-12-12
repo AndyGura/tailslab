@@ -603,7 +603,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   once more after (`edited`: the edit discarded, the file read again).
   The exports run one at a time (`_EXPORT_LOCK`: pywebview runs each GUI call in a thread of its own, which would parse
   and unload the same lazy packs and write the same files together) and every file is written to a temporary name and
-  moved into place (`_write_atomically`): a texture read half written stays black in the viewer. The viewer asks for a
+  moved into place (`_write_atomically`; on Windows a file the GUI's server holds open is moved when it lets go, tried
+  again for up to a second): a texture read half written stays black in the viewer. The viewer asks for a
   mesh that failed once more and for a texture that failed to load again with the next mesh drawing it, both
   logged as errors (the GUI log).
   NFSU2's animated plane meshes (ANM_JUMBOPLANE_1A_DW_*, hidden by flag 0x10) hold no geometry: every copy of L4RA's
