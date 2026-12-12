@@ -15,11 +15,11 @@ import {
   RepeatWrapping,
   SrcAlphaFactor,
   Texture,
-  TextureLoader,
   Vector3,
   WebGLRenderer,
 } from 'three';
 import { Point3 } from '@gg-web-engine/core';
+import { AssetTextureLoader } from './asset-texture-loader';
 import { setupNfs1Texture } from './nfs1-model-utils';
 import { CarMeshController } from './car-mesh-controller';
 import { SceneSun } from './scene-sky';
@@ -932,7 +932,7 @@ export class Nfs2CarMeshController implements CarMeshController {
     }
     this.voodooReady = true;
     // Render_LoadFxTextures 0x434f60, R3dfx_SetState: filtered bilinearly, no mipmaps; the reflection pass wraps
-    const texture = new TextureLoader().load(this.voodooEnvMap);
+    const texture = new AssetTextureLoader().load(this.voodooEnvMap);
     texture.colorSpace = 'srgb';
     texture.flipY = false;
     texture.wrapS = RepeatWrapping;
@@ -1060,17 +1060,17 @@ export class Nfs2CarMeshController implements CarMeshController {
     assetsPath: string,
     framesOf?: (part: number, texture: string) => number,
   ) {
-    const loader = new TextureLoader();
+    const loader = new AssetTextureLoader();
     const loaded = new Map<string, Texture>();
     const load = (name: string, like: Texture): Texture => {
       let texture = loaded.get(name);
       if (!texture) {
         // a frame that can't load is drawn as frame 0 (an empty texture is cut out by the alpha test: the polygon
         // vanished while braking when the brake light frames were not on the CDN)
-        texture = loader.load(`${assetsPath}/${name}.png`, undefined, undefined, () => this.frameMissing(texture!));
+        texture = loader.load(`${assetsPath}/${name}.png`, undefined, () => this.frameMissing(texture!));
         setupNfs1Texture(texture);
         texture.name = name;
-        // as the GLB's own textures: not flipped (TextureLoader's default is)
+        // as the GLB's own textures: not flipped (the loader's default is)
         texture.flipY = like.flipY;
         texture.wrapS = ClampToEdgeWrapping;
         texture.wrapT = ClampToEdgeWrapping;

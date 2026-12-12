@@ -14,10 +14,10 @@ import {
   Scene,
   SRGBColorSpace,
   Texture,
-  TextureLoader,
   Vector3,
   Vector4,
 } from 'three';
+import { AssetTextureLoader } from './asset-texture-loader';
 import { NfsuCarEmitter, NfsuCarParticles, NfsuEmitterPlace, NfsuParticleSource } from './nfsu-car-particles';
 import { SCENE_SKY_MEAN_GLSL, SceneSun } from './scene-sky';
 import { CarMeshController } from './car-mesh-controller';
@@ -632,7 +632,7 @@ export class NfsuCarMeshController implements CarMeshController {
   private readonly copies = new Map<Mesh, Mesh[]>();
   private readonly materials: Material[] = [];
   private readonly textures: Texture[] = [];
-  private readonly textureLoader = new TextureLoader();
+  private readonly textureLoader = new AssetTextureLoader();
   private readonly sky = nfsuSkyUniforms();
   private readonly paintUniforms = lightUniforms();
   // NFSMW's 3 directional lights in the world (`NFSMW_LIGHTS`)

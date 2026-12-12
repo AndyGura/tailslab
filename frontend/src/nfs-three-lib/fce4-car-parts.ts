@@ -9,9 +9,9 @@ import {
   Object3D,
   SRGBColorSpace,
   Texture,
-  TextureLoader,
   Vector3,
 } from 'three';
+import { AssetTextureLoader } from './asset-texture-loader';
 
 /**
  * The parts of an NFS4 car.fce (FCE4) as nfs4.exe draws them in a race (Render_CarParts 0x50dd60) and damages them
@@ -243,7 +243,7 @@ export class Fce4CarParts {
     if (options.brokenGlassTexture instanceof Texture) {
       this.glassTexture = options.brokenGlassTexture;
     } else if (options.brokenGlassTexture) {
-      new TextureLoader().load(options.brokenGlassTexture, texture => {
+      new AssetTextureLoader().load(options.brokenGlassTexture, texture => {
         if (this.disposed) {
           texture.dispose();
           return;

@@ -21,10 +21,10 @@ import {
   RepeatWrapping,
   SphereGeometry,
   Texture,
-  TextureLoader,
   LoadingManager,
 } from 'three';
 import { ThreeDisplayObjectComponent, ThreeGgWorld, ThreeTypeDoc } from '@gg-web-engine/three';
+import { AssetTextureLoader } from './asset-texture-loader';
 import { setupNfs1Texture } from './nfs1-model-utils';
 import { TextureAnimation, TextureAnimationFrames } from './texture-animation';
 import { meshTextureName, TrackProp, TrackPropsAssets, TrackPropsController } from './track-props-controller';
@@ -197,7 +197,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
   private _sceneLighting: SceneSun | null = null;
   protected readonly raceDirection$: BehaviorSubject<string>;
   protected readonly startStage$: BehaviorSubject<number>;
-  public readonly textureLoader = new TextureLoader();
+  public readonly textureLoader = new AssetTextureLoader();
   private readonly terrainMaterials: { [key: string]: MeshBasicMaterial } = {};
   // The same drawing the vertex shading (`vertexShadingMaterial`), for meshes with vertex colours
   private readonly shadedTerrainMaterials: { [key: string]: MeshBasicMaterial } = {};
@@ -239,7 +239,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     this.raceDirection$ = track.raceDirection$ ?? new BehaviorSubject('forward');
     this.startStage$ = track.startStage$ ?? new BehaviorSubject(0);
     if (track.assetQuery) {
-      this.textureLoader.manager = textureQueryManager(track.assetQuery);
+      this.textureLoader.query = track.assetQuery;
     }
   }
 

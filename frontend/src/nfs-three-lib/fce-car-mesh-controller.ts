@@ -11,11 +11,11 @@ import {
   Scene,
   SRGBColorSpace,
   Texture,
-  TextureLoader,
   Vector3,
   Vector4,
   WebGLRenderer,
 } from 'three';
+import { AssetTextureLoader } from './asset-texture-loader';
 import { sceneSkyCube, sceneSkyTopColor, sceneTrackLight } from './scene-sky';
 import { Fce4CarParts, Fce4CarPartsOptions, fce4PartOf } from './fce4-car-parts';
 import { FceCarLights, FceHeadlights } from './fce-car-lights';
@@ -1329,7 +1329,7 @@ export class FceCarMeshController implements CarMeshController {
           }
           const paint = new PaintUniforms(this.colorUniforms, fce4);
           this.paintTextures.set(map, paint);
-          new TextureLoader().load(
+          new AssetTextureLoader().load(
             url,
             mask => {
               if (this.disposed) {
@@ -1345,7 +1345,6 @@ export class FceCarMeshController implements CarMeshController {
               paint.mask.value = mask;
               paint.enabled.value = 1;
             },
-            undefined,
             // no paint mask: the texture is not painted
             () => {},
           );

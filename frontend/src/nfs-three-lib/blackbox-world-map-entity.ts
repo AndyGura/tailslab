@@ -37,7 +37,6 @@ import {
   Scene,
   SRGBColorSpace,
   Texture,
-  TextureLoader,
   Vector3,
   Vector4,
   WebGLCubeRenderTarget,
@@ -45,16 +44,11 @@ import {
   WebGLRenderTarget,
 } from 'three';
 import { takeUntil } from 'rxjs';
+import { AssetTextureLoader } from './asset-texture-loader';
 import { Nfs6Ps2Passes, NfsuFog, NfsuMeshController, NfsuObjectShading, NfsuReflection } from './nfsu-mesh-controller';
 import { NfsuCarFlareLayer, nfsuFlareLayer } from './nfsu-car-mesh-controller';
 import { SceneSun } from './scene-sky';
-import {
-  BuiltChunk,
-  textureQueryManager,
-  TrackHandleRef,
-  TrackMapEntity,
-  TrackMapEntityOptions,
-} from './track-map-entity';
+import { BuiltChunk, TrackHandleRef, TrackMapEntity, TrackMapEntityOptions } from './track-map-entity';
 import { onOffSceneOption, TrackSceneOption } from './track-controller';
 
 /**
@@ -1116,7 +1110,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private readonly textures = new Map<string, Texture>();
   // the frames of the animated textures as loaded, once for every mesh (`frameTexture`)
   private readonly frameTextures = new Map<string, Promise<Texture>>();
-  private readonly loader = new TextureLoader();
+  private readonly loader = new AssetTextureLoader();
   // objects placed elsewhere while a drag previews their move, until their section is loaded again
   private readonly overrides = new Map<string, Matrix4>();
   private camera: Camera | null = null;
@@ -1167,7 +1161,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   ) {
     super(mapGraph, { ...options, loadDepth: 1, inertia: 0 });
     if (options.assetQuery) {
-      this.loader.manager = textureQueryManager(options.assetQuery);
+      this.loader.query = options.assetQuery;
     }
     this.source = new BlackBoxWorldSource(options.exportPath || '', options);
     this.sunDirection = sunDirection;
@@ -2154,7 +2148,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     let texture = this.textures.get(key);
     if (!texture) {
       // one that fails to load (black) is asked for again by the next mesh drawing it
-      texture = this.loader.load(`${this.source.baseUrl}textures/${name}.png`, undefined, undefined, err => {
+      texture = this.loader.load(`${this.source.baseUrl}textures/${name}.png`, undefined, err => {
         console.error(`Could not load the texture ${name}`, err);
         this.textures.delete(key);
       });

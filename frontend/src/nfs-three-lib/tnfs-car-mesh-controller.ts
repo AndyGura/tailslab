@@ -7,9 +7,9 @@ import {
   MeshBasicMaterial,
   Object3D,
   Texture,
-  TextureLoader,
   Vector3,
 } from 'three';
+import { AssetTextureLoader } from './asset-texture-loader';
 import { setupNfs1Texture } from './nfs1-model-utils';
 import { CarMeshController } from './car-mesh-controller';
 import { SceneSun } from './scene-sky';
@@ -627,8 +627,8 @@ export class TnfsCarMeshController implements CarMeshController {
       return;
     }
 
-    const loader = new TextureLoader();
-    // the GLB's UVs, as its own (embedded, identical) tyre images: not flipped, unlike TextureLoader's default
+    const loader = new AssetTextureLoader();
+    // the GLB's UVs, as its own (embedded, identical) tyre images: not flipped, unlike the loader's default
     const loadTyres = (name: string) =>
       [1, 2, 3, 4].map(i => {
         const t = loader.load(`${assetsPath}/${name}${i}.png`);

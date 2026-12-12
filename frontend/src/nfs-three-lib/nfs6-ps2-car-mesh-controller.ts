@@ -12,11 +12,11 @@ import {
   Scene,
   SRGBColorSpace,
   Texture,
-  TextureLoader,
   Vector2,
   Vector3,
   Vector4,
 } from 'three';
+import { AssetTextureLoader } from './asset-texture-loader';
 import { SCENE_SKY_MEAN_GLSL, SceneSun, sceneSkyCube } from './scene-sky';
 import { CarMeshController } from './car-mesh-controller';
 import { faceCamera, flareQuadGeometry, halfWidthTan, viewDepth } from './flare-quad';
@@ -670,7 +670,7 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
   private spinAngle = 0;
   private readonly materials: { [name: string]: Material[] } = {};
   private readonly originalMaps = new Map<Material, Texture | null>();
-  private readonly textureLoader = new TextureLoader();
+  private readonly textureLoader = new AssetTextureLoader();
   private readonly textures: { [url: string]: Promise<Texture> } = {};
   private readonly animations: TextureAnimationFrames[] = [];
   private animationTimer: any = null;

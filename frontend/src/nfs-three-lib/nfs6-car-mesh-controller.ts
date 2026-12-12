@@ -15,9 +15,9 @@ import {
   SphereGeometry,
   SRGBColorSpace,
   Texture,
-  TextureLoader,
   Vector3,
 } from 'three';
+import { AssetTextureLoader } from './asset-texture-loader';
 import { SCENE_SKY_MEAN_GLSL, SceneSun, sceneSkyCube } from './scene-sky';
 import { CarMeshController } from './car-mesh-controller';
 
@@ -577,7 +577,7 @@ export class Nfs6CarMeshController implements CarMeshController {
   private spinAngle = 0;
   // materials, which use the skin texture
   private skinMaterials: MeshBasicMaterial[] = [];
-  private readonly textureLoader = new TextureLoader();
+  private readonly textureLoader = new AssetTextureLoader();
   private animationTimer: any = null;
   private baseUrl: string | null = null;
   private readonly uniforms = new Nfs6CarUniforms();

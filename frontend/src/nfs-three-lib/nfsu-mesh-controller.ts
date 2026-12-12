@@ -15,12 +15,12 @@ import {
   Scene,
   SRGBColorSpace,
   Texture,
-  TextureLoader,
   Vector2,
   Vector3,
   Vector4,
   ZeroFactor,
 } from 'three';
+import { AssetTextureLoader } from './asset-texture-loader';
 import { SCENE_SKY_MEAN_GLSL, sceneSkyCube } from './scene-sky';
 import { NFS6_PS2_RSQRT } from './nfs6-ps2-car-mesh-controller';
 import { TextureAnimation, TextureAnimationFrames } from './texture-animation';
@@ -875,7 +875,7 @@ export class NfsuMeshController {
   private readonly materials: Material[] = [];
   private readonly textures: Texture[] = [];
   private readonly animations: TextureAnimationFrames[] = [];
-  private readonly textureLoader = new TextureLoader();
+  private readonly textureLoader = new AssetTextureLoader();
   private readonly start = performance.now();
 
   /** Whether the export has the game's shading (model.json "objects") */
