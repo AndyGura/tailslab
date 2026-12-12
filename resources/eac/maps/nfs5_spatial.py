@@ -177,6 +177,14 @@ def _add(a, b) -> Point:
     return a[0] + b[0], a[1] + b[1], a[2] + b[2]
 
 
+def _points_at(slice_from: Dict, slice_to: Dict) -> bool:
+    """True when the stored forward vector of `slice_from` points at `slice_to` (within about 2.5°)"""
+    direction = _sub(_xyz(slice_to['position']), _xyz(slice_from['position']))
+    length = math.sqrt(sum(c * c for c in direction))
+    forward = _xyz(slice_from['forward'])
+    return length > 1e-6 and sum(d * f for d, f in zip(direction, forward)) / length > 0.999
+
+
 def _turn(v, angle: float) -> Point:
     """A CRP vector turned by `angle` around the export's vertical axis (the CRP's y)"""
     return _xyz(rotate_export_yaw(_dict(v), angle))
@@ -618,7 +626,8 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
         """A slice moved, the vectors of the slices next to it made again as every slice of the game has them: the
         forward vector the unit direction to the next slice of the section (a section's last slice keeps its own), the
         right vector square in x / z to the bisector of the previous slice's forward vector and its own (a section's
-        first slice: its own)"""
+        first slice: its own). A loop (a section whose last slice's forward vector points at its first slice: the skid
+        pad) has the first slice after the last"""
         from serializers.misc.nfs5_track_chunks import nfs5_track_spline
 
         k, slices, lengths = nfs5_track_spline(read_data)
@@ -628,29 +637,32 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
             return {}
         path = f'common_parts/{k}/data/data'
         changes = {f'{path}/{n}/position': new_point}
-        # the sections of "TmiS" (one without)
-        firsts, ends = set(), set()
+        # the slices after and before each slice in its section of "TmiS" (one without), None at an open end
+        following, preceding = {}, {}
         at = 0
         for length in lengths if len(lengths or []) >= 2 else [len(slices)]:
-            firsts.add(at)
+            first, last = at, at + length - 1
             at += length
-            ends.add(at - 1)
+            for m in range(first, last):
+                following[m], preceding[m + 1] = m + 1, m
+            if last > first and _points_at(slices[last], slices[first]):
+                following[last], preceding[first] = first, last
         position = lambda m: _xyz(new_point) if m == n else _xyz(slices[m]['position'])
         vector_block = self._slice_block('forward')
         forwards = {}
-        for m in (n - 1, n):
-            if m < 0 or m + 1 >= len(slices) or m in ends:
+        for m in (preceding.get(n), n):
+            if m is None or following.get(m) is None:
                 continue
-            direction = _sub(position(m + 1), position(m))
+            direction = _sub(position(following[m]), position(m))
             length = math.sqrt(sum(c * c for c in direction))
             if length > 1e-6:
                 forwards[m] = stored_value(vector_block, _dict(tuple(c / length for c in direction)))
                 changes[f'{path}/{m}/forward'] = forwards[m]
         forward = lambda m: forwards.get(m, slices[m]['forward'])
-        for m in (n - 1, n, n + 1):
-            if m < 0 or m >= len(slices):
+        for m in (preceding.get(n), n, following.get(n)):
+            if m is None or not 0 <= m < len(slices):
                 continue
-            before = forward(m) if m in firsts else forward(m - 1)
+            before = forward(m) if preceding.get(m) is None else forward(preceding[m])
             bisector = (before['x'] + forward(m)['x'], before['z'] + forward(m)['z'])
             length = math.hypot(*bisector)
             if length > 1e-6:

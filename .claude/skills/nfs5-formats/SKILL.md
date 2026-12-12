@@ -271,7 +271,9 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   sphere is near it moves along; the Base box and radius grow to hold it), Road (the
   `DmiS` slices: every slice of the game has its forward vector the unit direction to the next slice of its section
   (a section's last keeps its own) and its right vector square in x / z to the bisector of the previous slice's
-  forward and its own (a section's first: its own), checked on all 15 tracks; a move makes them again), Lights (an
+  forward and its own (a section's first: its own), checked on all 15 tracks; a section whose last slice's forward
+  points at its first slice is a loop, the first slice after the last: the skid pad's one section; a move makes them
+  again, of the moved slice and its neighbours in its section), Lights (an
   instance's through its `rt`), Sounds, Triggers and Cameras (`Nfs5TrackSceneSpatialEditable`: the positions of the
   `AUDIO_ELEMENT`s of the audio scene, of the `TRIGGER_ELEMENT`s of the start file `<track>_fstart.scn` (linked file
   `NFS5_TRACK_START_SCENE`, the line's two ends along) and of the `CAMERA_ELEMENT`s of `<track>_cameras.scn`

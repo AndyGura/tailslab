@@ -229,6 +229,24 @@ class TestNfs5TrackEdits(unittest.TestCase):
             self.assertAlmostEqual(right['z'], -bisector[0], places=5)
             self.assertEqual(right['y'], 0)
 
+    def test_a_moved_slice_of_a_loop_keeps_the_vectors_across_its_start(self):
+        # the skid pad is one section of 234 slices, the last one's forward vector pointing at slice 0: a loop
+        def unit(v):
+            length = math.sqrt(sum(x * x for x in v))
+            return [x / length for x in v]
+
+        last = len(self.slices) - 1
+        for n in (0, last):
+            handle = self.block.spatial_handle(self.data, 'road_point', str(n))
+            self.move('road_point', handle, (2, 0, 0))
+            direction = unit([self.slices[0]['position'][c] - self.slices[last]['position'][c] for c in 'xyz'])
+            for k, c in enumerate('xyz'):
+                self.assertAlmostEqual(self.slices[last]['forward'][c], direction[k], places=5)
+            before, own = self.slices[last]['forward'], self.slices[0]['forward']
+            bisector = unit([before['x'] + own['x'], before['z'] + own['z']])
+            self.assertAlmostEqual(self.slices[0]['right']['x'], bisector[1], places=5)
+            self.assertAlmostEqual(self.slices[0]['right']['z'], -bisector[0], places=5)
+
     def test_a_moved_terrain_vertex_takes_the_same_corner_of_the_articles_next_to_it_along(self):
         layout = nfs5_track_chunks(self.data)
         handles = self.block.spatial_handles(self.data, 'terrain_vertex', [5])
