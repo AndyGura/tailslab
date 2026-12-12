@@ -1,8 +1,10 @@
 import { ChangeDetectionStrategy, Component, inject, Input, OnChanges } from '@angular/core';
 import { FileTab } from '../../services/open-files.service';
 import { FileTabContext } from '../../services/file-tab-context';
+import { HiddenLists } from '../editor/common/list-panel/list-panel.component';
 
-// The editor of a file open in a tab, kept while another tab shows (hidden then: `active` false)
+// The editor of a file open in a tab, kept while another tab shows (hidden then: `active` false), with the lists its
+// editors hid (`HiddenLists`) of its own
 @Component({
   selector: 'app-file-tab',
   template: `
@@ -26,7 +28,7 @@ import { FileTabContext } from '../../services/file-tab-context';
     `,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  providers: [FileTabContext],
+  providers: [FileTabContext, HiddenLists],
   standalone: false,
 })
 export class FileTabComponent implements OnChanges {

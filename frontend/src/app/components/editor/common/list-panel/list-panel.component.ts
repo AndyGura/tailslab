@@ -20,7 +20,8 @@ const MIN_REST_WIDTH = 200;
 
 /**
  * Which lists are hidden (`ListPanelComponent`): a list and every list outside it, by a stack of hides (each the
- * depth of the list it hid, deeper than the one before); a restore takes back the last hide only
+ * depth of the list it hid, deeper than the one before); a restore takes back the last hide only. Each file tab has its
+ * own (`FileTabComponent`'s providers); the root's is of the editors outside a tab
  */
 @Injectable({ providedIn: 'root' })
 export class HiddenLists {
