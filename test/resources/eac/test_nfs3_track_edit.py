@@ -178,6 +178,14 @@ class TestNfs3TrackSpatialEdits(unittest.TestCase):
         self.assertTrue(all(abs(f['position']['x'] - b['x'] - 4) < 1e-3 for f, b in zip(frames, before)))
         self.assertEqual([f['position']['z'] for f in frames], [b['z'] for b in before])
 
+    def test_the_col_props_draw_no_texture_of_their_own(self):
+        # the FRD draws their models (the global extra objects): "Edit texture" of a COL prop offers nothing
+        folder = _track_folder(self)
+        name, block, data = require_file(os.path.join(folder, 'TR00.FRD'))
+        col_id = block.spatial_edit_resource(name, 'col_prop')
+        (_, col_block, col), _ = require_resource(col_id)
+        self.assertEqual(col_block.spatial_textures(col, 'col_prop', ['0', '1'], col_id), [])
+
     def test_road_points_are_the_slices_of_the_col_file_next_to_the_track(self):
         folder = _track_folder(self)
         name, block, data = require_file(os.path.join(folder, 'TR00.FRD'))

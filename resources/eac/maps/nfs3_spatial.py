@@ -366,6 +366,10 @@ class Nfs3ColSpatialEditable(SpatialEditable):
     slice), right (normal x forward) and normal (forward x right) of itself and of the slice before it; the slices are a
     closed line. A moved prop moves all its keyframes"""
 
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        # the props draw the FRD's global extra objects, no texture of the COL's (not NFS2's `e/r` props of MapColFile)
+        return SpatialEditable.spatial_textures(self, read_data, kind, handle_ids, resource_id)
+
     def _extrablock(self, read_data, block_type: str) -> Tuple[Optional[int], List]:
         """(extrablock index, records) of the extrablock of `block_type`, (None, []) without one"""
         for x, extrablock in enumerate(read_data['extrablocks']):
