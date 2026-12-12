@@ -1549,10 +1549,17 @@ def track_shading_colors(shading: list, percents: Tuple[int, int, int], tint) ->
 
 
 def _linked_text(id: str, linked: LinkedFile) -> Optional[str]:
-    """The text of the linked file of the track `id`, None when there is none"""
+    """The text of the linked file of the track `id` as it is loaded (a text block's `text`: open in a tab, with its
+    unsaved edits; a file read as no text block, as it is on disk), None when there is none"""
     path = linked.path(id) if id else None
     if path is None:
         return None
+    try:
+        (_, _, data), _ = _require_linked(id, linked)
+        if isinstance(data, dict) and isinstance(data.get('text'), str):
+            return data['text']
+    except Exception:
+        traceback.print_exc()
     with open(path, 'rb') as f:
         return f.read().decode('utf-8', errors='replace')
 
@@ -2770,8 +2777,8 @@ def nfs3_track_ai(col_data: Optional[dict], speeds_data: Optional[dict], slice_c
 
 
 def nfs3_ambient_percent(id: str) -> Tuple[int, int, int]:
-    """The ambient light percentages (R, G, B) of the NFS3 track `id` (`TR<nn>.FRD`): of its day `3TR<nn>.HRZ`, 100
-    without one"""
+    """The ambient light percentages (R, G, B) of the NFS3 track `id` (`TR<nn>.FRD`): of its day `3TR<nn>.HRZ` (as
+    loaded: with the GUI's unsaved edits), 100 without one"""
     from resources.eac.horizons import parse_nfs3_horizon_settings
 
     text = _linked_text(id, NFS3_TRACK_HORIZON) if id else None
@@ -3267,7 +3274,7 @@ NFS4_TRACK_INI = LinkedFile(
 
 def nfs4_ambient_percent(id: str) -> Tuple[int, int, int]:
     """The ambient light percentages (R, G, B) of the NFS4 track file `id`: `[light]` of its `.ini`
-    (`NFS4_TRACK_INI`, `nfs4_track_ini_name`), 100 without one"""
+    (`NFS4_TRACK_INI`, `nfs4_track_ini_name`; as loaded: with the GUI's unsaved edits), 100 without one"""
     from resources.eac.horizons import parse_nfs4_ambient_light
 
     text = _linked_text(id, NFS4_TRACK_INI) if id else None

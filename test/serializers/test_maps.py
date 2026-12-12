@@ -1065,6 +1065,35 @@ class TestEacTrackSerializers(unittest.TestCase):
             self.assertEqual(nfs4_ambient_percent(path_to_name(f'{tmp}/Tr.frd')), (110, 120, 130))
             self.assertEqual(nfs4_ambient_percent(path_to_name(f'{tmp}/Trn.frd')), (80, 100, 100))
 
+    def test_ambient_light_should_be_read_as_the_settings_tab_has_it(self):
+        import os
+        import shutil
+        import tempfile
+
+        from library import require_file
+        from library.loader import clear_file_cache, path_to_name
+        from serializers.maps import nfs3_ambient_percent, nfs4_ambient_percent
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = tmp.replace('\\', '/')
+            track = f'{tmp}/Data/Tracks/Redrock'
+            os.makedirs(track)
+            hrz, ini = os.path.join(tmp, '3TR00.HRZ'), os.path.join(track, 'Tr.ini')
+            shutil.copy('test/samples/NFS3_3TR00.HRZ', hrz)
+            with open(ini, 'w') as f:
+                f.write('[light]\r\nAmbientRed=100\r\nAmbientGreen=100\r\nAmbientBlue=100\r\n')
+            try:
+                # edited in their tabs, not saved
+                _, _, data = require_file(hrz)
+                data['text'] = data['text'].rstrip().rstrip('0123456789,') + '50,60,70\r\n'
+                _, _, data = require_file(ini)
+                data['text'] = '[light]\r\nAmbientRed=10\r\nAmbientGreen=10\r\nAmbientBlue=10\r\n'
+                self.assertEqual(nfs3_ambient_percent(path_to_name(f'{tmp}/TR00.FRD')), (50, 60, 70))
+                self.assertEqual(nfs4_ambient_percent(path_to_name(f'{track}/Tr.frd')), (10, 10, 10))
+            finally:
+                clear_file_cache(hrz)
+                clear_file_cache(ini)
+
     def test_prop_models_with_other_colors_should_stay_apart(self):
         from serializers.common.three_d import Mesh
         from serializers.maps import _deduplicate_models
