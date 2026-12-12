@@ -156,9 +156,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   (view / last edit mode), 1 / 2 / 3..., G / R, A (all), Alt+A / Esc (none), Alt+Z (select through: picks ignore the model's faces).
   The handles and polygons are fetched again, and the model exported again, after every change of the block's file
   (undo included: a kind's handles may be another resource's of the file, an NFS6 car's dummies its skeleton.o's). A drag previews by
-  moving the mesh vertices at the moved handles' positions (`MeshVertexLookup`; of the handle's part, see below), the
+  moving the mesh vertices at the moved handles' positions (the model's `MeshVertexLookup`, the moved vertices found
+  again where the preview left them until the model is loaded again; of the handle's part, see below), the
   commit is one change, the
-  serializer's export reloads. Polygon outlines are drawn while editing (a depth bias keeps them over their faces; a drag's step writes the
+  serializer's export reloads (a model loaded during a drag is shown once it ends). Polygon outlines are drawn while editing (a depth bias keeps them over their faces; a drag's step writes the
   edges and normal lines of the moved vertices in place, what the host shows is asked again when it changes,
   `refreshVisibility`, the overlays drawn again only when it differs).
   Handles of meshes the outliner hides have no marker or outline, are not picked (select all included) and leave the
