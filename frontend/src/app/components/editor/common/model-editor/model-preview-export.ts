@@ -1,6 +1,7 @@
 import { BehaviorSubject, buffer, debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import { ChangesService } from '../../../../services/changes.service';
 import { MainService } from '../../../../services/main.service';
+import { LinkedFile } from '../../../../services/api/api-types';
 import { isSameFile, pathToId, splitId } from '../../../../utils/join-id';
 
 // what the model editor loads: OBJ + MTL, without the other formats of the conversion settings
@@ -39,6 +40,9 @@ export class ModelPreviewExport {
   private queue: Promise<void> = Promise.resolve();
   private pending = 0;
   private readonly destroyed$ = new Subject<void>();
+  // the files of the resource's linked files, read after each export (a pick in the linked files exports it again),
+  // null until then
+  private linkedFileIds: Set<string> | null = null;
 
   constructor(
     private readonly mainService: MainService,
@@ -50,11 +54,10 @@ export class ModelPreviewExport {
     // the folder next to the OBJ the serializer writes the textures to
     private readonly texturesFolder = 'assets',
   ) {
-    const changed$ = this.changes.change$.pipe(
-      takeUntil(this.destroyed$),
-      filter(() => !!this.resourceId()),
-    );
-    changed$.pipe(buffer(changed$.pipe(debounceTime(150)))).subscribe(ids => this.onChanges(ids).then());
+    const changed$ = this.changes.change$.pipe(filter(() => !!this.resourceId()));
+    changed$
+      .pipe(buffer(changed$.pipe(debounceTime(150))), takeUntil(this.destroyed$))
+      .subscribe(ids => this.onChanges(ids).then());
   }
 
   // the export may read other resources of the file (an NFS6 car's skeleton.o) and its linked files, whose tabs hold
@@ -66,15 +69,27 @@ export class ModelPreviewExport {
       await this.load(false);
       return;
     }
-    const files = new Set(ids.map(id => splitId(id)[0]));
-    const linked = await this.mainService.api.linkedFiles(resourceId).catch(() => []);
-    if (resourceId === this.resourceId() && linked.some(f => !!f.path && files.has(pathToId(f.path)))) {
+    const linked = this.linkedFileIds ?? (await this.readLinkedFiles(resourceId));
+    if (resourceId === this.resourceId() && ids.some(id => linked.has(splitId(id)[0]))) {
       await this.load(false);
     }
   }
 
+  private async readLinkedFiles(resourceId: string): Promise<Set<string>> {
+    let files: LinkedFile[] = [];
+    try {
+      files = await this.mainService.api.linkedFiles(resourceId);
+    } catch {}
+    const ids = new Set(files.filter(f => !!f.path).map(f => pathToId(f.path!)));
+    if (resourceId === this.resourceId()) {
+      this.linkedFileIds = ids;
+    }
+    return ids;
+  }
+
   load(cleared: boolean): Promise<void> {
     if (cleared) {
+      this.linkedFileIds = null;
       this.paths$.next(null);
       this.files = [];
       this.texturesPath = null;
@@ -100,6 +115,7 @@ export class ModelPreviewExport {
         this.texturesPath = objPath.substring(0, objPath.lastIndexOf('/')) + '/' + this.texturesFolder;
         this.extraPath = paths.find(x => x.endsWith('_extra.json')) ?? null;
         this.paths$.next([objPath, mtlPath]);
+        this.readLinkedFiles(resourceId).then();
         try {
           this.materialNames = mtlMaterialNames(await (await fetch(`${mtlPath}?v=${Date.now()}`)).text());
         } catch {

@@ -477,9 +477,9 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     // be another resource's of it: an NFS6 car's dummies are the bones of its skeleton.o)
     this.changes.change$
       .pipe(
-        takeUntil(this.destroyed$),
         filter(id => !!this.resourceId && isSameFile(id, this.resourceId)),
         debounceTime(100),
+        takeUntil(this.destroyed$),
       )
       .subscribe(() => this.scheduleHandleSync());
   }

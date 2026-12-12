@@ -614,9 +614,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     // a change of the track or of a linked file reloads the chunks it made outdated (both are in their fingerprints)
     this.changes.change$
       .pipe(
-        takeUntil(this.destroyed$),
         filter(id => !!this.adapter && this.changesTrack(id)),
         debounceTime(100),
+        takeUntil(this.destroyed$),
       )
       .subscribe(() => {
         this.chunkRefresh = this.chunkRefresh.then(() => this.refreshChangedChunks()).catch(err => console.error(err));
@@ -625,10 +625,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     // shown for editing from the selection
     this.changes.change$
       .pipe(
-        takeUntil(this.destroyed$),
         filter(id => this.changesAssets(id)),
         tap(id => this.changedAssets.add(id)),
         debounceTime(300),
+        takeUntil(this.destroyed$),
       )
       .subscribe(() => {
         this.assetsRefresh = this.assetsRefresh.then(() => this.refreshAssets()).catch(err => console.error(err));

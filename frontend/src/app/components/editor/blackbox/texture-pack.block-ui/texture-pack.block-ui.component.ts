@@ -88,9 +88,9 @@ export class TexturePackBlockUiComponent extends GuiComponent implements OnChang
     // an import changes the pack's data chunk, not the record the viewer shows
     this.changes.change$
       .pipe(
-        takeUntil(this.destroyed$),
         filter(id => !!this.resourceId && isIdWithin(id, this.resourceId)),
         debounceTime(150),
+        takeUntil(this.destroyed$),
       )
       .subscribe(() => {
         this.viewer?.reload();

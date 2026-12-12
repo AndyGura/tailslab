@@ -252,7 +252,7 @@ export class ImageViewerComponent implements AfterViewInit, OnDestroy {
   private resizeObserver?: ResizeObserver;
 
   ngAfterViewInit() {
-    this.imageNeedsUpdate$.pipe(takeUntil(this.destroyed$), debounceTime(20)).subscribe(() => {
+    this.imageNeedsUpdate$.pipe(debounceTime(20), takeUntil(this.destroyed$)).subscribe(() => {
       this.reload();
     });
     if (this.imageContainer && typeof ResizeObserver !== 'undefined') {

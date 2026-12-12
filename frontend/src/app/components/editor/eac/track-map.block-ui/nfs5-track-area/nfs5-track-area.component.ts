@@ -77,9 +77,9 @@ export class Nfs5TrackAreaComponent implements OnChanges, OnDestroy {
     // a racing line changed (here, in the "AI line" edit modes, undo / redo): read again
     this.changes.change$
       .pipe(
-        takeUntil(this.destroyed$),
         filter(id => this.racingLines.some(line => !!line && id.startsWith(line.id))),
         debounceTime(50),
+        takeUntil(this.destroyed$),
       )
       .subscribe(() => this.loadRacingLines());
   }

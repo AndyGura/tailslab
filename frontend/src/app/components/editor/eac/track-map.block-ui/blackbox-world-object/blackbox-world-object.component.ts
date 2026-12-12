@@ -80,9 +80,9 @@ export class BlackBoxWorldObjectComponent implements OnChanges, OnDestroy {
     // the instance changed (a move, undo / redo, a value typed): read again
     this.changes.change$
       .pipe(
-        takeUntil(this.destroyed$),
         filter(id => !!this.resourceIdOfHandle && isIdWithin(id, this.resourceIdOfHandle)),
         debounceTime(50),
+        takeUntil(this.destroyed$),
       )
       .subscribe(() => this.load());
   }

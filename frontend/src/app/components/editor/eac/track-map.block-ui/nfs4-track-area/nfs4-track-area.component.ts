@@ -80,9 +80,9 @@ export class Nfs4TrackAreaComponent implements OnChanges, OnDestroy {
     // heights.sim changed (here, undo / redo): read again
     this.changes.change$
       .pipe(
-        takeUntil(this.destroyed$),
         filter(id => !!this.heights && id.startsWith(this.heights.id)),
         debounceTime(50),
+        takeUntil(this.destroyed$),
       )
       .subscribe(() => this.loadHeights());
   }

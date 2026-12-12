@@ -236,7 +236,7 @@ export class FontBlockUiComponent extends SubscribableGuiComponent implements Af
         startWith(null),
       ),
     ])
-      .pipe(takeUntil(this.destroyed$), auditTime(50))
+      .pipe(auditTime(50), takeUntil(this.destroyed$))
       .subscribe(([text]) => {
         this.ngZone.run(() => {
           this.renderTextPreview(text);
@@ -253,7 +253,7 @@ export class FontBlockUiComponent extends SubscribableGuiComponent implements Af
         startWith(null),
       ),
     ])
-      .pipe(takeUntil(this.destroyed$), auditTime(50))
+      .pipe(auditTime(50), takeUntil(this.destroyed$))
       .subscribe(([index]) => {
         this.ngZone.run(() => {
           this.renderFullBitmap(index);

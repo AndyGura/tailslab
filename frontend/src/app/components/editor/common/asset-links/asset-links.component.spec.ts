@@ -32,7 +32,8 @@ const MISSING: AssetRef = {
 describe('AssetLinksComponent', () => {
   let fixture: ComponentFixture<AssetLinksComponent>;
   let component: AssetLinksComponent;
-  let api: { spatialTextures: jasmine.Spy; spatialModels: jasmine.Spy };
+  let api: { spatialTextures: jasmine.Spy; spatialModels: jasmine.Spy; linkedFiles: jasmine.Spy };
+  let change$: Subject<string>;
   let main: { api: typeof api; revealResource: jasmine.Spy };
   let controller: { selection$: BehaviorSubject<SpatialHandle[]>; polygonSelection$: BehaviorSubject<SpatialHandle[]> };
 
@@ -40,7 +41,11 @@ describe('AssetLinksComponent', () => {
     api = {
       spatialTextures: jasmine.createSpy('spatialTextures').and.returnValue(Promise.resolve([FOUND, MISSING])),
       spatialModels: jasmine.createSpy('spatialModels').and.returnValue(Promise.resolve([MODEL])),
+      linkedFiles: jasmine
+        .createSpy('linkedFiles')
+        .and.returnValue(Promise.resolve([{ path: '/g/TR02.COL' }, { path: null }])),
     };
+    change$ = new Subject<string>();
     main = { api, revealResource: jasmine.createSpy('revealResource').and.returnValue(Promise.resolve()) };
     controller = {
       selection$: new BehaviorSubject<SpatialHandle[]>([]),
@@ -50,7 +55,7 @@ describe('AssetLinksComponent', () => {
       imports: [AssetLinksComponent],
       providers: [
         { provide: MainService, useValue: main },
-        { provide: ChangesService, useValue: { change$: new Subject<string>() } },
+        { provide: ChangesService, useValue: { change$ } },
       ],
       schemas: [NO_ERRORS_SCHEMA],
     }).compileComponents();
@@ -124,5 +129,39 @@ describe('AssetLinksComponent', () => {
     await component.edit(FOUND);
     expect(main.revealResource).toHaveBeenCalledWith(FOUND.resource_id);
     expect(revealed).toEqual([FOUND]);
+  });
+
+  describe('after a change of a file', () => {
+    beforeEach(fakeAsync(() => {
+      show({});
+      controller.selection$.next([handle('1')]);
+      tick(500);
+      flushMicrotasks();
+      api.spatialTextures.calls.reset();
+    }));
+
+    it('asks again for a change of the files the selection reads: its own, a linked one, a texture shown', fakeAsync(() => {
+      for (const id of ['TR02.TRK__props/1', '/g/TR02.COL__props/1', 'AL1.QFS__data/children/1']) {
+        change$.next(id);
+        tick(500);
+        flushMicrotasks();
+      }
+      expect(api.spatialTextures).toHaveBeenCalledTimes(3);
+    }));
+
+    it('asks nothing again for a change of another file', fakeAsync(() => {
+      change$.next('/g/OTHER.FSH__children/0');
+      tick(500);
+      flushMicrotasks();
+      expect(api.spatialTextures).not.toHaveBeenCalled();
+    }));
+
+    it('asks nothing after it is destroyed, of a change made just before', fakeAsync(() => {
+      change$.next('TR02.TRK__props/1');
+      fixture.destroy();
+      tick(500);
+      flushMicrotasks();
+      expect(api.spatialTextures).not.toHaveBeenCalled();
+    }));
   });
 });

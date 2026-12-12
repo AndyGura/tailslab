@@ -95,9 +95,9 @@ export class Nfs5TrackSceneElementComponent implements OnChanges, OnDestroy {
     // the scene changed (a move, undo / redo): read again
     this.changes.change$
       .pipe(
-        takeUntil(this.destroyed$),
         filter(id => !!this.scene && id.startsWith(this.scene.id)),
         debounceTime(50),
+        takeUntil(this.destroyed$),
       )
       .subscribe(() => this.load());
   }

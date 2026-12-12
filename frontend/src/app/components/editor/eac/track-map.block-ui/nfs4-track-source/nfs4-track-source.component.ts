@@ -104,9 +104,9 @@ export class Nfs4TrackSourceComponent implements OnChanges, OnDestroy {
     // undo / redo of a glow: the ini read again
     this.changes.change$
       .pipe(
-        takeUntil(this.destroyed$),
         filter(id => !!this.ini && id.startsWith(this.ini.id)),
         debounceTime(50),
+        takeUntil(this.destroyed$),
       )
       .subscribe(() => this.loadIni());
   }
