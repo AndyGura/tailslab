@@ -1,3 +1,4 @@
+import concurrent.futures
 import functools
 import http.server
 import logging
@@ -203,15 +204,27 @@ def _bring_to_front():
         logging.exception('Could not bring the window to the front')
 
 
+# opens the files handed to the app, one call after another: Finder's "open document" event comes on the AppKit main
+# thread, where pywebview's `evaluate_js` (`bridge.open_arg_file`) would wait forever for the work it posts to it
+_open_files_worker = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix='open-files')
+
+
 def _open_in_tabs(paths):
     """Opens files the OS or another launch handed to the app in new tabs of the window (`API.open_paths`: once the
-    frontend is ready when it is not yet) and brings the window forward"""
+    frontend is ready when it is not yet) and brings the window forward, on the worker thread in the order handed"""
     api = _current_api
     if api is None:
         return
-    api.open_paths(paths)
-    if bridge.frontend_ready.is_set():
-        _bring_to_front()
+    _open_files_worker.submit(_open_paths, api, list(paths))
+
+
+def _open_paths(api, paths):
+    try:
+        api.open_paths(paths)
+        if bridge.frontend_ready.is_set():
+            _bring_to_front()
+    except Exception:
+        logging.exception('Could not open %s', paths)
 
 
 def _handle_macos_open_file(path):
