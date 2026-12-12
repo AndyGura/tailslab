@@ -254,31 +254,6 @@ class OripGeometrySerializer(BaseFileSerializer):
         }
         return shpi_id, textures_shpi_block, textures_shpi_data, sub_models
 
-    @staticmethod
-    def _materials(data, block) -> Dict[int, dict]:
-        """The materials (`tm` common parts) by index"""
-        misc_choice = block.field_blocks_map['common_parts'].child
-        material_choice_index = misc_choice.get_choice_index_by_class_name('MaterialPart')
-        return {
-            x['data']['idx']: x['data']['data']
-            for x in data['common_parts']
-            if x['choice_index'] == material_choice_index
-        }
-
-    @staticmethod
-    def _chunk_material_texture(materials: Dict[int, dict]):
-        """The texture of a material in the chunked track export: the FSH alias of the track's texture file (the track
-        viewer exports the file and loads `<alias>.png`), no "_" in it: the viewer takes the material from the last
-        "_"-separated part of a mesh name"""
-
-        def material_texture(material_index):
-            material = materials.get(material_index)
-            if not material:
-                return None
-            return re.sub(r'[^0-9A-Za-z-]', '-', _crp_texture_tag(material['tex_page_index']).strip()) or None
-
-        return material_texture
-
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path)
         shpi_id, textures_shpi_block, textures_shpi_data, sub_models = self.build_mesh(data, id)
@@ -3939,31 +3914,6 @@ class FceArtTexturesSerializer(BaseFileSerializer):
     def __init__(self):
         super().__init__(is_dir=True)
 
-    @staticmethod
-    def _materials(data, block) -> Dict[int, dict]:
-        """The materials (`tm` common parts) by index"""
-        misc_choice = block.field_blocks_map['common_parts'].child
-        material_choice_index = misc_choice.get_choice_index_by_class_name('MaterialPart')
-        return {
-            x['data']['idx']: x['data']['data']
-            for x in data['common_parts']
-            if x['choice_index'] == material_choice_index
-        }
-
-    @staticmethod
-    def _chunk_material_texture(materials: Dict[int, dict]):
-        """The texture of a material in the chunked track export: the FSH alias of the track's texture file (the track
-        viewer exports the file and loads `<alias>.png`), no "_" in it: the viewer takes the material from the last
-        "_"-separated part of a mesh name"""
-
-        def material_texture(material_index):
-            material = materials.get(material_index)
-            if not material:
-                return None
-            return re.sub(r'[^0-9A-Za-z-]', '-', _crp_texture_tag(material['tex_page_index']).strip()) or None
-
-        return material_texture
-
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path)
         output = []
@@ -4139,31 +4089,6 @@ class Fce3GeometrySerializer(BaseFileSerializer):
                     item_data, item_block, join_id(fsh_id, 'children', str(index), 'item', 'data')
                 )
                 ImageSerializer.save_png(image, path_join(path, f'assets/{child["alias"]}.png'))
-
-    @staticmethod
-    def _materials(data, block) -> Dict[int, dict]:
-        """The materials (`tm` common parts) by index"""
-        misc_choice = block.field_blocks_map['common_parts'].child
-        material_choice_index = misc_choice.get_choice_index_by_class_name('MaterialPart')
-        return {
-            x['data']['idx']: x['data']['data']
-            for x in data['common_parts']
-            if x['choice_index'] == material_choice_index
-        }
-
-    @staticmethod
-    def _chunk_material_texture(materials: Dict[int, dict]):
-        """The texture of a material in the chunked track export: the FSH alias of the track's texture file (the track
-        viewer exports the file and loads `<alias>.png`), no "_" in it: the viewer takes the material from the last
-        "_"-separated part of a mesh name"""
-
-        def material_texture(material_index):
-            material = materials.get(material_index)
-            if not material:
-                return None
-            return re.sub(r'[^0-9A-Za-z-]', '-', _crp_texture_tag(material['tex_page_index']).strip()) or None
-
-        return material_texture
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path)
