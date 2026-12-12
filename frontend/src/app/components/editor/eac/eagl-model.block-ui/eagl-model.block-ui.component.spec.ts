@@ -17,10 +17,18 @@ describe('EaglModelBlockUiComponent', () => {
   it("loads the export's environment map and glow images again with each export, the ones before disposed", async () => {
     const lighting: Nfs6CarLighting = {
       locations: [{ ...NFS6_DEFAULT_LOCATION, environment_map: 'textures/parkland.png' }],
-      light_glows: [{ shape: '0002', texture: 'textures/glows/0002.png', size: [1, 1], color: [0, 0, 255, 128], flash_frequency: 0 }],
+      light_glows: [
+        {
+          shape: '0002',
+          texture: 'textures/glows/0002.png',
+          size: [1, 1],
+          color: [0, 0, 255, 128],
+          flash_frequency: 0,
+        },
+      ],
     };
-    spyOn(window, 'fetch').and.callFake(async (url: any) =>
-      new Response(JSON.stringify(String(url).includes('/lighting.json') ? lighting : [])),
+    spyOn(window, 'fetch').and.callFake(
+      async (url: any) => new Response(JSON.stringify(String(url).includes('/lighting.json') ? lighting : [])),
     );
     const loaded: { url: string; texture: Texture<HTMLImageElement> }[] = [];
     spyOn(TextureLoader.prototype, 'load').and.callFake((url: string) => {
