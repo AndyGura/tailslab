@@ -66,8 +66,9 @@ const slotLabel = (slot: string) =>
   SLOT_LABELS[slot] ?? slot.charAt(0) + slot.substring(1).toLowerCase().replace(/_/g, ' ');
 
 // object name is "<mesh name>__<texture name>", mesh name is "<CAR>_<part>_<LOD letter>", e.g.
-// "SUPRA_KIT00_FRONT_BUMPER_A"; NFSU2 / NFSMW names are cut to 27 characters, so the LOD letter can be missing
-const LOD_FILTER: ViewFilterOpts = {
+// "SUPRA_KIT00_FRONT_BUMPER_A"; NFSU2 / NFSMW names are cut to 27 characters, so the LOD letter can be missing. A
+// filter keeps the group picked (`checkedIndex`): each editor makes its own
+const lodFilter = (): ViewFilterOpts => ({
   name: 'LOD',
   filterGroups: ['A', 'B', 'C', 'D', 'E', '?'],
   checkedIndex: 0,
@@ -76,10 +77,10 @@ const LOD_FILTER: ViewFilterOpts = {
     const index = ['_A', '_B', '_C', '_D', '_E'].indexOf(name.substring(name.length - 2));
     return index >= 0 ? index : 5;
   },
-};
+});
 
 // the kinds of parts of a car without car.json (NFSU2, NFSMW)
-const PARTS_FILTER: ViewFilterOpts = {
+const partsFilter = (): ViewFilterOpts => ({
   name: 'Parts',
   filterGroups: ['Stock', 'Body kits', 'Widebody kits', 'Aftermarket', 'Decals', 'Damage'],
   checkedIndex: 0,
@@ -105,7 +106,7 @@ const PARTS_FILTER: ViewFilterOpts = {
     }
     return /^STYLE\d+$/.test(part) ? 3 : 4;
   },
-};
+});
 
 // NFS Underground / NFSU2 / NFSMW car model (CARS/<car>/GEOMETRY.BIN) in the model editor. An NFSU car (car.json of the
 // export, `NfsuCarMeshController`): one part per slot as the game's tuning shop picks them (the stock car first), the
@@ -135,7 +136,10 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
 
   customControls: EditorControlGroup[] = [];
   meshDrawRule: MeshDrawRule | null = null;
-  previewViewFilters: ViewFilterOpts[] = [LOD_FILTER, PARTS_FILTER];
+  // the editor's filters, set again only when others apply: setting them picks their first groups
+  private readonly lodFilter = lodFilter();
+  private readonly partsFilter = partsFilter();
+  previewViewFilters: ViewFilterOpts[] = [this.lodFilter, this.partsFilter];
   // the sky the car is shown under first: night for NFSU and NFSU2 (their races), day for NFSMW
   defaultSky: ViewerSkyTime = 'night';
   // the triangles selected in the editor, texture names by name hash (car.json `texture_names`)
@@ -191,6 +195,14 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
     return [...chunks].sort((a, b) => a - b);
   };
 
+  // the filters given to the editor, kept while the same ones apply (the groups picked in them kept)
+  private setViewFilters(filters: ViewFilterOpts[]) {
+    const current = this.previewViewFilters;
+    if (filters.length !== current.length || filters.some((filter, i) => filter !== current[i])) {
+      this.previewViewFilters = filters;
+    }
+  }
+
   async onObjectLoaded(obj: Object3D) {
     const load = this.shown.start();
     this.sharedParts = new Map();
@@ -200,7 +212,7 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
     this.meshChunks = null;
     const carPath = this.preview.files.find(x => x.endsWith('/car.json'));
     if (!carPath) {
-      this.previewViewFilters = [LOD_FILTER, PARTS_FILTER];
+      this.setViewFilters([this.lodFilter, this.partsFilter]);
       const modelPath = this.preview.files.find(x => x.endsWith('/model.json'));
       try {
         const game = modelPath ? (await (await fetch(`${modelPath}?v=${Date.now()}`)).json()).game : null;
@@ -228,7 +240,7 @@ export class NfsuBinGeometryBlockUiComponent extends GuiComponent implements OnC
       this.defaultSky = info.game === 'nfsmw' ? 'day' : 'night';
       this.meshChunks = info.mesh_chunks ?? null;
       this.textureNames = info.texture_names ?? {};
-      this.previewViewFilters = [LOD_FILTER];
+      this.setViewFilters([this.lodFilter]);
       this.meshDrawRule = {
         drawn: mesh => controller.isShown(mesh),
         hide: hidden => controller.setHiddenMeshes(hidden),
