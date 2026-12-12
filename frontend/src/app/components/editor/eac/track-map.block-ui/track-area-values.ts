@@ -1,5 +1,6 @@
 import { filter, Observable } from 'rxjs';
 import { ChangesService } from '../../../../services/changes.service';
+import { isIdWithin } from '../../../../utils/join-id';
 
 // What the track viewers' area components (TNFS, NFS2-NFS5) share: the values they show and how a value typed in is
 // written
@@ -39,5 +40,5 @@ export function setValueChange(changes: ChangesService, id: string, oldValue: an
 
 // The changes of the data of the resource `resourceId()` gives: undo / redo, an edit in the viewport or the "Data" tab
 export function resourceChanges(changes: ChangesService, resourceId: () => string | undefined): Observable<string> {
-  return changes.change$.pipe(filter(id => !!resourceId() && id.startsWith(resourceId()!)));
+  return changes.change$.pipe(filter(id => !!resourceId() && isIdWithin(id, resourceId()!)));
 }

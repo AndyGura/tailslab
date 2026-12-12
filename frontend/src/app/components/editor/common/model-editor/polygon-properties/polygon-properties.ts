@@ -1,7 +1,7 @@
 import { ChangeDetectorRef, Directive, inject, Input, OnChanges, OnDestroy, SimpleChanges } from '@angular/core';
-import { Subject, takeUntil } from 'rxjs';
+import { debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import { ChangeEntry, ChangesService } from '../../../../../services/changes.service';
-import { joinId } from '../../../../../utils/join-id';
+import { isIdWithin, joinId } from '../../../../../utils/join-id';
 import { BlockSchema, Resource } from '../../../types';
 import { handleResource, SpatialHandle, SpatialUv } from '../../spatial-edit/spatial-edit.types';
 
@@ -53,12 +53,17 @@ export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
   private loadedTexturesPath: string | null = null;
 
   constructor() {
-    this.changes.change$.pipe(takeUntil(this.destroyed$)).subscribe(id => {
-      if (this.resourceId && id.startsWith(this.resourceId)) {
+    // once after the changes of the resource made together (a bundle: a texture set on many polygons)
+    this.changes.change$
+      .pipe(
+        filter(id => !!this.resourceId && isIdWithin(id, this.resourceId)),
+        debounceTime(0),
+        takeUntil(this.destroyed$),
+      )
+      .subscribe(() => {
         this.update();
         this.cdr.markForCheck();
-      }
-    });
+      });
   }
 
   ngOnChanges(changes: SimpleChanges): void {

@@ -11,7 +11,7 @@ import {
 import { debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import { MatTooltip } from '@angular/material/tooltip';
 import { BlockSchema, Resource } from '../../../types';
-import { joinId } from '../../../../../utils/join-id';
+import { isIdWithin, joinId } from '../../../../../utils/join-id';
 import { runTimeFieldNames } from '../blackbox-world-area/blackbox-world-area.component';
 import { ChangesService } from '../../../../../services/changes.service';
 import { MainService } from '../../../../../services/main.service';
@@ -81,7 +81,7 @@ export class BlackBoxWorldObjectComponent implements OnChanges, OnDestroy {
     this.changes.change$
       .pipe(
         takeUntil(this.destroyed$),
-        filter(id => !!this.resourceIdOfHandle && id.startsWith(this.resourceIdOfHandle)),
+        filter(id => !!this.resourceIdOfHandle && isIdWithin(id, this.resourceIdOfHandle)),
         debounceTime(50),
       )
       .subscribe(() => this.load());

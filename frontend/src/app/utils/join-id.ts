@@ -27,6 +27,11 @@ export const pathToId = (path: string) => path.replace(/\\/g, '/').replace(/:/g,
 
 export const joinId = (a: string, ...b: (string | number)[]) => a + (isFileId(a) ? ID_SEPARATOR : '/') + b.join('/');
 
+// whether resource id `id` is `baseId` or of a resource in it, matched on whole keys (`children/12` is not in
+// `children/1`)
+export const isIdWithin = (id: string, baseId: string) =>
+  id === baseId || id.startsWith(baseId + (isFileId(baseId) ? ID_SEPARATOR : '/'));
+
 export const idSuffix = (baseId: string, id: string) => {
   if (baseId === id) {
     return '';

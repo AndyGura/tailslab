@@ -19,6 +19,7 @@ import { chunkTitle } from '../chunk-bundle.block-ui/chunk-bundle.block-ui.compo
 import { Resource } from '../../types';
 import { PackTextureEntry } from '../../../../services/api/api-types';
 import { EntryListComponent, EntryListItem } from '../../common/entry-list/entry-list.component';
+import { isIdWithin } from '../../../../utils/join-id';
 
 // The row of a texture in the list: its name and size
 export function packTextureRow(entry: PackTextureEntry): EntryListItem {
@@ -88,7 +89,7 @@ export class TexturePackBlockUiComponent extends GuiComponent implements OnChang
     this.changes.change$
       .pipe(
         takeUntil(this.destroyed$),
-        filter(id => !!this.resourceId && id.startsWith(this.resourceId)),
+        filter(id => !!this.resourceId && isIdWithin(id, this.resourceId)),
         debounceTime(150),
       )
       .subscribe(() => {

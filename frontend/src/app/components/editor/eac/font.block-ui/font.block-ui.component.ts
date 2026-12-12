@@ -10,7 +10,7 @@ import {
 import { auditTime, BehaviorSubject, combineLatest, filter, startWith, Subject, takeUntil } from 'rxjs';
 import { BlockData, BlockSchema } from '../../types';
 import { ArrayTableColumn, DataTableComponent } from '../../common/data-table/data-table.component';
-import { joinId } from '../../../../utils/join-id';
+import { isIdWithin, joinId } from '../../../../utils/join-id';
 import { SubscribableGuiComponent } from '../../gui.component';
 import { ChangeEntry } from '../../../../services/changes.service';
 import { numberRange } from '../../value-validators';
@@ -232,7 +232,7 @@ export class FontBlockUiComponent extends SubscribableGuiComponent implements Af
       this._resized$,
       this.changes.change$.pipe(
         takeUntil(this.destroyed$),
-        filter(x => !!this.resourceId && x.startsWith(this.resourceId)),
+        filter(x => !!this.resourceId && isIdWithin(x, this.resourceId)),
         startWith(null),
       ),
     ])
@@ -249,7 +249,7 @@ export class FontBlockUiComponent extends SubscribableGuiComponent implements Af
       this._resized$,
       this.changes.change$.pipe(
         takeUntil(this.destroyed$),
-        filter(x => !!this.resourceId && x.startsWith(this.resourceId)),
+        filter(x => !!this.resourceId && isIdWithin(x, this.resourceId)),
         startWith(null),
       ),
     ])
@@ -263,7 +263,7 @@ export class FontBlockUiComponent extends SubscribableGuiComponent implements Af
     this.changes.change$
       .pipe(
         takeUntil(this.destroyed$),
-        filter(x => !!this.resourceId && x.startsWith(this.resourceId)),
+        filter(x => !!this.resourceId && isIdWithin(x, this.resourceId)),
       )
       .subscribe(() => {
         this.updateSymbols();
