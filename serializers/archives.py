@@ -8,6 +8,7 @@ from typing import Dict, List, Optional
 
 import config
 from library.exceptions import DataIntegrityException
+from library.utils.eac_horizon_to_spherical import EAC_SKY_SETTINGS, EAC_SKY_TEXTURES
 from library.utils import format_exception, path_join
 from library.utils.id import is_file_id, join_id
 from resources.eac.archives import ShpiBlock
@@ -47,6 +48,8 @@ class ShpiArchiveSerializer(BaseFileSerializer):
             'images__save_texts': False,
         },
     )
+    # the sky of a track's texture archive (`serialize_sky`)
+    linked_files = [EAC_SKY_SETTINGS, EAC_SKY_TEXTURES]
 
     def __init__(self):
         super().__init__(is_dir=True)

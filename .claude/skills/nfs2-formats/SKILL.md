@@ -18,7 +18,8 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
 - `serialize_sky` writes `spherical.png` (TNFS layout) next to the PNGs of `TRACKS/SE/TR<nn>0.QFS` / `TR<nn>0M.QFS`,
   so also into `TR<nn>.TRK/textures/` (nfs-web loads that one), with `library/utils/eac_horizon_to_spherical.py`
   (`horizon_archive_kind`, `serialize_horizon_sky`; NFS2 SE, NFS3 and NFS4 share EA's horizon code `hrzsku.c`, the
-  module docstring has the drawing order and what is verified). Settings `Nfs2SeHorizonInfo`
+  module docstring has the drawing order and what is verified). The settings file and `SKY.FSH` are the archive's
+  linked files `EAC_SKY_SETTINGS` / `EAC_SKY_TEXTURES` (read as in their tabs, `ShpiArchiveSerializer.linked_files`). Settings `Nfs2SeHorizonInfo`
   (`resources/eac/horizons.py`, exported as `.HRZ.json`). Verified in nfs2sea.exe (the 3D accelerated build; nfs-web
   `decomp/nfs2/nfs2sea.exe.gzf`, `Hrz_*` names): ring point k at heading angle + k * 22.5 deg (clockwise from +Z),
   every point projected at the flat projection distance D (a height h at elevation atan(h / D) in the texture),

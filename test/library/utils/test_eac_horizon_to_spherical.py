@@ -1,9 +1,16 @@
 import math
 import os
+import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
+
+from library import require_file
+from library.loader import clear_file_cache
+from library.utils import eac_horizon_to_spherical
+from library.utils.id import path_to_name
 
 from library.utils.eac_horizon_to_spherical import (
     horizon_archive_kind,
@@ -244,6 +251,52 @@ class TestArchiveKind(unittest.TestCase):
             self.assertIsNone(horizon_archive_kind(f'{tmp}/GameData/Tracks/TRK001/TR011.QFS'))
             self.assertEqual(horizon_archive_kind(f'{tmp}/Data/Tracks/Hometown/sky.qfs'), 'nfs4')
             self.assertIsNone(horizon_archive_kind(None))
+
+
+class TestSkyFilesAsInTheirTabs(unittest.TestCase):
+    """The settings file of a sky (`EAC_SKY_SETTINGS`) is read as it is in its tab, unsaved edits included, or the one
+    picked in the linked files panel"""
+
+    def setUp(self):
+        self.tmp = _temporary_directory_for_ids()
+        self.addCleanup(self.tmp.cleanup)
+        folder = os.path.join(self.tmp.name, 'GAMEDATA', 'TRACKS', 'PC')
+        os.makedirs(folder)
+        self.archive = os.path.join(folder, 'TR020.QFS')
+        open(self.archive, 'w').close()
+        self.hrz = os.path.join(folder, 'TR02.HRZ')
+        shutil.copy(os.path.join(SAMPLES, 'NFS2_TR02.HRZ'), self.hrz)
+        self.id = path_to_name(self.archive)
+        self.addCleanup(clear_file_cache, self.hrz)
+
+    def _settings_drawn(self):
+        """The settings `serialize_horizon_sky` draws the sky of"""
+        drawn = []
+        with (
+            mock.patch.object(eac_horizon_to_spherical, 'nfs2_sky', side_effect=lambda s, _: drawn.append(s)),
+            mock.patch.object(eac_horizon_to_spherical, 'render_horizon_sky'),
+            mock.patch.object(eac_horizon_to_spherical, 'save_spherical'),
+        ):
+            eac_horizon_to_spherical.serialize_horizon_sky([], self.tmp.name, self.id)
+        return drawn[0]
+
+    def test_an_unsaved_edit_of_the_settings(self):
+        _, _, data = require_file(self.hrz)
+        data['text'] = data['text'].replace('1500,', '1700,', 1)
+        self.assertEqual(self._settings_drawn().radius, 1700)
+
+    def test_the_settings_file_picked(self):
+        from library.utils.eac_horizon_to_spherical import EAC_SKY_SETTINGS
+
+        other = os.path.join(self.tmp.name, 'OTHER.HRZ')
+        with open(os.path.join(SAMPLES, 'NFS2_TR02.HRZ')) as f:
+            text = f.read()
+        with open(other, 'w') as f:
+            f.write(text.replace('1500,', '1200,', 1))
+        self.addCleanup(clear_file_cache, other)
+        EAC_SKY_SETTINGS.pick(self.id, other)
+        self.addCleanup(EAC_SKY_SETTINGS.pick, self.id, None)
+        self.assertEqual(self._settings_drawn().radius, 1200)
 
 
 if __name__ == '__main__':
