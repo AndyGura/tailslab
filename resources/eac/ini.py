@@ -22,6 +22,7 @@ import re
 from copy import deepcopy
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
+from library.exceptions import DataIntegrityException
 from library.read_blocks import (
     ArrayBlock,
     CompoundBlock,
@@ -920,6 +921,19 @@ class IniFile(TextFileBlock):
         for other in others[len(existing) :]:
             add(other.get('key') or '', other.get('value') or '')
 
+    @staticmethod
+    def _group_section_name(name: str, block: IniSectionGroup, i: int, item: dict, case_sensitive: bool) -> str:
+        """The section name of item i of the group `name`: its own, else the group's `new_name(i)`; a name the group's
+        pattern does not take (no name, in a group without `new_name`) is an error: the section would not read back
+        as the group's item (nor would the game read it as one)"""
+        section_name = item.get('section') or (block.new_name(i) if block.new_name else None)
+        if not section_name or not block.matches(section_name, case_sensitive):
+            raise DataIntegrityException(
+                f"{name} item {i}: the section name {section_name!r} is not one of the group's names "
+                f'(`{block.name_pattern.pattern}`): the section would not be read as the item'
+            )
+        return section_name
+
     def _rename_section(self, edits: _Edits, section: IniSectionText, name: str):
         if name is not None and name != section.name:
             edits.replace(section.name_start, section.name_end, self._encode(name))
@@ -946,12 +960,14 @@ class IniFile(TextFileBlock):
                 items = list(data.get(name) or [])
                 for i, section in enumerate(sections):
                     if i < len(items):
+                        if items[i].get('section') is not None:
+                            self._group_section_name(name, block, i, items[i], text.case_sensitive)
                         self._rename_section(edits, section, items[i].get('section'))
                         self._edit_section(edits, raw, eol, block.child, section, items[i])
                     else:
                         edits.replace(section.header_start, section.end, b'')
                 for i, item in enumerate(items[len(sections) :], start=len(sections)):
-                    section_name = item.get('section') or (block.new_name(i) if block.new_name else f'section{i}')
+                    section_name = self._group_section_name(name, block, i, item, text.case_sensitive)
                     appended.append(
                         (name, self._new_section_text(section_name, self._key_lines(block.child, item), eol))
                     )

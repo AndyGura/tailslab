@@ -163,7 +163,9 @@ a block whose footer follows it only in a file of its own or a BIGF item, not in
 **Typed INI text files** (`resources/eac/ini.py`): `IniFile` + `ini_fields_class([...])` with `IniSection(section,
 fields)` / `IniSectionGroup(IniGroupSection(fields, ...), name_regex, new_name)` of `IniInt` / `IniFloat` /
 `IniString` / `IniArray(child, n, 'key_%d')` values (`default` = the game's value for a missing key); the file block
-reads / writes the text itself and keeps it byte-exact. Parsing rules are NFSHP2.exe's CINI parser (`parse_ini`): for
+reads / writes the text itself and keeps it byte-exact. A group item is written under its `section` name, else
+`new_name(i)`; a name the group's regex does not take (an unnamed item of a group without `new_name`) is a
+`DataIntegrityException` on write, as it would not read back as the group's item. Parsing rules are NFSHP2.exe's CINI parser (`parse_ini`): for
 another game's INI reader, check its rules first (NFS5's: `parse_porsche_ini`). Exported / imported as JSON by
 `IniFileSerializer`. Code reading keys by name looks them up as the game does with `IniLookup(parse_...(raw))`
 (`ConfigParser`'s method names). Example: `resources/eac/nfs6_car_specs.py`.

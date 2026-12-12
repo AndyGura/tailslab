@@ -1,6 +1,8 @@
 import unittest
+from copy import deepcopy
 
 from library import require_file
+from library.exceptions import DataIntegrityException
 from resources.eac.nfs5_ini import Nfs5StripePackages, Nfs5TexturePages
 
 
@@ -48,3 +50,25 @@ class TestNfs5Ini(unittest.TestCase):
         # a changed value keeps the comment after it
         data['header']['count'] = 7
         self.assertIn(b'  count = 7 ; three packages\n', block.pack(data))
+
+    def test_an_image_rule_is_written_only_under_a_rule_name(self):
+        """A rule added or renamed is written as `[file<N>.<image>]`: a section of another name (an unnamed rule's
+        `[section<i>]`) would be no rule Porsche.exe reads, and no rule read back"""
+        _, block, tpg = require_file('test/samples/nfs5/356b.tpg')
+        rule = block.field_blocks_map['image_rules'].child.new_data()
+        rule['section'] = 'file1.ABCD'
+        rule['frontend'] = 1
+        data = deepcopy(tpg)
+        data['image_rules'].append(rule)
+        written = block.unpack_from_bytes(block.pack(data))
+        self.assertEqual(written['image_rules'][-1]['section'], 'file1.ABCD')
+        self.assertEqual(written['image_rules'][-1]['frontend'], 1)
+        for name in (None, '', 'ABCD'):
+            data = deepcopy(tpg)
+            data['image_rules'].append({**rule, 'section': name})
+            with self.assertRaises(DataIntegrityException, msg=name):
+                block.pack(data)
+        data = deepcopy(tpg)
+        data['image_rules'][0]['section'] = 'top'
+        with self.assertRaises(DataIntegrityException):
+            block.pack(data)
