@@ -1,4 +1,9 @@
-import { orixPolygonImages, tnfsTyreTextureFileName } from './orip-polygon-properties.component';
+import {
+  OripPolygonPropertiesComponent,
+  orixPolygonImages,
+  tnfsTyreTextureFileName,
+} from './orip-polygon-properties.component';
+import { ChangeEntry } from '../../../../../services/changes.service';
 
 const bytes = (name: string) => ({ $bytes: [...name.padEnd(8, '\0')].map(c => c.charCodeAt(0)) });
 
@@ -47,6 +52,58 @@ describe('orixPolygonImages', () => {
       'tyr3',
       'Tir5',
       'J000',
+    ]);
+  });
+});
+
+describe('OripPolygonPropertiesComponent', () => {
+  // the changes done in order on the data, as the backend does
+  const applyChanges = (data: any, changes: ChangeEntry[]) => {
+    for (const change of changes as any[]) {
+      const path = change.id.split('__')[1].split('/');
+      if (change.op === 'array_insert') {
+        path.reduce((d: any, key: string) => d[key], data).splice(change.index, 0, change.value);
+      } else {
+        const key = path.pop();
+        const parent = path.reduce((d: any, k: string) => d[k], data);
+        expect(parent[key]).toEqual(change.oldValue);
+        parent[key] = change.newValue;
+      }
+    }
+  };
+
+  it('gives the selected ORIX polygons an own image, those with one and those without', () => {
+    // material A's items 0-1 (polygons 0 and 3), B's item 2 (polygon 2); polygon 1 of A has none
+    const data = {
+      materials: [material('', '', 0, 2), material('', '', 2, 1)],
+      polygon_textures: [
+        { polygon_index: 0, file_name: 'J000' },
+        { polygon_index: 3, file_name: 'J003' },
+        { polygon_index: 2, file_name: 'J002' },
+      ],
+      polygons: [{ material_index: 0 }, { material_index: 0 }, { material_index: 1 }, { material_index: 0 }],
+    };
+    const component = Object.create(OripPolygonPropertiesComponent.prototype);
+    let changes: ChangeEntry[] = [];
+    Object.assign(component, {
+      resourceId: 'CAR.PSH',
+      data: structuredClone(data),
+      selected: [{ id: 1 }, { id: 2 }],
+      textureNames: [],
+      apply: (entries: ChangeEntry[]) => (changes = entries),
+    });
+    component.setOwnImage('NEW0');
+    const result = structuredClone(data);
+    applyChanges(result, changes);
+    expect(result.polygon_textures.map(x => [x.polygon_index, x.file_name])).toEqual([
+      [0, 'J000'],
+      [3, 'J003'],
+      [1, 'NEW0'],
+      [2, 'NEW0'],
+    ]);
+    expect(result.materials.map(m => [m.textures.first_polygon_texture, m.textures.num_polygon_textures])).toEqual([
+      [0, 3],
+      [3, 1],
     ]);
   });
 });

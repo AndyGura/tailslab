@@ -295,19 +295,18 @@ export class OripPolygonPropertiesComponent extends PolygonPropertiesBase {
     }
   }
 
-  // ORIX: the polygons' own images, a polygon without one gets an item at the end of its material's `polygon_textures`
+  // ORIX: the polygons' own images, a polygon without one gets an item at the end of its material's `polygon_textures`.
+  // The items there are set first, at their indices before the new items move them
   setOwnImage(name: string) {
     const own = this.orixImages().own;
     const materials = this.data.materials;
     const firsts: number[] = materials.map((m: any) => m.textures.first_polygon_texture);
     const counts: number[] = materials.map((m: any) => m.textures.num_polygon_textures);
-    const changes: ChangeEntry[] = [];
-    for (const i of this.indices) {
-      if (own.has(i)) {
-        const k = own.get(i)!;
-        changes.push(this.set(`polygon_textures/${k}/file_name`, this.data.polygon_textures[k].file_name, name));
-        continue;
-      }
+    const changes: ChangeEntry[] = this.indices
+      .filter(i => own.has(i))
+      .map(i => own.get(i)!)
+      .map(k => this.set(`polygon_textures/${k}/file_name`, this.data.polygon_textures[k].file_name, name));
+    for (const i of this.indices.filter(i => !own.has(i))) {
       const m = this.polygon(i).material_index;
       const index = firsts[m] + counts[m];
       changes.push(this.insert('polygon_textures', index, { polygon_index: i, file_name: name }));
