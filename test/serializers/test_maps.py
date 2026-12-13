@@ -598,6 +598,30 @@ class TestEacTrackSerializers(unittest.TestCase):
             self.assertTrue(any(n.startswith('block_10_objects__') for n in names))
             self.assertTrue(any(n.startswith('block_10_lanes__lin') and n.endswith('@l') for n in names))
 
+    def test_nfs4_frd_mtl_should_name_the_written_textures(self):
+        import glob
+        import os
+        import re
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, 'gt1')
+            self._serialize(
+                'test/golden_corpus/NFS4_GT1.FRD', out, maps__save_as_chunked=True, maps__add_props_to_obj=False
+            )
+            textures = set()
+            for mtl in glob.glob(os.path.join(out, '*.mtl')):
+                with open(mtl) as f:
+                    textures.update(re.findall(r'^map_Kd (.+)$', f.read(), re.M))
+            # lanes and repeated / scrolled / animated textures (`<texture>@<kind>`) draw the texture's own image
+            self.assertTrue(textures)
+            self.assertIn('textures/lin0.png', textures)
+            for texture in textures:
+                self.assertNotIn('@', texture)
+                # the lanes' images are SFX.FSH's, which the corpus lacks
+                if not os.path.basename(texture).startswith('lin'):
+                    self.assertTrue(os.path.isfile(os.path.join(out, texture)), texture)
+
     def test_nfs4_frd_should_export_every_lod_with_setting(self):
         import os
         import tempfile

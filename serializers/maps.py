@@ -2579,6 +2579,8 @@ class TrkMapSerializer(EacTrackSerializer):
 
         map_scene = track_map_scene(self.settings.maps__save_as_chunked)
         map_scene.curves.append(road_path_curve([_point(p) for p in data['block_positions']]))
+        # an animated texture's material (`<texture>@a<frames>x<delay>`) draws the texture's image
+        map_scene.mtl_texture_path_func = lambda x: f'textures/{material_texture(x)}.png'
 
         line_textures = set()
         chunks = []
@@ -4259,6 +4261,9 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
 
         # the exported coordinates are the file's times this
         map_scene = track_map_scene(self.settings.maps__save_as_chunked, meta_extras={'trackScale': scale})
+        # a material of repeated, scrolled or animated texture or of a lane (`<texture>@<kind>`) draws the texture's
+        # image
+        map_scene.mtl_texture_path_func = lambda x: f'textures/{material_texture(x)}.png'
         positions = [_scaled(_point(h['position']), scale) for h in data['blocks_headers']]
         map_scene.curves.append(road_path_curve(positions))
 
