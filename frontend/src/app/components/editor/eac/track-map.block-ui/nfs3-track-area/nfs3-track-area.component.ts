@@ -313,27 +313,35 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
   private async load() {
     const token = ++this.loadToken;
     const n = this.splineIndex;
+    // the COL of this load: another one picked meanwhile is read by the next load
+    const colId = this.colId;
     try {
-      if (this.colId && !this.colSlicesPath) {
-        const count: number = await this.main.api.retrieveValue(joinId(this.colId, 'num_extrablocks'));
+      if (colId && !this.colSlicesPath) {
+        const count: number = await this.main.api.retrieveValue(joinId(colId, 'num_extrablocks'));
         for (let x = 0; x < count; x++) {
-          if ((await this.main.api.retrieveValue(joinId(this.colId, 'extrablocks', x, 'type'))) === 'collision_data') {
+          const type = await this.main.api.retrieveValue(joinId(colId, 'extrablocks', x, 'type'));
+          if (token !== this.loadToken || colId !== this.colId) {
+            return;
+          }
+          if (type === 'collision_data') {
             this.colSlicesPath = ['extrablocks', `${x}`, 'data_records', 'data'];
             break;
           }
         }
       }
       let slice: ColSlice | null = null;
-      if (this.colId && this.colSlicesPath) {
-        const path = [...this.colSlicesPath, `${n}`];
+      let sliceCount = this.sliceCount;
+      const colSlicesPath = this.colSlicesPath;
+      if (colId && colSlicesPath) {
+        const path = [...colSlicesPath, `${n}`];
         const [record, count] = await Promise.all([
-          this.main.api.retrieveValue(joinId(this.colId, ...path)),
+          this.main.api.retrieveValue(joinId(colId, ...path)),
           this.main.api.retrieveValue(
-            joinId(this.colId, ...this.colSlicesPath.slice(0, 2), 'num_data_records'),
+            joinId(colId, ...colSlicesPath.slice(0, 2), 'num_data_records'),
           ) as Promise<number>,
         ]);
         slice = record ? { path, record } : null;
-        this.sliceCount = count;
+        sliceCount = count;
       }
       const speeds = this.speedsId
         ? {
@@ -341,10 +349,11 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
             lanes: await this.main.api.retrieveValue(joinId(this.speedsId, 'lanes')),
           }
         : null;
-      if (token !== this.loadToken) {
+      if (token !== this.loadToken || colId !== this.colId) {
         return;
       }
       this.slice = slice;
+      this.sliceCount = sliceCount;
       this.speeds = speeds;
       const lanePlace = this.lanePlace(n);
       this.aiLane = lanePlace ? lanePlace.value : null;
