@@ -1229,6 +1229,9 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
       edit.setGizmoMode('rotate');
     } else if (key === 'a') {
       edit.selectAll();
+    } else if (key === 'm' && this.selection.length > 1 && !this.polygonMode) {
+      // the selection panel's "To centre"
+      edit.moveSelectionToCentre().then();
     } else if (e.key === 'Escape') {
       edit.select([]);
     } else {
