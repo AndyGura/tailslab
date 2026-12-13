@@ -295,14 +295,31 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
     const block = this.data?.['blocks']?.[this.block];
     const k = this.splineIndex - (block?.['num_start_pos'] ?? 0);
     return block && this.resourceId && this.resourceSchema && k >= 0 && k < block['positions'].length
-      ? dataPathResource(this.resourceId, this.data!, this.resourceSchema, `blocks/${this.block}/positions/${k}`)
+      ? this.resourceAt(`blocks/${this.block}/positions/${k}`)
       : null;
   }
 
   get blockResource(): Resource | null {
     return this.data?.['blocks']?.[this.block] && this.resourceId && this.resourceSchema
-      ? dataPathResource(this.resourceId, this.data!, this.resourceSchema, `blocks/${this.block}`)
+      ? this.resourceAt(`blocks/${this.block}`)
       : null;
+  }
+
+  // the resources the getters gave, by id: the same object while its data and schema are, so that the fields shown
+  // are not built again on every check
+  private readonly resources = new Map<string, Resource>();
+
+  private resourceAt(path: string): Resource {
+    const fresh = dataPathResource(this.resourceId!, this.data!, this.resourceSchema!, path);
+    const cached = this.resources.get(fresh.id);
+    if (cached && cached.data === fresh.data && cached.schema === fresh.schema) {
+      return cached;
+    }
+    if (this.resources.size > 64) {
+      this.resources.clear();
+    }
+    this.resources.set(fresh.id, fresh);
+    return fresh;
   }
 
   readonly blockFields = [
