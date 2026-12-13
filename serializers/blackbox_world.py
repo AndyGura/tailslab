@@ -454,8 +454,8 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
     def _export_state(self, path: str, id: str) -> dict:
         """What the files in `path` were written from (`STATE_FILE`): `assets` the format and the stream file and
         texture packs read (their paths and states on disk: the files picked in the GUI's linked files panel), of
-        "meshes/" and "textures/"; `files` that and the opened file and its other linked files (the roads), of
-        `ONCE_FILES`; `edited` the meshes written from a geometry pack loaded in the stream file's tree (an edit, written
+        "meshes/" and "textures/"; `files` that, the opened file and its other linked files (the roads) and the history's
+        edits (`ChangeExecutor.structure_revision`), of `ONCE_FILES`; `edited` the meshes written from a geometry pack loaded in the stream file's tree (an edit, written
         again from the file once the pack is not loaded: the edit discarded). The files of another state are deleted
         first"""
         import shutil
@@ -470,7 +470,16 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         assets_linked = [NFSU_TRACK_STREAM, *self.texture_packs]
         assets = fingerprint(BLACKBOX_WORLD_FORMAT_VERSION, *(_file_state(x.path(id)) for x in assets_linked))
         others = [x for x in self.linked_files if x not in assets_linked]
-        files = fingerprint(assets, _file_state(id_to_path(id)), *(_file_state(x.path(id)) for x in others))
+        # and the edits of the history (a Data view edit of an instance's model, an undo) since the files were read:
+        # the objects' names and models, the roads and the ground come from the trees in memory
+        from library.changes_service import ChangeExecutor
+
+        files = fingerprint(
+            assets,
+            _file_state(id_to_path(id)),
+            *(_file_state(x.path(id)) for x in others),
+            ChangeExecutor.structure_revision,
+        )
         state = {'assets': assets, 'files': files, 'edited': old.get('edited', [])}
         if old.get('assets') != assets:
             for folder in ('meshes', 'textures'):
