@@ -72,3 +72,11 @@ class TestNfs5Ini(unittest.TestCase):
         data['image_rules'][0]['section'] = 'top'
         with self.assertRaises(DataIntegrityException):
             block.pack(data)
+
+
+class TestIniLookupItems(unittest.TestCase):
+    def test_a_key_spelled_again_in_another_case_is_left_out(self):
+        from resources.eac.ini import IniLookup, parse_ini
+
+        lookup = IniLookup(parse_ini(b'[a]\nSize=1\nsize=2\nother=3\n'))
+        self.assertEqual(lookup.items('a'), [('Size', '1'), ('other', '3')])

@@ -357,7 +357,14 @@ class IniLookup:
     def items(self, section: str) -> List[Tuple[str, str]]:
         """(key, value) of the keys a lookup finds in the section, in file order"""
         found = self.text.section(section)
-        return [(key.name, self.get(section, key.name)) for key in found.keys] if found else []
+        if not found:
+            return []
+        # a key spelled again in another case is never found (the first spelling is): left out
+        return [
+            (key.name, self.text.raw[key.line.value_start : key.line.end].decode('latin-1'))
+            for key in found.keys
+            if found.lookup(key.name) is key
+        ]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
