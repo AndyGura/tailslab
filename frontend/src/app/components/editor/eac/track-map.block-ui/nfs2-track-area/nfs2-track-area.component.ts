@@ -92,6 +92,9 @@ export class Nfs2TrackAreaComponent implements OnChanges, OnDestroy {
   private readonly main = inject(MainService);
   private readonly destroyed$ = new Subject<void>();
   private loadToken = 0;
+  // the latest COL and AI files lookups: an older one finishing last is dropped
+  private colToken = 0;
+  private aiToken = 0;
   // the paths of the linked files read, to read them again after another pick
   private linkedPaths = '';
 
@@ -150,19 +153,30 @@ export class Nfs2TrackAreaComponent implements OnChanges, OnDestroy {
     if (!resourceId) {
       return;
     }
+    const token = ++this.colToken;
+    const stale = () => token !== this.colToken || resourceId !== this.resourceId;
     try {
       const linked = (await this.linked(resourceId)).find(x => x.key === COL_LINKED_FILE);
-      if (!linked?.path || resourceId !== this.resourceId) {
+      if (!linked?.path || stale()) {
         return;
       }
       const colId = pathToId(linked.path);
       const count: number = await this.main.api.retrieveValue(joinId(colId, 'num_extrablocks'));
+      let collisionIndex: number | null = null;
       for (let e = 0; e < count; e++) {
-        if ((await this.main.api.retrieveValue(joinId(colId, 'extrablocks', e, 'type'))) === 'collision_data') {
-          this.collisionIndex = e;
+        const type = await this.main.api.retrieveValue(joinId(colId, 'extrablocks', e, 'type'));
+        if (stale()) {
+          return;
+        }
+        if (type === 'collision_data') {
+          collisionIndex = e;
           break;
         }
       }
+      if (stale()) {
+        return;
+      }
+      this.collisionIndex = collisionIndex;
       this.colId = colId;
     } catch (err) {
       console.warn('Could not read the COL file of the track', err);
@@ -175,6 +189,7 @@ export class Nfs2TrackAreaComponent implements OnChanges, OnDestroy {
     if (!resourceId) {
       return;
     }
+    const token = ++this.aiToken;
     try {
       const linked = await this.linked(resourceId);
       const read = async (key: string, field: string): Promise<AiFile | null> => {
@@ -193,7 +208,7 @@ export class Nfs2TrackAreaComponent implements OnChanges, OnDestroy {
         read(AI_SPEEDS_LINKED_FILE, 'speeds'),
         read(AI_LANES_LINKED_FILE, 'lanes'),
       ]);
-      if (resourceId === this.resourceId) {
+      if (token === this.aiToken && resourceId === this.resourceId) {
         this.speeds = speeds;
         this.lanes = lanes;
         this.cdr.markForCheck();
