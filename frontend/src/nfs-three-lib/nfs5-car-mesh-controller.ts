@@ -2220,7 +2220,8 @@ function glareSpriteInShader(material: Material, uniforms: GlareUniforms) {
             f = ( f - 0.95 ) * 20.0;
           }
           f *= nfs5GlareIntensity;
-          if ( f > ${glslFloats([NFS5_GLARE_MIN_STRENGTH])} && c.z < 0.0 && h.z < 0.0 ) {
+          // a glare of no width is not drawn (its lengths' ratio divides by it)
+          if ( f > ${glslFloats([NFS5_GLARE_MIN_STRENGTH])} && c.z < 0.0 && h.z < 0.0 && nfs5GlareLengths.x > 0.0 ) {
             float depth = -c.z;
             vec2 d = h.xy / -h.z - c.xy / depth;
             float a = c.x == 0.0 && c.y == 0.0 ? 0.0 : atan( c.y, c.x );
