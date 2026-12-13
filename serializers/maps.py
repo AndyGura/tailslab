@@ -4088,6 +4088,7 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
         NFS4_TRACK_SPEEDS_REVERSE,
         NFS4_TRACK_SOUNDS,
         NFS4_TRACK_GLOW,
+        NFS4_TRACK_SKY,
     ]
 
     def _painter(self, id) -> _Nfs4TrackPainter:
