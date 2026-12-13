@@ -50,8 +50,9 @@ MODEL_UI = UiSerialization('3D files directory', is_directory=True)
 class _ThreadSettings:
     """The conversion settings of the serializers, one dict per thread (every GUI call runs on a thread of its own,
     the converter's and the command line's each file in a process of its own): the serializers of one export share
-    them (`patch_settings`), an export or preview on another thread never sees them. The built-in defaults ("No
-    preset") until patched or `reset`. An instance's own `settings` (a serializer setting it) shadows them"""
+    them (`patch_settings`), an export or preview on another thread never sees them. The "No preset" settings
+    (`conversion_config()`: the `[Conversion]` section, the built-in defaults where it lacks a key) until patched or
+    `reset`. An instance's own `settings` (a serializer setting it) shadows them"""
 
     def __init__(self):
         self._local = threading.local()
@@ -79,8 +80,8 @@ class ResourceSerializer(ABC):
 
     @staticmethod
     def reset_settings(settings: Optional[dict] = None):
-        """The thread's serializer settings made `settings` (None: the built-in defaults) again: an export or preview
-        starting from them, nothing an earlier call of the thread patched"""
+        """The thread's serializer settings made `settings` (None: the "No preset" settings) again: an export or
+        preview starting from them, nothing an earlier call of the thread patched"""
         ResourceSerializer.__dict__['settings'].reset(settings)
 
     def ui_serialization(self) -> Optional[dict]:

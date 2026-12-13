@@ -44,6 +44,38 @@ describe('ChangesService', () => {
     expect(service.isUnsaved('f')).toBeTrue();
   });
 
+  it('undoes and drops a change the backend refuses', async () => {
+    const data = files.tab('f')!.resource!.data;
+    const changed = jasmine.createSpy('change$');
+    service.change$.subscribe(changed);
+    api.onFeUpdate.and.callFake(() => Promise.reject(new Error('not found')));
+    await expectAsync(
+      service.appendChanges({ timestamp: 0, op: 'set', id: 'f__b/a', oldValue: 1, newValue: 2 }),
+    ).toBeRejected();
+    expect(data.b.a).toBe(1);
+    expect(service.changes.length).toBe(0);
+    // the panels told of the change, then to read the value again
+    expect(changed.calls.allArgs()).toEqual([['f__b/a'], ['f__b/a']]);
+  });
+
+  it("takes the backend's history again when a change of the backend arrived while it was asked for", async () => {
+    const change = { id: 'f__b/a', timestamp: 0, op: 'set', oldValue: 1, newValue: 2 } as any;
+    let calls = 0;
+    api.getChanges = () => {
+      calls++;
+      if (calls === 1) {
+        // the change reaches the page before the answer, which lacks it
+        api.onAppendChanges$.next([[change]]);
+        return Promise.resolve([]);
+      }
+      return Promise.resolve([change]);
+    };
+    state = { local_revision: 1, unsaved_files: ['f'] };
+    await service.syncState();
+    expect(calls).toBe(2);
+    expect(service.changes.length).toBe(1);
+  });
+
   it('settles at once without pending calls', async () => {
     await service.settled();
     expect(service.hasUnsavedChanges$.value).toBeFalse();

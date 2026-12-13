@@ -16,7 +16,7 @@
               [disabled]="disabled"
               [checked]="f.state === true"
               [indeterminate]="f.state === null"
-              (change)="flagChange.emit({ key: f.key, on: $any($event.target).checked })" />
+              (change)="setFlag(f, $any($event.target))" />
             {{ f.label }}
           </label>
         }

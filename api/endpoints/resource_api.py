@@ -119,7 +119,7 @@ class ResourceAPI:
         with tree_edit():
             action_func(name=name, read_data=read_data, id=resource_id, **args)
         # the action already applied the mutations to read_data in place
-        self._append_bundle(self._diff_to_changes(resource_id, before, read_data))
+        self._append_bundle(self._diff_to_changes(resource_id, before, read_data), structure=True)
 
     def spatial_handles(self, resource_id: str, kind: str, chunks: List[int] = None) -> List[Dict[str, Any]]:
         """
@@ -268,11 +268,12 @@ class ResourceAPI:
         return self.render_data({'changed': bool(changes)})
 
     @staticmethod
-    def _append_bundle(changes: List[Dict[str, Any]]):
-        """Sends the changes of the backend to the GUI as one undoable change"""
+    def _append_bundle(changes: List[Dict[str, Any]], structure: bool = False):
+        """Sends the changes of the backend to the GUI as one undoable change (`structure`: a custom action's, which may
+        change the data's structure; a spatial edit's values do not)"""
         if changes:
             ChangesService.append_changes(
-                [{'id': '', 'timestamp': int(time.time() * 1000), 'op': 'bundle', 'changes': changes}]
+                [{'id': '', 'timestamp': int(time.time() * 1000), 'op': 'bundle', 'changes': changes}], structure
             )
 
     def linked_files(self, resource_id: str) -> List[Dict[str, Any]]:

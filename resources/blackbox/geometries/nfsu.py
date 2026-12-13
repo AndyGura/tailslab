@@ -1639,6 +1639,8 @@ class NfsuGeometryPack(DeclarativeCompoundBlock):
         headers = walk_chunks(buffer, 8, 8 + int.from_bytes(written[4:8], 'little'))
         if len(headers) != len(data['chunks']):
             return None
+        # the places of the mesh chunks by mesh id, in the file's order: a car can hold one mesh twice (NFSMW COPSUVL's
+        # and RX8SPEEDT's KIT00_DRIVER_A), its n-th location the n-th chunk
         places = {}
         info_i = None
         for i, (header, chunk) in enumerate(zip(headers, data['chunks'])):
@@ -1651,7 +1653,7 @@ class NfsuGeometryPack(DeclarativeCompoundBlock):
                     None,
                 )
                 if mesh_header is not None:
-                    places[mesh_header['mesh_id']] = (header.offset - 8, header.length + 8)
+                    places.setdefault(mesh_header['mesh_id'], []).append((header.offset - 8, header.length + 8))
         if info_i is None:
             return None
         loaded = None
@@ -1667,7 +1669,8 @@ class NfsuGeometryPack(DeclarativeCompoundBlock):
                 locations = []
                 for location in sub_data['locations']:
                     mesh_id = location.get('mesh_id', location.get('name_hash'))
-                    place = places.get(mesh_id)
+                    queue = places.get(mesh_id)
+                    place = queue.pop(0) if queue else None
                     # an NFSU2 compressed mesh is stored as it was read
                     if place is not None and not location.get('flags', 0) & 1:
                         new = {'offset': place[0], 'size' if 'mesh_id' in location else 'compressed_size': place[1]}

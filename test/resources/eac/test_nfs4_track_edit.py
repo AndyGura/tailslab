@@ -288,6 +288,23 @@ class TestNfs4TrackEdits(unittest.TestCase):
             self.assertAlmostEqual(v['z'], -b['z'], places=3)
             self.assertAlmostEqual(v['y'], b['y'], places=3)
 
+    def test_a_global_knockable_object_moves_no_block_s_collision_reference(self):
+        # a global object's index names no reference of its own: block 0's xobj of that index is another object's
+        import copy
+
+        header = self.data['global_objects_1']['object_headers'][0]
+        header['type'] = 4
+        header['index'] = 0
+        if not self.data['blocks'][0]['xobj']:
+            # a reference of another object in block 0
+            other = next(x['xobj'] for x in self.data['blocks'] if x['xobj'])
+            self.data['blocks'][0]['xobj'] = copy.deepcopy(other[:1])
+        refs = [dict(x['pt']) for x in self.data['blocks'][0]['xobj']]
+        changes, _ = self.move('prop', self.block.spatial_handle(self.data, 'prop', 'g1/0'), (2.6, 0, 0))
+        self.assertIn('global_objects_1/object_headers/0/pt', changes)
+        self.assertFalse([x for x in changes if '/xobj/' in x])
+        self.assertEqual([x['pt'] for x in self.data['blocks'][0]['xobj']], refs)
+
     def test_a_turned_knockable_object_lies_turned_as_its_vertices(self):
         # the knocked object lies turned by RotY(-facing) of its vertices as stored: a turn of its vertices by `yaw`
         # turns its facing by -yaw (1/256 turns, a signed byte), as NFS3's extra objects

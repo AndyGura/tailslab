@@ -32,7 +32,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   place on the screen: the vertex shader's projected T1) x vertex alpha x texel alpha, alpha 1; worldbone and car ignore the vertex colour (spherical harmonics, run-time coefficients); every effect draws
   both sides. Per texture (`NfsuTextureInfo`): `alpha_usage_type` 1 alpha test (> 0xAA), `alpha_blend_type` 0 opaque, 2
   added, else alpha blended, no depth writes when blended; `rendering_order` buckets, `apply_alpha_sorting` after all
-  others; scrolling (`scroll_type`, world effects only) and animated textures (0xB0300100, `TextureAnimPack` of
+  others; scrolling (`scroll_type`, world effects only; type 2 moves by the number of whole steps x its speed per step,
+  Speed1.exe 0x40ec20) and animated textures (0xB0300100, `TextureAnimPack` of
   `resources/blackbox/bitmaps/texture_anims.py`, shared with NFS HP2 PS2) move with the world clock. Scenery: per definition 6 mesh slots (0 full detail, 1..3 levels of detail by
   `min_pixel_sizes`, 4 the road reflection, 5 the mirror / environment map), per instance flags
   (`NFSU_INSTANCE_FLAGS`: 0x02 drawn only in the road reflection, 0x04 / 0x08 hidden in reverse / forward races,
@@ -139,7 +140,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   hood off: PARTS_ANIMATIONS.BIN, EAGL animations, is not read), TOP's FULLROOF with a roof scoop on 240SX, CIVIC, RSX,
   G35 (`full_roof`), the decals never (no decal chosen), the rear brakes / wheels by the front parts.
 - Shared parts: meshes in `CARS/<group>/GEOMETRY.BIN` (SPOILER, SPOILER_HATCH / _SUV, ROOF, MIRRORS_*, EXHAUST, BRAKES,
-  PLATES), rims in `CARS/WHEELS/GEOMETRY_<brand>.BIN` (`nfsu2_part_file`, found in any letter case; textures of
+  PLATES), rims in `CARS/WHEELS/GEOMETRY_<brand>.BIN` (`nfsu2_part_file`, found in any letter case under the car's
+  linked folder `NFSU2_CARS_FOLDER`, the CARS folder of the car's; textures of
   `CARS/WHEELS/TEXTURES.BIN`, the car's linked file `NFSU2_RIM_TEXTURES`, the other folders' TEXTURES.BIN are empty). Placed: spoiler, roof scoop, aftermarket mirrors at the BASE mesh's markers
   SPOILER, ROOF_SCOOP, MIRROR_BODY_LEFT / _RIGHT (the right one's matrix [5] negated), exhausts and the license plate at
   the exhaust / rear plate markers (RotY(90) x marker); wheels (`nfsu2WheelMatrix`): the mesh's y = 0 face on the
@@ -299,7 +301,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   reflections, depth of field: not exported) and the runway light textures to "runwaylight" (`nfsu_object_effect`:
   world with the texture's U clamped). world: texel x vertex colour x 2, alpha texel x vertex alpha (not doubled);
   alpha test above 0x5f; `alpha_blend_type` 5 / 6 blend with the destination alpha (exported as "alpha" / "additive"); scrolling in
-  1/1024 per second (`nfsu_texture_scroll(..., nfsu2=True)`), for world and runwaylight. "model.json" `game` "nfsu2"
+  1/1024 per second (`nfsu_texture_scroll(..., game='nfsu2')`), for world and runwaylight. "model.json" `game` "nfsu2"
   gives `NfsuMeshController` these rules (`nfsuGameRules`).
 
 ## NFS Most Wanted props and scenery objects (`GLOBAL/InGameA.bun`, `TRACKS/STREAML2RA.BUN`, speed.exe)
@@ -373,7 +375,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   first one), the zones' and the roads' route distances, the markers (`route_markers`: the files' grid of 2 rows of 4
   cars 3.5 m apart 2.75 m behind the line, rows 5.6 m apart, the backward start 13.5 m on (a sprint's at its finish),
   the splits at a third and two thirds; the start line keeps the route distance its marker projects to within 30 m,
-  else 12 m after the first point; markers of other names kept), the race's drivable sections with the route's added.
+  else 12 m after the first point, an open route's at least the grid's length after its first point and its finish
+  as far before its end (`RouteLines.of`: no car of a grid placed past the route's ends); markers of other names kept), the race's drivable sections with the route's added.
   A race edits only what its bundle holds: no other race's bundle is read (no ground, roads or barriers of the
   others), so a route away from the race's streets has no ground for the cars (`route_off_ground`: the points over
   no ground polygon) and no AI roads there.

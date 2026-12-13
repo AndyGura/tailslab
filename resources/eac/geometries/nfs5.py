@@ -1710,11 +1710,11 @@ class CrpMeshSpatialEditable(DummySpatialEditable, MeshSpatialEditable):
         return f'articles/{i}/parts/{j}/data/data/{k}'
 
     def mesh_polygon_textures(self, read_data, indices: List[int], resource_id: str) -> List:
-        # a track's material names an image of the track's FSH (`NFS5_TRACK_TEXTURES`); a car's a texture page, composed
-        # when drawn from the images of the .tpg
+        # a track's material names an image of one of the track's FSH files (`nfs5_track_texture_paths`, the first
+        # holding it, as the export reads them); a car's a texture page, composed when drawn from the images of the .tpg
         from library.texture_refs import TextureRef, archive_textures
         from library.utils.id import path_to_name
-        from serializers.geometries import NFS5_TRACK_TEXTURES, CrpGeometrySerializer, _crp_texture_tag
+        from serializers.geometries import CrpGeometrySerializer, _crp_texture_tag, nfs5_track_texture_paths
 
         layout = self._layout(read_data)
         materials = CrpGeometrySerializer._materials(read_data, self)
@@ -1725,9 +1725,12 @@ class CrpMeshSpatialEditable(DummySpatialEditable, MeshSpatialEditable):
             if material:
                 pages.append(material['tex_page_index'])
         if read_data['resource_id'] == 'karT':
-            fsh_path = NFS5_TRACK_TEXTURES.path(resource_id)
-            names = [_crp_texture_tag(page).strip() for page in pages]
-            return archive_textures(fsh_path and path_to_name(fsh_path), names, "the track's FSH")
+            fsh_ids = [path_to_name(x) for x in nfs5_track_texture_paths(resource_id)] or [None]
+            refs = []
+            for name in dict.fromkeys(_crp_texture_tag(page).strip() for page in pages):
+                found = [archive_textures(fsh_id, [name], "the track's FSH")[:1] for fsh_id in fsh_ids]
+                refs += next((x for x in found if x and x[0].resource_id), found[0])
+            return refs
         return [
             TextureRef(f'Page {page}', missing='A car texture page is composed from the images of the .tpg when drawn')
             for page in dict.fromkeys(pages)

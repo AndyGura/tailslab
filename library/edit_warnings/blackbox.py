@@ -109,11 +109,9 @@ def _moved_objects(world) -> Dict[int, List[Tuple[Optional[dict], int, dict, dic
 
 
 def _paired_instances(on_disk: List[dict], instances: List[dict]) -> List[Tuple[int, dict, dict]]:
-    """(index in memory, instance on disk, instance in memory) of the instances of a scenery: paired by index while
-    their count is the disk's, else an instance in memory equal to one on disk is unchanged and the rest are paired
-    with the other ones on disk of their definition, in order (an added instance is left out)"""
-    if len(on_disk) == len(instances):
-        return [(i, old, new) for i, (old, new) in enumerate(zip(on_disk, instances))]
+    """(index in memory, instance on disk, instance in memory) of the instances of a scenery: an instance in memory
+    equal to one on disk is unchanged, the rest are paired with the other ones on disk of their definition, in order
+    (an added instance is left out; one deleted and one added keep the count, so the index pairs nothing)"""
 
     def key(instance):
         return instance['info_index'], repr(instance['position']), repr(instance['rotation'])

@@ -85,7 +85,12 @@ function field(
       if (sub.type === 'enum') {
         return { ...subBase, kind: 'enum', options: sub.details };
       }
-      return { ...subBase, kind: 'number' };
+      // an unsigned integer of `size` bits: stored within its range (`to_raw` keeps its low bits only)
+      return {
+        ...subBase,
+        kind: 'number',
+        schema: { value_interval: 1, min_value: 0, max_value: 2 ** sub.size - 1 },
+      };
     });
     // a byte of flags: its checkboxes side by side
     const flags = children.every(c => c.kind === 'checkbox');

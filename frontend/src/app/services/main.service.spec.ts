@@ -70,6 +70,7 @@ describe('MainService tabs', () => {
       filesToOpen$: new Subject<string[]>(),
       settled: () => Promise.resolve(),
       syncState: jasmine.createSpy('syncState').and.returnValue(Promise.resolve()),
+      changeCount: () => 0,
     };
     files = new OpenFilesService();
     service = new MainService(api, changes, files);
@@ -99,6 +100,35 @@ describe('MainService tabs', () => {
     await new Promise(r => setTimeout(r));
     expect(files.tab('/a/C.FSH')).toBeTruthy();
     expect(api.openFile).toHaveBeenCalledOnceWith('/a/C.FSH', false, false);
+  });
+
+  it('reads a file again when a change of it was made while it was read', async () => {
+    let count = 0;
+    changes.changeCount = () => count;
+    api.openFile.and.callFake((path: string) => {
+      // the first read: a change of the file made meanwhile, the tab without its data yet
+      const data = { read: api.openFile.calls.count() };
+      if (data.read === 1) count++;
+      return Promise.resolve(resource(path, data));
+    });
+    await service.openFile('/a/A.COL');
+    expect(api.openFile.calls.allArgs()).toEqual([
+      ['/a/A.COL', false, true],
+      ['/a/A.COL', false, false],
+    ]);
+    expect(files.tab('/a/A.COL')!.resource!.data).toEqual({ read: 2 });
+  });
+
+  it('lets the backend close a file whose tab was closed while it opened', async () => {
+    let read!: () => void;
+    api.openFile.and.callFake((path: string) => new Promise(resolve => (read = () => resolve(resource(path)))));
+    const opening = service.openFile('/a/A.FSH');
+    await new Promise(r => setTimeout(r));
+    files.remove('/a/A.FSH');
+    read();
+    await expectAsync(opening).toBeRejected();
+    expect(api.closeFile).toHaveBeenCalledOnceWith('/a/A.FSH');
+    expect(files.tab('/a/A.FSH')).toBeNull();
   });
 
   it('tells the backend the active tab', async () => {

@@ -343,7 +343,32 @@ export class ChangesService {
     );
     // a tab asked for a file of the changes opens after the backend has them
     this.applied(newChanges, update);
-    await update;
+    try {
+      await update;
+    } catch (err) {
+      this.refused(newChanges);
+      throw err;
+    }
+    this.track(this.refreshState()).then();
+  }
+
+  // Changes the backend refused (the data they change not found there; it drops them from its history): undone here
+  // too and dropped, the panels showing the values stored again. With changes made since, the history is taken again
+  private refused(changes: ChangeEntry[]) {
+    const start = this._changes.length - changes.length;
+    if (start < 0 || changes.some((c, i) => this._changes[start + i] !== c)) {
+      this.syncState().catch(err => console.error(err));
+      return;
+    }
+    const affectedIds = new Set<string>();
+    for (let i = this._localRevision - 1; i >= start; i--) {
+      for (const id of ChangeExecutor.revertChange(this.files, this._changes[i])) {
+        affectedIds.add(id);
+      }
+    }
+    this._changes.splice(start);
+    this._localRevision = Math.min(this._localRevision, start);
+    this.notifyUi(Array.from(affectedIds));
     this.track(this.refreshState()).then();
   }
 
@@ -411,7 +436,17 @@ export class ChangesService {
     return this.undone(change);
   }
 
+  // how many times the data of each file (by id) was changed here: applied, undone, redone
+  private readonly fileChanges = new Map<string, number>();
+
+  public changeCount(fileId: string): number {
+    return this.fileChanges.get(fileId) ?? 0;
+  }
+
   private notifyUi(blockIds: string[]) {
+    for (const file of new Set(blockIds.map(id => splitId(id)[0]))) {
+      this.fileChanges.set(file, this.changeCount(file) + 1);
+    }
     const comps: Set<SubscribableGuiComponent> = new Set();
     for (const blockId of blockIds) {
       let subscriptionId = Object.keys(this._cdrSubscribers)

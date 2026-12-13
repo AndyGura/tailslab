@@ -402,11 +402,20 @@ export class SpatialEditController {
   setKind(kind: SpatialEditKind | null) {
     if (this.dragging) {
       // the drag is dropped: its moves are of the handles of the kind it started with, never written as the new
-      // kind's (the end of the gizmo's drag finds no move to commit)
+      // kind's (the end of the gizmo's drag finds no move to commit); the host, still on that kind, draws them back
+      // where the data has them
+      const start = this.moveStart;
       this.gizmo.detach();
       this.dragging = false;
       this.moveStart = null;
       this.previewPositions = null;
+      this.host.preview?.(
+        (start?.handles || []).map(handle => ({
+          handle,
+          position: handlePosition(handle),
+          rotation: handle.rotation ? handleRotation(handle) : null,
+        })),
+      );
       this.host.previewEnd?.();
     }
     this.kind = kind;

@@ -221,3 +221,58 @@ class TestPerCallValues(unittest.TestCase):
             t.join()
         self.assertEqual(seen, {f'call {i}': f'call {i}' for i in range(4)})
         self.assertEqual(block.resource_id, 'main')
+
+
+class _Socket:
+    def on_append_changes(self, changes):
+        pass
+
+
+def _record_in_history(test: unittest.TestCase):
+    """The history of the GUI (`ChangesService`) with a socket that takes every change, emptied after the test"""
+    from library.changes_service import ChangesService
+
+    socket, ChangesService.ws_instance = ChangesService.ws_instance, _Socket()
+    test.addCleanup(setattr, ChangesService, 'ws_instance', socket)
+    test.addCleanup(ChangesService.clear)
+
+
+class TestSpatialEditsInTheHistory(unittest.TestCase):
+    def test_a_file_with_no_tab_stays_pinned_after_its_move(self):
+        from api.endpoints.resource_api import ResourceAPI
+        from library.loader import pinned_files, unpin_file
+
+        _record_in_history(self)
+        self.addCleanup(unpin_file, 'nfs-test-unpinned-file')
+        self.assertNotIn('nfs-test-unpinned-file', pinned_files)
+        apply_spatial_moves(
+            'nfs-test-unpinned-file',
+            _PointsBlock(),
+            _points_data(),
+            'point',
+            [{'id': '0', 'position': [10.0, 0, 0]}],
+            ResourceAPI._append_bundle,
+        )
+        # it has unsaved changes: the file cache keeps its tree until it is saved or its tab closed
+        self.assertIn('nfs-test-unpinned-file', pinned_files)
+
+    def test_an_import_makes_vertex_record_layouts_again_a_move_does_not(self):
+        from api.endpoints.resource_api import ResourceAPI
+        from library.changes_service import ChangesService
+        from library.spatial_edit import VertexRecordLayout, VertexRecordSpatialEditable
+
+        class Block(VertexRecordSpatialEditable):
+            def record_layout(self, read_data):
+                positions = [tuple(p) for p in read_data['positions']]
+                return VertexRecordLayout([(positions, None, [(0, 1, 2)])])
+
+        _record_in_history(self)
+        block, data = Block(), {'positions': [[0, 0, 0], [1, 0, 0], [0, 1, 0]]}
+        first = block._layout(data)
+        change = {'id': 'res__positions/0/0', 'op': 'set', 'oldValue': 0, 'newValue': 1}
+        ResourceAPI._append_bundle([change])
+        self.assertIs(block._layout(data), first)
+        # an import replaces the data in place (SerializationAPI._apply_deserialized), then adds its changes
+        data['positions'].append([0, 0, 1])
+        ChangesService.append_changes([{'id': '', 'op': 'bundle', 'changes': [change]}])
+        self.assertIsNot(block._layout(data), first)

@@ -107,7 +107,19 @@ export class MainService {
       } else if (activate) {
         this.files.activate(id);
       }
-      const res = await this.api.openFile(path, forceReload, recent);
+      // read once the backend has every change of the file made so far; read again (with them) when one was made while
+      // it was read: the tab, without data yet, could not take it, the backend's call may have come after the read
+      let res: Resource | ResourceError;
+      let reload = forceReload;
+      for (let attempt = 0; ; attempt++) {
+        await this.changes.settled();
+        const changed = this.changes.changeCount(id);
+        res = await this.api.openFile(path, reload, recent && attempt === 0);
+        reload = false;
+        if (this.changes.changeCount(id) === changed || attempt >= 5 || !this.files.tab(id)) {
+          break;
+        }
+      }
       if (!this.files.tab(id)) {
         // the tab was closed while the file was read: the backend lets the file go again (its close may have come
         // before the open)
@@ -173,7 +185,7 @@ export class MainService {
     this.files.remove(id);
     // a resource of the file revealed once is not selected again when the file is opened later
     const revealed = this.reveal$.value;
-    if (revealed && idToPath(splitId(revealed)[0]) === tab.path) {
+    if (revealed && splitId(revealed)[0] === tab.id) {
       this.reveal$.next(null);
     }
     await this.changes.syncState();

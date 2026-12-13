@@ -182,6 +182,7 @@ export class NfsuBinGeometryBlockUiComponent extends ModelBlockUiBase<NfsuCarMes
     this.sharedParts = new Map();
     this.meshDrawRule = null;
     this.customControls = [];
+    this.textureNames = {};
     this.model = obj;
     this.meshChunks = null;
     const carPath = this.preview.files.find(x => x.endsWith('/car.json'));

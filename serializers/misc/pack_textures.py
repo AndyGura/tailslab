@@ -281,7 +281,7 @@ class Nfs6Ps2PackTexture(PackTexture):
         TEX41LOCATION.BIN's WOOD_SHNGLS1A)"""
         length = len(self.data_chunk['data'])
         for n, ((width, height), offset) in enumerate(zip(self.level_sizes, self._level_offsets())):
-            if offset + width * height * self.bits // 8 > length:
+            if offset + (width * height * self.bits + 7) // 8 > length:
                 return max(1, n)
         return len(self.level_sizes)
 

@@ -33,4 +33,31 @@ describe('TrackRoutePanelComponent', () => {
       jasmine.anything(),
     );
   });
+
+  it('lists the races only once the edits made just before reached the backend', async () => {
+    let settle!: () => void;
+    const trackSlots = jasmine.createSpy('trackSlots').and.returnValue(Promise.reject({ errorText: 'stop here' }));
+    await TestBed.configureTestingModule({
+      imports: [TrackRoutePanelComponent],
+      providers: [
+        {
+          provide: MainService,
+          useValue: {
+            api: { trackSlots },
+            changes: { settled: () => new Promise<void>(resolve => (settle = resolve)) },
+          },
+        },
+        { provide: MatSnackBar, useValue: jasmine.createSpyObj<MatSnackBar>('MatSnackBar', ['open']) },
+        { provide: MatDialog, useValue: jasmine.createSpyObj<MatDialog>('MatDialog', ['open']) },
+      ],
+    }).compileComponents();
+    const component = TestBed.createComponent(TrackRoutePanelComponent).componentInstance;
+    component.resourceId = 'g/TRACKS/TRACKB1001.lzc';
+    const saved = component.saveAsRace();
+    await Promise.resolve();
+    expect(trackSlots).not.toHaveBeenCalled();
+    settle();
+    await saved;
+    expect(trackSlots).toHaveBeenCalledOnceWith('g/TRACKS/TRACKB1001.lzc');
+  });
 });

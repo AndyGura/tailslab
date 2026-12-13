@@ -33,6 +33,14 @@ export class PolygonPropertiesPanelComponent {
   @Input() disabled?: boolean;
 
   @Output() flagChange = new EventEmitter<{ key: string; on: boolean }>();
+
+  // the flag asked for; the box shows what the data holds, ticked once the change is made (an edit refused or waiting,
+  // texture coordinates added once the bitmap is loaded, leaves it as it was)
+  setFlag(flag: PolygonFlag, input: HTMLInputElement) {
+    this.flagChange.emit({ key: flag.key, on: input.checked });
+    input.checked = flag.state === true;
+    input.indeterminate = flag.state === null;
+  }
   @Output() uvChange = new EventEmitter<{ corner: number; u: number; v: number }>();
 
   // the corner being dragged on the texture and where it is

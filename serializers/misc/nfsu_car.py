@@ -769,7 +769,7 @@ def nfsu2_car_slots(
     car_data: NfsuCarData,
     car: str,
     mesh_names: Dict[int, str],
-    cars_folder: str,
+    cars_folder: Optional[str],
     base_markers: Optional[Set[str]] = None,
 ) -> List[dict]:
     """car.json `slots` of an NFSU2 / NFSMW car: the offered slots (`NFSU2_OFFERED_SLOTS`, `NFSMW_OFFERED_SLOTS`: the
@@ -799,7 +799,10 @@ def nfsu2_car_slots(
             if unplaced and part['level'] != 0:
                 continue
             file = nfsu2_part_file(car_data, car, part)
-            names = mesh_names if file is None else nfsu_file_mesh_names(path_join(cars_folder, *file.split('/')))
+            if file is None:
+                names = mesh_names
+            else:
+                names = nfsu_file_mesh_names(cars_folder and path_join(cars_folder, *file.split('/')))
             meshes = nfsu2_part_mesh_names(car_data, part, names)
             known = set(names.values())
             meshes = [x if x in known else None for x in meshes]
@@ -1935,7 +1938,7 @@ def nfsu_car_export(data: dict, path: str, id: str, settings, paths: Dict[str, O
         '', [paths.get(x) for x in ('car_textures', 'shared_textures', 'global', 'effects')]
     )
     car_data = nfsu_car_data(paths.get('global'))
-    cars_folder = os.path.dirname(os.path.dirname(id_to_path(id)))
+    cars_folder = paths.get('cars_folder')
     base_markers = {
         nfsu_car_marker_name(marker['name_hash'])
         for _, mesh_id, marker in nfsu_car_markers(data)
@@ -1992,7 +1995,7 @@ _NFSU2_SHARED_PART_FILE = re.compile(r'[A-Z0-9_]+/GEOMETRY(_[A-Z0-9]+)?\.BIN', r
 
 def nfsu2_shared_part_export(
     car: str,
-    cars_folder: str,
+    cars_folder: Optional[str],
     file: str,
     meshes_wanted: List[str],
     path: str,
@@ -2013,7 +2016,7 @@ def nfsu2_shared_part_export(
 
     if not _NFSU2_SHARED_PART_FILE.fullmatch(file):
         raise ValueError(f'No shared part file {file}')
-    found = find_file_case_insensitive(path_join(cars_folder, *file.split('/')))
+    found = cars_folder and find_file_case_insensitive(path_join(cars_folder, *file.split('/')))
     if not found:
         return []
     (_, _, data) = require_file(found)

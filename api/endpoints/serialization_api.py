@@ -56,8 +56,9 @@ class SerializationAPI:
             id: ID of the resource
             path: Path to save the serialized resource (an export): the conversion settings of the converter's
                 selected preset with `settings_patch` over them. None: the GUI's preview, in the static folder, with
-                `settings_patch` over the built-in defaults. Either is the call's own (`ResourceSerializer.settings`,
-                one dict per thread): no other export or preview sees it
+                `settings_patch` over the "No preset" settings (`conversion_config()`). Either is the call's own
+                (`ResourceSerializer.settings`, one dict per thread, reset by every call that serializes: on Linux
+                the calls share Eel's thread): no other export or preview sees it
             settings_patch: Settings to patch
 
         Returns:
@@ -121,6 +122,8 @@ class SerializationAPI:
         """
         (_, res_block, res), _ = require_resource(id)
         serializer = get_serializer(res_block, res)
+        # the call's own settings, as a preview's: on Linux every call runs on the one thread of Eel
+        ResourceSerializer.reset_settings()
         path = path_join(self.api.static_path, 'resources', *id.split('/')).replace('\\', '/')
         if refresh and os.path.isdir(path):
             remove_previews(path)
@@ -148,6 +151,7 @@ class SerializationAPI:
         """
         (_, res_block, res), _ = require_resource(id)
         serializer = get_serializer(res_block, res)
+        ResourceSerializer.reset_settings()
         path = path_join(self.api.static_path, 'resources', *id.split('/')).replace('\\', '/')
         with writing_previews():
             written = serializer.serialize_preview_asset(res, path, id, res_block, asset, options)
@@ -219,6 +223,7 @@ class SerializationAPI:
         """
         (id, res_block, resource), _ = require_resource(id)
         serializer = get_serializer(res_block, resource)
+        ResourceSerializer.reset_settings()
         updated_data = serializer.deserialize(file_paths, id, res_block, **(extra_opts or {}))
         # other resources the import changed too (the textures of a model), applied in the same undoable change
         related = getattr(serializer, 'deserialize_related', None) or {}

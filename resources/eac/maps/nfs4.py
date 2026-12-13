@@ -681,7 +681,7 @@ def parse_nfs4_track_glows(ini_text: Optional[str]) -> List[dict]:
 
     lines = {}
     section = None
-    # GetPrivateProfileString reads the first section of a name only
+    # GetPrivateProfileString reads the first section of a name only (nfs4.exe 0x4e1ac6: "glow%d" of "track glows")
     sections_seen = 0
     for line in (ini_text or '').splitlines():
         stripped = line.strip()

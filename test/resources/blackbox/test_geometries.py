@@ -60,6 +60,64 @@ class TestNfsuGeometry(unittest.TestCase):
         pack_header = next(x['data'] for x in info['sub_chunks'] if 'unk_4' in x['data'])
         self.assertEqual(struct.unpack_from('<I', output, pack_header['unk_4'])[0], 0x80_03_40_20)
 
+    def test_export_should_read_the_low_byte_of_a_texture_index(self):
+        import copy
+
+        (name, block, data) = require_file('test/samples/GEOMETRY.BIN', lazy=False)
+        textures = [[texture for texture, _ in mesh.parts] for mesh in nfsu_geometry_meshes(data)]
+        data = copy.deepcopy(data)
+
+        def high_bytes(value):
+            # every material's texture index with a byte above its low one set, which NFSU does not read
+            if isinstance(value, dict):
+                if 'texture_index' in value and 'indices_offset' in value:
+                    value['texture_index'] |= 0x100
+                for x in value.values():
+                    high_bytes(x)
+            elif isinstance(value, list):
+                for x in value:
+                    high_bytes(x)
+
+        high_bytes(data)
+        self.assertEqual([[texture for texture, _ in mesh.parts] for mesh in nfsu_geometry_meshes(data)], textures)
+
+    def test_a_mesh_held_twice_keeps_a_location_per_copy(self):
+        # NFSMW COPSUVL and RX8SPEEDT hold their KIT00_DRIVER_A twice: the n-th location of a mesh id is its n-th chunk
+        import copy
+        from io import BytesIO
+
+        from library.context import ReadContext
+        from resources.blackbox.chunks import walk_chunks
+
+        (name, block, data) = require_file('test/samples/GEOMETRY.BIN', lazy=False)
+        data = copy.deepcopy(data)
+        # the second mesh replaced by a copy of the first, its location given the first one's id
+        first, second = [i for i, c in enumerate(data['chunks']) if c['data']['chunk_id'] == 0x80_13_40_10][:2]
+        ids = [
+            next(x['data']['mesh_id'] for x in data['chunks'][i]['data']['sub_chunks'] if 'mesh_id' in x['data'])
+            for i in (first, second)
+        ]
+        data['chunks'][second] = copy.deepcopy(data['chunks'][first])
+        # the padding chunk after it keeps the next mesh on the meshes' alignment (0x80)
+        with open('test/samples/GEOMETRY.BIN', 'rb') as f:
+            original = f.read()
+        length = next(h.length + 8 for h in walk_chunks(BytesIO(original), 8, len(original)) if h.id == 0x80_13_40_10)
+        data['chunks'][second + 1]['data']['payload'] = bytes((-length - 8) % 0x80)
+        info = next(c['data'] for c in data['chunks'] if c['data']['chunk_id'] == 0x80_13_40_01)
+        locations = next(x['data']['locations'] for x in info['sub_chunks'] if 'locations' in x['data'])
+        next(x for x in locations if x['mesh_id'] == ids[1])['mesh_id'] = ids[0]
+        mesh_id = ids[0]
+
+        output = block.pack(data, name=name)
+        read = block.unpack(ReadContext(BytesIO(output)), name=name, read_bytes_amount=len(output))
+        chunks = [
+            h.offset - 8 for h in walk_chunks(BytesIO(output), 8, 8 + read['data_length']) if h.id == 0x80_13_40_10
+        ]
+        info = next(c['data'] for c in read['chunks'] if c['data']['chunk_id'] == 0x80_13_40_01)
+        locations = next(x['data']['locations'] for x in info['sub_chunks'] if 'locations' in x['data'])
+        self.assertEqual([x['offset'] for x in locations if x['mesh_id'] == mesh_id], chunks[:2])
+        self.assertEqual(output, block.pack(read, name=name))
+
     def test_world_meshes_with_24_byte_vertices_should_be_read_and_remain_the_same(self):
         # a streamed section of NFSU world (STREAML1RA.BUN): its geometry pack has 24-byte vertices without normal
         (name, block, data) = require_file('test/samples/NFSU_B36.BUN', lazy=False)
@@ -378,6 +436,17 @@ class TestNfsuSolids(unittest.TestCase):
         self.assertEqual((first['material'], first['texture_hash']), (0, bin_hash('ARC_BUILD_135')))
         # world meshes (24-byte vertices) have no normals
         self.assertTrue(all(h.get('normal') is None for h in self.block.spatial_handles(self.data, 'vertex')))
+
+    def test_triangles_after_a_face_left_out_should_keep_their_material(self):
+        from resources.blackbox.geometries.nfsu import _NfsuSolidLayout
+
+        whole = _NfsuSolidLayout(self.data).triangle_materials
+        self.assertGreater(len(set(whole)), 1)
+        # the first face indexing past the vertices: left out, every later one keeps its own material
+        container = next(x for x in self.data['sub_chunks'] if x['data'].get('chunk_id') == 0x80134100)
+        faces = next(x for x in container['data']['sub_chunks'] if x['data'].get('chunk_id') == 0x00134B03)
+        faces['data']['faces'][0] = [0xFFFF, 0, 1]
+        self.assertEqual(_NfsuSolidLayout(self.data).triangle_materials, whole[1:])
 
     def _move_top_vertex(self, bundle_block, bundle, data, mesh_id: str):
         """Moves the highest vertex of a mesh up by 0.5: its records and the mesh's box follow, the file writes back

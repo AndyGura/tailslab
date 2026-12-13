@@ -500,7 +500,8 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   (`Nfs4TrackPropsController`) turns billboards (dummy `billboard`) to the camera they are drawn for, about the
   vertical axis (`nfs4BillboardTurn`: 0x436a20 turns the quad, in its object's xy plane, by atan2(dx, dz) of camera ->
   object, rows v' = v R) and draws the glows (`startStage$`: the start lights, default 0 = the race). Spatial edits (`resources/eac/maps/nfs4_spatial.py`,
-  export space [x, z, y] x 1.3): `prop` (extra objects: a move moves `pt` and a knockable's `xobj` reference, a physics
+  export space [x, z, y] x 1.3): `prop` (extra objects: a move moves `pt` and a knockable's `xobj` reference (an object
+  of a block only: a global one of `g0` / `g1` has none, its index names another object's), a physics
   object's `special_data.location`, an animated one's keyframes, a static one's (type 1) vertices; a turn turns the
   vertices and a knockable's (type 4) `facing` by as much the other way (as NFS3's; the game files' copies of one
   model differ so), a physics object's `transform`, not a billboard), `terrain_vertex` (the first `num_vertices_high` of a

@@ -1174,11 +1174,14 @@ class _ValueChanges:
             self.held.add(name)
 
     def release(self):
-        """Lets go the files the change pinned"""
+        """Lets go the files the change pinned, but the ones the history now has unsaved changes of: they stay in the
+        file cache until saved or closed (`ChangesService` pinned them when the change was recorded)"""
+        from library.changes_service import ChangesService
         from library.loader import unpin_file
         from library.utils.id import id_to_path
 
-        for name in self.held:
+        unsaved = ChangesService.unsaved_files() if self.held else set()
+        for name in self.held - unsaved:
             unpin_file(id_to_path(name))
         self.held.clear()
 

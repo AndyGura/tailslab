@@ -245,7 +245,7 @@ export class OripPolygonPropertiesComponent extends PolygonPropertiesBase {
     this.setPolygonValues('material_index', () => index);
   }
 
-  setFlag(key: string, on: boolean) {
+  async setFlag(key: string, on: boolean) {
     if (key.startsWith(TYPE_BIT_KEY)) {
       const bit = +key.substring(TYPE_BIT_KEY.length);
       this.setPolygonValues('polygon_type', p => (on ? p.polygon_type | bit : p.polygon_type & ~bit));
@@ -255,20 +255,22 @@ export class OripPolygonPropertiesComponent extends PolygonPropertiesBase {
       this.setPolygonValues(`mapping/${key}`, () => on);
       return;
     }
-    // UVs for the polygons without them: new texture coordinates and their vmap entries, at the end of both tables
+    // UVs for the polygons without them: new texture coordinates and their vmap entries, at the end of both tables,
+    // once their bitmaps' sizes are known (coordinates are shares of it)
+    const indices = this.indices;
+    const urls = this.textureUrls();
+    const sizes = await Promise.all(indices.map(i => this.loadedTextureSize(urls[i])));
     const changes: ChangeEntry[] = [];
     let uvCount = this.data.vertex_uvs.length;
     let vmapCount = this.data.vmap.length;
-    const urls = this.textureUrls();
-    for (const i of this.indices) {
+    for (const [n, i] of indices.entries()) {
       const polygon = this.polygon(i);
       if (polygon.mapping.use_uv) {
         continue;
       }
-      const size = this.textureSize(urls[i]);
+      const size = sizes[n];
       if (!size) {
-        // the texels are unknown: coordinates written now would be a texel's share of the bitmap
-        console.warn(`The bitmap of polygon ${i} is not loaded: no texture coordinates added`);
+        console.warn(`The bitmap of polygon ${i} failed to load: no texture coordinates added`);
         continue;
       }
       const corners = CORNER_UVS.slice(0, polygon.polygon_type & 7);

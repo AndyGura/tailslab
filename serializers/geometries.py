@@ -1390,6 +1390,17 @@ NFS5_TRACK_TEXTURES = LinkedFile(
     applies=_is_nfs5_track,
     offer=lambda id: _find_files_next_to(id_to_path(id), '*.fsh'),
 )
+
+
+def nfs5_track_texture_paths(id: str) -> List[str]:
+    """Every FSH a track CRP names (`NFS5_TRACK_TEXTURES`: its textures may be in several), the one picked in the GUI
+    in place of the first"""
+    paths = NFS5_TRACK_TEXTURES.candidates(id)
+    if NFS5_TRACK_TEXTURES.picked(id) is not None:
+        paths = [NFS5_TRACK_TEXTURES.path(id), *paths[1:]]
+    return [x for x in paths if x]
+
+
 NFS5_TRACK_COLLISION_FOLDER = LinkedFile(
     'nfs5_track_collision_folder',
     'Collision files',
@@ -1804,13 +1815,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         if not id:
             return {}, {}
         images = {}
-        # every FSH the track names (its textures may be in several), the one picked in the GUI in place of the first
-        fsh_paths = NFS5_TRACK_TEXTURES.candidates(id)
-        if NFS5_TRACK_TEXTURES.picked(id) is not None:
-            fsh_paths = [NFS5_TRACK_TEXTURES.path(id), *fsh_paths[1:]]
-        for fsh_path in fsh_paths:
-            if not fsh_path:
-                continue
+        for fsh_path in nfs5_track_texture_paths(id):
             shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock)
             if shpi is None:
                 continue
@@ -3110,6 +3115,16 @@ NFSU_CAR_TEXTURE_FILES = [
         applies=_is_nfsu_car_geometry,
     ),
 ]
+NFSU2_CARS_FOLDER = LinkedFile(
+    'nfsu2_cars_folder',
+    'Cars folder',
+    'The "CARS" folder of NFSU2 / NFSMW, the car\'s folder\'s: the shared part files its slots name '
+    '(`<group>/GEOMETRY.BIN`: body kits, spoilers, hoods, the rims of `WHEELS/`), the parts of "car.json" and the model '
+    "editor's part previews",
+    lambda id: os.path.dirname(os.path.dirname(id_to_path(id))) or '.',
+    folder=True,
+    applies=lambda id: _is_nfsu_car_geometry(id) and _nfsu_car_game(id) in ('nfsu2', 'nfsmw'),
+)
 NFSU2_RIM_TEXTURES = LinkedFile(
     'nfsu2_rim_textures',
     'Rim textures',
@@ -3380,6 +3395,7 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
     ui = MODEL_UI
 
     linked_files = NFSU_CAR_TEXTURE_FILES + [
+        NFSU2_CARS_FOLDER,
         NFSU2_RIM_TEXTURES,
         NFSU_CAR_VINYLS,
         NFSMW_CAR_ATTRIBUTES,
@@ -3394,6 +3410,7 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
         keys = ('car_textures', 'shared_textures', 'global')
         return {
             **{k: x.path(id) for k, x in zip(keys, NFSU_CAR_TEXTURE_FILES)},
+            'cars_folder': NFSU2_CARS_FOLDER.path(id),
             'rim_textures': NFSU2_RIM_TEXTURES.path(id),
             'vinyls': NFSU_CAR_VINYLS.path(id),
             'attributes': NFSMW_CAR_ATTRIBUTES.path(id),
@@ -3456,7 +3473,7 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
             folder = path_join(path, 'parts', re.sub(r'[^A-Za-z0-9_]', '_', file))
             return nfsu2_shared_part_export(
                 car,
-                os.path.dirname(os.path.dirname(id_to_path(id))),
+                paths['cars_folder'],
                 file,
                 meshes,
                 folder,
@@ -3596,8 +3613,9 @@ def nfsu_texture_shading(info: Optional[dict], game: str) -> dict:
 def nfsu_texture_scroll(info: dict, game: str = 'nfsu') -> Optional[dict]:
     """How NFSU (Speed1.exe 0x40f3d0), NFSU2 (speed2.exe 0x5bcc30, 0x48b450) or NFSMW (speed.exe 0x6c68b0) scrolls a
     texture of these texture info values, None for none: `type` (1 smooth, 2 in steps of `step` seconds, 3 fixed),
-    `speed` (texture lengths per second, S and T: the values / 32768, NFSU2's and NFSMW's / 1024), `offset` (type 3);
-    the offset added to the texture coordinates is the fraction of time x speed"""
+    `speed` (texture lengths per second, per step for type 2; S and T: the values / 32768, NFSU2's and NFSMW's / 1024),
+    `offset` (type 3); the offset added to the texture coordinates is the fraction of time x speed, of the number of
+    whole steps x speed for type 2 (Speed1.exe 0x40ec20, speed2.exe 0x48b450, speed.exe 0x4fd2c0)"""
     scroll_type = info.get('scroll_type', 0)
     if not scroll_type:
         return None

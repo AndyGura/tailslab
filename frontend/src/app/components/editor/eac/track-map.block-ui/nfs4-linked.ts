@@ -97,7 +97,8 @@ export function parseNfs4Glow(value: string, defaults: number[]): Nfs4Glow {
   return glowOf(values);
 }
 
-// The lines of `[track glows]` of an ini text: (key in lower case -> its first line's index), the section's last line
+// The lines of the first `[track glows]` of an ini text, the one the game reads (`parse_nfs4_track_glows`): (key in
+// lower case -> its first line's index), the section's last line
 function glowLines(lines: string[]): { keys: Map<string, number>; header: number; last: number } {
   const keys = new Map<string, number>();
   let header = -1;
@@ -106,8 +107,8 @@ function glowLines(lines: string[]): { keys: Map<string, number>; header: number
   lines.forEach((line, i) => {
     const section = /^\s*\[([^\]]*)\]/.exec(line);
     if (section) {
-      inSection = section[1].trim().toLowerCase() === 'track glows';
-      if (inSection && header < 0) {
+      inSection = section[1].trim().toLowerCase() === 'track glows' && header < 0;
+      if (inSection) {
         header = last = i;
       }
       return;

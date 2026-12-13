@@ -114,7 +114,8 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
   bankName: string | null = null;
   // the sounds of the bank by slot, once exported (asked for when a block with sound sources is shown)
   private bankSounds: Nfs3BankSound[] | null = null;
-  private bankLoading = false;
+  // the bank being exported: another bank picked meanwhile is exported too
+  private bankLoading: string | null = null;
   private colSlicesPath: string[] | null = null;
   slice: ColSlice | null = null;
   sliceCount = 0;
@@ -187,7 +188,7 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
 
   get sounds(): BlockData[] {
     const sounds = this.data?.['blocks']?.[this.block]?.['soundsrc'] ?? [];
-    if (sounds.length && this.bankId && !this.bankSounds && !this.bankLoading) {
+    if (sounds.length && this.bankId && !this.bankSounds && this.bankLoading !== this.bankId) {
       this.loadBank();
     }
     return sounds;
@@ -248,7 +249,7 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
     if (!bankId) {
       return;
     }
-    this.bankLoading = true;
+    this.bankLoading = bankId;
     try {
       const paths = await this.main.api.serializeResourceSilent(bankId);
       const sounds: Nfs3BankSound[] = [];
@@ -268,16 +269,14 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
         this.bankSounds = sounds.sort((a, b) => a.slot - b.slot);
       }
     } catch (err) {
-      if (bankId !== this.bankId) {
-        return;
+      if (bankId === this.bankId) {
+        console.warn('Could not export the sound bank', err);
+        this.bankSounds = [];
       }
-      console.warn('Could not export the sound bank', err);
-      this.bankSounds = [];
     }
-    if (bankId !== this.bankId) {
-      return;
+    if (this.bankLoading === bankId) {
+      this.bankLoading = null;
     }
-    this.bankLoading = false;
     this.cdr.markForCheck();
   }
 

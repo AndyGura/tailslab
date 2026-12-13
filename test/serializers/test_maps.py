@@ -1405,3 +1405,21 @@ class TestTrackGlowTextures(unittest.TestCase):
                     self.assertEqual(write_track_glow_textures(os.path.join(tmp, 'out'), sfx), [])
             finally:
                 clear_file_cache(sfx)
+
+
+class TestPropModelIds(unittest.TestCase):
+    def test_a_prop_model_is_named_by_the_textures_and_shading_it_is_made_with(self):
+        # the GUI's chunk export: a model made with other textures or shading gets a folder of its own, the viewer
+        # keeping the models it loaded by folder
+        from unittest import mock
+
+        from serializers import maps
+
+        record = {'prop_descr_idx': 0, 'type': 'static_prop', 'position': {'data': {'x': 0, 'y': 0, 'z': 0}}}
+        with mock.patch.object(maps, '_prop_description_mesh', return_value=None):
+            ids = [
+                next(iter(maps._prop_records([record], [{'model': 1}], 'p_', None, 0, hashed=key)[1]))
+                for key in ('textures A', 'textures A', 'textures B')
+            ]
+        self.assertEqual(ids[0], ids[1])
+        self.assertNotEqual(ids[0], ids[2])

@@ -232,6 +232,23 @@ describe('NFS4 track', () => {
     expect(formatNfs4Glow({ ...glows[1], size: 3 })).toContain(', 3.00, ');
   });
 
+  it('reads and writes the glows of the first [track glows] only, as the game reads them', () => {
+    const text = '[track glows]\nglow3=[1,2,3,4]\n[other]\n[Track Glows]\nglow4=[5,6,7,8]\n';
+    const glows = parseNfs4Glows(text);
+    expect([glows[3].alpha, glows[3].red]).toEqual([1, 2]);
+    // the game's glow 4, not the second section's
+    expect(glows[4].alpha).not.toBe(5);
+    // a new glow 4 added to the first section, the second one left as it is
+    const edited = setNfs4Glow(text, 4, { ...glows[4], red: 9 });
+    expect(edited.split('\n').slice(0, 3)).toEqual([
+      '[track glows]',
+      'glow3=[1,2,3,4]',
+      'glow4=' + formatNfs4Glow({ ...glows[4], red: 9 }),
+    ]);
+    expect(edited).toContain('[Track Glows]\nglow4=[5,6,7,8]\n');
+    expect(parseNfs4Glows(edited)[4].red).toBe(9);
+  });
+
   it('lists the sounds of the track sound bank by their slots', () => {
     const tags = (samples: number, loop: boolean) => [
       { tag: 'num_samples', value: samples },

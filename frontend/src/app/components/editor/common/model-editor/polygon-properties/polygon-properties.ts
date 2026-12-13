@@ -243,6 +243,20 @@ export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
     return texture ? [texture.width, texture.height] : null;
   }
 
+  // texels of a texture once its image is loaded (1 x 1 without one), null when it failed
+  protected loadedTextureSize(url: string | null): Promise<[number, number] | null> {
+    const size = this.textureSize(url);
+    if (size || this.textureSizes.get(url!) === 'failed') {
+      return Promise.resolve(size);
+    }
+    return new Promise(resolve => {
+      const image = new Image();
+      image.onload = () => resolve([image.naturalWidth, image.naturalHeight]);
+      image.onerror = () => resolve(null);
+      image.src = url!;
+    });
+  }
+
   private update() {
     this.selected = this.polygons
       .map(h => ({

@@ -575,6 +575,38 @@ class TestPackTextures(unittest.TestCase):
                 sizes.append(image.size)
         self.assertEqual(sizes, [(128, 64), (64, 32), (32, 16), (16, 8)])
 
+    def test_4_bit_level_of_an_odd_pixel_count_should_be_read_and_written(self):
+        from serializers.misc.pack_textures import Nfs6Ps2PackTexture, _level_sizes
+
+        # a 4x4 4-bit texture, row by row, with 2 mipmaps: its 1x1 level alone in its byte
+        texture = Nfs6Ps2PackTexture.__new__(Nfs6Ps2PackTexture)
+        texture.pack_id, texture.data_index = 'pack', 0
+        texture.record = texture.info = {
+            'name': 'T',
+            'width': 4,
+            'height': 4,
+            'bits_per_pixel': 4,
+            'num_mipmaps': 2,
+            'image_placement': 0,
+            'palette_placement': 1024,
+            'palette_size': 64,
+            'levels': [{'swizzled': 0, 'next_level_offset': n} for n in (1, 2, 0)],
+        }
+        texture.data_chunk = {'data': bytes(1088)}
+        texture.width, texture.height, texture.bits = 4, 4, 4
+        texture.level_sizes = _level_sizes(4, 4, 3)
+        image = Image.new('RGBA', (4, 4), (200, 10, 10, 255))
+        _, related = texture.encoded([image, image.resize((2, 2)), image.resize((1, 1))])
+        texture.data_chunk = next(iter(related.values()))
+        self.assertEqual(len(texture.data_chunk['data']), 1088)
+        self.assertEqual([x.size for x in texture.png_levels(mipmaps=True)], [(4, 4), (2, 2), (1, 1)])
+        # its 1x1 level held by data ending with its byte, the data not grown by an import
+        texture.data_chunk = {'data': bytes(513)}
+        texture.info['palette_placement'] = 0
+        self.assertEqual(texture._held_levels(), 3)
+        _, related = texture.encoded([image, image.resize((2, 2)), image.resize((1, 1))])
+        self.assertEqual(len(next(iter(related.values()))['data']), 513)
+
     def test_mipmap_past_the_data_should_be_left_out(self):
         from serializers.misc.pack_textures import pack_texture
 

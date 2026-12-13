@@ -600,14 +600,15 @@ def nfs6_ps2_texture_indexes(info: dict, data: bytes) -> Tuple[bytes, List[int]]
 
     width, height, bits = info['width'], info['height'], info['bits_per_pixel']
     offset = info['image_placement']
-    pixels = data[offset : offset + width * height * bits // 8]
+    # a 4-bit level of an odd pixel count (a 1x1 mipmap) ends with its last pixel alone in its byte
+    pixels = data[offset : offset + (width * height * bits + 7) // 8]
     if info['levels'][0]['swizzled']:
         indexes = unswizzle(pixels, width, height, bits)
     elif bits == 8:
         indexes = pixels
     else:
         packed = np.frombuffer(pixels, dtype=np.uint8)
-        indexes = np.stack([packed & 15, packed >> 4], axis=1).tobytes()
+        indexes = np.stack([packed & 15, packed >> 4], axis=1).tobytes()[: width * height]
     palette_bytes = data[info['palette_placement'] : info['palette_placement'] + info['palette_size']]
     stored = [
         (r << 24) | (g << 16) | (b << 8) | min(0xFF, a * 2)

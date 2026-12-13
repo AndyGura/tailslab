@@ -230,12 +230,16 @@ class NfsuTextureInfo(DeclarativeCompoundBlock):
             IntegerBlock(length=2, is_signed=True),
             {
                 'description': 'Scrolling speed in S, in 1/32768 (NFSU) or 1/1024 (NFSU2: speed2.exe 0x78d964) of the '
-                'texture per second'
+                'texture per second; per step of `scroll_time_step` for `scroll_type` 2 (Speed1.exe 0x40ec20: the '
+                'number of whole steps x speed)'
             },
         )
         scroll_speed_t = (
             IntegerBlock(length=2, is_signed=True),
-            {'description': 'Scrolling speed in T, in 1/32768 (NFSU) or 1/1024 (NFSU2) of the texture per second'},
+            {
+                'description': 'Scrolling speed in T, in 1/32768 (NFSU) or 1/1024 (NFSU2) of the texture per second; '
+                'per step for `scroll_type` 2'
+            },
         )
         offset_s = (
             IntegerBlock(length=2, is_signed=True),

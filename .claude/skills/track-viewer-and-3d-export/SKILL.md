@@ -164,7 +164,8 @@ viewer adapter for a new format), the game skills for what each export writes.
 - Edit modes: the block's `spatial_edit` kinds (`MeshSpatialEditable`: Vertices, Polygons; `DummySpatialEditable`:
   Dummies, the points a car's lights are drawn at: FCE dummies, NFS5 glares, NFS6 skeleton bones, NFS HP2 PS2 position
   markers), keys Tab
-  (view / last edit mode), 1 / 2 / 3..., G / R, A (all), Alt+A / Esc (none), Alt+Z (select through: picks ignore the model's faces).
+  (view / last edit mode), 1 / 2 / 3..., G / R, A (all), Alt+A / Esc (none), M (the selection to its centre), Alt+Z
+  (select through: picks ignore the model's faces).
   The handles and polygons are fetched again, and the model exported again, after every change of the block's file
   (undo included: a kind's handles may be another resource's of the file, an NFS6 car's dummies its skeleton.o's). A drag previews by
   moving the mesh vertices at the moved handles' positions (the model's `MeshVertexLookup`, the moved vertices found
@@ -287,8 +288,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   `enum_field`: an NFS2 prop's `type`) is shown read-only: changed alone it would leave the delegate's data in another
   block's layout.
 - The viewer's track entity: the adapter's `mapEntity` (a game's `TrackMapEntity` of nfs-three-lib), given the OBJ
-  chunks (`ObjTrackChunkSource`: of the partial chunk export, `requestChunkFiles`) and the adapter's
-  rendering options (textures folder, alpha test, vertex shading, texture setup, animations, LOD, race objects).
+  chunks (`ObjTrackChunkSource`: of the partial chunk export, `requestChunkFiles`), the textures folder, the adapter's
+  texture setup and load depth, the LOD and the race objects (`TrackMapEntityOptions`; its `alphaTest`,
+  `vertexShading` and `textureAnimations` are for nfs-web or a game's entity, the viewer passes none).
 - Overlays: the adapter's `overlays(data, files, layout)` (`TrackOverlay`: lines in game coordinates, a colour,
   `hidden`: switched off at first; TNFS: the AI lanes, `tnfsLaneOverlays`, as ReNFS `opponent.c` places them), drawn
   30 cm over the track, asked again after every change, each one a switch of "Scene" > "Shown". The overlays and the
@@ -395,7 +397,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   NFSMW meshes) take the sky from the editor's `skyChange`.
 - Race objects: a track export with `race_objects.json` (the objects drawn in races of one direction only: NFS5's
   finish banners, `CrpGeometrySerializer._serialize_race_objects`) gets its
-  `race_objects_<direction>.obj` scenes loaded with the map (`raceObjectScenes`, `TrackMapWorldEntity.loadRaceObjects`:
+  `race_objects_<direction>.obj` scenes loaded with the map (`raceObjectScenes`, `TrackMapBlockUiComponent.loadRaceObjects`:
   whole-track scenes at their pivots, textured as the chunks; a `BlackBoxWorldMapEntity`, NFS HP2 PS2's tracks, draws
   them with the other objects of their sections instead); the sidebar's "Race objects" radio group in "Scene" picks the
   direction shown (`raceDirection$`). After a change the viewer reads
@@ -408,8 +410,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   race start (0 s): every animation of the track is drawn at it, as the games draw theirs from the race start. A
   track loaded again (a new chunk graph) goes on at the time the last one was at. None of the games starts a track
   animation on the player's place (NFS2-NFS4: every animated prop loops at the sim tick), so there are no triggers.
-- Animated textures: an adapter's `textureAnimations` gives the animated terrain textures by name (a
-  `BlackBoxWorldMapEntity` takes them from its meshes' parts instead); `TrackMapWorldEntity.animateTextures` puts each one's frame (`TextureAnimationFrames`, the
+- Animated textures: `TrackMapEntityOptions.textureAnimations` gives the animated terrain textures by name (nfs-web;
+  a `BlackBoxWorldMapEntity` takes them from its meshes' parts instead); `TrackMapEntity.animateTextures` puts each one's frame (`TextureAnimationFrames`, the
   world clock) on its terrain materials every tick, the frames loaded from the same folder once the texture is. A
   texture drawn with several animations has a material per animation, `<texture>@<animation>` (NFS3, NFS4), which
   loads `<texture>.png` (`material_texture` in the export's MTL files); `FrdTrackMapEntity` and `Nfs2TrackMapEntity`

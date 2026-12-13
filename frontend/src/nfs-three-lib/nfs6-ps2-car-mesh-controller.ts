@@ -1017,10 +1017,13 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
           );
         };
         material.customProgramCacheKey = () => 'nfs6-ps2-flare';
-        texture?.then(map => {
-          material.map = map;
-          material.needsUpdate = true;
-        });
+        texture?.then(
+          map => {
+            material.map = map;
+            material.needsUpdate = true;
+          },
+          err => console.warn(`Could not load the flare texture ${this.info.flare_texture}`, err),
+        );
         const mesh = new Mesh(geometry, material);
         mesh.name = `flare_${flare.light}_${layer}`;
         mesh.matrixAutoUpdate = false;
@@ -1171,8 +1174,18 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
     u.sceneLight.value = this._sceneLighting && sky ? 1 : 0;
   }
 
+  // a texture loaded once; one that failed to load is loaded again when asked for again
   private texture(url: string): Promise<Texture> {
-    return (this.textures[url] ||= this.textureLoader.loadAsync(this.baseUrl + url));
+    let texture = this.textures[url];
+    if (!texture) {
+      texture = this.textures[url] = this.textureLoader.loadAsync(this.baseUrl + url);
+      texture.catch(() => {
+        if (this.textures[url] === texture) {
+          delete this.textures[url];
+        }
+      });
+    }
+    return texture;
   }
 
   // the map each material is to show (setMap), the copies of textures with the settings of the maps they replace

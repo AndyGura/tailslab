@@ -531,6 +531,20 @@ class TestNfs5TrackEdits(unittest.TestCase):
         self.assertEqual([e[0]['sound'] for e in elements], [256, 7])
         self.assertEqual((elements[1][0]['distance'], elements[1][0]['inner_distance']), (0.5, 50.0))
 
+    def test_an_edited_value_glued_to_another_is_written_apart_from_it(self):
+        glued = b'AUDIO_ELEMENT 1 1.0 2.0 3.0 0 7.5 50.0 10 0 1 0 5 2 3\nline\nline\n'
+        block = Nfs5TrackScene()
+        data = block.unpack_from_bytes(glued)
+        data['audio_elements'][0]['distance'] = 50.0
+        written = block.write(data)
+        self.assertIn(b' 7 50.000000 50.0 ', written)
+        element = block.unpack_from_bytes(written)['audio_elements'][0]
+        self.assertEqual((element['sound'], element['distance']), (7, 50.0))
+        data = block.unpack_from_bytes(glued)
+        data['audio_elements'][0]['sound'] = 70
+        element = block.unpack_from_bytes(block.write(data))['audio_elements'][0]
+        self.assertEqual((element['sound'], element['distance']), (70, 0.5))
+
     def test_the_scene_refuses_elements_added_or_removed(self):
         # the text keeps its elements: a value is written over the one of its element in file order, an element added
         # or removed would shift the values of the ones after it into another element's text

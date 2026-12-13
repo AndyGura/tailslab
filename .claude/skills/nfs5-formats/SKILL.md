@@ -328,8 +328,9 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   tracks' (Industrial, Monaco) `NV` colours and lit-window group (caps 8), the `fd` alpha (375 vertices of 128; the
   OBJ has none), the sky's far plane (700).
   `Nfs5TrackMapEntity` (nfs-three-lib): the track's chunks drawn by `track_shading.json` (`nfs5-track-shading.ts`:
-  `nfs5TrackMaterial` per material and texture: display-value texel x the OBJ's colour, the alpha test, blending or
-  opaque, `nfs5TrackSide` (CULL_CCW = three's FrontSide in the export's axes), polygon offset z_bias x 512, the UV
+  `nfs5TrackMaterial` per material and texture: display-value texel x the OBJ's colour, the alpha test, blending by
+  `blend_mode` (`nfs5TrackBlending`, Porsche.exe 0x540660: 0 SRCALPHA / INVSRCALPHA, 1 additive, 2 ZERO / INVSRCALPHA,
+  3 DESTCOLOR / ZERO; every game track's material is 0) or opaque, `nfs5TrackSide` (CULL_CCW = three's FrontSide in the export's axes), polygon offset z_bias x 512, the UV
   shift `nfs5UvShift` each tick; textures filtered bilinearly with mipmaps; without the file the terrain materials),
   the EXP table fog of the road slice nearest to the camera in x / z (`nfs5NearestSlice`, `nfs5FogAt`: FUN_0045a560's
   keys around it, densities interpolated then cubed, colours in 16.16, exp(-density x eye depth) per pixel), the sky

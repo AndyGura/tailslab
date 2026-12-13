@@ -221,10 +221,11 @@ export interface Nfs5TrackUniforms {
 
 /**
  * A material drawing a track mesh as the game does (`nfs5TrackPixel`): the texel x the vertex colour of the OBJ
- * (decoded from sRGB by three's loader: turned back into the game's bytes), the alpha test, SRCALPHA / INVSRCALPHA
- * blending with depth writes or opaque, the per-pixel EXP fog of the eye depth (D3D table fog), the culling and depth
- * bias (x 2^-15 of the depth range: 512 units of a 24-bit depth buffer) of its render state, the UV animation
- * (`nfs5UvShift`, set by the caller each frame in `userData.nfs5UvShift`). `texture` null: untextured (white)
+ * (decoded from sRGB by three's loader: turned back into the game's bytes), the alpha test, the blending of its
+ * `blend_mode` with depth writes (`nfs5TrackBlending`) or opaque, the per-pixel EXP fog of the eye depth (D3D table
+ * fog), the culling and depth bias (x 2^-15 of the depth range: 512 units of a 24-bit depth buffer) of its render
+ * state, the UV animation (`nfs5UvShift`, set by the caller each frame in `userData.nfs5UvShift`). `texture` null:
+ * untextured (white)
  */
 export function nfs5TrackMaterial(
   shading: Nfs5TrackMaterialShading,

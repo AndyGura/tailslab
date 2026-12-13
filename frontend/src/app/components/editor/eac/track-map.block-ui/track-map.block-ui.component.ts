@@ -1706,22 +1706,25 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     if (!map || !adapter || !data || !this.resourceId) {
       return;
     }
+    // a newer load (another linked file picked, the assets exported again) began during an await, which sets the files
+    // and layout before it replaces the map: nothing of this refresh applied
+    const load = this.loadToken;
+    const stale = () => map !== this.map || this.isStaleLoad(load);
     const loaded = map.loadedChunks;
     const indices = [...loaded.keys()].map(node => this.chunkIndices.get(node)!);
     const result = await this.mainService.api.serializeChunks(this.resourceId, indices);
-    // a newer load (another linked file picked) replaced the map during an await: nothing of this one applied
-    if (map !== this.map) {
+    if (stale()) {
       return;
     }
     const files = result.files || [];
     const layout = adapter.loadLayout ? await adapter.loadLayout(files) : this.dataLayout(data);
-    if (map !== this.map) {
+    if (stale()) {
       return;
     }
     this.serializedFiles = files;
     this.applyLayout(layout);
     await this.refreshRaceObjects(map);
-    if (map !== this.map) {
+    if (stale()) {
       return;
     }
     this.updateArea(true);

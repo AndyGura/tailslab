@@ -309,6 +309,47 @@ describe('FceCarLights', () => {
     controller.dispose();
   });
 
+  it("updates the beams of two cars of one scene by the scene's hook, the scene's own kept whatever goes first", () => {
+    const scene = new Scene();
+    const own = jasmine.createSpy('own hook');
+    scene.onBeforeRender = own;
+    // beside the cars: their beams unfaded
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.up.set(0, 0, 1);
+    camera.position.set(8, 3, 0.5);
+    camera.lookAt(0, 3, 0);
+    const renderer = { info: { render: { frame: 1 } } } as WebGLRenderer;
+    const cars = [0, 1].map(() => {
+      const root = new Object3D();
+      const body = new Mesh(new BoxGeometry(2, 4.6, 1.2), new MeshBasicMaterial({ map: new Texture() }));
+      body.name = 'hp_0_HB__car00';
+      root.add(body);
+      const controller = new FceCarMeshController(
+        root,
+        4,
+        [{ name: 'HOYN', position: [-0.6, 2.2, 0] }],
+        [],
+        () => null,
+      );
+      controller.lights!.headlights = 2;
+      // beams are drawn in fog
+      controller.lights!.fogDensity = 60;
+      draw(root, camera, 1);
+      const beam = body.children.find(c => c.name === 'fce_lights')!.children.find(c => c.name === 'HOYN_beam')!;
+      // drawn once: the scene hooked
+      beam.onBeforeRender(renderer, scene, camera, (beam as Mesh).geometry, null as any, null as any);
+      return { controller, beam: beam as Mesh<BufferGeometry> };
+    });
+    const render = () => scene.onBeforeRender(renderer, scene, camera, null as any, null as any, null as any);
+    cars[0].controller.dispose();
+    cars[1].beam.geometry.setDrawRange(0, 0);
+    render();
+    expect(own).toHaveBeenCalledTimes(1);
+    expect(cars[1].beam.geometry.drawRange.count).toBeGreaterThan(0);
+    cars[1].controller.dispose();
+    expect(scene.onBeforeRender).toBe(own);
+  });
+
   it('draws the NFS4 beams in the light colour as the screen shows it', () => {
     const root = new Object3D();
     const body = new Mesh(new BoxGeometry(2, 4.6, 1.2), new MeshBasicMaterial({ map: new Texture() }));

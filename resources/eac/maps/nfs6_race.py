@@ -801,9 +801,15 @@ def race_lines(
     if finish is None:
         finish = max(front + GRID_SPACING, route.length - OPEN_FINISH_MARGIN)
     finish = min(finish, route.length - LINE_CLAMP)
-    # a route too short for the grid before the finish: the grid's front a place before the finish
+    # a route too short for the grid before the finish: the grid's front a place before the finish, its last place on
+    # the route (not every car at its start)
     if front >= finish:
-        front = max(finish - GRID_SPACING, 0.0)
+        front = finish - GRID_SPACING
+    if front < GRID_SPACING * (GRID_PLACES - 1):
+        raise ValueError(
+            f'A point to point race route is {GRID_SPACING * GRID_PLACES + LINE_CLAMP:.1f} m long at least: its grid '
+            f'of {GRID_PLACES} places lies before its finish line'
+        )
     return RaceLines(finish, front, keep_line and finish == old_line, keep_grid)
 
 

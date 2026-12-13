@@ -87,15 +87,14 @@ export const NFS6_PS2_SUN_DIRECTION: [number, number, number] = [-0.74, 0, 0.55]
 
 /**
  * The offset NFSU adds to the texture coordinates of a scrolling texture at `time` seconds of the world clock
- * (Speed1.exe 0x40f3d0, TextureOffset): the fraction (truncated toward zero) of time x speed, the time in steps of
- * `step` for type 2, the fixed offset for type 3
+ * (Speed1.exe 0x40f3d0, TextureOffset; 0x40ec20): the fraction (truncated toward zero) of time x speed for type 1, of
+ * the number of whole steps of `step` seconds x speed for type 2 (its speed is per step), the fixed offset for type 3
  */
 export const nfsuScrollOffset = (scroll: NonNullable<NfsuObjectShading['scroll']>, time: number): [number, number] => {
   if (scroll.type === 3) {
     return scroll.offset;
   }
-  // the speed is per second: a stepped scroll moves at the start of each step by the time the step took
-  const t = scroll.type === 2 && scroll.step > 0 ? Math.trunc(time / scroll.step) * scroll.step : time;
+  const t = scroll.type === 2 && scroll.step > 0 ? Math.trunc(time / scroll.step) : time;
   return scroll.speed.map(speed => {
     const v = t * speed;
     return v - Math.trunc(v);

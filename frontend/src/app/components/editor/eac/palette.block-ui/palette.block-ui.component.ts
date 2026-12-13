@@ -87,6 +87,11 @@ export class PaletteBlockUiComponent extends SubscribableGuiComponent implements
 
   override set resourceId(value: string | undefined) {
     const changed = value !== super.resourceId;
+    if (changed) {
+      // another palette shown in this editor (its id set before its data): a colour picked in the one shown is set
+      // in it first
+      this.setPendingValue();
+    }
     super.resourceId = value;
     if (changed) {
       this.selection.clear();
@@ -168,21 +173,22 @@ export class PaletteBlockUiComponent extends SubscribableGuiComponent implements
   destroyed$: Subject<void> = new Subject<void>();
 
   ngAfterViewInit(): void {
-    this.valueChange$.pipe(auditTime(150), takeUntil(this.destroyed$)).subscribe(([index, value]) => {
-      this.pendingValue = null;
-      this.onValueSet(value, 'colors', 'data', index);
-    });
+    this.valueChange$.pipe(auditTime(150), takeUntil(this.destroyed$)).subscribe(() => this.setPendingValue());
   }
 
-  // the last colour picked, not set yet (`auditTime`): set when the editor closes before it is
+  // the last colour picked, not set yet (`auditTime`): set when the editor closes or shows another palette before it is
   private pendingValue: [number, number] | null = null;
 
-  override ngOnDestroy() {
+  private setPendingValue() {
     if (this.pendingValue) {
       const [index, value] = this.pendingValue;
       this.pendingValue = null;
       this.onValueSet(value, 'colors', 'data', index);
     }
+  }
+
+  override ngOnDestroy() {
+    this.setPendingValue();
     super.ngOnDestroy();
     this.destroyed$.next();
     this.destroyed$.complete();

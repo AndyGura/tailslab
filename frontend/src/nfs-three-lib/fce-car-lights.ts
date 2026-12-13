@@ -319,6 +319,41 @@ type LodLights = { group: Group; bodies: Mesh[]; objects: LightObjects[]; shown:
 
 const noRaycast = () => {};
 
+// The beam updates of the car lights drawn in each scene, by one hook of the scene (`Scene.onBeforeRender`, called with
+// each camera before three.js uploads the geometries of a render) calling the scene's own hook first: cars added to
+// and removed from a scene in any order leave its own hook as it was
+type BeamUpdate = (camera: Camera) => void;
+const sceneBeams = new WeakMap<
+  Scene,
+  { updates: Set<BeamUpdate>; own: Scene['onBeforeRender']; hook: Scene['onBeforeRender'] }
+>();
+
+function addSceneBeams(scene: Scene, update: BeamUpdate) {
+  let entry = sceneBeams.get(scene);
+  if (!entry) {
+    const own = scene.onBeforeRender;
+    const updates = new Set<BeamUpdate>();
+    const hook: Scene['onBeforeRender'] = (renderer, hooked, camera, ...rest) => {
+      own.call(scene, renderer, hooked, camera, ...rest);
+      updates.forEach(x => x(camera));
+    };
+    entry = { updates, own, hook };
+    sceneBeams.set(scene, entry);
+    scene.onBeforeRender = hook;
+  }
+  entry.updates.add(update);
+}
+
+function removeSceneBeams(scene: Scene, update: BeamUpdate) {
+  const entry = sceneBeams.get(scene);
+  entry?.updates.delete(update);
+  // the scene's own hook back once no car is drawn in it, unless another hook was put over this one since
+  if (entry && !entry.updates.size && scene.onBeforeRender === entry.hook) {
+    scene.onBeforeRender = entry.own;
+    sceneBeams.delete(scene);
+  }
+}
+
 // the material of the meshes showing the lit lights' sprites, shared: they draw nothing (no vertices)
 let shownMaterial: MeshBasicMaterial | null = null;
 
@@ -791,14 +826,9 @@ export class FceCarLights {
     geometry.setDrawRange(0, segments * 6);
   }
 
-  // The scene the beams are updated by (`Scene.onBeforeRender`, called with each camera before three.js uploads the
-  // geometries of a render), the scene's own hook kept and called first; false when it was hooked already
+  // The scene the beams are updated by (`addSceneBeams`); false when it was hooked already
   private hookedScene: Scene | null = null;
-  private sceneHookBefore: Scene['onBeforeRender'] | null = null;
-  private readonly sceneHook: Scene['onBeforeRender'] = (renderer, scene, camera, ...rest) => {
-    this.sceneHookBefore?.call(scene, renderer, scene, camera, ...rest);
-    this.updateBeams(camera);
-  };
+  private readonly beamUpdate: BeamUpdate = camera => this.updateBeams(camera);
 
   private hookScene(scene: Object3D): boolean {
     if (!(scene instanceof Scene) || scene === this.hookedScene) {
@@ -806,17 +836,15 @@ export class FceCarLights {
     }
     this.unhookScene();
     this.hookedScene = scene;
-    this.sceneHookBefore = scene.onBeforeRender;
-    scene.onBeforeRender = this.sceneHook;
+    addSceneBeams(scene, this.beamUpdate);
     return true;
   }
 
   private unhookScene() {
-    if (this.hookedScene && this.hookedScene.onBeforeRender === this.sceneHook) {
-      this.hookedScene.onBeforeRender = this.sceneHookBefore ?? (() => {});
+    if (this.hookedScene) {
+      removeSceneBeams(this.hookedScene, this.beamUpdate);
     }
     this.hookedScene = null;
-    this.sceneHookBefore = null;
   }
 
   // the beams of the shown levels of detail, for `camera`

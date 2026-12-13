@@ -438,10 +438,11 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
     def _export_state(self, path: str, id: str) -> dict:
         """What the files in `path` were written from (`STATE_FILE`): `assets` the format and the stream file and
         texture packs read (their paths and states on disk: the files picked in the GUI's linked files panel), of
-        "meshes/" and "textures/"; `files` that, the opened file and its other linked files (the roads) and the history's
-        edits (`ChangeExecutor.structure_revision`), of `ONCE_FILES`; `edited` the meshes written from a geometry pack loaded in the stream file's tree (an edit, written
-        again from the file once the pack is not loaded: the edit discarded). The files of another state are deleted
-        first"""
+        "meshes/" and "textures/"; `once` that, the opened file and the linked files it is made of (the roads) and the
+        history's edits of them (`ChangeExecutor.file_structure_revision`: a Data view edit, an import, an undo), of
+        each of `ONCE_FILES`, `files` all of them (`files_version` of the layout: the GUI fetches them again); `edited`
+        the meshes written from a geometry pack loaded in the stream file's tree (an edit, written again from the file
+        once the pack is not loaded: the edit discarded). The files of another state are deleted first"""
         import shutil
         from serializers.common.chunk_export import fingerprint
 
@@ -454,25 +455,34 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         assets_linked = [NFSU_TRACK_STREAM, *self.texture_packs]
         assets = fingerprint(BLACKBOX_WORLD_FORMAT_VERSION, *(_file_state(x.path(id)) for x in assets_linked))
         others = [x for x in self.linked_files if x not in assets_linked]
-        # and the edits of the history (a Data view edit of an instance's model, an undo) since the files were read:
+        # and the edits of the history (a Data view edit of an instance's model, an undo) of the files each is made of:
         # the objects' names and models, the roads and the ground come from the trees in memory
         from library.changes_service import ChangeExecutor
+        from library.utils.id import split_id
 
-        files = fingerprint(
-            assets,
-            _file_state(id_to_path(id)),
-            *(_file_state(x.path(id)) for x in others),
-            ChangeExecutor.structure_revision,
-        )
-        state = {'assets': assets, 'files': files, 'edited': old.get('edited', [])}
+        def made_of(*paths: Optional[str]) -> list:
+            return [
+                [_file_state(x), ChangeExecutor.file_structure_revision(path_to_name(x))] if x else None for x in paths
+            ]
+
+        opened, stream = id_to_path(split_id(id)[0]), NFSU_TRACK_STREAM.path(id)
+        once = {
+            # the location bundle's (or race bundle's) instances, the stream file's definitions and meshes
+            'world_objects.json': fingerprint(assets, *made_of(opened, stream)),
+            # the bundle's or the roads file's roads on the stream file's terrain
+            'world_roads.json': fingerprint(assets, *made_of(opened, stream, *(x.path(id) for x in others))),
+            # an NFSU race bundle's ground
+            'world_ground.json': fingerprint(assets, *made_of(opened)),
+        }
+        files = fingerprint(*once.values())
+        state = {'assets': assets, 'files': files, 'once': once, 'edited': old.get('edited', [])}
         if old.get('assets') != assets:
             for folder in ('meshes', 'textures'):
                 shutil.rmtree(path_join(path, folder), ignore_errors=True)
             state['edited'] = []
-        if old.get('files') != files:
-            for name in ONCE_FILES:
-                if os.path.isfile(path_join(path, name)):
-                    os.remove(path_join(path, name))
+        for name in ONCE_FILES:
+            if (old.get('once') or {}).get(name) != once[name] and os.path.isfile(path_join(path, name)):
+                os.remove(path_join(path, name))
         if state != old:
             self._write_json(path, STATE_FILE, state)
         return state

@@ -103,7 +103,7 @@ export class Nfs2TrackAreaComponent implements OnChanges, OnDestroy {
     this.changes.change$.pipe(takeUntil(this.destroyed$)).subscribe(() => this.cdr.markForCheck());
     this.changes.change$
       .pipe(
-        filter(id => !!this.colId && id.startsWith(this.colId)),
+        filter(id => !!this.colId && isIdWithin(id, this.colId)),
         debounceTime(50),
         takeUntil(this.destroyed$),
       )

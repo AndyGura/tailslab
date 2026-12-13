@@ -712,6 +712,12 @@ class Nfs5TrackScene(Nfs5TrackSceneSpatialEditable, TextFileBlock):
                     patches.append((span, _scn_value_text(kinds[name], after).encode('latin-1')))
         res = bytearray(raw)
         for (start, end), text in sorted(patches, reverse=True):
+            # a value glued to the one before or after it (fscanf reads `7.5` as 7 and .5) written apart from it: a
+            # longer one would run into its word
+            if end < len(raw) and not raw[end : end + 1].isspace():
+                text += b' '
+            if start > 0 and not raw[start - 1 : start].isspace():
+                text = b' ' + text
             res[start:end] = text
         offsets = {}
         for word, (key, _) in _SCN_ELEMENTS.items():

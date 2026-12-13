@@ -58,10 +58,18 @@ class ChangeExecutor:
     # `ChangesService.append_changes`): caches of what blocks derive from their data compare it (an NFS5 CRP's mesh
     # layout: an undone import adds or removes parts in place; the NFS HP2 PS2 track viewer's world key)
     revision = 0
-    # how many changes were applied or reverted through this executor (undo, redo, the GUI's edits, imports), not the
-    # values spatial edits apply themselves: caches of a model's structure, kept across its vertex moves, compare it
+    # how many changes were applied or reverted through this executor (undo, redo, the GUI's edits) or added by the
+    # backend's imports and custom actions (`ChangesService.append_changes`), not the values spatial edits apply
+    # themselves: caches of a model's structure, kept across its vertex moves, compare it
     # (`VertexRecordSpatialEditable`'s layouts)
     structure_revision = 0
+    # the `structure_revision` of each file's (by id) last change of it counted there: a cache of what is made of some
+    # files compares theirs (the world editor's objects, roads and ground files)
+    file_structure_revisions: Dict[str, int] = {}
+
+    @classmethod
+    def file_structure_revision(cls, name: str) -> int:
+        return cls.file_structure_revisions.get(name, 0)
 
     @classmethod
     def apply_change(cls, change):
@@ -79,11 +87,20 @@ class ChangeExecutor:
         cls.structure_revision += 1
         if change['op'] == 'bundle':
             log.debug('✏️ bundle of %d changes', len(change['changes']))
-            for c in change['changes']:
-                cls._apply(c, edits)
+            # all or nothing: the changes applied before one that fails undone
+            done = []
+            try:
+                for c in change['changes']:
+                    cls._apply(c, edits)
+                    done.append(c)
+            except Exception:
+                for c in reversed(done):
+                    cls._revert(c, edits)
+                raise
             return
         (parent_id, id) = split_last_id_part(change['id'])
         (_, _, parent_resource), _ = require_resource(parent_id)
+        cls.file_structure_revisions[split_id(parent_id)[0]] = cls.structure_revision
         if isinstance(parent_resource, list):
             id = int(id)
             resource = parent_resource[id]
@@ -133,6 +150,7 @@ class ChangeExecutor:
             return
         (parent_id, id) = split_last_id_part(change['id'])
         (_, _, parent_resource), _ = require_resource(parent_id)
+        cls.file_structure_revisions[split_id(parent_id)[0]] = cls.structure_revision
         if isinstance(parent_resource, list):
             id = int(id)
             resource = parent_resource[id]
@@ -243,20 +261,34 @@ class ChangesService:
                 ChangeExecutor.revert_change(cls.changes[cls.local_revision - 1])
                 cls.local_revision -= 1
             cls._truncate(new_changes_len)
+        start = len(cls.changes)
         cls.changes.extend(new_changes)
         while new_local_rev < cls.local_revision:
             ChangeExecutor.revert_change(cls.changes[cls.local_revision - 1])
             cls.local_revision -= 1
-        while new_local_rev > cls.local_revision:
-            ChangeExecutor.apply_change(cls.changes[cls.local_revision])
-            cls.local_revision += 1
+        try:
+            while new_local_rev > cls.local_revision:
+                ChangeExecutor.apply_change(cls.changes[cls.local_revision])
+                cls.local_revision += 1
+        except Exception:
+            # a change refused (the data it changes not found): the GUI's new changes undone and dropped, as the GUI
+            # drops them (`ChangesService.refused` of the frontend); an undo or redo stops at the change refused
+            if new_changes:
+                while cls.local_revision > start:
+                    ChangeExecutor.revert_change(cls.changes[cls.local_revision - 1])
+                    cls.local_revision -= 1
+                cls._truncate(start)
+            _pin_unsaved_files()
+            raise
         _pin_unsaved_files()
 
     @classmethod
-    def append_changes(cls, changes):
+    def append_changes(cls, changes, structure: bool = True):
         """Adds changes already applied to the data to the history, then sends them to the GUI (which asks for the
         history's state on getting them). Changes the GUI can't be sent are undone, the history left as it was and the
-        error raised: the data, the history and the GUI stay in step (a file they pinned let go again)"""
+        error raised: the data, the history and the GUI stay in step (a file they pinned let go again). `structure`:
+        whether they may have changed the data's structure (an import, a custom action; not the values of a spatial
+        edit), `ChangeExecutor.structure_revision`"""
         from library.loader import pinned_files, unpin_file
         from library.utils.id import id_to_path
 
@@ -265,8 +297,12 @@ class ChangesService:
         changes = [c if 'uid' in c else {**c, 'uid': uuid.uuid4().hex} for c in changes]
         history = list(cls.changes), cls.local_revision, dict(cls.saved_revisions)
         pinned = set(pinned_files)
-        # the data changed by the backend (a spatial edit, a custom action)
+        # the data changed by the backend (a spatial edit, an import, a custom action)
         ChangeExecutor.revision += 1
+        if structure:
+            ChangeExecutor.structure_revision += 1
+            for name in set().union(*(change_files(c) for c in changes)):
+                ChangeExecutor.file_structure_revisions[name] = ChangeExecutor.structure_revision
         if cls.local_revision < len(cls.changes):
             cls._truncate(cls.local_revision)
         cls.changes.extend(changes)

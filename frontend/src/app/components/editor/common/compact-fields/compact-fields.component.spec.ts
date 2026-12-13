@@ -112,6 +112,29 @@ describe('compact fields', () => {
     expect(fields.find(f => f.key === 'flags')!.readonly).toBeFalse();
   });
 
+  it('gives a number of a sub-byte block the range of its bits', () => {
+    const packed: BlockSchema = {
+      block_class_mro: 'Packed__CompoundBlock',
+      fields: [
+        {
+          name: 'packed',
+          schema: {
+            block_class_mro: 'SubByteCompoundBlock__IntegerBlock',
+            sub_byte_schema: [
+              { size: 4, alias: 'low', type: 'number' },
+              { size: 4, alias: 'high', type: 'number' },
+            ],
+          },
+        },
+      ],
+    };
+    const [field] = compactFields(packed, { packed: { low: 1, high: 2 } }, [], true);
+    expect(field.children!.map(c => [c.kind, c.schema])).toEqual([
+      ['number', { value_interval: 1, min_value: 0, max_value: 15 }],
+      ['number', { value_interval: 1, min_value: 0, max_value: 15 }],
+    ]);
+  });
+
   it('shows a point resource as one row', () => {
     const fields = compactResourceFields(point, { x: 1, y: 2, z: 3 }, true);
     expect(fields.length).toBe(1);

@@ -943,8 +943,9 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     if (kind) {
       this.lastEditKind = kind;
     }
-    this.editKind = kind;
+    // first: a drag it drops is drawn back by the preview of the kind it was of
     this.spatialEdit?.setKind(kind);
+    this.editKind = kind;
     this.spatialEdit?.setPolygons([]);
     if (this.orbit) {
       // in the view mode the left button has nothing to select
@@ -1054,19 +1055,23 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
       this.selectionDetail = null;
       return;
     }
-    // the lazy parts on its path loaded first (the position markers chunk of an NFS HP2 PS2 car)
+    // the lazy parts on its path loaded first (the position markers chunk of an NFS HP2 PS2 car); a handle selected
+    // since then shows its own fields
+    const current = () => handle === (this.polygonMode ? this.polygonSelection[0] : this.selection[0]);
     ensureDataPath(this.mainService, resourceId, resourceData, handle.data_path).then(
       () => {
-        if (handle === (this.polygonMode ? this.polygonSelection[0] : this.selection[0])) {
+        if (current()) {
           this.selectionDetail = handleResource(resourceId, resourceData, this.resourceSchema, handle);
           this.cdr.markForCheck();
         }
       },
       err => {
-        // its fields stay hidden: an empty section is not shown
         console.warn('Could not load the fields of', handle.data_path, err);
-        this.selectionDetail = null;
-        this.cdr.markForCheck();
+        // its fields stay hidden: an empty section is not shown
+        if (current()) {
+          this.selectionDetail = null;
+          this.cdr.markForCheck();
+        }
       },
     );
   }

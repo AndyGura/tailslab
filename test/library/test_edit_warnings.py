@@ -206,3 +206,12 @@ class TestBlackboxPairedInstances(unittest.TestCase):
         pairs = blackbox._paired_instances(on_disk, [on_disk[0], on_disk[2], moved])
         changed = [(i, old, new) for i, old, new in pairs if old['position'] != new['position']]
         self.assertEqual(changed, [(2, on_disk[3], moved)])
+
+    def test_a_deleted_and_an_added_instance_move_no_other_one(self):
+        from library.edit_warnings import blackbox
+
+        # the count of the disk's: instance 1 deleted, a new one added at the end
+        on_disk = [{'info_index': i, 'position': [i, 0, 0], 'rotation': [0]} for i in range(4)]
+        added = {'info_index': 7, 'position': [5, 0, 0], 'rotation': [0]}
+        pairs = blackbox._paired_instances(on_disk, [on_disk[0], on_disk[2], on_disk[3], added])
+        self.assertEqual([(i, old, new) for i, old, new in pairs if old['position'] != new['position']], [])
