@@ -7,7 +7,6 @@ import { NFS5_TRACK_ADAPTER } from './nfs5-track';
 import { NFSMW_WORLD_ADAPTER, NFSU2_WORLD_ADAPTER, NFSU_WORLD_ADAPTER } from './blackbox-world';
 import { NFS6_PS2_TRACK_ADAPTER } from './nfs6-ps2-track';
 import { NFS6_TRACK_ADAPTER } from './nfs6-track';
-import { TextureAnimation } from '../../../../../nfs-three-lib/texture-animation';
 import { Type } from '@angular/core';
 import { BlockData, BlockSchema } from '../../types';
 import { LinkedFile } from '../../../../services/api/api-types';
@@ -192,12 +191,6 @@ export interface TrackMapAdapter {
   // Terrain textures are written by the track serializer to `textures/<name>.png` next to the chunks, so there
   // is no texture archive
   bundledTextures?: boolean;
-  // Alpha test of terrain materials, for textures with alpha masks (foliage, fences)
-  terrainAlphaTest?: number;
-  // Meshes of the chunks and props with vertex colours (OBJ `v` colours: NFS3 / NFS4 FRD vertex shading, as written
-  // by the serializer) draw texel x colour as the game (`vertexShadingMaterial`). Defaults to false: the colours are
-  // not drawn
-  terrainVertexShading?: boolean;
   // Serializer settings patch used when exporting the texture archive
   textureArchiveSettings?: { [key: string]: any };
   // Whether the texture archive provides a spherical skybox texture (with `bundledTextures`: the track serializer
@@ -208,9 +201,6 @@ export interface TrackMapAdapter {
   defaultSky?(data: BlockData): ViewerSkyTime;
   // Wrapping/orientation of terrain textures. Defaults to repeat in both directions
   setupTerrainTexture?(texture: Texture): void;
-  // Animated terrain textures by texture name, read from the files the track serializer wrote (the frames' textures
-  // are next to the others): the world shows their frames by the time. Defaults to none
-  textureAnimations?(serializedPaths: string[]): Promise<{ [texture: string]: TextureAnimation }>;
   // The game's track entity (nfs-three-lib, shared with nfs-web: what the game draws, its props from the chunks'
   // dummies); the viewer gives it the OBJ chunks of the converter. Defaults to `TrackMapEntity` (no props)
   mapEntity?(mapGraph: MapGraph, options: TrackMapEntityOptions): TrackMapEntity;
