@@ -1,3 +1,15 @@
+import { MapGraph } from '@gg-web-engine/core';
+import { DoubleSide, Mesh, MeshBasicMaterial, NormalBlending, CustomBlending, PerspectiveCamera } from 'three';
+import { Nfs2TrackMapEntity } from '../../../../../nfs-three-lib/nfs2-track-map-entity';
+import {
+  Nfs2Fog,
+  nfs2FogAt,
+  nfs2FogFactor,
+  nfs2Material,
+  nfs2NearestSlice,
+  nfs2TrackPixel,
+  Nfs2TrackShadingFile,
+} from '../../../../../nfs-three-lib/nfs2-track-shading';
 import {
   nfs2AiLanePosition,
   nfs2AiLanesRaces,
@@ -143,5 +155,101 @@ describe('NFS2 track', () => {
       { title: 'Track object 0', path: 'superblocks/0/blocks/1/extrablocks/3/data_records/data/0' },
     ]);
     expect(nfs2HandlePanels(trk(), 'road_point', '3')).toEqual([]);
+  });
+});
+
+describe('NFS2 track shading', () => {
+  // TR04's start: table 0 of 0.002 / m, a zone of table 14 (0.016 / m) and its own colour over slices 606..752
+  const fog = (): Nfs2Fog => ({
+    color: [0x84, 0x82, 0x84],
+    densities: Array.from({ length: 20 }, (_, i) => 0.002 + i * 0.001),
+    zones: [[606, 752, [0x82, 0x84, 0x90], 14]],
+    band_depth: 100,
+  });
+
+  it("reads a material's texture and animation from its name", () => {
+    expect(nfs2Material('ROAD')).toEqual({ texture: 'ROAD', animation: null });
+    expect(nfs2Material('0196@a4x7')).toEqual({ texture: '0196', animation: { frames: 4, ticks: 7 } });
+  });
+
+  it("takes the fog of the zone holding the camera's slice, else the track's colour and table 0", () => {
+    expect(nfs2FogAt(fog(), 10)).toEqual({ density: 0.002, color: [0x84, 0x82, 0x84] });
+    expect(nfs2FogAt(fog(), 606).density).toBeCloseTo(0.016, 9);
+    expect(nfs2FogAt(fog(), 752).color).toEqual([0x82, 0x84, 0x90]);
+    expect(nfs2FogAt(fog(), 753).density).toBe(0.002);
+    // Glide's EXP table: 1 - exp(-density x w) fog at the eye depth w in metres
+    expect(nfs2FogFactor(0.002, 500)).toBeCloseTo(Math.exp(-1), 9);
+    expect(
+      nfs2NearestSlice(
+        [
+          [0, 0, 0],
+          [0, 0, 10],
+          [0, 0, 20],
+        ],
+        1,
+        12,
+      ),
+    ).toBe(1);
+  });
+
+  it('draws texel x corner shade, cut by the alpha test, fogged, through the gamma', () => {
+    const shade = 218 / 255;
+    expect(nfs2TrackPixel([1, 1, 1, 1], [shade, shade, shade])).toEqual([shade, shade, shade, 1]);
+    // the colour key (alpha 0) and alpha up to 0x10 dropped
+    expect(nfs2TrackPixel([1, 1, 1, 16 / 255], [1, 1, 1])).toBeNull();
+    expect(nfs2TrackPixel([1, 1, 1, 17 / 255], [1, 1, 1])).not.toBeNull();
+    // half fogged towards black, then the gamma 1.5 of the screen
+    const p = nfs2TrackPixel([0.5, 0.5, 0.5, 1], [1, 1, 1], 0.5, [0, 0, 0], 1.5)!;
+    expect(p[0]).toBeCloseTo(Math.pow(0.25, 1 / 1.5), 9);
+  });
+
+  it('draws the chunks by the materials of track_shading.json, both sides, the fog of the nearest slice', async () => {
+    const node = { path: 'terrain_chunk_0', position: { x: 0, y: 0, z: 0 }, loadOptions: {} } as any;
+    const road = new Mesh();
+    road.name = 'block_0_lod0__ROAD';
+    const flame = new Mesh();
+    flame.name = 'block_0_lod0__LFL1@a4x3';
+    const object = new Mesh();
+    object.add(road, flame);
+    const entity = new Nfs2TrackMapEntity(new MapGraph(node), {
+      source: { loadChunk: async () => ({ object, dummies: [], version: '' }) } as any,
+      texturesPath: null,
+    });
+    const file: Nfs2TrackShadingFile = {
+      format_version: 1,
+      gamma: 1.5,
+      alpha_reference: 16,
+      textures: { LFL1: 'translucent' },
+      animations: { 'LFL1@a4x3': { fps: 64 / 3, frames: ['LFL1', 'LFL2', 'LFL3', 'LFL4'] } },
+      fog: fog(),
+      slices: Array.from({ length: 800 }, (_, i) => [0, 0, i] as [number, number, number]),
+      sky: null,
+    };
+    (entity as any).shading = Promise.resolve(file);
+    (entity as any).shadingFile = file;
+    (entity as any).uniforms.nfs2Gamma.value = file.gamma;
+    const built = await (entity as any).buildChunk(node);
+    expect(built.terrain).toBe(object);
+    const roadMaterial = road.material as MeshBasicMaterial;
+    const flameMaterial = flame.material as MeshBasicMaterial;
+    expect([roadMaterial.transparent, roadMaterial.blending, roadMaterial.side]).toEqual([
+      false,
+      CustomBlending,
+      DoubleSide,
+    ]);
+    expect([flameMaterial.transparent, flameMaterial.blending]).toEqual([true, NormalBlending]);
+    expect(entity.getTerrainMaterial('ROAD', false)).toBe(roadMaterial);
+    const camera = new PerspectiveCamera();
+    camera.position.set(0, 700, 5);
+    entity.updateView(camera, 600);
+    const uniforms = (entity as any).uniforms;
+    expect(uniforms.nfs2Fog.value.x).toBeCloseTo(0.016, 9);
+    expect(uniforms.nfs2Fog.value.y).toBe(1);
+    expect(uniforms.nfs2Gamma.value).toBe(1.5);
+    expect(uniforms.nfs2FogColor.value.toArray()).toEqual([0x82 / 255, 0x84 / 255, 0x90 / 255]);
+    entity.setSceneOption('fog', 'off');
+    expect(uniforms.nfs2Fog.value.y).toBe(0);
+    expect(entity.sceneOptions().map(o => o.key)).toEqual(['sky', 'fog']);
+    entity.dispose();
   });
 });

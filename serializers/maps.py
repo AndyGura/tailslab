@@ -32,6 +32,12 @@ from serializers.common.three_d import (
 )
 from serializers.geometries import NFS6_PS2_VERTEX_COLOR_ONE, OBJ_EXPORT_SETTINGS
 from serializers.misc.json_utils import compact_number
+from serializers.misc.nfs2_track_shading import (
+    NFS2_UNSHADED,
+    nfs2_animated_material,
+    nfs2_polygon_corner_colors,
+    nfs2_slot_greys,
+)
 
 general_config = config.general_config()
 
@@ -1416,8 +1422,14 @@ def _col_byte(value: float) -> int:
 
 
 def nfs2_road_lines(
-    records: list, vertices: list, raw_vertices: list, slices: list, first_slice: int, lift: float = 0
-) -> List[Tuple[str, List[list]]]:
+    records: list,
+    vertices: list,
+    raw_vertices: list,
+    slices: list,
+    first_slice: int,
+    lift: float = 0,
+    with_records: bool = False,
+) -> list:
     """Road lines (lane and edge lines) of a NFS2 TRK block from its road_lines extrablock records, as nfs2sen.exe
     paints them over the nearest blocks (BWorld_AddExtrablock9Strips 0x436d70, then 0x44a510): (lin texture name,
     the 4 corners in slot order) per polygon, see `nfs2_road_line_quads`. vertices: the block's vertices in meters
@@ -1425,7 +1437,7 @@ def nfs2_road_lines(
     (Point3D dicts, the sort key), slices: the COL collision_data records. Record k and k + 1 make strip quad k when
     record k's line_type is not 0xff: P0 = vA - fA, P1 = vA + rA - fA, P2 = vB + fA, P3 = vB + rB + fA with fA the
     forward bytes of A's slice >> 1 and rA, rB the right bytes of A's and B's slice, in vertex units (1/256 m).
-    `lift` moves every point along its slice's normal (export only)"""
+    `lift` moves every point along its slice's normal (export only); `with_records`: (texture, corners, record k)"""
     result = []
     for k in range(len(records) - 1):
         a, b = records[k], records[k + 1]
@@ -1449,18 +1461,22 @@ def nfs2_road_lines(
         p3 = [vb[c] + right_b[c] + forward[c] + up_b[c] for c in range(3)]
         raw = raw_vertices[a['vertex_idx']]
         key = int(round(raw['x'] * 256)) + int(round(raw['z'] * 256))
-        result += nfs2_road_line_quads(a['line_type'], key, p0, p1, p2, p3)
+        quads = nfs2_road_line_quads(a['line_type'], key, p0, p1, p2, p3)
+        result += [(texture, corners, a) for texture, corners in quads] if with_records else quads
     return result
 
 
-def _add_slot_quads(model: Mesh, quads: List[Tuple[str, List[list]]]):
+def _add_slot_quads(model: Mesh, quads: List[Tuple[str, List[list]]], greys: Optional[List[List[int]]] = None):
     """Adds polygons given by their corners in nfs2sen.exe's slot order (slot k gets texture corner k) to the model,
-    in the vertex order of the track polygons (vertex j = slot j ^ 1, see `nfs2_texture_uvs`)"""
-    for texture_name, corners in quads:
+    in the vertex order of the track polygons (vertex j = slot j ^ 1, see `nfs2_texture_uvs`); `greys`: the vertex
+    colours (0..255) of each quad's slots"""
+    for q, (texture_name, corners) in enumerate(quads):
         base_idx = len(model.vertices)
         for j in range(4):
             model.vertices.append(list(corners[j ^ 1]))
             model.vertex_uvs.append(list(NFS2_TEXTURE_CORNER_UVS[j ^ 1]))
+            if greys is not None:
+                model.vertex_colors.append([greys[q][j ^ 1] / 255] * 3)
         model.polygons.append([base_idx, base_idx + 1, base_idx + 2, base_idx + 3])
         model.texture_ids.append(texture_name)
 
@@ -1478,10 +1494,12 @@ def _add_quads(
     vertex_order: Sequence[int] = (0, 1, 2, 3),
     mirrored: bool = False,
     two_sided=None,
+    corner_colors=None,
 ):
     """Adds quad polygons ({'vertices': [4 indexes], ...}) to the model. get_texture(polygon) returns
     (texture name, UVs of the 4 corners of the quad). `colors`: the vertex colours of `vertices`
-    (`track_shading_colors`), given to the corners (the model's `vertex_colors`). `vertex_order`: the polygon's
+    (`track_shading_colors`), given to the corners (the model's `vertex_colors`); `corner_colors(polygon)`: instead,
+    the colours of the polygon's own vertices 0..3 (NFS2's corner shades). `vertex_order`: the polygon's
     vertices that make the quad's corners 0..3 (its winding; corner k gets UV k), as the game draws them.
     `mirrored`: the corners are wound as the game draws them in its own axes (x right, y up, z forward), which the
     export mirrors (y and z swapped): the quad is written the other way round, so that the side the game draws is
@@ -1489,12 +1507,16 @@ def _add_quads(
     back face test): it gets a back face with vertices of its own (Blender drops a face on the vertices of another)"""
     for p in polygons:
         texture_name, uvs = get_texture(p)
+        own_colors = corner_colors(p) if corner_colors is not None else None
         for back_face in (False, True) if two_sided is not None and two_sided(p) else (False,):
             base_idx = len(model.vertices)
-            for i, v_index in enumerate(p['vertices'][k] for k in vertex_order):
+            for i, k in enumerate(vertex_order):
+                v_index = p['vertices'][k]
                 model.vertices.append(list(vertices[v_index]))
                 model.vertex_uvs.append(list(uvs[i]))
-                if colors is not None:
+                if own_colors is not None:
+                    model.vertex_colors.append(list(own_colors[k]))
+                elif colors is not None:
                     model.vertex_colors.append(list(colors[v_index]))
             if mirrored != back_face:
                 model.polygons.append([base_idx, base_idx + 3, base_idx + 2, base_idx + 1])
@@ -1650,6 +1672,20 @@ def _nfs2_road_line_textures_path(id: str) -> Optional[str]:
     )
 
 
+NFS2_TRACK_HORIZON = LinkedFile(
+    'nfs2_track_horizon',
+    'Horizon (HRZ)',
+    "The race's horizon settings next to the track: NFS2 SE's `3TR<nn>.HRZ` (the 3D build's, with the clouds of "
+    "`SKY.FSH`), else `TR<nn>.HRZ` (the software renderer's), drawn with the strips of the track's QFS as the "
+    "layers of `sky/` that the GUI's track viewer draws",
+    _track_siblings(lambda track: [f'3{track}.HRZ', f'{track}.HRZ']),
+)
+NFS2_TRACK_SKY = LinkedFile(
+    'nfs2_track_sky',
+    'Sky textures (SKY.FSH)',
+    "`SKY.FSH` next to the track: the clouds `CLD<nn>` of NFS2 SE's 3D build (tracks 2..7, nfs2sea.exe 0x42da20)",
+    _track_siblings(lambda track: ['SKY.FSH']),
+)
 NFS2_ROAD_LINE_FSH = LinkedFile(
     'nfs2_road_line_textures',
     'Road line textures',
@@ -1781,14 +1817,15 @@ def shpi_texture_names(shpi_block, shpi_data: dict, save_palettes: bool) -> List
     return [names.get(i) for i in range(len(shpi_data['children']))]
 
 
-def col_props(col_data: dict, get_texture) -> Tuple[List[TrackProp], Dict[str, Mesh]]:
+def col_props(col_data: dict, get_texture, corner_colors=None) -> Tuple[List[TrackProp], Dict[str, Mesh]]:
     """Track-wide props of a NFS2/NFS3 COL file: models from its prop_descriptions extrablock, placed by props_7.
-    get_texture(texture map index) returns (texture name, UVs of the 4 polygon vertices)"""
+    get_texture(texture map index) returns (texture name, UVs of the 4 polygon vertices), `corner_colors` as
+    `_prop_records`'"""
     descriptions = next(
         (x['data_records']['data'] for x in col_data['extrablocks'] if x['type'] == 'prop_descriptions'), []
     )
     records = [r for x in col_data['extrablocks'] if x['type'] == 'props_7' for r in x['data_records']['data']]
-    return _prop_records(records, descriptions, 'col_', get_texture, None)
+    return _prop_records(records, descriptions, 'col_', get_texture, None, corner_colors=corner_colors)
 
 
 def _deduplicate_models(models: Dict[str, Mesh]) -> Dict[str, str]:
@@ -1808,13 +1845,15 @@ def _deduplicate_models(models: Dict[str, Mesh]) -> Dict[str, str]:
     return result
 
 
-def _prop_description_mesh(description: dict, get_texture) -> Mesh:
+def _prop_description_mesh(description: dict, get_texture, corner_colors=None) -> Mesh:
+    """The model of a NFS2 / NFS3 prop description; `corner_colors(polygon)` as `_add_quads`' (NFS2)"""
     model = Mesh()
     _add_quads(
         model,
         description['polygons'],
         [_point(v) for v in description['vertices']],
         lambda p: get_texture(p['texture']),
+        corner_colors=corner_colors,
     )
     return model
 
@@ -1828,11 +1867,18 @@ def _description_texture_names(descriptions: list, record: dict, get_texture) ->
 
 
 def _prop_records(
-    records: list, descriptions: list, model_prefix: str, get_texture, chunk_index, hashed: bool = False
+    records: list,
+    descriptions: list,
+    model_prefix: str,
+    get_texture,
+    chunk_index,
+    hashed: bool = False,
+    corner_colors=None,
 ) -> Tuple[List[TrackProp], Dict[str, Mesh]]:
     """NFS2/NFS3 prop placements (props_7/props_18 extrablock records) and the models they use; `hashed`: model ids
     ending with a digest of their description (the GUI's chunk export: a changed model gets a folder of its own, the
-    viewer keeps the models it loaded by folder)"""
+    viewer keeps the models it loaded by folder); `corner_colors(polygon, record)`: the colours of its polygons'
+    vertices (NFS2: a special prop's model, drawn unshaded, gets the id "<model>_flat")"""
     from serializers.common.chunk_export import fingerprint
 
     props = []
@@ -1865,8 +1911,14 @@ def _prop_records(
             )
         else:
             continue
+        if corner_colors is not None and record['type'] == 'special_prop':
+            prop.model_id = model_id = f'{model_id}_flat'
         if model_id not in models:
-            models[model_id] = _prop_description_mesh(descriptions[descr_idx], get_texture)
+            models[model_id] = _prop_description_mesh(
+                descriptions[descr_idx],
+                get_texture,
+                (lambda p, r=record: corner_colors(p, r)) if corner_colors is not None else None,
+            )
         props.append(prop)
     return props, models
 
@@ -2215,8 +2267,49 @@ def nfs2_track_route(
     }
 
 
+def write_nfs2_race_sky(id: Optional[str], path: str, band_depth: float) -> Optional[dict]:
+    """The sky of the race on the NFS2 / NFS2 SE track file `id` (`nfs2_race_sky` of `NFS2_TRACK_HORIZON`, the strips
+    of `NFS2_TRACK_TEXTURES`, the clouds of `NFS2_TRACK_SKY`) as layers (`write_race_sky_layers`, written again when
+    the HRZ text or the archives changed). Returns the `sky` of "track_shading.json": `images` (layer -> file),
+    `band_depth` (metres: the eye depth nfs2sea.exe fogs the earth and the strips at, 0 unfogged), `cloud` (`mode`
+    'add' / 'blend', the dome's `offset` and `height`: y = offset + height cos(2 pi r / 4000) above the eye, metres,
+    `reach` its half width; fogged at their eye depth) or None; None without the HRZ or when it can't be made"""
+    from library.utils.eac_horizon_to_spherical import nfs2_race_sky
+    from resources.eac.horizons import parse_nfs2se_horizon_settings
+
+    hrz_path = NFS2_TRACK_HORIZON.path(id) if id else None
+    text = _linked_text(id, NFS2_TRACK_HORIZON) if hrz_path else None
+    if not text:
+        return None
+    qfs, sky_fsh = NFS2_TRACK_TEXTURES.path(id), NFS2_TRACK_SKY.path(id)
+    try:
+        key = (os.path.basename(hrz_path), text, *(_file_stamp(x) if x else None for x in (qfs, sky_fsh)))
+    except OSError:
+        return None
+    if not write_race_sky_layers(path, key, lambda: nfs2_race_sky(qfs, sky_fsh, hrz_path, text)):
+        return None
+    cloud = None
+    name = os.path.basename(hrz_path).upper()
+    track = int(name[3:5]) if name.startswith('3TR') and name[3:5].isdigit() else None
+    settings = parse_nfs2se_horizon_settings(text) if track is not None else None
+    # the clouds of nfs2sea.exe 0x42da20 (`nfs2se_sky`): tracks 2..7, added, track 7 blended
+    if settings is not None and 2 <= track <= 7 and sky_fsh:
+        cloud = {
+            'mode': 'blend' if track == 7 else 'add',
+            'offset': settings.cloud_dome_offset,
+            'height': settings.cloud_dome_height,
+            'reach': 1000,
+        }
+    return {'images': SKY_LAYER_IMAGES, 'band_depth': band_depth, 'cloud': cloud}
+
+
+# the files of `TrkMapSerializer._write_track_shading` the GUI's chunk export wrote last, by export folder: (the data
+# state, its id, the linked files' paths) and the files
+_NFS2_SHADING_WRITTEN: Dict[str, tuple] = {}
+
+
 class TrkMapSerializer(EacTrackSerializer):
-    linked_files = [NFS2_TRACK_TEXTURES, NFS2_TRACK_COL, NFS2_ROAD_LINE_FSH]
+    linked_files = [NFS2_TRACK_TEXTURES, NFS2_TRACK_COL, NFS2_ROAD_LINE_FSH, NFS2_TRACK_HORIZON, NFS2_TRACK_SKY]
 
     def _track_inputs(self, data: dict, id) -> SimpleNamespace:
         """What the blocks' export reads besides the TRK: the COL (its texture map, slices, track-wide props), the QFS
@@ -2247,6 +2340,30 @@ class TrkMapSerializer(EacTrackSerializer):
                     return texture_names[number], nfs2_texture_uvs(record['alignment'])
             return f'{tex:04}', DEFAULT_QUAD_UVS
 
+        def animation(tex) -> Optional[Tuple[str, List[str]]]:
+            """The material and frames' textures of an animated textures_map record (`flags.animated`, nfs2sea.exe
+            0x44838b: frame (g_sim_tick / animation_delay) % animation_frames of the images from texture_number on),
+            None for a record drawn still"""
+            record = texture_map[tex] if tex < len(texture_map) else None
+            if not record or not record['flags']['animated'] or not record['animation_delay']:
+                return None
+            first, frames = record['texture_number'], max(record['animation_frames'], 1)
+            names = [qfs_texture_name(texture_names, first + k) for k in range(frames)]
+            return nfs2_animated_material(names[0], frames, record['animation_delay']), names
+
+        def get_material(tex):
+            """`get_texture`, the material of an animated record (`nfs2_animated_material`) for the texture"""
+            name, uvs = get_texture(tex)
+            animated = animation(tex)
+            return (animated[0] if animated else name), uvs
+
+        def corner_colors(polygon, record=None):
+            """The vertex colours of a polygon's vertices 0..3 as nfs2sea.exe draws them (`nfs2_polygon_corner_colors`
+            of its `texture2`): every corner the brightest on an animated texture (0x4483c7) and a special prop
+            (FUN_004473e0, 0x44837b)"""
+            unshaded = animation(polygon['texture']) is not None or (record or {}).get('type') == 'special_prop'
+            return nfs2_polygon_corner_colors(NFS2_UNSHADED if unshaded else polygon['texture2'] & 0xFFFF)
+
         # COL slices: the road lines are placed by their vectors
         slices = next(
             (
@@ -2262,6 +2379,9 @@ class TrkMapSerializer(EacTrackSerializer):
             texture_map=texture_map,
             texture_names=texture_names,
             get_texture=get_texture,
+            get_material=get_material,
+            animation=animation,
+            corner_colors=corner_colors,
             slices=slices,
             blocks=[b for sb in data['superblocks'] for b in sb['blocks']],
         )
@@ -2285,25 +2405,43 @@ class TrkMapSerializer(EacTrackSerializer):
             f'block_{block_i}',
             lods,
             vertices,
-            lambda p: inputs.get_texture(p['texture']),
+            lambda p: inputs.get_material(p['texture']),
             (-pivot['x'], -pivot['y'], -pivot['z']),
             all_lods=all_lods,
+            corner_colors=inputs.corner_colors,
         )
-        # road lines, painted over the highest level of detail
+        # road lines, painted over the highest level of detail, with the corner shades of their road polygon
+        # (`polygon_idx`, nfs2sea.exe 0x45c063; none past the set: the brightest)
         line_records = [
             r for eb in block['extrablocks'] if eb['type'] == 'road_lines' for r in eb['data_records']['data']
         ]
         lines = nfs2_road_lines(
-            line_records, vertices, block['vertices'], inputs.slices, block['first_slice'], NFS2_ROAD_LINE_LIFT
+            line_records,
+            vertices,
+            block['vertices'],
+            inputs.slices,
+            block['first_slice'],
+            NFS2_ROAD_LINE_LIFT,
+            with_records=True,
         )
         line_textures = set()
         if lines:
+            road = block[f'{TRK_LODS[0]}_polygons']
             line_model = Mesh()
             line_model.name = f'block_{block_i}_lod0' if all_lods else f'block_{block_i}'
             line_model.pivot_offset = (-pivot['x'], -pivot['y'], -pivot['z'])
-            _add_slot_quads(line_model, lines)
+            _add_slot_quads(
+                line_model,
+                [(texture, corners) for texture, corners, _ in lines],
+                [
+                    nfs2_slot_greys(
+                        road[r['polygon_idx']]['texture2'] & 0xFFFF if r['polygon_idx'] < len(road) else NFS2_UNSHADED
+                    )
+                    for _, _, r in lines
+                ],
+            )
             meshes += line_model.sub_meshes()
-            line_textures.update(texture for texture, _ in lines)
+            line_textures.update(texture for texture, _, _ in lines)
         return meshes, _point(pivot), line_textures
 
     def texture_names(self, data: dict, id: str, kind: str, handle_ids: List[str]) -> Optional[List[str]]:
@@ -2371,11 +2509,24 @@ class TrkMapSerializer(EacTrackSerializer):
             records = [
                 r for eb in block['extrablocks'] if eb['type'] in NFS2_PROP_LISTS for r in eb['data_records']['data']
             ]
-            return _prop_records(records, descriptions, f'block_{block_i}_', inputs.get_texture, block_i)
+            return _prop_records(
+                records,
+                descriptions,
+                f'block_{block_i}_',
+                inputs.get_material,
+                block_i,
+                corner_colors=inputs.corner_colors,
+            )
         props, models = [], {}
         for e, r, record in nfs2_prop_records(block):
             record_props, record_models = _prop_records(
-                [record], descriptions, f'block_{block_i}_', inputs.get_texture, block_i, hashed=True
+                [record],
+                descriptions,
+                f'block_{block_i}_',
+                inputs.get_material,
+                block_i,
+                hashed=True,
+                corner_colors=inputs.corner_colors,
             )
             for prop in record_props:
                 prop.properties['prop_id'] = f'{block_i}/{e}/{r}'
@@ -2407,7 +2558,13 @@ class TrkMapSerializer(EacTrackSerializer):
             )
             block_i = nearest['block_idx'] if nearest else 0
             record_props, record_models = _prop_records(
-                [record], descriptions, 'col_', inputs.get_texture, block_i, hashed=True
+                [record],
+                descriptions,
+                'col_',
+                inputs.get_material,
+                block_i,
+                hashed=True,
+                corner_colors=inputs.corner_colors,
             )
             for prop in record_props:
                 prop.properties['col_prop_id'] = f'{e}/{r}'
@@ -2436,7 +2593,7 @@ class TrkMapSerializer(EacTrackSerializer):
             prop_models.update(block_models)
 
         if inputs.col_data:
-            col_track_props, col_models = col_props(inputs.col_data, inputs.get_texture)
+            col_track_props, col_models = col_props(inputs.col_data, inputs.get_material, inputs.corner_colors)
             props += col_track_props
             prop_models.update(col_models)
 
@@ -2444,10 +2601,80 @@ class TrkMapSerializer(EacTrackSerializer):
         collision_path = path_join(path, 'collision.json')
         with open(collision_path, 'w') as f:
             json.dump(nfs2_collision_json(data), f, separators=(',', ':'))
+        files += self._write_shading_files(data, id, path, inputs, cached=False)
         return files + [collision_path] + _export_nfs2_line_textures(id, path, sorted(line_textures))
 
+    def _texture_kinds(self, inputs) -> Dict[str, str]:
+        """The QFS textures nfs2sea.exe draws otherwise than the opaque ones by name (`nfs2_texture_kind`: the 32-bit
+        images, blended)"""
+        from serializers.misc.nfs2_track_shading import nfs2_texture_kind
+
+        try:
+            (_, _, qfs_data), _ = inputs.texture_archive()
+        except Exception:
+            return {}
+        kinds = {}
+        for name, child in zip(inputs.texture_names, qfs_data['children']):
+            data = child['item']['data'] if isinstance(child.get('item'), dict) else None
+            kind = nfs2_texture_kind(data.get('resource_id', '')) if isinstance(data, dict) else None
+            if name is not None and kind:
+                kinds[name] = kind
+        return dict(sorted(kinds.items()))
+
+    def _write_track_shading(self, data: dict, id, path: str, inputs) -> List[str]:
+        """ "track_shading.json" (nfs-three-lib `Nfs2TrackShadingFile`, read by `Nfs2TrackMapEntity`) and the sky's
+        layers: how nfs2sea.exe draws the track (serializers/misc/nfs2_track_shading.py): `gamma`, `alpha_reference`,
+        `textures` (`_texture_kinds`), `animations` (the animated textures by material: `fps`, `frames`), `fog`
+        (`nfs2_track_fog` of the track number), `slices` (the COL slice centres, game axes in metres: the fog's slice
+        is the one nearest to the camera), `sky` (`write_nfs2_race_sky`)"""
+        from serializers.misc.nfs2_track_shading import (
+            NFS2_ALPHA_REFERENCE,
+            NFS2_GAMMA,
+            NFS2_SIM_TICKS_PER_SECOND,
+            NFS2_TRACK_SHADING_FORMAT_VERSION,
+            nfs2_track_fog,
+            nfs2_track_number,
+        )
+
+        animations = {}
+        for tex in range(len(inputs.texture_map)):
+            animated = inputs.animation(tex)
+            if animated:
+                material, frames = animated
+                delay = inputs.texture_map[tex]['animation_delay']
+                animations[material] = {'fps': NFS2_SIM_TICKS_PER_SECOND / delay, 'frames': frames}
+        fog = nfs2_track_fog(nfs2_track_number(_track_file_name(id)) if id else None)
+        shading = {
+            'format_version': NFS2_TRACK_SHADING_FORMAT_VERSION,
+            'gamma': NFS2_GAMMA,
+            'alpha_reference': NFS2_ALPHA_REFERENCE,
+            'textures': self._texture_kinds(inputs),
+            'animations': dict(sorted(animations.items())),
+            'fog': fog,
+            'slices': [[round(s['position'][c], 2) for c in 'xyz'] for s in inputs.slices],
+            'sky': write_nfs2_race_sky(id, path, fog['band_depth']),
+        }
+        os.makedirs(path, exist_ok=True)
+        shading_path = path_join(path, 'track_shading.json')
+        with open(shading_path, 'w') as f:
+            json.dump(shading, f, separators=(',', ':'))
+        sky_files = [path_join(path, x) for x in shading['sky']['images'].values()] if shading['sky'] else []
+        return [shading_path, *sky_files]
+
+    def _write_shading_files(self, data: dict, id, path: str, inputs, cached: bool) -> List[str]:
+        """`_write_track_shading`; with `cached` only when the data or the linked files changed since the GUI's last
+        chunk export (`nfs6_ps2_data_state`)"""
+        linked = tuple(x.path(id) if id else None for x in (NFS2_TRACK_TEXTURES, NFS2_TRACK_HORIZON, NFS2_TRACK_SKY))
+        state = (nfs6_ps2_data_state(data), id, linked)
+        written = _NFS2_SHADING_WRITTEN.get(path)
+        if cached and written and written[0] == state and all(os.path.isfile(x) for x in written[1]):
+            return written[1]
+        files = self._write_track_shading(data, id, path, inputs)
+        _NFS2_SHADING_WRITTEN[path] = (state, files)
+        return files
+
     # change it when the chunk files change for the same data, so that the GUI's files are written again
-    CHUNK_EXPORT_VERSION = 1
+    CHUNK_EXPORT_VERSION = 2
 
     def chunk_fingerprints(self, data, id, inputs=None) -> List[str]:
         """Per block: hash of the data its chunk file is made of: the block (its vertices, polygons, extrablocks), its
@@ -2520,13 +2747,14 @@ class TrkMapSerializer(EacTrackSerializer):
         with open(route_path, 'w') as f:
             lanes_file, lanes = _nfs2_ai_lanes(id)
             json.dump(nfs2_track_route(data, inputs.slices, lanes, lanes_file), f, separators=(',', ':'))
+        shading_files = self._write_shading_files(data, id, path, inputs, cached=True)
         return {
             'chunk_count': count,
             'chunks': {
                 i: {**state, 'position': _to_export_axes(_point(data['block_positions'][i]))}
                 for i, state in states.items()
             },
-            'files': [route_path],
+            'files': [route_path, *shading_files],
         }
 
 

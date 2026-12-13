@@ -65,7 +65,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   at a time: one record the export cannot write keeps only its chunk out), the loaded chunks' dummies placed in the
   world (`loadedDummies(type)`: lights, sound sources for a game's controller); the chunk files' format a `TrackChunkSource`: `ObjTrackChunkSource` for
   the converter's OBJ chunks, TailsLab's editor; nfs-web adds a GLB one for the gg-web-engine export), the games'
-  entities on it (`TnfsTrackMapEntity`, `EacTrackMapEntity`: NFS2-NFS4 and NFS HP2 PC props, under it `Nfs2TrackMapEntity`,
+  entities on it (`TnfsTrackMapEntity`, `EacTrackMapEntity`: NFS2-NFS4 and NFS HP2 PC props, under it `Nfs2TrackMapEntity`
+  (`nfs2-track-shading.ts`: its chunks and props drawn as nfs2sea.exe draws them by the export's `track_shading.json`,
+  its sky and fog; skill `nfs2-formats`),
   `Nfs6TrackMapEntity` (`nfs6-track-map-entity.ts`, `nfs6-track-shading.ts`: an NFS HP2 PC level of its own mesh files
   drawn by the EAGL microcodes, its streaming `nfs6ChainGraph`; skill `nfs6-pc-formats`),
   `Nfs3TrackMapEntity`, `Nfs4TrackMapEntity` (on `FrdTrackMapEntity`, `frd-track-map-entity.ts`, the games'
@@ -410,8 +412,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   `BlackBoxWorldMapEntity` takes them from its meshes' parts instead); `TrackMapWorldEntity.animateTextures` puts each one's frame (`TextureAnimationFrames`, the
   world clock) on its terrain materials every tick, the frames loaded from the same folder once the texture is. A
   texture drawn with several animations has a material per animation, `<texture>@<animation>` (NFS3, NFS4), which
-  loads `<texture>.png` (`material_texture` in the export's MTL files); `FrdTrackMapEntity` animates its own materials
-  by `track_shading.json` `animations`.
+  loads `<texture>.png` (`material_texture` in the export's MTL files); `FrdTrackMapEntity` and `Nfs2TrackMapEntity`
+  animate their own materials by `track_shading.json` `animations` (NFS2: `<first frame>@a<frames>x<ticks>`).
 - A spatial handle with `lods` (an NFS3 terrain vertex: the levels of detail whose polygons use it) is shown while the
   level of "Scene" is one of them; the viewer filters the loaded handles again when the level changes.
 - Track viewer minimap (`common/minimap`, dark, the track's shape kept: one scale for both axes): the adapter's road
@@ -448,11 +450,12 @@ viewer adapter for a new format), the game skills for what each export writes.
   (`fd`), NFS6 PC EAGL models other than cars (track compartments, props, sky, actors) and car glass, NFS HP2 PS2 tracks
   and cars, NFSU / NFSU2 / NFSMW worlds and cars (RGBA / 255; PS2 alpha / 128). The Skyline Memorial PSX Gouraud
   colours (128 = 1.0) are the GLB attribute `_PSX_GOURAUD` and `geometry_extra.json` `psx_gouraud` instead. Not
-  exported: NFS6 PC car parts but glass (its shaders compute the vertex colour). None in TNFS ORIP / TRI / Saturn ORIX,
-  NFS2 GEO / TRK, FCE3 / FCE4. The GUI's model and track viewers show them in the view mode `vertex_colors`
+  exported: NFS6 PC car parts but glass (its shaders compute the vertex colour). NFS2 TRK chunks and props: the
+  polygons' corner shades (`texture2`, `nfs2_polygon_corner_colors`, skill `nfs2-formats`). None in TNFS ORIP / TRI /
+  Saturn ORIX, NFS2 GEO, FCE3 / FCE4. The GUI's model and track viewers show them in the view mode `vertex_colors`
   (`ViewModeController`: the colours alone, unlit, meshes without the geometry attribute `color` grey; offered only while
   a mesh has them); in the `material` mode the NFS3 / NFS4 track viewer draws them (texel x colour, by
-  `FrdTrackMapEntity`'s materials), the NFS HP2 PC one by its microcodes (`Nfs6TrackMapEntity`), the Black Box worlds and NFS HP2 PS2 tracks by
+  `FrdTrackMapEntity`'s materials), the NFS2 one by `Nfs2TrackMapEntity`'s, the NFS HP2 PC one by its microcodes (`Nfs6TrackMapEntity`), the Black Box worlds and NFS HP2 PS2 tracks by
   their effects (`NfsuMeshController`); the model viewer's MTL materials draw none.
 - Track textures (NFS2 TRK, NFS3 / NFS4 FRD): polygons pick the image of the track QFS by SHPI index, and the names
   repeat (NFS2 SE TR060.QFS has 16 `CLIF` images): mesh names `<block>__<texture>` carry the file name the image gets

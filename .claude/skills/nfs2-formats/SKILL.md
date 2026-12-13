@@ -143,6 +143,36 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   (`frontend/.../editor/eac/ea-field-descriptions.block-ui/`): the fields with their values and the TailsLab fields
   at the same offsets.
 
+## NFS2 / NFS2 SE track look (`serializers/misc/nfs2_track_shading.py`, nfs-three-lib `nfs2-track-shading.ts`)
+
+- The reference is nfs2sea.exe, the 3Dfx (Glide 2) build (nfs-web `decomp/nfs2/port-work/track-look/NOTES.md`); the
+  software renderer nfs2sen.exe shades by palettes. NFS2's (not SE) tracks are drawn by the same rules.
+- Corner shades: a TRK / prop polygon's `texture2` (u16 +2) is copied into the draw record (BWorld 0x448357); slot k
+  (+0xc..+0x18 = vertices [v1, v0, v3, v2]) gets the 3 bits at 4 + 3k, grey s x 0x18 + 0x32 = 50..218
+  (R3dfx_PolyQuad 0x42b6b0; `nfs2_slot_greys`, `nfs2_polygon_corner_colors`). Every corner 218 (`NFS2_UNSHADED`) on an
+  animated texture (0x4483c7) and a special prop (FUN_004473e0 type 4); a road line has the shades of its road polygon
+  `polygon_idx` (0x45c063). NFS2 TRKs have 0xffff (all 218). The export writes them as vertex colours.
+- Every polygon: texel x vertex colour (no 2x), blended SRC_ALPHA / ONE_MINUS_SRC_ALPHA, alpha test GREATER 0x10 (the
+  colour key 0x7c0 of the 0565 images, alpha 0 in the PNGs), bilinear without mipmaps, wrapped, no culling (types 8 / 9
+  both R3dfx_PolyQuad, which culls none of them). 32-bit QFS images have partial alpha: `translucent`
+  (`nfs2_texture_kind`). The screen's gamma 1.5 (0x4086b7, grGammaCorrectionValue): the viewer draws x ^ (1 / 1.5).
+- Animated textures (`flags.animated` of the COL textures_map record): frame (g_sim_tick / `animation_delay`) %
+  `animation_frames` of the QFS images from `texture_number` on, 64 ticks per second; only props use them (no terrain
+  polygon). Material `<first frame>@a<frames>x<delay>` (`nfs2_animated_material`), frames in `track_shading.json`
+  `animations` (`fps`, `frames`), played by `Nfs2TrackMapEntity` at the race time.
+- Fog: Glide's EXP table fog, 1 - exp(-d x eye depth in metres); per track number (`nfs2_track_number` of `TR<nn>`)
+  a colour and 20 tables d0 + i (d1 - d0) / 20 (Hrz_SetTrackFog 0x42cd64, `NFS2_TRACK_FOG`), the table and colour of
+  the camera's slice picked every frame by FUN_00429170 (`NFS2_FOG_ZONES`, made from its disassembly by nfs-web's
+  `fog_zones.py`; tracks 0, 4, 5, 7), else table 0 (`nfs2_track_fog`). The viewer takes the slice nearest to the camera.
+- Sky (Hrz_DrawHorizon 0x42daf0): drawn first without the depth buffer; the gradient unfogged (oow 0.99999), the
+  clouds fogged at their eye depth, the earth and strips at 100 m (oow 0.01; TR00 unfogged: `band_depth` 0). The
+  export renders it as layers (`write_nfs2_race_sky`: `nfs2_race_sky` of `NFS2_TRACK_HORIZON` `3TR<nn>.HRZ` with
+  `NFS2_TRACK_SKY`'s `CLD<nn>`, or `TR<nn>.HRZ`; `sky/sky.png`, `sky/clouds.png`, `sky/band.png`).
+- `track_shading.json` (`TrkMapSerializer._write_track_shading`, written by `serialize` and `serialize_chunks`, the
+  latter only when the data or the linked files changed): `format_version`, `gamma`, `alpha_reference`, `textures`,
+  `animations`, `fog` (`color`, `densities`, `zones`, `band_depth`), `slices` (the COL slice centres, game axes),
+  `sky` (`images`, `band_depth`, `cloud`). Scene options: Sky (the game's / the viewer's), Fog.
+
 ## NFS2 / NFS2 SE track editing (GUI's track editor)
 
 - Animated props (props of type 3, nfs2sen.exe Anim_Play 0x42f700 from BWorld_DrawProps 0x435d10, mode 1 at
@@ -174,11 +204,14 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   (float32 noise). An edit of the COL opens it in a
   tab of its own, saved from there (saving the TRK writes the TRK only).
 - `TrkMapSerializer.serialize_chunks`: a chunk per block ("terrain_chunk_<i>", every level of detail and the road
-  lines; props as dummies with `prop_id` / `col_prop_id`, the handles' ids, their models in "props/<model>/", the
-  model `col_<description>_<digest>` / `block_<i>_<description>_<digest>`: a changed description gets a folder of its
-  own, the viewer keeping the models it loaded by folder; the `lin` textures in "textures/"), fingerprints of the
+  lines, the corner shades as vertex colours, animated materials `<texture>@a<frames>x<delay>`; props as dummies with
+  `prop_id` / `col_prop_id`, the handles' ids, their models in "props/<model>/", the model
+  `col_<description>_<digest>` / `block_<i>_<description>_<digest>` (a special prop's `..._flat`: drawn unshaded): a
+  changed description gets a folder of its own, the viewer keeping the models it loaded by folder; the `lin` textures
+  in "textures/"), fingerprints of the
   block, its and the next block's positions, its slices, the COL props drawn in it with their models' ids, the
-  texture map and QFS names (`chunk_fingerprints`); `files`: "track_route.json"
+  texture map and QFS names (`chunk_fingerprints`, `CHUNK_EXPORT_VERSION`); `files`: "track_shading.json" with the
+  sky's layers (above) and "track_route.json"
   (`nfs2_track_route`: block positions, the slices with their right vector, borders, lanes, block and `ai_lane`;
   `ai_lanes_file` the lanes file read).
   The full export (`serialize`) builds its blocks with the same helpers (`_track_inputs`, `_block_meshes`,
@@ -202,7 +235,7 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   passes the files picked, the section reads them again after a pick) and its block (position, first slice, counts);
   overlays: the lanes left / right (traffic lanes) and the AI racers' lane (its title names the file and the races
   reading it, `nfs2AiLanesRaces`); areaShapes: the block between the borders, posts at the borders and the lanes'
-  edges. The track entity: `Nfs2TrackMapEntity` (nfs-three-lib). No light sources in the track files.
+  edges. The track entity: `Nfs2TrackMapEntity` (nfs-three-lib, the look above). No light sources in the track files.
 - Extrablocks of the TRK blocks (`ColExtraBlock`, `resources/eac/maps/nfs_common.py`): `sound_sources` (17,
   `SoundSourceExtraDataRecord`: position, sample of `AUDIO/SFX/PC/TRAMB<nn>.BNK`, mode 1 now and then / else all the
   time; read by 0x436980 / 0x435b40 for the blocks near the view), `points_10` (10, `PointExtraDataRecord`: loaded at

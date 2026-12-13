@@ -890,6 +890,25 @@ def nfs3_race_sky(qfs: Optional[str], sky_fsh: Optional[str], hrz_text: str) -> 
     return nfs3_sky(settings, strips, textures.get('CLDD', (None,))[0], sun, sun_text)
 
 
+def nfs2_race_sky(qfs: Optional[str], sky_fsh: Optional[str], hrz_path: str, hrz_text: str) -> Optional[HorizonSky]:
+    """The sky of an NFS2 / NFS2 SE race from the text of the track's HRZ (`hrz_path`'s name: `3TR<nn>.HRZ` NFS2 SE's
+    3D build, `nfs2se_sky` with `CLD<nn>` of the `SKY.FSH` path `sky_fsh`; `TR<nn>.HRZ` the software renderer's,
+    `nfs2_sky`) and the strips of its `TR<nn>0.QFS` (path, `_first_strips`), None when the settings can't be read"""
+    from resources.eac import horizons
+
+    name = os.path.basename(hrz_path).upper()
+    loaded = _shpi_items(qfs)
+    strips = _first_strips(*loaded) if loaded else []
+    if name.startswith('3TR'):
+        settings = horizons.parse_nfs2se_horizon_settings(hrz_text)
+        if settings is None:
+            return None
+        track = int(name[3:5])
+        return nfs2se_sky(settings, strips, _shpi_entries(sky_fsh).get(f'CLD{track}', (None, None))[0], track)
+    settings = horizons.parse_nfs2_horizon_settings(hrz_text)
+    return nfs2_sky(settings, strips) if settings is not None else None
+
+
 def serialize_horizon_sky(items, path: str, id: str) -> List[str]:
     """Writes `spherical.png` of an archive `horizon_archive_kind` accepts into `path` (where its images were just
     exported), returns the written files"""
