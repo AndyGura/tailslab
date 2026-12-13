@@ -4590,7 +4590,7 @@ def _nfs6_export_prop_models(path: str, models: Dict[str, list], texture_names: 
     from serializers.geometries import eagl_sub_meshes
 
     meshes = {
-        model_id: eagl_sub_meshes(model, texture_names, f'{model_id.split("-")[1]}_')
+        model_id: eagl_sub_meshes(model, texture_names, f'{model_id.rsplit("-", 1)[0]}_')
         for model_id, model in models.items()
     }
     return export_prop_models(path, meshes, lambda x: f'../../textures/{x}.png', _GUI_CHUNK_EXPORT_SETTINGS)
