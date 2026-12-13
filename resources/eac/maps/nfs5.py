@@ -584,12 +584,17 @@ def _scn_elements(raw: bytes) -> Dict[str, List[Tuple[dict, Dict[str, Tuple[int,
         return m
 
     def number(kind: str):
+        # as fscanf `%d` / `%f`: the number at the start of the next word, the rest of the word left for the next read;
+        # nothing taken when there is none
+        nonlocal at
         m = word()
         if m is None:
             return None, None
         parsed = (_SCN_INT if kind == 'd' else _SCN_FLOAT).match(m.group())
         if parsed is None:
+            at = m.start()
             return None, None
+        at = m.start() + parsed.end()
         value = int(parsed.group()) if kind == 'd' else float(parsed.group())
         return value, (m.start(), m.start() + parsed.end())
 
@@ -625,7 +630,8 @@ def _scn_elements(raw: bytes) -> Dict[str, List[Tuple[dict, Dict[str, Tuple[int,
                 values[name], spans[name] = number(kind_of)
                 complete = complete and values[name] is not None
         if not complete:
-            break
+            # an element cut short: left out, the words after it read on
+            continue
         for name, kind_of in _SCN_ELEMENT_FIELDS[key]:
             if name not in values:
                 values[name] = _SCN_DEFAULTS[kind_of]()

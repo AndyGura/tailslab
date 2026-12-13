@@ -519,6 +519,18 @@ class TestNfs5TrackEdits(unittest.TestCase):
         # 100.000000 -> 75.500000, 50 -> 120
         self.assertEqual(len(written), len(raw))
 
+    def test_the_scene_reads_numbers_as_fscanf_and_goes_on_after_a_cut_element(self):
+        from resources.eac.maps.nfs5 import _scn_elements
+
+        good = b'AUDIO_ELEMENT 1 1.0 2.0 3.0 0 256 100.0 50.0 10 0 1 0 5 2\nline\nline\n'
+        # a %d stops at the first character that is no digit: "256x" is 256, then "x" fails the next number
+        cut = b'AUDIO_ELEMENT 1 1.0 2.0 3.0 0 256x\n'
+        # "7.5" read with %d: 7, the ".5" the next %f
+        glued = b'AUDIO_ELEMENT 1 1.0 2.0 3.0 0 7.5 50.0 10 0 1 0 5 2 3\nline\nline\n'
+        elements = _scn_elements(cut + good + glued)['audio_elements']
+        self.assertEqual([e[0]['sound'] for e in elements], [256, 7])
+        self.assertEqual((elements[1][0]['distance'], elements[1][0]['inner_distance']), (0.5, 50.0))
+
     def test_the_scene_refuses_elements_added_or_removed(self):
         # the text keeps its elements: a value is written over the one of its element in file order, an element added
         # or removed would shift the values of the ones after it into another element's text
