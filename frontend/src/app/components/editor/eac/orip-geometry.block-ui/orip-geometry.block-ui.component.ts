@@ -6,6 +6,7 @@ import {
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
 import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
+import { splitId } from '../../../../utils/join-id';
 import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import {
   TnfsCarColors,
@@ -97,7 +98,7 @@ export class OripGeometryBlockUiComponent extends ModelBlockUiBase<TnfsCarMeshCo
   // the polygons of an ORIP and of a PSX ORIX have the properties panel
   // a PSX car model (ORIX of a VSM / WSM car archive): no palette, the game writes over CLUT entries
   get isPsxCar(): boolean {
-    return !!this.resourceId && /\.(VSM|WSM)__/i.test(this.resourceId);
+    return !!this.resourceId && /\.(VSM|WSM)$/i.test(splitId(this.resourceId)[0]);
   }
 
   // a Saturn model (`MODELS/<car>/high.orix` / `low.orix`, every one a car's): no palette, the game writes over colour
@@ -108,7 +109,7 @@ export class OripGeometryBlockUiComponent extends ModelBlockUiBase<TnfsCarMeshCo
 
   // a car (an ORIP of a CFM, a console car), else a prop (an ORIP of a FAM)
   get isCar(): boolean {
-    return !!this.resourceId && (this.resourceId.includes('.CFM__') || this.isPsxCar || this.isSaturnCar);
+    return !!this.resourceId && (/\.CFM$/i.test(splitId(this.resourceId)[0]) || this.isPsxCar || this.isSaturnCar);
   }
 
   get hasPolygonProperties(): boolean {
