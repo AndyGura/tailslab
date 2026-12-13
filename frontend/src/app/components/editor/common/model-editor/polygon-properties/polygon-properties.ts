@@ -49,7 +49,7 @@ export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
   private readonly changes = inject(ChangesService);
   private readonly destroyed$ = new Subject<void>();
   // texture sizes by URL, of the textures folder they were loaded from
-  private readonly textureSizes = new Map<string, [number, number] | 'loading'>();
+  private readonly textureSizes = new Map<string, [number, number] | 'loading' | 'failed'>();
   private loadedTexturesPath: string | null = null;
 
   constructor() {
@@ -165,7 +165,12 @@ export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
         this.update();
         this.cdr.markForCheck();
       };
-      image.onerror = () => this.textureSizes.set(url, [1, 1]);
+      image.onerror = () => {
+        // no texture shown (not a broken one): the panel shows the polygon without it
+        this.textureSizes.set(url, 'failed');
+        this.update();
+        this.cdr.markForCheck();
+      };
       image.src = url;
     }
     return Array.isArray(size) ? { url, width: size[0], height: size[1] } : null;
@@ -222,10 +227,13 @@ export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
     }
   }
 
-  // texels of a texture, 1 x 1 when unknown
-  protected textureSize(url: string | null): [number, number] {
+  // texels of a texture (1 x 1 without one), null while its image loads or when it failed
+  protected textureSize(url: string | null): [number, number] | null {
+    if (!url) {
+      return [1, 1];
+    }
     const texture = this.textureImage(url);
-    return texture ? [texture.width, texture.height] : [1, 1];
+    return texture ? [texture.width, texture.height] : null;
   }
 
   private update() {

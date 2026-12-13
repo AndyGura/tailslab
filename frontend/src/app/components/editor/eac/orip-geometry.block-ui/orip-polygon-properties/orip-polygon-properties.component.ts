@@ -266,6 +266,11 @@ export class OripPolygonPropertiesComponent extends PolygonPropertiesBase {
         continue;
       }
       const size = this.textureSize(urls[i]);
+      if (!size) {
+        // the texels are unknown: coordinates written now would be a texel's share of the bitmap
+        console.warn(`The bitmap of polygon ${i} is not loaded: no texture coordinates added`);
+        continue;
+      }
       const corners = CORNER_UVS.slice(0, polygon.polygon_type & 7);
       changes.push(this.set(`polygons/${i}/offset_2d`, polygon.offset_2d, vmapCount));
       corners.forEach(([u, v], k) => {
