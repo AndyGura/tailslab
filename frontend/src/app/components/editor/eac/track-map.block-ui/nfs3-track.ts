@@ -174,8 +174,9 @@ export function nfs3HandlePanels(
     if (xobj['cross_type'] === 4) {
       panels.push({ title: 'Placement', path: `extraobject_blocks/${a}/${b}/data/data`, fields: ['pt_ref'] });
       const blocks = data['blocks'] || [];
-      const block = Math.floor(a / 4) < blocks.length ? Math.floor(a / 4) : 0;
-      if (blocks[block]?.['xobj']?.[xobj['cross_no']]) {
+      // the global chunk (4 * blocks) has no block of its own: no reference shown for it
+      const block = Math.floor(a / 4);
+      if (block < blocks.length && blocks[block]?.['xobj']?.[xobj['cross_no']]) {
         panels.push({ title: `Reference of block ${block}`, path: `blocks/${block}/xobj/${xobj['cross_no']}` });
       }
     } else {

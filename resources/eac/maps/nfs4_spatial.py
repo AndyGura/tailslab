@@ -557,12 +557,14 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
                     self._field_block(*_OBJECTS, 'special_data', '*', 'location'),
                     _add(obj['special_data']['location'], delta),
                 )
-            if header['type'] == 4:
-                refs = read_data['blocks'][b if b is not None else 0]['xobj']
-                if 0 <= header['index'] < len(refs):
+            if header['type'] == 4 and b is not None:
+                # the block's collision reference of the object; a global object's index names no reference of
+                # its own
+                refs = read_data['blocks'][b]['xobj']
+                k = header['index']
+                if 0 <= k < len(refs):
                     ref_block = self._field_block('blocks', '*', 'xobj', '*', 'pt')
-                    ref_path = f'blocks/{b if b is not None else 0}/xobj/{header["index"]}/pt'
-                    changes[ref_path] = stored_value(ref_block, _add(refs[header['index']]['pt'], delta))
+                    changes[f'blocks/{b}/xobj/{k}/pt'] = stored_value(ref_block, _add(refs[k]['pt'], delta))
         if rotation is not None and header['type'] != 2:
             current = self.spatial_handle(read_data, 'prop', handle_id)['rotation']
             angle = yaw_of(rotation) - yaw_of(current)

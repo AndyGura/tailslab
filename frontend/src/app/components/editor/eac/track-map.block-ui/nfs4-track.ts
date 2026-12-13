@@ -282,8 +282,9 @@ export function nfs4HandlePanels(
     if (entry.header.type === 6 && entry.object?.special_data) {
       panels.push({ title: 'Physics', path: `${entry.path}/objects/${entry.index}/special_data` });
     }
-    const refBlock = entry.block ?? 0;
-    if (entry.header.type === 4 && data['blocks']?.[refBlock]?.xobj?.[entry.header.index]) {
+    // a global object's index names no collision reference of a block
+    const refBlock = entry.block;
+    if (entry.header.type === 4 && refBlock != null && data['blocks']?.[refBlock]?.xobj?.[entry.header.index]) {
       panels.push({ title: 'Collision reference', path: `blocks/${refBlock}/xobj/${entry.header.index}` });
     }
     return panels;
