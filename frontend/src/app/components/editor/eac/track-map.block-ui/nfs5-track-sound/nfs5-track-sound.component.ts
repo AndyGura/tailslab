@@ -13,7 +13,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { LinkedFile } from '../../../../../services/api/api-types';
 import { ChangesService } from '../../../../../services/changes.service';
 import { MainService } from '../../../../../services/main.service';
-import { joinId } from '../../../../../utils/join-id';
+import { isIdWithin, joinId } from '../../../../../utils/join-id';
 import { TrackLinkedData, trackLinkedData } from '../track-linked-data';
 
 // The track's audio scene (serializers/geometries.py `NFS5_TRACK_AUDIO_SCENE`)
@@ -120,7 +120,7 @@ export class Nfs5TrackSoundComponent implements OnChanges, OnDestroy {
     // the scene changed (a move, undo / redo): read again
     this.changes.change$
       .pipe(
-        filter(id => !!this.scene && id.startsWith(this.scene.id)),
+        filter(id => !!this.scene && isIdWithin(id, this.scene.id)),
         debounceTime(50),
         takeUntil(this.destroyed$),
       )

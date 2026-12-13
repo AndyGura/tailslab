@@ -13,7 +13,7 @@ import { Subject, takeUntil } from 'rxjs';
 import { MatTooltip } from '@angular/material/tooltip';
 import { ChangesService } from '../../../../services/changes.service';
 import { MainService } from '../../../../services/main.service';
-import { joinId } from '../../../../utils/join-id';
+import { isIdWithin, joinId } from '../../../../utils/join-id';
 import { clampToRange, numberRange } from '../../value-validators';
 import { Resource } from '../../types';
 import { EditorComponent } from '../../editor.component';
@@ -58,7 +58,7 @@ export class CompactFieldsComponent implements OnChanges, OnDestroy {
     });
     // undo / redo, an edit elsewhere: a delegate may hold another block now
     this.changes.change$.pipe(takeUntil(this.destroyed$)).subscribe(id => {
-      if (this.resource?.id && (id.startsWith(this.resource.id) || this.resource.id.startsWith(id))) {
+      if (this.resource?.id && (isIdWithin(id, this.resource.id) || isIdWithin(this.resource.id, id))) {
         this.update();
       }
     });

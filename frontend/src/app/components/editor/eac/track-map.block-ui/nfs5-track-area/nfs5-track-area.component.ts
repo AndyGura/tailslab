@@ -13,7 +13,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { LinkedFile } from '../../../../../services/api/api-types';
 import { ChangesService } from '../../../../../services/changes.service';
 import { MainService } from '../../../../../services/main.service';
-import { joinId } from '../../../../../utils/join-id';
+import { isIdWithin, joinId } from '../../../../../utils/join-id';
 import { BlockData, BlockSchema, Resource } from '../../../types';
 import { CompactFieldsComponent } from '../../../common/compact-fields/compact-fields.component';
 import { dataPathResource } from '../../../common/spatial-edit/spatial-edit.types';
@@ -77,7 +77,7 @@ export class Nfs5TrackAreaComponent implements OnChanges, OnDestroy {
     // a racing line changed (here, in the "AI line" edit modes, undo / redo): read again
     this.changes.change$
       .pipe(
-        filter(id => this.racingLines.some(line => !!line && id.startsWith(line.id))),
+        filter(id => this.racingLines.some(line => !!line && isIdWithin(id, line.id))),
         debounceTime(50),
         takeUntil(this.destroyed$),
       )

@@ -12,7 +12,7 @@ import { debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import { MatTooltip } from '@angular/material/tooltip';
 import { ChangesService } from '../../../../../services/changes.service';
 import { MainService } from '../../../../../services/main.service';
-import { joinId, pathToId } from '../../../../../utils/join-id';
+import { isIdWithin, joinId, pathToId } from '../../../../../utils/join-id';
 import { BlockData, BlockSchema, Resource } from '../../../types';
 import { LinkedFile } from '../../../../../services/api/api-types';
 import { CompactFieldsComponent } from '../../../common/compact-fields/compact-fields.component';
@@ -110,7 +110,7 @@ export class Nfs2TrackAreaComponent implements OnChanges, OnDestroy {
       .subscribe(() => this.loadSlice());
     this.changes.change$
       .pipe(
-        filter(id => [this.speeds, this.lanes].some(f => !!f && id.startsWith(f.id))),
+        filter(id => [this.speeds, this.lanes].some(f => !!f && isIdWithin(id, f.id))),
         debounceTime(50),
         takeUntil(this.destroyed$),
       )

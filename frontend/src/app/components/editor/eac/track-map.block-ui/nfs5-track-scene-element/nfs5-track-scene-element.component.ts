@@ -13,7 +13,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { LinkedFile } from '../../../../../services/api/api-types';
 import { ChangesService } from '../../../../../services/changes.service';
 import { MainService } from '../../../../../services/main.service';
-import { joinId } from '../../../../../utils/join-id';
+import { isIdWithin, joinId } from '../../../../../utils/join-id';
 import { TrackLinkedData, trackLinkedData } from '../track-linked-data';
 
 // A value of a scene element shown (`Nfs5TriggerElement`, `Nfs5CameraElement` of resources/eac/maps/nfs5.py)
@@ -95,7 +95,7 @@ export class Nfs5TrackSceneElementComponent implements OnChanges, OnDestroy {
     // the scene changed (a move, undo / redo): read again
     this.changes.change$
       .pipe(
-        filter(id => !!this.scene && id.startsWith(this.scene.id)),
+        filter(id => !!this.scene && isIdWithin(id, this.scene.id)),
         debounceTime(50),
         takeUntil(this.destroyed$),
       )

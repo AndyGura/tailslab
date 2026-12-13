@@ -13,7 +13,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { LinkedFile } from '../../../../../services/api/api-types';
 import { ChangesService } from '../../../../../services/changes.service';
 import { MainService } from '../../../../../services/main.service';
-import { joinId } from '../../../../../utils/join-id';
+import { isIdWithin, joinId } from '../../../../../utils/join-id';
 import { BlockData, BlockSchema } from '../../../types';
 import { NFS4_HEIGHTS_FILE } from '../nfs4-linked';
 import { TrackLinkedData, trackLinkedData } from '../track-linked-data';
@@ -80,7 +80,7 @@ export class Nfs4TrackAreaComponent implements OnChanges, OnDestroy {
     // heights.sim changed (here, undo / redo): read again
     this.changes.change$
       .pipe(
-        filter(id => !!this.heights && id.startsWith(this.heights.id)),
+        filter(id => !!this.heights && isIdWithin(id, this.heights.id)),
         debounceTime(50),
         takeUntil(this.destroyed$),
       )

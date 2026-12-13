@@ -14,7 +14,7 @@ import { debounceTime, filter, Subject, takeUntil } from 'rxjs';
 import { LinkedFile } from '../../../../../services/api/api-types';
 import { ChangesService } from '../../../../../services/changes.service';
 import { MainService } from '../../../../../services/main.service';
-import { joinId } from '../../../../../utils/join-id';
+import { isIdWithin, joinId } from '../../../../../utils/join-id';
 import { BlockData } from '../../../types';
 import { NFS4_INI_FILE, NFS4_SOUNDS_FILE, Nfs4Glow, parseNfs4Glows, setNfs4Glow } from '../nfs4-linked';
 import { TrackLinkedData, trackLinkedData } from '../track-linked-data';
@@ -104,7 +104,7 @@ export class Nfs4TrackSourceComponent implements OnChanges, OnDestroy {
     // undo / redo of a glow: the ini read again
     this.changes.change$
       .pipe(
-        filter(id => !!this.ini && id.startsWith(this.ini.id)),
+        filter(id => !!this.ini && isIdWithin(id, this.ini.id)),
         debounceTime(50),
         takeUntil(this.destroyed$),
       )
