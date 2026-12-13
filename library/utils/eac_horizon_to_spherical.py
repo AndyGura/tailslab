@@ -295,9 +295,11 @@ def _draw_clouds(out, dome: CloudDome, headings, elevations, layer=None):
             out[row, columns] = out[row, columns] * (1 - alpha) + source * alpha
 
 
-def _draw_sun(out, sun: SunSprite, headings, elevations):
+def _draw_sun(out, sun: SunSprite, headings, elevations, clouds=None, clouds_added: bool = False):
     """Draws the sun sprite: a square of half size `half_size / sqrt(2)` (the game puts its corners `half_size`
-    from the centre, turned by 45 degrees) facing the eye, upright, at `SUN_DISTANCE * direction`"""
+    from the centre, turned by 45 degrees) facing the eye, upright, at `SUN_DISTANCE * direction`. `clouds`: the
+    premultiplied cloud layer the sun is in front of (`clouds_added`: the layer is added over the sky), changed so that
+    the sun drawn into `out` shows through it as in front of the clouds"""
     import numpy as np
 
     center = np.asarray(sun.direction, dtype=np.float64) * SUN_DISTANCE
@@ -331,6 +333,15 @@ def _draw_sun(out, sun: SunSprite, headings, elevations):
     else:
         target = target * (1 - alpha) + texel[:, :3] * alpha
     out[mask] = target
+    if clouds is not None:
+        layer = clouds[mask]
+        if not sun.additive:
+            # the clouds cut where the sun covers them
+            layer *= 1 - alpha
+        elif not clouds_added:
+            # the part of the sun the blended clouds hide added back over them
+            layer[:, :3] += texel[:, :3] * alpha * layer[:, 3:4]
+        clouds[mask] = layer
 
 
 def render_horizon_sky(sky: HorizonSky, width: int = OUT_WIDTH, height: int = OUT_HEIGHT, layers: bool = False):
@@ -364,7 +375,9 @@ def render_horizon_sky(sky: HorizonSky, width: int = OUT_WIDTH, height: int = OU
         if sky.clouds is not None:
             _draw_clouds(out, sky.clouds, headings, elevations, clouds)
         if sky.sun is not None and sky.sun.in_front:
-            _draw_sun(out, sky.sun, headings, elevations)
+            # with layers, the sun stays in the sky layer (never fogged) and the cloud layer lets it through
+            clouds_added = sky.clouds is not None and sky.clouds.mode == 'add'
+            _draw_sun(out, sky.sun, headings, elevations, clouds, clouds_added)
 
         rows = (h >= sky.base_y) & (h < sky.middle_y)
         if rows.any():
@@ -429,7 +442,7 @@ class HorizonSkyLayers(NamedTuple):
     sky sphere images: `sky` the clear colour, the gradient and the sun (never fogged), `clouds` the cloud dome
     (straight colour and alpha: added, or blended, over the sky; fogged at its depth with the fog clouds flag), `band`
     the earth and the strips (straight colour and alpha over both, fogged at the band's distance). A sun drawn in front
-    of the clouds is in `sky` too"""
+    of the clouds is in `sky` too, the clouds letting it through"""
 
     sky: object
     clouds: object
@@ -808,11 +821,15 @@ def horizon_archive_kind(id: str) -> Optional[str]:
 
 
 def _settings_text(id: str) -> str:
-    """The text of the sky settings (`EAC_SKY_SETTINGS`), as it is in its tab"""
+    """The text of the sky settings (`EAC_SKY_SETTINGS`), as it is in its tab; read from disk when the loader doesn't
+    read the file (a Tr.ini outside a track folder, an HRZ that fails to parse)"""
     from library import require_file
 
     path = EAC_SKY_SETTINGS.path(id)
-    _, _, data = require_file(path)
+    try:
+        _, _, data = require_file(path)
+    except Exception:
+        data = None
     if isinstance(data, dict) and isinstance(data.get('text'), str):
         return data['text']
     with open(path, 'rb') as f:
@@ -902,6 +919,8 @@ def nfs2_race_sky(qfs: Optional[str], sky_fsh: Optional[str], hrz_path: str, hrz
     if name.startswith('3TR'):
         settings = horizons.parse_nfs2se_horizon_settings(hrz_text)
         if settings is None:
+            return None
+        if not name[3:5].isdigit():
             return None
         track = int(name[3:5])
         return nfs2se_sky(settings, strips, _shpi_entries(sky_fsh).get(f'CLD{track}', (None, None))[0], track)

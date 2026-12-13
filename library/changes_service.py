@@ -306,6 +306,15 @@ class ChangesService:
         return {name for name in names if cls.is_unsaved(name)}
 
     @classmethod
+    def edit_state(cls, name: str) -> Optional[str]:
+        """What the edits of the file `name` in memory are, for caches of what is made of it: the `uid` of the last
+        applied change of it (the history is linear: it names every change before it), None for none"""
+        for change in reversed(cls.changes[: cls.local_revision]):
+            if name in change_files(change):
+                return change.get('uid') or str(id(change))
+        return None
+
+    @classmethod
     def on_file_saved(cls, name: str):
         """The file `name` written as it is in memory"""
         cls.saved_revisions[name] = cls.local_revision

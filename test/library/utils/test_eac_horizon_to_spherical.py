@@ -238,6 +238,18 @@ class TestNfs4SkyLayers(unittest.TestCase):
         np.testing.assert_allclose(np.minimum(added, 255), whole[top, column(0), :3], atol=2)
 
 
+    def test_a_sun_in_front_of_the_clouds_shows_through_them(self):
+        settings = parse_nfs4_sky_settings(read_sample('NFS4_Tr.ini'))._replace(cloudType=1, hasSun=0)
+        sky = nfs4_sky(settings, strips(), solid(255), solid(200), 'A90 B0 R25 INFRONT NOADD')
+        behind = nfs4_sky(settings, strips(), solid(255), solid(200), 'A90 B0 R25 NOADD')
+        at = (row(math.radians(45)), column(0.0))
+        layers = render_horizon_sky(sky, WIDTH, HEIGHT, layers=True)
+        self.assertGreater(render_horizon_sky(behind, WIDTH, HEIGHT, layers=True).clouds[at][3], 0)
+        # the sun in the sky layer (never fogged), the clouds cut where it covers them
+        self.assertEqual(list(layers.sky[at][:3]), [200, 200, 200])
+        self.assertEqual(layers.clouds[at][3], 0)
+
+
 class TestSunText(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(parse_sun_text('A200  B45  R25  ROTATE \x00'), (200, 45, 25, True, True, False))

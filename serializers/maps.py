@@ -3937,9 +3937,14 @@ def write_race_sky_layers(path: str, key: tuple, make_sky) -> bool:
 
 
 def _file_stamp(file_path: str) -> tuple:
-    """(name, modification time, size) of a file: a part of `write_race_sky_layers`' key, OSError without it"""
+    """(name, modification time, size, edits in the GUI `ChangesService.edit_state`) of a file: a part of
+    `write_race_sky_layers`' key, OSError without it"""
+    from library.changes_service import ChangesService
+    from library.utils.id import path_to_name
+
     stat = os.stat(file_path)
-    return os.path.basename(file_path), stat.st_mtime_ns, stat.st_size
+    edits = ChangesService.edit_state(path_to_name(file_path))
+    return os.path.basename(file_path), stat.st_mtime_ns, stat.st_size, edits
 
 
 def write_nfs4_race_sky(id: Optional[str], path: str) -> Optional[dict]:
