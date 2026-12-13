@@ -166,7 +166,10 @@ def prop_move_values(race, prop: Nfs6LevelProp, level_id: str, position, rotatio
     floors = race.floors()
     if floors is not None:
         under = prop.position[1] - (prop.height or 0.0)
-        floor = floors.height(x, z, under, set(race.shown_compartments())) or floors.height(x, z, under)
+        # a floor at 0.0 is one: only none found among the shown compartments looks in the others
+        floor = floors.height(x, z, under, set(race.shown_compartments()))
+        if floor is None:
+            floor = floors.height(x, z, under)
         if floor is not None:
             y = floor + (prop.height or 0.0)
     values: Dict[Any, Any] = {
