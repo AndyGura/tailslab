@@ -226,6 +226,11 @@ class ModelPropDescrData(DeclarativeCompoundBlock):
         )
         unk2 = (FixedPointBlock(length=4, fraction_bits=16, value_validator=Eq(3)), {'is_unknown': True})
 
+    def new_data(self, patch=None):
+        # a new description takes the values of the used ones: `resource_id_2` = `resource_id`, 1.5, 1.5, 3
+        res = super().new_data(patch)
+        return {**res, 'resource_id_2': res['resource_id'], 'unk0': 1.5, 'unk1': 1.5, 'unk2': 3}
+
 
 class BitmapPropDescrData(DeclarativeCompoundBlock):
     block_description = 'Map prop settings if it is a bitmap'

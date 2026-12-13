@@ -145,6 +145,14 @@ class TestTriMap(unittest.TestCase):
                 tri['terrain'][10]['rows'][2][column] = change['oldValue']
             self.assertEqual(tri['terrain'][10], original['terrain'][10])
 
+    def test_a_new_model_prop_description_takes_the_values_of_the_used_ones(self):
+        from resources.eac.maps.tnfs import ModelPropDescrData
+
+        block = ModelPropDescrData()
+        data = block.new_data()
+        self.assertEqual(data, {'resource_id': 0, 'resource_id_2': 0, 'unk0': 1.5, 'unk1': 1.5, 'unk2': 3})
+        self.assertEqual(block.unpack_from_bytes(block.pack(data)), data)
+
     def test_police_spots(self):
         (name, block, tri) = require_file('test/samples/AL1.TRI')
         spots = [i for i, p in enumerate(tri['road_spline']) if p['police_spot']['is_spot']]
