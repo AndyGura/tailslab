@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 from collections.abc import Sequence
-from typing import Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from library.linked_files import LinkedFile
 from library.utils.file_utils import find_file_case_insensitive, find_files_case_insensitive
@@ -259,14 +259,24 @@ class MeshBuffers:
         return [bin_path, write_json_atomically(path_join(folder, f'{key}.json'), info)]
 
 
-# texture infos read from the packs (name hash -> (texture info, Direct3D format)), by file and its state on disk: a
-# texture whose PNG is written is drawn again without parsing its pack; the animated textures of a stream file
-_TEXTURE_CACHE: Dict[tuple, Dict[int, tuple]] = {}
+# texture infos read from the packs (name hash -> (texture info, Direct3D format)), by (kind, file): its state on disk
+# and the values; a texture whose PNG is written is drawn again without parsing its pack; the animated textures of a
+# stream file. One entry per file: a save drops the values of its file's state before
+_TEXTURE_CACHE: Dict[Tuple[str, str], Tuple[tuple, Any]] = {}
 
 
 def _file_key(path: str) -> tuple:
     stat = os.stat(path)
     return path, stat.st_mtime_ns, stat.st_size
+
+
+def _file_cached(kind: str, path: str, make):
+    """The cached value `kind` of the file `path` as it is on disk now, `make()` when it changed since"""
+    stamp = _file_key(path)
+    entry = _TEXTURE_CACHE.get((kind, path))
+    if entry is None or entry[0] != stamp:
+        entry = _TEXTURE_CACHE[(kind, path)] = (stamp, make())
+    return entry[1]
 
 
 class _SectionJsons:
@@ -905,7 +915,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
                 if texture_id in cache and written(texture_id):
                     found[texture_id] = (*cache[texture_id], None)
 
-        cache = _TEXTURE_CACHE.setdefault(_file_key(world.stream_path), {})
+        cache = _file_cached('textures', world.stream_path, dict)
         take_cached(cache)
         missing = wanted - set(found)
         index = nfsu_bundle_texture_index(world.stream_path) if missing else {}
@@ -931,7 +941,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             linked_path = linked.path(id) if missing else None
             if not linked_path:
                 continue
-            linked_cache = _TEXTURE_CACHE.setdefault(_file_key(linked_path), {})
+            linked_cache = _file_cached('textures', linked_path, dict)
             take_cached(linked_cache)
             missing = wanted - set(found)
             if not missing:
@@ -948,10 +958,7 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         """The animated textures of the stream file (`nfsu_bundle_animations`), read once per file state"""
         from serializers.geometries import nfsu_bundle_animations
 
-        key = ('animations',) + _file_key(world.stream_path)
-        if key not in _TEXTURE_CACHE:
-            _TEXTURE_CACHE[key] = nfsu_bundle_animations(world.stream_id)
-        return _TEXTURE_CACHE[key]
+        return _file_cached('animations', world.stream_path, lambda: nfsu_bundle_animations(world.stream_id))
 
 
 class NfsuWorldSerializer(BlackBoxWorldSerializer):
