@@ -722,10 +722,16 @@ class VertexRecordSpatialEditable(MeshSpatialEditable):
     _RECORD_LAYOUTS_KEPT = 64
 
     def _layout(self, read_data) -> VertexRecordLayout:
+        """The layout of a model's data, kept across its vertex moves; made again after a change applied or reverted
+        otherwise (`ChangeExecutor.structure_revision`: a Data tab edit, an import, an undo can change the records,
+        counts and byte offsets in place)"""
+        from library.changes_service import ChangeExecutor
+
         cache = self.__dict__.setdefault('_record_layout_cache', {})
         cached = cache.pop(id(read_data), None)
-        if cached is None or cached[0] is not read_data:
-            cached = (read_data, self.record_layout(read_data))
+        revision = ChangeExecutor.structure_revision
+        if cached is None or cached[0] is not read_data or cached[2] != revision:
+            cached = (read_data, self.record_layout(read_data), revision)
         cache[id(read_data)] = cached
         while len(cache) > self._RECORD_LAYOUTS_KEPT:
             cache.pop(next(iter(cache)))

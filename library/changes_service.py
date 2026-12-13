@@ -43,6 +43,10 @@ class ChangeExecutor:
     # `ChangesService.append_changes`): caches of what blocks derive from their data compare it (an NFS5 CRP's mesh
     # layout: an undone import adds or removes parts in place; the NFS HP2 PS2 track viewer's world key)
     revision = 0
+    # how many changes were applied or reverted through this executor (undo, redo, the GUI's edits, imports), not the
+    # values spatial edits apply themselves: caches of a model's structure, kept across its vertex moves, compare it
+    # (`VertexRecordSpatialEditable`'s layouts)
+    structure_revision = 0
 
     @classmethod
     def apply_change(cls, change):
@@ -57,6 +61,7 @@ class ChangeExecutor:
     @classmethod
     def _apply(cls, change, edits: BytesEdits):
         cls.revision += 1
+        cls.structure_revision += 1
         if change['op'] == 'bundle':
             print(f'✏️ bundle....')
             for c in change['changes']:
@@ -100,6 +105,7 @@ class ChangeExecutor:
     @classmethod
     def _revert(cls, change, edits: BytesEdits):
         cls.revision += 1
+        cls.structure_revision += 1
         if change['op'] == 'bundle':
             print(f'✏️ bundle....')
             for c in change['changes'][::-1]:

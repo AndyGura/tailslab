@@ -158,3 +158,28 @@ class TestConvertBytes(unittest.TestCase):
     def test_every_bytes_type_is_sent_as_bytes(self):
         for value in (b'ab', bytearray(b'ab'), memoryview(b'ab')):
             self.assertEqual(convert_bytes({'raw': value}), {'raw': {'$bytes': [97, 98]}})
+
+
+class TestVertexRecordLayouts(unittest.TestCase):
+    def test_layout_should_be_kept_across_moves_and_made_again_after_other_changes(self):
+        from library.changes_service import ChangeExecutor
+        from library.spatial_edit import VertexRecordLayout, VertexRecordSpatialEditable
+
+        class Block(VertexRecordSpatialEditable):
+            made = 0
+
+            def record_layout(self, read_data):
+                Block.made += 1
+                positions = [tuple(p) for p in read_data['positions']]
+                return VertexRecordLayout([(positions, None, [(0, 1, 2)])])
+
+        block, data = Block(), {'positions': [[0, 0, 0], [1, 0, 0], [0, 1, 0]]}
+        first = block._layout(data)
+        # a vertex move changes values only: its revision, not the structure's
+        ChangeExecutor.revision += 1
+        self.assertIs(block._layout(data), first)
+        # a Data tab edit, an import or an undo applied through the executor may change the records in place
+        data['positions'].append([0, 0, 1])
+        ChangeExecutor.apply_change({'op': 'bundle', 'changes': []})
+        self.assertIsNot(block._layout(data), first)
+        self.assertEqual(Block.made, 2)
