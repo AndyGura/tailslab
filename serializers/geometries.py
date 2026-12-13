@@ -5280,7 +5280,8 @@ def nfsu_geometry_meshes(geometry_data: dict) -> List[NfsuMesh]:
         for material in materials:
             start = material['indices_offset'] // 3
             end = start + material['indices_amount'] // 3
-            texture_index = material['texture_index']
+            # NFSU reads the low byte (`NfsuMeshMaterial.texture_index`), as the polygon properties do
+            texture_index = material['texture_index'] & 0xFF
             mesh.parts.append(
                 (texture_ids[texture_index] if 0 <= texture_index < len(texture_ids) else None, faces[start:end])
             )
