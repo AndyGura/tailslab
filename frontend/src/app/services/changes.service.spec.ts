@@ -79,7 +79,7 @@ describe('ChangesService', () => {
     expect(data.children.map(c => c.alias)).toEqual(['!PAL', 'horz', 'sun']);
   });
 
-  it('applies a change to the data of the tab of its file and asks a tab for a file without one', () => {
+  it('applies a change to the data of the tab of its file and asks a tab for a file without one', async () => {
     const other = { text: 'x' };
     openTab('g', other);
     files.activate('f');
@@ -99,6 +99,8 @@ describe('ChangesService', () => {
       ],
     ]);
     expect(other.text).toBe('y');
+    // once the backend has the change
+    await Promise.resolve();
     expect(asked).toHaveBeenCalledOnceWith(['h']);
   });
 
