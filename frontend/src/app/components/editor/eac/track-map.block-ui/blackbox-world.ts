@@ -52,16 +52,23 @@ export interface BlackBoxLayoutExtra {
 }
 
 // The files written once (they do not change by an edit of the world), fetched once per version (the layout's
-// `files_version`: another stream or roads file picked)
+// `files_version`: another stream or roads file picked); a failed fetch is tried again, the last few kept
 const onceFetched = new Map<string, Promise<any>>();
+const ONCE_FETCHED_KEPT = 16;
 
 function fetchOnce(path: string, version = ''): Promise<any> {
   const url = version ? `${path}?v=${version}` : path;
   if (!onceFetched.has(url)) {
-    onceFetched.set(
-      url,
-      fetch(url).then(r => (r.ok ? r.json() : Promise.reject(new Error(`Could not load ${path}`)))),
-    );
+    const fetched = fetch(url).then(r => (r.ok ? r.json() : Promise.reject(new Error(`Could not load ${path}`))));
+    fetched.catch(() => {
+      if (onceFetched.get(url) === fetched) {
+        onceFetched.delete(url);
+      }
+    });
+    onceFetched.set(url, fetched);
+    while (onceFetched.size > ONCE_FETCHED_KEPT) {
+      onceFetched.delete(onceFetched.keys().next().value!);
+    }
   }
   return onceFetched.get(url)!;
 }
