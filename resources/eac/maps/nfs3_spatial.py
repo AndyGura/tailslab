@@ -149,9 +149,11 @@ class FrdSpatialEditable(SpatialEditable):
 
     @staticmethod
     def _xobj_position(xobj) -> Optional[Dict]:
+        # a record whose `cross_type` was changed alone (in the Data view) keeps the data of its old type: no position,
+        # not drawn nor edited until its data is of its type again
         data = xobj['data']['data']
         if xobj['cross_type'] == 4:
-            return data['pt_ref']
+            return data.get('pt_ref')
         return data['animdata'][0]['pt'] if data.get('animdata') else None
 
     def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
@@ -310,6 +312,8 @@ class FrdSpatialEditable(SpatialEditable):
                     point_block, {a: frame['pt'][a] + target[a] - start[a] for a in 'xyz'}
                 )
             return changes
+        if 'pt_ref' not in data:
+            return {}
         old = data['pt_ref']
         new = stored_value(ExtraObjectDataCrossType4().field_blocks_map['pt_ref'], target)
         if new != old:
@@ -376,11 +380,16 @@ class Nfs3ColSpatialEditable(SpatialEditable):
 
     @staticmethod
     def _prop_points(prop) -> List[Dict]:
-        """The positions of a props_7 record: its keyframes, or its one position"""
+        """The positions of a props_7 record: its keyframes, or its one position; none for a record whose `type` was
+        changed alone (in the Data view), its position data still of its old type"""
         position = prop['position']['data']
+        if not isinstance(position, dict):
+            return []
         if prop['type'] == 'animated_prop':
-            return [f['position'] for f in position['frames']]
-        return [position['position'] if prop['type'] == 'special_prop' else position]
+            return [f['position'] for f in position.get('frames') or []]
+        if prop['type'] == 'special_prop':
+            return [position['position']] if 'position' in position else []
+        return [position] if 'x' in position else []
 
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[Dict]:
         chunk_set = None if chunks is None else set(chunks)

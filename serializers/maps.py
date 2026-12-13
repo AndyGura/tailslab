@@ -3390,9 +3390,12 @@ class FrdMapSerializer(EacTrackSerializer):
         blocks = data['blocks']
         block_i = chunk_i // 4 if chunk_i // 4 < len(blocks) else None
         xobj_data = xobj['data']['data']
+        # a record whose `cross_type` was changed alone (in the Data view) keeps its old type's data: left out
         if xobj['cross_type'] == 4:
+            if 'pt_ref' not in xobj_data:
+                return None
             prop = TrackProp(model_id, [(_point(xobj_data['pt_ref']), None)], chunk_index=block_i)
-        elif xobj_data['animdata']:
+        elif xobj_data.get('animdata'):
             prop = TrackProp(
                 model_id,
                 [(_point(f['pt']), _quaternion(f['orientation'])) for f in xobj_data['animdata']],
@@ -3531,7 +3534,9 @@ class FrdMapSerializer(EacTrackSerializer):
                 block_i = chunk_i // 4
                 if block_i >= len(blocks):
                     xobj_data = xobj['data']['data']
-                    point = xobj_data['pt_ref'] if xobj['cross_type'] == 4 else (xobj_data['animdata'] or [{}])[0]
+                    point = (
+                        xobj_data.get('pt_ref') if xobj['cross_type'] == 4 else (xobj_data.get('animdata') or [{}])[0]
+                    )
                     if not point:
                         continue
                     block_i = nearest(_point(point.get('pt', point)))

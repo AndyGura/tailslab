@@ -207,6 +207,18 @@ class TestNfs3TrackSpatialEdits(unittest.TestCase):
         self.assertTrue(all(abs(f['position']['x'] - b['x'] - 4) < 1e-3 for f, b in zip(frames, before)))
         self.assertEqual([f['position']['z'] for f in frames], [b['z'] for b in before])
 
+    def test_a_record_whose_type_changed_alone_has_no_handle(self):
+        # its data is still of its old type until it is filled in again: no handle, the others still there
+        name, block, data = _read()
+        handles = block.spatial_handles(data, 'prop')
+        data['extraobject_blocks'][0][0]['cross_type'] = 3  # a static object's data has no keyframes
+        self.assertEqual(len(block.spatial_handles(data, 'prop')), len(handles) - 1)
+        _, col_block, col = _read(COL)
+        props = next(e for e in col['extrablocks'] if e['type'] == 'props_7')['data_records']['data']
+        col_handles = col_block.spatial_handles(col, 'col_prop')
+        props[0]['type'] = 'special_prop'
+        self.assertEqual(len(col_block.spatial_handles(col, 'col_prop')), len(col_handles) - 1)
+
     def test_the_col_props_draw_no_texture_of_their_own(self):
         # the FRD draws their models (the global extra objects): "Edit texture" of a COL prop offers nothing
         folder = _track_folder(self)
