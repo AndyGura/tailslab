@@ -7,6 +7,7 @@ import copy
 import time
 from typing import Dict, Any, List, Optional
 
+from library.changes_service import log as changes_log
 from library import require_resource
 from library.changes_service import ChangesService
 from library.lazy import LazyDict, load_all, tree_edit
@@ -149,7 +150,7 @@ class ResourceAPI:
         resource_id, res_block, read_data = self._spatial_edit_resource(resource_id, kind)
         # added to the history while the files it changes are held in the file cache
         changes, handles = apply_spatial_moves(resource_id, res_block, read_data, kind, moves, self._append_bundle)
-        print(
+        changes_log.debug(
             f'✏️ {kind} move of {", ".join(m["id"] for m in moves[:8])}{"..." if len(moves) > 8 else ""}: {len(changes)} values'
         )
         return self.render_data({'handles': handles, 'changed': bool(changes)})
@@ -166,7 +167,7 @@ class ResourceAPI:
         changes, result = apply_spatial_action(
             resource_id, res_block, read_data, kind, action, args or {}, self._append_bundle
         )
-        print(f'✏️ {kind} {action}: {len(changes)} values')
+        changes_log.debug(f'✏️ {kind} {action}: {len(changes)} values')
         return self.render_data({**result, 'changed': bool(changes)})
 
     def spatial_textures(self, resource_id: str, kind: str, handle_ids: List[str]) -> List[Dict[str, Any]]:
@@ -263,7 +264,7 @@ class ResourceAPI:
 
     def _set_normals(self, resource_id: str, block, read_data, normals: Dict[int, List[float]]) -> Dict[str, Any]:
         changes, _ = apply_mesh_normals(resource_id, block, read_data, normals, self._append_bundle)
-        print(f'✏️ normals of {len(normals)} vertices: {len(changes)} values')
+        changes_log.debug(f'✏️ normals of {len(normals)} vertices: {len(changes)} values')
         return self.render_data({'changed': bool(changes)})
 
     @staticmethod

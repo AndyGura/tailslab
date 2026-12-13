@@ -1,3 +1,4 @@
+import logging
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Set
 
@@ -6,6 +7,19 @@ from library.lazy import tree_edit
 from library.utils.id import split_id, split_last_id_part
 from library.utils.logging_setup import R
 from serializers.misc.json_utils import convert_bytes
+
+
+# every change applied or reverted, at debug level (the GUI log grows with every edit otherwise), values in short
+log = logging.getLogger('changes')
+
+
+def _short(value) -> str:
+    """A value of a change as a log line shows it: a container or bytes by its type and length, a number or text
+    cut to 80 characters"""
+    if isinstance(value, (dict, list, tuple, bytes, bytearray)):
+        return f'{type(value).__name__}({len(value)})'
+    text = R.repr(value)
+    return text if len(text) <= 80 else text[:77] + '...'
 
 
 class BytesEdits:
@@ -64,7 +78,7 @@ class ChangeExecutor:
         cls.revision += 1
         cls.structure_revision += 1
         if change['op'] == 'bundle':
-            print(f'✏️ bundle....')
+            log.debug('✏️ bundle of %d changes', len(change['changes']))
             for c in change['changes']:
                 cls._apply(c, edits)
             return
@@ -78,7 +92,7 @@ class ChangeExecutor:
             resource = parent_resource.get(id)
 
         if change['op'] == 'set':
-            print(f'✏️ {split_id(parent_id)[1]}/{id} = {R.repr(change["newValue"])}')
+            log.debug(f'✏️ {split_id(parent_id)[1]}/{id} = {_short(change["newValue"])}')
             if isinstance(parent_resource, list):
                 parent_resource[int(id)] = change['newValue']
             elif change.get('newAbsent'):
@@ -87,20 +101,22 @@ class ChangeExecutor:
             else:
                 parent_resource[id] = change['newValue']
         elif change['op'] == 'array_insert':
-            print(f'✏️ {split_id(parent_id)[1]}/{id} insert item at index {change["index"]}: {R.repr(change["value"])}')
+            log.debug(
+                f'✏️ {split_id(parent_id)[1]}/{id} insert item at index {change["index"]}: {_short(change["value"])}'
+            )
             resource.insert(change['index'], change['value'])
         elif change['op'] == 'array_remove':
-            print(f'✏️ {split_id(parent_id)[1]}/{id} remove item at index {change["index"]}')
+            log.debug(f'✏️ {split_id(parent_id)[1]}/{id} remove item at index {change["index"]}')
             del resource[change['index']]
         elif change['op'] == 'array_swap':
-            print(f'✏️ {split_id(parent_id)[1]}/{id} swap indexes {change["indexA"]} and {change["indexB"]}')
+            log.debug(f'✏️ {split_id(parent_id)[1]}/{id} swap indexes {change["indexA"]} and {change["indexB"]}')
             (resource[change['indexA']], resource[change['indexB']]) = (
                 resource[change['indexB']],
                 resource[change['indexA']],
             )
         elif change['op'] == 'binary_delta':
-            print(
-                f'✏️ {split_id(parent_id)[1]}/{id} binary delta at {change["index"]}: {R.repr(change["oldPart"])} -> {R.repr(change["newPart"])}'
+            log.debug(
+                f'✏️ {split_id(parent_id)[1]}/{id} binary delta at {change["index"]}: {_short(change["oldPart"])} -> {_short(change["newPart"])}'
             )
             edits.replace(parent_resource, id, change['index'], change['oldPart'], change['newPart'])
         else:
@@ -111,7 +127,7 @@ class ChangeExecutor:
         cls.revision += 1
         cls.structure_revision += 1
         if change['op'] == 'bundle':
-            print(f'✏️ bundle....')
+            log.debug('✏️ bundle of %d changes', len(change['changes']))
             for c in change['changes'][::-1]:
                 cls._revert(c, edits)
             return
@@ -125,7 +141,7 @@ class ChangeExecutor:
             resource = parent_resource.get(id)
 
         if change['op'] == 'set':
-            print(f'✏️ {split_id(parent_id)[1]}/{id} = {R.repr(change["oldValue"])}')
+            log.debug(f'✏️ {split_id(parent_id)[1]}/{id} = {_short(change["oldValue"])}')
             if isinstance(parent_resource, list):
                 parent_resource[int(id)] = change['oldValue']
             elif change.get('oldAbsent'):
@@ -134,22 +150,22 @@ class ChangeExecutor:
             else:
                 parent_resource[id] = change['oldValue']
         elif change['op'] == 'array_insert':
-            print(f'✏️ {split_id(parent_id)[1]}/{id} remove item at index {change["index"]}')
+            log.debug(f'✏️ {split_id(parent_id)[1]}/{id} remove item at index {change["index"]}')
             del resource[change['index']]
         elif change['op'] == 'array_remove':
-            print(
-                f'✏️ {split_id(parent_id)[1]}/{id} insert item at index {change["index"]}: {R.repr(change["oldValue"])}'
+            log.debug(
+                f'✏️ {split_id(parent_id)[1]}/{id} insert item at index {change["index"]}: {_short(change["oldValue"])}'
             )
             resource.insert(change['index'], change['oldValue'])
         elif change['op'] == 'array_swap':
-            print(f'✏️ {split_id(parent_id)[1]}/{id} swap indexes {change["indexA"]} and {change["indexB"]}')
+            log.debug(f'✏️ {split_id(parent_id)[1]}/{id} swap indexes {change["indexA"]} and {change["indexB"]}')
             (resource[change['indexA']], resource[change['indexB']]) = (
                 resource[change['indexB']],
                 resource[change['indexA']],
             )
         elif change['op'] == 'binary_delta':
-            print(
-                f'✏️ {split_id(parent_id)[1]}/{id} binary delta at {change["index"]}: {R.repr(change["newPart"])} -> {R.repr(change["oldPart"])}'
+            log.debug(
+                f'✏️ {split_id(parent_id)[1]}/{id} binary delta at {change["index"]}: {_short(change["newPart"])} -> {_short(change["oldPart"])}'
             )
             edits.replace(parent_resource, id, change['index'], change['newPart'], change['oldPart'])
         else:
@@ -318,7 +334,7 @@ class ChangesService:
 
     @classmethod
     def clear(cls):
-        print('clearing changes')
+        log.debug('clearing changes')
         cls.changes = []
         cls.local_revision = 0
         cls.saved_revisions = {}
