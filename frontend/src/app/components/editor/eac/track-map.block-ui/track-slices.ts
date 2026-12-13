@@ -16,7 +16,8 @@ export function sliceRuns(count: number, closed: boolean, at: (s: number) => Poi
 }
 
 // `sliceRuns` of several lines along the slices (the lanes), by key: the runs that end at a slice in the order of
-// `keys`, then the ones reaching the last slice
+// `keys`, then the ones reaching the last slice. Around a circuit, a run reaching the last slice goes on into the run
+// of its key starting at slice 0 (one line across the start / finish seam)
 export function keyedSliceRuns<K>(
   count: number,
   keys: K[],
@@ -25,10 +26,17 @@ export function keyedSliceRuns<K>(
 ): { key: K; road: TrackRoad }[] {
   const lines: { key: K; road: TrackRoad }[] = [];
   const runs = new Map<K, Point3[]>();
+  // the run of each key starting at slice 0, and its line once ended
+  const firstRuns = new Map<K, Point3[]>();
+  const firstLines = new Map<K, { key: K; road: TrackRoad }>();
   const end = (key: K) => {
     const run = runs.get(key);
-    if (run && run.length > 1) {
-      lines.push({ key, road: { points: run, closed: false } });
+    if (run && (run.length > 1 || (closed && firstRuns.get(key) === run))) {
+      const line = { key, road: { points: run, closed: false } };
+      lines.push(line);
+      if (firstRuns.get(key) === run) {
+        firstLines.set(key, line);
+      }
     }
     runs.delete(key);
   };
@@ -40,6 +48,9 @@ export function keyedSliceRuns<K>(
         run.push(p);
       } else if (p) {
         runs.set(key, [p]);
+        if (s === 0) {
+          firstRuns.set(key, runs.get(key)!);
+        }
       } else {
         end(key);
       }
@@ -47,14 +58,19 @@ export function keyedSliceRuns<K>(
   }
   for (const key of keys) {
     const run = runs.get(key);
+    const first = firstLines.get(key);
     if (closed && run && run.length === count) {
       lines.push({ key, road: { points: run, closed: true } });
+      runs.delete(key);
+    } else if (closed && run && first) {
+      first.road.points = [...run, ...first.road.points];
       runs.delete(key);
     } else {
       end(key);
     }
   }
-  return lines;
+  // a single point at slice 0 not joined to a run across the seam is no line
+  return lines.filter(line => line.road.points.length > 1);
 }
 
 // The outline of a road between two edges: along one, back along the other, closed

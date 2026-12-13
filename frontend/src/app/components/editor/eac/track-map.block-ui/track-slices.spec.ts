@@ -5,9 +5,15 @@ describe('track slices', () => {
 
   it('makes lines of the runs of slices having a point, a run all around a circuit closed', () => {
     const at = (s: number) => (s === 2 ? null : p(s));
-    expect(sliceRuns(6, true, at).map(l => [l.points.map(q => q.x), l.closed])).toEqual([
+    // around a circuit, one line across the start / finish seam
+    expect(sliceRuns(6, true, at).map(l => [l.points.map(q => q.x), l.closed])).toEqual([[[3, 4, 5, 0, 1], false]]);
+    expect(sliceRuns(6, false, at).map(l => [l.points.map(q => q.x), l.closed])).toEqual([
       [[0, 1], false],
       [[3, 4, 5], false],
+    ]);
+    // a single point at slice 0 joined across the seam
+    expect(sliceRuns(4, true, s => (s === 0 || s === 3 ? p(s) : null)).map(l => l.points.map(q => q.x))).toEqual([
+      [3, 0],
     ]);
     expect(sliceRuns(3, true, p).map(l => l.closed)).toEqual([true]);
     expect(sliceRuns(3, false, p).map(l => l.closed)).toEqual([false]);
@@ -19,7 +25,7 @@ describe('track slices', () => {
     const lanes: { [key: string]: number[] } = { a: [0, 1, 2, 3], b: [0, 1, 3] };
     const runs = keyedSliceRuns(4, ['a', 'b'], true, (s, key) => (lanes[key].includes(s) ? p(s) : null));
     expect(runs.map(r => [r.key, r.road.points.length, r.road.closed])).toEqual([
-      ['b', 2, false],
+      ['b', 3, false],
       ['a', 4, true],
     ]);
   });
