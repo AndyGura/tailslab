@@ -1204,8 +1204,13 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   stepChunk(delta: number) {
     const perChunk = this.adapter?.pointsPerChunk;
     const count = this.splinePoints.length;
-    if (perChunk || !count) {
-      this.stepArea(delta * (perChunk || 1));
+    if (perChunk) {
+      // from the first point of the area's chunk
+      const area = this.area$.value;
+      this.stepArea(Math.floor(area / perChunk) * perChunk + delta * perChunk - area);
+      return;
+    }
+    if (!count) {
       return;
     }
     const step = (i: number, d: number) => (this.isClosed ? (((i + d) % count) + count) % count : i + d);
