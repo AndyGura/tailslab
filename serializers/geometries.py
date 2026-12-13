@@ -2885,7 +2885,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         """The collision worlds of the track of the CRP `file_id` as Porsche.exe builds them (`build_collision_world`:
         the decompressed CRP, its `.edg`, the `animdefs.txt` and the track's scene files of the collision files folder
         `NFS5_TRACK_COLLISION_FOLDER`), `forward` and `backward` (a reversed race: its start scene is
-        `<track>_bstart.scn`). Empty without the track's file or its `animdefs.txt`, or when the files cannot be read as
+        `<track>_bstart.scn`; the `.edg` `NFS5_TRACK_WALL_EDGES`). Empty without the track's file or its `animdefs.txt`, or when the files cannot be read as
         the game's (the error is printed): the track is exported without its collision"""
         import io
         from resources.eac.compressions.ref_pack import RefPackCompression
@@ -2909,9 +2909,10 @@ class CrpGeometrySerializer(BaseFileSerializer):
         try:
             raw = read(crp_path)
             crp = bytes(RefPackCompression().uncompress(io.BytesIO(raw), len(raw))) if raw[1:2] == b'\xfb' else raw
-            edg = read(find_file_case_insensitive(path_join(folder, track + '.edg')))
+            # the wall edges picked in the linked files panel, else the track's
+            edg = read(NFS5_TRACK_WALL_EDGES.path(file_id))
             if edg is None:
-                logging.warning(f'{crp_path}: no {track}.edg next to it, the collision is exported without walls')
+                logging.warning(f'{crp_path}: no wall edges ({track}.edg), the collision is exported without walls')
             # the track's own scene files (the folder holds every track's)
             scn = [
                 (name, read(path_join(folder, name)))
