@@ -111,11 +111,10 @@ def determine_palette_for_8_bit_bitmap(block, data: dict, id: str):
     # autumn valley fence texture broken only in ETRACKFM and NTRACKFM
     # TNFS track FAM files contain WWWW directories with SHPI entries, some of them do not have palette,
     # use previous available !pal. The hot spots (0x7C) after bitmaps do not tell it either :(
-    if not palette_block and '.FAM' in id:
-        (parent_id, parent_block, parent_data), _ = require_resource(shpi_id[: shpi_id.rindex('children') - 1])
-        (palette_block, palette_data) = _get_palette_from_wwww(
-            parent_id, parent_block, parent_data, int(shpi_id.split('/')[-3])
-        )
+    shpi_item = parse_item_id(shpi_id)
+    if not palette_block and '.FAM' in id and shpi_item is not None:
+        (parent_id, parent_block, parent_data), _ = require_resource(shpi_item[0])
+        (palette_block, palette_data) = _get_palette_from_wwww(parent_id, parent_block, parent_data, shpi_item[1])
     if palette_block is None and 'ART/CONTROL/' in id:
         from library import require_resource_as
 
