@@ -94,7 +94,8 @@ export const nfsuScrollOffset = (scroll: NonNullable<NfsuObjectShading['scroll']
   if (scroll.type === 3) {
     return scroll.offset;
   }
-  const t = scroll.type === 2 && scroll.step > 0 ? Math.trunc(time / scroll.step) : time;
+  // the speed is per second: a stepped scroll moves at the start of each step by the time the step took
+  const t = scroll.type === 2 && scroll.step > 0 ? Math.trunc(time / scroll.step) * scroll.step : time;
   return scroll.speed.map(speed => {
     const v = t * speed;
     return v - Math.trunc(v);

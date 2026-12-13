@@ -23,7 +23,9 @@ describe('NfsuMeshController', () => {
     expect(nfsuScrollOffset(scroll(1, [0.2734375, 0]), 10)).toEqual([0.734375, 0]);
     // negative speeds keep a negative fraction (truncated toward zero)
     expect(nfsuScrollOffset(scroll(1, [-0.375, 0]), 3)[0]).toBeCloseTo(-0.125, 10);
-    expect(nfsuScrollOffset(scroll(2, [0.25, 0], 2), 5)).toEqual([0.5, 0]);
+    // in steps of 2 s: at 4 s until 6 s
+    expect(nfsuScrollOffset(scroll(2, [0.125, 0], 2), 5)).toEqual([0.5, 0]);
+    expect(nfsuScrollOffset(scroll(2, [0.125, 0], 2), 5.9)).toEqual([0.5, 0]);
     expect(nfsuScrollOffset(scroll(3, [1, 1], 1, [-0.5, 0.25]), 7)).toEqual([-0.5, 0.25]);
   });
 
