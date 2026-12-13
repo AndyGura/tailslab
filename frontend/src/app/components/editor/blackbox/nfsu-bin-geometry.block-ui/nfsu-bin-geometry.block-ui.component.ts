@@ -298,9 +298,11 @@ export class NfsuBinGeometryBlockUiComponent extends ModelBlockUiBase<NfsuCarMes
       });
     }
     const vinylColors = info.paints.filter(x => x.category === 'VINYL');
+    // a copy per layer: a layer's recolouring changes neither the other layers nor the defaults
     const defaultVinylColors = (): (string | null)[] =>
-      info.default_vinyl_colors ??
-      DEFAULT_VINYL_COLORS.map(name => vinylColors.find(x => x.name === name)?.part ?? null);
+      info.default_vinyl_colors
+        ? [...info.default_vinyl_colors]
+        : DEFAULT_VINYL_COLORS.map(name => vinylColors.find(x => x.name === name)?.part ?? null);
     const bodyPaints = info.paints.filter(x => ['GLOSS', 'METAL', 'PEARL'].includes(x.category));
     const paintLabel = (paint: NfsuCarPaint) => `${paint.name} (${paint.color.join(', ')})`;
     const paint: EditorControl = {
