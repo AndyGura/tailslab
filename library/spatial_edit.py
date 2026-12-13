@@ -25,6 +25,7 @@ is), what the handles read back after it share once for all of those (`read_back
 
 import math
 import struct
+import threading
 import time
 from collections import Counter
 from contextvars import ContextVar
@@ -159,12 +160,30 @@ class SpatialEditable:
 ROUTE_HANDLE_LIFT = 0.5
 
 
+class PerCallValue:
+    """An attribute of a block that serves every file of its class (its instance is shared), set for the API call being
+    served: a value `spatial_edit_resource` gives that the later methods of the same call read (each GUI call runs on a
+    thread of its own), never one another call set meanwhile. None until set in the thread"""
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, obj, objtype=None):
+        if obj is None:
+            return self
+        local = obj.__dict__.get('_per_call')
+        return getattr(local, self.name, None) if local is not None else None
+
+    def __set__(self, obj, value):
+        setattr(obj.__dict__.setdefault('_per_call', threading.local()), self.name, value)
+
+
 class TrackLinkedSpatialEditable(SpatialEditable):
     """A file next to a track whose handles lie on the track (a racing line across its slices, an audio scene's
     sources in its chunks): the track's kind edits it (`spatial_edit_resource`), handing the track's resource id over
     as `track_id` (`track_linked_resource`)"""
 
-    track_id: Optional[str] = None
+    track_id = PerCallValue()
 
     def _track(self):
         """The data of the track"""

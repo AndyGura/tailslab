@@ -13,6 +13,7 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from library.spatial_edit import (
+    PerCallValue,
     ResourcePath,
     SpatialEditable,
     SpatialHandle,
@@ -271,7 +272,7 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
 
     # the track's resource, given before every spatial call (`spatial_edit_resource`): its linked files (the wall edges,
     # the racing lines) follow its edits
-    _resource_id: Optional[str] = None
+    _resource_id = PerCallValue()
 
     def spatial_edit_resource(self, resource_id: str, kind: str) -> str:
         self._resource_id = resource_id

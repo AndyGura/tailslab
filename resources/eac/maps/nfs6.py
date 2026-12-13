@@ -14,7 +14,7 @@ from library.read_blocks import (
 )
 from library.read_blocks.misc.value_validators import Eq
 from library.read_blocks.strings import UTF8Block
-from library.spatial_edit import RouteSpatialEditable, SpatialHandle, route_spatial_edit_kind
+from library.spatial_edit import PerCallValue, RouteSpatialEditable, SpatialHandle, route_spatial_edit_kind
 from library.utils.id import id_to_path
 from resources.eac.fields.misc import Point3D
 from resources.eac.ini import (
@@ -215,7 +215,7 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
     # the race route (resources/eac/maps/nfs6_race.py): the level's other files are found by the resource id, which the
     # API gives `spatial_edit_resource` before every spatial call (a block is read per file)
 
-    _resource_id: Optional[str] = None
+    _resource_id = PerCallValue()
 
     def spatial_edit_resource(self, resource_id: str, kind: str) -> str:
         self._resource_id = resource_id

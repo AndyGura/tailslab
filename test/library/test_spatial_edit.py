@@ -183,3 +183,28 @@ class TestVertexRecordLayouts(unittest.TestCase):
         ChangeExecutor.apply_change({'op': 'bundle', 'changes': []})
         self.assertIsNot(block._layout(data), first)
         self.assertEqual(Block.made, 2)
+
+
+class TestPerCallValues(unittest.TestCase):
+    def test_value_should_be_the_one_its_own_thread_set(self):
+        import threading
+
+        from library.spatial_edit import PerCallValue
+
+        class Block:
+            resource_id = PerCallValue()
+
+        block, seen = Block(), {}
+        block.resource_id = 'main'
+
+        def call(name):
+            block.resource_id = name
+            seen[name] = block.resource_id
+
+        threads = [threading.Thread(target=call, args=(f'call {i}',)) for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(seen, {f'call {i}': f'call {i}' for i in range(4)})
+        self.assertEqual(block.resource_id, 'main')

@@ -12,7 +12,13 @@ from library.read_blocks import (
     BytesBlock,
 )
 from library.read_blocks.misc.value_validators import Eq
-from library.spatial_edit import BytesAt, DummySpatialEditable, VertexRecordLayout, VertexRecordSpatialEditable
+from library.spatial_edit import (
+    BytesAt,
+    DummySpatialEditable,
+    PerCallValue,
+    VertexRecordLayout,
+    VertexRecordSpatialEditable,
+)
 
 # NFS6 (Hot Pursuit 2) models (track compartments "compNN.o", "levelG.o", "trackg.o", "skyg.o", cars "car.o" etc.) are compiled
 # EAGL (EA Graphics Library) models: 32-bit little-endian MIPS ELF relocatable object files. Everything lives in
@@ -438,7 +444,7 @@ class EaglMeshSpatialEditable(VertexRecordSpatialEditable):
 
     # the model's resource, given before every spatial call (`spatial_edit_resource`): a track compartment's floor
     # follows its vertices (resources/eac/maps/nfs6_floor.py)
-    _mesh_resource_id: Optional[str] = None
+    _mesh_resource_id = PerCallValue()
 
     def spatial_edit_resource(self, resource_id: str, kind: str) -> str:
         self._mesh_resource_id = resource_id
