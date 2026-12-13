@@ -22,6 +22,8 @@ export type ChangesFeUpdate = {
 export type ChangeEntry = {
   id: string;
   timestamp: number;
+  // a key of its own, given when the change is made (here or by the backend) and kept with it (`changeKey`)
+  uid?: string;
 } & ChangeEntryPayload;
 
 export type ChangeEntryPayload =
@@ -59,8 +61,19 @@ export type ChangeEntryPayload =
       changes: ChangeEntry[];
     };
 
-// A change's key, the same in the backend's copy of the history (`syncState`)
+let lastUid = 0;
+
+// a key no other change of the window has
+function newUid(): string {
+  return `fe-${Date.now().toString(36)}-${(++lastUid).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+// A change's key, the same in the backend's copy of the history (`syncState`): its `uid`, kept when the backend drops a
+// closed file's part of a bundle
 function changeKey(change: ChangeEntry): string {
+  if (change.uid) {
+    return change.uid;
+  }
   return change.op === 'bundle'
     ? `bundle|${change.timestamp}|${change.changes[0]?.id ?? ''}`
     : `${change.op}|${change.id}|${change.timestamp}`;
@@ -314,6 +327,7 @@ export class ChangesService {
   }
 
   public async appendChanges(...newChanges: ChangeEntry[]): Promise<void> {
+    newChanges = newChanges.map(change => (change.uid ? change : { ...change, uid: newUid() }));
     this.rememberOrigin(newChanges);
     let poppedChanges = this.changes.length - this._localRevision;
     if (poppedChanges > 0) {

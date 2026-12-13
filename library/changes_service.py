@@ -1,3 +1,4 @@
+import uuid
 from typing import Any, Callable, Dict, List, Optional, Set
 
 from library import require_resource
@@ -243,6 +244,9 @@ class ChangesService:
         from library.loader import pinned_files, unpin_file
         from library.utils.id import id_to_path
 
+        # a key of its own (`uid`), kept when a closed file's part of a bundle is dropped (`_without_file`): the GUI
+        # finds the tab each change was made in by it
+        changes = [c if 'uid' in c else {**c, 'uid': uuid.uuid4().hex} for c in changes]
         history = list(cls.changes), cls.local_revision, dict(cls.saved_revisions)
         pinned = set(pinned_files)
         # the data changed by the backend (a spatial edit, a custom action)
