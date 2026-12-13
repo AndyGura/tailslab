@@ -1197,9 +1197,10 @@ class _ValueChanges:
     def revert(self):
         """Every value applied put back, the last edited first"""
         from library.changes_service import BytesEdits, ChangeExecutor
+        from library.lazy import tree_edit
 
         ChangeExecutor.revision += 1
-        with BytesEdits() as edits:
+        with tree_edit(), BytesEdits() as edits:
             for undo in reversed(list(self._undo.values())):
                 data, path = undo[0], undo[1]
                 parent_path, _, key = path.rpartition('/')
@@ -1263,21 +1264,34 @@ class _ValueChanges:
         return data
 
     def _apply_bytes(self, data, path: str, parent, index, change_id: str, patches: List[BytesAt]):
+        """Each patch written into the field, one 'binary_delta' change per range: the ranges of a field kept apart, a
+        patch overlapping other ranges merged with them into one (old bytes of every range as they were first), so that
+        the changes redo and undo in any order"""
         field = self.bytes_edits.editable(parent, index)
         for patch in patches:
-            end = patch.offset + len(patch.data)
-            key = (change_id, patch.offset, len(patch.data))
-            if key not in self.changes:
+            lo, hi = patch.offset, patch.offset + len(patch.data)
+            overlapping = [
+                k for k in self.changes if isinstance(k, tuple) and k[0] == change_id and k[1] < hi and k[1] + k[2] > lo
+            ]
+            key = (change_id, lo, hi - lo)
+            if overlapping != [key]:
+                lo = min([lo] + [k[1] for k in overlapping])
+                hi = max([hi] + [k[1] + k[2] for k in overlapping])
+                key = (change_id, lo, hi - lo)
+                old = bytearray(field[lo:hi])
+                for k in overlapping:
+                    old[k[1] - lo : k[1] - lo + k[2]] = self._undo.pop(k)[3]
+                    del self.changes[k]
                 self.changes[key] = {
                     'id': change_id,
                     'timestamp': self.timestamp,
                     'op': 'binary_delta',
-                    'index': patch.offset,
-                    'oldPart': list(field[patch.offset : end]),
+                    'index': lo,
+                    'oldPart': list(old),
                 }
-                self._undo[key] = (data, path, patch.offset, bytes(field[patch.offset : end]))
-            self.changes[key]['newPart'] = list(patch.data)
-            field[patch.offset : end] = patch.data
+                self._undo[key] = (data, path, lo, bytes(old))
+            field[patch.offset : patch.offset + len(patch.data)] = patch.data
+            self.changes[key]['newPart'] = list(field[lo:hi])
 
     def list(self) -> List[Dict[str, Any]]:
         return [

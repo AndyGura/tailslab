@@ -69,6 +69,19 @@ class TestValueChanges(unittest.TestCase):
             changes.apply({'raw': BytesAt(1, b'bc')})
         self.assertEqual(changes.list(), [])
 
+    def test_overlapping_ranges_are_one_change(self):
+        data = {'raw': b'abcdefgh'}
+        with _ValueChanges('res', data) as changes:
+            changes.apply({'raw': BytesAt(1, b'XYZ')})
+            changes.apply({'raw': BytesAt(3, b'PQ')})
+            changes.apply({'raw': BytesAt(1, b'MN')})
+        self.assertEqual(data['raw'], b'aMNPQfgh')
+        listed = [{k: v for k, v in c.items() if k != 'timestamp'} for c in changes.list()]
+        self.assertEqual(
+            listed,
+            [{'id': 'res__raw', 'op': 'binary_delta', 'index': 1, 'oldPart': list(b'bcde'), 'newPart': list(b'MNPQ')}],
+        )
+
 
 class _PointsBlock:
     """Moves of points `points/<id>` (and of byte `id` of `raw`); `fail_move` / `fail_handle`: the id whose move or
