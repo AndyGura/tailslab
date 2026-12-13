@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from '@angular/core';
+import { Component, EventEmitter, Input, Output } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 
 /**
@@ -25,7 +25,8 @@ import { MatTooltip } from '@angular/material/tooltip';
     }
   `,
   styleUrls: ['./track-lane-strip.component.scss'],
-  changeDetection: ChangeDetectionStrategy.OnPush,
+  // checked with its panel (not OnPush): the lanes' state comes from functions whose results change with the slice,
+  // an undo / redo or a click, none of its inputs changing
   imports: [MatTooltip],
 })
 export class TrackLaneStripComponent {
