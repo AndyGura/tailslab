@@ -205,8 +205,12 @@ export class LinkedFilesComponent implements OnChanges {
     return `${file.description}\n\n${read} (${how})`;
   }
 
-  async onSelect(file: LinkedFile, value: string) {
-    await this.pick(file, value === LINKED_FILE_AUTO ? null : value === LINKED_FILE_NONE ? '' : value);
+  async onSelect(file: LinkedFile, select: HTMLSelectElement) {
+    const value = select.value;
+    if (!(await this.pick(file, value === LINKED_FILE_AUTO ? null : value === LINKED_FILE_NONE ? '' : value))) {
+      // refused: the select shows the file read again
+      select.value = this.selectValue(file);
+    }
   }
 
   async browse(file: LinkedFile) {
@@ -222,18 +226,25 @@ export class LinkedFilesComponent implements OnChanges {
     }
   }
 
-  private async pick(file: LinkedFile, path: string | null) {
+  // false when the pick is refused (the files of a resource the panel moved on from are not shown)
+  private async pick(file: LinkedFile, path: string | null): Promise<boolean> {
     if (!this.resourceId || path === file.picked) {
-      return;
+      return true;
     }
+    const token = ++this.loadToken;
     this.busy = true;
     this.cdr.markForCheck();
     try {
-      this.files = await this.mainService.api.pickLinkedFile(this.resourceId, file.key, path);
-      this.loaded.emit(this.files);
-      this.changed.emit(this.files);
+      const files = await this.mainService.api.pickLinkedFile(this.resourceId, file.key, path);
+      if (token === this.loadToken) {
+        this.files = files;
+        this.loaded.emit(files);
+        this.changed.emit(files);
+      }
+      return true;
     } catch (err) {
       console.error('Could not pick the linked file', file.key, path, err);
+      return false;
     } finally {
       this.busy = false;
       this.cdr.markForCheck();

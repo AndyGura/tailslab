@@ -45,7 +45,7 @@
           <select
             [title]="file.path || 'None'"
             [disabled]="busy || !!disabled"
-            (change)="onSelect(file, $any($event.target).value)">
+            (change)="onSelect(file, $any($event.target))">
             <option [value]="AUTO" [selected]="selectValue(file) === AUTO">{{ autoLabel(file) }}</option>
             @for (option of otherOptions(file); track option) {
               <option [value]="option" [title]="option" [selected]="selectValue(file) === option">

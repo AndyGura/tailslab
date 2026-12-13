@@ -17,6 +17,8 @@ const textures = (patch: Partial<LinkedFile> = {}): LinkedFile => ({
   ...patch,
 });
 
+const select = (value: string) => ({ value }) as HTMLSelectElement;
+
 describe('relativePath', () => {
   it('is relative to the folder up to 3 folders up', () => {
     expect(relativePath('games/nfs2/TRACKS/PC/TR020.QFS', 'games/nfs2/TRACKS/PC')).toBe('TR020.QFS');
@@ -99,7 +101,7 @@ describe('LinkedFilesComponent', () => {
     const changed = jasmine.createSpy('changed');
     component.changed.subscribe(changed);
     const file = component.files[0];
-    await component.onSelect(file, 'games/nfs2/TRACKS/PC/TR030.QFS');
+    await component.onSelect(file, select('games/nfs2/TRACKS/PC/TR030.QFS'));
     expect(api.pickLinkedFile).toHaveBeenCalledWith(
       'games/nfs2/TRACKS/PC/TR02.TRK',
       'nfs2_track_textures',
@@ -107,12 +109,19 @@ describe('LinkedFilesComponent', () => {
     );
     expect(changed).toHaveBeenCalledTimes(1);
     expect(component.files[0].picked).toBe('games/nfs2/TRACKS/PC/TR030.QFS');
-    await component.onSelect(component.files[0], LINKED_FILE_NONE);
+    await component.onSelect(component.files[0], select(LINKED_FILE_NONE));
     expect(api.pickLinkedFile.calls.mostRecent().args[2]).toBe('');
     expect(component.selectValue(component.files[0])).toBe(LINKED_FILE_NONE);
-    await component.onSelect(component.files[0], LINKED_FILE_AUTO);
+    await component.onSelect(component.files[0], select(LINKED_FILE_AUTO));
     expect(api.pickLinkedFile.calls.mostRecent().args[2]).toBeNull();
     expect(changed).toHaveBeenCalledTimes(3);
+  });
+
+  it('shows the file read again when a pick is refused', async () => {
+    api.pickLinkedFile.and.returnValue(Promise.reject('not a texture archive'));
+    const element = select('games/nfs2/TRACKS/PC/TR030.QFS');
+    await component.onSelect(component.files[0], element);
+    expect(element.value).toBe(LINKED_FILE_AUTO);
   });
 
   it('picks a file of the file dialog, opened in the folder of the file read', async () => {
