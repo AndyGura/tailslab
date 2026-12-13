@@ -50,6 +50,19 @@ describe('PreviewControlValues', () => {
     expect(values.restore(again)).toBeFalse();
   });
 
+  it('keeps a slider value out of the range of the slider built again', () => {
+    const values = new PreviewControlValues();
+    const changes: string[] = [];
+    const first = build(changes);
+    values.set(first, first[0].controls[0], 1);
+    // a car's detail switched to Low: the LOD slider starts at 3
+    const again = build(changes);
+    (again[0].controls[0] as any).minValue = 3;
+    (again[0].controls[0] as any).value = 3;
+    expect(values.restore(again)).toBeFalse();
+    expect(changes).toEqual([]);
+  });
+
   it('keeps nothing for another model, nor a value which is no option', () => {
     const values = new PreviewControlValues();
     const changes: string[] = [];

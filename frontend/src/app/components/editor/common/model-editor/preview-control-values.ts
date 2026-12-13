@@ -32,7 +32,7 @@ export class PreviewControlValues {
   }
 
   // The values set before given to the controls (their `change` called; a radio's or a select's value only while it is
-  // an option), whether any changed
+  // an option, a slider's only while it is in its range: another control may have narrowed it), whether any changed
   restore(groups: EditorControlGroup[]): boolean {
     let changed = false;
     for (const group of groups) {
@@ -42,8 +42,11 @@ export class PreviewControlValues {
           continue;
         }
         const value = this.values.get(key);
-        const choice = control.type === 'radio' || control.type === 'select';
-        if (value !== control.value && (!choice || control.options.includes(value))) {
+        const valid =
+          control.type === 'radio' || control.type === 'select'
+            ? control.options.includes(value)
+            : control.type !== 'slider' || (value >= control.minValue && value <= control.maxValue);
+        if (value !== control.value && valid) {
           control.value = value;
           (control.change as (value: any) => void)(value);
           changed = true;
