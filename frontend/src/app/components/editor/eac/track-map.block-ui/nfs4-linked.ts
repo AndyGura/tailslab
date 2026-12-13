@@ -133,11 +133,12 @@ export function parseNfs4Glows(text: string | null | undefined): Nfs4Glow[] {
   });
 }
 
-// The value of a glow line as the NFS4 ini files write it
+// The value of a glow line as the NFS4 ini files write it: the size with 2 decimals, more when it has them
 export function formatNfs4Glow(glow: Nfs4Glow): string {
+  const size = Math.round(glow.size * 100) === glow.size * 100 ? glow.size.toFixed(2) : `${glow.size}`;
   return (
     `[${glow.alpha},${glow.red},${glow.green},${glow.blue}], ${glow.blinks}, ${glow.blink_shift}, ` +
-    `${glow.blink_phase}, ${glow.size.toFixed(2)}, (${glow.on_seconds}, ${glow.off_seconds}), T${glow.start_stage}`
+    `${glow.blink_phase}, ${size}, (${glow.on_seconds}, ${glow.off_seconds}), T${glow.start_stage}`
   );
 }
 

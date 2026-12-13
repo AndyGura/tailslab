@@ -227,6 +227,9 @@ describe('NFS4 track', () => {
     ]);
     expect(parseNfs4Glows(edited)[4].red).toBe(9);
     expect(parseNfs4Glows(setNfs4Glow('', 0, glows[1]))[0]).toEqual(glows[1]);
+    // a size of more decimals kept as it is
+    expect(formatNfs4Glow({ ...glows[1], size: 3.125 })).toContain(', 3.125, ');
+    expect(formatNfs4Glow({ ...glows[1], size: 3 })).toContain(', 3.00, ');
   });
 
   it('lists the sounds of the track sound bank by their slots', () => {
