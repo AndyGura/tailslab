@@ -1643,6 +1643,11 @@ class CrpMeshSpatialEditable(DummySpatialEditable, MeshSpatialEditable):
         planes of the triangles on it (unless the level's are all zeros, an animated article's), the sphere of the
         level's `pr` parts when the vertex leaves it"""
         values = {}
+        # the planes and spheres are of the triangles of the level's first vertex part (`_CrpMeshLayout.planes`):
+        # another part's vertex k is not theirs
+        base = layout.base.get((i, lod))
+        if base is None or layout.vertex_parts[base][1] != j:
+            return values
         vertices = self._part(read_data, i, j)['data']
 
         def position(v: int) -> List[float]:
