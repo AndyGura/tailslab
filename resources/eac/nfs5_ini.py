@@ -239,7 +239,8 @@ class Nfs5TexturePages(IniFile):
                         ],
                         'Section name, `file<N>.<image>`: the image of file N (4-char alias without trailing spaces)',
                     ),
-                    r'file\d+\..+',
+                    # a file's details section is not an image's
+                    r'file\d+\.(?!details$).+',
                     None,
                     'The rules of the images [file<N>.<image>]',
                 ),
