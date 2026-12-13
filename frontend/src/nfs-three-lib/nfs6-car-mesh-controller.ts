@@ -562,8 +562,8 @@ function vehicleShaderInMaterial(material: Material, uniforms: Nfs6CarUniforms, 
 export class Nfs6CarMeshController implements CarMeshController {
   private wheels: { meshes: Mesh[]; isFront: boolean; spins: boolean }[] = [];
   private lights: Group | null = null;
-  // the light groups' glows (setupGlows) at their bones' positions, the groups switched on, the flashing of each glow of
-  // light_glows
+  // the light groups' glows (setupGlows) at their bones' positions, the groups switched on, the flashing of each drawn
+  // glow (by its mesh: a glow of light_glows drawn by two groups flashes in each by itself)
   private readonly glows: {
     group: Nfs6CarLightGroup;
     glow: Nfs6CarLightGlow;
@@ -573,7 +573,7 @@ export class Nfs6CarMeshController implements CarMeshController {
     position: Vector3;
   }[] = [];
   private readonly groupsOn = new Set<Nfs6CarLightGroup>();
-  private readonly glowFlashes = new Map<number, Nfs6GlowFlash>();
+  private readonly glowFlashes = new Map<Mesh, Nfs6GlowFlash>();
   private spinAngle = 0;
   // materials, which use the skin texture
   private skinMaterials: MeshBasicMaterial[] = [];
@@ -750,7 +750,7 @@ export class Nfs6CarMeshController implements CarMeshController {
       // the flashing starts again (0x431090)
       const now = this.glowTime();
       for (const x of this.glows.filter(x => x.group === group)) {
-        this.glowFlash(x.index).turned = now;
+        this.glowFlash(x.mesh).turned = now;
       }
     } else {
       this.groupsOn.delete(group);
@@ -1091,7 +1091,7 @@ export class Nfs6CarMeshController implements CarMeshController {
         const y = new Vector3();
         const z = new Vector3();
         mesh.onBeforeRender = (renderer, scene, view) => {
-          const flash = this.glowFlash(index);
+          const flash = this.glowFlash(mesh);
           nfs6GlowFlashStep(flash, glow.flash_frequency, this.glowTime());
           root.updateWorldMatrix(true, false);
           camera.setFromMatrixPosition(view.matrixWorld).applyMatrix4(this.inverse.copy(root.matrixWorld).invert());
@@ -1099,7 +1099,12 @@ export class Nfs6CarMeshController implements CarMeshController {
           if (!fades) {
             // 0x54c420 (up, d = the direction from the camera, 0, 4): x up, z d x up, y up x z: upright, turned about
             // the up axis to the camera
-            z.crossVectors(toCamera, UP).negate().normalize();
+            z.crossVectors(toCamera, UP).negate();
+            if (z.lengthSq() < 1e-12) {
+              // looked at from straight above or below: turned about the up axis as the car
+              z.set(0, 1, 0);
+            }
+            z.normalize();
             y.crossVectors(UP, z).normalize();
             mesh.matrix.makeBasis(UP, y, z);
           }
@@ -1132,11 +1137,11 @@ export class Nfs6CarMeshController implements CarMeshController {
     return geometry;
   }
 
-  private glowFlash(index: number): Nfs6GlowFlash {
-    let flash = this.glowFlashes.get(index);
+  private glowFlash(mesh: Mesh): Nfs6GlowFlash {
+    let flash = this.glowFlashes.get(mesh);
     if (!flash) {
       flash = { hidden: false, turned: this.glowTime() };
-      this.glowFlashes.set(index, flash);
+      this.glowFlashes.set(mesh, flash);
     }
     return flash;
   }
