@@ -1339,14 +1339,16 @@ class _NfsuSolidLayout(VertexRecordLayout):
                             self.triangle_materials.append(k)
                         start = end
                 else:
-                    triangles = [tuple(t) for t in face_list if all(i < len(records) for i in t)]
+                    # the materials' ranges count the faces as stored: a face indexing past the vertices is left
+                    # out, the faces after it keep their own material
+                    kept = [(f, tuple(t)) for f, t in enumerate(face_list) if all(i < len(records) for i in t)]
+                    triangles = [t for _, t in kept]
                     ranges = [
                         (m['indices_offset'] // 3, (m['indices_offset'] + m['indices_amount']) // 3)
                         for m in self.materials
                     ]
                     self.triangle_materials = [
-                        next((k for k, (start, end) in enumerate(ranges) if start <= t < end), -1)
-                        for t in range(len(triangles))
+                        next((k for k, (start, end) in enumerate(ranges) if start <= f < end), -1) for f, _ in kept
                     ]
         positions = [(v['position']['x'], v['position']['y'], v['position']['z']) for v in records]
         normals = None
