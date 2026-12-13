@@ -5716,6 +5716,9 @@ class Nfs6Ps2TrackChunks:
         self.world.collect(data)
         self.bundle_textures = dict(self.world.textures)
         self.bundle_animations = dict(self.world.animations)
+        # the bundle's own meshes and sceneries: a linked pack's are collected again on each reload, never twice
+        self.bundle_meshes = dict(self.world.meshes)
+        self.bundle_sceneries = list(self.world.sceneries)
         self.world.lighting_materials = {}
         self.textures_key = None
         self.textures_changes = []
@@ -5743,6 +5746,8 @@ class Nfs6Ps2TrackChunks:
         if key != self.textures_key:
             self.world.textures = dict(self.bundle_textures)
             self.world.animations = dict(self.bundle_animations)
+            self.world.meshes = dict(self.bundle_meshes)
+            self.world.sceneries = list(self.bundle_sceneries)
             self.world.lighting_materials = {}
             for path in paths:
                 if not path:
