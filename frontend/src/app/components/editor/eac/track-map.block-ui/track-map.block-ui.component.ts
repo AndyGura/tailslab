@@ -1428,11 +1428,15 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       selected = this.previousSelection.ids;
     }
     const after = selected.length === 1 ? +selected[0] : routeInsertAfter(this.routeInfo, position[0], position[1]);
-    const result = await this.mainService.api.spatialAction(this.resourceId, kind.kind, 'insert', {
-      after,
-      position,
-    });
-    this.selectRoutePoints(result.ids || []);
+    try {
+      const result = await this.mainService.api.spatialAction(this.resourceId, kind.kind, 'insert', {
+        after,
+        position,
+      });
+      this.selectRoutePoints(result.ids || []);
+    } catch (err: any) {
+      console.warn('Could not add the route point', err);
+    }
   }
 
   private async deleteRoutePoints(ids: string[]) {
