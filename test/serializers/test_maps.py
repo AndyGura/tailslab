@@ -175,8 +175,11 @@ class TestEacTrackSerializers(unittest.TestCase):
                         dummies += json.load(f)['dummies']
             self.assertFalse([d for d in dummies if d['properties'].get('model_ref_id', '').startswith('col_')])
             self.assertEqual(len([d for d in dummies if d['properties']['type'] == 'light']), 22)
-            with open(os.path.join(out, 'texture_animations.json')) as f:
-                self.assertEqual(list(json.load(f)), ['0168@4x3'])
+            with open(os.path.join(out, 'track_shading.json')) as f:
+                self.assertEqual(list(json.load(f)['animations']), ['0168@a4x3'])
+            # the lane markings with the terrain, their textures lin<n> of SFX.FSH
+            names = self._obj_mesh_names(os.path.join(out, 'terrain_chunk_10.obj'))
+            self.assertTrue(any(n.startswith('block_10_lanes__lin') and n.endswith('@l') for n in names))
 
     def test_frd_route_should_be_the_col_slices(self):
         import json

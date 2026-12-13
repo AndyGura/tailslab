@@ -17,7 +17,9 @@ import { TextureAnimation } from './texture-animation';
 // How nfs4.exe draws an NFS4 track's polygons, its fog and its sky, of the export's "track_shading.json" (the
 // converter's `Nfs4FrdMapSerializer._write_track_shading`; nfs-web decomp/nfs4/port-work/track-look/NOTES.md). Its
 // Direct3D driver (d3da.dll) blends every polygon (SRCALPHA / INVSRCALPHA) with an alpha test (GREATER 0), multiplies
-// the texel by the vertex colour (MODULATE, alpha too), filters bilinearly and fogs by Direct3D's EXP table fog
+// the texel by the vertex colour (MODULATE, alpha too), filters bilinearly and fogs by Direct3D's EXP table fog.
+// nfs3.exe draws an NFS3 track the same way but for its depth writes and wrapping (`FrdTrackLook`), the converter's
+// `FrdMapSerializer._write_track_shading` writing the same file (nfs-web decomp/nfs3/port-work/track-look/NOTES.md)
 
 // How a track texture is drawn (`nfs4_texture_kind`): with the opaque polygons (none: 8-bit images, alpha 0 or 1),
 // 'translucent' (32-bit images: sorted back to front, depth writes), 'additive' (half its colour added, no depth writes)
@@ -36,17 +38,20 @@ export interface Nfs4FogRegion {
   end_density: number;
 }
 
-// `[fog]` of the track's ini: the fog away from the regions, `horizon` (fogHorizon 0..1) and the regions
+// `[fog]` of the track's ini: the fog away from the regions, `horizon` (fogHorizon 0..1) and the regions;
+// `every_region` (NFS3, Hrz_FogAtSlice 0x478e10): a region without a density counts too
 export interface Nfs4Fog {
   color: [number, number, number];
   density: number;
   horizon: number;
   regions: Nfs4FogRegion[];
+  every_region?: boolean;
 }
 
-// The sky of the race (`write_nfs4_race_sky`): its three layers (equirectangular images: `sky` the clear colour, the
-// gradient and the sun, `clouds` the cloud dome, `band` the earth and the strips; straight colour and alpha), the
-// band's distance (file units), the clouds' dome (y = offset + height cos(2 pi r / 12000) above the eye, file units)
+// The sky of the race (`write_nfs4_race_sky`, NFS3 `write_nfs3_race_sky`): its three layers (equirectangular images:
+// `sky` the clear colour, the gradient and the sun, `clouds` the cloud dome, `band` the earth and the strips; straight
+// colour and alpha), the band's distance (file units), the clouds' dome (y = offset + height cos(2 pi r / 12000) above
+// the eye, file units)
 export interface Nfs4Sky {
   images: { sky: string; clouds: string; band: string };
   radius: number;
@@ -128,13 +133,15 @@ export function nfs4NearestSlice(slices: [number, number, number][], x: number, 
 }
 
 /**
- * The fog at a slice (FUN_004ca350): the first region with a density holding the slice, its start values blended
- * into the centre's before the centre (t = (centre - slice) / (centre - start): trunc(c (1 - t) + s t)) and the
- * centre's into the end's after it, else the `[fog]` colour and density. Density 0..100, colour RGB 0..255
+ * The fog at a slice (FUN_004ca350, NFS3 Hrz_FogAtSlice 0x478e10): the first region with a density (any region with
+ * `every_region`) holding the slice, its start values blended into the centre's before the centre (t = (centre -
+ * slice) / (centre - start): trunc(c (1 - t) + s t)) and the centre's into the end's after it, else the `[fog]` colour
+ * and density. Density 0..100, colour RGB 0..255
  */
 export function nfs4FogAt(fog: Nfs4Fog, slice: number): { density: number; color: [number, number, number] } {
   for (const r of fog.regions) {
-    if (!(r.start_density || r.center_density || r.end_density) || slice < r.start || slice > r.end) {
+    const counts = fog.every_region || r.start_density || r.center_density || r.end_density;
+    if (!counts || slice < r.start || slice > r.end) {
       continue;
     }
     let other: 'start' | 'end' | null = null;
@@ -199,6 +206,13 @@ export function nfs4TrackPixel(
   return [...p.slice(0, 3).map((x, i) => fogColor[i] + (x - fogColor[i]) * fog), p[3]];
 }
 
+// The depth writes of the materials that nfs3.exe and nfs4.exe draw otherwise: of the additive textures (NFS3 on) and
+// of the lanes (NFS3 on); off when not given
+export interface Nfs4TrackMaterialOptions {
+  additiveDepthWrite?: boolean;
+  laneDepthWrite?: boolean;
+}
+
 /**
  * Uniforms shared by an NFS4 track's materials: the fog (x the density per metre of eye depth, y 1 drawn, 0 not), its
  * colour (0..1 display values)
@@ -214,10 +228,10 @@ export interface Nfs4TrackUniforms {
  * back into the game's bytes; an additive texture's 0x7f7f7f7f), the alpha test, the per-pixel EXP fog of the eye
  * depth. Every one is blended (SRCALPHA / INVSRCALPHA, an additive one SRCALPHA / ONE): the opaque ones (8-bit
  * textures) drawn with the opaque meshes, the translucent ones (32-bit), the lanes and the additive ones after them,
- * back to front by mesh; the additive ones and the lanes without depth writes, the lanes pulled towards the eye a
- * little (they lie on the road). The faces drawn are the export's front faces (the game tests the back face; a
- * two-sided polygon has a back face of its own). A scrolling texture's v shift is `userData.nfs4Scroll` (set each
- * frame by the caller, in texture heights)
+ * back to front by mesh; the additive ones and the lanes without depth writes (unless `options` say so: NFS3), the
+ * lanes pulled towards the eye a little (they lie on the road). The faces drawn are the export's front faces (the game
+ * tests the back face; a two-sided polygon has a back face of its own). A scrolling texture's v shift is
+ * `userData.nfs4Scroll` (set each frame by the caller, in texture heights)
  */
 export function nfs4TrackMaterial(
   kind: Nfs4TextureKind | null,
@@ -225,13 +239,14 @@ export function nfs4TrackMaterial(
   textured: boolean,
   colors: boolean,
   uniforms: Nfs4TrackUniforms,
+  options: Nfs4TrackMaterialOptions = {},
 ): MeshBasicMaterial {
   const additive = kind === 'additive';
   const sorted = additive || kind === 'translucent' || material.lane;
   const result = new MeshBasicMaterial({
     side: FrontSide,
     transparent: sorted,
-    depthWrite: !additive && !material.lane,
+    depthWrite: additive ? !!options.additiveDepthWrite : material.lane ? !!options.laneDepthWrite : true,
     vertexColors: colors && !additive,
     toneMapped: false,
     fog: false,

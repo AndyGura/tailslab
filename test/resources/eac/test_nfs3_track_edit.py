@@ -296,15 +296,19 @@ class TestNfs3TrackChunkExport(unittest.TestCase):
         result = get_serializer(block, data).serialize_chunks(data, out, name, block, [0, 1])
         self.assertEqual(result['chunk_count'], len(data['blocks']))
         self.assertTrue(os.path.isfile(os.path.join(out, 'terrain_chunk_0.obj')))
+        # no HRZ, SKY.FSH or SFX.FSH next to it: no sky, no lane textures
         self.assertEqual(
             sorted(os.path.basename(f) for f in result['files']),
-            ['collision.json', 'texture_animations.json', 'track_ai.json', 'track_route.json'],
+            ['collision.json', 'track_ai.json', 'track_route.json', 'track_shading.json'],
         )
         # the animated texture of TR00's block objects (4 frames of 3 sim ticks), its own material
-        with open(os.path.join(out, 'texture_animations.json')) as f:
-            self.assertEqual(
-                f.read(), json.dumps({'0168@4x3': {'fps': 64 / 3, 'frames': ['0168', '0169', '0170', '0171']}})
-            )
+        with open(os.path.join(out, 'track_shading.json')) as f:
+            shading = json.load(f)
+        self.assertEqual(
+            shading['animations'], {'0168@a4x3': {'fps': 64 / 3, 'frames': ['0168', '0169', '0170', '0171']}}
+        )
+        self.assertIsNone(shading['fog'])
+        self.assertIsNone(shading['sky'])
         with open(os.path.join(out, 'track_route.json')) as f:
             route = json.load(f)
         # the slices of the COL, with what the area draws
@@ -325,12 +329,84 @@ class TestNfs3TrackChunkExport(unittest.TestCase):
             lights,
         )
         with open(os.path.join(out, 'terrain_chunk_22.obj')) as f:
-            self.assertIn('usemtl 0168@4x3', f.read())
+            self.assertIn('usemtl 0168@a4x3', f.read())
         # an edit of block 1 makes block 1's file out of date only
         fingerprints = {i: c['fingerprint'] for i, c in result['chunks'].items()}
         data['blocks'][1]['vertices'][0]['y'] += 1
         again = get_serializer(block, data).serialize_chunks(data, out, name, block, [0, 1])
         self.assertEqual([i for i in (0, 1) if again['chunks'][i]['fingerprint'] != fingerprints[i]], [1])
+
+    def test_the_track_shading_has_the_textures_fog_slices_and_sky_of_the_game(self):
+        folder = _track_folder(self)
+        shutil.copy('test/golden_corpus/TR000.QFS', os.path.join(folder, 'TR000.QFS'))
+        shutil.copy('test/samples/NFS3_3TR00.HRZ', os.path.join(folder, '3TR00.HRZ'))
+        for name in ('TR000.QFS', '3TR00.HRZ'):
+            self.addCleanup(clear_file_cache, os.path.join(folder, name))
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out, True)
+        name, block, data = require_file(os.path.join(folder, 'TR00.FRD'), lazy=False)
+        result = get_serializer(block, data).serialize_chunks(data, out, name, block, [10])
+        with open(next(f for f in result['files'] if f.endswith('track_shading.json'))) as f:
+            shading = json.load(f)
+        self.assertEqual((shading['format_version'], shading['scale']), (1, 1))
+        # by the flags of the texture blocks: 2 the <additive> images, 4 drawn back to front after the opaque ones
+        self.assertEqual(shading['textures']['0021'], 'additive')
+        self.assertEqual(shading['textures']['0031'], 'translucent')
+        self.assertNotIn('0077', shading['textures'])
+        # the HRZ's fog and its regions, any region holding the slice counts (Hrz_FogAtSlice 0x478e10)
+        fog = shading['fog']
+        self.assertEqual((fog['color'], fog['density'], fog['horizon']), ([134, 134, 140], 5, 0.7))
+        self.assertEqual(
+            fog['regions'][1],
+            {'start': 200, 'center': 250, 'end': 300, 'start_color': [183, 184, 190], 'center_color': [183, 184, 190]}
+            | {'end_color': [134, 134, 140], 'start_density': 70, 'center_density': 40, 'end_density': 5},
+        )
+        self.assertTrue(fog['every_region'])
+        # the COL slices
+        self.assertEqual(len(shading['slices']), SLICES)
+        # the sky by day: its layers of the HRZ and the QFS's strips (no SKY.FSH: no clouds, no sun)
+        sky = shading['sky']
+        self.assertEqual((sky['radius'], sky['clear_color']), (1500, [120, 182, 239]))
+        self.assertEqual(sky['cloud'], {'mode': 'add', 'fog': True, 'offset': -100, 'height': 750})
+        for image in sky['images'].values():
+            self.assertTrue(os.path.isfile(os.path.join(out, image)))
+        # the lanes with the highest level, their textures lin<n> of SFX.FSH
+        with open(os.path.join(out, 'terrain_chunk_10.obj')) as f:
+            names = [line[2:].strip() for line in f if line.startswith('o ')]
+        lanes = data['polygon_blocks'][10]['polygons'][6]['data']['data']
+        self.assertGreater(len(lanes), 0)
+        self.assertTrue(any(n.startswith('block_10_lod0_lanes__lin') and n.endswith('@l') for n in names))
+        self.assertFalse(any('_lod1_lanes' in n for n in names))
+
+    def test_the_track_shading_is_written_again_only_after_a_change(self):
+        from library.changes_service import ChangeExecutor
+
+        folder = _track_folder(self)
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out, True)
+        name, block, data = require_file(os.path.join(folder, 'TR00.FRD'), lazy=False)
+        serializer = get_serializer(block, data)
+        serializer.serialize_chunks(data, out, name, block, [0])
+        shading_path = os.path.join(out, 'track_shading.json')
+        with open(shading_path, 'w') as f:
+            f.write('{}')
+        serializer.serialize_chunks(data, out, name, block, [1])
+        with open(shading_path) as f:
+            self.assertEqual(json.load(f), {})
+        ChangeExecutor.revision += 1
+        serializer.serialize_chunks(data, out, name, block, [1])
+        with open(shading_path) as f:
+            self.assertEqual(len(json.load(f)['slices']), SLICES)
+
+    def test_texture_kinds_and_lane_textures_follow_the_texture_blocks(self):
+        from serializers.maps import nfs3_lane_texture_name, nfs3_texture_kind
+
+        self.assertIsNone(nfs3_texture_kind({'flags': 0}))
+        self.assertEqual(nfs3_texture_kind({'flags': 4}), 'translucent')
+        # nfs3.exe 0x4c7790 tests the additive bit first
+        self.assertEqual(nfs3_texture_kind({'flags': 6}), 'additive')
+        self.assertEqual(nfs3_lane_texture_name({'is_lane': 'lane', 'texture_id': 5}), 'lin5')
+        self.assertIsNone(nfs3_lane_texture_name({'is_lane': 'default', 'texture_id': 5}))
 
     def test_the_ai_drives_the_middles_of_the_lanes(self):
         from serializers.maps import nfs3_lane_offset, nfs3_track_ai

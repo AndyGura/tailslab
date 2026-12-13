@@ -596,16 +596,18 @@ class FrdPolyBlock(DeclarativeCompoundBlock):
             {
                 'description': 'Terrain polygon chunks: 0 - low-res track, 1 - low-res misc (non-track), '
                 '2 - medium-res track, 3 - medium-res misc, 4 - high-res track, 5 - high-res misc, '
-                '6 - lanes (helper polygons, not rendered). Low/medium/high-res chunks are '
-                'alternative levels of detail of the same terrain (roughly 1/4, 1/2 and full '
-                'amount of polygons)'
+                '6 - lanes: the lane markings (textures `lin<n>` of `SFX.FSH`: `lane` items of `texture_blocks`), '
+                'drawn with the high-res chunks only (nfs3.exe Render_TrackBlocks 0x41cdc0). Low/medium/high-res '
+                'chunks are alternative levels of detail of the same terrain (roughly 1/4, 1/2 and full amount of '
+                'polygons)'
             },
         )
         polyobj = (
             ArrayBlock(child=FrdPolyObjBlock(), length=4),
             {
                 'description': '4 chunks of per-block objects. Extra objects (XOBJ) referenced from chunk N are '
-                'stored in `extraobject_blocks[4 * block_index + N]` of the track file'
+                'stored in `extraobject_blocks[4 * block_index + N]` of the track file. nfs3.exe draws chunk 3 and '
+                'its extra objects neither at night nor with weather (Render_TrackBlocks 0x41cdc0)'
             },
         )
 
@@ -771,7 +773,11 @@ class TextureBlock(DeclarativeCompoundBlock):
         height = (IntegerBlock(length=2, is_signed=False), {'description': 'Texture height'})
         unk0 = (
             IntegerBlock(length=4),
-            {'description': 'Blending related, hometown covered bridges godrays', 'is_unknown': True},
+            {
+                'description': "Overwritten by nfs3.exe at load with the handle of the item's texture "
+                '(BWorld_LoadTextureBlocks 0x419ab0): leftovers in the files',
+                'is_unknown': True,
+            },
         )
         corners = (
             ArrayBlock(child=DecimalBlock(length=4), length=8),
@@ -783,7 +789,24 @@ class TextureBlock(DeclarativeCompoundBlock):
                 'the trunk, each a half tree picture as it is or mirrored, drawn with u = 1 at the trunk by both orders'
             },
         )
-        unk1 = (IntegerBlock(length=4), {'is_unknown': True})
+        flags = (
+            IntegerBlock(length=1),
+            {
+                'description': 'Bits, as nfs3.exe draws the polygons of the item (0x41b300, 0x41b640, the flush '
+                '0x4c7790): 0x02 additive (blended source alpha, one, the corners drawn 0x7f7f7f7f: half the texel, '
+                "sorted back to front with the scene's translucent polygons; the `<additive>` images of the QFS), "
+                '0x04 drawn back to front after the opaque polygons (polygons with a corner of vertex alpha below 255 '
+                'too). Every polygon is blended (source alpha, inverse source alpha) and alpha tested (greater than 0)',
+            },
+        )
+        draw_group = (
+            IntegerBlock(length=1),
+            {
+                'description': "The group nfs3.exe draws the item's opaque polygons in (0x4c7790; the groups in "
+                'order, 0 first): 0xFF in most items',
+            },
+        )
+        unk1 = (IntegerBlock(length=2), {'is_unknown': True})
         is_lane = (
             EnumByteBlock(
                 enum_names=[
@@ -791,11 +814,18 @@ class TextureBlock(DeclarativeCompoundBlock):
                     (1, 'lane'),
                 ]
             ),
-            {'description': '1 if not a real texture (lane), 0 usually', 'is_unknown': True},
+            {
+                'description': "`lane`: the item's texture is the image `lin<texture_id>` of the game's "
+                '`GameData/Render/Pc/SFX.FSH` (BWorld_LoadTextureBlocks 0x419ab0, Sfx_LoadTextures 0x4d5370), not '
+                "one of the track's QFS: the lane markings",
+            },
         )
         texture_id = (
             IntegerBlock(length=2, is_signed=False),
-            {'description': 'Index of the texture in the track QFS archive (<track>0.QFS)'},
+            {
+                'description': 'Index of the texture in the track QFS archive (<track>0.QFS); of a `lane` item the n '
+                'of `lin<n>` in `SFX.FSH`'
+            },
         )
 
 

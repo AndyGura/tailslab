@@ -12,6 +12,10 @@ import { Subject } from 'rxjs';
 import { MainService } from '../../../../services/main.service';
 import { ChangesService } from '../../../../services/changes.service';
 import { Nfs3TrackAreaComponent } from './nfs3-track-area/nfs3-track-area.component';
+import { MapGraph } from '@gg-web-engine/core';
+import { Mesh, MeshBasicMaterial, PerspectiveCamera } from 'three';
+import { Nfs3TrackMapEntity } from '../../../../../nfs-three-lib/nfs3-track-map-entity';
+import { Nfs4Fog, nfs4FogAt, Nfs4TrackShadingFile } from '../../../../../nfs-three-lib/nfs4-track-shading';
 
 // 10 slices along +z, 6 m apart, the right vector +x; borders 5 / 7 m, 1 lane each way 3 m wide
 function route(): Nfs3RoutePoint[] {
@@ -195,5 +199,92 @@ describe('Nfs3TrackAreaComponent linked files', () => {
     await component.ngOnChanges({ linkedFiles: new SimpleChange(picked, [...picked], false) });
     await settle();
     expect(retrieved.filter(id => id.endsWith('num_extrablocks'))).toEqual([]);
+  });
+});
+
+describe('NFS3 track shading', () => {
+  // Hrz_FogAtSlice 0x478e10: the first region holding the slice, with a density or not
+  const fog = (): Nfs4Fog => ({
+    color: [134, 134, 140],
+    density: 5,
+    horizon: 0.7,
+    regions: [
+      {
+        start: 10,
+        center: 20,
+        end: 30,
+        start_color: [0, 0, 0],
+        center_color: [0, 0, 0],
+        end_color: [0, 0, 0],
+        start_density: 0,
+        center_density: 0,
+        end_density: 0,
+      },
+      {
+        start: 150,
+        center: 175,
+        end: 200,
+        start_color: [134, 134, 140],
+        center_color: [183, 184, 190],
+        end_color: [183, 184, 190],
+        start_density: 5,
+        center_density: 55,
+        end_density: 70,
+      },
+    ],
+    every_region: true,
+  });
+
+  it('takes the first region holding the slice, one without a density too', () => {
+    expect(nfs4FogAt(fog(), 20)).toEqual({ density: 0, color: [0, 0, 0] });
+    expect(nfs4FogAt(fog(), 175)).toEqual({ density: 55, color: [183, 184, 190] });
+    expect(nfs4FogAt(fog(), 100)).toEqual({ density: 5, color: [134, 134, 140] });
+  });
+
+  it('draws the chunks as nfs3.exe: depth writes of the additive textures and the lanes, every texture repeated', async () => {
+    const node = { path: 'terrain_chunk_0', position: { x: 0, y: 0, z: 0 }, loadOptions: {} } as any;
+    const meshes = [
+      'block_0_lod0__0077',
+      'block_0_objects__0021',
+      'block_0_lod0_lanes__lin5@l',
+      'block_0_objects__0168@a4x3',
+    ].map(name => {
+      const mesh = new Mesh();
+      mesh.name = name;
+      return mesh;
+    });
+    const object = new Mesh();
+    object.add(...meshes);
+    const entity = new Nfs3TrackMapEntity(new MapGraph(node), {
+      source: { loadChunk: async () => ({ object, dummies: [], version: '' }) } as any,
+      texturesPath: null,
+    });
+    const file: Nfs4TrackShadingFile = {
+      format_version: 1,
+      scale: 1,
+      textures: { '0021': 'additive', lin5: 'translucent' },
+      animations: { '0168@a4x3': { fps: 64 / 3, frames: ['0168', '0169', '0170', '0171'] } },
+      fog: fog(),
+      slices: Array.from({ length: 300 }, (_, i) => [0, 0, i] as [number, number, number]),
+      sky: null,
+    };
+    (entity as any).shading = Promise.resolve(file);
+    (entity as any).shadingFile = file;
+    await (entity as any).buildChunk(node);
+    const [road, ray, lane] = meshes.map(m => m.material as MeshBasicMaterial);
+    expect([road.transparent, road.depthWrite]).toEqual([false, true]);
+    // the poly handler 0x433840 leaves the z state: the additive polygons and the lanes write depth
+    expect([ray.transparent, ray.depthWrite]).toEqual([true, true]);
+    expect([lane.transparent, lane.depthWrite, lane.polygonOffset]).toEqual([true, true, true]);
+    expect((entity as any).look.wrapAll).toBeTrue();
+    const camera = new PerspectiveCamera();
+    camera.position.set(0, 175, 5);
+    entity.updateView(camera, 600);
+    const uniforms = (entity as any).uniforms;
+    // the region's centre: density 55, per metre
+    expect(uniforms.nfs4Fog.value.x).toBeCloseTo(1 / 225, 9);
+    expect(uniforms.nfs4FogColor.value.toArray()).toEqual([183 / 255, 184 / 255, 190 / 255]);
+    expect(entity.sceneOptions().map(o => o.key)).toEqual(['sky', 'fog', 'glows']);
+    entity.dispose();
   });
 });

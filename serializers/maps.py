@@ -1691,10 +1691,19 @@ def _nfs3_sfx_file(id: str) -> Optional[str]:
 
 NFS3_TRACK_GLOW = LinkedFile(
     'nfs3_track_glow',
-    'Light glow (SFX.FSH)',
+    'Glows and lanes (SFX.FSH)',
     "The game's `GameData/Render/Pc/SFX.FSH`: its images `glw0` and `glw3`, the glows nfs3.exe draws the light sources "
-    'with (0x491190), exported as `glw0.png` and `glw3.png`',
+    "with (0x491190), exported as `glw0.png` and `glw3.png`, and `lin0`..`lin9`, the lane markings' textures "
+    '(Sfx_LoadTextures 0x4d5370), exported as `textures/lin<n>.png`',
     _nfs3_sfx_file,
+)
+NFS3_TRACK_SKY = LinkedFile(
+    'nfs3_track_sky',
+    'Sky textures (SKY.FSH)',
+    "`SKY.FSH` next to the track: the clouds `CLDD` and the sun `SUND` of the race's sky by day (with the day HRZ's "
+    "settings and the strips, the first 8 images of the track's QFS), exported as the layers of `sky/` that the GUI's "
+    'track viewer draws',
+    _track_siblings(lambda track: ['SKY.FSH']),
 )
 
 
@@ -2555,6 +2564,8 @@ def _export_nfs2_line_textures(id: str, path: str, names: List[str]) -> List[str
 # Polygon chunks of a NFS3 FRD track block, which make the visible terrain, by level of detail (highest first): track
 # and misc polygons of high, medium and low resolution (chunk 6 holds lane markings)
 FRD_LOD_POLYGON_CHUNKS = [[4, 5], [2, 3], [0, 1]]
+# The polygon chunk of the lane markings (textures `lin<n>` of `SFX.FSH`), drawn with the highest level only
+NFS3_LANES_CHUNK = 6
 
 # The vertices of a NFS3 extra object (XOBJ) polygon in the order nfs3.exe draws them: 0x41b640 (the XOBJ polygons of
 # 0x41ca40) fills the draw record's corner slots with vertices 1, 0, 3, 2, while 0x41b300 (the block's terrain, lane
@@ -2787,14 +2798,123 @@ def nfs3_ambient_percent(id: str) -> Tuple[int, int, int]:
 
 
 class _Nfs3TrackPainter(NamedTuple):
-    """How the polygons of a NFS3 track are drawn: material name and corner UVs of a polygon (an animated texture's
-    material `<first frame>@<frames>x<ticks>`, its animation put in `animations`), colours of vertex shading, names of
-    the track QFS images"""
+    """How the polygons of a NFS3 track are drawn: material name and corner UVs of a polygon (`polygon_texture`, an
+    animated texture's material `<first frame>@a<frames>x<ticks>`, its animation put in `animations`; a lane marking's
+    `lane_texture`, `<texture>@l`), colours of vertex shading, names of the track QFS images, the textures' kinds
+    (`nfs3_texture_kind` by texture name, the opaque ones left out)"""
 
     polygon_texture: object
+    lane_texture: object
     shading_colors: object
     texture_names: List[Optional[str]]
     animations: Dict[str, dict]
+    texture_kinds: Dict[str, str]
+
+
+def nfs3_texture_kind(texture_block: dict) -> Optional[str]:
+    """How nfs3.exe draws the polygons of a FRD `texture_blocks` item (0x41b300, 0x41b640, the flush 0x4c7790), by its
+    `flags`: 'additive' (0x02: blended source alpha, one, the corners 0x7f7f7f7f, sorted back to front with the
+    scene's translucent polygons, with depth writes), 'translucent' (0x04: drawn back to front after the opaque
+    polygons, depth writes), None the others (drawn with the opaque polygons). All are blended (SRCALPHA /
+    INVSRCALPHA) and alpha tested (GREATER 0) by D3DA.DLL (D3D_SetDefaultRenderStates 0x6000410c); the track textures
+    are 1555 images (alpha 0 or 1)"""
+    if texture_block['flags'] & 2:
+        return 'additive'
+    if texture_block['flags'] & 4:
+        return 'translucent'
+    return None
+
+
+def nfs3_lane_texture_name(texture_block: dict) -> Optional[str]:
+    """The texture of a `lane` `texture_blocks` item: the image `lin<texture_id>` of the game's `SFX.FSH`
+    (BWorld_LoadTextureBlocks 0x419ab0, Sfx_LoadTextures 0x4d5370), None for another item"""
+    return f'lin{texture_block["texture_id"]}' if texture_block['is_lane'] == 'lane' else None
+
+
+def nfs3_track_fog(id: Optional[str]) -> Optional[dict]:
+    """The fog of the NFS3 track file `id` by day: of its `3TR<nn>.HRZ` (`NFS3_TRACK_HORIZON`, as loaded: with the
+    GUI's unsaved edits), None without one; the keys of `nfs4_track_fog` (nfs-three-lib `nfs4FogAt` reads them):
+    `color` [r, g, b], `density`, `horizon` (the fog's effect on the pixmap, 1..100 % x 0.01: the sky's fog,
+    Hrz_DrawHorizon 0x47a880 -> 0x470b20), `regions` (`start` / `center` / `end` the before, centre and after slices,
+    `start_color`, `center_color` (the apex's), `end_color`, `start_density`, `center_density`, `end_density`) and
+    `every_region` (true: nfs3.exe's Hrz_FogAtSlice 0x478e10 takes the first region holding the slice, with a density
+    or not)"""
+    from resources.eac.horizons import parse_nfs3_horizon_settings
+
+    text = _linked_text(id, NFS3_TRACK_HORIZON) if id else None
+    settings = parse_nfs3_horizon_settings(text) if text else None
+    if settings is None:
+        return None
+    return {
+        'color': list(settings.fog_color),
+        'density': settings.fog_density,
+        'horizon': min(max(settings.fog_pixmap_effect_percent, 1), 100) / 100,
+        'regions': [
+            {
+                'start': r.before_slice,
+                'center': r.center_slice,
+                'end': r.after_slice,
+                'start_color': list(r.start_color),
+                'center_color': list(r.apex_color),
+                'end_color': list(r.end_color),
+                'start_density': r.start_density,
+                'center_density': r.apex_density,
+                'end_density': r.end_density,
+            }
+            for r in settings.fog_regions
+        ],
+        'every_region': True,
+    }
+
+
+def nfs3_fog_slices(data: dict, col_data: Optional[dict]) -> List[List[float]]:
+    """The slice centres of a NFS3 track (game axes, metres) the viewer finds the fog's slice by (the one nearest to
+    the camera, nfs3.exe: the camera's slice): of the COL slices (`nfs3_track_route`), without them every slice at
+    its block's position"""
+    slice_count = sum(len(b['positions']) for b in data['blocks'])
+    points = [p['position'] for p in nfs3_track_route(data, col_data)['points']]
+    if len(points) != slice_count:
+        points = [b['position'] for b in data['blocks'] for _ in b['positions']]
+    return [[round(p[c], 2) for c in 'xyz'] for p in points]
+
+
+def write_nfs3_race_sky(id: Optional[str], path: str) -> Optional[dict]:
+    """The sky of a race by day on the NFS3 track file `id` (`nfs3_race_sky` of the day HRZ `NFS3_TRACK_HORIZON`, the
+    strips of `NFS3_TRACK_TEXTURES` and `NFS3_TRACK_SKY`) as the layers nfs3.exe fogs apart (`write_race_sky_layers`,
+    written again when the HRZ text or the archives changed). Returns the `sky` of "track_shading.json" (as
+    `write_nfs4_race_sky`'s: the dome's height is the file's x 3), None without the HRZ or when it can't be made"""
+    from library.utils.eac_horizon_to_spherical import nfs3_race_sky
+    from resources.eac.horizons import parse_nfs3_horizon_settings
+
+    text = _linked_text(id, NFS3_TRACK_HORIZON) if id else None
+    settings = parse_nfs3_horizon_settings(text) if text else None
+    if settings is None:
+        return None
+    qfs, sky_fsh = NFS3_TRACK_TEXTURES.path(id), NFS3_TRACK_SKY.path(id)
+    try:
+        key = (text, *(_file_stamp(x) if x else None for x in (qfs, sky_fsh)))
+    except OSError:
+        return None
+    if not write_race_sky_layers(path, key, lambda: nfs3_race_sky(qfs, sky_fsh, text)):
+        return None
+    return {
+        'images': SKY_LAYER_IMAGES,
+        'radius': settings.radius or 1,
+        'clear_color': [0, 0, 0] if settings.black_horizon else list(settings.sky_top_color),
+        'cloud': None
+        if settings.cloud_type == 0
+        else {
+            'mode': 'add' if settings.cloud_type == 1 else 'blend',
+            'fog': bool(settings.fog_clouds),
+            'offset': settings.cloud_dome_offset,
+            'height': settings.cloud_dome_height * 3,
+        },
+    }
+
+
+# the files of `FrdMapSerializer._write_track_shading` (and the lanes' textures) the GUI's chunk export wrote last, by
+# export folder: (`nfs6_ps2_data_state` of the track data, its id, the SFX.FSH path) and the files
+_NFS3_SHADING_WRITTEN: Dict[str, tuple] = {}
 
 
 # the sim ticks per second of nfs3.exe, which times the texture animations and the light blinking
@@ -2833,15 +2953,22 @@ def nfs3_light_dummy(name: str, light: dict, pivot: tuple) -> dict:
 
 
 class FrdMapSerializer(EacTrackSerializer):
-    """NFS3 track: terrain chunks (a block each), the block objects (POLYOBJ) with them, the extra objects (XOBJ) as
-    props and the light sources as dummies (`nfs3_light_dummy`), textures of `TR<nn>0.QFS`. Meshes of block and XOBJ
-    vertices have the vertex shading as vertex colours (OBJ `v` colours, GLB COLOR_0), tinted by the day HRZ's ambient
-    light (`track_shading_colors`). The COL file's props are copies of the global extra objects (`Nfs3MapColFile`), not
-    exported. Also `track_route.json`, `collision.json`, `track_ai.json`, `texture_animations.json` (the animated
-    textures' materials: `TextureAnimation` of nfs-three-lib), `glw0.png` and `glw3.png` (the lights' glows). The GUI's
-    track viewer exports the blocks it shows only (`serialize_chunks`)"""
+    """NFS3 track: terrain chunks (a block each: its levels of detail, block objects (POLYOBJ) and lane markings), the
+    extra objects (XOBJ) as props and the light sources as dummies (`nfs3_light_dummy`), textures of `TR<nn>0.QFS`
+    (the lanes' of `SFX.FSH`). Meshes of block and XOBJ vertices have the vertex shading as vertex colours (OBJ `v`
+    colours, GLB COLOR_0), tinted by the day HRZ's ambient light (`track_shading_colors`). The COL file's props are
+    copies of the global extra objects (`Nfs3MapColFile`), not exported. Also `track_route.json`, `collision.json`,
+    `track_ai.json`, `glw0.png` and `glw3.png` (the lights' glows), `track_shading.json` and the sky's layers
+    (`_write_track_shading`). The GUI's track viewer exports the blocks it shows only (`serialize_chunks`)"""
 
-    linked_files = [NFS3_TRACK_TEXTURES, NFS3_TRACK_COL, NFS3_TRACK_HORIZON, NFS3_TRACK_SPEEDS, NFS3_TRACK_GLOW]
+    linked_files = [
+        NFS3_TRACK_TEXTURES,
+        NFS3_TRACK_COL,
+        NFS3_TRACK_HORIZON,
+        NFS3_TRACK_SPEEDS,
+        NFS3_TRACK_GLOW,
+        NFS3_TRACK_SKY,
+    ]
 
     @staticmethod
     def _texture_archive(id):
@@ -2860,25 +2987,44 @@ class FrdMapSerializer(EacTrackSerializer):
         texture_names = self._qfs_texture_names(lambda: self._texture_archive(id))
         animations = {}
 
+        def block_texture(texture_block: dict) -> str:
+            lane = nfs3_lane_texture_name(texture_block)
+            return lane or qfs_texture_name(texture_names, texture_block['texture_id'])
+
         def polygon_texture(p):
             if p['tex_id'] >= len(texture_blocks):
                 return f'{p["tex_id"]:04}', DEFAULT_QUAD_UVS
             texture_block = texture_blocks[p['tex_id']]
             corners = texture_block['corners']
             uvs = [[corners[i * 2], corners[i * 2 + 1]] for i in range(4)]
-            name = qfs_texture_name(texture_names, texture_block['texture_id'])
+            name = block_texture(texture_block)
             # an animated texture (nfs3.exe 0x41b300, 0x41b640): `texture_blocks` item tex_flags + (sim tick / ticks
             # per frame) % frames
             frames, ticks, first = p['animation'] & 7, p['animation'] >> 3, p['tex_flags']
             if p['flags'] & 4 and frames and ticks and first + frames <= len(texture_blocks):
-                names = [
-                    qfs_texture_name(texture_names, texture_blocks[first + k]['texture_id']) for k in range(frames)
-                ]
-                name = f'{names[0]}@{frames}x{ticks}'
+                names = [block_texture(texture_blocks[first + k]) for k in range(frames)]
+                name = f'{names[0]}@a{frames}x{ticks}'
                 animations[name] = {'fps': NFS3_SIM_TICKS_PER_SECOND / ticks, 'frames': names}
             return name, uvs
 
-        return _Nfs3TrackPainter(polygon_texture, shading_colors, texture_names, animations)
+        def lane_texture(p):
+            # a lane marking (chunk 6): drawn after the opaque polygons, in the order of the blocks (0x41bb02)
+            name, uvs = polygon_texture(p)
+            return f'{name}@l', uvs
+
+        texture_kinds = {}
+        for texture_block in texture_blocks:
+            kind = nfs3_texture_kind(texture_block)
+            if kind:
+                texture_kinds[block_texture(texture_block)] = kind
+        return _Nfs3TrackPainter(
+            polygon_texture,
+            lane_texture,
+            shading_colors,
+            texture_names,
+            animations,
+            dict(sorted(texture_kinds.items())),
+        )
 
     @staticmethod
     def _texture_animations(data: dict, painter: _Nfs3TrackPainter) -> Dict[str, dict]:
@@ -2953,8 +3099,9 @@ class FrdMapSerializer(EacTrackSerializer):
         return names
 
     def _block_meshes(self, data: dict, block_i: int, painter: _Nfs3TrackPainter) -> List[SubMesh]:
-        """The terrain (every level, `_terrain_meshes`) and the block objects (POLYOBJ, their vertices in the block's
-        vertex table) of block `block_i`, game axes, world positions"""
+        """The terrain (every level, `_terrain_meshes`), the block objects (POLYOBJ, their vertices in the block's
+        vertex table) and the lane markings (chunk 6, with the highest level: `block_<i>_lod0_lanes` with every level,
+        else `block_<i>_lanes`) of block `block_i`, game axes, world positions"""
         block = data['blocks'][block_i]
         polygon_block = data['polygon_blocks'][block_i]
         vertices = [_point(v) for v in block['vertices']]
@@ -2981,6 +3128,14 @@ class FrdMapSerializer(EacTrackSerializer):
                         )
         if objects.polygons:
             meshes += objects.sub_meshes()
+        # the lane markings, drawn with the highest level only (Render_TrackBlocks 0x41cdc0)
+        lanes = Mesh()
+        lanes.name = f'block_{block_i}_lod0_lanes' if self.settings.maps__save_all_lods else f'block_{block_i}_lanes'
+        lane_chunk = polygon_block['polygons'][NFS3_LANES_CHUNK]
+        if lane_chunk['sz'] != 0:
+            _add_quads(lanes, lane_chunk['data']['data'], vertices, painter.lane_texture, colors, **NFS3_QUAD_SIDES)
+        if lanes.polygons:
+            meshes += lanes.sub_meshes()
         return meshes
 
     def _xobj_model(self, xobj: dict, painter: _Nfs3TrackPainter) -> Mesh:
@@ -3035,9 +3190,9 @@ class FrdMapSerializer(EacTrackSerializer):
         except Exception:
             return None
 
-    def _write_track_files(self, data: dict, path: str, id, col_data: Optional[dict], painter) -> List[str]:
-        """`track_route.json`, `collision.json`, `track_ai.json`, `texture_animations.json`, `glw0.png` and
-        `glw3.png` (written whole on every call: cheap)"""
+    def _write_track_files(self, data: dict, path: str, id, col_data: Optional[dict]) -> List[str]:
+        """`track_route.json`, `collision.json`, `track_ai.json`, `glw0.png` and `glw3.png` (written whole on every
+        call: cheap)"""
         os.makedirs(path, exist_ok=True)
         written = []
         for name, value, separators in (
@@ -3048,7 +3203,6 @@ class FrdMapSerializer(EacTrackSerializer):
                 nfs3_track_ai(col_data, self._speeds_data(id), sum(len(b['positions']) for b in data['blocks'])),
                 (',', ':'),
             ),
-            ('texture_animations.json', self._texture_animations(data, painter), None),
         ):
             file_path = path_join(path, name)
             with open(file_path, 'w') as f:
@@ -3056,6 +3210,47 @@ class FrdMapSerializer(EacTrackSerializer):
             written.append(file_path)
         written += write_track_glow_textures(path, NFS3_TRACK_GLOW.path(id) if id else None)
         return written
+
+    def _write_track_shading(self, data: dict, id, path: str, painter, col_data: Optional[dict]) -> List[str]:
+        """ "track_shading.json" (`format_version` 1, the keys of NFS4's: nfs-three-lib `Nfs4TrackShadingFile`, read by
+        `Nfs3TrackMapEntity`) and the sky's layers: how nfs3.exe draws the track: `scale` 1 (metres), `textures`
+        (`nfs3_texture_kind` by texture name, the opaque ones left out), `animations` (the animated textures by
+        material, `_texture_animations`), `fog` (`nfs3_track_fog`), `slices` (`nfs3_fog_slices`), `sky`
+        (`write_nfs3_race_sky`)"""
+        shading = {
+            'format_version': 1,
+            'scale': 1,
+            'textures': painter.texture_kinds,
+            'animations': self._texture_animations(data, painter),
+            'fog': nfs3_track_fog(id),
+            'slices': nfs3_fog_slices(data, col_data),
+            'sky': write_nfs3_race_sky(id, path),
+        }
+        os.makedirs(path, exist_ok=True)
+        shading_path = path_join(path, 'track_shading.json')
+        with open(shading_path, 'w') as f:
+            json.dump(shading, f, separators=(',', ':'))
+        sky_files = [path_join(path, x) for x in shading['sky']['images'].values()] if shading['sky'] else []
+        return [shading_path, *sky_files]
+
+    @staticmethod
+    def _lane_textures(data: dict) -> List[str]:
+        """The `lin<n>` textures of the track's lane markings (`lane` items of `texture_blocks`)"""
+        return sorted({nfs3_lane_texture_name(t) for t in data['texture_blocks'] if t['is_lane'] == 'lane'})
+
+    def _write_shading_files(self, data: dict, id, path: str, painter, col_data: Optional[dict], cached: bool):
+        """The lanes' "textures/lin<n>.png" (`write_track_lane_textures`), "track_shading.json" and the sky's layers
+        (`_write_track_shading`); with `cached` only when the data changed since the GUI's last chunk export
+        (`nfs6_ps2_data_state`)"""
+        sfx_path = NFS3_TRACK_GLOW.path(id) if id else None
+        state = (nfs6_ps2_data_state(data), id, sfx_path)
+        written = _NFS3_SHADING_WRITTEN.get(path)
+        if cached and written and written[0] == state and all(os.path.isfile(x) for x in written[1]):
+            return written[1]
+        files = write_track_lane_textures(path, sfx_path, self._lane_textures(data))
+        files += self._write_track_shading(data, id, path, painter, col_data)
+        _NFS3_SHADING_WRITTEN[path] = (state, files)
+        return files
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path, id, block, **kwargs)
@@ -3084,10 +3279,12 @@ class FrdMapSerializer(EacTrackSerializer):
             lambda: self._texture_archive(id),
             extra_dummies=lambda i, pivot: self._light_dummies(data, i, pivot),
         )
-        return files + self._write_track_files(data, path, id, self._col_data(id), painter)
+        col_data = self._col_data(id)
+        files += self._write_track_files(data, path, id, col_data)
+        return files + self._write_shading_files(data, id, path, painter, col_data, cached=False)
 
     # change it when the chunk files change for the same data, so that the GUI's files are written again
-    CHUNK_EXPORT_VERSION = 2
+    CHUNK_EXPORT_VERSION = 3
 
     def _chunk_props(self, data: dict) -> List[List[Tuple[int, int, dict]]]:
         """Per block: (chunk, index, data) of its extra objects: its own and those of the track-wide chunk in the block
@@ -3127,7 +3324,7 @@ class FrdMapSerializer(EacTrackSerializer):
         block (every level of detail), its props as dummies of its "_extra.json" with their models in "props/" (a
         model's folder named by the hash of its data: edited, it is a new folder), written for the requested blocks
         when out of date. Returns {'chunk_count', 'chunks': {i: {'fingerprint', 'files', 'position'}}, 'files': the
-        whole track's files (`_write_track_files`)}"""
+        whole track's files (`_write_track_files`, `_write_shading_files`)}"""
         # every level of detail (the viewer's switch), OBJ files only
         self.settings = ClassDict.wrap({**self.settings, 'maps__save_all_lods': True, **OBJ_EXPORT_SETTINGS})
         painter = self._painter(data, id)
@@ -3155,12 +3352,14 @@ class FrdMapSerializer(EacTrackSerializer):
             return written
 
         states = export_chunks(path, self.chunk_fingerprints(data, id, painter), chunks, write_chunks)
+        col_data = self._col_data(id)
         return {
             'chunk_count': len(blocks),
             'chunks': {
                 i: {**state, 'position': _to_export_axes(_point(blocks[i]['position']))} for i, state in states.items()
             },
-            'files': self._write_track_files(data, path, id, self._col_data(id), painter),
+            'files': self._write_track_files(data, path, id, col_data)
+            + self._write_shading_files(data, id, path, painter, col_data, cached=True),
         }
 
 
@@ -3447,21 +3646,62 @@ def nfs4_track_fog(id: Optional[str], slice_count: int) -> Optional[dict]:
 
 
 # change it when the sky layers change for the same files, so that they are made again
-NFS4_SKY_EXPORT_VERSION = 1
+SKY_LAYERS_EXPORT_VERSION = 1
+# the files of the layers of `write_race_sky_layers` (`HorizonSkyLayers`) by layer, relative to the export folder
+SKY_LAYER_IMAGES = {layer: f'sky/{layer}.png' for layer in ('sky', 'clouds', 'band')}
+
+
+def write_race_sky_layers(path: str, key: tuple, make_sky) -> bool:
+    """The race's sky `make_sky()` (a `HorizonSky`, None for none) as the layers nfs3.exe and nfs4.exe fog apart
+    (`HorizonSkyLayers`): "sky/sky.png", "sky/clouds.png", "sky/band.png" (`SKY_LAYER_IMAGES`), made again only when
+    `key` (what the sky is made of) changed: "sky/sky_state.json". True when they are written, False when there is no
+    sky or it can't be made (its files are optional: the error printed)"""
+    from library.utils.eac_horizon_to_spherical import render_horizon_sky, save_spherical
+    from serializers.common.chunk_export import fingerprint
+
+    out = path_join(path, 'sky')
+    state_path = path_join(out, 'sky_state.json')
+    key = fingerprint(SKY_LAYERS_EXPORT_VERSION, *key)
+    try:
+        with open(state_path) as f:
+            if json.load(f).get('key') == key and all(
+                os.path.isfile(path_join(path, x)) for x in SKY_LAYER_IMAGES.values()
+            ):
+                return True
+    except OSError, ValueError:
+        pass
+    try:
+        sky = make_sky()
+        if sky is None:
+            return False
+        layers = render_horizon_sky(sky, layers=True)
+        os.makedirs(out, exist_ok=True)
+        for layer, file in SKY_LAYER_IMAGES.items():
+            save_spherical(getattr(layers, layer), path_join(path, file))
+    except Exception:
+        traceback.print_exc()
+        return False
+    with open(state_path, 'w') as f:
+        json.dump({'key': key}, f)
+    return True
+
+
+def _file_stamp(file_path: str) -> tuple:
+    """(name, modification time, size) of a file: a part of `write_race_sky_layers`' key, OSError without it"""
+    stat = os.stat(file_path)
+    return os.path.basename(file_path), stat.st_mtime_ns, stat.st_size
 
 
 def write_nfs4_race_sky(id: Optional[str], path: str) -> Optional[dict]:
     """The sky of the race of the NFS4 track file `id` (`NFS4_TRACK_SKY` with the `.ini`'s settings,
     `nfs4_race_sky`: the night track's by `TrN.ini` and the night images) as the layers nfs4.exe fogs apart
-    (`HorizonSkyLayers`): "sky/sky.png", "sky/clouds.png", "sky/band.png" (written again when the archive or the
-    `.ini` text changed: "sky/sky_state.json"). Returns the `sky` of "track_shading.json": `images` (layer -> file),
-    `radius` (hrzfRadius, file units: the band is a wall across the view that far), `clear_color`, `cloud` (`mode`
-    'add' / 'blend', `fog` (cloudFog), `offset`, `height`: the dome y = offset + height cos(2 pi r / 12000) over
-    x, z of -3000..2400 around the eye) or None without clouds; None without the archive or the `.ini`, or when it
-    can't be made (an optional file: its error printed)"""
-    from library.utils.eac_horizon_to_spherical import nfs4_race_sky, render_horizon_sky, save_spherical
+    (`write_race_sky_layers`, written again when the archive or the `.ini` text changed). Returns the `sky` of
+    "track_shading.json": `images` (layer -> file), `radius` (hrzfRadius, file units: the band is a wall across the
+    view that far), `clear_color`, `cloud` (`mode` 'add' / 'blend', `fog` (cloudFog), `offset`, `height`: the dome
+    y = offset + height cos(2 pi r / 12000) over x, z of -3000..2400 around the eye) or None without clouds; None
+    without the archive or the `.ini`, or when it can't be made"""
+    from library.utils.eac_horizon_to_spherical import nfs4_race_sky
     from resources.eac.horizons import parse_nfs4_sky_settings
-    from serializers.common.chunk_export import fingerprint
 
     sky_path = NFS4_TRACK_SKY.path(id) if id else None
     text = _linked_text(id, NFS4_TRACK_INI) if id else None
@@ -3469,9 +3709,14 @@ def write_nfs4_race_sky(id: Optional[str], path: str) -> Optional[dict]:
         return None
     night = nfs4_track_ini_name(id) == 'TrN.ini'
     settings = parse_nfs4_sky_settings(text)
-    images = {layer: f'sky/{layer}.png' for layer in ('sky', 'clouds', 'band')}
-    result = {
-        'images': images,
+    try:
+        key = (_file_stamp(sky_path), text, night)
+    except OSError:
+        return None
+    if not write_race_sky_layers(path, key, lambda: nfs4_race_sky(sky_path, text, night)):
+        return None
+    return {
+        'images': SKY_LAYER_IMAGES,
         'radius': settings.hrzfRadius or 1,
         'clear_color': [0, 0, 0] if settings.hrzShouldDrawBlack else list(settings.hrzSkyTopColor),
         'cloud': None
@@ -3483,39 +3728,10 @@ def write_nfs4_race_sky(id: Optional[str], path: str) -> Optional[dict]:
             'height': settings.cloudHeight,
         },
     }
-    out = path_join(path, 'sky')
-    state_path = path_join(out, 'sky_state.json')
-    try:
-        stat = os.stat(sky_path)
-        key = fingerprint(
-            NFS4_SKY_EXPORT_VERSION, os.path.basename(sky_path), stat.st_mtime_ns, stat.st_size, text, night
-        )
-    except OSError:
-        return None
-    try:
-        with open(state_path) as f:
-            if json.load(f).get('key') == key and all(os.path.isfile(path_join(path, x)) for x in images.values()):
-                return result
-    except OSError, ValueError:
-        pass
-    try:
-        sky = nfs4_race_sky(sky_path, text, night)
-        if sky is None:
-            return None
-        layers = render_horizon_sky(sky, layers=True)
-        os.makedirs(out, exist_ok=True)
-        for layer, file in images.items():
-            save_spherical(getattr(layers, layer), path_join(path, file))
-    except Exception:
-        traceback.print_exc()
-        return None
-    with open(state_path, 'w') as f:
-        json.dump({'key': key}, f)
-    return result
 
 
-def write_nfs4_lane_textures(path: str, sfx_path: Optional[str], names) -> List[str]:
-    """The lane markings' textures `names` (`lin<n>`) of the game's `SFX.FSH` (`NFS4_TRACK_GLOW`) as
+def write_track_lane_textures(path: str, sfx_path: Optional[str], names) -> List[str]:
+    """The lane markings' textures `names` (`lin<n>`) of the game's `SFX.FSH` (`NFS3_TRACK_GLOW`, `NFS4_TRACK_GLOW`) as
     "textures/lin<n>.png", next to the track's own textures; none for an `SFX.FSH` that can't be read (an optional
     file: its error printed)"""
     from library import require_resource_as
@@ -3842,7 +4058,7 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
         )
         sfx_path = NFS4_TRACK_GLOW.path(id) if id else None
         exported += write_track_glow_textures(path, sfx_path)
-        exported += write_nfs4_lane_textures(path, sfx_path, self._lane_textures(data))
+        exported += write_track_lane_textures(path, sfx_path, self._lane_textures(data))
         exported += self._write_track_shading(data, id, path, painter)
         # the virtual road (road centre line points with road orientation vectors and wall distances, the data of
         # NFS3 COL "collision_data"), as parsed (game axes, Y up), positions and distances in meters as the map
@@ -3894,7 +4110,7 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
         "props/<model>_<hash of its data>", written for the requested blocks when out of date;
         `files`: "ai_line.json" / "ai_line_reverse.json" (`nfs4_ai_line_json` of spdFA.bin / spdRA.bin), written on
         every call, "glw0.png" / "glw3.png" (`write_track_glow_textures`), the lanes' "textures/lin<n>.png"
-        (`write_nfs4_lane_textures`), "track_shading.json" and the sky's layers (`_write_track_shading`; these when the
+        (`write_track_lane_textures`), "track_shading.json" and the sky's layers (`_write_track_shading`; these when the
         data changed since the last call, `nfs6_ps2_data_state`). Returns {'chunk_count', 'chunks': {i:
         {'fingerprint', 'files', 'position'}}, 'files'}, positions in export axes"""
         from resources.eac.maps.nfs4_spatial import nfs4_object_chunk
@@ -3953,7 +4169,7 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
         if written and written[0] == state and all(os.path.isfile(x) for x in written[1]):
             files += written[1]
         else:
-            shading = write_nfs4_lane_textures(path, sfx_path, self._lane_textures(data))
+            shading = write_track_lane_textures(path, sfx_path, self._lane_textures(data))
             shading += self._write_track_shading(data, id, path, painter)
             _NFS4_SHADING_WRITTEN[path] = (state, shading)
             files += shading

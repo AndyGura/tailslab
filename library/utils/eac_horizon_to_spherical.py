@@ -335,7 +335,7 @@ def _draw_sun(out, sun: SunSprite, headings, elevations):
 
 def render_horizon_sky(sky: HorizonSky, width: int = OUT_WIDTH, height: int = OUT_HEIGHT, layers: bool = False):
     """The sky sphere texture (height x width x 4 uint8 array) of the horizon settings. With `layers` the three
-    layers NFS4 fogs apart (`HorizonSkyLayers`) instead"""
+    layers NFS3 and NFS4 fog apart (`HorizonSkyLayers`) instead"""
     import numpy as np
 
     headings = output_headings(width)
@@ -425,10 +425,11 @@ def _straight_image(premultiplied, scale: float):
 
 
 class HorizonSkyLayers(NamedTuple):
-    """The sky in the three layers nfs4.exe fogs apart (Hrz_DrawHorizon 0x4cd4a0), RGBA uint8 sky sphere images:
-    `sky` the clear colour, the gradient and the sun (never fogged), `clouds` the cloud dome (straight colour and alpha:
-    added, or blended, over the sky; fogged at its depth with `cloudFog`), `band` the earth and the strips (straight
-    colour and alpha over both, fogged at the band's distance). A sun drawn in front of the clouds is in `sky` too"""
+    """The sky in the three layers nfs3.exe and nfs4.exe fog apart (Hrz_DrawHorizon 0x47a880, 0x4cd4a0), RGBA uint8
+    sky sphere images: `sky` the clear colour, the gradient and the sun (never fogged), `clouds` the cloud dome
+    (straight colour and alpha: added, or blended, over the sky; fogged at its depth with the fog clouds flag), `band`
+    the earth and the strips (straight colour and alpha over both, fogged at the band's distance). A sun drawn in front
+    of the clouds is in `sky` too"""
 
     sky: object
     clouds: object
@@ -840,24 +841,53 @@ def _image_entries(items, id: str, keep_repeated: bool = False):
     return entries
 
 
-def _shpi_entries(path: Optional[str]):
-    """`_image_entries` of an SHPI file (`SKY.FSH`; a compressed one too: NFS4 `sky.qfs`), {} when there is none or
-    it can't be read"""
+def _shpi_items(path: Optional[str]):
+    """(id, items (alias, data, block)) of an SHPI file (a compressed one too: NFS4 `sky.qfs`, NFS3 `TR<nn>0.QFS`), None
+    when there is none or it can't be read"""
     if not path:
-        return {}
+        return None
     from library import require_resource_as
     from library.utils.id import path_to_name
     from resources.eac.archives import ShpiBlock
 
     try:
         file_id, block, data = require_resource_as(path_to_name(path), ShpiBlock)
-        items = [
+        return file_id, [
             (x['alias'], x['item']['data'], block.item_block.possible_blocks[x['item']['choice_index']])
             for x in data['children']
         ]
     except Exception:
-        return {}
-    return _image_entries(items, file_id)
+        return None
+
+
+def _shpi_entries(path: Optional[str]):
+    """`_image_entries` of an SHPI file (`SKY.FSH`, NFS4 `sky.qfs`), {} when there is none or it can't be read"""
+    loaded = _shpi_items(path)
+    return _image_entries(loaded[1], loaded[0]) if loaded else {}
+
+
+def _first_strips(file_id: str, items) -> list:
+    """The strips of an NFS2 SE / NFS3 sky: the first 8 images of the track's texture archive, whatever their names
+    (nfs2sea.exe 0x42e8f0, nfs3.exe 0x478b70: `0000`..`0007`, NFS3 TRK004 / TRK006 `HOR1`..`HOR8`, NFS2 SE TR08
+    `MONO`; nfs2sen.exe draws strip k % 8 from its table 0x51b790 the same way); none with fewer"""
+    strips = list(entry[0] for entry in _image_entries(items[:STRIPS], file_id, keep_repeated=True).values())
+    return strips if len(strips) == STRIPS else []
+
+
+def nfs3_race_sky(qfs: Optional[str], sky_fsh: Optional[str], hrz_text: str) -> Optional[HorizonSky]:
+    """The sky of an NFS3 race by day from the text of the track's `3TR<nn>.HRZ`, its `TR<nn>0.QFS` (path: the strips,
+    `_first_strips`) and the `SKY.FSH` next to it (path: the clouds `CLDD`, the sun `SUND` with its text; Hrz_LoadSkyFsh
+    0x47ac30), None when the settings can't be read"""
+    from resources.eac import horizons
+
+    settings = horizons.parse_nfs3_horizon_settings(hrz_text)
+    if settings is None:
+        return None
+    loaded = _shpi_items(qfs)
+    strips = _first_strips(*loaded) if loaded else []
+    textures = _shpi_entries(sky_fsh)
+    sun, sun_text = textures.get('SUND', (None, None))
+    return nfs3_sky(settings, strips, textures.get('CLDD', (None,))[0], sun, sun_text)
 
 
 def serialize_horizon_sky(items, path: str, id: str) -> List[str]:
@@ -877,12 +907,7 @@ def serialize_horizon_sky(items, path: str, id: str) -> List[str]:
         names = [f'HDC{i}' for i in range(STRIPS)]
         strips = [entries[name][0] for name in names] if all(name in entries for name in names) else []
     else:
-        # nfs2sea.exe 0x42e8f0, nfs3.exe 0x478b70: the first 8 textures of the track's texture archive, whatever
-        # their names (`0000`..`0007`, NFS3 TRK004 / TRK006 `HOR1`..`HOR8`, NFS2 SE TR08 `MONO`); nfs2sen.exe draws
-        # strip k % 8 from its table 0x51b790 the same way
-        strips = list(entry[0] for entry in _image_entries(items[:STRIPS], id, keep_repeated=True).values())
-        if len(strips) < STRIPS:
-            strips = []
+        strips = _first_strips(id, items)
 
     text = _settings_text(id)
     if kind == 'nfs2':

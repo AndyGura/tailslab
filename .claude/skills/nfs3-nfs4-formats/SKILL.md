@@ -252,8 +252,37 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   `3TR<nn>.HRZ` ambient light (0x419750 -> 0x419660: c * p / 100; 100 in every day HRZ). `FrdMapSerializer` gives
   the terrain (every exported level), POLYOBJ and XOBJ meshes these colours (`track_shading_colors`,
   `nfs3_ambient_percent`; RGB / 255, the alpha left out): OBJ `v` colours, GLB COLOR_0 float VEC3. Prop models of the same geometry are one
-  model only with the same colours too (`_deduplicate_models`). The GUI track viewer draws them (`terrainVertexShading`
-  of the adapter: texel x pow(colour, 2.2), as nfs-web).
+  model only with the same colours too (`_deduplicate_models`). The GUI track viewer draws them as the game
+  (`Nfs3TrackMapEntity`, below).
+- How nfs3.exe draws the track (D3DA.DLL: nfs-web `decomp/nfs3/port-work/track-look/NOTES.md`): NFS4's way (below) with
+  these differences. Every texture repeats (THRASH 0xd = 1 at the 3D setup 0x431b40, each frame; nfs4.exe clamps);
+  the poly handler (Render_PolyQuadK6 0x433840) never touches the z state, so the additive polygons and the lanes
+  write depth. The kind is the texture block's (`TextureBlock.flags`, the same for every item of one image,
+  `nfs3_texture_kind`): 0x02 additive (corners 0x7f7f7f7f, Render_AddSortedPolys: the scene's translucent list, back
+  to front; the `<additive>` images), 0x04 drawn back to front after the opaque polygons (FUN_004c7790, as a polygon
+  with a vertex alpha below 0xff); the QFS images are 1555 (alpha 0 / 1). Polygon `flags` 0x01 turns the fog off (no
+  track sets it); no scrolling textures. The lanes (chunk 6) are `lane` texture blocks: `lin<texture_id>` of
+  `GameData/Render/Pc/SFX.FSH` (BWorld_LoadTextureBlocks 0x419ab0, Sfx_LoadTextures 0x4d5370), drawn with the high
+  level only, after the opaque polygons in block order (0x41b9b0). Chunk 10 (polyobj 3) and XOBJ chunk 3 are not drawn
+  at night or with weather. Fog: the HRZ's (Hrz_FogAtSlice 0x478e10: the first fog region holding the camera's slice,
+  without nfs4.exe's density check), Fog_SetDensity 0x470ad0 and the sky's FUN_00470b20 as nfs4.exe's with the HRZ's
+  fog pixmap effect (1..100 % x 0.01) as fogHorizon and its radius. The sky (Hrz_DrawHorizon 0x47a880): gradient and
+  sun unfogged, clouds fogged with the fog clouds flag, earth and strips at the radius; clear colour the sky top colour
+  (black with the black horizon flag). D3DA.DLL's fog is Glide's EXP table (state 0x15 = 4) made once at the race
+  start and looked up by 1 - rhw (vertex fog): TailsLab draws exp(-density x eye depth), the Voodoo driver's fog of
+  the vertices' w, not that quirk.
+- The export: materials `<texture>` (a `lane` texture block's `lin<n>`), `@a<frames>x<ticks>` animated, `@l` a lane
+  (`block_<i>_lod0_lanes` with every level, else `block_<i>_lanes`; `textures/lin<n>.png`, `write_track_lane_textures`
+  of the linked file `NFS3_TRACK_GLOW`). `track_shading.json` (`FrdMapSerializer._write_track_shading`, NFS4's keys):
+  `scale` 1, `textures` (`nfs3_texture_kind` by name), `animations`, `fog` (`nfs3_track_fog`: the day HRZ's, the
+  regions' before / apex / after as start / center / end, `every_region` true), `slices` (`nfs3_fog_slices`: the COL
+  slice centres, else the block positions), `sky` (`write_nfs3_race_sky`: `nfs3_race_sky` of the HRZ, the first 8
+  images of the QFS and the linked file `NFS3_TRACK_SKY` = `SKY.FSH` (`CLDD`, `SUND`), the layers of
+  `write_race_sky_layers`; the dome height the file's x 3). The chunked export writes it and the lane textures when the
+  data changed (`_NFS3_SHADING_WRITTEN`). `Nfs3TrackMapEntity` draws by it (`FrdTrackMapEntity` with NFS3's
+  `FrdTrackLook`: depth writes of the additive textures and the lanes, every texture repeated). Not drawn as the game:
+  the night / weather HRZ files (their fog, sky and ambient light), the vertex alpha (OBJ colours are RGB), the
+  per-polygon sort.
 - Texture corners (`texture_blocks` `corners`: UV k on the k-th drawn vertex, quad drawing 0x433bb0): nfs3.exe draws
   a block's terrain, lane and POLYOBJ polygons with their vertices in file order (0x41b300), XOBJ polygons in the
   order 1, 0, 3, 2 (0x41b640): texture mirrored, front side turned. `FrdMapSerializer` writes XOBJ quads in that
@@ -284,8 +313,8 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   `Nfs3TrackMapEntity` of nfs-three-lib): chunked (`FrdMapSerializer.serialize_chunks`: a block per chunk, every level
   of detail, its extra objects as dummies with their models in `props/xobj_<chunk>_<index>_<data hash>/` and its light
   sources as dummies, the fingerprint of a block its data, polygons, props, the texture table, QFS names and ambient
-  light; the whole-track `files` `track_route.json`, `collision.json`, `track_ai.json`, `texture_animations.json`,
-  `glw0.png`). Spatial kinds of `FrdMap` (`resources/eac/maps/nfs3_spatial.py`, export space [x, z, y], chunk = block,
+  light; the whole-track `files` `track_route.json`, `collision.json`, `track_ai.json`, `glw0.png`, `glw3.png`, and
+  `track_shading.json`, the sky's layers and the lanes' textures when the data changed). Spatial kinds of `FrdMap` (`resources/eac/maps/nfs3_spatial.py`, export space [x, z, y], chunk = block,
   slice s in block s >> 3): `prop` the extra objects (a static one's `pt_ref` with its block reference
   `xobj[cross_no]` and its POLYOBJ reference, turned around the vertical axis by turning its vertices and `facing` -=
   yaw x 256 / 2π; an animated one's keyframes shifted; dummy property `xobj` "<chunk>/<index>"), `terrain_vertex` (the
@@ -334,9 +363,9 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   min(127, 262144 / d²). `NFS3_TRACK_SOUNDS` is a block linked file of `FrdMap` (the GUI's area panel reads it).
 - Animated textures: a polygon with `flags` 0x04 (only block objects and extra objects in the NFS3 tracks) shows the
   `texture_blocks` item `tex_flags` + (sim tick / ticks per frame) % frames (0x41b300, 0x41b640). The painter gives it
-  its own material `<first frame>@<frames>x<ticks>` (one image animates at several rates: TR05, TR08), its `map_Kd`
-  the first frame (`material_texture`), and `texture_animations.json` maps the material to `{fps: 64 / ticks,
-  frames}`; `Nfs3TrackMapEntity` loads it from the export by default (`TrackMapEntity` loads `<texture>.png` of a
+  its own material `<first frame>@a<frames>x<ticks>` (one image animates at several rates: TR05, TR08), its `map_Kd`
+  the first frame (`material_texture`), and `track_shading.json` `animations` maps the material to `{fps: 64 / ticks,
+  frames}` (`Nfs3TrackMapEntity` changes the frames at the race time; `TrackMapEntity` loads `<texture>.png` of a
   `<texture>@...` material).
 - `FrdMapSerializer` also writes `collision.json` (`nfs3_collision_json`, `format_version` 1, meters, game axes): per
   block what nfs3.exe's road physics reads (polygon search 0x41e990, road frame 0x420230, walls 0x4304b0, objects
@@ -413,14 +442,15 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   `HNC0`..`HNC7` (day `HDC`, weather `W` for `C`, FUN_004c8ed0), `CLDN`, `SUNN`.
 - The export's materials (`nfs4_polygon_material`, `nfs4_lane_material`): the texture name and `@` tokens, `@a<frames>x
   <ticks>` animated, `@s<k>x<period>` scrolling, `@w` repeated, `@l` a lane (`block_<i>_lod0_lanes` with every level,
-  else `block_<i>_lanes`; `textures/lin<n>.png` from SFX.FSH, `write_nfs4_lane_textures`). `track_shading.json`
+  else `block_<i>_lanes`; `textures/lin<n>.png` from SFX.FSH, `write_track_lane_textures`). `track_shading.json`
   (`Nfs4FrdMapSerializer._write_track_shading`, `format_version` 1): `scale`, `textures` (kinds by name), `animations`
   (`{fps, frames}` by material), `fog` (`nfs4_track_fog`), `slices` (vroad centres, metres), `sky`
   (`write_nfs4_race_sky`: the linked file `NFS4_TRACK_SKY` = `sky.qfs` with the FRD's ini, `nfs4_race_sky`, rendered as
-  `HorizonSkyLayers`: `sky/sky.png` gradient and sun, `sky/clouds.png`, `sky/band.png` earth and strips, straight
-  alpha; made again when the archive or the ini text changed, `sky/sky_state.json`; `radius`, `clear_color`,
+  `HorizonSkyLayers` by `write_race_sky_layers`: `sky/sky.png` gradient and sun, `sky/clouds.png`, `sky/band.png` earth
+  and strips, straight alpha; made again when what they are made of changed, `sky/sky_state.json`; `radius`, `clear_color`,
   `cloud` mode / fog / dome). The chunked export writes it and the lane textures when the data changed
-  (`_NFS4_SHADING_WRITTEN`). `Nfs4TrackMapEntity` (`nfs4-track-shading.ts`) draws by it: `nfs4TrackMaterial` (display
+  (`_NFS4_SHADING_WRITTEN`). `Nfs4TrackMapEntity` (`FrdTrackMapEntity` of `frd-track-map-entity.ts` with NFS4's
+  `FrdTrackLook`, shared with NFS3; `nfs4-track-shading.ts`) draws by it: `nfs4TrackMaterial` (display
   space math, front faces only: the export's back faces are the two-sided polygons'), the fog of the vroad slice
   nearest to the camera (`nfs4FogAt`), the race's sky around the camera (`nfs4SkyMaterial`, the dome's depth
   `nfs4CloudDistance`); scene options sky (the game's / the viewer's), fog, glows; without the file the terrain
