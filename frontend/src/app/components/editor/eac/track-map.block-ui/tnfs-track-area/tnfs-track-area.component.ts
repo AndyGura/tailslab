@@ -110,17 +110,24 @@ export class TnfsTrackAreaComponent implements OnChanges, OnDestroy {
   // The images of the track's texture ids, again when its textures are exported again (another texture set picked, an
   // image edited)
   private async loadTextures(resourceId: string) {
+    const token = ++this.texturesToken;
     try {
       const textures = await this.main.api.areaTextures(resourceId);
-      if (resourceId === this.resourceId) {
+      if (token === this.texturesToken && resourceId === this.resourceId) {
         this.textures = textures || {};
       }
     } catch (err) {
+      if (token !== this.texturesToken) {
+        return;
+      }
       console.warn('Could not get the textures of the track', err);
       this.textures = {};
     }
     this.cdr.markForCheck();
   }
+
+  // the latest load of the textures: an older one finishing later (failed too) changes nothing
+  private texturesToken = 0;
 
   // the thumbnail of a texture id, null without an image
   thumbnail(group: TnfsTextureGroup, textureId: number): string | null {

@@ -268,8 +268,14 @@ export class Nfs3TrackAreaComponent implements OnChanges, OnDestroy {
         this.bankSounds = sounds.sort((a, b) => a.slot - b.slot);
       }
     } catch (err) {
+      if (bankId !== this.bankId) {
+        return;
+      }
       console.warn('Could not export the sound bank', err);
       this.bankSounds = [];
+    }
+    if (bankId !== this.bankId) {
+      return;
     }
     this.bankLoading = false;
     this.cdr.markForCheck();
