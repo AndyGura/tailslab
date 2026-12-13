@@ -12,7 +12,6 @@ import os
 import threading
 import time
 import traceback
-from collections.abc import Sequence
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from library.linked_files import LinkedFile
@@ -291,21 +290,6 @@ class _SectionJsons:
         return self.made[k]
 
 
-class _Fingerprints(Sequence):
-    """Fingerprints of the chunks, computed on access (`export_chunks` without pruning asks for the requested ones)"""
-
-    def __init__(self, count: int, compute):
-        self.count, self.compute = count, compute
-
-    def __len__(self) -> int:
-        return self.count
-
-    def __getitem__(self, k):
-        if not 0 <= k < self.count:
-            raise IndexError(k)
-        return self.compute(k)
-
-
 class BlackBoxWorldSerializer(BaseFileSerializer):
     """An NFSU / NFSU2 / NFSMW world (`NfsuTrackBundle`, `Nfsu2LocationBundle`, `NfsmwLocationBundle`) of the game
     `world_game`, world axes (Z up), into the folder:
@@ -422,12 +406,12 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
             return self._serialize_chunks(data, path, id, chunks)
 
     def _serialize_chunks(self, data: dict, path: str, id, chunks: List[int]) -> Dict:
-        from serializers.common.chunk_export import export_chunks, fingerprint
+        from serializers.common.chunk_export import LazyFingerprints, export_chunks, fingerprint
 
         world = self._world(data, id)
         state = self._export_state(path, id)
         sections = _SectionJsons(self, world)
-        fingerprints = _Fingerprints(
+        fingerprints = LazyFingerprints(
             len(world.chunks), lambda k: fingerprint(BLACKBOX_WORLD_FORMAT_VERSION, sections[k])
         )
 

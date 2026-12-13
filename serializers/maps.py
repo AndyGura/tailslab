@@ -19,7 +19,7 @@ from resources.eac.maps import RoadSplinePoint
 from resources.eac.maps.nfs6 import NFS6_LEVEL_DATA, NFS6_LEVEL_DRVPATH, NFS6_ROUTE_TRACK_FOLDER, NFS6_TRACK_PERSIST
 from serializers import BaseFileSerializer
 from serializers.base import MODEL_UI
-from serializers.common.chunk_export import export_chunks, fingerprint
+from serializers.common.chunk_export import LazyFingerprints, export_chunks, fingerprint
 from serializers.common.three_d import (
     SubMesh,
     Mesh,
@@ -5757,24 +5757,6 @@ class Nfs6Ps2TrackChunks:
         return key
 
 
-class _LazyFingerprints:
-    """Fingerprints of `count` chunks computed when asked for (`export_chunks` without pruning asks for those of the
-    chunks requested only)"""
-
-    def __init__(self, count: int, compute):
-        self.count = count
-        self.compute = compute
-        self.cache: Dict[int, str] = {}
-
-    def __len__(self) -> int:
-        return self.count
-
-    def __getitem__(self, k):
-        if k not in self.cache:
-            self.cache[k] = self.compute(k)
-        return self.cache[k]
-
-
 def nfs6_ps2_track_chunks(data: dict) -> Nfs6Ps2TrackChunks:
     """The chunks of an NFS Hot Pursuit 2 (PS2) track bundle's export, made again when its world changed (the last
     track's kept: the viewer asks for them on every change of its race)"""
@@ -5967,7 +5949,7 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
                     written[k] = [out_path]
                 return written
 
-            fingerprints = _LazyFingerprints(len(track.sceneries), lambda k: fingerprint(world_key, section(k)))
+            fingerprints = LazyFingerprints(len(track.sceneries), lambda k: fingerprint(world_key, section(k)))
             states = export_chunks(path, fingerprints, chunks, write_chunks, prune=False)
             files = files + self._layout_and_race_files(data, track, path, world_key)
             return {

@@ -24,6 +24,26 @@ def fingerprint(*parts: Any) -> str:
     return hashlib.sha1(json.dumps(parts, sort_keys=True, default=repr).encode()).hexdigest()
 
 
+class LazyFingerprints(Sequence):
+    """Fingerprints of `count` chunks computed when asked for, each once (`export_chunks` without pruning asks for
+    those of the chunks requested only)"""
+
+    def __init__(self, count: int, compute: Callable[[int], str]):
+        self.count = count
+        self.compute = compute
+        self.cache: Dict[int, str] = {}
+
+    def __len__(self) -> int:
+        return self.count
+
+    def __getitem__(self, k):
+        if not 0 <= k < self.count:
+            raise IndexError(k)
+        if k not in self.cache:
+            self.cache[k] = self.compute(k)
+        return self.cache[k]
+
+
 def export_chunks(
     path: str,
     fingerprints: Sequence[str],
