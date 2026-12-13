@@ -391,9 +391,15 @@ export class Nfs5CarPartsBlockUiComponent extends CarSpecEditorBase implements O
 
   // ---------- the cars using the part (the linked nfs5.car) ----------
 
+  // the latest lookup of the cars: an older one finishing later shows nothing
+  private carsToken = 0;
+
   async loadCars() {
     if (!this.resourceId || !this.main?.api) return;
-    this.carsPath = await linkedNfs5File(this.main.api, this.resourceId, NFS5_CARS_FILE);
+    const token = ++this.carsToken;
+    const carsPath = await linkedNfs5File(this.main.api, this.resourceId, NFS5_CARS_FILE);
+    if (token !== this.carsToken) return;
+    this.carsPath = carsPath;
     if (!this.carsPath) {
       this.cars = null;
       this.carUses = [];
@@ -402,6 +408,7 @@ export class Nfs5CarPartsBlockUiComponent extends CarSpecEditorBase implements O
       return;
     }
     const data = await loadNfs5File<any>(this.main.api, this.carsPath);
+    if (token !== this.carsToken) return;
     this.cars = data?.['cars'] || null;
     this.carsNote = this.cars ? '' : 'nfs5.car could not be read.';
     this.buildCarUses();

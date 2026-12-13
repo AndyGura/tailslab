@@ -331,9 +331,14 @@ export class Nfs5CarsBlockUiComponent extends CarSpecEditorBase implements OnIni
 
   // ---------- parts ----------
 
+  // the latest lookup of the parts: an older one finishing later shows nothing
+  private partsToken = 0;
+
   async loadParts() {
     if (!this.resourceId || !this.main?.api) return;
+    const token = ++this.partsToken;
     const loaded = await loadNfs5Parts(this.main.api, this.resourceId);
+    if (token !== this.partsToken) return;
     this.partsPath = loaded?.path || null;
     this.parts = loaded?.byId || null;
     this.partsNote = loaded ? '' : 'No nfs5.prt (linked file): the parts are listed by id only.';

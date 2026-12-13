@@ -35,12 +35,17 @@ export abstract class Nfs5CareerEditorBase extends CarSpecEditorBase implements 
     this.loadLookups().then();
   }
 
+  // the latest lookup: an older one finishing later shows nothing
+  private lookupToken = 0;
+
   async loadLookups() {
     if (!this.resourceId || !this.main?.api) return;
+    const token = ++this.lookupToken;
     const [cars, parts] = await Promise.all([
       loadNfs5Cars(this.main.api, this.resourceId),
       loadNfs5Parts(this.main.api, this.resourceId),
     ]);
+    if (token !== this.lookupToken) return;
     this.carsPath = cars?.path || null;
     this.cars = cars?.byId || null;
     this.partsPath = parts?.path || null;
