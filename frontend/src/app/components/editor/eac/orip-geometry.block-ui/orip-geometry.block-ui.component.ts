@@ -122,6 +122,8 @@ export class OripGeometryBlockUiComponent extends ModelBlockUiBase<TnfsCarMeshCo
 
   async onObjectLoaded(obj: Object3D) {
     const load = this.shown.start();
+    // nothing of the previous model stays: its controls would drive a disposed controller
+    this.customControls = [];
     // TNFS draws texels unfiltered (PC and PSX), and the car colors are replaced by exact texel color
     obj.traverse(o => {
       if (o instanceof Mesh) {

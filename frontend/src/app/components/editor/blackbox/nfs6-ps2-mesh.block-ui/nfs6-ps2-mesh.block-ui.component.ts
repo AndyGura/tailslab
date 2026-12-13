@@ -47,6 +47,9 @@ export class Nfs6Ps2MeshBlockUiComponent extends ModelBlockUiBase<Nfs6Ps2CarMesh
 
   async onObjectLoaded(obj: Object3D) {
     const load = this.shown.start();
+    // nothing of the previous model stays: its controls would drive a disposed controller
+    this.customControls = [];
+    this.names = {};
     const infoPath = this.preview.files.find(x => x.endsWith('/model.json'));
     if (!infoPath) {
       return;

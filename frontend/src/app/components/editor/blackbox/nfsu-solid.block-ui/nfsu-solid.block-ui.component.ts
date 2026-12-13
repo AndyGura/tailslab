@@ -40,6 +40,8 @@ export class NfsuSolidBlockUiComponent extends ModelBlockUiBase<NfsuMeshControll
 
   async onObjectLoaded(obj: Object3D) {
     const load = this.shown.start();
+    // nothing of the previous model stays
+    this.textureNames = {};
     const infoPath = this.preview.files.find(x => x.endsWith('/model.json'));
     if (!infoPath) {
       return;
