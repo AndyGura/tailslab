@@ -302,8 +302,21 @@ class ChangesService:
     @classmethod
     def unsaved_files(cls) -> Set[str]:
         """The ids of the files whose data in memory differs from the disk"""
-        names = set(cls.saved_revisions).union(*(change_files(c) for c in cls.changes))
-        return {name for name in names if cls.is_unsaved(name)}
+        # the files of every change found once, each file's changes then looked up by index
+        positions: Dict[str, List[int]] = {}
+        for i, change in enumerate(cls.changes):
+            for name in change_files(change):
+                positions.setdefault(name, []).append(i)
+        unsaved = set()
+        for name in set(cls.saved_revisions).union(positions):
+            saved = cls.saved_revisions.get(name, 0)
+            if saved is None:
+                unsaved.add(name)
+                continue
+            lo, hi = sorted((saved, cls.local_revision))
+            if any(lo <= i < hi for i in positions.get(name, ())):
+                unsaved.add(name)
+        return unsaved
 
     @classmethod
     def edit_state(cls, name: str) -> Optional[str]:
