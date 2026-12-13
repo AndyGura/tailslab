@@ -1161,6 +1161,8 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (
+        // the editor of a hidden tab (the pointer still over its place after "Edit texture" opened another tab)
+        (this.tabContext && !this.tabContext.active$.value) ||
         !this.pointerOver ||
         this.view !== '3d' ||
         e.ctrlKey ||
