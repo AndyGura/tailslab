@@ -14,6 +14,7 @@ import {
 import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
 import { VIEWER_SKY } from '../../common/model-editor/viewer-sky';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
+import { splitId } from '../../../../utils/join-id';
 import {
   TrackAreaShapes,
   TrackHomeView,
@@ -388,7 +389,7 @@ export function blackBoxRouteInfo(layout: TrackLayout | null): TrackRouteInfo | 
 // The key of the world export's mesh ("<pack>_<index>") of an object's model (`spatial_models`: the mesh chunk of the
 // stream file, `<stream>__chunks/<pack>/data/chunks/<index>/data`), null for another resource
 export function blackBoxMeshKey(modelId: string): string | null {
-  const match = /__chunks\/(\d+)\/data\/chunks\/(\d+)\/data$/.exec(modelId);
+  const match = /^chunks\/(\d+)\/data\/chunks\/(\d+)\/data$/.exec(splitId(modelId)[1]);
   return match ? `${match[1]}_${match[2]}` : null;
 }
 

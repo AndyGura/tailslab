@@ -3,7 +3,7 @@ import { ApiDelegateService } from './api/api-delegate.service';
 import { BehaviorSubject, combineLatest, Subject } from 'rxjs';
 import { Resource } from '../components/editor/types';
 import { SubscribableGuiComponent } from '../components/editor/gui.component';
-import { splitId, splitLastIdPart } from '../utils/join-id';
+import { idSuffix, isIdWithin, splitId, splitLastIdPart } from '../utils/join-id';
 import { OpenFilesService } from './open-files.service';
 import { isLazyStub } from '../utils/lazy';
 
@@ -98,7 +98,7 @@ class ChangeExecutor {
   // A change is applied to the data of its file's tab; a file without a tab gets one with its data in memory, the
   // change in it (`ChangesService.filesToOpen$`)
   private static isOfResource(resource: Resource, id: string): boolean {
-    return !!resource && id.startsWith(resource.id + '__');
+    return !!resource && id !== resource.id && isIdWithin(id, resource.id);
   }
 
   private static locateId(resource: Resource, id: string, stubEnd: boolean = false): any {
@@ -107,9 +107,7 @@ class ChangeExecutor {
       throw new Error('Cannot apply change to the top-level resource');
     }
     if (!ChangeExecutor.isOfResource(resource, id)) return null;
-    let dataPath = id
-      .substring(resource.id.length)
-      .replace('__', '/')
+    let dataPath = idSuffix(resource.id, id)
       .split('/')
       .filter(x => x);
     let data: any = resource.data;
