@@ -1203,13 +1203,25 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
         });
         this.mapCopies.set(key, copy);
       }
-      copy.then(texture => {
-        const m = material as MeshBasicMaterial;
-        if (this.wantedMaps.get(material) === url && m.map !== texture) {
-          m.map = texture;
-          m.needsUpdate = true;
-        }
-      });
+      copy.then(
+        texture => {
+          const m = material as MeshBasicMaterial;
+          if (this.wantedMaps.get(material) === url && m.map !== texture) {
+            m.map = texture;
+            m.needsUpdate = true;
+          }
+        },
+        err => {
+          // tried again by the next choice of it
+          if (this.mapCopies.get(key) === copy) {
+            this.mapCopies.delete(key);
+          }
+          if (this.wantedMaps.get(material) === url) {
+            this.wantedMaps.delete(material);
+          }
+          console.warn(`Could not load ${url}`, err);
+        },
+      );
     }
   }
 
@@ -1229,9 +1241,13 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
       (mesh.material as Material).dispose();
     }
     this.flareGeometry?.dispose();
+    // the copies, then the textures loaded (the animation frames' and the maps' originals, the flares')
     for (const copy of this.mapCopies.values()) {
-      copy.then(texture => texture.dispose());
+      copy.then(texture => texture.dispose()).catch(() => {});
     }
     this.animations.forEach(a => a.dispose());
+    for (const texture of Object.values(this.textures)) {
+      texture.then(t => t.dispose()).catch(() => {});
+    }
   }
 }

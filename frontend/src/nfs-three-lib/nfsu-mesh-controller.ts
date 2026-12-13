@@ -973,7 +973,11 @@ export class NfsuMeshController {
         ? new TextureAnimationFrames(map, shading.animation, name =>
             this.options.frameTexture
               ? this.options.frameTexture(name)
-              : this.textureLoader.loadAsync(`${this.baseUrl}textures/${name}.png`),
+              : // the controller's own: disposed with it
+                this.textureLoader.loadAsync(`${this.baseUrl}textures/${name}.png`).then(texture => {
+                  this.textures.push(texture);
+                  return texture;
+                }),
           )
         : null;
     if (frames) {
