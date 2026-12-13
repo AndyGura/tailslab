@@ -221,12 +221,10 @@ class _Nfs6Ps2MeshLayout(VertexRecordLayout):
             super().__init__([])
             return
         super().__init__([(self.mesh.vertices, self.mesh.normals, self.mesh.triangles)])
-        # 32-bit fields of the positions of every record, for the bounding boxes (records without one: their first)
+        # 32-bit fields of the positions of every record, for the bounding boxes; -1 for a coordinate a record does not
+        # store (0.0, as `record_position` reads it)
         self.position_fields = np.array(
-            [
-                [(o if o is not None else x['position'][0]) // 4 for o in x['position']]
-                for x in self.mesh.vertex_offsets
-            ],
+            [[o // 4 if o is not None else -1 for o in x['position']] for x in self.mesh.vertex_offsets],
             dtype=np.int64,
         ).reshape(-1, 3)
         self.record_draw_groups = np.array(self.mesh.vertex_groups, dtype=np.int64)
@@ -284,7 +282,8 @@ class Nfs6Ps2MeshSpatialEditable(VertexRecordSpatialEditable):
 
         vif = self._vif(read_data, layout)
         fields = np.frombuffer(vif, dtype='<f4', count=len(vif) // 4)
-        before = fields[layout.position_fields].astype(np.float64)
+        stored = layout.position_fields >= 0
+        before = np.where(stored, fields[np.where(stored, layout.position_fields, 0)], 0.0).astype(np.float64)
         boxes = [(f'{layout.header_path}/bounding_box_min', f'{layout.header_path}/bounding_box_max', slice(None))]
         for group in sorted({int(layout.record_draw_groups[r]) for r in records}):
             path = f'{layout.draw_groups_path}/{group}'
