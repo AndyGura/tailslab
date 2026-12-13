@@ -1055,12 +1055,20 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
       return;
     }
     // the lazy parts on its path loaded first (the position markers chunk of an NFS HP2 PS2 car)
-    ensureDataPath(this.mainService, resourceId, resourceData, handle.data_path).then(() => {
-      if (handle === (this.polygonMode ? this.polygonSelection[0] : this.selection[0])) {
-        this.selectionDetail = handleResource(resourceId, resourceData, this.resourceSchema, handle);
+    ensureDataPath(this.mainService, resourceId, resourceData, handle.data_path).then(
+      () => {
+        if (handle === (this.polygonMode ? this.polygonSelection[0] : this.selection[0])) {
+          this.selectionDetail = handleResource(resourceId, resourceData, this.resourceSchema, handle);
+          this.cdr.markForCheck();
+        }
+      },
+      err => {
+        // its fields stay hidden: an empty section is not shown
+        console.warn('Could not load the fields of', handle.data_path, err);
+        this.selectionDetail = null;
         this.cdr.markForCheck();
-      }
-    });
+      },
+    );
   }
 
   private setupSpatialEdit() {
