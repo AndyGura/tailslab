@@ -171,6 +171,11 @@ export class MainService {
     await this.changes.settled();
     await this.api.closeFile(tab.path);
     this.files.remove(id);
+    // a resource of the file revealed once is not selected again when the file is opened later
+    const revealed = this.reveal$.value;
+    if (revealed && idToPath(splitId(revealed)[0]) === tab.path) {
+      this.reveal$.next(null);
+    }
     await this.changes.syncState();
   }
 
