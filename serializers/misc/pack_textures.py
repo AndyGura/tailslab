@@ -182,19 +182,18 @@ class NfsuPackTexture(PackTexture):
         ]
 
     def encoded(self, levels: List[Image.Image]) -> Tuple[dict, Dict[str, dict]]:
-        from library.utils.colors import image_rgba
+        from library.utils.colors import decode_colors, encode_colors, image_rgba
         from library.utils.dxt import encode_dxt
         from resources.eac.utils import quantize_images_to_8bit
 
         buffer = bytearray(self.buffer)
         if self.palettized:
             # stored B, G, R, A; kept when it holds the image's colours (the vinyls' weights and masks)
-            stored = np.frombuffer(self.buffer, np.uint8, 1024, self.palette_offset).reshape(256, 4)
-            hint = [int(b) << 8 | int(g) << 16 | int(r) << 24 | int(a) for b, g, r, a in stored.tolist()]
+            stored = np.frombuffer(self.buffer, '<u4', 256, self.palette_offset)
+            hint = decode_colors('argb8888', stored).tolist()
             indexes, palette = quantize_images_to_8bit(levels, 256, keep_alpha=True, palette_hint=hint)
-            colors = np.array(palette + [0] * (256 - len(palette)), dtype='>u4').view(np.uint8).reshape(256, 4)
-            # stored B, G, R, A
-            buffer[self.palette_offset : self.palette_offset + 1024] = colors[:, [2, 1, 0, 3]].tobytes()
+            colors = encode_colors('argb8888', palette + [0] * (256 - len(palette)))
+            buffer[self.palette_offset : self.palette_offset + 1024] = colors.astype('<u4').tobytes()
             pixels = [bytes(x) for x in indexes]
         elif self.dxt:
             pixels = [encode_dxt(self.dxt, level.width, level.height, image_rgba(level)) for level in levels]
