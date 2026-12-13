@@ -180,6 +180,12 @@ class TestNfs6RaceWalk(unittest.TestCase):
         self.assertNotEqual(ends[1][1], ends[2][0])
         self.assertIsNone(ends[3])
 
+    def test_a_short_point_to_point_route_should_have_its_grid_before_its_finish(self):
+        route = race.RouteLine([[0.0, 0.0], [60.0, 0.0]], [0.0, 0.0], False)
+        lines = race.race_lines(route, route.xy, None, None, [])
+        self.assertLess(lines.front, lines.line)
+        self.assertLessEqual(lines.line, route.length)
+
     def test_race_route_should_follow_the_main_paths_back_from_the_line(self):
         data = _ai_paths()
         paths, closed = race.race_walk(data['road_paths']['paths'], [100, HEIGHT, 0])

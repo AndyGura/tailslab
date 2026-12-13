@@ -800,7 +800,11 @@ def race_lines(
     finish = old_line if old_line is not None and front < old_line <= route.length - LINE_CLAMP else None
     if finish is None:
         finish = max(front + GRID_SPACING, route.length - OPEN_FINISH_MARGIN)
-    return RaceLines(min(finish, route.length - LINE_CLAMP), front, keep_line and finish == old_line, keep_grid)
+    finish = min(finish, route.length - LINE_CLAMP)
+    # a route too short for the grid before the finish: the grid's front a place before the finish
+    if front >= finish:
+        front = max(finish - GRID_SPACING, 0.0)
+    return RaceLines(finish, front, keep_line and finish == old_line, keep_grid)
 
 
 def _ahead(distance: float, line: Optional[float], closed: bool, length: float) -> float:
