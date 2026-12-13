@@ -37,6 +37,30 @@ class TestSingleInstance(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.folder.name, 'gui_instance.json')))
         self.assertFalse(single_instance.hand_over_to_running_gui('some/file.FSH'))
 
+    def test_a_second_window_leaves_the_running_ones_file(self):
+        received = []
+        stop = single_instance.serve_gui_instance(received.extend)
+        self.addCleanup(stop)
+        path = os.path.join(self.folder.name, 'gui_instance.json')
+        with open(path) as f:
+            before = f.read()
+        self.assertIsNone(single_instance.serve_gui_instance(lambda paths: None))
+        with open(path) as f:
+            self.assertEqual(f.read(), before)
+
+    def test_a_connection_that_never_answers_does_not_keep_other_launches_waiting(self):
+        import json
+        import socket
+
+        done = threading.Event()
+        stop = single_instance.serve_gui_instance(lambda paths: done.set())
+        self.addCleanup(stop)
+        with open(os.path.join(self.folder.name, 'gui_instance.json')) as f:
+            port = json.load(f)['port']
+        with socket.create_connection(('127.0.0.1', port)):
+            self.assertTrue(single_instance.hand_over_to_running_gui('some/file.FSH'))
+            self.assertTrue(done.wait(5))
+
     def test_a_stale_instance_file_starts_a_window(self):
         with open(os.path.join(self.folder.name, 'gui_instance.json'), 'w') as f:
             f.write('{"port": 9, "key": "00", "pid": 1}')
