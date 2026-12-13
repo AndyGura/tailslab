@@ -324,7 +324,8 @@ class Nfs6Ps2PackTexture(PackTexture):
                 elif self.bits == 8:
                     pixels.append(level)
                 else:
-                    values = np.frombuffer(level, dtype=np.uint8).reshape(-1, 2)
+                    # two pixels a byte, the last one of an odd count (a 1x1 mipmap) alone in its byte
+                    values = np.frombuffer(level + bytes(len(level) % 2), dtype=np.uint8).reshape(-1, 2)
                     pixels.append((values[:, 0] | (values[:, 1] << 4)).astype(np.uint8).tobytes())
         for offset, level in zip(self._level_offsets()[: self._held_levels()], pixels):
             data[offset : offset + len(level)] = level
