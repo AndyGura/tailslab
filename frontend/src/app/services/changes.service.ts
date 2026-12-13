@@ -234,6 +234,7 @@ export class ChangesService {
     private readonly files: OpenFilesService,
   ) {
     this.api.onAppendChanges$.subscribe(([changes]) => {
+      this.appended += 1;
       this.rememberOrigin(changes);
       if (this._localRevision < this._changes.length) {
         this._changes.splice(this._localRevision);
@@ -253,8 +254,22 @@ export class ChangesService {
     return this.files.isUnsaved(fileId);
   }
 
+  // changes added to the history since the page loaded (the GUI's and the backend's): a copy of the backend's history
+  // asked for before one of them was added lacks it
+  private appended = 0;
+
+  // the history as the backend has it, once the backend has every change made here, taken again while a change was
+  // added during the call (the backend's own reach the page on their own, maybe before the answer)
   public async syncState() {
-    this._changes = await this.api.getChanges();
+    for (let attempt = 0; ; attempt++) {
+      await this.settled();
+      const appended = this.appended;
+      const changes = await this.api.getChanges();
+      if (appended === this.appended || attempt >= 5) {
+        this._changes = changes;
+        break;
+      }
+    }
     await this.refreshState();
   }
 
@@ -271,7 +286,7 @@ export class ChangesService {
 
   // new changes applied to the tabs' data; tabs asked for the files without one (their data from the backend holds
   // the changes)
-  private applied(newChanges: ChangeEntry[]) {
+  private applied(newChanges: ChangeEntry[], backendHasThem: Promise<unknown> = Promise.resolve()) {
     const affectedIds: Set<string> = new Set();
     const missing: Set<string> = new Set();
     for (const change of newChanges) {
@@ -284,7 +299,12 @@ export class ChangesService {
     }
     this.notifyUi(Array.from(affectedIds));
     if (missing.size) {
-      this.filesToOpen$.next(Array.from(missing));
+      // opened once the backend has the changes: each backend call runs on a thread of its own, the file's data
+      // read before them would lack them
+      backendHasThem.then(
+        () => this.filesToOpen$.next(Array.from(missing)),
+        () => {},
+      );
     }
   }
 
@@ -296,7 +316,7 @@ export class ChangesService {
     }
     this._changes.push(...newChanges);
     this._localRevision = this.changes.length;
-    // the backend calls run in order: a tab asked for a file of the changes opens after the backend has them
+    this.appended += 1;
     const update = this.track(
       this.api.onFeUpdate({
         newLocalRevision: this._localRevision,
@@ -304,7 +324,8 @@ export class ChangesService {
         poppedChanges: poppedChanges,
       }),
     );
-    this.applied(newChanges);
+    // a tab asked for a file of the changes opens after the backend has them
+    this.applied(newChanges, update);
     await update;
     this.track(this.refreshState()).then();
   }

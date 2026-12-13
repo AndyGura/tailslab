@@ -66,7 +66,10 @@ export class MainService {
     // loads again (the dev server's reload after a rebuild), not listed in the recent files again: their changes are
     // its history, taken again
     this.api.openArgFile$.subscribe(({ path, restored }) =>
-      this.openFile(path, { recent: !restored }).then(() => this.changes.syncState()),
+      this.openFile(path, { recent: !restored }).then(
+        () => this.changes.syncState(),
+        err => console.warn('Could not open', path, err),
+      ),
     );
     this.changes.filesToOpen$.subscribe(ids => this.openForChange(ids).then());
   }
@@ -105,6 +108,12 @@ export class MainService {
         this.files.activate(id);
       }
       const res = await this.api.openFile(path, forceReload, recent);
+      if (!this.files.tab(id)) {
+        // the tab was closed while the file was read: the backend lets the file go again (its close may have come
+        // before the open)
+        await this.api.closeFile(path).catch(() => {});
+        throw new Error(`${path} was closed while it opened`);
+      }
       const patch = res.schema
         ? { resource: res as Resource, error: null }
         : { resource: null, error: res as ResourceError };
@@ -130,7 +139,11 @@ export class MainService {
     const opened: FileTab[] = [];
     for (const id of ids) {
       if (!this.files.tab(id)) {
-        opened.push(await this.openFile(idToPath(id), { activate: false, recent: false }));
+        try {
+          opened.push(await this.openFile(idToPath(id), { activate: false, recent: false }));
+        } catch (err) {
+          console.warn('Could not open the file a change changed', id, err);
+        }
       }
     }
     if (opened.length) {
