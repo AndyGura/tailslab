@@ -5680,6 +5680,8 @@ def nfs6_ps2_world_key(data: dict) -> str:
     viewer asks for it with every chunk and mesh, a fingerprint of the whole bundle takes 0.3 s)"""
     from library.lazy import load_all
 
+    # the inner bundle, whether asked with it or with its COMP wrapper: one cached key for both
+    data = nfs6_ps2_bundle_data(data)
     state = nfs6_ps2_data_state(data)
     cached = _NFS6_PS2_WORLD_KEY.get('world')
     if cached is not None and cached[0] is data and cached[1] == state:
