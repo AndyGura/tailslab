@@ -150,6 +150,9 @@ export class TexturePackBlockUiComponent extends GuiComponent implements OnChang
       await this.select(textures.find(t => t.path === this.selected?.path) ?? textures[0] ?? null);
       this.reveal();
     } catch (err) {
+      if (token !== this.loadToken) {
+        return;
+      }
       console.error('Could not list the textures', err);
       this.textures = [];
       this.rows = [];
