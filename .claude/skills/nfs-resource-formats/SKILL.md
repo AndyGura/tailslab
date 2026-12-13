@@ -551,8 +551,10 @@ for the how-to.
 
 TNFS (`TriMap`), NFS2 (`TrkMap`), NFS3 (`FrdMap`), NFS4 (`Nfs4FrdMap`), NFS6 (`Nfs6AiPaths`), NFS6 PS2 (`Nfs6Ps2TrackBundle`) and NFSU (`NfsuTrackBundle`) tracks all render through
 one component, `TrackMapBlockUiComponent` in `frontend/.../editor/eac/track-map.block-ui/`, registered
-for each block class in `LAZY_DATA_BLOCK_COMPONENTS_MAP`. Its world entity `TrackMapWorldEntity`
-(`track-map-world.entity.ts`) is generic chunk-graph-of-OBJs-plus-texture-archive machinery.
+for each block class in `LAZY_DATA_BLOCK_COMPONENTS_MAP`. Its world entity `TrackMapEntity`
+(`frontend/src/nfs-three-lib/track-map-entity.ts`, a per-game subclass `*-track-map-entity.ts` next to it) with its
+chunk source `ObjTrackChunkSource` (`obj-track-chunk-source.ts`) is generic chunk-graph-of-OBJs-plus-texture-archive
+machinery.
 Per-game differences live in a `TrackMapAdapter` (`track-map-adapters.ts`): chunk positions, the road
 spline used by the minimap and "Spline item" fly-to (with orientation), whether the track is closed,
 texture archive kind (QFS/FAM), glob patterns for finding it, serializer settings for it, skybox,
@@ -567,7 +569,7 @@ so they depend only on three.js, gg-web-engine and rxjs (plus `setupNfs1Texture`
 `trackPropPose`, at the track's race time `TrackPropsAssets.animationTime`) and
 `TnfsTrackPropsController` (`tnfs-track-props-controller.ts`; FAM models and bitmaps with frame animation, mirrored
 tracks). They take dummies in gg-web-engine meta format (`GgDummy`) and a `TrackPropsAssets` (model by folder,
-texture, terrain material by texture name), which `TrackMapWorldEntity` implements with OBJ/MTL files and nfs-web
+texture, terrain material by texture name), which `TrackMapEntity` implements with OBJ/MTL files and nfs-web
 with its gg-web-engine loader; the viewer reads a chunk's dummies from its `_extra.json`.
 
 `chunkPositions` and the texture archive settings are optional. Without `chunkPositions` the
@@ -612,7 +614,7 @@ In `TrackMapBlockUiComponent.loadTextureArchive`, the `serializeResource(path)` 
 even when the adapter has no skybox and nothing reads its return value. The call has a load-bearing
 **side effect**: it's what makes the backend actually write the archive's texture PNGs (and, for
 FAM, props) to disk (under `resources/<path>/`, which the dev-server proxy and production static
-server both serve), which `TrackMapWorldEntity.getTerrainMaterial` then loads by predicting that same
+server both serve), which `TrackMapEntity.getTerrainMaterial` then loads by predicting that same
 path from the string alone - it never receives the call's return value. Drop the call and every
 terrain material silently falls back to the checkerboard placeholder texture with no error anywhere;
 the only symptom is a `console.warn('Problem with loading terrain material ...')` per texture, easy
