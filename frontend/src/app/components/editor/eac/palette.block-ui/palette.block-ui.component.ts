@@ -169,11 +169,20 @@ export class PaletteBlockUiComponent extends SubscribableGuiComponent implements
 
   ngAfterViewInit(): void {
     this.valueChange$.pipe(auditTime(150), takeUntil(this.destroyed$)).subscribe(([index, value]) => {
+      this.pendingValue = null;
       this.onValueSet(value, 'colors', 'data', index);
     });
   }
 
+  // the last colour picked, not set yet (`auditTime`): set when the editor closes before it is
+  private pendingValue: [number, number] | null = null;
+
   override ngOnDestroy() {
+    if (this.pendingValue) {
+      const [index, value] = this.pendingValue;
+      this.pendingValue = null;
+      this.onValueSet(value, 'colors', 'data', index);
+    }
     super.ngOnDestroy();
     this.destroyed$.next();
     this.destroyed$.complete();
@@ -246,6 +255,7 @@ export class PaletteBlockUiComponent extends SubscribableGuiComponent implements
     const alpha = color & 0xff;
     const value = parseColorInputValue(raw, alpha);
     if (value === null) return;
+    this.pendingValue = [this.selectedIndex, value];
     this.valueChange$.next([this.selectedIndex, value]);
   }
 
