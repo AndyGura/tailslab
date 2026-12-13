@@ -190,6 +190,9 @@ export class TexturePackBlockUiComponent extends GuiComponent implements OnChang
         this.texture = { ...texture, name: entry.name };
       }
     } catch (err) {
+      if (this.selected !== entry) {
+        return;
+      }
       console.error('Could not open the texture', err);
       this.texture = null;
       this.error = `${err}`;
