@@ -86,6 +86,8 @@ export class TrackRoutePanelComponent {
     this.busy = true;
     this.cdr.markForCheck();
     try {
+      // the edits made just before it reach the backend first
+      await this.mainService.changes.settled();
       const result = await this.mainService.api.spatialAction(this.resourceId, this.kind.kind, action, args);
       this.selectIds.emit(result.ids || []);
     } catch (err: any) {
@@ -106,6 +108,8 @@ export class TrackRoutePanelComponent {
     const noun = this.texts.noun;
     let slots;
     try {
+      // the edits made just before it reach the backend first: the race saved has them
+      await this.mainService.changes.settled();
       slots = await this.mainService.api.trackSlots(this.resourceId);
     } catch (err: any) {
       this.snackBar.open(`Could not list the ${noun}s to save as: ${err?.errorText || err?.message || err}`, 'OK', {
@@ -126,6 +130,7 @@ export class TrackRoutePanelComponent {
       return;
     }
     try {
+      await this.mainService.changes.settled();
       const result = await this.mainService.api.saveTrack(this.resourceId, race);
       this.snackBar.open(`Saved ${noun} ${race}: ${result.files.map(f => f.split(/[\\/]/).pop()).join(', ')}`, 'OK', {
         duration: 5000,
