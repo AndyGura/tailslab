@@ -162,6 +162,8 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
 
   private invalidateEntries() {
     this.entriesCache = this.rowsCache = this.positionsCache = this.collapsedCountCache = null;
+    // an entry inserted or removed changes the list in place: the names are counted again
+    this.duplicateAliasesKey = null;
   }
 
   // the entries the list shows (`isShownEntry`, the collapsed ones on demand), by their index in the block's list
