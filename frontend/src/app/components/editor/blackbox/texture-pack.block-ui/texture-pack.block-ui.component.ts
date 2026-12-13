@@ -19,7 +19,7 @@ import { chunkTitle } from '../chunk-bundle.block-ui/chunk-bundle.block-ui.compo
 import { Resource } from '../../types';
 import { PackTextureEntry } from '../../../../services/api/api-types';
 import { EntryListComponent, EntryListItem } from '../../common/entry-list/entry-list.component';
-import { isIdWithin } from '../../../../utils/join-id';
+import { idSuffix, isIdWithin } from '../../../../utils/join-id';
 
 // The row of a texture in the list: its name and size
 export function packTextureRow(entry: PackTextureEntry): EntryListItem {
@@ -110,10 +110,11 @@ export class TexturePackBlockUiComponent extends GuiComponent implements OnChang
       this.revealed = null;
       return;
     }
-    if (id === this.revealed || !this.resourceId || !id.startsWith(this.resourceId + '/')) {
+    // the pack may be the file's root block: its resources' ids follow it after `__`, not `/`
+    if (id === this.revealed || !this.resourceId || id === this.resourceId || !isIdWithin(id, this.resourceId)) {
       return;
     }
-    const path = id.slice(this.resourceId.length + 1);
+    const path = idSuffix(this.resourceId, id);
     const entry = this.textures.find(t => path === t.path || path.startsWith(t.path + '/'));
     if (entry) {
       this.revealed = id;
