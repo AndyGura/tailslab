@@ -8,6 +8,7 @@ Branch `improve-3d-editors` at `a07a81e`, compared with `main` at `c31652a`: 253
 - **Tests:** both CI suites pass on the branch. Backend `python -m unittest`: 1508 tests OK (13 skipped).
   Frontend Karma (ChromeHeadless): 749 of 749 OK.
 - **Findings:** 128 in total. 11 high, 27 medium, 88 low, 2 that already exist on `main`.
+- **Fixes:** see "Fix report" at the end: the commit of each finding and what to check with real game files.
 - **Coverage:** every changed source file was reviewed, hunk by hunk: about 92k changed lines in 442 files of
   `actions/`, `api/`, `library/`, `resources/`, `serializers/` and `frontend/src/` (components, services,
   `nfs-three-lib`), in nine parts of about 11k lines each, after four first passes by area. Only generated files
@@ -698,3 +699,144 @@ texture count, so a material with non-zero upper bytes is exported untextured wh
   `localStorage` use. The new lambda-computed lengths are not count, offset or size header fields.
 - The new `@gg-web-engine/three` imports in `nfs-three-lib` agree with the updated CLAUDE.md convention and the
   library's README.
+
+---
+
+## Fix report (2026-12-13)
+
+Every finding was fixed on `improve-3d-editors` except H9; L27 and L29 were checked and are not bugs. One commit per
+finding or group of related findings. After the fixes: backend `python -m unittest` 1529 tests OK (13 skipped),
+frontend Karma 752 of 752 OK, `ng build` compiles. New tests cover most backend fixes and the frontend helpers.
+
+### What to check with real game files
+
+These fixes were tested on the samples in `test/samples/` only, or not at all where no sample exists:
+
+1. **Round-trip of the games** (`NFS_GAMES_ROUNDTRIP=1`, `test/resources/test_games_directory.py`): no extension
+   may lose passed files. M17 changes how NFSU / NFSU2 / NFSMW geometry packs and the NFSU2 / NFSMW `GLOBALB.BUN`
+   part database are written, and E2 / M18 / L42 change NFSU and NFS HP2 PS2 texture and mesh paths.
+2. **H9** (skipped): find a file with more than one compressed texture pack and test it as described below.
+3. **M17** and **L21**: edit (not only round-trip) the files named below and compare with the game.
+4. **L84** and **L85** change how the game is drawn, from the comments rather than the executables: compare with
+   the game or the executables.
+5. `run.py convert` of `games/` before and after: outputs should differ only where the table says.
+
+### By finding
+
+| Finding | Commit | Status | To check with real files |
+|---|---|---|---|
+| H1, M27 | 4f0a13f | Fixed |  |
+| H2 | 8858a63 | Fixed | Export NFS2 and NFS4 tracks with lanes, repeated, scrolled or animated materials; the MTL `map_Kd` must name the right PNG. |
+| H3 | a2e6076 | Fixed | NFSU / NFSU2 meshes with a face left out (degenerate or skipped): each triangle keeps its material, compared with the game. |
+| H4 | efff317 | Fixed | NFSU and NFS HP2 PS2 open (sprint / drag) races: the grids keep their room before the start and after the finish. |
+| H5, L59 | a99c6c8 | Fixed |  |
+| H6, L16 | 3ab18b2 | Fixed | EAGL / NFSU / NFS HP2 PS2 models: move vertices after a Data tab edit, an import or an undo; save and round-trip. |
+| H7 | e02569d | Fixed | Spatial edits of a world touching more files than `file_cache_size` holds (NFSU2 / NFSMW sections and stream files): save, read back. |
+| H8 | ac0f660 | Fixed | NFS5 car import: a level made again or turned by a new `rt` keeps the normals of its animation frames (damage / morphs). |
+| H9 | none | Skipped | Unconfirmed. Find a file with more than one compressed texture pack (NFSU2 / NFSMW streams, NFSU car packs), grow a texture of the first pack, save, check the second pack's textures still read. |
+| H10 | f9d1bf3 | Fixed |  |
+| H11 | f9519c1 | Fixed |  |
+| M1, M9, M23 | ebe6df9, 7d49ffb (spec) | Fixed |  |
+| M2, M3 | e2cdc1a | Fixed |  |
+| M4 | c34ef46 | Fixed | NFS3 tracks: change only the type of an xobj or COL prop record; the track still exports, that record has no handle. |
+| M5, M13 | 9cc20cf | Fixed | NFS2 / NFS3 / NFS4: pick another COL / texture file in the linked files panel; the shading files are written again. |
+| M6 | 0794c5a | Fixed |  |
+| M7 | 145b9b3 | Fixed |  |
+| M8, M26 | 4f16e5d | Fixed |  |
+| M10 | 13f1069 | Fixed |  |
+| M11 | 4414008, 5aa2b8e (spec) | Fixed |  |
+| M12 | ea0762a | Fixed |  |
+| M14 | ed38b0b | Fixed | NFS2 / NFS3 / NFS4 track props: a prop model folder changes name when its textures or shading change. |
+| M15 | 9e776c3 | Fixed | NFS5 tracks naming several FSH files: every one is read, the picked one in place of the first. |
+| M16 | 2a3bacb | Fixed | TNFS FAM: add a new model prop description; check it in the game and that it reads back. |
+| M17 | e7cbc08 | Fixed, partly unverified | Needs real files: (1) NFSU / NFSU2 / NFSMW geometry packs whose chunks move after an edit (a mesh grown): mesh locations must point at the moved chunks; (2) NFSU2 / NFSMW `GLOBALB.BUN` part database: the header counts written from the table lengths and the 4-byte padding. The round-trip of the games must stay byte-exact for unedited files. |
+| M18 | a99c734 | Fixed | NFS HP2 PS2 4-bit textures with an odd pixel count (1x1 mipmaps): import and save. |
+| M19 | 33aff60 | Fixed |  |
+| M20 | 2c21335 | Fixed |  |
+| M21 | 77277f5 | Fixed |  |
+| M22 | a1fba92 | Fixed |  |
+| M24 | cab40b0 | Fixed |  |
+| M25 | 550a309 | Fixed |  |
+| L1 | 9a2eca6 | Fixed |  |
+| L2 | aca8656 | Fixed |  |
+| L3 | af57f5c | Fixed |  |
+| L4 | 8190b7b | Fixed |  |
+| L5 | 6b24a69 | Fixed, behaviour change | Around a circuit, a lane or overlay crossing the start / finish line is now one line. |
+| L6 | 5434cbc | Fixed |  |
+| L7 | a64a9a9 | Fixed |  |
+| L8 | 930ecca | Fixed |  |
+| L9 | 6a438cb | Fixed |  |
+| L10 | f4a22c0 | Fixed |  |
+| L11 | dd59830 | Fixed |  |
+| L12 | 14fc4d2 | Fixed | NFS HP2 PS2 "Save as track": the copied texture packs are the ones the linked files panel reads. |
+| L13 | d781fef | Fixed for persist.viv | NFS HP2 PC: `persist.viv` is now a linked file ("Location models"). The NFSU2 / NFSMW shared part files are still found by hand: they lie in the linked cars folder, so they were left. |
+| L14 | dcc210f | Fixed |  |
+| L15 | 4ad9b5c | Fixed |  |
+| L17 | 6516cfa | Fixed |  |
+| L18 | 80f3601 | Fixed |  |
+| L19 | f05e89d | Fixed | NFS HP2 PC props over a floor at height 0.0. |
+| L20 | 89f2ff4 | Fixed |  |
+| L21 | eee2e1b | Fixed, partly unverified | NFS5 CRP models: only a vertex of the level's first vt part updates the culling planes and spheres. The per-level `rt` part of the finding was not changed: check a CRP whose levels have their own `rt` (move a vertex, compare the bounds with the game's). |
+| L22 | 92bcfbd | Fixed | NFS5 tracks: move a vertex of an instanced article; the wall edges at the instance's place follow. |
+| L23 | f42486a | Fixed | NFS5 `.scn` files: every element still read. |
+| L24 | 26ae7d6 | Fixed | NFS4 `Tr.ini` files with several `[track glows]` sections. |
+| L25 | fc11096 | Fixed |  |
+| L26 | 348a32d | Fixed |  |
+| L27 | none | Not a bug | A move to the handle's own position already makes no change (`_ValueChanges` skips equal values), checked for NFS3 objects and NFS4 lights / sounds. |
+| L28 | 081cb5e | Fixed |  |
+| L29 | none | Not a bug | An uncompressed located blob falls back to the data chunk with absolute placements. Worth one look on a real NFSU texture pack with uncompressed located textures. |
+| L30 | ea55d8e | Fixed |  |
+| L31 | 032e710 | Fixed |  |
+| L32 | 4149424 | Fixed |  |
+| L33 | 2e33ecf | Fixed |  |
+| L34 | 4c0b1af | Fixed |  |
+| L35 | 552605a | Fixed |  |
+| L36 | fc012d3 | Fixed |  |
+| L37 | 37b7b80 | Fixed | NFS5 track scenes and NFSU car effects with a singular template or keys at repeated times export. |
+| L38 | 0f1b40c | Fixed | NFS HP2 PS2 tracks: pick another texture pack twice; meshes and sceneries are not doubled. |
+| L39, L40 | 6943c0b | Fixed |  |
+| L41 | b8a8b3f | Fixed |  |
+| L42 | 76c472a | Fixed | NFSU / NFSU2 palettized texture import (vinyls): the palette bytes stay B, G, R, A. |
+| L43, L44, L45 | 46a0c8a | Fixed | NFS3 / NFS4 skies: a sun drawn in front of the clouds (`INFRONT` / `inFront=1`) shows through the cloud layer of the sky layers export; a `Tr.ini` outside a track folder still gives `spherical.png`. |
+| L46, L47 | 3337d02 | Fixed |  |
+| L48 | ec99eb5 | Fixed |  |
+| L49 | 72243ce | Fixed |  |
+| L50 | 84b1d19 | Fixed |  |
+| L51 | ae17100 | Fixed |  |
+| L52 | 6c24e93 | Fixed | Linux only: open a file in the running GUI from the file manager. |
+| L53 | 03a150a | Fixed |  |
+| L54 | 18dc317 | Fixed |  |
+| L55 | ce59571 | Fixed |  |
+| L56 | dbeb38f | Fixed |  |
+| L57 | 5a664ea | Fixed |  |
+| L58 | d0da811 | Fixed |  |
+| L60 | c4ecbe6 | Fixed | M now moves the selection to its centre in the model editor too. |
+| L61 | d1e383c | Fixed |  |
+| L62, L63 | 2b1de90 | Fixed |  |
+| L64 | 66b9bcc | Fixed |  |
+| L65 | 73cc712 | Fixed |  |
+| L66 | 56ef0cb | Fixed |  |
+| L67 | 29fa30e | Fixed |  |
+| L68 | 4acdd14 | Fixed |  |
+| L69 | 6a5b3e0 | Fixed |  |
+| L70 | 0876dc3 | Fixed |  |
+| L71 | cf32ceb | Fixed |  |
+| L72 | 5779620 | Fixed |  |
+| L73 | fb080df | Fixed |  |
+| L74 | 8a6d400 | Fixed |  |
+| L75 | 0b8fb71 | Fixed |  |
+| L76 | 91dbcb1 | Fixed |  |
+| L77 | 8cba6ef | Fixed |  |
+| L78 | 4b3f4eb | Fixed |  |
+| L79 | 06ac618 | Fixed |  |
+| L80 | 3e325d7 | Fixed | NFS3 / NFS4 car headlight beams, seen with two cameras (the viewport and a second view). |
+| L81 | 359e148 | Fixed |  |
+| L82 | d776b3e | Fixed |  |
+| L83 | 2a14377 | Fixed | NFS HP2 PC tracks: parts whose render method lacks a texture draw white. |
+| L84 | 14eec93 | Fixed, behaviour change | NFS5 tracks: alpha-blended materials use their blend mode (1 additive, 2 ZERO / INVSRCALPHA, 3 DESTCOLOR / ZERO). Compare with the game, mainly lights and shadows. `two_pass` is still drawn once. |
+| L85 | bc6cef5 | Fixed, behaviour change | NFSU stepped scrolling (type 2): the offset is now the fraction of (time rounded down to the step) x speed, as the field's description says (speed per second). Check against Speed1.exe 0x40f3d0: if the game multiplies the step count by the speed, revert this commit. |
+| L86 | 5e7b08a | Fixed |  |
+| L87 | 94b7952 | Fixed |  |
+| L88 | ebd0268 | Fixed |  |
+| E1 | a78f76d | Fixed |  |
+| E2 | def9109 | Fixed | NFSU / NFSU2 meshes: the export masks the material's texture index to its low byte. Check that no file needs the upper bytes. |
