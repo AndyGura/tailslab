@@ -101,8 +101,10 @@ export async function nfs6LoadLayout(serializedPaths: string[]): Promise<TrackLa
     chunkPositions: positions,
     splinePoints: points.length
       ? points.map((p, i) => {
-          const next = points[(i + 1) % points.length];
-          return { position: yUp(p), orientation: Math.atan2(next[0] - p[0], next[1] - p[1]) };
+          // the last point of an open route faces along the segment before it, not back to the start
+          const last = i === points.length - 1 && !route?.closed && points.length > 1;
+          const [from, to] = last ? [points[i - 1], p] : [p, points[(i + 1) % points.length]];
+          return { position: yUp(p), orientation: Math.atan2(to[0] - from[0], to[1] - from[1]) };
         })
       : positions.map((position: Point3) => ({ position, orientation: 0 })),
     isClosed: !!route?.closed,
