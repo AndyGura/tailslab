@@ -1466,6 +1466,11 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     const textures = new Map(mesh.info.parts.map(p => [p.object, p.texture]));
     this.skyParts = entry.parts.map(part => {
       const material = part.material as MeshBasicMaterial;
+      // the sky is drawn from both sides, never mirrored: no copy for mirrored objects
+      if (part.mirroredMaterial !== part.material) {
+        part.mirroredMaterial.dispose();
+        part.mirroredMaterial = material;
+      }
       material.depthWrite = false;
       material.side = DoubleSide;
       part.source.renderOrder = -1000;
