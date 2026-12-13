@@ -662,7 +662,8 @@ class Nfs5CarImport:
                 if names:
                     names[0]['data'] = str(user['name'])
                     values.append('name')
-            if (user.get('glares') or []) != (fresh.get('glares') or []):
+            # a missing key keeps the glares, as a missing key of every other value
+            if 'glares' in user and (user.get('glares') or []) != (fresh.get('glares') or []):
                 if self.import_glares(i, user.get('glares') or []):
                     values.append('glares')
             if user.get('transforms') != fresh.get('transforms'):
@@ -738,7 +739,16 @@ class Nfs5CarImport:
                 continue
             part = deepcopy(self.new['common_parts'][k])
             values = []
-            if user.get('method') is not None and user['method'] != fresh['method']:
+            method = user.get('method')
+            if method is not None and method != fresh['method'] and method not in methods:
+                self.ignored.append(
+                    f'nfs5Car.materials[{fresh["index"]}].method {method!r} (not a render method of the car)'
+                )
+            elif method is not None and method != fresh['method'] and len(str(method)) > 15:
+                self.ignored.append(
+                    f'nfs5Car.materials[{fresh["index"]}].method {method!r} (longer than 15 characters)'
+                )
+            elif method is not None and method != fresh['method']:
                 rest = part['data']['data']['desc'].split('\x00', 1)
                 desc = str(user['method']) + ('\x00' + rest[1] if len(rest) > 1 else '')
                 part['data']['data']['desc'] = desc.ljust(16, '\x00')[:16]
