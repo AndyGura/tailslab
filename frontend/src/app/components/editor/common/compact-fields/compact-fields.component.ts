@@ -14,6 +14,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { ChangesService } from '../../../../services/changes.service';
 import { MainService } from '../../../../services/main.service';
 import { joinId } from '../../../../utils/join-id';
+import { clampToRange, numberRange } from '../../value-validators';
 import { Resource } from '../../types';
 import { EditorComponent } from '../../editor.component';
 import { CompactField, compactResourceFields } from './compact-fields';
@@ -117,20 +118,40 @@ export class CompactFieldsComponent implements OnChanges, OnDestroy {
       .then(() => this.cdr.markForCheck());
   }
 
+  // a value the field can store: on its steps (`value_interval`), within its range and validators
+  private storable(f: CompactField, value: number): number {
+    const step = f.schema?.value_interval;
+    if (typeof step === 'number' && step > 0) {
+      value = Math.round(value / step) * step;
+    }
+    return clampToRange(value, numberRange(f.schema));
+  }
+
   setNumber(f: CompactField, input: HTMLInputElement) {
     const value = parseFloat(input.value);
     if (Number.isFinite(value)) {
-      this.set(f.path, Number.isInteger(f.schema?.value_interval) ? Math.round(value) : value);
+      const stored = this.storable(f, value);
+      this.set(f.path, stored);
+      // the value set shown, not the one typed
+      input.value = String(stored);
     }
     this.cdr.markForCheck();
   }
 
-  // degrees typed: radians in [0, 2pi), or the game's integer of a full turn
+  // degrees typed: radians in [0, 2pi), or the game's integer of a full turn, in [-half, half) for a signed one
   setDegrees(f: CompactField, input: HTMLInputElement) {
     const value = parseFloat(input.value);
     if (Number.isFinite(value)) {
       const radians = (((value / DEGREES) % TWO_PI) + TWO_PI) % TWO_PI;
-      this.set(f.path, f.fullTurn ? Math.round((radians * f.fullTurn) / TWO_PI) % f.fullTurn : radians);
+      if (f.fullTurn) {
+        let turn = Math.round((radians * f.fullTurn) / TWO_PI) % f.fullTurn;
+        if (typeof f.schema?.min_value === 'number' && f.schema.min_value < 0 && turn >= f.fullTurn / 2) {
+          turn -= f.fullTurn;
+        }
+        this.set(f.path, this.storable(f, turn));
+      } else {
+        this.set(f.path, radians);
+      }
     }
     this.cdr.markForCheck();
   }

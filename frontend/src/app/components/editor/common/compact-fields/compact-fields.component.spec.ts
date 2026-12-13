@@ -169,4 +169,38 @@ describe('CompactFieldsComponent', () => {
       jasmine.objectContaining({ id: 'TRACK.TRI__props/3/position/y', newValue: 2.5 }),
     );
   });
+
+  it('sets values the field can store: in its range, on its steps, a signed angle around 0', () => {
+    fixture.componentRef.setInput('resource', {
+      id: 'CAMERA__cameras/0',
+      name: '',
+      schema: {
+        block_class_mro: 'Camera__CompoundBlock',
+        fields: [
+          { name: 'count', schema: number('IntegerBlock', { min_value: 0, max_value: 255 }) },
+          {
+            name: 'pitch',
+            schema: number('AngleBlock__IntegerBlock', {
+              min_value: -32768,
+              max_value: 32767,
+              angle_full_turn: 65536,
+            }),
+          },
+        ],
+      },
+      data: { count: 5, pitch: 0 },
+    });
+    fixture.detectChanges();
+    const [count, pitch] = inputs();
+    count.value = '300';
+    count.dispatchEvent(new Event('change'));
+    expect(changes.appendChanges.calls.mostRecent().args[0].newValue).toBe(255);
+    expect(count.value).toBe('255');
+    count.value = '7.6';
+    count.dispatchEvent(new Event('change'));
+    expect(changes.appendChanges.calls.mostRecent().args[0].newValue).toBe(8);
+    pitch.value = '270';
+    pitch.dispatchEvent(new Event('change'));
+    expect(changes.appendChanges.calls.mostRecent().args[0].newValue).toBe(-16384);
+  });
 });
