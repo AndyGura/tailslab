@@ -633,20 +633,25 @@ def _plane_height(corners, x: float, y: float) -> float:
     return z0 - (nx * (x - x0) + ny * (y - y0)) / nz
 
 
-_GROUND_CACHE: Dict[int, Tuple[list, RaceGround]] = {}
+_GROUND_CACHE: Dict[int, Tuple[list, int, RaceGround]] = {}
 
 
 def race_ground(read_data: dict) -> Optional[RaceGround]:
-    """The race's `RaceGround` (made once per polygons list), None without ground polygons"""
+    """The race's `RaceGround` (made once per polygons list and edit: a Data view edit of a polygon changes it in
+    place), None without ground polygons"""
+    from library.changes_service import ChangeExecutor
+
     top = top_chunk(read_data, GROUND_POLYGONS_CHUNK)
     if top is None or 'polygons' not in read_data['chunks'][top]['data']:
         return None
     polygons = read_data['chunks'][top]['data']['polygons']
+    # changes of the history (a Data view edit, an undo), not the route moves, which change no polygon
+    revision = ChangeExecutor.structure_revision
     cached = _GROUND_CACHE.get(id(polygons))
-    if cached is None or cached[0] is not polygons:
+    if cached is None or cached[0] is not polygons or cached[1] != revision:
         _GROUND_CACHE.clear()
-        cached = _GROUND_CACHE[id(polygons)] = (polygons, RaceGround(polygons))
-    return cached[1]
+        cached = _GROUND_CACHE[id(polygons)] = (polygons, revision, RaceGround(polygons))
+    return cached[2]
 
 
 def route_off_ground(read_data: dict, points: List[List[float]]) -> List[int]:
