@@ -452,24 +452,46 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     }));
   }
 
+  // the chunks being built by `loadChunk`: the map asks for a node again while its build runs (the camera moved back
+  // and forth), which waits for that build instead of making a second one
+  private readonly building = new Map<MapGraphNodeType, Promise<BuiltChunk>>();
+
   // A chunk that fails to load is left out (the map asks for it again when the cursor reaches another node), not the
   // other chunks loaded with it
   protected override async loadChunk(
     node: MapGraphNodeType,
   ): Promise<[TrackEntity[], LoadResultWithProps<ThreeTypeDoc>]> {
+    const running = this.building.get(node);
+    if (running) {
+      await running.catch(() => null);
+      return [[], null!];
+    }
+    const build = this.buildChunk(node);
+    this.building.set(node, build);
     let built: BuiltChunk;
     try {
-      built = await this.buildChunk(node);
+      built = await build;
     } catch (err) {
       this.failedChunks.add(node);
       console.warn(`Could not load the chunk ${node.path}`, err);
       return [[], null!];
+    } finally {
+      this.building.delete(node);
     }
     this.failedChunks.delete(node);
-    if (!this.loaded.has(node)) {
-      this.addChunk(node, built);
+    if (this.loaded.has(node)) {
+      this.discardBuilt(built);
+      return [[], null!];
     }
+    this.addChunk(node, built);
     return [built.entities, null!];
+  }
+
+  // A chunk built but not added (another build of its node was added first): its entities and geometries freed (the
+  // materials are the map's)
+  protected discardBuilt(built: BuiltChunk) {
+    built.terrain.traverse(o => o instanceof Mesh && o.geometry.dispose());
+    built.entities.forEach(entity => entity.dispose());
   }
 
   // Loads the chunks whose loading failed again (their files may be written now: after an edit fixing the data), those
@@ -495,6 +517,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     this.reloads.set(node, reload);
     const built = await this.buildChunk(node);
     if (this.reloads.get(node) !== reload || !this.loaded.has(node)) {
+      this.discardBuilt(built);
       return;
     }
     this.disposeChunk(node);
