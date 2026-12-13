@@ -1793,7 +1793,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
         return {'file': NFS5_PAGE_LAYERS_FILE, 'images': images, 'pages': pages}
 
     def _load_track_textures(self, data, path, id, block, tags) -> Tuple[Dict[int, str], Dict[str, str]]:
-        """Exports textures, referenced by materials, from the FSH file of the track CRP (`NFS5_TRACK_TEXTURES`).
+        """Exports textures, referenced by materials, from the FSH files of the track CRP (`NFS5_TRACK_TEXTURES`).
         Returns material texture tag (as integer) -> name of exported texture, and name of exported texture -> its alpha
         mode"""
         from library.loader import path_to_name
@@ -1802,7 +1802,11 @@ class CrpGeometrySerializer(BaseFileSerializer):
         if not id:
             return {}, {}
         images = {}
-        for fsh_path in [NFS5_TRACK_TEXTURES.path(id)]:
+        # every FSH the track names (its textures may be in several), the one picked in the GUI in place of the first
+        fsh_paths = NFS5_TRACK_TEXTURES.candidates(id)
+        if NFS5_TRACK_TEXTURES.picked(id) is not None:
+            fsh_paths = [NFS5_TRACK_TEXTURES.path(id), *fsh_paths[1:]]
+        for fsh_path in fsh_paths:
             if not fsh_path:
                 continue
             shpi = require_resource_as(path_to_name(fsh_path), ShpiBlock)
