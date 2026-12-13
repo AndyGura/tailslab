@@ -1,4 +1,25 @@
-import { DoubleSide, Material, MeshBasicMaterial, NormalBlending, Texture, Vector2, Vector3 } from 'three';
+import {
+  DataTexture,
+  DoubleSide,
+  Material,
+  MeshBasicMaterial,
+  NormalBlending,
+  RGBAFormat,
+  Texture,
+  Vector2,
+  Vector3,
+} from 'three';
+
+// a 1 x 1 white texture: a texture of a part that is not loaded draws white
+let white: DataTexture | null = null;
+
+function whiteTexture(): DataTexture {
+  if (!white) {
+    white = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, RGBAFormat);
+    white.needsUpdate = true;
+  }
+  return white;
+}
 
 // How NFSHP2.exe draws an NFS Hot Pursuit 2 PC track's meshes: the microcodes of EAGL/eaglrm.o (technique 0 of each,
 // ps.1.1; EaglEtt_ReadObject 0x5688f0) and the states of the track models (serializers/misc/nfs6_track.py)
@@ -132,7 +153,9 @@ export interface Nfs6TrackShading {
  */
 export function nfs6TrackMaterial(shading: Nfs6TrackShading, uniforms: Nfs6TrackUniforms): Material {
   const microcode = nfs6Microcode(shading.shader, shading.textures.length);
-  const count = Math.min(shading.textures.length, 4);
+  // every texture the microcode reads, one not given or not loaded white
+  const count = Math.min(Math.max(shading.textures.length, microcode.textures), 4);
+  const textures = Array.from({ length: count }, (_, i) => shading.textures[i] ?? whiteTexture());
   const colors = shading.colors ?? 'bytes';
   const material = new MeshBasicMaterial({
     side: DoubleSide,
@@ -146,7 +169,7 @@ export function nfs6TrackMaterial(shading: Nfs6TrackShading, uniforms: Nfs6Track
   const indices = [...Array(count).keys()];
   const scroll = new Vector2(...(shading.scroll ?? [0, 0]));
   material.onBeforeCompile = shader => {
-    indices.forEach(i => (shader.uniforms[`nfs6Map${i}`] = { value: shading.textures[i] }));
+    indices.forEach(i => (shader.uniforms[`nfs6Map${i}`] = { value: textures[i] }));
     Object.assign(shader.uniforms, uniforms, { nfs6Scroll: { value: scroll } });
     shader.vertexShader = shader.vertexShader
       .replace(
