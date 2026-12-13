@@ -2288,7 +2288,7 @@ class Nfs6Ps2TrackBundle(RouteSpatialEditable, Nfs6Ps2ChunkBundle):
         of its settings the track's of GLOBALB, and this track's textures TEX<race>TRACK.BIN, TEX<race>LOCATION.BIN"""
         import os
         from library import require_file
-        from resources.blackbox.maps.nfs6_ps2_race import save_track, track_infos, track_number
+        from resources.blackbox.maps.nfs6_ps2_race import save_track, track_infos
         from resources.blackbox.maps.nfsu_race import UncompressedFile
 
         slot = next((s for s in self.track_slots(read_data, resource_id) if s['race'] == race), None)
@@ -2302,16 +2302,11 @@ class Nfs6Ps2TrackBundle(RouteSpatialEditable, Nfs6Ps2ChunkBundle):
         _, root_block, root_data = require_file(path)
         if root_data is read_data:
             root_block, root_data = UncompressedFile(root_block), {'data': read_data}
-        return save_track(
-            root_block,
-            root_data,
-            read_data,
-            race,
-            slot['path'],
-            os.path.dirname(path),
-            track_number(read_data, path),
-            info,
-        )
+        from serializers.maps import NFS6_PS2_TRACK_TEXTURE_PACKS
+
+        # the texture packs read for the track (picked in the linked files panel, else found), as TRACK_TEXTURES
+        textures = [x.path(resource_id) for x in NFS6_PS2_TRACK_TEXTURE_PACKS[:2]]
+        return save_track(root_block, root_data, read_data, race, slot['path'], textures, info)
 
 
 def is_nfs6_ps2_bundle(chunk_ids) -> bool:

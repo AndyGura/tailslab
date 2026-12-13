@@ -824,14 +824,14 @@ def save_track(
     read_data: dict,
     track: int,
     path: str,
-    textures_folder: Optional[str],
-    from_track: Optional[int],
+    textures: List[Optional[str]],
     info: Optional[dict],
 ) -> List[str]:
     """Writes the track bundle `read_data` (the data of `root_data`, the opened file, written with its compression) as
     the track `track` to `path`: its copy of its settings (0x34200) the track's record of GLOBALB `info` (else its
-    number made `track`'s); with `textures_folder` and `from_track` also the opened track's textures
-    (TEX<track>TRACK.BIN, TEX<track>LOCATION.BIN of that folder) as the track's. The files written"""
+    number made `track`'s); `textures`: the opened track's texture packs (in the order of `TRACK_TEXTURES`, None for
+    one not found) copied as the track's (TEX<track>TRACK.BIN, TEX<track>LOCATION.BIN next to `path`). The files
+    written"""
     from library.loader import copy_game_file, refuse_open_files
     from library.utils.file_utils import find_file_case_insensitive
 
@@ -843,12 +843,9 @@ def save_track(
         else:
             values[f'chunks/{top}/data/track/track_number'] = track
     copies = []
-    if textures_folder and from_track is not None:
-        target_folder = os.path.dirname(path)
-        for pattern in TRACK_TEXTURES:
-            source = find_file_case_insensitive(os.path.join(textures_folder, pattern.format(from_track)))
-            if not source:
-                continue
+    target_folder = os.path.dirname(path)
+    for pattern, source in zip(TRACK_TEXTURES, textures):
+        if source:
             target = find_file_case_insensitive(os.path.join(target_folder, pattern.format(track))) or os.path.join(
                 target_folder, pattern.format(track)
             )
