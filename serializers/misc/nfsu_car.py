@@ -609,8 +609,9 @@ _SHARED_MESH_NAMES: Dict[str, Tuple[tuple, Dict[int, str]]] = {}
 
 def nfsu_file_mesh_names(path: str) -> Dict[int, str]:
     """The full mesh names of a car geometry file (`nfsu_car_mesh_names`; its folders and name in any letter case) by
-    mesh id, cached until the file changes; empty for none"""
+    mesh id, cached until the file or an edit of it in the GUI changes; empty for none"""
     from library import require_file
+    from library.changes_service import ChangeExecutor
     from library.utils.file_utils import find_file_case_insensitive
     from resources.blackbox.geometries.nfsu import nfsu_car_mesh_names
 
@@ -618,7 +619,7 @@ def nfsu_file_mesh_names(path: str) -> Dict[int, str]:
     if not path:
         return {}
     stat = os.stat(path)
-    key = (stat.st_mtime_ns, stat.st_size)
+    key = (stat.st_mtime_ns, stat.st_size, ChangeExecutor.revision)
     cached = _SHARED_MESH_NAMES.get(path)
     if cached and cached[0] == key:
         return cached[1]
