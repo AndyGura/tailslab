@@ -14,7 +14,7 @@ def nfs6_level(resource_id: str, block, data: dict) -> Optional[List[Dict[str, A
     grid made from their quads as the game's files have it (the game finds a car's floor quad through the grid,
     0x43ba80). Not their normals: the files' small triangles have normals their corners (stored to 1 cm) do not give"""
     from library import require_file
-    from library.lazy import load_all
+    from library.lazy import transient
     from resources.eac.maps.nfs6_floor import mesh_sim_grid
     from resources.eac.maps.nfs6_race import Nfs6Race, location_compartments
 
@@ -28,12 +28,15 @@ def nfs6_level(resource_id: str, block, data: dict) -> Optional[List[Dict[str, A
         if not viv:
             continue
         _, _, viv_data = require_file(viv)
-        load_all(viv_data)
+        # the archive's entries are seeded with their alias: only the floor's is read, and dropped again unless edited
         child = next((c for c in viv_data.get('children', []) if (c.get('alias') or '').lower() == 'mesh.sim'), None)
-        raw = child['item']['data'] if child else None
-        if not isinstance(raw, (bytes, bytearray)):
+        if child is None:
             continue
-        raw = bytes(raw)
+        with transient(child):
+            raw = child['item']['data']
+            raw = bytes(raw) if isinstance(raw, (bytes, bytearray)) else None
+        if raw is None:
+            continue
         count = int.from_bytes(raw[:4], 'little')
         end = 8 + count * 64
         if count == 0 or len(raw) < end:
