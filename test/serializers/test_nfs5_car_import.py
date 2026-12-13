@@ -293,6 +293,27 @@ class TestNfs5CarImport(unittest.TestCase):
             self.assertEqual(placed([old_parts.level('VertexPart', lod)]), placed([new_parts.level('VertexPart', lod)]))
             self.assertEqual(placed(old_parts.triangles(lod)), placed(new_parts.triangles(lod)))
 
+    def test_level_made_again_keeps_the_normals_of_its_animation_frames(self):
+        # the cabrio top (article 13) has normals for its animation frames 1..3: a deleted face makes its first level
+        # again
+        choice = self.block.field_blocks_map['parts'].child
+        old_parts = _Parts(self.data['articles'][13], choice)
+        frames = [f for f in old_parts.frames(1) if f != 0 and old_parts.level('NormalPart', 1, f) is not None]
+        self.assertTrue(frames)
+        items = objects(self.obj)
+        for name, lines in items:
+            if name and name.startswith('Cabrio_a13_LOD1_ai0'):
+                del lines[next(i for i, line in enumerate(lines) if line.startswith('f '))]
+        write_objects(self.obj, items)
+        read = self.read_back(self.run_import())
+        self.assertEqual(structure_problems(self.block, read), [])
+        new_parts = _Parts(read['articles'][13], choice)
+        count = len(new_parts.level('VertexPart', 1)['data'])
+        for frame in frames:
+            normals = new_parts.level('NormalPart', 1, frame)
+            self.assertIsNotNone(normals, frame)
+            self.assertEqual(len(normals['data']), count)
+
     def test_level_made_again_with_a_new_pivot_matches_its_vertices_where_they_were(self):
         # Steer1 #74 LOD1: a face less and its pivot moved in one import; the meshes stay where they are
         steer = 'Steer1_a74_LOD1_ai0'

@@ -51,6 +51,7 @@ from resources.eac.geometries.nfs5 import (
     crp_inverse_transform_point,
     crp_primitive_triangles,
     crp_stream_indices,
+    crp_transform_normals,
     crp_transform_point,
     crp_triangle_cross,
     crp_triangle_plane,
@@ -577,6 +578,17 @@ class Nfs5CarImport:
                 normal = _crp(n) if matrix is None else crp_inverse_transform_normal(matrix, _crp(n))
                 normal_part['data'][s]['normal'] = _point(normal)
             count += len(normals)
+        read_matrix = _Parts(self.data['articles'][i], self.choice).matrix(lod)
+        if every_vertex and matrix is not None and read_matrix is not None and read_matrix != matrix:
+            # the normals of the other animation frames (the OBJ has none of them) turned into the new `rt`'s space
+            for frame in parts.frames(lod):
+                frame_part = parts.level('NormalPart', lod, frame) if frame != 0 else None
+                if frame_part is None:
+                    continue
+                for record in frame_part['data']:
+                    exported = crp_transform_normals([_xyz(record['normal'])], read_matrix)[0]
+                    record['normal'] = _point(crp_inverse_transform_normal(matrix, exported))
+                count += len(frame_part['data'])
         uv_part = parts.level('UVPart', lod)
         if uv_part is not None:
             for u, (uu, vv) in uvs.items():
@@ -1159,6 +1171,20 @@ class _LevelBuilder:
             add('VertexPart', {**info, 'damage': 8}, values)
         templates = [template for _, template, _ in new_parts]
         if like('NormalPart') is not None or any('nm' in old.rows(t) for t in templates):
+            # the other animation frames' normals: the nearest vertex's as the level was (the OBJ has none of them),
+            # turned into the new `rt`'s space
+            for frame in sorted(old_frames):
+                old_normals = old.level('NormalPart', lod, frame)
+                if old_normals is None:
+                    continue
+                values = []
+                for v, n in enumerate(normals):
+                    if nearest is not None and nearest[v] < len(old_normals['data']):
+                        n = _xyz(old_normals['data'][nearest[v]]['normal'])
+                        if to_new is not _xyz:
+                            n = crp_inverse_transform_normal(matrix, crp_transform_normals([n], read_matrix)[0])
+                    values.append({'normal': _point(n), 'unk': 0.0})
+                add('NormalPart', {**info, 'animation_index': frame}, values)
             add('NormalPart', dict(info), [{'normal': _point(n), 'unk': 0.0} for n in normals])
         if like('UVPart') is not None or any('uv' in old.rows(t) for t in templates):
             add('UVPart', dict(info), [{'u': u, 'v': v} for u, v in uvs])
