@@ -976,6 +976,12 @@ class Nfsu2CarParts(ChunkBlock):
         parts = (records_to_chunk_end(Nfsu2CarPart(), 14), {'description': 'Parts'})
         padding = (chunk_rest(), {'description': 'Zeros up to a 4-byte boundary'})
 
+    def write(self, data, ctx=None, name: str = '') -> bytes:
+        # parts added or removed: the zeros up to a 4-byte boundary again
+        if (len(data['parts']) * 14 + len(data['padding'])) % 4:
+            data = {**data, 'padding': bytes(-len(data['parts']) * 14 % 4)}
+        return super().write(data, ctx, name)
+
 
 class Nfsu2CarPartDatabase(ChunkBlock):
     block_description = (
@@ -994,6 +1000,22 @@ class Nfsu2CarPartDatabase(ChunkBlock):
         header = peek_chunk_payload(ctx, 8 + 60)[8:]
         count = int.from_bytes(header[0x30:0x34], 'little')
         return len(header) == 60 and count * self.MODEL_SIZE == sub_chunks[4].length
+
+    # the counts of the header (`Nfsu2CarPartDatabaseHeader`) by the field of the sub-chunk with the items counted
+    COUNTS = {'num_attributes': 'attributes', 'num_models': 'models', 'num_car_hashes': 'hashes', 'num_parts': 'parts'}
+
+    def write(self, data, ctx=None, name: str = '') -> bytes:
+        # items added to or removed from a table: the header counts them again
+        sub_chunks = data['sub_chunks']
+        header = sub_chunks[0]['data']
+        lengths = {
+            field: len(x['data'][field]) for x in sub_chunks[1:] for field in self.COUNTS.values() if field in x['data']
+        }
+        counts = {k: lengths[v] for k, v in self.COUNTS.items() if v in lengths and header.get(k) != lengths[v]}
+        if counts:
+            header = {**sub_chunks[0], 'data': {**header, **counts}}
+            data = {**data, 'sub_chunks': [header, *sub_chunks[1:]]}
+        return super().write(data, ctx, name)
 
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field(

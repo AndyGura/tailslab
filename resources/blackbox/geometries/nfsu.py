@@ -45,6 +45,7 @@ from resources.blackbox.chunks import (
     peek_sub_chunk_bytes,
     peek_sub_chunk_text,
     records_to_chunk_end,
+    walk_chunks,
 )
 
 
@@ -1618,6 +1619,78 @@ class NfsuGeometryPack(DeclarativeCompoundBlock):
         # of the file
         super().__init__(**kwargs)
         self.whole_file = whole_file
+
+    def write(self, data, ctx=None, name: str = '') -> bytes:
+        # the mesh locations (`NfsuMeshLocations`, `Nfsu2MeshLocations`) and the place of the chunks loaded with the
+        # pack (`unk_4` / `unk_5` of `Chunk00134002`) are where the chunks are written: an edit changing the length
+        # of a mesh moves the chunks after it, then the pack is written again with them
+        res = super().write(data, ctx, name)
+        fixed = self._with_chunk_locations(data, res)
+        return res if fixed is None else super().write(fixed, ctx, name)
+
+    @staticmethod
+    def _with_chunk_locations(data, written: bytes) -> Optional[dict]:
+        """A copy of `data` with the locations of its meshes and of the chunks loaded with it as `written` has them;
+        None when they are already"""
+        from io import BytesIO
+
+        buffer = BytesIO(written)
+        headers = walk_chunks(buffer, 8, 8 + int.from_bytes(written[4:8], 'little'))
+        if len(headers) != len(data['chunks']):
+            return None
+        places = {}
+        info_i = None
+        for i, (header, chunk) in enumerate(zip(headers, data['chunks'])):
+            chunk_data = chunk['data']
+            if header.id == 0x80134001:
+                info_i = i
+            elif header.id == 0x80134010:
+                mesh_header = next(
+                    (x['data'] for x in chunk_data['sub_chunks'] if 'mesh_id' in x['data']),
+                    None,
+                )
+                if mesh_header is not None:
+                    places[mesh_header['mesh_id']] = (header.offset - 8, header.length + 8)
+        if info_i is None:
+            return None
+        loaded = None
+        if data.get('trailing_chunks'):
+            trailing = walk_chunks(buffer, 8 + int.from_bytes(written[4:8], 'little'), len(written))
+            loaded = next(((h.offset - 8, h.length + 8) for h in trailing if h.id == 0x80034020), None)
+        info = data['chunks'][info_i]['data']
+        sub_chunks = []
+        changed = False
+        for sub in info['sub_chunks']:
+            sub_data = sub['data']
+            if 'locations' in sub_data:
+                locations = []
+                for location in sub_data['locations']:
+                    mesh_id = location.get('mesh_id', location.get('name_hash'))
+                    place = places.get(mesh_id)
+                    # an NFSU2 compressed mesh is stored as it was read
+                    if place is not None and not location.get('flags', 0) & 1:
+                        new = {'offset': place[0], 'size' if 'mesh_id' in location else 'compressed_size': place[1]}
+                        if 'name_hash' in location:
+                            new['size'] = place[1]
+                        if any(location[k] != v for k, v in new.items()):
+                            location = {**location, **new}
+                            changed = True
+                    locations.append(location)
+                sub = {**sub, 'data': {**sub_data, 'locations': locations}}
+            elif (
+                'unk_4' in sub_data
+                and sub_data['unk_5']
+                and loaded
+                and (sub_data['unk_4'], sub_data['unk_5']) != loaded
+            ):
+                sub = {**sub, 'data': {**sub_data, 'unk_4': loaded[0], 'unk_5': loaded[1]}}
+                changed = True
+            sub_chunks.append(sub)
+        if not changed:
+            return None
+        chunks = list(data['chunks'])
+        chunks[info_i] = {**chunks[info_i], 'data': {**info, 'sub_chunks': sub_chunks}}
+        return {**data, 'chunks': chunks}
 
     def peek_label(self, ctx):
         # the file of the path in the file info (`Chunk00134002` in `Chunk80134001`, after 4 values), after the group

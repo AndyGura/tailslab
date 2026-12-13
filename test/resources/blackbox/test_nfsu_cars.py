@@ -782,3 +782,38 @@ class TestNfsuCarEditing(unittest.TestCase):
         box = f'chunks/{hood}/data/sub_chunks/0/data/bounding_box_max/vector/z'
         self.assertGreater(values[box], 2.0)
         self.assertEqual(data_at_path(data, handle['data_path'])['position']['x'], handle['position'][0])
+
+
+class TestNfsu2CarPartDatabase(unittest.TestCase):
+    def test_parts_added_are_counted_and_padded_to_four_bytes(self):
+        from io import BytesIO
+
+        from library.context import ReadContext
+        from resources.blackbox.nfsu_cars import Nfsu2CarPartDatabase
+
+        def chunk(chunk_id, payload):
+            return struct.pack('<II', chunk_id, len(payload)) + payload
+
+        # one attribute, model, car hash and part, the part table padded with 2 zeros
+        header = struct.pack('<2I I 4I 8I', 0, 0, 6, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1)
+        part = struct.pack('<IBBBBHHH', 0x1234, 1, 0, 0, 0, 0, 0xFFFF, 0)
+        raw = chunk(
+            0x80034602,
+            chunk(0x34603, header)
+            + chunk(0x34606, b'')
+            + chunk(0x3460C, b'')
+            + chunk(0x34605, bytes(8))
+            + chunk(0x3460A, bytes(36))
+            + chunk(0x3460B, bytes(4))
+            + chunk(0x34604, part + bytes(2)),
+        )
+        block = Nfsu2CarPartDatabase()
+        data = block.unpack(ReadContext(BytesIO(raw)), read_bytes_amount=len(raw))
+        self.assertEqual(block.pack(data), raw)
+        parts = data['sub_chunks'][6]['data']
+        parts['parts'].append(dict(parts['parts'][0]))
+        output = block.pack(data)
+        read = block.unpack(ReadContext(BytesIO(output)), read_bytes_amount=len(output))
+        self.assertEqual(read['sub_chunks'][0]['data']['num_parts'], 2)
+        self.assertEqual(len(read['sub_chunks'][6]['data']['parts']), 2)
+        self.assertEqual(read['sub_chunks'][6]['data']['padding'], b'')

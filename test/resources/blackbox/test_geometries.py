@@ -29,6 +29,37 @@ class TestNfsuGeometry(unittest.TestCase):
         self.assertEqual(original, output)
         self.assertTrue(all(c['vertices']['choice_index'] == 0 for c in _vertices_chunks(data)))
 
+    def test_mesh_locations_follow_the_meshes_moved_by_an_edit(self):
+        import copy
+        import struct
+        from io import BytesIO
+
+        from library.context import ReadContext
+        from resources.blackbox.chunks import walk_chunks
+
+        (name, block, data) = require_file('test/samples/GEOMETRY.BIN', lazy=False)
+        data = copy.deepcopy(data)
+        # a padding chunk 128 bytes longer (the meshes' alignment) before the first mesh moves every mesh and the chunks
+        # after the pack
+        first_mesh = next(i for i, c in enumerate(data['chunks']) if c['data']['chunk_id'] == 0x80_13_40_10)
+        padding = data['chunks'][first_mesh - 1]['data']
+        padding['payload'] = padding['payload'] + bytes(128)
+        output = block.pack(data, name=name)
+        read = block.unpack(ReadContext(BytesIO(output)), name=name, read_bytes_amount=len(output))
+        buffer = BytesIO(output)
+        pack_end = 8 + read['data_length']
+        chunks = {h.offset - 8: h for h in walk_chunks(buffer, 8, pack_end)}
+        info = next(c['data'] for c in read['chunks'] if c['data']['chunk_id'] == 0x80_13_40_01)
+        locations = next(x['data']['locations'] for x in info['sub_chunks'] if 'locations' in x['data'])
+        self.assertTrue(locations)
+        for location in locations:
+            chunk = chunks[location['offset']]
+            self.assertEqual((chunk.id, chunk.length + 8), (0x80_13_40_10, location['size']))
+            header = output[chunk.offset : chunk.offset + 256]
+            self.assertIn(struct.pack('<I', location['mesh_id']), header)
+        pack_header = next(x['data'] for x in info['sub_chunks'] if 'unk_4' in x['data'])
+        self.assertEqual(struct.unpack_from('<I', output, pack_header['unk_4'])[0], 0x80_03_40_20)
+
     def test_world_meshes_with_24_byte_vertices_should_be_read_and_remain_the_same(self):
         # a streamed section of NFSU world (STREAML1RA.BUN): its geometry pack has 24-byte vertices without normal
         (name, block, data) = require_file('test/samples/NFSU_B36.BUN', lazy=False)
