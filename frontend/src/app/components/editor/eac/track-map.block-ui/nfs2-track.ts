@@ -107,8 +107,6 @@ export function nfs2AiLanePosition(slice: Nfs2Slice, lane: number): Point3 | nul
   return nfs2LanePositions(slice).find(l => l.lane === key)?.position ?? null;
 }
 
-// The lanes along the track: a line per run of slices having the lane, the left (oncoming) and right ones as two
-// overlays; a lane all around the loop is closed
 // The races an AI lanes file is read in: nfs2sen.exe AiSpeeds_Init 0x42f070 loads TR<nn>.QPL in the simulation style,
 // TR<nn>.QAL in the others (arcade), TR<nn>B.* in a backward race (the raw .PLN / .ALN copies are not read)
 export function nfs2AiLanesRaces(file: string | null | undefined): string {
@@ -123,6 +121,8 @@ export function nfs2AiLanesRaces(file: string | null | undefined): string {
   return style ? `${file}: ${style} races, ${direction}${read}` : `${file}`;
 }
 
+// The lanes along the track: a line per run of slices having the lane, the left (oncoming) and right ones as two
+// overlays; a lane all around the loop is closed
 export function nfs2LaneOverlays(slices: Nfs2Slice[], aiLanesFile?: string | null): TrackOverlay[] {
   // the lanes of a side, the nearest first, as far out as a slice has them
   const sideLanes = (side: 'l' | 'r', count: (slice: Nfs2Slice) => number) =>
