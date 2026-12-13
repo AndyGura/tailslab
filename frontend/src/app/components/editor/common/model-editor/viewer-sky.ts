@@ -71,7 +71,11 @@ export function setViewerSky(world: ThreeGgWorld, time: ViewerSkyTime = 'day', c
         world.visualScene.setEnvironment({ background: cube, environmentMap: cube });
       }
     })
-    .catch(err => console.error('Could not load the night sky', err));
+    .catch(err => {
+      // tried again by the next night sky
+      nightCube = null;
+      console.error('Could not load the night sky', err);
+    });
 }
 
 // The night's panorama (equirectangular, its centre towards +Y as the cube's), for the ground-projected sky
