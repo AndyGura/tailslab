@@ -1237,13 +1237,15 @@ def crp_car_texture_page_sources(fsh_indices: List[int], tpg: IniLookup = None) 
             res[1] = res[0]
         return res
     for fsh_idx in fsh_indices:
-        section = f'file{fsh_idx + 1}.details'
-        if tpg.has_option(section, 'tpage'):
-            res[tpg.getint(section, 'tpage', fallback=0) - 1] = fsh_idx
+        # a file without a page number (none, or no number) draws on no page
+        page = tpg.getint(f'file{fsh_idx + 1}.details', 'tpage', fallback=None)
+        if page is not None and page >= 1:
+            res[page - 1] = fsh_idx
     for section in tpg.sections():
         match = re.fullmatch(r'tpage(\d+)\.details', section)
-        if match and tpg.has_option(section, 'sourcetpage'):
-            source_page = tpg.getint(section, 'sourcetpage', fallback=0) - 1
+        source = tpg.getint(section, 'sourcetpage', fallback=None) if match else None
+        if source is not None:
+            source_page = source - 1
             if source_page in res:
                 res[int(match.group(1)) - 1] = res[source_page]
     return res
