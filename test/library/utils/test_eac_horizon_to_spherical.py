@@ -216,6 +216,28 @@ class TestNfs4Sky(unittest.TestCase):
         self.assertEqual(len(np.unique(none[2, :, 0])), 1)
 
 
+class TestNfs4SkyLayers(unittest.TestCase):
+    def test_the_band_and_the_clouds_apart_from_the_sky(self):
+        settings = parse_nfs4_sky_settings(read_sample('NFS4_Tr.ini'))._replace(cloudType=1, hasSun=0)
+        sky = nfs4_sky(settings, strips(), solid(255), None)
+        whole = render_horizon_sky(sky, WIDTH, HEIGHT).astype(float)
+        layers = render_horizon_sky(sky, WIDTH, HEIGHT, layers=True)
+        # the strips are the band, opaque, over nothing in the sky layer
+        r = row(math.atan(50 / settings.hrzfRadius))
+        band = layers.band[r, column(0.5 / 16 - settings.hrzAngle)].astype(int)
+        self.assertEqual(list(band), [10, 0, 0, 255])
+        # the earth is the band too: under the strips' bottom
+        earth = row(math.atan((settings.hrzBottomYOff + 10) / settings.hrzfRadius))
+        self.assertEqual(layers.band[earth, 0, 3], 255)
+        self.assertEqual(list(layers.band[row(math.radians(80)), 0]), [0, 0, 0, 0])
+        # the clouds overhead: added over the sky, as the whole sky has them
+        top = row(math.radians(80))
+        clouds = layers.clouds[top, column(0)].astype(float)
+        self.assertGreater(clouds[3], 0)
+        added = layers.sky[top, column(0), :3] + clouds[:3] * clouds[3] / 255
+        np.testing.assert_allclose(np.minimum(added, 255), whole[top, column(0), :3], atol=2)
+
+
 class TestSunText(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(parse_sun_text('A200  B45  R25  ROTATE \x00'), (200, 45, 25, True, True, False))

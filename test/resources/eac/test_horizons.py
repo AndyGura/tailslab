@@ -14,6 +14,7 @@ from resources.eac.horizons import (
     parse_nfs2_horizon_settings,
     parse_nfs2se_horizon_settings,
     parse_nfs3_horizon_settings,
+    parse_nfs4_fog,
     parse_nfs4_sky_settings,
 )
 
@@ -131,6 +132,25 @@ class TestNfs4TrackIni(unittest.TestCase):
         self.assertEqual(settings.cloudVariance, 255)
         self.assertEqual(settings.cloudUscale, 1.0)
         self.assertEqual(settings.hasSun, 0)
+
+    def test_fog_and_its_regions_as_tr_readini_clamps_them(self):
+        fog = parse_nfs4_fog(
+            '[fog]\nfogColor=[150,150,200]\nfogDensity=130\nfogHorizon=1.5\nfogNumRegions=3\n\n'
+            '[fog region 0]\nstartSlice=-5\ns_color=[1,2,3]\ns_density=30\ncenterSlice=40\nc_color=[300,5,6]\n'
+            'c_density=90\nendSlice=2000\ne_color=[7,8,9]\ne_density=-4\n\n'
+            '[fog region 1]\nstartSlice=50\ncenterSlice=20\nendSlice=10\n',
+            100,
+        )
+        self.assertEqual((fog.color, fog.density, fog.horizon), ((150, 150, 200), 100, 1.0))
+        self.assertEqual(len(fog.regions), 3)
+        first = fog.regions[0]
+        self.assertEqual((first.start, first.center, first.end), (0, 40, 99))
+        self.assertEqual((first.start_color, first.center_color, first.end_color), ((1, 2, 3), (44, 5, 6), (7, 8, 9)))
+        self.assertEqual((first.start_density, first.center_density, first.end_density), (30, 90, 0))
+        # the centre not before the start, the end not before the centre; a missing region is zeros
+        self.assertEqual(fog.regions[1][:3], (50, 50, 50))
+        self.assertEqual(fog.regions[2][:3], (0, 0, 0))
+        self.assertEqual(parse_nfs4_fog('', 10), ((0, 0, 0), 0, 0.0, ()))
 
     def test_round_trip(self):
         raw = sample('NFS4_Tr.ini')

@@ -74,7 +74,7 @@ import math
 import os
 import re
 from dataclasses import dataclass
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import Callable, List, NamedTuple, Optional, Sequence, Tuple
 
 from library.linked_files import LinkedFile
 from library.utils.nfs1_panorama_to_spherical import OUT_HEIGHT, OUT_WIDTH
@@ -213,9 +213,11 @@ def _directions(headings, elevations):
     return np.stack(np.broadcast_arrays(np.sin(psi) * np.cos(e), np.sin(e) + 0 * psi, np.cos(psi) * np.cos(e)), axis=-1)
 
 
-def _draw_clouds(out, dome: CloudDome, headings, elevations):
+def _draw_clouds(out, dome: CloudDome, headings, elevations, layer=None):
     """Adds the cloud dome to `out` (rows x columns x 3, 0..255): the first point of the dome's surface along each
-    view ray (bilinear height field over the grid, found by marching and bisection)"""
+    view ray (bilinear height field over the grid, found by marching and bisection). With `layer` (rows x columns x 4)
+    the dome goes there instead, premultiplied: the source colour x its alpha and the alpha (0..1), which an `add` dome
+    adds and a `blend` one blends over what is under it"""
     import numpy as np
 
     xs = np.asarray(dome.xs, dtype=np.float64)
@@ -283,7 +285,10 @@ def _draw_clouds(out, dome: CloudDome, headings, elevations):
         color = interpolate(np.asarray(dome.colors, dtype=np.float64), gi, gj)
         texel = _sample(texture, u, v, wrap=True)[:, :3]
         source = texel * color[:, :3]
-        if dome.mode == 'add':
+        if layer is not None:
+            layer[row, columns, :3] = source * color[:, 3:4]
+            layer[row, columns, 3] = color[:, 3]
+        elif dome.mode == 'add':
             out[row, columns] = np.minimum(out[row, columns] + source * color[:, 3:4], 255)
         else:
             alpha = color[:, 3:4]
@@ -328,14 +333,18 @@ def _draw_sun(out, sun: SunSprite, headings, elevations):
     out[mask] = target
 
 
-def render_horizon_sky(sky: HorizonSky, width: int = OUT_WIDTH, height: int = OUT_HEIGHT):
-    """The sky sphere texture (height x width x 4 uint8 array) of the horizon settings"""
+def render_horizon_sky(sky: HorizonSky, width: int = OUT_WIDTH, height: int = OUT_HEIGHT, layers: bool = False):
+    """The sky sphere texture (height x width x 4 uint8 array) of the horizon settings. With `layers` the three
+    layers NFS4 fogs apart (`HorizonSkyLayers`) instead"""
     import numpy as np
 
     headings = output_headings(width)
     elevations = output_elevations(height)
     out = np.empty((height, width, 3))
     out[:] = _rgb(sky.clear_color)
+    # the layers: the clouds premultiplied, the band (earth and strips) premultiplied
+    clouds = np.zeros((height, width, 4)) if layers else None
+    band = np.zeros((height, width, 4)) if layers else None
     if sky.draw_band:
         # world height at the projection distance of every row, sector coordinate of every column
         h = sky.distance * np.tan(elevations)
@@ -353,14 +362,19 @@ def render_horizon_sky(sky: HorizonSky, width: int = OUT_WIDTH, height: int = OU
         if sky.sun is not None and not sky.sun.in_front:
             _draw_sun(out, sky.sun, headings, elevations)
         if sky.clouds is not None:
-            _draw_clouds(out, sky.clouds, headings, elevations)
+            _draw_clouds(out, sky.clouds, headings, elevations, clouds)
         if sky.sun is not None and sky.sun.in_front:
             _draw_sun(out, sky.sun, headings, elevations)
 
         rows = (h >= sky.base_y) & (h < sky.middle_y)
         if rows.any():
             t = ((h[rows] - sky.base_y) / (sky.middle_y - sky.base_y))[:, None]
-            out[rows] = (_rgb(sky.earth_bottom_color) * (1 - t) + _rgb(sky.earth_top_color) * t)[:, None, :]
+            earth = (_rgb(sky.earth_bottom_color) * (1 - t) + _rgb(sky.earth_top_color) * t)[:, None, :]
+            if layers:
+                band[rows, :, :3] = earth
+                band[rows, :, 3] = 1
+            else:
+                out[rows] = earth
 
         if sky.strips:
             mirrored = sky.mirror & (k >= STRIPS)
@@ -380,12 +394,45 @@ def render_horizon_sky(sky: HorizonSky, width: int = OUT_WIDTH, height: int = OU
                     False,
                 )
                 alpha = texel[..., 3:4] / 255
-                block = out[np.ix_(rows, columns)]
-                out[np.ix_(rows, columns)] = block * (1 - alpha) + texel[..., :3] * alpha
+                if layers:
+                    block = band[np.ix_(rows, columns)]
+                    block[..., :3] = block[..., :3] * (1 - alpha) + texel[..., :3] * alpha
+                    block[..., 3:4] = block[..., 3:4] * (1 - alpha) + alpha
+                    band[np.ix_(rows, columns)] = block
+                else:
+                    block = out[np.ix_(rows, columns)]
+                    out[np.ix_(rows, columns)] = block * (1 - alpha) + texel[..., :3] * alpha
     image = np.empty((height, width, 4), dtype=np.uint8)
     image[..., :3] = np.round(np.clip(out, 0, 255))
     image[..., 3] = 255
+    if not layers:
+        return image
+    return HorizonSkyLayers(image, _straight_image(clouds, 1), _straight_image(band, 1))
+
+
+def _straight_image(premultiplied, scale: float):
+    """An RGBA uint8 image of a premultiplied layer (colour 0..255 x alpha, alpha 0..`scale`): the colour divided by
+    the alpha (0 where nothing is drawn), as PNG keeps it"""
+    import numpy as np
+
+    alpha = premultiplied[..., 3:4] / scale
+    image = np.zeros(premultiplied.shape, dtype=np.uint8)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        color = np.where(alpha > 0, premultiplied[..., :3] / alpha, 0)
+    image[..., :3] = np.round(np.clip(color, 0, 255))
+    image[..., 3] = np.round(np.clip(alpha[..., 0], 0, 1) * 255)
     return image
+
+
+class HorizonSkyLayers(NamedTuple):
+    """The sky in the three layers nfs4.exe fogs apart (Hrz_DrawHorizon 0x4cd4a0), RGBA uint8 sky sphere images:
+    `sky` the clear colour, the gradient and the sun (never fogged), `clouds` the cloud dome (straight colour and alpha:
+    added, or blended, over the sky; fogged at its depth with `cloudFog`), `band` the earth and the strips (straight
+    colour and alpha over both, fogged at the band's distance). A sun drawn in front of the clouds is in `sky` too"""
+
+    sky: object
+    clouds: object
+    band: object
 
 
 def _cloud_brightness(bright: int, variance: int, rng):
@@ -661,6 +708,22 @@ def nfs4_sky(settings, strips, cloud_texture, sun_texture, sun_text: Optional[st
     )
 
 
+def nfs4_race_sky(sky_qfs: Optional[str], ini_text: str, night: bool) -> Optional[HorizonSky]:
+    """The sky of an NFS4 race from the track's `sky.qfs` (path) and the text of its `.ini` (`Tr.ini`, the night's
+    `TrN.ini`): the strips "H" + "N" at night / "D" + "C" (no weather) + 0..7 (FUN_004c8ed0), the clouds `CLDN` / `CLDD`
+    and the sun `SUNN` / `SUND` (Hrz_LoadSkyQfs 0x4c93b0); None without the archive"""
+    from resources.eac import horizons
+
+    entries = _shpi_entries(sky_qfs)
+    if not entries:
+        return None
+    names = [f'{"HN" if night else "HD"}C{i}' for i in range(STRIPS)]
+    strips = [entries[name][0] for name in names] if all(name in entries for name in names) else []
+    sun, sun_text = entries.get('SUNN' if night else 'SUND', (None, None))
+    cloud = entries.get('CLDN' if night else 'CLDD', (None,))[0]
+    return nfs4_sky(horizons.parse_nfs4_sky_settings(ini_text), strips, cloud, sun, sun_text)
+
+
 def save_spherical(image, out_file_name: str):
     from PIL import Image
 
@@ -778,13 +841,16 @@ def _image_entries(items, id: str, keep_repeated: bool = False):
 
 
 def _shpi_entries(path: Optional[str]):
-    """`_image_entries` of an SHPI file (`SKY.FSH`), {} when there is none or it can't be read"""
+    """`_image_entries` of an SHPI file (`SKY.FSH`; a compressed one too: NFS4 `sky.qfs`), {} when there is none or
+    it can't be read"""
     if not path:
         return {}
-    from library import require_file
+    from library import require_resource_as
+    from library.utils.id import path_to_name
+    from resources.eac.archives import ShpiBlock
 
     try:
-        file_id, block, data = require_file(path, lazy=False)
+        file_id, block, data = require_resource_as(path_to_name(path), ShpiBlock)
         items = [
             (x['alias'], x['item']['data'], block.item_block.possible_blocks[x['item']['choice_index']])
             for x in data['children']

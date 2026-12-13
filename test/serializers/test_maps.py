@@ -582,11 +582,18 @@ class TestEacTrackSerializers(unittest.TestCase):
             block = data['blocks'][10]
             objects = sum(len(block[f'polygons_objects_{i}']) for i in range(4))
             self.assertGreater(objects, 0)
-            # only chunks 4 and 5 of the terrain, and the objects: no lower levels of detail on top of each other
+            # only chunks 4 and 5 of the terrain, the objects and the lanes (drawn with the highest level): no lower
+            # levels of detail on top of each other
+            self.assertGreater(len(block['lanes']), 0)
             self.assertEqual(
-                faces, len(block['polygons_high_res_track']) + len(block['polygons_high_res_misc']) + objects
+                faces,
+                len(block['polygons_high_res_track'])
+                + len(block['polygons_high_res_misc'])
+                + objects
+                + len(block['lanes']),
             )
             self.assertTrue(any(n.startswith('block_10_objects__') for n in names))
+            self.assertTrue(any(n.startswith('block_10_lanes__lin') and n.endswith('@l') for n in names))
 
     def test_nfs4_frd_should_export_every_lod_with_setting(self):
         import os
@@ -604,8 +611,9 @@ class TestEacTrackSerializers(unittest.TestCase):
             names = self._obj_mesh_names(os.path.join(out, 'terrain_chunk_10.obj'))
             for lod in range(3):
                 self.assertTrue(any(n.startswith(f'block_10_lod{lod}__') for n in names), lod)
-            # objects are drawn at every level of detail
+            # objects are drawn at every level of detail, the lanes with the highest
             self.assertTrue(any(n.startswith('block_10_objects__') for n in names))
+            self.assertTrue(any(n.startswith('block_10_lod0_lanes__') for n in names))
 
     def test_nfs4_frd_should_be_exported_in_meters(self):
         import json
@@ -752,6 +760,42 @@ class TestEacTrackSerializers(unittest.TestCase):
         self.assertEqual(nfs4_polygon_uvs(flags(mirror_u=True)), [[0, 0], [1, 0], [1, 1], [0, 1]])
         self.assertEqual(nfs4_polygon_uvs(flags(flip_v=True)), [[1, 1], [0, 1], [0, 0], [1, 0]])
         self.assertEqual(nfs4_polygon_uvs(flags(uv_tiling='v2')), [[1, 0], [0, 0], [0, 2], [1, 2]])
+
+    def test_nfs4_polygon_materials_should_name_what_the_game_draws_otherwise(self):
+        from serializers.maps import nfs4_lane_material, nfs4_polygon_material
+
+        names = ['A', 'B', 'C', 'D']
+
+        def polygon(texture=0, anim=0, scrolling=False, tiling='none'):
+            return {
+                'texture': texture,
+                'anim_flags': anim,
+                'tex_flags': {'scrolling': scrolling, 'uv_tiling': tiling},
+            }
+
+        animations = {}
+        self.assertEqual(nfs4_polygon_material(names, polygon(1)), 'B')
+        # 3 frames of 5 sim ticks from the polygon's slot on (nfs4.exe 0x434690)
+        self.assertEqual(nfs4_polygon_material(names, polygon(1, 3 | 5 << 3), animations=animations), 'B@a3x5')
+        self.assertEqual(animations, {'B@a3x5': {'fps': 64 / 5, 'frames': ['B', 'C', 'D']}})
+        # a block polygon scrolls by 15 every 1024 ticks, an extra object's by anim >> 3 every 256 (0x434c20)
+        self.assertEqual(nfs4_polygon_material(names, polygon(0, 1 | 4 << 3, True)), 'A@s15x1024')
+        self.assertEqual(nfs4_polygon_material(names, polygon(0, 1 | 4 << 3, True), xobj=True), 'A@s4x256')
+        # a repeating texture is wrapped, the others clamped
+        self.assertEqual(nfs4_polygon_material(names, polygon(2, tiling='v2')), 'C@w')
+        self.assertEqual(nfs4_polygon_material(names, polygon(9)), '0009')
+        # the lanes: lin<n> of SFX.FSH, slot 0x800 + n
+        self.assertEqual(nfs4_lane_material(polygon(0x805)), 'lin5@l')
+
+    def test_nfs4_texture_kinds_should_follow_the_image_type_and_text(self):
+        from serializers.maps import nfs4_texture_kind
+
+        self.assertIsNone(nfs4_texture_kind({'resource_id': '8Bit', 'text': None}))
+        self.assertEqual(nfs4_texture_kind({'resource_id': '32Bit color format bitmap', 'text': None}), 'translucent')
+        # nfs4.exe 0x5334f0: an image with an "<additive>" text, whatever its type
+        for resource_id in ('8Bit', '32Bit color format bitmap'):
+            item = {'resource_id': resource_id, 'text': {'text': '<additive>'}}
+            self.assertEqual(nfs4_texture_kind(item), 'additive')
 
     def _obj_colored_vertices(self, path):
         """(x, y, z, r, g, b) of the `v` lines of an OBJ"""

@@ -11,8 +11,36 @@ import {
 } from './nfs4-track';
 import { formatNfs4Glow, parseNfs4Glows, setNfs4Glow } from './nfs4-linked';
 import { nfs4BankSounds, Nfs4TrackSourceComponent } from './nfs4-track-source/nfs4-track-source.component';
-import { nfs4BillboardTurn } from '../../../../../nfs-three-lib/nfs4-track-map-entity';
+import { MapGraph } from '@gg-web-engine/core';
+import {
+  AdditiveBlending,
+  CustomBlending,
+  FrontSide,
+  Mesh,
+  MeshBasicMaterial,
+  NormalBlending,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
+  PerspectiveCamera,
+  Vector2,
+  Vector3,
+} from 'three';
+import { nfs4BillboardTurn, Nfs4TrackMapEntity } from '../../../../../nfs-three-lib/nfs4-track-map-entity';
 import { isTrackLightLit, trackLightGlow } from '../../../../../nfs-three-lib/track-light-glows';
+import {
+  Nfs4Fog,
+  nfs4CloudDistance,
+  nfs4FogAt,
+  nfs4FogDensity,
+  nfs4FogFactor,
+  nfs4Material,
+  nfs4NearestSlice,
+  nfs4ScrollShift,
+  nfs4SkyFogDensity,
+  nfs4TrackMaterial,
+  nfs4TrackPixel,
+  Nfs4TrackShadingFile,
+} from '../../../../../nfs-three-lib/nfs4-track-shading';
 
 // A straight road of 12 slices along +z, 10 apart. Slices 2..4 open on the right onto 10..8 (a shortcut whose ends
 // link each other), slices 6..7 on the left onto 11..10 (one end only)
@@ -246,5 +274,170 @@ describe('NFS4 track', () => {
     const start = { ...glow, blinkBit: -1, startStage: 2 };
     expect([0, 1, 2, 3].map(stage => isTrackLightLit(start, 0, stage))).toEqual([false, true, false, false]);
     expect(trackLightGlow({ name: 'prop_0', type: 'model' } as any)).toBeNull();
+  });
+});
+
+describe('NFS4 track shading', () => {
+  const fog = (): Nfs4Fog => ({
+    color: [150, 150, 200],
+    density: 30,
+    horizon: 0.75,
+    regions: [
+      {
+        start: 100,
+        center: 200,
+        end: 300,
+        start_color: [100, 0, 0],
+        center_color: [200, 100, 50],
+        end_color: [0, 0, 0],
+        start_density: 30,
+        center_density: 90,
+        end_density: 10,
+      },
+    ],
+  });
+
+  it("reads a material's texture and what the game draws otherwise from its name", () => {
+    expect(nfs4Material('ROAD')).toEqual({ texture: 'ROAD', animation: null, scroll: null, wrap: false, lane: false });
+    expect(nfs4Material('FLG1@a3x5@w')).toEqual({
+      texture: 'FLG1',
+      animation: { frames: 3, ticks: 5 },
+      scroll: null,
+      wrap: true,
+      lane: false,
+    });
+    // scrolling and lane textures
+    expect(nfs4Material('WTF2@s15x1024')).toEqual(
+      jasmine.objectContaining({ scroll: { k: 15, period: 1024 }, wrap: true }),
+    );
+    expect(nfs4Material('lin5@l')).toEqual(jasmine.objectContaining({ texture: 'lin5', lane: true, wrap: false }));
+  });
+
+  it('scrolls a texture by its period of 64 Hz ticks', () => {
+    const scroll = { k: 15, period: 1024 };
+    expect(nfs4ScrollShift(scroll, 0)).toBe(0);
+    // 512 ticks: half the period
+    expect(nfs4ScrollShift(scroll, 8)).toBe(7.5);
+    expect(nfs4ScrollShift(scroll, 16)).toBe(0);
+    expect(nfs4ScrollShift({ k: 2, period: 256 }, 1)).toBe(0.5);
+  });
+
+  it('takes the fog of the region holding the slice, blended towards its centre, else the ini fog', () => {
+    expect(nfs4FogAt(fog(), 50)).toEqual({ density: 30, color: [150, 150, 200] });
+    expect(nfs4FogAt(fog(), 200)).toEqual({ density: 90, color: [200, 100, 50] });
+    // a quarter of the way from the start: trunc(c x 0.75 + s x 0.25)... from the centre: 3 quarters
+    expect(nfs4FogAt(fog(), 125)).toEqual({ density: 45, color: [125, 25, 12] });
+    expect(nfs4FogAt(fog(), 275)).toEqual({ density: 30, color: [50, 25, 12] });
+    // a region without a density is skipped
+    const none = fog();
+    none.regions[0] = { ...none.regions[0], start_density: 0, center_density: 0, end_density: 0 };
+    expect(nfs4FogAt(none, 200)).toEqual({ density: 30, color: [150, 150, 200] });
+  });
+
+  it("fogs the track and the sky by the game's densities", () => {
+    // 1 / ((100 - d) x 5) per file unit, none for 0
+    expect(nfs4FogDensity(30)).toBeCloseTo(1 / 350, 12);
+    expect(nfs4FogDensity(100)).toBeCloseTo(1 / 5, 12);
+    expect(nfs4FogDensity(0)).toBe(0);
+    // the sky: times round((1 - fogHorizon) x hrzfRadius / 100)
+    expect(nfs4SkyFogDensity(30, 0.75, 1200)).toBeCloseTo(1 / 1050, 12);
+    expect(nfs4SkyFogDensity(30, 1, 1200)).toBe(0);
+    expect(nfs4FogFactor(1 / 350, 350)).toBeCloseTo(Math.exp(-1), 12);
+  });
+
+  it('draws texel x vertex colour, an additive texture at half, cut by the alpha test, fogged', () => {
+    expect(nfs4TrackPixel(null, [1, 0.5, 0.25, 1], [0.5, 0.5, 1])).toEqual([0.5, 0.25, 0.25, 1]);
+    expect(nfs4TrackPixel(null, [1, 1, 1, 0], [1, 1, 1])).toBeNull();
+    const half = 0x7f / 255;
+    expect(nfs4TrackPixel('additive', [1, 1, 1, 1], [0, 0, 0])).toEqual([half, half, half, half]);
+    expect(nfs4TrackPixel(null, [1, 1, 1, 1], [1, 1, 1], 0.25, [0, 0, 0])).toEqual([0.25, 0.25, 0.25, 1]);
+  });
+
+  it('finds the slice nearest to the camera in the ground plane, the dome over the eye', () => {
+    expect(
+      nfs4NearestSlice(
+        [
+          [0, 0, 0],
+          [0, 50, 100],
+        ],
+        0,
+        90,
+      ),
+    ).toBe(1);
+    expect(nfs4NearestSlice([], 0, 0)).toBe(-1);
+    // straight up: offset + height; a ray below the dome never meets it
+    expect(nfs4CloudDistance(100, 100, 1, 0)!).toBeCloseTo(200, 2);
+    expect(nfs4CloudDistance(100, 100, -0.1, 0.99)).toBeNull();
+  });
+
+  it("blends every material, draws the export's front faces, sorts the translucent, additive and lane ones", () => {
+    const uniforms = { nfs4Fog: { value: new Vector2() }, nfs4FogColor: { value: new Vector3() } };
+    const opaque = nfs4TrackMaterial(null, nfs4Material('ROAD'), true, true, uniforms);
+    expect([opaque.side, opaque.transparent, opaque.depthWrite, opaque.vertexColors]).toEqual([
+      FrontSide,
+      false,
+      true,
+      true,
+    ]);
+    expect([opaque.blending, opaque.blendDst]).toEqual([CustomBlending, OneMinusSrcAlphaFactor]);
+    const translucent = nfs4TrackMaterial('translucent', nfs4Material('RVR1'), true, true, uniforms);
+    expect([translucent.transparent, translucent.depthWrite, translucent.blending]).toEqual([
+      true,
+      true,
+      NormalBlending,
+    ]);
+    const additive = nfs4TrackMaterial('additive', nfs4Material('LRAY'), true, true, uniforms);
+    expect([additive.transparent, additive.depthWrite, additive.vertexColors, additive.blendDst]).toEqual([
+      true,
+      false,
+      false,
+      OneFactor,
+    ]);
+    expect(additive.blending).not.toBe(AdditiveBlending);
+    const lane = nfs4TrackMaterial(null, nfs4Material('lin0@l'), true, true, uniforms);
+    expect([lane.transparent, lane.depthWrite, lane.polygonOffset]).toEqual([true, false, true]);
+  });
+
+  it('draws the chunks by the materials of track_shading.json, the fog of the slice nearest to the camera', async () => {
+    const node = { path: 'terrain_chunk_0', position: { x: 0, y: 0, z: 0 }, loadOptions: {} } as any;
+    const road = new Mesh();
+    road.name = 'block_0_lod0__ROAD';
+    const water = new Mesh();
+    water.name = 'block_0_objects__RVR1@s15x1024';
+    const object = new Mesh();
+    object.add(road, water);
+    const entity = new Nfs4TrackMapEntity(new MapGraph(node), {
+      source: { loadChunk: async () => ({ object, dummies: [], version: '' }) } as any,
+      texturesPath: null,
+    });
+    const file: Nfs4TrackShadingFile = {
+      format_version: 1,
+      scale: 1.3,
+      textures: { RVR1: 'translucent' },
+      animations: {},
+      fog: fog(),
+      slices: Array.from({ length: 301 }, (_, i) => [0, 0, i] as [number, number, number]),
+      sky: null,
+    };
+    (entity as any).shading = Promise.resolve(file);
+    (entity as any).shadingFile = file;
+    const built = await (entity as any).buildChunk(node);
+    expect(built.terrain).toBe(object);
+    expect((road.material as MeshBasicMaterial).transparent).toBeFalse();
+    expect((water.material as MeshBasicMaterial).transparent).toBeTrue();
+    // the same material for the same name and colours
+    expect(entity.getTerrainMaterial('ROAD', false)).toBe(road.material as MeshBasicMaterial);
+    const camera = new PerspectiveCamera();
+    camera.position.set(0, 200, 5);
+    entity.updateView(camera, 600);
+    const uniforms = (entity as any).uniforms;
+    // the region's centre: density 90, per metre of the file units x 1.3
+    expect(uniforms.nfs4Fog.value.x).toBeCloseTo(1 / 50 / 1.3, 9);
+    expect(uniforms.nfs4Fog.value.y).toBe(1);
+    expect(uniforms.nfs4FogColor.value.toArray()).toEqual([200 / 255, 100 / 255, 50 / 255]);
+    entity.setSceneOption('fog', 'off');
+    expect(uniforms.nfs4Fog.value.y).toBe(0);
+    expect(entity.sceneOptions().map(o => o.key)).toEqual(['sky', 'fog', 'glows']);
+    entity.dispose();
   });
 });

@@ -375,7 +375,7 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   real-size cars), so every position and distance (map, props, `road_path`, `vroad.json` points, walls and lane
   widths) is the file's x `NFS4_TRACK_SCALE` (1.3; `trackScale` in `map.meta`, the GUI adapter scales chunk positions
   alike). Cars are not scaled. Terrain is the highest level of detail (chunks 4 + 5) plus the block objects (chunks
-  7..10, mesh `block_<i>_objects`), as nfs4.exe draws a block (0x437770); the lanes (chunk 6) are left out. UVs come
+  7..10, mesh `block_<i>_objects`), as nfs4.exe draws a block (0x437770), and the lanes (chunk 6, the lane markings, below). UVs come
   from nfs4.exe's UV table (`nfs4_polygon_uvs`: `tex_flags` rotation / mirror / flip / tiling, corners passed as 1, 0,
   3, 2). Type 2 extra objects (trees) are billboards in the game: dummy property `billboard`. Type 3 objects move
   along their keyframes (`Nfs4AnimExtra`, nfs4.exe 0x41ec50: sim ticks, 64 per second; NFS3's alike, nfs3.exe
@@ -389,7 +389,43 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   colours (terrain, block objects, extra objects; OBJ `v` colours, GLB COLOR_0 float VEC3, RGB / 255) take the ini of
   the FRD (`nfs4_track_ini_name`): `Tr.ini` for `Tr.frd` (100 everywhere but Snowy's 110, 120, 130), `TrN.ini` for
   `Trn.frd`, the night track (shading about a third as bright, `TRN0.QFS` textures where there is one; 100 but GT1,
-  Germany, Park). Props and the GUI as NFS3's.
+  Germany, Park). Props as NFS3's.
+- How nfs4.exe draws the track (Direct3D, d3da.dll: nfs-web `decomp/nfs4/port-work/track-look/NOTES.md`, the dll in
+  `decomp/nfs4/d3da.dll.gzf`): every polygon blended (SRCALPHA / INVSRCALPHA) and alpha tested (GREATER 0), texel x
+  vertex colour (MODULATE, alpha too), bilinear without mip levels, no culling by the card (the game tests the back
+  face); the texture clamped (CLAMP) unless the polygon repeats it (`uv_tiling`, none at the highest level in any
+  track) or scrolls it (render flag 0x40). Per texture (Track_LoadTextures 0x438790, 0x5334f0, the flush
+  FUN_00523520, `nfs4_texture_kind`): 8-bit images (1555 palette: alpha 0 / 1) with the opaque polygons, grouped by
+  texture; SHPI type 0x7d (32-bit) translucent, sorted back to front with the scene's translucent polygons (depth
+  writes); a `<additive>` text attachment additive (source alpha, one; corners 0x7f7f7f7f: half colour and alpha; no
+  depth writes). Per polygon (Render_TrackPolygons 0x434690, Render_ObjectPolygons 0x434c20): `anim_flags` frames
+  (slot + (tick / ticks) % frames, 64 ticks per second) or with `tex_flags.scrolling` v += (tick & 0x3ff) / 1024 x 15
+  (block polygons) / (tick & 0xff) / 256 x (anim >> 3) (extra objects); `tex_flags.no_fog` (no track sets it). The
+  lanes (chunk 6) are the lane markings: `lin<n>` of `Data/GameArt/SFX.FSH` (slot 0x800 + n, Sfx_LoadTextures
+  0x533a80), at the highest level only, without depth writes, after the opaque polygons back to front. Fog
+  (Hrz_DrawHorizon 0x4cd4a0 each frame, FUN_004ca350): Direct3D EXP table fog, exp(-density x eye depth in file
+  units), density 1 / (clamp(100 - d, 1, 100) x 5) (Fog_SetDensity 0x4bfb30, none for d 0); d and the colour of the
+  first `[fog region n]` holding the camera's slice (start values blended into the centre's, the centre's into the
+  end's, truncated), else `[fog]` (`parse_nfs4_fog`, Tr_ReadIni 0x4c70a0 clamps). The sky (drawn first): the gradient
+  and the sun unfogged, the clouds fogged at their depth when `cloudFog`, the earth and the strips at hrzfRadius (the
+  band is a wall across the view), with the density 1 / (clamp(100 - d, 1, 100) x 5 x round((1 - fogHorizon) x
+  hrzfRadius / 100)) (FUN_004bfbb0); clear colour hrzSkyTopColor (black with hrzShouldDrawBlack). Night: strips
+  `HNC0`..`HNC7` (day `HDC`, weather `W` for `C`, FUN_004c8ed0), `CLDN`, `SUNN`.
+- The export's materials (`nfs4_polygon_material`, `nfs4_lane_material`): the texture name and `@` tokens, `@a<frames>x
+  <ticks>` animated, `@s<k>x<period>` scrolling, `@w` repeated, `@l` a lane (`block_<i>_lod0_lanes` with every level,
+  else `block_<i>_lanes`; `textures/lin<n>.png` from SFX.FSH, `write_nfs4_lane_textures`). `track_shading.json`
+  (`Nfs4FrdMapSerializer._write_track_shading`, `format_version` 1): `scale`, `textures` (kinds by name), `animations`
+  (`{fps, frames}` by material), `fog` (`nfs4_track_fog`), `slices` (vroad centres, metres), `sky`
+  (`write_nfs4_race_sky`: the linked file `NFS4_TRACK_SKY` = `sky.qfs` with the FRD's ini, `nfs4_race_sky`, rendered as
+  `HorizonSkyLayers`: `sky/sky.png` gradient and sun, `sky/clouds.png`, `sky/band.png` earth and strips, straight
+  alpha; made again when the archive or the ini text changed, `sky/sky_state.json`; `radius`, `clear_color`,
+  `cloud` mode / fog / dome). The chunked export writes it and the lane textures when the data changed
+  (`_NFS4_SHADING_WRITTEN`). `Nfs4TrackMapEntity` (`nfs4-track-shading.ts`) draws by it: `nfs4TrackMaterial` (display
+  space math, front faces only: the export's back faces are the two-sided polygons'), the fog of the vroad slice
+  nearest to the camera (`nfs4FogAt`), the race's sky around the camera (`nfs4SkyMaterial`, the dome's depth
+  `nfs4CloudDistance`); scene options sky (the game's / the viewer's), fog, glows; without the file the terrain
+  materials. Not drawn as the game: the night / weather skipping of chunk 10 and xobj chunk 3 (no night track has
+  them), the per-polygon sort (three sorts by mesh), the sun in front of the clouds (drawn with the sky layer).
 - `Nfs4HeightsSim` (`heights.sim`, a float per slice) and `Nfs4SpeedFile` (`spdFA.bin` / `spdRA.bin`, any case:
   ceil(n / 2) speed bytes, n lane bytes, n float AI line offsets; `is_nfs4_speed_file_size`) are picked under a
   `/Data/Tracks/` path, exported as JSON. NFS4 `.CAN` files are `Nfs3CanAnimation` (the same layout).
@@ -416,7 +452,7 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   against the track's 1 / z (0x454100): tested as if at z / 1.05, in front of the lamp they sit in. At night it adds the
   lit colours near a car to its ambient (CarDraw_TrackLightsNear 0x50c200). Export: dummies `type` "light"
   (`nfs4_light_dummy`, the keys of NFS3's light dummies plus `on_ticks`, `off_ticks`, `start_stage`) and `glw0.png` /
-  `glw3.png` (`write_track_glow_textures`, linked file `NFS4_TRACK_GLOW`); `Nfs4TrackMapEntity` draws them with
+  `glw3.png` (`write_track_glow_textures`, linked file `NFS4_TRACK_GLOW`, also the lanes' textures); `Nfs4TrackMapEntity` draws them with
   nfs-three-lib's `spawnTrackLightGlows` (`track-light-glows.ts`, `NFS4_TRACK_GLOW_SPRITES`).
 - Sound sources (`soundsrc`, `Nfs4SoundSource`): `sound` (u16 at +0xc) is a patch of the track sound bank
   `Data/Audio/SFX/tram<nn>.bnk` (+ `N` at night, `W` weather, `NW`; nn of the track index, table 0x5aed20,

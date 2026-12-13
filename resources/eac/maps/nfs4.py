@@ -918,7 +918,10 @@ class Nfs4Polygon(DeclarativeCompoundBlock):
                 'archive\'s mirrored texture copies (images with a "<mirrored>" text attachment; the "Mirrored" track '
                 'option takes them instead of the "<nonmirrored>" ones, 0x438790). Slots 0..6 are the first 7 images '
                 '(1x1 placeholders in the NFS4 tracks, not loaded by the track texture loader). `lanes` polygons '
-                'have 0x800 + 0, 2, 5 or 6, past the end of the table'
+                'have 0x800 + n: `lin<n>` of `Data/GameArt/SFX.FSH` (0, 2, 5 or 6). An image of SHPI type 0x7d '
+                "(32-bit) is drawn blended and sorted back to front with the scene's translucent polygons, one with a "
+                '"<additive>" text attachment added (source alpha, one) at half its colour without depth writes; the '
+                'others (8-bit, 1-bit alpha) with the opaque polygons (0x438790, 0x5334f0, 0x523520)'
             },
         )
         tex_flags = (
@@ -926,7 +929,14 @@ class Nfs4Polygon(DeclarativeCompoundBlock):
                 length=2,
                 schema=[
                     (1, 'two_sided', 'boolean', [], 'Drawn from both sides: no back face test (nfs4.exe 0x434690)'),
-                    (1, 'render_flag_8', 'boolean', [], 'Sets render flag 8 of the polygon (meaning unknown)'),
+                    (
+                        1,
+                        'no_fog',
+                        'boolean',
+                        [],
+                        'Drawn without fog (render flag 8: the Direct3D polygon handlers 0x46ac50 / 0x46afa0 turn the '
+                        'fog off for it); set on no polygon of the NFS4 tracks',
+                    ),
                     (
                         1,
                         'scrolling',
@@ -964,7 +974,8 @@ class Nfs4Polygon(DeclarativeCompoundBlock):
                 '80..127 read the next table (0x5af96c, the same 80 entries with every texture inset, used instead on '
                 'some 3D cards): 0..0.99, u x 2, v x 2. Repeating textures are inset by 1/128 (0.0078125 .. 1.9922 '
                 'for a texture repeated twice). '
-                'Bit 13 `scrolling`, bit 14 render flag 8, bit 15 `two_sided` (0x434690)'
+                "Bit 13 `scrolling`, bit 14 `no_fog`, bit 15 `two_sided` (0x434690). The polygon's texture is clamped "
+                '(Direct3D CLAMP) unless it repeats (`uv_tiling` not 0) or scrolls: wrapped (render flag 0x40)'
             },
         )
         anim_flags = (
@@ -973,7 +984,8 @@ class Nfs4Polygon(DeclarativeCompoundBlock):
                 'description': 'Animated texture, 0 for none (nfs4.exe 0x434690): bits 0..2 the number of frames, '
                 'bits 3..7 the sim ticks per frame (64 ticks per second). Frame = (tick / ticks per frame) % frames, '
                 'the texture slot is `texture` + frame. With `tex_flags.scrolling` the texture scrolls along v '
-                'instead'
+                "instead: a block polygon by (tick & 0x3ff) / 1024 x 15 (0x434690), an extra object's by (tick & "
+                '0xff) / 256 x (bits 3..7) (0x434c20)'
             },
         )
 
@@ -1129,9 +1141,10 @@ class Nfs4TrkBlock(DeclarativeCompoundBlock):
         lanes = (
             ArrayBlock(child=Nfs4Polygon(), length=_block_header_field('polygon_chunk_sizes/6')),
             {
-                'description': 'Chunk 6: lane polygons. nfs4.exe draws them at the near level of detail only, with '
-                'render flag 0x80 (0x437770); their `texture` (0x800 + n) points past the texture table. Not '
-                'exported by the converter'
+                'description': 'Chunk 6: the lane markings, drawn on the road at the highest level of detail only '
+                '(0x437770), without depth writes (render flag 0x80), after the opaque polygons from back to front. '
+                'Their `texture` 0x800 + n is slot 0x800 + n of the texture table: `lin<n>` of `Data/GameArt/SFX.FSH` '
+                '(Sfx_LoadTextures 0x533a80)'
             },
         )
         polygons_objects_0 = (

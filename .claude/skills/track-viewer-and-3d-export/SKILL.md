@@ -68,7 +68,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   entities on it (`TnfsTrackMapEntity`, `EacTrackMapEntity`: NFS2-NFS4 and NFS HP2 PC props, under it `Nfs2TrackMapEntity`,
   `Nfs6TrackMapEntity` (`nfs6-track-map-entity.ts`, `nfs6-track-shading.ts`: an NFS HP2 PC level of its own mesh files
   drawn by the EAGL microcodes, its streaming `nfs6ChainGraph`; skill `nfs6-pc-formats`),
-  `Nfs3TrackMapEntity`, `Nfs4TrackMapEntity`, their light glows `spawnTrackLightGlows` of `track-light-glows.ts`: the
+  `Nfs3TrackMapEntity`, `Nfs4TrackMapEntity` (`nfs4-track-shading.ts`: its chunks and props drawn by the materials,
+  fog and sky of the export's `track_shading.json`, skill `nfs3-nfs4-formats`), their light glows `spawnTrackLightGlows` of `track-light-glows.ts`: the
   games' two squares per light, `NFS3_TRACK_GLOW_SPRITES` / `NFS4_TRACK_GLOW_SPRITES`, z tested pulled by the rhw 1.05 / z;
   skills `nfs2-formats`, `nfs3-nfs4-formats`; `Nfs5TrackMapEntity`: its chunks drawn by the materials, fog and sky
   of the export's `track_shading.json` (`nfs5-track-shading.ts`), its lights (their flares `spawnNfs5Flares` of
@@ -440,7 +441,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   the polygons the other way round than the game draws them (NFS3 / NFS4 FRD: `_add_quads`' `mirrored`,
   `two_sided`; skill `nfs3-nfs4-formats`). The GUI's track viewer draws both sides of every face, but NFS5's (each
   material's culling, `nfs5TrackSide`: the export keeps the CRP's order, its counter-clockwise faces are those D3D
-  draws with CULL_CCW).
+  draws with CULL_CCW) and NFS4's (front faces only, `nfs4TrackMaterial`).
 - Vertex colours (`vertex_colors`) of the models: NFS3 / NFS4 FRD vertex shading, NFS5 CRP track corner colours
   (`fd`), NFS6 PC EAGL models other than cars (track compartments, props, sky, actors) and car glass, NFS HP2 PS2 tracks
   and cars, NFSU / NFSU2 / NFSMW worlds and cars (RGBA / 255; PS2 alpha / 128). The Skyline Memorial PSX Gouraud
@@ -449,7 +450,7 @@ viewer adapter for a new format), the game skills for what each export writes.
   NFS2 GEO / TRK, FCE3 / FCE4. The GUI's model and track viewers show them in the view mode `vertex_colors`
   (`ViewModeController`: the colours alone, unlit, meshes without the geometry attribute `color` grey; offered only while
   a mesh has them); in the `material` mode the NFS3 / NFS4 track viewer draws them (`terrainVertexShading`, texel x
-  colour), the NFS HP2 PC one by its microcodes (`Nfs6TrackMapEntity`), the Black Box worlds and NFS HP2 PS2 tracks by
+  colour; NFS4 by `Nfs4TrackMapEntity`'s materials), the NFS HP2 PC one by its microcodes (`Nfs6TrackMapEntity`), the Black Box worlds and NFS HP2 PS2 tracks by
   their effects (`NfsuMeshController`); the model viewer's MTL materials draw none.
 - Track textures (NFS2 TRK, NFS3 / NFS4 FRD): polygons pick the image of the track QFS by SHPI index, and the names
   repeat (NFS2 SE TR060.QFS has 16 `CLIF` images): mesh names `<block>__<texture>` carry the file name the image gets

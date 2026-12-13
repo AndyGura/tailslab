@@ -449,6 +449,63 @@ class TestNfs4TrackEdits(unittest.TestCase):
         self.assertEqual(again['chunks'][3]['fingerprint'], fingerprints[3])
         self.assertNotEqual(again['chunks'][4]['fingerprint'], fingerprints[4])
 
+    def test_the_track_shading_has_the_inis_fog_and_the_slices(self):
+        folder = os.path.dirname(self.track_path)
+        with open(os.path.join(folder, 'Tr.ini'), 'a') as f:
+            f.write(
+                '\n[fog]\nfogColor=[150,150,200]\nfogDensity=30\nfogHorizon=0.75\nfogNumRegions=1\n\n'
+                '[fog region 0]\nstartSlice=10\ns_color=[1,2,3]\ns_density=30\ncenterSlice=20\n'
+                'c_color=[4,5,6]\nc_density=90\nendSlice=30\ne_color=[7,8,9]\ne_density=40\n'
+            )
+        serializer = get_serializer(self.block, self.data)
+        out = os.path.join(self.temp_dir.name, 'out')
+        with mock.patch('traceback.print_exc'):
+            result = serializer.serialize_chunks(self.data, out, self.name, self.block, [3])
+        shading = _read_json(next(f for f in result['files'] if f.endswith('track_shading.json')))
+        self.assertEqual(shading['format_version'], 1)
+        self.assertEqual(shading['scale'], NFS4_TRACK_SCALE)
+        self.assertEqual(shading['fog']['color'], [150, 150, 200])
+        self.assertEqual((shading['fog']['density'], shading['fog']['horizon']), (30, 0.75))
+        self.assertEqual(
+            shading['fog']['regions'][0],
+            {
+                'start': 10,
+                'center': 20,
+                'end': 30,
+                'start_color': [1, 2, 3],
+                'center_color': [4, 5, 6],
+                'end_color': [7, 8, 9],
+                'start_density': 30,
+                'center_density': 90,
+                'end_density': 40,
+            },
+        )
+        self.assertEqual(len(shading['slices']), len(self.data['vroad']))
+        ref = self.data['vroad'][7]['ref_point']
+        self.assertEqual(shading['slices'][7], [round(ref[c] * NFS4_TRACK_SCALE, 2) for c in 'xyz'])
+        # no sky.qfs next to the track, no texture archive
+        self.assertIsNone(shading['sky'])
+        self.assertEqual(shading['textures'], {})
+        # the lanes are drawn with the highest level of detail, their texture lin<n> of SFX.FSH
+        chunk = next(f for f in result['chunks'][3]['files'] if f.endswith('terrain_chunk_3.obj'))
+        with open(chunk) as f:
+            names = [line[2:].strip() for line in f if line.startswith('o ')]
+        self.assertTrue(any(n.startswith('block_3_lod0_lanes__lin') for n in names))
+
+    def test_the_track_shading_is_written_again_only_after_a_change(self):
+        serializer = get_serializer(self.block, self.data)
+        out = os.path.join(self.temp_dir.name, 'out')
+        with mock.patch('traceback.print_exc'):
+            serializer.serialize_chunks(self.data, out, self.name, self.block, [3])
+            shading_path = os.path.join(out, 'track_shading.json')
+            with open(shading_path, 'w') as f:
+                f.write('{}')
+            serializer.serialize_chunks(self.data, out, self.name, self.block, [4])
+            self.assertEqual(_read_json(shading_path), {})
+            self.move('road_point', self.block.spatial_handle(self.data, 'road_point', '10'), (1.3, 0, 0))
+            serializer.serialize_chunks(self.data, out, self.name, self.block, [4])
+        self.assertEqual(len(_read_json(shading_path)['slices']), len(self.data['vroad']))
+
     def test_the_speed_files_the_ai_lines_changed_are_saved_from_their_own_tabs(self):
         file_api = FileAPI(api=None)
         opened = file_api.open_file(self.track_path, update_recent_files=False)
