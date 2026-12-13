@@ -319,10 +319,12 @@ class RouteLines:
                 backward = (start + rules.backward_offset) % length
             return RouteLines(spline, start, None, backward)
         start = max(start, min(rules.min_open_start, length / 4), min(rules.grid_length, length / 2))
+        # the finish measured from the last route point (an extrapolated spline goes on one segment past it)
+        end = min(length, spline.distances[-1]) if spline.distances else length
         finish = kept(FORWARD_FINISH_LINE)
         if finish is None or finish <= start:
-            finish = max(length - rules.finish_margin, start)
-        finish = max(min(finish, length - rules.grid_length), start)
+            finish = max(end - rules.finish_margin, start)
+        finish = max(min(finish, end - rules.grid_length), start)
         return RouteLines(spline, start, finish, finish)
 
 

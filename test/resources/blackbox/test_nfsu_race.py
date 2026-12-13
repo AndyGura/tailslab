@@ -365,6 +365,14 @@ class TestNfsuRouteMarkers(unittest.TestCase):
         # no two cars of a grid on one place
         self.assertEqual(len(set(places)), len(places))
 
+    def test_an_extrapolated_open_route_should_finish_before_its_last_point(self):
+        # NFS HP2 PS2: the spline goes on one segment past the last point
+        points = [[i * 100.0, 0.0] for i in range(10)]
+        spline = nfsu_race.RouteSpline(points, False, ends='extrapolated')
+        self.assertGreater(spline.spline_length, spline.distances[-1])
+        lines = nfsu_race.RouteLines.of(spline, [])
+        self.assertLessEqual(lines.finish, spline.distances[-1])
+
     def test_loop_splits_should_be_at_thirds_of_the_lap_from_the_start_line(self):
         points = [[100 * math.cos(a * math.pi / 6), 100 * math.sin(a * math.pi / 6)] for a in range(12)]
         spline = nfsu_race.RouteSpline(points, True)
