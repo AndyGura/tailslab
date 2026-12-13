@@ -1165,8 +1165,11 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     }
     this.source = new BlackBoxWorldSource(options.exportPath || '', options);
     this.sunDirection = sunDirection;
-    // -1: as the game
-    this.track.lodLevels$?.next(rules.lodLevels);
+    // -1: as the game (the level drawn when the host passes none)
+    if (!options.lod$) {
+      this.lod$.next(-1);
+    }
+    this.lodLevels$.next(rules.lodLevels);
   }
 
   override onSpawned(world: ThreeGgWorld) {
@@ -1206,7 +1209,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       .pipe(takeUntil(this._onRemoved$))
       .subscribe(() => this.drawObjects());
     this.loadSky().catch(err => console.warn('Could not load the sky', err));
-    this.track.lod$?.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
+    this.lod$.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
     this.raceDirection$.pipe(takeUntil(this._onRemoved$)).subscribe(() => (this.dirty = true));
   }
 
@@ -1613,7 +1616,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     const frustum = this.frustum.setFromProjectionMatrix(
       this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     );
-    const forced = this.track.lod$?.value ?? -1;
+    const forced = this.lod$.value;
     const direction = this.raceDirection$.value;
     const drawn = new Map<string, [WorldObject[], WorldObject[]]>();
     const reflection = this.reflectionShown ? this.rules.reflection : undefined;

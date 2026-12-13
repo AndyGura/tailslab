@@ -204,8 +204,10 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
   // The terrain textures loaded for them (the placeholders apart), disposed with the map
   private readonly terrainTextures = new Set<Texture>();
   private propsController: TrackPropsController | null = null;
-  private readonly lod$: BehaviorSubject<number>;
-  private readonly lodLevels$: BehaviorSubject<number[]>;
+  // the level of detail drawn and the levels found (`TrackMapEntityOptions.lod$` / `lodLevels$`, made here when the
+  // host passes none)
+  readonly lod$: BehaviorSubject<number>;
+  readonly lodLevels$: BehaviorSubject<number[]>;
   // Terrain meshes with a level of detail, terrain object, props and files version of each loaded chunk
   private readonly lodMeshes = new Map<MapGraphNodeType, Mesh[]>();
   private readonly terrains = new Map<MapGraphNodeType, Object3D>();
