@@ -139,6 +139,14 @@ def _level_file(name: str):
     return lambda id: find_file_case_insensitive(os.path.join(os.path.dirname(id_to_path(id)) or '.', name))
 
 
+def _track_folder_file(id: str, name: str) -> Optional[str]:
+    """The file `name` of the track folder (`NFS6_ROUTE_TRACK_FOLDER`) of a "levelNN/aipaths.dat" """
+    from library.utils.file_utils import find_file_case_insensitive
+
+    folder = NFS6_ROUTE_TRACK_FOLDER.path(id)
+    return find_file_case_insensitive(os.path.join(folder, name)) if folder else None
+
+
 def _tracks_ini(id: str) -> Optional[str]:
     from library.utils.file_utils import find_file_case_insensitive
 
@@ -175,6 +183,13 @@ NFS6_ROUTE_TRACK_FOLDER = LinkedFile(
     lambda id: os.path.dirname(os.path.dirname(id_to_path(id))) or '.',
     folder=True,
 )
+NFS6_TRACK_PERSIST = LinkedFile(
+    'nfs6_track_persist',
+    'Location models',
+    '"persist.viv" of the track folder: the sky (skyg.o) and the persistent model (trackg.o) of the location with '
+    'their textures, drawn around the track',
+    lambda id: _track_folder_file(id, 'persist.viv'),
+)
 NFS6_TRACKS_INI = LinkedFile(
     'nfs6_tracks_ini',
     'Track list',
@@ -197,7 +212,14 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         'level.dat and drvpath.ini, or as another level of the location'
     )
     serializer = 'Nfs6AiPathsSerializer'
-    linked_files = [NFS6_LEVEL_DATA, NFS6_LEVEL_DRVPATH, NFS6_LEVEL_PROPS, NFS6_ROUTE_TRACK_FOLDER, NFS6_TRACKS_INI]
+    linked_files = [
+        NFS6_LEVEL_DATA,
+        NFS6_LEVEL_DRVPATH,
+        NFS6_LEVEL_PROPS,
+        NFS6_ROUTE_TRACK_FOLDER,
+        NFS6_TRACK_PERSIST,
+        NFS6_TRACKS_INI,
+    ]
 
     class Fields(DeclarativeCompoundBlock.Fields):
         version = (IntegerBlock(length=4), {'is_unknown': True, 'description': 'Always 1'})

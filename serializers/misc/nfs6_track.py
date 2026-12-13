@@ -139,18 +139,16 @@ def write_nfs6_meshes(
     return buffers.write(folder, key, {'format_version': NFS6_TRACK_MESH_FORMAT, 'box': box, **info, 'parts': parts})
 
 
-def nfs6_persist_models(track_folder: Optional[str]) -> Dict[str, Tuple[str, list, Optional[tuple]]]:
-    """The models of a location's "persist.viv": "sky" (skyg.o, drawn around the camera 12.4 below the eye,
+def nfs6_persist_models(persist: Optional[str]) -> Dict[str, Tuple[str, list, Optional[tuple]]]:
+    """The models of a location's "persist.viv" (the path `persist`, `NFS6_TRACK_PERSIST`): "sky" (skyg.o, drawn around the camera 12.4 below the eye,
     Nfs6Persist_DrawSkyAndTrack 0x4387d0) and "persistent" (trackg.o, drawn after it wherever the camera is): their
     resource id, meshes and texture archive (`find_eagl_texture_archive`), those the folder has"""
     import traceback
     from library import require_resource
-    from library.utils.file_utils import find_file_case_insensitive
     from library.utils.id import path_to_name
     from resources.eac.geometries.nfs6 import read_eagl_meshes
     from serializers.geometries import _find_bigf_child, find_eagl_texture_archive
 
-    persist = find_file_case_insensitive(path_join(track_folder, 'persist.viv')) if track_folder else None
     if not persist:
         return {}
     models = {}

@@ -16,7 +16,7 @@ from library.utils.id import id_to_path, join_id, path_to_name, split_id
 from library.utils.colors import decode_colors, rgba_channels, rgba_floats
 from resources.blackbox.chunks import find_chunk, find_chunks
 from resources.eac.maps import RoadSplinePoint
-from resources.eac.maps.nfs6 import NFS6_LEVEL_DATA, NFS6_LEVEL_DRVPATH, NFS6_ROUTE_TRACK_FOLDER
+from resources.eac.maps.nfs6 import NFS6_LEVEL_DATA, NFS6_LEVEL_DRVPATH, NFS6_ROUTE_TRACK_FOLDER, NFS6_TRACK_PERSIST
 from serializers import BaseFileSerializer
 from serializers.base import MODEL_UI
 from serializers.common.chunk_export import export_chunks, fingerprint
@@ -4604,7 +4604,7 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
 
     ui = MODEL_UI
 
-    linked_files = [NFS6_LEVEL_DRVPATH, NFS6_ROUTE_TRACK_FOLDER, NFS6_LEVEL_DATA]
+    linked_files = [NFS6_LEVEL_DRVPATH, NFS6_ROUTE_TRACK_FOLDER, NFS6_LEVEL_DATA, NFS6_TRACK_PERSIST]
 
     def __init__(self):
         super().__init__(is_dir=True)
@@ -4708,9 +4708,10 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
             fogs = nfs6_compartment_fogs(race.drvpath()[1])
             levelg_path = NFS6_LEVEL_PROPS.path(id)
             levelg_id, levelg_data = _file_data(levelg_path)
-            world_key = fingerprint(NFS6_TRACK_EXPORT_VERSION, files_of, levelg_path)
+            persist_path = NFS6_TRACK_PERSIST.path(id)
+            world_key = fingerprint(NFS6_TRACK_EXPORT_VERSION, files_of, levelg_path, persist_path)
             os.makedirs(path, exist_ok=True)
-            files, state = self._whole_track_files(files_of, path, world_key, levelg_id, race.folder)
+            files, state = self._whole_track_files(files_of, path, world_key, levelg_id, persist_path)
             # the props: the game objects of level.dat over each chunk's floor, their models of levelG.o
             props = nfs6_level.level_props(race.level_data()[1])
             model_names, model_meshes = nfs6_level.level_models(levelg_data)
@@ -4777,18 +4778,18 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
         race = Nfs6Race.of(data, id)
         files = chunk_compartments(race)[:1] + [NFS6_LEVEL_PROPS.path(id)]
         archives = [find_eagl_texture_archive(path_to_name(p)) for p in files if p]
-        archives += [archive for _, _, archive in nfs6_persist_models(race.folder).values()]
+        archives += [archive for _, _, archive in nfs6_persist_models(NFS6_TRACK_PERSIST.path(race.id)).values()]
         return list(dict.fromkeys(a[0] for a in archives if a))
 
     @staticmethod
     def _whole_track_files(
-        files_of: List[str], path: str, key: str, levelg_id: Optional[str] = None, track_folder: Optional[str] = None
+        files_of: List[str], path: str, key: str, levelg_id: Optional[str] = None, persist: Optional[str] = None
     ) -> Tuple[List[str], dict]:
         """The files of the track viewer's export besides the chunks, written once per set of compartments (`key`,
         kept in "track_state.json" with the chunks' pivots and the textures' names): every texture of the compartments
         shown and of the level's props (levelG.o `levelg_id`: "level.fsh", its texture names prefixed "l"; "textures/",
         those of another set deleted first), "terrain_chunks.json" and the location's sky and persistent model of
-        `track_folder`'s persist.viv (`nfs6_persist_models`: "sky.bin" / ".json", "persistent.bin" / ".json")"""
+        the persist.viv `persist` (`nfs6_persist_models`: "sky.bin" / ".json", "persistent.bin" / ".json")"""
         import glob
         from serializers.geometries import export_fsh_textures, find_eagl_texture_archive, eagl_texture_archive_name
         from serializers.misc.nfs6_track import nfs6_mesh_textures, nfs6_model_files, nfs6_persist_models
@@ -4833,7 +4834,7 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
             alpha_modes.update(modes)
         files = [write_terrain_chunks_json(path, [{'x': p[0], 'y': p[1], 'z': p[2]} for p in pivots])]
         files += [path_join(path, f'textures/{name}.png') for name in alpha_modes]
-        files += nfs6_model_files(path, nfs6_persist_models(track_folder))
+        files += nfs6_model_files(path, nfs6_persist_models(persist))
         state = {'key': key, 'files': files, 'pivots': pivots, 'textures': textures, 'alpha_modes': alpha_modes}
         with open(state_path, 'w') as f:
             json.dump(state, f)
