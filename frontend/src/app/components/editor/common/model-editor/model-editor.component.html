@@ -208,6 +208,10 @@
               <label class="field">
                 <span class="key">{{ c.label }}</span>
                 <select (change)="controlChanged(c, $any($event.currentTarget).value)">
+                  @if (!selectHasValue(c)) {
+                    <!-- a value none of the options is: shown apart, so that the first option can be picked -->
+                    <option value="" disabled selected>{{ c.value ?? '' }}</option>
+                  }
                   @if (c.sections) {
                     @for (section of c.sections; track section.title) {
                       <optgroup [label]="section.title">

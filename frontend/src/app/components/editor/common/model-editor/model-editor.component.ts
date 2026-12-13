@@ -874,6 +874,11 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     this.controlChanged(control, color);
   }
 
+  // Whether a drop-down control's value is one of its options (else the value is shown apart, above them)
+  selectHasValue(control: { value: any; options?: string[] }): boolean {
+    return !!control.options?.includes(control.value);
+  }
+
   // A preview control set: it may show other meshes (a car controller's level of detail, parts, style), whose handles
   // the edit mode then shows
   controlChanged(control: { value: any; change: (value: any) => void }, value: any) {
