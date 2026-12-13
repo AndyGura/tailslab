@@ -342,6 +342,9 @@ class TestNfs4TrackEdits(unittest.TestCase):
         # the first line of a key; sscanf stops at the first value missing: the others are the game's
         self.assertEqual([glows[2][k] for k in ('alpha', 'blue', 'blinks', 'blink_shift', 'size')], [9, 6, 1, 0, 5.0])
         self.assertEqual(glows[7]['red'], 255)
+        # the first [track glows] section only
+        glows = parse_nfs4_track_glows('[track glows]\nglow3=[1,2,3,4]\n[other]\n[Track Glows]\nglow4=[5,6,7,8]\n')
+        self.assertEqual((glows[3]['alpha'], glows[4]), (1, parse_nfs4_track_glows('')[4]))
 
     def test_the_lights_are_dummies_of_their_chunk_with_their_glow(self):
         b = next(i for i, x in enumerate(self.data['blocks']) if x['lightsrc'])

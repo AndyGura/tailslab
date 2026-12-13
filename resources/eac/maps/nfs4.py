@@ -681,13 +681,17 @@ def parse_nfs4_track_glows(ini_text: Optional[str]) -> List[dict]:
 
     lines = {}
     section = None
+    # GetPrivateProfileString reads the first section of a name only
+    sections_seen = 0
     for line in (ini_text or '').splitlines():
         stripped = line.strip()
         header = re.match(r'\[([^\]]*)\]', stripped)
         if header:
             section = header.group(1).strip().lower()
+            if section == 'track glows':
+                sections_seen += 1
             continue
-        if section == 'track glows' and '=' in stripped:
+        if section == 'track glows' and sections_seen == 1 and '=' in stripped:
             key, _, value = stripped.partition('=')
             lines.setdefault(key.strip().lower(), value.strip())
     return [
