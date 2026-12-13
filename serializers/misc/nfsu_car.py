@@ -1116,7 +1116,8 @@ def nfsu_emitter_json(emitter: dict, textures: dict, recolor: Optional[Tuple[flo
             l = min(max(l + lum, 0), 1)
             key[:3] = np.array(colorsys.hls_to_rgb(h, l, s_)) * 255
         times = np.array(tail['key_times'], dtype=float) / 3
-        color = np.linalg.solve(np.vander(times, 4), keys).reshape(-1).tolist()
+        # least squares: keys at repeated times make the system singular, which must not stop the export
+        color = np.linalg.lstsq(np.vander(times, 4), keys, rcond=None)[0].reshape(-1).tolist()
     return {
         'name': tail['name'],
         'texture': tail['texture_name'],
@@ -1226,7 +1227,9 @@ def nfsmw_emitter_json(emitter: dict, textures: dict) -> dict:
     times = np.vander(np.array(emitter['key_positions'], dtype=float) / 3, 4)
 
     def cubic(keys) -> List[float]:
-        return [round(x, 5) for x in np.linalg.solve(times, np.array(keys, dtype=float)).reshape(-1).tolist()]
+        # least squares: keys at repeated times make the system singular, which must not stop the export
+        solved = np.linalg.lstsq(times, np.array(keys, dtype=float), rcond=None)[0]
+        return [round(x, 5) for x in solved.reshape(-1).tolist()]
 
     def span(value: float, fraction: float) -> List[float]:
         return [value * (1 - fraction), value]

@@ -3001,7 +3001,8 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 )
                 if template is None:
                     continue
-                undo_rows = np.linalg.inv(np.array(template['rows'], dtype=np.float64).reshape(3, 3))
+                # pinv: a placeholder template's rows may be singular, which must not stop the export
+                undo_rows = np.linalg.pinv(np.array(template['rows'], dtype=np.float64).reshape(3, 3))
                 undo_position = np.array(template['position'], dtype=np.float64)
                 instance_rows = np.array(rows, dtype=np.float64).reshape(3, 3)
                 instance_position = np.array(position, dtype=np.float64)
