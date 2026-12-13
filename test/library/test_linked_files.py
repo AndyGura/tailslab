@@ -143,7 +143,7 @@ class TestLinkedFilesApi(unittest.TestCase):
         from config import conversion_config, get_selected_conversion_preset
 
         api = SerializationAPI(api=type('Api', (), {'static_path': self.tmp_dir})())
-        # the serializers share their settings: a preview patches them
+        # the serializers of a thread share their settings: a preview patches them
         api.serialize_resource(self.prop_id, None, {'geometry__save_obj': True, 'maps__tnfs_chunks_per_file': 7})
         self.assertEqual(ResourceSerializer.settings['maps__tnfs_chunks_per_file'], 7)
         exported = api.serialize_resource(self.prop_id, os.path.join(self.tmp_dir, 'out'), OBJ_EXPORT_SETTINGS)
@@ -153,6 +153,26 @@ class TestLinkedFilesApi(unittest.TestCase):
             ResourceSerializer.settings['maps__tnfs_chunks_per_file'], expected['maps__tnfs_chunks_per_file']
         )
         self.assertFalse(ResourceSerializer.settings['geometry__save_blend'])
+
+    def test_preview_takes_the_defaults_not_the_last_export_and_threads_keep_their_own(self):
+        import threading
+
+        from config import conversion_config
+
+        api = SerializationAPI(api=type('Api', (), {'static_path': self.tmp_dir})())
+        api.serialize_resource(self.prop_id, os.path.join(self.tmp_dir, 'out'), {'maps__tnfs_chunks_per_file': 7})
+        self.assertEqual(ResourceSerializer.settings['maps__tnfs_chunks_per_file'], 7)
+        seen = {}
+        thread = threading.Thread(
+            target=lambda: seen.update(value=ResourceSerializer.settings['maps__tnfs_chunks_per_file'])
+        )
+        thread.start()
+        thread.join()
+        self.assertEqual(seen['value'], conversion_config()['maps__tnfs_chunks_per_file'])
+        api.serialize_resource(self.prop_id, None, {'geometry__save_obj': True})
+        self.assertEqual(
+            ResourceSerializer.settings['maps__tnfs_chunks_per_file'], conversion_config()['maps__tnfs_chunks_per_file']
+        )
 
 
 if __name__ == '__main__':

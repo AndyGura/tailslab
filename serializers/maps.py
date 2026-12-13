@@ -4348,7 +4348,7 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
         {'fingerprint', 'files', 'position'}}, 'files'}, positions in export axes"""
         from resources.eac.maps.nfs4_spatial import nfs4_object_chunk
 
-        # the viewer's settings (the class's are shared): OBJ only, every level of detail, props as dummies
+        # the viewer's settings (the thread's are the last export's or preview's): OBJ only, every level of detail, props as dummies
         self.settings = config.conversion_config(
             {
                 **OBJ_EXPORT_SETTINGS,

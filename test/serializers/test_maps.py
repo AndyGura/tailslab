@@ -136,7 +136,7 @@ class TestEacTrackSerializers(unittest.TestCase):
                 'geometry__save_obj': True,
                 'geometry__save_blend': False,
                 'geometry__export_to_gg_web_engine': False,
-                # serializer settings are shared by every instance
+                # serializer settings are shared by every instance of the thread
                 'maps__save_all_lods': False,
                 **settings,
             }

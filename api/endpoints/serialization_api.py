@@ -15,6 +15,7 @@ from library.lazy import tree_edit
 from library.utils import path_join
 from library.utils.file_utils import remove_file_or_directory
 from serializers import get_serializer
+from serializers.base import ResourceSerializer
 from serializers.misc.json_utils import convert_bytes, serialize_exceptions
 
 
@@ -55,7 +56,8 @@ class SerializationAPI:
             id: ID of the resource
             path: Path to save the serialized resource (an export): the conversion settings of the converter's
                 selected preset with `settings_patch` over them. None: the GUI's preview, in the static folder, with
-                `settings_patch` over the settings of the last serialization
+                `settings_patch` over the built-in defaults. Either is the call's own (`ResourceSerializer.settings`,
+                one dict per thread): no other export or preview sees it
             settings_patch: Settings to patch
 
         Returns:
@@ -71,9 +73,9 @@ class SerializationAPI:
         if path is None:
             path = path_join(self.api.static_path, 'resources', *id.split('/'))
             static_tmp_dir = True
+            ResourceSerializer.reset_settings()
         else:
-            # the serializers share their settings: an export does not take what the last preview patched
-            settings_patch = {**conversion_config(preset=get_selected_conversion_preset()), **settings_patch}
+            ResourceSerializer.reset_settings(conversion_config(preset=get_selected_conversion_preset()))
         path = path.replace('\\', '/')
         if settings_patch:
             serializer.patch_settings(settings_patch)

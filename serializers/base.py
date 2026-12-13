@@ -1,4 +1,5 @@
 import os
+import threading
 import traceback
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -6,6 +7,7 @@ from typing import Dict, List, Optional, Tuple
 
 from config import conversion_config
 from library.utils import format_exception, path_join
+from library.utils.class_dict import ClassDict
 from library.utils.id import join_id
 
 
@@ -45,8 +47,27 @@ DIRECTORY_UI = UiSerialization('directory', is_directory=True)
 MODEL_UI = UiSerialization('3D files directory', is_directory=True)
 
 
+class _ThreadSettings:
+    """The conversion settings of the serializers, one dict per thread (every GUI call runs on a thread of its own,
+    the converter's and the command line's each file in a process of its own): the serializers of one export share
+    them (`patch_settings`), an export or preview on another thread never sees them. The built-in defaults ("No
+    preset") until patched or `reset`. An instance's own `settings` (a serializer setting it) shadows them"""
+
+    def __init__(self):
+        self._local = threading.local()
+
+    def __get__(self, obj, objtype=None):
+        settings = getattr(self._local, 'settings', None)
+        if settings is None:
+            settings = self._local.settings = conversion_config()
+        return settings
+
+    def reset(self, settings: Optional[dict] = None):
+        self._local.settings = ClassDict.wrap(dict(settings)) if settings is not None else conversion_config()
+
+
 class ResourceSerializer(ABC):
-    settings = conversion_config()
+    settings = _ThreadSettings()
     # the GUI's convert panel for the blocks of the serializer, None: not convertible from the GUI
     ui: Optional[UiSerialization] = None
     # files besides the resource's own one the export reads (`library.linked_files.LinkedFile`), shown in the GUI's
@@ -55,6 +76,12 @@ class ResourceSerializer(ABC):
 
     def patch_settings(self, settings_patch: dict):
         self.settings.update(settings_patch)
+
+    @staticmethod
+    def reset_settings(settings: Optional[dict] = None):
+        """The thread's serializer settings made `settings` (None: the built-in defaults) again: an export or preview
+        starting from them, nothing an earlier call of the thread patched"""
+        ResourceSerializer.__dict__['settings'].reset(settings)
 
     def ui_serialization(self) -> Optional[dict]:
         return self.ui.as_dict() if self.ui is not None else None
