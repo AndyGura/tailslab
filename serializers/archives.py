@@ -437,7 +437,7 @@ class BigfArchiveSerializer(BaseFileSerializer):
             for child in data['children']
         ]
         skipped_resources = []
-        # file names taken by exported items, letter case kept
+        # file names taken by the items read, letter case kept
         taken = set()
         output = []
         for i, (name, item_data, item_block) in enumerate(items):
@@ -445,10 +445,9 @@ class BigfArchiveSerializer(BaseFileSerializer):
                 skipped_resources.append((name, format_exception(item_data)))
                 continue
             file_name = unique_name(escape_chars(name).replace('/', '_'), taken)
+            # taken whether its export works or not, as `exported_resource` names the items
+            taken.add(file_name)
             item_id = join_id(id, 'children', str(i), 'item', 'data')
-            if export_child(
-                output, skipped_resources, item_block, item_data, path_join(path, file_name), name, item_id
-            ):
-                taken.add(file_name)
+            export_child(output, skipped_resources, item_block, item_data, path_join(path, file_name), name, item_id)
         output += write_skipped(path, skipped_resources)
         return output
