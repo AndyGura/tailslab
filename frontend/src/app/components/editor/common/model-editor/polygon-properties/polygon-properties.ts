@@ -144,7 +144,14 @@ export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
     }
     const change: ChangeEntry =
       changes.length === 1 ? changes[0] : { op: 'bundle', id: '', timestamp: Date.now(), changes };
-    this.changes.appendChanges(change).then(() => this.cdr.markForCheck());
+    this.changes
+      .appendChanges(change)
+      .catch(err => {
+        // refused: the panel shows the values stored again
+        console.warn('Could not change the polygons', err);
+        this.update();
+      })
+      .then(() => this.cdr.markForCheck());
   }
 
   // The texture at `url` with its size, null until its size is loaded

@@ -127,6 +127,8 @@ export class BlackBoxWorldObjectComponent implements OnChanges, OnDestroy {
     };
     this.changes
       .appendChanges({ op: 'set', id: joinId(id, `rotation/${index}`), timestamp: Date.now(), oldValue, newValue })
+      .catch(err => console.warn('Could not change the rotation', err))
+      // read again: refused, the value stored is shown back
       .then(() => this.load());
   }
 
