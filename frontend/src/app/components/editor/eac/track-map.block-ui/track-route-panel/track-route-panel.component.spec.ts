@@ -13,7 +13,10 @@ describe('TrackRoutePanelComponent', () => {
       providers: [
         {
           provide: MainService,
-          useValue: { api: { trackSlots: () => Promise.reject({ errorText: 'GLOBALB.BUN not found' }) } },
+          useValue: {
+            api: { trackSlots: () => Promise.reject({ errorText: 'GLOBALB.BUN not found' }) },
+            changes: { settled: () => Promise.resolve() },
+          },
         },
         { provide: MatSnackBar, useValue: snackBar },
         { provide: MatDialog, useValue: dialog },
