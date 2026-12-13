@@ -3858,9 +3858,13 @@ class NfsuSolidSerializer(BaseFileSerializer):
         objects = {}
         for mesh in meshes:
             for part, (texture_id, _) in enumerate(mesh.parts):
-                objects[f'{mesh.name}__{drawn.get(texture_id, "untextured")}'] = nfsu_part_shading(
-                    mesh, part, textures, animations, texture_file
+                # named as `nfsu_meshes_export` names the object: the run time texture of one no pack holds, the
+                # mesh's suffix
+                drawn_id = (
+                    texture_id if texture_id in textures else nfsmw_car_runtime_texture(texture_id, mesh.name, textures)
                 )
+                key = f'{mesh.name}__{drawn.get(drawn_id, "untextured")}{mesh.object_suffix}'
+                objects[key] = nfsu_part_shading(mesh, part, textures, animations, texture_file)
         names = exporter.names
         model_path = path_join(path, 'model.json')
         with open(model_path, 'w') as f:
