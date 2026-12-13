@@ -14,7 +14,7 @@ from library.lazy import LazyDict, load_all, tree_edit
 from library.spatial_edit import apply_mesh_normals, apply_spatial_action, apply_spatial_moves
 from library.read_blocks.optional import OptionalBlock, TrailingOptionalBlock
 from library.utils import path_join
-from library.utils.file_utils import remove_file_or_directory
+from api.preview_folder import remove_previews
 from library.utils.id import join_id
 from serializers.misc.json_utils import convert_bytes, serialize_exceptions
 
@@ -305,7 +305,7 @@ class ResourceAPI:
         from library.linked_files import linked_file
 
         linked_file(key).pick(resource_id, path)
-        remove_file_or_directory(path_join(self.api.static_path, 'resources', *resource_id.split('/')))
+        remove_previews(path_join(self.api.static_path, 'resources', *resource_id.split('/')))
         return self.linked_files(resource_id)
 
     def _diff_to_changes(self, base_id: str, old: Any, new: Any) -> List[Dict[str, Any]]:

@@ -3,17 +3,17 @@ Serialization API endpoint for TailsLab.
 This module handles all serialization-related operations.
 """
 
+import contextlib
 import copy
 import os
-import shutil
 import time
 from typing import Any, Dict, List
 
+from api.preview_folder import remove_previews, writing_previews
 from library import require_resource
 from library.changes_service import ChangesService
 from library.lazy import tree_edit
 from library.utils import path_join
-from library.utils.file_utils import remove_file_or_directory
 from serializers import get_serializer
 from serializers.base import ResourceSerializer
 from serializers.misc.json_utils import convert_bytes, serialize_exceptions
@@ -79,7 +79,8 @@ class SerializationAPI:
         path = path.replace('\\', '/')
         if settings_patch:
             serializer.patch_settings(settings_patch)
-        exported_file_paths = serializer.serialize(res, path, id, res_block) or []
+        with writing_previews() if static_tmp_dir else contextlib.nullcontext():
+            exported_file_paths = serializer.serialize(res, path, id, res_block) or []
         exported_file_paths = [x.replace('\\', '/') for x in exported_file_paths]
         if static_tmp_dir:
             exported_file_paths = [x[len(self.api.static_path) :] for x in exported_file_paths]
@@ -122,8 +123,9 @@ class SerializationAPI:
         serializer = get_serializer(res_block, res)
         path = path_join(self.api.static_path, 'resources', *id.split('/')).replace('\\', '/')
         if refresh and os.path.isdir(path):
-            shutil.rmtree(path, ignore_errors=True)
-        result = serializer.serialize_chunks(res, path, id, res_block, chunks)
+            remove_previews(path)
+        with writing_previews():
+            result = serializer.serialize_chunks(res, path, id, res_block, chunks)
         relative = lambda files: [x.replace('\\', '/')[len(self.api.static_path) :] for x in files]
         for chunk in result['chunks'].values():
             chunk['files'] = relative(chunk['files'])
@@ -147,7 +149,8 @@ class SerializationAPI:
         (_, res_block, res), _ = require_resource(id)
         serializer = get_serializer(res_block, res)
         path = path_join(self.api.static_path, 'resources', *id.split('/')).replace('\\', '/')
-        written = serializer.serialize_preview_asset(res, path, id, res_block, asset, options)
+        with writing_previews():
+            written = serializer.serialize_preview_asset(res, path, id, res_block, asset, options)
         return [x.replace('\\', '/')[len(self.api.static_path) :] for x in written]
 
     def new_images_from_files(self, id: str, file_paths: List[str]) -> dict:
@@ -234,8 +237,7 @@ class SerializationAPI:
                     }
                 ]
             )
-        for changed_id in [id, *related]:
-            remove_file_or_directory(path_join(self.api.static_path, 'resources', *changed_id.split('/')))
+        remove_previews(*(path_join(self.api.static_path, 'resources', *x.split('/')) for x in [id, *related]))
         return {'report': getattr(serializer, 'deserialize_report', None)}
 
     def _apply_deserialized(self, id: str, resource: Any, updated_data: Any) -> list:
