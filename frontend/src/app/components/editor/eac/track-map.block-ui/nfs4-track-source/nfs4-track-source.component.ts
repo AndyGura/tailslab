@@ -286,6 +286,7 @@ export class Nfs4TrackSourceComponent implements OnChanges, OnDestroy {
   // Plays the sound of the bank (its WAV as the converter exports the bank: "0x<index>.wav")
   async play(index: number) {
     this.stop();
+    const token = this.playToken;
     const bank = this.bank;
     if (!bank) {
       return;
@@ -295,6 +296,10 @@ export class Nfs4TrackSourceComponent implements OnChanges, OnDestroy {
     }
     try {
       const paths = await this.wavs.get(bank.id)!;
+      if (token !== this.playToken) {
+        // stopped, or another sound played meanwhile
+        return;
+      }
       const path = paths.find(x => x.endsWith(`/0x${index.toString(16)}.wav`));
       if (!path) {
         return;
@@ -307,12 +312,18 @@ export class Nfs4TrackSourceComponent implements OnChanges, OnDestroy {
       await this.audio.play();
     } catch (err) {
       this.wavs.delete(bank.id);
-      this.stop();
+      if (token === this.playToken) {
+        this.stop();
+      }
       console.warn('Could not play the sound', err);
     }
   }
 
+  // the sound played last: a sound whose WAV comes after a stop or another play is not played
+  private playToken = 0;
+
   stop() {
+    this.playToken++;
     if (this.audio) {
       this.audio.pause();
       this.audio = null;
