@@ -348,6 +348,23 @@ class TestNfsuRace(unittest.TestCase):
 
 
 class TestNfsuRouteMarkers(unittest.TestCase):
+    def test_sprint_grids_should_stay_on_the_route_with_a_start_at_its_first_point(self):
+        points = [[i * 50.0, 0.0] for i in range(8)]
+        spline = nfsu_race.RouteSpline(points, False)
+        lines = nfsu_race.RouteLines.of(spline, [], 0.0)
+        grid = nfsu_race.NFSU_LINE_RULES.grid_length
+        self.assertGreaterEqual(lines.start, grid)
+        self.assertLessEqual(lines.finish, spline.spline_length - grid)
+        markers = nfsu_race.route_markers(spline, lines)
+        places = [
+            (round(m['position']['x'], 3), round(m['position']['y'], 3))
+            for m in markers
+            if m['name_hash'] in (nfsu_race.FORWARD_STARTING_POSITION, nfsu_race.BACKWARD_STARTING_POSITION)
+        ]
+        self.assertEqual(len(places), 2 * nfsu_race.GRID_PLACES)
+        # no two cars of a grid on one place
+        self.assertEqual(len(set(places)), len(places))
+
     def test_loop_splits_should_be_at_thirds_of_the_lap_from_the_start_line(self):
         points = [[100 * math.cos(a * math.pi / 6), 100 * math.sin(a * math.pi / 6)] for a in range(12)]
         spline = nfsu_race.RouteSpline(points, True)

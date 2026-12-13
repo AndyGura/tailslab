@@ -98,10 +98,6 @@ _OTHER_DIRECTION = {
 
 # CalibrateLength's chords per segment (TrackPathManager::Init 0x2078e8 calls it with 0x10)
 SPLINE_STEPS = 16
-# where the game's tracks have their lines (all 30): a loop's backward start line 72.5 m before the forward one, the
-# start of a point to point race 65..160 m after its first point, its finish 120..400 m before its end; a new route's
-# start line 80 m after its first point, a point to point race's finish 80 m before its end
-LINE_RULES = RaceLineRules(start_distance=80.0, backward_offset=-72.5, finish_margin=80.0, min_open_start=65.0)
 SPLIT_LINES = (SPLIT_TIME_BOUNDARY_1, SPLIT_TIME_BOUNDARY_2, SPLIT_TIME_BOUNDARY_3)
 # a split line is kept where it is while its marker is this near to the route (m): the game takes its coordinate
 # wherever it is (track 11's second split is 194 m off the route)
@@ -111,6 +107,16 @@ GRID_FIRST = 10.0
 GRID_SPACING = 7.5
 GRID_SIDE = 2.5
 GRID_PLACES = 8
+# where the game's tracks have their lines (all 30): a loop's backward start line 72.5 m before the forward one, the
+# start of a point to point race 65..160 m after its first point, its finish 120..400 m before its end; a new route's
+# start line 80 m after its first point, a point to point race's finish 80 m before its end
+LINE_RULES = RaceLineRules(
+    start_distance=80.0,
+    backward_offset=-72.5,
+    finish_margin=80.0,
+    min_open_start=65.0,
+    grid_length=GRID_FIRST + GRID_SPACING * (GRID_PLACES - 1),
+)
 # a route point's distance changed by less is kept
 DISTANCE_TOLERANCE = 0.01
 # the near points of a track path point (TrackPathPoint, 3 indexes)

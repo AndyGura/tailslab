@@ -262,16 +262,24 @@ class RaceLineRules:
     """Where a game's races have their timing lines: a new route's start line `start_distance` after its first point
     (at most a quarter of the route), a loop's backward start line `backward_offset` from the forward one along the
     route, an open route's finish line `finish_margin` before its end and its start line `min_open_start` after its
-    first point at least (its grid behind it on the route)"""
+    first point at least (its grid behind it on the route); `grid_length`: how far a grid reaches behind its line, the
+    room an open route keeps before its start line and after its finish line (else the grid places clamped to the
+    route's ends lie on each other), where the route is long enough"""
 
     start_distance: float
     backward_offset: float
     finish_margin: float
     min_open_start: float = 0.0
+    grid_length: float = 0.0
 
 
 # NFSU's races (TRACKB1001...): the backward start line 13.5 m after the forward one
-NFSU_LINE_RULES = RaceLineRules(START_LINE_DISTANCE, BACKWARD_START_OFFSET, START_LINE_DISTANCE)
+NFSU_LINE_RULES = RaceLineRules(
+    START_LINE_DISTANCE,
+    BACKWARD_START_OFFSET,
+    START_LINE_DISTANCE,
+    grid_length=GRID_FIRST_ROW + GRID_ROW_SPACING * (GRID_PLACES // len(GRID_SIDE_OFFSETS) - 1),
+)
 
 
 class RouteLines:
@@ -310,10 +318,11 @@ class RouteLines:
             if backward is None or side * rules.backward_offset <= 0:
                 backward = (start + rules.backward_offset) % length
             return RouteLines(spline, start, None, backward)
-        start = max(start, min(rules.min_open_start, length / 4))
+        start = max(start, min(rules.min_open_start, length / 4), min(rules.grid_length, length / 2))
         finish = kept(FORWARD_FINISH_LINE)
         if finish is None or finish <= start:
             finish = max(length - rules.finish_margin, start)
+        finish = max(min(finish, length - rules.grid_length), start)
         return RouteLines(spline, start, finish, finish)
 
 
