@@ -155,15 +155,17 @@ export abstract class BaseApiDelegateService {
     return (await this.getImpl()).spatialMove(id, kind, moves);
   }
 
-  // an edit of a kind's handles other than a move (a route's point added, deleted...), one change
+  // the textures the handles draw (`spatial_textures`)
   public async spatialTextures(id: string, kind: string, handleIds: string[]): Promise<AssetRef[]> {
     return (await this.getImpl()).spatialTextures(id, kind, handleIds);
   }
 
+  // the models the handles draw (`spatial_models`)
   public async spatialModels(id: string, kind: string, handleIds: string[]): Promise<AssetRef[]> {
     return (await this.getImpl()).spatialModels(id, kind, handleIds);
   }
 
+  // an edit of a kind's handles other than a move (a route's point added, deleted...), one change
   public async spatialAction(
     id: string,
     kind: string,
