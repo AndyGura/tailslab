@@ -469,6 +469,8 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
         cache of the edges between a drivable and a not drivable face: the faces keep their corners, so an edge keeps its
         ends at them. An end where a collision vertex the edit does not move stays is that vertex's (a bush's vertex on
         the road's: the edge is the road's), it stays"""
+        from serializers.misc.nfs5_track_chunks import nfs5_article_transform, nfs5_transform_point
+
         moved = []
         moved_vertices = set()
         for path, value in values.items():
@@ -483,9 +485,13 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
             part = read_data['articles'][i]['parts'][j]['data']
             if not _is_collision_part(part):
                 continue
-            old = _xyz(part['data'][k]['position'])
-            if old != _xyz(value):
-                moved.append((old, _xyz(value)))
+            old, new = _xyz(part['data'][k]['position']), _xyz(value)
+            if old != new:
+                # the edges are where the collision is: an instance's vertices placed by its `rt`
+                _, m = nfs5_article_transform(read_data['articles'][i])
+                if m is not None:
+                    old, new = tuple(nfs5_transform_point(m, old)), tuple(nfs5_transform_point(m, new))
+                moved.append((old, new))
                 moved_vertices.add((i, j, k))
         linked = self._linked('NFS5_TRACK_WALL_EDGES') if moved else None
         if linked is None:
@@ -515,12 +521,16 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
     def _collision_vertex_stays(self, read_data, point: Point, moved) -> bool:
         """Whether a collision vertex (first level, first frame, as stored) not among `moved` ((article, part, vertex)
         indexes) is at a point: its faces stay there"""
-        from serializers.misc.nfs5_track_chunks import nfs5_article_base, nfs5_parts
+        from resources.eac.geometries.nfs5 import crp_inverse_transform_point
+        from serializers.misc.nfs5_track_chunks import nfs5_article_base, nfs5_article_transform, nfs5_parts
 
         for i, article in enumerate(read_data['articles']):
             _, base = nfs5_article_base(article)
+            # the article's vertices are stored in its frame (an instance's placed by its `rt`), the point in the track's
+            _, m = nfs5_article_transform(article)
+            local = tuple(crp_inverse_transform_point(m, list(point))) if m is not None else tuple(point)
             # the sphere holds the first level, in the article's frame: as its vertices are stored
-            if base is not None and math.dist(_xyz(base['centre']), point) > base['radius'][0] + _SHARED_VERTEX_REACH:
+            if base is not None and math.dist(_xyz(base['centre']), local) > base['radius'][0] + _SHARED_VERTEX_REACH:
                 continue
             for j, part in nfs5_parts(article, 'tv'):
                 if not _is_collision_part(part):
@@ -528,7 +538,7 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
                 for k, v in enumerate(part['data']):
                     p = v['position']
                     if (i, j, k) not in moved and max(
-                        abs(p['x'] - point[0]), abs(p['y'] - point[1]), abs(p['z'] - point[2])
+                        abs(p['x'] - local[0]), abs(p['y'] - local[1]), abs(p['z'] - local[2])
                     ) <= _WALL_EDGE_REACH:
                         return True
         return False
