@@ -1,8 +1,11 @@
 import { Directive, Input } from '@angular/core';
 import { PolygonPropertiesBase, PolygonUv, TextureImage } from './polygon-properties';
 
-// The different values of the selected triangles, sorted
-export const distinctValues = <T>(items: T[]): T[] => [...new Set(items)].sort();
+// The different values of the selected triangles, sorted (numbers by value, other values as text)
+export const distinctValues = <T>(items: T[]): T[] =>
+  [...new Set(items)].sort((a, b) =>
+    typeof a === 'number' && typeof b === 'number' ? a - b : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0,
+  );
 
 /**
  * The base of the polygon properties of a model of vertex records (`VertexRecordSpatialEditable`: EAGL, NFSU meshes,
