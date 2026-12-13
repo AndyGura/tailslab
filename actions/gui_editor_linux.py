@@ -1,10 +1,12 @@
 import glob
 import logging
 import os
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 
 import eel
 
@@ -136,14 +138,28 @@ def run_gui_editor(file_path=None, dev_server_url=None):
     # Python -> JS calls (``bridge.some_js_func(...)``) through Eel.
     bridge.enable_eel_backend()
 
-    def open_in_tabs(paths):
+    # files later launches hand over, from the OS thread serving them: Eel (gevent) pushes to the GUI from a greenlet
+    # only, `_open_handed_over` takes them from here
+    handed_over = queue.SimpleQueue()
+
+    def _open_handed_over():
         # files later launches hand over open in new tabs, the app window brought to the front (development mode has
         # none: the browser tab of the dev server)
-        api.open_paths(paths)
-        if not dev_mode:
-            raise_app_window()
+        while True:
+            try:
+                paths = handed_over.get_nowait()
+            except queue.Empty:
+                eel.sleep(0.2)
+                continue
+            try:
+                api.open_paths(paths)
+                if not dev_mode:
+                    raise_app_window()
+            except Exception:
+                traceback.print_exc()
 
-    stop_serving = serve_gui_instance(open_in_tabs, dev=dev_mode)
+    stop_serving = serve_gui_instance(handed_over.put, dev=dev_mode)
+    eel.spawn(_open_handed_over)
 
     eel.init(static_path)
 
