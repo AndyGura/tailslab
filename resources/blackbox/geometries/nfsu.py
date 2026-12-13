@@ -1,3 +1,4 @@
+import functools
 import math
 import re
 import struct
@@ -1725,8 +1726,6 @@ class NfsuGeometryPack(DeclarativeCompoundBlock):
         )
 
 
-_NFSU_CAR_NAME_TAILS: Dict[str, List[str]] = {}
-
 # the endings of NFSU2's car mesh names other than NFSU's slot names (the names of the model table of the part database,
 # `Nfsu2CarPartModel`: a part's meshes per side, unlit and carbon fibre copies...)
 NFSU2_CAR_MESH_ENDINGS = [
@@ -1765,23 +1764,25 @@ NFSU2_CAR_MESH_ENDINGS = [
 ]
 
 
+@functools.cache
 def _nfsu_car_name_tails() -> Dict[str, List[str]]:
-    """The endings of car mesh names (a slot name, a decal's shape and size, a level of detail) by their beginnings"""
-    if not _NFSU_CAR_NAME_TAILS:
-        from resources.blackbox.nfsu_cars import NFSU_CAR_PART_SLOTS
+    """The endings of car mesh names (a slot name, a decal's shape and size, a level of detail) by their beginnings
+    (made once, whole: requests of several threads may ask for it at once)"""
+    from resources.blackbox.nfsu_cars import NFSU_CAR_PART_SLOTS
 
-        shapes = [''] + [
-            f'_{shape}_{size}' for shape in ('RECT', 'WIDE', 'SQUARE') for size in ('SMALL', 'MEDIUM', 'LARGE')
-        ]
-        for slot in NFSU_CAR_PART_SLOTS + NFSU2_CAR_MESH_ENDINGS:
-            for shape in shapes:
-                for lod in 'ABCDE':
-                    tail = f'{slot}{shape}_{lod}'
-                    for k in range(1, len(tail)):
-                        _NFSU_CAR_NAME_TAILS.setdefault(tail[:k], []).append(tail[k:])
-        # a name cut after a whole word (MIRROR_HUMMER_RIGHT_STYLE01_A)
-        _NFSU_CAR_NAME_TAILS[''] = [f'{cf}_{lod}' for cf in ('', '_CF') for lod in 'ABCDE']
-    return _NFSU_CAR_NAME_TAILS
+    tails = {}
+    shapes = [''] + [
+        f'_{shape}_{size}' for shape in ('RECT', 'WIDE', 'SQUARE') for size in ('SMALL', 'MEDIUM', 'LARGE')
+    ]
+    for slot in NFSU_CAR_PART_SLOTS + NFSU2_CAR_MESH_ENDINGS:
+        for shape in shapes:
+            for lod in 'ABCDE':
+                tail = f'{slot}{shape}_{lod}'
+                for k in range(1, len(tail)):
+                    tails.setdefault(tail[:k], []).append(tail[k:])
+    # a name cut after a whole word (MIRROR_HUMMER_RIGHT_STYLE01_A)
+    tails[''] = [f'{cf}_{lod}' for cf in ('', '_CF') for lod in 'ABCDE']
+    return tails
 
 
 def nfsu_car_mesh_names(read_data) -> Dict[int, str]:
