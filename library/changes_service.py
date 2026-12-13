@@ -73,13 +73,16 @@ class ChangeExecutor:
             id = int(id)
             resource = parent_resource[id]
         else:
-            # a key an import added or removed (`set` of None) is set as well
+            # a key an import added or removed (`set` with `oldAbsent` / `newAbsent`) is set or removed as well
             resource = parent_resource.get(id)
 
         if change['op'] == 'set':
             print(f'✏️ {split_id(parent_id)[1]}/{id} = {R.repr(change["newValue"])}')
             if isinstance(parent_resource, list):
                 parent_resource[int(id)] = change['newValue']
+            elif change.get('newAbsent'):
+                # a key the change removed (`_diff_to_changes`)
+                parent_resource.pop(id, None)
             else:
                 parent_resource[id] = change['newValue']
         elif change['op'] == 'array_insert':
@@ -117,13 +120,16 @@ class ChangeExecutor:
             id = int(id)
             resource = parent_resource[id]
         else:
-            # a key an import added or removed (`set` of None) is set as well
+            # a key an import added or removed (`set` with `oldAbsent` / `newAbsent`) is set or removed as well
             resource = parent_resource.get(id)
 
         if change['op'] == 'set':
             print(f'✏️ {split_id(parent_id)[1]}/{id} = {R.repr(change["oldValue"])}')
             if isinstance(parent_resource, list):
                 parent_resource[int(id)] = change['oldValue']
+            elif change.get('oldAbsent'):
+                # a key the change added (`_diff_to_changes`)
+                parent_resource.pop(id, None)
             else:
                 parent_resource[id] = change['oldValue']
         elif change['op'] == 'array_insert':

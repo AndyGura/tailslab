@@ -259,6 +259,11 @@ class TestDiffToChanges(unittest.TestCase):
             sorted((c['id'], c['op'], c['oldValue'], c['newValue']) for c in changes),
             [('crp__b', 'set', 2, None), ('crp__c', 'set', None, 3)],
         )
+        # undone or done again, a key added or gone is removed, not set to None
+        self.assertEqual(
+            sorted((c['id'], c.get('oldAbsent', False), c.get('newAbsent', False)) for c in changes),
+            [('crp__b', False, True), ('crp__c', True, False)],
+        )
 
     def test_record_of_other_keys_should_be_set_whole(self):
         # a part of another type at an index: a change of single keys could not remove `num_vertices` on undo
@@ -312,6 +317,8 @@ class TestImportOfOtherRootKeys(unittest.TestCase):
         ChangesService.on_fe_update({'newLocalRevision': 0, 'newChanges': [], 'poppedChanges': 0})
         self.assertEqual(library.require_file(self.path)[2]['marker'], 1)
         self.assertEqual(library.require_file(self.path)[2]['trailing_field'], 5)
+        self.assertNotIn('other', library.require_file(self.path)[2])
         ChangesService.on_fe_update({'newLocalRevision': 1, 'newChanges': [], 'poppedChanges': 0})
         self.assertEqual(library.require_file(self.path)[2]['marker'], 2)
         self.assertEqual(library.require_file(self.path)[2]['other'], 7)
+        self.assertNotIn('trailing_field', library.require_file(self.path)[2])

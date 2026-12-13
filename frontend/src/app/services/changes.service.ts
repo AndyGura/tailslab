@@ -29,6 +29,9 @@ export type ChangeEntryPayload =
       op: 'set';
       oldValue: any;
       newValue: any;
+      // a key the change added (no old value) or removed (no new value): removed when the change is undone / done
+      oldAbsent?: boolean;
+      newAbsent?: boolean;
     }
   | {
       op: 'array_insert';
@@ -104,12 +107,14 @@ class ChangeExecutor {
     return isLazyStub(data) && !stubEnd ? null : data;
   }
 
-  private static setResourceValue(resource: Resource, id: string, value: any) {
+  private static setResourceValue(resource: Resource, id: string, value: any, absent = false) {
     if (!ChangeExecutor.isOfResource(resource, id)) return;
     const [superId, lastKey] = splitLastIdPart(id);
     const data = superId === resource.id ? resource.data : ChangeExecutor.locateId(resource, superId, true);
     if (data === null || (isLazyStub(data) && !(lastKey in data))) return;
-    if (data[lastKey] === undefined && data[+lastKey] !== undefined) {
+    if (absent && !Array.isArray(data)) {
+      delete data[lastKey];
+    } else if (data[lastKey] === undefined && data[+lastKey] !== undefined) {
       data[+lastKey] = value;
     } else {
       data[lastKey] = value;
@@ -119,7 +124,7 @@ class ChangeExecutor {
   public static applyChange(files: OpenFilesService, change: ChangeEntry): string[] {
     let res = files.tabOfResource(change.id)?.resource as Resource;
     if (change.op === 'set') {
-      ChangeExecutor.setResourceValue(res, change.id, change.newValue);
+      ChangeExecutor.setResourceValue(res, change.id, change.newValue, change.newAbsent);
       return [change.id];
     } else if (change.op == 'array_insert') {
       let array = ChangeExecutor.locateId(res, change.id);
@@ -155,7 +160,7 @@ class ChangeExecutor {
   public static revertChange(files: OpenFilesService, change: ChangeEntry): string[] {
     let res = files.tabOfResource(change.id)?.resource as Resource;
     if (change.op === 'set') {
-      ChangeExecutor.setResourceValue(res, change.id, change.oldValue);
+      ChangeExecutor.setResourceValue(res, change.id, change.oldValue, change.oldAbsent);
       return [change.id];
     } else if (change.op == 'array_insert') {
       let array = ChangeExecutor.locateId(res, change.id);

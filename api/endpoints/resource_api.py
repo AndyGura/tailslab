@@ -323,9 +323,14 @@ class ResourceAPI:
                 # key, the record is set whole
                 changes.append({'id': cur_id, 'timestamp': timestamp, 'op': 'set', 'oldValue': o, 'newValue': n})
             elif isinstance(o, dict) and isinstance(n, dict):
-                # the root has no parent to be set in (a file's): its keys are set one by one, a key gone set to None
+                # the root has no parent to be set in (a file's): its keys are set one by one; a key added or gone is
+                # marked so (`oldAbsent` / `newAbsent`): undone or done again, it is removed, not set to None
                 for key in [*n, *(k for k in o if k not in n)]:
+                    before = len(changes)
                     walk(join_id(cur_id, str(key)), o.get(key), n.get(key))
+                    if key not in o or key not in n:
+                        for change in changes[before:]:
+                            change['oldAbsent' if key not in o else 'newAbsent'] = True
             elif (
                 isinstance(o, list) and isinstance(n, list) and len(n) > len(o) and all(isinstance(x, dict) for x in n)
             ):
