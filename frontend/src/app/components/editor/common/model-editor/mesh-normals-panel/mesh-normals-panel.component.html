@@ -15,7 +15,7 @@
               [disabled]="disabled || busy"
               [value]="normal[i] ?? ''"
               [placeholder]="normal[i] === null ? 'Mixed' : ''"
-              (change)="setComponent(i, +$any($event.target).value)" />
+              (change)="setComponent(i, $any($event.target).valueAsNumber)" />
           </label>
         }
       </div>
