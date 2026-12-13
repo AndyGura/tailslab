@@ -10,8 +10,10 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  Object3D,
   PerspectiveCamera,
   RepeatWrapping,
+  Scene,
   SRGBColorSpace,
   Sprite,
   SpriteMaterial,
@@ -20,6 +22,16 @@ import {
   WebGLRenderer,
 } from 'three';
 import { sharedRoundGlow } from './glow-texture';
+
+// whether an object and every one above it are visible
+function isShown(object: Object3D): boolean {
+  for (let o: Object3D | null = object; o; o = o.parent) {
+    if (!o.visible) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * The lights of an NFS3 / NFS4 car model (car.fce: FCE3, FCE4) as nfs3.exe / nfs4.exe draw them (CarDraw_Lights: nfs3
@@ -467,7 +479,13 @@ export class FceCarLights {
           lod.group.add(sprite);
           if (beam) {
             lod.group.add(beam);
-            beam.onBeforeRender = (renderer, scene, camera) => this.updateBeam(lod, beam, light, camera);
+            // the first frame: drawn the next one (three.js uploaded the geometry before this), then by the scene's
+            // hook, for each camera before its render uploads the geometry
+            beam.onBeforeRender = (renderer, scene, camera) => {
+              if (this.hookScene(scene)) {
+                this.updateBeam(lod, beam, light, camera);
+              }
+            };
           }
         }
         meshes[0].add(lod.group);
@@ -773,8 +791,52 @@ export class FceCarLights {
     geometry.setDrawRange(0, segments * 6);
   }
 
+  // The scene the beams are updated by (`Scene.onBeforeRender`, called with each camera before three.js uploads the
+  // geometries of a render), the scene's own hook kept and called first; false when it was hooked already
+  private hookedScene: Scene | null = null;
+  private sceneHookBefore: Scene['onBeforeRender'] | null = null;
+  private readonly sceneHook: Scene['onBeforeRender'] = (renderer, scene, camera, ...rest) => {
+    this.sceneHookBefore?.call(scene, renderer, scene, camera, ...rest);
+    this.updateBeams(camera);
+  };
+
+  private hookScene(scene: Object3D): boolean {
+    if (!(scene instanceof Scene) || scene === this.hookedScene) {
+      return false;
+    }
+    this.unhookScene();
+    this.hookedScene = scene;
+    this.sceneHookBefore = scene.onBeforeRender;
+    scene.onBeforeRender = this.sceneHook;
+    return true;
+  }
+
+  private unhookScene() {
+    if (this.hookedScene && this.hookedScene.onBeforeRender === this.sceneHook) {
+      this.hookedScene.onBeforeRender = this.sceneHookBefore ?? (() => {});
+    }
+    this.hookedScene = null;
+    this.sceneHookBefore = null;
+  }
+
+  // the beams of the shown levels of detail, for `camera`
+  private updateBeams(camera: Camera) {
+    for (const lod of this.lods) {
+      for (const { light, beam } of lod.objects) {
+        if (beam) {
+          if (isShown(beam)) {
+            this.updateBeam(lod, beam, light, camera);
+          } else {
+            beam.geometry.setDrawRange(0, 0);
+          }
+        }
+      }
+    }
+  }
+
   dispose() {
     this.disposed = true;
+    this.unhookScene();
     for (const lod of this.lods) {
       lod.group.removeFromParent();
       lod.shown.geometry.dispose();
