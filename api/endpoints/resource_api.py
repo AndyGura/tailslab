@@ -147,11 +147,11 @@ class ResourceAPI:
             {'handles': the handles as stored, in the order of `moves`, 'changed': whether any value changed}
         """
         resource_id, res_block, read_data = self._spatial_edit_resource(resource_id, kind)
-        changes, handles = apply_spatial_moves(resource_id, res_block, read_data, kind, moves)
+        # added to the history while the files it changes are held in the file cache
+        changes, handles = apply_spatial_moves(resource_id, res_block, read_data, kind, moves, self._append_bundle)
         print(
             f'✏️ {kind} move of {", ".join(m["id"] for m in moves[:8])}{"..." if len(moves) > 8 else ""}: {len(changes)} values'
         )
-        self._append_bundle(changes)
         return self.render_data({'handles': handles, 'changed': bool(changes)})
 
     def spatial_action(self, resource_id: str, kind: str, action: str, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -163,9 +163,10 @@ class ResourceAPI:
             {'changed': whether any value changed, ...: what the action tells, e.g. 'ids' of the handles to select}
         """
         resource_id, res_block, read_data = self._spatial_edit_resource(resource_id, kind)
-        changes, result = apply_spatial_action(resource_id, res_block, read_data, kind, action, args or {})
+        changes, result = apply_spatial_action(
+            resource_id, res_block, read_data, kind, action, args or {}, self._append_bundle
+        )
         print(f'✏️ {kind} {action}: {len(changes)} values')
-        self._append_bundle(changes)
         return self.render_data({**result, 'changed': bool(changes)})
 
     def spatial_textures(self, resource_id: str, kind: str, handle_ids: List[str]) -> List[Dict[str, Any]]:
@@ -261,9 +262,8 @@ class ResourceAPI:
         return self._set_normals(resource_id, res_block, read_data, res_block.mesh_auto_normals(read_data, wanted))
 
     def _set_normals(self, resource_id: str, block, read_data, normals: Dict[int, List[float]]) -> Dict[str, Any]:
-        changes, _ = apply_mesh_normals(resource_id, block, read_data, normals)
+        changes, _ = apply_mesh_normals(resource_id, block, read_data, normals, self._append_bundle)
         print(f'✏️ normals of {len(normals)} vertices: {len(changes)} values')
-        self._append_bundle(changes)
         return self.render_data({'changed': bool(changes)})
 
     @staticmethod

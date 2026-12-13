@@ -1008,14 +1008,20 @@ def read_back_value(key, make: Callable[[], Any]):
 
 
 def apply_spatial_moves(
-    resource_id: str, block: SpatialEditable, read_data, kind: str, moves: List[Dict[str, Any]]
+    resource_id: str,
+    block: SpatialEditable,
+    read_data,
+    kind: str,
+    moves: List[Dict[str, Any]],
+    record: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[SpatialHandle]]:
     """Applies moves of several handles (`{'id', 'position', 'rotation'}`) to `read_data` as one change: each move is
     made on the data the earlier ones left (a terrain vertex chain keeps the vertices moved before; the copies of a
     moved thing found where they were before the change, `value_before_batch`), then the values made once for all of
     them (`after_batch`); a value changed by several moves gets one change, from its first old value to its last new
     one. Returns the 'set' changes (ids like the GUI builds them, old values included, for undo) and the handles read
-    back from the changed data, in the order of `moves`"""
+    back from the changed data, in the order of `moves`. `record(changes)`: adds them to the history while the files
+    they change are still held in the file cache (`_ValueChanges.release`)"""
     changes = _ValueChanges(resource_id, read_data)
     try:
         with changes:
@@ -1035,21 +1041,31 @@ def apply_spatial_moves(
             handles = changes.read_back(lambda: [block.spatial_handle(read_data, kind, move['id']) for move in moves])
         finally:
             _BATCH_MEMO.reset(memo_token)
+        if record is not None:
+            record(changes.list())
     finally:
         changes.release()
     return changes.list(), handles
 
 
 def apply_spatial_action(
-    resource_id: str, block: SpatialEditable, read_data, kind: str, action: str, args: Dict[str, Any]
+    resource_id: str,
+    block: SpatialEditable,
+    read_data,
+    kind: str,
+    action: str,
+    args: Dict[str, Any],
+    record: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Applies an action of a kind (`SpatialEditable.spatial_action`) to `read_data` as one change: its 'set' changes
-    (old values included, for undo) and the result of the action"""
+    (old values included, for undo) and the result of the action; `record` as `apply_spatial_moves`'"""
     changes = _ValueChanges(resource_id, read_data)
     try:
         with changes:
             values, result = block.spatial_action(read_data, kind, action, args)
             changes.apply(values)
+        if record is not None:
+            record(changes.list())
     finally:
         changes.release()
     return changes.list(), result
@@ -1060,6 +1076,7 @@ def apply_mesh_normals(
     block: MeshSpatialEditable,
     read_data,
     normals: Dict[int, Union[Vector, List[Optional[Vector]]]],
+    record: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[SpatialHandle]]:
     """Sets the normals of vertices (vertex index -> export space vector, or the vectors of its corner groups for a
     vertex with split normals (None: unchanged); made unit vectors, a zero one is left out) as one change, as
@@ -1082,6 +1099,8 @@ def apply_mesh_normals(
         handles = changes.read_back(
             lambda: [block.spatial_handle(read_data, 'vertex', str(index)) for index in indices]
         )
+        if record is not None:
+            record(changes.list())
     finally:
         changes.release()
     return changes.list(), handles
