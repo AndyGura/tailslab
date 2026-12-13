@@ -1931,6 +1931,11 @@ class EacTrackSerializer(BaseFileSerializer):
     def __init__(self):
         super().__init__(is_dir=True)
 
+    def _linked_paths(self, id: Optional[str]) -> tuple:
+        """The paths of every linked file the export of `id` reads: part of the cache keys of the files written from
+        them, so that picking another file writes them again"""
+        return tuple(x.path(id) if id else None for x in self.linked_files)
+
     def _terrain_meshes(
         self,
         name: str,
@@ -2666,8 +2671,7 @@ class TrkMapSerializer(EacTrackSerializer):
     def _write_shading_files(self, data: dict, id, path: str, inputs, cached: bool) -> List[str]:
         """`_write_track_shading`; with `cached` only when the data or the linked files changed since the GUI's last
         chunk export (`nfs6_ps2_data_state`)"""
-        linked = tuple(x.path(id) if id else None for x in (NFS2_TRACK_TEXTURES, NFS2_TRACK_HORIZON, NFS2_TRACK_SKY))
-        state = (nfs6_ps2_data_state(data), id, linked)
+        state = (nfs6_ps2_data_state(data), id, self._linked_paths(id))
         written = _NFS2_SHADING_WRITTEN.get(path)
         if cached and written and written[0] == state and all(os.path.isfile(x) for x in written[1]):
             return written[1]
@@ -3476,7 +3480,7 @@ class FrdMapSerializer(EacTrackSerializer):
         (`_write_track_shading`); with `cached` only when the data changed since the GUI's last chunk export
         (`nfs6_ps2_data_state`)"""
         sfx_path = NFS3_TRACK_GLOW.path(id) if id else None
-        state = (nfs6_ps2_data_state(data), id, sfx_path)
+        state = (nfs6_ps2_data_state(data), id, sfx_path, self._linked_paths(id))
         written = _NFS3_SHADING_WRITTEN.get(path)
         if cached and written and written[0] == state and all(os.path.isfile(x) for x in written[1]):
             return written[1]
@@ -4402,7 +4406,7 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
                 json.dump(nfs4_ai_line_json(data, _nfs4_sibling_data(id, linked)), f)
         sfx_path = NFS4_TRACK_GLOW.path(id) if id else None
         files += write_track_glow_textures(path, sfx_path)
-        state = (nfs6_ps2_data_state(data), id, sfx_path)
+        state = (nfs6_ps2_data_state(data), id, sfx_path, self._linked_paths(id))
         written = _NFS4_SHADING_WRITTEN.get(path)
         if written and written[0] == state and all(os.path.isfile(x) for x in written[1]):
             files += written[1]

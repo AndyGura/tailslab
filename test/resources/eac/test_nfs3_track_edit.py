@@ -410,6 +410,24 @@ class TestNfs3TrackChunkExport(unittest.TestCase):
         with open(shading_path) as f:
             self.assertEqual(len(json.load(f)['slices']), SLICES)
 
+    def test_the_track_shading_is_written_again_after_another_linked_file_is_picked(self):
+        from serializers.maps import NFS3_TRACK_COL
+
+        folder = _track_folder(self)
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out, True)
+        name, block, data = require_file(os.path.join(folder, 'TR00.FRD'), lazy=False)
+        serializer = get_serializer(block, data)
+        serializer.serialize_chunks(data, out, name, block, [0])
+        shading_path = os.path.join(out, 'track_shading.json')
+        with open(shading_path, 'w') as f:
+            f.write('{}')
+        NFS3_TRACK_COL.pick(name, '')
+        self.addCleanup(NFS3_TRACK_COL.pick, name, None)
+        serializer.serialize_chunks(data, out, name, block, [1])
+        with open(shading_path) as f:
+            self.assertIn('fog', json.load(f))
+
     def test_texture_kinds_and_lane_textures_follow_the_texture_blocks(self):
         from serializers.maps import nfs3_lane_texture_name, nfs3_texture_kind
 
