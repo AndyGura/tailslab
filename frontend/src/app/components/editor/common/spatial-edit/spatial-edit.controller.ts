@@ -401,7 +401,13 @@ export class SpatialEditController {
   // null: editing off, nothing shown
   setKind(kind: SpatialEditKind | null) {
     if (this.dragging) {
+      // the drag is dropped: its moves are of the handles of the kind it started with, never written as the new
+      // kind's (the end of the gizmo's drag finds no move to commit)
       this.gizmo.detach();
+      this.dragging = false;
+      this.moveStart = null;
+      this.previewPositions = null;
+      this.host.previewEnd?.();
     }
     this.kind = kind;
     this.handlesShown = this.polygonsShown = null;
@@ -1243,6 +1249,10 @@ export class SpatialEditController {
       }
     }
     this.updateMarkers();
-    this.applySelection(stored);
+    // a selection made while the move was saved stays
+    const selected = this.selection$.value.map(h => h.id);
+    if (selected.length === start.handles.length && start.handles.every((h, i) => h.id === selected[i])) {
+      this.applySelection(stored);
+    }
   }
 }
