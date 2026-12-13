@@ -101,11 +101,44 @@ def _moved_objects(world) -> Dict[int, List[Tuple[Optional[dict], int, dict, dic
             continue
         on_disk = _disk_instances(world, top)
         infos, instances, _, _ = world.scenery_parts(top)
-        for i, (old, new) in enumerate(zip(on_disk, instances)):
+        for i, old, new in _paired_instances(on_disk, instances):
             if old['position'] != new['position'] or old['rotation'] != new['rotation']:
                 info = infos[new['info_index']] if new['info_index'] < len(infos) else None
                 moved.setdefault(chunk, []).append((info, i, old, new))
     return moved
+
+
+def _paired_instances(on_disk: List[dict], instances: List[dict]) -> List[Tuple[int, dict, dict]]:
+    """(index in memory, instance on disk, instance in memory) of the instances of a scenery: paired by index while
+    their count is the disk's, else an instance in memory equal to one on disk is unchanged and the rest are paired
+    with the other ones on disk of their definition, in order (an added instance is left out)"""
+    if len(on_disk) == len(instances):
+        return [(i, old, new) for i, (old, new) in enumerate(zip(on_disk, instances))]
+
+    def key(instance):
+        return instance['info_index'], repr(instance['position']), repr(instance['rotation'])
+
+    unmatched: Dict[tuple, List[dict]] = {}
+    for old in on_disk:
+        unmatched.setdefault(key(old), []).append(old)
+    rest = []
+    for i, new in enumerate(instances):
+        same = unmatched.get(key(new))
+        if same:
+            same.pop(0)
+        else:
+            rest.append((i, new))
+    left = {id(x) for xs in unmatched.values() for x in xs}
+    by_definition: Dict[int, List[dict]] = {}
+    for old in on_disk:
+        if id(old) in left:
+            by_definition.setdefault(old['info_index'], []).append(old)
+    pairs = []
+    for i, new in rest:
+        olds = by_definition.get(new['info_index'])
+        if olds:
+            pairs.append((i, olds.pop(0), new))
+    return pairs
 
 
 def _disk_instances(world, top: int) -> List[dict]:

@@ -195,3 +195,14 @@ class TestBlackBoxDiskInstances(unittest.TestCase):
         after = blackbox._disk_instances(self.world, 0)
         self.assertIsNot(before, after)
         self.assertEqual(before, after)
+
+
+class TestBlackboxPairedInstances(unittest.TestCase):
+    def test_a_deleted_instance_moves_no_other_one(self):
+        from library.edit_warnings import blackbox
+
+        on_disk = [{'info_index': i, 'position': [i, 0, 0], 'rotation': [0]} for i in range(4)]
+        moved = {**on_disk[3], 'position': [9, 0, 0]}
+        pairs = blackbox._paired_instances(on_disk, [on_disk[0], on_disk[2], moved])
+        changed = [(i, old, new) for i, old, new in pairs if old['position'] != new['position']]
+        self.assertEqual(changed, [(2, on_disk[3], moved)])
