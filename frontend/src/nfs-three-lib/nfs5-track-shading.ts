@@ -1,4 +1,21 @@
-import { BackSide, DoubleSide, FrontSide, MeshBasicMaterial, Side, Texture, Vector2, Vector3 } from 'three';
+import {
+  AddEquation,
+  AdditiveBlending,
+  BackSide,
+  CustomBlending,
+  DoubleSide,
+  DstColorFactor,
+  FrontSide,
+  Material,
+  MeshBasicMaterial,
+  NormalBlending,
+  OneMinusSrcAlphaFactor,
+  Side,
+  Texture,
+  Vector2,
+  Vector3,
+  ZeroFactor,
+} from 'three';
 import { NFS5_ALPHA_REF } from './nfs5-car-parts';
 
 // How Porsche.exe draws an NFS5 track's meshes and its sky, of the export's "track_shading.json" (the converter's
@@ -15,6 +32,7 @@ export interface Nfs5TrackMaterialShading {
   z_bias: number;
   vertex_colors: boolean;
   uv_animation: [number, number] | null;
+  // drawn twice at the game's highest setting (without, then with depth writes): drawn once, with depth writes
   two_pass: boolean;
 }
 
@@ -150,6 +168,23 @@ export function nfs5UvShift(animation: [number, number] | null, time: number): [
 }
 
 /**
+ * The blend of an alpha-blended material (THRASH state 0x38, `blend_mode`): 0 SRCALPHA / INVSRCALPHA, 1 additive
+ * (SRCALPHA / ONE), 2 ZERO / INVSRCALPHA, 3 DESTCOLOR / ZERO
+ */
+export function nfs5TrackBlending(material: Material, mode: number) {
+  if (mode === 1) {
+    material.blending = AdditiveBlending;
+  } else if (mode === 2 || mode === 3) {
+    material.blending = CustomBlending;
+    material.blendEquation = AddEquation;
+    material.blendSrc = mode === 2 ? ZeroFactor : DstColorFactor;
+    material.blendDst = mode === 2 ? OneMinusSrcAlphaFactor : ZeroFactor;
+  } else {
+    material.blending = NormalBlending;
+  }
+}
+
+/**
  * A pixel as the game draws it, RGBA 0..1 (display values): the texel x the vertex colour (D3D MODULATE; white without
  * the `df` layer), cut by the alpha test (GREATER NFS5_ALPHA_REF: null), opaque without alpha blending, fogged
  * towards the fog colour by `fog` (the share kept, `nfs5FogFactor`)
@@ -207,6 +242,9 @@ export function nfs5TrackMaterial(
     fog: false,
     map: texture,
   });
+  if (shading.blend) {
+    nfs5TrackBlending(material, shading.blend_mode);
+  }
   if (shading.z_bias) {
     material.polygonOffset = true;
     material.polygonOffsetFactor = 0;

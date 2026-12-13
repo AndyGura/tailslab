@@ -35,15 +35,20 @@ import {
   nfs5UvShift,
 } from '../../../../../nfs-three-lib/nfs5-track-shading';
 import {
+  AdditiveBlending,
   BackSide,
+  CustomBlending,
   DoubleSide,
+  DstColorFactor,
   FrontSide,
   Mesh,
   MeshBasicMaterial,
+  NormalBlending,
   PerspectiveCamera,
   Texture,
   Vector2,
   Vector3,
+  ZeroFactor,
 } from 'three';
 
 const tag = (text: string) => ({
@@ -390,6 +395,17 @@ describe('NFS5 track shading', () => {
     expect([decal.side, decal.transparent, decal.vertexColors]).toEqual([DoubleSide, true, false]);
     expect([decal.polygonOffset, decal.polygonOffsetUnits]).toEqual([true, -1536]);
     expect(nfs5TrackMaterial(shading({ cull: 2 }), null, true, uniforms).side).toBe(BackSide);
+    // the blend of an alpha-blended material: additive, multiplying
+    expect(nfs5TrackMaterial(shading({ blend: true, blend_mode: 1 }), null, true, uniforms).blending).toBe(
+      AdditiveBlending,
+    );
+    const multiply = nfs5TrackMaterial(shading({ blend: true, blend_mode: 3 }), null, true, uniforms);
+    expect([multiply.blending, multiply.blendSrc, multiply.blendDst]).toEqual([
+      CustomBlending,
+      DstColorFactor,
+      ZeroFactor,
+    ]);
+    expect(nfs5TrackMaterial(shading({ blend_mode: 1 }), null, true, uniforms).blending).toBe(NormalBlending);
   });
 
   it('draws the chunks by the materials of track_shading.json, the fog of the slice nearest to the camera', async () => {
