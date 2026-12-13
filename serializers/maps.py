@@ -1872,12 +1872,13 @@ def _prop_records(
     model_prefix: str,
     get_texture,
     chunk_index,
-    hashed: bool = False,
+    hashed: Optional[str] = None,
     corner_colors=None,
 ) -> Tuple[List[TrackProp], Dict[str, Mesh]]:
     """NFS2/NFS3 prop placements (props_7/props_18 extrablock records) and the models they use; `hashed`: model ids
-    ending with a digest of their description (the GUI's chunk export: a changed model gets a folder of its own, the
-    viewer keeps the models it loaded by folder); `corner_colors(polygon, record)`: the colours of its polygons'
+    ending with a digest of their description and of `hashed`, a digest of the other data their models are made of
+    (the GUI's chunk export: a changed model gets a folder of its own, the viewer keeps the models it loaded by
+    folder); `corner_colors(polygon, record)`: the colours of its polygons'
     vertices (NFS2: a special prop's model, drawn unshaded, gets the id "<model>_flat")"""
     from serializers.common.chunk_export import fingerprint
 
@@ -1889,7 +1890,7 @@ def _prop_records(
             continue
         model_id = f'{model_prefix}{descr_idx}'
         if hashed:
-            model_id = f'{model_id}_{fingerprint(descriptions[descr_idx])[:8]}'
+            model_id = f'{model_id}_{fingerprint(hashed, descriptions[descr_idx])[:8]}'
         position = record['position']['data']
         # a record whose `type` was changed alone keeps the position of its old type's block: left out
         if (
@@ -2530,7 +2531,7 @@ class TrkMapSerializer(EacTrackSerializer):
                 f'block_{block_i}_',
                 inputs.get_material,
                 block_i,
-                hashed=True,
+                hashed=self._prop_models_key(inputs),
                 corner_colors=inputs.corner_colors,
             )
             for prop in record_props:
@@ -2538,6 +2539,14 @@ class TrkMapSerializer(EacTrackSerializer):
             props += record_props
             models.update(record_models)
         return props, models
+
+    @staticmethod
+    def _prop_models_key(inputs) -> str:
+        """A digest of the data the prop models are made of besides their descriptions: the texture map and the QFS
+        image names"""
+        from serializers.common.chunk_export import fingerprint
+
+        return fingerprint(inputs.texture_map, inputs.texture_names)
 
     def _col_props_by_block(self, inputs) -> Dict[int, Tuple[List[TrackProp], Dict[str, Mesh]]]:
         """The track-wide props of the COL by the block of the slice nearest to them (where the GUI's track editor
@@ -2568,7 +2577,7 @@ class TrkMapSerializer(EacTrackSerializer):
                 'col_',
                 inputs.get_material,
                 block_i,
-                hashed=True,
+                hashed=self._prop_models_key(inputs),
                 corner_colors=inputs.corner_colors,
             )
             for prop in record_props:
@@ -3571,6 +3580,8 @@ class FrdMapSerializer(EacTrackSerializer):
 
         def write_chunks(indices: List[int]) -> Dict[int, List[str]]:
             chunk_props = self._chunk_props(data)
+            # the models are made with the texture table, the QFS image names and the ambient light too
+            models_key = fingerprint(data['texture_blocks'], painter.texture_names, nfs3_ambient_percent(id))
             written = {}
             for i in indices:
                 pivot = _point(blocks[i]['position'])
@@ -3578,7 +3589,7 @@ class FrdMapSerializer(EacTrackSerializer):
                 dummies = self._light_dummies(data, i, pivot)
                 models = {}
                 for chunk_i, xobj_i, xobj in chunk_props[i]:
-                    model_id = f'xobj_{chunk_i}_{xobj_i}_{fingerprint(xobj)[:10]}'
+                    model_id = f'xobj_{chunk_i}_{xobj_i}_{fingerprint(models_key, xobj)[:10]}'
                     prop = self._xobj_prop(data, chunk_i, xobj_i, model_id)
                     if prop is None:
                         continue
@@ -4374,11 +4385,13 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
         def write_chunks(indices: List[int]) -> Dict[int, List[str]]:
             wanted = set(indices)
             props_by_chunk = {i: [] for i in indices}
+            # the models are made with the texture names and the ambient light too
+            models_key = fingerprint(painter.texture_names, list(painter.ambient))
             for model_id, object_ref, block_i, header, xobj in self._extra_objects(data):
                 chunk_i = nfs4_object_chunk(data, block_i, header, xobj)
                 if chunk_i in wanted:
                     # a changed model gets a folder of its own: the viewer keeps the models it loaded by folder
-                    model_id = f'{model_id}_{fingerprint(header, xobj)[:8]}'
+                    model_id = f'{model_id}_{fingerprint(models_key, header, xobj)[:8]}'
                     made = self._extra_object_prop(model_id, object_ref, block_i, header, xobj, painter)
                     if made:
                         props_by_chunk[chunk_i].append((model_id, *made))
