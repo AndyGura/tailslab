@@ -652,6 +652,18 @@ class TestNfsmwCarData(unittest.TestCase):
             if slot != 'WINDOW_FRONT':
                 self.assertEqual(rendering.window_names[bin_hash(slot)], slot)
 
+    def test_driver_slot_should_show_the_driver_cutout(self):
+        # the DRIVER_A meshes draw the run time slot DRIVER_PLAYER, which no car pack holds
+        from serializers.misc.nfsu_car import NfsuCarRendering
+
+        cutout = ({'name_hash': bin_hash('DRIVER_CUTOUT')}, 0, b'')
+        with tempfile.TemporaryDirectory() as folder:
+            globalb = os.path.join(folder, 'GLOBALB.BUN')
+            with open(globalb, 'wb') as f:
+                f.write(_nfsmw_globalb('BMWM3GTR', ['DEFAULT']))
+            rendering = NfsuCarRendering('BMWM3GTR', [], {'global': globalb}, {bin_hash('DRIVER_CUTOUT'): cutout})
+        self.assertEqual(rendering.runtime_texture(bin_hash('DRIVER_PLAYER'), None), bin_hash('DRIVER_CUTOUT'))
+
 
 class TestNfsuCarSkin(unittest.TestCase):
     def test_layers_should_be_put_blended_and_remapped_as_the_game(self):

@@ -212,7 +212,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (GLOSS, METAL, PEARL; cops COP -> DRIVERHEAD, traffic TRAFFIC), RIM_PAINT, VINYL_PAINT, vinyl groups
   `NFSMW_VINYL_GROUPS`, defaults `NFSMW_DEFAULT_VINYL_COLORS` (the third empty); cops and traffic cars (`skinned` 0) their
   own `<CAR>_SKIN1`. Run-time slots (`nfsmw_runtime_textures`): the skin, the lights always the KIT00 ones
-  (`<CAR>_KIT00_HEADLIGHT_ON`, brake lights `_OFF` / `_ON` while braking: `NFSMW_BRAKE_LIGHT_TEXTURES`), traffic tyres;
+  (`<CAR>_KIT00_HEADLIGHT_ON`, brake lights `_OFF` / `_ON` while braking: `NFSMW_BRAKE_LIGHT_TEXTURES`), traffic tyres,
+  the driver's DRIVER_PLAYER (DRIVER_A meshes) DRIVER_CUTOUT;
   the window slots `WINDOW_<side>` show WINDOW_FRONT (`NFSMW_WINDOW_SLOTS`, aliased under their own names as NFSU's).
 - Lights and effect: flares (`nfsu_car_flares`) NFSU2's head / brake layers without a bulb colour, tail lights 0.5,
   reverse lights (LEFT_ / RIGHT_REVERSE), cop lights COPLIGHTRED / BLUE / WHITE / BRIGHTRED / BRIGHTBLUE / ORANGE flashing
