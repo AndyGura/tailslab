@@ -305,6 +305,32 @@ class TestGeoVertexNormals(unittest.TestCase):
         self.assertEqual(len(normals[20]), self._cardata_geo('tank.geo')['parts'][20]['num_vrtx'])
 
 
+class TestFceVertexNormals(unittest.TestCase):
+    def test_a_normal_not_stored_finite_is_made_on_the_side_of_the_stored_ones(self):
+        # NFS4's cone.fce stores NaN at the centre of its base: every other vertex of the F355's body made as it would be
+        from library import require_file, require_resource
+        from library.utils.id import join_id
+        from serializers.geometries import fce_vertex_normal
+
+        name, _, viv = require_file('test/samples/nfs3_f355.viv')
+        item = next(k for k, x in enumerate(viv['children']) if x['alias'] == 'car.fce')
+        (_, _, fce), _ = require_resource(join_id(name, f'children/{item}/item/data'))
+        first, count = fce['part_first_vertex'][0], fce['part_num_vertices'][0]
+        first_triangle = fce['part_first_triangle'][0]
+        triangles = fce['triangles'][first_triangle : first_triangle + fce['part_num_triangles'][0]]
+        positions = fce['vertices'][first : first + count]
+        normals = fce['normals'][first : first + count]
+        self.assertEqual(fce_vertex_normal(normals, positions, triangles, 0), [normals[0][k] for k in 'xyz'])
+        dots = []
+        for index in range(count):
+            broken = [*normals[:index], {'x': math.nan, 'y': math.nan, 'z': math.nan}, *normals[index + 1 :]]
+            made = fce_vertex_normal(broken, positions, triangles, index)
+            self.assertAlmostEqual(math.hypot(*made), 1.0)
+            dots.append(sum(a * normals[index][k] for a, k in zip(made, 'xyz')))
+        self.assertGreater(sum(dots) / len(dots), 0.8)
+        self.assertLessEqual(sum(1 for d in dots if d < 0), 1)
+
+
 class TestGeoGeometrySerializer(unittest.TestCase):
     def setUp(self):
         self.tmp_dir = tempfile.mkdtemp()

@@ -4098,6 +4098,26 @@ def fce_art_page_image(page: dict) -> Optional[Image.Image]:
     return Image.fromarray(np.ascontiguousarray(texels[:, :, [2, 1, 0, 3]]), 'RGBA')
 
 
+def fce_vertex_normal(normals: list, positions: list, triangles: list, index: int) -> List[float]:
+    """The normal of vertex `index` of an FCE part (`normals`, `positions`: the part's tables) as stored, or where it is
+    not finite (NFS4's cone.fce: NaN at the centre of its base) the mean of the unit normals of the part's `triangles`
+    using it, on the side the files' normals are (their triangles are clockwise about them); zero for none"""
+    from library.spatial_edit import add_vector, polygon_unit_normal, unit_vector
+
+    normal = [normals[index][k] for k in ('x', 'y', 'z')]
+    if all(math.isfinite(c) for c in normal):
+        return normal
+    total = [0.0, 0.0, 0.0]
+    for triangle in triangles:
+        corners = triangle['vertex_indices']
+        if index in corners and all(0 <= i < len(positions) for i in corners):
+            side = polygon_unit_normal([[positions[i][k] for k in ('x', 'y', 'z')] for i in corners])
+            if side is not None:
+                add_vector(total, side)
+    unit = unit_vector(total)
+    return [-c for c in unit] if unit else [0.0, 0.0, 0.0]
+
+
 class FceArtTexturesSerializer(BaseFileSerializer):
     """An `.art` file to a folder of `<page>.png` (the alpha as stored; a page without a texture is left out)"""
 
@@ -4373,13 +4393,14 @@ class Fce3GeometrySerializer(BaseFileSerializer):
                             mesh.vertices.append([vertex['x'], vertex['y'], vertex['z']])
                             mesh.vertex_uvs.append([u, 1 - v if v_from_bottom else v])
                             if normals is not None:
-                                normal = normals[vi]
-                                mesh.vertex_normals.append([normal['x'], normal['y'], normal['z']])
+                                mesh.vertex_normals.append(fce_vertex_normal(normals, vertices, triangles, vi))
                             for target, target_vertices, target_normals in morph_tables:
                                 moved = target_vertices[vi]
                                 morph_deltas[target].append([moved[k] - vertex[k] for k in ('x', 'y', 'z')])
                                 if target_normals:
-                                    morph_normals[target].append([target_normals[vi][k] for k in ('x', 'y', 'z')])
+                                    morph_normals[target].append(
+                                        fce_vertex_normal(target_normals, target_vertices, triangles, vi)
+                                    )
                             if turns is not None:
                                 vertex_turns.append(turns[vi])
                         polygon.append(corner_map[key])
