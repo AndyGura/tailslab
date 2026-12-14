@@ -27,6 +27,30 @@ def _init_worker(redirect_stdout: bool):
     loader.pinned_files.clear()
 
 
+def _export_file(base_input_path: str, path: str, out_path: str, custom_settings: Dict[str, Any]):
+    """Converts a file in a conversion process (a function of the module: the processes get its arguments only, not
+    the GUI's API)"""
+    try:
+        (name, block, data) = require_file(path)
+        serializer = get_serializer(block, data)
+        serializer.patch_settings(custom_settings)
+        rel_path = path[len(base_input_path) :]
+        if not rel_path:
+            is_dir = serializer.is_dir
+            # DelegateBlock
+            if callable(is_dir):
+                is_dir = is_dir(block, data)
+            if is_dir:
+                rel_path = path.split('/')[-1]
+        serializer.serialize(data, f'{out_path}/{rel_path}', id=name, block=block)
+        return None
+    except Exception as ex:
+        traceback.print_exc()
+        return ex
+    finally:
+        clear_file_cache(path)
+
+
 class ConversionAPI:
     def __init__(self, api):
         """Initialize the ConversionAPI."""
@@ -129,28 +153,6 @@ class ConversionAPI:
             'message': f'Could not auto-detect {kind}. Please set the path manually.',
         }
 
-    def export_file(self, args):
-        base_input_path, path, out_path, custom_settings = args
-        try:
-            (name, block, data) = require_file(path)
-            serializer = get_serializer(block, data)
-            serializer.patch_settings(custom_settings)
-            rel_path = path[len(base_input_path) :]
-            if not rel_path:
-                is_dir = serializer.is_dir
-                # DelegateBlock
-                if callable(is_dir):
-                    is_dir = is_dir(block, data)
-                if is_dir:
-                    rel_path = path.split('/')[-1]
-            serializer.serialize(data, f'{out_path}/{rel_path}', id=name, block=block)
-            return None
-        except Exception as ex:
-            traceback.print_exc()
-            return ex
-        finally:
-            clear_file_cache(path)
-
     def convert_files(
         self, input_path: str, output_path: str, custom_settings: Dict[str, Any] = None
     ) -> Dict[str, Any]:
@@ -187,11 +189,12 @@ class ConversionAPI:
             logging.info(f'Starting conversion of {self.total_files} files using {processes} processes')
 
             with Pool(processes=processes, initializer=_init_worker, initargs=(is_stdout_redirected(),)) as pool:
-                args_list = [(base_input_path, f, output_path, custom_settings) for f in files_to_open]
-                results = []
-                for args in args_list:
-                    result = pool.apply_async(self.export_file, (args,), callback=update_progress)
-                    results.append(result)
+                results = [
+                    pool.apply_async(
+                        _export_file, (base_input_path, f, output_path, custom_settings), callback=update_progress
+                    )
+                    for f in files_to_open
+                ]
                 for result in results:
                     result.wait()
                 results = [result.get() for result in results]
