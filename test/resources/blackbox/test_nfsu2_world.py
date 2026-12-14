@@ -294,21 +294,22 @@ class TestNfsu2World(unittest.TestCase):
         self.assertEqual(layers['9'][0]['texture'], '3394fe62')
         self.assertEqual(layers['9'][0]['size'], [30, 30])
 
-    def test_terrain_should_be_read_from_the_bytes_as_the_mesh_parser_reads_it(self):
-        world = self.world()
+    def terrain(self, world):
+        """The positions and triangles of the sample's terrain mesh read from the stream file's bytes, and the parsed
+        mesh"""
+        from resources.blackbox.chunks import iter_chunks
+
         (entry,) = next(iter(world.index.meshes.values()))
         data = mapped_file(self.stream_path)
         start = world.index.offsets[entry.pack]
         _, length = struct.unpack_from('<II', data, start)
-        from resources.blackbox.chunks import iter_chunks
-
         chunk = list(iter_chunks(data, start + 8, start + 8 + length))[entry.index]
         positions, triangles = raw_mesh_triangles(data, chunk.offset, chunk.end)
         descriptor = world.stream['chunks'][entry.pack]['data']['chunks'][entry.index]['data']
         (mesh,) = nfsu_geometry_meshes({'chunks': [{'data': descriptor}]})
-        self.assertEqual(positions.tolist(), [list(v) for v in mesh.vertices])
-        parsed = sorted(tuple(t) for _, part in mesh.parts for t in part)
-        self.assertEqual(sorted(tuple(t) for t in triangles.tolist()), parsed)
+        return positions, triangles, mesh
+
+    def assert_road_on_the_floor(self, world, positions, triangles):
         # a road over a floor triangle gets its height there
         corners = positions[triangles]
         normals = [(b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) for a, b, c in corners.tolist()]
@@ -316,6 +317,23 @@ class TestNfsu2World(unittest.TestCase):
         x, y, z = floor.mean(axis=0)
         (road,) = world_floor_heights(world, [BlackBoxRoad([(x, y, None)], False)])
         self.assertAlmostEqual(road.points[0][2], z, places=3)
+
+    def test_terrain_should_be_read_from_the_bytes_as_the_mesh_parser_reads_it(self):
+        world = self.world()
+        positions, triangles, mesh = self.terrain(world)
+        self.assertEqual(positions.tolist(), [list(v) for v in mesh.vertices])
+        parsed = sorted(tuple(t) for _, part in mesh.parts for t in part)
+        self.assertEqual(sorted(tuple(t) for t in triangles.tolist()), parsed)
+        self.assert_road_on_the_floor(world, positions, triangles)
+
+    def test_terrain_of_sections_that_are_not_drivable_should_be_ground_too(self):
+        # L4RG keeps most of its terrain in props sections: its roads would find no ground there
+        from unittest.mock import patch
+
+        world = self.world()
+        positions, triangles, _ = self.terrain(world)
+        with patch.object(type(world), 'is_drivable_section', return_value=False):
+            self.assert_road_on_the_floor(world, positions, triangles)
 
     def test_chunk_export_should_write_the_layout_and_the_section_and_the_meshes_when_asked_for(self):
         serializer = get_serializer(self.block, self.data)

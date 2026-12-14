@@ -412,8 +412,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - `nfsu2_roads` (`nfsu2_routes_path`, the world's linked file `NFSU2_LOCATION_ROADS`): every road of
   `ROUTES<bundle>/RoutesAll.bin`, the world's "world_roads.json" (`Nfsu2WorldSerializer`, below) with heights of its
   ground (`world_floor_heights` of `serializers/misc/blackbox_world_floor.py`: `NfsuFloorGrid` / `nfsu_ground_heights`
-  of the drivable sections' terrain meshes TRN_*, their positions and triangles read from the stream file's bytes,
-  `raw_mesh_triangles`; about 1 s for L4RA).
+  of the terrain meshes TRN_* of every section (L4RG keeps most of its terrain in props sections), their positions and
+  triangles read from the stream file's bytes, `raw_mesh_triangles`; under 1 s for L4RA).
 
 ## NFS Most Wanted road network (`TRACKS/L2RA.BUN` chunk 0x3b800, `resources/blackbox/maps/nfsmw.py`)
 
@@ -456,7 +456,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   textures (the world's `sky`, below). Textures: the stream file's,
   `GLOBAL/INGAMEB.BUN`, `GLOBALB`, the race's stream file, `TRACKS/TEX<race>TRACK.BIN` (`NFSU_WORLD_TEXTURE_PACKS`).
   Roads: the race's (0x34121, with heights), its route ("world_route.json", the track editor above); the ground for
-  heights the data lacks: TRS* / TRN_* meshes of every section (`floor_mesh_prefixes`, `floor_in_drivable_sections`).
+  heights the data lacks: TRS* / TRN_* meshes of every section (`floor_mesh_prefixes`).
 - The location bundles: NFSU2's `Nfsu2LocationBundle` (loader: chunk 0x34110 without 0x3b800; every `L4R*.BUN`) and
   NFSMW's `NfsmwLocationBundle` (chunks 0x34110 and 0x3b800): the streaming sections table (`Nfsu2StreamingSections`,
   393 sections in L4RA, `NfsmwStreamingSections`, 720; `center` a 2D point), the visible sections 0x80034150 (header

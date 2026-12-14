@@ -1,7 +1,7 @@
 """Heights of the ground of a Black Box world (`serializers/misc/blackbox_world.py`) for roads stored without any
 (NFSU2's ROUTES<location>/RoutesAll.bin): the floor triangles of the terrain meshes (`NfsuFloorGrid` of
 serializers/maps.py: the game's `floor_mesh_prefixes`, NFSU2's TRN_*, NFSU's TRS*; the road meshes over the rest) placed
-by the instances of the drivable sections (NFSU: of every section), the heights with the least climb along a road
+by the instances of every section, the heights with the least climb along a road
 (`nfsu_ground_heights`). The terrain meshes' positions and triangles are read from the stream file's bytes
 (`raw_mesh_triangles`), without parsing their packs: the world's first export needs them at once."""
 
@@ -55,7 +55,7 @@ def raw_mesh_triangles(data, start: int, end: int):
 
 class _FloorSource:
     """What `NfsuFloorGrid` reads of a world (an `NfsuWorld`'s fields): the terrain meshes by mesh id (name, positions,
-    triangles) and the drivable sections' sceneries (number, definitions, instances placed by the game's rules)"""
+    triangles) and the sceneries placing them (number, definitions, instances placed by the game's rules)"""
 
     skipped_mesh_prefixes = ('SHD_', 'RFL_', 'SHADOW')
     floor_faces_up = True
@@ -71,9 +71,8 @@ class _FloorSource:
         self.floor_grid = None
         self.floor_mesh_prefixes = world.game.floor_mesh_prefixes
         wanted = {}
+        # every section: NFSU2's smaller locations (L4RG) keep their terrain in props sections too
         for k, chunk in enumerate(world.chunks):
-            if world.game.floor_in_drivable_sections and not world.is_drivable_section(chunk.number):
-                continue
             for number, top in chunk.sceneries.items():
                 infos, instances, _, _ = world.scenery_parts(top)
                 placed = []

@@ -57,9 +57,9 @@ class WorldGame:
     drivable section n + it holds the props scenery n, its boundary and visible list are numbered n), the instance field
     of the flags and the flag of a mesh in world coordinates, the meshes the scenery gives no model, the mesh slots of a
     definition and what each is (the first `drawn_slots` the main views', the others the reflections' and mirrors'),
-    whether the instances' and cull nodes' boxes are int16 (rounded outward), the meshes of the ground (name prefixes)
-    and whether only the drivable sections have them, the mesh header's layout (`mesh_header`), the scenery's
-    preculler chunk and the instance field indexing its records (none in NFSU)"""
+    whether the instances' and cull nodes' boxes are int16 (rounded outward), the meshes of the ground (name prefixes,
+    in every section), the mesh header's layout (`mesh_header`), the scenery's preculler chunk and the instance field
+    indexing its records (none in NFSU)"""
 
     game: str
     sections_chunk: int
@@ -73,7 +73,6 @@ class WorldGame:
     drawn_slots: int
     integer_boxes: bool = False
     floor_mesh_prefixes: Tuple[str, ...] = ('TRN_',)
-    floor_in_drivable_sections: bool = True
     preculler_chunk: Optional[int] = None
     preculler_field: Optional[str] = None
     sky: Optional[WorldSky] = None
@@ -190,7 +189,6 @@ NFSU_WORLD = WorldGame(
     integer_boxes=True,
     # the terrain and roads of the props sections: TRS<sections>_TERRAIN..., TRS<sections>_ROAD...
     floor_mesh_prefixes=('TRS', 'TRN_'),
-    floor_in_drivable_sections=False,
     sky=NFSU_SKY,
 )
 
