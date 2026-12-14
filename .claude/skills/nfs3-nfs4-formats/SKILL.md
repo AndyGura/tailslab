@@ -53,7 +53,9 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   the 1555 alpha bit (Car_ConvertTexture 0x49cd00), drawn transparent (every car polygon is blended by texel alpha x
   vertex alpha, 0x4b59f0): the exported PNG has alpha 0 there, 255 elsewhere (`fce_alpha_key_mask`, as FCE4 and the
   .art pages). It cuts the medium level's square wheel quads round and the tiny level's and the underside's pictures
-  out.
+  out. The front end's models take the same path (WOBJ3D 0x468860: `FeData/art/track/TRKGO.VIV` go<nn>.fce +
+  go<nn>00.TGA, `gengo.viv`; Car_LoadTexture 0x49d320, drawn by 0x466cf0 with D3DA's alpha test GREATER 0): go07's
+  triangles over its texels of alpha 0 are not drawn.
 - Lights (CarDraw_Lights 0x4b8740, after the parts of every level of detail; nfs-web `decomp/nfs3/port-work/car-drawing/`):
   no texture changes, glow sprites at the light dummies (`dummy_names`: kind H / T / S, facing F / R, side, flash
   phase, N) by the car's state: headlights car+0x660 (0 off, 1 low, 2 high), braking car+0x509, a cop's siren
