@@ -71,6 +71,11 @@ unreliable) against whatever `games/` directory is available — this is the onl
 real-world format-variety coverage at scale. It fails on fewer passed files per extension than the
 committed `game_files_stats.txt`; commit the updated stats and failures files.
 
+Before every release, also convert `test/samples` with the GUI converter (`TEST_PLAN.md` C-3) and
+with `run.py convert`, the same preset: the two are separate code (each its own process pool), their
+outputs the same (`diff -rq`). A few seconds each; `test/api/test_conversion_api.py` runs the GUI
+converter's endpoint on one sample only.
+
 ### 6. Run the broader exploratory pass around changed areas
 Bring up the environment from `TEST_ENVIRONMENT.md` and manually/agent-drive the affected screens
 per `UI_MAP.md`, going a bit wider than the exact scenario list — e.g. if a map-viewer change is

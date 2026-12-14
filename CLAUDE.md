@@ -133,8 +133,11 @@ docs and a working GUI editor for free.
 - Before a release (`QA/REGRESSION.md` derives the full scope from the diff): both test suites; the games round-trip
   (`NFS_GAMES_ROUNDTRIP=1`, "Conventions worth knowing"), its `game_files_stats.txt` / `game_files_failures.txt`
   committed with no regressions; `test/test_gui_golden_corpus.sh` (every sample opens); `run.py convert` of `games/`
-  at the previous tag and at HEAD, the outputs differing only by what the release changes. The binaries (installing,
-  starting, the version in the menu, opening files from the file manager) are checked by hand on each platform.
+  at the previous tag and at HEAD, the outputs differing only by what the release changes; the GUI converter (Tools →
+  Converter to common formats, `ConversionAPI.convert_files`: a process pool of its own, not `actions/convert_all.py`'s)
+  on `test/samples`, its output the same as `run.py convert`'s of it (QA `TEST_PLAN.md` C-3, seconds). The binaries
+  (installing, starting, the version in the menu, opening files from the file manager) are checked by hand on each
+  platform.
 - A problem found in a release is fixed on a hotfix branch: a failing test for it first where possible, then that fix
   only, no other changes; merged to main and released.
 
