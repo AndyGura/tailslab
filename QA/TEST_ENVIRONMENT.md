@@ -207,6 +207,19 @@ shows up there before it shows up in the picture.
   +y): `frameAll(true)` is the home view. Edit modes: click the header's Vertices / Polygons, then click or drag in the
   viewport (`pg.mouse`), drag the gizmo's arrows; `pg.locator('circle.uvCorner')` are the texture coordinate corners of
   a selected ORIP polygon (confirmed 2026-12-07, TNFS PC props).
+- Retaking the README screenshots (`docs/screenshots/`, confirmed 2026-12-14, macOS): start headless Chrome once
+  (`Google Chrome --headless=new --remote-debugging-port=9333 --user-data-dir=<scratch> --window-size=1600,1000`)
+  and let each script `chromium.connect_over_cdp('http://127.0.0.1:9333')` and take `contexts[0].pages[0]`: the page,
+  the backend and the editors' state stay between scripts. Another file opens without restarting the backend:
+  `ng.getComponent(document.querySelector('app-root')).mainService.openFile(path)` (`closeTab(id)` closes the others,
+  ids in `.files.tabs$.value`). A world takes 60-90 s to load. Model editor camera: set its `renderer.position` to
+  the direction to look from, then `frame(modelCentre, modelSize * zoom)` (private, reachable at runtime). Track
+  viewer (`app-track-map-block-ui`): `renderer.position` / `rotation` (viewer axes, Z up: game `{x, z, y}`) then
+  `controller.reset()`; `layout.roads` (game axes, Y up) are points on real roads, where a world's streamed sections
+  are complete, while an aerial view shows unloaded ground; hide the section marker with
+  `selectionSphere.object3D.nativeMesh.visible = false` and the overlays with their "Shown" checkboxes. Preview
+  controls (paint, vinyls, nitrous...) are plain `<select>` / checkbox / range inputs: set the value and dispatch
+  `change` / `input`.
 - The container's Node may be older than `frontend/package.json`'s `engines` range; `npm install
   node@24` into a scratch directory and put its `node_modules/.bin` first on `PATH`.
 - Stop the servers with a pattern that can't match your own shell's command line

@@ -82,6 +82,7 @@ docs and a working GUI editor for free.
 | `actions/` | OS-integration entry points (convert all, open in GUI editor, uncompress) wired to file-manager context menus / installers. |
 | `test/` | unittest suite mirroring `library/`/`resources/`. `test/golden_corpus/` + `test/test_gui_golden_corpus.sh` = manual smoke test that opens every sample file through `run.py`. |
 | `icons/` | App icon source (`tailslab.png`) and the per-platform icons made from it by `icons/generate_icons.py` (also writes the GUI's favicon and `assets/logo.png`). |
+| `docs/screenshots/` | The README's screenshots of the GUI (JPEG, 1600 px wide), taken headlessly from `games/` files (`QA/TEST_ENVIRONMENT.md`, "Retaking the README screenshots"). |
 | `QA/` | QA knowledge base for testing the GUI application: application/UI maps, test strategy/plan, regression procedure, known issues, environment setup (incl. how to get a browser-automatable instance of the desktop GUI), and test history. Start at `QA/CLAUDE_QA_INSTRUCTIONS.md`. |
 | `generate_resource_doc.py` | Regenerates `resources/*.md` from block schemas. |
 | `generate_viewer_night_sky.py` | Writes the car viewers' night sky (`frontend/src/assets/editor/sky/night_*.jpg`) from a CC0 city panorama it downloads; run by hand. |

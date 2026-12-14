@@ -20,6 +20,10 @@ Right now the lab works on **EA's Need for Speed series 1 to 9**, from The Need 
 (2005). Many EA Canada formats (FSH images, FFN fonts, QFS compression...) are shared across other EA titles of that
 era too.
 
+<p align="center">
+  <img src="docs/screenshots/nfsmw-car-nitrous.jpg" alt="NFS Most Wanted's BMW M3 GTR on nitrous in the TailsLab model editor" width="900" />
+</p>
+
 ## Why TailsLab
 
 - 📖 **Every format is documented, and the documentation is the parser.** Each file format is described once, in
@@ -27,9 +31,35 @@ era too.
   [format specs](resources/README.md). The docs can't drift away from the code, because they are the code.
 - 🛠️ **A modding tool.** Open a game file, change it, save it, play it. The game reads it back, byte-exact where you
   changed nothing.
+- 🔍 **A preview of your mod, the way the game draws it.** Cars and tracks show with the game's own lighting, skies,
+  light flares and effects. Made your model in another tool? Check it here before you start the game.
 - 🧩 **Or build your own tools.** The specs are complete enough to write a parser from them alone, in any language.
   AI agents can do it too: point one at a spec and it writes a working reader.
 - 🔄 **A converter.** Get the game's content out in widely used formats, in bulk or one file at a time.
+
+## See it as the game does
+
+The 3D editors draw cars, tracks and whole cities the way the game draws them, with its lighting and shading rules
+ported from the game's executable: light flares and glows, skies, fog, day and night. Cars come with what the game
+puts on them: paints and vinyls, body kits and rims, brake lights and sirens, nitrous and damage. A city streams its
+sections and switches levels of detail as in the game, and you can fly anywhere in it.
+
+So TailsLab is also a debugging tool, whatever you model with. Save the file in your editor of choice, open it here
+(or **File > Reload from disk**) and see how it is going to look in the game, without starting the game and driving
+to the spot.
+
+| | |
+|---|---|
+| ![Rockport, NFS Most Wanted](docs/screenshots/nfsmw-rockport.jpg) | ![Damaged BMW M3 GTR, NFS Most Wanted](docs/screenshots/nfsmw-car-damage.jpg) |
+| **NFS Most Wanted**: Rockport downtown, streamed as in the game | **NFS Most Wanted**: damage, cracked glass and scratches |
+| ![Bayview at night, NFS Underground 2](docs/screenshots/nfsu2-bayview.jpg) | ![Nissan 350Z with a NOS purge, NFS Underground 2](docs/screenshots/nfsu2-car-nos-purge.jpg) |
+| **NFS Underground 2**: Bayview at night | **NFS Underground 2**: body kit, vinyl, NOS purge |
+| ![Olympic City's Chinatown, NFS Underground](docs/screenshots/nfsu-olympic-city.jpg) | ![Police Lamborghini Murcielago, NFS Hot Pursuit 2](docs/screenshots/nfshp2-cop-car.jpg) |
+| **NFS Underground**: Olympic City, wet streets and neon | **NFS Hot Pursuit 2**: police skin, sirens on |
+| ![Tropics at sunset, NFS Hot Pursuit 2](docs/screenshots/nfshp2-tropics.jpg) | ![Monaco with its AI lines, lanes, lights and sounds, NFS Porsche Unleashed](docs/screenshots/nfs5-monaco-editor.jpg) |
+| **NFS Hot Pursuit 2**: Tropics at sunset | **NFS Porsche Unleashed**: Monaco by night in the track editor: AI lines, lanes, lights, sounds |
+| ![Lamborghini Diablo with high beams, NFS High Stakes](docs/screenshots/nfs4-car-headlights.jpg) | ![Coastal, The Need for Speed](docs/screenshots/tnfs-coastal.jpg) |
+| **NFS High Stakes**: high beams, driver in the car | **The Need for Speed**: Coastal |
 
 ## The editor
 
@@ -40,9 +70,10 @@ Full featured editors, made for the format:
 | **FSH / QFS** image archives | View, replace, add and export images, palettes, hot spots; import a PNG folder back; convert to 8-bit; DXT textures (NFS6) |
 | **FFN** bitmap fonts | Glyphs, kerning pairs and the font bitmap, with live glyph and text previews; export to fnt + png and back |
 | **PBS / PDN** TNFS car specs | Car physics and AI on charts: torque and power, gearing, grip, brakes, top speed, corner slowdown |
+| **3D models**: cars and props, TNFS to NFS Most Wanted | A Blender-like model editor: move vertices, polygons and normals in a viewport that shows the game's look; car paints, parts, lights, nitrous and damage to try out |
+| **Tracks and cities**: TNFS to NFS Most Wanted | A track editor: fly through the whole track or city; edit what each game's files hold: terrain, props, race routes, AI lines, lights, sound sources |
 
-And more is coming down the road. Rich viewers are already there for 3D cars and tracks of most games, TNFS track
-maps, sound banks and audio.
+And more is coming down the road. Rich viewers are already there for sound banks and audio.
 
 Every other supported file opens in the **generic editor**, built automatically from the format description: a tree
 of every field with its description, editable in place. It might or might not be enough for what you want to do, but
