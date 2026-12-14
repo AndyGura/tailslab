@@ -228,10 +228,19 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
 
     @property
     def schema(self) -> Dict:
-        from resources.eac.maps.nfs6_level import NFS6_PROP_SPATIAL_EDIT_KIND, NFS6_TERRAIN_SPATIAL_EDIT_KIND
+        from resources.eac.maps.nfs6_level import (
+            NFS6_PROP_SPATIAL_EDIT_KIND,
+            NFS6_TERRAIN_POLYGON_SPATIAL_EDIT_KIND,
+            NFS6_TERRAIN_SPATIAL_EDIT_KIND,
+        )
 
         schema = super().schema
-        kinds = [NFS6_ROUTE_SPATIAL_EDIT_KIND, NFS6_PROP_SPATIAL_EDIT_KIND, NFS6_TERRAIN_SPATIAL_EDIT_KIND]
+        kinds = [
+            NFS6_ROUTE_SPATIAL_EDIT_KIND,
+            NFS6_PROP_SPATIAL_EDIT_KIND,
+            NFS6_TERRAIN_SPATIAL_EDIT_KIND,
+            NFS6_TERRAIN_POLYGON_SPATIAL_EDIT_KIND,
+        ]
         return {**schema, 'spatial_edit': [*schema.get('spatial_edit', []), *kinds]}
 
     # the race route (resources/eac/maps/nfs6_race.py): the level's other files are found by the resource id, which the
@@ -275,15 +284,22 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
             return self.route_handles(read_data, chunks)
         if kind == 'prop':
             return self._prop_handles(read_data, chunks)
-        if kind == 'terrain':
-            return self._terrain_handles(read_data, chunks)
+        if kind in ('terrain', 'terrain_polygon'):
+            return self._terrain_handles(read_data, chunks, kind)
         raise ValueError(f'Unknown spatial edit kind {kind}')
 
     def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
         from library.spatial_edit import read_back_value
+        from resources.eac.maps.nfs6_level import terrain_polygon_handle
 
         if kind == 'route_point':
             return self.route_handle(read_data, handle_id)
+        if kind == 'terrain_polygon':
+            chunk, triangle = handle_id.split('/')
+            compartment_id = self._compartment_id(read_data, int(chunk))
+            return terrain_polygon_handle(
+                compartment_id, int(chunk), triangle, os.path.basename(id_to_path(compartment_id))
+            )
         # the handles of the kind (of the vertex's chunk), made once for the handles read back after a change
         if kind == 'terrain':
             chunk = int(handle_id.split('/')[0])
@@ -305,9 +321,11 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         if kind == 'terrain':
             chunk, vertex = handle_id.split('/')
             return nfs6_level.terrain_move_values(self._compartment_id(read_data, int(chunk)), vertex, position)
+        if kind == 'terrain_polygon':
+            raise ValueError('Terrain polygons are moved by their vertices')
         raise ValueError(f'Unknown spatial edit kind {kind}')
 
-    # the level's props (level.dat, their models in levelG.o) and the compartments' vertices
+    # the level's props (level.dat, their models in levelG.o) and the compartments' vertices and triangles
     # (resources/eac/maps/nfs6_level.py)
 
     def _prop_handles(self, read_data, chunks: Optional[List[int]]) -> List[SpatialHandle]:
@@ -329,18 +347,18 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
 
         return path_to_name(chunk_compartments(self._race(read_data))[chunk])
 
-    def _terrain_handles(self, read_data, chunks: Optional[List[int]]) -> List[SpatialHandle]:
-        import os
-
-        from library.utils.id import id_to_path
-        from resources.eac.maps.nfs6_level import chunk_compartments, terrain_handles
+    def _terrain_handles(self, read_data, chunks: Optional[List[int]], kind: str = 'terrain') -> List[SpatialHandle]:
+        """The handles of `kind` of the chunks' compartments: their vertices (`terrain`) or triangles
+        (`terrain_polygon`)"""
+        from resources.eac.maps.nfs6_level import chunk_compartments, terrain_handles, terrain_polygon_handles
 
         files = chunk_compartments(self._race(read_data))
+        make = terrain_polygon_handles if kind == 'terrain_polygon' else terrain_handles
         handles = []
         for k in range(len(files)) if chunks is None else chunks:
             if 0 <= k < len(files):
                 compartment_id = self._compartment_id(read_data, k)
-                handles += terrain_handles(compartment_id, k, os.path.basename(id_to_path(compartment_id)))
+                handles += make(compartment_id, k, os.path.basename(id_to_path(compartment_id)))
         return handles
 
     def spatial_models(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
@@ -349,8 +367,8 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         from resources.eac.maps import nfs6_level
         from resources.eac.maps.nfs6_race import _file_data
 
-        if kind == 'terrain':
-            # the compartments of the vertices
+        if kind in ('terrain', 'terrain_polygon'):
+            # the compartments of the vertices / triangles
             ids = [self._compartment_id(read_data, k) for k in dict.fromkeys(int(x.split('/')[0]) for x in handle_ids)]
             return [ModelRef(os.path.basename(id_to_path(x)), x) for x in ids]
         if kind != 'prop':
@@ -378,15 +396,17 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         from library.utils.id import path_to_name
         from resources.eac.maps import nfs6_level
 
-        if kind == 'terrain':
+        if kind in ('terrain', 'terrain_polygon'):
+            # the main textures of the triangles (at the vertices) in their compartments' FSH
             refs = []
             by_chunk: Dict[int, List[str]] = {}
             for handle_id in handle_ids:
-                chunk, vertex = handle_id.split('/')
-                by_chunk.setdefault(int(chunk), []).append(vertex)
-            for chunk, vertices in by_chunk.items():
+                chunk, item = handle_id.split('/')
+                by_chunk.setdefault(int(chunk), []).append(item)
+            for chunk, items in by_chunk.items():
                 (model_id, block, data), _ = require_resource(self._compartment_id(read_data, chunk))
-                refs += block.spatial_textures(data, 'vertex', vertices, model_id)
+                model_kind = 'polygon' if kind == 'terrain_polygon' else 'vertex'
+                refs += block.spatial_textures(data, model_kind, items, model_id)
             return unique_textures(refs)
         if kind != 'prop':
             return super().spatial_textures(read_data, kind, handle_ids, resource_id)

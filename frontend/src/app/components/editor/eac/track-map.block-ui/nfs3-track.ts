@@ -3,6 +3,7 @@ import type { TrackAreaShapes, TrackLayout, TrackMapAdapter, TrackOverlay, Track
 import { BlockData } from '../../types';
 import { Nfs3TrackMapEntity } from '../../../../../nfs-three-lib/nfs3-track-map-entity';
 import { Nfs3TrackAreaComponent } from './nfs3-track-area/nfs3-track-area.component';
+import { Nfs3PolygonPropertiesComponent } from './nfs3-polygon-properties/nfs3-polygon-properties.component';
 import { fetchExportJson } from './track-export-files';
 import { sliceAcross, sliceAreaShapes } from './track-slices';
 
@@ -114,8 +115,32 @@ function nearestSliceOfBlock(
   return nearest;
 }
 
+// The record of a terrain polygon of the kind "terrain_polygon" (`FrdSpatialEditable`): "<block>/<chunk>/<k>" of a
+// terrain chunk, "<block>/p<chunk>/<object>/<k>" of a block object (POLYOBJ); null for none
+export function nfs3PolygonRecord(data: BlockData, id: string): BlockData | null {
+  const [block, chunk, ...rest] = id.split('/');
+  const polygons = data['polygon_blocks']?.[+block];
+  if (chunk?.startsWith('p')) {
+    const [object, k] = rest.map(x => +x);
+    return polygons?.['polyobj']?.[+chunk.slice(1)]?.['data']?.['data']?.[object]?.['data']?.['data']?.[k] ?? null;
+  }
+  return polygons?.['polygons']?.[+chunk]?.['data']?.['data']?.[+rest[0]] ?? null;
+}
+
+// The centre of a terrain polygon (game axes), null without it
+function polygonCentre(data: BlockData, id: string): Point3 | null {
+  const vertices: Point3[] = data['blocks']?.[+id.split('/')[0]]?.['vertices'] || [];
+  const corners = ((nfs3PolygonRecord(data, id)?.['vertices'] as number[]) || []).map(v => vertices[v]).filter(v => v);
+  return corners.length
+    ? Pnt3.scalarMult(
+        corners.reduce((sum, v) => Pnt3.add(sum, v), Pnt3.O),
+        1 / corners.length,
+      )
+    : null;
+}
+
 // The slice a spatial edit handle belongs to: a slice's own (a road point, an AI line point); the nearest slice of the
-// block of a terrain vertex, an extra object, a light or sound source
+// block of a terrain vertex or polygon, an extra object, a light or sound source
 export function nfs3HandleArea(points: Nfs3RoutePoint[], data: BlockData, kind: string, id: string): number | null {
   const [a, b] = id.split('/').map(x => +x);
   if (kind === 'road_point' || kind === 'ai_line') {
@@ -123,6 +148,9 @@ export function nfs3HandleArea(points: Nfs3RoutePoint[], data: BlockData, kind: 
   }
   if (kind === 'terrain_vertex') {
     return nearestSliceOfBlock(points, data, a, data['blocks']?.[a]?.['vertices']?.[b] ?? null);
+  }
+  if (kind === 'terrain_polygon') {
+    return nearestSliceOfBlock(points, data, a, polygonCentre(data, id));
   }
   if (kind === 'light' || kind === 'sound') {
     const field = kind === 'light' ? 'lightsrc' : 'soundsrc';
@@ -260,4 +288,5 @@ export const NFS3_TRACK_ADAPTER: TrackMapAdapter = {
   },
   handlePanels: nfs3HandlePanels,
   overlays: (_, serializedPaths) => nfs3AiOverlays(serializedPaths),
+  polygonComponent: kind => (kind === 'terrain_polygon' ? Nfs3PolygonPropertiesComponent : null),
 };

@@ -1,8 +1,8 @@
 """Spatial edits of NFS5 tracks (library/spatial_edit.py): the GUI's track editor moves the objects (props), the terrain
-vertices, the slices of the road spline and the lights of a track CRP (`CrpGeometry`, "karT"), the racing lines of
-`racer/work/<track>0.lsp` / `<track>1.lsp` (`Nfs5AiRacingLine`, the linked files `NFS5_TRACK_RACING_LINE`,
-`NFS5_TRACK_RACING_LINE_REVERSE` of serializers/geometries.py) and the sound sources of the track's audio scene
-(`Nfs5TrackScene`, the linked file `NFS5_TRACK_AUDIO_SCENE`).
+vertices (and polygons, by their vertices), the slices of the road spline and the lights of a track CRP (`CrpGeometry`,
+"karT"), the racing lines of `racer/work/<track>0.lsp` / `<track>1.lsp` (`Nfs5AiRacingLine`, the linked files
+`NFS5_TRACK_RACING_LINE`, `NFS5_TRACK_RACING_LINE_REVERSE` of serializers/geometries.py) and the sound sources of the
+track's audio scene (`Nfs5TrackScene`, the linked file `NFS5_TRACK_AUDIO_SCENE`).
 
 Export space = the files the track serializer writes for the viewer: CRP coordinates (metres) with y and z swapped,
 [x, z, y]. A handle's chunk is the chunk of the track's layout (`nfs5_track_chunks`, serializers/misc/nfs5_track_chunks.py)
@@ -10,7 +10,8 @@ its article or slice is in, a sound source's the chunk nearest to it."""
 
 import math
 import re
-from typing import Dict, List, Optional, Tuple
+from collections import Counter
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from library.spatial_edit import (
     PerCallValue,
@@ -21,7 +22,9 @@ from library.spatial_edit import (
     batch_value,
     read_back_value,
     stored_value,
+    terrain_polygon_spatial_edit_kind,
     track_linked_resource,
+    track_polygon_handle,
     yaw_of,
 )
 from resources.eac.maps.nfs4_spatial import matrix_export_rotation, rotate_export_yaw
@@ -42,15 +45,23 @@ NFS5_TRACK_SPATIAL_EDIT_KINDS = [
         'kind': 'terrain_vertex',
         'title': 'Terrain',
         'description': 'Move the vertices of the terrain (the articles without an object tag: road pieces, the '
-        'chunks beside them...) of the level of detail shown. The same corner of the articles next to it (at the same '
-        'place, of the same level) moves along; the bounding box and sphere of a changed article grow to hold the '
-        'vertex (Porsche.exe draws an article by its sphere, a cylinder object collides at the centre of its box). The '
-        'collision faces follow (the game builds them from the triangles), so do the ends of the wall edges of '
-        '`<track>.edg` at the vertex (the walls between a drivable and a not drivable face; in their own tab)',
+        'chunks beside them...) of the level of detail shown; several selected vertices also turn around their centre. '
+        'The same corner of the articles next to it (at the same place, of the same level) moves along; the bounding '
+        'box and sphere of a changed article grow to hold the vertex (Porsche.exe draws an article by its sphere, a '
+        'cylinder object collides at the centre of its box). The collision faces follow (the game builds them from the '
+        'triangles), so do the ends of the wall edges of `<track>.edg` at the vertex (the walls between a drivable and '
+        'a not drivable face; in their own tab)',
         'translate_axes': 'xyz',
-        'rotate_axes': '',
+        'rotate_axes': 'xyz',
         'deforms_mesh': True,
     },
+    terrain_polygon_spatial_edit_kind(
+        'terrain_vertex',
+        "A polygon is a primitive of a terrain article's triangle part (`pr`) of the level of detail shown: a "
+        "triangle of a list or a strip, a quad of a quad list (two triangles). Its texture is the image of its part's "
+        "material (`tm`, the texture of the track's FSH it names): a part has one material, so a new one is that of "
+        'every polygon of the part',
+    ),
     {
         'kind': 'road_point',
         'title': 'Road',
@@ -322,6 +333,16 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
             ]
         mesh = self._layout(read_data)
         terrain = self._terrain_articles(read_data, layout)
+        if kind == 'terrain_polygon':
+            articles = {i for i in terrain if wanted(layout.article_chunks[i] or 0)}
+            polygons, counts = self._terrain_polygons(
+                read_data, mesh, (p for p, polygon in enumerate(mesh.polygons) if polygon[0] in articles)
+            )
+            shading = self._material_shading(read_data)
+            return [
+                self._terrain_polygon_handle(read_data, mesh, layout, triangles, counts, shading)
+                for triangles in polygons
+            ]
         handles = []
         for i, j, _, frame, first in mesh.vertex_parts:
             if frame != 0 or i not in terrain or not wanted(layout.article_chunks[i] or 0):
@@ -340,6 +361,9 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
             return self.mesh_polygon_textures(read_data, indices, resource_id)
         if kind == 'terrain_vertex':
             return super().spatial_textures(read_data, 'vertex', handle_ids, resource_id)
+        if kind == 'terrain_polygon':
+            # a polygon's id is its first triangle's, a quad's two triangles are of one part
+            return super().spatial_textures(read_data, 'polygon', handle_ids, resource_id)
         return super().spatial_textures(read_data, kind, handle_ids, resource_id)
 
     def spatial_handle(self, read_data, kind: str, handle_id: str) -> SpatialHandle:
@@ -356,12 +380,108 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
             return self._slice_handle(read_data, layout, int(handle_id))
         if kind == 'terrain_vertex':
             return self._vertex_handle_of(read_data, self._layout(read_data), layout, int(handle_id))
+        if kind == 'terrain_polygon':
+            mesh = self._layout(read_data)
+            p = int(handle_id)
+            if not 0 <= p < len(mesh.polygons) or mesh.polygons[p][0] not in self._terrain_articles(read_data, layout):
+                raise ValueError(f'No terrain polygon {handle_id}')
+            # the triangles of its part
+            i, j = mesh.polygons[p][:2]
+            first, end = p, p + 1
+            while first > 0 and mesh.polygons[first - 1][:2] == (i, j):
+                first -= 1
+            while end < len(mesh.polygons) and mesh.polygons[end][:2] == (i, j):
+                end += 1
+            polygons, counts = self._terrain_polygons(read_data, mesh, range(first, end))
+            triangles = next((t for t in polygons if t[0] == p), None)
+            if triangles is None:
+                raise ValueError(f'No terrain polygon {handle_id}: the second triangle of a quad')
+            return self._terrain_polygon_handle(
+                read_data, mesh, layout, triangles, counts, self._material_shading(read_data)
+            )
         raise ValueError(f'Unknown spatial edit kind {kind}')
 
     def _terrain_articles(self, read_data, layout) -> set:
         """The articles of the terrain: every placed article but the objects"""
         props = set(nfs5_track_props(read_data))
         return {i for i, chunk in enumerate(layout.article_chunks) if chunk is not None and i not in props}
+
+    def _terrain_polygons(self, read_data, mesh, triangles: Iterable[int]) -> Tuple[List[List[int]], Counter]:
+        """The polygons of the model's triangles `triangles` (`_CrpMeshLayout.polygons` indices, in order) as the
+        primitives of their `pr` parts: a triangle of a list or a strip alone, the two triangles of a quad of a quad
+        list (0 1 2 and 0 2 3, as the export splits it; one when the other repeats a vertex) together; and the count of
+        polygons of each part, (article, part) -> count"""
+        polygons = []
+        counts = Counter()
+        quads = {}
+        last = None
+        for p in triangles:
+            i, j, k, _, _ = mesh.polygons[p]
+            if (i, j) not in quads:
+                quads[(i, j)] = self._part(read_data, i, j)['data']['primitive_type'] == 4
+            primitive = (i, j, k // 2 if quads[(i, j)] else k)
+            if primitive == last:
+                polygons[-1].append(p)
+            else:
+                polygons.append([p])
+                counts[(i, j)] += 1
+                last = primitive
+        return polygons, counts
+
+    def _material_shading(self, read_data) -> Dict[str, dict]:
+        """How the game draws each material (`CrpGeometrySerializer.track_materials_shading`), made once for the
+        handles read back after a change"""
+        from serializers.geometries import CrpGeometrySerializer
+
+        return read_back_value(
+            ('nfs5_material_shading', id(read_data)),
+            lambda: CrpGeometrySerializer.track_materials_shading(read_data, self),
+        )
+
+    def _terrain_polygon_handle(
+        self, read_data, mesh, layout, triangles: List[int], counts: Counter, shading: Dict[str, dict]
+    ) -> SpatialHandle:
+        """A terrain polygon (`_terrain_polygons`): its id its first triangle's (the model's `polygon` handle id), its
+        corners the vertex handles' at the part's stored corner order (counter-clockwise in export space: the side
+        Porsche.exe draws with D3DCULL_CCW; a quad 0 1 2 3, the fan of its two triangles), two-sided when its material
+        culls none, its data its `pr` part, its corners' texture coordinates the items of the level's `uv` part"""
+        i, j, k, corners, uvs = mesh.polygons[triangles[0]]
+        corners = list(corners)
+        uvs = list(uvs) if uvs is not None else None
+        if len(triangles) == 2:
+            _, _, _, second, second_uvs = mesh.polygons[triangles[1]]
+            corners.append(second[2])
+            if uvs is not None:
+                uvs.append(second_uvs[2])
+        part = self._part(read_data, i, j)
+        lod = part['part_info']['lod']
+        material = shading.get(str(part['data']['material_index']))
+        extra = {'lods': [lod], 'properties': {'part_polygons': counts[(i, j)]}}
+        uv_part = mesh.uvs.get((i, lod))
+        if uvs is not None and uv_part is not None:
+            num_uvs = len(self._part(read_data, i, uv_part)['data'])
+            # other polygons' corners use it: triangles other than the polygon's own
+            own = Counter(uv for p in triangles for uv in set(mesh.polygons[p][4]))
+            extra['uvs'] = [
+                {
+                    'path': f'articles/{i}/parts/{uv_part}/data/data/{uv}',
+                    'shared': mesh.uv_users[(i, lod, uv)] > own[uv],
+                }
+                if uv < num_uvs
+                else None
+                for uv in uvs
+            ]
+        shape = f'Quad {k // 2}' if len(triangles) == 2 else f'Triangle {k}'
+        return track_polygon_handle(
+            str(triangles[0]),
+            layout.article_chunks[i] or 0,
+            [self._vertex_position(read_data, mesh, v) for v in corners],
+            [str(v) for v in corners],
+            f'{shape} of {mesh.names[i].strip()} #{i} LOD{lod}, part {j}',
+            data_path=f'articles/{i}/parts/{j}/data',
+            two_sided=material is not None and material['cull'] == 0,
+            **extra,
+        )
 
     def _prop_place(self, read_data, i: int) -> Tuple[Point, List[float]]:
         """Where an object is (CRP coordinates) and its turn (export space quaternion): its placing `rt` (an instance),
@@ -434,6 +554,8 @@ class Nfs5TrackSpatialEditable(SpatialEditable):
     def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict:
         if kind not in NFS5_TRACK_SPATIAL_EDIT_KIND_NAMES:
             return super().spatial_move(read_data, kind, handle_id, position, rotation)
+        if kind == 'terrain_polygon':
+            raise ValueError('Terrain polygons are moved by their vertices')
         target = _from_export(position)
         if kind == 'prop':
             return self._with_wall_edges(read_data, self._move_prop(read_data, int(handle_id), target, rotation))

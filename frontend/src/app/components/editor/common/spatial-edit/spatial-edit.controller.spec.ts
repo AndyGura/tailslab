@@ -314,6 +314,23 @@ describe('SpatialEditController', () => {
       expect(controller.polygonCorners(controller.polygonSelection$.value[0])[0].toArray()).toEqual([-1, -1, -9]);
     });
 
+    it("should move a polygon's vertex whose handle is not loaded from the polygon's corner, by its id", async () => {
+      setup();
+      // the track viewer's polygon at a vertex of a chunk not loaded
+      const far = polygon('3', [quad[0], quad[1], vertex('7', [0, -3, -10])]);
+      far.chunk = 4;
+      controller.setPolygons([...(controller as any).polygons, far]);
+      controller.selectById('3');
+      expect(controller.selection$.value.map(h => h.id)).toEqual(['0', '1', '7']);
+      expect(controller.selection$.value[2]).toEqual(jasmine.objectContaining({ chunk: 4, position: [0, -3, -10] }));
+      await controller.moveSelection(controller.pivotPosition.add(new Vector3(0, 0, 1)), null);
+      expect(commits[0].map(m => [m.handle.id, m.position.toArray()])).toEqual([
+        ['0', [-1, -1, -9]],
+        ['1', [1, -1, -9]],
+        ['7', [0, -3, -9]],
+      ]);
+    });
+
     it('should pick the polygon drawn under the pointer, from its front only unless it is two-sided', () => {
       setup();
       clickAt(new Vector3(0, 0, -10));

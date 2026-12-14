@@ -129,8 +129,8 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   glares only.
 - "Edit texture" (`CrpMeshSpatialEditable.mesh_polygon_textures`): a track's triangle material names an image of the
   track's FSH (`NFS5_TRACK_TEXTURES`, by the 4-char `tex_page_index`; a prop: its article's triangles, a terrain vertex
-  the triangles at it, `Nfs5TrackSpatialEditable.spatial_textures`); a car's texture page is composed when drawn: shown
-  as missing.
+  the triangles at it, a terrain polygon its part's, `Nfs5TrackSpatialEditable.spatial_textures`); a car's texture page
+  is composed when drawn: shown as missing.
 - Editing (`CrpGeometryBlockUiComponent` in the model editor, skill `track-viewer-and-3d-export`; cars and front-end
   models): `CrpGeometry` is a `CrpMeshSpatialEditable` (`resources/eac/geometries/nfs5.py`): the vertices of every
   `vt` part without damage (each level and animation frame) through the article's `rt` of the level
@@ -271,8 +271,16 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   the templates; an instance moves and turns by its `rt` parts, any other by its vertices (every level and frame, a
   damaged part's offsets turned only), its effects, its `pr` parts' spheres (`unk_floats`, holding their level's
   vertices on tracks as on cars) and its Base box and centre; turned around the vertical axis),
-  Terrain (the vertices of the other articles, frame 0, handle `lods` its level; the same corner of the articles whose
-  sphere is near it moves along; the Base box and radius grow to hold it), Road (the
+  Terrain (the vertices of the other articles, frame 0, handle `lods` its level, ids the model's `vertex` ids; the same
+  corner of the articles whose sphere is near it moves along; the Base box and radius grow to hold it; several turn
+  around their centre), Polygons (`terrain_polygon`, `polygons_of` Terrain, moved by their vertices: a primitive of a
+  terrain article's `pr` part as the export draws it, a triangle of a list or strip, a quad of a quad list (its two
+  triangles 0 1 2 and 0 2 3; the one left when the other repeats a vertex): `_terrain_polygons`; id the model's
+  `polygon` id of its first triangle (`_CrpMeshLayout.polygons`), corners the Terrain handles' positions in the stored
+  order (counter-clockwise in export space: the side D3DCULL_CCW draws; the export's triangles are their fan on all 15
+  tracks), `two_sided` when its material's `cull` is 0 (`CrpGeometrySerializer.track_materials_shading`; no material
+  of the game culls CW), `lods` its part's level, `data_path` its `pr` part (`properties.part_polygons`: the polygons
+  of the part), `uvs` the items of the level's `uv` part (`shared`: used by another polygon)), Road (the
   `DmiS` slices: every slice of the game has its forward vector the unit direction to the next slice of its section
   (a section's last keeps its own) and its right vector square in x / z to the bisector of the previous slice's
   forward and its own (a section's first: its own), checked on all 15 tracks; a section whose last slice's forward
@@ -302,7 +310,8 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
     " siV", the far distances of `<track>_forward.key` / `_backwards.key` (per slice: no slice is added or removed);
     `.map` / `.dtx` are not parsed.
   The editor's export is `serialize_chunks` (a chunk's fingerprint:
-  its position, the data of its articles and sound sources, the materials). GUI (`frontend/.../track-map.block-ui/`):
+  its position, the data of its articles (their `pr` parts' materials, `uv` parts) and sound sources, the materials).
+  GUI (`frontend/.../track-map.block-ui/`):
   `nfs5-track.ts` (`NFS5_TRACK_ADAPTER`: the layout's road points carry their slice and chunk, the area is a route
   point; area shapes: the chunk's road between the edges, the slice, posts at the lane edges and the road edges; props
   of the area's chunk by `article_chunks`; overlays: the wall edges (`wall_edges.json`, `_write_track_wall_edges`,
@@ -311,7 +320,12 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   k), vectors; its section and chunk; the racing lines' points with their offset across the slice),
   `Nfs5TrackSoundComponent` (a selected sound source's element: mode, sound, volume, reach, full volume radius,
   intervals, repeats; its bank's name, played, opened in track.viv's tab), `Nfs5TrackSceneElementComponent` (a selected
-  trigger's type, length and line ends, a camera's field of view).
+  trigger's type, length and line ends, a camera's field of view), `Nfs5PolygonPropertiesComponent`
+  (`nfs5-polygon-properties/`, the adapter's `polygonComponent`: the selected terrain polygons' material, picked by its
+  image (`CrpGeometrySerializer.area_textures` 'material': `tm` index -> the image the chunks load it with, of the
+  texture archive the viewer exports), one change; a part has one material, every polygon of it takes a new one; the
+  texture coordinates of one polygon in texels, V from the top; two-sided ones say so). A selected polygon's area is the
+  route point nearest to its centre.
 - How the track is drawn (Porsche.exe; nfs-web `decomp/nfs5/port-work/track-look/NOTES.md`): both chunked exports
   write `track_shading.json` (`_write_track_shading`, `serializers/misc/nfs5_track_shading.py`; `format_version` 1):
   `materials` (`tm` index -> `nfs5_track_material_shading`: the render method's `Rs` block of the groups of caps 0,

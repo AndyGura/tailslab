@@ -322,7 +322,17 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   polygons use it, vertices from `num_vertices_obj` to `num_vertices_high` / `_med` / `_low` for LOD 0 / 1 / 2; the
   viewer shows the handles of the level of "Scene"; the vertices at the same place (`vertices_at` of
   `library/spatial_edit.py`) in the block, the blocks before and after it (block 0 after the last) and the blocks of its
-  `neighbour_data` (`track_blocks_near`) moved along: copies up to 21 blocks away, the start / finish seam), `road_point` (the COL slices, `Nfs3ColSpatialEditable`; a move recomputes forward, right (normal x
+  `neighbour_data` (`track_blocks_near`) moved along: copies up to 21 blocks away, the start / finish seam; several
+  selected turn around their centre), `terrain_polygon` ("Polygons": the polygons `_block_meshes` draws but the lanes,
+  whose vertices are no handles: "<block>/<chunk>/<k>" of the terrain chunks 0..5 with `lods` [their level],
+  "<block>/p<chunk>/<object>/<k>" of the block objects (POLYOBJ, every level); corners v0, v3, v2, v1, the export's
+  quad (`NFS3_QUAD_SIDES` mirrored), at the vertex handles `<block>/<vertex>`; `two_sided` by `flags` 0x10; moved by
+  their vertices, `data_path` the `FrdPolygonRecord`. `Nfs3PolygonPropertiesComponent` (`nfs3-polygon-properties/`,
+  the adapter's `polygonComponent`): the `texture_blocks` entry (`tex_id`, an animated polygon's `tex_flags` with it)
+  picked by its QFS image (`FrdMapSerializer.area_textures` 'texture_blocks': every entry but the lanes' and those of
+  an image past the QFS, TR00's leftovers 219..222), the flags two-sided 0x10, animated 0x04 (switched on: `tex_flags`
+  = `tex_id`), no fog 0x01, and of one polygon its entry's `corners` (UV k on vertex k) in texels, shared by every
+  polygon of the entry; the area is the slice of its block nearest to its centre), `road_point` (the COL slices, `Nfs3ColSpatialEditable`; a move recomputes forward, right (normal x
   forward) and normal (forward x right) of the slice and the one before it), `ai_line` (SPEEDSF.BIN,
   `Nfs3SpeedsSpatialEditable`, which the FRD hands its id as `track_id`: a point per slice in the middle of its lane,
   `nfs3_lane_offset` against the edges; a move stores the lane nearest to it in the byte nfs3.exe reads,
@@ -377,8 +387,8 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   slice's `open_lanes`, the light and sound sources.
   `FrdPolygonRecord` `flags` (0x20 / 0x40 not known) and `tex_flags` (its lane chunk values) stay unknown fields.
 - "Edit texture" (`FrdSpatialEditable.spatial_textures`, `FrdMapSerializer.texture_names`): an extra object's
-  polygons, a terrain vertex's polygons of the highest level and the block objects, through the texture blocks to the
-  track's QFS (every frame of an animated texture); the COL props draw none. An FCE's triangles: texture page N is the
+  polygons, a terrain vertex's polygons of the highest level and the block objects, a terrain polygon's, through the
+  texture blocks to the track's QFS (every frame of an animated texture); the COL props draw none. An FCE's triangles: texture page N is the
   TGA `<name>0N` (else the N-th TGA) of its car.viv (`FceMeshSpatialEditable.mesh_polygon_textures`; the `.art` pages
   of NFS4's props are not offered).
 
@@ -505,14 +515,27 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   object's `special_data.location`, an animated one's keyframes, a static one's (type 1) vertices; a turn turns the
   vertices and a knockable's (type 4) `facing` by as much the other way (as NFS3's; the game files' copies of one
   model differ so), a physics object's `transform`, not a billboard), `terrain_vertex` (the first `num_vertices_high` of a
-  block; the vertices at the same place in it (terrain pairs of the high-res polygons, block objects' vertices on the
+  block, each with `lods` as NFS3's (`nfs4_vertex_lods`: the block objects' none, a terrain vertex the levels whose
+  range from `num_vertices_obj` to `num_vertices_high` / `_med` / `_low` holds it; every polygon of the 29 tracks uses
+  its level's range); several selected turn around their centre; the vertices at the same place in it (terrain pairs
+  of the high-res polygons, block objects' vertices on the
   terrain), the blocks before and after it, its `neighbors` and the blocks of its `neighbour_data` along, as NFS3's;
   `nfs4_road_records` makes the road data again as the tracks
   have it: `bounds_min` / `bounds_max` = the box of the vertices of the polygons with a record (all 29 tracks), a
   record's cells those of its corners (trunc((p - min) x 255.0 / (max - min)), x87 as 0x439fe0; for every record when
   the box changed), its normal -(c1 - c0) x (c3 - c0) signed as the stored one and its forward c3 -> c0 in that plane
   (85-95 % of the stored ones, the rest other corners' normals); the header `bounds` rectangle (block visibility,
-  0x435280) grows to hold a moved vertex), `road_point` (a slice; the
+  0x435280) grows to hold a moved vertex), `terrain_polygon` ("Polygons": the polygons `_block_meshes` draws but the
+  lanes: "<block>/<chunk>/<k>", chunk c of `NFS4_POLYGON_CHUNKS` (the header's `polygon_chunk_sizes` order), the
+  terrain chunks 0..5 with `lods` [their level], the block objects 7..10 at every level; corners in the stored order,
+  the export's quad, a quad of a repeated vertex (a few hundred per track) its 3 corners; `two_sided` by
+  `tex_flags.two_sided`; moved by their vertices, `data_path` the `Nfs4Polygon`. `Nfs4PolygonPropertiesComponent`
+  (`nfs4-polygon-properties/`, the adapter's `polygonComponent`): the `texture` slot picked by its QFS image
+  (`Nfs4FrdMapSerializer.area_textures` 'texture': the slots without the mirrored copies from 7 on, the 1x1
+  placeholders nfs4.exe does not load left out; no polygon of the tracks uses them), the `tex_flags` two-sided, mirror
+  U, flip V, scrolling, no fog, the rotation and tiling selects, and of one polygon where the UV table puts the
+  texture's corners (`nfs4PolygonUvs`, `nfs4_polygon_uvs`'s rule, not editable); the area is the slice of its block
+  nearest to its centre), `road_point` (a slice; the
   forward vector of it and of the slice before points at the next slice, normal and right made square to it, their
   63 / 64 lengths kept, right = normal x forward as in the files), `light` / `sound` (icons), `ai_line` /
   `ai_line_reverse` (on `Nfs4SpeedFile` of `spdFA.bin` / `spdRA.bin` through `spatial_edit_resource`, the track
@@ -524,7 +547,7 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   line (`setNfs4Glow`, `nfs4-linked.ts`), the bank's sounds with a play button (the bank's WAV export), the mode. A
   prop's panel leaves its `type` out (it picks the layout of `anim_data` / `special_data`). Overlays: the AI lines,
   the lanes' centres, the walls (`nfs4Overlays`). Tests: `test/resources/eac/test_nfs4_track_edit.py` (the GT1.FRD
-  sample with a made `spdFA.bin`, `spdRA.bin` and `Tr.ini`).
+  sample with a made `spdFA.bin`, `spdRA.bin` and `Tr.ini`, the golden corpus `NFS4_GT10.QFS` as its `Tr0.QFS`).
 - "Edit texture" (`Nfs4TrackSpatialEditable.spatial_textures`, `Nfs4FrdMapSerializer.texture_names`): an extra
-  object's polygons, a terrain vertex's polygons (highest level, block objects), images of the track's QFS
-  (`NFS4_TRACK_TEXTURES`, numbers without the mirrored copies).
+  object's polygons, a terrain vertex's polygons (highest level, block objects), a terrain polygon's (every frame of an
+  animated one), images of the track's QFS (`NFS4_TRACK_TEXTURES`, numbers without the mirrored copies).

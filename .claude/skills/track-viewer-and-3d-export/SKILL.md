@@ -210,7 +210,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   `EaglPolygonPropertiesComponent`, skill `nfs6-pc-formats`; NFSU meshes `NfsuPolygonPropertiesComponent`, NFS HP2 PS2
   meshes `Nfs6Ps2PolygonPropertiesComponent`, skill `blackbox-formats`) extend `VertexRecordPolygonProperties`
   (`vertex-record-polygon-properties.ts`, one template: what the selected triangles' groups share, the texture of one
-  triangle and its vertex records' texture coordinates).
+  triangle and its vertex records' texture coordinates). The track viewer's terrain polygons have theirs on
+  `TrackPolygonPropertiesBase` (see "Track viewer editing").
 
 ## Linked files panel (`common/linked-files/`)
 
@@ -333,12 +334,29 @@ viewer adapter for a new format), the game skills for what each export writes.
   racing lines and audio scene) and `track-area-values.ts` (numbers shown rounded, km/h, a number typed, a value set
   as one change, a field's description, the changes of the track's data).
 - Track viewer editing (`TrackMapBlockUiComponent` + `common/spatial-edit/`): the edit modes are the `spatial_edit`
-  kinds of the block (View, then e.g. Props / Terrain / Road for TNFS; Tab toggles View and the last mode, 1 / 2 /
-  3...); left click selects, a left drag
+  kinds of the block (View, then e.g. Props / Terrain / Polygons / Road for TNFS; Tab toggles View and the last mode,
+  1 / 2 / 3...); left click selects, a left drag
   on empty space selects the visible handles in a box (Shift adds, Ctrl / Cmd removes, for clicks too); the gizmo
   (only the declared axes) sits at the centre of the selection and moves / turns all of it, committed as one change
   (`spatial_move` takes the moves of every selected handle). "To centre" (M) moves every selected handle to the
-  centre of the selection, one change, nothing merged. A kind with `pick_entities` whose objects the map's entity draws
+  centre of the selection, one change, nothing merged. A kind of polygons (`polygons_of`: the terrain's
+  `terrain_polygon` of every game with a Terrain mode, TNFS, NFS2, NFS3, NFS4, NFS5 and NFS HP2 PC, declared by
+  `terrain_polygon_spatial_edit_kind` of `library/spatial_edit.py`, its handles `track_polygon_handle`: corners, the
+  ids of the vertex handles at them, `lods`) is edited as in the model editor: in its mode the viewer loads per loaded
+  chunk the vertex kind's handles and the polygon kind's (the vertex mode none: a level's are tens of MB of handles),
+  both filtered by the LOD shown; clicks and boxes pick polygons (front faces, where the terrain draws them), the selected polygons' vertices
+  move and turn, sent as the vertex kind's moves (a vertex of a chunk not loaded stands in as the polygon's corner,
+  `SpatialEditController.verticesOf`); no "To centre"; the area follows one selected polygon (the adapter's
+  `handleArea`); the sidebar shows the adapter's `polygonComponent` (inputs `TrackPolygonProperties`) instead of the
+  handle's data: a game's `TrackPolygonPropertiesBase` (`track-polygon-properties.ts`, on the model editor's
+  `PolygonPropertiesBase`, laid out by `PolygonPropertiesPanelComponent`) with the texture picked by its image
+  (`TrackTexturePickerComponent`, `track-texture-picker/`, the choices `area_textures` of the track's serializer, a
+  group per game), the game's flags and UVs: `TnfsPolygonPropertiesComponent` (a strip's texture id),
+  `Nfs2PolygonPropertiesComponent` (the COL texture map entry, its bits), `Nfs3PolygonPropertiesComponent` (the
+  `texture_blocks` entry, its UVs, the flags), `Nfs4PolygonPropertiesComponent` (the QFS slot, `tex_flags`),
+  `Nfs5PolygonPropertiesComponent` (the part's material, the UVs), `Nfs6PolygonPropertiesComponent` (the
+  compartment's texture reference renamed, the UVs; changes of the compartments), in `<game>-polygon-properties/`
+  (skills of the games). A kind with `pick_entities` whose objects the map's entity draws
   itself (instances) is picked through `SpatialEditHost.handleAt` (`TrackMapEntity.handleAt` of the occluders' hit),
   dragged with `previewMove`. A kind may edit another resource, of another file too
   (`SpatialEditable.spatial_edit_resource`: a track's road or props in its COL file): that file opens in a tab of its
@@ -416,8 +434,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   texture drawn with several animations has a material per animation, `<texture>@<animation>` (NFS3, NFS4), which
   loads `<texture>.png` (`material_texture` in the export's MTL files); `FrdTrackMapEntity` and `Nfs2TrackMapEntity`
   animate their own materials by `track_shading.json` `animations` (NFS2: `<first frame>@a<frames>x<ticks>`).
-- A spatial handle with `lods` (an NFS3 terrain vertex: the levels of detail whose polygons use it) is shown while the
-  level of "Scene" is one of them; the viewer filters the loaded handles again when the level changes.
+- A spatial handle with `lods` (an NFS2, NFS3 or NFS4 terrain vertex: the levels of detail whose polygons use it; a
+  terrain polygon of NFS2-NFS5: its level) is shown while the level of "Scene" is one of them; the viewer filters the
+  loaded handles and polygons again when the level changes.
 - Track viewer minimap (`common/minimap`, dark, the track's shape kept: one scale for both axes): the adapter's road
   spline (the race route; a click or drag on the map picks the nearest point, `splinePick`), the camera with its look
   direction (drag it to move the camera), the area (its chunk highlighted, its point marked) and its other roads (`TrackLayout.roads` / `TrackMapAdapter.roads`: alternative routes, shortcuts, branches,

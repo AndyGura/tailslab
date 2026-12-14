@@ -4,8 +4,10 @@ import {
   nfs3BlockProps,
   nfs3HandleArea,
   nfs3HandlePanels,
+  nfs3PolygonRecord,
   Nfs3RoutePoint,
 } from './nfs3-track';
+import { Nfs3PolygonPropertiesComponent } from './nfs3-polygon-properties/nfs3-polygon-properties.component';
 import { ChangeDetectorRef, reflectComponentType, SimpleChange } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
@@ -79,6 +81,32 @@ describe('NFS3 track', () => {
     expect(nfs3HandleArea(route(), data, 'prop', '0/0')).toBe(2);
     // the track-wide chunk's object goes to the nearest block (1)
     expect(nfs3HandleArea(route(), data, 'prop', '8/0')).toBe(8);
+  });
+
+  it('gives a terrain polygon the nearest slice of its block to its centre, its properties the polygon panel', () => {
+    const data: any = frd();
+    // block 1 (slices 8, 9 at z 48, 54): a high-res track polygon around z 50.5, a block object's at z 52
+    data.blocks[1].vertices = [
+      { x: 1, y: 0, z: 49 },
+      { x: 2, y: 0, z: 49 },
+      { x: 2, y: 0, z: 52 },
+      { x: 1, y: 0, z: 52 },
+    ];
+    const chunk = (polygons: any[]) => ({ sz: polygons.length, data: { data: polygons } });
+    data.polygon_blocks = [
+      { polygons: [], polyobj: [] },
+      {
+        polygons: [chunk([]), chunk([]), chunk([]), chunk([]), chunk([{ vertices: [0, 1, 2, 3] }])],
+        polyobj: [chunk([{ type: 1, data: { data: [{ vertices: [2, 3, 2, 3] }] } }])],
+      },
+    ];
+    expect(nfs3PolygonRecord(data, '1/4/0')).toEqual({ vertices: [0, 1, 2, 3] });
+    expect(nfs3PolygonRecord(data, '1/p0/0/0')).toEqual({ vertices: [2, 3, 2, 3] });
+    expect(nfs3PolygonRecord(data, '1/5/0')).toBeNull();
+    expect(nfs3HandleArea(route(), data, 'terrain_polygon', '1/4/0')).toBe(8);
+    expect(nfs3HandleArea(route(), data, 'terrain_polygon', '1/p0/0/0')).toBe(9);
+    expect(NFS3_TRACK_ADAPTER.polygonComponent!('terrain_polygon')).toBe(Nfs3PolygonPropertiesComponent);
+    expect(NFS3_TRACK_ADAPTER.polygonComponent!('terrain_vertex')).toBeNull();
   });
 
   it("lists the block's extra objects and shows an object's header, placement and reference", () => {

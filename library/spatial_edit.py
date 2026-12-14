@@ -226,6 +226,51 @@ def route_spatial_edit_kind(description: str) -> dict:
     }
 
 
+def terrain_polygon_spatial_edit_kind(vertex_kind: str, description: str) -> SpatialEditKind:
+    """The kind `terrain_polygon` of a track's terrain (`polygons_of` its vertices, the kind `vertex_kind`): the track
+    viewer selects polygons (`track_polygon_handle`), moves and turns their vertices as the vertex kind moves them, and
+    edits the selected polygons' texture and flags in the adapter's polygon panel; `description` tells what a polygon
+    is in the game's data and what its texture is"""
+    return {
+        'kind': 'terrain_polygon',
+        'title': 'Polygons',
+        'description': 'Select terrain polygons to edit their texture and properties; moving and turning them moves '
+        f'their vertices, with the polygons sharing them (as the Terrain mode moves vertices). {description}',
+        'translate_axes': 'xyz',
+        'rotate_axes': 'xyz',
+        'deforms_mesh': True,
+        'polygons_of': vertex_kind,
+    }
+
+
+def track_polygon_handle(
+    polygon_id: str,
+    chunk: int,
+    corners: List[Vector],
+    vertices: List[str],
+    label: str,
+    data_path: Optional[str] = None,
+    two_sided: bool = False,
+    **extra,
+) -> SpatialHandle:
+    """A handle of a track's `terrain_polygon` kind: its `corners` (export space, the drawn side counter-clockwise, the
+    first corner where the export's triangles fan from: the pick faces are those triangles) and the ids of the vertex
+    handles at them (`vertices`, of the vertex kind; a corner of another chunk's vertex too), positioned at their
+    centre. `extra`: further handle fields (`lods`, `uvs`, `properties`)"""
+    return {
+        'id': polygon_id,
+        'chunk': chunk,
+        'position': [sum(c[axis] for c in corners) / len(corners) for axis in range(3)],
+        'rotation': None,
+        'label': label,
+        'data_path': data_path,
+        'corners': corners,
+        'vertices': vertices,
+        'two_sided': two_sided,
+        **extra,
+    }
+
+
 class RouteSpatialEditable(SpatialEditable):
     """Spatial edits of a block keeping a race route (an NFSU race bundle, an NFS HP2 PS2 track bundle, an NFS HP2 PC
     level's aipaths.dat: its values of the level's other files `ResourcePath`s): the kind

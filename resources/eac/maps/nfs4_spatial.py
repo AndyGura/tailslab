@@ -1,20 +1,22 @@
 """Spatial edits of NFS4 tracks (library/spatial_edit.py): the GUI's track editor moves the slices of the virtual road,
-the block vertices (their road records and block bounds made again), the extra objects, the light and sound sources of
-`Nfs4FrdMap`, and the AI lines of `spdFA.bin` and `spdRA.bin` (`Nfs4SpeedFile`, the linked files `NFS4_TRACK_SPEEDS`,
-`NFS4_TRACK_SPEEDS_REVERSE`).
+the block vertices (their road records and block bounds made again) and polygons (by their vertices), the extra
+objects, the light and sound sources of `Nfs4FrdMap`, and the AI lines of `spdFA.bin` and `spdRA.bin`
+(`Nfs4SpeedFile`, the linked files `NFS4_TRACK_SPEEDS`, `NFS4_TRACK_SPEEDS_REVERSE`).
 
 Export space = the files the track serializer writes for the viewer: the game's axes with y and z swapped, in metres
 (file units x `NFS4_TRACK_SCALE`): [x, z, y] x 1.3."""
 
 import math
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from library.spatial_edit import (
     SpatialEditable,
     TrackLinkedSpatialEditable,
     stored_value,
+    terrain_polygon_spatial_edit_kind,
     track_blocks_near,
     track_linked_resource,
+    track_polygon_handle,
     value_before_batch,
     vertices_at,
     xyz_cross,
@@ -44,15 +46,22 @@ NFS4_SPATIAL_EDIT_KINDS = [
     {
         'kind': 'terrain_vertex',
         'title': 'Terrain',
-        'description': 'Move block vertices (terrain and block objects; float32 file units). The vertices at the same '
+        'description': 'Move block vertices (the terrain at the level of detail shown (Scene) and the block objects; '
+        'float32 file units); several selected vertices also turn around their centre. The vertices at the same '
         'place in the block, the blocks before and after it, its `neighbors` and the blocks drawn with it '
         '(`neighbour_data`) move along. The road records of the high-res track polygons using a moved vertex '
         '(cells, normal, forward) and the block bounds are made again as the tracks have them (`nfs4_road_records`); '
         "the block's rectangle (its visibility test) grows to hold the moved vertex",
         'translate_axes': 'xyz',
-        'rotate_axes': '',
+        'rotate_axes': 'xyz',
         'deforms_mesh': True,
     },
+    terrain_polygon_spatial_edit_kind(
+        'terrain_vertex',
+        "A polygon is a quad of a block's terrain at the level of detail shown (its track and misc chunks) or of the "
+        "block objects. Its texture is a slot of the track's QFS (not counting the mirrored copies); its flags turn, "
+        'mirror, flip, repeat or scroll the texture over its corners (no texture coordinates are stored)',
+    ),
     {
         'kind': 'road_point',
         'title': 'Road',
@@ -183,6 +192,42 @@ def _nearest_block(data, position: Dict) -> int:
 def nfs4_object_chunk(data, block_index: Optional[int], header: Dict, obj: Dict) -> int:
     """The chunk (block) of an extra object: its block's, the nearest block for a global one"""
     return block_index if block_index is not None else _nearest_block(data, nfs4_object_position(header, obj))
+
+
+# the polygon chunks of a block (`Nfs4TrkBlock`) in the order of the header's `polygon_chunk_sizes`: chunk c of a
+# `terrain_polygon` handle "<block>/<c>/<k>"; the terrain chunks' names in its labels
+NFS4_POLYGON_CHUNKS = [
+    'polygons_low_res_track',
+    'polygons_low_res_misc',
+    'polygons_med_res_track',
+    'polygons_med_res_misc',
+    'polygons_high_res_track',
+    'polygons_high_res_misc',
+    'lanes',
+    'polygons_objects_0',
+    'polygons_objects_1',
+    'polygons_objects_2',
+    'polygons_objects_3',
+]
+_TERRAIN_CHUNK_NAMES = (
+    'low-res track',
+    'low-res misc',
+    'medium-res track',
+    'medium-res misc',
+    'high-res track',
+    'high-res misc',
+)
+
+
+def nfs4_vertex_lods(header: Dict, i: int) -> Optional[List[int]]:
+    """The levels of detail drawing vertex i of a block (0 the highest): a level's terrain polygons use the vertices
+    from `num_vertices_obj` up to `num_vertices_high` (0), `num_vertices_med` (1), `num_vertices_low` (2), as nfs4.exe
+    transforms them (0x437770); None for a vertex of the block objects, drawn at every level"""
+    if i < header['num_vertices_obj']:
+        return None
+    return [
+        lod for lod, end in enumerate(('num_vertices_high', 'num_vertices_med', 'num_vertices_low')) if i < header[end]
+    ]
 
 
 # a component of a road record's normal / forward vector is a signed 16-bit fraction of 32768
@@ -336,6 +381,13 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
                     handles += [
                         self.spatial_handle(read_data, kind, f'{b}/{i}') for i in range(header['num_vertices_high'])
                     ]
+        elif kind == 'terrain_polygon':
+            for b in range(len(read_data['blocks'])):
+                if wanted(b):
+                    polygons = (
+                        self._polygon_handle(read_data, b, *place) for place in self._block_polygons(read_data, b)
+                    )
+                    handles += [h for h in polygons if h is not None]
         elif kind == 'prop':
             for prefix, b, chunk, _ in _object_chunks(read_data):
                 for i, (header, obj) in enumerate(zip(chunk['object_headers'], chunk['objects'])):
@@ -352,6 +404,49 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
         else:
             raise ValueError(f'Unknown spatial edit kind {kind}')
         return handles
+
+    @staticmethod
+    def _block_polygons(read_data, b: int) -> Iterator[Tuple[str, str, Optional[int], Dict]]:
+        """(handle id "<b>/<chunk>/<k>" (`NFS4_POLYGON_CHUNKS`), data path, level of detail or None, record) of the
+        polygons `Nfs4FrdMapSerializer._block_meshes` draws of block `b` but the lane markings (their vertices are no
+        terrain vertex handles): its terrain chunks of every level and its block objects (drawn at every level)"""
+        from serializers.maps import NFS4_LOD_POLYGON_CHUNKS, NFS4_OBJECT_POLYGON_CHUNKS
+
+        trk_block = read_data['blocks'][b]
+        chunks = [(name, lod) for lod, names in enumerate(NFS4_LOD_POLYGON_CHUNKS) for name in names]
+        for name, lod in chunks + [(name, None) for name in NFS4_OBJECT_POLYGON_CHUNKS]:
+            c = NFS4_POLYGON_CHUNKS.index(name)
+            for k, polygon in enumerate(trk_block[name]):
+                yield f'{b}/{c}/{k}', f'blocks/{b}/{name}/{k}', lod, polygon
+
+    @staticmethod
+    def _polygon_handle(
+        read_data, b: int, polygon_id: str, path: str, lod: Optional[int], polygon: Dict
+    ) -> Optional[Dict]:
+        """A polygon of block `b` as the export draws it, its corners the terrain vertex handles at them; None for a
+        polygon of fewer than 3 vertices"""
+        # `_add_quads` with `NFS4_QUAD_SIDES` writes the quad in its stored order (nfs4.exe draws it 1, 0, 3, 2 in its
+        # axes: the side the game draws is the front, counter-clockwise), its two triangles fan from v0
+        corners = list(polygon['vertices'])
+        corners = [v for k, v in enumerate(corners) if v != corners[k - 1]]
+        if len(corners) < 3:
+            return None
+        _, c, k = polygon_id.split('/')
+        if lod is None:
+            label = f'Block {b}, block object polygon {k} of chunk {c}'
+        else:
+            label = f'Block {b}, {_TERRAIN_CHUNK_NAMES[int(c)]} polygon {k} (LOD {lod})'
+        vertices = read_data['blocks'][b]['vertices']
+        return track_polygon_handle(
+            polygon_id,
+            b,
+            [_to_export(vertices[v]) for v in corners],
+            [f'{b}/{v}' for v in corners],
+            label,
+            data_path=path,
+            two_sided=bool(polygon['tex_flags']['two_sided']),
+            lods=None if lod is None else [lod],
+        )
 
     def _object(self, read_data, handle_id: str):
         """(chunk path, block index or None, index, header, object) of an extra object handle"""
@@ -376,8 +471,8 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
             }
         if kind == 'terrain_vertex':
             b, i = (int(x) for x in handle_id.split('/'))
-            header = read_data['blocks_headers'][b]
-            role = 'object' if i < header['num_vertices_obj'] else 'terrain'
+            lods = nfs4_vertex_lods(read_data['blocks_headers'][b], i)
+            role = 'object' if lods is None else f'terrain, LOD {", ".join(str(x) for x in lods)}'
             return {
                 'id': handle_id,
                 'chunk': b,
@@ -385,7 +480,16 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
                 'rotation': None,
                 'label': f'Block {b}, vertex {i} ({role})',
                 'data_path': f'blocks/{b}/vertices/{i}',
+                'lods': lods,
             }
+        if kind == 'terrain_polygon':
+            b = int(handle_id.split('/')[0])
+            for polygon_id, path, lod, polygon in self._block_polygons(read_data, b):
+                if polygon_id == handle_id:
+                    handle = self._polygon_handle(read_data, b, polygon_id, path, lod, polygon)
+                    if handle is not None:
+                        return handle
+            raise ValueError(f'No terrain polygon {handle_id}')
         if kind == 'prop':
             path, b, i, header, obj = self._object(read_data, handle_id)
             special = obj.get('special_data')
@@ -430,6 +534,8 @@ class Nfs4TrackSpatialEditable(SpatialEditable):
         return block
 
     def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict:
+        if kind == 'terrain_polygon':
+            raise ValueError('Terrain polygons are moved by their vertices')
         target = _from_export(position)
         if kind == 'road_point':
             return self._move_slice(read_data, int(handle_id), target)

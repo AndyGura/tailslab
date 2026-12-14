@@ -207,6 +207,73 @@ describe('TrackMapBlockUiComponent', () => {
     }
   });
 
+  it("should edit a kind of polygons: their vertices moved, the adapter's properties of the selected ones", async () => {
+    await waitFor(() => made.renderers.length === 1);
+    const component = fixture.componentInstance as any;
+    component.world.pauseWorld();
+    await waitFor(() => !!component.spatialEdit);
+    const api = TestBed.inject(MainService).api as any;
+    const vertex = (id: string, position: number[]) => ({ id, chunk: 0, position, rotation: null, label: id });
+    const vertices = [vertex('a', [0, 0, 0]), vertex('b', [1, 0, 0]), vertex('c', [0, 1, 0])];
+    const polygon = {
+      id: 'p',
+      chunk: 0,
+      position: [0, 0, 0],
+      rotation: null,
+      label: 'Polygon p',
+      corners: vertices.map(v => v.position),
+      vertices: ['a', 'b', 'c'],
+    };
+    api.spatialHandles = jasmine
+      .createSpy('spatialHandles')
+      .and.callFake((_: string, kind: string) => Promise.resolve(kind === 'terrain_vertex' ? vertices : [polygon]));
+    api.spatialMove = jasmine.createSpy('spatialMove').and.resolveTo({ handles: vertices, changed: true });
+    const vertexKind = { kind: 'terrain_vertex', title: 'Terrain', translate_axes: 'xyz', rotate_axes: 'xyz' };
+    const polygonKind = { ...vertexKind, kind: 'terrain_polygon', title: 'Polygons', polygons_of: 'terrain_vertex' };
+    class PolygonPanel {}
+    const polygonComponent = jasmine.createSpy('polygonComponent').and.returnValue(PolygonPanel);
+    try {
+      const node = {};
+      Object.assign(component, {
+        resourceId: 'g/AL1.TRI',
+        resourceData: {},
+        spatialKinds: [vertexKind, polygonKind],
+        adapter: { hasSkybox: false, polygonComponent },
+        map: { loadedChunks: new Map([[node, 'fingerprint']]) },
+      });
+      component.chunkIndices.set(node, 0);
+      // the vertex mode loads no polygons
+      component.setEditKind(vertexKind);
+      await component.syncHandles();
+      expect(api.spatialHandles.calls.allArgs()).toEqual([['g/AL1.TRI', 'terrain_vertex', [0]]]);
+      expect(component.spatialEdit.polygons).toEqual([]);
+
+      component.setEditKind(polygonKind);
+      await component.syncHandles();
+      expect(api.spatialHandles.calls.allArgs().slice(1)).toEqual([
+        ['g/AL1.TRI', 'terrain_vertex', [0]],
+        ['g/AL1.TRI', 'terrain_polygon', [0]],
+      ]);
+      expect(component.spatialEdit.polygons.map((p: any) => p.id)).toEqual(['p']);
+      component.spatialEdit.selectById('p');
+      expect(component.selection.map((h: any) => h.id)).toEqual(['a', 'b', 'c']);
+      expect(component.polygonSelection.map((h: any) => h.id)).toEqual(['p']);
+      expect(component.selectionSummary).toBe('1 terrain polygon');
+      await waitFor(() => !!component.polygonSection);
+      expect(polygonComponent).toHaveBeenCalledWith('terrain_polygon');
+      expect(component.polygonSection.component).toBe(PolygonPanel);
+      expect(component.selectionPanels).toEqual([]);
+
+      // the vertices are what moves
+      await component.spatialEdit.moveSelection(component.spatialEdit.pivotPosition.setZ(1), null);
+      expect(api.spatialMove).toHaveBeenCalledWith('g/AL1.TRI', 'terrain_vertex', jasmine.any(Array));
+    } finally {
+      delete api.spatialHandles;
+      delete api.spatialMove;
+      component.map = null;
+    }
+  });
+
   it("should load its texture archive's sky again after the archive's images changed", async () => {
     await waitFor(() => made.renderers.length === 1);
     const component = fixture.componentInstance as any;

@@ -11,6 +11,7 @@ import {
 } from './nfs4-track';
 import { formatNfs4Glow, parseNfs4Glows, setNfs4Glow } from './nfs4-linked';
 import { nfs4BankSounds, Nfs4TrackSourceComponent } from './nfs4-track-source/nfs4-track-source.component';
+import { Nfs4PolygonPropertiesComponent } from './nfs4-polygon-properties/nfs4-polygon-properties.component';
 import { MapGraph } from '@gg-web-engine/core';
 import {
   AdditiveBlending,
@@ -158,6 +159,25 @@ describe('NFS4 track', () => {
     expect(nfs4HandleArea(data, 'prop', '0/0/0')).toBe(1);
     // a global object: the nearest slice of its nearest block
     expect(nfs4HandleArea(data, 'prop', 'g1/0')).toBe(15);
+  });
+
+  it('gives a terrain polygon the slice of its block nearest to its centre, its properties the polygon panel', () => {
+    const data: any = track();
+    // block 1 (slices 8..15 at z 80..150): a high-res track polygon around z 100, a block object's at z 140
+    data.blocks[1].vertices = [
+      { x: 0, y: 0, z: 98 },
+      { x: 2, y: 0, z: 98 },
+      { x: 2, y: 0, z: 102 },
+      { x: 0, y: 0, z: 102 },
+      { x: 0, y: 0, z: 140 },
+    ];
+    data.blocks[1].polygons_high_res_track = [{ vertices: [0, 1, 2, 3] }];
+    data.blocks[1].polygons_objects_0 = [{ vertices: [4, 4, 4, 4] }];
+    expect(nfs4HandleArea(data, 'terrain_polygon', '1/4/0')).toBe(10);
+    expect(nfs4HandleArea(data, 'terrain_polygon', '1/7/0')).toBe(14);
+    expect(nfs4HandleArea(data, 'terrain_polygon', '1/5/0')).toBeNull();
+    expect(NFS4_TRACK_ADAPTER.polygonComponent!('terrain_polygon')).toBe(Nfs4PolygonPropertiesComponent);
+    expect(NFS4_TRACK_ADAPTER.polygonComponent!('light')).toBeNull();
   });
 
   it("lists a block's objects, the global ones nearest to it too, and shows an object with its collision reference", () => {

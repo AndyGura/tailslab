@@ -5,6 +5,7 @@ import shutil
 import struct
 import tempfile
 import unittest
+from collections import Counter
 from unittest import mock
 
 from api.endpoints.file_api import FileAPI
@@ -19,6 +20,8 @@ from serializers import get_serializer
 from serializers.maps import NFS4_TRACK_SOUNDS
 
 SAMPLE = os.path.join(os.path.dirname(__file__), '..', '..', 'samples', 'GT1.FRD')
+# its `Tr0.QFS`
+SAMPLE_TEXTURES = os.path.join(os.path.dirname(__file__), '..', '..', 'golden_corpus', 'NFS4_GT10.QFS')
 
 
 def _read_json(path):
@@ -71,7 +74,8 @@ class TestNfs4TrackEdits(unittest.TestCase):
     def test_kinds_and_their_handles_by_block(self):
         kinds = [k['kind'] for k in self.block.schema['spatial_edit']]
         self.assertEqual(
-            kinds, ['prop', 'terrain_vertex', 'road_point', 'light', 'sound', 'ai_line', 'ai_line_reverse']
+            kinds,
+            ['prop', 'terrain_vertex', 'terrain_polygon', 'road_point', 'light', 'sound', 'ai_line', 'ai_line_reverse'],
         )
         self.assertEqual({k['kind']: k.get('icon') for k in self.block.schema['spatial_edit']}['light'], 'lightbulb')
         slices = self.block.spatial_handles(self.data, 'road_point', [3])
@@ -80,7 +84,15 @@ class TestNfs4TrackEdits(unittest.TestCase):
         ref = self.data['vroad'][24]['ref_point']
         self.assertEqual(slices[0]['position'], [ref['x'] * 1.3, ref['z'] * 1.3, ref['y'] * 1.3])
         vertices = self.block.spatial_handles(self.data, 'terrain_vertex', [3])
-        self.assertEqual(len(vertices), self.data['blocks_headers'][3]['num_vertices_high'])
+        header = self.data['blocks_headers'][3]
+        self.assertEqual(len(vertices), header['num_vertices_high'])
+        # the block objects' vertices drawn at every level of detail, the terrain's at the levels whose polygons use
+        # them (nfs4.exe transforms the first `num_vertices_low` / `_med` / `_high` for a level)
+        lods = {int(h['id'].split('/')[1]): h['lods'] for h in vertices}
+        self.assertIsNone(lods[0])
+        self.assertEqual(lods[header['num_vertices_obj']], [0, 1, 2])
+        self.assertEqual(lods[header['num_vertices_low']], [0, 1])
+        self.assertEqual(lods[header['num_vertices_high'] - 1], [0])
         lights = self.block.spatial_handles(self.data, 'light', None)
         self.assertEqual(len(lights), sum(len(b['lightsrc']) for b in self.data['blocks']))
         # the global physics props are in the chunk of their nearest block
@@ -242,6 +254,106 @@ class TestNfs4TrackEdits(unittest.TestCase):
             for k in range(4)
         ]
         self.assertTrue(all(s >= -1e-3 for s in sides) or all(s <= 1e-3 for s in sides))
+
+    def test_terrain_polygons_are_the_quads_the_export_draws_at_the_vertex_handles(self):
+        import config
+        from library.spatial_edit import polygon_unit_normal
+
+        # GT1 has no two-sided polygon: two of block 3 made so
+        for k in (0, 1):
+            self.data['blocks'][3]['polygons_high_res_track'][k]['tex_flags']['two_sided'] = True
+        vertices = {h['id']: h for h in self.block.spatial_handles(self.data, 'terrain_vertex')}
+        polygons = self.block.spatial_handles(self.data, 'terrain_polygon')
+        # every polygon of the terrain chunks 0..5 (the lanes' vertices are no handles) and of the block objects
+        self.assertEqual(len(polygons), 23484 + 4235)
+        self.assertEqual(
+            [p['id'] for p in polygons if p['two_sided']], ['3/4/0', '3/4/1'], 'tex_flags.two_sided of the record'
+        )
+        for polygon in polygons:
+            corners = [vertices[v] for v in polygon['vertices']]
+            self.assertEqual([v['position'] for v in corners], polygon['corners'])
+            # shown at the level of detail of its vertices (the block objects' at every level)
+            for vertex in corners:
+                if polygon['lods'] is None:
+                    self.assertIsNone(vertex['lods'])
+                else:
+                    self.assertIn(polygon['lods'][0], vertex['lods'])
+        # the export's triangles of each level of detail and of the block objects are the fans of the polygons'
+        # corners, the same side to the front, a two-sided polygon's both sides (a quad of 3 vertices: one triangle)
+        serializer = get_serializer(self.block, self.data)
+        serializer.settings = config.conversion_config({'maps__save_all_lods': True})
+        with mock.patch('traceback.print_exc'):
+            painter = serializer._painter(self.name)
+        point = lambda p: tuple(round(x, 4) for x in p)
+
+        def fan(group, corners, two_sided=False):
+            for j in range(1, len(corners) - 1):
+                triangle = (corners[0], corners[j], corners[j + 1])
+                for t in (triangle, triangle[::-1]) if two_sided else (triangle,):
+                    if len(set(t)) == 3:
+                        start = t.index(min(t))
+                        yield group, t[start:] + t[:start]
+
+        for b, trk_block in enumerate(self.data['blocks']):
+            drawn = Counter()
+            for mesh in serializer._block_meshes(trk_block, b, painter):
+                if '_lanes' not in mesh.name:
+                    group = 'objects' if mesh.name.startswith(f'block_{b}_objects') else mesh.name.split('_')[2]
+                    for quad in mesh.polygons:
+                        drawn.update(fan(group, [point(mesh.vertices[i][k] for k in (0, 2, 1)) for i in quad]))
+            handles = Counter()
+            for polygon in (p for p in polygons if p['chunk'] == b):
+                group = 'objects' if polygon['lods'] is None else f'lod{polygon["lods"][0]}'
+                handles.update(fan(group, [point(c) for c in polygon['corners']], polygon['two_sided']))
+            self.assertEqual(handles, drawn, b)
+        # the road faces up
+        road = [p for p in polygons if p['id'].split('/')[1] == '4']
+        up = sum(1 for p in road if (polygon_unit_normal(p['corners']) or [0, 0, 0])[2] > 0)
+        self.assertGreater(up, len(road) * 0.9)
+
+    def test_a_terrain_polygon_is_its_record_and_draws_its_texture_slot(self):
+        polygon = self.block.spatial_handle(self.data, 'terrain_polygon', '3/4/5')
+        self.assertEqual(polygon['data_path'], 'blocks/3/polygons_high_res_track/5')
+        self.assertEqual(polygon['lods'], [0])
+        self.assertEqual(
+            polygon['vertices'], [f'3/{v}' for v in self.data['blocks'][3]['polygons_high_res_track'][5]['vertices']]
+        )
+        objects = self.block.spatial_handle(self.data, 'terrain_polygon', '3/7/0')
+        self.assertEqual((objects['data_path'], objects['lods']), ('blocks/3/polygons_objects_0/0', None))
+        self.assertEqual(self.block.spatial_handles(self.data, 'terrain_polygon', [3])[0]['id'], '3/4/0')
+        # its texture: the image of its slot in the QFS (the mirrored copies not counted)
+        shutil.copy(SAMPLE_TEXTURES, os.path.join(os.path.dirname(self.track_path), 'Tr0.QFS'))
+        self.addCleanup(clear_file_cache, os.path.join(os.path.dirname(self.track_path), 'Tr0.QFS'))
+        serializer = get_serializer(self.block, self.data)
+        names = serializer._painter(self.name).texture_names
+        slot = self.data['blocks'][3]['polygons_high_res_track'][5]['texture']
+        self.assertEqual(serializer.texture_names(self.data, self.name, 'terrain_polygon', ['3/4/5']), [names[slot]])
+        with self.assertRaises(ValueError):
+            self.block.spatial_move(self.data, 'terrain_polygon', '3/4/5', polygon['position'], None)
+
+    def test_the_polygon_textures_are_the_slots_of_the_qfs_the_game_loads(self):
+        shutil.copy(SAMPLE_TEXTURES, os.path.join(os.path.dirname(self.track_path), 'Tr0.QFS'))
+        self.addCleanup(clear_file_cache, os.path.join(os.path.dirname(self.track_path), 'Tr0.QFS'))
+        serializer = get_serializer(self.block, self.data)
+        textures = serializer.area_textures(self.data, self.block, self.name)['texture']
+        names = serializer._painter(self.name).texture_names
+        # slots 0..6 (1x1 placeholders, HZ01..HZ07) are not loaded by nfs4.exe
+        self.assertEqual(len(names), 114)
+        self.assertEqual(sorted(textures), list(range(7, 114)))
+        self.assertEqual((textures[7], textures[9]), ('HZ08', 'AD01'))
+
+    def test_a_polygon_s_texture_or_flags_change_the_chunk_of_its_block(self):
+        serializer = get_serializer(self.block, self.data)
+        fingerprints = lambda: serializer.chunk_fingerprints(self.data, self.name, [], (100, 100, 100))
+        before = fingerprints()
+        polygon = self.data['blocks'][3]['polygons_high_res_track'][0]
+        polygon['texture'] += 1
+        after_texture = fingerprints()
+        polygon['tex_flags']['rotation'] = (polygon['tex_flags']['rotation'] + 1) % 4
+        after_flags = fingerprints()
+        for after in (after_texture, after_flags):
+            self.assertEqual([i for i, (x, y) in enumerate(zip(before, after)) if x != y], [3])
+        self.assertNotEqual(after_texture[3], after_flags[3])
 
     def test_a_physics_object_moves_with_its_location_and_turns_by_its_transform(self):
         handle = self.block.spatial_handle(self.data, 'prop', 'g1/0')

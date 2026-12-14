@@ -266,6 +266,9 @@
       @if (handleSection; as section) {
         <ng-container *ngComponentOutlet="section.component; inputs: section.inputs"></ng-container>
       }
+      @if (polygonSection; as section) {
+        <ng-container *ngComponentOutlet="section.component; inputs: section.inputs"></ng-container>
+      }
       @if (kind.route) {
         <app-track-route-panel
           [resourceId]="resourceId"

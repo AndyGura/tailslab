@@ -21,6 +21,8 @@ import { MatProgressSpinner } from '@angular/material/progress-spinner';
 const KIND_ICONS: { [kind: string]: string } = {
   prop: 'park',
   terrain_vertex: 'terrain',
+  terrain: 'terrain',
+  terrain_polygon: 'pentagon',
   road_point: 'timeline',
   vertex: 'scatter_plot',
   polygon: 'pentagon',

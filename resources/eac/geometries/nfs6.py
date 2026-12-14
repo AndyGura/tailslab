@@ -108,6 +108,8 @@ class EaglMesh:
     draw_order: Optional[int] = None
     # ScrollTexture: the texture coordinates' change per second (c17 of its vertex shader, `_eagl_scroll`)
     scroll: Optional[Tuple[float, float]] = None
+    # where the texture references ("__EAGL::TAR:::*", bytes 4..8 the image's name) of `textures` are in ".data"
+    texture_references: List[int] = field(default_factory=list)
 
     @property
     def main_texture_index(self) -> Optional[int]:
@@ -339,6 +341,7 @@ def read_eagl_meshes(data: dict) -> List[EaglMesh]:
         shader = shader_symbol[0].replace('__EAGLMicroCode', '') if shader_symbol else ''
         # pointers in render method: textures, vertex and index buffers. Each pointer is preceded by item count
         textures = []
+        texture_references = []
         pointers = {}
         for o in range(rm, elf.symbol_end(rm), 4):
             target = elf.pointer(o)
@@ -347,6 +350,7 @@ def read_eagl_meshes(data: dict) -> List[EaglMesh]:
             target_name = elf.data_symbols.get(target, '')
             if target_name.startswith('__EAGL::TAR:::'):
                 textures.append(elf.data[target + 4 : target + 8].decode('latin-1'))
+                texture_references.append(target)
             pointers.setdefault(target, elf.u32(o - 4))
         commands_start = elf.pointer(rm)
         if commands_start is None:
@@ -373,6 +377,7 @@ def read_eagl_meshes(data: dict) -> List[EaglMesh]:
                     group=draw_groups.get(rm, (None, None))[0],
                     draw_order=draw_groups.get(rm, (None, None))[1],
                     scroll=_eagl_scroll(elf, rm) if shader == 'ScrollTexture' else None,
+                    texture_references=texture_references,
                 )
                 meshes.append(mesh)
             elif opcode == 0x07 and len(args) >= 5 and mesh is not None:
@@ -567,6 +572,15 @@ class EaglMeshSpatialEditable(VertexRecordSpatialEditable):
                     continue
             refs.append(ref or TextureRef(alias, missing="Not in the model's FSH"))
         return refs
+
+    def texture_name_offset(self, read_data, index: int) -> Optional[int]:
+        """Where the name of the main texture's reference of triangle `index`'s mesh is in `sections_data` (4 bytes:
+        the image's alias in the model's FSH; every render method pointing to the reference draws that image), None
+        for a mesh without textures"""
+        layout = self._layout(read_data)
+        m = layout.meshes[layout.polygons[index][0]]
+        i = m.main_texture_index
+        return layout.base + m.texture_references[i] + 4 if i is not None else None
 
     def mesh_polygon_properties(self, read_data, index: int) -> Optional[Dict[str, Any]]:
         layout = self._layout(read_data)

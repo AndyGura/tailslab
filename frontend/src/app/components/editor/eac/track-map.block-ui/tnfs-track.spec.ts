@@ -14,6 +14,9 @@ import { Subject } from 'rxjs';
 import { MainService } from '../../../../services/main.service';
 import { ChangesService } from '../../../../services/changes.service';
 import { TnfsTrackAreaComponent } from './tnfs-track-area/tnfs-track-area.component';
+import { MapGraph } from '@gg-web-engine/core';
+import { MeshBasicMaterial, Texture } from 'three';
+import { TnfsTrackMapEntity } from '../../../../../nfs-three-lib/tnfs-track-map-entity';
 
 // A straight open track of 2 chunks along +z, road points 6.25 apart, heading 0 (the right side is +x). Every terrain
 // row: A0 on the road point, A1..A5 1 m apart to the right, A6..A10 2 m apart to the left
@@ -189,5 +192,24 @@ describe('TnfsTrackAreaComponent textures', () => {
     // no images before the textures are exported
     component.textureUrl = null;
     expect(component.thumbnail('terrain', 20)).toBeNull();
+  });
+});
+
+describe('TnfsTrackMapEntity', () => {
+  it('cuts out the see-through texels of the terrain (fences): they write no depth hiding the terrain behind', async () => {
+    const node = { path: 'terrain_chunk_0', position: { x: 0, y: 0, z: 0 }, loadOptions: {} } as any;
+    const track = TNFS_TRACK_ADAPTER.mapEntity!(new MapGraph(node), { source: {} as any, texturesPath: 't' });
+    expect(track).toBeInstanceOf(TnfsTrackMapEntity);
+    spyOn(track.textureLoader, 'loadAsync').and.callFake((async () => new Texture()) as any);
+    const fence = track.getTerrainMaterial('ga00') as MeshBasicMaterial;
+    expect(fence.alphaTest).toBe(0.5);
+    expect((track.getTerrainMaterial('ga00', true) as MeshBasicMaterial).alphaTest).toBe(0.5);
+    // a value given wins
+    const given = new TnfsTrackMapEntity(new MapGraph(node), { source: {} as any, texturesPath: 't', alphaTest: 0.1 });
+    spyOn(given.textureLoader, 'loadAsync').and.callFake((async () => new Texture()) as any);
+    expect((given.getTerrainMaterial('ga00') as MeshBasicMaterial).alphaTest).toBe(0.1);
+    await new Promise(resolve => setTimeout(resolve));
+    track.dispose();
+    given.dispose();
   });
 });

@@ -10,6 +10,8 @@ import type {
 } from './track-map-adapters';
 import { Nfs2TrackMapEntity } from '../../../../../nfs-three-lib/nfs2-track-map-entity';
 import { Nfs2TrackAreaComponent } from './nfs2-track-area/nfs2-track-area.component';
+import { Nfs2PolygonPropertiesComponent } from './nfs2-polygon-properties/nfs2-polygon-properties.component';
+import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { fetchExportJson, layoutExtra } from './track-export-files';
 import { keyedSliceRuns, roadOutline, sliceAcross, sliceRuns } from './track-slices';
 
@@ -195,14 +197,37 @@ function blockPropRecords(block: BlockData): { e: number; r: number; record: Blo
 // the kinds of the TRK blocks' point records (sound sources, type 10 points): handle ids "<block>/<extrablock>/<record>"
 const NFS2_POINT_KINDS: { [kind: string]: string } = { sound: 'Sound source', point_10: 'Point (type 10)' };
 
-// The road point a handle belongs to: a slice's own, a block's first slice for its vertices, props and points (the
-// COL's props: none, their block is not in the TRK)
-export function nfs2HandleArea(data: BlockData, kind: string, id: string): number | null {
+// The road point a handle belongs to: a slice's own, a block's first slice for its vertices, props and points, the
+// slice of its block nearest to a terrain polygon (handle id "<block>/<set>/<polygon>", its position the centre of its
+// corners: export axes [x, z, y]) of the layout's slices (the COL's props: none, their block is not in the TRK)
+export function nfs2HandleArea(
+  data: BlockData,
+  kind: string,
+  id: string,
+  layout?: TrackLayout | null,
+  handle?: SpatialHandle,
+): number | null {
   if (kind === 'road_point') {
     return +id;
   }
-  if (kind === 'terrain_vertex' || kind === 'prop' || kind in NFS2_POINT_KINDS) {
-    const b = +id.split('/')[0];
+  const b = +id.split('/')[0];
+  if (kind === 'terrain_polygon' && handle) {
+    const [x, z, y] = handle.position;
+    const slices = (layout?.splinePoints || []) as Nfs2Slice[];
+    let nearest = -1;
+    let distance = Infinity;
+    for (let n = 0; n < slices.length; n++) {
+      const p = slices[n].position;
+      const d = (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2;
+      if (slices[n].block === b && d < distance) {
+        [nearest, distance] = [n, d];
+      }
+    }
+    if (nearest >= 0) {
+      return nearest;
+    }
+  }
+  if (kind === 'terrain_vertex' || kind === 'terrain_polygon' || kind === 'prop' || kind in NFS2_POINT_KINDS) {
     return nfs2Blocks(data)[b]?.block['first_slice'] ?? b * NFS2_SLICES_PER_BLOCK;
   }
   return null;
@@ -297,6 +322,7 @@ export const NFS2_TRACK_ADAPTER: TrackMapAdapter = {
     list: nfs2BlockProps,
   },
   handlePanels: nfs2HandlePanels,
+  polygonComponent: kind => (kind === 'terrain_polygon' ? Nfs2PolygonPropertiesComponent : null),
   // of the layout's slices (`loadLayout` read them just before)
   overlays: async (_data, _serializedPaths, layout) =>
     nfs2LaneOverlays((layout?.splinePoints || []) as Nfs2Slice[], layoutExtra<Nfs2LayoutExtra>(layout)?.aiLanesFile),

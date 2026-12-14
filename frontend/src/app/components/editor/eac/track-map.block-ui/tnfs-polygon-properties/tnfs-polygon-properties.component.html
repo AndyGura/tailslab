@@ -1,0 +1,11 @@
+@if (data && selected.length) {
+  <app-polygon-properties-panel [title]="title" [info]="info" [fieldsResource]="fieldsResource" [disabled]="disabled">
+    <app-track-texture-picker
+      key="Texture"
+      description="The texture id of the polygons' strips in their chunks (texture_ids): a chunk keeps one per strip across the road, the 4 polygons of a strip along the chunk share it"
+      [choices]="choices"
+      [value]="textureId"
+      [disabled]="disabled"
+      (picked)="setTexture($event)"></app-track-texture-picker>
+  </app-polygon-properties-panel>
+}

@@ -23,6 +23,7 @@ import {
   tnfsLaneOverlays,
 } from './tnfs-track';
 import { TnfsTrackAreaComponent } from './tnfs-track-area/tnfs-track-area.component';
+import { TnfsPolygonPropertiesComponent } from './tnfs-polygon-properties/tnfs-polygon-properties.component';
 
 // A road spline point in game coordinates (Y up); orientation is the heading in radians
 export interface TrackSplinePoint {
@@ -64,6 +65,21 @@ export interface TrackHandleProperties {
   linkedFiles?: LinkedFile[];
   // the selected handle as loaded
   handle?: SpatialHandle;
+}
+
+// The inputs of the adapter's properties of the selected terrain polygons (`polygonComponent`, a
+// `TrackPolygonPropertiesBase`): the block, the selected polygons (handles of the kind of polygons, `corners` and
+// `vertices`), the track's linked files and layout and the URL of an image of the track's textures (`textureUrl` of
+// `TrackAreaProperties`); a component gets the ones it declares
+export interface TrackPolygonProperties {
+  resourceId?: string;
+  resourceSchema?: BlockSchema;
+  data?: BlockData;
+  polygons?: SpatialHandle[];
+  disabled?: boolean;
+  linkedFiles?: LinkedFile[];
+  layout?: TrackLayout | null;
+  textureUrl?: ((path: string) => string) | null;
 }
 
 // What the viewport draws for the selected area, in game coordinates (Y up): a closed line around it (a terrain
@@ -274,6 +290,10 @@ export interface TrackMapAdapter {
   // A section after those of a selected handle with more of it (NFS4: a light's glow, a sound source's sound), a
   // component with the inputs of `TrackHandleProperties`; null for a kind without one
   handleComponent?(kind: string): Type<TrackHandleProperties> | null;
+  // The properties of the selected polygons of a kind of polygons (`SpatialEditKind.polygons_of`: the terrain's, their
+  // texture and flags), a component with the inputs of `TrackPolygonProperties`, shown instead of the selected
+  // handle's data; null for a kind without one
+  polygonComponent?(kind: string): Type<TrackPolygonProperties> | null;
 }
 
 // TNFS TRI: 4 road spline points per terrain chunk; props and textures come from a FAM file in
@@ -323,6 +343,7 @@ export const TNFS_TRACK_ADAPTER: TrackMapAdapter = {
     list: tnfsChunkProps,
   },
   handlePanels: tnfsHandlePanels,
+  polygonComponent: kind => (kind === 'terrain_polygon' ? TnfsPolygonPropertiesComponent : null),
 };
 
 // TNFS PlayStation and Over Drivin' Skyline Memorial TRI (`Z<track>.TRI`): the PC TRI's editor; the serializer writes its

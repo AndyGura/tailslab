@@ -18,7 +18,12 @@ from library.read_blocks import (
 from library.read_blocks.archives import pack_items_at_offsets, read_items_at_offsets
 from library.read_blocks.misc.value_validators import Eq
 from resources.eac.fields.misc import Point3D
-from resources.eac.maps.nfs_common import ColPolygon, ColExtraBlock, CollisionExtraDataRecord
+from resources.eac.maps.nfs_common import (
+    ColPolygon,
+    ColExtraBlock,
+    CollisionExtraDataRecord,
+    TexturesMapExtraDataRecord,
+)
 from resources.eac.maps.nfs2_spatial import NFS2_TRACK_SPATIAL_EDIT_KINDS, Nfs2TrackSpatialEditable
 
 
@@ -312,6 +317,7 @@ class TrkMap(DeclarativeCompoundBlock, Nfs2TrackSpatialEditable):
             # the records of the linked files the GUI's track editor shows (their fields' descriptions)
             'linked_schemas': {
                 'col_slice': CollisionExtraDataRecord().schema,
+                'col_texture': TexturesMapExtraDataRecord().schema,
                 'ai_speed': Nfs2AiSpeedRecord().schema,
                 'ai_lanes': Nfs2AiLanes().schema,
             },

@@ -1,0 +1,21 @@
+@if (selected.length) {
+  <app-polygon-properties-panel
+    [title]="title"
+    [info]="info"
+    [texture]="texture"
+    [uvs]="uvs"
+    [uvDecimals]="uvDecimals"
+    [uvHint]="uvHint"
+    [disabled]="disabled"
+    (uvChange)="setUv($event.corner, $event.u, $event.v)">
+    @if (references.length) {
+      <app-track-texture-picker
+        key="Texture"
+        description="The image of the location's track.fsh the texture reference of the triangles' meshes names (their main texture). A mesh (render method) draws all of its triangles with it, and the compartment's other meshes drawing the same reference (the texture at the other levels of detail and draw states) change with them"
+        [choices]="choices"
+        [value]="textureValue"
+        [disabled]="disabled"
+        (picked)="setTexture($event)"></app-track-texture-picker>
+    }
+  </app-polygon-properties-panel>
+}

@@ -73,6 +73,7 @@ import {
   TrackAreaShapes,
   TrackHandleProperties,
   TrackOverlay,
+  TrackPolygonProperties,
   TrackRoad,
   TrackLayout,
   TrackMapAdapter,
@@ -97,6 +98,7 @@ import {
   dataPathResource,
   ensureDataPath,
   handleNoun,
+  movedKind,
   SpatialEditKind,
   SpatialHandle,
   spatialEditKinds,
@@ -407,11 +409,15 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   editKind$: BehaviorSubject<SpatialEditKind | null> = new BehaviorSubject<SpatialEditKind | null>(null);
   spatialEdit: SpatialEditController | null = null;
   selection: SpatialHandle[] = [];
+  // the selected polygons of a kind of polygons (`selection`: their vertices)
+  polygonSelection: SpatialHandle[] = [];
   // the data of the selected handle
   selectionPanels: DataPanel[] = [];
   private selectionPanelsToken = 0;
   // the adapter's section of the selected handle (`handleComponent`)
   handleSection: { component: Type<TrackHandleProperties>; inputs: Record<string, unknown> } | null = null;
+  // the adapter's properties of the selected polygons (`polygonComponent`)
+  polygonSection: { component: Type<TrackPolygonProperties>; inputs: Record<string, unknown> } | null = null;
   readonly modeKeys = ['Tab', ...MODE_KEYS];
   // chunks being written again / reloaded after a change
   rebuilding$: BehaviorSubject<number> = new BehaviorSubject<number>(0);
@@ -428,8 +434,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     { resolve: (f: TrackChunkFiles) => void; reject: (e: any) => void }[]
   >();
   private chunkRequestTimer: any = null;
-  // Handles of the active edit kind in the loaded chunks, by chunk; chunks whose handles must be asked for again
+  // Handles of the active edit kind in the loaded chunks (the vertices of a kind of polygons), by chunk, and the
+  // polygons of the active kind of polygons; chunks whose handles must be asked for again
   private readonly handlesByChunk = new Map<number, SpatialHandle[]>();
+  private readonly polygonsByChunk = new Map<number, SpatialHandle[]>();
   private readonly staleHandleChunks = new Set<number>();
   private handleSyncTimer: any = null;
   private handleSync: Promise<void> = Promise.resolve();
@@ -1328,6 +1336,10 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       layout: this.layout,
       textureUrl: this.areaTextureUrl(),
     };
+    // the textures exported again: the polygon properties' images too
+    if (this.polygonSection && this.polygonSection.inputs['textureUrl'] !== inputs.textureUrl) {
+      this.updatePolygonSection();
+    }
     // the ones the area component declares (setting another one is an error)
     const component = this.adapter?.areaComponent;
     const declared = component ? reflectComponentType(component)?.inputs.map(x => x.templateName) : undefined;
@@ -1630,9 +1642,11 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.chunkNodes = [];
     this.chunkIndices.clear();
     this.handlesByChunk.clear();
+    this.polygonsByChunk.clear();
     this.iconHandles.clear();
     this.updateIconLayers();
     this.spatialEdit?.setHandles([]);
+    this.spatialEdit?.setPolygons([]);
     if (this.map) {
       this.world.removeEntity(this.map);
       this.map.dispose();
@@ -1741,7 +1755,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     this.chunkNodes.forEach((node, i) => (node.position = positions[i]));
     // the selected handles hold what the last move stored, which an undo right after it changes back without changing
     // the chunks loaded since; a route's points are numbered along it: all of them again
-    for (const handle of this.spatialEdit?.selection$.value || []) {
+    for (const handle of [...(this.spatialEdit?.selection$.value || []), ...this.polygonSelection]) {
       this.staleHandleChunks.add(handle.chunk);
     }
     if (this.editKind$.value?.route) {
@@ -1919,7 +1933,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
     this.editKind$.next(kind);
     this.handlesByChunk.clear();
+    this.polygonsByChunk.clear();
     this.spatialEdit?.setKind(kind);
+    this.spatialEdit?.setPolygons([]);
     this.cameraModes.setEditing(!!kind);
     this.applyCameraMode();
     this.updateIconLayers();
@@ -1935,7 +1951,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
 
   get selectionSummary(): string {
     const kind = this.editKind$.value;
-    return kind && this.selection.length ? `${this.selection.length} ${handleNoun(kind, this.selection.length)}` : '';
+    const count = kind?.polygons_of ? this.polygonSelection.length : this.selection.length;
+    return kind && count ? `${count} ${handleNoun(kind, count)}` : '';
   }
 
   get cameraMode(): TrackCameraMode {
@@ -1970,7 +1987,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     return [
       'G: move',
       'R: rotate',
-      'M: to centre',
+      ...(this.editKind$.value?.polygons_of ? [] : ['M: to centre']),
       'F: frame',
       'Esc: deselect',
       'Right drag: orbit',
@@ -2006,10 +2023,23 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         this.handlesByChunk.delete(i);
       }
     }
+    for (const i of [...this.polygonsByChunk.keys()]) {
+      if (!loaded.has(i)) {
+        this.polygonsByChunk.delete(i);
+      }
+    }
     const missing = [...loaded].filter(i => !this.handlesByChunk.has(i) || this.staleHandleChunks.has(i));
     missing.forEach(i => this.staleHandleChunks.delete(i));
+    // the vertices of a kind of polygons are the handles moved. A kind of vertices draws no polygons: a track's are many
+    // (an NFS HP2 PC level's compartments: tens of MB of handles)
+    const polygonKind = kind.polygons_of ? kind : null;
     if (missing.length) {
-      const handles = await this.mainService.api.spatialHandles(this.resourceId, kind.kind, missing);
+      const [handles, polygons] = await Promise.all([
+        this.mainService.api.spatialHandles(this.resourceId, movedKind(kind), missing),
+        polygonKind
+          ? this.mainService.api.spatialHandles(this.resourceId, polygonKind.kind, missing)
+          : Promise.resolve([] as SpatialHandle[]),
+      ]);
       if (kind !== this.editKind$.value || map !== this.map) {
         return;
       }
@@ -2017,10 +2047,18 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       for (const handle of handles) {
         this.handlesByChunk.get(handle.chunk)?.push(handle);
       }
+      if (polygonKind) {
+        missing.forEach(i => this.polygonsByChunk.set(i, []));
+        for (const polygon of polygons) {
+          this.polygonsByChunk.get(polygon.chunk)?.push(polygon);
+        }
+      }
     }
     // a handle with levels of detail is shown while one of them is
     const lod = this.lod$.value;
-    this.spatialEdit.setHandles([...this.handlesByChunk.values()].flat().filter(h => !h.lods || h.lods.includes(lod)));
+    const shown = (h: SpatialHandle) => !h.lods || h.lods.includes(lod);
+    this.spatialEdit.setHandles([...this.handlesByChunk.values()].flat().filter(shown));
+    this.spatialEdit.setPolygons([...this.polygonsByChunk.values()].flat().filter(shown));
     this.ngZone.run(() => {
       this.applyPendingSelection();
       this.applyPendingRouteSelection();
@@ -2050,13 +2088,16 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         this.previousSelection = { ids: this.selection.map(h => h.id), at: performance.now() };
       }
       this.selection = selection;
+      // set before the selection: the selected polygons of these vertices
+      this.polygonSelection = spatialEdit.polygonSelection$.value;
       // also after a move: the orbit turns around where the selection is now
       this.selectionOrbit!.pivot = selection.length ? spatialEdit.pivotPosition : null;
-      // the area follows a selected handle
+      // the area follows a selected handle (polygon)
       const kind = this.editKind$.value;
+      const one = kind?.polygons_of ? this.polygonSelection : selection;
       const area =
-        selection.length === 1 && kind && this.resourceData
-          ? this.adapter?.handleArea?.(this.resourceData, kind.kind, selection[0].id, this.layout, selection[0])
+        one.length === 1 && kind && this.resourceData
+          ? this.adapter?.handleArea?.(this.resourceData, kind.kind, one[0].id, this.layout, one[0])
           : null;
       if (area != null && area >= 0) {
         this.selectArea(area, false);
@@ -2207,7 +2248,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       edit.setGizmoMode('rotate');
     } else if (key === 'a') {
       edit.selectAll();
-    } else if (key === 'm' && selected) {
+    } else if (key === 'm' && selected && !kind.polygons_of) {
       edit.moveSelectionToCentre();
     } else if (kind.route && selected && (e.key === 'Delete' || e.key === 'Backspace' || key === 'x')) {
       this.deleteRoutePoints(this.selection.map(h => h.id));
@@ -2258,7 +2299,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
         }
         const result = await this.mainService.api.spatialMove(
           this.resourceId,
-          kind.kind,
+          movedKind(kind),
           moves.map(m => ({
             id: m.handle.id,
             position: m.position.toArray(),
@@ -2344,7 +2385,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   private async updateSelectionPanels() {
     const token = ++this.selectionPanelsToken;
     const kind = this.editKind$.value;
-    const handle = this.selection.length === 1 ? this.selection[0] : null;
+    // a kind of polygons shows the selected polygons' properties instead of their vertices' data
+    const handle = this.selection.length === 1 && !kind?.polygons_of ? this.selection[0] : null;
     const data = this.resourceData;
     let selectionPanels: DataPanel[] = [];
     if (kind && handle && this.resourceId && data) {
@@ -2370,7 +2412,37 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
     this.selectionPanels = selectionPanels;
     this.updateHandleSection(kind?.kind ?? null, handle);
+    this.updatePolygonSection();
     this.cdr.markForCheck();
+  }
+
+  // The adapter's properties of the selected polygons (`polygonComponent`) while a kind of polygons is active, with the
+  // inputs it declares; given again after a change of the textures exported (`textureUrl`)
+  private updatePolygonSection() {
+    const kind = this.editKind$.value;
+    const component =
+      kind?.polygons_of && this.polygonSelection.length && this.resourceId
+        ? this.adapter?.polygonComponent?.(kind.kind)
+        : null;
+    if (!component) {
+      this.polygonSection = null;
+      return;
+    }
+    const inputs: TrackPolygonProperties & Record<string, unknown> = {
+      resourceId: this.resourceId,
+      resourceSchema: this.resourceSchema,
+      data: this.resourceData,
+      polygons: this.polygonSelection,
+      disabled: this.disabled,
+      linkedFiles: this.linkedFiles,
+      layout: this.layout,
+      textureUrl: this.areaTextureUrl(),
+    };
+    const declared = reflectComponentType(component)?.inputs.map(x => x.templateName) || [];
+    this.polygonSection = {
+      component,
+      inputs: Object.fromEntries(Object.entries(inputs).filter(([key]) => declared.includes(key))),
+    };
   }
 
   // The adapter's section of the selected handle (`handleComponent`), with the inputs it declares

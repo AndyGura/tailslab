@@ -75,7 +75,8 @@ export function tnfsHandleArea(data: BlockData, kind: string, id: string): numbe
   if (kind === 'road_point') {
     return +id;
   }
-  if (kind === 'terrain_vertex') {
+  if (kind === 'terrain_vertex' || kind === 'terrain_polygon') {
+    // a polygon: its first road point
     const [chunk, row] = id.split('/').map(x => +x);
     return chunk * TNFS_POINTS_PER_CHUNK + row;
   }

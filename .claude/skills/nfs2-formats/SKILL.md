@@ -192,10 +192,20 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   gets its prop description's vertices turned, a copy appended when other props use it; handle rotation = the first
   keyframe's quaternion in export axes, (-x, -z, -y, w)), `sound` / `point_10` (the records of the extrablocks
   sound_sources (17) / points_10 (10), ids `<block>/<extrablock>/<record>`, icons), `terrain_vertex` (a block's own
-  vertices, id `<block>/<vertex>`, 8.8 relative to the block; the vertices at the same place move along, each stored
+  vertices and the copies below `nv8` no own vertex of the next block or of the block stands at (14..63 per NFS2 /
+  NFS2 SE track; every copy of the cut sample's last block), id `<block>/<vertex>`, 8.8 relative to the block (a copy: to
+  the next block); several turn around their centre; `lods` the levels of detail whose polygons use it, of the block
+  and of the previous one (`_vertex_lods`); the vertices at the same place move along, each stored
   relative to its own block: `vertices_at` of `library/spatial_edit.py` in the block, the blocks before and after it
   and the blocks of its `block_numbers` (`track_blocks_near`): the previous block's first `nv8` are copies of this
-  block's vertices, every track repeats some of a block's own, TR08 some of the next block's), `road_point` and
+  block's vertices, every track repeats some of a block's own, TR08 some of the next block's), `terrain_polygon`
+  (`polygons_of` `terrain_vertex`: every polygon of a block's 6 sets, id `<block>/<set>/<polygon>` with the game's set
+  number 0..5 (`POLYGON_SETS`: `low_polygons`, `low_extra_polygons`, `medium_*`, `high_*`), `lods` [2], [1], [0] as the
+  export's `_lod<n>_` and the viewer's LOD; `data_path` its record; corners its vertices in stored order, the export's
+  quad (its triangles the fan from the first), consecutive corners at one handle merged; a corner on a copy (below
+  `nv8`) has the handle at its place (`_vertex_handle_places`: the next block's own vertex, else the block's, else
+  the copy's own); `two_sided`: nfs2sea.exe culls no track polygon; moved by its vertices, `spatial_move` refuses it;
+  its texture an entry of the COL's textures_map, shared by every polygon and prop drawn with it), `road_point` and
   `col_prop` the COL
   file's (`spatial_edit_resource`: `MapColFile` is `Nfs2ColSpatialEditable`): a slice moved turns the forward vector of
   it and of the previous one to the next slice, their right vector kept perpendicular with its bank, normal = forward
@@ -227,7 +237,7 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   and `nfs2_ai_lanes` (`.QAL`): nfs2sen.exe AiSpeeds_Init 0x42f070 reads `.QPS` / `.QPL` in the simulation style
   (g_gs_style 0), `.QAS` / `.QAL` in the others (arcade 1), `TR<nn>B.*` backward; a lanes byte 0 is no preference
   (AI_VoteFileLane 0x42a9d0 skips it; TR02.QAL is all 0). The TRK schema carries the linked records' schemas (`linked_schemas`: `col_slice`,
-  `ai_speed`, `ai_lanes`) for their descriptions.
+  `col_texture`, `ai_speed`, `ai_lanes`) for their descriptions.
 - Frontend (`nfs2-track.ts`, `NFS2_TRACK_ADAPTER`): the area is a slice (8 per block); `Nfs2TrackAreaComponent`
   (`nfs2-track-area/`) edits the slice (the COL record, read with `retrieveValue`, changed by its id: position, borders,
   walls (named by the crash handler's sound sets, `flags`' description), lanes, lane widths, open lanes, vectors;
@@ -236,13 +246,24 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   overlays: the lanes left / right (traffic lanes) and the AI racers' lane (its title names the file and the races
   reading it, `nfs2AiLanesRaces`); areaShapes: the block between the borders, posts at the borders and the lanes'
   edges. The track entity: `Nfs2TrackMapEntity` (nfs-three-lib, the look above). No light sources in the track files.
+  `handleArea`: a terrain polygon's area is the slice of its block nearest to its centre.
+- Terrain polygon panel (`polygonComponent`: `Nfs2PolygonPropertiesComponent`, `nfs2-polygon-properties/`, on
+  `TrackPolygonPropertiesBase`): the texture picker offers the texture map entries by their images
+  (`TrkMapSerializer.area_textures` group `texture_map`: entry index -> the QFS image name of its `texture_number`, an
+  entry without image left out; labels "Entry <n>: <image> (mirrored, turned 90°...)"), one change of the polygons'
+  `texture` in the TRK; the checkboxes are bits of the selected polygons' entries (the COL's records, read with
+  `retrieveValue`, read again after a change of the COL; one change of the COL): `flags` `double_sided`,
+  `cull_mode_0`, `color_keyed` (not `animated`: it takes the entry's frames and delay) and the `alignment` mirrors and
+  turns, their tooltips the `col_texture` descriptions; the texture of one polygon with its corners where the entry's
+  `alignment` puts them (`nfs2TextureUvs`, the TS twin of `nfs2_texture_uvs`), not editable.
 - Extrablocks of the TRK blocks (`ColExtraBlock`, `resources/eac/maps/nfs_common.py`): `sound_sources` (17,
   `SoundSourceExtraDataRecord`: position, sample of `AUDIO/SFX/PC/TRAMB<nn>.BNK`, mode 1 now and then / else all the
   time; read by 0x436980 / 0x435b40 for the blocks near the view), `points_10` (10, `PointExtraDataRecord`: loaded at
   slot +0x480 by 0x437420, never read by nfs2sen.exe / nfs2sea.exe), `unknown_14` (14, NFS2 TR07 only, no lookup asks
   for it). The extrablock lookups (Stm_Extrablock 0x461b50) are of types 4..13 and 17..19.
 - "Edit texture" (`Nfs2TrackSpatialEditable.spatial_textures`, `TrkMapSerializer.texture_names` /
-  `col_texture_names`): a prop's model and the highest level's polygons at a terrain vertex (TRK), the COL's
+  `col_texture_names`): a prop's model, the highest level's polygons at a terrain vertex and a terrain polygon's
+  entry (an animated one's first frame) (TRK), the COL's
   track-wide props, through the COL's texture map to the images of the track's QFS (`NFS2_TRACK_TEXTURES`). A GEO
   model's polygons: their `texture_name` in the QFS named as the model (`NFS2_GEO_TEXTURES`).
 

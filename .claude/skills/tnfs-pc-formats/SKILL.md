@@ -42,7 +42,9 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
   outwards from the fence vertex (within `FENCE_WALL_MAX_ANGLE`), the fence bottom moves `FENCE_WALL_SHIFT` towards
   the road along the terrain edge, or the wall and the fence z-fight (TR7, TR4). Mesh names in the single-file map are
   `terrain_chunk_{i}_{0..9}_{texture}` (strips) and `terrain_chunk_{i}_{left|right}fence_{texture}`: nfs-web picks the
-  material from the text after the last `_`.
+  material from the text after the last `_`. The terrain materials (`TnfsTrackMapEntity`, nfs-web's map) cut out the
+  texels of alpha 0 (alpha test 0.5): a fence's see-through texels would otherwise write depth, and the terrain behind
+  it drawn after it would not show (the sky would).
 - Chunked export (`maps__save_as_chunked`): files of `maps__tnfs_chunks_per_file` TRI chunks each (TNFS only, default
   1; the last file can hold fewer), named `terrain_chunk_<n>`, or `terrain_block<chunks per file>_<n>` with more than
   one chunk per file, positioned at the first road point of their first chunk (map dummy `chunk_<n>`, `chunk` = the
@@ -58,9 +60,15 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
 - Spatial edits of `TriMap` (export space = game axes with y / z swapped): `prop` (re-anchored to the nearest road
   point, 8.8 offset, yaw as the 8-bit angle relative to the road heading), `terrain_vertex` (id `<chunk>/<row>/<A
   index>`; rows are offset chains A0 <- road point, A1 / A6 <- A0, A2..A5 / A7..A10 <- the previous one: the next
-  vertex's offset is fixed so it stays), `road_point` (its terrain row and props move with it; orientation, slope =
-  atan2(dy, horizontal distance) and side normal of the point and the previous one are recomputed, side normal kept
-  half-length with its tilt).
+  vertex's offset is fixed so it stays; several turn around their centre), `terrain_polygon` (`polygons_of`
+  `terrain_vertex`, id `<chunk>/<quad>/<strip>`: the quad of strip 0..9 (from the left edge) between road rows `quad`
+  and `quad` + 1, row 4 the next chunk's row 0, none after an open track's last chunk; its corners the vertices
+  `TerrainChunk.build_models` draws there (`_terrain_polygon_handle`: a lane split row draws A10 A9 A7 A6 A0 A1 A1 A2..A5,
+  the next chunk's row 0 after a chunk starting with a lane merge A10 A9 A8 A6 A0 A1 A1 A2..A5, a tunnel's ceiling in
+  its strip's place, picked by the export's matrix row as it does), counter-clockwise from above from the corner the
+  export's triangles fan from; `data_path` its chunk, `properties.texture_index` its strip's place in `texture_ids`),
+  `road_point` (its terrain row and props move with it; orientation, slope = atan2(dy, horizontal distance) and side
+  normal of the point and the previous one are recomputed, side normal kept half-length with its tilt).
 - GUI editing of a TRI (the track viewer, skill `track-viewer-and-3d-export`; `TNFS_TRACK_ADAPTER` and `tnfs-track.ts`
   in `frontend/.../editor/eac/track-map.block-ui/`): the area is a road point; its sections (`TnfsTrackAreaComponent`)
   edit the road point (position, heading / slope / slant in degrees, verges, barriers, shoulder surfaces and collision
@@ -69,7 +77,9 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
   to the edge, as `TerrainChunk.build_models` maps them; each id and the fence's with a thumbnail of its image, a
   click opening the images of its kind to pick another: `TriMapSerializer.area_textures`, the PlayStation tracks'
   of their PSH files) and the chunk's AI speeds; "Props of chunk n" lists the
-  props anchored to its road points. The viewport draws the chunk's outline (A5 / A10 of its rows and the next chunk's
+  props anchored to its road points. The selected terrain polygons' panel (`TnfsPolygonPropertiesComponent`,
+  `tnfs-polygon-properties/`) sets the texture id of their strips (each once, one change), picked by its image (the
+  'terrain' group of `area_textures`): the 4 quads of a strip along a chunk share it. The viewport draws the chunk's outline (A5 / A10 of its rows and the next chunk's
   first row), the road point's row and posts at its verges and barriers along the side normal (2 x the stored half
   vector), as `tnfs-track.ts` computes them from the data.
 - Props are dummies `proxy_<n>` (`_prop_json`) with properties `is_prop`, `type`, `road_index`, `object_index` (index
@@ -88,7 +98,7 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
 - "Edit texture" (`TriMap.spatial_textures`, `TriMapSerializer.texture_names`: names in the export of the track's FAM,
   `TNFS_TRACK_FAM`): a prop's bitmaps (every frame of an animated one, `foreground/<n>/<alias>`) or its model's textures
   (`props/<n>/0/assets/<alias>`: the SHPI after the ORIP), a terrain vertex's strips (`background/<n>/<alias>`, strip i
-  between matrix columns i and i + 1) and fence. An ORIP / ORIX model's polygons: the images of `require_shpi`
+  between matrix columns i and i + 1) and fence, a terrain polygon's strip. An ORIP / ORIX model's polygons: the images of `require_shpi`
   (`TnfsModelSpatialEditable.mesh_polygon_textures`).
 
 ## TNFS horizon (SIMDATA/*TRACKFM/*.FAM, bitmap `horz`)

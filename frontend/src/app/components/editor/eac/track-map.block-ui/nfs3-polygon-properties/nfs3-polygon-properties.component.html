@@ -1,0 +1,22 @@
+@if (data && selected.length) {
+  <app-polygon-properties-panel
+    [title]="title"
+    [info]="info"
+    [flags]="flags"
+    [texture]="texture"
+    [uvs]="uvs"
+    [uvDecimals]="uvDecimals"
+    [uvHint]="uvHint"
+    [fieldsResource]="fieldsResource"
+    [disabled]="disabled"
+    (flagChange)="setFlag($event.key, $event.on)"
+    (uvChange)="setUv($event.corner, $event.u, $event.v)">
+    <app-track-texture-picker
+      key="Texture"
+      description="The texture_blocks entry the polygons draw (tex_id): an image of the track's QFS with the texture coordinates of its 4 corners, shared by every polygon of the entry"
+      [choices]="choices"
+      [value]="textureId"
+      [disabled]="disabled"
+      (picked)="setTexture($event)"></app-track-texture-picker>
+  </app-polygon-properties-panel>
+}

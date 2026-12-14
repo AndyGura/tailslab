@@ -1873,6 +1873,35 @@ class CrpGeometrySerializer(BaseFileSerializer):
 
         return material_texture
 
+    def area_textures(self, data, block, id: str) -> Dict[str, Dict[int, str]]:
+        """The images of a track's materials, for the track viewer's terrain polygon panel: 'material', `tm` index ->
+        the image the chunks' meshes of the material load (`_chunk_material_texture`), the materials whose image is
+        among the images of the texture archive the viewer exports (`NFS5_TRACK_TEXTURES`, the file names of
+        `ShpiArchiveSerializer.export_file_names`); none for a car or front-end model"""
+        from serializers.archives import ShpiArchiveSerializer
+
+        if data.get('resource_id') != 'karT' or not id:
+            return {}
+        path = NFS5_TRACK_TEXTURES.path(id)
+        shpi = require_resource_as(path_to_name(path), ShpiBlock) if path else None
+        if shpi is None:
+            return {'material': {}}
+        _, shpi_block, shpi_data = shpi
+        names = ShpiArchiveSerializer.export_file_names(ShpiArchiveSerializer.items(shpi_data, shpi_block), False)
+        images = {
+            names[i].lower(): names[i]
+            for i, _, _, _ in shpi_block.items(shpi_data, EacImage)
+            if names.get(i) is not None
+        }
+        materials = self._materials(data, block)
+        material_texture = self._chunk_material_texture(materials)
+        textures = {}
+        for index in sorted(materials):
+            name = images.get((material_texture(index) or '').lower())
+            if name:
+                textures[index] = name
+        return {'material': textures}
+
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
         super().serialize(data, path)
         # a track's textures in `textures/`, a car's or front-end model's in `assets/`
@@ -2088,19 +2117,11 @@ class CrpGeometrySerializer(BaseFileSerializer):
     # change it when `sky/spherical.png` changes for the same sky files, so that the GUI's is written again
     TRACK_SKY_EXPORT_VERSION = 1
 
-    def _write_track_shading(self, data, block, path: str, file_id: Optional[str]) -> List[str]:
-        """ "track_shading.json" (`format_version` 1): what Porsche.exe draws a track's meshes with
-        (serializers/misc/nfs5_track_shading.py; nfs-three-lib `nfs5-track-shading.ts`): `materials` (`tm` index ->
-        `nfs5_track_material_shading`; a chunk's mesh names its material: `crp_mesh_material`), `slices` (the road
-        spline's "DmiS" slice centres, CRP coordinates: the camera's fog is of the slice nearest to it), `fog` (the fog
-        keys of the sky settings `NFS5_TRACK_SKY`, `nfs5_track_fog`; [] without them) and `sky` (null without the
-        sky's files): `image` the sky "sky/spherical.png" (`_write_track_sky`) and what its fog is measured by: the
-        dome (`dome_height` h, `dome_curvature` k, `dome_scale` s: y = s (h - k (x^2 + z^2)) around the eye) and the
-        horizon band (`horizon_top`: its top above the eye on the cylinder of radius 400)"""
-        import json
-
-        from library.utils.nfs5_sky_to_spherical import read_nfs5_sky_settings
-
+    @staticmethod
+    def track_materials_shading(data, block) -> Dict[str, dict]:
+        """How Porsche.exe draws the triangles of each track material: `tm` index (text) ->
+        `nfs5_track_material_shading` of the material's bytes by its render method (the `htMR` part its `desc` names);
+        a material it fails to read is left out (its error printed)"""
         misc_choice = block.field_blocks_map['common_parts'].child
         material_block = misc_choice.possible_blocks[misc_choice.get_choice_index_by_class_name('MaterialPart')]
         methods = nfs5_render_methods(data['common_parts'])
@@ -2126,6 +2147,22 @@ class CrpGeometrySerializer(BaseFileSerializer):
                 shading[index] = nfs5_track_material_shading(raw, methods.get(name), blocks.get(name, {}))
             except struct.error:
                 traceback.print_exc()
+        return shading
+
+    def _write_track_shading(self, data, block, path: str, file_id: Optional[str]) -> List[str]:
+        """ "track_shading.json" (`format_version` 1): what Porsche.exe draws a track's meshes with
+        (serializers/misc/nfs5_track_shading.py; nfs-three-lib `nfs5-track-shading.ts`): `materials` (`tm` index ->
+        `nfs5_track_material_shading`; a chunk's mesh names its material: `crp_mesh_material`), `slices` (the road
+        spline's "DmiS" slice centres, CRP coordinates: the camera's fog is of the slice nearest to it), `fog` (the fog
+        keys of the sky settings `NFS5_TRACK_SKY`, `nfs5_track_fog`; [] without them) and `sky` (null without the
+        sky's files): `image` the sky "sky/spherical.png" (`_write_track_sky`) and what its fog is measured by: the
+        dome (`dome_height` h, `dome_curvature` k, `dome_scale` s: y = s (h - k (x^2 + z^2)) around the eye) and the
+        horizon band (`horizon_top`: its top above the eye on the cylinder of radius 400)"""
+        import json
+
+        from library.utils.nfs5_sky_to_spherical import read_nfs5_sky_settings
+
+        shading = self.track_materials_shading(data, block)
         _, slices, _ = nfs5_track_spline(data)
         sky_path = NFS5_TRACK_SKY.path(file_id) if file_id else None
         settings = b''

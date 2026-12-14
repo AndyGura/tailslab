@@ -293,6 +293,144 @@ class TestNfs2TrackSpatialEdits(unittest.TestCase):
         self.assertEqual(moved[0]['position'], target)
 
 
+def _triangles(corners):
+    """The triangles of the fan of `corners` (from the first), each from its smallest corner on (the same winding),
+    corners in mm: the degenerate ones left out"""
+    result = set()
+    for j in range(1, len(corners) - 1):
+        points = [tuple(round(x * 1000) for x in corners[k]) for k in (0, j, j + 1)]
+        if len(set(points)) == 3:
+            result.add(min(tuple(points[(k + r) % 3] for k in range(3)) for r in range(3)))
+    return result
+
+
+class TestNfs2TerrainPolygons(unittest.TestCase):
+    def test_the_polygon_kind_follows_the_vertex_kind(self):
+        _, block, _ = _read()
+        kinds = {k['kind']: k for k in block.schema['spatial_edit']}
+        names = list(kinds)
+        self.assertEqual(names[names.index('terrain_vertex') + 1], 'terrain_polygon')
+        vertex, polygon = kinds['terrain_vertex'], kinds['terrain_polygon']
+        self.assertEqual(vertex['rotate_axes'], 'xyz')
+        self.assertEqual(polygon['polygons_of'], 'terrain_vertex')
+        self.assertIn('textures_map', polygon['description'])
+
+    def test_terrain_polygons_are_the_quads_the_export_draws_at_the_vertex_handles(self):
+        from resources.eac.maps.nfs2_spatial import POLYGON_SETS
+
+        name, block, data = _read()
+        blocks = trk_blocks(data)
+        vertices = {h['id']: h for h in block.spatial_handles(data, 'terrain_vertex')}
+        polygons = block.spatial_handles(data, 'terrain_polygon')
+        self.assertEqual(len(polygons), sum(len(b[field]) for _, _, b in blocks for field, _ in POLYGON_SETS))
+        for polygon in polygons:
+            self.assertEqual([vertices[v]['position'] for v in polygon['vertices']], polygon['corners'])
+            self.assertTrue(polygon['two_sided'])
+            # the vertex handles show at the level of detail of the polygons using them
+            self.assertTrue(all(polygon['lods'][0] in vertices[v]['lods'] for v in polygon['vertices']))
+        self.assertEqual(
+            {p['id']: p['lods'] for p in block.spatial_handles(data, 'terrain_polygon', [1])}['1/4/0'], [0]
+        )
+        # the export's triangles of every level of a block are the fans of its polygons' corners, the same side out
+        serializer = get_serializer(block, data)
+        inputs = serializer._track_inputs(data, name)
+        for b in range(len(blocks)):
+            exported = {}
+            for mesh in serializer._block_meshes(inputs, data, b, True)[0]:
+                if mesh.texture_id.startswith('lin'):
+                    continue
+                world = [[v[k] - mesh.pivot_offset[k] for k in range(3)] for v in mesh.vertices]
+                lod = int(mesh.name.split('_lod')[1].split('_')[0])
+                for quad in mesh.polygons:
+                    exported.setdefault(lod, set()).update(
+                        _triangles([[world[i][0], world[i][2], world[i][1]] for i in quad])
+                    )
+            drawn = {}
+            for polygon in block.spatial_handles(data, 'terrain_polygon', [b]):
+                drawn.setdefault(polygon['lods'][0], set()).update(_triangles(polygon['corners']))
+            self.assertEqual(drawn, exported)
+
+    def test_a_polygon_on_a_copy_of_the_next_blocks_vertex_has_that_vertexs_handle(self):
+        name, block, data = _read()
+        blocks = trk_blocks(data)
+        _, _, b0 = blocks[0]
+        # a road polygon at the block's end: some of its vertices are copies of block 1's
+        p, record = next(
+            (p, record)
+            for p, record in enumerate(b0['high_polygons'])
+            if any(v < b0['nv8'] for v in record['vertices'])
+        )
+        handle = block.spatial_handle(data, 'terrain_polygon', f'0/4/{p}')
+        for v, vertex_id in zip(record['vertices'], handle['vertices']):
+            b, i = (int(x) for x in vertex_id.split('/'))
+            self.assertEqual(b, 1 if v < b0['nv8'] else 0)
+            self.assertEqual(vertex_world(data, blocks[b][2], b, i), vertex_world(data, b0, 0, v))
+        # the cut track's last block has copies of block 0's vertices block 0 lacks: vertices of their own
+        _, _, b2 = blocks[2]
+        ids = {h['id'] for h in block.spatial_handles(data, 'terrain_vertex', [2])}
+        self.assertEqual(len(ids), len(b2['vertices']))
+        self.assertIn('2/0', ids)
+        self.assertIn('relative to block 0', block.spatial_handle(data, 'terrain_vertex', '2/0')['label'])
+
+    def test_a_polygon_moved_by_its_vertices_takes_its_neighbours_and_the_copies_along(self):
+        name, block, data = _read()
+        handle = block.spatial_handle(data, 'terrain_polygon', '0/4/0')
+        with self.assertRaises(ValueError):
+            block.spatial_move(data, 'terrain_polygon', handle['id'], handle['position'], None)
+        moves = [
+            {'id': v, 'position': [c[0], c[1], c[2] + 1], 'rotation': None}
+            for v, c in zip(handle['vertices'], handle['corners'])
+        ]
+        changes, moved = apply_spatial_moves(name, block, data, 'terrain_vertex', moves)
+        self.assertEqual([h['position'] for h in moved], [m['position'] for m in moves])
+        self.assertEqual(
+            block.spatial_handle(data, 'terrain_polygon', '0/4/0')['corners'], [m['position'] for m in moves]
+        )
+
+    def test_a_polygons_texture_is_its_texture_map_entrys_image(self):
+        from unittest import mock
+
+        from serializers.maps import TrkMapSerializer
+
+        name, block, data = _read()
+        b1 = trk_blocks(data)[1][2]
+        handle = block.spatial_handle(data, 'terrain_polygon', '1/4/0')
+        self.assertEqual(handle['data_path'], 'superblocks/0/blocks/1/high_polygons/0')
+        self.assertEqual(handle['label'], 'Block 1, high polygon 0 (LOD 0)')
+        texture = b1['high_polygons'][0]['texture']
+        serializer = TrkMapSerializer()
+        (_, _, col), _ = require_resource(block.spatial_edit_resource(name, 'road_point'))
+        texture_map = col['extrablocks'][0]['data_records']['data']
+        # the QFS of the track: an image per index, the last ones missing
+        names = [f'IMG{n}' for n in range(200)]
+        with mock.patch.object(TrkMapSerializer, '_qfs_texture_names', return_value=names):
+            self.assertEqual(
+                serializer.texture_names(data, name, 'terrain_polygon', ['1/4/0']),
+                [names[texture_map[texture]['texture_number']]],
+            )
+            textures = serializer.area_textures(data, block, name)['texture_map']
+        self.assertEqual(
+            textures,
+            {tex: names[r['texture_number']] for tex, r in enumerate(texture_map) if r['texture_number'] < 200},
+        )
+        self.assertLess(len(textures), len(texture_map))
+
+    def test_a_texture_or_entry_edit_writes_the_chunks_drawing_it_again(self):
+        name, block, data = _read()
+        serializer = get_serializer(block, data)
+        before = serializer.chunk_fingerprints(data, name)
+        # the polygon panel's texture: the polygon's record in the TRK
+        trk_blocks(data)[1][2]['high_polygons'][0]['texture'] += 1
+        after = serializer.chunk_fingerprints(data, name)
+        self.assertEqual([before[i] != after[i] for i in range(3)], [False, True, False])
+        # its bits: the COL's texture map entry, drawn by every block
+        (_, _, col), _ = require_resource(block.spatial_edit_resource(name, 'road_point'))
+        alignment = col['extrablocks'][0]['data_records']['data'][0]['alignment']
+        alignment['mirror_u'] = not alignment['mirror_u']
+        moved = serializer.chunk_fingerprints(data, name)
+        self.assertTrue(all(after[i] != moved[i] for i in range(3)))
+
+
 class TestNfs2TrackChunkExport(unittest.TestCase):
     def test_chunks_layout_and_fingerprints(self):
         name, block, data = _read()

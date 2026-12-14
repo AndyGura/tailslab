@@ -471,7 +471,7 @@ class TriMapSerializer(BaseFileSerializer):
     def texture_names(self, data: dict, id: str, kind: str, handle_ids: List[str]) -> Optional[List[str]]:
         """The textures (paths in the export of the track's FAM, as the MTL names them) the handles of the track editor's
         `kind` draw: a prop's bitmaps (every frame of an animated one) or its model's textures, the terrain strips and
-        fence at a terrain vertex. None for a kind drawing none"""
+        fence at a terrain vertex, a terrain polygon's strip. None for a kind drawing none"""
         is_opened = data['loop_chunk'] == 0
         if kind == 'prop':
             return [name for k in handle_ids for name in self._prop_texture_names(data, id, int(k), is_opened)]
@@ -495,6 +495,16 @@ class TriMapSerializer(BaseFileSerializer):
                     columns = chunk._fence_columns(is_left) if has_fence and chunk.fence_texture_name else None
                     if columns and columns[min(row, len(columns) - 1)] == m:
                         names.append(chunk.fence_texture_name)
+            return names
+        if kind == 'terrain_polygon':
+            from resources.eac.maps.tnfs import TriMap
+
+            # the texture of the quad's strip in its chunk
+            names = []
+            for handle_id in handle_ids:
+                i, _, strip = (int(x) for x in handle_id.split('/'))
+                tid = data['terrain'][i]['texture_ids'][TriMap._terrain_strip_texture(strip)]
+                names.append('background/' + self._terrain_texture_name(id, is_opened, tid))
             return names
         return None
 
@@ -2452,8 +2462,11 @@ class TrkMapSerializer(EacTrackSerializer):
 
     def texture_names(self, data: dict, id: str, kind: str, handle_ids: List[str]) -> Optional[List[str]]:
         """The textures (names in the export of the QFS, as the MTL names them) the handles of the track editor's `kind`
-        draw: a prop's model, the polygons at a terrain vertex. None for a kind drawing none"""
-        if kind not in ('prop', 'terrain_vertex'):
+        draw: a prop's model, the polygons at a terrain vertex, a terrain polygon's texture map entry (an animated
+        one's first frame). None for a kind drawing none"""
+        from resources.eac.maps.nfs2_spatial import POLYGON_SETS
+
+        if kind not in ('prop', 'terrain_vertex', 'terrain_polygon'):
             return None
         inputs = self._track_inputs(data, id)
         names = []
@@ -2467,12 +2480,27 @@ class TrkMapSerializer(EacTrackSerializer):
                     [],
                 )
                 names += _description_texture_names(descriptions, record, inputs.get_texture)
+            elif kind == 'terrain_polygon':
+                b, s, p = (int(x) for x in handle_id.split('/'))
+                names.append(inputs.get_texture(inputs.blocks[b][POLYGON_SETS[s][0]][p]['texture'])[0])
             else:
                 b, i = (int(x) for x in handle_id.split('/'))
                 block = inputs.blocks[b]
                 polygons = block[f'{TRK_LODS[0]}_polygons'] + block[f'{TRK_LODS[0]}_extra_polygons']
                 names += [inputs.get_texture(p['texture'])[0] for p in polygons if i in p['vertices']]
         return names
+
+    def area_textures(self, data, block, id: str) -> Dict[str, Dict[int, str]]:
+        """The images of the COL's texture map entries ('texture_map', by entry index: the name of the image of the
+        track's QFS its `texture_number` picks, an animated entry's first frame), the terrain polygons' texture
+        choices; an entry whose image the QFS lacks left out"""
+        inputs = self._track_inputs(data, id)
+        textures = {}
+        for tex, record in enumerate(inputs.texture_map):
+            number = record['texture_number']
+            if number < len(inputs.texture_names) and inputs.texture_names[number] is not None:
+                textures[tex] = inputs.texture_names[number]
+        return {'texture_map': textures}
 
     @staticmethod
     def col_texture_names(col_data: dict, id: str, handle_ids: List[str]) -> List[str]:
@@ -3304,8 +3332,8 @@ class FrdMapSerializer(EacTrackSerializer):
     def texture_names(self, data: dict, id: str, kind: str, handle_ids: List[str]) -> Optional[List[str]]:
         """The textures (names in the export of the QFS, every frame of an animated one) the handles of the track
         editor's `kind` draw: an extra object's, the polygons at a terrain vertex (the highest level of detail and the
-        block objects). None for a kind drawing none"""
-        if kind not in ('prop', 'terrain_vertex'):
+        block objects), a terrain polygon's. None for a kind drawing none"""
+        if kind not in ('prop', 'terrain_vertex', 'terrain_polygon'):
             return None
         painter = self._painter(data, id)
 
@@ -3316,6 +3344,13 @@ class FrdMapSerializer(EacTrackSerializer):
                 names += painter.animations[name]['frames'] if name in painter.animations else [name]
             return names
 
+        if kind == 'terrain_polygon':
+            from resources.eac.maps.nfs3_spatial import FrdSpatialEditable
+
+            records = {}
+            for b in {int(x.split('/')[0]) for x in handle_ids}:
+                records.update({x: p for x, _, _, p in FrdSpatialEditable._block_polygons(data, b)})
+            return textures(records[x] for x in handle_ids if x in records)
         names = []
         for handle_id in handle_ids:
             if kind == 'prop':
@@ -3340,6 +3375,19 @@ class FrdMapSerializer(EacTrackSerializer):
             ]
             names += textures(p for p in polygons if v in p['vertices'])
         return names
+
+    def area_textures(self, data, block, id: str) -> Dict[str, Dict[int, str]]:
+        """The `texture_blocks` entries a terrain polygon's `tex_id` takes, by the image of the track's QFS they draw
+        ('texture_blocks': entry -> the image's name in the export of the QFS); the lane markings' entries (images of
+        SFX.FSH) and those of an image the QFS lacks left out"""
+        names = self._qfs_texture_names(lambda: self._texture_archive(id))
+        return {
+            'texture_blocks': {
+                i: names[t['texture_id']]
+                for i, t in enumerate(data['texture_blocks'])
+                if t['is_lane'] != 'lane' and t['texture_id'] < len(names) and names[t['texture_id']]
+            }
+        }
 
     def _block_meshes(self, data: dict, block_i: int, painter: _Nfs3TrackPainter) -> List[SubMesh]:
         """The terrain (every level, `_terrain_meshes`), the block objects (POLYOBJ, their vertices in the block's
@@ -4193,10 +4241,12 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
         return sorted({nfs4_lane_material(p).split('@')[0] for trk_block in data['blocks'] for p in trk_block['lanes']})
 
     def texture_names(self, data: dict, id: str, kind: str, handle_ids: List[str]) -> Optional[List[str]]:
-        """The textures (names in the export of the QFS) the handles of the track editor's `kind` draw: an extra
-        object's, the polygons at a terrain vertex (the highest level of detail and the block objects). None for a kind
-        drawing none"""
-        if kind not in ('prop', 'terrain_vertex'):
+        """The textures (names in the export of the QFS, every frame of an animated one) the handles of the track
+        editor's `kind` draw: an extra object's, the polygons at a terrain vertex (the highest level of detail and the
+        block objects), a terrain polygon's. None for a kind drawing none"""
+        from resources.eac.maps.nfs4_spatial import NFS4_POLYGON_CHUNKS
+
+        if kind not in ('prop', 'terrain_vertex', 'terrain_polygon'):
             return None
         painter = self._painter(id)
         polygon_texture = painter.object_polygon_texture if kind == 'prop' else painter.polygon_texture
@@ -4205,6 +4255,9 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
         for handle_id in handle_ids:
             if kind == 'prop':
                 polygons = objects[handle_id]['polygons'] if handle_id in objects else []
+            elif kind == 'terrain_polygon':
+                b, c, k = (int(x) for x in handle_id.split('/'))
+                polygons = [data['blocks'][b][NFS4_POLYGON_CHUNKS[c]][k]]
             else:
                 b, v = (int(x) for x in handle_id.split('/'))
                 trk_block = data['blocks'][b]
@@ -4219,6 +4272,24 @@ class Nfs4FrdMapSerializer(EacTrackSerializer):
                 animation = painter.animations.get(material)
                 names += animation['frames'] if animation else [material_texture(material)]
         return names
+
+    # slots 0..6 of the texture table are the first 7 images of the QFS, which nfs4.exe's track texture loader does not
+    # load (1x1 placeholders in the tracks)
+    FIRST_LOADED_TEXTURE_SLOT = 7
+
+    def area_textures(self, data, block, id: str) -> Dict[str, Dict[int, str]]:
+        """The texture slots a terrain polygon's `texture` takes, by their image ('texture': slot -> the image's name in
+        the export of the QFS; the slots skip the mirrored copies, the first 7 left out: not loaded by the game)"""
+        names = self._qfs_texture_names(
+            lambda: _require_nfs4_texture_archive(id), keep=lambda x: not _is_mirrored_copy(x)
+        )
+        return {
+            'texture': {
+                slot: name
+                for slot, name in enumerate(names)
+                if slot >= self.FIRST_LOADED_TEXTURE_SLOT and name is not None
+            }
+        }
 
     def _block_meshes(self, trk_block: dict, block_i: int, painter: _Nfs4TrackPainter) -> List[SubMesh]:
         """The terrain (every level the settings ask for), the block objects and the lane markings (with the highest
@@ -4556,7 +4627,7 @@ def nfs6_route_model_files(drvpath: Optional[str], track_dir: Optional[str]) -> 
 
 
 # a change of what the track viewer's export writes of an NFS6 level makes every file of it again
-NFS6_TRACK_EXPORT_VERSION = 2
+NFS6_TRACK_EXPORT_VERSION = 3
 # one export of a level at a time: the GUI asks for chunks and handles from several threads at once
 _NFS6_TRACK_LOCK = threading.RLock()
 
@@ -4786,15 +4857,41 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
         archives += [archive for _, _, archive in nfs6_persist_models(NFS6_TRACK_PERSIST.path(race.id)).values()]
         return list(dict.fromkeys(a[0] for a in archives if a))
 
+    def area_textures(self, data, block, id: str) -> Dict[str, Dict[int, str]]:
+        """The images the compartments' triangles can draw, of the track polygon panel: 'track', every image of their
+        texture archive (track.fsh, `_whole_track_files` writes each one) by the value of a texture reference naming it
+        (`texture_reference_value`), as "textures/" names it (prefixed "t")"""
+        from resources.eac.maps.nfs6_level import chunk_compartments, texture_reference_value
+        from resources.eac.maps.nfs6_race import Nfs6Race
+        from serializers.geometries import eagl_texture_archive_name, eagl_texture_file_name, find_eagl_texture_archive
+
+        files = chunk_compartments(Nfs6Race.of(data, id))
+        if not files:
+            return {'track': {}}
+        prefix = eagl_texture_archive_name(os.path.basename(files[0]))[0]
+        images = self._archive_images(find_eagl_texture_archive(path_to_name(files[0])))
+        return {'track': {texture_reference_value(name): prefix + eagl_texture_file_name(name) for name in images}}
+
+    @staticmethod
+    def _archive_images(archive) -> List[str]:
+        """The aliases of the images of an FSH archive ((id, block, data), None: none), each once"""
+        from resources.eac.bitmaps import EacImage
+
+        if archive is None:
+            return []
+        _, shpi_block, shpi_data = archive
+        return list(dict.fromkeys(child['alias'] for _, child, _, _ in shpi_block.items(shpi_data, EacImage)))
+
     @staticmethod
     def _whole_track_files(
         files_of: List[str], path: str, key: str, levelg_id: Optional[str] = None, persist: Optional[str] = None
     ) -> Tuple[List[str], dict]:
         """The files of the track viewer's export besides the chunks, written once per set of compartments (`key`,
-        kept in "track_state.json" with the chunks' pivots and the textures' names): every texture of the compartments
-        shown and of the level's props (levelG.o `levelg_id`: "level.fsh", its texture names prefixed "l"; "textures/",
-        those of another set deleted first), "terrain_chunks.json" and the location's sky and persistent model of
-        the persist.viv `persist` (`nfs6_persist_models`: "sky.bin" / ".json", "persistent.bin" / ".json")"""
+        kept in "track_state.json" with the chunks' pivots and the textures' names): every image of the compartments'
+        texture archive (track.fsh: a triangle's texture picked in the polygon panel is any of them, `area_textures`)
+        and every texture of the level's props (levelG.o `levelg_id`: "level.fsh", its texture names prefixed "l";
+        "textures/", those of another set deleted first), "terrain_chunks.json" and the location's sky and persistent
+        model of the persist.viv `persist` (`nfs6_persist_models`: "sky.bin" / ".json", "persistent.bin" / ".json")"""
         import glob
         from serializers.geometries import export_fsh_textures, find_eagl_texture_archive, eagl_texture_archive_name
         from serializers.misc.nfs6_track import nfs6_mesh_textures, nfs6_model_files, nfs6_persist_models
@@ -4819,7 +4916,8 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
             pivots.append(_nfs6_pivot(meshes))
             archive_name = eagl_texture_archive_name(os.path.basename(file_path))
             if archive_name not in archives and model_id:
-                archives[archive_name] = (find_eagl_texture_archive(model_id), set())
+                archive = find_eagl_texture_archive(model_id)
+                archives[archive_name] = (archive, set(Nfs6AiPathsSerializer._archive_images(archive)))
             if archive_name in archives:
                 archives[archive_name][1].update(nfs6_mesh_textures(meshes))
         if levelg_id:

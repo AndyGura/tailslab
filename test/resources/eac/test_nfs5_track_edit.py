@@ -5,6 +5,7 @@ import shutil
 import struct
 import tempfile
 import unittest
+from collections import Counter
 from unittest import mock
 
 from api.endpoints.file_api import FileAPI
@@ -37,6 +38,19 @@ def _read_json(path):
 
 def _xyz(d):
     return [d['x'], d['y'], d['z']]
+
+
+def _triangle(points):
+    """A triangle's corners (rounded to a millimetre) from its least one on, in their order: its facing kept"""
+    corners = [tuple(round(c, 3) for c in p) for p in points]
+    first = corners.index(min(corners))
+    return tuple(corners[first:] + corners[:first])
+
+
+def _at(data, path):
+    for key in path.split('/'):
+        data = data[int(key) if isinstance(data, list) else key]
+    return data
 
 
 class TestNfs5TrackEdits(unittest.TestCase):
@@ -89,6 +103,27 @@ class TestNfs5TrackEdits(unittest.TestCase):
         (_, block, data), _ = require_resource(linked_id)
         return linked_id, block, data
 
+    def export_triangles(self, chunks) -> Counter:
+        """The triangles the chunk export draws of the terrain (the articles but the objects) of `chunks`, export axes
+        (`_triangle`)"""
+        import config
+        from serializers.geometries import OBJ_EXPORT_SETTINGS
+
+        serializer = get_serializer(self.block, self.data)
+        serializer.settings = config.conversion_config(
+            {**OBJ_EXPORT_SETTINGS, 'maps__save_as_chunked': True, 'maps__save_all_lods': True}
+        )
+        layout = nfs5_track_chunks(self.data)
+        material_texture = serializer._chunk_material_texture(serializer._materials(self.data, self.block))
+        scenes, names = serializer._track_chunk_scenes(self.data, self.block, material_texture, layout, chunks, None)
+        props = set(nfs5_track_props(self.data))
+        triangles = Counter()
+        for k, scene in zip(chunks, scenes):
+            for mesh in scene.sub_meshes:
+                if names[k][mesh.name]['article'] not in props:
+                    triangles.update(_triangle([mesh.vertices[v] for v in polygon]) for polygon in mesh.polygons)
+        return triangles
+
     def instance_with_lights(self) -> int:
         """A template with lights (a sawhorse) placed on the track as an instance: its Base flag 0x8000 cleared"""
         for i, article in enumerate(self.data['articles']):
@@ -109,6 +144,7 @@ class TestNfs5TrackEdits(unittest.TestCase):
                 'dummy',
                 'prop',
                 'terrain_vertex',
+                'terrain_polygon',
                 'road_point',
                 'light',
                 'sound',
@@ -120,6 +156,10 @@ class TestNfs5TrackEdits(unittest.TestCase):
         )
         icons = {k['kind']: k.get('icon') for k in self.block.schema['spatial_edit']}
         self.assertEqual((icons['light'], icons['sound']), ('lightbulb', 'volume_up'))
+        # the terrain's polygons are of its vertices, which turn too
+        kinds = {k['kind']: k for k in self.block.schema['spatial_edit']}
+        self.assertEqual(kinds['terrain_polygon']['polygons_of'], 'terrain_vertex')
+        self.assertEqual(kinds['terrain_vertex']['rotate_axes'], 'xyz')
 
     def test_the_props_are_the_tagged_articles_but_the_templates(self):
         layout = nfs5_track_chunks(self.data)
@@ -376,6 +416,120 @@ class TestNfs5TrackEdits(unittest.TestCase):
         self.assertEqual(_xyz(shared_edge['p0']), shared_before)
         self.assertAlmostEqual(own_edge['p0']['x'], own_before[0] + 5, places=3)
         self.assertEqual([own_edge['p0'][c] for c in 'yz'], own_before[1:])
+
+    def test_the_terrain_polygons_are_the_primitives_the_export_draws_at_the_vertex_handles(self):
+        # the skid pad's triangle parts are lists: one of chunk 5 read as a quad list, another as a strip
+        props = set(nfs5_track_props(self.data))
+        layout = nfs5_track_chunks(self.data)
+        parts = [
+            (i, j, part)
+            for i, article in enumerate(self.data['articles'])
+            if layout.article_chunks[i] == 5 and i not in props
+            for j, part in nfs5_parts(article, 'rp')
+            if part['part_info']['lod'] == 0 and part['num_data'] >= 12
+        ]
+        (qi, qj, quad_part), (_, _, strip_part) = parts[:2]
+        quad_part['data']['primitive_type'] = 4
+        strip_part['data']['primitive_type'] = 1
+        polygons = self.block.spatial_handles(self.data, 'terrain_polygon', [5])
+        vertices = {h['id']: h for h in self.block.spatial_handles(self.data, 'terrain_vertex', [5])}
+        for polygon in polygons:
+            self.assertEqual(polygon['chunk'], 5)
+            # every corner a vertex handle of the polygon's level of detail, where the handle is
+            self.assertEqual([vertices[v]['position'] for v in polygon['vertices']], polygon['corners'])
+            self.assertTrue(all(vertices[v]['lods'] == polygon['lods'] for v in polygon['vertices']))
+        # the levels of detail of the viewer's choice
+        self.assertEqual({p['lods'][0] for p in polygons}, {0, 1, 2, 3})
+        self.assertEqual(len({p['id'] for p in polygons}), len(polygons))
+        # the polygons of a part
+        counts = Counter(p['data_path'] for p in polygons)
+        self.assertTrue(all(p['properties']['part_polygons'] == counts[p['data_path']] for p in polygons))
+        quads = [p for p in polygons if p['data_path'] == f'articles/{qi}/parts/{qj}/data']
+        # its 12 positions: vertices 10 0 2 10 (one triangle repeats a vertex: a triangle left), 2 4 5 10, 4 5 4 11 (none)
+        self.assertEqual([len(p['corners']) for p in quads], [3, 4])
+        quad = quads[1]
+        self.assertIn('Quad', quad['label'])
+        # the export's triangles are the fans of the polygons' corners, the same side in front
+        fans = Counter(
+            _triangle([c[0], c[k], c[k + 1]]) for c in (p['corners'] for p in polygons) for k in range(1, len(c) - 1)
+        )
+        self.assertEqual(fans, self.export_triangles([5]))
+        # one by its id, its first triangle's of the model; not by its second's
+        self.assertEqual(self.block.spatial_handle(self.data, 'terrain_polygon', quad['id']), quad)
+        with self.assertRaises(ValueError):
+            self.block.spatial_handle(self.data, 'terrain_polygon', str(int(quad['id']) + 1))
+        prop_triangle = next(
+            k for k, polygon in enumerate(self.block._layout(self.data).polygons) if polygon[0] in props
+        )
+        with self.assertRaises(ValueError):
+            self.block.spatial_handle(self.data, 'terrain_polygon', str(prop_triangle))
+
+    def test_a_terrain_polygon_is_of_its_part_its_material_and_texture_coordinates(self):
+        from serializers.geometries import CrpGeometrySerializer, _crp_texture_tag
+
+        polygons = self.block.spatial_handles(self.data, 'terrain_polygon', [5])
+        polygon = polygons[0]
+        part = _at(self.data, polygon['data_path'])
+        self.assertEqual(part['identifier'], 'rp')
+        # a triangle: the model editor's polygon of the same id
+        model = self.block.spatial_handle(self.data, 'polygon', polygon['id'])
+        self.assertEqual(
+            (model['corners'], model['vertices'], model['uvs']),
+            (polygon['corners'], polygon['vertices'], polygon['uvs']),
+        )
+        # a texture coordinate other polygons use too is shared
+        users = Counter(path for p in polygons for path in {u['path'] for u in p['uvs'] if u})
+        for p in polygons:
+            for uv in p['uvs']:
+                self.assertEqual(uv['shared'], users[uv['path']] > 1)
+                self.assertIn('u', _at(self.data, uv['path']))
+        # drawn from both sides when its material culls none (300 of the skid pad's, none in chunk 5)
+        shading = CrpGeometrySerializer.track_materials_shading(self.data, self.block)
+        sides = Counter(
+            (p['two_sided'], shading[str(_at(self.data, p['data_path'])['data']['material_index'])]['cull'])
+            for p in self.block.spatial_handles(self.data, 'terrain_polygon', None)
+        )
+        self.assertEqual(set(sides), {(True, 0), (False, 1)})
+        self.assertEqual(sides[(True, 0)], 300)
+        # its texture: its part's material's
+        materials = CrpGeometrySerializer._materials(self.data, self.block)
+        textures = self.block.spatial_textures(self.data, 'terrain_polygon', [polygon['id']], self.name)
+        self.assertEqual(
+            [t.name for t in textures],
+            [_crp_texture_tag(materials[part['data']['material_index']]['tex_page_index']).strip()],
+        )
+        # moved by its vertices
+        with self.assertRaises(ValueError):
+            self.block.spatial_move(self.data, 'terrain_polygon', polygon['id'], polygon['position'], None)
+
+    def test_the_materials_images_and_a_chunk_drawn_again_after_a_material_or_uv_edit(self):
+        from serializers.geometries import CrpGeometrySerializer
+
+        # the track's FSH: a TNFS one, its image 0000 named by a material
+        fsh_path = os.path.join(os.path.dirname(self.track_path), 'skidpad.fsh')
+        shutil.copy(os.path.join(SAMPLES, 'AL1.FSH'), fsh_path)
+        self.addCleanup(clear_file_cache, fsh_path)
+        polygon = self.block.spatial_handles(self.data, 'terrain_polygon', [5])[0]
+        part = _at(self.data, polygon['data_path'])
+        material = part['data']['material_index']
+        materials = CrpGeometrySerializer._materials(self.data, self.block)
+        materials[material]['tex_page_index'] = struct.unpack('<i', b'0000')[0]
+        serializer = get_serializer(self.block, self.data)
+        self.assertEqual(serializer.area_textures(self.data, self.block, self.name), {'material': {material: '0000'}})
+        out = os.path.join(self.temp_dir.name, 'out')
+        with mock.patch('traceback.print_exc'):
+            fingerprints = [
+                serializer.serialize_chunks(self.data, out, self.name, self.block, [5])['chunks'][5]['fingerprint']
+            ]
+            part['data']['material_index'] = next(k for k in materials if k != material)
+            fingerprints.append(
+                serializer.serialize_chunks(self.data, out, self.name, self.block, [5])['chunks'][5]['fingerprint']
+            )
+            _at(self.data, polygon['uvs'][0]['path'])['u'] += 0.25
+            fingerprints.append(
+                serializer.serialize_chunks(self.data, out, self.name, self.block, [5])['chunks'][5]['fingerprint']
+            )
+        self.assertEqual(len(set(fingerprints)), 3)
 
     def test_a_moved_slice_takes_its_racing_line_points_along(self):
         self.block.spatial_edit_resource(self.name, 'road_point')

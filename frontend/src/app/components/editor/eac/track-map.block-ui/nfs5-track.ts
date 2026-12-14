@@ -12,6 +12,7 @@ import { Nfs5TrackMapEntity } from '../../../../../nfs-three-lib/nfs5-track-map-
 import { Nfs5TrackAreaComponent } from './nfs5-track-area/nfs5-track-area.component';
 import { Nfs5TrackSoundComponent } from './nfs5-track-sound/nfs5-track-sound.component';
 import { Nfs5TrackSceneElementComponent } from './nfs5-track-scene-element/nfs5-track-scene-element.component';
+import { Nfs5PolygonPropertiesComponent } from './nfs5-polygon-properties/nfs5-polygon-properties.component';
 import { fetchExportJson, layoutExtra as extraOf } from './track-export-files';
 import { sliceAreaShapes, sliceRuns } from './track-slices';
 
@@ -195,7 +196,7 @@ export function nfs5AreaShapes(data: BlockData, n: number, splinePoints: TrackSp
 }
 
 // The road point of a selected handle: a slice's (the road, the AI lines), else the one nearest to the handle (an
-// object, a light, a sound source, a vertex)
+// object, a light, a sound source, a vertex, a terrain polygon: its centre)
 export function nfs5HandleArea(
   kind: string,
   id: string,
@@ -365,7 +366,7 @@ export async function nfs5Overlays(data: BlockData, serializedPaths: string[]): 
 // road piece of the race route (a chain along it, closed on a circuit) and `track_layout.json`: the chunks' positions,
 // the race route (its slices, the slice and chunk of each point), the other roads, the sections, the chunk of every
 // article. The area is a route point, its data the slice's (`Nfs5TrackAreaComponent`). Textures come from the FSH file
-// the CRP names
+// the CRP names; the selected terrain polygons' material and texture coordinates: `Nfs5PolygonPropertiesComponent`
 export const NFS5_TRACK_ADAPTER: TrackMapAdapter = {
   loadLayout: nfs5LoadLayout,
   textureArchive: 'nfs5_track_textures',
@@ -393,5 +394,6 @@ export const NFS5_TRACK_ADAPTER: TrackMapAdapter = {
       : kind === 'trigger' || kind === 'camera'
         ? Nfs5TrackSceneElementComponent
         : null,
+  polygonComponent: kind => (kind === 'terrain_polygon' ? Nfs5PolygonPropertiesComponent : null),
   overlays: nfs5Overlays,
 };

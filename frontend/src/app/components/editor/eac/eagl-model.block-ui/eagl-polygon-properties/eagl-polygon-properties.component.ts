@@ -21,6 +21,10 @@ type EaglTriangle = {
  * method: one shader and texture for all of its triangles), the texture coordinates of one triangle (of the main
  * texture's UV set in its corners' vertex records, which the triangles next to it in the strip use too)
  */
+// How EAGL models keep their texture coordinates, under a triangle's texture (the NFS HP2 PC track viewer's too)
+export const EAGL_UV_HINT =
+  "EAGL vertex records hold the texture coordinates (the main texture's UV set) as shares of the texture size, V from the top; a record is a corner of the triangles next to it in the strip too";
+
 @Component({
   selector: 'app-eagl-polygon-properties',
   templateUrl: '../../../common/model-editor/polygon-properties/vertex-record-polygon-properties.component.html',
@@ -29,8 +33,7 @@ type EaglTriangle = {
   imports: [PolygonPropertiesPanelComponent],
 })
 export class EaglPolygonPropertiesComponent extends VertexRecordPolygonProperties<EaglTriangle> {
-  readonly uvHint =
-    "EAGL vertex records hold the texture coordinates (the main texture's UV set) as shares of the texture size, V from the top; a record is a corner of the triangles next to it in the strip too";
+  readonly uvHint = EAGL_UV_HINT;
 
   protected infoLines(triangles: EaglTriangle[]): string[] {
     const meshes = distinctValues(triangles.map(t => t.mesh));

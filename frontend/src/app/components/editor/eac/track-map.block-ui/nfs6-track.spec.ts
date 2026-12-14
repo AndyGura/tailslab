@@ -16,6 +16,8 @@ import {
 } from '../../../../../nfs-three-lib/nfs6-track-map-entity';
 import { NFS6_ROUTE_TEXTS, NFS6_TRACK_ADAPTER, Nfs6LayoutExtra, Nfs6RouteFile, nfs6LoadLayout } from './nfs6-track';
 import { layoutExtra } from './track-export-files';
+import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
+import { Nfs6PolygonPropertiesComponent } from './nfs6-polygon-properties/nfs6-polygon-properties.component';
 
 // The files of an NFS Hot Pursuit 2 PC level's chunked export (`Nfs6AiPathsSerializer.serialize_chunks`)
 const ROUTE: Nfs6RouteFile = {
@@ -124,6 +126,18 @@ describe('NFS Hot Pursuit 2 PC level', () => {
     expect(layout.pointsOnly).toBeTrue();
     expect(layout.splinePoints.length).toBe(1);
     expect(NFS6_TRACK_ADAPTER.route!(layout)).toBeNull();
+  });
+
+  it("takes the area to the road point nearest to the selected terrain's vertex or polygon, edits the polygons", async () => {
+    const layout = await nfs6LoadLayout(Object.keys(FILES).map(name => `resources/aipaths.dat/${name}`));
+    // export axes, z up: in plan by x and y
+    const handle = (position: [number, number, number]) =>
+      ({ id: '0/5', chunk: 0, position, rotation: null, label: '' }) as SpatialHandle;
+    expect(NFS6_TRACK_ADAPTER.handleArea!({}, 'terrain_polygon', '0/5', layout, handle([95, 3, 50]))).toBe(1);
+    expect(NFS6_TRACK_ADAPTER.handleArea!({}, 'terrain', '0/5', layout, handle([90, 95, 0]))).toBe(2);
+    expect(NFS6_TRACK_ADAPTER.handleArea!({}, 'prop', '3', layout, handle([90, 95, 0]))).toBeNull();
+    expect(NFS6_TRACK_ADAPTER.polygonComponent!('terrain_polygon')).toBe(Nfs6PolygonPropertiesComponent);
+    expect(NFS6_TRACK_ADAPTER.polygonComponent!('terrain')).toBeNull();
   });
 });
 

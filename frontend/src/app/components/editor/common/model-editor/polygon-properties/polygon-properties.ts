@@ -14,9 +14,10 @@ export type PolygonUv = { u: number; v: number; editable: boolean; shared?: bool
 
 export type TextureImage = { url: string; width: number; height: number };
 
-// A selected polygon: the id of its handle, where its data is in the block (the handle's `data_path`, '' for a polygon
-// without data of its own), its data (the handle's `properties` for one without)
-export type SelectedPolygon = { id: number; path: string; data: any };
+// A selected polygon: the id of its handle (a number: a model's polygon), where its data is in the block (the handle's
+// `data_path`, '' for a polygon without data of its own), its data (the handle's `properties` for one without), its
+// handle
+export type SelectedPolygon = { id: number; path: string; data: any; handle: SpatialHandle };
 
 // The little-endian 32-bit floats of `values`, as bytes (a 'binary_delta' change of a model keeping its vertices in raw
 // bytes)
@@ -90,12 +91,7 @@ export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
   get fieldsResource(): Resource | null {
     const single = this.single;
     return single?.path && this.resourceId && this.resourceSchema
-      ? handleResource(
-          this.resourceId,
-          this.data,
-          this.resourceSchema,
-          this.polygons.find(h => +h.id === single.id)!,
-        )
+      ? handleResource(this.resourceId, this.data, this.resourceSchema, single.handle)
       : null;
   }
 
@@ -186,7 +182,7 @@ export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
   // The texture coordinates of the corners of the one selected polygon (its handle's `uvs`), null without
   protected get cornerUvs(): (SpatialUv | null)[] | null {
     const single = this.single;
-    return single ? (this.polygons.find(h => +h.id === single.id)?.uvs ?? null) : null;
+    return single ? (single.handle.uvs ?? null) : null;
   }
 
   // The texture coordinate of a corner: of its data item (`SpatialUv.path`, as the data holds it now), else (raw bytes,
@@ -263,6 +259,7 @@ export abstract class PolygonPropertiesBase implements OnChanges, OnDestroy {
         id: +h.id,
         path: h.data_path ?? '',
         data: h.data_path ? h.data_path.split('/').reduce((d, key) => d?.[key], this.data) : h.properties,
+        handle: h,
       }))
       .filter(p => !!p.data);
     this.refresh();

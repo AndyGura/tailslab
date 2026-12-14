@@ -145,6 +145,59 @@ class TestTriMap(unittest.TestCase):
                 tri['terrain'][10]['rows'][2][column] = change['oldValue']
             self.assertEqual(tri['terrain'][10], original['terrain'][10])
 
+    def test_terrain_polygons_should_be_the_quads_the_export_draws_at_the_vertex_handles(self):
+        import math
+
+        from library.spatial_edit import polygon_unit_normal
+        from serializers.maps import TriMapSerializer
+
+        (name, block, tri) = require_file('test/samples/AL1.TRI')
+        # an open track: its last chunk has no quads to a next chunk
+        last = len(tri['terrain']) - 1
+        self.assertEqual(len(block.spatial_handles(tri, 'terrain_polygon', [10])), 40)
+        self.assertEqual(len(block.spatial_handles(tri, 'terrain_polygon', [last])), 30)
+        vertices = {h['id']: h['position'] for h in block.spatial_handles(tri, 'terrain_vertex')}
+        polygons = block.spatial_handles(tri, 'terrain_polygon')
+        for polygon in polygons:
+            self.assertEqual([vertices[v] for v in polygon['vertices']], polygon['corners'])
+        # quad 3 of a chunk closes on the next chunk's first row
+        self.assertEqual(
+            block.spatial_handle(tri, 'terrain_polygon', '10/3/6')['vertices'], ['10/3/1', '10/3/2', '11/0/2', '11/0/1']
+        )
+        # the export's triangles of every strip are the fan of the polygon's corners, the same side up (the tiny
+        # triangles between the two A1 of a lane split row left out)
+        export = lambda v: [v[0], v[2], v[1]]
+        chunks = TriMapSerializer()._terrain_chunks(tri, name, None, True, [])
+        mismatches = 0
+        for i in range(0, len(chunks), 7):
+            models = chunks[i].build_models(i, [str(k) for k in range(10)])
+            for strip in range(10):
+                model = models[strip]
+                half = len(model.vertices) // 2
+                for k in range(half - 1):
+                    polygon = block.spatial_handle(tri, 'terrain_polygon', f'{i}/{half - 2 - k}/{strip}')
+                    c = polygon['corners']
+                    fan = [[c[0], c[j], c[j + 1]] for j in range(1, len(c) - 1)]
+                    for triangle in model.polygons[2 * k : 2 * k + 2]:
+                        points = [export(model.vertices[x]) for x in triangle]
+                        mismatches += not any(
+                            all(math.dist(points[(j + r) % 3], f[j]) < 0.6 for j in range(3))
+                            for f in fan
+                            for r in range(3)
+                        )
+        self.assertLessEqual(mismatches, 1)
+        up = sum(1 for p in polygons if (polygon_unit_normal(p['corners']) or [0, 0, 0])[2] > 0)
+        self.assertGreater(up, len(polygons) * 0.9)
+
+    def test_terrain_polygon_textures_should_be_their_strips(self):
+        (name, block, tri) = require_file('test/samples/AL1.TRI')
+        polygon = block.spatial_handle(tri, 'terrain_polygon', '10/1/2')
+        self.assertEqual(polygon['data_path'], 'terrain/10')
+        self.assertEqual(polygon['properties'], {'texture_index': 7})
+        self.assertEqual(block.spatial_handle(tri, 'terrain_polygon', '10/1/7')['properties'], {'texture_index': 2})
+        with self.assertRaises(ValueError):
+            block.spatial_move(tri, 'terrain_polygon', '10/1/2', [0, 0, 0], None)
+
     def test_a_new_model_prop_description_takes_the_values_of_the_used_ones(self):
         from resources.eac.maps.tnfs import ModelPropDescrData
 

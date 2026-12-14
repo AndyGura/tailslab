@@ -354,7 +354,12 @@ class ColPolygon(DeclarativeCompoundBlock):
         )
         texture2 = (
             IntegerBlock(length=2, is_signed=True),
-            {'description': '255 (texture number for the other side == none ?)', 'is_unknown': True},
+            {
+                'description': 'Corner shades of a TRK / prop polygon: nfs2sen.exe copies it into the draw record '
+                '(BWorld 0x448357), whose slot k (vertices v1, v0, v3, v2) takes the 3 bits at 4 + 3k, grey s x 0x18 + '
+                '0x32 (R3dfx_PolyQuad 0x42b6b0); bits 0..3 are not read. Not read on an animated texture or a special '
+                'prop (every corner 218). NFS2 (not SE) tracks have -1 (0xffff: every corner 218)'
+            },
         )
         vertices = (
             ArrayBlock(child=IntegerBlock(length=1, is_signed=False), length=4),

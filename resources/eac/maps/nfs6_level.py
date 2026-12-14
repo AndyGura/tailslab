@@ -1,5 +1,6 @@
-"""The props and the terrain of an NFS Hot Pursuit 2 PC level in the track viewer: `Nfs6AiPaths`' spatial kinds `prop`
-and `terrain` (resources/eac/maps/nfs6.py), the chunk export's prop dummies and models (`Nfs6AiPathsSerializer`).
+"""The props and the terrain of an NFS Hot Pursuit 2 PC level in the track viewer: `Nfs6AiPaths`' spatial kinds `prop`,
+`terrain` and `terrain_polygon` (resources/eac/maps/nfs6.py), the chunk export's prop dummies and models
+(`Nfs6AiPathsSerializer`).
 
 What NFSHP2.exe does (decompiled functions in nfs-web `decomp/nfs6/port-work/track-editor/props/`):
 
@@ -26,6 +27,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
+from library.spatial_edit import terrain_polygon_spatial_edit_kind, track_polygon_handle
+
 # the prefix of the levelG.o models' names ("levelft.000287")
 LEVEL_MODEL_PREFIX = 'levelft.'
 
@@ -43,13 +46,23 @@ NFS6_PROP_SPATIAL_EDIT_KIND = {
 NFS6_TERRAIN_SPATIAL_EDIT_KIND = {
     'kind': 'terrain',
     'title': 'Terrain',
-    'description': 'The vertices of the compartments (compNN.o, EAGL models): an edit opens the compartment in its '
-    "own tab. The car drives on the compartment's floor (compNN.viv mesh.sim): its corners at a moved vertex follow, "
-    "their quads' normals and the floor's grid made again (compNN.viv in its own tab)",
+    'description': 'The vertices of the compartments (compNN.o, EAGL models); several selected vertices also turn '
+    "around their centre. An edit opens the compartment in its own tab. The car drives on the compartment's floor "
+    "(compNN.viv mesh.sim): its corners at a moved vertex follow, their quads' normals and the floor's grid made "
+    'again (compNN.viv in its own tab)',
     'translate_axes': 'xyz',
-    'rotate_axes': '',
+    'rotate_axes': 'xyz',
     'deforms_mesh': True,
 }
+
+NFS6_TERRAIN_POLYGON_SPATIAL_EDIT_KIND = terrain_polygon_spatial_edit_kind(
+    'terrain',
+    "A polygon is a triangle of a compartment's meshes (compNN.o: the triangle strips of a render method), drawn from "
+    "both sides. Its texture is the image of the location's track.fsh its mesh's texture reference names: the "
+    "compartment's meshes drawing the same reference (the texture at the other levels of detail and draw states) "
+    'change with it. Its texture coordinates are those of its vertex records, which the triangles next to it in the '
+    'strip share. An edit opens the compartment in its own tab',
+)
 
 
 @dataclass
@@ -186,7 +199,8 @@ def prop_move_values(race, prop: Nfs6LevelProp, level_id: str, position, rotatio
     return values
 
 
-# terrain: the compartments' vertices (`EaglModel`'s kind `vertex`), ids "<chunk>/<vertex>"
+# terrain: the compartments' vertices (`EaglModel`'s kind `vertex`), ids "<chunk>/<vertex>", and their triangles (kind
+# `polygon`), ids "<chunk>/<triangle>"
 
 
 def terrain_handles(compartment_id: str, chunk: int, label: str) -> List[Dict[str, Any]]:
@@ -206,6 +220,44 @@ def terrain_handles(compartment_id: str, chunk: int, label: str) -> List[Dict[st
             }
         )
     return handles
+
+
+def _terrain_polygon(model_id: str, block, data, handle: Dict[str, Any], chunk: int, label: str) -> Dict[str, Any]:
+    """The `terrain_polygon` handle of a triangle of a compartment (its `EaglModel` kind `polygon` handle): its corners
+    the `terrain` handles "<chunk>/<vertex>", drawn from both sides (the compartments' states cull none); its
+    properties the model's and `texture_name_offset` (`EaglMeshSpatialEditable.texture_name_offset`)"""
+    extra = {'uvs': handle['uvs']} if handle.get('uvs') is not None else {}
+    return track_polygon_handle(
+        f'{chunk}/{handle["id"]}',
+        chunk,
+        handle['corners'],
+        [f'{chunk}/{v}' for v in handle['vertices']],
+        f'{label}: {handle["label"]}',
+        two_sided=True,
+        properties={**handle['properties'], 'texture_name_offset': block.texture_name_offset(data, int(handle['id']))},
+        resource_id=model_id,
+        **extra,
+    )
+
+
+def terrain_polygon_handles(compartment_id: str, chunk: int, label: str) -> List[Dict[str, Any]]:
+    from library import require_resource
+
+    (model_id, block, data), _ = require_resource(compartment_id)
+    return [_terrain_polygon(model_id, block, data, h, chunk, label) for h in block.spatial_handles(data, 'polygon')]
+
+
+def terrain_polygon_handle(compartment_id: str, chunk: int, triangle: str, label: str) -> Dict[str, Any]:
+    from library import require_resource
+
+    (model_id, block, data), _ = require_resource(compartment_id)
+    return _terrain_polygon(model_id, block, data, block.spatial_handle(data, 'polygon', triangle), chunk, label)
+
+
+def texture_reference_value(name: str) -> int:
+    """The value of a texture reference naming the image `name` (an alias of the compartments' track.fsh) for the
+    track viewer's polygon panel: its 4 bytes as a big-endian number (the order of the names)"""
+    return int.from_bytes(name.encode('latin-1')[:4].ljust(4, b'\0'), 'big')
 
 
 def terrain_move_values(compartment_id: str, vertex: str, position) -> Dict[Any, Any]:

@@ -145,6 +145,16 @@ describe('NFS2 track', () => {
     expect(nfs2HandleArea(trk(), 'col_prop', '2/0')).toBeNull();
   });
 
+  it("gives a terrain polygon's area: the slice of its block nearest to it", () => {
+    const layout = { chunkPositions: [], splinePoints: slices(), isClosed: true };
+    // block 1's polygon near slice 11 (z 55; export axes [x, z, y]), and one past block 0's last slice
+    const polygon = (id: string, z: number) => ({ id, position: [1, z, 0] }) as any;
+    expect(nfs2HandleArea(trk(), 'terrain_polygon', '1/4/3', layout, polygon('1/4/3', 56))).toBe(11);
+    expect(nfs2HandleArea(trk(), 'terrain_polygon', '0/0/2', layout, polygon('0/0/2', 60))).toBe(7);
+    // without the layout: the block's first slice
+    expect(nfs2HandleArea(trk(), 'terrain_polygon', '1/4/3', null, polygon('1/4/3', 56))).toBe(8);
+  });
+
   it('lists the placed props of the block, a special one with its track object', () => {
     expect(nfs2BlockProps(trk(), 9)).toEqual([
       { id: '1/1/0', label: '#0 static prop, model 3' },

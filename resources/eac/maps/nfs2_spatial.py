@@ -1,5 +1,5 @@
-"""Spatial edits of NFS2 / NFS2 SE tracks (library/spatial_edit.py): the TRK's terrain vertices, props, sound
-sources and type 10 points, the road slices and track-wide props of its COL file (`TrkMap.spatial_edit_resource`:
+"""Spatial edits of NFS2 / NFS2 SE tracks (library/spatial_edit.py): the TRK's terrain vertices and polygons, props,
+sound sources and type 10 points, the road slices and track-wide props of its COL file (`TrkMap.spatial_edit_resource`:
 those kinds are the COL's, `MapColFile` takes their moves).
 
 A prop turns as the game can draw it turned (nfs2sen.exe BWorld_DrawProps 0x435d10): an animated prop's keyframes
@@ -19,8 +19,11 @@ from library.read_blocks import FixedPointBlock
 from library.spatial_edit import (
     SpatialEditable,
     cross_vector,
+    read_back_value,
     stored_value,
+    terrain_polygon_spatial_edit_kind,
     track_blocks_near,
+    track_polygon_handle,
     unit_vector,
     value_before_batch,
     vertices_at,
@@ -48,6 +51,18 @@ PROP_LISTS = ('props_7', 'props_18', 'props_19')
 # a prop record's prop_descr_idx is a byte
 _MAX_PROP_DESCRIPTIONS = 256
 
+# the polygon sets of a TRK block by the game's set number 0..5 (a level's terrain, then what it draws over it) and
+# the level of detail drawing each: 0 the highest, as the export names the levels' meshes (`_lod<n>_`, `TRK_LODS` of
+# serializers/maps.py) and the track viewer shows them
+POLYGON_SETS = (
+    ('low_polygons', 2),
+    ('low_extra_polygons', 2),
+    ('medium_polygons', 1),
+    ('medium_extra_polygons', 1),
+    ('high_polygons', 0),
+    ('high_extra_polygons', 0),
+)
+
 NFS2_TRACK_SPATIAL_EDIT_KINDS = [
     {
         'kind': 'prop',
@@ -64,14 +79,22 @@ NFS2_TRACK_SPATIAL_EDIT_KINDS = [
     {
         'kind': 'terrain_vertex',
         'title': 'Terrain',
-        'description': "Move terrain vertices (8.8 fixed point, relative to the block's position). Every level of "
-        'detail uses them; the vertices at the same place in the block, the blocks before and after it (the '
-        "previous block's first `nv8` vertices are copies of this block's, stored relative to it) and the blocks "
-        'drawn with it (its `block_numbers`) move with it',
+        'description': "Move terrain vertices (8.8 fixed point, relative to the block's position); several selected "
+        'vertices also turn around their centre. A vertex shows at the levels of detail whose polygons use it; the '
+        "vertices at the same place in the block, the blocks before and after it (the previous block's first `nv8` "
+        "vertices are copies of this block's, stored relative to it; a copy the next block has no vertex at is a "
+        'vertex of its own) and the blocks drawn with it (its `block_numbers`) move with it',
         'translate_axes': 'xyz',
-        'rotate_axes': '',
+        'rotate_axes': 'xyz',
         'deforms_mesh': True,
     },
+    terrain_polygon_spatial_edit_kind(
+        'terrain_vertex',
+        "A polygon is a quad of a TRK block's polygon sets: the terrain of a level of detail and what the level draws "
+        "over it (rails, fences), shown at its level. Its texture is an entry of the COL file's texture map "
+        "(textures_map: an image of the track's QFS with its orientation and drawing flags), which every polygon and "
+        'prop drawn with the entry shares',
+    ),
     {
         'kind': 'road_point',
         'title': 'Road',
@@ -133,6 +156,11 @@ def trk_blocks(read_data) -> List[Tuple[int, int, Dict]]:
 def next_block(read_data, b: int) -> int:
     """The block whose position the first `nv8` vertices of block `b` are relative to (block 0 after the last)"""
     return b + 1 if b < len(read_data['block_positions']) - 1 else 0
+
+
+def previous_block(read_data, b: int) -> int:
+    """The block whose first `nv8` vertices are relative to block `b`'s position (the last block before block 0)"""
+    return b - 1 if b > 0 else len(read_data['block_positions']) - 1
 
 
 def vertex_world(read_data, block: Dict, b: int, i: int) -> Dict:
@@ -372,8 +400,8 @@ def collision_slices(col_data) -> Tuple[Optional[int], List[Dict]]:
 
 
 class Nfs2TrackSpatialEditable(SpatialEditable):
-    """Spatial edits of `TrkMap`: terrain vertices and props of the blocks; the road slices and the track-wide props
-    are the COL file's (`spatial_edit_resource`)"""
+    """Spatial edits of `TrkMap`: terrain vertices, terrain polygons (ids `<block>/<set>/<polygon>`, `POLYGON_SETS`)
+    and props of the blocks; the road slices and the track-wide props are the COL file's (`spatial_edit_resource`)"""
 
     def spatial_edit_resource(self, resource_id: str, kind: str) -> str:
         if kind in COL_KINDS:
@@ -401,14 +429,25 @@ class Nfs2TrackSpatialEditable(SpatialEditable):
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[Dict]:
         chunk_set = None if chunks is None else set(chunks)
         blocks = trk_blocks(read_data)
+        memo = {}
         handles = []
         for b, (_, _, block) in enumerate(blocks):
             if chunk_set is not None and b not in chunk_set:
                 continue
             if kind == 'terrain_vertex':
+                # its own vertices and the copies no own vertex stands at
                 handles += [
-                    self._handle(read_data, blocks, kind, f'{b}/{i}')
-                    for i in range(block['nv8'], len(block['vertices']))
+                    self._handle(read_data, blocks, kind, f'{b}/{i}', memo)
+                    for i, place in enumerate(self._vertex_handle_places(read_data, blocks, b, memo))
+                    if place == (b, i)
+                ]
+            elif kind == 'terrain_polygon':
+                handles += [
+                    handle
+                    for s, (field, _) in enumerate(POLYGON_SETS)
+                    for p in range(len(block[field]))
+                    for handle in [self._polygon_handle(read_data, blocks, b, s, p, memo)]
+                    if handle is not None
                 ]
             elif kind == 'prop':
                 handles += [self._handle(read_data, blocks, kind, f'{b}/{e}/{r}') for e, r, _ in prop_records(block)]
@@ -423,19 +462,107 @@ class Nfs2TrackSpatialEditable(SpatialEditable):
         return handles
 
     def spatial_handle(self, read_data, kind: str, handle_id: str) -> Dict:
-        return self._handle(read_data, trk_blocks(read_data), kind, handle_id)
+        # the terrain's vertex places shared by the handles read back after a change
+        memo = read_back_value(('nfs2_terrain', id(read_data)), dict)
+        if kind == 'terrain_polygon':
+            handle = self._polygon_handle(
+                read_data, trk_blocks(read_data), *(int(x) for x in handle_id.split('/')), memo
+            )
+            if handle is None:
+                raise ValueError(f'No terrain polygon {handle_id}')
+            return handle
+        return self._handle(read_data, trk_blocks(read_data), kind, handle_id, memo)
 
-    def _handle(self, read_data, blocks, kind: str, handle_id: str) -> Dict:
+    def _vertex_handle_places(self, read_data, blocks, b: int, memo: Dict) -> List[Tuple[int, int]]:
+        """(block, vertex) of the `terrain_vertex` handle at each vertex of block `b` (`memo`: those of the blocks
+        found before): an own vertex's (from nv8 on) itself; a copy of the next block's vertex (below nv8) the next
+        block's own vertex at its place, else this block's, else itself (a copy no own vertex stands at, a vertex of
+        its own: 14..63 per NFS2 / NFS2 SE track)"""
+        key = ('places', b)
+        if key not in memo:
+            _, _, block = blocks[b]
+            n = next_block(read_data, b)
+            own = [
+                ((p, w), vertex_world(read_data, blocks[p][2], p, w))
+                for p in dict.fromkeys((n, b))
+                for w in range(blocks[p][2]['nv8'], len(blocks[p][2]['vertices']))
+            ]
+            # a copy has the values of its vertex (relative to the same block): the same floats
+            exact = {}
+            for place, p in own:
+                exact.setdefault((p['x'], p['y'], p['z']), place)
+            places = []
+            for i in range(len(block['vertices'])):
+                if i >= block['nv8']:
+                    places.append((b, i))
+                    continue
+                p = vertex_world(read_data, block, b, i)
+                found = exact.get((p['x'], p['y'], p['z'])) or next(iter(vertices_at(p, own)), None)
+                places.append(found or (b, i))
+            memo[key] = places
+        return memo[key]
+
+    def _vertex_lods(self, read_data, blocks, b: int, memo: Dict) -> Dict[Tuple[int, int], List[int]]:
+        """The levels of detail (`POLYGON_SETS`) whose polygons use each `terrain_vertex` handle of block `b`, by (block,
+        vertex): the polygons of the block and of the previous one (whose copies of its vertices are its handles)"""
+        key = ('lods', b)
+        if key not in memo:
+            lods = {}
+            for p in dict.fromkeys((previous_block(read_data, b), b)):
+                places = self._vertex_handle_places(read_data, blocks, p, memo)
+                block = blocks[p][2]
+                for field, lod in POLYGON_SETS:
+                    for polygon in block[field]:
+                        for v in polygon['vertices']:
+                            if v < len(places) and places[v][0] == b:
+                                lods.setdefault(places[v], set()).add(lod)
+            memo[key] = {place: sorted(levels) for place, levels in lods.items()}
+        return memo[key]
+
+    def _polygon_handle(self, read_data, blocks, b: int, s: int, p: int, memo: Dict) -> Optional[Dict]:
+        """Polygon `p` of set `s` (`POLYGON_SETS`) of block `b` as the export draws it: its vertices in their stored
+        order (the export's quad, whose triangles fan from the first; consecutive vertices of one handle make one
+        corner), at the `terrain_vertex` handles there (a copy of the next block's vertex: that vertex's handle).
+        Drawn from both sides: nfs2sea.exe culls none of the track's polygons (R3dfx_PolyQuad 0x42b6b0). None for one
+        of fewer than 3 corners or with a vertex index past the block's vertices"""
+        bs, bk, block = blocks[b]
+        field, lod = POLYGON_SETS[s]
+        polygon = block[field][p]
+        places = self._vertex_handle_places(read_data, blocks, b, memo)
+        if any(v >= len(places) for v in polygon['vertices']):
+            return None
+        corners = [places[v] for v in polygon['vertices']]
+        corners = [c for k, c in enumerate(corners) if c != corners[k - 1]]
+        if len(corners) < 3:
+            return None
+        return track_polygon_handle(
+            f'{b}/{s}/{p}',
+            b,
+            [to_export(vertex_world(read_data, blocks[q][2], q, w)) for q, w in corners],
+            [f'{q}/{w}' for q, w in corners],
+            f'Block {b}, {field[: -len("_polygons")].replace("_", " ")} polygon {p} (LOD {lod})',
+            data_path=f'superblocks/{bs}/blocks/{bk}/{field}/{p}',
+            two_sided=True,
+            lods=[lod],
+        )
+
+    def _handle(self, read_data, blocks, kind: str, handle_id: str, memo: Optional[Dict] = None) -> Dict:
         if kind == 'terrain_vertex':
             b, i = (int(x) for x in handle_id.split('/'))
             s, k, block = blocks[b]
+            lods = self._vertex_lods(read_data, blocks, b, {} if memo is None else memo).get((b, i))
+            details = [f'relative to block {next_block(read_data, b)}'] if i < block['nv8'] else []
+            if lods:
+                details.append(f'LOD {", ".join(str(lod) for lod in lods)}')
             return {
                 'id': handle_id,
                 'chunk': b,
                 'position': to_export(vertex_world(read_data, block, b, i)),
                 'rotation': None,
-                'label': f'Block {b}, vertex {i}',
+                'label': f'Block {b}, vertex {i}' + (f' ({"; ".join(details)})' if details else ''),
                 'data_path': f'superblocks/{s}/blocks/{k}/vertices/{i}',
+                # shown at every level when no polygon uses it
+                'lods': lods or None,
             }
         if kind == 'prop':
             b, e, r = (int(x) for x in handle_id.split('/'))
@@ -478,6 +605,8 @@ class Nfs2TrackSpatialEditable(SpatialEditable):
         return {c: base[c] + v[c] for c in 'xyz'}
 
     def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict:
+        if kind == 'terrain_polygon':
+            raise ValueError('Terrain polygons are moved by their vertices')
         target = from_export(position)
         blocks = trk_blocks(read_data)
         if kind == 'terrain_vertex':

@@ -138,9 +138,27 @@ vertex colours), `eac-images-and-audio`.
   about the vertical; export rotation (x, z, y, w) of the file's (x, y, z, w); `ResourcePath`s of level.dat, which
   opens in its tab; `match` `gob`), `terrain` (`NFS6_TERRAIN_SPATIAL_EDIT_KIND`: the vertices of the chunk's
   compartment, its `EaglModel` kind `vertex` through `ResourcePath`s of `compNN.o`, which opens in its tab; ids
-  `<chunk>/<vertex>`; the floor follows, below). "Edit model": a prop's levelG.o (the
-  whole file, its models are no entries an editor selects), a vertex's compartment; "Edit texture": a prop model's
-  images of `level.fsh`, a vertex's polygons' of `track.fsh` (`persist.viv`).
+  `<chunk>/<vertex>`; several turn around their centre; the floor follows, below), `terrain_polygon`
+  (`NFS6_TERRAIN_POLYGON_SPATIAL_EDIT_KIND`, "Polygons", `terrain_polygon_handles`: the triangles of the chunk's
+  compartment, its kind `polygon`; ids `<chunk>/<triangle>`, corners the `terrain` handles in the export's order,
+  two-sided (the compartments' states cull none), `resource_id` the compartment, `uvs` its vertex records' floats,
+  `properties` the model's and `texture_name_offset` (`EaglMeshSpatialEditable.texture_name_offset`: the 4-byte name
+  of the mesh's main texture reference `__EAGL::TAR` in `sections_data`); every triangle the export draws in the
+  game's 113 compartments, 1037807, but the 504 with two corners at one place). The area follows a selected terrain
+  vertex or polygon (`nfs6HandleArea`: the nearest road point in plan). "Edit model": a prop's levelG.o (the
+  whole file, its models are no entries an editor selects), a vertex's or triangle's compartment; "Edit texture": a
+  prop model's images of `level.fsh`, a vertex's polygons' or a triangle's of `track.fsh` (`persist.viv`).
+- The polygon panel (`Nfs6PolygonPropertiesComponent`, `frontend/.../track-map.block-ui/nfs6-polygon-properties/`):
+  the texture of the selected triangles' meshes, picked among every image of track.fsh (`area_textures` group
+  `track`, keyed by the value of a reference naming the image: its 4 bytes as a big-endian number,
+  `texture_reference_value`; the export writes every image of it), a change of the name of each mesh's main texture
+  reference; the UVs of one triangle (its vertex records' floats, as the EAGL model editor's). A reference is shared
+  by the compartment's render methods drawing that image (the 113 compartments: 4855 references for 4810 images, about
+  one per image of a compartment; of the 4256 references of main textures 2411 serve one render method, the others
+  2..14: the texture's levels of detail and draw states; 252 are also another slot's texture of a multi-texture
+  microcode): they change with it.
+  Every change is of the compartments' bytes (a bundle across them), which open in their tabs; the chunk
+  fingerprints follow (`compartment_file_digest`).
 - The floors (`resources/eac/maps/nfs6_floor.py`; the decompiled functions in nfs-web
   `decomp/nfs6/port-work/track-editor/d_track_funcs.c`): `compNN.viv` mesh.sim, separate geometry whose corners lie
   on the compartment's drawn vertices (2470 of the 2472 of Parkland comp01): 64-byte quads (most of them triangles,
@@ -167,7 +185,8 @@ vertex colours), `eac-images-and-audio`.
   dummies of `_extra.json` (`model_ref_id`
   `levelft-<name>-<digest of levelG.o>`: "props/<id>/", OBJ, an edited levelG.o gives new folders; `gob` the object's
   index); a chunk's fingerprint covers its compartment (the file, its data in memory while it has unsaved changes,
-  `compartment_file_digest`), its fog and its props; every texture (the props' prefixed `l`), `terrain_chunks.json`
+  `compartment_file_digest`), its fog and its props; every image of the compartments' track.fsh (prefixed `t`: the
+  polygon panel's choices) and every texture of the props (prefixed `l`), `terrain_chunks.json`
   and persist.viv's "sky" (skyg.o, sky.fsh's textures prefixed `s`) and "persistent" (trackg.o) mesh files
   (`nfs6_persist_models`) once per set of compartments (`track_state.json`), `race_route.json` (`Nfs6Race.route_json`:
   route, grid and line markers, other road paths, helicopter paths, off-floor points, the chain) and

@@ -1,0 +1,33 @@
+<div class="field" [matTooltip]="description" matTooltipPosition="left">
+  <span class="key">{{ key }}</span>
+  <button
+    type="button"
+    class="thumb"
+    [class.open]="open"
+    [class.none]="!current?.url"
+    [disabled]="disabled || !choices.length"
+    [matTooltip]="disabled ? '' : 'Pick another texture'"
+    (click)="toggle()">
+    @if (current?.url; as url) {
+      <img [src]="url" alt="" />
+    }
+  </button>
+  <span class="name" [title]="name">{{ name }}</span>
+</div>
+@if (open) {
+  <div class="texture-picker">
+    @for (choice of choices; track choice.value) {
+      <button
+        type="button"
+        class="thumb"
+        [class.selected]="choice.value === value"
+        [class.none]="!choice.url"
+        [matTooltip]="choice.label"
+        (click)="pick(choice.value)">
+        @if (choice.url) {
+          <img [src]="choice.url" alt="" />
+        }
+      </button>
+    }
+  </div>
+}

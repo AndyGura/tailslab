@@ -721,10 +721,25 @@ export class SpatialEditController {
     return i === undefined ? undefined : this.polygons[i];
   }
 
-  // The vertex handles of polygons, each once
+  // The vertex handles of polygons, each once. A vertex whose handle is not loaded (the track viewer's polygon at a
+  // vertex of a chunk not loaded) stands in as the polygon's corner, moved by its id
   private verticesOf(polygons: SpatialHandle[]): SpatialHandle[] {
-    const ids = new Set(polygons.flatMap(p => p.vertices || []));
-    return [...ids].map(id => this.handleById(id)).filter((h): h is SpatialHandle => !!h);
+    const vertices = new Map<string, SpatialHandle>();
+    for (const polygon of polygons) {
+      (polygon.vertices || []).forEach((id, k) => {
+        const corner = polygon.corners?.[k];
+        if (vertices.has(id)) {
+          return;
+        }
+        const handle =
+          this.handleById(id) ??
+          (corner ? { id, chunk: polygon.chunk, position: corner, rotation: null, label: id } : undefined);
+        if (handle) {
+          vertices.set(id, handle);
+        }
+      });
+    }
+    return [...vertices.values()];
   }
 
   private listen(target: EventTarget, type: string, listener: (e: any) => void) {

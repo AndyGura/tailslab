@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from collections import Counter
 
 from library import require_file, require_resource
 from library.loader import clear_file_cache
@@ -49,7 +50,7 @@ class TestNfs3TrackSpatialEdits(unittest.TestCase):
         _, block, _ = _read()
         self.assertEqual(
             [k['kind'] for k in block.schema['spatial_edit']],
-            ['prop', 'terrain_vertex', 'road_point', 'ai_line', 'col_prop', 'light', 'sound'],
+            ['prop', 'terrain_vertex', 'terrain_polygon', 'road_point', 'ai_line', 'col_prop', 'light', 'sound'],
         )
         icons = {k['kind']: k.get('icon') for k in block.schema['spatial_edit']}
         self.assertEqual((icons['light'], icons['sound']), ('lightbulb', 'volume_up'))
@@ -161,6 +162,118 @@ class TestNfs3TrackSpatialEdits(unittest.TestCase):
             for copy in copies:
                 cb, cv = (int(x) for x in copy.split('/'))
                 self.assertEqual(blocks[cb]['vertices'][cv], blocks[b]['vertices'][v])
+
+    def test_terrain_polygons_are_the_quads_the_export_draws_at_the_vertex_handles(self):
+        import config
+        from library.spatial_edit import polygon_unit_normal
+        from serializers.maps import FrdMapSerializer
+
+        name, block, data = _read()
+        vertices = {h['id']: h for h in block.spatial_handles(data, 'terrain_vertex')}
+        polygons = block.spatial_handles(data, 'terrain_polygon')
+        # every polygon of the terrain chunks 0..5 (the lanes' vertices are no handles) and of the block objects
+        self.assertEqual(len(polygons), 21678 + 4105)
+        self.assertEqual(len(block.spatial_handles(data, 'terrain_polygon', [3])), 232)
+        for polygon in polygons:
+            corners = [vertices[v] for v in polygon['vertices']]
+            self.assertEqual([v['position'] for v in corners], polygon['corners'])
+            # shown at the level of detail of its vertices (the block objects' at every level)
+            for vertex in corners:
+                if polygon['lods'] is None:
+                    self.assertIsNone(vertex['lods'])
+                else:
+                    self.assertIn(polygon['lods'][0], vertex['lods'])
+        # the export's triangles of each level of detail and of the block objects are the fans of the polygons'
+        # corners, the same side to the front, a two-sided polygon's both sides
+        serializer = FrdMapSerializer()
+        serializer.settings = config.conversion_config({'maps__save_all_lods': True})
+        painter = serializer._painter(data, name)
+        point = lambda p: tuple(round(x, 4) for x in p)
+
+        def fan(group, corners, two_sided=False):
+            for j in range(1, len(corners) - 1):
+                triangle = (corners[0], corners[j], corners[j + 1])
+                for t in (triangle, triangle[::-1]) if two_sided else (triangle,):
+                    if len(set(t)) == 3:
+                        start = t.index(min(t))
+                        yield group, t[start:] + t[:start]
+
+        for b in range(len(data['blocks'])):
+            drawn = Counter()
+            for mesh in serializer._block_meshes(data, b, painter):
+                if '_lanes' not in mesh.name:
+                    group = 'objects' if mesh.name.startswith(f'block_{b}_objects') else mesh.name.split('_')[2]
+                    for quad in mesh.polygons:
+                        drawn.update(fan(group, [point(mesh.vertices[i][k] for k in (0, 2, 1)) for i in quad]))
+            handles = Counter()
+            for polygon in (p for p in polygons if p['chunk'] == b):
+                group = 'objects' if polygon['lods'] is None else f'lod{polygon["lods"][0]}'
+                handles.update(fan(group, [point(c) for c in polygon['corners']], polygon['two_sided']))
+            self.assertEqual(handles, drawn, b)
+        # the high-res track (the road, its kerbs and walls) faces up
+        road = [p for p in polygons if p['id'].split('/')[1] == '4']
+        up = sum(1 for p in road if (polygon_unit_normal(p['corners']) or [0, 0, 0])[2] > 0)
+        self.assertGreater(up, len(road) * 0.9)
+
+    def test_a_terrain_polygon_is_its_record_and_draws_its_texture_block_entry(self):
+        from serializers.maps import FrdMapSerializer
+
+        name, block, data = _read()
+        polygons = block.spatial_handles(data, 'terrain_polygon', [0])
+        two_sided = next(p for p in polygons if p['two_sided'])
+        record = data
+        for key in two_sided['data_path'].split('/'):
+            record = record[int(key) if isinstance(record, list) else key]
+        self.assertTrue(record['flags'] & 0x10)
+        self.assertEqual(block.spatial_handle(data, 'terrain_polygon', two_sided['id']), two_sided)
+        # a block object's polygon: drawn at every level
+        polyobj = next(p for p in polygons if '/p' in p['id'])
+        self.assertIsNone(polyobj['lods'])
+        self.assertIn('/polyobj/', polyobj['data_path'])
+        # its texture: the image of its `texture_blocks` entry
+        names = FrdMapSerializer()._qfs_texture_names(lambda: FrdMapSerializer._texture_archive(name))
+        texture_id = data['texture_blocks'][record['tex_id']]['texture_id']
+        self.assertEqual(
+            FrdMapSerializer().texture_names(data, name, 'terrain_polygon', [two_sided['id']]), [names[texture_id]]
+        )
+        with self.assertRaises(ValueError):
+            block.spatial_move(data, 'terrain_polygon', two_sided['id'], two_sided['position'], None)
+
+    def test_the_polygon_textures_are_the_texture_block_entries_by_their_image(self):
+        from serializers.maps import FrdMapSerializer
+
+        name, block, data = _read()
+        serializer = FrdMapSerializer()
+        names = serializer._qfs_texture_names(lambda: serializer._texture_archive(name))
+        textures = serializer.area_textures(data, block, name)['texture_blocks']
+        entries = data['texture_blocks']
+        # the lane markings' entries draw images of SFX.FSH; 219..222 images past the QFS's 176 (and no texture
+        # coordinates: leftovers)
+        self.assertEqual(len(names), 176)
+        self.assertEqual(
+            sorted(textures),
+            [i for i, t in enumerate(entries) if t['is_lane'] != 'lane' and t['texture_id'] < len(names)],
+        )
+        self.assertNotIn(219, textures)
+        self.assertTrue(all(textures[i] == names[entries[i]['texture_id']] for i in textures))
+
+    def test_a_polygon_s_texture_or_flags_change_the_chunk_of_its_block(self):
+        from serializers.maps import FrdMapSerializer
+
+        name, block, data = _read()
+        serializer = FrdMapSerializer()
+        before = serializer.chunk_fingerprints(data, name)
+        polygon = data['polygon_blocks'][3]['polygons'][4]['data']['data'][0]
+        polygon['tex_id'] += 1
+        after_texture = serializer.chunk_fingerprints(data, name)
+        polygon['flags'] ^= 0x10
+        after_flags = serializer.chunk_fingerprints(data, name)
+        for after in (after_texture, after_flags):
+            self.assertEqual([i for i, (x, y) in enumerate(zip(before, after)) if x != y], [3])
+        self.assertNotEqual(after_texture[3], after_flags[3])
+        # the texture coordinates of an entry: every block
+        data['texture_blocks'][0]['corners'][0] += 0.5
+        self.assertTrue(all(x != y for x, y in zip(after_flags, serializer.chunk_fingerprints(data, name))))
 
     def test_lights_and_sounds_are_the_blocks_sources(self):
         name, block, data = _read()

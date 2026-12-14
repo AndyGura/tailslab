@@ -1,0 +1,59 @@
+@use '../../../common/model-editor/editor-3d';
+
+:host {
+  display: block;
+  font-size: 12px;
+}
+
+.field {
+  @include editor-3d.property-field;
+
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.thumb {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  flex: none;
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    image-rendering: pixelated;
+    display: block;
+  }
+
+  &.open,
+  &.selected {
+    border-color: #ffb74d;
+  }
+
+  &.none {
+    border-style: dashed;
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.texture-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 4px 0 6px;
+  max-height: 200px;
+  overflow-y: auto;
+}

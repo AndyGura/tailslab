@@ -20,8 +20,11 @@ import {
   TrackOverlay,
   TrackRoad,
   TrackRouteTexts,
+  TrackSplinePoint,
 } from './track-map-adapters';
 import { fetchExportJson, layoutExtra } from './track-export-files';
+import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
+import { Nfs6PolygonPropertiesComponent } from './nfs6-polygon-properties/nfs6-polygon-properties.component';
 
 // The race route of an NFS Hot Pursuit 2 PC level as the serializer writes it ("race_route.json", `Nfs6Race.route_json`
 // of resources/eac/maps/nfs6_race.py): NFSU's route file with the other road paths (`roads`), the police helicopter's
@@ -141,13 +144,32 @@ export function nfs6Overlays(layout: TrackLayout | null): TrackOverlay[] {
   ];
 }
 
+// The road point (of the route, else a chunk's centre) nearest in plan to a selected terrain vertex or polygon (handle
+// positions in export axes, z up); null for the other kinds
+export function nfs6HandleArea(kind: string, splinePoints: TrackSplinePoint[], handle?: SpatialHandle): number | null {
+  if ((kind !== 'terrain' && kind !== 'terrain_polygon') || !handle) {
+    return null;
+  }
+  const [x, y] = handle.position;
+  let best: number | null = null;
+  let bestDistance = Infinity;
+  splinePoints.forEach((p, i) => {
+    const distance = (p.position.x - x) ** 2 + (p.position.z - y) ** 2;
+    if (distance < bestDistance) {
+      best = i;
+      bestDistance = distance;
+    }
+  });
+  return best;
+}
+
 // NFS Hot Pursuit 2 PC level (tracks/<location>/levelNN/aipaths.dat): one chunk per compartment of the location (the
 // level's own where compartments overlap, `Nfs6AiPathsSerializer.serialize_chunks`), written when the map loads it
 // (an edit of the race writes none), textures come with the chunks; drawn as NFSHP2.exe draws it
 // (`Nfs6TrackMapEntity`: the microcodes, the fog of the camera's node, the sky and the persistent model of
 // persist.viv); the level's props (level.dat's game objects) are dummies of the chunks with their levelG.o models in
 // "props/". Its race route is edited in the mode "Route" and saved as another level of its location, the props in
-// "Props", the compartments' vertices in "Terrain"
+// "Props", the compartments' vertices in "Terrain", their triangles in "Polygons" (`Nfs6PolygonPropertiesComponent`)
 export const NFS6_TRACK_ADAPTER: TrackMapAdapter = {
   mapEntity: (mapGraph, options) => new Nfs6TrackMapEntity(mapGraph, options),
   loadLayout: nfs6LoadLayout,
@@ -177,4 +199,6 @@ export const NFS6_TRACK_ADAPTER: TrackMapAdapter = {
   loadDepth: 2,
   overlays: (data, files, layout) => nfs6Overlays(layout || null),
   route: layout => raceRouteInfo(layoutExtra<Nfs6LayoutExtra>(layout)?.route, NFS6_ROUTE_TEXTS),
+  handleArea: (data, kind, id, layout, handle) => nfs6HandleArea(kind, layout?.splinePoints || [], handle),
+  polygonComponent: kind => (kind === 'terrain_polygon' ? Nfs6PolygonPropertiesComponent : null),
 };

@@ -4,6 +4,7 @@ import type { TrackAreaShapes, TrackMapAdapter, TrackOverlay, TrackRoad, TrackSp
 import { Nfs4TrackMapEntity } from '../../../../../nfs-three-lib/nfs4-track-map-entity';
 import { Nfs4TrackAreaComponent } from './nfs4-track-area/nfs4-track-area.component';
 import { Nfs4TrackSourceComponent } from './nfs4-track-source/nfs4-track-source.component';
+import { Nfs4PolygonPropertiesComponent } from './nfs4-polygon-properties/nfs4-polygon-properties.component';
 import { fetchExportJson } from './track-export-files';
 import { sliceAreaShapes, sliceRuns } from './track-slices';
 
@@ -219,8 +220,24 @@ export function nfs4AreaShapes(data: BlockData, n: number): TrackAreaShapes | nu
   );
 }
 
+// The polygon chunks of a block (`Nfs4TrkBlock`) in the order of the header's `polygon_chunk_sizes`: chunk c of a
+// "terrain_polygon" handle "<block>/<c>/<k>" (resources/eac/maps/nfs4_spatial.py `NFS4_POLYGON_CHUNKS`)
+export const NFS4_POLYGON_CHUNKS = [
+  'polygons_low_res_track',
+  'polygons_low_res_misc',
+  'polygons_med_res_track',
+  'polygons_med_res_misc',
+  'polygons_high_res_track',
+  'polygons_high_res_misc',
+  'lanes',
+  'polygons_objects_0',
+  'polygons_objects_1',
+  'polygons_objects_2',
+  'polygons_objects_3',
+];
+
 // The slice a spatial edit handle belongs to: a slice's own, the AI lines', the slice of its block nearest to a
-// vertex, an object, a light or sound source
+// vertex, the centre of a polygon, an object, a light or sound source
 export function nfs4HandleArea(data: BlockData, kind: string, id: string): number | null {
   if (kind === 'road_point' || kind === 'ai_line' || kind === 'ai_line_reverse') {
     return +id;
@@ -229,6 +246,23 @@ export function nfs4HandleArea(data: BlockData, kind: string, id: string): numbe
     const [b, i] = id.split('/').map(x => +x);
     const vertex = data['blocks']?.[b]?.vertices?.[i];
     return vertex ? nearestSlice(data, vertex, blockSlices(data, b)) : null;
+  }
+  if (kind === 'terrain_polygon') {
+    const [b, c, k] = id.split('/').map(x => +x);
+    const block = data['blocks']?.[b];
+    const corners: Point3[] = (block?.[NFS4_POLYGON_CHUNKS[c]]?.[k]?.vertices || [])
+      .map((v: number) => block.vertices?.[v])
+      .filter((v: Point3 | undefined) => v);
+    return corners.length
+      ? nearestSlice(
+          data,
+          Pnt3.scalarMult(
+            corners.reduce((sum, v) => Pnt3.add(sum, v), Pnt3.O),
+            1 / corners.length,
+          ),
+          blockSlices(data, b),
+        )
+      : null;
   }
   if (kind === 'light' || kind === 'sound') {
     const [b, k] = id.split('/').map(x => +x);
@@ -412,4 +446,5 @@ export const NFS4_TRACK_ADAPTER: TrackMapAdapter = {
   // a light's glow, a sound source's sound
   handleComponent: kind => (kind === 'light' || kind === 'sound' ? Nfs4TrackSourceComponent : null),
   overlays: nfs4Overlays,
+  polygonComponent: kind => (kind === 'terrain_polygon' ? Nfs4PolygonPropertiesComponent : null),
 };

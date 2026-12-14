@@ -837,3 +837,132 @@ class TestNfs6LevelPropsAndTerrain(unittest.TestCase):
         self.assertEqual(result['chunk_count'], 1)
         with open(os.path.join(out, 'terrain_chunk_0_extra.json')) as f:
             self.assertEqual([d['properties']['gob'] for d in json.load(f)['dummies']], [0, 1])
+
+    def _chunk_triangles(self, out: str, k: int):
+        """The triangles (corners, export space) and the texture of each part of the chunk export's
+        "terrain_chunk_<k>.bin" / ".json" (`write_nfs6_meshes`)"""
+        with open(os.path.join(out, f'terrain_chunk_{k}.json')) as f:
+            chunk = json.load(f)
+        with open(os.path.join(out, f'terrain_chunk_{k}.bin'), 'rb') as f:
+            raw = f.read()
+        triangles, textures = [], []
+        for part in chunk['parts']:
+            at, _ = part['buffers']['position']
+            positions = struct.unpack_from(f'<{3 * part["vertices"]}f', raw, at)
+            at, count = part['indices']
+            indices = struct.unpack_from(f'<{count}I', raw, at)
+            for t in range(0, count, 3):
+                triangles.append([list(positions[3 * i : 3 * i + 3]) for i in indices[t : t + 3]])
+            textures.append(part['textures'])
+        return triangles, textures
+
+    def test_terrain_polygons_should_be_the_triangles_the_export_draws_at_the_vertex_handles(self):
+        from serializers import get_serializer
+
+        kinds = {k['kind']: k for k in self.block.schema['spatial_edit']}
+        self.assertEqual(kinds['terrain']['rotate_axes'], 'xyz')
+        self.assertEqual(
+            (kinds['terrain_polygon']['polygons_of'], kinds['terrain_polygon']['title']), ('terrain', 'Polygons')
+        )
+        polygons = self._handles('terrain_polygon', [1])
+        vertices = {h['id']: h['position'] for h in self._handles('terrain', [1])}
+        compartment = path_to_name(os.path.join(os.path.dirname(self.level), 'comp02.o'))
+        self.assertTrue(polygons)
+        for polygon in polygons:
+            self.assertTrue(polygon['id'].startswith('1/'))
+            self.assertEqual(polygon['chunk'], 1)
+            # every corner a vertex handle of its chunk, where that one is
+            self.assertEqual([vertices[v] for v in polygon['vertices']], polygon['corners'])
+            # the compartments' states cull no side
+            self.assertTrue(polygon['two_sided'])
+            self.assertEqual(polygon['resource_id'], compartment)
+        self.assertEqual(polygons[0]['label'], 'comp02.o: Triangle 0 of mesh 0 (CameraMeshShape)')
+        self.assertEqual(self.block.spatial_handle(self.data, 'terrain_polygon', polygons[5]['id']), polygons[5])
+        # the export's triangles of the chunk, but those with two corners at one place, are the polygons' corners in
+        # their order: the same side up
+        out = os.path.join(self.tmp.name, 'export')
+        get_serializer(self.block, self.data).serialize_chunks(self.data, out, self.id, self.block, [1])
+        triangles, _ = self._chunk_triangles(out, 1)
+        drawn = [t for t in triangles if len({tuple(c) for c in t}) == 3]
+        self.assertEqual(sorted(drawn), sorted(p['corners'] for p in polygons))
+        with self.assertRaises(ValueError):
+            self.block.spatial_move(self.data, 'terrain_polygon', polygons[0]['id'], [0, 0, 0], None)
+
+    def test_terrain_polygon_texture_should_be_its_mesh_s_reference_and_redraw_its_chunk(self):
+        import copy
+
+        from library.changes_service import ChangesService
+        from resources.eac.maps.nfs6_level import texture_reference_value
+        from serializers import get_serializer
+
+        # the location's track.fsh: the compartments' images "0000" and "0001"
+        location = os.path.dirname(self.level)
+        fsh_path = os.path.join(location, 'track.fsh')
+        _, fsh, fsh_data = require_file(os.path.join(EAGL_SAMPLE, 'Tex1.fsh'))
+        second = copy.deepcopy(dict(fsh_data['children'][0]))
+        second['alias'] = '0001'
+        with open(fsh_path, 'wb') as f:
+            f.write(fsh.pack({**fsh_data, 'children': [dict(fsh_data['children'][0]), second]}))
+        self.files.append(fsh_path)
+        serializer = get_serializer(self.block, self.data)
+        values = {'0000': texture_reference_value('0000'), '0001': texture_reference_value('0001')}
+        self.assertEqual(values['0001'] - values['0000'], 1)
+        self.assertEqual(
+            serializer.area_textures(self.data, self.block, self.id),
+            {'track': {values['0000']: 't0000', values['0001']: 't0001'}},
+        )
+        polygon = self._handles('terrain_polygon', [1])[0]
+        properties = polygon['properties']
+        self.assertEqual((properties['texture'], properties['shader']), ('0000', 'EASTexture_Skin'))
+        compartment_path = os.path.join(location, 'comp02.o')
+        compartment = path_to_name(compartment_path)
+        model = require_file(compartment_path)[2]
+        offset = properties['texture_name_offset']
+        self.assertEqual(bytes(model['sections_data'][offset : offset + 4]), b'0000')
+        textures = self.block.spatial_textures(self.data, 'terrain_polygon', [polygon['id']], self.id)
+        self.assertEqual([t.name for t in textures], ['0000'])
+        self.assertTrue(textures[0].resource_id.startswith(path_to_name(fsh_path)))
+        models = self.block.spatial_models(self.data, 'terrain_polygon', [polygon['id']], self.id)
+        self.assertEqual([m.resource_id for m in models], [compartment])
+        out = os.path.join(self.tmp.name, 'export')
+        before = serializer.serialize_chunks(self.data, out, self.id, self.block, [0, 1])['chunks']
+        # every image of track.fsh written: the panel's choices
+        self.assertTrue(all(os.path.isfile(os.path.join(out, 'textures', f'{n}.png')) for n in ('t0000', 't0001')))
+        self.assertEqual(self._chunk_triangles(out, 1)[1], [['t0000']])
+
+        # the panel's edits: the name of the reference, then a corner's texture coordinates, changes of the
+        # compartment's bytes (unsaved: the chunk export reads its data in memory)
+        def change(index, old, new):
+            ChangesService.on_fe_update(
+                {
+                    'newLocalRevision': ChangesService.local_revision + 1,
+                    'poppedChanges': 0,
+                    'newChanges': [
+                        {
+                            'op': 'binary_delta',
+                            'id': f'{compartment}__sections_data',
+                            'timestamp': 0,
+                            'index': index,
+                            'oldPart': list(old),
+                            'newPart': list(new),
+                        }
+                    ],
+                }
+            )
+
+        ChangesService.clear()
+        self.addCleanup(ChangesService.clear)
+        self.addCleanup(clear_file_cache, compartment_path)
+        change(offset, b'0000', b'0001')
+        after = serializer.serialize_chunks(self.data, out, self.id, self.block, [0, 1])['chunks']
+        self.assertEqual(after[0]['fingerprint'], before[0]['fingerprint'])
+        self.assertNotEqual(after[1]['fingerprint'], before[1]['fingerprint'])
+        self.assertEqual(self._chunk_triangles(out, 1)[1], [['t0001']])
+        polygon = self.block.spatial_handle(self.data, 'terrain_polygon', polygon['id'])
+        self.assertEqual(polygon['properties']['texture'], '0001')
+        uv = polygon['uvs'][0]
+        change(uv['offset'], struct.pack('<2f', uv['u'], uv['v']), struct.pack('<2f', 0.25, 0.75))
+        again = serializer.serialize_chunks(self.data, out, self.id, self.block, [0, 1])['chunks']
+        self.assertNotEqual(again[1]['fingerprint'], after[1]['fingerprint'])
+        polygon = self.block.spatial_handle(self.data, 'terrain_polygon', polygon['id'])
+        self.assertEqual((polygon['uvs'][0]['u'], polygon['uvs'][0]['v']), (0.25, 0.75))

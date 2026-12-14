@@ -1,19 +1,21 @@
 """Spatial edits (library/spatial_edit.py) of NFS3 tracks: the FRD's extra objects (`prop`), terrain vertices
-(`terrain_vertex`), light and sound sources (`light`, `sound`), the COL file's slices and props (`road_point`,
-`col_prop`) and the AI line of SPEEDSF.BIN (`ai_line`): kinds of the FRD whose handles are another file's
-(`spatial_edit_resource`). Export space = the game's axes with y and z swapped, as the FRD serializer writes the
-chunks; a chunk is a block (slice s is in block s // 8, as nfs3.exe finds it: slice >> 3)"""
+(`terrain_vertex`) and polygons (`terrain_polygon`), light and sound sources (`light`, `sound`), the COL file's slices
+and props (`road_point`, `col_prop`) and the AI line of SPEEDSF.BIN (`ai_line`): kinds of the FRD whose handles are
+another file's (`spatial_edit_resource`). Export space = the game's axes with y and z swapped, as the FRD serializer
+writes the chunks; a chunk is a block (slice s is in block s // 8, as nfs3.exe finds it: slice >> 3)"""
 
 from math import cos, pi, sin, sqrt
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from library.spatial_edit import (
     SAME_PLACE,
     SpatialEditable,
     TrackLinkedSpatialEditable,
     stored_value,
+    terrain_polygon_spatial_edit_kind,
     track_blocks_near,
     track_linked_resource,
+    track_polygon_handle,
     value_before_batch,
     vertices_at,
     xyz_cross,
@@ -37,12 +39,19 @@ FRD_SPATIAL_EDIT_KINDS = [
         'kind': 'terrain_vertex',
         'title': 'Terrain',
         'description': "Move vertices of the blocks' terrain at the level of detail shown (Scene) and of the block "
-        'objects (POLYOBJ). The vertices at the same place in the block, the blocks before and after it and the '
-        'blocks drawn with it (its `neighbour_data`) move with them',
+        'objects (POLYOBJ); several selected vertices also turn around their centre. The vertices at the same place '
+        'in the block, the blocks before and after it and the blocks drawn with it (its `neighbour_data`) move with '
+        'them',
         'translate_axes': 'xyz',
-        'rotate_axes': '',
+        'rotate_axes': 'xyz',
         'deforms_mesh': True,
     },
+    terrain_polygon_spatial_edit_kind(
+        'terrain_vertex',
+        "A polygon is a quad of a block's terrain at the level of detail shown (its track and misc chunks) or of the "
+        "block objects (POLYOBJ). Its texture is an entry of the track's `texture_blocks`: an image of the QFS with the "
+        'texture coordinates of its 4 corners, shared by every polygon of the entry',
+    ),
     {
         'kind': 'road_point',
         'title': 'Road',
@@ -186,6 +195,15 @@ class FrdSpatialEditable(SpatialEditable):
                 if in_chunks(b)
                 for v in self._terrain_vertex_indices(block)
             ]
+        if kind == 'terrain_polygon':
+            return [
+                handle
+                for b in range(len(blocks))
+                if in_chunks(b)
+                for place in self._block_polygons(read_data, b)
+                for handle in [self._polygon_handle(read_data, b, *place)]
+                if handle is not None
+            ]
         if kind in ('light', 'sound'):
             field = 'lightsrc' if kind == 'light' else 'soundsrc'
             return [
@@ -217,6 +235,67 @@ class FrdSpatialEditable(SpatialEditable):
             if v < block[end]
         ]
 
+    # the names of a block's terrain polygon chunks 0..5 (`FrdPolyBlock.polygons`) in the polygon handles' labels
+    _POLYGON_CHUNK_NAMES = (
+        'low-res track',
+        'low-res misc',
+        'medium-res track',
+        'medium-res misc',
+        'high-res track',
+        'high-res misc',
+    )
+
+    @staticmethod
+    def _block_polygons(read_data, b: int) -> Iterator[Tuple[str, str, Optional[int], Dict]]:
+        """(handle id, data path, level of detail or None, record) of the polygons `FrdMapSerializer._block_meshes`
+        draws of block `b` but the lane markings (their vertices are no terrain vertex handles): its terrain chunks of
+        every level ("<b>/<chunk>/<k>") and its block objects (POLYOBJ, drawn at every level: "<b>/p<chunk>/<object>/
+        <k>")"""
+        from serializers.maps import FRD_LOD_POLYGON_CHUNKS
+
+        polygon_block = read_data['polygon_blocks'][b]
+        for lod, lod_chunks in enumerate(FRD_LOD_POLYGON_CHUNKS):
+            for c in lod_chunks:
+                chunk = polygon_block['polygons'][c]
+                if chunk['sz'] != 0:
+                    for k, polygon in enumerate(chunk['data']['data']):
+                        yield f'{b}/{c}/{k}', f'polygon_blocks/{b}/polygons/{c}/data/data/{k}', lod, polygon
+        for c, chunk in enumerate(polygon_block['polyobj']):
+            if chunk['sz'] > 0:
+                for o, obj in enumerate(chunk['data']['data']):
+                    if obj['type'] == 1:
+                        path = f'polygon_blocks/{b}/polyobj/{c}/data/data/{o}/data/data'
+                        for k, polygon in enumerate(obj['data']['data']):
+                            yield f'{b}/p{c}/{o}/{k}', f'{path}/{k}', None, polygon
+
+    def _polygon_handle(
+        self, read_data, b: int, polygon_id: str, path: str, lod: Optional[int], polygon: Dict
+    ) -> Optional[Dict]:
+        """A polygon of block `b` as the export draws it, its corners the terrain vertex handles at them; None for a
+        polygon of fewer than 3 vertices"""
+        # `_add_quads` with `NFS3_QUAD_SIDES` writes the quad v0, v3, v2, v1 (the other way round than nfs3.exe draws
+        # it in its axes: the side the game draws is the front, counter-clockwise), its two triangles fan from v0
+        corners = [polygon['vertices'][k] for k in (0, 3, 2, 1)]
+        corners = [v for k, v in enumerate(corners) if v != corners[k - 1]]
+        if len(corners) < 3:
+            return None
+        parts = polygon_id.split('/')
+        if lod is None:
+            label = f'Block {b}, object {parts[2]} of POLYOBJ chunk {parts[1][1:]}, polygon {parts[3]}'
+        else:
+            label = f'Block {b}, {self._POLYGON_CHUNK_NAMES[int(parts[1])]} polygon {parts[2]} (LOD {lod})'
+        vertices = read_data['blocks'][b]['vertices']
+        return track_polygon_handle(
+            polygon_id,
+            b,
+            [_to_export(vertices[v]) for v in corners],
+            [f'{b}/{v}' for v in corners],
+            label,
+            data_path=path,
+            two_sided=bool(polygon['flags'] & 0x10),
+            lods=None if lod is None else [lod],
+        )
+
     def spatial_handle(self, read_data, kind: str, handle_id: str) -> Dict:
         blocks = read_data['blocks']
         if kind == 'prop':
@@ -247,6 +326,14 @@ class FrdSpatialEditable(SpatialEditable):
                 'data_path': f'blocks/{b}/vertices/{v}',
                 'lods': lods,
             }
+        if kind == 'terrain_polygon':
+            b = int(handle_id.split('/')[0])
+            for polygon_id, path, lod, polygon in self._block_polygons(read_data, b):
+                if polygon_id == handle_id:
+                    handle = self._polygon_handle(read_data, b, polygon_id, path, lod, polygon)
+                    if handle is not None:
+                        return handle
+            raise ValueError(f'No terrain polygon {handle_id}')
         if kind in ('light', 'sound'):
             field = 'lightsrc' if kind == 'light' else 'soundsrc'
             b, k = (int(x) for x in handle_id.split('/'))
@@ -267,6 +354,8 @@ class FrdSpatialEditable(SpatialEditable):
         raise ValueError(f'Unknown spatial edit kind {kind}')
 
     def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict:
+        if kind == 'terrain_polygon':
+            raise ValueError('Terrain polygons are moved by their vertices')
         target = _from_export(position)
         blocks = read_data['blocks']
         if kind == 'prop':

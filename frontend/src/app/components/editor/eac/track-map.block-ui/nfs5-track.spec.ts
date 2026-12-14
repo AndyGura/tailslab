@@ -21,6 +21,7 @@ import { TrackLayout, TrackSplinePoint } from './track-map-adapters';
 import { Nfs5TrackAreaComponent } from './nfs5-track-area/nfs5-track-area.component';
 import { Nfs5TrackSoundComponent } from './nfs5-track-sound/nfs5-track-sound.component';
 import { Nfs5TrackSceneElementComponent } from './nfs5-track-scene-element/nfs5-track-scene-element.component';
+import { Nfs5PolygonPropertiesComponent } from './nfs5-polygon-properties/nfs5-polygon-properties.component';
 import { Nfs5TrackMapEntity, nfs5SoundReach } from '../../../../../nfs-three-lib/nfs5-track-map-entity';
 import {
   Nfs5FogKey,
@@ -162,6 +163,15 @@ describe('NFS5 track', () => {
     expect(nfs5HandleArea('prop', '1', route, null)).toBeNull();
     // the handle's position is in export axes: x, z, y
     expect(NFS5_TRACK_ADAPTER.handleArea!(crp(), 'light', '3/0', layout, { position: [0, 42, 1] } as any)).toBe(7);
+    // a terrain polygon's: the one nearest to its centre
+    expect(
+      NFS5_TRACK_ADAPTER.handleArea!(crp(), 'terrain_polygon', '12', layout, { position: [3, 89, 0] } as any),
+    ).toBe(15);
+  });
+
+  it('edits the selected terrain polygons in their own panel', () => {
+    expect(NFS5_TRACK_ADAPTER.polygonComponent!('terrain_polygon')).toBe(Nfs5PolygonPropertiesComponent);
+    expect(NFS5_TRACK_ADAPTER.polygonComponent!('terrain_vertex')).toBeNull();
   });
 
   it('draws the road of the area chunk between its edges, its slice and its lanes', () => {
