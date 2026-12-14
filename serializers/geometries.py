@@ -3351,8 +3351,8 @@ def nfsu_meshes_export(
     texture_names: Optional[Dict[int, str]] = None,
 ):
     """NFS Underground meshes (`nfsu_geometry_meshes`) as one scene: every mesh one object per texture, named
-    "<mesh name>__<texture name>", with its vertex colours (RGBA / 255) and, with `normals`, the normals of the meshes
-    having them (OBJ `vn`); textures (name hash -> (texture info, Direct3D format, data)) saved to
+    "<mesh name>__<texture name>", with the vertices its triangles use, their colours (RGBA / 255) and, with `normals`,
+    the normals of the meshes having them (OBJ `vn`); textures (name hash -> (texture info, Direct3D format, data)) saved to
     "textures/<texture name>.png" (`NfsuMesh.object_suffix` after it). A texture of no pack is the one `runtime_texture(texture id, mesh)` gives (default:
     NFSMW's run time slots, `nfsmw_car_runtime_texture`), or one of `images` (name hash -> name, PIL image, alpha mode:
     an NFSU car's skin); the textures of `also` are written too; `texture_names`: full names of textures (the stored
@@ -3404,6 +3404,8 @@ def nfsu_meshes_export(
                     mesh.texture_ids.append(name)
         if not mesh.polygons:
             continue
+        # a copy of `nfsu_split_by_light_material` draws some parts of the mesh: only the vertices they use
+        mesh.remove_orphaned_vertices()
         for sub_mesh in mesh.sub_meshes():
             sub_mesh.name = f'{nfsu_mesh.name}__{sub_mesh.texture_id}{nfsu_mesh.object_suffix}'
             scene.sub_meshes.append(sub_mesh)

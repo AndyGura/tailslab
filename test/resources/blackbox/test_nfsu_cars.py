@@ -750,6 +750,22 @@ class TestNfsuCarExport(unittest.TestCase):
         self.assertIn('MIATA_KIT00_LEFT_SIDE_MIRROR_B__untextured__DEFAULT', info['objects'])
         self.assertEqual(len(info['markers']), 170)
 
+    def test_car_objects_should_have_only_the_vertices_their_triangles_use(self):
+        from serializers import NfsuBinGeometrySerializer
+
+        (name, block, data) = require_file('test/samples/GEOMETRY.BIN')
+        serializer = NfsuBinGeometrySerializer()
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as out:
+            serializer.serialize(data, out, id=name, block=block)
+            with open(os.path.join(out, 'geometry.obj')) as f:
+                lines = f.read().splitlines()
+        vertices = sum(1 for line in lines if line.startswith('v '))
+        used = {int(corner.split('/')[0]) for line in lines if line.startswith('f ') for corner in line.split()[1:]}
+        self.assertEqual(used, set(range(1, vertices + 1)))
+
 
 class TestNfsuCarEditing(unittest.TestCase):
     def test_vertices_of_the_meshes_asked_for_should_be_edited_in_their_descriptor(self):
