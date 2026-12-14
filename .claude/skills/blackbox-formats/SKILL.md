@@ -590,7 +590,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   colour's alpha, oC0.w = texel alpha x it): a mask of 0, 127 or 255 on most NFSMW meshes, so the College district's
   alpha blended graffiti of vertex alpha 0 is drawn by no one, and an unblended part's alpha only tests:
   `NfsuMeshController` writes it opaque and its inverse multiply blend (the oil stains) keeps the destination alpha,
-  three.js's canvas being composited with the alpha), "textures/<name hash:08x>.png" (PNG compression level 1; the
+  three.js's canvas being composited with the alpha), "textures/<name hash:08x>.png" (the
   stream file's packs, then the game's `texture_packs`: NFSU2 `GLOBAL/InGameCommon.bun`, `GLOBALB.BUN`,
   `TRACKS/LOC<n>DYNTEX.BIN`, `NFSU2_WORLD_TEXTURE_PACKS`; NFSMW `GLOBAL/InGameA.bun`, `GLOBALB.BUN`,
   `NFSMW_WORLD_TEXTURE_PACKS`), "world_objects.json" and "world_roads.json" (once: `world_roads`, NFSU2's

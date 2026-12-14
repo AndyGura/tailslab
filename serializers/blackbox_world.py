@@ -883,9 +883,8 @@ class BlackBoxWorldSerializer(BaseFileSerializer):
         if not os.path.isfile(file_path):
             os.makedirs(path_join(path, 'textures'), exist_ok=True)
             try:
-                # the fastest compression: thousands of textures written as the editor shows them
                 image = nfsu_texture_to_image(*textures[texture_id], indexed=True)
-                _write_atomically(file_path, lambda temporary: image.save(temporary, format='PNG', compress_level=1))
+                _write_atomically(file_path, lambda temporary: image.save(temporary, format='PNG'))
             except Exception:
                 traceback.print_exc()
                 return None
