@@ -27,6 +27,9 @@ class DataBlock(ABC):
     # name of the block's serializer class in the `serializers` package (conversion in the GUI / CLI), None: not
     # convertible on its own; override `serializer_class` for a serializer depending on the block's settings
     serializer: str = None
+    # files besides its own one the block's GUI editor reads (`library.linked_files.LinkedFile`; those its export reads
+    # are the serializer's `linked_files`), shown in the GUI's linked files panel
+    linked_files: list = []
 
     # a class attribute `block_description = '...'` is the description of the class's blocks (docs and GUI): their
     # schema gets it over what the class's own schema or its base classes give, as a `schema` override setting it would

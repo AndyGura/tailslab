@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from '@angular/core';
+import { EntryListComponent, EntryListItem } from '../entry-list/entry-list.component';
 
 export type RecordListItem = {
   // the record's index in the file (what `select` emits)
@@ -17,16 +18,21 @@ export type RecordListItem = {
 export type RecordListGroup = { name: string; items: RecordListItem[] };
 
 // A filterable list of the records of a database file (car database, parts...), for the bespoke editors that show one
-// record at a time next to it. The filter matches the label, the sub line, the tag and the group, ignoring case
+// record at a time next to it, in `EntryListComponent` (the groups' names as header rows). The filter matches the
+// label, the sub line, the tag and the group, ignoring case
 @Component({
   selector: 'app-record-list',
   templateUrl: './record-list.component.html',
   styleUrls: ['./record-list.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [EntryListComponent],
 })
 export class RecordListComponent {
   private _items: RecordListItem[] = [];
   groups: RecordListGroup[] = [];
+  // the shown items' rows, every row as high as one with a sub line when any item has one
+  rows: EntryListItem[] = [];
+  rowHeight = 28;
   filter = '';
 
   @Input() set items(value: RecordListItem[] | null | undefined) {
@@ -54,6 +60,8 @@ export class RecordListComponent {
 
   applyFilter() {
     this.groups = filterRecordList(this._items, this.filter);
+    this.rows = recordListRows(this.groups);
+    this.rowHeight = this._items.some(i => i.sub) ? 40 : 28;
   }
 
   // up / down move the selection through the shown items
@@ -65,10 +73,6 @@ export class RecordListComponent {
     const at = shown.findIndex(i => i.index === this.selected);
     const next = at < 0 ? 0 : Math.max(0, Math.min(shown.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1)));
     this.select.emit(shown[next].index);
-  }
-
-  trackItem(_: number, item: RecordListItem) {
-    return item.index;
   }
 }
 
@@ -93,4 +97,12 @@ export function filterRecordList(items: RecordListItem[], filter: string): Recor
     group.items.push(item);
   }
   return groups;
+}
+
+// the rows of the groups: a header row for a named group (keyed by its name), then its items (keyed by their index)
+export function recordListRows(groups: RecordListGroup[]): EntryListItem[] {
+  return groups.flatMap(g => [
+    ...(g.name ? [{ key: `group:${g.name}`, label: g.name, header: true }] : []),
+    ...g.items.map(item => ({ key: item.index, label: item.label, sub: item.sub, badge: item.tag, muted: item.muted })),
+  ]);
 }

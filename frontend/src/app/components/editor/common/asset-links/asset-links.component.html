@@ -1,0 +1,25 @@
+@if (assets.length) {
+  <details class="section" open>
+    <summary>
+      <span class="title">{{ title }}</span>
+    </summary>
+    <div class="body">
+      @for (item of assets; track item.name) {
+        <div class="asset">
+          <span class="name" [matTooltip]="item.name" matTooltipPosition="left">{{ item.name }}</span>
+          <button
+            [disabled]="!item.resource_id"
+            (click)="edit(item)"
+            [matTooltip]="
+              item.resource_id
+                ? 'Open the ' + noun + ' in the tab of the file holding it (opened when it is not), selected there'
+                : item.missing
+            "
+            matTooltipPosition="left">
+            <mat-icon>edit</mat-icon>Edit {{ noun }}
+          </button>
+        </div>
+      }
+    </div>
+  </details>
+}

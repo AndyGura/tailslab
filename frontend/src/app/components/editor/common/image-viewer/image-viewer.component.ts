@@ -25,6 +25,7 @@ import { FormsModule } from '@angular/forms';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { BlockActionsComponent } from '../block-actions/block-actions.component';
 import { AsyncPipe } from '@angular/common';
+import { isIdWithin } from '../../../../utils/join-id';
 
 // A point drawn over the main image, in image pixels from its top left corner
 export interface ImageMarker {
@@ -251,7 +252,7 @@ export class ImageViewerComponent implements AfterViewInit, OnDestroy {
   private resizeObserver?: ResizeObserver;
 
   ngAfterViewInit() {
-    this.imageNeedsUpdate$.pipe(takeUntil(this.destroyed$), debounceTime(20)).subscribe(() => {
+    this.imageNeedsUpdate$.pipe(debounceTime(20), takeUntil(this.destroyed$)).subscribe(() => {
       this.reload();
     });
     if (this.imageContainer && typeof ResizeObserver !== 'undefined') {
@@ -263,7 +264,7 @@ export class ImageViewerComponent implements AfterViewInit, OnDestroy {
     this.changes.change$
       .pipe(
         takeUntil(this.destroyed$),
-        filter(x => !!(this.resourceId && x.startsWith(this.resourceId))),
+        filter(x => !!this.resourceId && isIdWithin(x, this.resourceId)),
       )
       .subscribe(() => {
         this.imageNeedsUpdate$.next();

@@ -18,6 +18,7 @@ import {
   ImageOverlay,
   ImageViewerComponent,
 } from '../../common/image-viewer/image-viewer.component';
+import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
 import { joinId } from '../../../../utils/join-id';
 import { ChangeEntry } from '../../../../services/changes.service';
 import { MatDialog } from '@angular/material/dialog';
@@ -61,6 +62,7 @@ const isPowerOfTwo = (n: number | undefined): boolean => !!n && n > 0 && (n & (n
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     ImageViewerComponent,
+    LinkedFilesComponent,
     MatFormField,
     MatLabel,
     MatSelect,

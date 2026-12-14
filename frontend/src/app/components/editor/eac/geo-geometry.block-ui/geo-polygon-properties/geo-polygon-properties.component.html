@@ -1,0 +1,38 @@
+@if (data && selected.length) {
+  <app-polygon-properties-panel
+    [title]="title"
+    [info]="info"
+    [flags]="flags"
+    [texture]="texture"
+    [uvs]="uvs"
+    uvHint="GEO files have no texture coordinates: the texture is mapped to the corners, as the export maps them"
+    [fieldsResource]="fieldsResource"
+    [disabled]="disabled"
+    (flagChange)="setFlag($event.key, $event.on)">
+    <label class="field" matTooltip="An image of the QFS next to the model" matTooltipPosition="left">
+      <span class="key">Texture</span>
+      <select [disabled]="disabled" (change)="setTexture($any($event.target).value)">
+        @if (textureName === null) {
+          <option value="" selected disabled>Mixed</option>
+        }
+        @for (name of textureOptions; track name) {
+          <option [value]="name" [selected]="name === textureName">{{ name }}</option>
+        }
+      </select>
+    </label>
+    <label
+      class="field"
+      matTooltip="Animation frames of the texture: frame k is the texture whose 2nd character is k further (tyres 4, picked by the speed; brake lights 2, the 2nd while braking)"
+      matTooltipPosition="left">
+      <span class="key">Frames</span>
+      <select [disabled]="disabled" (change)="setFrames(+$any($event.target).value)">
+        @if (frames === null) {
+          <option value="" selected disabled>Mixed</option>
+        }
+        @for (n of frameOptions; track n) {
+          <option [value]="n" [selected]="n === frames">{{ n }}</option>
+        }
+      </select>
+    </label>
+  </app-polygon-properties-panel>
+}

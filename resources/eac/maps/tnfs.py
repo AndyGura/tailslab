@@ -14,11 +14,19 @@ from library.read_blocks import (
     FixedPointBlock,
     SubByteCompoundBlock,
     CountOf,
+    SizeOf,
 )
-from library.read_blocks.misc.value_validators import Eq
-from library.spatial_edit import SpatialEditable, stored_value
+from library.read_blocks.misc.value_validators import Eq, Or
+from library.spatial_edit import (
+    SpatialEditable,
+    stored_value,
+    terrain_polygon_spatial_edit_kind,
+    track_polygon_handle,
+    yaw_of,
+)
 from resources.eac.fields.misc import Point3D
 from resources.eac.fields.numbers import Nfs1Angle14, Nfs1Angle8, Nfs1TimeField
+from resources.eac.psx import PsxCrcFooterMixin, crc_footer_field
 
 
 class RoadSplinePoint(DeclarativeCompoundBlock):
@@ -197,25 +205,37 @@ class ModelPropDescrData(DeclarativeCompoundBlock):
     block_description = 'Map prop settings if it is a 3D model'
 
     class Fields(DeclarativeCompoundBlock.Fields):
-        resource_id = (IntegerBlock(length=1), {'description': 'An index of prop in the track FAM file'})
-        resource_id_2 = (
-            IntegerBlock(length=1, programmatic_value=lambda ctx: ctx.data('resource_id')),
+        resource_id = (
+            IntegerBlock(length=1),
             {
-                'description': 'Seems to always be equal to `resource_id`, except for one prop on map CL1, '
-                'which is not used on map'
+                'description': 'An index of prop in the track FAM file; in the PlayStation games the item of '
+                '`Z<track>_POR.FAM` (and of `Z<track>_PSH.FAM`, its textures: SLUS_002.04 0x8004f040)'
+            },
+        )
+        resource_id_2 = (
+            IntegerBlock(length=1),
+            {
+                'description': 'Equals `resource_id` in most descriptions; 0 in unused ones of CL1, 128 / 132 in '
+                "some of AL2, AL3 and CY3 (used on the PlayStation games' AL3 and CY3). The "
+                'PlayStation games draw the model of `resource_id` (gfx_track_draw_objects 0x80046618)',
+                'is_unknown': True,
             },
         )
         unk0 = (FixedPointBlock(length=4, fraction_bits=16, value_validator=Eq(1.5)), {'is_unknown': True})
         unk1 = (
-            FixedPointBlock(length=4, fraction_bits=16, programmatic_value=lambda _: 1.5),
+            FixedPointBlock(length=4, fraction_bits=16),
             {
                 'is_unknown': True,
-                'description': 'The purpose is unknown. Every single entry in TNFS files equals to 1.5 '
-                '(0x00_80_01_00) just like `unk0`, except for one prop on CL1, which has broken '
-                'texture palette and which is not used on the map anyways',
+                'description': 'The purpose is unknown. 1.5 (0x00_80_01_00) just like `unk0`, but 0 in unused '
+                'descriptions of CL1',
             },
         )
         unk2 = (FixedPointBlock(length=4, fraction_bits=16, value_validator=Eq(3)), {'is_unknown': True})
+
+    def new_data(self, patch=None):
+        # a new description takes the values of the used ones: `resource_id_2` = `resource_id`, 1.5, 1.5, 3
+        res = super().new_data(patch)
+        return {**res, 'resource_id_2': res['resource_id'], 'unk0': 1.5, 'unk1': 1.5, 'unk2': 3}
 
 
 class BitmapPropDescrData(DeclarativeCompoundBlock):
@@ -458,12 +478,19 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
                 {
                     'kind': 'terrain_vertex',
                     'title': 'Terrain',
-                    'description': 'Move terrain vertices. Each one is stored relative to the previous one of its '
-                    'row (9.7 fixed point), so the next vertices keep their places',
+                    'description': 'Move terrain vertices; several selected vertices also turn around their centre. '
+                    'Each one is stored relative to the previous one of its row (9.7 fixed point), so the next '
+                    'vertices keep their places',
                     'translate_axes': 'xyz',
-                    'rotate_axes': '',
+                    'rotate_axes': 'xyz',
                     'deforms_mesh': True,
                 },
+                terrain_polygon_spatial_edit_kind(
+                    'terrain_vertex',
+                    'A polygon is a quad of the terrain grid between two road points and two vertices of their rows. '
+                    'Its texture is that of its strip in the chunk: the chunk keeps one texture id per strip across '
+                    'the road, so the 4 quads of a strip along the chunk share it',
+                ),
                 {
                     'kind': 'road_point',
                     'title': 'Road',
@@ -502,7 +529,9 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
                 'description': "The texture id of the track's fence (`fence.texture_id` + 32 of the terrain chunks "
                 'with a fence, or of most of them). The texture loader (Win95 SE `tnfs_render_load_track_textures` '
                 '0x44c36c, reading the low 16 bits) uses it on closed tracks only: it gives the ids '
-                '(value // 3) * 3 + 0, 1 and 2 the FAM bitmaps `ga00`, `ga10` and `ga20` instead of `%02d%c0`'
+                '(value // 3) * 3 + 0, 1 and 2 the FAM bitmaps `ga00`, `ga10` and `ga20` instead of `%02d%c0`. The '
+                'PlayStation games do not read it: their loader (SLUS_002.04 0x80044e5c) gives the PSH image `ga00` '
+                'to the 3 ids after those of the last track texture found and `ga01` to the 3 after them'
             },
         )
         lookup_table = (
@@ -538,8 +567,22 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
             IntegerBlock(length=4, is_signed=False, programmatic_value=CountOf('props')),
             {'description': 'Amount of props'},
         )
-        objs_hdr = (UTF8Block(length=4, value_validator=Eq('SJBO')), {'description': 'Header of the props section'})
-        unk1 = (IntegerBlock(length=4, value_validator=Eq(0x428C)), {'is_unknown': True})
+        objs_hdr = (
+            UTF8Block(length=4, value_validator=Or(['SJBO', 'OBJS'])),
+            {
+                'description': 'Header of the props section: "SJBO", "OBJS" in the PlayStation games\' ZAL3, ZTR5 and '
+                'ZTR6. No game checks it (PSX tnfs_track_InitRoad 0x80037058 reads the 12 header bytes for '
+                '`objs_size`)'
+            },
+        )
+        objs_size = (
+            IntegerBlock(length=4, programmatic_value=SizeOf('prop_descr', 'props', add=12)),
+            {
+                'description': 'Size of the props section with its 12 header bytes: 12 + 16 x (`num_prop_descr` + '
+                '`num_props`), 0x428C in every game file. The PlayStation games read the props section with it '
+                '(tnfs_track_InitRoad 0x80037058)'
+            },
+        )
         unk2 = (IntegerBlock(length=4, value_validator=Eq(0)), {'is_unknown': True})
         prop_descr = (
             ArrayBlock(child=PropDescr(), length='num_prop_descr'),
@@ -760,6 +803,16 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
                 for row in range(4)
                 for column in range(11)
             ]
+        if kind == 'terrain_polygon':
+            return [
+                handle
+                for i in range(len(read_data['terrain']))
+                if in_chunks(i)
+                for quad in range(4)
+                for strip in range(10)
+                for handle in [self._terrain_polygon_handle(read_data, i, quad, strip)]
+                if handle is not None
+            ]
         if kind == 'road_point':
             return [
                 self.spatial_handle(read_data, kind, str(n))
@@ -798,6 +851,11 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
                 'label': f'Terrain chunk {i}, road point {i * 4 + row}, vertex A{column} ({side})',
                 'data_path': f'terrain/{i}/rows/{row}/{column}',
             }
+        if kind == 'terrain_polygon':
+            handle = self._terrain_polygon_handle(read_data, *(int(x) for x in handle_id.split('/')))
+            if handle is None:
+                raise ValueError(f'No terrain polygon {handle_id}')
+            return handle
         if kind == 'road_point':
             n = int(handle_id)
             return {
@@ -809,6 +867,96 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
                 'data_path': f'road_spline/{n}',
             }
         raise ValueError(f'Unknown spatial edit kind {kind}')
+
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        # the textures are in the track's FAM (`TNFS_TRACK_FAM`)
+        from library.texture_refs import archive_textures
+        from library.utils.id import path_to_name
+        from serializers.maps import TNFS_TRACK_FAM, TriMapSerializer
+
+        names = TriMapSerializer().texture_names(read_data, resource_id, kind, handle_ids)
+        if names is None:
+            return super().spatial_textures(read_data, kind, handle_ids, resource_id)
+        fam_path = TNFS_TRACK_FAM.path(resource_id)
+        return archive_textures(fam_path and path_to_name(fam_path), names, "the track's FAM")
+
+    def spatial_models(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        # a model prop's ORIP in the track's FAM (PC) or ORIX in `Z<track>_POR.FAM` (PlayStation): the serializer's
+        # `_prop_model`
+        if kind != 'prop':
+            return super().spatial_models(read_data, kind, handle_ids, resource_id)
+        from serializers import get_serializer
+
+        return get_serializer(self, read_data).prop_models(read_data, resource_id, handle_ids)
+
+    # The stored vertex (A index) of each column of a terrain row as the terrain's quads draw it
+    # (`TriMapSerializer.TerrainChunk`: columns A10..A6, A0, A1..A5 = 0..10, strip i between the columns i and i + 1): a
+    # lane split row lacks A8 and draws A1 twice; the next chunk's row 0 closing the quads of a chunk whose first road
+    # point is a lane merge lacks A7 and draws A1 twice
+    _TERRAIN_COLUMNS = (10, 9, 8, 7, 6, 0, 1, 2, 3, 4, 5)
+    _LANE_SPLIT_COLUMNS = (10, 9, 7, 6, 0, 1, 1, 2, 3, 4, 5)
+    _LANE_MERGE_COLUMNS = (10, 9, 8, 6, 0, 1, 1, 2, 3, 4, 5)
+
+    @staticmethod
+    def _terrain_strip_texture(strip: int) -> int:
+        """The index in a chunk's `texture_ids` of the texture of strip `strip` (0..9 from the left edge): left 9..5
+        from the edge to the road, right 0..4 from the road to the edge"""
+        return strip - 5 if strip >= 5 else 9 - strip
+
+    def _next_terrain_chunk(self, read_data, i: int) -> Optional[int]:
+        """The chunk whose first row closes the last quads of chunk `i`: the next one, the first one after the last one
+        of a closed track, None after the last one of an open track"""
+        if i + 1 < len(read_data['terrain']):
+            return i + 1
+        return 0 if read_data['loop_chunk'] != 0 else None
+
+    def _terrain_polygon_handle(self, read_data, i: int, quad: int, strip: int) -> Optional[Dict]:
+        """The terrain quad of chunk `i` between its road rows `quad` and `quad` + 1 (row 4: the next chunk's row 0),
+        on strip `strip`, as `TriMapSerializer.TerrainChunk.build_models` draws it (a tunnel's ceiling in the place of
+        a strip); None for the last quads of an open track's last chunk, or a quad drawn as a line"""
+        from serializers.maps import TriMapSerializer
+
+        next_chunk = self._next_terrain_chunk(read_data, i)
+        if quad == 3 and next_chunk is None:
+            return None
+        spline = read_data['road_spline']
+        rows = []
+        is_ceiling = False
+        for r in (quad, quad + 1):
+            if r < 4:
+                chunk, row = i, r
+                split = spline[i * 4 + r]['item_mode'] == 'lane_split'
+                columns = self._LANE_SPLIT_COLUMNS if split else self._TERRAIN_COLUMNS
+            else:
+                chunk, row = next_chunk, 0
+                merge = spline[i * 4]['item_mode'] == 'lane_merge'
+                columns = self._LANE_MERGE_COLUMNS if merge else self._TERRAIN_COLUMNS
+            # the row of the terrain matrix the serializer builds the strips of (the next chunk's row 0 first, then the
+            # rows 3..0), whose road point picks the tunnel ceiling: the export's quirk, followed as it is
+            matrix_row = 3 - r + (1 if next_chunk is not None else 0)
+            ceiling = TriMapSerializer.TerrainChunk.TUNNEL_CEILINGS.get(spline[i * 4 + min(matrix_row, 3)]['item_mode'])
+            on_ceiling = bool(ceiling) and ceiling[0] == strip
+            is_ceiling |= on_ceiling
+            left, right = ceiling[1:] if on_ceiling else (strip, strip + 1)
+            vertices = self._terrain_row_vertices(read_data, chunk, row)
+            rows.append([(f'{chunk}/{row}/{columns[c]}', self._to_export(vertices[columns[c]])) for c in (left, right)])
+        # the drawn side counter-clockwise in export space, from the corner the export's two triangles fan from
+        corners = [rows[0][0], rows[0][1], rows[1][1], rows[1][0]]
+        corners = [c for k, c in enumerate(corners) if c[0] != corners[k - 1][0]]
+        if len(corners) < 3:
+            return None
+        texture = self._terrain_strip_texture(strip)
+        side = 'left' if strip < 5 else 'right'
+        ceiling_text = ', tunnel ceiling' if is_ceiling else ''
+        return track_polygon_handle(
+            f'{i}/{quad}/{strip}',
+            i,
+            [position for _, position in corners],
+            [vertex for vertex, _ in corners],
+            f'Terrain chunk {i}, road point {i * 4 + quad}, strip {texture} ({side}{ceiling_text})',
+            data_path=f'terrain/{i}',
+            properties={'texture_index': texture},
+        )
 
     @staticmethod
     def _terrain_chain_previous(column: int) -> Optional[int]:
@@ -843,6 +991,8 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
         )
 
     def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict:
+        if kind == 'terrain_polygon':
+            raise ValueError('Terrain polygons are moved by their vertices')
         target = self._from_export(position)
         if kind == 'prop':
             k = int(handle_id)
@@ -857,9 +1007,7 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
                 ),
             }
             if rotation is not None:
-                # heading of the rotated x axis around the vertical (export z) axis
-                qx, qy, qz, qw = rotation
-                yaw = atan2(2 * (qx * qy + qw * qz), 1 - 2 * (qy * qy + qz * qz))
+                yaw = yaw_of(rotation)
                 changes[f'props/{k}/rotation'] = stored_value(
                     self._field_block('props', '*', 'rotation'), -yaw - point['orientation']
                 )
@@ -924,3 +1072,36 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
                 )
             return changes
         raise ValueError(f'Unknown spatial edit kind {kind}')
+
+
+class TnfsPsxTriMap(PsxCrcFooterMixin, TriMap):
+    """The TRI of the PlayStation games (`Z<track>.TRI` of SLUS-00204 and of Over Drivin' Skyline Memorial,
+    SLPS-01024): the PC layout (`TriMap`) followed by the `CRCF` footer of the PSX files. Its textures, props and horizon
+    are in files of their own next to it (the console track viewer, `TnfsPsxTriMapSerializer`): `Z<track><A|B|C>.PSH`
+    (the times of day; `Z<track>R.PSH` before it in rally mode), `Z<track>_POR.FAM` (the prop models) and
+    `Z<track>_PSH.FAM` (their textures)"""
+
+    serializer = 'TnfsPsxTriMapSerializer'
+
+    @classmethod
+    def declared_fields(cls):
+        return [*TriMap.declared_fields(), ('crc_footer', *crc_footer_field())]
+
+    @property
+    def schema(self) -> Dict:
+        return {
+            **super().schema,
+            'block_description': 'Map TRI file of the PlayStation games, represents terrain mesh, road itself, props '
+            'locations etc. as the PC one, followed by a CRC footer',
+        }
+
+    def spatial_textures(self, read_data, kind: str, handle_ids: List[str], resource_id: str) -> List:
+        # the textures are in the PSH of the time of day (and the rally one, when picked), the models' in the PSH of
+        # the same index of `Z<track>_PSH.FAM`
+        from serializers.maps import TnfsPsxTriMapSerializer
+
+        serializer = TnfsPsxTriMapSerializer()
+        names = serializer.texture_names(read_data, resource_id, kind, handle_ids)
+        if names is None:
+            return super(TriMap, self).spatial_textures(read_data, kind, handle_ids, resource_id)
+        return serializer.texture_refs(resource_id, names)

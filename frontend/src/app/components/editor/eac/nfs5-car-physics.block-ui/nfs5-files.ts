@@ -1,8 +1,11 @@
 // The NFS5 car data files reference each other: the car database (FEData/Data/nfs5.car) names each car's .sim
 // (GameData/Simulation/CarData) and .ais (GameData/Simulation/AICarData) and lists nfs5.prt part ids. The editors read
-// the files next to the opened one through the backend (find_files: case-insensitive, `..` allowed; retrieve_value)
+// nfs5.car / nfs5.prt as their linked files (library/linked_files.py: found next to the opened file, another one
+// picked in the linked files panel), the .sim / .ais next to the opened one through the backend (find_files:
+// case-insensitive, `..` allowed), each with retrieve_value
 
 import { pathToId } from '../../../../utils/join-id';
+import { LinkedFile } from '../../../../services/api/api-types';
 
 export function dirOf(path: string): string {
   const p = path.replace(/\\/g, '/');
@@ -20,10 +23,25 @@ export const NFS5_FEDATA_TO_SIM = '../../GameData/Simulation/CarData';
 export const NFS5_FEDATA_TO_AIS = '../../GameData/Simulation/AICarData';
 export const NFS5_SIM_TO_FEDATA = '../../../FEData/Data';
 
+// keys of the linked files nfs5.car / nfs5.prt (resources/eac/car_specs.py)
+export const NFS5_CARS_FILE = 'nfs5_cars_file';
+export const NFS5_PARTS_FILE = 'nfs5_parts_file';
+
 export type Nfs5FileApi = {
   findFiles(patterns: string[]): Promise<string[]>;
   retrieveValue<T = any>(id: string): Promise<T>;
+  linkedFiles(id: string): Promise<LinkedFile[]>;
 };
+
+// the file the backend reads as the linked file `key` of the resource, or null
+export async function linkedNfs5File(api: Nfs5FileApi, resourceId: string, key: string): Promise<string | null> {
+  try {
+    return (await api.linkedFiles(resourceId)).find(x => x.key === key)?.path || null;
+  } catch (err) {
+    console.warn('Could not get the linked files of', resourceId, err);
+    return null;
+  }
+}
 
 // the first file found for the patterns (relative to `dir`), or null
 export async function findNfs5File(api: Nfs5FileApi, dir: string, patterns: string[]): Promise<string | null> {
@@ -58,12 +76,12 @@ export function takePendingSelection(key: 'carId' | 'partId'): number | undefine
 export type Nfs5PartInfo = { id: number; index: number; label: string; type: number; family: string; part: any };
 export type Nfs5CarInfo = { id: number; index: number; name: string; kind: number };
 
-// the parts of nfs5.prt next to `dir` by id, or null
+// the parts of the resource's linked nfs5.prt by id, or null
 export async function loadNfs5Parts(
   api: Nfs5FileApi,
-  dir: string,
+  resourceId: string,
 ): Promise<{ path: string; byId: Map<number, Nfs5PartInfo> } | null> {
-  const path = await findNfs5File(api, dir, ['nfs5.prt']);
+  const path = await linkedNfs5File(api, resourceId, NFS5_PARTS_FILE);
   if (!path) return null;
   const data = await loadNfs5File<any>(api, path);
   if (!data?.['parts']) return null;
@@ -76,12 +94,12 @@ export async function loadNfs5Parts(
   return { path, byId };
 }
 
-// the cars of nfs5.car next to `dir` by id, or null
+// the cars of the resource's linked nfs5.car by id, or null
 export async function loadNfs5Cars(
   api: Nfs5FileApi,
-  dir: string,
+  resourceId: string,
 ): Promise<{ path: string; byId: Map<number, Nfs5CarInfo> } | null> {
-  const path = await findNfs5File(api, dir, ['nfs5.car']);
+  const path = await linkedNfs5File(api, resourceId, NFS5_CARS_FILE);
   if (!path) return null;
   const data = await loadNfs5File<any>(api, path);
   if (!data?.['cars']) return null;

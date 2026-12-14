@@ -1,0 +1,67 @@
+@if (element; as e) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Sound source {{ handleId }}</span>
+    </summary>
+    <div class="properties">
+      <div class="info">AUDIO_ELEMENT {{ e.version }} of {{ scene?.name }}</div>
+      <div class="row">
+        <span class="key" matTooltip="How it plays (Porsche.exe 0x4aeac0)">Mode</span>
+        <div class="values">
+          <select [disabled]="disabled" (change)="set('mode', $any($event.target))">
+            @for (mode of modes; track mode.value) {
+              <option [value]="mode.value" [selected]="isMode(mode.value)">{{ mode.label }}</option>
+            }
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <span
+          class="key"
+          matTooltip="The bank of GameData/Sounds/track.viv the sound plays (every bank holds one sound)"
+          >Bank</span
+        >
+        <span class="text">
+          @if (soundAsset?.sound === e.sound) {
+            {{ soundAsset?.bankName || 'none in track.viv: never played' }}
+          } @else {
+            …
+          }
+        </span>
+        <button
+          type="button"
+          class="icon-button"
+          matTooltip="Play the sound"
+          [disabled]="!soundAsset?.url || soundAsset?.sound !== e.sound"
+          (click)="play()">
+          ▶
+        </button>
+        <button
+          type="button"
+          class="icon-button"
+          matTooltip="Open its bank in track.viv's tab"
+          [disabled]="!soundAsset?.bankId || soundAsset?.sound !== e.sound"
+          (click)="openBank()">
+          ↗
+        </button>
+      </div>
+      @for (field of fields; track field.key) {
+        <div class="row">
+          <span class="key" [matTooltip]="field.description">{{ field.label }}</span>
+          <div class="values">
+            <label>
+              <input
+                type="number"
+                [step]="field.integer ? 1 : 'any'"
+                [value]="e[field.key]"
+                [disabled]="disabled"
+                (change)="set(field.key, $any($event.target), field.integer)" />
+            </label>
+          </div>
+        </div>
+      }
+    </div>
+  </details>
+} @else if (!scene) {
+  <div class="info">No audio scene next to the track</div>
+}

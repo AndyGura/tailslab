@@ -1,22 +1,11 @@
+import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { Object3D, SRGBColorSpace, Texture, TextureLoader } from 'three';
 import {
-  AfterViewInit,
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
-import { GuiComponent } from '../../gui.component';
-import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
-import { Object3D, Texture, TextureLoader } from 'three';
-import {
-  ObjViewerCustomControl,
+  EditorControlGroup,
   ViewFilterOpts,
-  ObjViewerComponent,
-} from '../../common/obj-viewer/obj-viewer.component';
-import { steeringControl, wheelSpeedControl } from '../../common/obj-viewer/car-preview-controls';
+  ModelEditorComponent,
+} from '../../common/model-editor/model-editor.component';
+import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import {
   Nfs6CarDummy,
   Nfs6CarLighting,
@@ -25,9 +14,12 @@ import {
   Nfs6CarSkin,
 } from '../../../../../nfs-three-lib/nfs6-car-mesh-controller';
 import { proceduralSkySun } from '../../../../../nfs-three-lib/scene-sky';
-import { VIEWER_SKY } from '../../common/obj-viewer/viewer-sky';
-import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
+import { VIEWER_SKY } from '../../common/model-editor/viewer-sky';
+import { loadExportJson, ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
+import { EaglPolygonPropertiesComponent } from './eagl-polygon-properties/eagl-polygon-properties.component';
 import { AsyncPipe } from '@angular/common';
+import { ProceduralSky3dOpts } from '@gg-web-engine/core';
 
 // the environment map of the car: the location's staticenvmap.fsh (a race), Cars/common.fsh "refl" (the frontend)
 const ENVIRONMENT_TRACK = 'Track';
@@ -35,97 +27,92 @@ const ENVIRONMENT_SHOWROOM = 'Showroom';
 // lighting / environment map of the viewer's sky
 const ENVIRONMENT_SCENE = 'Scene';
 
-// NFS6 EAGL model (".o" file): 3D preview of the serialized OBJ, textured from the FSH file the model uses. Car
-// models (car.o in car.viv) are exported with "skins.json" and "lighting.json": they get LOD filter, skin switcher,
-// wheel controls and the game's shading (Nfs6CarMeshController), lit by a track location (Parkland by default) or the
-// viewer's sky
+// NFS6 EAGL model (".o" file) in the model editor: the serialized OBJ, textured from the FSH file the model uses; its
+// vertices, normals and triangles edited there (`EaglMeshSpatialEditable`), the triangles' properties in
+// `EaglPolygonPropertiesComponent`. Car models (car.o in car.viv) are exported with "skins.json" and "lighting.json":
+// they get LOD filter, skin switcher, wheel controls, the light glows of vehicle.ini by the light groups ("NFS6
+// lights") and the game's shading (Nfs6CarMeshController), lit by a track location (Parkland by default) or the
+// viewer's sky; the other models (actors, track compartments, sky) none
 @Component({
   selector: 'app-eagl-model-block-ui',
   templateUrl: './eagl-model.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ObjViewerComponent, CompoundBlockUiComponent, AsyncPipe],
+  imports: [ModelEditorComponent, EaglPolygonPropertiesComponent, AsyncPipe],
+  host: { class: 'full-screen-editor' },
 })
-export class EaglModelBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
-  previewPaths$: BehaviorSubject<[string, string] | null> = new BehaviorSubject<[string, string] | null>(null);
+export class EaglModelBlockUiComponent extends ModelBlockUiBase<Nfs6CarMeshController> {
+  readonly preview = new ModelPreviewExport(
+    this.mainService,
+    this.changes,
+    () => this.resourceId,
+    () => this.onExported(),
+    'textures',
+  );
 
-  readonly cdr = inject(ChangeDetectorRef);
-
-  customControls: ObjViewerCustomControl[] = [];
+  customControls: EditorControlGroup[] = [];
   previewViewFilters: ViewFilterOpts[] = [];
 
-  private extraPath: string | null = null;
-  private skinsPath: string | null = null;
-  private lightingPath: string | null = null;
-  private meshController: Nfs6CarMeshController | null = null;
-  // environment maps by URL, owned by the component
-  private readonly environmentMaps = new Map<string, Texture>();
+  // the viewer's sky now (the editor's day / night toggle): its sun lights the model with the scene's lighting
+  private sky: ProceduralSky3dOpts = VIEWER_SKY;
 
-  private readonly destroyed$: Subject<void> = new Subject<void>();
+  // the environment maps and glow images of the model shown by URL, owned by the component: the export writes them
+  // again under the same names (Cars/common.fsh, the locations' staticenvmap.fsh picked), so each model loaded has its
+  // own, fetched past the browser's copy (`textureVersion`), the ones before disposed with its controller
+  private environmentMaps = new Map<string, Texture>();
+  private textureVersion = '';
+  private textureLoads = 0;
 
-  async ngAfterViewInit() {
-    this.changes.change$
-      .pipe(
-        takeUntil(this.destroyed$),
-        filter(x => !!(this.resourceId && x.startsWith(this.resourceId))),
-        debounceTime(150),
-      )
-      .subscribe(async () => {
-        await this.loadPreview();
-      });
+  // a car model (exported with skins.json: `is_eagl_car_model`), else an actor, a track compartment or a sky
+  get isCar(): boolean {
+    return !!this.exported('/skins.json');
   }
 
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
-      this.loadPreview().then();
-    }
+  // the part of a mesh, as the handles of `EaglMeshSpatialEditable` name it: the mesh index of "mesh_<i>_<texture>", a
+  // car's "<lod>_<i>_<geometry>"
+  meshPartFunc(object: Object3D): string | null {
+    return /^[^_]+_(\d+)_/.exec(object.name)?.[1] ?? null;
   }
 
-  private async loadPreview() {
-    this.previewPaths$.next(null);
-    if (this.resourceId) {
-      const paths = await this.mainService.api.serializeResource(this.resourceId, null, {
-        geometry__save_obj: true,
-        geometry__save_blend: false,
-        geometry__export_to_gg_web_engine: false,
-      });
-      this.extraPath = paths.find(x => x.endsWith('_extra.json')) || null;
-      this.skinsPath = paths.find(x => x.endsWith('/skins.json')) || null;
-      this.lightingPath = paths.find(x => x.endsWith('/lighting.json')) || null;
-      const viewFilters = this.skinsPath ? [this.lodViewFilter] : [];
-      if (viewFilters.length !== this.previewViewFilters.length) {
-        this.previewViewFilters = viewFilters;
-        this.cdr.markForCheck();
-      }
-      this.previewPaths$.next([paths.find(x => x.endsWith('.obj'))!, paths.find(x => x.endsWith('.mtl'))!]);
+  // the export's file ending with `suffix`, null without
+  private exported(suffix: string): string | null {
+    return this.preview.files.find(x => x.endsWith(suffix)) ?? null;
+  }
+
+  // a car model is exported with skins.json: its levels of detail
+  private onExported() {
+    const viewFilters = this.exported('/skins.json') ? [this.lodViewFilter] : [];
+    if (viewFilters.length !== this.previewViewFilters.length) {
+      this.previewViewFilters = viewFilters;
     }
+    this.cdr.markForCheck();
   }
 
   async onObjectLoaded(obj: Object3D) {
-    this.meshController?.dispose();
-    this.meshController = null;
+    const load = this.shown.start();
     this.customControls = [];
-    if (!this.skinsPath) {
+    const skinsPath = this.exported('/skins.json');
+    const lightingPath = this.exported('/lighting.json');
+    if (!skinsPath) {
       this.cdr.markForCheck();
       return;
     }
     try {
-      const loadJson = async (path: string | null) => {
-        try {
-          return path ? await (await fetch(path)).json() : null;
-        } catch (err) {
-          console.warn(`Cannot load ${path}`, err);
-          return null;
-        }
-      };
-      const extra = await loadJson(this.extraPath);
+      const extra = await loadExportJson(this.preview.extraPath);
       const dummies: Nfs6CarDummy[] = extra?.dummies || [];
       const objects: { [name: string]: Nfs6CarMeshProperties } | null = extra?.objects || null;
-      const skins: Nfs6CarSkin[] = (await loadJson(this.skinsPath)) || [];
-      const lighting: Nfs6CarLighting | null = await loadJson(this.lightingPath);
-      const meshController = new Nfs6CarMeshController(obj, dummies, skins, lighting, objects);
-      this.meshController = meshController;
+      const skins: Nfs6CarSkin[] = (await loadExportJson(skinsPath)) || [];
+      const lighting: Nfs6CarLighting | null = await loadExportJson(lightingPath);
+      const meshController = this.shown.make(
+        load,
+        () => new Nfs6CarMeshController(obj, dummies, skins, lighting, objects),
+      );
+      if (!meshController) {
+        return;
+      }
+      this.disposeTextures();
+      this.textureVersion = `?v=${Date.now()}.${++this.textureLoads}`;
       // relative to lighting.json
-      const lightingDir = (this.lightingPath || '').replace(/[^/]*$/, '');
+      const lightingDir = (lightingPath || '').replace(/[^/]*$/, '');
       let environment = ENVIRONMENT_TRACK;
       const updateEnvironmentMap = () => {
         const path =
@@ -134,7 +121,7 @@ export class EaglModelBlockUiComponent extends GuiComponent implements AfterView
         meshController.environmentMap = path ? this.environmentMap(lightingDir + path) : null;
       };
       updateEnvironmentMap();
-      const controls: ObjViewerCustomControl['controls'] = [];
+      const controls: EditorControlGroup['controls'] = [];
       const locations = lighting?.locations || [];
       if (meshController.hasGameShading) {
         controls.push({
@@ -144,7 +131,7 @@ export class EaglModelBlockUiComponent extends GuiComponent implements AfterView
           options: [...(locations.length ? locations : [meshController.location]).map(x => x.name), ENVIRONMENT_SCENE],
           value: meshController.location.name,
           change: v => {
-            meshController.sceneLighting = v === ENVIRONMENT_SCENE ? proceduralSkySun(VIEWER_SKY) : null;
+            meshController.sceneLighting = v === ENVIRONMENT_SCENE ? proceduralSkySun(this.sky) : null;
             meshController.location = locations.find(x => x.name === v) || meshController.location;
             updateEnvironmentMap();
           },
@@ -182,19 +169,36 @@ export class EaglModelBlockUiComponent extends GuiComponent implements AfterView
       }
       if (meshController.hasLights) {
         controls.push({
-          label: 'Show lights',
+          label: 'Show light bones',
           type: 'checkbox',
           value: meshController.showLights,
           change: v => (meshController.showLights = v),
         });
       }
-      if (meshController.hasWheels) {
-        controls.push(
-          wheelSpeedControl(v => (meshController.speed = v)),
-          steeringControl(v => (meshController.steeringAngle = v)),
-        );
+      const glowTextures: { [path: string]: Texture } = {};
+      for (const glow of lighting?.light_glows ?? []) {
+        if (glow.texture && !glowTextures[glow.texture]) {
+          glowTextures[glow.texture] = this.glowTexture(lightingDir + glow.texture);
+        }
       }
-      this.customControls = controls.length > 0 ? [{ title: 'NFS6 car features', controls }] : [];
+      meshController.glowTextures = glowTextures;
+      // the head light group's glows are the car's, which the game never switches on
+      const features = carFeatureControls(meshController, ['headlights']);
+      const lights: EditorControlGroup['controls'] = meshController.hasHeadlights
+        ? [
+            {
+              label: 'Headlights (never on in NFSHP2.exe)',
+              type: 'checkbox',
+              value: meshController.headlightsOn,
+              change: v => (meshController.headlightsOn = v),
+            },
+          ]
+        : [];
+      this.customControls = [
+        ...(features.length > 0 ? [{ title: CAR_FEATURES_TITLE, controls: features }] : []),
+        ...(controls.length > 0 ? [{ title: 'NFS6 car', controls }] : []),
+        ...(lights.length > 0 ? [{ title: 'NFS6 lights', controls: lights }] : []),
+      ];
     } catch (err) {
       console.error(err);
     }
@@ -216,19 +220,40 @@ export class EaglModelBlockUiComponent extends GuiComponent implements AfterView
     let texture = this.environmentMaps.get(url);
     if (!texture) {
       // texels as stored: the shader reads them as the game does
-      texture = new TextureLoader().load(url);
+      texture = new TextureLoader().load(url + this.textureVersion);
       this.environmentMaps.set(url, texture);
     }
     return texture;
   }
 
-  ngOnDestroy(): void {
-    this.meshController?.dispose();
+  // a light glow's image (Cars/common.fsh "0001"..), drawn by a MeshBasicMaterial: sRGB
+  private glowTexture(url: string): Texture {
+    const key = `glow:${url}`;
+    let texture = this.environmentMaps.get(key);
+    if (!texture) {
+      texture = new TextureLoader().load(url + this.textureVersion);
+      texture.colorSpace = SRGBColorSpace;
+      this.environmentMaps.set(key, texture);
+    }
+    return texture;
+  }
+
+  onSkyChange(sky: ProceduralSky3dOpts) {
+    this.sky = sky;
+    if (this.meshController?.sceneLighting) {
+      this.meshController.sceneLighting = proceduralSkySun(sky);
+    }
+  }
+
+  override ngOnDestroy(): void {
+    this.disposeTextures();
+    super.ngOnDestroy();
+  }
+
+  private disposeTextures() {
     for (const texture of this.environmentMaps.values()) {
       texture.dispose();
     }
-    this.environmentMaps.clear();
-    this.destroyed$.next();
-    this.destroyed$.complete();
+    this.environmentMaps = new Map();
   }
 }

@@ -4,8 +4,12 @@ This class initializes and manages all API endpoints.
 """
 
 import logging
+import os
+import threading
+from typing import List, Set
 
 from api.bridge import bridge
+from library.edit_warnings import edit_warnings
 from .endpoints.conversion_api import ConversionAPI
 from .endpoints.file_api import FileAPI
 from .endpoints.file_dialog_api import FileDialogAPI
@@ -32,7 +36,10 @@ class API:
             initial_file_path: Optional path to a file to open when the GUI starts
         """
         self.static_path = static_path
-        self.initial_file_path = initial_file_path
+        # files to open in tabs once the frontend is ready (the initial file, OS open events meanwhile)
+        # (absolute: a file's tab and the ids of its resources are by its path, the same file opened another way meets it)
+        self._pending_paths: List[str] = [os.path.abspath(initial_file_path)] if initial_file_path else []
+        self._pending_lock = threading.Lock()
 
         # Initialize endpoints
         self.file_api = FileAPI(self)
@@ -57,6 +64,7 @@ class API:
         bridge.expose(self.file_api.new_file_formats)
         bridge.expose(self.file_api.create_new_file)
         bridge.expose(self.file_api.close_file)
+        bridge.expose(self.file_api.set_active_file)
 
         # Resource API
         bridge.expose(self.resource_api.retrieve_value)
@@ -65,15 +73,29 @@ class API:
         bridge.expose(self.resource_api.get_new_item_data)
         bridge.expose(self.resource_api.get_trailing_optional_field_data)
         bridge.expose(self.resource_api.archive_image_stats)
+        bridge.expose(self.resource_api.texture_pack_textures)
         bridge.expose(self.resource_api.palette_usage)
         bridge.expose(self.resource_api.spatial_handles)
         bridge.expose(self.resource_api.spatial_move)
+        bridge.expose(self.resource_api.spatial_action)
+        bridge.expose(self.resource_api.spatial_textures)
+        bridge.expose(self.resource_api.spatial_models)
+        bridge.expose(self.resource_api.track_slots)
+        bridge.expose(self.resource_api.save_track)
+        bridge.expose(self.resource_api.mesh_normals)
+        bridge.expose(self.resource_api.mesh_auto_normals)
+        bridge.expose(self.resource_api.linked_files)
+        bridge.expose(self.resource_api.pick_linked_file)
+        bridge.expose(edit_warnings)
 
         # Serialization API
         bridge.expose(self.serialization_api.serialize_resource)
         bridge.expose(self.serialization_api.deserialize_resource)
         bridge.expose(self.serialization_api.new_images_from_files)
         bridge.expose(self.serialization_api.serialize_chunks)
+        bridge.expose(self.serialization_api.asset_sources)
+        bridge.expose(self.serialization_api.area_textures)
+        bridge.expose(self.serialization_api.serialize_preview_asset)
 
         # Conversion API
         bridge.expose(self.conversion_api.convert_files)
@@ -90,7 +112,7 @@ class API:
         bridge.expose(self.conversion_api.is_first_run)
 
         # Changes API
-        bridge.expose(self.changes_api.get_revisions)
+        bridge.expose(self.changes_api.changes_state)
         bridge.expose(self.changes_api.get_changes)
         bridge.expose(self.changes_api.on_fe_update)
 
@@ -104,6 +126,35 @@ class API:
         bridge.expose(self.file_dialog_api.open_file_dialog)
         bridge.expose(self.file_dialog_api.save_file_dialog)
         bridge.expose(self.file_dialog_api.select_directory_dialog)
+
+    def open_paths(self, paths: List[str]):
+        """Opens files in tabs of the GUI (OS open events, a second launch handing its file over): at once when the
+        frontend is ready, else once it is"""
+        paths = [os.path.abspath(path) for path in paths]
+        with self._pending_lock:
+            if not bridge.frontend_ready.is_set():
+                self._pending_paths.extend(paths)
+                return
+        self._open_in_tabs(paths)
+
+    def frontend_ready(self):
+        """The frontend can receive Python -> JS calls: the files of the tabs open again, each in a tab, the active one
+        last (a page loaded again: the dev server's reload after a rebuild, their data in memory with its unsaved
+        changes), then the files handed to the app before"""
+        with self._pending_lock:
+            pending, self._pending_paths = self._pending_paths, []
+            bridge.frontend_ready.set()
+        tabs = [os.path.abspath(p) for p in self.file_api.tab_paths()]
+        self._open_in_tabs(tabs + pending, restored=set(tabs) - set(pending))
+
+    def _open_in_tabs(self, paths: List[str], restored: Set[str] = frozenset()):
+        """Opens files in tabs of the page. Each is a tab of the window from now on (`FileAPI.add_tab`): a page loaded
+        again before it asked for the file (the dev server reloads it at times right after the start) opens it again.
+        The files of `restored` (the page's tabs, not handed over again) open as restored tabs, which the page doesn't
+        list in its Recent files"""
+        for path in dict.fromkeys(os.path.abspath(p) for p in paths):
+            self.file_api.add_tab(path)
+            bridge.open_arg_file(path, path in restored)
 
     def get_version(self) -> str:
         """Return the current application version."""

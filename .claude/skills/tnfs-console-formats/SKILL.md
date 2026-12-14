@@ -54,7 +54,7 @@ Related skills: `tnfs-pc-formats` (the PC files these ports derive from: ORIP, P
 - `OrixGeometrySerializer` (subclass of `OripGeometrySerializer`: same mesh names `lbl__<label>__<image>`, partitions
   in the extras, fx dummies, steering morphs, no normals) takes the PSH of the model's name in the car archive
   (`<car>.psh`, any case, `_archive_sibling_id`; else the item after the model), or the item of the same index of
-  `Z<track>_PSH.FAM` for a prop, writes its PNGs to `assets/` and every texture as
+  `Z<track>_PSH.FAM` for a prop (the linked file `TNFS_PSX_PROP_TEXTURES`), writes its PNGs to `assets/` and every texture as
   `alpha_mode cutout`. No import (`reversible` False).
 - `car_colors.json` of a car PSH (`ShppArchiveSerializer` for a PSH inside a `.VSM` / `.WSM`,
   `serializers/misc/tnfs_psx_car_colors.py`), keys of the PC one: the PSX game (texture upload 0x8004e72c) takes the
@@ -63,9 +63,50 @@ Related skills: `tnfs-pc-formats` (the PC files these ports derive from: ORIP, P
   red and blue every 16 clock units in a chase (`light_bar`, two colours; other cars keep the texture colours).
   Written only for a model with one such colour (every game file).
 - GUI: `OripGeometryBlockUiComponent` renders `OrixGeometry` too (`LAZY_DATA_BLOCK_COMPONENTS_MAP`), with
-  `TnfsCarMeshController` for a model of a `.VSM` / `.WSM` (`blackLightBar` off; brake lights and siren controls only
-  when `car_colors.json` has them). It sets every texture of an ORIP / ORIX preview to nearest filtering
-  (`setupNfs1Texture`): the colour replacement matches exact texel colours.
+  `TnfsCarMeshController` for a model of a `.VSM` / `.WSM` and a Saturn model (`TnfsSaturnOrixGeometry`; `blackLightBar`
+  off; brake lights and siren controls only when `car_colors.json` has them, wheel speed and steering only with the four
+  wheel labels: the PSX traffic cars have neither, `ZBMW.VSM`... show no controls). It sets every texture of an ORIP /
+  ORIX preview to nearest filtering (`setupNfs1Texture`): the colour replacement matches exact texel colours.
+- GUI editing (props and cars of both discs, as the PC ORIP: skill `tnfs-pc-formats`): `OrixGeometry` is a
+  `TnfsModelSpatialEditable` (vertices and polygons, export space [x, z, y]; 1/16 m props, 1/128 m cars, the car
+  archive item's CRC footer recomputed on save). `OripPolygonPropertiesComponent` takes an ORIX (`orix`, by
+  `block_class_mro`): material, the flags the PSX reads (`two_sided`, `flip_normal`, `use_uv`, `not_in_draw_list`; no
+  `polygon_type` bit), texture coordinates on the polygon's image (`orixPolygonImages` = `orix_polygon_textures`,
+  PNG names `tnfsTyreTextureFileName`), the polygon's own image when its material has `per_polygon_textures` (its
+  `polygon_textures` item, or a new one at the end of the material's run: the materials whose run starts there or
+  after move up), else the material's `file_name`. The image names come from the export's MTL (exported names:
+  `tyr<n>` for the Japanese disc's `Tir<n>`). A Saturn model (`TnfsSaturnOrixGeometry`) has the edit modes, its
+  selected polygon shows its fields.
+- `Z<track>.TRI` = `TnfsPsxTriMap` (`resources/eac/maps/tnfs.py`): the PC `TriMap` (skill `tnfs-pc-formats`) and the
+  CRC footer (the loader picks it for a resource 0x11 file ending with `CRCF`, both discs; the SE folder's stray
+  `AL22.TRI` too); every TRI of every game writes back byte-exact. The PSX reads the TRI as the PC game but for its
+  textures and props (SLUS_002.04, the same in SLPS_010.24; nfs-web `decomp/tnfs/port-work/psx-track/NOTES.md`):
+  `tnfs_track_InitRoad` 0x80037058 reads the objects with the header's `objs_size` (the magic, `SJBO`, `OBJS` in ZAL3 /
+  ZTR5 / ZTR6, is not checked); textures come from the PSH of the race's time of day, `Z<track><A|B|C>.PSH`
+  (`selected_road_segment`: A at first, B in rally mode), after `Z<track>R.PSH` in rally mode
+  (`tnfs_game_init_800485d0`), each through `gfx_track_load_textures` 0x80044e5c (`tnfs_psx_track_textures` in
+  `serializers/misc/tnfs_psx_track.py`): an empty slot of texture id i * 3 + v takes `%02d%c0`, else `%02d%c1`; prop
+  bitmap i `%02d00` (a bitmap description's `resource_id` / 4, `tnfs_psx_bitmap_index`); `ga00` the ids of the texture
+  after the last one found, `ga01` the next (the fences of AL2, CL1, CL3, TR3: `fence_texture_id` is not read). Model
+  props: `resource_id` = the item of `Z<track>_POR.FAM` (and `Z<track>_PSH.FAM`, `tnfs_track_load_props` 0x8004f040).
+  Every texture id, fence and bitmap of the 30 TRIs is found in every time of day but CY2's id 14 (`04C0`, in no PSH).
+- `TnfsPsxTriMapSerializer` (`serializers/maps.py`, subclass of `TriMapSerializer`: hooks `_terrain_texture_name`,
+  `_fence_texture_name`, `_texture_ids`, `_prop_model`, `_prop_model_textures`, `_mtl_texture_path_func`): linked files
+  `TNFS_PSX_TRACK_TEXTURES` (A, B, C, offering the German `ZG<track><A|B|C>.PSH`), `TNFS_PSX_TRACK_RALLY_TEXTURES`
+  (optional, `Z<track>R.PSH`: read first when picked), `TNFS_PSX_TRACK_PROPS` (`Z<track>_POR.FAM`, the textures the
+  `_PSH.FAM` next to it, `TNFS_PSX_PROP_TEXTURES`). Texture names `background/<PSH name>/<image>` (terrain, fences),
+  `foreground/<PSH name>/<image>` (bitmap props' `texture`), `background/missing/<id>` without an image (the viewer's
+  placeholder), models `props/<model>/0/` (the ORIX export) as a PC FAM's export lays them out; `_write_textures`
+  writes them (the chunked GUI export into its `textures/` folder once per state of the files read,
+  `textures_state.json`, the models OBJ only, the sky into `sky/<PSH name>/spherical.png`; the whole export into
+  `textures/` next to the TRI's files, the MTL pointing there, the models by its settings, the sky with
+  `maps__save_spherical_skybox_texture`, the files in its list). "Edit texture": `texture_refs` (the image of the PSH it came from, a model's
+  in its `_PSH.FAM` item); "Edit model": the ORIX of `Z<track>_POR.FAM` (`_prop_model`, `PROP_MODELS_FILE`);
+  `asset_sources` (the PSH files, the POR and PSH FAM files) make the viewer draw the textures and prop models again
+  when one changes in its tab.
+- GUI: `TNFS_PSX_TRACK_ADAPTER` (`track-map-adapters.ts`): the PC TRI's editor (`TNFS_TRACK_ADAPTER`: area, edit
+  modes, `TnfsTrackMapEntity`) with `bundledTextures` instead of the FAM's texture archive; the time of day and the
+  rally textures are picked in the linked files panel.
 - `Z<track><A|B|C>.INF` (morning / midday / evening) = `TnfsPsxHorizonInfo`: the text + footer;
   `parse_psx_horizon_settings` gives `PsxHorizonSettings` (PC INFO layout without ring type and time of day values,
   plus dithering flag, ratio of the blend and a last value = mirror flag; ring y offset / height halved by the game).

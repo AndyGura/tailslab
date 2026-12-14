@@ -1,0 +1,20 @@
+@if (data && selected.length) {
+  <app-polygon-properties-panel
+    [title]="title"
+    [info]="info"
+    [flags]="flags"
+    [texture]="texture"
+    [uvs]="uvs"
+    uvHint="The game has no texture coordinates: the texture map entry's orientation (alignment) puts the texture's corners on the polygon's vertices 0..3, as the export maps them"
+    [fieldsResource]="fieldsResource"
+    [disabled]="disabled"
+    (flagChange)="setFlag($event.key, $event.on)">
+    <app-track-texture-picker
+      key="Texture"
+      description="The polygons' texture: an entry of the COL file's texture map (textures_map), an image of the track's QFS with its orientation and drawing bits"
+      [choices]="choices"
+      [value]="textureValue"
+      [disabled]="disabled"
+      (picked)="setTexture($event)"></app-track-texture-picker>
+  </app-polygon-properties-panel>
+}

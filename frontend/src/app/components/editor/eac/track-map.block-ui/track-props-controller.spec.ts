@@ -1,7 +1,11 @@
 import { Group, Material, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, Texture } from 'three';
 import { GgDummy } from '@gg-web-engine/core';
-import { TrackPropsAssets, TrackPropsController } from './track-props-controller';
-import { TnfsTrackPropsController } from './tnfs-track-props-controller';
+import {
+  meshTextureName,
+  TrackPropsAssets,
+  TrackPropsController,
+} from '../../../../../nfs-three-lib/track-props-controller';
+import { TnfsTrackPropsController } from '../../../../../nfs-three-lib/tnfs-track-props-controller';
 
 class FakeAssets implements TrackPropsAssets {
   loadedModels: string[] = [];
@@ -39,6 +43,23 @@ function dummy(props: any): GgDummy {
     ...props,
   };
 }
+
+describe('meshTextureName', () => {
+  const named = (name: string) => Object.assign(new Object3D(), { name });
+
+  it('takes the texture after the last "__", which may hold "_" (NFS2 SE, NFS3)', () => {
+    expect(meshTextureName(named('block_62_lod0__B_GU'))).toBe('B_GU');
+    expect(meshTextureName(named('block_3_lod1__FUT_0'))).toBe('FUT_0');
+    expect(meshTextureName(named('block_3__FUT_'))).toBe('FUT_');
+    expect(meshTextureName(named('lbl__body__ga00'))).toBe('ga00');
+  });
+
+  it('takes the texture after the last "_" in a name without "__" (TNFS, NFS5, NFS6, NFS HP2 PS2)', () => {
+    expect(meshTextureName(named('terrain_chunk_3_ga00'))).toBe('ga00');
+    expect(meshTextureName(named('scenery211_4_road_1a2b3c4d'))).toBe('1a2b3c4d');
+    expect(meshTextureName(named('comp01_3_TEX.001'))).toBe('TEX');
+  });
+});
 
 describe('TrackPropsController', () => {
   it('spawns models with track materials, relative to the chunk', async () => {

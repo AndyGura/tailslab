@@ -111,12 +111,19 @@ export class ArrayBlockUiComponent extends SubscribableGuiComponent {
   public readonly tableMaxHeight = 'calc((100vh - 64px) * 0.9)';
   @ViewChild(DataTableComponent) dataTable?: DataTableComponent;
 
+  // `fixed_items`: the items are the file's own (an NFS5 scene's elements, their values written over the text's in file
+  // order): their values change, none is added, removed or moved
   get enableArrayEditing(): boolean {
     return (
+      !this.resourceSchema?.fixed_items &&
       !this.resourceSchema?.block_class_mro?.includes('SubByteArrayBlock') &&
       !this.resourceSchema?.length &&
       this.resourceSchema?.length !== 0
     );
+  }
+
+  get enableReordering(): boolean {
+    return !this.resourceSchema?.fixed_items;
   }
 
   override onExternalChanges() {
@@ -152,7 +159,7 @@ export class ArrayBlockUiComponent extends SubscribableGuiComponent {
   }
 
   moveItemUp(index: number) {
-    if (index <= 0 || !this.resourceId || this.resourceData === undefined) return;
+    if (index <= 0 || !this.resourceId || this.resourceData === undefined || !this.enableReordering) return;
     this.emitNewChange({
       op: 'array_swap',
       indexA: index,
@@ -161,7 +168,13 @@ export class ArrayBlockUiComponent extends SubscribableGuiComponent {
   }
 
   moveItemDown(index: number) {
-    if (this.resourceData === undefined || !this.resourceId || index >= this.resourceData.length - 1) return;
+    if (
+      this.resourceData === undefined ||
+      !this.resourceId ||
+      index >= this.resourceData.length - 1 ||
+      !this.enableReordering
+    )
+      return;
     this.emitNewChange({
       op: 'array_swap',
       indexA: index,

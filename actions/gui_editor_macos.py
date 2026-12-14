@@ -1,5 +1,7 @@
+import concurrent.futures
 import functools
 import http.server
+import logging
 import os
 import socketserver
 import sys
@@ -9,8 +11,11 @@ import shutil
 
 import webview
 
+from actions.file_drops import enable_file_drops
+from actions.single_instance import serve_gui_instance
 from api.api import API
 from api.bridge import bridge
+from library.changes_service import ChangesService
 from library.utils.logging_setup import setup_logging
 
 # Port of the auxiliary static HTTP server used only in development mode (see
@@ -188,22 +193,49 @@ def _is_own_launch_path(path):
     return target in candidates
 
 
+def _bring_to_front():
+    """Activates the app: the user just asked it to open a document. AppKit on its main thread"""
+    try:
+        import AppKit
+        from PyObjCTools import AppHelper
+
+        AppHelper.callAfter(lambda: AppKit.NSApplication.sharedApplication().activateIgnoringOtherApps_(True))
+    except Exception:
+        logging.exception('Could not bring the window to the front')
+
+
+# opens the files handed to the app, one call after another: Finder's "open document" event comes on the AppKit main
+# thread, where pywebview's `evaluate_js` (`bridge.open_arg_file`) would wait forever for the work it posts to it
+_open_files_worker = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix='open-files')
+
+
+def _open_in_tabs(paths):
+    """Opens files the OS or another launch handed to the app in new tabs of the window (`API.open_paths`: once the
+    frontend is ready when it is not yet) and brings the window forward, on the worker thread in the order handed"""
+    api = _current_api
+    if api is None:
+        return
+    _open_files_worker.submit(_open_paths, api, list(paths))
+
+
+def _open_paths(api, paths):
+    try:
+        api.open_paths(paths)
+        if bridge.frontend_ready.is_set():
+            _bring_to_front()
+    except Exception:
+        logging.exception('Could not open %s', paths)
+
+
 def _handle_macos_open_file(path):
-    """Route a file the OS asked the app to open into the running GUI.
+    """Route a file the OS asked the app to open into a new tab of the running GUI.
 
     Called from the macOS ``application:openFile(s):`` delegate methods (see
-    ``_enable_macos_open_file``). Two situations are handled:
-
-    * The app was *launched* by opening the file: the delegate fires before the
-      Angular frontend has loaded, so we can't push anything to it yet. We stash
-      the path as the ``initial_file_path`` and let ``FileAPI.on_angular_ready``
-      open it once the frontend signals it is ready.
-    * The app was *already running*: the frontend is ready, so we open the file
-      live via the same ``open_arg_file`` JS hook used for the initial file, and
-      bring the window to the front.
+    ``_enable_macos_open_file``): at launch, before the frontend has loaded (the
+    file opens once it is ready), or while the app runs (at once, the window
+    brought to the front).
     """
-    api = _current_api
-    if not path or api is None:
+    if not path or _current_api is None:
         return
     path = str(path)
     # macOS delivers a spurious ``application:openFile:`` at launch whose path is
@@ -213,20 +245,7 @@ def _handle_macos_open_file(path):
     # the executable and failing.
     if _is_own_launch_path(path):
         return
-    if bridge.frontend_ready.is_set():
-        try:
-            bridge.open_arg_file(path)
-            # Bring the app forward: the user just asked to open a document, so
-            # the existing window should come to focus.
-            import AppKit
-
-            AppKit.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-        except Exception:
-            # If the live push fails for any reason, fall back to the buffered
-            # path so at least the next readiness signal picks it up.
-            api.initial_file_path = path
-    else:
-        api.initial_file_path = path
+    _open_in_tabs([path])
 
 
 def _enable_macos_open_file():
@@ -325,10 +344,11 @@ _EEL_SHIM_JS = r"""
     }
   };
 
-  // Resolve once the native pywebview bridge is available.
+  // Resolve once the native pywebview bridge is available. pywebview injects `api` as an empty object and fills in
+  // the endpoints (all at once) just before firing `pywebviewready`: an empty `api` isn't ready yet.
   function whenReady() {
     return new Promise(function (resolve) {
-      if (window.pywebview && window.pywebview.api) {
+      if (window.pywebview && window.pywebview.api && Object.keys(window.pywebview.api).length > 0) {
         resolve();
       } else {
         window.addEventListener('pywebviewready', function () { resolve(); }, { once: true });
@@ -484,7 +504,10 @@ def run_gui_editor(file_path=None, dev_server_url=None):
         width=1280,
         height=800,
         min_size=(800, 600),
+        localization={'global.quitConfirmation': 'Some open files have unsaved changes. Quit without saving them?'},
     )
+    # closing the window asks first while a file open in a tab has unsaved changes
+    ChangesService.unsaved_listener = lambda unsaved: setattr(window, 'confirm_close', bool(unsaved))
 
     # Allow the frontend to drive the native window title (it updates
     # ``document.title`` whenever the opened file/tab changes). The eel.js shim
@@ -506,13 +529,20 @@ def run_gui_editor(file_path=None, dev_server_url=None):
     # registered file in Finder (or "Open With") actually opens it. Must also
     # run before the window is created by webview.start().
     _enable_macos_open_file()
+    # files later launches (``run.py <file>``) hand over open in new tabs
+    stop_serving = serve_gui_instance(_open_in_tabs, dev=dev_mode)
+    # so do files dropped on the window
+    enable_file_drops(window, api.open_paths)
 
     try:
         # ``debug=True`` enables the native web view's developer tools (right
         # click -> Inspect Element), which is what makes frontend debugging
-        # possible inside the standalone window.
+        # possible inside the standalone window. They open on demand only.
+        webview.settings['OPEN_DEVTOOLS_IN_DEBUG'] = False
         webview.start(debug=dev_mode)
     finally:
+        if stop_serving:
+            stop_serving()
         if httpd is not None:
             httpd.shutdown()
         static_dir.cleanup()

@@ -17,6 +17,16 @@ from serializers import get_serializer
 from serializers.base import write_skipped
 
 
+def _init_worker(redirect_stdout: bool):
+    """A conversion process converts the files on disk: a forked one (Linux) drops the trees of the files open in the
+    GUI's tabs it was forked with, their unsaved changes included"""
+    from library import loader
+
+    setup_logging(redirect_stdout)
+    loader.files_cache.clear()
+    loader.pinned_files.clear()
+
+
 class ConversionAPI:
     def __init__(self, api):
         """Initialize the ConversionAPI."""
@@ -144,9 +154,6 @@ class ConversionAPI:
     def convert_files(
         self, input_path: str, output_path: str, custom_settings: Dict[str, Any] = None
     ) -> Dict[str, Any]:
-        opened_file = self.api.file_api.current_file_name
-        if opened_file:
-            self.api.file_api.close_file()
         try:
             if not os.path.exists(input_path):
                 return {'success': False, 'error': f'Input path does not exist: {input_path}'}
@@ -179,7 +186,7 @@ class ConversionAPI:
 
             logging.info(f'Starting conversion of {self.total_files} files using {processes} processes')
 
-            with Pool(processes=processes, initializer=setup_logging, initargs=(is_stdout_redirected(),)) as pool:
+            with Pool(processes=processes, initializer=_init_worker, initargs=(is_stdout_redirected(),)) as pool:
                 args_list = [(base_input_path, f, output_path, custom_settings) for f in files_to_open]
                 results = []
                 for args in args_list:
@@ -207,6 +214,3 @@ class ConversionAPI:
         except Exception as e:
             traceback.print_exc()
             return {'success': False, 'error': str(e)}
-        finally:
-            if opened_file:
-                self.api.file_api.open_file(opened_file, update_recent_files=False)

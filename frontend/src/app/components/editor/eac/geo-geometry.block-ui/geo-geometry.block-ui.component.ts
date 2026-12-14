@@ -1,60 +1,38 @@
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import {
-  AfterViewInit,
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
-import { GuiComponent } from '../../gui.component';
-import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
-import {
-  ObjViewerCustomControl,
+  EditorControlGroup,
   ViewFilterOpts,
-  ObjViewerComponent,
-} from '../../common/obj-viewer/obj-viewer.component';
-import { steeringControl, wheelSpeedControl } from '../../common/obj-viewer/car-preview-controls';
+  ModelEditorComponent,
+} from '../../common/model-editor/model-editor.component';
+import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import { Object3D } from 'three';
-import { Nfs2CarMeshController } from '../../../../../nfs-three-lib/nfs2-car-mesh-controller';
-import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
+import { geoMeshPart, Nfs2CarMeshController } from '../../../../../nfs-three-lib/nfs2-car-mesh-controller';
 import { AsyncPipe } from '@angular/common';
+import { ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { GeoPolygonPropertiesComponent } from './geo-polygon-properties/geo-polygon-properties.component';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
 
+// NFS2 GEO models (cars, props) in the model editor: their vertices and polygons are edited there, the polygons'
+// properties in `GeoPolygonPropertiesComponent`
 @Component({
   selector: 'app-geo-geometry.block-ui',
   templateUrl: './geo-geometry.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ObjViewerComponent, CompoundBlockUiComponent, AsyncPipe],
+  imports: [ModelEditorComponent, GeoPolygonPropertiesComponent, AsyncPipe],
+  host: { class: 'full-screen-editor' },
 })
-export class GeoGeometryBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
-  customControls: ObjViewerCustomControl[] = [];
+export class GeoGeometryBlockUiComponent extends ModelBlockUiBase<Nfs2CarMeshController> {
+  readonly preview = new ModelPreviewExport(
+    this.mainService,
+    this.changes,
+    () => this.resourceId,
+    () => this.cdr.markForCheck(),
+  );
 
-  previewPaths$: BehaviorSubject<[string, string] | null> = new BehaviorSubject<[string, string] | null>(null);
+  customControls: EditorControlGroup[] = [];
 
-  readonly cdr = inject(ChangeDetectorRef);
-
-  private readonly destroyed$: Subject<void> = new Subject<void>();
-
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
-      this.loadPreview().then();
-    }
-  }
-
-  async ngAfterViewInit() {
-    this.changes.change$
-      .pipe(
-        takeUntil(this.destroyed$),
-        filter(x => !!(this.resourceId && x.startsWith(this.resourceId))),
-        debounceTime(150),
-      )
-      .subscribe(async () => {
-        await this.loadPreview();
-      });
-  }
-
-  async onObjectLoaded(obj: Object3D) {
+  onObjectLoaded(obj: Object3D) {
+    const load = this.shown.start();
     try {
       // animation frames of each part's polygons by texture (the OBJ has no node extras): brake lights, tyres
       const parts: any[] = this.resourceData?.parts ?? [];
@@ -62,21 +40,20 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements AfterVi
         const polygon = parts[part]?.polygons?.find((p: any) => p.texture_name === texture);
         return polygon ? polygon.mapping.num_frames || 1 : 1;
       };
-      const meshController = new Nfs2CarMeshController(
-        obj,
-        this.previewPaths$.value![0].substring(0, this.previewPaths$.value![0].lastIndexOf('/')) + `/assets`,
-        { frames },
-      );
-      let timeout: number | null = null;
-      const setColor = (color: number) => {
-        if (timeout) {
-          clearTimeout(timeout);
-        }
-        timeout = setTimeout(() => (meshController.color = color), 50) as any as number;
-      };
-      this.customControls = [
+      const meshController = this.shown.make(
+        load,
+        () => new Nfs2CarMeshController(obj, this.preview.texturesPath!, { frames }),
+      )!;
+      if (!this.isCar) {
+        this.customControls = [];
+        this.cdr.markForCheck();
+        return;
+      }
+      const setColor = (color: number) => this.shown.debounce(() => (meshController.color = color));
+      const groups: EditorControlGroup[] = [
+        { title: CAR_FEATURES_TITLE, controls: carFeatureControls(meshController) },
         {
-          title: 'NFS2 car features',
+          title: 'NFS2 paint',
           controls: [
             {
               label: 'Car color',
@@ -87,39 +64,26 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements AfterVi
           ],
         },
       ];
-      if (meshController.hasBrakeLights) {
-        this.customControls[0].controls.push({
-          label: 'Brake lights on',
-          type: 'checkbox',
-          value: false,
-          change: v => (meshController.brakeLightsOn = v),
-        });
-      }
-      if (meshController.hasWheels) {
-        this.customControls[0].controls.push(
-          wheelSpeedControl(v => (meshController.speed = v)),
-          steeringControl(v => (meshController.steeringAngle = v)),
-        );
-      }
+      this.customControls = groups.filter(group => group.controls.length > 0);
       this.cdr.markForCheck();
     } catch (err) {
       console.error(err);
     }
   }
 
-  private serializerSettings = {
-    geometry__save_obj: true,
-    geometry__save_blend: false,
-    geometry__export_to_gg_web_engine: false,
-  };
-
-  private async loadPreview() {
-    this.previewPaths$.next(null);
-    if (this.resourceId) {
-      const paths = await this.mainService.api.serializeResource(this.resourceId, null, this.serializerSettings);
-      this.previewPaths$.next([paths.find(x => x.endsWith('.obj'))!, paths.find(x => x.endsWith('.mtl'))!]);
-    }
+  // a car (racers and traffic: polygons in the high or low poly parts), else a track object (LOG, BOX, CRAT...: medium
+  // poly parts only)
+  get isCar(): boolean {
+    const parts: any[] = this.resourceData?.parts ?? [];
+    return parts.some((part, i) => (i < 20 || i > 22) && part.polygons?.length);
   }
+
+  // the part of an exported mesh as the vertex and polygon handles name it (`GeoGeometry.mesh_vertex_part`): its index
+  // in `parts`. A position shared by two parts' vertices is a handle of each, moving that part's mesh only
+  readonly meshPartFunc = (object: Object3D): string | null => {
+    const part = geoMeshPart(object);
+    return part === null ? null : `${part}`;
+  };
 
   previewObjectGroupFunc(object: Object3D): string {
     try {
@@ -148,9 +112,4 @@ export class GeoGeometryBlockUiComponent extends GuiComponent implements AfterVi
       }
     },
   };
-
-  ngOnDestroy(): void {
-    this.destroyed$.next();
-    this.destroyed$.complete();
-  }
 }

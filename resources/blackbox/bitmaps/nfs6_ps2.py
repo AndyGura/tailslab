@@ -1,7 +1,7 @@
 from library.read_blocks import ArrayBlock, BytesBlock, DeclarativeCompoundBlock, IntegerBlock
 from library.read_blocks.misc.value_validators import Eq
 from library.read_blocks.strings import UTF8Block
-from resources.blackbox.chunks import ChunkBlock, chunk_rest, chunks_field, records_to_chunk_end
+from resources.blackbox.chunks import ChunkBlock, chunk_rest, chunks_field, peek_sub_chunk_text, records_to_chunk_end
 
 # NFS Hot Pursuit 2 (PS2) texture packs: TRACKS/TEX<track>TRACK.BIN, TEX<track>LOCATION.BIN, GLOBAL/*.BIN, loader
 # SLUS_203.62 0x10082c. Pixels are palette indexes, 8 or 4 bits, stored as uploaded to GS memory (see
@@ -43,6 +43,7 @@ class Nfs6Ps2MipLevel(DeclarativeCompoundBlock):
 
 class Nfs6Ps2TextureInfo(DeclarativeCompoundBlock):
     block_description = 'Texture info: name, size, format and location of its data'
+    serializer = 'PackTextureSerializer'
 
     class Fields(DeclarativeCompoundBlock.Fields):
         runtime_pointers = (BytesBlock(length=8), {'description': 'Written by the game', 'is_unknown': True})
@@ -158,6 +159,10 @@ class Nfs6Ps2TexturePack(ChunkBlock):
     serializer = 'Nfs6Ps2TexturePackSerializer'
 
     CHUNK_ID = 0xB0300001
+
+    def peek_label(self, ctx):
+        # the name of the header (`Nfs6Ps2TexturePackHeader`): "TRACK"
+        return peek_sub_chunk_text(ctx, [0x30300002], 0, 16)
 
     class Fields(ChunkBlock.Fields):
         sub_chunks = chunks_field(

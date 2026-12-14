@@ -1,0 +1,26 @@
+@use '../editor-3d';
+
+:host {
+  display: block;
+  font-size: 12px;
+}
+
+.section {
+  @include editor-3d.section;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  row-gap: 4px;
+}
+
+.fields {
+  @include editor-3d.fields;
+  align-self: stretch;
+}
+
+.auto {
+  @include editor-3d.button;
+}

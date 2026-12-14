@@ -1,11 +1,16 @@
 import glob
+import logging
 import os
+import queue
 import shutil
+import subprocess
 import sys
 import tempfile
+import traceback
 
 import eel
 
+from actions.single_instance import serve_gui_instance
 from api.api import API
 from api.bridge import bridge
 from library.utils.logging_setup import setup_logging
@@ -17,6 +22,39 @@ from library.utils.logging_setup import setup_logging
 # ``8000`` here instead of ``0`` (random port), which is what the production
 # window uses, precisely so the dev server's proxy has a stable target.
 _DEV_SERVER_PORT = 8000
+
+# The Chrome / Chromium profile of the app window: its processes are found by it
+_CHROME_PROFILE = 'eel_chrome_profile'
+
+
+def _run(*args: str) -> str:
+    return subprocess.run(args, capture_output=True, text=True, timeout=5).stdout
+
+
+def raise_app_window() -> bool:
+    """Brings the app window (Chrome / Chromium with the app's profile) to the front: on X11 with `xdotool` or `wmctrl`
+    installed, the window of a process of the profile. Wayland lets no program raise another's window. True when a
+    window was raised"""
+    try:
+        pids = _run('pgrep', '-f', _CHROME_PROFILE).split()
+        if not pids:
+            return False
+        if shutil.which('xdotool'):
+            for pid in pids:
+                windows = _run('xdotool', 'search', '--onlyvisible', '--pid', pid).split()
+                if windows:
+                    _run('xdotool', 'windowactivate', windows[-1])
+                    return True
+        if shutil.which('wmctrl'):
+            # window id, desktop, pid, host, title
+            for line in _run('wmctrl', '-lp').splitlines():
+                parts = line.split(None, 4)
+                if len(parts) > 2 and parts[2] in pids:
+                    _run('wmctrl', '-i', '-a', parts[0])
+                    return True
+    except (OSError, subprocess.SubprocessError) as ex:
+        logging.info('Could not bring the window to the front: %s', ex)
+    return False
 
 
 def _get_frontend_dist_path():
@@ -100,6 +138,29 @@ def run_gui_editor(file_path=None, dev_server_url=None):
     # Python -> JS calls (``bridge.some_js_func(...)``) through Eel.
     bridge.enable_eel_backend()
 
+    # files later launches hand over, from the OS thread serving them: Eel (gevent) pushes to the GUI from a greenlet
+    # only, `_open_handed_over` takes them from here
+    handed_over = queue.SimpleQueue()
+
+    def _open_handed_over():
+        # files later launches hand over open in new tabs, the app window brought to the front (development mode has
+        # none: the browser tab of the dev server)
+        while True:
+            try:
+                paths = handed_over.get_nowait()
+            except queue.Empty:
+                eel.sleep(0.2)
+                continue
+            try:
+                api.open_paths(paths)
+                if not dev_mode:
+                    raise_app_window()
+            except Exception:
+                traceback.print_exc()
+
+    stop_serving = serve_gui_instance(handed_over.put, dev=dev_mode)
+    eel.spawn(_open_handed_over)
+
     eel.init(static_path)
 
     if dev_mode:
@@ -114,10 +175,12 @@ def run_gui_editor(file_path=None, dev_server_url=None):
         shutil.copytree(src, static_path, dirs_exist_ok=True)
 
         def on_close(page, sockets):
-            os.system("pkill -f 'eel_chrome_profile'")
+            if stop_serving:
+                stop_serving()
+            os.system(f"pkill -f '{_CHROME_PROFILE}'")
             sys.exit(0)
 
-        user_data_dir = os.path.join(tempfile.gettempdir(), 'eel_chrome_profile')
+        user_data_dir = os.path.join(tempfile.gettempdir(), _CHROME_PROFILE)
         eel.start(
             'index.html',
             port=0,
@@ -128,4 +191,6 @@ def run_gui_editor(file_path=None, dev_server_url=None):
             ],
         )
 
+    if stop_serving:
+        stop_serving()
     static_dir.cleanup()

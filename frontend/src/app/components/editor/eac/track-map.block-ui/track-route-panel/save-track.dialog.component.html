@@ -1,0 +1,25 @@
+<h1 mat-dialog-title>Save as {{ texts.noun }}</h1>
+<div mat-dialog-content>
+  @if (slots.length) {
+    <p class="hint">{{ saveHint }}</p>
+    <div class="slots">
+      @for (slot of slots; track slot.race) {
+        <label class="slot" [class.selected]="selected === slot">
+          <input type="radio" name="track_slot" [checked]="selected === slot" (change)="pick(slot)" />
+          <span class="race">{{ slot.race }}</span>
+          <span class="name">{{ slot.name }}</span>
+          <span class="file">{{ fileName(slot.path) }}{{ slot.exists ? '' : ' (new)' }}</span>
+        </label>
+      }
+    </div>
+    @if (selected?.exists && confirmed) {
+      <p class="warning">Overwrite {{ selected!.path }} and its textures? Click Save again.</p>
+    }
+  } @else {
+    <p>{{ texts.noSlots }}</p>
+  }
+</div>
+<div mat-dialog-actions>
+  <button mat-button (click)="dialogRef.close()">Cancel</button>
+  <button mat-button [disabled]="!selected" (click)="save()">{{ confirmed ? 'Overwrite' : 'Save' }}</button>
+</div>

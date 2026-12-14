@@ -9,6 +9,7 @@
     [columns]="arrayTableColumns"
     [disabled]="!!disabled"
     [enableArrayEditing]="enableArrayEditing"
+    [enableReordering]="enableReordering"
     [pageIndex]="pageIndex"
     [pageSize]="pageSize"
     [usePaginator]="true"
@@ -47,22 +48,24 @@
             <div class="item-header">
               <span class="item-index">#{{ itemLabel(pageIndex * pageSize + i) }}</span>
               <div class="item-actions">
-                <button
-                  mat-icon-button
-                  color="primary"
-                  [disabled]="pageIndex * pageSize + i === 0"
-                  (click)="moveItemUp(pageIndex * pageSize + i)"
-                  matTooltip="Move up">
-                  <mat-icon>arrow_upward</mat-icon>
-                </button>
-                <button
-                  mat-icon-button
-                  color="primary"
-                  [disabled]="pageIndex * pageSize + i === resourceData!.length - 1"
-                  (click)="moveItemDown(pageIndex * pageSize + i)"
-                  matTooltip="Move down">
-                  <mat-icon>arrow_downward</mat-icon>
-                </button>
+                @if (enableReordering) {
+                  <button
+                    mat-icon-button
+                    color="primary"
+                    [disabled]="pageIndex * pageSize + i === 0"
+                    (click)="moveItemUp(pageIndex * pageSize + i)"
+                    matTooltip="Move up">
+                    <mat-icon>arrow_upward</mat-icon>
+                  </button>
+                  <button
+                    mat-icon-button
+                    color="primary"
+                    [disabled]="pageIndex * pageSize + i === resourceData!.length - 1"
+                    (click)="moveItemDown(pageIndex * pageSize + i)"
+                    matTooltip="Move down">
+                    <mat-icon>arrow_downward</mat-icon>
+                  </button>
+                }
                 @if (enableArrayEditing) {
                   <button
                     mat-icon-button

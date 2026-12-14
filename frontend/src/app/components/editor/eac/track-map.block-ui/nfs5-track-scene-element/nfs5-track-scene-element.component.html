@@ -1,0 +1,45 @@
+@if (sceneKind; as k) {
+  @if (element; as e) {
+    <details class="section" open>
+      <summary>
+        <span class="title">{{ k.title }} {{ handleId }}</span>
+      </summary>
+      <div class="properties">
+        <div class="info">
+          {{ k.key === 'trigger_elements' ? 'TRIGGER' : 'CAMERA' }}_ELEMENT {{ e.version }} of {{ scene?.name }}
+        </div>
+        @for (field of k.fields; track field.key) {
+          <div class="row">
+            <span class="key" [matTooltip]="field.description">{{ field.label }}</span>
+            <div class="values">
+              <label>
+                <input
+                  type="number"
+                  [step]="field.integer ? 1 : 'any'"
+                  [value]="e[field.key]"
+                  [disabled]="disabled"
+                  (change)="set(field.key, $any($event.target), field.integer)" />
+              </label>
+            </div>
+            @if (field.key === 'type') {
+              <span class="info">{{ typeName(e.type) }}</span>
+            }
+          </div>
+        }
+        @if (e.line_start) {
+          <div class="row">
+            <span class="key" matTooltip="One end of the trigger line (moves with the trigger)">Line from</span>
+            <span class="text">{{ point(e.line_start) }}</span>
+          </div>
+          <div class="row">
+            <span class="key" matTooltip="The other end of the trigger line (moves with the trigger)">Line to</span>
+            <span class="text">{{ point(e.line_end) }}</span>
+          </div>
+        }
+        <div class="info">Every value is in the "Data" tab of {{ scene?.name }}</div>
+      </div>
+    </details>
+  } @else if (!scene) {
+    <div class="info">No {{ k.title.toLowerCase() }} scene next to the track</div>
+  }
+}

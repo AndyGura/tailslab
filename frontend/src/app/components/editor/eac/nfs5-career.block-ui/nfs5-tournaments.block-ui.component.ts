@@ -11,6 +11,7 @@ import { joinId } from '../../../../utils/join-id';
 import { Nfs5CareerEditorBase, Nfs5IdRow } from './nfs5-career-base';
 import { MatTooltip } from '@angular/material/tooltip';
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
+import { LinkedFilesComponent } from '../../common/linked-files/linked-files.component';
 import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
 import { MatTabGroup, MatTab, MatTabContent } from '@angular/material/tabs';
 import { NgTemplateOutlet } from '@angular/common';
@@ -43,6 +44,7 @@ const POSITIONS = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
   imports: [
     MatTooltip,
     BlockActionsComponent,
+    LinkedFilesComponent,
     CompoundBlockUiComponent,
     RecordListComponent,
     StatTilesComponent,

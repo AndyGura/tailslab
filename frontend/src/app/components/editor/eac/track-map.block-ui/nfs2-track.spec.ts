@@ -1,0 +1,265 @@
+import { MapGraph } from '@gg-web-engine/core';
+import { DoubleSide, Mesh, MeshBasicMaterial, NormalBlending, CustomBlending, PerspectiveCamera } from 'three';
+import { Nfs2TrackMapEntity } from '../../../../../nfs-three-lib/nfs2-track-map-entity';
+import {
+  Nfs2Fog,
+  nfs2FogAt,
+  nfs2FogFactor,
+  nfs2Material,
+  nfs2NearestSlice,
+  nfs2TrackPixel,
+  Nfs2TrackShadingFile,
+} from '../../../../../nfs-three-lib/nfs2-track-shading';
+import {
+  nfs2AiLanePosition,
+  nfs2AiLanesRaces,
+  nfs2AreaShapes,
+  nfs2BlockProps,
+  nfs2HandleArea,
+  nfs2HandlePanels,
+  nfs2LaneOverlays,
+  nfs2LanePositions,
+  Nfs2Slice,
+} from './nfs2-track';
+
+// A straight track along +z: 2 blocks of 8 slices 5 m apart, the right vector +x; 1 lane each way 4 m wide, borders
+// 6 m; block 1's slices 10..12 have a second right lane
+function slices(): Nfs2Slice[] {
+  return Array.from({ length: 16 }, (_, n) => ({
+    position: { x: 0, y: 0, z: n * 5 },
+    orientation: 0,
+    right: { x: 0.9921875, y: 0, z: 0 },
+    left_border: 6,
+    right_border: 6,
+    left_count: 1,
+    right_count: n >= 10 && n <= 12 ? 2 : 1,
+    left_lane_width: 4,
+    right_lane_width: 4,
+    block: Math.floor(n / 8),
+    ai_lane: n >= 2 && n <= 4 ? 7 : 0,
+  }));
+}
+
+// a TRK of 2 blocks in one superblock: block 1 has a static prop and a special prop with its track object
+function trk() {
+  const block = (first: number, extrablocks: any[] = []) => ({ first_slice: first, nv8: 2, vertices: [], extrablocks });
+  return {
+    superblocks: [
+      {
+        blocks: [
+          block(0),
+          block(8, [
+            { type: 'polygon_map', data_records: { data: [] } },
+            {
+              type: 'props_18',
+              data_records: {
+                data: [
+                  { type: 'static_prop', prop_descr_idx: 3, position: { data: { x: 0, y: 0, z: 0 } } },
+                  { type: 'animated_prop', prop_descr_idx: 1, position: { data: { frames: [] } } },
+                ],
+              },
+            },
+            {
+              type: 'props_7',
+              data_records: {
+                data: [
+                  {
+                    type: 'special_prop',
+                    prop_descr_idx: 0,
+                    position: { data: { position: { x: 0, y: 0, z: 0 }, special_idx: 0 } },
+                  },
+                ],
+              },
+            },
+            { type: 'track_objects', data_records: { data: [{ position: { x: 0, y: 0, z: 0 } }] } },
+          ]),
+        ],
+      },
+    ],
+  };
+}
+
+describe('NFS2 track', () => {
+  it('places the lanes as nfs2sen.exe places the traffic: the middle of each lane of a side', () => {
+    const lanes = nfs2LanePositions(slices()[11]);
+    expect(lanes.map(l => [l.lane, Math.round(l.position.x * 100) / 100])).toEqual([
+      ['l0', -2],
+      ['r0', 2],
+      ['r1', 6],
+    ]);
+  });
+
+  it("finds the AI racers' lane by the file's numbering: 6 the nearest left, 7 the nearest right", () => {
+    const slice = slices()[11];
+    expect(nfs2AiLanePosition(slice, 7)!.x).toBeCloseTo(2);
+    expect(nfs2AiLanePosition(slice, 8)!.x).toBeCloseTo(6);
+    expect(nfs2AiLanePosition(slice, 6)!.x).toBeCloseTo(-2);
+    expect(nfs2AiLanePosition(slice, 5)).toBeNull();
+    expect(nfs2AiLanePosition(slice, 0)).toBeNull();
+  });
+
+  it('draws the lanes as runs of slices, a lane all around the loop closed, and the racers lane', () => {
+    const [right, left, racing] = nfs2LaneOverlays(slices());
+    expect(right.lines.map(l => [l.points.length, l.closed])).toEqual([
+      [3, false],
+      [16, true],
+    ]);
+    expect(left.lines.map(l => [l.points.length, l.closed])).toEqual([[16, true]]);
+    expect(racing.lines.map(l => l.points.length)).toEqual([3]);
+  });
+
+  it('names the AI lanes file and the races the game reads it in', () => {
+    expect(nfs2AiLanesRaces('TR02.QAL')).toBe('TR02.QAL: arcade races, forward');
+    expect(nfs2AiLanesRaces('tr04b.qpl')).toBe('tr04b.qpl: simulation races, backward');
+    expect(nfs2AiLanesRaces('TR02.ALN')).toBe('TR02.ALN: arcade races, forward, a raw copy the game does not read');
+    expect(nfs2AiLanesRaces(null)).toBe('no AI lanes file');
+    const racing = nfs2LaneOverlays(
+      slices().map(slice => ({ ...slice, ai_lane: 0 })),
+      'TR02.QAL',
+    )[2];
+    expect(racing.title).toBe('AI racers lane (TR02.QAL: arcade races, forward)');
+    expect(racing.description).toContain('It names none');
+    expect(racing.lines).toEqual([]);
+  });
+
+  it("outlines the slice's block between the borders and marks the borders and the lanes' edges", () => {
+    const shapes = nfs2AreaShapes({}, 3, slices())!;
+    // block 0's 8 slices and block 1's first, at the left border, then back at the right one, closed
+    expect(shapes.outline.length).toBe(19);
+    expect(shapes.outline[0].x).toBeCloseTo(-6);
+    expect(shapes.outline[8].z).toBe(40);
+    expect(shapes.outline[9].x).toBeCloseTo(6);
+    expect(shapes.slice.map(p => Math.round(p.x))).toEqual([-6, 0, 6]);
+    expect(shapes.posts.map(p => [p.kind, Math.round(p.position.x)])).toEqual([
+      ['barrier', -6],
+      ['barrier', 6],
+      ['verge', -4],
+      ['verge', 4],
+    ]);
+  });
+
+  it("gives the area of a handle: a slice's own, its block's first slice for vertices and props", () => {
+    expect(nfs2HandleArea(trk(), 'road_point', '12')).toBe(12);
+    expect(nfs2HandleArea(trk(), 'terrain_vertex', '1/5')).toBe(8);
+    expect(nfs2HandleArea(trk(), 'prop', '1/1/0')).toBe(8);
+    expect(nfs2HandleArea(trk(), 'col_prop', '2/0')).toBeNull();
+  });
+
+  it("gives a terrain polygon's area: the slice of its block nearest to it", () => {
+    const layout = { chunkPositions: [], splinePoints: slices(), isClosed: true };
+    // block 1's polygon near slice 11 (z 55; export axes [x, z, y]), and one past block 0's last slice
+    const polygon = (id: string, z: number) => ({ id, position: [1, z, 0] }) as any;
+    expect(nfs2HandleArea(trk(), 'terrain_polygon', '1/4/3', layout, polygon('1/4/3', 56))).toBe(11);
+    expect(nfs2HandleArea(trk(), 'terrain_polygon', '0/0/2', layout, polygon('0/0/2', 60))).toBe(7);
+    // without the layout: the block's first slice
+    expect(nfs2HandleArea(trk(), 'terrain_polygon', '1/4/3', null, polygon('1/4/3', 56))).toBe(8);
+  });
+
+  it('lists the placed props of the block, a special one with its track object', () => {
+    expect(nfs2BlockProps(trk(), 9)).toEqual([
+      { id: '1/1/0', label: '#0 static prop, model 3' },
+      { id: '1/2/0', label: '#0 special prop, model 0' },
+    ]);
+    expect(nfs2HandlePanels(trk(), 'prop', '1/2/0')).toEqual([
+      { title: 'Prop 0 of block 1', path: 'superblocks/0/blocks/1/extrablocks/2/data_records/data/0' },
+      { title: 'Track object 0', path: 'superblocks/0/blocks/1/extrablocks/3/data_records/data/0' },
+    ]);
+    expect(nfs2HandlePanels(trk(), 'road_point', '3')).toEqual([]);
+  });
+});
+
+describe('NFS2 track shading', () => {
+  // TR04's start: table 0 of 0.002 / m, a zone of table 14 (0.016 / m) and its own colour over slices 606..752
+  const fog = (): Nfs2Fog => ({
+    color: [0x84, 0x82, 0x84],
+    densities: Array.from({ length: 20 }, (_, i) => 0.002 + i * 0.001),
+    zones: [[606, 752, [0x82, 0x84, 0x90], 14]],
+    band_depth: 100,
+  });
+
+  it("reads a material's texture and animation from its name", () => {
+    expect(nfs2Material('ROAD')).toEqual({ texture: 'ROAD', animation: null });
+    expect(nfs2Material('0196@a4x7')).toEqual({ texture: '0196', animation: { frames: 4, ticks: 7 } });
+  });
+
+  it("takes the fog of the zone holding the camera's slice, else the track's colour and table 0", () => {
+    expect(nfs2FogAt(fog(), 10)).toEqual({ density: 0.002, color: [0x84, 0x82, 0x84] });
+    expect(nfs2FogAt(fog(), 606).density).toBeCloseTo(0.016, 9);
+    expect(nfs2FogAt(fog(), 752).color).toEqual([0x82, 0x84, 0x90]);
+    expect(nfs2FogAt(fog(), 753).density).toBe(0.002);
+    // Glide's EXP table: 1 - exp(-density x w) fog at the eye depth w in metres
+    expect(nfs2FogFactor(0.002, 500)).toBeCloseTo(Math.exp(-1), 9);
+    expect(
+      nfs2NearestSlice(
+        [
+          [0, 0, 0],
+          [0, 0, 10],
+          [0, 0, 20],
+        ],
+        1,
+        12,
+      ),
+    ).toBe(1);
+  });
+
+  it('draws texel x corner shade, cut by the alpha test, fogged, through the gamma', () => {
+    const shade = 218 / 255;
+    expect(nfs2TrackPixel([1, 1, 1, 1], [shade, shade, shade])).toEqual([shade, shade, shade, 1]);
+    // the colour key (alpha 0) and alpha up to 0x10 dropped
+    expect(nfs2TrackPixel([1, 1, 1, 16 / 255], [1, 1, 1])).toBeNull();
+    expect(nfs2TrackPixel([1, 1, 1, 17 / 255], [1, 1, 1])).not.toBeNull();
+    // half fogged towards black, then the gamma 1.5 of the screen
+    const p = nfs2TrackPixel([0.5, 0.5, 0.5, 1], [1, 1, 1], 0.5, [0, 0, 0], 1.5)!;
+    expect(p[0]).toBeCloseTo(Math.pow(0.25, 1 / 1.5), 9);
+  });
+
+  it('draws the chunks by the materials of track_shading.json, both sides, the fog of the nearest slice', async () => {
+    const node = { path: 'terrain_chunk_0', position: { x: 0, y: 0, z: 0 }, loadOptions: {} } as any;
+    const road = new Mesh();
+    road.name = 'block_0_lod0__ROAD';
+    const flame = new Mesh();
+    flame.name = 'block_0_lod0__LFL1@a4x3';
+    const object = new Mesh();
+    object.add(road, flame);
+    const entity = new Nfs2TrackMapEntity(new MapGraph(node), {
+      source: { loadChunk: async () => ({ object, dummies: [], version: '' }) } as any,
+      texturesPath: null,
+    });
+    const file: Nfs2TrackShadingFile = {
+      format_version: 1,
+      gamma: 1.5,
+      alpha_reference: 16,
+      textures: { LFL1: 'translucent' },
+      animations: { 'LFL1@a4x3': { fps: 64 / 3, frames: ['LFL1', 'LFL2', 'LFL3', 'LFL4'] } },
+      fog: fog(),
+      slices: Array.from({ length: 800 }, (_, i) => [0, 0, i] as [number, number, number]),
+      sky: null,
+    };
+    (entity as any).shading = Promise.resolve(file);
+    (entity as any).shadingFile = file;
+    (entity as any).uniforms.nfs2Gamma.value = file.gamma;
+    const built = await (entity as any).buildChunk(node);
+    expect(built.terrain).toBe(object);
+    const roadMaterial = road.material as MeshBasicMaterial;
+    const flameMaterial = flame.material as MeshBasicMaterial;
+    expect([roadMaterial.transparent, roadMaterial.blending, roadMaterial.side]).toEqual([
+      false,
+      CustomBlending,
+      DoubleSide,
+    ]);
+    expect([flameMaterial.transparent, flameMaterial.blending]).toEqual([true, NormalBlending]);
+    expect(entity.getTerrainMaterial('ROAD', false)).toBe(roadMaterial);
+    const camera = new PerspectiveCamera();
+    camera.position.set(0, 700, 5);
+    entity.updateView(camera, 600);
+    const uniforms = (entity as any).uniforms;
+    expect(uniforms.nfs2Fog.value.x).toBeCloseTo(0.016, 9);
+    expect(uniforms.nfs2Fog.value.y).toBe(1);
+    expect(uniforms.nfs2Gamma.value).toBe(1.5);
+    expect(uniforms.nfs2FogColor.value.toArray()).toEqual([0x82 / 255, 0x84 / 255, 0x90 / 255]);
+    entity.setSceneOption('fog', 'off');
+    expect(uniforms.nfs2Fog.value.y).toBe(0);
+    expect(entity.sceneOptions().map(o => o.key)).toEqual(['sky', 'fog']);
+    entity.dispose();
+  });
+});

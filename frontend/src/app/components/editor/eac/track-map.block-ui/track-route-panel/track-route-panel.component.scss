@@ -1,0 +1,60 @@
+@use '../../../common/model-editor/editor-3d';
+
+:host {
+  display: block;
+}
+
+.section {
+  @include editor-3d.section;
+}
+
+.properties {
+  @include editor-3d.properties;
+  row-gap: 4px;
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  column-gap: 4px;
+  min-height: 20px;
+
+  > .key {
+    width: 4.8rem;
+    flex-shrink: 0;
+    color: editor-3d.$text-dim;
+  }
+
+  &.check {
+    align-items: center;
+    cursor: pointer;
+  }
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 8px;
+
+  button {
+    @include editor-3d.button;
+    border: 1px solid editor-3d.$separator;
+
+    &.primary {
+      border-color: editor-3d.$accent;
+    }
+  }
+}
+
+.warning {
+  margin: 4px 8px;
+  color: #ff8a80;
+  font-size: 12px;
+}
+
+.hint {
+  margin: 4px 8px;
+  color: editor-3d.$text-dim;
+  font-size: 12px;
+}

@@ -279,12 +279,15 @@ class Qfs3Compression(BaseCompressionAlgorithm):
         used = bytearray(256)
         previous = 0xFF
         for symbol in symbols:
+            # the decoder steps before it counts: a first symbol 0xFF is a whole turn away
             distance = 0
             value = previous
-            while value != symbol:
+            while True:
                 value = (value + 1) & 0xFF
                 if not used[value]:
                     distance += 1
+                if value == symbol:
+                    break
             bits.append(_number_bits(distance - 1))
             used[symbol] = 1
             previous = symbol

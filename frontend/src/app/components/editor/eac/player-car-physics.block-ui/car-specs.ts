@@ -2,7 +2,7 @@ import { Directive, inject, Input, NgZone, OnDestroy, OnInit } from '@angular/co
 import { auditTime, filter, Subscription } from 'rxjs';
 import { SubscribableGuiComponent } from '../../gui.component';
 import { BlockData, BlockSchema } from '../../types';
-import { joinId } from '../../../../utils/join-id';
+import { isIdWithin, joinId } from '../../../../utils/join-id';
 import { ChangeEntry } from '../../../../services/changes.service';
 
 // TNFS 24-bit angles: 0x1000000 = full turn
@@ -69,7 +69,7 @@ export abstract class CarSpecEditorBase
   ngOnInit(): void {
     this.changesSub = this.changes.change$
       .pipe(
-        filter(id => !!this.resourceId && id.startsWith(this.resourceId)),
+        filter(id => !!this.resourceId && isIdWithin(id, this.resourceId)),
         auditTime(20),
       )
       .subscribe(() =>

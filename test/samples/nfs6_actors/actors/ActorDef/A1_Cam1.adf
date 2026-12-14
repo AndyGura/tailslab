@@ -1,0 +1,6 @@
+[actor]
+actorName=Camera
+modelNumber=1
+textureNumber=1
+defaultAnimation=010101
+fps=15

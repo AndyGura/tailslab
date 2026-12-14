@@ -1,0 +1,38 @@
+@use '../../../common/model-editor/editor-3d';
+
+:host {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  column-gap: 1px;
+}
+
+.lane {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  border: none;
+  border-radius: 2px;
+  background-color: editor-3d.$field-background;
+  color: editor-3d.$text-dim;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+
+  &.open {
+    background-color: editor-3d.$accent;
+    color: editor-3d.$text;
+  }
+
+  &.outside {
+    opacity: 0.5;
+  }
+
+  &.centre {
+    margin-left: 4px;
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+}

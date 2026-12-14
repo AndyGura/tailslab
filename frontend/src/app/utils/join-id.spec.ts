@@ -1,4 +1,4 @@
-import { idToPath, isFileId, joinId, lastIdPart, pathToId, splitId, splitLastIdPart } from './join-id';
+import { idToPath, isFileId, isIdWithin, joinId, lastIdPart, pathToId, splitId, splitLastIdPart } from './join-id';
 
 describe('join-id', () => {
   it('maps resource ids and paths like the backend', () => {
@@ -20,6 +20,14 @@ describe('join-id', () => {
     expect(idToPath(itemId)).toBe('/g/TRACK_');
     expect(lastIdPart('/g/TRACK___children')).toBe('children');
     expect(splitLastIdPart('/g/TRACK___children')).toEqual(['/g/TRACK_', 'children']);
+  });
+
+  it('tells an id in another on whole keys', () => {
+    expect(isIdWithin('/g/F__children/1/item', '/g/F__children/1')).toBeTrue();
+    expect(isIdWithin('/g/F__children/1', '/g/F__children/1')).toBeTrue();
+    expect(isIdWithin('/g/F__children/12', '/g/F__children/1')).toBeFalse();
+    expect(isIdWithin('/g/F__children/1', '/g/F')).toBeTrue();
+    expect(isIdWithin('/g/F2__children/1', '/g/F')).toBeFalse();
   });
 
   it('splits off the last key', () => {

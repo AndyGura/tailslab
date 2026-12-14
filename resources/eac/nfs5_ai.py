@@ -6,6 +6,7 @@ from library.read_blocks import (
     FixedPointBlock,
 )
 from resources.eac.fields.numbers import fixed16, s32, u32
+from resources.eac.maps.nfs5_spatial import Nfs5RacingLineSpatialEditable
 
 # NFS5 (Porsche Unleashed) AI data files: GameData/Simulation/AI/*.BIN, TRAFCFG.DAT and the racing lines of
 # GameData/Track/racer/work/*.lsp. Field meanings from Porsche.exe (nfs-web `decomp/nfs5/Porsche.exe.gzf`, the port of
@@ -289,7 +290,7 @@ class Nfs5AiLinePoint(DeclarativeCompoundBlock):
         z = (DecimalBlock(length=4), {'description': 'Z'})
 
 
-class Nfs5AiRacingLine(DeclarativeCompoundBlock):
+class Nfs5AiRacingLine(Nfs5RacingLineSpatialEditable, DeclarativeCompoundBlock):
     block_description = (
         'NFS5 AI racing line, `GameData/Track/racer/work/<track><reverse>.lsp` (`<track>0.lsp` forward, '
         '`<track>1.lsp` reversed): the line speed record of Porsche.exe (AIDataRecord_LineSpeed_t, 0x4031f0 / '

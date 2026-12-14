@@ -23,6 +23,8 @@ export const proceduralSkySun = (sky: ProceduralSky3dOpts): SceneSun => {
 
 // three.js WebGLBackground: a cube texture of images (not a render target) is mirrored in x
 const CUBE_FLIP = new Matrix3().set(-1, 0, 0, 0, 1, 0, 0, 0, 1);
+// the rotation of a scene's background, set by sceneSkyCube for each draw
+const backgroundRotation = new Matrix4();
 
 /**
  * `scene.userData` key of an app's sky as a cube texture, for the readers here (sceneSkyCube), for when
@@ -73,7 +75,7 @@ const cubeTexture = (x: unknown): Texture | null => (x && (x as any).isCubeTextu
 export const sceneSkyCube = (scene: Scene | null | undefined, matrix: Matrix3): Texture | null => {
   const sky = scene ? (cubeTexture(scene.userData[SCENE_SKY_CUBE]) ?? cubeTexture(scene.background)) : null;
   if (sky && scene) {
-    matrix.setFromMatrix4(new Matrix4().makeRotationFromEuler(scene.backgroundRotation)).transpose();
+    matrix.setFromMatrix4(backgroundRotation.makeRotationFromEuler(scene.backgroundRotation)).transpose();
     if (!(sky as any).isRenderTargetTexture) {
       matrix.premultiply(CUBE_FLIP);
     }

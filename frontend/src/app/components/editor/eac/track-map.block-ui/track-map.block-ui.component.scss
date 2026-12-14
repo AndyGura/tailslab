@@ -1,76 +1,159 @@
-.preview {
-  width: 100%;
-  height: calc(100vh - 14rem);
+@use '../../common/model-editor/editor-3d';
+
+:host {
+  display: block;
+}
+
+.iconButton {
+  @include editor-3d.button;
+  padding: 2px;
+}
+
+.viewport {
+  position: absolute;
+  inset: 0;
   display: flex;
-  column-gap: 1rem;
+  align-items: center;
+  justify-content: center;
 
-  .previewCanvasContainer {
-    flex-grow: 1;
-    position: relative;
-    overflow: hidden;
-    margin: 0 0 16px;
-    display: flex;
-    align-items: center;
-    justify-content: space-around;
-
-    canvas {
-      position: absolute;
-    }
-
-    // under the view mode toolbar
-    .spatialEditPanel {
-      position: absolute;
-      left: 8px;
-      top: 48px;
-    }
-
-    .lodControls {
-      position: absolute;
-      right: 0;
-      top: 0;
-      padding: 5px;
-      display: flex;
-      flex-direction: column;
-      row-gap: 4px;
-      background-color: #333333;
-      color: white;
-      user-select: none;
-
-      h4 {
-        margin: 0;
-      }
-    }
+  canvas {
+    position: absolute;
+    left: 0;
+    top: 0;
   }
+}
 
-  .previewNavigationContainer {
-    width: 20rem;
-    flex-shrink: 0;
-    display: flex;
-    flex-direction: column;
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
 
-    app-minimap {
-      flex-grow: 1;
-      display: flex;
+.section {
+  @include editor-3d.section;
+}
+
+.hint,
+.info {
+  color: editor-3d.$text-dim;
+}
+
+app-minimap {
+  aspect-ratio: 1;
+  max-height: 45vh;
+}
+
+// the selected road point and the steps to the previous / next one
+.areaNav {
+  display: flex;
+  align-items: center;
+  column-gap: 2px;
+
+  .field {
+    @include editor-3d.property-field;
+    flex: 1;
+    min-width: 0;
+
+    .key {
+      width: auto;
+      padding: 0 4px;
     }
   }
 }
 
-.textureSelector {
+.info {
+  display: flex;
+  justify-content: space-between;
+  column-gap: 8px;
+}
+
+.row {
   display: flex;
   align-items: center;
-  width: 100%;
-  column-gap: 1rem;
+  column-gap: 6px;
+  min-height: 22px;
 
-  h4 {
-    min-width: fit-content;
-  }
-
-  mat-form-field {
+  .name {
     flex-grow: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
+}
 
-  mat-spinner,
+// an overlay's colour, a kind's icon in the "Shown" switches
+.swatch {
+  width: 14px;
+  height: 3px;
+  flex-shrink: 0;
+  border-radius: 1px;
+}
+
+.kindIcon {
+  font-size: 16px;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.filter + .filter {
+  margin-top: 6px;
+}
+
+.filter .filterName {
+  color: editor-3d.$text-dim;
+  margin-bottom: 2px;
+}
+
+.handleList {
+  max-height: 32vh;
+  overflow-y: auto;
+
+  .listItem {
+    @include editor-3d.button;
+    width: 100%;
+    text-align: left;
+  }
+}
+
+.statusSpacer {
+  flex-grow: 1;
+}
+
+.statusSelection {
+  color: editor-3d.$text;
+}
+
+// the camera's modes in the view header, as the view mode toolbar's buttons
+.camera-modes {
+  display: flex;
+  gap: 1px;
+
   button {
-    margin-bottom: 1.34375em;
+    background: none;
+    border: none;
+    padding: 4px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 3px;
+    color: #ffffff;
+    transition: background-color 0.2s;
+
+    mat-icon {
+      width: 20px;
+      height: 20px;
+      font-size: 20px;
+    }
+
+    &:hover {
+      background-color: #444444;
+    }
+
+    &.selected {
+      background-color: #4a90e2;
+    }
   }
 }

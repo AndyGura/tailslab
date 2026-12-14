@@ -1,0 +1,20 @@
+@if (data && selected.length) {
+  <app-polygon-properties-panel
+    [title]="title"
+    [info]="info"
+    [texture]="texture"
+    [uvs]="uvs"
+    [uvDecimals]="uvDecimals"
+    uvHint="CRP holds the texture coordinates as shares of the texture size, V from the top"
+    [fieldsResource]="fieldsResource"
+    [disabled]="disabled"
+    (uvChange)="setUv($event.corner, $event.u, $event.v)">
+    <app-track-texture-picker
+      key="Material"
+      [description]="materialDescription"
+      [choices]="choices"
+      [value]="materialIndex"
+      [disabled]="disabled"
+      (picked)="setMaterial($event)"></app-track-texture-picker>
+  </app-polygon-properties-panel>
+}

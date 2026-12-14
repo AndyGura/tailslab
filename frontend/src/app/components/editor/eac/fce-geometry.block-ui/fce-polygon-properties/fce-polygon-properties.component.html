@@ -1,0 +1,31 @@
+@if (data && selected.length) {
+  <app-polygon-properties-panel
+    [title]="title"
+    [info]="info"
+    [flags]="flags"
+    [texture]="texture"
+    [uvs]="uvs"
+    [uvDecimals]="uvDecimals"
+    [uvHint]="
+      'FCE holds the texture coordinates as shares of the texture size, V from the ' + (vFromBottom ? 'bottom' : 'top')
+    "
+    [fieldsResource]="fieldsResource"
+    [disabled]="disabled"
+    (flagChange)="setFlag($event.key, $event.on)"
+    (uvChange)="setUv($event.corner, $event.u, $event.v)">
+    <label
+      class="field"
+      matTooltip="Texture page: page n of the model's .art (a model of several pages, or without <name>00.tga), else its <name>0N.tga (every TGA file next to it in name order without those)"
+      matTooltipPosition="left">
+      <span class="key">Texture</span>
+      <select [disabled]="disabled" (change)="setTexturePage(+$any($event.target).value)">
+        @if (texturePage === null) {
+          <option value="" selected disabled>Mixed</option>
+        }
+        @for (option of texturePageOptions; track option.page) {
+          <option [value]="option.page" [selected]="option.page === texturePage">{{ option.label }}</option>
+        }
+      </select>
+    </label>
+  </app-polygon-properties-panel>
+}

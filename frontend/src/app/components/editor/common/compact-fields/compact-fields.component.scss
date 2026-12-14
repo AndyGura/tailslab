@@ -1,0 +1,72 @@
+@use '../model-editor/editor-3d';
+
+:host {
+  display: block;
+}
+
+.fields {
+  @include editor-3d.properties;
+  row-gap: 4px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  column-gap: 4px;
+  min-height: 22px;
+
+  > .key {
+    flex: 0 0 36%;
+    color: editor-3d.$text-dim;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.values {
+  @include editor-3d.fields;
+  flex: 1;
+  min-width: 0;
+
+  .axis {
+    font-weight: normal;
+    padding: 2px 3px;
+  }
+
+  select {
+    padding: 2px 0;
+  }
+}
+
+.checks {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 10px;
+
+  .check {
+    display: flex;
+    align-items: center;
+    column-gap: 3px;
+  }
+}
+
+// the fields of a compound or a delegate, under its title
+.group {
+  display: flex;
+  flex-direction: column;
+  row-gap: 4px;
+  padding-left: 6px;
+  border-left: 2px solid editor-3d.$separator;
+
+  .groupTitle {
+    color: editor-3d.$text-dim;
+    font-weight: 500;
+  }
+}
+
+// a field shown by the block's own UI
+.other {
+  @include editor-3d.block-fields;
+}

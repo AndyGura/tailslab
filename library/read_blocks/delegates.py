@@ -15,13 +15,22 @@ class DelegateBlock(DataBlock):
 
     # `part_length(ctx) -> int`: exact amount of bytes the delegated data takes, known before reading it. When given,
     # the data is read as an unloaded `LazyDict` in lazy read context (see library/lazy.py), seeded with values from
-    # `part_seed(ctx, block) -> dict`
-    def __init__(self, possible_blocks: List[DataBlock], choice_index=None, part_length=None, part_seed=None, **kwargs):
+    # `part_seed(ctx, block) -> dict`, named by `part_label(ctx, block) -> str | None` (`Slot.label`)
+    def __init__(
+        self,
+        possible_blocks: List[DataBlock],
+        choice_index=None,
+        part_length=None,
+        part_seed=None,
+        part_label=None,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
         self.possible_blocks = possible_blocks
         self.choice_index = choice_index
         self.part_length = part_length
         self.part_seed = part_seed
+        self.part_label = part_label
 
     @property
     def schema(self) -> Dict:
@@ -105,6 +114,7 @@ class DelegateBlock(DataBlock):
                 length=self.part_length(ctx),
                 read_bytes_amount=read_bytes_amount,
                 seed=self.part_seed(ctx, delegated_block) if self.part_seed else None,
+                label=self.part_label(ctx, delegated_block) if self.part_label else None,
             )
         else:
             data = delegated_block.unpack(ctx, name, read_bytes_amount)
@@ -272,6 +282,11 @@ class EnumLookupDelegateBlock(DelegateBlock):
             **kwargs,
         )
         self.enum_field = enum_field
+
+    @property
+    def schema(self) -> Dict:
+        # the sibling field picking the block: a GUI changing it alone would leave this data in another block's layout
+        return {**super().schema, 'enum_field': self.enum_field}
 
     def estimate_packed_size(self, data, ctx: WriteContext = None):
         data['choice_index'] = _enum_lookup(ctx, self.enum_field, len(self.possible_blocks) - 1)

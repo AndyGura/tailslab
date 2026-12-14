@@ -8,6 +8,7 @@ from library.read_blocks import (
     UTF8Block,
 )
 from library.read_blocks.misc.value_validators import Lte
+from resources.eac.car_specs import NFS5_CARS_FILE, NFS5_PARTS_FILE
 
 # NFS5 (Porsche Unleashed) front end data holding cars of the career modes: FEData/Data/nfs5.fac (Factory Driver
 # missions), nfs5.trn (Evolution tournaments, era finals, club events), nfs5.per (AI personalities). Field meanings
@@ -192,6 +193,7 @@ class Nfs5FactoryMissions(DeclarativeCompoundBlock):
         '[Nfs5FactoryMission](#nfs5factorymission) records of 0xf0 bytes (`Factory_LoadMissions` 0x51aba0)'
     )
     serializer = 'CompleteJsonSerializer'
+    linked_files = [NFS5_CARS_FILE, NFS5_PARTS_FILE]
 
     class Fields(DeclarativeCompoundBlock.Fields):
         missions = (
@@ -368,6 +370,7 @@ class Nfs5Tournaments(DeclarativeCompoundBlock):
         '[Nfs5Tournament](#nfs5tournament) records of 0xd40 bytes (`Tourn_Load` 0x502ff0)'
     )
     serializer = 'CompleteJsonSerializer'
+    linked_files = [NFS5_CARS_FILE, NFS5_PARTS_FILE]
 
     class Fields(DeclarativeCompoundBlock.Fields):
         tournaments = (

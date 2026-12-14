@@ -16,11 +16,16 @@ import {
   WebGLRenderer,
 } from 'three';
 import {
+  NFS6_PS2_FLARE_TYPES,
   NFS6_PS2_RSQRT,
   Nfs6Ps2CarInfo,
   Nfs6Ps2CarMeshController,
   nfs6Ps2BitsFloat,
   nfs6Ps2EnvAlpha,
+  nfs6Ps2FlareLayer,
+  nfs6Ps2FlarePow,
+  nfs6Ps2FlareStrength,
+  nfs6Ps2LightSlotsOn,
   nfs6Ps2Modulate,
   nfs6Ps2Pow,
   nfs6Ps2PowParams,
@@ -63,10 +68,10 @@ describe('Nfs6Ps2CarMeshController', () => {
     const paint = new MeshBasicMaterial({ map: new Texture() });
     paint.name = 'skin';
     const headlight = new MeshBasicMaterial({ map: new Texture() });
-    headlight.name = 'headlight';
+    headlight.name = 'headlight_left';
     car.add(
       mesh('hp_body__skin', 0, 0, 0.5, paint),
-      mesh('hp_body__headlight', 0, 2, 0.5, headlight),
+      mesh('hp_body__headlight_left', 0, 2, 0.5, headlight),
       mesh('hp_tire_fl__skin', -0.8, 1.3, 0.3),
       mesh('hp_tire_rr__skin', 0.8, -1.4, 0.3),
       mesh('hp_brake_fr__BRAKESFRONT', 0.75, 1.3, 0.3),
@@ -103,6 +108,39 @@ describe('Nfs6Ps2CarMeshController', () => {
     expect(controller.hasGameShading).toBeFalse();
   });
 
+  it('draws the light flares by the state of the lights', () => {
+    const info: Nfs6Ps2CarInfo = {
+      ...INFO,
+      flares: [
+        { marker: 2, light: 'headlight_left', type: 0, position: [-0.6, 2.1, 0.5], direction: [0, 1, 0] },
+        { light: 'brakelight_centre', type: 1, position: [0, -2.1, 0.7], direction: [0, -1, 0] },
+        { light: 'siren_red', type: 4, position: [-0.3, -0.7, 1.2], direction: [0, 1, 0] },
+      ],
+      flare_texture: null,
+    };
+    const controller = new Nfs6Ps2CarMeshController(car, info, [], '');
+    expect(controller.flareLights).toEqual(['headlight_left', 'brakelight_centre', 'siren_red']);
+    // the headlights: two layers
+    const head = [car.getObjectByName('flare_headlight_left_0')!, car.getObjectByName('flare_headlight_left_1')!];
+    const brake = car.getObjectByName('flare_brakelight_centre_0')!;
+    const siren = car.getObjectByName('flare_siren_red_0')!;
+    expect([...head, brake, siren].map(x => x.visible)).toEqual([false, false, false, false]);
+    controller.setLights({ headlights: true });
+    expect(head.map(x => x.visible)).toEqual([true, true]);
+    expect(controller.headlightsOn).toBeTrue();
+    // a traffic car's tail lights are on, its headlights at night are not
+    controller.setLights({ headlights: false, night: true, traffic: true });
+    expect([...head, brake].map(x => x.visible)).toEqual([false, false, true]);
+    controller.setLights({ siren: 1 });
+    expect(siren.visible).toBeTrue();
+    expect(controller.lights.siren).toBe(1);
+    // a dragged position marker takes its flare along
+    controller.moveDummy('2', [-0.7, 2.3, 0.6]);
+    expect((controller as any).flares[0].position.toArray()).toEqual([-0.7, 2.3, 0.6]);
+    controller.dispose();
+    expect(siren.parent).toBeNull();
+  });
+
   it('uses the vertex colours of an export without lighting', () => {
     const body = car.getObjectByName('hp_body__skin') as Mesh;
     const count = body.geometry.getAttribute('position').count;
@@ -110,7 +148,7 @@ describe('Nfs6Ps2CarMeshController', () => {
     new Nfs6Ps2CarMeshController(car, INFO, [], '');
     expect((body.material as MeshBasicMaterial).vertexColors).toBeTrue();
     expect(
-      ((car.getObjectByName('hp_body__headlight') as Mesh).material as MeshBasicMaterial).vertexColors,
+      ((car.getObjectByName('hp_body__headlight_left') as Mesh).material as MeshBasicMaterial).vertexColors,
     ).toBeFalse();
   });
 
@@ -207,6 +245,64 @@ describe('nfs6Ps2 lighting helpers', () => {
     expect(nfs6Ps2Modulate(127, 128)).toBe(127);
     expect(nfs6Ps2Modulate(200, 200)).toBe(255);
     expect(nfs6Ps2Modulate(90, 176)).toBe(123);
+  });
+});
+
+describe('nfs6Ps2 light flares', () => {
+  const lights = { headlights: false, night: true, traffic: false, braking: false, reversing: false, siren: 0 };
+
+  it('takes the strength of the lights as CarModel_Draw', () => {
+    expect(nfs6Ps2FlareStrength('headlight_right', lights, 0)).toBe(0.75);
+    expect(nfs6Ps2FlareStrength('headlight_right', { ...lights, headlights: true }, 0)).toBe(1);
+    expect(nfs6Ps2FlareStrength('headlight_right', { ...lights, traffic: true }, 0)).toBe(0);
+    expect(nfs6Ps2FlareStrength('brakelight_left', { ...lights, traffic: true }, 0)).toBe(0.7);
+    expect(nfs6Ps2FlareStrength('brakelight_left', { ...lights, traffic: true, braking: true }, 0)).toBe(1);
+    expect(nfs6Ps2FlareStrength('reverse_left', { ...lights, reversing: true }, 0)).toBe(1);
+    expect(nfs6Ps2FlareStrength('siren_red', lights, 0)).toBe(0);
+    // a pursuit: steps of 2 frames, red in the steps 0, 1, 8, 9, blue in 6, 7, 14, 15
+    const pursuit = { ...lights, siren: 1 };
+    expect([0, 3, 4, 16, 19].map(f => nfs6Ps2FlareStrength('siren_red', pursuit, f))).toEqual([1, 1, 0, 1, 1]);
+    expect([0, 12, 15, 16].map(f => nfs6Ps2FlareStrength('siren_blue', pursuit, f))).toEqual([0, 1, 1, 0]);
+    // the headlights flash in turn, 8 frames each
+    expect([0, 7, 8].map(f => nfs6Ps2FlareStrength('siren_headlight_left', pursuit, f))).toEqual([1, 1, 0]);
+    expect([0, 8].map(f => nfs6Ps2FlareStrength('siren_headlight_right', pursuit, f))).toEqual([0, 1]);
+    // the player's police car: steps of a frame
+    expect([0, 3, 4, 8].map(f => nfs6Ps2FlareStrength('siren_red', { ...lights, siren: 2 }, f))).toEqual([1, 1, 0, 1]);
+  });
+
+  it('switches the light textures of each side as UpdateLightStateTextures', () => {
+    const off = { headlights: false, night: false, traffic: false, braking: false, reversing: false, siren: 0 };
+    const on = (lights: typeof off, frame = 0) =>
+      Object.entries(nfs6Ps2LightSlotsOn(lights, frame))
+        .filter(([, x]) => x)
+        .map(([slot]) => slot);
+    expect(on(off)).toEqual([]);
+    expect(on({ ...off, night: true, traffic: true })).toEqual(['headlight_left', 'headlight_right']);
+    expect(on({ ...off, braking: true })).toEqual(['brakelight_left', 'brakelight_right']);
+    // the siren: the left one in the first 8 frames of 16, the right one in the others
+    expect([0, 7, 8, 15, 16].map(f => on({ ...off, siren: 2 }, f))).toEqual([
+      ['headlight_left'],
+      ['headlight_left'],
+      ['headlight_right'],
+      ['headlight_right'],
+      ['headlight_left'],
+    ]);
+    expect(on({ ...off, siren: 1, headlights: true }, 8)).toEqual(['headlight_left', 'headlight_right']);
+  });
+
+  it('sizes and colours a layer as RenderSingleFlare', () => {
+    // the power of the float bits: exact for powers of two
+    expect(nfs6Ps2FlarePow(0.5, 2)).toBe(0.25);
+    expect(nfs6Ps2FlarePow(1, 1.45)).toBe(1);
+    // at least 0.01: a flare seen from behind keeps a trace (the bits as a float lose the lowest ones)
+    expect(nfs6Ps2FlarePow(-1, 1)).toBe(0.009999990463256836);
+    const brake = NFS6_PS2_FLARE_TYPES[1][0];
+    // full strength facing the camera 3 m away, 256 pixels per metre at 1 m: 30 pixels of 3 / 256 m
+    expect(nfs6Ps2FlareLayer(brake, 1, 1, 3, 256)).toEqual({ half: 0.3515625, color: [128, 0, 0, 80] });
+    // half strength: 25 pixels, the colour halfway; close by: 0.01 m a pixel at least
+    expect(nfs6Ps2FlareLayer(brake, 0.5, 1, 1, 256)).toEqual({ half: 0.25, color: [64, 0, 0, 40] });
+    // the headlights' glow has no size at strength 0
+    expect(nfs6Ps2FlareLayer(NFS6_PS2_FLARE_TYPES[0][0], 0, 1, 3, 256).half).toBe(0);
   });
 });
 

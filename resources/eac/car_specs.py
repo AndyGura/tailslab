@@ -18,6 +18,7 @@ from library.read_blocks import (
     f32_text,
     source_text_field,
 )
+from library.linked_files import LinkedFile
 from library.read_blocks.misc.value_validators import Eq, Lte
 from resources.eac.fields.byte_order import big_endian_copy
 from resources.eac.fields.numbers import IntegerAngleBlock, f32, fixed16, fixed8, s32, u32, ufixed16
@@ -3747,12 +3748,37 @@ class Nfs5CarPart(DeclarativeCompoundBlock):
         )
 
 
+def _nfs5_data_sibling(file_name: str):
+    """A `LinkedFile.find` of the file `file_name` next to an NFS5 `FEData/Data` file"""
+    import os
+
+    from library.utils.file_utils import find_file_case_insensitive
+    from library.utils.id import id_to_path
+
+    return lambda id: find_file_case_insensitive(os.path.join(os.path.dirname(id_to_path(id)) or '.', file_name))
+
+
+NFS5_CARS_FILE = LinkedFile(
+    'nfs5_cars_file',
+    'Car database',
+    '`nfs5.car` next to the file: the names of the cars the records name by id',
+    _nfs5_data_sibling('nfs5.car'),
+)
+NFS5_PARTS_FILE = LinkedFile(
+    'nfs5_parts_file',
+    'Car parts',
+    '`nfs5.prt` next to the file: the names, types and prices of the parts the records name by id',
+    _nfs5_data_sibling('nfs5.prt'),
+)
+
+
 class Nfs5CarParts(DeclarativeCompoundBlock):
     block_description = (
         'NFS5 car parts, `FEData/Data/nfs5.prt`: 683 [Nfs5CarPart](#nfs5carpart) records, '
         'no header (read whole by Porsche.exe `Cars_LoadParts` 0x49c3a0 and `FEParts_Init` 0x517ad0)'
     )
     serializer = 'CompleteJsonSerializer'
+    linked_files = [NFS5_CARS_FILE]
 
     class Fields(DeclarativeCompoundBlock.Fields):
         parts = (
@@ -4079,6 +4105,7 @@ class Nfs5Cars(DeclarativeCompoundBlock):
         'records of 0x670 bytes, no header (cars, traffic, cops)'
     )
     serializer = 'CompleteJsonSerializer'
+    linked_files = [NFS5_PARTS_FILE]
 
     class Fields(DeclarativeCompoundBlock.Fields):
         cars = (

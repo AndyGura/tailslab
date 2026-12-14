@@ -12,7 +12,7 @@ nfs-three-lib's `Nfs5CarMeshController`).
   0x43c1b0).
 - The texture pages are built once, as the model loads (R3DObject_BuildTexturePages 0x442790): each `[fileN.details]
   tpage` page gets its file's FSH images in file order, a later image over an earlier one, each image whose
-  `[fileN.<alias>]` section passes (R3DCar_IsImageUsed 0x439c60, `crp_car_is_image_used`), with `mirror=1` a second
+  `[fileN.<alias>]` section passes (R3DCar_IsImageUsed 0x439c60, `nfs5_image_rule_passes` of its `nfs5_image_rule`), with `mirror=1` a second
   copy at (`mirroroffsetx`, `mirroroffsety`) (0x443f60); the file is the CRP's FSH part or, with `global=k`, the global
   file k of `NFS5_CAR_GLOBAL_FILES`. The paint tints the band coded texels as they are drawn (0x444130,
   `nfs5_paint_band`).
@@ -21,8 +21,10 @@ nfs-three-lib's `Nfs5CarMeshController`).
 
 import re
 import struct
-from configparser import ConfigParser
+import traceback
 from typing import Dict, List, Optional, Tuple
+
+from resources.eac.ini import IniLookup
 
 # `[fileN.details] global=k`: the FSH file k - 1 of the game's CarModel folder (Porsche.exe 0x443760, table 0x5cdafc)
 NFS5_CAR_GLOBAL_FILES = ['shadow.fsh', 'intglass.fsh', 'suit.fsh', 'head.fsh', 'cabrio.fsh']
@@ -30,7 +32,7 @@ NFS5_CAR_GLOBAL_FILES = ['shadow.fsh', 'intglass.fsh', 'suit.fsh', 'head.fsh', '
 # `[tpageN.details] bpp` (decimal, default 1555): the page's texel format (0x442790)
 NFS5_PAGE_FORMATS = {32: 32, 1555: 1555, 4444: 4444}
 
-NFS5_CAR_MODEL_FORMAT_VERSION = 2
+NFS5_CAR_MODEL_FORMAT_VERSION = 3
 
 # EAGL layer types of Porsche.exe's car render methods (the layer factory 0x449b70): R3DSpecularTextureLayer
 # (0x445520: the specular texture of carcmn.fsh, sphere mapped by the view-space normal), R3DSkyMapTextureLayer
@@ -41,6 +43,19 @@ NFS5_LAYER_SKY_MAP = 0x8101
 # the specular textures of carcmn.fsh by level (nfs5_specular_level): a race's (0x441a10 at 0x441aa1: SPC1, SPC2,
 # SPC3 into R3DCar+0x3b8 by 0x440940) and the front end's (FEDU, "FE  ", FESH)
 NFS5_SPECULAR_TEXTURES = {'race': ['SPC1', 'SPC2', 'SPC3'], 'frontEnd': ['FEDU', 'FE  ', 'FESH']}
+
+# the images of `GameData/Render/common.fsh` the light glares are drawn with (the glare types' table 0x5cd73c, looked
+# up by name by 0x44d320 in the sprite 0x43cdd0)
+NFS5_GLARE_TEXTURES = ['CARG', 'SPIK', 'GLNT', 'FEGL']
+
+# the folder of a car's or front-end model's export holding its textures (`CrpGeometrySerializer`): the texture pages
+# the MTL names, the images of the CRP's FSH parts (`<FSH part idx>/`, imported back), the copies of the game's
+# specular and glare textures
+NFS5_MODEL_TEXTURES_FOLDER = 'assets'
+
+# `nfs5Car.pageLayers.file`: the images of the texture pages, RGBA, rows from the top (`pageLayers.images` offsets),
+# gzip-compressed
+NFS5_PAGE_LAYERS_FILE = f'{NFS5_MODEL_TEXTURES_FOLDER}/page_layers.bin.gz'
 
 
 def nfs5_paint_band(alpha: int) -> Optional[int]:
@@ -53,7 +68,7 @@ def nfs5_paint_band(alpha: int) -> Optional[int]:
     return 18 - k if k < 10 else 19 - k
 
 
-def nfs5_tpg_slot_entries(tpg: ConfigParser, section: str) -> List[Tuple[int, int]]:
+def nfs5_tpg_slot_entries(tpg: IniLookup, section: str) -> List[Tuple[int, int]]:
     """(slot, value) of the `count` entries of a `.tpg` section (Porsche.exe 0x437b00, 0x439c60): `geometry<i>` (slot
     0..59) or, without it, `texture<i>` + 60; value `type<i>` (default 0)"""
     if not tpg.has_section(section):
@@ -67,7 +82,7 @@ def nfs5_tpg_slot_entries(tpg: ConfigParser, section: str) -> List[Tuple[int, in
     return entries
 
 
-def nfs5_style_slots(tpg: ConfigParser, body_style: int = 0, race_number: bool = False) -> Dict[int, int]:
+def nfs5_style_slots(tpg: IniLookup, body_style: int = 0, race_number: bool = False) -> Dict[int, int]:
     """The geometry configuration of a body style (0-based: section `[style<body_style + 1>]`), slots not listed 0
     (R3DCar_SetBodyStyle 0x437b00): slot -> value. Slot 10 (the race number decals) = 1 with a race number, when the
     style section exists"""
@@ -83,7 +98,7 @@ NFS5_DRIVER_BODIES = [2, 3, 4, 5, 10, 8, 9, 7]
 
 
 def nfs5_race_slots(
-    tpg: ConfigParser,
+    tpg: IniLookup,
     body_style: int = 0,
     driver: Optional[int] = 0,
     cabrio_down: bool = False,
@@ -114,44 +129,64 @@ def nfs5_race_slots(
     return slots
 
 
-def crp_car_is_image_used(
-    tpg: ConfigParser,
-    file_index: int,
-    alias: str,
+def nfs5_image_rule(tpg: IniLookup, file_index: int, alias: str) -> Optional[dict]:
+    """The rule of an image of a car's FSH file (1-based `.tpg` file index) as R3DCar_IsImageUsed 0x439c60 reads it:
+    the image's section `[file<N>.<alias>]` (alias without trailing spaces), None without one (always drawn):
+    `slots` its `count` entries [slot, value], `frontend`, `night`, `testdrive` (-1 when not given)"""
+    section = f'file{file_index}.{alias.rstrip(" ")}'
+    if not tpg.has_section(section):
+        return None
+    return {
+        'slots': [[slot, value] for slot, value in nfs5_tpg_slot_entries(tpg, section)],
+        'frontend': tpg.getint(section, 'frontend', fallback=-1),
+        'night': tpg.getint(section, 'night', fallback=-1),
+        'testdrive': tpg.getint(section, 'testdrive', fallback=-1),
+    }
+
+
+def nfs5_image_rule_passes(
+    rule: Optional[dict],
     slots: Dict[int, int],
+    front_end: bool = False,
     night: int = 0,
     skidpad: bool = False,
     factory_mission: bool = False,
 ) -> bool:
-    """Whether a race draws an image of a car's FSH file (1-based `.tpg` file index) onto its texture page (Porsche.exe
-    R3DCar_IsImageUsed 0x439c60, with the front end flag 0): by the image's section `[file<N>.<alias>]` (alias without
-    trailing spaces), none: drawn; `count` entries: one of them must match the geometry configuration `slots`
-    (missing slots 0); `frontend` must be 0 (the showroom's images are 1); `night` must be the track's time of day
-    (0x628a28: 0 day); `testdrive`: on the skid pad it must be 1 in a factory driver mission, else 0; elsewhere only 0"""
-    section = f'file{file_index}.{alias.rstrip(" ")}'
-    if not tpg.has_section(section):
+    """Whether an image of the rule `nfs5_image_rule` is drawn onto its texture page (Porsche.exe R3DCar_IsImageUsed
+    0x439c60): no rule: drawn; `slots` entries: one of them must match the geometry configuration `slots` (missing
+    slots 0); `frontend` must be 1 in the front end (0x65b928, the showroom), 0 in a race; `night` (a race only) must
+    be the track's time of day (0x628a28: 0 day); `testdrive`: on the skid pad it must be 1 in a factory driver
+    mission, else 0; elsewhere 1 is not drawn. SKIPPED: no image at all with the car record's +0x51c set"""
+    if rule is None:
         return True
-    used = True
-    entries = nfs5_tpg_slot_entries(tpg, section)
-    if entries:
-        used = any(slots.get(slot, 0) == value for slot, value in entries)
-    frontend = tpg.getint(section, 'frontend', fallback=-1)
-    if frontend >= 0 and frontend != 0:
+    used = not rule['slots'] or any(slots.get(slot, 0) == value for slot, value in rule['slots'])
+    if rule['frontend'] >= 0 and rule['frontend'] != (1 if front_end else 0):
         used = False
-    image_night = tpg.getint(section, 'night', fallback=-1)
-    if image_night >= 0 and image_night != night:
+    if not front_end and rule['night'] >= 0 and rule['night'] != night:
         used = False
-    testdrive = tpg.getint(section, 'testdrive', fallback=-1)
-    if testdrive >= 0:
+    if rule['testdrive'] >= 0:
         if skidpad:
-            if testdrive != (1 if factory_mission else 0):
+            if rule['testdrive'] != (1 if factory_mission else 0):
                 used = False
-        elif testdrive != 0:
+        elif rule['testdrive'] == 1:
             used = False
     return used
 
 
-def nfs5_car_file_details(tpg: ConfigParser, file_index: int) -> dict:
+def nfs5_page_files(tpg: IniLookup) -> Dict[int, Tuple[int, dict]]:
+    """Texture page (0-based) -> (file index (0-based), `nfs5_car_file_details`) of the file drawn on it, the source
+    page's with `sourcetpage` (Porsche.exe R3DObject_BuildTexturePages 0x442790)"""
+    num_files = tpg.getint('header', 'numfiles', fallback=0)
+    result = {}
+    for page in range(tpg.getint('header', 'numtpages', fallback=0)):
+        source = tpg.getint(f'tpage{page + 1}.details', 'sourcetpage', fallback=page + 1)
+        file_index = next((f for f in range(num_files) if nfs5_car_file_details(tpg, f + 1)['tpage'] == source), None)
+        if file_index is not None:
+            result[page] = (file_index, nfs5_car_file_details(tpg, file_index + 1))
+    return result
+
+
+def nfs5_car_file_details(tpg: IniLookup, file_index: int) -> dict:
     """`[file<N>.details]` of a `.tpg` (1-based): the page, the global file, the mirrored copy (Porsche.exe 0x442790,
     0x443f60)"""
     section = f'file{file_index}.details'
@@ -166,7 +201,7 @@ def nfs5_car_file_details(tpg: ConfigParser, file_index: int) -> dict:
     }
 
 
-def nfs5_car_pages(tpg: ConfigParser) -> List[dict]:
+def nfs5_car_pages(tpg: IniLookup) -> List[dict]:
     """The texture pages of a `.tpg` (Porsche.exe 0x442790): index (0-based), size, texel format (`bpp`), the file drawn
     on it (0-based, the source page's with `sourcetpage`)"""
     num_files = tpg.getint('header', 'numfiles', fallback=0)
@@ -191,14 +226,14 @@ def nfs5_car_pages(tpg: ConfigParser) -> List[dict]:
     return pages
 
 
-def nfs5_car_packages(packages: Optional[ConfigParser]) -> List[List[int]]:
+def nfs5_car_packages(packages: Optional[IniLookup]) -> List[List[int]]:
     """The stripe packages of `packages.ini` (Porsche.exe 0x443760 reads, 0x443db0 applies): per package (0-based, the
     record's `_STRIPEPACKAGE`) the colour (`_COLORCONFIG` index: 0 body, 1 and 2 the accents, 3 the interior) of each
-    of the 18 paint bands, `band<k>` (default 0, bands 14 and 15 default 3)"""
+    of the 18 paint bands, `band<k>` (default 0, bands 14 and 15 default 3); `[header] count` missing: 1"""
     if packages is None:
         return []
     result = []
-    for n in range(1, packages.getint('header', 'count', fallback=0) + 1):
+    for n in range(1, packages.getint('header', 'count', fallback=1) + 1):
         section = f'package{n}'
         result.append(
             [packages.getint(section, f'band{k}', fallback=3 if k in (14, 15) else 0) for k in range(18)]
@@ -218,7 +253,7 @@ def _floats(text: Optional[str], default: List[float]) -> List[float]:
     return values if len(values) == len(default) else default
 
 
-def nfs5_car_tpg_info(tpg: Optional[ConfigParser]) -> dict:
+def nfs5_car_tpg_info(tpg: Optional[IniLookup]) -> dict:
     """What a viewer needs of a car's `.tpg`: the body styles (`[style<n>]` name, slots, `stripe`), the `[header]` keys
     the race reads (CarModel_LoadBoundingPoints 0x441a10: the driver's camera, the door axis, the extents of the hood,
     trunk, pop-up headlights and moving spoiler; defaults as the exe's), `[damagezones]` as it is and the pages"""
@@ -235,13 +270,10 @@ def nfs5_car_tpg_info(tpg: Optional[ConfigParser]) -> dict:
                 'stripe': tpg.getint(section, 'stripe', fallback=0) != 0,
             }
         )
-    get = (lambda key: tpg.get('header', key, fallback=None)) if tpg.has_section('header') else (lambda key: None)
+    get = lambda key: tpg.get('header', key)
 
     def number(key: str, default: float) -> float:
-        try:
-            return float(get(key)) if get(key) is not None else default
-        except ValueError:
-            return default
+        return tpg.getfloat('header', key, fallback=default)
 
     header = {
         'driverCamPos': _floats(get('drivercampos'), [-0.36, 0.4, -0.25]),
@@ -322,6 +354,7 @@ def nfs5_car_article_info(index: int, name: str, parts: List[Tuple[str, dict]]) 
                 'mirrored': (e['mirror'] & 8) != 0,
                 'mirrorLight': e['mirror_light'],
                 'nightFlare': e['night_flare'] != 0,
+                'type': e['glare_type'],
             }
         )
     if glares:
@@ -354,20 +387,57 @@ def nfs5_render_method(data: bytes) -> dict:
     return {'name': name, 'groups': groups, 'layers': layers, 'keys': sorted({x['key'] for x in layers})}
 
 
+def nfs5_render_methods(common_parts: list) -> Dict[str, dict]:
+    """The render methods of a CRP (its `htMR` common parts, `nfs5_render_method`) by name, the first of a name"""
+    methods = {}
+    for part in common_parts:
+        part_data = part['data']
+        if part_data.get('identifier') == 'htMR':
+            try:
+                method = nfs5_render_method(bytes(part_data['data']))
+            except struct.error:
+                traceback.print_exc()
+                continue
+            methods.setdefault(method['name'], method)
+    return methods
+
+
+def nfs5_layer_parameter_keys(method: dict, layer_type: int) -> List[int]:
+    """The keys of the material parameters (`nfs5_material_parameters`) binding the layers of a type of a render
+    method (`nfs5_render_method`): each layer's position in the method's `keys`, in the layers' order"""
+    return list(dict.fromkeys(method['keys'].index(x['key']) for x in method['layers'] if x['type'] == layer_type))
+
+
+def _material_parameter_slots(data: bytes) -> List[Tuple[int, int, int]]:
+    """Key, start in `data` and size of each parameter of a `tm` material (`nfs5_material_parameters`)"""
+    counts = struct.unpack_from('<I', data, 8)[0]
+    num_textures, num_parameters = counts & 0xFFFF, counts >> 16
+    at = 0x20 + num_textures * 0x2C
+    data_at = at + num_parameters * 16
+    slots = []
+    for i in range(num_parameters):
+        key, offset, size = struct.unpack_from('<3I', data, at + 16 * i)
+        slots.append((key, data_at + offset, size))
+    return slots
+
+
 def nfs5_material_parameters(data: bytes) -> Dict[int, bytes]:
     """The parameters of a `tm` material (`MaterialPartData`, 312 bytes): +8 the counts (low 16 bits the texture
     layers, 0x2c bytes each from +0x20, high 16 bits the parameters, 16 bytes each after them: key, offset, size),
     the parameter data after those (MaterialTable_Load 0x44a770). Key (the position in the render method's `keys`) ->
     data"""
-    counts = struct.unpack_from('<I', data, 8)[0]
-    num_textures, num_parameters = counts & 0xFFFF, counts >> 16
-    at = 0x20 + num_textures * 0x2C
-    data_at = at + num_parameters * 16
-    parameters = {}
-    for i in range(num_parameters):
-        key, offset, size = struct.unpack_from('<3I', data, at + 16 * i)
-        parameters[key] = data[data_at + offset : data_at + offset + size]
-    return parameters
+    return {key: data[start : start + size] for key, start, size in _material_parameter_slots(data)}
+
+
+def nfs5_set_material_float(data: bytearray, keys: List[int], value: float) -> bool:
+    """The 4-byte parameters of `keys` (`nfs5_layer_parameter_keys`) of a `tm` material set to `value`; False when it
+    has none of them"""
+    found = False
+    for key, start, size in _material_parameter_slots(data):
+        if key in keys and size == 4 and start + 4 <= len(data):
+            struct.pack_into('<f', data, start, value)
+            found = True
+    return found
 
 
 def nfs5_car_material(index: int, data: bytes, methods: Dict[str, dict]) -> dict:
@@ -387,8 +457,8 @@ def nfs5_car_material(index: int, data: bytes, methods: Dict[str, dict]) -> dict
         if not found:
             return None
         param = 0.0
-        for x in found:
-            value = parameters.get(method['keys'].index(x['key']))
+        for key in nfs5_layer_parameter_keys(method, layer_type):
+            value = parameters.get(key)
             if value is not None and len(value) == 4:
                 param = struct.unpack('<f', value)[0]
                 break
@@ -405,15 +475,20 @@ def nfs5_car_material(index: int, data: bytes, methods: Dict[str, dict]) -> dict
 
 def nfs5_car_model_info(
     articles: List[dict],
-    tpg: Optional[ConfigParser],
-    packages: Optional[ConfigParser],
+    tpg: Optional[IniLookup],
+    packages: Optional[IniLookup],
     materials: Optional[List[dict]] = None,
+    page_layers: Optional[dict] = None,
 ) -> dict:
-    """The `nfs5Car` key of a car export (`.meta` and the OBJ's `_extra.json`)"""
-    return {
+    """The `nfs5Car` key of a car export (`.meta` and the OBJ's `_extra.json`); `pageLayers` (with the `.tpg`): the
+    images of every texture page and their rules, for a viewer composing the pages of another configuration"""
+    info = {
         'formatVersion': NFS5_CAR_MODEL_FORMAT_VERSION,
         'articles': articles,
         **nfs5_car_tpg_info(tpg),
         'packages': nfs5_car_packages(packages),
         'materials': materials or [],
     }
+    if page_layers:
+        info['pageLayers'] = page_layers
+    return info

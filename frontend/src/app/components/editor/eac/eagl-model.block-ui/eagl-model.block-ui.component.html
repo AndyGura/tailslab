@@ -1,9 +1,11 @@
-<app-obj-viewer
-  [paths]="previewPaths$ | async"
+<app-model-editor
+  [car]="isCar"
+  [fill]="true"
+  [paths]="preview.paths$ | async"
+  [exporting]="!!(preview.exporting$ | async)"
   [viewFilters]="previewViewFilters"
+  [meshPartFunction]="meshPartFunc"
   [customControls]="customControls"
-  (onObjectLoaded)="onObjectLoaded($event)"></app-obj-viewer>
-<app-compound-block-ui
   [resourceId]="resourceId"
   [resourceName]="resourceName"
   [resourceSchema]="resourceSchema"
@@ -11,4 +13,20 @@
   [resourceDescription]="resourceDescription"
   [hideName]="hideName"
   [hideBlockActions]="hideBlockActions"
-  [disabled]="disabled"></app-compound-block-ui>
+  [disabled]="disabled"
+  [customSelectionProperties]="true"
+  (onObjectLoaded)="onObjectLoaded($event)"
+  (skyChange)="onSkyChange($event)"
+  (polygonSelectionChange)="selectedPolygons = $event"
+  (handlesPreview)="onHandlesPreview($event)"
+  (linkedFilesChange)="preview.load(false)">
+  <app-eagl-polygon-properties
+    editorSelection
+    [resourceId]="resourceId"
+    [resourceSchema]="resourceSchema"
+    [data]="resourceData"
+    [polygons]="selectedPolygons"
+    [texturesPath]="preview.texturesPath"
+    [exportedTextures]="preview.materialNames"
+    [disabled]="disabled"></app-eagl-polygon-properties>
+</app-model-editor>

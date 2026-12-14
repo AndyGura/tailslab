@@ -72,6 +72,9 @@ class TestNfs5RoadNetwork(unittest.TestCase):
         self.assertFalse(roads['closed'])
         self.assertEqual([p['position']['x'] for p in roads['route']], [6 * i for i in range(101)])
         self.assertEqual(roads['route'][0]['orientation'], math.pi / 2)
+        # each route point names its slice
+        self.assertEqual([p['slice'] for p in roads['route']], list(range(101)))
+        self.assertEqual(roads['sections'][0][0], 0)
         self.assertEqual(len(roads['roads']), 1)
         road = roads['roads'][0]
         self.assertFalse(road['closed'])
@@ -83,7 +86,7 @@ class TestNfs5RoadNetwork(unittest.TestCase):
         self.assertEqual(road['points'][1], slices[101]['position'])
 
     def test_no_spline(self):
-        self.assertEqual(nfs5_track_roads([], []), {'route': [], 'closed': False, 'roads': []})
+        self.assertEqual(nfs5_track_roads([], []), {'route': [], 'closed': False, 'roads': [], 'sections': []})
 
 
 if __name__ == '__main__':

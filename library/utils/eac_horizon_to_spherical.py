@@ -1,5 +1,5 @@
 """
-The skies of NFS2 SE (3D accelerated version), NFS3 and NFS4 on an equirectangular sky sphere texture `spherical.png`,
+The skies of NFS2 / NFS2 SE (both renderers), NFS3 and NFS4 on an equirectangular sky sphere texture `spherical.png`,
 placed as the games draw them. Same output as `nfs1_panorama_to_spherical` (TNFS): 2048x1024 RGBA, eye level on the
 middle row, top row straight up, bottom row straight down; the centre column looks along the game's +Z axis, a quarter
 width right of it along +X, a quarter width left of it along -X (game axes X right, Y up, Z forward; `sky_spherical.py`,
@@ -50,6 +50,16 @@ How each game places the ring:
   in NFS3, from the text `A<a> B<b> R<r>` of the `SUN*` image; in turns in NFS4 `Tr.ini` `[sun]`), corners `size`
   from its centre (size = 10 * R, NFS4 `radius`), upright, additive unless `NOADD` / `additive=0`.
 
+The software renderer of NFS2 / NFS2 SE (nfs2sen.exe `hrzsku.c`: `TRACKS/PC/TR<nn>.HRZ` read by 0x473560, ring
+0x4733b0, drawn by 0x472a70; `nfs2_sky`) has no SKY / EARTH gradients: the ring points k at heading `angle + k / 16`,
+(R sin, y, R cos), y = base (B) and base + height (T), projected at the flat projection distance as NFS2 SE does;
+per sector it draws, in this order, a triangle of the flat sky colour from the ring at 0xfae1 / 0x10000 of the height
+(98 %) up to the point 10 heights above the base, a triangle of the flat horizon base colour from the pixmap base ring
+(B + (T - B) * `(percent << 16) / 100`) down to the point 10 heights below the base, and the strip (k % 8, mirrored as
+in NFS2 SE) stretched from the pixmap base ring to T. With the black horizon flag one quad of black covers the screen
+(TR08, the night track). Beyond the apexes of the two triangles (about 83 degrees up and down) the game draws nothing:
+the converter carries their colours on to the poles, and draws the strips' transparent texels over the sky colour.
+
 Not verified, converter choices (marked in the report too):
 - Blend modes of the NFS3 / NFS4 clouds (their Direct3D states are in the driver DLL): additive read as NFS2 SE's
   verified one, Glide (source alpha, one): `colour + texel * vertex colour * vertex alpha` (NFS3 / NFS4 set both
@@ -64,8 +74,9 @@ import math
 import os
 import re
 from dataclasses import dataclass
-from typing import Callable, List, Optional, Sequence
+from typing import Callable, List, NamedTuple, Optional, Sequence, Tuple
 
+from library.linked_files import LinkedFile
 from library.utils.nfs1_panorama_to_spherical import OUT_HEIGHT, OUT_WIDTH
 
 SECTORS = 16
@@ -202,9 +213,11 @@ def _directions(headings, elevations):
     return np.stack(np.broadcast_arrays(np.sin(psi) * np.cos(e), np.sin(e) + 0 * psi, np.cos(psi) * np.cos(e)), axis=-1)
 
 
-def _draw_clouds(out, dome: CloudDome, headings, elevations):
+def _draw_clouds(out, dome: CloudDome, headings, elevations, layer=None):
     """Adds the cloud dome to `out` (rows x columns x 3, 0..255): the first point of the dome's surface along each
-    view ray (bilinear height field over the grid, found by marching and bisection)"""
+    view ray (bilinear height field over the grid, found by marching and bisection). With `layer` (rows x columns x 4)
+    the dome goes there instead, premultiplied: the source colour x its alpha and the alpha (0..1), which an `add` dome
+    adds and a `blend` one blends over what is under it"""
     import numpy as np
 
     xs = np.asarray(dome.xs, dtype=np.float64)
@@ -272,16 +285,21 @@ def _draw_clouds(out, dome: CloudDome, headings, elevations):
         color = interpolate(np.asarray(dome.colors, dtype=np.float64), gi, gj)
         texel = _sample(texture, u, v, wrap=True)[:, :3]
         source = texel * color[:, :3]
-        if dome.mode == 'add':
+        if layer is not None:
+            layer[row, columns, :3] = source * color[:, 3:4]
+            layer[row, columns, 3] = color[:, 3]
+        elif dome.mode == 'add':
             out[row, columns] = np.minimum(out[row, columns] + source * color[:, 3:4], 255)
         else:
             alpha = color[:, 3:4]
             out[row, columns] = out[row, columns] * (1 - alpha) + source * alpha
 
 
-def _draw_sun(out, sun: SunSprite, headings, elevations):
+def _draw_sun(out, sun: SunSprite, headings, elevations, clouds=None, clouds_added: bool = False):
     """Draws the sun sprite: a square of half size `half_size / sqrt(2)` (the game puts its corners `half_size`
-    from the centre, turned by 45 degrees) facing the eye, upright, at `SUN_DISTANCE * direction`"""
+    from the centre, turned by 45 degrees) facing the eye, upright, at `SUN_DISTANCE * direction`. `clouds`: the
+    premultiplied cloud layer the sun is in front of (`clouds_added`: the layer is added over the sky), changed so that
+    the sun drawn into `out` shows through it as in front of the clouds"""
     import numpy as np
 
     center = np.asarray(sun.direction, dtype=np.float64) * SUN_DISTANCE
@@ -315,16 +333,29 @@ def _draw_sun(out, sun: SunSprite, headings, elevations):
     else:
         target = target * (1 - alpha) + texel[:, :3] * alpha
     out[mask] = target
+    if clouds is not None:
+        layer = clouds[mask]
+        if not sun.additive:
+            # the clouds cut where the sun covers them
+            layer *= 1 - alpha
+        elif not clouds_added:
+            # the part of the sun the blended clouds hide added back over them
+            layer[:, :3] += texel[:, :3] * alpha * layer[:, 3:4]
+        clouds[mask] = layer
 
 
-def render_horizon_sky(sky: HorizonSky, width: int = OUT_WIDTH, height: int = OUT_HEIGHT):
-    """The sky sphere texture (height x width x 4 uint8 array) of the horizon settings"""
+def render_horizon_sky(sky: HorizonSky, width: int = OUT_WIDTH, height: int = OUT_HEIGHT, layers: bool = False):
+    """The sky sphere texture (height x width x 4 uint8 array) of the horizon settings. With `layers` the three
+    layers NFS3 and NFS4 fog apart (`HorizonSkyLayers`) instead"""
     import numpy as np
 
     headings = output_headings(width)
     elevations = output_elevations(height)
     out = np.empty((height, width, 3))
     out[:] = _rgb(sky.clear_color)
+    # the layers: the clouds premultiplied, the band (earth and strips) premultiplied
+    clouds = np.zeros((height, width, 4)) if layers else None
+    band = np.zeros((height, width, 4)) if layers else None
     if sky.draw_band:
         # world height at the projection distance of every row, sector coordinate of every column
         h = sky.distance * np.tan(elevations)
@@ -342,14 +373,21 @@ def render_horizon_sky(sky: HorizonSky, width: int = OUT_WIDTH, height: int = OU
         if sky.sun is not None and not sky.sun.in_front:
             _draw_sun(out, sky.sun, headings, elevations)
         if sky.clouds is not None:
-            _draw_clouds(out, sky.clouds, headings, elevations)
+            _draw_clouds(out, sky.clouds, headings, elevations, clouds)
         if sky.sun is not None and sky.sun.in_front:
-            _draw_sun(out, sky.sun, headings, elevations)
+            # with layers, the sun stays in the sky layer (never fogged) and the cloud layer lets it through
+            clouds_added = sky.clouds is not None and sky.clouds.mode == 'add'
+            _draw_sun(out, sky.sun, headings, elevations, clouds, clouds_added)
 
         rows = (h >= sky.base_y) & (h < sky.middle_y)
         if rows.any():
             t = ((h[rows] - sky.base_y) / (sky.middle_y - sky.base_y))[:, None]
-            out[rows] = (_rgb(sky.earth_bottom_color) * (1 - t) + _rgb(sky.earth_top_color) * t)[:, None, :]
+            earth = (_rgb(sky.earth_bottom_color) * (1 - t) + _rgb(sky.earth_top_color) * t)[:, None, :]
+            if layers:
+                band[rows, :, :3] = earth
+                band[rows, :, 3] = 1
+            else:
+                out[rows] = earth
 
         if sky.strips:
             mirrored = sky.mirror & (k >= STRIPS)
@@ -369,12 +407,46 @@ def render_horizon_sky(sky: HorizonSky, width: int = OUT_WIDTH, height: int = OU
                     False,
                 )
                 alpha = texel[..., 3:4] / 255
-                block = out[np.ix_(rows, columns)]
-                out[np.ix_(rows, columns)] = block * (1 - alpha) + texel[..., :3] * alpha
+                if layers:
+                    block = band[np.ix_(rows, columns)]
+                    block[..., :3] = block[..., :3] * (1 - alpha) + texel[..., :3] * alpha
+                    block[..., 3:4] = block[..., 3:4] * (1 - alpha) + alpha
+                    band[np.ix_(rows, columns)] = block
+                else:
+                    block = out[np.ix_(rows, columns)]
+                    out[np.ix_(rows, columns)] = block * (1 - alpha) + texel[..., :3] * alpha
     image = np.empty((height, width, 4), dtype=np.uint8)
     image[..., :3] = np.round(np.clip(out, 0, 255))
     image[..., 3] = 255
+    if not layers:
+        return image
+    return HorizonSkyLayers(image, _straight_image(clouds, 1), _straight_image(band, 1))
+
+
+def _straight_image(premultiplied, scale: float):
+    """An RGBA uint8 image of a premultiplied layer (colour 0..255 x alpha, alpha 0..`scale`): the colour divided by
+    the alpha (0 where nothing is drawn), as PNG keeps it"""
+    import numpy as np
+
+    alpha = premultiplied[..., 3:4] / scale
+    image = np.zeros(premultiplied.shape, dtype=np.uint8)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        color = np.where(alpha > 0, premultiplied[..., :3] / alpha, 0)
+    image[..., :3] = np.round(np.clip(color, 0, 255))
+    image[..., 3] = np.round(np.clip(alpha[..., 0], 0, 1) * 255)
     return image
+
+
+class HorizonSkyLayers(NamedTuple):
+    """The sky in the three layers nfs3.exe and nfs4.exe fog apart (Hrz_DrawHorizon 0x47a880, 0x4cd4a0), RGBA uint8
+    sky sphere images: `sky` the clear colour, the gradient and the sun (never fogged), `clouds` the cloud dome
+    (straight colour and alpha: added, or blended, over the sky; fogged at its depth with the fog clouds flag), `band`
+    the earth and the strips (straight colour and alpha over both, fogged at the band's distance). A sun drawn in front
+    of the clouds is in `sky` too, the clouds letting it through"""
+
+    sky: object
+    clouds: object
+    band: object
 
 
 def _cloud_brightness(bright: int, variance: int, rng):
@@ -498,6 +570,42 @@ def nfs2se_sky(settings, strips, cloud_texture, track: int) -> HorizonSky:
     )
 
 
+# a height beyond every row of the texture (the flat projection's heights at the poles)
+_BEYOND = 1e9
+
+
+def nfs2_sky(settings, strips) -> HorizonSky:
+    """NFS2 / NFS2 SE software renderer sky of a `TRACKS/PC/TR<nn>.HRZ` (`Nfs2HorizonSettings`) and the strips (first 8
+    images of `TR<nn>0.QFS`), see the module docstring"""
+    s = settings
+    color = s.flat_sky_color
+    # the pixmap base: `(percent << 16) / 100` of the height above the base
+    pixmap_bottom = s.base_y + s.horizon_height * _c_div(s.pixmap_base_percent << 16, 100) / 65536
+    top = s.base_y + s.horizon_height
+    black = bool(s.black_horizon)
+    return HorizonSky(
+        sector_at=lambda psi: (psi - _c_div(s.angle_degrees << 16, 360) / 65536) * SECTORS,
+        distance=s.flat_projection_distance or 1,
+        # above the sky's triangles (their apex, the point 10 heights above the base, seen at ~83 degrees) the
+        # game draws nothing: the sky colour carries on to the top here
+        clear_color=(0, 0, 0) if black else color,
+        sky_top_color=color,
+        ring=[color] * (SECTORS + 1),
+        earth_top_color=s.horizon_base_color,
+        earth_bottom_color=s.horizon_base_color,
+        # the base colour's triangles reach the point 10 heights below the base: down to the bottom here
+        base_y=-_BEYOND,
+        middle_y=pixmap_bottom,
+        top_y=_BEYOND,
+        strips=strips if len(strips) == STRIPS else None,
+        mirror=bool(s.mirror),
+        pixmap_bottom_y=pixmap_bottom,
+        # every strip stretched over the whole quad
+        pixmap_top_y=[top] * STRIPS,
+        draw_band=not black,
+    )
+
+
 def _turns_in_0_1(value: float) -> float:
     # NFS3 0x478340, NFS4 0x4c9c30: while < 0 add 1, while > 1.0 subtract 1
     while value < 0:
@@ -614,6 +722,22 @@ def nfs4_sky(settings, strips, cloud_texture, sun_texture, sun_text: Optional[st
     )
 
 
+def nfs4_race_sky(sky_qfs: Optional[str], ini_text: str, night: bool) -> Optional[HorizonSky]:
+    """The sky of an NFS4 race from the track's `sky.qfs` (path) and the text of its `.ini` (`Tr.ini`, the night's
+    `TrN.ini`): the strips "H" + "N" at night / "D" + "C" (no weather) + 0..7 (FUN_004c8ed0), the clouds `CLDN` / `CLDD`
+    and the sun `SUNN` / `SUND` (Hrz_LoadSkyQfs 0x4c93b0); None without the archive"""
+    from resources.eac import horizons
+
+    entries = _shpi_entries(sky_qfs)
+    if not entries:
+        return None
+    names = [f'{"HN" if night else "HD"}C{i}' for i in range(STRIPS)]
+    strips = [entries[name][0] for name in names] if all(name in entries for name in names) else []
+    sun, sun_text = entries.get('SUNN' if night else 'SUND', (None, None))
+    cloud = entries.get('CLDN' if night else 'CLDD', (None,))[0]
+    return nfs4_sky(horizons.parse_nfs4_sky_settings(ini_text), strips, cloud, sun, sun_text)
+
+
 def save_spherical(image, out_file_name: str):
     from PIL import Image
 
@@ -621,6 +745,7 @@ def save_spherical(image, out_file_name: str):
 
 
 # Archives with a horizon, by path (upper case, '/' separators)
+NFS2_TEXTURES = re.compile(r'/TRACKS/PC/TR(\d\d)0M?\.QFS$')
 NFS2SE_TEXTURES = re.compile(r'/TRACKS/SE/TR(\d\d)0M?\.QFS$')
 NFS3_TEXTURES = re.compile(r'/TRK\d{3}/TR(\d\d)0\.QFS$')
 NFS4_SKY = re.compile(r'/SKY\.QFS$')
@@ -637,25 +762,78 @@ def _sibling(path: str, name: str) -> Optional[str]:
     return os.path.join(directory, found) if found else None
 
 
-def horizon_archive_kind(id: str) -> Optional[str]:
-    """'nfs2se', 'nfs3' or 'nfs4' for the texture archive of a track whose sky this module draws (by the archive's
-    path in `id`), None otherwise. NFS2 SE: the `GAMEDATA/TRACKS/SE/TR<nn>0.QFS` / `TR<nn>0M.QFS` with a
-    `3TR<nn>.HRZ` next to it; NFS3: `TRK<nnn>/TR<nn>0.QFS` with `3TR<nn>.HRZ`; NFS4: `sky.qfs` with `Tr.ini`"""
+def _archive_kind(id: Optional[str]) -> Optional[Tuple[str, str, str]]:
+    """(kind, track number as in the file names, the settings file's name) of a sky texture archive by its path"""
     if not id:
         return None
     from library.loader import id_to_path
 
-    path = id_to_path(id)
-    upper = path.replace('\\', '/').upper()
-    match = NFS2SE_TEXTURES.search(upper)
-    if match and _sibling(path, f'3TR{match.group(1)}.HRZ'):
-        return 'nfs2se'
-    match = NFS3_TEXTURES.search(upper)
-    if match and _sibling(path, f'3TR{match.group(1)}.HRZ'):
-        return 'nfs3'
-    if NFS4_SKY.search(upper) and _sibling(path, 'Tr.ini'):
-        return 'nfs4'
+    upper = id_to_path(id).replace('\\', '/').upper()
+    for kind, pattern, settings in (
+        ('nfs2', NFS2_TEXTURES, 'TR{}.HRZ'),
+        ('nfs2se', NFS2SE_TEXTURES, '3TR{}.HRZ'),
+        ('nfs3', NFS3_TEXTURES, '3TR{}.HRZ'),
+    ):
+        match = pattern.search(upper)
+        if match:
+            return kind, match.group(1), settings.format(match.group(1))
+    if NFS4_SKY.search(upper):
+        return 'nfs4', '', 'Tr.ini'
     return None
+
+
+def _archive_sibling(name_of: Callable[[Tuple[str, str, str]], Optional[str]]):
+    def find(id: str) -> Optional[str]:
+        from library.loader import id_to_path
+
+        name = name_of(_archive_kind(id))
+        return _sibling(id_to_path(id), name) if name else None
+
+    return find
+
+
+EAC_SKY_SETTINGS = LinkedFile(
+    'eac_sky_settings',
+    'Sky settings',
+    "The track's sky settings next to its texture archive: NFS2 `TR<nn>.HRZ` (the software renderer's), NFS2 SE / "
+    "NFS3 `3TR<nn>.HRZ`, NFS4 `Tr.ini`: the colours, the strips' heights, the clouds and the sun of `spherical.png`",
+    _archive_sibling(lambda kind: kind[2]),
+    applies=lambda id: _archive_kind(id) is not None,
+)
+EAC_SKY_TEXTURES = LinkedFile(
+    'eac_sky_textures',
+    'Sky textures',
+    '`SKY.FSH` next to the texture archive: the clouds (NFS2 SE `CLD<nn>`, NFS3 `CLDD`) and the sun (NFS3 `SUND`) of '
+    '`spherical.png`',
+    _archive_sibling(lambda kind: 'SKY.FSH'),
+    applies=lambda id: (_archive_kind(id) or ('',))[0] in ('nfs2se', 'nfs3'),
+)
+
+
+def horizon_archive_kind(id: str) -> Optional[str]:
+    """'nfs2', 'nfs2se', 'nfs3' or 'nfs4' for the texture archive of a track whose sky this module draws (by the
+    archive's path in `id`, with its settings `EAC_SKY_SETTINGS`), None otherwise. NFS2 / NFS2 SE software renderer:
+    `GAMEDATA/TRACKS/PC/TR<nn>0.QFS` / `TR<nn>0M.QFS` with a `TR<nn>.HRZ` next to it; NFS2 SE: the
+    `GAMEDATA/TRACKS/SE/TR<nn>0.QFS` / `TR<nn>0M.QFS` with a `3TR<nn>.HRZ` next to it; NFS3: `TRK<nnn>/TR<nn>0.QFS` with
+    `3TR<nn>.HRZ`; NFS4: `sky.qfs` with `Tr.ini`"""
+    kind = _archive_kind(id)
+    return kind[0] if kind and EAC_SKY_SETTINGS.path(id) else None
+
+
+def _settings_text(id: str) -> str:
+    """The text of the sky settings (`EAC_SKY_SETTINGS`), as it is in its tab; read from disk when the loader doesn't
+    read the file (a Tr.ini outside a track folder, an HRZ that fails to parse)"""
+    from library import require_file
+
+    path = EAC_SKY_SETTINGS.path(id)
+    try:
+        _, _, data = require_file(path)
+    except Exception:
+        data = None
+    if isinstance(data, dict) and isinstance(data.get('text'), str):
+        return data['text']
+    with open(path, 'rb') as f:
+        return f.read().decode('utf-8', errors='replace')
 
 
 def _image_entries(items, id: str, keep_repeated: bool = False):
@@ -680,71 +858,119 @@ def _image_entries(items, id: str, keep_repeated: bool = False):
     return entries
 
 
-def _shpi_entries(path: Optional[str]):
-    """`_image_entries` of an SHPI file (`SKY.FSH`), {} when there is none or it can't be read"""
+def _shpi_items(path: Optional[str]):
+    """(id, items (alias, data, block)) of an SHPI file (a compressed one too: NFS4 `sky.qfs`, NFS3 `TR<nn>0.QFS`), None
+    when there is none or it can't be read"""
     if not path:
-        return {}
-    from library import require_file
+        return None
+    from library import require_resource_as
+    from library.utils.id import path_to_name
+    from resources.eac.archives import ShpiBlock
 
     try:
-        file_id, block, data = require_file(path, lazy=False)
-        items = [
+        file_id, block, data = require_resource_as(path_to_name(path), ShpiBlock)
+        return file_id, [
             (x['alias'], x['item']['data'], block.item_block.possible_blocks[x['item']['choice_index']])
             for x in data['children']
         ]
     except Exception:
-        return {}
-    return _image_entries(items, file_id)
+        return None
+
+
+def _shpi_entries(path: Optional[str]):
+    """`_image_entries` of an SHPI file (`SKY.FSH`, NFS4 `sky.qfs`), {} when there is none or it can't be read"""
+    loaded = _shpi_items(path)
+    return _image_entries(loaded[1], loaded[0]) if loaded else {}
+
+
+def _first_strips(file_id: str, items) -> list:
+    """The strips of an NFS2 SE / NFS3 sky: the first 8 images of the track's texture archive, whatever their names
+    (nfs2sea.exe 0x42e8f0, nfs3.exe 0x478b70: `0000`..`0007`, NFS3 TRK004 / TRK006 `HOR1`..`HOR8`, NFS2 SE TR08
+    `MONO`; nfs2sen.exe draws strip k % 8 from its table 0x51b790 the same way); none with fewer"""
+    strips = list(entry[0] for entry in _image_entries(items[:STRIPS], file_id, keep_repeated=True).values())
+    return strips if len(strips) == STRIPS else []
+
+
+def nfs3_race_sky(qfs: Optional[str], sky_fsh: Optional[str], hrz_text: str) -> Optional[HorizonSky]:
+    """The sky of an NFS3 race by day from the text of the track's `3TR<nn>.HRZ`, its `TR<nn>0.QFS` (path: the strips,
+    `_first_strips`) and the `SKY.FSH` next to it (path: the clouds `CLDD`, the sun `SUND` with its text; Hrz_LoadSkyFsh
+    0x47ac30), None when the settings can't be read"""
+    from resources.eac import horizons
+
+    settings = horizons.parse_nfs3_horizon_settings(hrz_text)
+    if settings is None:
+        return None
+    loaded = _shpi_items(qfs)
+    strips = _first_strips(*loaded) if loaded else []
+    textures = _shpi_entries(sky_fsh)
+    sun, sun_text = textures.get('SUND', (None, None))
+    return nfs3_sky(settings, strips, textures.get('CLDD', (None,))[0], sun, sun_text)
+
+
+def nfs2_race_sky(qfs: Optional[str], sky_fsh: Optional[str], hrz_path: str, hrz_text: str) -> Optional[HorizonSky]:
+    """The sky of an NFS2 / NFS2 SE race from the text of the track's HRZ (`hrz_path`'s name: `3TR<nn>.HRZ` NFS2 SE's
+    3D build, `nfs2se_sky` with `CLD<nn>` of the `SKY.FSH` path `sky_fsh`; `TR<nn>.HRZ` the software renderer's,
+    `nfs2_sky`) and the strips of its `TR<nn>0.QFS` (path, `_first_strips`), None when the settings can't be read"""
+    from resources.eac import horizons
+
+    name = os.path.basename(hrz_path).upper()
+    loaded = _shpi_items(qfs)
+    strips = _first_strips(*loaded) if loaded else []
+    if name.startswith('3TR'):
+        settings = horizons.parse_nfs2se_horizon_settings(hrz_text)
+        if settings is None:
+            return None
+        if not name[3:5].isdigit():
+            return None
+        track = int(name[3:5])
+        return nfs2se_sky(settings, strips, _shpi_entries(sky_fsh).get(f'CLD{track}', (None, None))[0], track)
+    settings = horizons.parse_nfs2_horizon_settings(hrz_text)
+    return nfs2_sky(settings, strips) if settings is not None else None
 
 
 def serialize_horizon_sky(items, path: str, id: str) -> List[str]:
     """Writes `spherical.png` of an archive `horizon_archive_kind` accepts into `path` (where its images were just
     exported), returns the written files"""
 
-    from library.loader import id_to_path
     from library.utils import path_join
     from resources.eac import horizons
 
     kind = horizon_archive_kind(id)
     if kind is None:
         return []
-    archive_path = id_to_path(id)
-    upper = archive_path.replace('\\', '/').upper()
+    _, track_name, _ = _archive_kind(id)
     if kind == 'nfs4':
         # nfs4.exe picks the strips by name
         entries = _image_entries(items, id)
         names = [f'HDC{i}' for i in range(STRIPS)]
         strips = [entries[name][0] for name in names] if all(name in entries for name in names) else []
     else:
-        # nfs2sea.exe 0x42e8f0, nfs3.exe 0x478b70: the first 8 textures of the track's texture archive, whatever
-        # their names (`0000`..`0007`, NFS3 TRK004 / TRK006 `HOR1`..`HOR8`, NFS2 SE TR08 `MONO`)
-        strips = list(entry[0] for entry in _image_entries(items[:STRIPS], id, keep_repeated=True).values())
-        if len(strips) < STRIPS:
-            strips = []
+        strips = _first_strips(id, items)
 
-    def read_text(file_path):
-        with open(file_path, 'rb') as f:
-            return f.read().decode('utf-8', errors='replace')
-
-    if kind == 'nfs2se':
-        track = int(NFS2SE_TEXTURES.search(upper).group(1))
-        settings = horizons.parse_nfs2se_horizon_settings(read_text(_sibling(archive_path, f'3TR{track:02}.HRZ')))
+    text = _settings_text(id)
+    if kind == 'nfs2':
+        settings = horizons.parse_nfs2_horizon_settings(text)
         if settings is None:
             return []
-        sky_fsh = _shpi_entries(_sibling(archive_path, 'SKY.FSH'))
+        sky = nfs2_sky(settings, strips)
+    elif kind == 'nfs2se':
+        track = int(track_name)
+        settings = horizons.parse_nfs2se_horizon_settings(text)
+        if settings is None:
+            return []
+        sky_fsh = _shpi_entries(EAC_SKY_TEXTURES.path(id))
         cloud = sky_fsh.get(f'CLD{track}', (None, None))[0]
         sky = nfs2se_sky(settings, strips, cloud, track)
     elif kind == 'nfs3':
-        track = NFS3_TEXTURES.search(upper).group(1)
-        settings = horizons.parse_nfs3_horizon_settings(read_text(_sibling(archive_path, f'3TR{track}.HRZ')))
+        settings = horizons.parse_nfs3_horizon_settings(text)
         if settings is None:
             return []
-        sky_fsh = _shpi_entries(_sibling(archive_path, 'SKY.FSH'))
+        sky_fsh = _shpi_entries(EAC_SKY_TEXTURES.path(id))
         cloud = sky_fsh.get('CLDD', (None, None))[0]
         sun, sun_text = sky_fsh.get('SUND', (None, None))
         sky = nfs3_sky(settings, strips, cloud, sun, sun_text)
     else:
-        settings = horizons.parse_nfs4_sky_settings(read_text(_sibling(archive_path, 'Tr.ini')))
+        settings = horizons.parse_nfs4_sky_settings(text)
         textures = _image_entries(items, id)
         sun, sun_text = textures.get('SUND', (None, None))
         sky = nfs4_sky(settings, strips, textures.get('CLDD', (None,))[0], sun, sun_text)

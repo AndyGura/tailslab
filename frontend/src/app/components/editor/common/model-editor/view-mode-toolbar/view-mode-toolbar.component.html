@@ -1,0 +1,24 @@
+<div class="view-mode-toolbar" [class.inline]="inline">
+  <button (click)="frameAll()" [title]="inline ? 'Frame all (Home)' : 'Frame all'">
+    <img src="assets/editor/icons/home.svg" alt="Frame all" />
+  </button>
+  <div class="separator"></div>
+  <!-- the host's buttons after "Frame all" (the track viewer's camera modes), a separator after them when given -->
+  <div class="start-slot"><ng-content select="[viewToolbarStart]"></ng-content></div>
+  <div class="separator start-separator"></div>
+  @for (option of viewModeController?.listViewModes; track option) {
+    <button [class.selected]="currentViewMode === option" (click)="setViewMode(option)" [title]="buttons[option].title">
+      <img [src]="'assets/editor/icons/shading_' + buttons[option].icon + '.svg'" [alt]="buttons[option].title" />
+    </button>
+  }
+  @if (skyTime) {
+    <div class="separator"></div>
+    <button
+      (click)="toggleSkyTime()"
+      [title]="
+        skyTime === 'night' ? 'Sky and lighting: night (switch to day)' : 'Sky and lighting: day (switch to night)'
+      ">
+      <img [src]="'assets/editor/icons/sky_' + skyTime + '.svg'" [alt]="skyTime" />
+    </button>
+  }
+</div>

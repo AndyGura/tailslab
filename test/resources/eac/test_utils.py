@@ -36,6 +36,25 @@ class TestQuantizeImagesTo8Bit(unittest.TestCase):
         (_, palette) = quantize_images_to_8bit([image])
         self.assertTrue(all((c & 0xFF) == 255 for c in palette))
 
+    def test_with_alpha_the_colors_of_the_first_image_are_kept_when_they_fit(self):
+        # an NFSU vinyl mask: 256 greys of alpha 0, its mipmap blending them; partial alpha of a vinyl's weights
+        mask = Image.frombytes('RGBA', (256, 1), bytes(x for g in range(256) for x in (g, g, g, 0)))
+        mipmap = Image.frombytes('RGBA', (1, 1), bytes([100, 101, 100, 0]))
+        ([indices, mip_indices], palette) = quantize_images_to_8bit([mask, mipmap], keep_alpha=True)
+        self.assertEqual([palette[i] for i in indices], [g << 24 | g << 16 | g << 8 for g in range(256)])
+        # the nearest transparent entry, not the first
+        self.assertEqual(palette[mip_indices[0]], 100 << 24 | 100 << 16 | 100 << 8)
+        weights = Image.frombytes('RGBA', (2, 1), bytes([241, 0, 0, 241, 39, 0, 0, 40]))
+        ([indices], palette) = quantize_images_to_8bit([weights], keep_alpha=True)
+        self.assertEqual([palette[i] for i in indices], [0xF10000F1, 0x27000028])
+
+    def test_with_alpha_a_palette_holding_the_colors_is_kept_in_its_order(self):
+        hint = [0x000000FF, 0xFF0000FF, 0x00FF00FF, 0x0000FFFF]
+        image = Image.frombytes('RGBA', (2, 1), bytes([0, 0, 255, 255, 255, 0, 0, 255]))
+        ([indices], palette) = quantize_images_to_8bit([image], keep_alpha=True, palette_hint=hint)
+        self.assertEqual(palette, hint)
+        self.assertEqual(indices, [3, 1])
+
 
 class TestBuild8BitPalette(unittest.TestCase):
     def test_defaults_to_32bit_format_unconverted(self):

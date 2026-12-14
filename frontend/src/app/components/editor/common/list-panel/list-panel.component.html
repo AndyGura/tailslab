@@ -1,0 +1,14 @@
+<div class="content">
+  <ng-content></ng-content>
+</div>
+@if (!hidden) {
+  <div
+    class="resizer"
+    title="Drag to resize, double click to fit the names"
+    (pointerdown)="startResize($event)"
+    (dblclick)="fitContent()"></div>
+} @else if (restoreTab) {
+  <button class="restore-tab" matTooltip="Show the lists" aria-label="Show the lists" (click)="hiddenLists.restore()">
+    <mat-icon>keyboard_double_arrow_right</mat-icon>
+  </button>
+}

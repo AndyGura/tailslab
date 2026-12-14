@@ -1,0 +1,20 @@
+@if (warnings) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Game data</span>
+      @if (warnings.length) {
+        <mat-icon class="badge">warning</mat-icon>
+      }
+    </summary>
+    <div class="body">
+      @for (warning of warnings; track warning.title + warning.file) {
+        <div class="warning" [matTooltip]="warning.file || ''" matTooltipPosition="left">
+          <div class="title"><mat-icon>warning</mat-icon>{{ warning.title }}</div>
+          <div class="detail">{{ warning.detail }}</div>
+        </div>
+      } @empty {
+        <div class="hint">Nothing the game reads is out of date</div>
+      }
+    </div>
+  </details>
+}

@@ -28,7 +28,12 @@ class Nfs6Ps2CompressedBlock(EacCompressedBlock):
     block_description = 'COMP-compressed data (LZ77 with "COMP" header): NFS Hot Pursuit 2 (PS2) *.LZC files'
 
     def __init__(self, **kwargs):
-        from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2CarGeometry, Nfs6Ps2ChunkBundle, Nfs6Ps2TrackBundle
+        from resources.blackbox.maps.nfs6_ps2 import (
+            Nfs6Ps2CarGeometry,
+            Nfs6Ps2ChunkBundle,
+            Nfs6Ps2ModelBundle,
+            Nfs6Ps2TrackBundle,
+        )
         from resources.eac.compressions.comp import CompCompression
 
         # the bundle blocks subclass Nfs6Ps2ChunkBundle: the loader's class itself, not the first subclass of it (a
@@ -37,6 +42,7 @@ class Nfs6Ps2CompressedBlock(EacCompressedBlock):
             possible_blocks=[
                 Nfs6Ps2TrackBundle(),
                 Nfs6Ps2CarGeometry(),
+                Nfs6Ps2ModelBundle(),
                 Nfs6Ps2ChunkBundle(),
                 BytesBlock(length=(lambda ctx: ctx.read_bytes_amount)),
             ],

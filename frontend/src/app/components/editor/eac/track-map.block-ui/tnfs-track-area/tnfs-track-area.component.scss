@@ -1,0 +1,146 @@
+@use '../../../common/model-editor/editor-3d';
+
+:host {
+  display: block;
+}
+
+.section {
+  @include editor-3d.section;
+}
+
+.properties {
+  @include editor-3d.properties;
+  row-gap: 4px;
+}
+
+// a property: a dim key, then its values, side by side
+.row {
+  display: flex;
+  align-items: center;
+  column-gap: 4px;
+  min-height: 22px;
+
+  > .key {
+    width: 4.8rem;
+    flex-shrink: 0;
+    color: editor-3d.$text-dim;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  // the titles of the columns of the rows under it
+  &.header {
+    min-height: 0;
+    color: editor-3d.$text-dim;
+    font-size: 11px;
+
+    .column {
+      flex: 1;
+      text-align: center;
+    }
+  }
+
+  .info {
+    flex-shrink: 0;
+    width: 4rem;
+    color: editor-3d.$text-dim;
+    text-align: right;
+  }
+}
+
+.values {
+  @include editor-3d.fields;
+  flex: 1;
+  min-width: 0;
+
+  .axis {
+    font-weight: normal;
+    padding: 2px 3px;
+  }
+
+  select {
+    padding: 2px 0;
+  }
+
+  .unit {
+    white-space: nowrap;
+  }
+
+  // the texture ids of the strips: narrow
+  &.strips {
+    column-gap: 2px;
+
+    input {
+      text-align: center;
+      padding: 2px 0;
+    }
+  }
+}
+
+.checks {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 10px;
+
+  .check {
+    display: flex;
+    align-items: center;
+    column-gap: 3px;
+  }
+}
+
+// a texture id's image under its id, the picker's images
+.strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  row-gap: 2px;
+}
+
+.thumb {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  flex: none;
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    image-rendering: pixelated;
+    display: block;
+  }
+
+  &.open {
+    border-color: #ffb74d;
+  }
+
+  &.none {
+    cursor: default;
+    border-style: dashed;
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.texture-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 4px 0 6px;
+  max-height: 160px;
+  overflow-y: auto;
+
+  .thumb {
+    width: 32px;
+    height: 32px;
+  }
+}

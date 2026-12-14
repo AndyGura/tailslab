@@ -1,3 +1,8 @@
+<app-linked-files
+  variant="panel"
+  [resourceId]="resourceId"
+  [disabled]="disabled"
+  (changed)="viewer.reload()"></app-linked-files>
 <app-image-viewer
   #viewer
   [resourceId]="resourceId"

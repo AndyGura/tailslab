@@ -15,12 +15,14 @@ import {
   RepeatWrapping,
   SrcAlphaFactor,
   Texture,
-  TextureLoader,
   Vector3,
   WebGLRenderer,
 } from 'three';
 import { Point3 } from '@gg-web-engine/core';
+import { AssetTextureLoader } from './asset-texture-loader';
 import { setupNfs1Texture } from './nfs1-model-utils';
+import { CarMeshController } from './car-mesh-controller';
+import { SceneSun } from './scene-sky';
 
 /*
  * How NFS2 SE draws a car (nfs2sen.exe, names and comments in the Ghidra DB `decomp/nfs2/nfs2sen.exe.gzf` of
@@ -651,7 +653,7 @@ interface AnimatedMaterial {
 }
 
 /** The GEO part of a mesh: TailsLab's extras, else its name (part_hp_<i>, part_mp_<i>, part_lp_<i>, part_res_<i>) */
-function partOf(mesh: Mesh): number | null {
+export function geoMeshPart(mesh: Object3D): number | null {
   const part = mesh.userData?.['geo_part'];
   if (typeof part === 'number') {
     return part;
@@ -668,7 +670,7 @@ const textureNameOf = (material: Material): string | null =>
   ((material as MeshBasicMaterial).map?.name || material.name || '').trim() || null;
 
 /** Texture of animation frame `frame` (CarIO_SetupTextures 0x463900): the name's 2nd character + frame */
-const frameTextureName = (name: string, frame: number): string =>
+export const frameTextureName = (name: string, frame: number): string =>
   name[0] + String.fromCharCode(name.charCodeAt(1) + frame) + name.substring(2);
 
 /**
@@ -684,7 +686,7 @@ const frameTextureName = (name: string, frame: number): string =>
  * parts drawn at the body object's position (MACH's parts 6, 8, 10 by 1..5 cm), the software renderer's paint
  * quantised to the screen palette (Pal_NewCarPalette 0x46d5d0).
  */
-export class Nfs2CarMeshController {
+export class Nfs2CarMeshController implements CarMeshController {
   /** car type (NFS2_MODEL_NAMES index), -1 when unknown */
   readonly model: number;
   private readonly layout: number;
@@ -788,7 +790,7 @@ export class Nfs2CarMeshController {
     const meshes: { mesh: Mesh; part: number }[] = [];
     mesh.traverse(o => {
       if (o instanceof Mesh) {
-        const part = partOf(o);
+        const part = geoMeshPart(o);
         if (part !== null && part < 26) {
           meshes.push({ mesh: o, part });
         }
@@ -930,7 +932,7 @@ export class Nfs2CarMeshController {
     }
     this.voodooReady = true;
     // Render_LoadFxTextures 0x434f60, R3dfx_SetState: filtered bilinearly, no mipmaps; the reflection pass wraps
-    const texture = new TextureLoader().load(this.voodooEnvMap);
+    const texture = new AssetTextureLoader().load(this.voodooEnvMap);
     texture.colorSpace = 'srgb';
     texture.flipY = false;
     texture.wrapS = RepeatWrapping;
@@ -1058,17 +1060,17 @@ export class Nfs2CarMeshController {
     assetsPath: string,
     framesOf?: (part: number, texture: string) => number,
   ) {
-    const loader = new TextureLoader();
+    const loader = new AssetTextureLoader();
     const loaded = new Map<string, Texture>();
     const load = (name: string, like: Texture): Texture => {
       let texture = loaded.get(name);
       if (!texture) {
         // a frame that can't load is drawn as frame 0 (an empty texture is cut out by the alpha test: the polygon
         // vanished while braking when the brake light frames were not on the CDN)
-        texture = loader.load(`${assetsPath}/${name}.png`, undefined, undefined, () => this.frameMissing(texture!));
+        texture = loader.load(`${assetsPath}/${name}.png`, undefined, () => this.frameMissing(texture!));
         setupNfs1Texture(texture);
         texture.name = name;
-        // as the GLB's own textures: not flipped (TextureLoader's default is)
+        // as the GLB's own textures: not flipped (the loader's default is)
         texture.flipY = like.flipY;
         texture.wrapS = ClampToEdgeWrapping;
         texture.wrapT = ClampToEdgeWrapping;
@@ -1162,7 +1164,7 @@ export class Nfs2CarMeshController {
    * wheelspin blurs the rear (3), front wheelspin the front; locked wheels stand (0), both once the race is finished
    * and the car below 2 m/s. Brake lights: frame 1 while the ramped brake is not 0.
    */
-  update(state: Nfs2CarDrawState, simTick: number) {
+  applyDrawState(state: Nfs2CarDrawState, simTick: number) {
     this.state = state;
     const ticked = simTick !== this.lastTick;
     this.lastTick = simTick;
@@ -1376,11 +1378,29 @@ export class Nfs2CarMeshController {
     return this.previewSteering;
   }
 
+  // CarMeshController: the game draws no headlights, reverse lights, sirens, nitrous or damage and has no dummies; the
+  // preview (speed, steering, brake lights) runs on its own timer; the cars are drawn unlit
+  readonly hasHeadlights = false;
+  headlightsOn = false;
+  readonly hasReverseLights = false;
+  reverseLightsOn = false;
+  readonly hasSiren = false;
+  sirenActive = false;
+  readonly hasNitrous = false;
+  nitrous = false;
+  readonly hasDamage = false;
+  damage = 0;
+  sceneLighting: SceneSun | null = null;
+
+  moveDummy(_id: string, _position: [number, number, number]): void {}
+
+  update(_deltaMs: number): void {}
+
   private startPreview() {
     if (!this.previewTimer) {
       this.previewTimer = setInterval(
         () =>
-          this.update(
+          this.applyDrawState(
             nfs2DrawStateOf(this.previewSpeed, -this.previewSteering / 0.5, this.previewBrake),
             this.previewTick++,
           ),

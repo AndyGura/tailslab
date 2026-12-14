@@ -9,7 +9,12 @@ from PIL import Image
 
 from library import require_file
 from resources.blackbox.archives import Nfs6Ps2CompressedBlock
-from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2CarGeometry, Nfs6Ps2ChunkBundle, Nfs6Ps2TrackBundle
+from resources.blackbox.maps.nfs6_ps2 import (
+    Nfs6Ps2CarGeometry,
+    Nfs6Ps2ChunkBundle,
+    Nfs6Ps2ModelBundle,
+    Nfs6Ps2TrackBundle,
+)
 from resources.eac.compressions.comp import CompCompression
 from serializers.bitmaps import nfs6_ps2_texture_pack_textures, nfs6_ps2_texture_to_image
 from serializers.geometries import (
@@ -45,10 +50,34 @@ CAR_TYPE = 'test/samples/NFS6PS2_CARTYPE_CORVETTE.BUN'
 # GLOBAL/GLOBALB.BUN's body types, driver characters, track settings and difficulty settings (chunks 0x34301, 0x34300,
 # 0x34201, 0x34b00)
 GLOBALB_AI = 'test/samples/NFS6PS2_GLOBALB_AI.BUN'
+# a scenery of TRACKS/TRACKB11.LZC (section 299: two definitions, one with a level of detail, six instances, a cull tree
+# of two nodes) and the animated textures chunk of GLOBAL/INGAMEB.BUN (BULB, SMOKE, TRACK_BARRIER_NEON): chunks read with
+# `Nfs6Ps2ChunkBundle` (no mesh or texture pack, the loader would take them for an NFSU bundle: no game file extension)
+SCENERY_TEXTURE_ANIMS = 'test/samples/NFS6PS2_SCENERY_TEXTURE_ANIMS.chunks'
 
 
 def _chunk(data, chunk_id):
     return next(c['data'] for c in data['chunks'] if c['data'].get('chunk_id') == chunk_id)
+
+
+def _sub_chunk(chunk_id: int, payload: bytes) -> bytes:
+    return struct.pack('<II', chunk_id, len(payload)) + payload
+
+
+def _texture_anim_pack(animations) -> bytes:
+    """An animated textures chunk (`TextureAnimPack`, 0xB0300100) of animations (name, frames per second, the name
+    hashes of its frames)"""
+    records = b''.join(
+        name.encode().ljust(24, b'\0') + struct.pack('<4I3I', bin_hash(name), len(frames), fps, 0, 0, 0, 0)
+        for name, fps, frames in animations
+    )
+    entries = b''.join(struct.pack('<4I', x, 0, 0, 0) for _, _, frames in animations for x in frames)
+    return _sub_chunk(
+        0xB0300100,
+        _sub_chunk(0x30300101, struct.pack('<4I', 1, 0, 0, 0))
+        + _sub_chunk(0x30300102, records)
+        + _sub_chunk(0x30300103, entries),
+    )
 
 
 class TestCompCompression(unittest.TestCase):
@@ -252,6 +281,52 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
             self.assertFalse(route['closed'])
             self.assertEqual(route['roads'], [])
 
+    def test_chunk_export_should_draw_a_linked_texture_pack_as_its_tab_has_it(self):
+        from library.changes_service import ChangeExecutor, ChangesService
+        from library.utils.id import join_id, path_to_name
+
+        with open(BUNDLE, 'rb') as f:
+            raw = f.read()
+        start = 0
+        while struct.unpack_from('<I', raw, start)[0] != 0xB0300001:
+            start += 8 + struct.unpack_from('<I', raw, start + 4)[0]
+        end = start + 8 + struct.unpack_from('<I', raw, start + 4)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            tracks = os.path.join(folder, 'TRACKS')
+            os.makedirs(tracks)
+            bundle_path, pack_path = os.path.join(tracks, 'TRACKB99.BUN'), os.path.join(tracks, 'TEX99LOCATION.BIN')
+            # the bundle's texture pack moved to the location's
+            with open(bundle_path, 'wb') as f:
+                f.write(raw[:start] + raw[end:])
+            with open(pack_path, 'wb') as f:
+                f.write(raw[start:end])
+            (name, _, data) = require_file(bundle_path)
+            serializer = Nfs6Ps2TrackBundleSerializer()
+            out = os.path.join(folder, 'out')
+            png = os.path.join(out, 'textures', 'd1cb9bb2.png')
+            serializer.serialize_chunks(data, out, id=name, chunks=[0])
+            with open(png, 'rb') as f:
+                before = f.read()
+            # the pack's texels inverted in memory (a texture imported in its tab, not saved)
+            (_, _, pack) = require_file(pack_path)
+            texels = pack['chunks'][0]['data']['sub_chunks'][2]['data']['data']
+            change = {
+                'op': 'set',
+                'id': join_id(path_to_name(pack_path), 'chunks/0/data/sub_chunks/2/data/data'),
+                'newValue': bytes(255 - x for x in texels),
+                'oldValue': texels,
+            }
+            ChangeExecutor.apply_change(change)
+            ChangesService.changes.append(change)
+            ChangesService.local_revision += 1
+            try:
+                serializer.serialize_chunks(data, out, id=name, chunks=[0])
+                with open(png, 'rb') as f:
+                    self.assertNotEqual(f.read(), before)
+            finally:
+                ChangeExecutor.revert_change(change)
+                ChangesService.clear()
+
     def _serialize_race_objects(self, path, chunked):
         """Exports the sample with its second instance drawn in forward races only and a ground polygon under the
         scenery; returns the files' names"""
@@ -299,6 +374,37 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
     def _obj_vertices(path):
         with open(path) as f:
             return [[float(x) for x in line.split()[1:4]] for line in f if line.startswith('v ')]
+
+    def test_serializer_should_write_the_animated_textures_settings(self):
+        (_, _, data) = require_file(BUNDLE, lazy=False)
+        hashes = [info['name_hash'] for info, _ in nfs6_ps2_texture_pack_textures(_chunk(data, 0xB0300001))]
+        drawn = 0xD1CB9BB2
+        frame = next(x for x in hashes if x != drawn)
+        with open(BUNDLE, 'rb') as f:
+            raw = f.read() + _texture_anim_pack([('ST_BACKLARGESIGN', 4, [drawn, frame])])
+        with tempfile.TemporaryDirectory() as folder:
+            bundle_path = os.path.join(folder, 'TRACKB99.BUN')
+            with open(bundle_path, 'wb') as f:
+                f.write(raw)
+            (name, block, data) = require_file(bundle_path, lazy=False)
+            serializer = Nfs6Ps2TrackBundleSerializer()
+            serializer.patch_settings(
+                {
+                    'geometry__save_obj': True,
+                    'geometry__save_blend': False,
+                    'geometry__export_to_gg_web_engine': False,
+                    'maps__save_as_chunked': True,
+                    'maps__add_props_to_obj': False,
+                }
+            )
+            path = os.path.join(folder, 'out')
+            serializer.serialize(data, path, id=name, block=block)
+            with open(os.path.join(path, 'textures.json')) as f:
+                settings = json.load(f)
+            # the frames from the drawn texture on, the frame no mesh draws written too, with its own rotation
+            self.assertEqual(settings['d1cb9bb2']['animation'], {'fps': 4, 'frames': ['d1cb9bb2', f'{frame:08x}']})
+            self.assertEqual(settings[f'{frame:08x}']['animation']['frames'], [f'{frame:08x}', 'd1cb9bb2'])
+            self.assertTrue(os.path.isfile(os.path.join(path, 'textures', f'{frame:08x}.png')))
 
     def test_serializer_should_export_race_objects_apart_from_the_chunks(self):
         with tempfile.TemporaryDirectory() as path:
@@ -381,6 +487,69 @@ def _bundle(chunks) -> bytes:
     for chunk_id, data, aligned in chunks:
         res += _aligned_chunk(chunk_id, len(res), data) if aligned else struct.pack('<II', chunk_id, len(data)) + data
     return res
+
+
+class TestNfs6Ps2SceneryAndTextureAnims(unittest.TestCase):
+    def setUp(self):
+        with open(SCENERY_TEXTURE_ANIMS, 'rb') as f:
+            self.raw = f.read()
+        self.block = Nfs6Ps2ChunkBundle()
+        self.data = self.block.unpack_from_bytes(self.raw)
+
+    def test_bundle_should_be_read_and_remain_the_same(self):
+        self.assertEqual(self.block.pack(self.data), self.raw)
+
+    def test_definitions_should_have_levels_of_detail(self):
+        from resources.blackbox.chunks import find_chunk
+
+        infos = find_chunk(_chunk(self.data, 0x80034100)['sub_chunks'], 0x00034102)['infos']
+        self.assertEqual([x['min_pixel_sizes'] for x in infos], [[60, 16, 0], [20, 0, 0]])
+        self.assertEqual([[bool(m) for m in x['mesh_ids']] for x in infos], [[True, True, False], [True, False, False]])
+        self.assertEqual([x['facades'] for x in infos], [[0, 0, 0], [0, 0, 0]])
+
+    def test_cull_tree_should_reach_every_instance_once(self):
+        from resources.blackbox.chunks import find_chunk
+
+        scenery = _chunk(self.data, 0x80034100)['sub_chunks']
+        nodes = find_chunk(scenery, 0x00034104)['nodes']
+        instances = find_chunk(scenery, 0x00034103)['instances']
+        reached, stack = [], [0]
+        while stack:
+            node = nodes[stack.pop()]
+            for child in node['children'][: node['children_amount']]:
+                if child < 0:
+                    stack.append(-child)
+                else:
+                    reached.append(child)
+                    box = instances[child]
+                    for k in 'xyz':
+                        self.assertLessEqual(node['bounding_box_min'][k], box['bounding_box_min'][k])
+                        self.assertGreaterEqual(node['bounding_box_max'][k], box['bounding_box_max'][k])
+        self.assertEqual(sorted(reached), list(range(len(instances))))
+
+    def test_sceneries_should_be_named_by_their_section_before_they_are_loaded(self):
+        from serializers.misc.json_utils import convert_bytes
+
+        (_, _, data) = require_file(BUNDLE, lazy=True)
+        labels = [convert_bytes(c['data']).get('__label__') for c in data['chunks'] if isinstance(c['data'], dict)]
+        self.assertEqual(labels[:3], ['eLabScenery0', 'TRACK', 'Section 7'])
+
+    def test_animations_should_give_the_frames_from_each_one_on(self):
+        from serializers.bitmaps import texture_anim_pack_frames
+
+        animations = _chunk(self.data, 0xB0300100)['sub_chunks'][1]['data']['animations']
+        self.assertEqual(
+            [(x['name'], x['num_frames'], x['frames_per_second']) for x in animations],
+            [('BULB', 4, 7), ('SMOKE', 8, 0), ('TRACK_BARRIER_NEON', 4, 4)],
+        )
+        frames = texture_anim_pack_frames(_chunk(self.data, 0xB0300100))
+        bulb = frames[bin_hash('BULB')]
+        self.assertEqual(bulb[0], 7)
+        self.assertEqual(len(bulb[1]), 4)
+        # a mesh drawing the second frame's texture shows the frames from that one on
+        self.assertEqual(frames[bulb[1][1]], (7, bulb[1][1:] + bulb[1][:1]))
+        # SMOKE (0 frames per second) is never animated
+        self.assertEqual(len(frames), 8)
 
 
 class TestNfs6Ps2TrackPhysicsChunks(unittest.TestCase):
@@ -537,6 +706,48 @@ class TestNfs6Ps2Car(unittest.TestCase):
         with open(GLOBALB, 'rb') as f:
             self.assertEqual(f.read(), block.pack(data, name=name))
 
+    def test_position_markers_should_be_decoded(self):
+        (_, _, data) = self._car()
+        markers = _chunk(data, 0x00034013)['markers']
+        self.assertEqual(len(markers), 4)
+        # the left brake light (name hash 0x7efcf06f) of the model "COUPE", X forward, Y left, shining backwards
+        self.assertEqual((markers[0]['name_hash'], markers[0]['owner_hash']), (0x7EFCF06F, bin_hash('COUPE')))
+        self.assertLess(markers[0]['position']['x'], -2)
+        self.assertGreater(markers[0]['position']['y'], 0)
+        self.assertEqual((markers[0]['kind'], markers[0]['direction']), (1, 1))
+
+    def test_position_markers_are_dummies(self):
+        import copy
+
+        from library.spatial_edit import apply_spatial_moves
+        from serializers.geometries import nfs6_ps2_car_flares
+
+        (_, block, cached) = self._car()
+        # a copy of its own: the edits change it
+        data = copy.deepcopy(cached)
+        self.assertEqual([k['kind'] for k in block.schema['spatial_edit']], ['dummy'])
+        handles = block.spatial_handles(data, 'dummy')
+        self.assertEqual(
+            [h['label'] for h in handles][:2], ['Marker 0 (brakelight_left)', 'Marker 1 (brakelight_right)']
+        )
+        self.assertEqual(handles[0]['data_path'], 'chunks/0/data/markers/0')
+        # at the flares (the body's translation taken off), which name their marker
+        flares = nfs6_ps2_car_flares(data)
+        self.assertEqual([f['marker'] for f in flares], [0, 1, 2, 3])
+        self.assertEqual([h['position'] for h in handles], [f['position'] for f in flares])
+        target = [handles[0]['position'][0] - 0.1, handles[0]['position'][1] + 0.2, handles[0]['position'][2] + 0.3]
+        changes, moved = apply_spatial_moves(
+            'GEOMETRY.LZC__data', block, data, 'dummy', [{'id': '0', 'position': target, 'rotation': None}]
+        )
+        self.assertEqual([c['id'] for c in changes], ['GEOMETRY.LZC__data/chunks/0/data/markers/0/position'])
+        # X right, Y forward of the export: the marker's X forward, Y left
+        old, new = changes[0]['oldValue'], changes[0]['newValue']
+        self.assertAlmostEqual(new['x'] - old['x'], 0.2, places=5)
+        self.assertAlmostEqual(new['y'] - old['y'], 0.1, places=5)
+        self.assertAlmostEqual(new['z'] - old['z'], 0.3, places=5)
+        for got, wanted in zip(moved[0]['position'], target):
+            self.assertAlmostEqual(got, wanted, places=5)
+
     def test_car_type_should_have_wheels(self):
         (_, _, data) = require_file(GLOBALB)
         car_type = _chunk(data, 0x00034600)['car_types'][0]
@@ -683,6 +894,21 @@ class TestNfs6Ps2Car(unittest.TestCase):
             self.assertEqual(car['textures']['skin']['alpha_blend'], 0x0A)
             self.assertTrue(car['textures']['skin']['vertex_lit_env'])
             self.assertEqual(car['textures']['WINDOW_TRAFFIC']['alpha_blend'], 0x44)
+            # the light flares of the position markers, X right, Y forward: the brake lights behind, shining back;
+            # the body's translation taken off (COUPE_A's z 0.024)
+            flares = {x['light']: x for x in car['flares']}
+            self.assertEqual(
+                sorted(flares), ['brakelight_left', 'brakelight_right', 'headlight_left', 'headlight_right']
+            )
+            self.assertEqual(
+                (flares['brakelight_left']['type'], flares['brakelight_left']['direction']), (1, [0, -1, 0])
+            )
+            self.assertLess(flares['brakelight_left']['position'][0], 0)
+            self.assertLess(flares['brakelight_left']['position'][1], -2)
+            self.assertAlmostEqual(flares['brakelight_left']['position'][2], 0.5728 - 0.0242, places=3)
+            self.assertEqual(flares['headlight_right']['direction'], [0, 1, 0])
+            # the sample's GLOBALB has no HEADLIGHTFLAREINNER
+            self.assertIsNone(car['flare_texture'])
             with open(os.path.join(path, 'geometry.obj')) as f:
                 self.assertIn('\nvn ', f.read())
             # textures as stored: the GS draws texture * vertex colour / 0x80
@@ -694,6 +920,306 @@ class TestNfs6Ps2Car(unittest.TestCase):
                     image.convert('RGBA').tobytes(),
                     nfs6_ps2_texture_to_image(info, raw).convert('RGBA').tobytes(),
                 )
+
+
+class TestNfs6Ps2ModelBundle(unittest.TestCase):
+    """A bundle of models (as GLOBAL/INGAMEB.LZC): the COUPE's bundle without its first chunk 0x34013, in a copy of the
+    game's folders with CARS/TEXTURES.BIN and GLOBAL/GLOBALB.BUN"""
+
+    def setUp(self):
+        import shutil
+
+        with open(CAR, 'rb') as f:
+            raw = f.read()
+        car = CompCompression().uncompress(BytesIO(raw), len(raw))
+        self.models = car[8 + struct.unpack_from('<I', car, 4)[0] :]
+        self.root = tempfile.mkdtemp()
+        for folder in ['GLOBAL', 'CARS']:
+            os.makedirs(os.path.join(self.root, folder))
+        shutil.copy(GLOBALB, os.path.join(self.root, 'GLOBAL'))
+        shutil.copy('test/samples/nfs6_ps2_cars/CARS/TEXTURES.BIN', os.path.join(self.root, 'CARS'))
+        self.path = os.path.join(self.root, 'GLOBAL', 'MODELS.BUN')
+        with open(self.path, 'wb') as f:
+            f.write(self.models)
+
+    def tearDown(self):
+        import shutil
+
+        from library.linked_files import forget_picked_files
+        from library.loader import clear_file_cache
+
+        forget_picked_files()
+        clear_file_cache(self.path)
+        shutil.rmtree(self.root)
+
+    def test_plain_bundle_with_meshes_should_be_a_bundle_of_models(self):
+        (name, block, data) = require_file(self.path, lazy=False)
+        self.assertIsInstance(block, Nfs6Ps2ModelBundle)
+        self.assertEqual(block.pack(data, name=name), self.models)
+        compressed = CompCompression().compress(BytesIO(self.models), len(self.models))
+        file = os.path.join(self.root, 'GLOBAL', 'MODELS.LZC')
+        with open(file, 'wb') as f:
+            f.write(compressed)
+        (name, block, data) = require_file(file, lazy=False)
+        self.assertIs(type(block.possible_blocks[data['choice_index']]), Nfs6Ps2ModelBundle)
+
+    def test_serializer_should_export_every_mesh(self):
+        from serializers import Nfs6Ps2ModelBundleSerializer, get_serializer
+        from serializers.geometries import NFS6_PS2_MODEL_TEXTURE_PACKS
+
+        (name, block, data) = require_file(self.path, lazy=False)
+        serializer = get_serializer(block, data)
+        self.assertIsInstance(serializer, Nfs6Ps2ModelBundleSerializer)
+        # the packs holding textures the bundle lacks (CARS/TEXTURES.BIN), GLOBALB for the lit meshes
+        self.assertEqual(
+            [x.key for x in NFS6_PS2_MODEL_TEXTURE_PACKS if x.is_used_by(name)],
+            ['nfs6_ps2_globalb', 'nfs6_ps2_car_textures'],
+        )
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as path:
+            serializer.serialize(data, path, id=name, block=block)
+            with open(os.path.join(path, 'geometry.obj')) as f:
+                obj = f.read()
+            with open(os.path.join(path, 'model.json')) as f:
+                info = json.load(f)
+        objects = [x[2:] for x in obj.splitlines() if x.startswith('o ')]
+        # every mesh in its own axes, by material, lighting material and VU1 flags
+        self.assertIn('COUPE_A__COUPE_SKIN1', objects)
+        self.assertIn('COUPE_A__COUPE_SKIN1__2', objects)
+        self.assertFalse([x for x in objects if x.endswith('__untextured')])
+        self.assertIn('\nvn ', obj)
+        self.assertEqual((info['model'], info['wheels'], info['lights']), ('MODELS.BUN', [], {}))
+        self.assertEqual(set(info['meshes']), set(objects))
+        self.assertIn('Default', info['lighting_materials'])
+        # "CARSKIN": the paint's (Nfs6Ps2CarMeshController: "Default" without a paint)
+        names = {x['lighting_material'] for x in info['meshes'].values()} - {'CARSKIN'}
+        self.assertTrue(names <= set(info['lighting_materials']))
+
+    def test_serializer_should_write_the_animated_textures_settings(self):
+        from serializers import get_serializer
+
+        path = os.path.join(self.root, 'GLOBAL', 'ANIMATED.BUN')
+        frames = [bin_hash('COUPE_SKIN1'), bin_hash('COUPE_SKIN2')]
+        with open(path, 'wb') as f:
+            f.write(self.models + _texture_anim_pack([('COUPE_SKIN1', 5, frames)]))
+        (name, block, data) = require_file(path, lazy=False)
+        self.assertEqual(block.pack(data, name=name), self.models + _texture_anim_pack([('COUPE_SKIN1', 5, frames)]))
+        serializer = get_serializer(block, data)
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as out:
+            serializer.serialize(data, out, id=name, block=block)
+            with open(os.path.join(out, 'model.json')) as f:
+                info = json.load(f)
+            self.assertTrue(os.path.isfile(os.path.join(out, 'textures', 'COUPE_SKIN2.png')))
+        self.assertEqual(
+            info['textures']['COUPE_SKIN1']['animation'], {'fps': 5, 'frames': ['COUPE_SKIN1', 'COUPE_SKIN2']}
+        )
+        self.assertEqual(info['textures']['COUPE_SKIN2']['animation']['frames'], ['COUPE_SKIN2', 'COUPE_SKIN1'])
+
+    def test_mesh_pack_should_export_with_the_textures_of_its_bundle(self):
+        from library import require_resource
+        from library.utils.id import join_id
+        from serializers import Nfs6Ps2SolidPackSerializer, get_serializer
+        from serializers.geometries import NFS6_PS2_MODEL_TEXTURE_PACKS, nfs6_ps2_pack_bundle
+
+        (name, _, data) = require_file(self.path, lazy=False)
+        index = next(i for i, c in enumerate(data['chunks']) if c['data'].get('chunk_id') == 0x80034000)
+        (pack_id, block, pack) = require_resource(join_id(name, 'chunks', str(index), 'data'))[0]
+        self.assertIs(nfs6_ps2_pack_bundle(pack_id), data)
+        self.assertIsNone(nfs6_ps2_pack_bundle(name))
+        serializer = get_serializer(block, pack)
+        self.assertIsInstance(serializer, Nfs6Ps2SolidPackSerializer)
+        self.assertEqual(
+            [x.key for x in NFS6_PS2_MODEL_TEXTURE_PACKS if x.is_used_by(pack_id)],
+            ['nfs6_ps2_globalb', 'nfs6_ps2_car_textures'],
+        )
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as path:
+            serializer.serialize(pack, path, id=pack_id, block=block)
+            with open(os.path.join(path, 'geometry.obj')) as f:
+                objects = [x[2:] for x in f.read().splitlines() if x.startswith('o ')]
+        self.assertIn('COUPE_A__COUPE_SKIN1', objects)
+        self.assertFalse([x for x in objects if x.endswith('__untextured')])
+
+    def test_chunks_should_be_named_before_they_are_loaded(self):
+        from serializers.misc.json_utils import convert_bytes
+
+        (_, _, data) = require_file(self.path, lazy=True)
+        # the name in the header of a mesh pack (its path's file), of a mesh, read without parsing them
+        rendered = convert_bytes(data)
+        self.assertEqual(rendered['chunks'][0]['data']['__label__'], 'GEOMETRY')
+        self.assertNotIn('__label__', rendered['chunks'][1]['data'])
+        pack = data['chunks'][0]['data']
+        pack.load()
+        labels = [convert_bytes(c['data']).get('__label__') for c in pack['sub_chunks']]
+        self.assertEqual(labels[:3], [None, 'COUPE_A', 'COUPE_TIRE_FRONT_A'])
+
+    def test_mesh_should_export_alone_with_the_textures_of_its_bundle(self):
+        from library import require_resource
+        from library.utils.id import join_id
+        from serializers import Nfs6Ps2MeshSerializer, get_serializer
+        from serializers.geometries import NFS6_PS2_MODEL_TEXTURE_PACKS, nfs6_ps2_pack_bundle
+
+        (name, _, data) = require_file(self.path, lazy=False)
+        mesh_id = join_id(name, 'chunks', '0', 'data', 'sub_chunks', '2', 'data')
+        (mesh_id, block, mesh) = require_resource(mesh_id)[0]
+        self.assertIs(nfs6_ps2_pack_bundle(mesh_id), data)
+        serializer = get_serializer(block, mesh)
+        self.assertIsInstance(serializer, Nfs6Ps2MeshSerializer)
+        # the tyre's textures (CARS/TEXTURES.BIN), GLOBALB for its lit draw groups
+        self.assertEqual(
+            [x.key for x in NFS6_PS2_MODEL_TEXTURE_PACKS if x.is_used_by(mesh_id)],
+            ['nfs6_ps2_globalb', 'nfs6_ps2_car_textures'],
+        )
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as path:
+            serializer.serialize(mesh, path, id=mesh_id, block=block)
+            with open(os.path.join(path, 'geometry.obj')) as f:
+                objects = [x[2:] for x in f.read().splitlines() if x.startswith('o ')]
+            with open(os.path.join(path, 'model.json')) as f:
+                info = json.load(f)
+        self.assertTrue(objects)
+        self.assertEqual({x.split('__')[0] for x in objects}, {'COUPE_TIRE_FRONT_A'})
+        self.assertFalse([x for x in objects if x.endswith('__untextured')])
+        self.assertEqual(set(info['meshes']), set(objects))
+
+    def test_picked_texture_packs_should_stay_listed(self):
+        from serializers.geometries import (
+            NFS6_PS2_DRIVER_TEXTURES,
+            NFS6_PS2_GLOBALB,
+            NFS6_PS2_LOCATION_TEXTURES,
+            NFS6_PS2_MODEL_TEXTURE_PACKS,
+        )
+
+        # without CARS/TEXTURES.BIN the car's textures are left for the race location's pack
+        os.remove(os.path.join(self.root, 'CARS', 'TEXTURES.BIN'))
+        (name, _, _) = require_file(self.path, lazy=False)
+
+        def listed():
+            return [x.key for x in NFS6_PS2_MODEL_TEXTURE_PACKS if x.is_used_by(name)]
+
+        self.assertEqual(listed(), ['nfs6_ps2_globalb', 'nfs6_ps2_race_location_textures'])
+        # a pack without the textures, or none: still listed, to pick another one
+        NFS6_PS2_LOCATION_TEXTURES.pick(name, os.path.join(self.root, 'GLOBAL', 'GLOBALB.BUN'))
+        self.assertEqual(listed(), ['nfs6_ps2_globalb', 'nfs6_ps2_race_location_textures'])
+        NFS6_PS2_GLOBALB.pick(name, '')
+        self.assertEqual(listed(), ['nfs6_ps2_globalb', 'nfs6_ps2_race_location_textures'])
+        NFS6_PS2_DRIVER_TEXTURES.pick(name, '')
+        self.assertIn('nfs6_ps2_driver_textures', listed())
+        for linked in NFS6_PS2_MODEL_TEXTURE_PACKS:
+            linked.pick(name, None)
+        self.assertEqual(listed(), ['nfs6_ps2_globalb', 'nfs6_ps2_race_location_textures'])
+
+
+class TestNfs6Ps2MeshEdits(unittest.TestCase):
+    """Vertex, triangle and normal edits of a mesh (`Nfs6Ps2MeshSpatialEditable`): COUPE_TIRE_FRONT_A of the COUPE's
+    bundle (lit draw groups with normals and one without)"""
+
+    def setUp(self):
+        from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2ModelBundle
+
+        with open(CAR, 'rb') as f:
+            raw = f.read()
+        car = CompCompression().uncompress(BytesIO(raw), len(raw))
+        self.bundle_block = Nfs6Ps2ModelBundle()
+        self.bundle = self.bundle_block.unpack_from_bytes(car[8 + struct.unpack_from('<I', car, 4)[0] :])
+        from resources.blackbox.geometries.nfs6_ps2 import Nfs6Ps2Mesh
+
+        pack = self.bundle['chunks'][0]
+        self.block = Nfs6Ps2Mesh()
+        self.data = pack['data']['sub_chunks'][2]['data']
+
+    def mesh(self):
+        return nfs6_ps2_mesh(self.data)
+
+    def test_vertices_are_places_of_the_mesh(self):
+        mesh = self.mesh()
+        vertices = self.block.mesh_vertices(self.data)
+        self.assertEqual(len(vertices), len(set(mesh.vertices)))
+        self.assertLess(len(vertices), len(mesh.vertices))
+        self.assertEqual({tuple(v) for v in vertices}, set(mesh.vertices))
+        polygons = self.block.mesh_polygons(self.data)
+        self.assertEqual(len(polygons), len(mesh.triangles))
+        handle = self.block.spatial_handles(self.data, 'vertex')[0]
+        self.assertIsNone(handle['part'])
+        self.assertTrue(handle['label'].startswith('Vertex 0 of draw group'))
+
+    def test_move_writes_every_record_and_the_bounding_boxes(self):
+        from library.spatial_edit import apply_spatial_moves
+        from resources.blackbox.chunks import find_chunk
+
+        mesh = self.mesh()
+        handles = self.block.spatial_handles(self.data, 'vertex')
+        top = max(handles, key=lambda h: h['position'][2])
+        records = [r for r, v in enumerate(mesh.vertices) if list(v) == top['position']]
+        header = find_chunk(self.data['sub_chunks'], 0x34003)
+        box = dict(header['bounding_box_max'])
+        target = [top['position'][0], top['position'][1], top['position'][2] + 0.25]
+        changes, back = apply_spatial_moves(
+            'tire', self.block, self.data, 'vertex', [{'id': top['id'], 'position': target}]
+        )
+        moved = self.mesh()
+        self.assertEqual([list(moved.vertices[r]) for r in records], [target] * len(records))
+        self.assertEqual(back[0]['position'], target)
+        # the top of the boxes moves with it, nothing else of them
+        self.assertAlmostEqual(header['bounding_box_max']['z'], box['z'] + 0.25, places=5)
+        self.assertEqual((header['bounding_box_max']['x'], header['bounding_box_max']['y']), (box['x'], box['y']))
+        # the mesh header's and the draw group's
+        self.assertEqual(
+            sorted(c['id'] for c in changes if c['op'] == 'set'),
+            ['tire__sub_chunks/0/data/bounding_box_max/z', 'tire__sub_chunks/3/data/draw_groups/1/bounding_box_max/z'],
+        )
+        # written and read back
+        bundle = self.bundle_block.unpack_from_bytes(self.bundle_block.pack(self.bundle))
+        reread = nfs6_ps2_mesh(bundle['chunks'][0]['data']['sub_chunks'][2]['data'])
+        self.assertEqual([list(reread.vertices[r]) for r in records], [target] * len(records))
+
+    def test_normals_are_the_signed_bytes_of_the_records(self):
+        from library.spatial_edit import apply_mesh_normals
+
+        mesh = self.mesh()
+        handles = self.block.spatial_handles(self.data, 'vertex')
+        with_normals = [h for h in handles if h.get('normal')]
+        self.assertTrue(with_normals)
+        # a draw group without vu_flags 0x4000 has none
+        self.assertTrue(any(h.get('normal') is None for h in handles))
+        index = int(with_normals[0]['id'])
+        apply_mesh_normals('tire', self.block, self.data, {index: [0.0, 0.0, 1.0]})
+        records = self.block._layout(self.data).records(index)
+        self.assertEqual({self.mesh().normals[r] for r in records}, {(0, 0, 127)})
+        self.assertNotEqual(mesh.normals[records[0]], (0, 0, 127))
+        # auto normals: within a few degrees of the stored ones
+        auto = self.block.mesh_auto_normals(self.data, [int(h['id']) for h in with_normals[1:]])
+        stored = self.block.mesh_vertex_normals(self.data)
+        close = [
+            sum(a * b for a, b in zip(normals[0], stored[v])) / max(1e-9, sum(c * c for c in stored[v]) ** 0.5) > 0.95
+            for v, normals in auto.items()
+            if normals[0] is not None
+        ]
+        self.assertGreater(sum(close) / len(close), 0.9)
+
+    def test_triangles_have_the_texture_coordinates_of_their_records(self):
+        mesh = self.mesh()
+        layout = self.block._layout(self.data)
+        orders = set()
+        for index, polygon in enumerate(layout.polygons[:40]):
+            if polygon is None:
+                continue
+            uvs = self.block.mesh_polygon_uvs(self.data, index)
+            self.assertEqual([(uv['u'], uv['v']) for uv in uvs], [mesh.uvs[r] for r in polygon[3]])
+            orders |= {uv['order'] for uv in uvs}
+            properties = self.block.mesh_polygon_properties(self.data, index)
+            self.assertEqual(properties['draw_group'], mesh.vertex_groups[polygon[3][0]])
+        # odd vertices of a packet hold v before u
+        self.assertEqual(orders, {'uv', 'vu'})
 
 
 class TestNfs6Ps2CarSpecs(unittest.TestCase):

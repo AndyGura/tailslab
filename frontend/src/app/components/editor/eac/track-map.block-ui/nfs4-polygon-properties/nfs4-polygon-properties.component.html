@@ -1,0 +1,49 @@
+@if (data && selected.length) {
+  <app-polygon-properties-panel
+    [title]="title"
+    [info]="info"
+    [flags]="flags"
+    [texture]="texture"
+    [uvs]="uvs"
+    [uvDecimals]="2"
+    uvHint="Where nfs4.exe's UV table puts the texture's corners by the flags (rotation, mirror, flip, tiling): UV k on the polygon's vertex k, no texture coordinates are stored"
+    [fieldsResource]="fieldsResource"
+    [disabled]="disabled"
+    (flagChange)="setFlag($event.key, $event.on)">
+    <app-track-texture-picker
+      key="Texture"
+      description="The texture slot of the polygons (texture): an image of the track's QFS, not counting its mirrored copies; an animated polygon draws the slots from it on"
+      [choices]="choices"
+      [value]="slot"
+      [disabled]="disabled"
+      (picked)="setTexture($event)"></app-track-texture-picker>
+    <label
+      class="field"
+      matTooltip="tex_flags.rotation: pair i of the UV table entry is texture corner (i + rotation) % 4, the texture turned by quarter turns"
+      matTooltipPosition="left">
+      <span class="key">Rotation</span>
+      <select [disabled]="disabled" (change)="setRotation(+$any($event.target).value)">
+        @if (rotation === null) {
+          <option value="" selected disabled>Mixed</option>
+        }
+        @for (option of rotations; track option.value) {
+          <option [value]="option.value" [selected]="option.value === rotation">{{ option.label }}</option>
+        }
+      </select>
+    </label>
+    <label
+      class="field"
+      matTooltip="tex_flags.uv_tiling: the texture repeated over the polygon along its u or v axis (after the rotation), wrapped; else clamped"
+      matTooltipPosition="left">
+      <span class="key">Tiling</span>
+      <select [disabled]="disabled" (change)="setTiling($any($event.target).value)">
+        @if (tiling === null) {
+          <option value="" selected disabled>Mixed</option>
+        }
+        @for (option of tilings; track option.value) {
+          <option [value]="option.value" [selected]="option.value === tiling">{{ option.label }}</option>
+        }
+      </select>
+    </label>
+  </app-polygon-properties-panel>
+}

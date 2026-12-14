@@ -8,7 +8,8 @@ from typing import List, Dict, Optional, Tuple
 from config import general_config
 from library.utils import audio_ima_adpcm_codec, audio_ea_xa_codec, format_exception, path_join
 from library.utils.file_utils import find_file_case_insensitive
-from library.utils.id import is_file_id
+from library.linked_files import LinkedFile
+from library.utils.id import id_to_path, is_file_id
 from serializers import BaseFileSerializer
 from serializers.base import DIRECTORY_UI, UiSerialization, write_skipped
 
@@ -175,6 +176,41 @@ def ea_audio_stream_pcm16(chunks: bytes, channels: int) -> bytes:
     return bytes(res)
 
 
+def _music_map_files(id: str) -> List[str]:
+    """The `.LIN`, else `.MAP` music map (`EaMusicMap`) next to a `.MUS` file (any case), none for an archive item"""
+    from library import require_file
+
+    if not is_file_id(id):
+        return []
+    stem = os.path.splitext(id_to_path(id))[0]
+    found = []
+    for extension in ['lin', 'map']:
+        map_path = find_file_case_insensitive(f'{stem}.{extension}')
+        try:
+            if map_path and require_file(map_path, lazy=False)[1].__class__.__name__ == 'EaMusicMap':
+                found.append(map_path)
+        except Exception:
+            traceback.print_exc()
+    return found
+
+
+def _is_interactive_music(id: str) -> bool:
+    from library import require_resource
+
+    (_, _, data), _ = require_resource(id)
+    return is_file_id(id) and isinstance(data, dict) and len(data.get('streams') or []) > 1
+
+
+EA_MUSIC_MAP = LinkedFile(
+    'ea_music_map',
+    'Music map',
+    'The `.LIN` (NFS3: the linear song), else `.MAP` named as the `.MUS` next to it: the order of the streams, '
+    'the play-through',
+    _music_map_files,
+    applies=_is_interactive_music,
+)
+
+
 class EaAudioStreamsSerializer(BaseFileSerializer):
     """EA audio streams (`EaAudioStreams`) to WAV, decoded by FFmpeg. One stream: `<name>.wav` + `<name>.meta.json`.
     More streams (`.MUS` interactive music): a folder with `<index>.wav` + `<index>.meta.json` per stream (index of the
@@ -184,6 +220,7 @@ class EaAudioStreamsSerializer(BaseFileSerializer):
     map is the `.LIN` file (NFS3: the linear song, one branch per node) when there is one, else the `.MAP` file"""
 
     PLAYTHROUGH_STATE_VALUE = 50
+    linked_files = [EA_MUSIC_MAP]
 
     def __init__(self):
         # is_dir depends on the data: method below, as in DelegateBlockSerializer
@@ -233,27 +270,20 @@ class EaAudioStreamsSerializer(BaseFileSerializer):
 
     @staticmethod
     def _find_music_map(id: str) -> Tuple[str, Dict]:
-        """File name and data of the `.LIN`, else `.MAP` file next to a `.MUS` file (any case), (None, None) for an
-        archive item or without one"""
+        """File name and data of the music map `EA_MUSIC_MAP` of a `.MUS` file, (None, None) without one"""
         from library import require_file
-        from library.loader import id_to_path
 
-        if not id or not is_file_id(id):
+        map_path = EA_MUSIC_MAP.path(id) if id else None
+        if not map_path:
             return None, None
-        file_path = id_to_path(id)
-        stem = os.path.splitext(file_path)[0]
-        for extension in ['lin', 'map']:
-            map_path = find_file_case_insensitive(f'{stem}.{extension}')
-            if not map_path:
-                continue
-            try:
-                _, map_block, map_data = require_file(map_path, lazy=False)
-            except Exception:
-                traceback.print_exc()
-                continue
-            if map_block.__class__.__name__ == 'EaMusicMap':
-                return os.path.basename(map_path), map_data
-        return None, None
+        try:
+            _, map_block, map_data = require_file(map_path, lazy=False)
+        except Exception:
+            traceback.print_exc()
+            return None, None
+        if map_block.__class__.__name__ != 'EaMusicMap':
+            return None, None
+        return os.path.basename(map_path), map_data
 
     def _playthrough_nodes(self, music_map, nodes) -> Tuple[List[int], int]:
         """Nodes the map plays and the index in this list of the node it loops to (None without a loop)"""

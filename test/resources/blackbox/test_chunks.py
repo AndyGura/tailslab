@@ -15,9 +15,11 @@ from resources.blackbox.chunks import (
     chunk_rest,
     chunks_field,
     count_records,
+    file_label,
     is_name_bytes,
     peek_chunk_payload,
     peek_sub_chunk_payload,
+    peek_sub_chunk_text,
     peek_sub_chunks,
     records_to_chunk_end,
     walk_chunks,
@@ -203,6 +205,22 @@ class TestChunkWalks(unittest.TestCase):
         # a sub-chunk running past its container is cut at the container's end
         ctx = SimpleNamespace(buffer=BytesIO(chunk(0x80000001, chunk(5, b'abcd')[:10]) + b'next'))
         self.assertEqual(peek_sub_chunk_payload(ctx, 5), b'ab')
+
+    def test_sub_chunk_text(self):
+        header = chunk(0x34001, b'ver.' + b'..\\CD\\eLabInGame.bin\0junk')
+        container = chunk(0x80000000, chunk(0, b'') + chunk(0x80000002, header))
+        ctx = SimpleNamespace(buffer=BytesIO(b'?' + container))
+        ctx.buffer.seek(1)
+        self.assertEqual(peek_sub_chunk_text(ctx, [0x80000002, 0x34001], 4), '..\\CD\\eLabInGame.bin')
+        self.assertEqual(peek_sub_chunk_text(ctx, [0x80000002, 0x34001], 0, 3), 'ver')
+        # the fields after the 0x11 filler up to an absolute 16-byte alignment: the payload starts at 33, read from 48
+        self.assertEqual(peek_sub_chunk_text(ctx, [0x80000002, 0x34001], 0, alignment=0x10), 'nGame.bin')
+        self.assertIsNone(peek_sub_chunk_text(ctx, [0x34001]))
+        self.assertIsNone(peek_sub_chunk_text(ctx, [0]))
+        self.assertEqual(ctx.buffer.tell(), 1)
+        self.assertEqual(file_label('..\\CD\\eLabInGame.bin'), 'eLabInGame')
+        self.assertEqual(file_label('TRACK'), 'TRACK')
+        self.assertIsNone(file_label(None))
 
     def test_count_records(self):
         def size(payload, pos):

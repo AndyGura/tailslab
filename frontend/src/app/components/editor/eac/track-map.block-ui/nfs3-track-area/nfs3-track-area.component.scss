@@ -1,0 +1,58 @@
+@use '../../../common/model-editor/editor-3d';
+
+// the open lanes of the slice: a chip per lane across the road, left lanes then right ones
+.laneChips {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+
+  .laneChip {
+    @include editor-3d.button;
+    justify-content: center;
+    min-width: 13px;
+    padding: 1px 1px;
+    font-size: 10px;
+    color: editor-3d.$text-dim;
+    background-color: editor-3d.$field-background;
+
+    // the road's lanes underlined
+    &.road {
+      box-shadow: inset 0 -2px 0 editor-3d.$separator;
+    }
+
+    &.open {
+      color: editor-3d.$text;
+      background-color: #2e5d34;
+    }
+
+    // between the left and the right lanes
+    &.gap {
+      margin-left: 4px;
+    }
+  }
+}
+
+// a light type's colour
+.swatch {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-shadow: 0 0 4px 1px rgba(255, 255, 255, 0.25);
+}
+
+.row .info.wide {
+  width: auto;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.play {
+  @include editor-3d.button;
+  padding: 1px 6px;
+}
+
+.hint.warn {
+  color: #e0a040;
+}

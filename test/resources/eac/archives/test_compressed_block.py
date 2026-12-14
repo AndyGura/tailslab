@@ -204,6 +204,13 @@ class TestCompressors(unittest.TestCase):
         plain = Qfs3Compression().compress(BytesIO(raw), len(raw), delta_passes=(0,))
         self.assertEqual(plain[0], 0x30)
 
+    def test_qfs3_should_code_0xff_as_the_first_symbol(self):
+        # 0xFF the only symbol of the shortest code: the first of the canonical order, a whole turn from the start
+        raw = b'\xff' * 600 + bytes(range(1, 200)) * 2
+        raw = bytes(b for pair in zip(raw, b'\xff' * len(raw)) for b in pair)
+        self._assert_round_trip(Qfs3Compression(), raw, Qfs3ASMCompression())
+        self._assert_round_trip(HuffCompression(), raw)
+
     def test_qfs2_escape_should_be_rarest_byte(self):
         raw = bytes(range(1, 256)) * 10 + b'\x00' * 100 + b'\x37' * 5
         raw = raw.replace(b'\x42', b'')

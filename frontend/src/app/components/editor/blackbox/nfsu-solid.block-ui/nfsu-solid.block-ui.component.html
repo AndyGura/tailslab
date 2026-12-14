@@ -1,0 +1,29 @@
+<app-model-editor
+  [fill]="true"
+  [paths]="preview.paths$ | async"
+  [exporting]="!!(preview.exporting$ | async)"
+  [resourceId]="resourceId"
+  [resourceName]="resourceName"
+  [resourceSchema]="resourceSchema"
+  [resourceData]="resourceData"
+  [resourceDescription]="resourceDescription"
+  [hideName]="hideName"
+  [hideBlockActions]="hideBlockActions"
+  [disabled]="disabled"
+  [customSelectionProperties]="true"
+  [defaultSky]="defaultSky"
+  (onObjectLoaded)="onObjectLoaded($event)"
+  (skyChange)="onSkyChange($event)"
+  (polygonSelectionChange)="selectedPolygons = $event"
+  (linkedFilesChange)="preview.load(false)">
+  <app-nfsu-polygon-properties
+    editorSelection
+    [resourceId]="resourceId"
+    [resourceSchema]="resourceSchema"
+    [data]="resourceData"
+    [polygons]="selectedPolygons"
+    [texturesPath]="preview.texturesPath"
+    [exportedTextures]="preview.materialNames"
+    [textureNames]="textureNames"
+    [disabled]="disabled"></app-nfsu-polygon-properties>
+</app-model-editor>

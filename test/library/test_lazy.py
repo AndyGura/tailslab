@@ -267,6 +267,9 @@ class TestLazyEquivalence(unittest.TestCase):
         for e, l in zip(eager['chunks'], lazy['chunks']):
             id_field = 'chunk_id' if 'chunk_id' in e['data'] else 'header'
             self.assertEqual(l['data'][id_field], e['data'][id_field])
+            # and with their payload length (the GUI's chunk list shows it)
+            if 'chunk_length' in e['data']:
+                self.assertEqual(l['data']['chunk_length'], e['data']['chunk_length'])
             self.assertIsNone(l['data'].get('not_a_field'))
         self.assertEqual(stats['parses'], 0)
         clear_file_cache(path)

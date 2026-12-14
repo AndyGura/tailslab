@@ -1,0 +1,30 @@
+<app-model-editor
+  [fill]="true"
+  [paths]="preview.paths$ | async"
+  [exporting]="!!(preview.exporting$ | async)"
+  [customControls]="customControls"
+  [resourceId]="resourceId"
+  [resourceName]="resourceName"
+  [resourceSchema]="resourceSchema"
+  [resourceData]="resourceData"
+  [resourceDescription]="resourceDescription"
+  [hideName]="hideName"
+  [hideBlockActions]="hideBlockActions"
+  [disabled]="disabled"
+  [customSelectionProperties]="true"
+  (onObjectLoaded)="onObjectLoaded($event)"
+  (skyChange)="onSkyChange($event)"
+  (polygonSelectionChange)="selectedPolygons = $event"
+  (linkedFilesChange)="preview.load(false)">
+  <app-nfs6-ps2-polygon-properties
+    editorSelection
+    [resourceId]="resourceId"
+    [resourceSchema]="resourceSchema"
+    [data]="resourceData"
+    [polygons]="selectedPolygons"
+    [texturesPath]="preview.texturesPath"
+    [exportedTextures]="preview.materialNames"
+    [textureNames]="names.texture_names ?? {}"
+    [lightingNames]="names.lighting_material_names ?? {}"
+    [disabled]="disabled"></app-nfs6-ps2-polygon-properties>
+</app-model-editor>

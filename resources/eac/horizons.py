@@ -431,6 +431,72 @@ def parse_nfs4_sky_settings(text: str) -> Nfs4SkySettings:
     return Nfs4SkySettings(**values)
 
 
+class Nfs4FogRegion(NamedTuple):
+    """A `[fog region <n>]` of an NFS4 `Tr.ini`: from `start` to `end` slice the fog goes from the start values to the
+    centre's at `center` and on to the end's"""
+
+    start: int
+    center: int
+    end: int
+    start_color: Rgb
+    center_color: Rgb
+    end_color: Rgb
+    start_density: int
+    center_density: int
+    end_density: int
+
+
+class Nfs4Fog(NamedTuple):
+    """`[fog]` of an NFS4 `Tr.ini`: the colour and density (0..100) away from the regions, `fogHorizon` (0..1: how
+    much of the sky's band the fog covers) and the regions"""
+
+    color: Rgb
+    density: int
+    horizon: float
+    regions: Tuple[Nfs4FogRegion, ...]
+
+
+def parse_nfs4_fog(text: str, slice_count: int) -> Nfs4Fog:
+    """The fog of an NFS4 `Tr.ini` as nfs4.exe's Tr_ReadIni 0x4c70a0 reads it (colours `[%d,%d,%d]` r, g, b): density
+    0..100, horizon 0..1, at most 31 regions (`fogNumRegions`), their densities 0..100 and slices clamped to the
+    track's `slice_count`: start 0..n - 1, centre start..n - 1, end centre..n - 1; a key a region lacks is 0"""
+    sections = nfs4_ini_sections(text)
+    fog = sections.get('fog', {})
+    last = max(slice_count - 1, 0)
+
+    def density(raw: Optional[str]) -> int:
+        return min(max(_ini_int(raw), 0), 100) if raw else 0
+
+    def color(raw: Optional[str]) -> Rgb:
+        # stored as bytes
+        return tuple(c & 255 for c in _ini_rgb(raw or ''))
+
+    regions = []
+    for n in range(min(max(_ini_int(fog.get('fognumregions', '0')), 0), 31)):
+        region = sections.get(f'fog region {n}', {})
+        start = _ini_int(region.get('startslice', '0'))
+        start = 0 if start < 0 else min(start, last)
+        center = _ini_int(region.get('centerslice', '0'))
+        center = start if center < start else min(center, last)
+        end = _ini_int(region.get('endslice', '0'))
+        end = center if end < center else min(end, last)
+        regions.append(
+            Nfs4FogRegion(
+                start,
+                center,
+                end,
+                *(color(region.get(key)) for key in ('s_color', 'c_color', 'e_color')),
+                *(density(region.get(key)) for key in ('s_density', 'c_density', 'e_density')),
+            )
+        )
+    return Nfs4Fog(
+        color(fog.get('fogcolor')),
+        density(fog.get('fogdensity')),
+        min(max(_ini_float(fog['foghorizon']), 0.0), 1.0) if fog.get('foghorizon') else 0.0,
+        tuple(regions),
+    )
+
+
 def parse_nfs4_ambient_light(text: str) -> Rgb:
     """`[light]` `AmbientRed`, `AmbientGreen`, `AmbientBlue` of an NFS4 `Tr.ini` (read by nfs4.exe Tr_ReadIni
     0x4c70a0): percentages that tint the vertex shading of the track at load (0x4323f0 -> 0x432230,

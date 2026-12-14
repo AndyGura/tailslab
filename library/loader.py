@@ -1,7 +1,8 @@
 from collections import OrderedDict
 from io import BufferedReader, BytesIO, SEEK_CUR
+import os
 from os.path import getsize
-from typing import Optional, Set, Tuple
+from typing import Iterable, Optional, Set, Tuple
 
 from library.read_blocks import DataBlock, OptionalBlock
 from library.utils.id import id_to_path, join_id, path_to_name, split_id
@@ -14,6 +15,13 @@ def _file_or_archive_item_name(file_path: str) -> str:
     if index.isdigit() and item_name:
         name = item_name
     return name
+
+
+def _is_nfs6_level_file(file_path: str, name: str) -> bool:
+    """Whether the file is `name` of an NFS HP2 PC level folder `levelNN`"""
+    parts = file_path.replace('\\', '/').split('/')
+    folder = parts[-2].lower() if len(parts) >= 2 else ''
+    return parts[-1].lower() == name and folder.startswith('level') and folder[5:].isdigit()
 
 
 def _nfs2_data_file_name(file_path: str) -> str:
@@ -132,6 +140,12 @@ def _is_ea_audio_stream(buffer, length) -> bool:
     return is_ea_audio_stream(buffer, length)
 
 
+def _is_fce_art_textures(buffer, length) -> bool:
+    from resources.eac.geometries.nfs3 import is_fce_art_textures
+
+    return length is not None and is_fce_art_textures(buffer, length)
+
+
 def _is_tnfs_saturn_sized_rle_image_list(buffer, length) -> bool:
     from resources.eac.tnfs_saturn import is_tnfs_saturn_sized_rle_image_list
 
@@ -194,6 +208,29 @@ def _tnfs_saturn_block_class(buffer, file_path: str, length):
 
         return PcxImage
     return None
+
+
+def _is_nfsu_bundle_of_geometry(buffer, length) -> bool:
+    """Whether a file starting with a Black Box geometry pack is a chunk bundle (NFSU GLOBAL/INGAMEB.BUN: the pack,
+    texture packs and more), not a car GEOMETRY.BIN (the pack and the chunks loaded with it: padding, 0x80034020)"""
+    if length is None:
+        return False
+    from resources.blackbox.chunks import walk_nfsu_chunk_ids
+
+    chunk_ids = walk_nfsu_chunk_ids(buffer, length)
+    return bool(chunk_ids) and any(x not in (0x80134000, 0, 0x80034020) for x in chunk_ids)
+
+
+def _ends_with_crc_footer(buffer, length) -> bool:
+    """Whether the `length` bytes from the buffer position end with the `CRCF` footer of the PlayStation TNFS files"""
+    if length is None or length < 12:
+        return False
+    position = buffer.tell()
+    try:
+        buffer.seek(position + length - 12)
+        return buffer.read(4) == b'CRCF'
+    finally:
+        buffer.seek(position)
 
 
 def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=None):
@@ -298,6 +335,16 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
         elif file_path.lower().endswith('.ini') and _nfs6_car_ini_class(file_path):
             # NFS HP2 PC car spec files Cars/<car>/car.ini, vehicle.ini... and Cars/Cars.ini, Cameras.ini...
             return _nfs6_car_ini_class(file_path)
+        elif _is_nfs6_level_file(file_path, 'drvpath.ini'):
+            # NFS HP2 PC compartment chain of a race tracks/<location>/levelNN/drvpath.ini
+            from resources.eac.maps.nfs6 import Nfs6DrvPathIni
+
+            return Nfs6DrvPathIni
+        elif _is_nfs6_level_file(file_path, 'level.dat'):
+            # NFS HP2 PC level objects tracks/<location>/levelNN/level.dat
+            from resources.eac.maps.nfs6 import Nfs6LevelData
+
+            return Nfs6LevelData
         elif file_path.upper().endswith('.HRZ'):
             # NFS2 / NFS2 SE / NFS3 track sky settings TR<nn>.HRZ, 3TR<nn>*.HRZ
             from resources.eac.horizons import hrz_block_class
@@ -324,6 +371,16 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
             from resources.eac.maps.nfs5_sky import Nfs5SkyBin
 
             return Nfs5SkyBin
+        elif _file_or_archive_item_name(file_path).lower().endswith('.tpg'):
+            # NFS5 car texture pages and body styles GameData/CarModel/<car>.tpg, FEData/Models/<model>.tpg
+            from resources.eac.nfs5_ini import Nfs5TexturePages
+
+            return Nfs5TexturePages
+        elif _file_or_archive_item_name(file_path).lower() == 'packages.ini':
+            # NFS5 stripe packages GameData/CarModel/packages.ini
+            from resources.eac.nfs5_ini import Nfs5StripePackages
+
+            return Nfs5StripePackages
         elif (
             length == 328
             and file_path.lower().endswith('.sim')
@@ -382,12 +439,23 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
 
             if is_nfs5_junctions_size(length):
                 return Nfs5Junctions
+        elif length and _file_or_archive_item_name(file_path).lower() == 'flare.dat':
+            # NFS5 light flares GameData/Render/flare.dat
+            from resources.eac.maps.nfs5 import Nfs5Flares, is_nfs5_flares_size
+
+            if is_nfs5_flares_size(length):
+                return Nfs5Flares
         elif length is not None and file_path.lower().endswith('.edg'):
             # NFS5 track wall edges GameData/Track/<track>.edg
             from resources.eac.maps.nfs5 import Nfs5WallEdges, is_nfs5_wall_edges_size
 
             if is_nfs5_wall_edges_size(length):
                 return Nfs5WallEdges
+        elif length is not None and file_path.lower().endswith('.scn'):
+            # NFS5 track scenes GameData/Track/<track>*.scn (text)
+            from resources.eac.maps.nfs5 import Nfs5TrackScene
+
+            return Nfs5TrackScene
         elif file_path.upper().endswith('.RPL'):
             from resources.eac.replays import TnfsReplay
 
@@ -405,6 +473,11 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
             from resources.common.bitmaps import TargaImage
 
             return TargaImage
+        elif file_path.upper().endswith('.ART') and _is_fce_art_textures(buffer, length):
+            # texture pages of an FCE model (NFS3 GameData/Render/PC, NFS4 Data/GameArt)
+            from resources.eac.geometries import FceArtTextures
+
+            return FceArtTextures
         elif file_path.upper().endswith('.FCE'):
             # FCE4 (NFS4) starts with version number, FCE3 (NFS3) doesn't have it
             if header_bytes in [b'\x14\x10\x10\x00', b'\x15\x10\x10\x00']:
@@ -643,11 +716,20 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
 
             return EacCompressedBlock
         elif resource_id == 0x11:
+            if _ends_with_crc_footer(buffer, length):
+                # the PlayStation games' `Z<track>.TRI`
+                from resources.eac.maps import TnfsPsxTriMap
+
+                return TnfsPsxTriMap
             from resources.eac.maps import TriMap
 
             return TriMap
         elif (
-            header_bytes[0] == 0x00 and header_bytes[1] == 0x40 and header_bytes[2] == 0x13 and header_bytes[3] == 0x80
+            header_bytes[0] == 0x00
+            and header_bytes[1] == 0x40
+            and header_bytes[2] == 0x13
+            and header_bytes[3] == 0x80
+            and not _is_nfsu_bundle_of_geometry(buffer, length)
         ):
             from resources.blackbox.geometries.nfsu import NfsuBinGeometry
 
@@ -668,6 +750,7 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
             from resources.blackbox.maps.nfs6_ps2 import (
                 is_nfs6_ps2_bundle,
                 is_nfs6_ps2_car_bundle,
+                is_nfs6_ps2_model_bundle,
                 is_nfs6_ps2_track_bundle,
             )
 
@@ -680,11 +763,25 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
                     from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2CarGeometry
 
                     return Nfs6Ps2CarGeometry
+                if is_nfs6_ps2_model_bundle(chunk_ids):
+                    from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2ModelBundle
+
+                    return Nfs6Ps2ModelBundle
                 from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2ChunkBundle
 
                 return Nfs6Ps2ChunkBundle
-            # streaming sections table: NFSU race bundle (0x00034107) or NFSU2 location bundle (0x00034110)
-            if 0x00034107 in chunk_ids or 0x00034110 in chunk_ids:
+            # streaming sections table and road network (0x0003B800): NFSMW location bundle
+            if 0x00034110 in chunk_ids and 0x0003B800 in chunk_ids:
+                from resources.blackbox.maps.nfsu import NfsmwLocationBundle
+
+                return NfsmwLocationBundle
+            # streaming sections table without a road network: NFSU2 location bundle
+            if 0x00034110 in chunk_ids:
+                from resources.blackbox.maps.nfsu import Nfsu2LocationBundle
+
+                return Nfsu2LocationBundle
+            # streaming sections table: NFSU race bundle
+            if 0x00034107 in chunk_ids:
                 from resources.blackbox.maps.nfsu import NfsuTrackBundle
 
                 return NfsuTrackBundle
@@ -792,13 +889,15 @@ def _drop_cached_file(name: str, close_source: bool):
 
 
 def _evict_files_cache():
-    """Drops least recently required files over the cache size. Their lazy parts stay readable by whoever still
-    holds the tree (the file is just not shared anymore)"""
+    """Drops least recently required files over the cache size, never the one just read (with the pinned files filling
+    the cache, it stays until the next file is read: its reader's edits of it are kept). Their lazy parts stay
+    readable by whoever still holds the tree (the file is just not shared anymore)"""
     limit = _file_cache_size()
+    newest = next(reversed(files_cache), None)
     for name in list(files_cache.keys()):
         if len(files_cache) <= limit:
             break
-        if name not in pinned_files:
+        if name not in pinned_files and name != newest:
             _drop_cached_file(name, close_source=False)
 
 
@@ -807,6 +906,52 @@ def clear_file_cache(path: str):
     be read anymore (the file is about to be overwritten, or is closed)"""
     unpin_file(path)
     _drop_cached_file(path_to_name(path), close_source=True)
+
+
+def refuse_open_file(path: str):
+    """Raises when the file is open in a tab of the GUI (or holds changes): a write of it besides the tab's own save
+    would lose them, or leave the tab showing other data than the disk"""
+    if path_to_name(path) in pinned_files:
+        raise Exception(f'{path} is open in a tab: close it first')
+
+
+def refuse_open_files(paths: Iterable[str]):
+    """`refuse_open_file` of every file a save writes, before it writes any: a save refused writes none of them"""
+    for path in paths:
+        refuse_open_file(path)
+
+
+def write_game_file(path: str, data: bytes):
+    """Writes a game file besides the one the GUI saves ("Save as race / track"), never one open in a tab: its cached
+    tree dropped first (its unloaded parts read the file)"""
+    import logging
+    from library.lazy import close_file_source
+
+    refuse_open_file(path)
+    clear_file_cache(path)
+    close_file_source(path)
+    with open(path, 'wb') as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    logging.getLogger(__name__).info('Saved %s (%d bytes)', path, len(data))
+
+
+def copy_game_file(source: str, target: str):
+    """Copies a game file to another one ("Save as race / track": a race's textures), never over one open in a tab. A
+    source open in a tab is copied as it is in memory, with its unsaved changes"""
+    import shutil
+
+    if path_to_name(source) in pinned_files:
+        _, block, data = require_file(source)
+        write_game_file(target, block.pack(data))
+        return
+    refuse_open_file(target)
+    from library.lazy import close_file_source
+
+    clear_file_cache(target)
+    close_file_source(target)
+    shutil.copyfile(source, target)
 
 
 def require_file(path: str, lazy: bool = None) -> Tuple[str, 'DataBlock', dict]:

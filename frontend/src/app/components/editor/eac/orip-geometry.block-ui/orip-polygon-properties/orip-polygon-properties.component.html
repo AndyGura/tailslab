@@ -1,0 +1,92 @@
+@if (data && selected.length) {
+  <app-polygon-properties-panel
+    [title]="title"
+    [info]="info"
+    [flags]="flags"
+    [texture]="texture"
+    [uvs]="uvs"
+    [uvHint]="uvHint"
+    [fieldsResource]="fieldsResource"
+    [disabled]="disabled"
+    (flagChange)="setFlag($event.key, $event.on)"
+    (uvChange)="setUv($event.corner, $event.u, $event.v)">
+    <label class="field">
+      <span class="key">Material</span>
+      @if (!orix) {
+        <span
+          class="swatch"
+          [style.background-color]="materialIndex !== null ? materials[materialIndex]?.color : null"></span>
+      }
+      <select [disabled]="disabled" (change)="setMaterial(+$any($event.target).value)">
+        @if (materialIndex === null) {
+          <option value="" selected disabled>Mixed</option>
+        }
+        @for (m of materials; track m.index) {
+          <option [value]="m.index" [selected]="m.index === materialIndex">#{{ m.index }} {{ m.label }}</option>
+        }
+      </select>
+    </label>
+    @if (ownImage; as image) {
+      <label
+        class="field"
+        matTooltip="The PSH image of the polygon: its material gives each of its polygons an image of its own"
+        matTooltipPosition="left">
+        <span class="key">Image</span>
+        <select [disabled]="disabled" (change)="setOwnImage($any($event.target).value)">
+          @if (image.value === null) {
+            <option value="" selected disabled>Mixed</option>
+          } @else if (!image.value) {
+            <option value="" selected disabled>None</option>
+          }
+          @for (name of imageOptions(image.value); track name) {
+            <option [value]="name" [selected]="imageSelected(name, image.value)">{{ name }}</option>
+          }
+        </select>
+      </label>
+    }
+
+    <div sections>
+      @if (material; as m) {
+        <details class="section" open>
+          <summary>
+            <span class="title">Material #{{ m.index }}</span>
+          </summary>
+          <div class="body">
+            <div class="info">
+              Used by {{ m.users }} {{ m.users === 1 ? 'polygon' : 'polygons' }}: they all change with it
+            </div>
+            @if (orix && m.data.textures?.per_polygon_textures) {
+              <div class="info">Its polygons have images of their own</div>
+            } @else {
+              <label class="field">
+                <span class="key">{{ orix ? 'Image' : 'Bitmap' }}</span>
+                <select [disabled]="disabled" (change)="setMaterialValue('file_name', $any($event.target).value)">
+                  <option value="" [selected]="!m.data.file_name">{{ orix ? 'None' : 'None (flat colour)' }}</option>
+                  @for (name of imageOptions(m.data.file_name); track name) {
+                    <option [value]="name" [selected]="imageSelected(name, m.data.file_name)">{{ name }}</option>
+                  }
+                </select>
+              </label>
+            }
+            @if (!orix) {
+              <label class="field">
+                <span class="key">Colour</span>
+                <input
+                  type="color"
+                  [disabled]="disabled"
+                  [value]="hex(m.data.color)"
+                  (change)="setMaterialColor($any($event.target).value)" />
+                <span class="info" matTooltip="The colour of the polygons drawn without the bitmap">{{
+                  hex(m.data.color)
+                }}</span>
+              </label>
+            }
+            @if (materialName(m.data)) {
+              <div class="info">Name {{ materialName(m.data) }}</div>
+            }
+          </div>
+        </details>
+      }
+    </div>
+  </app-polygon-properties-panel>
+}

@@ -7,10 +7,12 @@ import {
   MeshBasicMaterial,
   Object3D,
   Texture,
-  TextureLoader,
   Vector3,
 } from 'three';
+import { AssetTextureLoader } from './asset-texture-loader';
 import { setupNfs1Texture } from './nfs1-model-utils';
+import { CarMeshController } from './car-mesh-controller';
+import { SceneSun } from './scene-sky';
 import { Pnt3, Point3 } from '@gg-web-engine/core';
 
 // tnfs_car_data.tire_skid_front/rear bits, set by the player's physics (tnfs_car_tire_force): wheels locked (brakes,
@@ -203,7 +205,12 @@ function biasTowardCamera(material: Material, gap: { value: number }) {
   material.customProgramCacheKey = () => 'tnfs-wheel-bias';
 }
 
-export class TnfsCarMeshController {
+/**
+ * TNFS car (PC, PSX, Saturn): the tyre textures (`updateTyres`), steering, the tail lights the game lights while
+ * braking (`tailLightsOn`), a cop's light bar (`lightBar`, `sirenActive`, `updateLights`). CarMeshController: no
+ * headlights, reverse lights, nitrous, damage, dummies or lighting (the cars are drawn unlit)
+ */
+export class TnfsCarMeshController implements CarMeshController {
   frontTyreMaterial: MeshBasicMaterial | null = null;
   rearTyreMaterial: MeshBasicMaterial | null = null;
 
@@ -271,6 +278,53 @@ export class TnfsCarMeshController {
     if (value === this._lightBar) return;
     this._lightBar = value;
     this.recolor(this.carColors?.light_bar?.textures);
+  }
+
+  // CarMeshController
+
+  /** The car's speed (m/s) the tyre textures follow in `update`; the game passes it to `updateTyres` with the skids */
+  speed = 0;
+  // where the car is in `update`'s motion along x (the front tyres stand on a car that does not move, see updateTyres)
+  private previewX = 0;
+
+  /** The tail lights are the brake lights: `tailLightsOn` */
+  get hasBrakeLights(): boolean {
+    return !!this.carColors?.tail_lights;
+  }
+
+  get brakeLightsOn(): boolean {
+    return this.tailLightsOn;
+  }
+
+  set brakeLightsOn(value: boolean) {
+    this.tailLightsOn = value;
+  }
+
+  /** A light bar flashes with `lightBar` 'siren' only */
+  get hasSiren(): boolean {
+    return !!this.carColors?.light_bar;
+  }
+
+  readonly hasHeadlights = false;
+  headlightsOn = false;
+  readonly hasReverseLights = false;
+  reverseLightsOn = false;
+  readonly hasNitrous = false;
+  nitrous = false;
+  readonly hasDamage = false;
+  damage = 0;
+  sceneLighting: SceneSun | null = null;
+
+  moveDummy(_id: string, _position: [number, number, number]): void {}
+
+  /**
+   * The tyre textures as if the car drove along x at `speed` (x 1.25, as nfs-web's /car-tex-debug) without skids
+   * (`updateTyres`), and the siren (`updateLights`)
+   */
+  update(deltaMs: number): void {
+    this.previewX += (this.speed * 1.25 * deltaMs) / 1000;
+    this.updateTyres(deltaMs, this.speed, 0, 0, { x: this.previewX, y: 0, z: 0 });
+    this.updateLights(deltaMs);
   }
 
   /** Lights over time (the siren), once per frame */
@@ -573,8 +627,8 @@ export class TnfsCarMeshController {
       return;
     }
 
-    const loader = new TextureLoader();
-    // the GLB's UVs, as its own (embedded, identical) tyre images: not flipped, unlike TextureLoader's default
+    const loader = new AssetTextureLoader();
+    // the GLB's UVs, as its own (embedded, identical) tyre images: not flipped, unlike the loader's default
     const loadTyres = (name: string) =>
       [1, 2, 3, 4].map(i => {
         const t = loader.load(`${assetsPath}/${name}${i}.png`);

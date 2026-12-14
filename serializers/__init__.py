@@ -27,6 +27,7 @@ from .bitmaps import (
     ShpiTextSerializer,
     NfsuTexturePackSerializer,
     Nfs6Ps2TexturePackSerializer,
+    PackTextureSerializer,
 )
 from .fonts import FfnFontSerializer
 from .geometries import (
@@ -35,11 +36,16 @@ from .geometries import (
     GeoGeometrySerializer,
     CrpGeometrySerializer,
     Fce3GeometrySerializer,
+    FceArtTexturesSerializer,
     Fce4GeometrySerializer,
     EaglModelSerializer,
     Nfs6Ps2CarSerializer,
+    Nfs6Ps2ModelBundleSerializer,
+    Nfs6Ps2MeshSerializer,
+    Nfs6Ps2SolidPackSerializer,
     TnfsSaturnOrixGeometrySerializer,
     NfsuBinGeometrySerializer,
+    NfsuSolidSerializer,
 )
 from .json import (
     JsonSerializer,
@@ -55,12 +61,17 @@ from .ini import IniFileSerializer
 from .misc.ea_field_descriptions import EaFieldDescriptionsSerializer
 from .maps import (
     TriMapSerializer,
+    TnfsPsxTriMapSerializer,
     TrkMapSerializer,
     FrdMapSerializer,
     Nfs4FrdMapSerializer,
     Nfs6AiPathsSerializer,
-    NfsuTrackBundleSerializer,
     Nfs6Ps2TrackBundleSerializer,
+)
+from .blackbox_world import (
+    NfsuWorldSerializer,
+    Nfsu2WorldSerializer,
+    NfsmwWorldSerializer,
 )
 from .videos import FfmpegSupportedVideoSerializer
 from .tnfs_saturn import (

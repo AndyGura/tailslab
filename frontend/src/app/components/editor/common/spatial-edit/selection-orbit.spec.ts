@@ -83,6 +83,29 @@ describe('SelectionOrbit', () => {
     expect(isTouchpadScroll(wheel({ deltaY: 3, deltaMode: WheelEvent.DOM_DELTA_LINE }, -120))).toBeFalse();
   });
 
+  it('should pan the camera and the pivot with Shift, and turn with a plain left drag when told to', () => {
+    // the camera looks along +y: dragging the view to the right takes the camera to the left
+    drag(2, 50, { shiftKey: true });
+    expect(eye().x).toBeLessThan(0);
+    expect(eye().y).toBeCloseTo(-10, 6);
+    expect(orbit.pivot!.x).toBeCloseTo(eye().x, 6);
+    expect(orbit.pivot!.y).toBeCloseTo(0, 6);
+    orbit.orbitWithLeftButton = true;
+    const before = eye();
+    drag(0, 100);
+    expect(eye().distanceTo(before)).toBeGreaterThan(0.1);
+    expect(eye().distanceTo(orbit.pivot!)).toBeCloseTo(10, 6);
+  });
+
+  it('should come no closer to the pivot than its minimum distance', () => {
+    orbit.minDistance = 9;
+    canvas.dispatchEvent(wheel({ deltaY: -100 }, 120));
+    expect(eye().length()).toBeCloseTo(10, 6);
+    orbit.minDistance = 0.05;
+    canvas.dispatchEvent(wheel({ deltaY: -100 }, 120));
+    expect(eye().length()).toBeCloseTo(10 / 1.15, 4);
+  });
+
   it('should do nothing without a selection', () => {
     orbit.enabled = false;
     drag(2, 100);

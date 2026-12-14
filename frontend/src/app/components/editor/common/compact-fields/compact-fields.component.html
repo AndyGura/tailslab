@@ -1,0 +1,112 @@
+<ng-template #fieldsTemplate let-fields>
+  @for (f of fields; track f.key) {
+    @switch (f.kind) {
+      @case ('group') {
+        <div class="group">
+          <div class="groupTitle" [matTooltip]="f.description">{{ f.label }}</div>
+          <ng-container *ngTemplateOutlet="fieldsTemplate; context: { $implicit: f.children }"></ng-container>
+        </div>
+      }
+      @case ('flags') {
+        <div class="row">
+          <span class="key" [matTooltip]="f.description || f.label">{{ f.label }}</span>
+          <div class="checks">
+            @for (c of f.children; track c.key) {
+              <label class="check" [matTooltip]="c.description">
+                <input
+                  type="checkbox"
+                  [checked]="valueAt(c.path)"
+                  [disabled]="disabled || f.readonly"
+                  (change)="set(c.path, $any($event.target).checked)" />
+                {{ c.label }}
+              </label>
+            }
+          </div>
+        </div>
+      }
+      @case ('checkbox') {
+        <div class="row">
+          <span class="key" [matTooltip]="f.description || f.label">{{ f.label }}</span>
+          <div class="checks">
+            <input
+              type="checkbox"
+              [checked]="valueAt(f.path)"
+              [disabled]="disabled || f.readonly"
+              (change)="set(f.path, $any($event.target).checked)" />
+          </div>
+        </div>
+      }
+      @case ('point') {
+        <div class="row">
+          <span class="key" [matTooltip]="f.description || f.label">{{ f.label }}</span>
+          <div class="values">
+            @for (c of f.children; track c.key) {
+              <label>
+                <span class="axis">{{ c.label }}</span>
+                <input
+                  type="number"
+                  step="any"
+                  [value]="shownNumber(c.path)"
+                  [disabled]="disabled || f.readonly"
+                  (change)="setNumber(c, $any($event.target))" />
+              </label>
+            }
+          </div>
+        </div>
+      }
+      @case ('number') {
+        <div class="row">
+          <span class="key" [matTooltip]="f.description || f.label">{{ f.label }}</span>
+          <div class="values">
+            <label>
+              <input
+                type="number"
+                step="any"
+                [value]="shownNumber(f.path)"
+                [disabled]="disabled || f.readonly"
+                (change)="setNumber(f, $any($event.target))" />
+            </label>
+          </div>
+        </div>
+      }
+      @case ('angle') {
+        <div class="row">
+          <span class="key" [matTooltip]="f.description || f.label">{{ f.label }}</span>
+          <div class="values">
+            <label>
+              <input
+                type="number"
+                step="any"
+                [value]="shownDegrees(f)"
+                [disabled]="disabled || f.readonly"
+                (change)="setDegrees(f, $any($event.target))" />
+              <span class="unit">°</span>
+            </label>
+          </div>
+        </div>
+      }
+      @case ('enum') {
+        <div class="row">
+          <span class="key" [matTooltip]="f.description || f.label">{{ f.label }}</span>
+          <div class="values">
+            <label>
+              <select [disabled]="disabled || f.readonly" (change)="set(f.path, $any($event.target).value)">
+                @for (option of f.options; track option) {
+                  <option [value]="option" [selected]="valueAt(f.path) === option">{{ option }}</option>
+                }
+              </select>
+            </label>
+          </div>
+        </div>
+      }
+      @default {
+        <div class="other">
+          <app-editor [resourceOrError]="otherResource(f)" [disabled]="disabled"></app-editor>
+        </div>
+      }
+    }
+  }
+</ng-template>
+<div class="fields">
+  <ng-container *ngTemplateOutlet="fieldsTemplate; context: { $implicit: fields }"></ng-container>
+</div>

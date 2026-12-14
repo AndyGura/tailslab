@@ -1,0 +1,77 @@
+@use '../../../common/model-editor/editor-3d';
+
+:host {
+  display: block;
+}
+
+.section {
+  @include editor-3d.section;
+}
+
+.properties {
+  @include editor-3d.properties;
+  row-gap: 4px;
+}
+
+// a property: a dim key, then its values, side by side
+.row {
+  display: flex;
+  align-items: center;
+  column-gap: 4px;
+  min-height: 22px;
+
+  > .key {
+    width: 4.8rem;
+    flex-shrink: 0;
+    color: editor-3d.$text-dim;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  // the titles of the columns of the rows under it
+  &.header {
+    min-height: 0;
+    color: editor-3d.$text-dim;
+    font-size: 11px;
+
+    .column {
+      flex: 1;
+      text-align: center;
+    }
+  }
+}
+
+.values {
+  @include editor-3d.fields;
+  flex: 1;
+  min-width: 0;
+
+  .axis {
+    font-weight: normal;
+    padding: 2px 3px;
+  }
+}
+
+.info {
+  color: editor-3d.$text-dim;
+}
+
+// a value shown as text in a row (a sound's bank, a trigger line's ends)
+.row > .text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// a small button in a row (play a sound, open its bank)
+.icon-button {
+  @include editor-3d.button;
+  padding: 1px 6px;
+}
+
+app-compact-fields {
+  margin: 6px 8px;
+}

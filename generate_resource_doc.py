@@ -23,11 +23,13 @@ from resources.eac import field_descriptions as eac_field_descriptions
 from resources.eac import fedata as eac_fedata
 from resources.eac import nfs5_career as eac_nfs5_career
 from resources.eac import nfs5_ai as eac_nfs5_ai
+from resources.eac import nfs5_ini as eac_nfs5_ini
 from resources.blackbox.bitmaps import nfsu as blackbox_bitmaps_nfsu
 from resources.blackbox.maps import nfsu as blackbox_maps_nfsu
 from resources.blackbox.maps import nfsu2 as blackbox_maps_nfsu2
 from resources.blackbox.maps import nfs6_ps2 as blackbox_maps_nfs6_ps2
 from resources.eac import nfs6_car_specs
+from resources.eac.maps import nfs6 as eac_maps_nfs6
 from resources.eac import ini as eac_ini
 from resources.blackbox.maps import nfsmw as blackbox_maps_nfsmw
 from resources.blackbox.bitmaps import nfs6_ps2 as blackbox_bitmaps_nfs6_ps2
@@ -219,6 +221,8 @@ EXPORT_RESOURCES = {
 
 **\\*.INF** horizon settings of a track at a time of day, plain text. {render_type(eac_psx.TnfsPsxHorizonInfo())}
 
+**Z<track>.TRI** the track: the PC TRI ([TNFS_SE.md](TNFS_SE.md#trimap)) followed by a CRC footer, {render_type(eac.maps.TnfsPsxTriMap())}. Its textures are images of `Z<track><A|B|C>.PSH` of the time of day: the texture id i * 3 + v (v = 0, 1, 2: A, B, C) is the image `%02d%c0` (else `%02d%c1`), a prop bitmap of `resource_id` r the image `%02d00` of r / 4, `ga00` / `ga01` the fence textures after the last texture found (SLUS_002.04 0x80044e5c); in rally mode `Z<track>R.PSH` is read first, its images taking their places. A model prop of `resource_id` r is the item r of `Z<track>_POR.FAM`
+
 **Z<track>_PSH.FAM** {render_type(eac.archives.WwwwBlock())} of {render_type(eac.archives.ShppBlock())} items. The CRC footer follows its last item
 
 **Z<track>_POR.FAM** track props. {render_type(eac.archives.WwwwBlock())} of {render_type(eac.geometries.OrixGeometry())} items, the textures of each are the item of the same index of `Z<track>_PSH.FAM`. The CRC footer follows its last item
@@ -262,6 +266,17 @@ EXPORT_RESOURCES = {
                 eac_psx_audios.TnfsPsxPatch(),
                 eac_psx_audios.TnfsPsxVagBank(),
                 eac_psx_audios.TnfsPsxVagSample(),
+            ],
+            'Maps': [
+                eac.maps.TnfsPsxTriMap(),
+                eac.maps.RoadSplinePoint(),
+                eac.maps.PropDescr(),
+                eac.maps.MapProp(),
+                eac.maps.TerrainEntry(),
+                eac.maps.AIEntry(),
+                eac.maps.ModelPropDescrData(),
+                eac.maps.BitmapPropDescrData(),
+                eac.maps.TwoSidedBitmapPropDescrData(),
             ],
             'Misc': [
                 eac_psx.TnfsPsxHorizonInfo(),
@@ -597,6 +612,8 @@ EXPORT_RESOURCES = {
 
 **\\*.COL** track additional data. {render_type(eac.maps.Nfs3MapColFile())}
         
+**\\*.ART** texture pages of an FCE model (`GameData/Render/PC`: the cone, the police officers). {render_type(eac.geometries.FceArtTextures())}
+
 **\\*.FCE** 3D model (car.fce in car.viv: car model). {render_type(eac.geometries.Fce3Geometry())}
 
 **\\*.FFN** bitmap font. {render_type(eac.fonts.FfnFont())}
@@ -625,6 +642,8 @@ EXPORT_RESOURCES = {
                 eac.geometries.Fce3Geometry(),
                 eac.geometries.Fce3Triangle(),
                 eac.geometries.FceColor(),
+                eac.geometries.FceArtTextures(),
+                eac.geometries.FceArtPage(),
             ],
             'Maps': [
                 # FRD
@@ -795,15 +814,24 @@ EXPORT_RESOURCES = {
 
 **\\*.crp** geometry file. {render_type(eac.geometries.CrpGeometry())}, [compressed](eac_compressions.md)
 
+**GameData/CarModel/\\<car\\>.tpg** (a front-end model's **FEData/Models/\\<model\\>.tpg** too) the texture pages and body styles of a car. {render_type(eac_nfs5_ini.Nfs5TexturePages())}
+
+**GameData/CarModel/packages.ini** the stripe packages of every car. {render_type(eac_nfs5_ini.Nfs5StripePackages())}
+
 **GameData/Track/\\<track\\>.jnc** junction weights of the road spline. {render_type(eac.maps.Nfs5Junctions())}
 
 **GameData/Track/\\<track\\>.edg** wall edges of the track collision. {render_type(eac.maps.Nfs5WallEdges())}
 
+**GameData/Render/flare.dat** the flares of the lights (track lights, the sun's lens flares). {render_type(eac.maps.Nfs5Flares())}
+
 **GameData/Track/animdefs.txt** track object definitions, read by Porsche.exe 0x47eba0: lowercased, keeping only letters, digits and `; {{ }} = :` (so `radius=0.5` reads `05` = 5), `//` comments to the line end dropped. Sections `section:anim{{...}}` (definitions, 0x47dcf0), `section:audio{{...}}` (0x47d6b0), anything else skipped by brace matching. Keys, prefix matched in this order: `section:piece`, `tag` (the first 4 characters, upper case, as the `tag` of [CrpBasePartData](#crpbasepartdata)), `speed`, `collidetype` (`ksmackable` 3, `kcylinder` 1, `kbox` 2, anything else (e.g. `0`) leaves 0), `audiotype` (`kaudsign` 0 .. `kaudrock` 12), `mass`, `velocityfactor` (x 0.001), `frametickoffset`, `ticksperverframe` (default 8), `radius` (default 0.5), `triggerable`, `drivethru`, `drivethrough`, `dynamiclight`. A tag without a definition gets the first definition (`ENDW`, kBox): castle's two `SGN1` articles become boxes. Collidable objects of the static bundles: alps 263 cylinders (BUSH, STRE), castle 430 cylinders + 93 boxes, industrial 32 cylinders + 64 boxes, skidpad 19 boxes, monaco1..5 30..41 PILR cylinders + 3..10 SBOX boxes (castle 32 and industrial 10 more boxes in instance bundles). A `kCylinder` article collides as a post of radius 0.25 at the centre of its box (0x486690: the definition's `radius` is only the hit's crash argument), a `kBox` one as the smallest rectangle around its vertices in x / z (0x474cb0), both through the instance's transformation and two dimensional (any height); `drivethru` objects of the static bundle are passed through (a crash sound), the instance and scene bundles' objects are knocked over by the first hit when the first piece's quat group template has an animation (0x476380), else solid, and never hit when that template's animation loops (started at load). The chunked track export (maps__save_as_chunked) writes the collision world as the game builds it, faces, wall edges and objects, a `terrain_chunk_<i>.collision.json` per terrain chunk (each element in the chunk nearest to it in x / z; `serializers/misc/nfs5_track_collision.py`, checked equal to the nfs-web port's world on every track).
 
-**GameData/Track/\\<track\\>\\*.scn** track scenes (sounds, track objects, triggers, cameras, particles), text, not parsed. Checked against Porsche.exe (the unprotected one, in an emulator). The parser 0x46c220 reads a file with fscanf `%s`, word by word to its end (MSVC text mode: CRLF reads as LF); the words `AUDIO_ELEMENT`, `GEOM_ELEMENT`, `TRIGGER_ELEMENT`, `CAMERA_ELEMENT` and `PARTICLE_ELEMENT` start an element, which reads its own fields (the reader at +4 of its class's vtable); any other word is skipped. The files read (0x46ccb0): every `*.scn` of the track folder whose name in upper case starts with the track's name in upper case and whose rest starts with none of `_FSTART`, `_BSTART`, `_ST` (`<track>_audio.scn`, `<track>_cameras.scn`...), in the folder's order; then the start file (0x46d600), `<track>_fstart.scn`, or `<track>_bstart.scn` in a reversed race (REVERSE 0x657430 == 1). Skill test races (race type 4) read `<track>_st<n>.scn` instead (0x46d330). The Monte Carlo circuits (monaco1..5) and the skid pad have no start file. Elements:
+**GameData/Track/\\<track\\>\\*.scn** track scenes (sounds, track objects, triggers, cameras, particles), text; the converter types the sound sources (`AUDIO_ELEMENT`), objects (`GEOM_ELEMENT`), trigger lines (`TRIGGER_ELEMENT`) and cameras (`CAMERA_ELEMENT`) of the versions the game's files have and keeps the rest of the text: {render_type(eac.maps.Nfs5TrackScene())} Checked against Porsche.exe (the unprotected one, in an emulator). The parser 0x46c220 reads a file with fscanf `%s`, word by word to its end (MSVC text mode: CRLF reads as LF); the words `AUDIO_ELEMENT`, `GEOM_ELEMENT`, `TRIGGER_ELEMENT`, `CAMERA_ELEMENT` and `PARTICLE_ELEMENT` start an element, which reads its own fields (the reader at +4 of its class's vtable); any other word is skipped. The files read (0x46ccb0): every `*.scn` of the track folder whose name in upper case starts with the track's name in upper case and whose rest starts with none of `_FSTART`, `_BSTART`, `_ST` (`<track>_audio.scn`, `<track>_cameras.scn`...), in the folder's order; then the start file (0x46d600), `<track>_fstart.scn`, or `<track>_bstart.scn` in a reversed race (REVERSE 0x657430 == 1). Skill test races (race type 4) read `<track>_st<n>.scn` instead (0x46d330). The Monte Carlo circuits (monaco1..5) and the skid pad have no start file. Elements:
 
 - `GEOM_ELEMENT` (CGeomElem, constructor 0x46a0d0, reader 0x46a2b0): a version (`%d`), then for versions 1..5 the position (`%f %f %f`), the rotation (3x3, `%f` x 9, by rows), then version 1, 2: `%d` x 6 (the first is the object tag, +0x7c); version 3: `%d` x 7 (the second is the tag); version 4: `%d` x 8 (the second is the tag, the low 16 bits of the eighth a signed scale percent for x, y and z); version 5: `%d` x 7 (the second is the tag), then the scale (`%f %f %f`, percent). Versions 2 and up then read two lines with fgets (the rest of the last line, then the element's name, e.g. `Geometry Element`). Defaults: position 0, identity rotation, tag -1, scale 100. The game turns each into a scene instance of the track's template article with that tag (0x46d1d0), which collides like the track's other articles. In the game's files they are the finish banners (tag `FNSH`, 2..5 a race, no collision type). The chunked track export lists them in `track_layout.json` `scene_objects` (`forward` / `backward`: template scene, article, tag, position, rows).
+- `AUDIO_ELEMENT` (CAudioElem): the sound sources, [Nfs5AudioElement](#nfs5audioelement); Porsche.exe's track sound sources are those of every file read (in the game's files `<track>_audio.scn`, industrial's `industrial_aud.scn`). Their sounds are the banks of `GameData/Sounds/track.viv` (0x4affd0: a table of 1000 entries, a bank at the number `atoi` reads from the last 7 characters of its name, `crows1_006.bnk` at 6, a later bank of a number replacing an earlier one; each of the 593 banks holds one sound).
+- `CAMERA_ELEMENT` (vtable 0x5b4228, constructor 0x469230, reader 0x469330): the trackside cameras of `<track>_cameras.scn`, [Nfs5CameraElement](#nfs5cameraelement) (version 4 in every file).
+- `PARTICLE_ELEMENT` (constructor 0x46b550): in no file of the game.
 - `TRIGGER_ELEMENT` (CTriggerElem, vtable 0x5b4554, constructor 0x46dbe0, reader 0x46ddd0): a version (`%d`), then for versions 1..5 the position (`%f %f %f`, +8), the rotation (`%f` x 9, +0x14), a list `%d %d %f %f %f %f %f %d %d %d %d ...` (14..17 values in the game's files) whose first value is the trigger type (+0x7c), the two ends of the trigger line (`%f` x 6), `%d %f %f %f %d %f %f %f`, and the two fgets lines. The trigger list 0x628170 (filled by 0x46c8d0) holds every trigger of types 0, 1 and 2 in file order; 0x46d290(type) returns the first one of a type. Type 2 is the start: the race restart (0x410730) puts the grid on the road spline slice nearest to its position (the track position updated from slice 1 to it, 0x473210 / 0x474440), the grid places count from that slice. Type 1 is the finish: the race fraction of its slice is the finish fraction (car +0xb04). Every track's start file has exactly one of each (the forward start trigger near the course's start, the backward file's at its other end); without a start file the grid starts at slice 1 (open tracks with more than 99 junction slices: 50).
 
 Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.103729`, the rotation, `2 0 1.000000 3.000000 0.250000 0.000000 200.000000 0 -1 -1 0 -1 -1 0 0 0 0` (the start), the trigger line's ends; its second trigger's list starts with `1 1` (the finish).
@@ -862,6 +890,13 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
                 eac.maps.Nfs5Junction(),
                 eac.maps.Nfs5WallEdges(),
                 eac.maps.Nfs5WallEdge(),
+                eac.maps.Nfs5Flares(),
+                eac.maps.Nfs5Flare(),
+                eac.maps.Nfs5TrackScene(),
+                eac.maps.Nfs5AudioElement(),
+                eac.maps.Nfs5GeomElement(),
+                eac.maps.Nfs5TriggerElement(),
+                eac.maps.Nfs5CameraElement(),
             ],
             'Physics': [
                 eac.car_specs.Nfs5CarPhysics(),
@@ -896,6 +931,12 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
                 eac_nfs5_ai.Nfs5AiControl(),
                 eac_nfs5_ai.Nfs5AiRacingLine(),
                 eac_nfs5_ai.Nfs5AiLinePoint(),
+            ],
+            'Car model files': [
+                eac_nfs5_ini.Nfs5TexturePages(),
+                eac_nfs5_ini.Nfs5StripePackages(),
+                *eac_nfs5_ini.NFS5_INI_SECTIONS,
+                eac_ini.IniOtherSection(),
             ],
             'Geometries': [
                 eac.geometries.nfs5.CrpGeometry(),
@@ -969,6 +1010,12 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
 
 **levelNN\\aipaths.dat** race route. {render_type(eac.maps.Nfs6AiPaths())}
 
+**levelNN\\level.dat** the level's objects: the start / finish line, the start grid, the game objects. {render_type(eac.maps.Nfs6LevelData())}
+
+**levelNN\\drvpath.ini** the compartments the race streams along its route, their fog. {render_type(eac.maps.Nfs6DrvPathIni())}
+
+The race of a level (what the track viewer's route editing writes): `resources/eac/maps/nfs6_race.py`.
+
 **cars\\<car>\\car.ini**, **car_hp.ini**, **car_cop.ini**, **carracer.ini** car physics (player, hot pursuit, police, AI racer). {render_type(nfs6_car_specs.Nfs6CarIni())}
 
 **cars\\<car>\\vehicle.ini** shading, skins, paint swatches, light glows. {render_type(nfs6_car_specs.Nfs6VehicleIni())}
@@ -1014,6 +1061,15 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
                 eac.maps.Nfs6AiPathGraph(),
                 eac.maps.Nfs6AiPath(),
                 eac.maps.Nfs6AiPathPoint(),
+                eac.maps.Nfs6LevelData(),
+                eac.maps.Nfs6LevelGobDefinitions(),
+                eac.maps.Nfs6LevelGob(),
+                eac.maps.Nfs6LevelGobReference(),
+                eac.maps.Nfs6LevelGobModel(),
+                eac.maps.Nfs6LevelObjects(),
+                eac.maps.Nfs6LevelPlacement(),
+                eac.maps.Nfs6DrvPathIni(),
+                *eac_maps_nfs6.NFS6_DRVPATH_SECTIONS,
             ],
             'Car specs': [
                 nfs6_car_specs.Nfs6CarIni(),
@@ -1065,12 +1121,15 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
 
 **GLOBAL/GLOBALB.LZC** global chunk bundle: besides textures and lighting materials the car types table and paints, the settings of every track ({render_type(blackbox_maps_nfs6_ps2.Nfs6Ps2TrackInfos())}), the driver characters and their body types, the AI's difficulty settings ({render_type(blackbox_maps_nfs6_ps2.Nfs6Ps2DifficultyInfo())}). {render_type(blackbox_maps_nfs6_ps2.Nfs6Ps2ChunkBundle())}
 
+**GLOBAL/INGAMEB.LZC** (the race props, the drivers), **FRONTEND/FRONTB.LZC** (the front end's platform, track minis and car cover), a car's **DASHGEOM.BIN** (its dashboard), **GLOBAL/CHARACTERSA.BIN** (the drivers): bundles of models, opened as an archive of their chunks, a mesh pack as a list of its meshes, each in the model editor with the game's shading, a texture pack as a list of its images. {render_type(blackbox_maps_nfs6_ps2.Nfs6Ps2ModelBundle())}
+
 **TRACKS/TEX\\<track\\>LOCATION.BIN**, **TRACKS/TEX\\<track\\>TRACK.BIN**, **GLOBAL/\\*.BIN** texture packs and other chunk bundles. {render_type(blackbox_maps_nfs6_ps2.Nfs6Ps2ChunkBundle())}
 
 **SOUND/JUKEBOXM.JBC** in-game music: the songs of the PC game, stereo PS-ADPCM. {render_type(blackbox_audios_nfs6_ps2.Nfs6Ps2Jukebox())}""",
         'blocks': {
             'Maps': [
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackBundle(),
+                blackbox_maps_nfs6_ps2.Nfs6Ps2ModelBundle(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2ChunkBundle(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2Scenery(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2SceneryHeader(),
@@ -1078,6 +1137,8 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
                 blackbox_maps_nfs6_ps2.Nfs6Ps2SceneryInfo(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2SceneryInstances(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2SceneryInstance(),
+                blackbox_maps_nfs6_ps2.Nfs6Ps2VisibleZones(),
+                blackbox_maps_nfs6_ps2.Nfs6Ps2VisibleZone(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPath(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPathHeader(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPathRecord(),
@@ -1170,7 +1231,7 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
         'title': 'NFS Underground file specs',
         'file_list': f"""**CARS/\\*/GEOMETRY.BIN** car geometry. {render_type(blackbox.geometries.NfsuBinGeometry())}
 
-**TRACKS/TRACKBnnnn.lzc** race bundle (JDLZ-compressed): streaming sections table and race data. Opened in the track viewer together with the city sections from **TRACKS/STREAM\\*.BUN** next to it. {render_type(blackbox_maps_nfsu.NfsuTrackBundle())}
+**TRACKS/TRACKBnnnn.lzc** race bundle (JDLZ-compressed): streaming sections table, the drivable sections' boundaries and visible lists, race data (route, start grids and timing lines, roads, the ground for the physics). Opened in the world editor together with the city sections from **TRACKS/STREAM\\*.BUN** next to it (every circuit and sprint race: all of Olympic City, **TRACKS/STREAML1RA.BUN**); its route edited there and saved as another race of its kind. {render_type(blackbox_maps_nfsu.NfsuTrackBundle())}
 
 **TRACKS/STREAM\\*.BUN** streamed city sections (scenery, geometry, textures), each 0x800-aligned. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
 
@@ -1187,15 +1248,37 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
                 blackbox_maps_nfsu.NfsuSceneryInfo(),
                 blackbox_maps_nfsu.NfsuSceneryInstances(),
                 blackbox_maps_nfsu.NfsuSceneryInstance(),
+                blackbox_maps_nfsu.NfsuVisibleSections(),
+                blackbox_maps_nfsu.NfsuSectionBoundaries(),
+                blackbox_maps_nfsu.NfsuSectionBoundary(),
+                blackbox_maps_nfsu.NfsuVisibleSectionLists(),
+                blackbox_maps_nfsu.NfsuVisibleSectionList(),
+                blackbox_maps_nfsu.NfsuRaceDrivableSections(),
+                blackbox_maps_nfsu.NfsuRaceDrivableSectionList(),
+                blackbox_maps_nfsu.NfsuRaceLoadedSections(),
+                blackbox_maps_nfsu.NfsuRaceLoadedSectionList(),
                 blackbox_maps_nfsu.NfsuTrackPath(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPathHeader(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPathRecord(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPathPoints(),
                 blackbox_maps_nfs6_ps2.Nfs6Ps2TrackPathPoint(),
+                blackbox_maps_nfsu.NfsuTrackPathZones(),
+                blackbox_maps_nfsu.NfsuTrackPathZone(),
+                blackbox_maps_nfsu.NfsuPositionMarkers(),
+                blackbox_maps_nfsu.NfsuPositionMarker(),
                 blackbox_maps_nfsu.NfsuRoads(),
                 blackbox_maps_nfsu.NfsuRoad(),
                 blackbox_maps_nfsu.NfsuRoadLane(),
                 blackbox_maps_nfsu.NfsuRoadNode(),
+                blackbox_maps_nfsu.NfsuTopologyTreeNodes(),
+                blackbox_maps_nfs6_ps2.Nfs6Ps2TopologyTreeNode(),
+                blackbox_maps_nfsu.NfsuTopologyTreeSquares(),
+                blackbox_maps_nfsu.NfsuTopologyTreeSquare(),
+                blackbox_maps_nfsu.NfsuTopologyTreePolygons(),
+                blackbox_maps_nfsu.NfsuTopologyTreePolygon(),
+                blackbox_maps_nfsu.NfsuTopologyTreeIndexes(),
+                blackbox_maps_nfsu.NfsuTrackInfos(),
+                blackbox_maps_nfsu.NfsuTrackInfo(),
             ],
             'Images': [
                 blackbox_bitmaps_nfsu.NfsuTexturePack(),
@@ -1254,21 +1337,27 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
 
 **CARS/\\*/TEXTURES.BIN**, **CARS/TEXTURES.BIN** car texture packs, every texture compressed separately (JDLZ or HUFF). {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
 
-**TRACKS/LnRA.BUN** location bundle: streaming sections table and textures shared by the city. Opened in the track viewer together with the city sections from **TRACKS/STREAMLnRA.BUN** next to it. {render_type(blackbox_maps_nfsu.NfsuTrackBundle())}
+**TRACKS/L4Rx.BUN** location bundle (L4RA: Bayview): streaming sections table, the sections' boundaries and visible lists, scenery overrides and groups, streamer barriers. Opened in the world editor together with the city sections from **TRACKS/STREAML4Rx.BUN** next to it. {render_type(blackbox_maps_nfsu.Nfsu2LocationBundle())}
 
-**TRACKS/STREAMLnRA.BUN** streamed city sections (scenery, geometry, textures), each 0x800-aligned. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
+**TRACKS/STREAML4Rx.BUN** streamed city sections (scenery, geometry, textures), each 0x800-aligned. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
 
-**TRACKS/ROUTESLnRx/Routes\\*.bin** roads of the location (RoutesAll.bin: every road, shown on the track viewer's minimap of **TRACKS/LnRx.BUN**), of free roam and of each race (forward / backward). {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
+**TRACKS/ROUTESL4Rx/Routes\\*.bin** roads of the location (RoutesAll.bin: every road, drawn over the world editor's world of **TRACKS/L4Rx.BUN**), of free roam and of each race (forward / backward). {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
 
 **GLOBAL/GLOBALB.LZC** global textures (chrome, grilles, ...) and other data. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}, [compressed](eac_compressions.md)
 
 **GLOBAL/\\*.BUN**, **GLOBAL/\\*.BIN** texture packs and other chunk bundles. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}""",
         'blocks': {
             'Maps': [
-                blackbox_maps_nfsu.NfsuTrackBundle(),
+                blackbox_maps_nfsu.Nfsu2LocationBundle(),
                 blackbox_maps_nfsu.NfsuChunkBundle(),
                 blackbox_maps_nfsu.Nfsu2StreamingSections(),
                 blackbox_maps_nfsu.Nfsu2StreamingSection(),
+                blackbox_maps_nfsu.Nfsu2VisibleSections(),
+                blackbox_maps_nfsu.Nfsu2VisibleSectionsHeader(),
+                blackbox_maps_nfsu.Nfsu2SectionBoundaries(),
+                blackbox_maps_nfsu.Nfsu2SectionBoundary(),
+                blackbox_maps_nfsu.Nfsu2VisibleSectionLists(),
+                blackbox_maps_nfsu.Nfsu2VisibleSectionList(),
                 blackbox_maps_nfsu.Nfsu2Scenery(),
                 blackbox_maps_nfsu.NfsuScenerySectionHeader(),
                 blackbox_maps_nfsu.Nfsu2SceneryInfos(),
@@ -1328,7 +1417,7 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
 
 **CARS/\\*/TEXTURES.BIN**, **CARS/TEXTURES.BIN** car texture packs, every texture compressed separately (JDLZ or HUFF). {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
 
-**TRACKS/L2RA.BUN** location bundle (Rockport): streaming sections table, textures shared by the city and its road network. Opened in the track viewer together with the city sections from **TRACKS/STREAML2RA.BUN** next to it. {render_type(blackbox_maps_nfsu.NfsuTrackBundle())}
+**TRACKS/L2RA.BUN** location bundle (Rockport): streaming sections table, the sections' boundaries and visible lists, scenery overrides, groups and hierarchies, its road network. Opened in the world editor together with the city sections from **TRACKS/STREAML2RA.BUN** next to it. {render_type(blackbox_maps_nfsu.NfsmwLocationBundle())}
 
 **TRACKS/STREAML2RA.BUN** streamed city sections (scenery, geometry, textures), each 0x800-aligned. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
 
@@ -1337,10 +1426,16 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
 **GLOBAL/\\*.BUN**, **GLOBAL/\\*.BIN** texture packs and other chunk bundles. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}""",
         'blocks': {
             'Maps': [
-                blackbox_maps_nfsu.NfsuTrackBundle(),
+                blackbox_maps_nfsu.NfsmwLocationBundle(),
                 blackbox_maps_nfsu.NfsuChunkBundle(),
                 blackbox_maps_nfsu.NfsmwStreamingSections(),
                 blackbox_maps_nfsu.NfsmwStreamingSection(),
+                blackbox_maps_nfsu.NfsmwVisibleSections(),
+                blackbox_maps_nfsu.NfsmwVisibleSectionsHeader(),
+                blackbox_maps_nfsu.NfsmwSectionBoundaries(),
+                blackbox_maps_nfsu.NfsmwSectionBoundary(),
+                blackbox_maps_nfsu.NfsmwVisibleSectionLists(),
+                blackbox_maps_nfsu.NfsmwVisibleSectionList(),
                 blackbox_maps_nfsu.NfsmwScenery(),
                 blackbox_maps_nfsu.NfsuScenerySectionHeader(),
                 blackbox_maps_nfsu.NfsmwSceneryInfos(),

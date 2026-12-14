@@ -1,15 +1,34 @@
-import { BoxGeometry, BufferAttribute, Group, Mesh, MeshBasicMaterial, Scene, Texture, Vector3 } from 'three';
+import {
+  Box3,
+  BoxGeometry,
+  BufferAttribute,
+  DataTexture,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  Scene,
+  Texture,
+  Vector3,
+} from 'three';
 import {
   Nfs5CarArticle,
   Nfs5CarData,
   Nfs5CarMaterial,
   Nfs5CarMeshController,
+  Nfs5PageLayers,
   nfs5Bands,
+  nfs5ComposePage,
+  nfs5GlareDepth,
+  nfs5GlareStrength,
   nfs5HitZones,
+  nfs5ImageUsed,
+  nfs5PageAlpha,
+  nfs5PageLayersDrawn,
   nfs5LayerDrawn,
   nfs5Lights,
   nfs5PaintBand,
-  nfs5RaceSlots,
+  nfs5GeometrySlots,
+  nfs5RaceLodRange,
   nfs5RenderCaps,
   nfs5SkySpecularAlpha,
   nfs5SpecularBlend,
@@ -21,6 +40,7 @@ import {
   NFS5_DRAW_DRIVER,
   NFS5_DRAW_STEERING_WHEEL,
   NFS5_DRAW_WHEELS,
+  NFS5_ALPHA_REF,
 } from '../../../../../nfs-three-lib/nfs5-car-mesh-controller';
 
 function mesh(name: string, x: number, y: number, z: number, size = 0.6): Mesh {
@@ -195,9 +215,68 @@ describe('Nfs5CarMeshController', () => {
     // the parts' configuration over the race's
     controller.setGeometryConfig(Object.assign(new Array(120).fill(-1), { 1: 0 }));
     expect(shown(root)).toContain('Body_a0_LOD1_ai0_page_0');
+    // hidden by the app (an outliner): not drawn, though the car's rules draw it
+    const body = root.getObjectByName('Body_a0_LOD1_ai0_page_0')!;
+    controller.setHiddenMeshes(new Set([body]));
+    expect(body.visible).toBeFalse();
+    expect(controller.isShown(body)).toBeTrue();
+    controller.setHiddenMeshes(new Set());
+    expect(body.visible).toBeTrue();
     // an empty car
     controller.driver = null;
     expect(shown(root)).not.toContain('DriverBody2_a4_LOD1_ai0_page_9');
+    controller.dispose();
+  });
+
+  it('shows the animated convertible top in the front end', () => {
+    const data: Nfs5CarData = {
+      ...CAR,
+      articles: [...CAR.articles, article(8, 'Cabrio', { slot: 37, value: 1, animation: 1, frames: 2 })],
+    };
+    const { root } = car();
+    const top = mesh('Cabrio_a8_LOD1_ai0_page_0', 0, 0, 1.2);
+    root.add(top, mesh('Cabrio_a8_LOD1_ai1_page_0', 0, 0.4, 1.0));
+    const controller = new Nfs5CarMeshController(root, { car: data });
+    controller.bodyStyle = 1;
+    expect(shown(root)).toContain('CabrioUp_a6_LOD1_ai0_page_0');
+    expect(shown(root)).not.toContain(top.name);
+    controller.frontEnd = true;
+    expect(shown(root)).toContain(top.name);
+    expect(shown(root)).not.toContain('CabrioUp_a6_LOD1_ai0_page_0');
+    expect(shown(root)).not.toContain('DriverBody2_a4_LOD1_ai0_page_9');
+    // down: the frame blended towards the last one
+    const y0 = top.geometry.getAttribute('position').getY(0);
+    controller.cabrioAnimation = 1;
+    expect(top.geometry.getAttribute('position').getY(0)).toBeCloseTo(y0 + 0.4);
+    controller.frontEnd = false;
+    expect(shown(root)).not.toContain(top.name);
+    controller.dispose();
+  });
+
+  it('opens the doors as mirror images, as the showroom does', () => {
+    // hinges at the front of the doors, CRP (+-0.8, 0.5, -0.5): model (+-0.8, -0.5, 0.5); the doors behind them
+    const data: Nfs5CarData = {
+      ...CAR,
+      articles: [
+        article(0, 'DoorLeft', { slot: 1, pivot: 6, transforms: { 1: at(0.8, 0.5, -0.5) } }),
+        article(1, 'DoorRight', { slot: 1, pivot: 7, transforms: { 1: at(-0.8, 0.5, -0.5) } }),
+      ],
+    };
+    const root = new Group();
+    const left = mesh('DoorLeft_a0_LOD1_ai0_page_0', 0.8, 0, 0.5, 0.2);
+    const right = mesh('DoorRight_a1_LOD1_ai0_page_0', -0.8, 0, 0.5, 0.2);
+    root.add(left, right);
+    const controller = new Nfs5CarMeshController(root, { car: data });
+    controller.setDoorOpen('left', 1);
+    controller.setDoorOpen('right', 1);
+    expect(controller.doorOpen('right')).toBe(1);
+    root.updateMatrixWorld(true);
+    const l = new Box3().setFromObject(left).getCenter(new Vector3());
+    const r = new Box3().setFromObject(right).getCenter(new Vector3());
+    // 0.15 turns about the vertical axis: the left door's end swung sideways, the right one's the other way
+    expect(Math.abs(l.x - 0.8)).toBeCloseTo(0.5 * Math.sin(0.15 * 2 * Math.PI), 3);
+    expect(r.x).toBeCloseTo(-l.x, 5);
+    expect(r.y).toBeCloseTo(l.y, 5);
     controller.dispose();
   });
 
@@ -221,12 +300,17 @@ describe('Nfs5CarMeshController', () => {
     const controller = new Nfs5CarMeshController(root, { car: data });
     // a signed byte: the inside (129, 131 = -127, -125) first
     expect([body, light, interior, gauge].map(m => m.renderOrder)).toEqual([0, 2, -127, -125]);
-    // the first order keeps its material; the next ones are pulled forward by their rank
+    // the first order keeps its material; the next ones are pulled forward by their rank, with no slope factor
     const offset = (m: Mesh) => {
       const material = m.material as MeshBasicMaterial;
-      return material.polygonOffset ? material.polygonOffsetFactor : 0;
+      return material.polygonOffset ? [material.polygonOffsetFactor, material.polygonOffsetUnits] : [0, 0];
     };
-    expect([body, light, interior, gauge].map(offset)).toEqual([-2, -3, 0, -1]);
+    expect([body, light, interior, gauge].map(offset)).toEqual([
+      [0, -2],
+      [0, -3],
+      [0, 0],
+      [0, -1],
+    ]);
     expect(light.material).not.toBe(body.material);
     controller.dispose();
   });
@@ -245,6 +329,20 @@ describe('Nfs5CarMeshController', () => {
     controller.lod = 1;
     expect(shown(root)).toContain('Body_a0_LOD2_ai0_page_0');
     controller.dispose();
+  });
+
+  it('draws a race car from the levels of the car detail, never the front end one', () => {
+    // 0x439f90: from table 0x5cd5b8 by the detail, a replay one more detailed at medium / high, at most 6 (5 at high)
+    expect([0, 1, 2].map(detail => nfs5RaceLodRange(detail, false))).toEqual([
+      [3, 6],
+      [3, 6],
+      [2, 5],
+    ]);
+    expect([0, 1, 2].map(detail => nfs5RaceLodRange(detail, true))).toEqual([
+      [3, 6],
+      [2, 6],
+      [1, 5],
+    ]);
   });
 
   it('turns the wheels and the steering wheel about their origins', () => {
@@ -304,9 +402,21 @@ describe('Nfs5CarMeshController', () => {
   });
 
   it('keeps the race rules of slots, lights, hits and paint', () => {
-    const slots = nfs5RaceSlots([[37, 1]], { driver: 5 });
+    const slots = nfs5GeometrySlots([[37, 1]], { driver: 5 });
     expect([slots[9], slots[37], slots[41], slots[42], slots[43], slots[56]]).toEqual([8, 0, 1, 0, 4, 2]);
-    expect(nfs5RaceSlots(null, { cabrioDown: true })[41]).toBe(0);
+    expect(nfs5GeometrySlots(null, { cabrioDown: true })[41]).toBe(0);
+    // the front end: the style's animated top, no CabrioUp / CabrioDown, no driver
+    const showroom = nfs5GeometrySlots(
+      [
+        [37, 1],
+        [6, 1],
+        [42, 1],
+      ],
+      { frontEnd: true, driver: 5 },
+    );
+    expect([showroom[6], showroom[9], showroom[37], showroom[41], showroom[42], showroom[43]]).toEqual([
+      0, 0, 1, 0, 1, 0,
+    ]);
 
     const input = {
       headlights: true,
@@ -336,6 +446,13 @@ describe('Nfs5CarMeshController', () => {
     expect(nfs5PaintBand(255)).toBeNull();
     const bands = nfs5Bands([0xff0000, 0x00ff00, 0x0000ff, 0x808080], null, true);
     expect([bands[0], bands[6], bands[14]]).toEqual([0xff0000, 0x00ff00, 0x808080]);
+  });
+
+  it('lights every light of a front-end room', () => {
+    const controller = new Nfs5CarMeshController(car().root, { car: CAR });
+    controller.setAllLightsOn();
+    expect(controller.lightState.on).toEqual(new Array(20).fill(true));
+    expect(controller.lightState.intensity).toEqual(new Array(20).fill(1));
   });
 
   it('keeps the rules of the specular pass', () => {
@@ -417,5 +534,188 @@ describe('Nfs5CarMeshController', () => {
     c.updateReflections(null);
     expect(uniforms.mode.value).toBe(0);
     c.dispose();
+  });
+
+  it('keeps the rules of the texture pages', () => {
+    // a 1555 page: band coded texels opaque, untinted ones 1 bit; 4444 pages untinted
+    expect([0, 1, 13, 130, 255].map(a => nfs5PageAlpha(a, 1555))).toEqual([0, 1, 1, 1, 1]);
+    expect(nfs5PageAlpha(0x7f, 32)).toBeCloseTo(0x7f / 255);
+    expect(nfs5PageAlpha(0x3f, 4444)).toBeCloseTo(3 / 15);
+    const slots = Object.assign(new Array(120).fill(0), { 7: 3 });
+    expect(nfs5ImageUsed(null, slots)).toBeTrue();
+    const top = { slots: [[7, 3]] as [number, number][], frontend: -1, night: -1, testdrive: -1 };
+    expect(nfs5ImageUsed(top, slots)).toBeTrue();
+    expect(nfs5ImageUsed(top, new Array(120).fill(0))).toBeFalse();
+    // the showroom's images in the front end only; night images in a race at night, any in the front end
+    const showroom = { slots: [] as [number, number][], frontend: 1, night: -1, testdrive: -1 };
+    expect(nfs5ImageUsed(showroom, slots)).toBeFalse();
+    expect(nfs5ImageUsed(showroom, slots, { frontEnd: true })).toBeTrue();
+    const night = { slots: [] as [number, number][], frontend: -1, night: 1, testdrive: -1 };
+    expect(nfs5ImageUsed(night, slots)).toBeFalse();
+    expect(nfs5ImageUsed(night, slots, { night: 1 })).toBeTrue();
+    expect(nfs5ImageUsed(night, slots, { frontEnd: true })).toBeTrue();
+    // test drive images on the skid pad of a factory mission only
+    const testDrive = { slots: [] as [number, number][], frontend: -1, night: -1, testdrive: 1 };
+    expect(nfs5ImageUsed(testDrive, slots)).toBeFalse();
+    expect(nfs5ImageUsed(testDrive, slots, { skidpad: true, factoryMission: true })).toBeTrue();
+  });
+
+  // a 4 x 2 page of two images: a 2 x 2 image at the left (texels 1..4), a 2 x 1 image (texels 5, 6) over its top right
+  // and beyond the page, drawn by slot 7 = 3
+  const LAYERS: Nfs5PageLayers = {
+    file: 'assets/page_layers.bin.gz',
+    images: [
+      { width: 2, height: 2, offset: 0 },
+      { width: 2, height: 1, offset: 16 },
+    ],
+    pages: {
+      '0': [
+        { image: 0, x: 0, y: 0, alias: 'ext', rule: null },
+        { image: 1, x: 1, y: 0, alias: 'top1', rule: { slots: [[7, 3]], frontend: -1, night: -1, testdrive: -1 } },
+      ],
+    },
+  };
+  const TEXELS = new Uint8Array([1, 2, 3, 4, 5, 6].flatMap(v => [v, v, v, 255]));
+  const reds = (page: Uint8Array) => Array.from(page.filter((_, i) => i % 4 === 0));
+
+  it('composes the texture pages of the images drawn', () => {
+    const slots = Object.assign(new Array(120).fill(0), { 7: 3 });
+    expect(nfs5PageLayersDrawn(LAYERS, 0, new Array(120).fill(0)).map(l => l.alias)).toEqual(['ext']);
+    const drawn = nfs5PageLayersDrawn(LAYERS, 0, slots);
+    // a later image over the earlier one, clipped to the page; texels of no image 0
+    expect(reds(nfs5ComposePage(LAYERS, drawn, TEXELS, 4, 2))).toEqual([1, 5, 6, 0, 3, 4, 0, 0]);
+    // rows from the bottom
+    expect(reds(nfs5ComposePage(LAYERS, drawn, TEXELS, 4, 2, true))).toEqual([3, 4, 0, 0, 1, 5, 6, 0]);
+  });
+
+  it('composes the pages again for a style, keeps the alpha of the page and alpha tests it', () => {
+    const data: Nfs5CarData = {
+      ...CAR,
+      styles: [
+        { name: 'Coupe', slots: [], stripe: false },
+        { name: 'Cabrio', slots: [[7, 3]], stripe: false },
+      ],
+      pages: [{ index: 0, width: 4, height: 2, format: 1555, file: 0 }],
+      pageLayers: LAYERS,
+    };
+    const { root } = car();
+    const body = root.getObjectByName('Body_a0_LOD1_ai0_page_0') as Mesh;
+    const original = new Texture();
+    original.flipY = true;
+    // the export's material of the page
+    (body.material as MeshBasicMaterial).name = 'page_0';
+    (body.material as MeshBasicMaterial).map = original;
+    const controller = new Nfs5CarMeshController(root, { car: data });
+    const material = body.material as MeshBasicMaterial;
+    // every article alpha tested: alpha greater than the reference
+    expect(material.alphaTest).toBeCloseTo((NFS5_ALPHA_REF + 0.5) / 255);
+    controller.setPageTexels(TEXELS);
+    const page = () => reds((material.map as DataTexture).image.data as Uint8Array);
+    // the map's own rows from the bottom
+    expect(page()).toEqual([3, 4, 0, 0, 1, 2, 0, 0]);
+    const coupe = material.map;
+    controller.bodyStyle = 1;
+    expect(page()).toEqual([3, 4, 0, 0, 1, 5, 6, 0]);
+    expect(material.map).not.toBe(coupe);
+    // the same images: the same page
+    const cabrio = material.map;
+    controller.driver = 3;
+    expect(material.map).toBe(cabrio);
+    controller.dispose();
+  });
+
+  it('names the variants of the slots by the articles and images they draw', () => {
+    const controller = new Nfs5CarMeshController(car().root, { car: { ...CAR, pageLayers: LAYERS } });
+    const choices = controller.slotChoices;
+    expect(choices.find(c => c.slot === 1)).toEqual({
+      slot: 1,
+      values: [0, 1],
+      articles: [['Body'], ['Body1']],
+      images: [[], []],
+    });
+    expect(choices.find(c => c.slot === 7)).toEqual({ slot: 7, values: [3], articles: [[]], images: [['top1']] });
+    controller.dispose();
+  });
+
+  it('draws the glares as the game sprites them', () => {
+    // a headlight's glare, mirrored for the other light; its normal (height x width) towards the front (CRP -z)
+    const glare = {
+      position: [0.6, 0.6, -1.6],
+      width: [0, -0.4, 0],
+      height: [0.4, 0, 0],
+      depth: [0, 0, 1],
+      glowColor: 0xfffff2a8,
+      sourceColor: 0xffffffff,
+      mirrored: true,
+      mirrorLight: 1,
+      nightFlare: false,
+      type: 0,
+    };
+    const data: Nfs5CarData = {
+      ...CAR,
+      articles: [
+        ...CAR.articles,
+        article(8, 'GlareHeadLight', { slot: 0, value: 0, light: 0, glares: [glare] }),
+        article(9, 'GlareWheel', { slot: 0, value: 0, light: 9, glares: [{ ...glare, mirrored: false, type: 4 }] }),
+      ],
+    };
+    const { root } = car();
+    const controller = new Nfs5CarMeshController(root, { car: data });
+    const sprites = () => root.children.filter(x => x.name.includes('__glare'));
+    const visible = () =>
+      sprites()
+        .filter(x => x.visible)
+        .map(x => x.name)
+        .sort();
+    // two sprites a glare: the glow (CARG) and the source (SPIK; the chrome glint's GLNT)
+    expect(sprites().length).toBe(6);
+    expect(visible()).toEqual([]);
+    controller.setLights({ headlights: true });
+    // without the game's textures the glows only, a round falloff
+    expect(visible()).toEqual(['GlareHeadLight_a8__glare', 'GlareHeadLight_a8__glare_mirrored']);
+    controller.glareTextures = { SPIK: new Texture(), CARG: new Texture() };
+    expect(visible().length).toBe(4);
+    const glow = root.getObjectByName('GlareHeadLight_a8__glare') as Mesh;
+    expect((glow.material as MeshBasicMaterial).color.getHex()).toBe(0xfff2a8);
+    // a dragged glare (the dummies: "<article>/<glare>", the model's axes x, z, y of the CRP's) and its mirrored copy
+    const centres = () =>
+      ['GlareHeadLight_a8__glare', 'GlareHeadLight_a8__glare_mirrored'].map(name =>
+        (controller as any).glares
+          .find((g: any) => g.sprites[0].mesh.name === name)
+          .uniforms.nfs5GlareCentre.value.toArray()
+          .map((x: number) => +x.toFixed(4)),
+      );
+    expect(centres()).toEqual([
+      [0.6, -1.6, 0.6],
+      [-0.6, -1.6, 0.6],
+    ]);
+    controller.moveDummy('8/0', [0.7, -1.7, 0.5]);
+    expect(centres()).toEqual([
+      [0.7, -1.7, 0.5],
+      [-0.7, -1.7, 0.5],
+    ]);
+    // the light 9 of the chrome glints is off in a race
+    expect(visible().some(x => x.startsWith('GlareWheel'))).toBeFalse();
+    controller.setAllLightsOn();
+    expect(visible()).toContain('GlareWheel_a9__glare');
+    // a glare of an article out of the configuration is not drawn
+    controller.setGeometryConfig(Object.assign(new Array(120).fill(-1), { 0: 1 }));
+    expect(visible()).toEqual([]);
+    controller.dispose();
+    expect(sprites()).toEqual([]);
+  });
+
+  it('keeps the rules of the glare sprites', () => {
+    // facing the camera: as strong as its light
+    expect(nfs5GlareStrength({ z: 1 }, 0, 0.6)).toBeCloseTo(0.6);
+    expect(nfs5GlareStrength({ z: 0.5 }, 0, 1)).toBeCloseTo(0.5);
+    // the chrome glints only within about 17 degrees
+    expect(nfs5GlareStrength({ z: 1 }, 4, 1)).toBeCloseTo(1);
+    expect(nfs5GlareStrength({ z: 0.96 }, 4, 1)).toBeCloseTo(0.2);
+    expect(nfs5GlareStrength({ z: 0.9 }, 4, 1)).toBeLessThan(0);
+    // about 0.61 m x f nearer, wherever the camera is
+    expect(5 - nfs5GlareDepth(5, 1, 25)).toBeCloseTo(0.544, 3);
+    expect(50 - nfs5GlareDepth(50, 1, 2500)).toBeCloseTo(0.6, 1);
+    expect(nfs5GlareDepth(5, 0, 25)).toBeCloseTo(5);
   });
 });

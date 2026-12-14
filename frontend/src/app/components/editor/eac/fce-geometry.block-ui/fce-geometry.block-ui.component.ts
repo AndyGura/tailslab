@@ -1,23 +1,12 @@
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import {
-  AfterViewInit,
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnChanges,
-  OnDestroy,
-  SimpleChanges,
-} from '@angular/core';
-import { GuiComponent } from '../../gui.component';
-import { BehaviorSubject, debounceTime, filter, Subject, takeUntil } from 'rxjs';
-import {
-  ObjViewerControl,
-  ObjViewerCustomControl,
+  EditorControl,
+  EditorControlGroup,
   ViewFilterOpts,
-  ObjViewerComponent,
-} from '../../common/obj-viewer/obj-viewer.component';
-import { steeringControl, wheelSpeedControl } from '../../common/obj-viewer/car-preview-controls';
-import { Box3, BufferAttribute, Mesh, Object3D, Vector3 } from 'three';
+  ModelEditorComponent,
+} from '../../common/model-editor/model-editor.component';
+import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
+import { Box3, BufferAttribute, Mesh, Object3D, Texture, Vector3 } from 'three';
 import {
   FceCarMeshController,
   FceColor,
@@ -28,12 +17,22 @@ import {
   rgbToFceColor,
 } from '../../../../../nfs-three-lib/fce-car-mesh-controller';
 import { Fce4CarParts } from '../../../../../nfs-three-lib/fce4-car-parts';
-import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compound.block-ui.component';
+import { FceCarLights, FceHeadlights } from '../../../../../nfs-three-lib/fce-car-lights';
 import { AsyncPipe } from '@angular/common';
+import { loadExportTexture, ModelPreviewExport } from '../../common/model-editor/model-preview-export';
+import { ModelBlockUiBase } from '../../common/model-editor/model-block-ui-base';
+import { FcePolygonPropertiesComponent } from './fce-polygon-properties/fce-polygon-properties.component';
 
 const rgbOf = ([r, g, b]: [number, number, number]): number => (r << 16) | (g << 8) | b;
 
 const DEGREES = Math.PI / 180;
+
+// the headlights' states (nfs3.exe car+0x660, nfs4.exe car+0x5f4)
+const HEADLIGHTS: [string, FceHeadlights][] = [
+  ['Off', 0],
+  ['Low beams', 1],
+  ['High beams', 2],
+];
 
 const WHEELS: [string, FceWheelPosition | null][] = [
   ['None', null],
@@ -44,12 +43,7 @@ const WHEELS: [string, FceWheelPosition | null][] = [
 ];
 
 /** A slider of an angle in degrees, `change` gets radians */
-const angleControl = (
-  label: string,
-  min: number,
-  max: number,
-  change: (radians: number) => void,
-): ObjViewerControl => ({
+const angleControl = (label: string, min: number, max: number, change: (radians: number) => void): EditorControl => ({
   label,
   type: 'slider',
   minValue: min,
@@ -60,58 +54,56 @@ const angleControl = (
   change: v => change(v * DEGREES),
 });
 
+// NFS3 / NFS4 FCE models (cars, props) in the model editor: their vertices, normals and triangles are edited there, the
+// triangles' properties in `FcePolygonPropertiesComponent`
 @Component({
   selector: 'app-fce-geometry-block-ui',
   templateUrl: './fce-geometry.block-ui.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ObjViewerComponent, CompoundBlockUiComponent, AsyncPipe],
+  imports: [ModelEditorComponent, FcePolygonPropertiesComponent, AsyncPipe],
+  host: { class: 'full-screen-editor' },
 })
-export class FceGeometryBlockUiComponent extends GuiComponent implements AfterViewInit, OnChanges, OnDestroy {
-  customControls: ObjViewerCustomControl[] = [];
+export class FceGeometryBlockUiComponent extends ModelBlockUiBase<FceCarMeshController> {
+  readonly preview = new ModelPreviewExport(
+    this.mainService,
+    this.changes,
+    () => this.resourceId,
+    () => this.cdr.markForCheck(),
+  );
 
-  previewPaths$: BehaviorSubject<[string, string] | null> = new BehaviorSubject<[string, string] | null>(null);
+  customControls: EditorControlGroup[] = [];
+  // the image of each texture page and where V starts on them (`fceTexturePages`, `fceTextureVFromBottom` of the
+  // export's extra JSON)
+  texturePages: (string | null)[] = [];
+  textureVFromBottom = true;
 
-  readonly cdr = inject(ChangeDetectorRef);
-
-  previewViewFilters: ViewFilterOpts[] = [];
-
-  private extraPath: string | null = null;
-  private meshController: FceCarMeshController | null = null;
-
-  private readonly destroyed$: Subject<void> = new Subject<void>();
-
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes.hasOwnProperty('resourceSchema')) {
-      // FCE4's damaged copies: the controller's damage controls
-      this.previewViewFilters = [this.previewViewFilter];
-    }
-    if (changes.hasOwnProperty('resourceId') || changes.hasOwnProperty('resourceData')) {
-      this.loadPreview().then();
-    }
-  }
-
-  async ngAfterViewInit() {
-    this.changes.change$
-      .pipe(
-        takeUntil(this.destroyed$),
-        filter(x => !!(this.resourceId && x.startsWith(this.resourceId))),
-        debounceTime(150),
-      )
-      .subscribe(async () => {
-        await this.loadPreview();
-      });
-  }
+  // the lights' textures of the loaded model (glow, beam)
+  private lightTextures: (Texture | null)[] = [];
 
   async onObjectLoaded(obj: Object3D) {
+    const load = this.shown.start();
+    this.disposeLightTextures();
     try {
-      this.meshController?.dispose();
       let extra: any = {};
-      if (this.extraPath) {
+      if (this.preview.extraPath) {
         try {
-          extra = await (await fetch(this.extraPath)).json();
+          extra = await (await fetch(`${this.preview.extraPath}?v=${Date.now()}`)).json();
         } catch (err) {
           console.warn('Cannot load FCE dummies', err);
         }
+      }
+      if (!this.shown.isCurrent(load)) {
+        return;
+      }
+      this.texturePages = extra.fceTexturePages || [];
+      this.textureVFromBottom = extra.fceTextureVFromBottom ?? true;
+      if (!this.isCar) {
+        // a prop (the cones, the police officers, NFS4's hay bale, median, flare): no car controls, no paint (the games
+        // paint the texture pages of an .art with the model's colours, which none of the props has) nor chrome
+        // (nfs3.exe draws CONE.FCE without, 0x494170)
+        this.customControls = [];
+        this.cdr.markForCheck();
+        return;
       }
       const dummies: FceDummy[] = extra.dummies || [];
       if (this.version === 4) {
@@ -119,21 +111,24 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
       }
       // default paint is the first color of the car
       const paints = this.paints;
-      const meshController = new FceCarMeshController(
-        obj,
-        this.version,
-        dummies,
-        paints.map(x => x.color),
-        undefined,
-        {
-          partPositions: extra.fcePartPositions,
-          halfSize: this.resourceData?.half_size ?? null,
-          // the broken glass texture is in another file (Data/FeArt/3dobj.fsh shat): cracked windows look as before
-          brokenGlassTexture: null,
-        },
-      );
-      this.meshController = meshController;
-      const controls: ObjViewerCustomControl['controls'] = [];
+      const meshController = this.shown.make(
+        load,
+        () =>
+          new FceCarMeshController(
+            obj,
+            this.version,
+            dummies,
+            paints.map(x => x.color),
+            undefined,
+            {
+              partPositions: extra.fcePartPositions,
+              halfSize: this.resourceData?.half_size ?? null,
+              // the broken glass texture is in another file (Data/FeArt/3dobj.fsh shat): cracked windows look as before
+              brokenGlassTexture: null,
+            },
+          ),
+      )!;
+      const controls: EditorControlGroup['controls'] = [];
       if (meshController.isPaintable) {
         paints.forEach(({ label, color }, i) =>
           controls.push({
@@ -141,7 +136,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
             type: 'color',
             value: rgbOf(fce3HsbToRgb(color)),
             // the picked color keeps the transparency of the car's color: it shades the paint (nfs3.exe)
-            change: c => this.debounced(() => meshController.setColor(i, rgbToFceColor(c, color.transparency))),
+            change: c => this.shown.debounce(() => meshController.setColor(i, rgbToFceColor(c, color.transparency))),
           }),
         );
       }
@@ -154,29 +149,41 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
           change: v => (meshController.chromeEnabled = v),
         });
       }
-      if (meshController.hasLights) {
+      if (meshController.hasWheels) {
         controls.push({
-          label: 'Show lights',
+          label: 'Handbrake',
           type: 'checkbox',
-          value: meshController.showLights,
-          change: v => (meshController.showLights = v),
+          value: meshController.handbrake,
+          change: v => (meshController.handbrake = v),
         });
       }
-      if (meshController.hasWheels) {
-        controls.push(
-          wheelSpeedControl(v => (meshController.speed = v)),
-          steeringControl(v => (meshController.steeringAngle = v)),
-          {
-            label: 'Handbrake',
-            type: 'checkbox',
-            value: meshController.handbrake,
-            change: v => (meshController.handbrake = v),
-          },
-        );
-      }
-      this.customControls = controls.length > 0 ? [{ title: `NFS${this.version} car features`, controls }] : [];
+      // the headlights: FCE's low and high beams (`lightControls`), FCE4's pop-ups (`fce4Controls`)
+      const features = carFeatureControls(meshController, ['headlights']);
+      this.customControls = [
+        ...(features.length > 0 ? [{ title: CAR_FEATURES_TITLE, controls: features }] : []),
+        ...(controls.length > 0 ? [{ title: `NFS${this.version} car`, controls }] : []),
+      ];
       if (meshController.parts) {
         this.customControls.push(...this.fce4Controls(meshController, meshController.parts, obj));
+      }
+      const lights = meshController.lights;
+      if (lights) {
+        this.customControls.push(this.lightControls(lights));
+        // the game's textures, `assets/glw3.png` and `assets/glw1.png` of the export (Fce3GeometrySerializer)
+        const objPath = this.preview.paths$.value?.[0] ?? '';
+        const assets = `${objPath.substring(0, objPath.lastIndexOf('/'))}/assets`;
+        const [glow, beam] = await Promise.all([
+          loadExportTexture(`${assets}/glw3.png`),
+          loadExportTexture(`${assets}/glw1.png`),
+        ]);
+        if (this.meshController === meshController) {
+          lights.glowTexture = glow;
+          lights.beamTexture = beam;
+          this.lightTextures = [glow, beam];
+        } else {
+          glow?.dispose();
+          beam?.dispose();
+        }
       }
       this.cdr.markForCheck();
     } catch (err) {
@@ -184,16 +191,44 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
     }
   }
 
+  /**
+   * The car's state the game draws the lights by (CarDraw_Lights) that is FCE's own: the low and high beams, the fog the
+   * beams show in; braking, reverse gear and the siren are the car features (`carFeatureControls`)
+   */
+  private lightControls(lights: FceCarLights): EditorControlGroup {
+    const controls: EditorControl[] = [
+      {
+        label: 'Headlights',
+        type: 'radio',
+        options: HEADLIGHTS.map(([label]) => label),
+        value: HEADLIGHTS.find(([, value]) => value === lights.headlights)![0],
+        change: v => (lights.headlights = HEADLIGHTS.find(([label]) => label === v)?.[1] ?? 0),
+      },
+    ];
+    controls.push({
+      // NFS3: the track's HRZ fogDensity, the night tracks 50..80, the day tracks 20 at most
+      label: 'Fog density (beams above 30)',
+      type: 'slider',
+      minValue: 0,
+      maxValue: 80,
+      valueStep: 1,
+      value: lights.fogDensity,
+      change: v => (lights.fogDensity = v),
+    });
+    return { title: `NFS${this.version} lights`, controls };
+  }
+
   /** NFS4 controls: the parts nfs4.exe draws by the car's state, the wheels and the damage of hits */
-  private fce4Controls(controller: FceCarMeshController, parts: Fce4CarParts, obj: Object3D): ObjViewerCustomControl[] {
-    const partControls: ObjViewerControl[] = [];
-    const checkbox = (label: string, value: boolean, change: (v: boolean) => void): ObjViewerControl => ({
+  private fce4Controls(controller: FceCarMeshController, parts: Fce4CarParts, obj: Object3D): EditorControlGroup[] {
+    const partControls: EditorControl[] = [];
+    const checkbox = (label: string, value: boolean, change: (v: boolean) => void): EditorControl => ({
       label,
       type: 'checkbox',
       value,
       change,
     });
-    if (parts.has('OL') || parts.has('ODL')) {
+    // with lights, their headlights state shows them
+    if (!controller.lights && (parts.has('OL') || parts.has('ODL'))) {
       partControls.push(checkbox('Headlights (pop-ups, lit dashboard)', parts.headlights, v => (parts.headlights = v)));
     }
     if (parts.has('OT')) {
@@ -214,9 +249,9 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
       angleControl('Body pitch (nose down)', -10, 10, v => (parts.bodyPitch = v)),
       angleControl('Body roll (right side up)', -10, 10, v => (parts.bodyRoll = v)),
     );
-    const wheelControls: ObjViewerControl[] = [];
+    const wheelControls: EditorControl[] = [];
     if (controller.hasWheels) {
-      const damage = (label: string, positions: FceWheelPosition[]): ObjViewerControl => ({
+      const damage = (label: string, positions: FceWheelPosition[]): EditorControl => ({
         label,
         type: 'slider',
         minValue: 0,
@@ -248,7 +283,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
         },
       );
     }
-    const result: ObjViewerCustomControl[] = [
+    const result: EditorControlGroup[] = [
       { title: 'NFS4 parts', controls: partControls },
       ...(wheelControls.length ? [{ title: 'NFS4 wheels', controls: wheelControls }] : []),
     ];
@@ -263,7 +298,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
       });
       const c = box.getCenter(new Vector3());
       const hit = { amount: 1, radius: 1 };
-      const hitButton = (label: string, point: Vector3): ObjViewerControl => ({
+      const hitButton = (label: string, point: Vector3): EditorControl => ({
         label,
         type: 'button',
         click: () => parts.hit(point, hit.amount, hit.radius),
@@ -295,7 +330,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
           hitButton('Hit left', new Vector3(box.min.x, c.y, c.z)),
           hitButton('Hit right', new Vector3(box.max.x, c.y, c.z)),
           hitButton('Hit top', new Vector3(c.x, c.y, box.max.z)),
-          { label: 'Repair', type: 'button', click: () => parts.repair() },
+          { label: 'Repair', type: 'button', click: () => (controller.damage = 0) },
         ],
       });
     }
@@ -313,6 +348,12 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
         o.geometry.setAttribute('_fce_turns', new BufferAttribute(Float32Array.from(values), 1));
       }
     });
+  }
+
+  // a car model (car.fce, NFS4's upgrade levels car1.fce..car3.fce, as the export tells them: `is_fce_car_file`), else
+  // a prop
+  get isCar(): boolean {
+    return /(^|[\\/])car\d*\.fce$/i.test(this.resourceName ?? '');
   }
 
   get version(): FceVersion {
@@ -341,28 +382,9 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
     ];
   }
 
-  private debounceTimer: any = null;
-
-  private debounced(func: () => void) {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-    }
-    this.debounceTimer = setTimeout(func, 50);
-  }
-
-  private serializerSettings = {
-    geometry__save_obj: true,
-    geometry__save_blend: false,
-    geometry__export_to_gg_web_engine: false,
-  };
-
-  private async loadPreview() {
-    this.previewPaths$.next(null);
-    if (this.resourceId) {
-      const paths = await this.mainService.api.serializeResource(this.resourceId, null, this.serializerSettings);
-      this.extraPath = paths.find(x => x.endsWith('_extra.json')) || null;
-      this.previewPaths$.next([paths.find(x => x.endsWith('.obj'))!, paths.find(x => x.endsWith('.mtl'))!]);
-    }
+  // the part index of a mesh, as the handles of `FceMeshSpatialEditable` name their part
+  meshPartFunc(object: Object3D): string | null {
+    return /^(?:hp|mp|lp|tp|part)_(\d+)(?=_|$)/.exec(object.name)?.[1] ?? null;
   }
 
   // mesh name: <lod>_<part index>[_<part name>][__<texture>][_damaged]
@@ -371,7 +393,7 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
     return match ? match[0] : object.name;
   }
 
-  private readonly previewViewFilter: ViewFilterOpts = {
+  readonly previewViewFilter: ViewFilterOpts = {
     name: 'LOD',
     filterGroups: ['High-poly', 'Medium-poly', 'Low-poly', 'Tiny', 'Other'],
     checkedIndex: 0,
@@ -381,9 +403,13 @@ export class FceGeometryBlockUiComponent extends GuiComponent implements AfterVi
     },
   };
 
-  ngOnDestroy(): void {
-    this.meshController?.dispose();
-    this.destroyed$.next();
-    this.destroyed$.complete();
+  private disposeLightTextures() {
+    this.lightTextures.forEach(t => t?.dispose());
+    this.lightTextures = [];
+  }
+
+  override ngOnDestroy(): void {
+    this.disposeLightTextures();
+    super.ngOnDestroy();
   }
 }

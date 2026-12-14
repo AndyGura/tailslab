@@ -1,0 +1,68 @@
+@if (details; as d) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Object {{ d.definition || '' }}</span>
+    </summary>
+    <div class="properties">
+      <div class="row">
+        <span class="key">Section</span>
+        <span class="text">{{ d.section }}, scenery {{ d.scenery }}, instance {{ d.instance }}</span>
+      </div>
+      @for (mesh of d.meshes; track $index) {
+        <div class="row">
+          <span class="key">{{ d.slots[$index] || 'Slot ' + $index }}</span>
+          <span class="text" [title]="mesh || ''">{{ mesh || 'none' }}</span>
+        </div>
+      }
+      @if (d.radius !== null) {
+        <div class="row">
+          <span class="key">Radius</span>
+          <span class="text">{{ d.radius.toFixed(2) }} m (level of detail)</span>
+        </div>
+      }
+      <div class="row">
+        <span class="key">Flags</span>
+        <span class="text wrap">
+          @for (flag of d.flags; track flag) {
+            <div>{{ flag }}</div>
+          } @empty {
+            none
+          }
+        </span>
+      </div>
+    </div>
+    @if (instance) {
+      <app-compact-fields
+        [resource]="instance"
+        [fieldNames]="instanceFields"
+        [disabled]="disabled"></app-compact-fields>
+      @if (matrixRow(0)) {
+        <div
+          class="group"
+          matTooltip="The rotation and scale matrix as stored (2.13 fixed point, steps of 1/8192), row by row: a mesh vertex v is placed at v.x * row X + v.y * row Y + v.z * row Z + position. A row's length is the scale along that axis">
+          Rotation matrix
+        </div>
+        <div class="matrix">
+          @for (axis of axes; track axis; let row = $index) {
+            <span class="axis">{{ axis }}</span>
+            @for (value of matrixRow(row); track $index; let col = $index) {
+              <input
+                type="number"
+                step="0.0001"
+                [value]="shown(value)"
+                [disabled]="disabled"
+                (change)="setMatrixValue(row * 3 + col, $any($event.target))" />
+            }
+            <span class="scale" matTooltip="The row's length: the scale along this axis">×{{ rowScale(row) }}</span>
+          }
+        </div>
+      }
+      @if (runTimeFields.length) {
+        <div class="group" matTooltip="Filled by the game while it draws the object, 0 in the files: read-only">
+          Run time
+        </div>
+        <app-compact-fields [resource]="instance" [fieldNames]="runTimeFields" [disabled]="true"></app-compact-fields>
+      }
+    }
+  </details>
+}

@@ -1,0 +1,102 @@
+@if (slice; as v) {
+  <details class="section" open>
+    <summary>
+      <span class="title">Slice {{ sliceIndex }}</span>
+    </summary>
+    <div class="properties">
+      <div class="info">{{ areaInfo }}</div>
+      <div class="row header">
+        <span class="key"></span>
+        <span class="column">Left</span>
+        <span class="column">Right</span>
+      </div>
+      <div class="row">
+        <span class="key" [matTooltip]="description('left_lanes')">Lanes</span>
+        <div class="values">
+          @for (side of ['left_', 'right_']; track side) {
+            <label>
+              <input
+                type="number"
+                step="1"
+                min="0"
+                [value]="v[side + 'lanes']"
+                [disabled]="disabled"
+                (change)="setNumber(side + 'lanes', $any($event.target), true)" />
+            </label>
+          }
+        </div>
+      </div>
+      @for (field of ['lane_width', 'half_width']; track field) {
+        <div class="row">
+          <span class="key" [matTooltip]="description('left_' + field)">{{
+            field === 'lane_width' ? 'Lane width' : 'Road edge'
+          }}</span>
+          <div class="values">
+            @for (side of ['left_', 'right_']; track side) {
+              <label>
+                <input
+                  type="number"
+                  step="0.5"
+                  [value]="rounded(v[side + field], 3)"
+                  [disabled]="disabled"
+                  (change)="setNumber(side + field, $any($event.target))" />
+              </label>
+            }
+          </div>
+        </div>
+      }
+      <div class="row">
+        <span class="key" [matTooltip]="description('lane_bits')">AI lanes</span>
+        <app-track-lane-strip
+          [lanes]="lanes"
+          [centre]="7"
+          [isOpen]="isLaneOpen"
+          [title]="laneTitle"
+          [disabled]="disabled"
+          (toggle)="toggleLane($event)"></app-track-lane-strip>
+      </div>
+    </div>
+    @if (sliceResource) {
+      <app-compact-fields
+        [resource]="sliceResource"
+        [fieldNames]="['position', 'up', 'forward', 'right', 'unk0']"
+        [disabled]="disabled"></app-compact-fields>
+    }
+  </details>
+
+  <details class="section" open>
+    <summary>
+      <span class="title">Racing lines</span>
+    </summary>
+    <div class="properties">
+      @for (k of [0, 1]; track k) {
+        <div class="row">
+          <span class="key" [matTooltip]="lineDescription(k)">{{ k === 0 ? 'Forward' : 'Reversed' }}</span>
+          @if (linePoint(k); as p) {
+            <div class="values">
+              @for (axis of ['x', 'z']; track axis) {
+                <label>
+                  <span class="axis">{{ axis.toUpperCase() }}</span>
+                  <input
+                    type="number"
+                    step="any"
+                    [value]="rounded(axis === 'x' ? p.x : p.z, 2)"
+                    [disabled]="disabled"
+                    (change)="setLinePoint(k, $any(axis), $any($event.target))" />
+                </label>
+              }
+            </div>
+          } @else {
+            <span class="info">No {{ racingLines[k]?.name || 'file' }}</span>
+          }
+        </div>
+        @if (lineOffset(k) !== null) {
+          <div class="row">
+            <span class="key"></span>
+            <span class="info">{{ lineOffset(k)!.toFixed(2) }} m right of the centre</span>
+          </div>
+        }
+      }
+    </div>
+  </details>
+}
