@@ -62,6 +62,8 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
   private readonly materials = new Map<string, MeshBasicMaterial>();
   private readonly frames = new Map<MeshBasicMaterial, TextureAnimationFrames>();
   private sky: Mesh | null = null;
+  // the sky's entity, which shows or hides it (gg-web-engine sets the mesh's `visible` from it)
+  private skyEntity: TrackEntity | null = null;
   private readonly skyTextures: Texture[] = [];
   private skyShown = true;
   private fogShown = true;
@@ -127,13 +129,14 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
     const mesh = new Mesh(new SphereGeometry(50, 64, 32), nfs2SkyMaterial(sky, { sky: base, clouds, band }, uniforms));
     mesh.renderOrder = NFS2_SKY_RENDER_ORDER;
     mesh.frustumCulled = false;
-    mesh.visible = this.skyShown;
     // not a mesh of the track: the viewers' shading modes leave it alone
     mesh.userData['viewModeIgnore'] = true;
     mesh.raycast = () => {};
     this.sky = mesh;
     const entity: TrackEntity = new Entity3d({ object3D: new ThreeDisplayObjectComponent(mesh) });
     (entity.object3D as ThreeDisplayObjectComponent).resourceOwnership = 'none';
+    entity.visible = this.skyShown;
+    this.skyEntity = entity;
     this.addChildren(entity);
   }
 
@@ -149,6 +152,7 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
         .catch(err => (extra ? this.textureLoader.loadAsync(`${extra}/${name}.png`) : Promise.reject(err)))
         .then(t => {
           t.colorSpace = SRGBColorSpace;
+          t.flipY = this.terrainTextureFlipY;
           t.wrapS = t.wrapT = RepeatWrapping;
           t.magFilter = LinearFilter;
           t.minFilter = LinearFilter;
@@ -258,8 +262,8 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
   override setSceneOption(key: string, value: string) {
     if (key === SKY_OPTION) {
       this.skyShown = value === 'game';
-      if (this.sky) {
-        this.sky.visible = this.skyShown;
+      if (this.skyEntity) {
+        this.skyEntity.visible = this.skyShown;
       }
     } else if (key === FOG_OPTION) {
       this.fogShown = value === 'on';

@@ -53,6 +53,9 @@ export interface TrackChunkSource {
   loadModel(dir: string, withMaterials: boolean): Promise<Object3D | null>;
   // A scene of the export (the race objects of a direction), at its own coordinates; `version` as a chunk's
   loadScene(path: string, version?: string): Promise<Object3D>;
+  // Where the UVs of its meshes start in an image: its bottom row, as OBJ (the default: the textures the map draws on
+  // them flipped, three's `flipY`), or its top row, as glTF ('top': GLB blocks)
+  readonly uvOrigin?: 'top' | 'bottom';
 }
 
 // The objects a game draws in races of one direction only (NFS Hot Pursuit 2 PS2: barriers, start lines), a scene of
@@ -249,6 +252,11 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
     return this._sceneLighting;
   }
 
+  // three's `flipY` of the textures drawn on the source's meshes, as their UVs start (`TrackChunkSource.uvOrigin`)
+  protected get terrainTextureFlipY(): boolean {
+    return this.track.source.uvOrigin !== 'top';
+  }
+
   set sceneLighting(sun: SceneSun | null) {
     this._sceneLighting = sun;
     this.applySceneLighting(sun);
@@ -316,6 +324,7 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
 
   // The wrapping and orientation of a terrain texture
   protected setupTerrainTexture(texture: Texture) {
+    texture.flipY = this.terrainTextureFlipY;
     if (this.track.setupTexture) {
       this.track.setupTexture(texture);
       return;

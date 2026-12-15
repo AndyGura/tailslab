@@ -23,6 +23,7 @@ import {
   OneFactor,
   OneMinusSrcAlphaFactor,
   PerspectiveCamera,
+  Texture,
   Vector2,
   Vector3,
 } from 'three';
@@ -478,6 +479,44 @@ describe('NFS4 track shading', () => {
     entity.setSceneOption('fog', 'off');
     expect(uniforms.nfs4Fog.value.y).toBe(0);
     expect(entity.sceneOptions().map(o => o.key)).toEqual(['sky', 'fog', 'glows']);
+    entity.dispose();
+  });
+
+  it("flips its textures for the OBJ chunks' UVs, not for a GLB source's (`uvOrigin` 'top')", async () => {
+    const node = { path: 'terrain_chunk_0', position: { x: 0, y: 0, z: 0 }, loadOptions: {} } as any;
+    for (const [uvOrigin, flipY] of [
+      [undefined, true],
+      ['top', false],
+    ] as const) {
+      const entity = new Nfs4TrackMapEntity(new MapGraph(node), {
+        source: { uvOrigin } as any,
+        texturesPath: 'textures',
+      });
+      (entity.textureLoader as any).loadAsync = async () => new Texture();
+      expect((await (entity as any).texture('ROAD', true)).flipY).toBe(flipY);
+      entity.dispose();
+    }
+  });
+
+  it("keeps the game's sky hidden when the viewer's was chosen before it was loaded", async () => {
+    const node = { path: 'terrain_chunk_0', position: { x: 0, y: 0, z: 0 }, loadOptions: {} } as any;
+    const entity = new Nfs4TrackMapEntity(new MapGraph(node), { source: {} as any, texturesPath: null });
+    (entity as any)._world = { addEntity: () => {} };
+    (entity.textureLoader as any).loadAsync = async () => new Texture();
+    entity.setSceneOption('sky', 'viewer');
+    await (entity as any).loadSky({
+      images: { sky: 's.png', clouds: 'c.png', band: 'b.png' },
+      radius: 1,
+      clear_color: [0, 0, 0],
+      cloud: null,
+    });
+    const sky: Mesh = (entity as any).sky;
+    // gg-web-engine gives the meshes their entities' visibility again (an entity added, its parent shown)
+    entity.updateVisibility();
+    expect(sky.visible).toBe(false);
+    entity.setSceneOption('sky', 'game');
+    expect(sky.visible).toBe(true);
+    (entity as any)._world = null;
     entity.dispose();
   });
 });

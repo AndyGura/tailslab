@@ -146,6 +146,8 @@ export class Nfs5TrackMapEntity extends TrackMapEntity {
   // the materials of the scrolling textures and their UV layer
   private readonly animatedMaterials = new Map<MeshBasicMaterial, [number, number]>();
   private sky: Mesh | null = null;
+  // the sky's entity, which shows or hides it (gg-web-engine sets the mesh's `visible` from it)
+  private skyEntity: TrackEntity | null = null;
   private skyTexture: Texture | null = null;
   private skyShown = true;
   private fogShown = true;
@@ -194,13 +196,14 @@ export class Nfs5TrackMapEntity extends TrackMapEntity {
     const sky = new Mesh(new SphereGeometry(50, 64, 32), nfs5SkyMaterial(file.sky!, texture, this.skyUniforms));
     sky.renderOrder = NFS5_SKY_RENDER_ORDER;
     sky.frustumCulled = false;
-    sky.visible = this.skyShown;
     // not a mesh of the track: the viewers' shading modes leave it alone
     sky.userData['viewModeIgnore'] = true;
     sky.raycast = () => {};
     this.sky = sky;
     const entity: TrackEntity = new Entity3d({ object3D: new ThreeDisplayObjectComponent(sky) });
     (entity.object3D as ThreeDisplayObjectComponent).resourceOwnership = 'none';
+    entity.visible = this.skyShown;
+    this.skyEntity = entity;
     this.addChildren(entity);
   }
 
@@ -213,6 +216,7 @@ export class Nfs5TrackMapEntity extends TrackMapEntity {
         .loadAsync(`${this.texturesPath}/${name}.png`)
         .then(t => {
           t.colorSpace = SRGBColorSpace;
+          t.flipY = this.terrainTextureFlipY;
           t.wrapS = RepeatWrapping;
           t.wrapT = RepeatWrapping;
           t.magFilter = LinearFilter;
@@ -344,8 +348,8 @@ export class Nfs5TrackMapEntity extends TrackMapEntity {
       this.setPropTypeShown(FLARES_PROP, value === 'on');
     } else if (key === SKY_OPTION) {
       this.skyShown = value === 'game';
-      if (this.sky) {
-        this.sky.visible = this.skyShown;
+      if (this.skyEntity) {
+        this.skyEntity.visible = this.skyShown;
       }
     } else if (key === FOG_OPTION) {
       this.fogShown = value === 'on';

@@ -251,6 +251,8 @@ export class Nfs6TrackMapEntity extends EacTrackMapEntity {
   private readonly chunkGeometries = new Map<MapGraphNodeType, BufferGeometry[]>();
   private readonly modelGeometries: BufferGeometry[] = [];
   private sky: Object3D | null = null;
+  // the sky's entity, which shows or hides it (gg-web-engine sets the object's `visible` from it)
+  private skyEntity: TrackEntity | null = null;
   private persistent: Object3D | null = null;
   // the game's clear colour (black, every view of NFSHP2.exe) around the camera, drawn first with the game's sky: the
   // track's alpha blended edges are drawn over it before the sky, which their depth then keeps out
@@ -300,13 +302,14 @@ export class Nfs6TrackMapEntity extends EacTrackMapEntity {
     object.traverse(o => o instanceof Mesh && this.modelGeometries.push(o.geometry));
     const entity: TrackEntity = new Entity3d({ object3D: new ThreeDisplayObjectComponent(object) });
     (entity.object3D as ThreeDisplayObjectComponent).resourceOwnership = 'none';
-    this.addChildren(entity);
     if (key === 'sky') {
       this.sky = object;
-      object.visible = this.skyShown;
+      this.skyEntity = entity;
+      entity.visible = this.skyShown;
     } else {
       this.persistent = object;
     }
+    this.addChildren(entity);
   }
 
   // The meshes of a mesh file's parts, each drawn by its microcode
@@ -552,8 +555,8 @@ export class Nfs6TrackMapEntity extends EacTrackMapEntity {
   override setSceneOption(key: string, value: string) {
     if (key === SKY_OPTION) {
       this.skyShown = value === 'game';
-      if (this.sky) {
-        this.sky.visible = this.skyShown;
+      if (this.skyEntity) {
+        this.skyEntity.visible = this.skyShown;
       }
     } else if (key === FOG_OPTION) {
       this.fogShown = value === 'on';

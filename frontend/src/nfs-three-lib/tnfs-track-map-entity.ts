@@ -25,6 +25,6 @@ export class TnfsTrackMapEntity extends TrackMapEntity {
     texture.wrapS = RepeatWrapping;
     texture.wrapT = ClampToEdgeWrapping;
     setupNfs1Texture(texture);
-    texture.flipY = true;
+    texture.flipY = this.terrainTextureFlipY;
   }
 }
