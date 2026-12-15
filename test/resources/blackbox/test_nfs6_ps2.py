@@ -1027,6 +1027,31 @@ class TestNfs6Ps2ModelBundle(unittest.TestCase):
         # Blender would start once: one call with a scene per prop; one export writing each texture once
         self.assertEqual((calls, len(exports)), ([5], 1))
 
+    def test_meshes_of_one_name_should_keep_their_own_objects(self):
+        from unittest.mock import patch
+        from serializers import geometries, get_serializer
+
+        (name, block, data) = require_file(self.path, lazy=False)
+        serializer = get_serializer(block, data)
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        meshes = geometries.nfs6_ps2_solid_pack_meshes
+        # every mesh twice: COUPE_A twice
+        with (
+            patch.object(geometries, 'nfs6_ps2_solid_pack_meshes', lambda pack: meshes(pack) * 2),
+            tempfile.TemporaryDirectory() as path,
+        ):
+            serializer.serialize(data, path, id=name, block=block)
+            props = sorted(x for x in os.listdir(os.path.join(path, 'props')) if x.startswith('COUPE_A'))
+            infos = []
+            for prop in props:
+                with open(os.path.join(path, 'props', prop, 'model.json')) as f:
+                    infos.append(json.load(f))
+        self.assertEqual(props, ['COUPE_A__0', 'COUPE_A__5'])
+        for prop, info in zip(props, infos):
+            self.assertTrue(info['meshes'] and all(o.startswith(f'{prop}__') for o in info['meshes']))
+
     def test_serializer_should_write_the_animated_textures_settings(self):
         from serializers import get_serializer
 

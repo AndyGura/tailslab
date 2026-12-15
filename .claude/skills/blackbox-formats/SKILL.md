@@ -25,8 +25,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   world's geometry, below), one with geometry packs and no scenery a bundle of models (`NfsuModelBundle`: INGAMEB.BUN,
   NFSU2 `InGameCommon.bun`, NFSMW `InGameA.bun`, GLOBALB, `FRONTEND/PLATFORMS/*.BIN`, `FrontB.lzc`;
   `NfsuModelBundleSerializer`: a prop per mesh, `write_nfsu_mesh_prop`, "textures/<name hash:08x>.png" of its packs
-  and the game's, `NFSU_MODEL_BUNDLE_TEXTURE_PACKS`; only its geometry and texture packs parsed, by their chunks'
-  blocks, and unloaded again); `NfsuJdlzCompressedBlock` takes the loader's class itself (`AutoDetectBlock`: a JDLZ bundle of
+  and the game's, `NFSU_MODEL_BUNDLE_TEXTURE_PACKS`: of the nearest folder above with GLOBAL (FRONTEND/PLATFORMS' too),
+  not the bundle itself (`applies`, `os.path.samefile`: any letter case); only its geometry and texture packs parsed,
+  by their chunks' blocks, and unloaded again); `NfsuJdlzCompressedBlock` takes the loader's class itself (`AutoDetectBlock`: a JDLZ bundle of
   models is no race). A stream file's sections are each its scenery chunk and the chunks up to the next one (geometry pack,
   texture pack, animated textures): `label_stream_sections` names them all by the section (`NfsuScenery.peek_label`,
   `nfsu_section_name`: number 2617 = "Z17"). A geometry pack in a bundle is an `NfsuSolidPack`, its meshes

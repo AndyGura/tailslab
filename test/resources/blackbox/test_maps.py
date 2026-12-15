@@ -337,6 +337,7 @@ class TestNfsuModelBundle(unittest.TestCase):
         import json
         import tempfile
         from library.loader import clear_file_cache
+        from library.utils.id import path_to_name
         from serializers import NfsuModelBundleSerializer, get_serializer
         from serializers.misc.world_props import read_prop_obj
 
@@ -357,11 +358,23 @@ class TestNfsuModelBundle(unittest.TestCase):
                 self.assertIsInstance(block, NfsuModelBundle)
                 serializer = get_serializer(block, data)
                 self.assertIsInstance(serializer, NfsuModelBundleSerializer)
-                # the game's texture packs, shown in the GUI's linked files panel
+                # the game's texture packs, shown in the GUI's linked files panel: not the in-game one, the bundle
+                # itself (whatever letter case it is opened with)
                 self.assertEqual(
                     [x.key for x in serializer.linked_files],
                     ['nfsu_model_bundle_ingame_textures', 'nfsu_model_bundle_global_textures'],
                 )
+                ingame, global_textures = serializer.linked_files
+                self.assertEqual((ingame.is_used_by(name), global_textures.is_used_by(name)), (False, True))
+                other_case = os.path.join(folder, 'global', 'ingameb.bun')
+                if os.path.isfile(other_case):
+                    self.assertFalse(ingame.is_used_by(path_to_name(other_case)))
+                # a platform of FRONTEND/PLATFORMS: the game's packs of the folder two up
+                platform = os.path.join(folder, 'FRONTEND', 'PLATFORMS', 'Crib01.BIN')
+                os.makedirs(os.path.dirname(platform))
+                open(platform, 'wb').close()
+                self.assertTrue(ingame.is_used_by(path_to_name(platform)))
+                self.assertTrue(os.path.samefile(ingame.path(path_to_name(platform)), path))
                 out = os.path.join(folder, 'out')
                 serializer.serialize(data, out, id=name, block=block)
                 # the packs parsed for the export unloaded again

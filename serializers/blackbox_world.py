@@ -1190,22 +1190,44 @@ class NfsmwWorldSerializer(BlackBoxWorldSerializer):
         return nfsmw_track_paths(data) or []
 
 
-def _model_bundle_pack(index: int):
-    """The find of `NFSU_PROP_TEXTURE_PACKS[index]` for a bundle of models: none when it is the bundle itself"""
+def _bundle_path(id: str) -> str:
+    """The file of a bundle's resource"""
+    from library.utils.id import is_file_id, split_id
+
+    return id_to_path(id if is_file_id(id) else split_id(id)[0])
+
+
+def _model_bundle_pack_find(index: int):
+    """The find of `NFSU_PROP_TEXTURE_PACKS[index]` (the game's pack of that kind) for a bundle of models in a folder of
+    the game (GLOBAL/INGAMEB.BUN) or one more down (FRONTEND/PLATFORMS/*.BIN): of the nearest folder above it with
+    GLOBAL"""
 
     def find(id: str) -> Optional[str]:
-        from library.utils.id import is_file_id, split_id
+        from library.utils.file_utils import find_folder_case_insensitive
         from serializers.geometries import NFSU_PROP_TEXTURE_PACKS
 
-        found = NFSU_PROP_TEXTURE_PACKS[index].find(id)
-        own = id_to_path(id if is_file_id(id) else split_id(id)[0])
-        return (
-            found
-            if found and os.path.normcase(os.path.abspath(found)) != os.path.normcase(os.path.abspath(own))
-            else None
-        )
+        path = _bundle_path(id)
+        game = os.path.dirname(os.path.dirname(path))
+        for candidate in (game, os.path.dirname(game)):
+            if find_folder_case_insensitive(path_join(candidate, 'GLOBAL')):
+                game = candidate
+                break
+        # as a file of its GLOBAL folder: the packs' finds take the game's folder two up
+        return NFSU_PROP_TEXTURE_PACKS[index].find(path_to_name(path_join(game, 'GLOBAL', os.path.basename(path))))
 
     return find
+
+
+def _model_bundle_pack_applies(index: int):
+    """Whether a bundle of models reads the game's pack `index`: not when that is the bundle itself (INGAMEB.BUN's
+    in-game pack, GLOBALB's global one; the same file whatever letter case it was opened with)"""
+
+    def applies(id: str) -> bool:
+        found = _model_bundle_pack_find(index)(id)
+        own = _bundle_path(id)
+        return not (found and os.path.isfile(found) and os.path.isfile(own) and os.path.samefile(found, own))
+
+    return applies
 
 
 NFSU_MODEL_BUNDLE_TEXTURE_PACKS = [
@@ -1214,13 +1236,15 @@ NFSU_MODEL_BUNDLE_TEXTURE_PACKS = [
         'In-game textures',
         '`GLOBAL/INGAMEB.BUN` (NFSU2: `GLOBAL/InGameCommon.bun`, NFSMW: `GLOBAL/InGameA.bun`): the props of the races and '
         'the textures of the world they share',
-        _model_bundle_pack(0),
+        _model_bundle_pack_find(0),
+        applies=_model_bundle_pack_applies(0),
     ),
     LinkedFile(
         'nfsu_model_bundle_global_textures',
         'Global textures',
         '`GLOBAL/GLOBALB.LZC` (or `.BUN`): textures every race loads',
-        _model_bundle_pack(1),
+        _model_bundle_pack_find(1),
+        applies=_model_bundle_pack_applies(1),
     ),
 ]
 
@@ -1288,7 +1312,7 @@ class NfsuModelBundleSerializer(BaseFileSerializer):
             for info, d3d_format, texture_data in nfsu_texture_pack_textures(pack, name_hashes=wanted):
                 textures.setdefault(info['name_hash'], (info, d3d_format, texture_data))
         if id and wanted - set(textures):
-            linked = [x.path(id) for x in NFSU_MODEL_BUNDLE_TEXTURE_PACKS]
+            linked = [x.path(id) for x in NFSU_MODEL_BUNDLE_TEXTURE_PACKS if x.is_used_by(id)]
             for texture_id, texture in find_nfsu_car_textures('', [x for x in linked if x]).items():
                 textures.setdefault(texture_id, texture)
         texture_file = lambda texture_id: BlackBoxWorldSerializer._texture_png(path, texture_id, textures)

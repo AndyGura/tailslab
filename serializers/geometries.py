@@ -6371,7 +6371,8 @@ class Nfs6Ps2ModelBundleSerializer(BaseFileSerializer):
         names = prop_names({str(k): name for k, name in enumerate(mesh_names)})
         scenes, props = [], []
         for k, mesh in enumerate(meshes):
-            sub_meshes = export.objects(mesh_names[k], mesh, list, list)
+            # objects named by the prop: two meshes of one name keep their own lighting in model.json
+            sub_meshes = export.objects(names[str(k)], mesh, list, list)
             scene = export.scene(sub_meshes, names[str(k)])
             scene.directory = path_join(PROPS_FOLDER, names[str(k)])
             scene.mtl_texture_path_func = lambda texture: f'../../textures/{texture}.png'
