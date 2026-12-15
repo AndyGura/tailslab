@@ -1,11 +1,12 @@
-"""The NFS Hot Pursuit 2 (PS2) track viewer's export in the format of the Black Box worlds (serializers/blackbox_world.py),
-drawn by `BlackBoxWorldMapEntity` (nfs-three-lib) as SLUS_203.62 draws the sceneries: a file per chunk (a scenery of the
-track bundle: the objects it places), a file per mesh written when an object first draws it, textures by name hash.
-"world_layout.json" has the visible zones (chunk 0x34106, `Nfs6Ps2VisibleZones`) the viewer loads the chunks by
-(GrandSceneryCullInfo::WhatSectionsShouldWeDraw 0x150950); each object draws the level of detail of its projected size
-(`min_pixel_sizes`), a facade turned towards the camera (ScenerySectionHeader::DrawAScenery 0x14fe18,
-CreateFacadeMatrix 0x14fda8); each mesh part is drawn with its texture's GS settings (`nfs6_ps2_part_shading`) and
-the VU1 passes of its draw groups (`nfs6_ps2_part_passes`: the roads' specular pass, the objects' environment map)."""
+"""The NFS Hot Pursuit 2 (PS2) track's export in the format of the Black Box worlds (serializers/blackbox_world.py),
+drawn by `BlackBoxWorldMapEntity` (nfs-three-lib) as SLUS_203.62 draws the sceneries: "world.json" and a file per
+section (a scenery of the track bundle: the objects it places, "sections/<name>.json"), a prop per mesh
+("props/<name>/": `write_nfs6_ps2_props`), textures by name hash. "world_layout.json" has the visible zones (chunk
+0x34106, `Nfs6Ps2VisibleZones`) the viewer loads the chunks by (GrandSceneryCullInfo::WhatSectionsShouldWeDraw
+0x150950); each object draws the level of detail of its projected size (`min_pixel_sizes`), a facade turned towards
+the camera (ScenerySectionHeader::DrawAScenery 0x14fe18, CreateFacadeMatrix 0x14fda8); each mesh part is drawn with
+its texture's GS settings (`nfs6_ps2_part_shading`) and the VU1 passes of its draw groups (`nfs6_ps2_part_passes`:
+the roads' specular pass, the objects' environment map)."""
 
 import json
 import os
@@ -16,7 +17,7 @@ from resources.blackbox.chunks import find_chunks
 # the game of the export's files (`BlackBoxWorldGame` of nfs-three-lib)
 NFS6_PS2_WORLD_GAME = 'nfs6_ps2'
 # the format of the files; bump when it changes
-NFS6_PS2_WORLD_FORMAT_VERSION = 2
+NFS6_PS2_WORLD_FORMAT_VERSION = 3
 # VU1 flags of a draw group (`Nfs6Ps2MeshDrawGroup.vu_flags`) the viewer draws a pass of (SLUS_203.62 .vutext 0x3d):
 # 0x40 the specular pass (0xc3, GIF tag 0x320: the roads), 0x100 the environment map pass (0x42b, GIF tag 0x318);
 # 0x80 lights the vertex colours (0x333), on no scenery of the game's tracks (the helicopter's only, not a scenery)
@@ -92,19 +93,35 @@ def nfs6_ps2_world_chunks(world) -> Tuple[List[int], List[List[float]]]:
 
 
 def mesh_key(mesh) -> str:
-    """The key of a mesh in the export ("meshes/<key>.json"): its mesh id"""
+    """The key of a mesh in the export (its prop's "model.json" `key`): its mesh id"""
     return f'{mesh.mesh_id:08x}'
 
 
+def nfs6_ps2_prop_names(world) -> Dict[str, str]:
+    """The props of the world's meshes by key (`mesh_key`): their names (`prop_names`)"""
+    from serializers.misc.world_props import prop_names
+
+    return prop_names({mesh_key(mesh): mesh.name for mesh in world.meshes.values()})
+
+
+def nfs6_ps2_section_files(world, sceneries: List[int]) -> List[str]:
+    """The files of the chunks' sections, "sections/Section_<number>.json" (`section_files`)"""
+    from serializers.blackbox_world import section_files
+
+    return section_files([f'Section {world.sceneries[k][0]}' for k in sceneries])
+
+
 def nfs6_ps2_world_layout(world, sceneries: List[int], pivots: List[List[float]], zones: List[dict]) -> dict:
-    """ "world_layout.json": the Black Box worlds' layout (`BlackBoxWorldSerializer`; `chunks`: per chunk `name`
-    "Section <n>", `number` (its section number), `section` (its index in the bundle's sceneries), `position`, `objects`;
+    """ "world_layout.json": the Black Box worlds' layout (`BlackBoxWorldSerializer`; `geometry` "": the sections and
+    props in the same folder; `chunks`: per chunk `name` "Section <n>", `number` (its section number), `file` (its
+    section's), `section` (its index in the bundle's sceneries), `position`, `objects`;
     none of them drivable, without visible lists or boundaries) and the visible zones of the game: `zones` (`number`,
     `boundary` [x, y] points, `visible`: the chunks of the sections of its list), `always` (the chunks of the sections
     90..99, drawn in every zone) and `outside` (the chunks of the sections below 100, drawn with the camera in no
     zone)"""
     chunks_of_number: Dict[int, List[int]] = {}
     chunks = []
+    files = nfs6_ps2_section_files(world, sceneries)
     for k, (scenery, pivot) in enumerate(zip(sceneries, pivots)):
         number, infos, instances = world.sceneries[scenery]
         chunks_of_number.setdefault(number, []).append(k)
@@ -112,6 +129,7 @@ def nfs6_ps2_world_layout(world, sceneries: List[int], pivots: List[List[float]]
             {
                 'name': f'Section {number}',
                 'number': number,
+                'file': files[k],
                 'section': scenery,
                 'holder': None,
                 'position': [round(float(x), 3) for x in pivot],
@@ -124,6 +142,9 @@ def nfs6_ps2_world_layout(world, sceneries: List[int], pivots: List[List[float]]
     return {
         'format_version': NFS6_PS2_WORLD_FORMAT_VERSION,
         'game': NFS6_PS2_WORLD_GAME,
+        # the geometry in the same folder
+        'geometry': '',
+        'textures': [],
         'chunks': chunks,
         'always': [k for n in NFS6_PS2_ALWAYS_SECTIONS for k in chunks_of_number.get(n, [])],
         'outside': sorted(k for n, ks in chunks_of_number.items() if n < 100 for k in ks),
@@ -139,18 +160,20 @@ def nfs6_ps2_world_layout(world, sceneries: List[int], pivots: List[List[float]]
     }
 
 
-def nfs6_ps2_section_json(world, scenery: int, pivot: List[float]) -> dict:
-    """ "section_<k>.json" of a chunk (`BlackBoxWorldSerializer`'s): its objects, each with `meshes` (the keys of its
-    definition's 3 slots, null for none), `matrix` (the rows of the instance rotation), `position` and `center` (the
-    instance position, relative to the chunk's), `box` (its bounding box, relative), `radius`, `flags`, `pixels`
-    (`min_pixel_sizes`) and `facades` (per slot 1: turned towards the camera)"""
+def nfs6_ps2_section_json(world, scenery: int, pivot: List[float], names: Dict[str, str]) -> dict:
+    """ "sections/<name>.json" of a chunk (`BlackBoxWorldSerializer`'s): `props` (prop name -> `key`, `name`,
+    `triangles`, `density` of every mesh its objects draw) and its objects, each with `props` (the props of its
+    definition's 3 slots, null for none; `names`: `nfs6_ps2_prop_names`), `matrix` (the rows of the instance rotation),
+    `position` and `center` (the instance position, relative to the chunk's), `box` (its bounding box, relative),
+    `radius`, `flags`, `pixels` (`min_pixel_sizes`) and `facades` (per slot 1: turned towards the camera)"""
     number, infos, instances = world.sceneries[scenery]
-    meshes = {}
+    props = {}
     objects = []
     for i, instance, info, slots in _drawn_instances(world, infos, instances):
         for mesh in slots:
-            if mesh is not None and mesh_key(mesh) not in meshes:
-                meshes[mesh_key(mesh)] = {
+            if mesh is not None and names[mesh_key(mesh)] not in props:
+                props[names[mesh_key(mesh)]] = {
+                    'key': mesh_key(mesh),
                     'name': mesh.name,
                     'triangles': int(sum(len(t) for _, t in mesh.parts)),
                     'density': 0,
@@ -160,7 +183,7 @@ def nfs6_ps2_section_json(world, scenery: int, pivot: List[float]) -> dict:
             {
                 'id': f'{scenery}/{i}',
                 'name': next(m.name for m in slots if m is not None),
-                'meshes': [mesh_key(m) if m is not None else None for m in slots],
+                'props': [names[mesh_key(m)] if m is not None else None for m in slots],
                 'matrix': [round(float(v), 6) for v in instance['rotation']],
                 'position': position,
                 'center': position,
@@ -180,7 +203,7 @@ def nfs6_ps2_section_json(world, scenery: int, pivot: List[float]) -> dict:
         'name': f'Section {number}',
         'number': number,
         'position': [round(float(x), 4) for x in pivot],
-        'meshes': meshes,
+        'props': props,
         'objects': objects,
     }
 
@@ -247,35 +270,36 @@ def nfs6_ps2_part_passes(world, vu_flags: int, material_hash: Optional[int]) -> 
     return passes
 
 
-def write_nfs6_ps2_meshes(world, path: str, keys: List[str]) -> List[str]:
-    """ "meshes/<key>.bin" + ".json" of the meshes `keys` (`BlackBoxWorldSerializer._write_mesh`'s files): the vertices
-    in the mesh's own coordinates (positions float32 x 3, texture coordinates float32 x 2 with V from the bottom,
-    colours uint8 RGBA as stored: 0x80 the GS's 1.0, with a part of VU1 passes the game normals float32 x 3: the signed
-    bytes / 127, not normalized), then the triangles of each part (uint32 x 3); the JSON `name`, `mesh_id`,
-    `triangles`, `density`, `game`, `vertices`, `buffers`, `parts` (`object` "p<part>", `indices`, `texture`,
-    `nfs6_ps2_part_shading` and `ps2`: `nfs6_ps2_part_passes`). A part is the triangles of one texture and one set of
-    passes (with their lighting material). Written when missing (`MeshBuffers`, at once: the GUI never reads one half
-    written): a mesh changes with the world, whose change drops them"""
+def write_nfs6_ps2_props(world, path: str, names: List[str], written_only: bool = True) -> List[str]:
+    """ "props/<name>/" of the props `names` (`write_prop`; `nfs6_ps2_prop_names`): the vertices in the mesh's own
+    coordinates, colours as stored (0x80 the GS's 1.0), with a part of VU1 passes the game normals (the signed bytes /
+    127, not normalized), a part per texture and set of passes (with their lighting material), in draw order;
+    "model.json" `name`, `key` (`mesh_key`), `mesh_id`, `triangles`, `density`, `game`, `road` (a mesh of the road
+    surface, `road_part_prefixes`), `parts` (`object` "p<part>", `texture`, `nfs6_ps2_part_shading` and `ps2`:
+    `nfs6_ps2_part_passes`). `written_only`: a prop whose files are there is not written again (the GUI: a prop
+    changes with the world, whose change drops them)"""
     import numpy as np
     from library.utils import path_join
     from library.utils.colors import rgba_channels
-    from serializers.blackbox_world import MeshBuffers
+    from serializers.blackbox_world import part_triangles
+    from serializers.misc.world_props import PROPS_FOLDER, prop_written, write_prop
 
-    folder = path_join(path, 'meshes')
+    meshes = {
+        name: mesh
+        for mesh in world.meshes.values()
+        for name in [nfs6_ps2_prop_names_of(world).get(mesh_key(mesh))]
+        if name
+    }
     files = []
-    for key in dict.fromkeys(keys):
-        try:
-            mesh = world.meshes.get(int(key, 16))
-        except ValueError:
-            mesh = None
+    for name in dict.fromkeys(names):
+        mesh = meshes.get(name)
         if mesh is None:
             continue
-        bin_path, json_path = path_join(folder, f'{key}.bin'), path_join(folder, f'{key}.json')
-        if os.path.isfile(bin_path) and os.path.isfile(json_path):
-            files += [bin_path, json_path]
+        if written_only and prop_written(path, name):
+            folder = path_join(path, PROPS_FOLDER, name)
+            files += [path_join(folder, x) for x in ('geometry.obj', 'material.mtl', 'model.json')]
             continue
         count = len(mesh.vertices)
-        buffers = MeshBuffers()
 
         # the triangles by texture and passes, in draw order
         by_part: Dict[tuple, list] = {}
@@ -295,45 +319,50 @@ def write_nfs6_ps2_meshes(world, path: str, keys: List[str]) -> List[str]:
                 by_part[(texture_id, None)] = list(triangles)
                 passes_of[(texture_id, None)] = None
 
-        buffers.add('position', np.asarray(mesh.vertices, dtype='<f4').reshape(-1, 3), 3)
-        buffers.add_uvs('uv', mesh.uvs)
         colors = getattr(mesh, 'colors', None)
         if colors is None or len(colors) != count:
             colors = [world.default_vertex_color] * count
-        buffers.add('color', rgba_channels(colors), 4)
         normals = getattr(mesh, 'normals', None)
         if any(passes_of.values()) and normals is not None and len(normals) == count:
-            normals = np.array([n if n is not None else (0, 0, 0) for n in normals], dtype='<f4') / 127
-            buffers.add('normal', normals, 3)
+            normals = np.array([n if n is not None else (0, 0, 0) for n in normals], dtype=np.float64) / 127
+        else:
+            normals = None
         parts = []
         for part, (part_key, triangles) in enumerate(by_part.items()):
             texture_id = part_key[0]
-            indices = buffers.add_triangles(triangles, count)
-            if indices is None:
+            kept = part_triangles(triangles, count)
+            if not len(kept):
                 continue
             entry = {
                 'object': f'p{part}',
-                'indices': indices,
+                'triangles': kept,
                 'texture': nfs6_ps2_texture_name(world, texture_id),
                 **nfs6_ps2_part_shading(world, texture_id),
             }
             passes = passes_of[part_key]
-            if passes and 'normal' in buffers.buffers:
+            if passes and normals is not None:
                 entry['ps2'] = passes
             parts.append(entry)
-        files += buffers.write(
-            folder,
-            key,
-            {
-                'format_version': NFS6_PS2_WORLD_FORMAT_VERSION,
-                'name': mesh.name,
-                'mesh_id': mesh.mesh_id,
-                'triangles': int(sum(len(t) for _, t in mesh.parts)),
-                'density': 0,
-                'game': NFS6_PS2_WORLD_GAME,
-                'vertices': count,
-                'buffers': buffers.buffers,
-                'parts': parts,
-            },
+        info = {
+            'name': mesh.name,
+            'key': mesh_key(mesh),
+            'mesh_id': mesh.mesh_id,
+            'triangles': int(sum(len(t) for _, t in mesh.parts)),
+            'density': 0,
+            'game': NFS6_PS2_WORLD_GAME,
+        }
+        if mesh.name.upper().startswith(tuple(world.road_part_prefixes or ())):
+            info['road'] = True
+        files += write_prop(
+            path, name, info, mesh.vertices, mesh.uvs, parts, normals=normals, colors=rgba_channels(colors)
         )
     return files
+
+
+def nfs6_ps2_prop_names_of(world) -> Dict[str, str]:
+    """`nfs6_ps2_prop_names` of a world, made once per world and set of meshes (the linked packs' read again)"""
+    key = (id(world), len(world.meshes))
+    cached = getattr(world, '_prop_names', None)
+    if cached is None or cached[0] != key:
+        cached = world._prop_names = (key, nfs6_ps2_prop_names(world))
+    return cached[1]

@@ -8,16 +8,21 @@ class NfsuJdlzCompressedBlock(EacCompressedBlock):
     block_description = 'JDLZ-compressed data (LZ77 variant with "JDLZ" header): NFS Underground *.lzc files'
 
     def __init__(self, **kwargs):
-        from resources.blackbox.maps.nfsu import NfsuChunkBundle, NfsuTrackBundle
+        from resources.blackbox.maps.nfsu import NfsuChunkBundle, NfsuModelBundle, NfsuStreamBundle, NfsuTrackBundle
         from resources.eac.compressions.jdlz import JdlzCompression
 
+        # the bundle blocks subclass NfsuChunkBundle: the loader's class itself, not the first subclass of it (a bundle
+        # of models such as FRONTEND/FrontB.lzc is no race)
         super().__init__(
             possible_blocks=[
                 NfsuTrackBundle(),
+                NfsuStreamBundle(),
+                NfsuModelBundle(),
                 NfsuChunkBundle(),
                 BytesBlock(length=(lambda ctx: ctx.read_bytes_amount)),
             ],
             compression=JdlzCompression(),
+            exact_class=True,
             **kwargs,
         )
 

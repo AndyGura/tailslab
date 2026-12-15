@@ -7,7 +7,13 @@ from types import SimpleNamespace
 from library import require_file
 from resources.blackbox.archives import NfsuJdlzCompressedBlock
 from resources.blackbox.chunks import UnknownChunk
-from resources.blackbox.maps.nfsu import Nfsu2WorldLightSection, NfsuChunkBundle, NfsuTrackBundle
+from resources.blackbox.maps.nfsu import (
+    Nfsu2WorldLightSection,
+    NfsuChunkBundle,
+    NfsuModelBundle,
+    NfsuStreamBundle,
+    NfsuTrackBundle,
+)
 from resources.eac.compressions.jdlz import JdlzCompression
 from serializers.bitmaps import nfsu_texture_pack_textures, nfsu_texture_to_image
 from serializers.geometries import nfsu_geometry_meshes
@@ -27,6 +33,11 @@ from serializers.maps import (
 SECTION = 'test/samples/NFSU_B36.BUN'
 
 
+def _filler(length: int) -> bytes:
+    """A filler chunk (id 0) of a payload of `length` zeros"""
+    return struct.pack('<II', 0, length) + bytes(length)
+
+
 def _chunk(data, key, value):
     return next(c['data'] for c in data['chunks'] if c['data'].get(key) == value)
 
@@ -34,7 +45,8 @@ def _chunk(data, key, value):
 class TestNfsuChunkBundle(unittest.TestCase):
     def test_section_should_be_read_and_remain_the_same(self):
         (name, block, data) = require_file(SECTION, lazy=False)
-        self.assertIsInstance(block, NfsuChunkBundle)
+        # a bundle with sceneries: a stream file
+        self.assertIsInstance(block, NfsuStreamBundle)
         with open(SECTION, 'rb') as f:
             self.assertEqual(f.read(), block.pack(data, name=name))
 
@@ -313,9 +325,73 @@ class TestJdlz(unittest.TestCase):
         compressed = JdlzCompression().compress(BytesIO(raw), len(raw))
         block = NfsuJdlzCompressedBlock()
         data = block.unpack_from_bytes(compressed, name='test.lzc')
-        self.assertIsInstance(block.possible_blocks[data['choice_index']], NfsuChunkBundle)
+        self.assertIsInstance(block.possible_blocks[data['choice_index']], NfsuStreamBundle)
         packed = block.pack(data)
         self.assertEqual(JdlzCompression().uncompress(BytesIO(packed), len(packed)), raw)
+
+    def test_compressed_bundle_of_models_should_be_no_race(self):
+        # FRONTEND/FrontB.lzc, GLOBAL/InGameB.lzc: the loader's class itself, not the first subclass of NfsuChunkBundle
+        with open('test/samples/GEOMETRY.BIN', 'rb') as f:
+            raw = f.read()
+        with open('test/samples/NFSU_CAR_TEXTURES.BIN', 'rb') as f:
+            raw += f.read()
+        compressed = JdlzCompression().compress(BytesIO(raw), len(raw))
+        block = NfsuJdlzCompressedBlock()
+        data = block.unpack_from_bytes(compressed, name='FrontB.lzc')
+        self.assertIs(type(block.possible_blocks[data['choice_index']]), NfsuModelBundle)
+
+
+class TestNfsuModelBundle(unittest.TestCase):
+    """A bundle of models as GLOBAL/INGAMEB.BUN: section B36's chunks, its scenery made filler (the chunks after it keep
+    their places: their alignment is the file's)"""
+
+    def test_every_mesh_should_be_a_prop_with_the_textures_of_the_bundle(self):
+        import json
+        import tempfile
+        from library.loader import clear_file_cache
+        from serializers import NfsuModelBundleSerializer, get_serializer
+        from serializers.misc.world_props import read_prop_obj
+
+        with open(SECTION, 'rb') as f:
+            raw = f.read()
+        chunks, start = [], 0
+        while start < len(raw):
+            chunk_id, length = struct.unpack_from('<II', raw, start)
+            chunks.append(raw[start : start + 8 + length] if chunk_id != 0x80034100 else _filler(length))
+            start += 8 + length
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'GLOBAL', 'INGAMEB.BUN')
+            os.makedirs(os.path.dirname(path))
+            with open(path, 'wb') as f:
+                f.write(b''.join(chunks))
+            try:
+                (name, block, data) = require_file(path)
+                self.assertIsInstance(block, NfsuModelBundle)
+                serializer = get_serializer(block, data)
+                self.assertIsInstance(serializer, NfsuModelBundleSerializer)
+                out = os.path.join(folder, 'out')
+                serializer.serialize(data, out, id=name, block=block)
+            finally:
+                clear_file_cache(path)
+            world = NfsuWorld()
+            world.collect(require_file(SECTION)[2])
+            props = os.listdir(os.path.join(out, 'props'))
+            self.assertEqual(len(props), len(world.meshes))
+            textured = 0
+            for prop in props:
+                folder_path = os.path.join(out, 'props', prop)
+                with open(os.path.join(folder_path, 'model.json')) as f:
+                    model = json.load(f)
+                self.assertEqual(model['game'], 'nfsu')
+                positions, _, _, _, parts = read_prop_obj(os.path.join(folder_path, 'geometry.obj'))
+                self.assertEqual(len(positions), model['vertices'])
+                self.assertEqual([p[0] for p in parts], [p['object'] for p in model['parts']])
+                for part in model['parts']:
+                    if part['texture']:
+                        textured += 1
+                        self.assertTrue(os.path.isfile(os.path.join(out, 'textures', f'{part["texture"]}.png')))
+            # the texture pack's textures drawn
+            self.assertGreater(textured, 0)
 
 
 NFSU2_DIR = 'test/samples/claude_tmp/nfsu2'

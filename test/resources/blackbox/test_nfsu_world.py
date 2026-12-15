@@ -14,6 +14,7 @@ from library.spatial_edit import apply_spatial_moves
 from library.utils.id import join_id
 from resources.blackbox.maps.nfsu import NfsuTrackBundle
 from resources.eac.compressions.jdlz import JdlzCompression
+from serializers.misc.world_props import prop_written
 from serializers import get_serializer
 from serializers.blackbox_world import BLACKBOX_WORLD_FORMAT_VERSION
 from serializers.maps import NFSU_TRACK_STREAM
@@ -172,16 +173,16 @@ class TestNfsuWorld(unittest.TestCase):
             with open(result['chunks'][1]['files'][0]) as f:
                 section = json.load(f)
             self.assertEqual(len(section['objects']), 22)
-            self.assertTrue(all(len(o['pixels']) == 6 and len(o['meshes']) == 6 for o in section['objects']))
-            keys = sorted({k for o in section['objects'] for k in o['meshes'] if k})
+            self.assertTrue(all(len(o['pixels']) == 6 and len(o['props']) == 6 for o in section['objects']))
+            names = sorted({k for o in section['objects'] for k in o['props'] if k})
             files = serializer.serialize_preview_asset(
-                self.data, out, self.bundle_id, self.block, 'meshes', {'keys': keys}
+                self.data, out, self.bundle_id, self.block, 'meshes', {'keys': names}
             )
-            self.assertEqual(len(files), 2 * len(keys))
-            with open(os.path.join(out, 'meshes', f'{keys[0]}.json')) as f:
-                mesh = json.load(f)
-            self.assertEqual(mesh['game'], 'nfsu')
-            self.assertTrue(all({'object', 'effect', 'blend', 'indices'} <= set(p) for p in mesh['parts']))
+            self.assertEqual(len(files), 3 * len(names))
+            with open(os.path.join(out, 'props', names[0], 'model.json')) as f:
+                model = json.load(f)
+            self.assertEqual(model['game'], 'nfsu')
+            self.assertTrue(all({'object', 'texture', 'effect', 'blend'} <= set(p) for p in model['parts']))
 
     def test_moved_object_should_keep_its_int16_box_outward_and_its_cull_tree_holding_it(self):
         handles = [h for h in self.handles('object') if h['chunk'] == 1]
@@ -337,21 +338,23 @@ class TestNfsuWorld(unittest.TestCase):
             f.write(stream.replace(self.MESH_NAME, self.RENAMED, 1))
 
     def export(self, out: str) -> dict:
-        """The world editor's export of both chunks and the meshes of B1's objects: the layout, the names of B1's objects
-        in "world_objects.json", mesh 3_2's JSON name and its vertices' bytes"""
+        """The world editor's export of both chunks and the props of B1's objects: the layout, the names of B1's objects
+        in "world_objects.json", the name in "model.json" of the prop of mesh 3_2 and its OBJ's bytes"""
         serializer = get_serializer(self.block, self.data)
         result = serializer.serialize_chunks(self.data, out, self.bundle_id, self.block, [0, 1])
         with open(result['chunks'][0]['files'][0]) as f:
-            keys = sorted({k for o in json.load(f)['objects'] for k in o['meshes'] if k})
-        serializer.serialize_preview_asset(self.data, out, self.bundle_id, self.block, 'meshes', {'keys': keys})
+            section = json.load(f)
+        names = sorted({k for o in section['objects'] for k in o['props'] if k})
+        serializer.serialize_preview_asset(self.data, out, self.bundle_id, self.block, 'meshes', {'keys': names})
 
         def read(name: str):
             with open(next(f for f in result['files'] if f.endswith(name))) as f:
                 return json.load(f)
 
-        with open(os.path.join(out, 'meshes', '3_2.json')) as f:
+        name = next(name for name, prop in section['props'].items() if prop['key'] == '3_2')
+        with open(os.path.join(out, 'props', name, 'model.json')) as f:
             mesh = json.load(f)
-        with open(os.path.join(out, 'meshes', '3_2.bin'), 'rb') as f:
+        with open(os.path.join(out, 'props', name, 'geometry.obj'), 'rb') as f:
             vertices = f.read()
         return {
             'layout': read('world_layout.json'),
@@ -468,15 +471,60 @@ class TestNfsuWorld(unittest.TestCase):
         clear_file_cache(self.stream_path)
         self.assertIsNotNone(self.world().sky())
         serializer = get_serializer(self.block, self.data)
+        stream_id, stream_block, stream_data = require_file(self.stream_path)
         with tempfile.TemporaryDirectory() as out:
-            serializer.serialize(self.data, out, self.bundle_id, self.block)
-            with open(os.path.join(out, 'world_layout.json')) as f:
-                sky = json.load(f)['sky']
-            for k in range(2):
-                with open(os.path.join(out, f'section_{k}.json')) as f:
-                    self.assertFalse(any(sky['mesh'] in o['meshes'] for o in json.load(f)['objects']))
-            for extension in ('bin', 'json'):
-                self.assertTrue(os.path.isfile(os.path.join(out, 'meshes', f'{sky["mesh"]}.{extension}')))
+            race, stream = os.path.join(out, 'TRACKB1001.lzc'), os.path.join(out, 'STREAML1RA.BUN')
+            serializer.serialize(self.data, race, self.bundle_id, self.block)
+            get_serializer(stream_block, stream_data).serialize(stream_data, stream, stream_id, stream_block)
+            with open(os.path.join(race, 'world_layout.json')) as f:
+                layout = json.load(f)
+            self.assertEqual(layout['geometry'], '../STREAML1RA.BUN/')
+            sky = layout['sky']
+            # the stream file's export: the dome's prop, no object of its sections drawing it
+            with open(os.path.join(stream, 'world.json')) as f:
+                sections = json.load(f)['sections']
+            self.assertEqual([x['file'] for x in sections], [c['file'] for c in layout['chunks']])
+            for entry in sections:
+                with open(os.path.join(stream, entry['file'])) as f:
+                    self.assertFalse(any(sky['mesh'] in o['props'] for o in json.load(f)['objects']))
+            self.assertTrue(prop_written(stream, sky['mesh']))
+            self.assertFalse(os.path.exists(os.path.join(race, 'props')))
+
+    def test_conversion_should_name_and_write_the_textures_of_the_races_own_packs(self):
+        import shutil
+        from serializers.blackbox_world import BlackBoxWorldSerializer
+
+        # the race's TRACKS/TEX1001TRACK.BIN: its own textures, written by its export
+        shutil.copy(
+            'test/samples/NFSU_CAR_TEXTURES.BIN', os.path.join(os.path.dirname(self.bundle_path), 'TEX1001TRACK.BIN')
+        )
+        serializer = get_serializer(self.block, self.data)
+        stream_id, stream_block, stream_data = require_file(self.stream_path)
+        with tempfile.TemporaryDirectory() as out:
+            race, stream = os.path.join(out, 'TRACKB1001.lzc'), os.path.join(out, 'STREAML1RA.BUN')
+            serializer.serialize(self.data, race, self.bundle_id, self.block)
+            with open(os.path.join(race, 'world_layout.json')) as f:
+                own = json.load(f)['textures']
+            self.assertEqual(len(own), 2)
+            self.assertEqual(sorted(os.listdir(os.path.join(race, 'textures'))), sorted(f'{x}.png' for x in own))
+            # no pack the stream file's export reads holds the textures (as a drag race's own ones): named all the
+            # same, materials without an image
+            with patch.object(BlackBoxWorldSerializer, '_textures', lambda *args, **kwargs: {}):
+                get_serializer(stream_block, stream_data).serialize(stream_data, stream, stream_id, stream_block)
+            with open(os.path.join(stream, 'world.json')) as f:
+                self.assertEqual(json.load(f)['textures'], [])
+            named = 0
+            for name in os.listdir(os.path.join(stream, 'props')):
+                with open(os.path.join(stream, 'props', name, 'model.json')) as f:
+                    model = json.load(f)
+                with open(os.path.join(stream, 'props', name, 'material.mtl')) as f:
+                    mtl = f.read()
+                for part in model['parts']:
+                    if part['texture']:
+                        named += 1
+                        self.assertIn(f'newmtl {part["texture"]}', mtl)
+                self.assertNotIn('map_Kd', mtl)
+            self.assertGreater(named, 0)
 
     def test_mesh_edited_while_the_export_parses_its_pack_should_keep_the_edit(self):
         from library.utils.id import path_to_name
@@ -485,7 +533,7 @@ class TestNfsuWorld(unittest.TestCase):
         serializer = get_serializer(self.block, self.data)
         mesh_id = join_id(path_to_name(self.stream_path), 'chunks/3/data/chunks/2/data')
         moved = {}
-        write_mesh = BlackBoxWorldSerializer._write_mesh
+        write_mesh = BlackBoxWorldSerializer._write_prop
 
         def edit_meanwhile(this, *args, **kwargs):
             # "Edit model" in the stream file's tab moves a vertex of the pack the export parsed (another GUI call's
@@ -498,8 +546,9 @@ class TestNfsuWorld(unittest.TestCase):
                 apply_spatial_moves(mesh_id, block, data, 'vertex', [{'id': top['id'], 'position': moved['position']}])
             return write_mesh(this, *args, **kwargs)
 
-        with tempfile.TemporaryDirectory() as out, patch.object(BlackBoxWorldSerializer, '_write_mesh', edit_meanwhile):
-            serializer.serialize_preview_asset(self.data, out, self.bundle_id, self.block, 'meshes', {'keys': ['3_2']})
+        name = self.world().index.prop_names()['3_2']
+        with tempfile.TemporaryDirectory() as out, patch.object(BlackBoxWorldSerializer, '_write_prop', edit_meanwhile):
+            serializer.serialize_preview_asset(self.data, out, self.bundle_id, self.block, 'meshes', {'keys': [name]})
         self.assertTrue(moved)
         (_, block, data), _ = require_resource(mesh_id)
         vertex = next(h for h in block.spatial_handles(data, 'vertex') if h['id'] == moved['id'])

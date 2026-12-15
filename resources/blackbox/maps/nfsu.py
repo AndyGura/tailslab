@@ -2614,6 +2614,20 @@ class NfsuChunkBundle(DeclarativeCompoundBlock):
         return data
 
 
+class NfsuStreamBundle(NfsuChunkBundle):
+    """A chunk bundle with sceneries: the stream file of a world (TRACKS/STREAM<location>.BUN: the sceneries, geometry
+    and texture packs of its sections), exported as the world's geometry (`BlackBoxStreamSerializer`)"""
+
+    serializer = 'BlackBoxStreamSerializer'
+
+
+class NfsuModelBundle(NfsuChunkBundle):
+    """A chunk bundle with geometry packs and no sceneries (GLOBAL/INGAMEB.BUN, InGameCommon.bun, InGameA.bun, GLOBALB,
+    FRONTEND/PLATFORMS/*.BIN): its meshes exported as props (`NfsuModelBundleSerializer`)"""
+
+    serializer = 'NfsuModelBundleSerializer'
+
+
 class NfsuTrackBundle(BlackBoxWorldSpatialEditable, NfsuChunkBundle):
     """A chunk bundle with the streaming sections table of a world: an NFSU race bundle (`world_game` "nfsu"), the
     NFSU2 and NFSMW location bundles (subclasses); opened in the world editor (`BlackBoxWorldSpatialEditable`, the

@@ -210,8 +210,8 @@ def _add_meta_top_level_keys(meta_path: str, keys: Dict[str, object]):
         json.dump(meta, f)
 
 
-def export_scenes(scenes: List[Scene], output_path: str, settings) -> List[str]:
-    mtl_entry_template = Template("""
+# a textured material of an MTL file
+MTL_ENTRY_TEMPLATE = Template("""
 
 newmtl $texture_name
 Ka 1.000000 1.000000 1.000000
@@ -220,6 +220,9 @@ Ks 0.000000 0.000000 0.000000
 illum 1
 Ns 0.000000
 map_Kd $texture_path""")
+
+
+def export_scenes(scenes: List[Scene], output_path: str, settings) -> List[str]:
 
     script_base = """
 import json
@@ -311,7 +314,7 @@ $extra_script
             with open(file_path, 'w') as f:
                 for texture_name in sorted(list({x for x in scene.mtl_texture_names})):
                     f.write(
-                        mtl_entry_template.substitute(
+                        MTL_ENTRY_TEMPLATE.substitute(
                             {
                                 'texture_name': texture_name,
                                 'texture_path': scene.mtl_texture_path_func(texture_name),

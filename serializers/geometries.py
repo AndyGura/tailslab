@@ -6346,11 +6346,11 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
 
 class Nfs6Ps2ModelBundleSerializer(BaseFileSerializer):
     """NFS Hot Pursuit 2 (PS2) bundle of models (`Nfs6Ps2ModelBundle`: GLOBAL/INGAMEB, FRONTEND/FRONTB, the drivers, the
-    dashboards): every mesh of its mesh packs in its own axes, as stored (Z up; the game places each mesh where it draws
-    it: the meshes overlap), objects "<mesh>__<material>[__<n>]" as the car's (`Nfs6Ps2ModelExport`; a mesh name
-    repeated in the bundle gets "_2", "_3"..), the textures of the bundle's texture packs, then of the linked ones
-    (`NFS6_PS2_MODEL_TEXTURE_PACKS`), and "model.json": the info JSON of `Nfs6Ps2CarMeshController` ("model": the
-    file name; no wheels, lights or paints)"""
+    dashboards): every mesh of its mesh packs a prop "props/<name>/" (names `prop_names`), in its own axes, as stored
+    (Z up; the game places each mesh where it draws it), objects "<mesh>__<material>[__<n>]" as the car's
+    (`Nfs6Ps2ModelExport`) and "model.json": the info JSON of `Nfs6Ps2CarMeshController` ("model": the mesh's name; no
+    wheels, lights or paints); the textures of the bundle's texture packs, then of the linked ones
+    (`NFS6_PS2_MODEL_TEXTURE_PACKS`), in "textures/" of the bundle's folder"""
 
     ui = MODEL_UI
     linked_files = NFS6_PS2_MODEL_TEXTURE_PACKS
@@ -6359,9 +6359,18 @@ class Nfs6Ps2ModelBundleSerializer(BaseFileSerializer):
         super().__init__(is_dir=True)
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        from serializers.misc.world_props import PROPS_FOLDER, prop_names
+
         super().serialize(data, path, id, block, **kwargs)
         meshes = [m for pack in nfs6_ps2_mesh_packs(data) for m in nfs6_ps2_solid_pack_meshes(pack)]
-        return _serialize_nfs6_ps2_meshes(meshes, data, path, id, self.settings)
+        contents = _nfs6_ps2_model_contents(data, id)
+        names = prop_names({str(k): mesh.name.split('\0')[0] for k, mesh in enumerate(meshes)})
+        files = []
+        for k, mesh in enumerate(meshes):
+            folder = path_join(path, PROPS_FOLDER, names[str(k)])
+            os.makedirs(folder, exist_ok=True)
+            files += _write_nfs6_ps2_model([mesh], contents, folder, mesh.name.split('\0')[0], self.settings, path)
+        return files
 
 
 class Nfs6Ps2SolidPackSerializer(BaseFileSerializer):
@@ -6399,14 +6408,37 @@ class Nfs6Ps2MeshSerializer(BaseFileSerializer):
 
 def _serialize_nfs6_ps2_meshes(meshes: List[NfsuMesh], bundle: Optional[dict], path: str, id, settings) -> List[str]:
     """NFS Hot Pursuit 2 (PS2) meshes (`nfs6_ps2_mesh`) in their own axes, textured from the texture packs of the
-    bundle holding them and the linked ones of `id` (`NFS6_PS2_MODEL_TEXTURE_PACKS`), with "model.json" (see
-    `Nfs6Ps2ModelBundleSerializer`; and the names of the textures and lighting materials by name hash)"""
-    import json
+    bundle holding them and the linked ones of `id` (`_nfs6_ps2_model_contents`), with "model.json"
+    (`_write_nfs6_ps2_model`)"""
+    model = os.path.basename(id_to_path(id)) if id else None
+    return _write_nfs6_ps2_model(meshes, _nfs6_ps2_model_contents(bundle, id), path, model, settings)
 
+
+def _nfs6_ps2_model_contents(bundle: Optional[dict], id) -> tuple:
+    """(textures, lighting materials, texture animations) of NFS Hot Pursuit 2 (PS2) models: of the bundle holding them,
+    then of the linked files of `id` (`NFS6_PS2_MODEL_TEXTURE_PACKS`)"""
     packs = [x.path(id) for x in NFS6_PS2_MODEL_TEXTURE_PACKS if x.is_used_by(id)] if id else []
     bundles = ([bundle] if bundle else []) + nfs6_ps2_bundle_files(packs)
     textures, lighting = nfs6_ps2_pack_contents(bundles)
-    export = Nfs6Ps2ModelExport(path, textures, lighting, animations=nfs6_ps2_texture_animations(bundles))
+    return textures, lighting, nfs6_ps2_texture_animations(bundles)
+
+
+def _write_nfs6_ps2_model(
+    meshes: List[NfsuMesh],
+    contents: tuple,
+    path: str,
+    model: Optional[str],
+    settings,
+    texture_root: Optional[str] = None,
+) -> List[str]:
+    """NFS Hot Pursuit 2 (PS2) meshes as one model in `path` (`Nfs6Ps2ModelExport` of `contents`: the textures in
+    "textures/" of `texture_root`, by default `path`), with "model.json": the info JSON of `Nfs6Ps2CarMeshController`
+    ("model": `model`; the names of the textures and lighting materials by name hash)"""
+    import json
+
+    textures, lighting, animations = contents
+    root = texture_root or path
+    export = Nfs6Ps2ModelExport(root, textures, lighting, animations=animations)
     sub_meshes = []
     names = {}
     for mesh in meshes:
@@ -6415,12 +6447,16 @@ def _serialize_nfs6_ps2_meshes(meshes: List[NfsuMesh], bundle: Optional[dict], p
         if names[name] > 1:
             name += f'_{names[name]}'
         sub_meshes += export.objects(name, mesh, list, list)
-    paths = export_scenes([export.scene(sub_meshes, 'models')], path, settings)
+    scene = export.scene(sub_meshes, 'models')
+    if texture_root:
+        textures_folder = os.path.relpath(export.texture_dir, path).replace(os.sep, '/')
+        scene.mtl_texture_path_func = lambda texture: f'{textures_folder}/{texture}.png'
+    paths = export_scenes([scene], path, settings)
     model_path = path_join(path, 'model.json')
     with open(model_path, 'w') as f:
         json.dump(
             {
-                'model': os.path.basename(id_to_path(id)) if id else None,
+                'model': model,
                 'car_type': None,
                 'wheels': [],
                 'lights': {},

@@ -27,6 +27,60 @@ from library.utils import path_join
 
 # the format of the files; bump when it changes
 NFS6_TRACK_MESH_FORMAT = 1
+
+
+class MeshBuffers:
+    """The vertex attributes and triangles of a "<key>.bin": little endian arrays one after another, `buffers`
+    attribute -> [byte offset, components] (the GUI's `Nfs6TrackMapEntity`)"""
+
+    def __init__(self):
+        self.arrays: List[bytes] = []
+        self.buffers: Dict[str, list] = {}
+        self.size = 0
+
+    def add(self, name: Optional[str], array, components: int) -> int:
+        """`array` appended, under `name` in `buffers` (None: not an attribute); its byte offset"""
+        at = self.size
+        raw = array.tobytes()
+        self.arrays.append(raw)
+        self.size += len(raw)
+        if name:
+            self.buffers[name] = [at, components]
+        return at
+
+    def add_uvs(self, name: Optional[str], uvs) -> int:
+        """Texture coordinates float32 x 2 with V from the bottom, as an OBJ's"""
+        import numpy as np
+
+        uvs = np.asarray(uvs, dtype='<f4').reshape(-1, 2).copy()
+        uvs[:, 1] = 1 - uvs[:, 1]
+        return self.add(name, uvs, 2)
+
+    def add_triangles(self, triangles, vertices: int) -> Optional[list]:
+        """A part's triangles (uint32 x 3; those of a vertex past `vertices` left out): its `indices` [byte offset,
+        count], None without one"""
+        import numpy as np
+
+        indices = np.asarray(triangles, dtype='<u4').reshape(-1, 3)
+        indices = indices[(indices < vertices).all(axis=1)]
+        return [self.add(None, indices, 1), int(indices.size)] if len(indices) else None
+
+    def write(self, folder: str, key: str, info: dict) -> List[str]:
+        """ "<key>.bin" of the arrays and "<key>.json" of `info` (its `buffers` these), both written at once"""
+        import os
+        from serializers.blackbox_world import _write_atomically, write_json_atomically
+
+        os.makedirs(folder, exist_ok=True)
+        bin_path = path_join(folder, f'{key}.bin')
+
+        def write(temporary: str):
+            with open(temporary, 'wb') as f:
+                f.write(b''.join(self.arrays))
+
+        _write_atomically(bin_path, write)
+        return [bin_path, write_json_atomically(path_join(folder, f'{key}.json'), info)]
+
+
 # what NFSHP2.exe reads for a missing fog key of `[effectsN]` (0x4389b0)
 _FOG_DEFAULTS = {
     'SunFogDensity': 0.07,
@@ -97,7 +151,6 @@ def write_nfs6_meshes(
     ScrollTexture's coordinates per second, V from the bottom). The JSON has `format_version`, `box` (the least and
     most x, y, z of the positions) and `info`'s keys"""
     import numpy as np
-    from serializers.blackbox_world import MeshBuffers
 
     buffers = MeshBuffers()
     parts = []

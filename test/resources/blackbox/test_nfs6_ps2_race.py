@@ -14,6 +14,7 @@ from resources.blackbox.maps import nfs6_ps2_race as race
 from resources.blackbox.maps.nfs6_ps2 import Nfs6Ps2TrackBundle, Nfs6Ps2VisibleZones
 from resources.blackbox.maps.nfsu_race import RouteSpline, top_chunk
 from resources.eac.compressions.comp import CompCompression
+from serializers.misc.world_props import read_prop_obj
 from serializers import get_serializer
 
 SAMPLES = os.path.join(os.path.dirname(__file__), '..', '..', 'samples')
@@ -454,7 +455,7 @@ class TestNfs6Ps2Race(unittest.TestCase):
         ):
             self.assertIn(name, names)
         fingerprint = result['chunks'][0]['fingerprint']
-        obj = next(f for f in result['chunks'][0]['files'] if f.endswith('section_0.json'))
+        obj = next(f for f in result['chunks'][0]['files'] if f.endswith(os.path.join('sections', 'Section_7.json')))
         written = os.path.getmtime(obj)
         # the layout and route files are written again only when the data changed: the viewer asks for chunks and
         # meshes a few at a time
@@ -506,7 +507,7 @@ class TestNfs6Ps2Race(unittest.TestCase):
         with open(result['chunks'][0]['files'][0]) as f:
             section = json.load(f)
         objects = section['objects']
-        self.assertEqual([o['meshes'] for o in objects], [['0d33644b', None, None]] * 2)
+        self.assertEqual([o['props'] for o in objects], [['XS_15FT_S1_00', None, None]] * 2)
         self.assertEqual(objects[0]['pixels'], [16, 0, 0])
         self.assertEqual(objects[0]['facades'], [0, 0, 0])
         # the first instance drawn in forward races only, the race objects' directions
@@ -517,23 +518,25 @@ class TestNfs6Ps2Race(unittest.TestCase):
         self.assertIsNone(directions['backward'])
         # the instances 5 m apart, relative to the chunk's centre
         self.assertAlmostEqual(objects[1]['position'][0] - objects[0]['position'][0], 5.0)
-        self.assertEqual(section['meshes']['0d33644b']['name'], 'XS_15FT_S1_00')
+        # the prop of the mesh, its key the mesh id
+        prop = section['props']['XS_15FT_S1_00']
+        self.assertEqual((prop['key'], prop['name']), ('0d33644b', 'XS_15FT_S1_00'))
         files = serializer.serialize_preview_asset(
-            self.data, out, self.bundle_id, self.block, 'meshes', {'keys': ['0d33644b', 'nothing']}
+            self.data, out, self.bundle_id, self.block, 'meshes', {'keys': ['XS_15FT_S1_00', 'nothing']}
         )
-        self.assertEqual(sorted(os.path.basename(f) for f in files), ['0d33644b.bin', '0d33644b.json'])
-        with open(next(f for f in files if f.endswith('.json'))) as f:
+        self.assertEqual(sorted(os.path.basename(f) for f in files), ['geometry.obj', 'material.mtl', 'model.json'])
+        with open(next(f for f in files if f.endswith('model.json'))) as f:
             mesh = json.load(f)
-        self.assertEqual(mesh['game'], 'nfs6_ps2')
-        self.assertEqual(sorted(mesh['buffers']), ['color', 'position', 'uv'])
+        self.assertEqual((mesh['game'], mesh['key']), ('nfs6_ps2', '0d33644b'))
         self.assertTrue(mesh['parts'])
         for part in mesh['parts']:
             self.assertEqual(part['effect'], 'world')
             self.assertIn(part['blend'], ('none', 'alpha', 'additive'))
-        self.assertEqual(
-            os.path.getsize(next(f for f in files if f.endswith('.bin'))),
-            mesh['parts'][-1]['indices'][0] + mesh['parts'][-1]['indices'][1] * 4,
-        )
+        positions, colors, uvs, normals, parts = read_prop_obj(next(f for f in files if f.endswith('geometry.obj')))
+        # no VU1 pass: no normals
+        self.assertEqual((len(positions), len(colors), len(uvs), normals), (mesh['vertices'],) * 3 + (None,))
+        self.assertEqual([p[0] for p in parts], [p['object'] for p in mesh['parts']])
+        self.assertEqual(sum(len(p[2]) for p in parts), mesh['triangles'])
 
 
 class TestNfs6Ps2Splits(unittest.TestCase):
