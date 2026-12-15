@@ -102,18 +102,6 @@ class TestNfsuChunkBundle(unittest.TestCase):
         self.assertEqual(meshes[0].colors[0], (argb & 0xFFFFFF) << 8 | argb >> 24)
         self.assertGreater(len({int(c) for m in meshes for c in m.colors}), 10)
 
-    def test_scenery_parts_should_have_the_vertex_colors_of_the_meshes(self):
-        import numpy as np
-
-        lit = _quad_mesh('XB_WALL', 0, 0, 10, 10, 0)
-        lit.colors = np.array([0x0A141EFF, 0x28323CFF, 0x46505A80, 0x646E78FF], dtype=np.uint32)
-        world = _world([lit, _quad_mesh('XB_ROOF', 0, 0, 10, 10, 5)])
-        _, infos, instances = world.sceneries[0]
-        ((vertices, _, _, colors),) = world.scenery_parts(infos, instances, with_colors=True).values()
-        self.assertEqual(colors.tolist()[:4], lit.colors.tolist())
-        # a mesh without colours: white
-        self.assertEqual(colors.tolist()[4:], [0xFFFFFFFF] * 4)
-
     def test_texture_should_be_decoded(self):
         (_, _, data) = require_file(SECTION)
         textures = nfsu_texture_pack_textures(_chunk(data, 'chunk_id', 0xB3300000))
@@ -369,8 +357,17 @@ class TestNfsuModelBundle(unittest.TestCase):
                 self.assertIsInstance(block, NfsuModelBundle)
                 serializer = get_serializer(block, data)
                 self.assertIsInstance(serializer, NfsuModelBundleSerializer)
+                # the game's texture packs, shown in the GUI's linked files panel
+                self.assertEqual(
+                    [x.key for x in serializer.linked_files],
+                    ['nfsu_model_bundle_ingame_textures', 'nfsu_model_bundle_global_textures'],
+                )
                 out = os.path.join(folder, 'out')
                 serializer.serialize(data, out, id=name, block=block)
+                # the packs parsed for the export unloaded again
+                from library.lazy import is_loaded
+
+                self.assertFalse(any(is_loaded(c['data']) for c in data['chunks'] if hasattr(c['data'], 'is_loaded')))
             finally:
                 clear_file_cache(path)
             world = NfsuWorld()

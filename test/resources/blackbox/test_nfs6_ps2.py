@@ -201,19 +201,7 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
         count = lambda parts: sum(len(p[2]) for p in parts.values())
         whole = count(world.scenery_parts(infos, [instances[0], {**instances[1], 'flags': 0}]))
         world_part = count(world.scenery_parts(infos, instances))
-        forward = count(world.scenery_parts(infos, instances, race_direction=0x4))
-        self.assertEqual((world_part, forward), (whole // 2, whole // 2))
-        self.assertEqual(world.scenery_parts(infos, instances, race_direction=0x8), {})
-
-    def test_scenery_parts_should_have_vertex_colors(self):
-        (_, _, data) = require_file(BUNDLE)
-        world = Nfs6Ps2World()
-        world.collect(data)
-        _, infos, instances = world.sceneries[0]
-        for vertices, _, _, colors in world.scenery_parts(infos, instances, with_colors=True).values():
-            # RGBA ints (0xRRGGBBAA)
-            self.assertEqual(colors.shape, (len(vertices),))
-            self.assertEqual(colors.dtype.name, 'uint32')
+        self.assertEqual(world_part, whole // 2)
 
     def test_serializer_should_export_the_sections_props_textures_and_route(self):
         (name, block, data) = require_file(BUNDLE)
@@ -1009,6 +997,35 @@ class TestNfs6Ps2ModelBundle(unittest.TestCase):
         # "CARSKIN": the paint's (Nfs6Ps2CarMeshController: "Default" without a paint)
         names = {x['lighting_material'] for x in info['meshes'].values()} - {'CARSKIN'}
         self.assertTrue(names <= set(info['lighting_materials']))
+
+    def test_serializer_should_export_the_props_in_one_go_and_each_texture_once(self):
+        from unittest.mock import patch
+        from serializers import geometries, get_serializer
+
+        (name, block, data) = require_file(self.path, lazy=False)
+        serializer = get_serializer(block, data)
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        calls, exports = [], []
+        export_scenes, model_export = geometries.export_scenes, geometries.Nfs6Ps2ModelExport
+
+        def count_scenes(scenes, *args):
+            calls.append(len(scenes))
+            return export_scenes(scenes, *args)
+
+        def count_exports(*args, **kwargs):
+            exports.append(args)
+            return model_export(*args, **kwargs)
+
+        with (
+            patch.object(geometries, 'export_scenes', count_scenes),
+            patch.object(geometries, 'Nfs6Ps2ModelExport', count_exports),
+            tempfile.TemporaryDirectory() as path,
+        ):
+            serializer.serialize(data, path, id=name, block=block)
+        # Blender would start once: one call with a scene per prop; one export writing each texture once
+        self.assertEqual((calls, len(exports)), ([5], 1))
 
     def test_serializer_should_write_the_animated_textures_settings(self):
         from serializers import get_serializer

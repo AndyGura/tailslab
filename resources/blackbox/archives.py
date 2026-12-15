@@ -11,8 +11,8 @@ class NfsuJdlzCompressedBlock(EacCompressedBlock):
         from resources.blackbox.maps.nfsu import NfsuChunkBundle, NfsuModelBundle, NfsuStreamBundle, NfsuTrackBundle
         from resources.eac.compressions.jdlz import JdlzCompression
 
-        # the bundle blocks subclass NfsuChunkBundle: the loader's class itself, not the first subclass of it (a bundle
-        # of models such as FRONTEND/FrontB.lzc is no race)
+        # the bundle blocks subclass NfsuChunkBundle: the loader's class is read (a bundle of models such as
+        # FRONTEND/FrontB.lzc is no race), `AutoDetectBlock`
         super().__init__(
             possible_blocks=[
                 NfsuTrackBundle(),
@@ -22,7 +22,6 @@ class NfsuJdlzCompressedBlock(EacCompressedBlock):
                 BytesBlock(length=(lambda ctx: ctx.read_bytes_amount)),
             ],
             compression=JdlzCompression(),
-            exact_class=True,
             **kwargs,
         )
 
@@ -41,8 +40,8 @@ class Nfs6Ps2CompressedBlock(EacCompressedBlock):
         )
         from resources.eac.compressions.comp import CompCompression
 
-        # the bundle blocks subclass Nfs6Ps2ChunkBundle: the loader's class itself, not the first subclass of it (a
-        # plain bundle such as GLOBAL/GLOBALB.LZC is no track)
+        # the bundle blocks subclass Nfs6Ps2ChunkBundle: the loader's class is read (a plain bundle such as
+        # GLOBAL/GLOBALB.LZC is no track), `AutoDetectBlock`
         super().__init__(
             possible_blocks=[
                 Nfs6Ps2TrackBundle(),
@@ -52,6 +51,5 @@ class Nfs6Ps2CompressedBlock(EacCompressedBlock):
                 BytesBlock(length=(lambda ctx: ctx.read_bytes_amount)),
             ],
             compression=CompCompression(),
-            exact_class=True,
             **kwargs,
         )

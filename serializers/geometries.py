@@ -6359,17 +6359,57 @@ class Nfs6Ps2ModelBundleSerializer(BaseFileSerializer):
         super().__init__(is_dir=True)
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        import json
         from serializers.misc.world_props import PROPS_FOLDER, prop_names
 
         super().serialize(data, path, id, block, **kwargs)
         meshes = [m for pack in nfs6_ps2_mesh_packs(data) for m in nfs6_ps2_solid_pack_meshes(pack)]
-        contents = _nfs6_ps2_model_contents(data, id)
-        names = prop_names({str(k): mesh.name.split('\0')[0] for k, mesh in enumerate(meshes)})
-        files = []
+        textures, lighting, animations = _nfs6_ps2_model_contents(data, id)
+        # one export: every texture written once, in the bundle's "textures/"
+        export = Nfs6Ps2ModelExport(path, textures, lighting, animations=animations)
+        mesh_names = [re.sub(r'[^0-9A-Za-z_-]', '_', mesh.name.split('\0')[0]) or 'mesh' for mesh in meshes]
+        names = prop_names({str(k): name for k, name in enumerate(mesh_names)})
+        scenes, props = [], []
         for k, mesh in enumerate(meshes):
-            folder = path_join(path, PROPS_FOLDER, names[str(k)])
-            os.makedirs(folder, exist_ok=True)
-            files += _write_nfs6_ps2_model([mesh], contents, folder, mesh.name.split('\0')[0], self.settings, path)
+            sub_meshes = export.objects(mesh_names[k], mesh, list, list)
+            scene = export.scene(sub_meshes, names[str(k)])
+            scene.directory = path_join(PROPS_FOLDER, names[str(k)])
+            scene.mtl_texture_path_func = lambda texture: f'../../textures/{texture}.png'
+            scenes.append(scene)
+            props.append((names[str(k)], mesh_names[k], sub_meshes))
+        # every prop in one go: Blender started once for the .blend / gg-web-engine files
+        files = export_scenes(scenes, path, self.settings)
+        info = export.info()
+        for name, mesh_name, sub_meshes in props:
+            materials = {m.texture_id for m in sub_meshes}
+            # an animated texture's frames are materials too
+            for material in list(materials):
+                materials |= set(((info['textures'].get(material) or {}).get('animation') or {}).get('frames') or [])
+            objects = {m.name for m in sub_meshes}
+            lights = {info['meshes'][o]['lighting_material'] for o in objects} | {'Default'}
+            model_path = path_join(path, PROPS_FOLDER, name, 'model.json')
+            with open(model_path, 'w') as f:
+                json.dump(
+                    {
+                        'model': mesh_name,
+                        'car_type': None,
+                        'wheels': [],
+                        'lights': {},
+                        'textures': {m: v for m, v in info['textures'].items() if m in materials},
+                        'meshes': {o: v for o, v in info['meshes'].items() if o in objects},
+                        'lighting_materials': {n: v for n, v in info['lighting_materials'].items() if n in lights},
+                        # for the GUI's polygon properties, which get the name hashes of a draw group
+                        'texture_names': {
+                            str(texture_id): material
+                            for texture_id, material in export.materials.items()
+                            if texture_id is not None and material in materials and material != 'untextured'
+                        },
+                        'lighting_material_names': {str(h): x['name'] for h, x in export.lighting.items()},
+                    },
+                    f,
+                    indent=2,
+                )
+            files.append(model_path)
         return files
 
 
@@ -6424,21 +6464,15 @@ def _nfs6_ps2_model_contents(bundle: Optional[dict], id) -> tuple:
 
 
 def _write_nfs6_ps2_model(
-    meshes: List[NfsuMesh],
-    contents: tuple,
-    path: str,
-    model: Optional[str],
-    settings,
-    texture_root: Optional[str] = None,
+    meshes: List[NfsuMesh], contents: tuple, path: str, model: Optional[str], settings
 ) -> List[str]:
-    """NFS Hot Pursuit 2 (PS2) meshes as one model in `path` (`Nfs6Ps2ModelExport` of `contents`: the textures in
-    "textures/" of `texture_root`, by default `path`), with "model.json": the info JSON of `Nfs6Ps2CarMeshController`
-    ("model": `model`; the names of the textures and lighting materials by name hash)"""
+    """NFS Hot Pursuit 2 (PS2) meshes as one model in `path` (`Nfs6Ps2ModelExport` of `contents`), with "model.json":
+    the info JSON of `Nfs6Ps2CarMeshController` ("model": `model`; the names of the textures and lighting materials by
+    name hash)"""
     import json
 
     textures, lighting, animations = contents
-    root = texture_root or path
-    export = Nfs6Ps2ModelExport(root, textures, lighting, animations=animations)
+    export = Nfs6Ps2ModelExport(path, textures, lighting, animations=animations)
     sub_meshes = []
     names = {}
     for mesh in meshes:
@@ -6447,11 +6481,7 @@ def _write_nfs6_ps2_model(
         if names[name] > 1:
             name += f'_{names[name]}'
         sub_meshes += export.objects(name, mesh, list, list)
-    scene = export.scene(sub_meshes, 'models')
-    if texture_root:
-        textures_folder = os.path.relpath(export.texture_dir, path).replace(os.sep, '/')
-        scene.mtl_texture_path_func = lambda texture: f'{textures_folder}/{texture}.png'
-    paths = export_scenes([scene], path, settings)
+    paths = export_scenes([export.scene(sub_meshes, 'models')], path, settings)
     model_path = path_join(path, 'model.json')
     with open(model_path, 'w') as f:
         json.dump(

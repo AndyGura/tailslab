@@ -577,20 +577,23 @@ export class ArchiveBlockUiComponent extends SubscribableGuiComponent<{ [key: st
     });
   }
 
-  // titles of the archive kinds the GUI shows, by block class
+  // titles of the archive kinds the GUI shows, by block class (a subclass without one takes its base class's)
   private static readonly ARCHIVE_TITLES: { [className: string]: string } = {
     ShpiBlock: 'SHPI images',
     WwwwBlock: 'WWWW archive',
     BigfBlock: 'BIGF archive',
     C0fbBlock: 'C0FB archive',
     NfsuChunkBundle: 'Chunk bundle',
+    NfsuStreamBundle: 'Stream file',
+    NfsuModelBundle: 'Bundle of models',
     Nfs6Ps2ChunkBundle: 'Chunk bundle',
     Nfs6Ps2ModelBundle: 'Bundle of models',
   };
 
   get archiveTitle(): string {
-    const className = blockClassStr(this.resourceSchema!);
-    return ArchiveBlockUiComponent.ARCHIVE_TITLES[className] || className || 'Headers';
+    const classes: string[] = (this.resourceSchema?.block_class_mro || '').split('__');
+    const titled = classes.find((name: string) => ArchiveBlockUiComponent.ARCHIVE_TITLES[name]);
+    return titled ? ArchiveBlockUiComponent.ARCHIVE_TITLES[titled] : blockClassStr(this.resourceSchema!) || 'Headers';
   }
 
   // the compression of a compressed file (QFS) whose content is this archive

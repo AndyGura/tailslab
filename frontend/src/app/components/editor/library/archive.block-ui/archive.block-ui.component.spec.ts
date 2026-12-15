@@ -95,6 +95,19 @@ describe('ArchiveBlockUiComponent', () => {
     expect(linkedFiles).toHaveBeenCalledWith('g%2FTRK001%2FTR000.QFS__data');
   });
 
+  it("titles an archive by its class, a subclass without a title of its own by its base class's", () => {
+    expect(component.archiveTitle).toBe('SHPI images');
+    component.resourceSchema = { ...SCHEMA, block_class_mro: 'NfsuModelBundle__NfsuChunkBundle__DataBlock' };
+    expect(component.archiveTitle).toBe('Bundle of models');
+    component.resourceSchema = {
+      ...SCHEMA,
+      block_class_mro: 'NfsuTrackBundle__BlackBoxWorldSpatialEditable__NfsuChunkBundle__DataBlock',
+    };
+    expect(component.archiveTitle).toBe('Chunk bundle');
+    component.resourceSchema = { ...SCHEMA, block_class_mro: 'SomeArchive__ArchiveBlock__DataBlock' };
+    expect(component.archiveTitle).toBe('SomeArchive');
+  });
+
   it('shows no linked files panel when its host shows one of its own (linkedFilesPanel false)', async () => {
     component.linkedFilesPanel = false;
     component.selectedValue = '___headers___';

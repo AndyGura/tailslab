@@ -845,7 +845,7 @@ export type NfsuMeshOptions = {
   sunDirection?: [number, number, number];
   // the texture of "textures/<name>.png" (NFSMW's normal and specular maps), shared by the meshes of a world: by
   // default each controller loads its own
-  texture?: (name: string) => Texture;
+  texture?: (name: string) => Texture | null;
   // a frame of an animated texture, "textures/<name>.png" as loaded, shared by the meshes of a world: by default each
   // controller loads its own (the controller draws copies of it, `TextureAnimationFrames`)
   frameTexture?: (name: string) => Promise<Texture>;

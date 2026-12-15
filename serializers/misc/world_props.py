@@ -5,7 +5,6 @@ positions, the vertex colours (RGB / 255 as stored, 4 decimals: three.js OBJLoad
 texture coordinates (V from the bottom), the normals and an object per part ("p<part>", its texture's material);
 "model.json" what an OBJ can't hold: the parts' shading, the vertex alpha, the second texture coordinates."""
 
-import json
 import re
 from typing import Callable, Dict, List, Optional
 
@@ -18,6 +17,8 @@ PROPS_FOLDER = 'props'
 TEXTURES_FOLDER = 'textures'
 # the material of a part without a texture
 UNTEXTURED = 'untextured'
+# the index of the geometry of a world export: its sections and textures
+WORLD_FILE = 'world.json'
 
 
 def prop_folder_name(name: str) -> str:
@@ -25,14 +26,21 @@ def prop_folder_name(name: str) -> str:
     return re.sub(r'[^A-Za-z0-9_.-]', '_', name or '').strip('.') or 'mesh'
 
 
+def unique_names(names: Dict[str, str], repeated: Callable[[str, str], str]) -> Dict[str, str]:
+    """`names` (key -> name) with each of several of one name (any letter case: the files are folders and files of a
+    file system) made `repeated(name, key)`"""
+    count: Dict[str, int] = {}
+    for name in names.values():
+        count[name.lower()] = count.get(name.lower(), 0) + 1
+    return {key: name if count[name.lower()] == 1 else repeated(name, key) for key, name in names.items()}
+
+
 def prop_names(names: Dict[str, str]) -> Dict[str, str]:
     """The folder names of meshes (key -> mesh name): the mesh's name (`prop_folder_name`), "<name>__<key>" for each of
     several meshes of one name (copies of a mesh in two packs, two meshes named alike)"""
-    folders = {key: prop_folder_name(name) for key, name in names.items()}
-    count: Dict[str, int] = {}
-    for folder in folders.values():
-        count[folder.lower()] = count.get(folder.lower(), 0) + 1
-    return {key: folder if count[folder.lower()] == 1 else f'{folder}__{key}' for key, folder in folders.items()}
+    return unique_names(
+        {key: prop_folder_name(name) for key, name in names.items()}, lambda name, key: f'{name}__{key}'
+    )
 
 
 def _rows(prefix: str, values, decimals: int) -> List[str]:
@@ -163,6 +171,29 @@ def write_prop(
     return files
 
 
+def write_world_json(path: str, version: int, game: str, sections: List[dict], files: List[str]) -> str:
+    """ "world.json" of a world export at `path`: `format_version`, `game`, `sections` (of the section JSONs and their
+    files: `name`, `number`, `file`, `position`, `objects`), `textures` (the names of the textures in "textures/": a
+    prop naming another one finds it in the location's export, an NFSU race's own)"""
+    import os
+    from serializers.blackbox_world import write_json_atomically
+
+    folder = path_join(path, TEXTURES_FOLDER)
+    textures = sorted(x[:-4] for x in os.listdir(folder) if x.endswith('.png')) if os.path.isdir(folder) else []
+    index = [
+        {
+            'name': section['name'],
+            'number': section['number'],
+            'file': file,
+            'position': section['position'],
+            'objects': len(section['objects']),
+        }
+        for section, file in zip(sections, files)
+    ]
+    world = {'format_version': version, 'game': game, 'sections': index, 'textures': textures}
+    return write_json_atomically(path_join(path, WORLD_FILE), world)
+
+
 def prop_written(path: str, name: str) -> bool:
     """Whether the files of a prop are all there"""
     import os
@@ -211,28 +242,31 @@ def write_placed_props_obj(path: str, sections: List[dict]) -> List[str]:
     """ "map.obj" + "map.mtl" of an export at `path` with its props written: every dummy of the `sections` (their
     JSONs) with its first prop (the full detail one, else the first slot with one) placed in the world (world = v.x row0
     + v.y row1 + v.z row2 + the section's position + the dummy's), an object "<section>_<i>_<prop>_<part>" per part of
-    it, the textures of "textures/". For an editor that reads one model of the world (Blender)"""
+    it, the textures of "textures/". For an editor that reads one model of the world (Blender). The dummies of a prop
+    are written together, each prop read once and dropped after: a city's props are gigabytes"""
+    import os
     import numpy as np
 
-    cache = {}
+    placements: Dict[str, list] = {}
+    for section in sections:
+        origin = np.asarray(section['position'], dtype=np.float64)
+        for i, dummy in enumerate(section['objects']):
+            name = next((x for x in dummy['props'] if x), None)
+            if name is not None:
+                placements.setdefault(name, []).append((section['name'].replace(' ', '_'), i, origin, dummy))
     map_path, mtl_path = path_join(path, 'map.obj'), path_join(path, 'map.mtl')
     materials = set()
-    offset = 0
+    # the OBJ numbers the vertices, texture coordinates and normals apart: a prop without normals writes none
+    offsets = {'v': 0, 'vt': 0, 'vn': 0}
     with open(map_path, 'w') as f:
         f.write('mtllib map.mtl\n')
-        for section in sections:
-            origin = np.asarray(section['position'], dtype=np.float64)
-            for i, dummy in enumerate(section['objects']):
-                name = next((x for x in dummy['props'] if x), None)
-                if name is None:
-                    continue
-                if name not in cache:
-                    file_path = path_join(path, PROPS_FOLDER, name, 'geometry.obj')
-                    cache[name] = read_prop_obj(file_path) if prop_written(path, name) else None
-                prop = cache[name]
-                if prop is None or not len(prop[0]):
-                    continue
-                positions, colors, uvs, normals, parts = prop
+        for name, dummies in placements.items():
+            if not prop_written(path, name):
+                continue
+            positions, colors, uvs, normals, parts = read_prop_obj(path_join(path, PROPS_FOLDER, name, 'geometry.obj'))
+            if not len(positions):
+                continue
+            for section_name, i, origin, dummy in dummies:
                 rows = np.asarray(dummy['matrix'], dtype=np.float64).reshape(3, 3)
                 placed = positions @ rows + origin + np.asarray(dummy['position'], dtype=np.float64)
                 lines = _rows('v', np.hstack([placed, colors]) if colors is not None else placed, 4)
@@ -241,16 +275,26 @@ def write_placed_props_obj(path: str, sections: List[dict]) -> List[str]:
                     turned = normals @ rows
                     length = np.linalg.norm(turned, axis=1, keepdims=True)
                     lines += _rows('vn', turned / np.where(length > 0, length, 1), 4)
-                corner = '{0}/{0}/{0}' if normals is not None else '{0}/{0}'
+                v, vt, vn = offsets['v'] + 1, offsets['vt'] + 1, offsets['vn'] + 1
+
+                def corner(k: int) -> str:
+                    uv = f'{k + vt}' if len(uvs) else ''
+                    return f'{k + v}/{uv}/{k + vn}' if normals is not None else f'{k + v}/{uv}' if uv else f'{k + v}'
+
                 for part_name, material, triangles in parts:
-                    lines += [f'o {section["name"].replace(" ", "_")}_{i}_{name}_{part_name}', f'usemtl {material}']
+                    lines += [f'o {section_name}_{i}_{name}_{part_name}', f'usemtl {material}']
                     materials.add(material)
-                    lines += [
-                        'f ' + ' '.join(corner.format(v + offset + 1) for v in triangle)
-                        for triangle in triangles.tolist()
-                    ]
+                    lines += ['f ' + ' '.join(corner(k) for k in triangle) for triangle in triangles.tolist()]
                 f.write('\n'.join(lines) + '\n')
-                offset += len(positions)
+                offsets['v'] += len(positions)
+                offsets['vt'] += len(uvs)
+                offsets['vn'] += len(normals) if normals is not None else 0
     with open(mtl_path, 'w') as f:
-        f.write(prop_mtl(sorted(x for x in materials if x), lambda texture: f'{TEXTURES_FOLDER}/{texture}.png'))
+        f.write(
+            prop_mtl(
+                sorted(x for x in materials if x),
+                lambda texture: f'{TEXTURES_FOLDER}/{texture}.png',
+                lambda relative: os.path.isfile(path_join(path, relative)),
+            )
+        )
     return [map_path, mtl_path]

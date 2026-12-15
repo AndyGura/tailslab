@@ -422,6 +422,27 @@ class TestNfsu2World(unittest.TestCase):
             self.assertEqual(len(positions), len(prop_positions))
             self.assertTrue(abs(positions - prop_positions).max() < 1e-3)
 
+    def test_stream_files_export_should_be_its_own_when_the_location_reads_another(self):
+        # the location's stream file picked in the GUI (another copy, its terrain mesh renamed): the stream file's
+        # export is of the stream file exported, cut by the location's table
+        from serializers.maps import NFSU_TRACK_STREAM
+
+        other = os.path.join(os.path.dirname(self.stream_path), 'STREAML4RB.BUN')
+        with open(self.stream_path, 'rb') as f:
+            raw = f.read()
+        with open(other, 'wb') as f:
+            f.write(raw.replace(b'TRN_CS_PROPSA_NRND_CHOP_N13', b'TRN_CS_PROPSA_NRND_CHOP_X99'))
+        stream_id, stream_block, stream_data = require_file(self.stream_path)
+        NFSU_TRACK_STREAM.pick(self.location_id, other)
+        try:
+            with tempfile.TemporaryDirectory() as out:
+                get_serializer(stream_block, stream_data).serialize(stream_data, out, stream_id, stream_block)
+                props = os.listdir(os.path.join(out, 'props'))
+        finally:
+            NFSU_TRACK_STREAM.pick(self.location_id, None)
+            clear_file_cache(other)
+        self.assertEqual(props, ['TRN_CS_PROPSA_NRND_CHOP_N13'])
+
     def test_exports_from_several_threads_should_write_whole_files(self):
         import threading
         from PIL import Image

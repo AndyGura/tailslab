@@ -9,7 +9,6 @@ its texture's GS settings (`nfs6_ps2_part_shading`) and the VU1 passes of its dr
 the roads' specular pass, the objects' environment map)."""
 
 import json
-import os
 from typing import Dict, List, Optional, Tuple
 
 from resources.blackbox.chunks import find_chunks
@@ -284,12 +283,8 @@ def write_nfs6_ps2_props(world, path: str, names: List[str], written_only: bool 
     from serializers.blackbox_world import part_triangles
     from serializers.misc.world_props import PROPS_FOLDER, prop_written, write_prop
 
-    meshes = {
-        name: mesh
-        for mesh in world.meshes.values()
-        for name in [nfs6_ps2_prop_names_of(world).get(mesh_key(mesh))]
-        if name
-    }
+    names_of = nfs6_ps2_prop_names_of(world)
+    meshes = {names_of[mesh_key(mesh)]: mesh for mesh in world.meshes.values() if mesh_key(mesh) in names_of}
     files = []
     for name in dict.fromkeys(names):
         mesh = meshes.get(name)
@@ -360,8 +355,9 @@ def write_nfs6_ps2_props(world, path: str, names: List[str], written_only: bool 
 
 
 def nfs6_ps2_prop_names_of(world) -> Dict[str, str]:
-    """`nfs6_ps2_prop_names` of a world, made once per world and set of meshes (the linked packs' read again)"""
-    key = (id(world), len(world.meshes))
+    """`nfs6_ps2_prop_names` of a world, made again when its meshes are others (the linked packs read again: another
+    pack of as many meshes)"""
+    key = frozenset(world.meshes)
     cached = getattr(world, '_prop_names', None)
     if cached is None or cached[0] != key:
         cached = world._prop_names = (key, nfs6_ps2_prop_names(world))

@@ -2378,8 +2378,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       {
         srgbVertexColors: false,
         sunDirection: this.sunDirection,
-        texture: name => this.texture(name, false),
-        frameTexture: name => this.frameTexture(name),
+        // a texture neither the layout nor the geometry has (an NFSU race's own of another race) is not asked for
+        texture: name => (this.source.hasTexture(name) ? this.texture(name, false) : null),
+        frameTexture: name =>
+          this.source.hasTexture(name) ? this.frameTexture(name) : Promise.reject(new Error(`No texture ${name}`)),
         // the scrolling and animated textures by the race time (the game's world clock)
         clock: () => this.raceTime,
         fog: this.fog,

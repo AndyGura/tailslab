@@ -25,8 +25,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   world's geometry, below), one with geometry packs and no scenery a bundle of models (`NfsuModelBundle`: INGAMEB.BUN,
   NFSU2 `InGameCommon.bun`, NFSMW `InGameA.bun`, GLOBALB, `FRONTEND/PLATFORMS/*.BIN`, `FrontB.lzc`;
   `NfsuModelBundleSerializer`: a prop per mesh, `write_nfsu_mesh_prop`, "textures/<name hash:08x>.png" of its packs
-  and the game's); `NfsuJdlzCompressedBlock` takes the loader's class itself (`exact_class`: a JDLZ bundle of models is
-  no race). A stream file's sections are each its scenery chunk and the chunks up to the next one (geometry pack,
+  and the game's, `NFSU_MODEL_BUNDLE_TEXTURE_PACKS`; only its geometry and texture packs parsed, by their chunks'
+  blocks, and unloaded again); `NfsuJdlzCompressedBlock` takes the loader's class itself (`AutoDetectBlock`: a JDLZ bundle of
+  models is no race). A stream file's sections are each its scenery chunk and the chunks up to the next one (geometry pack,
   texture pack, animated textures): `label_stream_sections` names them all by the section (`NfsuScenery.peek_label`,
   `nfsu_section_name`: number 2617 = "Z17"). A geometry pack in a bundle is an `NfsuSolidPack`, its meshes
   (`NfsuMeshDescriptorChunk`, Black Box "solids") named by their header (`nfsu_mesh_header_name`: NFSU, NFSU2 and NFSMW
@@ -712,7 +713,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   0xB0300001 (`is_nfs6_ps2_bundle`; NFSU's are 0x80134000 / 0xB3300000), `Nfs6Ps2TrackBundle` with sceneries too,
   `Nfs6Ps2CarGeometry` for a car's, `Nfs6Ps2ModelBundle` for another one with a mesh pack. Every track and global
   bundle writes back byte-exact. The bundle blocks subclass `Nfs6Ps2ChunkBundle`: `Nfs6Ps2CompressedBlock` takes the
-  loader's class itself (`AutoDetectBlock(exact_class=True)`), so a plain `.LZC` bundle (GLOBALB) is no track and a
+  loader's class itself (`AutoDetectBlock`), so a plain `.LZC` bundle (GLOBALB) is no track and a
   bundle of models (INGAMEB, FRONTB) no plain bundle.
 - Meshes (`nfs6_ps2_mesh`): VIF packets for the game's VU1 microprogram (layout in its docstring, strips:
   `nfs6_ps2_strip_skips`, the R register LFSR of the VU). Vertices are local: a scenery instance places them
@@ -934,7 +935,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   GLOBAL/CHARACTERSA.BIN (both under `UNKNOWN/` here). Every mesh is at its own origin (the mesh headers' transforms
   too, but for a few), placed by the game where it draws it. `Nfs6Ps2ModelBundleSerializer`: every mesh of the mesh
   packs a prop "props/<name>/" (`prop_names`) as stored (Z up), objects `<mesh>__<material>[__<n>]`, its `model.json`
-  (`_write_nfs6_ps2_model`; the textures in the bundle's "textures/": "../../textures/" in the MTL; the info JSON of
+  (one `Nfs6Ps2ModelExport` writing each texture once in the bundle's "textures/", "../../textures/" in the MTL, and one
+  `export_scenes` of a scene per prop: Blender started once; the info JSON's keys of the prop's objects; the info JSON of
   `Nfs6Ps2CarMeshController`: no wheels, lights or paints; an animated texture's `textures` entry has `animation`,
   `Nfs6Ps2ModelExport`: the frames of the bundle's and the linked packs' `TextureAnimPack`s, the controller shows
   them by the time: the neon barriers, bulbs, TRACK_HELICOPTER's rotor). Textures: the bundle's own texture packs, then

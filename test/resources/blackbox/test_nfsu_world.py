@@ -526,6 +526,25 @@ class TestNfsuWorld(unittest.TestCase):
                 self.assertNotIn('map_Kd', mtl)
             self.assertGreater(named, 0)
 
+    def test_stream_files_race_should_be_found_once_per_state_of_the_files(self):
+        import library.loader
+        from library.utils.id import path_to_name
+        from serializers import blackbox_world
+
+        parsed = []
+        require = library.loader.require_resource_as
+
+        def count(*args):
+            parsed.append(args)
+            return require(*args)
+
+        stream_id = path_to_name(self.stream_path)
+        with patch.object(library.loader, 'require_resource_as', count):
+            first = blackbox_world._stream_location_path(stream_id)
+            second = blackbox_world._stream_location_path(stream_id)
+        self.assertEqual(os.path.basename(first), 'TRACKB1001.lzc')
+        self.assertEqual((second, len(parsed)), (first, 1))
+
     def test_mesh_edited_while_the_export_parses_its_pack_should_keep_the_edit(self):
         from library.utils.id import path_to_name
         from serializers.blackbox_world import BlackBoxWorldSerializer

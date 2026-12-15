@@ -13,7 +13,7 @@ from library.utils import path_join
 from library.utils.class_dict import ClassDict
 from library.utils.file_utils import find_file_case_insensitive, find_files_case_insensitive
 from library.utils.id import id_to_path, join_id, path_to_name, split_id
-from library.utils.colors import decode_colors, rgba_channels, rgba_floats
+from library.utils.colors import decode_colors, rgba_channels
 from resources.blackbox.chunks import find_chunk, find_chunks
 from resources.eac.maps import RoadSplinePoint
 from resources.eac.maps.nfs6 import NFS6_LEVEL_DATA, NFS6_LEVEL_DRVPATH, NFS6_ROUTE_TRACK_FOLDER, NFS6_TRACK_PERSIST
@@ -30,7 +30,7 @@ from serializers.common.three_d import (
     track_map_scene,
     write_terrain_chunks_json,
 )
-from serializers.geometries import NFS6_PS2_VERTEX_COLOR_ONE, OBJ_EXPORT_SETTINGS
+from serializers.geometries import OBJ_EXPORT_SETTINGS
 from serializers.misc.json_utils import compact_number
 from serializers.misc.nfs2_track_shading import (
     NFS2_UNSHADED,
@@ -5024,12 +5024,10 @@ class NfsuWorld:
     # meshes of the road surface, kept apart from the rest in `scenery_parts` (keys (texture id, is road)) and named
     # "scenery<section>_<n>_road_<texture>" in the chunk export. None: parts by texture only
     road_part_prefixes = None
-    # vertex colour (0xRRGGBBAA) of the meshes without any (`scenery_parts` with colours), and the channel values
-    # exported as 1.0 (`BlackBoxTrackBundleSerializer`: the chunks' vertex colours, `rgba_floats`)
+    # vertex colour (0xRRGGBBAA) of the meshes without any (NFS HP2 PS2's props, `write_nfs6_ps2_props`)
     default_vertex_color = 0xFFFFFFFF
-    vertex_color_one = (255, 255, 255, 255)
-    # instance flags of the objects drawn in races of one direction only (`race_object_scenes`), left out of the world
-    # geometry (`scenery_parts`); 0: none
+    # instance flags of the objects drawn in races of one direction only, left out of the world geometry
+    # (`scenery_parts`: the floor, the collision's sections); 0: none
     race_direction_flags = 0
 
     def __init__(self):
@@ -5082,23 +5080,18 @@ class NfsuWorld:
         instances: list,
         more_skipped_prefixes: Tuple[str, ...] = (),
         kept_prefixes: Optional[Tuple[str, ...]] = None,
-        with_colors: bool = False,
-        race_direction: Optional[int] = None,
     ) -> Dict[Optional[int], tuple]:
         """World geometry of scenery: texture id (with `road_part_prefixes`: (texture id, whether the mesh is of the road
-        surface)) -> (vertices, uvs, triangles), with `with_colors` also the vertex
-        colours (RGBA ints 0xRRGGBBAA; meshes without colours give `default_vertex_color`). Meshes named with
-        `skipped_mesh_prefixes` (or `more_skipped_prefixes`) are skipped, so are all but those named with
-        `kept_prefixes` if given. The instances drawn in races of one direction only (`race_direction_flags`) are left
-        out, or with `race_direction` (one of those flags) only that direction's are taken"""
+        surface)) -> (vertices, uvs, triangles). Meshes named with `skipped_mesh_prefixes` (or `more_skipped_prefixes`)
+        are skipped, so are all but those named with `kept_prefixes` if given. The instances drawn in races of one
+        direction only (`race_direction_flags`) are left out"""
         import numpy as np
 
         parts = {}
         for instance in instances:
             if instance['info_index'] >= len(infos):
                 continue
-            direction = instance.get('flags', 0) & self.race_direction_flags
-            if direction != (race_direction or 0):
+            if instance.get('flags', 0) & self.race_direction_flags:
                 continue
             mesh = self.meshes.get(infos[instance['info_index']]['mesh_ids'][0])
             skipped = self.skipped_mesh_prefixes + more_skipped_prefixes
@@ -5110,12 +5103,6 @@ class NfsuWorld:
             position = np.array([instance['position'][k] for k in 'xyz'], dtype=np.float64)
             world = np.asarray(mesh.vertices, dtype=np.float64) @ rotation + position
             mesh_uvs = np.asarray(mesh.uvs, dtype=np.float64)
-            mesh_colors = None
-            if with_colors:
-                mesh_colors = np.full(len(world), self.default_vertex_color, dtype=np.uint32)
-                colors = getattr(mesh, 'colors', None)
-                if colors is not None and len(colors) == len(world):
-                    mesh_colors = np.asarray(colors, dtype=np.uint32)
             for texture_id, triangles in mesh.parts:
                 if not len(triangles):
                     continue
@@ -5128,17 +5115,14 @@ class NfsuWorld:
                     if self.road_part_prefixes
                     else texture_id
                 )
-                vertices, uvs, polygons, part_colors = parts.setdefault(key, ([], [], [], []))
+                vertices, uvs, polygons = parts.setdefault(key, ([], [], []))
                 offset = sum(len(x) for x in vertices)
                 vertices.append(world[used])
                 uvs.append(mesh_uvs[used])
                 polygons.append(remapped.reshape(-1, 3) + offset)
-                if mesh_colors is not None:
-                    part_colors.append(mesh_colors[used])
         return {
             texture_id: (np.concatenate(vertices), np.concatenate(uvs), np.concatenate(polygons))
-            + ((np.concatenate(part_colors),) if with_colors else ())
-            for texture_id, (vertices, uvs, polygons, part_colors) in parts.items()
+            for texture_id, (vertices, uvs, polygons) in parts.items()
         }
 
 
@@ -5599,9 +5583,8 @@ class Nfs6Ps2World(NfsuWorld):
     track. The sky domes are not part of the world geometry: `sky_instances` (mesh, instance) of SKYDOME"""
 
     skipped_mesh_prefixes = NfsuWorld.skipped_mesh_prefixes + ('SKYDOME',)
-    # the GS's 1.0 is 128: meshes without colours get it; exported as the cars, `NFS6_PS2_VERTEX_COLOR_ONE`
+    # the GS's 1.0 is 128: meshes without colours get it
     default_vertex_color = 0x80808080
-    vertex_color_one = NFS6_PS2_VERTEX_COLOR_ONE
     floor_mesh_prefixes = None
     floor_faces_up = False
     road_mesh_marker = None
@@ -5869,7 +5852,7 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
             nfs6_ps2_section_json,
             write_nfs6_ps2_props,
         )
-        from serializers.misc.world_props import write_placed_props_obj
+        from serializers.misc.world_props import write_placed_props_obj, write_world_json
 
         super().serialize(data, path, id, block, **kwargs)
         with _NFS6_PS2_TRACK_LOCK:
@@ -5878,7 +5861,7 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
             files = self._track_files(data, track, path, self.settings.maps__save_spherical_skybox_texture)
             names = nfs6_ps2_prop_names_of(track.world)
             files_of = nfs6_ps2_section_files(track.world, track.sceneries)
-            sections, props, placed = [], set(), []
+            props, placed = set(), []
             for k in range(len(track.sceneries)):
                 section = nfs6_ps2_section_json(track.world, track.sceneries[k], track.pivots[k], names)
                 out_path = path_join(path, files_of[k])
@@ -5887,35 +5870,8 @@ class Nfs6Ps2TrackBundleSerializer(BlackBoxTrackBundleSerializer):
                     json.dump(section, f, separators=(',', ':'))
                 files.append(out_path)
                 props |= {name for o in section['objects'] for name in o['props'] if name}
-                sections.append(
-                    {
-                        'name': section['name'],
-                        'number': section['number'],
-                        'file': files_of[k],
-                        'position': section['position'],
-                        'objects': len(section['objects']),
-                    }
-                )
                 placed.append(section)
-            textures_folder = path_join(path, 'textures')
-            textures = (
-                sorted(x[:-4] for x in os.listdir(textures_folder) if x.endswith('.png'))
-                if os.path.isdir(textures_folder)
-                else []
-            )
-            world_path = path_join(path, 'world.json')
-            with open(world_path, 'w') as f:
-                json.dump(
-                    {
-                        'format_version': NFS6_PS2_WORLD_FORMAT_VERSION,
-                        'game': NFS6_PS2_WORLD_GAME,
-                        'sections': sections,
-                        'textures': textures,
-                    },
-                    f,
-                    separators=(',', ':'),
-                )
-            files.append(world_path)
+            files.append(write_world_json(path, NFS6_PS2_WORLD_FORMAT_VERSION, NFS6_PS2_WORLD_GAME, placed, files_of))
             files += write_nfs6_ps2_props(track.world, path, sorted(props), written_only=False)
             files += self._layout_and_race_files(data, track, path, world_key)
             files += self._serialize_collision(data, track, path, files_of)
