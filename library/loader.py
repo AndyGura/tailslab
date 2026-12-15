@@ -717,10 +717,15 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
             return EacCompressedBlock
         elif resource_id == 0x11:
             if _ends_with_crc_footer(buffer, length):
-                # the PlayStation games' `Z<track>.TRI`
-                from resources.eac.maps import TnfsPsxTriMap
+                if _file_or_archive_item_name(file_path or '').upper().startswith('Z'):
+                    # the PlayStation games' `Z<track>.TRI`
+                    from resources.eac.maps import TnfsPsxTriMap
 
-                return TnfsPsxTriMap
+                    return TnfsPsxTriMap
+                # a PC TRI with the footer (TNFS SE's AL22.TRI)
+                from resources.eac.maps import TriMapWithCrcFooter
+
+                return TriMapWithCrcFooter
             from resources.eac.maps import TriMap
 
             return TriMap

@@ -779,8 +779,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (`nfs6Ps2FacadeMatrix`), the race objects of the direction picked (`nfs6Ps2ObjectShown`: 0x10 never), each mesh part
   shaded as above (skill `track-viewer-and-3d-export`); under it the bundle's chunks as a chunk list (as NFSU's race
   bundles): the mesh packs `eLabScenery0` .. `eLabScenery99` (their meshes in the model editor), the sceneries named
-  `Section <n>` (`Nfs6Ps2Scenery.peek_label`), the visible zones `Nfs6Ps2VisibleZones`. The conversion (`serialize`,
-  for nfs-web) keeps its OBJ / GLB chunks of slot 0 with the race object scenes above.
+  `Section <n>` (`Nfs6Ps2Scenery.peek_label`), the visible zones `Nfs6Ps2VisibleZones`.
 - Track editor (`resources/blackbox/maps/nfs6_ps2_race.py`, `Nfs6Ps2TrackBundle` a `RouteSpatialEditable`; rules checked
   on the 30 tracks with nfs-web's port of the race code, src/nfs6/nfs6-physics, probes and notes in nfs-web
   `decomp/nfs6_ps2/port-work/track-editor/`): the kind `route_point` (`NFS6_PS2_ROUTE_SPATIAL_EDIT_KIND`; a handle's

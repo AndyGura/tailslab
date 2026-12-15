@@ -110,5 +110,6 @@ from .tnfs import (
     TerrainEntry,
     AIEntry,
     TriMap,
+    TriMapWithCrcFooter,
     TnfsPsxTriMap,
 )

@@ -78,8 +78,9 @@ Related skills: `tnfs-pc-formats` (the PC files these ports derive from: ORIP, P
   `tyr<n>` for the Japanese disc's `Tir<n>`). A Saturn model (`TnfsSaturnOrixGeometry`) has the edit modes, its
   selected polygon shows its fields.
 - `Z<track>.TRI` = `TnfsPsxTriMap` (`resources/eac/maps/tnfs.py`): the PC `TriMap` (skill `tnfs-pc-formats`) and the
-  CRC footer (the loader picks it for a resource 0x11 file ending with `CRCF`, both discs; the SE folder's stray
-  `AL22.TRI` too); every TRI of every game writes back byte-exact. The PSX reads the TRI as the PC game but for its
+  CRC footer (the loader picks it for a resource 0x11 file named `Z*` ending with `CRCF`, both discs; one of another
+  name with the footer, the SE folder's stray `AL22.TRI`, is a `TriMapWithCrcFooter`: the PC export, its textures in
+  the track's FAM); every TRI of every game writes back byte-exact. The PSX reads the TRI as the PC game but for its
   textures and props (SLUS_002.04, the same in SLPS_010.24; nfs-web `decomp/tnfs/port-work/psx-track/NOTES.md`):
   `tnfs_track_InitRoad` 0x80037058 reads the objects with the header's `objs_size` (the magic, `SJBO`, `OBJS` in ZAL3 /
   ZTR5 / ZTR6, is not checked); textures come from the PSH of the race's time of day, `Z<track><A|B|C>.PSH`

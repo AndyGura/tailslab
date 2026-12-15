@@ -132,7 +132,7 @@ EXPORT_RESOURCES = {
 
 **\\*.TGV** video, I just use ffmpeg to convert it
 
-**\\*.TRI** track path, terrain geometry, prop positions, various track properties, used by physics engine, camera work etc. {render_type(eac.maps.TriMap())}
+**\\*.TRI** track path, terrain geometry, prop positions, various track properties, used by physics engine, camera work etc. {render_type(eac.maps.TriMap())}. `SIMDATA/MISC/AL22.TRI` is one followed by the CRC footer of the PlayStation files ([PsxCrcFooter](TNFS_PSX.md#psxcrcfooter))
 
 **GAMEDATA\\CONFIG\\CONFIG.DAT** Player name, best times, whether warrior car unlocked etc. {render_type(eac.configs.TnfsConfigDat())}""",
         'blocks': {

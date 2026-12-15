@@ -6,7 +6,7 @@ import unittest
 
 from library import require_file
 from library.utils.id import join_id, path_to_name
-from resources.eac.maps import TnfsPsxTriMap, TriMap
+from resources.eac.maps import TnfsPsxTriMap, TriMap, TriMapWithCrcFooter
 from resources.eac.psx import psx_crc16
 from serializers import get_serializer
 from serializers.misc.tnfs_psx_track import tnfs_psx_bitmap_index, tnfs_psx_track_textures
@@ -85,6 +85,17 @@ class TestTnfsPsxTrack(unittest.TestCase):
         _, pc_block, _ = require_file(os.path.join(SAMPLES, 'AL1.TRI'))
         self.assertNotIsInstance(pc_block, TnfsPsxTriMap)
         self.assertIsInstance(pc_block, TriMap)
+
+    def test_footer_of_a_track_not_named_z_keeps_the_pc_export(self):
+        # TNFS SE's SIMDATA/MISC/AL22.TRI: the PC layout with the footer, its textures in the track's FAM
+        path = os.path.join(self.folder, 'AL22.TRI')
+        with open(path, 'wb') as f:
+            f.write(self.tri_bytes)
+        _, block, data = require_file(path)
+        self.assertIsInstance(block, TriMapWithCrcFooter)
+        self.assertNotIsInstance(block, TnfsPsxTriMap)
+        self.assertEqual(self.tri_bytes, block.pack(data))
+        self.assertEqual('TriMapSerializer', type(get_serializer(block, data)).__name__)
 
     def test_footer_crc_follows_an_edit(self):
         _, block, data = require_file(self.tri_path)

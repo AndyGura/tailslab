@@ -1074,7 +1074,24 @@ class TriMap(DeclarativeCompoundBlock, SpatialEditable):
         raise ValueError(f'Unknown spatial edit kind {kind}')
 
 
-class TnfsPsxTriMap(PsxCrcFooterMixin, TriMap):
+class TriMapWithCrcFooter(PsxCrcFooterMixin, TriMap):
+    """A TRI of the PC layout (`TriMap`) followed by the `CRCF` footer of the PSX files, not named as a PlayStation
+    track (TNFS SE's `SIMDATA/MISC/AL22.TRI`): exported as the PC one, its textures in the track's FAM"""
+
+    @classmethod
+    def declared_fields(cls):
+        return [*TriMap.declared_fields(), ('crc_footer', *crc_footer_field())]
+
+    @property
+    def schema(self) -> Dict:
+        return {
+            **super().schema,
+            'block_description': 'Map TRI file of the PC layout followed by the CRC footer of the PlayStation files, '
+            'exported as the PC one',
+        }
+
+
+class TnfsPsxTriMap(TriMapWithCrcFooter):
     """The TRI of the PlayStation games (`Z<track>.TRI` of SLUS-00204 and of Over Drivin' Skyline Memorial,
     SLPS-01024): the PC layout (`TriMap`) followed by the `CRCF` footer of the PSX files. Its textures, props and horizon
     are in files of their own next to it (the console track viewer, `TnfsPsxTriMapSerializer`): `Z<track><A|B|C>.PSH`
@@ -1082,10 +1099,6 @@ class TnfsPsxTriMap(PsxCrcFooterMixin, TriMap):
     `Z<track>_PSH.FAM` (their textures)"""
 
     serializer = 'TnfsPsxTriMapSerializer'
-
-    @classmethod
-    def declared_fields(cls):
-        return [*TriMap.declared_fields(), ('crc_footer', *crc_footer_field())]
 
     @property
     def schema(self) -> Dict:
