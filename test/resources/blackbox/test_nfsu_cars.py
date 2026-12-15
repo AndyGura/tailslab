@@ -652,6 +652,18 @@ class TestNfsmwCarData(unittest.TestCase):
             if slot != 'WINDOW_FRONT':
                 self.assertEqual(rendering.window_names[bin_hash(slot)], slot)
 
+    def test_driver_slot_should_show_the_driver_cutout(self):
+        # the DRIVER_A meshes draw the run time slot DRIVER_PLAYER, which no car pack holds
+        from serializers.misc.nfsu_car import NfsuCarRendering
+
+        cutout = ({'name_hash': bin_hash('DRIVER_CUTOUT')}, 0, b'')
+        with tempfile.TemporaryDirectory() as folder:
+            globalb = os.path.join(folder, 'GLOBALB.BUN')
+            with open(globalb, 'wb') as f:
+                f.write(_nfsmw_globalb('BMWM3GTR', ['DEFAULT']))
+            rendering = NfsuCarRendering('BMWM3GTR', [], {'global': globalb}, {bin_hash('DRIVER_CUTOUT'): cutout})
+        self.assertEqual(rendering.runtime_texture(bin_hash('DRIVER_PLAYER'), None), bin_hash('DRIVER_CUTOUT'))
+
 
 class TestNfsuCarSkin(unittest.TestCase):
     def test_layers_should_be_put_blended_and_remapped_as_the_game(self):
@@ -749,6 +761,22 @@ class TestNfsuCarExport(unittest.TestCase):
         self.assertTrue(objects and all(x in info['objects'] for x in objects))
         self.assertIn('MIATA_KIT00_LEFT_SIDE_MIRROR_B__untextured__DEFAULT', info['objects'])
         self.assertEqual(len(info['markers']), 170)
+
+    def test_car_objects_should_have_only_the_vertices_their_triangles_use(self):
+        from serializers import NfsuBinGeometrySerializer
+
+        (name, block, data) = require_file('test/samples/GEOMETRY.BIN')
+        serializer = NfsuBinGeometrySerializer()
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        with tempfile.TemporaryDirectory() as out:
+            serializer.serialize(data, out, id=name, block=block)
+            with open(os.path.join(out, 'geometry.obj')) as f:
+                lines = f.read().splitlines()
+        vertices = sum(1 for line in lines if line.startswith('v '))
+        used = {int(corner.split('/')[0]) for line in lines if line.startswith('f ') for corner in line.split()[1:]}
+        self.assertEqual(used, set(range(1, vertices + 1)))
 
 
 class TestNfsuCarEditing(unittest.TestCase):

@@ -20,12 +20,19 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `Scenery_*`, `Effects_Load`...; probes and ops in `decomp/nfsu/port-work/`). The loaders use most chunks in place:
   their run-time slots (list links, pointers, counts) are the zero fields described "run time slot".
 - Files: a file starting with a geometry pack 0x80134000 is a car `GEOMETRY.BIN` (`NfsuBinGeometry`) when nothing but
-  padding and 0x80034020 follows the pack, else a chunk bundle (`_is_nfsu_bundle_of_geometry` in the loader: INGAMEB.BUN,
-  NFSU2 `InGameCommon.bun`). A stream file is an `NfsuChunkBundle` of sections, each its scenery chunk and the chunks up
-  to the next one (geometry pack, texture pack, animated textures): `label_stream_sections` names them all by the
-  section (`NfsuScenery.peek_label`, `nfsu_section_name`: number 2617 = "Z17"). A geometry pack in a bundle is an
-  `NfsuSolidPack`, its meshes (`NfsuMeshDescriptorChunk`, Black Box "solids") named by their header
-  (`nfsu_mesh_header_name`: NFSU, NFSU2 and NFSMW layouts).
+  padding and 0x80034020 follows the pack, else a chunk bundle (`_is_nfsu_bundle_of_geometry` in the loader). A chunk
+  bundle (`NfsuChunkBundle`) with sceneries is a stream file (`NfsuStreamBundle`, `BlackBoxStreamSerializer`: the
+  world's geometry, below), one with geometry packs and no scenery a bundle of models (`NfsuModelBundle`: INGAMEB.BUN,
+  NFSU2 `InGameCommon.bun`, NFSMW `InGameA.bun`, GLOBALB, `FRONTEND/PLATFORMS/*.BIN`, `FrontB.lzc`;
+  `NfsuModelBundleSerializer`: a prop per mesh, `write_nfsu_mesh_prop`, "textures/<name hash:08x>.png" of its packs
+  and the game's, `NFSU_MODEL_BUNDLE_TEXTURE_PACKS`: of the nearest folder above with GLOBAL (FRONTEND/PLATFORMS' too),
+  not the bundle itself (`applies`, `os.path.samefile`: any letter case); only its geometry and texture packs parsed,
+  by their chunks' blocks, and unloaded again); `NfsuJdlzCompressedBlock` takes the loader's class itself (`AutoDetectBlock`: a JDLZ bundle of
+  models is no race). A stream file's sections are each its scenery chunk and the chunks up to the next one (geometry pack,
+  texture pack, animated textures): `label_stream_sections` names them all by the section (`NfsuScenery.peek_label`,
+  `nfsu_section_name`: number 2617 = "Z17"). A geometry pack in a bundle is an `NfsuSolidPack`, its meshes
+  (`NfsuMeshDescriptorChunk`, Black Box "solids") named by their header (`nfsu_mesh_header_name`: NFSU, NFSU2 and NFSMW
+  layouts).
 - Drawing: D3DX effects `fx/*.efx` (HLSL XOR 0xAA) picked by the mesh info flags (`nfsu_mesh_effect`: 0x1 worldbone,
   0x40 worldreflect, 0x80 car, else world), each with its vertex layout (24 / 60 / 36 bytes). world: texel x vertex
   colour x 2, alpha too, saturated; worldreflect: plus the road reflection (ReflectedTex, sampled at the pixel's own
@@ -212,7 +219,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (GLOSS, METAL, PEARL; cops COP -> DRIVERHEAD, traffic TRAFFIC), RIM_PAINT, VINYL_PAINT, vinyl groups
   `NFSMW_VINYL_GROUPS`, defaults `NFSMW_DEFAULT_VINYL_COLORS` (the third empty); cops and traffic cars (`skinned` 0) their
   own `<CAR>_SKIN1`. Run-time slots (`nfsmw_runtime_textures`): the skin, the lights always the KIT00 ones
-  (`<CAR>_KIT00_HEADLIGHT_ON`, brake lights `_OFF` / `_ON` while braking: `NFSMW_BRAKE_LIGHT_TEXTURES`), traffic tyres;
+  (`<CAR>_KIT00_HEADLIGHT_ON`, brake lights `_OFF` / `_ON` while braking: `NFSMW_BRAKE_LIGHT_TEXTURES`), traffic tyres,
+  the driver's DRIVER_PLAYER (DRIVER_A meshes) DRIVER_CUTOUT;
   the window slots `WINDOW_<side>` show WINDOW_FRONT (`NFSMW_WINDOW_SLOTS`, aliased under their own names as NFSU's).
 - Lights and effect: flares (`nfsu_car_flares`) NFSU2's head / brake layers without a bulb colour, tail lights 0.5,
   reverse lights (LEFT_ / RIGHT_REVERSE), cop lights COPLIGHTRED / BLUE / WHITE / BRIGHTRED / BRIGHTBLUE / ORANGE flashing
@@ -411,8 +419,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - `nfsu2_roads` (`nfsu2_routes_path`, the world's linked file `NFSU2_LOCATION_ROADS`): every road of
   `ROUTES<bundle>/RoutesAll.bin`, the world's "world_roads.json" (`Nfsu2WorldSerializer`, below) with heights of its
   ground (`world_floor_heights` of `serializers/misc/blackbox_world_floor.py`: `NfsuFloorGrid` / `nfsu_ground_heights`
-  of the drivable sections' terrain meshes TRN_*, their positions and triangles read from the stream file's bytes,
-  `raw_mesh_triangles`; about 1 s for L4RA).
+  of the terrain meshes TRN_* of every section (L4RG keeps most of its terrain in props sections), their positions and
+  triangles read from the stream file's bytes, `raw_mesh_triangles`; under 1 s for L4RA).
 
 ## NFS Most Wanted road network (`TRACKS/L2RA.BUN` chunk 0x3b800, `resources/blackbox/maps/nfsmw.py`)
 
@@ -455,7 +463,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   textures (the world's `sky`, below). Textures: the stream file's,
   `GLOBAL/INGAMEB.BUN`, `GLOBALB`, the race's stream file, `TRACKS/TEX<race>TRACK.BIN` (`NFSU_WORLD_TEXTURE_PACKS`).
   Roads: the race's (0x34121, with heights), its route ("world_route.json", the track editor above); the ground for
-  heights the data lacks: TRS* / TRN_* meshes of every section (`floor_mesh_prefixes`, `floor_in_drivable_sections`).
+  heights the data lacks: TRS* / TRN_* meshes of every section (`floor_mesh_prefixes`).
 - The location bundles: NFSU2's `Nfsu2LocationBundle` (loader: chunk 0x34110 without 0x3b800; every `L4R*.BUN`) and
   NFSMW's `NfsmwLocationBundle` (chunks 0x34110 and 0x3b800): the streaming sections table (`Nfsu2StreamingSections`,
   393 sections in L4RA, `NfsmwStreamingSections`, 720; `center` a 2D point), the visible sections 0x80034150 (header
@@ -575,43 +583,61 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - NFSMW's scenery groups (location bundle 0x34109, named by hash, of the overrides 0x34108): SMOKEABLE (the
   smackables: the game's smackable objects stand at their instances until hit, in free roam too: shown at first) and
   SCENERY_GROUP_DOOR (0x64b460); the race groups (BARRIERS_<race>...) have no name here.
-- Export (`BlackBoxWorldSerializer`, `serializers/blackbox_world.py`; `Nfsu2WorldSerializer`, `NfsmwWorldSerializer`):
-  "world_layout.json" (`game`; chunks: name, number, node, drivable, objects, visible chunks, boundary; `always`;
-  `sky`: the game's sky dome, `WorldGame.sky` / `WorldSky`, `BlackBoxWorld.sky`: its mesh key, its instance's matrix
-  and position (NFSU) or none (NFSU2: centred on the camera), the dome's textures the sky code draws as a time's
-  (`replaced` -> `times`), the first time; the times' textures written with the dome's mesh, `_sky_textures`),
-  "section_<k>.json" per chunk (objects: id, name, mesh keys of the slots, matrix rows, position and LOD centre
-  relative to the node, bounding box (the view test, View_TestBBox: NFSMW 4730 objects reach beyond their LOD
-  sphere), radius, flags; the meshes' triangles, density and volume), "meshes/<pack>_<index>.bin" + ".json" per mesh
-  (little endian arrays: positions, game normals, texture coordinates, RGBA colours as stored, then each part's
-  triangles; the JSON their byte offsets and the parts "p<n>" with the props' shading, `nfsu_part_shading`; an OBJ
-  would drop the vertex alpha, which the world effect multiplies the texel's by (IDI_WORLD_FX: oD0.w = the vertex
-  colour's alpha, oC0.w = texel alpha x it): a mask of 0, 127 or 255 on most NFSMW meshes, so the College district's
-  alpha blended graffiti of vertex alpha 0 is drawn by no one, and an unblended part's alpha only tests:
-  `NfsuMeshController` writes it opaque and its inverse multiply blend (the oil stains) keeps the destination alpha,
-  three.js's canvas being composited with the alpha), "textures/<name hash:08x>.png" (PNG compression level 1; the
-  stream file's packs, then the game's `texture_packs`: NFSU2 `GLOBAL/InGameCommon.bun`, `GLOBALB.BUN`,
-  `TRACKS/LOC<n>DYNTEX.BIN`, `NFSU2_WORLD_TEXTURE_PACKS`; NFSMW `GLOBAL/InGameA.bun`, `GLOBALB.BUN`,
-  `NFSMW_WORLD_TEXTURE_PACKS`), "world_objects.json" and "world_roads.json" (once: `world_roads`, NFSU2's
-  `nfsu2_roads` on the ground, NFSMW's road network), a world with a race route of its own (NFSU's) "world_route.json"
-  (every call: `world_route`) and "world_ground.json" (once: `world_ground`; the track editor above). The GUI's partial export writes a section's JSON when the map
-  loads it (`serialize_chunks`, fingerprint: the section's JSON, made for the requested sections only: `export_chunks`
-  without pruning) and a mesh when an object first draws it (`serialize_preview_asset` "meshes"); a mesh's pack and
-  the texture packs are parsed for it and unloaded again, unless an edit was made meanwhile (`unload_unedited`: a
-  GUI call's edit of that pack would be dropped). A whole export writes everything (meshes 256 at a time, the sky dome's too: no object draws it).
-  "Once" is once per state of the files read (`_export_state`, "world_state.json"): the stream file and texture packs
-  (paths, picked ones too, and states on disk) of "meshes/" and "textures/", with the opened file and the roads file
-  of the files written once (the layout's `files_version`, by which the GUI fetches them again); files of another
-  state are deleted first. A mesh is written again while its pack is loaded in the stream file's tree (an edit) and
-  once more after (`edited`: the edit discarded, the file read again).
+- Export (`BlackBoxWorldSerializer`, `serializers/blackbox_world.py`; `Nfsu2WorldSerializer`, `NfsmwWorldSerializer`;
+  props `serializers/misc/world_props.py`): the geometry once, in the folder of the file holding it, the stream file's
+  (`BlackBoxStreamSerializer`; its location bundle `BLACKBOX_STREAM_LOCATION` cuts it into sections: NFSU2's / NFSMW's
+  `<location>.BUN` of `STREAM<location>.BUN`, NFSU's first race streaming from it, every race of a stream file lists
+  the same sections), placed by dummies; the location or race bundle's export is JSON only. The location's files:
+  "world_layout.json" (`game`; `geometry`: the geometry's folder, relative: "../STREAM<location>.BUN/", "" the same
+  folder; `textures`: those of its own "textures/", the light flares' and an NFSU race's own (`race_texture_packs`:
+  its stream file's Y0, TEX<race>TRACK.BIN, the textures neither the stream file nor the game's other packs hold,
+  `_race_textures`); chunks: name, number, `file` (its section's), node, drivable, objects, visible chunks, boundary;
+  `always`; `sky`: the game's sky dome, `WorldGame.sky` / `WorldSky`, `BlackBoxWorld.sky`: its prop, its instance's
+  matrix and position (NFSU) or none (NFSU2: centred on the camera), the dome's textures the sky code draws as a
+  time's (`replaced` -> `times`), the first time; the times' textures written with the dome's prop, `_sky_textures`),
+  "world_roads.json" (`world_roads`, NFSU2's `nfsu2_roads` on the ground, NFSMW's road network), a world with a race
+  route of its own (NFSU's) "world_route.json" (`world_route`) and "world_ground.json" (`world_ground`; the track
+  editor above). The geometry's files (`write_geometry`): "world.json" (the sections: name, number, `file`, position,
+  objects; `textures`: those of its "textures/"), "sections/<name>.json" per chunk (`section_files`; the dummies: id, name, `props` of the slots, matrix
+  rows, position and LOD centre relative to the node, bounding box (the view test, View_TestBBox: NFSMW 4730 objects
+  reach beyond their LOD sphere), radius, flags; `props`: name -> key (pack and chunk in it), mesh name, triangles,
+  density and volume), "props/<name>/" per mesh (`write_nfsu_mesh_prop`, `write_prop`; names `prop_names` by
+  `StreamIndex.prop_names`: the mesh name, "<name>__<key>" for each of several of one name: NFSU2 cuts mesh names to 27
+  characters, copies of a mesh in two packs): "geometry.obj" (its own coordinates, RGB colours as stored / 255, texture
+  coordinates, game normals, an object "p<n>" per part), "material.mtl" (textures "../../textures/<hash>.png") and
+  "model.json" (name, key, mesh id, game, `road` (a ground mesh of the roads, `WorldGame.is_road_mesh`), the parts with
+  the props' shading, `nfsu_part_shading`; `vertex_alpha` (one value or one per vertex: the OBJ has RGB only, and the
+  world effect multiplies the texel's alpha by it (IDI_WORLD_FX: oD0.w = the vertex colour's alpha, oC0.w = texel
+  alpha x it): a mask of 0, 127 or 255 on most NFSMW meshes, so the College district's alpha blended graffiti of vertex
+  alpha 0 is drawn by no one, and an unblended part's alpha only tests: `NfsuMeshController` writes it opaque and its
+  inverse multiply blend (the oil stains) keeps the destination alpha, three.js's canvas being composited with the
+  alpha); `uv1` the sky's second coordinates; NFSMW's `flags`, `markers`), "textures/<name hash:08x>.png" (the
+  stream file's packs, then the game's `texture_packs`: NFSU `GLOBAL/INGAMEB.BUN`, `GLOBALB`; NFSU2
+  `GLOBAL/InGameCommon.bun`, `GLOBALB.BUN`, `TRACKS/LOC<n>DYNTEX.BIN`, `NFSU2_WORLD_TEXTURE_PACKS`; NFSMW
+  `GLOBAL/InGameA.bun`, `GLOBALB.BUN`, `NFSMW_WORLD_TEXTURE_PACKS`; a part drawing a texture none of them holds names
+  it all the same, its MTL material without an image: an NFSU race's own, which the race's export writes and lists, the
+  viewer drawing a name of neither list untextured, `BlackBoxWorldSource.hasTexture`; the drift races 13xx lack a
+  quarter of their stream file's textures, as before this layout); with `maps__add_props_to_obj` "map.obj" of every
+  dummy's prop in place (`write_placed_props_obj`). The GUI's world editor writes both into one folder (layout
+  `geometry` ""; the race's own textures there too) with "world_objects.json" for its search: a section's JSON when the
+  map loads it (`serialize_chunks`, fingerprint: the section's JSON, made for the requested sections only:
+  `export_chunks` without pruning) and a prop when an object first draws it (`serialize_preview_asset` "meshes": prop
+  names); a mesh's pack and the texture packs are parsed for it and unloaded again, unless an edit was made meanwhile
+  (`unload_unedited`: a GUI call's edit of that pack would be dropped). The stream file's export writes everything
+  (props 256 at a time, the sky dome's too: no object draws it). The GUI's "once" is once per state of the files read
+  (`_export_state`, "world_state.json"): the stream file and texture packs (paths, picked ones too, and states on disk)
+  of "props/" and "textures/", with the opened file and the roads file of the files written once (the layout's
+  `files_version`, by which the GUI fetches them again); files of another state are deleted first. A prop is written
+  again while its pack is loaded in the stream file's tree (an edit) and once more after (`edited`: the edit
+  discarded, the file read again).
   The exports run one at a time (`_EXPORT_LOCK`: pywebview runs each GUI call in a thread of its own, which would parse
   and unload the same lazy packs and write the same files together) and every file is written to a temporary name and
   moved into place (`_write_atomically`; on Windows a file the GUI's server holds open is moved when it lets go, tried
   again for up to a second): a texture read half written stays black in the viewer. The viewer asks for a
-  mesh that failed once more and for a texture that failed to load again with the next mesh drawing it, both
+  prop that failed once more and for a texture that failed to load again with the next mesh drawing it, both
   logged as errors (the GUI log).
   NFSU2's animated plane meshes (ANM_JUMBOPLANE_1A_DW_*, hidden by flag 0x10) hold no geometry: every copy of L4RA's
-  stream file (12) has 0 vertices, 0 triangles and an empty vertex chunk, so they are written as empty meshes.
+  stream file (12) has 0 vertices, 0 triangles and an empty vertex chunk, so they are written as empty props.
 - Edits (`BlackBoxWorldSpatialEditable`, `resources/blackbox/maps/blackbox_world_spatial.py`; the bundle's
   `world_game`, `world_instance_block`, `world_instance_flags`): kinds `section` (every object of its sceneries moved
   and turned about z around its node, the cull trees refitted, its table centre and boundary (if it has one) moved: values of both
@@ -688,42 +714,42 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   0xB0300001 (`is_nfs6_ps2_bundle`; NFSU's are 0x80134000 / 0xB3300000), `Nfs6Ps2TrackBundle` with sceneries too,
   `Nfs6Ps2CarGeometry` for a car's, `Nfs6Ps2ModelBundle` for another one with a mesh pack. Every track and global
   bundle writes back byte-exact. The bundle blocks subclass `Nfs6Ps2ChunkBundle`: `Nfs6Ps2CompressedBlock` takes the
-  loader's class itself (`AutoDetectBlock(exact_class=True)`), so a plain `.LZC` bundle (GLOBALB) is no track and a
+  loader's class itself (`AutoDetectBlock`), so a plain `.LZC` bundle (GLOBALB) is no track and a
   bundle of models (INGAMEB, FRONTB) no plain bundle.
 - Meshes (`nfs6_ps2_mesh`): VIF packets for the game's VU1 microprogram (layout in its docstring, strips:
   `nfs6_ps2_strip_skips`, the R register LFSR of the VU). Vertices are local: a scenery instance places them
   (`v @ rotation + position`, rotation 2.14 fixed point); the mesh header's matrix is the modelling one, not used.
 - Textures (`nfs6_ps2_texture_to_image`, `library/utils/ps2.py`): 4 / 8-bit indexes, GS-swizzled when the level's
   `swizzled` flag is set (whole GS pages), 256-colour palettes in CSM1 order, alpha 0x80 = opaque (doubled).
-- `Nfs6Ps2TrackBundleSerializer` (a `BlackBoxTrackBundleSerializer`): one chunk per scenery (game axes, Z up), the meshes'
-  vertex colours as COLOR_0 (`vertex_colors`: RGB / 255, alpha / 128 as the cars'; the game draws texel x colour / 128,
-  the textures are stored at half brightness: drawn without the colours a track looks twice too dark; nfs-web reads
-  them), the road surface's parts apart (`road_part_prefixes`: meshes RD_ / RDDRT_ / TRN_DRV / LI_RD_, chunk meshes
-  `scenery<section>_<n>_road_<texture>`; nfs-web snaps its routes onto them), textures of
-  `TEX<track>TRACK.BIN`, `TEX<track>LOCATION.BIN`, `GLOBAL/INGAMEB`, `GLOBAL/DRIVTEX.BIN` (the linked files
-  `NFS6_PS2_TRACK_TEXTURE_PACKS`).
-  `textures.json` (`serialize_texture_settings`, the hook of `BlackBoxTrackBundleSerializer.serialize` after the export):
-  the GS settings of every texture written to `textures/`, keyed by its file name without `.png` (`<name_hash:08x>`):
-  `name`, `alpha_blend`, `alpha_fix`, `alpha_test`, `vertex_lit_env`, `repeat`, as car.json's
-  (`nfs6_ps2_texture_settings` in `serializers/bitmaps.py`, shared with the cars), and for an animated texture
-  `animation` (`fps`, `frames`: the file names from it on, the frames no mesh draws written too; `world.animations`).
+- `Nfs6Ps2TrackBundleSerializer` (a `BlackBoxTrackBundleSerializer`): the track in the Black Box worlds' format
+  (`serializers/misc/nfs6_ps2_world.py`, the GUI's below; game axes, Z up), the conversion (`serialize`) writing it
+  whole: "world.json", "sections/Section_<number>.json" per scenery with an instance drawing a mesh (the dummies), a
+  prop per mesh ("props/<name>/", `write_nfs6_ps2_props`: names `nfs6_ps2_prop_names`, "model.json" `key` the mesh id;
+  the vertex colours as stored, RGB / 255 in the OBJ, alpha in `vertex_alpha` (0x80 the GS's 1.0); the game draws texel
+  x colour / 128, the textures are stored at half brightness: drawn without the colours a track looks twice too dark;
+  nfs-web reads them; `road` for the road surface, `road_part_prefixes`: meshes RD_ / RDDRT_ / TRN_DRV / LI_RD_, nfs-web
+  snaps its routes onto them), the textures of `TEX<track>TRACK.BIN`, `TEX<track>LOCATION.BIN`, `GLOBAL/INGAMEB`,
+  `GLOBAL/DRIVTEX.BIN` (the linked files `NFS6_PS2_TRACK_TEXTURE_PACKS`), the layout and race files below; with
+  `maps__add_props_to_obj` "map.obj" of every dummy's prop in place.
+  `textures.json` (`serialize_texture_settings`): the GS settings of every texture written to `textures/`, keyed by its
+  file name without `.png` (`<name_hash:08x>`): `name`, `alpha_blend`, `alpha_fix`, `alpha_test`, `vertex_lit_env`,
+  `repeat`, as car.json's (`nfs6_ps2_texture_settings` in `serializers/bitmaps.py`, shared with the cars), and for an
+  animated texture `animation` (`fps`, `frames`: the file names from it on, the frames no mesh draws written too;
+  `world.animations`).
   Race objects: scenery instances with flags 0x4 / 0x8 are drawn in forward / backward races only (DrawAScenery
-  0x14fe18: the tracks' barriers `XS_TRACK_BARRIER*`, start lines `TRACK<nn>_STARTLINE_FORW` / `_BACK`). They are in
-  neither the map nor the chunks (`NfsuWorld.race_direction_flags`, `scenery_parts`' `race_direction`) but in the
-  scenes `race_objects_forward` / `race_objects_backward` (`race_object_scenes`; pivoted at their centre in a
-  chunked export, in the world in a whole one) with `race_objects.json` (`format_version` 1, per direction the pivot
-  `x`, `y`, `z` as terrain_chunks.json and `objects`: `mesh`, `section`, `position`; null: none), written for
-  nfs-web, whose free roam drives every road: keep the names.
+  0x14fe18: the tracks' barriers `XS_TRACK_BARRIER*`, start lines `TRACK<nn>_STARTLINE_FORW` / `_BACK`): dummies of
+  their sections with the flags (`NfsuWorld.race_direction_flags`), listed by `race_objects.json` (`format_version` 1,
+  per direction `x`, `y`, `z` 0 and `objects`: `mesh`, `section`, `position`; null: none), for nfs-web, whose free roam
+  drives every road: keep the names.
   Collision (`serializers/nfs6_ps2_collision.py`): the topology polygons 0x34132 (exact copies once) as
-  `terrain_chunk_<n>.collision.json` per chunk, or one `collision.json` for a whole export (`format_version` 1:
-  `vertices`, `polygons`, `terrain`, `flags`). A polygon goes with the chunk drawn over or under its centre
-  (`assign_polygons_to_chunks`), a wall with the terrain at its foot (`polygon_height_ranges`: the side walls stand
-  from -508 to 508 m), else with the nearest drawn triangle.
-  The sky dome `SKYDOME` (placed by its scenery instance, 0x11c5f8) is not in the chunks: `spherical.png`
+  "sections/<name>.collision.json" per section (`format_version` 1: `vertices`, `polygons`, `terrain`, `flags`). A
+  polygon goes with the section drawn over or under its centre (`assign_polygons_to_chunks`), a wall with the terrain
+  at its foot (`polygon_height_ranges`: the side walls stand from -508 to 508 m), else with the nearest drawn triangle.
+  The sky dome `SKYDOME` (placed by its scenery instance, 0x11c5f8) is not in the sections: `spherical.png`
   (`library/utils/nfs6_ps2_sky_to_spherical.py`). `track_route.json`: path 0 of the track paths chunk 0x80034147 (the
   race route, 2D) with heights from the world's floor triangles (`nfsu_ground_heights`), and the other paths as
   `roads` (`nfs6_ps2_roads`: branches, their open ends joined to the nearest of their `near_points` on another path);
-  `Nfs6Ps2TrackBundleSerializer.track_paths`, written by NFSU's `_serialize_route`. "race_route.json"
+  `Nfs6Ps2TrackBundleSerializer.track_paths`, written by `_serialize_route`. "race_route.json"
   (`nfs6_ps2_route_json`: NFSU's "world_route.json" keys, the markers' `heading` from the route, and `lanes`: every
   route of 0x34121, `number`, `traffic`, `points` [x, y, z]) and "race_ground.json" (`edges` of the ground polygons:
   `ground_outline`) for the track editor below, written by every export.
@@ -732,22 +758,22 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `NFS6_PS2_WORLD_RULES`) as SLUS_203.62 draws it. The track viewer's export (`serialize_chunks`,
   `serializers/misc/nfs6_ps2_world.py`) is in the worlds' format (`BlackBoxWorldSerializer`'s files): the chunks are the
   sceneries with an instance drawing a mesh (`Nfs6Ps2TrackChunks`, the last track's kept in the process:
-  `nfs6_ps2_track_chunks`; the sky dome left out, the shadows SHD_ / SHADOW drawn), "section_<k>.json" written when the
-  map loads them (their objects: the instance's slot meshes, matrix, position, box, radius, flags, `pixels` =
+  `nfs6_ps2_track_chunks`; the sky dome left out, the shadows SHD_ / SHADOW drawn), the section files written when the
+  map loads them (their objects: the instance's slot props, matrix, position, box, radius, flags, `pixels` =
   `min_pixel_sizes`, `facades`; fingerprint the world's key and the JSON, so an edit of the race writes none again),
-  "meshes/<mesh id:08x>.bin / .json" when an object first draws them (`serialize_preview_asset` "meshes",
-  `write_nfs6_ps2_meshes`, written by the worlds' `MeshBuffers`: vertex colours as stored, each part's shading `nfs6_ps2_part_shading`: NFSU's world effect
+  the props when an object first draws them (`serialize_preview_asset` "meshes", `write_nfs6_ps2_props`: vertex
+  colours as stored, each part's shading `nfs6_ps2_part_shading`: NFSU's world effect
   with game "nfs6_ps2", GS ALPHA 0x0a / 0x44 / 0x48 = none / alpha / additive, the alpha test, clamping, the
-  animation, `render_order` 1 for a texture `drawn_late`), "world_layout.json" (the chunks, `zones` with their
+  animation, `render_order` 1 for a texture `drawn_late`), "world_layout.json" (`geometry` "", the chunks, `zones` with their
   polygons and chunk lists, `always` = sections 90..99, `outside` = sections below 100), "race_objects.json" (the
   directions with objects: the viewer's "Race objects"), "track_route.json" and "race_route.json" when the bundle's data
   changed (`_layout_and_race_files`, `nfs6_ps2_data_state`: the data object and `ChangeExecutor.revision`, which every
   edit steps; about 0.4 s); the textures of every slot's mesh, "textures.json", the sky and "race_ground.json" once
   per world ("track_state.json", its key the world's (`nfs6_ps2_world_key`: every chunk but the race's,
   `NFS6_PS2_RACE_CHUNK_IDS`, a fingerprint of 0.3 s made again only when the data's state changed), the texture packs
-  read and `NFS6_PS2_WORLD_FORMAT_VERSION`; a new key drops the sections and meshes written). The first call takes
+  read and `NFS6_PS2_WORLD_FORMAT_VERSION`; a new key drops the sections and props written). The first call takes
   about 4 s (the world parsed, its textures and sky written), the others a few ms: the viewer asks for chunks two at
-  a time and for meshes a few at a time, one call after another. The viewer loads the chunks by the visible
+  a time and for props a few at a time, one call after another. The viewer loads the chunks by the visible
   zones (`blackBoxZoneGraph`; "Scene" > "Every section" loads all), each object at the slot of its size on the screen
   (`minPixelSizeSlot`, NFSU's rule; "Level of detail" forces a slot), the facades turned towards the camera
   (`nfs6Ps2FacadeMatrix`), the race objects of the direction picked (`nfs6Ps2ObjectShown`: 0x10 never), each mesh part
@@ -909,7 +935,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   of detail), FRONTEND/FRONTB (PLATFORM, TRACK<nn>_MINI, CARCOVER), the dashboards `CARS/<car>/DASHGEOM.BIN` and
   GLOBAL/CHARACTERSA.BIN (both under `UNKNOWN/` here). Every mesh is at its own origin (the mesh headers' transforms
   too, but for a few), placed by the game where it draws it. `Nfs6Ps2ModelBundleSerializer`: every mesh of the mesh
-  packs as stored (Z up), objects `<mesh>__<material>[__<n>]`, `model.json` (the info JSON of
+  packs a prop "props/<name>/" (`prop_names`) as stored (Z up), objects `<mesh>__<material>[__<n>]`, its `model.json`
+  (one `Nfs6Ps2ModelExport` writing each texture once in the bundle's "textures/", "../../textures/" in the MTL, and one
+  `export_scenes` of a scene per prop: Blender started once; the info JSON's keys of the prop's objects; the info JSON of
   `Nfs6Ps2CarMeshController`: no wheels, lights or paints; an animated texture's `textures` entry has `animation`,
   `Nfs6Ps2ModelExport`: the frames of the bundle's and the linked packs' `TextureAnimPack`s, the controller shows
   them by the time: the neon barriers, bulbs, TRACK_HELICOPTER's rotor). Textures: the bundle's own texture packs, then

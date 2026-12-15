@@ -91,8 +91,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   game's; an object with `facades` drawn at a facade slot turned about z towards the camera, `nfs6Ps2FacadeMatrix`;
   its race objects are objects of the sections, `reloadRaceObjects` loads no scenes), each mesh loaded when an object
   first draws it, released once no loaded section's object has it
-  (`BlackBoxWorldSource`: section and mesh files, by default the export's on disk, TailsLab's written on request; a
-  mesh's geometries straight from its binary arrays, `blackBoxMeshGeometries`) and shaded by `NfsuMeshController`
+  (`BlackBoxWorldSource`: the layout's geometry folder, section and prop files, by default the export's on disk,
+  TailsLab's written on request; a prop's geometries from its OBJ read with its vertices in file order,
+  `parseBlackBoxPropObj` / `blackBoxPropGeometries`, its vertex alpha from "model.json"; a texture only when the
+  layout's or the geometry's has it, `hasTexture`) and shaded by `NfsuMeshController`
   (its game's effects; NFSMW's normal and specular maps loaded as data, not sRGB: its `texture` option; NFS HP2 PS2's
   world effect with its alpha factor and test, `nfsuGameRules`; a part's `render_order` drawn after the others), skill
   `blackbox-formats`) with their props controllers

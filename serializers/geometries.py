@@ -3351,8 +3351,8 @@ def nfsu_meshes_export(
     texture_names: Optional[Dict[int, str]] = None,
 ):
     """NFS Underground meshes (`nfsu_geometry_meshes`) as one scene: every mesh one object per texture, named
-    "<mesh name>__<texture name>", with its vertex colours (RGBA / 255) and, with `normals`, the normals of the meshes
-    having them (OBJ `vn`); textures (name hash -> (texture info, Direct3D format, data)) saved to
+    "<mesh name>__<texture name>", with the vertices its triangles use, their colours (RGBA / 255) and, with `normals`,
+    the normals of the meshes having them (OBJ `vn`); textures (name hash -> (texture info, Direct3D format, data)) saved to
     "textures/<texture name>.png" (`NfsuMesh.object_suffix` after it). A texture of no pack is the one `runtime_texture(texture id, mesh)` gives (default:
     NFSMW's run time slots, `nfsmw_car_runtime_texture`), or one of `images` (name hash -> name, PIL image, alpha mode:
     an NFSU car's skin); the textures of `also` are written too; `texture_names`: full names of textures (the stored
@@ -3404,6 +3404,8 @@ def nfsu_meshes_export(
                     mesh.texture_ids.append(name)
         if not mesh.polygons:
             continue
+        # a copy of `nfsu_split_by_light_material` draws some parts of the mesh: only the vertices they use
+        mesh.remove_orphaned_vertices()
         for sub_mesh in mesh.sub_meshes():
             sub_mesh.name = f'{nfsu_mesh.name}__{sub_mesh.texture_id}{nfsu_mesh.object_suffix}'
             scene.sub_meshes.append(sub_mesh)
@@ -4096,6 +4098,26 @@ def fce_art_page_image(page: dict) -> Optional[Image.Image]:
     return Image.fromarray(np.ascontiguousarray(texels[:, :, [2, 1, 0, 3]]), 'RGBA')
 
 
+def fce_vertex_normal(normals: list, positions: list, triangles: list, index: int) -> List[float]:
+    """The normal of vertex `index` of an FCE part (`normals`, `positions`: the part's tables) as stored, or where it is
+    not finite (NFS4's cone.fce: NaN at the centre of its base) the mean of the unit normals of the part's `triangles`
+    using it, on the side the files' normals are (their triangles are clockwise about them); zero for none"""
+    from library.spatial_edit import add_vector, polygon_unit_normal, unit_vector
+
+    normal = [normals[index][k] for k in ('x', 'y', 'z')]
+    if all(math.isfinite(c) for c in normal):
+        return normal
+    total = [0.0, 0.0, 0.0]
+    for triangle in triangles:
+        corners = triangle['vertex_indices']
+        if index in corners and all(0 <= i < len(positions) for i in corners):
+            side = polygon_unit_normal([[positions[i][k] for k in ('x', 'y', 'z')] for i in corners])
+            if side is not None:
+                add_vector(total, side)
+    unit = unit_vector(total)
+    return [-c for c in unit] if unit else [0.0, 0.0, 0.0]
+
+
 class FceArtTexturesSerializer(BaseFileSerializer):
     """An `.art` file to a folder of `<page>.png` (the alpha as stored; a page without a texture is left out)"""
 
@@ -4371,13 +4393,14 @@ class Fce3GeometrySerializer(BaseFileSerializer):
                             mesh.vertices.append([vertex['x'], vertex['y'], vertex['z']])
                             mesh.vertex_uvs.append([u, 1 - v if v_from_bottom else v])
                             if normals is not None:
-                                normal = normals[vi]
-                                mesh.vertex_normals.append([normal['x'], normal['y'], normal['z']])
+                                mesh.vertex_normals.append(fce_vertex_normal(normals, vertices, triangles, vi))
                             for target, target_vertices, target_normals in morph_tables:
                                 moved = target_vertices[vi]
                                 morph_deltas[target].append([moved[k] - vertex[k] for k in ('x', 'y', 'z')])
                                 if target_normals:
-                                    morph_normals[target].append([target_normals[vi][k] for k in ('x', 'y', 'z')])
+                                    morph_normals[target].append(
+                                        fce_vertex_normal(target_normals, target_vertices, triangles, vi)
+                                    )
                             if turns is not None:
                                 vertex_turns.append(turns[vi])
                         polygon.append(corner_map[key])
@@ -6323,11 +6346,11 @@ class Nfs6Ps2CarSerializer(BaseFileSerializer):
 
 class Nfs6Ps2ModelBundleSerializer(BaseFileSerializer):
     """NFS Hot Pursuit 2 (PS2) bundle of models (`Nfs6Ps2ModelBundle`: GLOBAL/INGAMEB, FRONTEND/FRONTB, the drivers, the
-    dashboards): every mesh of its mesh packs in its own axes, as stored (Z up; the game places each mesh where it draws
-    it: the meshes overlap), objects "<mesh>__<material>[__<n>]" as the car's (`Nfs6Ps2ModelExport`; a mesh name
-    repeated in the bundle gets "_2", "_3"..), the textures of the bundle's texture packs, then of the linked ones
-    (`NFS6_PS2_MODEL_TEXTURE_PACKS`), and "model.json": the info JSON of `Nfs6Ps2CarMeshController` ("model": the
-    file name; no wheels, lights or paints)"""
+    dashboards): every mesh of its mesh packs a prop "props/<name>/" (names `prop_names`), in its own axes, as stored
+    (Z up; the game places each mesh where it draws it), objects "<mesh>__<material>[__<n>]" as the car's
+    (`Nfs6Ps2ModelExport`) and "model.json": the info JSON of `Nfs6Ps2CarMeshController` ("model": the mesh's name; no
+    wheels, lights or paints); the textures of the bundle's texture packs, then of the linked ones
+    (`NFS6_PS2_MODEL_TEXTURE_PACKS`), in "textures/" of the bundle's folder"""
 
     ui = MODEL_UI
     linked_files = NFS6_PS2_MODEL_TEXTURE_PACKS
@@ -6336,9 +6359,59 @@ class Nfs6Ps2ModelBundleSerializer(BaseFileSerializer):
         super().__init__(is_dir=True)
 
     def serialize(self, data: dict, path: str, id=None, block=None, **kwargs) -> List[str]:
+        import json
+        from serializers.misc.world_props import PROPS_FOLDER, prop_names
+
         super().serialize(data, path, id, block, **kwargs)
         meshes = [m for pack in nfs6_ps2_mesh_packs(data) for m in nfs6_ps2_solid_pack_meshes(pack)]
-        return _serialize_nfs6_ps2_meshes(meshes, data, path, id, self.settings)
+        textures, lighting, animations = _nfs6_ps2_model_contents(data, id)
+        # one export: every texture written once, in the bundle's "textures/"
+        export = Nfs6Ps2ModelExport(path, textures, lighting, animations=animations)
+        mesh_names = [re.sub(r'[^0-9A-Za-z_-]', '_', mesh.name.split('\0')[0]) or 'mesh' for mesh in meshes]
+        names = prop_names({str(k): name for k, name in enumerate(mesh_names)})
+        scenes, props = [], []
+        for k, mesh in enumerate(meshes):
+            # objects named by the prop: two meshes of one name keep their own lighting in model.json
+            sub_meshes = export.objects(names[str(k)], mesh, list, list)
+            scene = export.scene(sub_meshes, names[str(k)])
+            scene.directory = path_join(PROPS_FOLDER, names[str(k)])
+            scene.mtl_texture_path_func = lambda texture: f'../../textures/{texture}.png'
+            scenes.append(scene)
+            props.append((names[str(k)], mesh_names[k], sub_meshes))
+        # every prop in one go: Blender started once for the .blend / gg-web-engine files
+        files = export_scenes(scenes, path, self.settings)
+        info = export.info()
+        for name, mesh_name, sub_meshes in props:
+            materials = {m.texture_id for m in sub_meshes}
+            # an animated texture's frames are materials too
+            for material in list(materials):
+                materials |= set(((info['textures'].get(material) or {}).get('animation') or {}).get('frames') or [])
+            objects = {m.name for m in sub_meshes}
+            lights = {info['meshes'][o]['lighting_material'] for o in objects} | {'Default'}
+            model_path = path_join(path, PROPS_FOLDER, name, 'model.json')
+            with open(model_path, 'w') as f:
+                json.dump(
+                    {
+                        'model': mesh_name,
+                        'car_type': None,
+                        'wheels': [],
+                        'lights': {},
+                        'textures': {m: v for m, v in info['textures'].items() if m in materials},
+                        'meshes': {o: v for o, v in info['meshes'].items() if o in objects},
+                        'lighting_materials': {n: v for n, v in info['lighting_materials'].items() if n in lights},
+                        # for the GUI's polygon properties, which get the name hashes of a draw group
+                        'texture_names': {
+                            str(texture_id): material
+                            for texture_id, material in export.materials.items()
+                            if texture_id is not None and material in materials and material != 'untextured'
+                        },
+                        'lighting_material_names': {str(h): x['name'] for h, x in export.lighting.items()},
+                    },
+                    f,
+                    indent=2,
+                )
+            files.append(model_path)
+        return files
 
 
 class Nfs6Ps2SolidPackSerializer(BaseFileSerializer):
@@ -6376,14 +6449,31 @@ class Nfs6Ps2MeshSerializer(BaseFileSerializer):
 
 def _serialize_nfs6_ps2_meshes(meshes: List[NfsuMesh], bundle: Optional[dict], path: str, id, settings) -> List[str]:
     """NFS Hot Pursuit 2 (PS2) meshes (`nfs6_ps2_mesh`) in their own axes, textured from the texture packs of the
-    bundle holding them and the linked ones of `id` (`NFS6_PS2_MODEL_TEXTURE_PACKS`), with "model.json" (see
-    `Nfs6Ps2ModelBundleSerializer`; and the names of the textures and lighting materials by name hash)"""
-    import json
+    bundle holding them and the linked ones of `id` (`_nfs6_ps2_model_contents`), with "model.json"
+    (`_write_nfs6_ps2_model`)"""
+    model = os.path.basename(id_to_path(id)) if id else None
+    return _write_nfs6_ps2_model(meshes, _nfs6_ps2_model_contents(bundle, id), path, model, settings)
 
+
+def _nfs6_ps2_model_contents(bundle: Optional[dict], id) -> tuple:
+    """(textures, lighting materials, texture animations) of NFS Hot Pursuit 2 (PS2) models: of the bundle holding them,
+    then of the linked files of `id` (`NFS6_PS2_MODEL_TEXTURE_PACKS`)"""
     packs = [x.path(id) for x in NFS6_PS2_MODEL_TEXTURE_PACKS if x.is_used_by(id)] if id else []
     bundles = ([bundle] if bundle else []) + nfs6_ps2_bundle_files(packs)
     textures, lighting = nfs6_ps2_pack_contents(bundles)
-    export = Nfs6Ps2ModelExport(path, textures, lighting, animations=nfs6_ps2_texture_animations(bundles))
+    return textures, lighting, nfs6_ps2_texture_animations(bundles)
+
+
+def _write_nfs6_ps2_model(
+    meshes: List[NfsuMesh], contents: tuple, path: str, model: Optional[str], settings
+) -> List[str]:
+    """NFS Hot Pursuit 2 (PS2) meshes as one model in `path` (`Nfs6Ps2ModelExport` of `contents`), with "model.json":
+    the info JSON of `Nfs6Ps2CarMeshController` ("model": `model`; the names of the textures and lighting materials by
+    name hash)"""
+    import json
+
+    textures, lighting, animations = contents
+    export = Nfs6Ps2ModelExport(path, textures, lighting, animations=animations)
     sub_meshes = []
     names = {}
     for mesh in meshes:
@@ -6397,7 +6487,7 @@ def _serialize_nfs6_ps2_meshes(meshes: List[NfsuMesh], bundle: Optional[dict], p
     with open(model_path, 'w') as f:
         json.dump(
             {
-                'model': os.path.basename(id_to_path(id)) if id else None,
+                'model': model,
                 'car_type': None,
                 'wheels': [],
                 'lights': {},

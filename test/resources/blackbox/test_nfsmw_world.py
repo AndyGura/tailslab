@@ -16,6 +16,7 @@ from library.utils.id import path_to_name
 from resources.blackbox.maps.nfsu import NfsmwLocationBundle, NfsuChunkBundle
 from serializers import get_serializer
 from serializers.misc.blackbox_world import NFSMW_WORLD, blackbox_world, instance_matrix, stream_index
+from serializers.misc.world_props import read_prop_obj
 
 SAMPLES = os.path.join(os.path.dirname(__file__), '..', '..', 'samples')
 # section C52 of NFSMW TRACKS/STREAML2RA.BUN: its geometry pack (2 meshes in world coordinates), its scenery (4
@@ -174,30 +175,30 @@ class TestNfsmwWorld(unittest.TestCase):
             self.assertEqual(
                 [o['name'] for o in section['objects']][2:], ['XB_CityModern19_2b_00', 'XO_FlareRed_1b_00']
             )
-            keys = sorted({k for o in section['objects'] for k in o['meshes'] if k})
-            self.assertEqual(len(keys), 2)
-            self.assertTrue(all(section['meshes'][k]['triangles'] for k in keys))
-            # nothing written of the meshes until asked for
-            self.assertFalse(os.path.exists(os.path.join(out, 'meshes')))
+            names = sorted({k for o in section['objects'] for k in o['props'] if k})
+            self.assertEqual(len(names), 2)
+            self.assertTrue(all(section['props'][k]['triangles'] for k in names))
+            # nothing written of the props until asked for
+            self.assertFalse(os.path.exists(os.path.join(out, 'props')))
             files = serializer.serialize_preview_asset(
-                self.data, out, self.location_id, self.block, 'meshes', {'keys': keys}
+                self.data, out, self.location_id, self.block, 'meshes', {'keys': names}
             )
-            self.assertEqual(len(files), 4)
-            with open(os.path.join(out, 'meshes', f'{keys[0]}.json')) as f:
-                mesh = json.load(f)
-            self.assertEqual(mesh['game'], 'nfsmw')
-            self.assertTrue(mesh['parts'])
-            self.assertTrue(all({'object', 'effect', 'blend', 'indices'} <= set(p) for p in mesh['parts']))
-            self.assertEqual(set(mesh['buffers']), {'position', 'normal', 'uv', 'color'})
-            with open(os.path.join(out, 'meshes', f'{keys[0]}.bin'), 'rb') as f:
-                buffer = f.read()
-            count = mesh['vertices']
-            colour_at = mesh['buffers']['color'][0]
-            self.assertEqual(len(buffer[colour_at : colour_at + 4 * count]), 4 * count)
-            at, size = mesh['parts'][0]['indices']
-            indices = struct.unpack_from(f'<{size}I', buffer, at)
-            self.assertEqual(size % 3, 0)
-            self.assertTrue(all(i < count for i in indices))
+            self.assertEqual(len(files), 6)
+            folder = os.path.join(out, 'props', names[0])
+            with open(os.path.join(folder, 'model.json')) as f:
+                model = json.load(f)
+            self.assertEqual(model['game'], 'nfsmw')
+            self.assertTrue(model['parts'])
+            self.assertTrue(all({'object', 'texture', 'effect', 'blend'} <= set(p) for p in model['parts']))
+            # the OBJ: positions with their colours, normals, texture coordinates; the parts' triangles
+            positions, colors, uvs, normals, parts = read_prop_obj(os.path.join(folder, 'geometry.obj'))
+            count = model['vertices']
+            self.assertEqual((len(positions), len(colors), len(uvs), len(normals)), (count,) * 4)
+            self.assertEqual([p[0] for p in parts], [p['object'] for p in model['parts']])
+            self.assertTrue(all(len(p[2]) and (p[2] < count).all() for p in parts))
+            # NFSMW's vertex alpha (a mask of 0, 127 or 255 on most meshes): in model.json, the OBJ has RGB only; one
+            # value for every vertex of this terrain mesh
+            self.assertEqual(model['vertex_alpha'], 127)
             # an object moved: its section written again
             handle = self.handles('object')[2]
             self.move('object', handle, [handle['position'][0] + 1, *handle['position'][1:]])

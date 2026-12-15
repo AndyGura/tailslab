@@ -69,6 +69,8 @@ from .maps import (
     Nfs6Ps2TrackBundleSerializer,
 )
 from .blackbox_world import (
+    BlackBoxStreamSerializer,
+    NfsuModelBundleSerializer,
     NfsuWorldSerializer,
     Nfsu2WorldSerializer,
     NfsmwWorldSerializer,

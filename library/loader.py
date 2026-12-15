@@ -785,6 +785,15 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
                 from resources.blackbox.maps.nfsu import NfsuTrackBundle
 
                 return NfsuTrackBundle
+            # sceneries: a world's stream file; geometry packs: a bundle of models
+            if 0x80034100 in chunk_ids:
+                from resources.blackbox.maps.nfsu import NfsuStreamBundle
+
+                return NfsuStreamBundle
+            if 0x80134000 in chunk_ids:
+                from resources.blackbox.maps.nfsu import NfsuModelBundle
+
+                return NfsuModelBundle
             from resources.blackbox.maps.nfsu import NfsuChunkBundle
 
             return NfsuChunkBundle

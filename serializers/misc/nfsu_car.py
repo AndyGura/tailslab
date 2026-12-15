@@ -1456,8 +1456,9 @@ NFSMW_WINDOW_SLOTS = {
 
 
 def nfsmw_runtime_textures(car: str) -> Dict[int, int]:
-    """NFSMW's run-time texture slots of a car (`NFSMW_SKIN_SLOTS`, `NFSMW_LIGHT_TEXTURES`, the tyres; the windows'
-    `NFSMW_WINDOW_SLOTS` are aliased by `NfsuCarRendering`): slot hash -> the texture shown, by name hash"""
+    """NFSMW's run-time texture slots of a car (`NFSMW_SKIN_SLOTS`, `NFSMW_LIGHT_TEXTURES`, the tyres, the driver's
+    DRIVER_PLAYER: DRIVER_CUTOUT; the windows' `NFSMW_WINDOW_SLOTS` are aliased by `NfsuCarRendering`): slot hash ->
+    the texture shown, by name hash"""
     from serializers.geometries import bin_hash
 
     skin = bin_hash(f'{car}_SKIN1')
@@ -1465,6 +1466,7 @@ def nfsmw_runtime_textures(car: str) -> Dict[int, int]:
         **{bin_hash(x): skin for x in NFSMW_SKIN_SLOTS},
         **{bin_hash(slot): bin_hash(texture.format(car=car)) for slot, texture in NFSMW_LIGHT_TEXTURES.items()},
         bin_hash(f'{car}_TIRE'): bin_hash('TRAFFIC_TIRE'),
+        bin_hash('DRIVER_PLAYER'): bin_hash('DRIVER_CUTOUT'),
     }
 
 

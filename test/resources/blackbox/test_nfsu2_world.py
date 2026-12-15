@@ -16,6 +16,7 @@ from serializers.geometries import nfsu_geometry_meshes
 from serializers.maps import BlackBoxRoad
 from serializers.misc.blackbox_world import NFSU2_WORLD, blackbox_world, instance_matrix, mapped_file, stream_index
 from serializers.misc.blackbox_world_floor import raw_mesh_triangles, world_floor_heights
+from serializers.misc.world_props import read_prop_obj
 
 SAMPLES = os.path.join(os.path.dirname(__file__), '..', '..', 'samples')
 # section N33 of NFSU2 TRACKS/STREAML4RA.BUN: its geometry pack (a terrain mesh in world coordinates), its scenery (that
@@ -171,7 +172,9 @@ class TestNfsu2World(unittest.TestCase):
         mesh, _, _ = world.sky()
         sky = BlackBoxWorldSerializer._sky_json(world)
         hex_name = lambda name: f'{bin_hash(name):08x}'
-        self.assertEqual(sky['mesh'], mesh.key)
+        # the dome's prop, named by its mesh
+        self.assertEqual(sky['mesh'], world.index.prop_names()[mesh.key])
+        self.assertEqual(world.index.prop_entry(sky['mesh']), mesh)
         # centred on the camera: no place of its own
         self.assertIsNone(sky['matrix'])
         self.assertEqual(sky['replaced'], [hex_name('SKY_SUNRISE_A'), hex_name('SKY_SUNRISE_A_CAP')])
@@ -231,7 +234,7 @@ class TestNfsu2World(unittest.TestCase):
         from serializers.blackbox_world import BlackBoxWorldSerializer
 
         self.assertEqual(
-            BlackBoxWorldSerializer()._layout_json(world, self.location_id)['groups'], {'FREE_ROAM': [f'{top}/3']}
+            BlackBoxWorldSerializer()._layout_json(world, self.location_id, '')['groups'], {'FREE_ROAM': [f'{top}/3']}
         )
 
     def test_empty_scenery_overrides_and_groups_should_be_read_written_back_and_exported(self):
@@ -294,21 +297,22 @@ class TestNfsu2World(unittest.TestCase):
         self.assertEqual(layers['9'][0]['texture'], '3394fe62')
         self.assertEqual(layers['9'][0]['size'], [30, 30])
 
-    def test_terrain_should_be_read_from_the_bytes_as_the_mesh_parser_reads_it(self):
-        world = self.world()
+    def terrain(self, world):
+        """The positions and triangles of the sample's terrain mesh read from the stream file's bytes, and the parsed
+        mesh"""
+        from resources.blackbox.chunks import iter_chunks
+
         (entry,) = next(iter(world.index.meshes.values()))
         data = mapped_file(self.stream_path)
         start = world.index.offsets[entry.pack]
         _, length = struct.unpack_from('<II', data, start)
-        from resources.blackbox.chunks import iter_chunks
-
         chunk = list(iter_chunks(data, start + 8, start + 8 + length))[entry.index]
         positions, triangles = raw_mesh_triangles(data, chunk.offset, chunk.end)
         descriptor = world.stream['chunks'][entry.pack]['data']['chunks'][entry.index]['data']
         (mesh,) = nfsu_geometry_meshes({'chunks': [{'data': descriptor}]})
-        self.assertEqual(positions.tolist(), [list(v) for v in mesh.vertices])
-        parsed = sorted(tuple(t) for _, part in mesh.parts for t in part)
-        self.assertEqual(sorted(tuple(t) for t in triangles.tolist()), parsed)
+        return positions, triangles, mesh
+
+    def assert_road_on_the_floor(self, world, positions, triangles):
         # a road over a floor triangle gets its height there
         corners = positions[triangles]
         normals = [(b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) for a, b, c in corners.tolist()]
@@ -316,6 +320,23 @@ class TestNfsu2World(unittest.TestCase):
         x, y, z = floor.mean(axis=0)
         (road,) = world_floor_heights(world, [BlackBoxRoad([(x, y, None)], False)])
         self.assertAlmostEqual(road.points[0][2], z, places=3)
+
+    def test_terrain_should_be_read_from_the_bytes_as_the_mesh_parser_reads_it(self):
+        world = self.world()
+        positions, triangles, mesh = self.terrain(world)
+        self.assertEqual(positions.tolist(), [list(v) for v in mesh.vertices])
+        parsed = sorted(tuple(t) for _, part in mesh.parts for t in part)
+        self.assertEqual(sorted(tuple(t) for t in triangles.tolist()), parsed)
+        self.assert_road_on_the_floor(world, positions, triangles)
+
+    def test_terrain_of_sections_that_are_not_drivable_should_be_ground_too(self):
+        # L4RG keeps most of its terrain in props sections: its roads would find no ground there
+        from unittest.mock import patch
+
+        world = self.world()
+        positions, triangles, _ = self.terrain(world)
+        with patch.object(type(world), 'is_drivable_section', return_value=False):
+            self.assert_road_on_the_floor(world, positions, triangles)
 
     def test_chunk_export_should_write_the_layout_and_the_section_and_the_meshes_when_asked_for(self):
         serializer = get_serializer(self.block, self.data)
@@ -325,30 +346,102 @@ class TestNfsu2World(unittest.TestCase):
             with open(next(f for f in result['files'] if f.endswith('world_layout.json'))) as f:
                 layout = json.load(f)
             self.assertEqual(layout['game'], 'nfsu2')
+            # the GUI's export: the geometry in the same folder
+            self.assertEqual(layout['geometry'], '')
             chunk = layout['chunks'][0]
             self.assertEqual((chunk['name'], chunk['drivable'], chunk['objects']), ('N33', True, 12))
+            self.assertEqual(chunk['file'], 'sections/N33.json')
             self.assertEqual(len(chunk['boundary']), 4)
             # its visible list: its props scenery and itself, both this chunk
             self.assertEqual(chunk['visible'], [])
             with open(next(f for f in result['files'] if f.endswith('world_roads.json'))) as f:
                 # no ROUTESL4RA/RoutesAll.bin
                 self.assertEqual(json.load(f)['roads'], [])
+            self.assertEqual(result['chunks'][0]['files'], [os.path.join(out, 'sections', 'N33.json')])
             with open(result['chunks'][0]['files'][0]) as f:
                 section = json.load(f)
             self.assertEqual(section['objects'][0]['flags'] & 0x100, 0x100)
             self.assertEqual(section['objects'][0]['matrix'], [1, 0, 0, 0, 1, 0, 0, 0, 1])
-            keys = sorted({k for o in section['objects'] for k in o['meshes'] if k})
-            self.assertEqual(len(keys), 1)
-            self.assertGreater(section['meshes'][keys[0]]['volume'], 0)
+            names = sorted({k for o in section['objects'] for k in o['props'] if k})
+            self.assertEqual(names, ['TRN_CS_PROPSA_NRND_CHOP_N13'])
+            self.assertGreater(section['props'][names[0]]['volume'], 0)
+            self.assertEqual(section['props'][names[0]]['key'], self.world().index.prop_entry(names[0]).key)
             files = serializer.serialize_preview_asset(
-                self.data, out, self.location_id, self.block, 'meshes', {'keys': keys}
+                self.data, out, self.location_id, self.block, 'meshes', {'keys': names}
             )
-            self.assertEqual(len(files), 2)
-            with open(os.path.join(out, 'meshes', f'{keys[0]}.json')) as f:
-                mesh = json.load(f)
-            self.assertEqual(mesh['game'], 'nfsu2')
-            self.assertTrue(all({'object', 'effect', 'blend', 'indices'} <= set(p) for p in mesh['parts']))
-            self.assertEqual(set(mesh['buffers']), {'position', 'uv', 'color'})
+            folder = os.path.join(out, 'props', names[0])
+            self.assertEqual(
+                sorted(files), [os.path.join(folder, x) for x in ('geometry.obj', 'material.mtl', 'model.json')]
+            )
+            with open(os.path.join(folder, 'model.json')) as f:
+                model = json.load(f)
+            self.assertEqual((model['game'], model['key']), ('nfsu2', section['props'][names[0]]['key']))
+            self.assertTrue(all({'object', 'texture', 'effect', 'blend'} <= set(p) for p in model['parts']))
+            # the OBJ: every vertex with its colour, the texture coordinates, an object per part (no normals: world
+            # effect vertices of 24 bytes have none)
+            positions, colors, uvs, normals, parts = read_prop_obj(os.path.join(folder, 'geometry.obj'))
+            self.assertEqual(len(positions), model['vertices'])
+            self.assertEqual((colors is not None, len(uvs), normals), (True, len(positions), None))
+            self.assertEqual([p[0] for p in parts], [p['object'] for p in model['parts']])
+            self.assertEqual(sum(len(p[2]) for p in parts), model['triangles'])
+            # every part's material in the MTL (the sample's packs hold no texture: untextured)
+            with open(os.path.join(folder, 'material.mtl')) as f:
+                materials = [line.split()[1] for line in f if line.startswith('newmtl')]
+            self.assertEqual(set(materials), {p[1] for p in parts})
+            self.assertEqual(materials, ['untextured'])
+
+    def test_conversion_should_write_the_location_json_and_the_stream_files_geometry(self):
+        location = get_serializer(self.block, self.data)
+        stream_id, stream_block, stream_data = require_file(self.stream_path)
+        stream = get_serializer(stream_block, stream_data)
+        self.assertEqual(stream.__class__.__name__, 'BlackBoxStreamSerializer')
+        stream.patch_settings({'maps__add_props_to_obj': True})
+        with tempfile.TemporaryDirectory() as out:
+            location_folder, stream_folder = os.path.join(out, 'L4RA.BUN'), os.path.join(out, 'STREAML4RA.BUN')
+            location.serialize(self.data, location_folder, self.location_id, self.block)
+            stream.serialize(stream_data, stream_folder, stream_id, stream_block)
+            # the location: its JSON files only, the geometry in the stream file's folder
+            with open(os.path.join(location_folder, 'world_layout.json')) as f:
+                layout = json.load(f)
+            self.assertEqual(layout['geometry'], '../STREAML4RA.BUN/')
+            self.assertEqual(sorted(os.listdir(location_folder)), ['world_layout.json', 'world_roads.json'])
+            # the stream file: the sections the layout names, every prop their objects draw
+            with open(os.path.join(stream_folder, 'world.json')) as f:
+                world = json.load(f)
+            self.assertEqual([x['file'] for x in world['sections']], [c['file'] for c in layout['chunks']])
+            names = set()
+            for chunk in layout['chunks']:
+                with open(os.path.join(stream_folder, chunk['file'])) as f:
+                    section = json.load(f)
+                self.assertEqual(section['name'], chunk['name'])
+                names |= {k for o in section['objects'] for k in o['props'] if k}
+            self.assertEqual(sorted(os.listdir(os.path.join(stream_folder, 'props'))), sorted(names))
+            # every object's prop in place: the terrain's, in world coordinates
+            positions, _, _, _, parts = read_prop_obj(os.path.join(stream_folder, 'map.obj'))
+            prop_positions = read_prop_obj(os.path.join(stream_folder, 'props', sorted(names)[0], 'geometry.obj'))[0]
+            self.assertEqual(len(positions), len(prop_positions))
+            self.assertTrue(abs(positions - prop_positions).max() < 1e-3)
+
+    def test_stream_files_export_should_be_its_own_when_the_location_reads_another(self):
+        # the location's stream file picked in the GUI (another copy, its terrain mesh renamed): the stream file's
+        # export is of the stream file exported, cut by the location's table
+        from serializers.maps import NFSU_TRACK_STREAM
+
+        other = os.path.join(os.path.dirname(self.stream_path), 'STREAML4RB.BUN')
+        with open(self.stream_path, 'rb') as f:
+            raw = f.read()
+        with open(other, 'wb') as f:
+            f.write(raw.replace(b'TRN_CS_PROPSA_NRND_CHOP_N13', b'TRN_CS_PROPSA_NRND_CHOP_X99'))
+        stream_id, stream_block, stream_data = require_file(self.stream_path)
+        NFSU_TRACK_STREAM.pick(self.location_id, other)
+        try:
+            with tempfile.TemporaryDirectory() as out:
+                get_serializer(stream_block, stream_data).serialize(stream_data, out, stream_id, stream_block)
+                props = os.listdir(os.path.join(out, 'props'))
+        finally:
+            NFSU_TRACK_STREAM.pick(self.location_id, None)
+            clear_file_cache(other)
+        self.assertEqual(props, ['TRN_CS_PROPSA_NRND_CHOP_N13'])
 
     def test_exports_from_several_threads_should_write_whole_files(self):
         import threading
@@ -358,7 +451,7 @@ class TestNfsu2World(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             result = serializer.serialize_chunks(self.data, out, self.location_id, self.block, [0])
             with open(result['chunks'][0]['files'][0]) as f:
-                keys = sorted({k for o in json.load(f)['objects'] for k in o['meshes'] if k})
+                keys = sorted({k for o in json.load(f)['objects'] for k in o['props'] if k})
             errors = []
 
             def export(asset: bool):

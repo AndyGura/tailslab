@@ -57,9 +57,9 @@ class WorldGame:
     drivable section n + it holds the props scenery n, its boundary and visible list are numbered n), the instance field
     of the flags and the flag of a mesh in world coordinates, the meshes the scenery gives no model, the mesh slots of a
     definition and what each is (the first `drawn_slots` the main views', the others the reflections' and mirrors'),
-    whether the instances' and cull nodes' boxes are int16 (rounded outward), the meshes of the ground (name prefixes)
-    and whether only the drivable sections have them, the mesh header's layout (`mesh_header`), the scenery's
-    preculler chunk and the instance field indexing its records (none in NFSU)"""
+    whether the instances' and cull nodes' boxes are int16 (rounded outward), the meshes of the ground (name prefixes,
+    in every section), the mesh header's layout (`mesh_header`), the scenery's preculler chunk and the instance field
+    indexing its records (none in NFSU)"""
 
     game: str
     sections_chunk: int
@@ -73,7 +73,9 @@ class WorldGame:
     drawn_slots: int
     integer_boxes: bool = False
     floor_mesh_prefixes: Tuple[str, ...] = ('TRN_',)
-    floor_in_drivable_sections: bool = True
+    # the marker in a ground mesh's name of the roads' ground (NFSU's TRS<sections>_ROAD..., NFSU2's TRN_..._ROAD...),
+    # None for a game without one
+    road_mesh_marker: Optional[str] = None
     preculler_chunk: Optional[int] = None
     preculler_field: Optional[str] = None
     sky: Optional[WorldSky] = None
@@ -93,6 +95,13 @@ class WorldGame:
     @property
     def slots(self) -> int:
         return len(self.slot_names)
+
+    def is_road_mesh(self, name: str) -> bool:
+        """A mesh of the roads' ground: a ground mesh (`floor_mesh_prefixes`) named with `road_mesh_marker`"""
+        name = (name or '').upper()
+        return (
+            bool(self.road_mesh_marker) and name.startswith(self.floor_mesh_prefixes) and self.road_mesh_marker in name
+        )
 
     def is_drivable_section(self, number: int) -> bool:
         """A drivable section (A..T, number % 100 in `drivable_numbers`): terrain, roads, its props scenery number - N"""
@@ -190,7 +199,7 @@ NFSU_WORLD = WorldGame(
     integer_boxes=True,
     # the terrain and roads of the props sections: TRS<sections>_TERRAIN..., TRS<sections>_ROAD...
     floor_mesh_prefixes=('TRS', 'TRN_'),
-    floor_in_drivable_sections=False,
+    road_mesh_marker='_ROAD',
     sky=NFSU_SKY,
 )
 
@@ -207,6 +216,8 @@ NFSU2_WORLD = WorldGame(
     undrawn_mesh_ids=_SKY_DOMES,
     slot_names=('Full detail', 'Lower detail', 'Reflections'),
     drawn_slots=2,
+    # the roads' ground: TRN_CN_RoadA_CHOP_...
+    road_mesh_marker='_ROAD',
     preculler_chunk=0x00034106,
     preculler_field='preculler_index',
     sky=NFSU2_SKY,
@@ -317,6 +328,22 @@ class StreamIndex:
     def mesh(self, key: str) -> Optional[WorldMeshEntry]:
         pack, index = (int(x) for x in key.split('_'))
         return self._by_key().get((pack, index))
+
+    def prop_names(self) -> Dict[str, str]:
+        """The names of the meshes' props in an export by key (`prop_names` of serializers/misc/world_props.py)"""
+        if not hasattr(self, '_prop_names'):
+            from serializers.misc.world_props import prop_names
+
+            self._prop_names = prop_names({e.key: e.name for e in self._by_key().values()})
+            self._prop_entries = {
+                name: self._by_key()[tuple(int(x) for x in key.split('_'))] for key, name in self._prop_names.items()
+            }
+        return self._prop_names
+
+    def prop_entry(self, name: str) -> Optional[WorldMeshEntry]:
+        """The mesh of a prop name (`prop_names`)"""
+        self.prop_names()
+        return self._prop_entries.get(name)
 
     def _by_key(self) -> Dict[Tuple[int, int], WorldMeshEntry]:
         if not hasattr(self, '_keys'):

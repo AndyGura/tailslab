@@ -12,8 +12,9 @@ from serializers.misc.nfs6_ps2_world import (
     NFS6_PS2_DEFAULT_LIGHTING,
     NFS6_PS2_SPECULAR_TEXTURE,
     nfs6_ps2_part_passes,
-    write_nfs6_ps2_meshes,
+    write_nfs6_ps2_props,
 )
+from serializers.misc.world_props import read_prop_obj
 
 GLOBALB_SAMPLE = os.path.join(os.path.dirname(__file__), '..', 'samples', 'nfs6_ps2_cars', 'GLOBAL', 'GLOBALB.BUN')
 
@@ -72,6 +73,7 @@ class TestNfs6Ps2WorldPasses(unittest.TestCase):
             animations={},
             lighting_materials=self.materials,
             default_vertex_color=0x80808080,
+            road_part_prefixes=('RD_', 'RDDRT_', 'TRN_DRV', 'LI_RD_'),
         )
 
     def test_passes_should_take_the_race_vectors_of_the_material_or_default(self):
@@ -89,13 +91,14 @@ class TestNfs6Ps2WorldPasses(unittest.TestCase):
         world.lighting_materials = {}
         self.assertIsNone(nfs6_ps2_part_passes(world, 0x4041, None))
 
-    def test_meshes_should_split_parts_by_passes_and_write_the_normals(self):
+    def test_props_should_split_parts_by_passes_and_write_the_normals(self):
         world = self._world()
         with tempfile.TemporaryDirectory() as out:
-            files = write_nfs6_ps2_meshes(world, out, ['00001234'])
-            with open(next(f for f in files if f.endswith('.json'))) as f:
+            files = write_nfs6_ps2_props(world, out, ['RD_TEST'])
+            with open(next(f for f in files if f.endswith('model.json'))) as f:
                 mesh = json.load(f)
-            self.assertEqual(sorted(mesh['buffers']), ['color', 'normal', 'position', 'uv'])
+            # a mesh of the road surface
+            self.assertEqual((mesh['key'], mesh['road']), ('00001234', True))
             parts = mesh['parts']
             self.assertEqual([p['texture'] for p in parts], [f'{ROAD_TEXTURE:08x}'] * 2 + [f'{OTHER_TEXTURE:08x}'])
             self.assertEqual(
@@ -103,13 +106,14 @@ class TestNfs6Ps2WorldPasses(unittest.TestCase):
                 [True, None, False],
             )
             self.assertTrue(parts[2]['ps2']['environment'])
-            with open(next(f for f in files if f.endswith('.bin')), 'rb') as f:
-                raw = f.read()
-            offset, components = mesh['buffers']['normal']
-            normals = np.frombuffer(raw, dtype='<f4', count=9 * components, offset=offset).reshape(-1, 3)
+            positions, colors, _, normals, objects = read_prop_obj(next(f for f in files if f.endswith('.obj')))
+            self.assertEqual([o[0] for o in objects], [p['object'] for p in parts])
             # the signed bytes / 127, a vertex without one 0
             self.assertEqual(normals[0].tolist(), [0.0, 0.0, 1.0])
             self.assertEqual(normals[8].tolist(), [0.0, 0.0, 0.0])
+            # the colours as stored: RGB / 255 in the OBJ, the alpha (0x80, the GS's 1.0) in model.json
+            self.assertAlmostEqual(colors[0][0], 0x80 / 255, places=4)
+            self.assertEqual(mesh['vertex_alpha'], 0x80)
 
 
 if __name__ == '__main__':

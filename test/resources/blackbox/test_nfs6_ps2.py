@@ -201,21 +201,9 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
         count = lambda parts: sum(len(p[2]) for p in parts.values())
         whole = count(world.scenery_parts(infos, [instances[0], {**instances[1], 'flags': 0}]))
         world_part = count(world.scenery_parts(infos, instances))
-        forward = count(world.scenery_parts(infos, instances, race_direction=0x4))
-        self.assertEqual((world_part, forward), (whole // 2, whole // 2))
-        self.assertEqual(world.scenery_parts(infos, instances, race_direction=0x8), {})
+        self.assertEqual(world_part, whole // 2)
 
-    def test_scenery_parts_should_have_vertex_colors(self):
-        (_, _, data) = require_file(BUNDLE)
-        world = Nfs6Ps2World()
-        world.collect(data)
-        _, infos, instances = world.sceneries[0]
-        for vertices, _, _, colors in world.scenery_parts(infos, instances, with_colors=True).values():
-            # RGBA ints (0xRRGGBBAA)
-            self.assertEqual(colors.shape, (len(vertices),))
-            self.assertEqual(colors.dtype.name, 'uint32')
-
-    def test_serializer_should_export_chunks_with_textures_and_route(self):
+    def test_serializer_should_export_the_sections_props_textures_and_route(self):
         (name, block, data) = require_file(BUNDLE)
         serializer = Nfs6Ps2TrackBundleSerializer()
         serializer.patch_settings(
@@ -223,25 +211,37 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
                 'geometry__save_obj': True,
                 'geometry__save_blend': False,
                 'geometry__export_to_gg_web_engine': False,
-                'maps__save_as_chunked': True,
                 'maps__save_spherical_skybox_texture': True,
                 'maps__add_props_to_obj': False,
             }
         )
         with tempfile.TemporaryDirectory() as path:
             files = [os.path.relpath(x, path) for x in serializer.serialize(data, path, id=name, block=block)]
-            self.assertIn('terrain_chunk_0.obj', files)
-            self.assertIn('terrain_chunks.json', files)
-            self.assertIn('track_route.json', files)
+            for file_name in ('world.json', 'world_layout.json', 'sections/Section_7.json', 'track_route.json'):
+                self.assertIn(file_name, files)
             # no sky dome in the sample
             self.assertNotIn('spherical.png', files)
-            with open(os.path.join(path, 'terrain_chunk_0.obj')) as f:
+            with open(os.path.join(path, 'world_layout.json')) as f:
+                layout = json.load(f)
+            # the geometry in the same folder
+            self.assertEqual(layout['geometry'], '')
+            self.assertEqual([c['file'] for c in layout['chunks']], ['sections/Section_7.json'])
+            with open(os.path.join(path, 'sections', 'Section_7.json')) as f:
+                section = json.load(f)
+            # the scenery's two instances of one mesh: one prop
+            self.assertEqual([o['props'] for o in section['objects']], [['XS_15FT_S1_00', None, None]] * 2)
+            self.assertEqual(section['props']['XS_15FT_S1_00']['key'], '0d33644b')
+            with open(os.path.join(path, 'props', 'XS_15FT_S1_00', 'geometry.obj')) as f:
                 obj = f.read()
             self.assertNotIn('usemtl untextured', obj)
-            # the vertex colours as OBJ vertex colours (GLB: COLOR_0)
+            # the vertex colours as OBJ vertex colours
             self.assertEqual(
                 len(obj.splitlines()[next(i for i, x in enumerate(obj.splitlines()) if x.startswith('v '))].split()), 7
             )
+            with open(os.path.join(path, 'props', 'XS_15FT_S1_00', 'model.json')) as f:
+                model = json.load(f)
+            # the GS's 1.0 (0x80) of every vertex's alpha
+            self.assertEqual((model['game'], model['vertex_alpha']), ('nfs6_ps2', 128))
             self.assertEqual(len(os.listdir(os.path.join(path, 'textures'))), 3)
             # the render settings of every texture written, keyed as its PNG (`<name_hash:08x>`)
             self.assertIn('textures.json', files)
@@ -327,23 +327,17 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
                 ChangeExecutor.revert_change(change)
                 ChangesService.clear()
 
-    def _serialize_race_objects(self, path, chunked):
+    def _serialize_race_objects(self, path, placed):
         """Exports the sample with its second instance drawn in forward races only and a ground polygon under the
-        scenery; returns the files' names"""
+        scenery (`placed`: with "map.obj"); returns the files' names"""
+        import copy
 
-        class Serializer(Nfs6Ps2TrackBundleSerializer):
-            def load_world(self, data, id):
-                world = super().load_world(data, id)
-                section, infos, instances = world.sceneries[0]
-                # SetupSceneryCullInfo 0x10f858: flag 0x4
-                world.sceneries[0] = (
-                    section,
-                    infos,
-                    [instances[0], {**instances[1], 'flags': instances[1]['flags'] | 4}],
-                )
-                return world
-
-        (name, block, data) = require_file(BUNDLE)
+        (name, block, data) = require_file(BUNDLE, lazy=False)
+        data = copy.deepcopy(data)
+        scenery = next(c['data'] for c in data['chunks'] if c['data'].get('chunk_id') == 0x80034100)
+        instances = next(c['data'] for c in scenery['sub_chunks'] if c['data'].get('chunk_id') == 0x34103)
+        # SetupSceneryCullInfo 0x10f858: flag 0x4
+        instances['instances'][1]['flags'] |= 4
         world = Nfs6Ps2World()
         world.collect(data)
         vertices = next(iter(world.scenery_parts(*world.sceneries[0][1:]).values()))[0]
@@ -357,15 +351,14 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
             'z': [0, 0, 0, 0],
         }
         data = {**data, 'chunks': data['chunks'] + [{'data': {'chunk_id': 0x34132, 'polygons': [ground]}}]}
-        serializer = Serializer()
+        serializer = Nfs6Ps2TrackBundleSerializer()
         serializer.patch_settings(
             {
                 'geometry__save_obj': True,
                 'geometry__save_blend': False,
                 'geometry__export_to_gg_web_engine': False,
-                'maps__save_as_chunked': chunked,
                 'maps__save_spherical_skybox_texture': False,
-                'maps__add_props_to_obj': False,
+                'maps__add_props_to_obj': placed,
             }
         )
         return [os.path.relpath(x, path) for x in serializer.serialize(data, path, id=name, block=block)]
@@ -406,43 +399,38 @@ class TestNfs6Ps2TrackBundle(unittest.TestCase):
             self.assertEqual(settings[f'{frame:08x}']['animation']['frames'], [f'{frame:08x}', 'd1cb9bb2'])
             self.assertTrue(os.path.isfile(os.path.join(path, 'textures', f'{frame:08x}.png')))
 
-    def test_serializer_should_export_race_objects_apart_from_the_chunks(self):
+    def test_serializer_should_export_race_objects_as_dummies_of_their_direction(self):
         with tempfile.TemporaryDirectory() as path:
-            files = self._serialize_race_objects(path, chunked=True)
-            self.assertIn('race_objects_forward.obj', files)
-            self.assertNotIn('race_objects_backward.obj', files)
+            files = self._serialize_race_objects(path, placed=False)
             with open(os.path.join(path, 'race_objects.json')) as f:
                 layout = json.load(f)
             self.assertEqual(layout['format_version'], 1)
             self.assertIsNone(layout['backward'])
             self.assertEqual(len(layout['forward']['objects']), 1)
             self.assertEqual(set(layout['forward']['objects'][0]), {'mesh', 'section', 'position'})
-            # one of the two instances in the chunk, the other in the race objects, each around its pivot
-            chunk = self._obj_vertices(os.path.join(path, 'terrain_chunk_0.obj'))
-            race = self._obj_vertices(os.path.join(path, 'race_objects_forward.obj'))
-            self.assertEqual(len(chunk), len(race))
-            self.assertLess(max(abs(x) for v in race for x in v), 100)
-            # the topology polygons with the chunk drawn over them
-            self.assertIn('terrain_chunk_0.collision.json', files)
-            with open(os.path.join(path, 'terrain_chunk_0.collision.json')) as f:
+            # both instances dummies of the section, the race's with its direction's flag
+            with open(os.path.join(path, 'sections', 'Section_7.json')) as f:
+                section = json.load(f)
+            self.assertEqual([o['flags'] & 0xC for o in section['objects']], [0, 4])
+            self.assertNotIn('map.obj', files)
+            # the topology polygons with the section drawn over them
+            self.assertIn('sections/Section_7.collision.json', files)
+            with open(os.path.join(path, 'sections', 'Section_7.collision.json')) as f:
                 collision = json.load(f)
             self.assertEqual((len(collision['polygons']), collision['terrain'], collision['flags']), (4, [1], [0x10]))
 
-    def test_whole_map_export_should_have_the_race_objects_too(self):
+    def test_placed_props_obj_should_have_every_object_in_place(self):
         with tempfile.TemporaryDirectory() as path:
-            files = self._serialize_race_objects(path, chunked=False)
+            files = self._serialize_race_objects(path, placed=True)
             self.assertIn('map.obj', files)
-            self.assertIn('race_objects_forward.obj', files)
-            self.assertIn('collision.json', files)
-            with open(os.path.join(path, 'race_objects.json')) as f:
-                layout = json.load(f)
-            # in the world as the map: no pivot
-            self.assertEqual([layout['forward'][k] for k in 'xyz'], [0, 0, 0])
             whole = self._obj_vertices(os.path.join(path, 'map.obj'))
-            race = self._obj_vertices(os.path.join(path, 'race_objects_forward.obj'))
-            self.assertEqual(len(whole), len(race))
-            position = layout['forward']['objects'][0]['position']
-            centre = [sum(v[k] for v in race) / len(race) for k in range(3)]
+            prop = self._obj_vertices(os.path.join(path, 'props', 'XS_15FT_S1_00', 'geometry.obj'))
+            # both instances, the race's too
+            self.assertEqual(len(whole), 2 * len(prop))
+            with open(os.path.join(path, 'race_objects.json')) as f:
+                position = json.load(f)['forward']['objects'][0]['position']
+            second = whole[len(prop) :]
+            centre = [sum(v[k] for v in second) / len(second) for k in range(3)]
             self.assertLess(max(abs(centre[k] - position[k]) for k in range(3)), 100)
 
     def test_roads_should_join_branches_to_near_points(self):
@@ -980,22 +968,89 @@ class TestNfs6Ps2ModelBundle(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as path:
             serializer.serialize(data, path, id=name, block=block)
-            with open(os.path.join(path, 'geometry.obj')) as f:
+            # every mesh a prop, the textures shared
+            props = sorted(os.listdir(os.path.join(path, 'props')))
+            for prop in props:
+                files = sorted(os.listdir(os.path.join(path, 'props', prop)))
+                self.assertEqual(files, ['geometry.obj', 'material.mtl', 'model.json'])
+            folder = os.path.join(path, 'props', 'COUPE_A')
+            with open(os.path.join(folder, 'geometry.obj')) as f:
                 obj = f.read()
-            with open(os.path.join(path, 'model.json')) as f:
+            with open(os.path.join(folder, 'model.json')) as f:
                 info = json.load(f)
+            with open(os.path.join(folder, 'material.mtl')) as f:
+                textures = [line.split()[1] for line in f if line.startswith('map_Kd')]
+            self.assertTrue(textures)
+            for texture in textures:
+                self.assertTrue(texture.startswith('../../textures/'))
+                self.assertTrue(os.path.isfile(os.path.join(folder, texture)))
+        self.assertEqual(props, ['COUPE_A', 'COUPE_B', 'COUPE_C', 'COUPE_TIRE_FRONT_A', 'COUPE_TIRE_FRONT_B'])
         objects = [x[2:] for x in obj.splitlines() if x.startswith('o ')]
-        # every mesh in its own axes, by material, lighting material and VU1 flags
+        # the mesh in its own axes, by material, lighting material and VU1 flags
         self.assertIn('COUPE_A__COUPE_SKIN1', objects)
         self.assertIn('COUPE_A__COUPE_SKIN1__2', objects)
-        self.assertFalse([x for x in objects if x.endswith('__untextured')])
+        self.assertFalse([x for x in objects if not x.startswith('COUPE_A__') or x.endswith('__untextured')])
         self.assertIn('\nvn ', obj)
-        self.assertEqual((info['model'], info['wheels'], info['lights']), ('MODELS.BUN', [], {}))
+        self.assertEqual((info['model'], info['wheels'], info['lights']), ('COUPE_A', [], {}))
         self.assertEqual(set(info['meshes']), set(objects))
         self.assertIn('Default', info['lighting_materials'])
         # "CARSKIN": the paint's (Nfs6Ps2CarMeshController: "Default" without a paint)
         names = {x['lighting_material'] for x in info['meshes'].values()} - {'CARSKIN'}
         self.assertTrue(names <= set(info['lighting_materials']))
+
+    def test_serializer_should_export_the_props_in_one_go_and_each_texture_once(self):
+        from unittest.mock import patch
+        from serializers import geometries, get_serializer
+
+        (name, block, data) = require_file(self.path, lazy=False)
+        serializer = get_serializer(block, data)
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        calls, exports = [], []
+        export_scenes, model_export = geometries.export_scenes, geometries.Nfs6Ps2ModelExport
+
+        def count_scenes(scenes, *args):
+            calls.append(len(scenes))
+            return export_scenes(scenes, *args)
+
+        def count_exports(*args, **kwargs):
+            exports.append(args)
+            return model_export(*args, **kwargs)
+
+        with (
+            patch.object(geometries, 'export_scenes', count_scenes),
+            patch.object(geometries, 'Nfs6Ps2ModelExport', count_exports),
+            tempfile.TemporaryDirectory() as path,
+        ):
+            serializer.serialize(data, path, id=name, block=block)
+        # Blender would start once: one call with a scene per prop; one export writing each texture once
+        self.assertEqual((calls, len(exports)), ([5], 1))
+
+    def test_meshes_of_one_name_should_keep_their_own_objects(self):
+        from unittest.mock import patch
+        from serializers import geometries, get_serializer
+
+        (name, block, data) = require_file(self.path, lazy=False)
+        serializer = get_serializer(block, data)
+        serializer.patch_settings(
+            {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+        )
+        meshes = geometries.nfs6_ps2_solid_pack_meshes
+        # every mesh twice: COUPE_A twice
+        with (
+            patch.object(geometries, 'nfs6_ps2_solid_pack_meshes', lambda pack: meshes(pack) * 2),
+            tempfile.TemporaryDirectory() as path,
+        ):
+            serializer.serialize(data, path, id=name, block=block)
+            props = sorted(x for x in os.listdir(os.path.join(path, 'props')) if x.startswith('COUPE_A'))
+            infos = []
+            for prop in props:
+                with open(os.path.join(path, 'props', prop, 'model.json')) as f:
+                    infos.append(json.load(f))
+        self.assertEqual(props, ['COUPE_A__0', 'COUPE_A__5'])
+        for prop, info in zip(props, infos):
+            self.assertTrue(info['meshes'] and all(o.startswith(f'{prop}__') for o in info['meshes']))
 
     def test_serializer_should_write_the_animated_textures_settings(self):
         from serializers import get_serializer
@@ -1012,7 +1067,7 @@ class TestNfs6Ps2ModelBundle(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as out:
             serializer.serialize(data, out, id=name, block=block)
-            with open(os.path.join(out, 'model.json')) as f:
+            with open(os.path.join(out, 'props', 'COUPE_A', 'model.json')) as f:
                 info = json.load(f)
             self.assertTrue(os.path.isfile(os.path.join(out, 'textures', 'COUPE_SKIN2.png')))
         self.assertEqual(

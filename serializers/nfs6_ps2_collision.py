@@ -1,12 +1,12 @@
 """NFS Hot Pursuit 2 (PS2) track collision for other physics engines: the polygons of the track's topology (chunks
 0x34130..0x34133, `Nfs6Ps2TopologyTreePolygon`), the ground, walls and ceilings SLUS_203.62 tests the car hulls against
 (V-Clip wafers, TrackPolygonCollisionBody) and finds the wheels' ground and terrain types on
-(TopologyCoordinate::GetElevation 0x152070), written next to the track's terrain chunks: each polygon goes with the
-chunk whose drawn geometry lies there (`assign_polygons_to_chunks`), so it streams with the terrain drawn over it; a
+(TopologyCoordinate::GetElevation 0x152070), written next to the track's sections: each polygon goes with the
+section whose drawn geometry lies there (`assign_polygons_to_chunks`), so it streams with the terrain drawn over it; a
 wall, standing over every height, with the terrain drawn at its foot.
 
-File (`terrain_chunk_<n>.collision.json`, or `collision.json` for a track exported whole), format_version 1:
-- `vertices`: x, y, z of every corner (game axes, Z up, metres, world coordinates: not around the chunk's pivot),
+File (`sections/<name>.collision.json`, or `collision.json` with every polygon), format_version 1:
+- `vertices`: x, y, z of every corner (game axes, Z up, metres, world coordinates: not around the section's position),
   shared corners once;
 - `polygons`: 4 vertex indexes per polygon in the game's order v0 v1 v2 v3 (a triangle repeats v2 as v3, as the game
   stores it); the plane's normal is normalize((v1 - v0) x (v2 - v0)) (TrackPolygon::TrackPolygon 0x1514a8): up for the
@@ -218,10 +218,14 @@ def collision_json(corners: np.ndarray, terrains: np.ndarray, flags: np.ndarray)
     }
 
 
-def write_nfs6_ps2_collision(chunks: list, path: str, chunk_triangles: Optional[List[np.ndarray]]) -> List[str]:
-    """The track's collision files in `path`: with `chunk_triangles` (the drawn triangles (m, 3, 3) of every terrain
-    chunk, world coordinates) one per chunk, "terrain_chunk_<n>.collision.json" (every chunk gets one, maybe
-    empty), else "collision.json" with every polygon"""
+def write_nfs6_ps2_collision(
+    chunks: list, path: str, chunk_triangles: Optional[List[np.ndarray]], chunk_files: Optional[List[str]] = None
+) -> List[str]:
+    """The track's collision files in `path`: with `chunk_triangles` (the drawn triangles (m, 3, 3) of every section,
+    world coordinates) one per section, its file `chunk_files` (every section gets one, maybe empty), else
+    "collision.json" with every polygon"""
+    import os
+
     corners, terrains, flags = nfs6_ps2_topology_polygons(chunks)
     if not len(corners):
         return []
@@ -229,6 +233,7 @@ def write_nfs6_ps2_collision(chunks: list, path: str, chunk_triangles: Optional[
 
     def write(name: str, selected: np.ndarray):
         file_path = path_join(path, name)
+        os.makedirs(os.path.dirname(file_path), exist_ok=True)
         with open(file_path, 'w') as f:
             json.dump(collision_json(corners[selected], terrains[selected], flags[selected]), f, separators=(',', ':'))
         written.append(file_path)
@@ -239,6 +244,6 @@ def write_nfs6_ps2_collision(chunks: list, path: str, chunk_triangles: Optional[
     owners = assign_polygons_to_chunks(
         polygon_centres(corners, flags), chunk_triangles, height_ranges=polygon_height_ranges(corners, flags)
     )
-    for i in range(len(chunk_triangles)):
-        write(f'terrain_chunk_{i}.collision.json', np.nonzero(owners == i)[0])
+    for i, name in enumerate(chunk_files):
+        write(name, np.nonzero(owners == i)[0])
     return written

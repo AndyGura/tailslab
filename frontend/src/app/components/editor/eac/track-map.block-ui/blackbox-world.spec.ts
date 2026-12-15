@@ -19,10 +19,13 @@ import {
   Vector3,
 } from 'three';
 import {
+  blackBoxPropGeometries,
+  BlackBoxWorldSource,
   BlackBoxSectionGraph,
   blackBoxSectionGraph,
   BlackBoxWorldLayout,
   BlackBoxWorldMapEntity,
+  BlackBoxWorldMeshInfo,
   BlackBoxWorldSection,
   nfsmwObjectSlot,
   nfsmwSlotMesh,
@@ -30,6 +33,7 @@ import {
   nfsu2SlotMesh,
   nfsuObjectSlot,
   nfsuReflectionSlot,
+  parseBlackBoxPropObj,
   nfsu2ReflectionSlot,
   reflectionMatrix,
   NFSU_WORLD_RULES,
@@ -629,6 +633,101 @@ describe('NFSMW detail settings', () => {
   });
 });
 
+describe('BlackBox world props', () => {
+  // a prop's files as TailsLab writes them (`write_prop`): two parts sharing the vertices
+  const obj = [
+    'mtllib material.mtl',
+    'v 0.0 0.0 0.0 1.0 0.5 0.0',
+    'v 1.0 0.0 0.0 0.0 0.0 0.2',
+    'v 1.0 1.0 0.0 0.502 0.502 0.502',
+    'v 0.0 1.0 0.0 0.0 0.0 0.0',
+    'vt 0.0 1.0',
+    'vt 1.0 1.0',
+    'vt 1.0 0.0',
+    'vt 0.0 0.0',
+    'vn 0.0 0.0 1.0',
+    'vn 0.0 0.0 1.0',
+    'vn 0.0 0.0 1.0',
+    'vn 0.0 0.0 1.0',
+    'o p0',
+    'usemtl 0000abcd',
+    'f 1/1/1 2/2/2 3/3/3',
+    'o p2',
+    'usemtl untextured',
+    'f 1/1/1 3/3/3 4/4/4',
+    '',
+  ].join('\n');
+  const info = (extra: Partial<BlackBoxWorldMeshInfo> = {}): BlackBoxWorldMeshInfo => ({
+    format_version: 1,
+    name: 'MESH',
+    key: '3_4',
+    mesh_id: 1,
+    triangles: 2,
+    density: 0,
+    game: 'nfsmw',
+    vertices: 4,
+    parts: [
+      { object: 'p0', texture: '0000abcd', effect: 'world', alpha_test: false, blend: 'none' },
+      { object: 'p2', texture: null, effect: 'world', alpha_test: false, blend: 'none' },
+    ],
+    ...extra,
+  });
+
+  it("should read the vertices in file order and each object's triangles", () => {
+    const parsed = parseBlackBoxPropObj(obj);
+    expect(parsed.positions.length).toBe(12);
+    expect(Array.from(parsed.uvs.slice(0, 4))).toEqual([0, 1, 1, 1]);
+    expect(parsed.normals?.length).toBe(12);
+    expect(Array.from(parsed.objects.get('p0')!)).toEqual([0, 1, 2]);
+    expect(Array.from(parsed.objects.get('p2')!)).toEqual([0, 2, 3]);
+  });
+
+  it('should give the colours as stored, with the vertex alpha of model.json', () => {
+    const parsed = parseBlackBoxPropObj(obj);
+    const [first, second] = blackBoxPropGeometries(info({ vertex_alpha: [255, 0, 127, 64] }), parsed);
+    expect(first.object).toBe('p0');
+    expect(second.object).toBe('p2');
+    const color = first.geometry.getAttribute('color');
+    expect(color.normalized).toBeTrue();
+    expect(Array.from(color.array as Uint8Array)).toEqual([
+      255, 128, 0, 255, 0, 0, 51, 0, 128, 128, 128, 127, 0, 0, 0, 64,
+    ]);
+    expect(first.geometry.getAttribute('position')).toBe(second.geometry.getAttribute('position'));
+    expect(Array.from(second.geometry.getIndex()!.array)).toEqual([0, 2, 3]);
+    // one alpha for every vertex, none: opaque
+    const uniform = blackBoxPropGeometries(info({ vertex_alpha: 128 }), parsed)[0].geometry.getAttribute('color');
+    expect(Array.from(uniform.array as Uint8Array).filter((_, i) => i % 4 === 3)).toEqual([128, 128, 128, 128]);
+    const opaque = blackBoxPropGeometries(info(), parsed)[0].geometry.getAttribute('color');
+    expect(Array.from(opaque.array as Uint8Array).filter((_, i) => i % 4 === 3)).toEqual([255, 255, 255, 255]);
+  });
+
+  it("should find the props and textures by the layout: its own textures, the geometry's of world.json", async () => {
+    spyOn(window, 'fetch').and.callFake(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.endsWith('world_layout.json')
+        ? { format_version: 8, game: 'nfsu', geometry: '../STREAML1RB.BUN/', textures: ['race0001'], chunks: [] }
+        : { format_version: 8, game: 'nfsu', sections: [], textures: ['0000abcd'] };
+      return new Response(JSON.stringify(body));
+    });
+    const source = new BlackBoxWorldSource('/out/TRACKB1201.lzc/');
+    await source.layout();
+    expect(source.geometryUrl).toBe('/out/TRACKB1201.lzc/../STREAML1RB.BUN/');
+    expect(source.textureUrl('race0001')).toBe('/out/TRACKB1201.lzc/textures/race0001.png');
+    expect(source.textureUrl('0000abcd')).toBe('/out/TRACKB1201.lzc/../STREAML1RB.BUN/textures/0000abcd.png');
+    // a race's own texture another race's export lacks: not fetched
+    expect([source.hasTexture('race0001'), source.hasTexture('0000abcd'), source.hasTexture('race0002')]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  it('should give the second texture coordinates of model.json', () => {
+    const parts = blackBoxPropGeometries(info({ uv1: [0, 0, 1, 0, 1, 1, 0, 1] }), parseBlackBoxPropObj(obj));
+    expect(Array.from(parts[0].geometry.getAttribute('uv1').array)).toEqual([0, 0, 1, 0, 1, 1, 0, 1]);
+  });
+});
+
 describe('BlackBoxWorldMapEntity meshes', () => {
   // a section whose objects draw these meshes by slot
   const section = (name: string, meshes: (string | null)[][]): BlackBoxWorldSection => ({
@@ -636,11 +735,11 @@ describe('BlackBoxWorldMapEntity meshes', () => {
     name,
     number: 0,
     position: [0, 0, 0],
-    meshes: {},
+    props: {},
     objects: meshes.map((m, i) => ({
       id: `${name}_${i}`,
       name: `${name}_${i}`,
-      meshes: m,
+      props: m,
       matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1],
       position: [0, 0, 0],
       center: [0, 0, 0],
@@ -696,6 +795,28 @@ describe('BlackBoxWorldMapEntity meshes', () => {
     t.drawObjects();
     expect([t.meshes.has('shared'), t.meshes.has('onlyB')]).toEqual([true, true]);
     expect(meshes['onlyB'].controller.dispose).not.toHaveBeenCalled();
+    track.dispose();
+  });
+
+  it('should reload the props drawing the meshes edited in their file (their keys)', () => {
+    const [a] = nodes();
+    const track = new BlackBoxWorldMapEntity(
+      new MapGraph(a),
+      { source: {} as any, texturesPath: null },
+      NFSMW_WORLD_RULES,
+    );
+    const t = track as any;
+    const withProps = section('A', [['BUILDING', null]]);
+    withProps.props = { BUILDING: { name: 'BUILDING', key: '3_4', triangles: 10, density: 0 } };
+    t.addChunk(a, built(withProps));
+    const entry = mesh();
+    t.meshes.set('BUILDING', entry);
+    // a mesh no loaded prop draws: nothing done
+    expect(track.reloadMeshes(['9_9'])).toBeFalse();
+    expect(t.meshes.has('BUILDING')).toBeTrue();
+    expect(track.reloadMeshes(['3_4'])).toBeTrue();
+    expect(t.meshes.has('BUILDING')).toBeFalse();
+    expect(entry.controller.dispose).toHaveBeenCalled();
     track.dispose();
   });
 

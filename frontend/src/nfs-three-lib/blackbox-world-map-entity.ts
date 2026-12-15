@@ -64,6 +64,11 @@ export type BlackBoxWorldGame = 'nfsu' | 'nfsu2' | 'nfsmw' | 'nfs6_ps2';
 export interface BlackBoxWorldLayout {
   format_version: number;
   game: BlackBoxWorldGame;
+  // the folder of the geometry's files ("world.json", "sections/", "props/", "textures/"), relative to the layout's:
+  // the stream file's export ("../STREAM<location>.BUN/"), "" the same folder
+  geometry?: string;
+  // the textures of the layout's own folder (the light flares', an NFSU race's own), the others in the geometry's
+  textures?: string[];
   chunks: BlackBoxWorldChunkInfo[];
   // the chunks drawn wherever the camera is (the Z sections; NFSU: Z0 and the race's; NFS HP2 PS2: the sections
   // 90..99)
@@ -87,6 +92,8 @@ export interface BlackBoxVisibleZone {
 export interface BlackBoxWorldChunkInfo {
   name: string;
   number: number;
+  // its section's file in the geometry's folder ("sections/<name>.json")
+  file?: string;
   // index in the streaming sections table of the location bundle
   section: number;
   // the section holding it when it is a scenery a section holds for another number (NFSU's X99), else null
@@ -101,13 +108,15 @@ export interface BlackBoxWorldChunkInfo {
   boundary: [number, number][] | null;
 }
 
-/** "section_<k>.json": the objects of a chunk */
+/** "sections/<name>.json": the objects of a chunk (its dummies) */
 export interface BlackBoxWorldSection {
   format_version: number;
   name: string;
   number: number;
   position: [number, number, number];
-  meshes: { [key: string]: BlackBoxWorldMeshStats & { name: string } };
+  // the props its objects draw: their name (the folder in "props/"), mesh name, key (the mesh's place in its file) and
+  // what the levels of detail read
+  props: { [name: string]: BlackBoxWorldMeshStats & { name: string; key: string } };
   objects: BlackBoxWorldObject[];
   // NFSU2's light flares of the section: x, y, z (relative to `position`), type, flags, direction x, y, z
   flares?: number[][];
@@ -124,9 +133,9 @@ export interface BlackBoxWorldMeshStats {
 export interface BlackBoxWorldObject {
   id: string;
   name: string;
-  // its definition's meshes by slot (NFSU2: 0 full detail, 1 lower detail, 2 the reflections; NFSMW: 0 full detail,
+  // its definition's props by slot (NFSU2: 0 full detail, 1 lower detail, 2 the reflections; NFSMW: 0 full detail,
   // 1 the fallback, 2 lower detail, 3 the reflections)
-  meshes: (string | null)[];
+  props: (string | null)[];
   matrix: number[];
   // relative to the section's position
   position: [number, number, number];
@@ -143,20 +152,25 @@ export interface BlackBoxWorldObject {
 }
 
 /**
- * "meshes/<key>.json": a mesh, where its arrays are in "meshes/<key>.bin" (`buffers`: attribute -> [byte offset,
- * components]: position, normal, uv float32, color uint8 RGBA) and how each of its parts is drawn (`indices`: [byte
- * offset, count] of its triangles, uint32)
+ * "props/<name>/model.json": a mesh ("geometry.obj": its vertices with their colours, texture coordinates and normals,
+ * an object per part) and how each of its parts is drawn; the vertex alpha (`vertex_alpha`: one value for every
+ * vertex, or a value per vertex; none: 255) and NFSMW's sky's second texture coordinates (`uv1`), which an OBJ can't
+ * hold
  */
 export interface BlackBoxWorldMeshInfo {
   format_version: number;
   name: string;
-  mesh_id: number;
+  key: string;
+  mesh_id: number | null;
   triangles: number;
   density: number;
   game: BlackBoxWorldGame;
   vertices: number;
-  buffers: { [attribute: string]: [number, number] };
-  parts: (NfsuObjectShading & { object: string; texture: string | null; indices: [number, number] })[];
+  parts: (NfsuObjectShading & { object: string; texture: string | null })[];
+  vertex_alpha?: number | number[];
+  uv1?: number[];
+  // a mesh of the road surface (the ground of the roads)
+  road?: boolean;
   // NFSMW: the header's flags (0x80 the trees' wind sway), the markers' type and position (the light flares)
   flags?: number;
   markers?: number[][];
@@ -168,40 +182,188 @@ export interface BlackBoxWorldMesh {
   info: BlackBoxWorldMeshInfo;
 }
 
-/** The geometries of a mesh's parts from its JSON and "meshes/<key>.bin" */
-export function blackBoxMeshGeometries(info: BlackBoxWorldMeshInfo, buffer: ArrayBuffer): BlackBoxWorldMesh['parts'] {
-  const attributes: [string, BufferAttribute][] = Object.entries(info.buffers).map(([name, [offset, size]]) => [
-    name,
-    name === 'color'
-      ? new BufferAttribute(new Uint8Array(buffer, offset, info.vertices * size), size, true)
-      : new BufferAttribute(new Float32Array(buffer, offset, info.vertices * size), size),
-  ]);
-  return info.parts.map(part => {
-    const geometry = new BufferGeometry();
-    attributes.forEach(([name, attribute]) => geometry.setAttribute(name, attribute));
-    geometry.setIndex(new BufferAttribute(new Uint32Array(buffer, part.indices[0], part.indices[1]), 1));
-    return { object: part.object, geometry };
-  });
+/** A prop's OBJ as TailsLab writes it: the vertices in file order (shared by the objects), each object's triangles */
+export interface BlackBoxPropObj {
+  positions: Float32Array;
+  // RGB 0..1 (the colours as stored / 255), null without
+  colors: Float32Array | null;
+  uvs: Float32Array;
+  normals: Float32Array | null;
+  objects: Map<string, Uint32Array>;
+}
+
+/** The vertices and objects of a prop's "geometry.obj" (`write_prop` of TailsLab: "v x y z [r g b]", "vt u v",
+ * "vn x y z", "o <part>", "usemtl", "f a/a[/a] ..." with the same index for the vertex, its coordinates and normal) */
+export function parseBlackBoxPropObj(text: string): BlackBoxPropObj {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const uvs: number[] = [];
+  const normals: number[] = [];
+  const objects = new Map<string, number[]>();
+  let current: number[] | null = null;
+  let start = 0;
+  while (start < text.length) {
+    let end = text.indexOf('\n', start);
+    if (end < 0) {
+      end = text.length;
+    }
+    const line = text.slice(start, end);
+    start = end + 1;
+    const values = line.trim().split(/\s+/);
+    switch (values[0]) {
+      case 'v':
+        positions.push(+values[1], +values[2], +values[3]);
+        if (values.length >= 7) {
+          colors.push(+values[4], +values[5], +values[6]);
+        }
+        break;
+      case 'vt':
+        uvs.push(+values[1], +values[2]);
+        break;
+      case 'vn':
+        normals.push(+values[1], +values[2], +values[3]);
+        break;
+      case 'o':
+        current = [];
+        objects.set(values[1], current);
+        break;
+      case 'f':
+        if (current) {
+          for (let k = 1; k <= 3; k++) {
+            current.push(parseInt(values[k], 10) - 1);
+          }
+        }
+        break;
+    }
+  }
+  const count = positions.length / 3;
+  return {
+    positions: new Float32Array(positions),
+    colors: colors.length === count * 3 ? new Float32Array(colors) : null,
+    uvs: uvs.length === count * 2 ? new Float32Array(uvs) : new Float32Array(count * 2),
+    normals: normals.length === count * 3 ? new Float32Array(normals) : null,
+    objects: new Map([...objects].map(([name, indices]) => [name, new Uint32Array(indices)])),
+  };
 }
 
 /**
- * Where the world's files come from: `baseUrl` the folder of the export (its "section_<k>.json", "meshes/",
- * "textures/"). By default the files are there (nfs-web, a whole export); TailsLab's editor writes a section's file and
- * the meshes when they are asked for (`TrackMapEntityOptions.chunkFiles` / `exportAssets`)
+ * The geometries of a prop's parts from its "model.json" and "geometry.obj": `position`, `uv`, `normal` (when it has
+ * them), `uv1` (NFSMW's sky), `color` uint8 RGBA as stored (the OBJ's RGB x 255 and `vertex_alpha`), every part's
+ * triangles its index
+ */
+export function blackBoxPropGeometries(info: BlackBoxWorldMeshInfo, obj: BlackBoxPropObj): BlackBoxWorldMesh['parts'] {
+  const count = obj.positions.length / 3;
+  const attributes: [string, BufferAttribute][] = [
+    ['position', new BufferAttribute(obj.positions, 3)],
+    ['uv', new BufferAttribute(obj.uvs, 2)],
+  ];
+  if (obj.normals) {
+    attributes.push(['normal', new BufferAttribute(obj.normals, 3)]);
+  }
+  if (info.uv1 && info.uv1.length === count * 2) {
+    attributes.push(['uv1', new BufferAttribute(new Float32Array(info.uv1), 2)]);
+  }
+  if (obj.colors) {
+    const colors = new Uint8Array(count * 4);
+    const alpha = info.vertex_alpha ?? 255;
+    for (let i = 0; i < count; i++) {
+      colors[i * 4] = Math.round(obj.colors[i * 3] * 255);
+      colors[i * 4 + 1] = Math.round(obj.colors[i * 3 + 1] * 255);
+      colors[i * 4 + 2] = Math.round(obj.colors[i * 3 + 2] * 255);
+      colors[i * 4 + 3] = typeof alpha === 'number' ? alpha : alpha[i];
+    }
+    attributes.push(['color', new BufferAttribute(colors, 4, true)]);
+  }
+  return info.parts
+    .filter(part => obj.objects.has(part.object))
+    .map(part => {
+      const geometry = new BufferGeometry();
+      attributes.forEach(([name, attribute]) => geometry.setAttribute(name, attribute));
+      geometry.setIndex(new BufferAttribute(obj.objects.get(part.object)!, 1));
+      return { object: part.object, geometry };
+    });
+}
+
+/**
+ * Where the world's files come from: `baseUrl` the folder of the location's export ("world_layout.json", its own
+ * textures: `textures`), the geometry's folder by the layout's `geometry` (its "world.json", "sections/", "props/",
+ * "textures/"; TailsLab's editor: the same folder). By default the files are there (nfs-web, a whole export);
+ * TailsLab's editor writes a section's file and the props when they are asked for (`TrackMapEntityOptions.chunkFiles`
+ * / `exportAssets`)
  */
 export class BlackBoxWorldSource {
+  // the layout's geometry folder (relative to `baseUrl`), its chunks' section files and the textures of `baseUrl`
+  private geometry = '';
+  private chunkFiles: string[] = [];
+  private localTextures = new Set<string>();
+  // the textures of the geometry's folder ("world.json" `textures`), null: unknown (TailsLab's editor writes the
+  // textures its props draw, every one it finds)
+  private geometryTextures: Set<string> | null = null;
+  private layoutLoad: Promise<BlackBoxWorldLayout | null> | null = null;
+
   constructor(
     readonly baseUrl: string,
     private readonly options: Pick<TrackMapEntityOptions, 'chunkFiles' | 'exportAssets'> = {},
   ) {}
 
-  async loadSection(node: MapGraphNodeType): Promise<{ section: BlackBoxWorldSection; version: string }> {
-    let url = `${node.path}.json`;
+  // The geometry's folder
+  get geometryUrl(): string {
+    return `${this.baseUrl}${this.geometry}`;
+  }
+
+  // "world_layout.json" (read again when the last read failed: the editor writes it with the first sections)
+  layout(): Promise<BlackBoxWorldLayout | null> {
+    if (!this.layoutLoad) {
+      const load = fetch(`${this.baseUrl}world_layout.json`, { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .catch(() => null)
+        .then(async (layout: BlackBoxWorldLayout | null) => {
+          if (layout) {
+            this.geometry = layout.geometry || '';
+            this.chunkFiles = layout.chunks.map(c => c.file || '');
+            this.localTextures = new Set(layout.textures || []);
+            if (!this.options.chunkFiles) {
+              const world = await fetch(`${this.geometryUrl}world.json`)
+                .then(r => (r.ok ? r.json() : null))
+                .catch(() => null);
+              this.geometryTextures = world?.textures ? new Set(world.textures) : null;
+            }
+          } else {
+            this.layoutLoad = null;
+          }
+          return layout;
+        });
+      this.layoutLoad = load;
+    }
+    return this.layoutLoad;
+  }
+
+  // Whether a texture is there: the layout's own ones and the geometry's (a prop names an NFSU race's own texture, which
+  // another race's export lacks)
+  hasTexture(name: string): boolean {
+    return this.localTextures.has(name) || !this.geometryTextures || this.geometryTextures.has(name);
+  }
+
+  // The URL of a texture: the layout's own ones in its folder, the others in the geometry's
+  textureUrl(name: string): string {
+    return `${this.localTextures.has(name) ? this.baseUrl : this.geometryUrl}textures/${name}.png`;
+  }
+
+  // The section of chunk `index` (TailsLab's editor: the file the backend writes for the node)
+  async loadSection(
+    node: MapGraphNodeType,
+    index: string | null,
+  ): Promise<{ section: BlackBoxWorldSection; version: string }> {
+    let url = '';
     let version = '';
     if (this.options.chunkFiles) {
       const files = await this.options.chunkFiles(node);
-      url = files.files?.find(f => f.endsWith('.json')) || url;
+      url = files.files?.find(f => f.endsWith('.json') && !f.endsWith('.collision.json')) || '';
       version = files.version;
+    } else {
+      await this.layout();
+      const file = index !== null ? this.chunkFiles[+index] : undefined;
+      url = file ? `${this.geometryUrl}${file}` : `${node.path}.json`;
     }
     const response = await fetch(version ? `${url}?v=${version}` : url);
     if (!response.ok) {
@@ -210,13 +372,14 @@ export class BlackBoxWorldSource {
     return { section: await response.json(), version };
   }
 
-  // The meshes of `keys` (null: one that cannot be loaded); `query` added to their files' URLs (written again)
-  async loadMeshes(keys: string[], query: string = ''): Promise<{ [key: string]: BlackBoxWorldMesh | null }> {
+  // The props of `names` (null: one that cannot be loaded); `query` added to their files' URLs (written again)
+  async loadMeshes(names: string[], query: string = ''): Promise<{ [name: string]: BlackBoxWorldMesh | null }> {
     if (this.options.exportAssets) {
-      await this.options.exportAssets('meshes', { keys });
+      await this.options.exportAssets('meshes', { keys: names });
     }
+    await this.layout();
     const loaded = await Promise.all(
-      keys.map(async key => {
+      names.map(async name => {
         try {
           const ok = (r: Response): Response => {
             if (!r.ok) {
@@ -224,14 +387,15 @@ export class BlackBoxWorldSource {
             }
             return r;
           };
-          const [buffer, info] = await Promise.all([
-            fetch(`${this.baseUrl}meshes/${key}.bin${query}`).then(r => ok(r).arrayBuffer()),
-            fetch(`${this.baseUrl}meshes/${key}.json${query}`).then(r => ok(r).json()),
+          const folder = `${this.geometryUrl}props/${encodeURIComponent(name)}/`;
+          const [text, info] = await Promise.all([
+            fetch(`${folder}geometry.obj${query}`).then(r => ok(r).text()),
+            fetch(`${folder}model.json${query}`).then(r => ok(r).json()),
           ]);
-          return [key, { parts: blackBoxMeshGeometries(info, buffer), info }] as const;
+          return [name, { parts: blackBoxPropGeometries(info, parseBlackBoxPropObj(text)), info }] as const;
         } catch (err) {
-          console.error(`Could not load the mesh ${key}`, err);
-          return [key, null] as const;
+          console.error(`Could not load the prop ${name}`, err);
+          return [name, null] as const;
         }
       }),
     );
@@ -1437,8 +1601,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   // draws a time's texture alone), drawn first without depth writes, placed at its instance (NFSU) or each frame at
   // the camera (NFSU2)
   private async loadSky() {
-    const response = await fetch(`${this.source.baseUrl}world_layout.json`, { cache: 'no-store' });
-    const layout = response.ok ? await response.json() : {};
+    const layout: any = (await this.source.layout()) || {};
     const groups: { [name: string]: string[] } = layout.groups || {};
     if (!this.world) {
       return;
@@ -1501,12 +1664,12 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     for (const { material, texture } of this.skyParts) {
       const index = texture ? sky.replaced.indexOf(texture) : -1;
       const name = names && index >= 0 ? names[index] : texture;
-      material.map = name ? this.texture(name, true) : null;
+      material.map = name && this.source.hasTexture(name) ? this.texture(name, true) : null;
     }
   }
 
   protected override async buildChunk(node: MapGraphNodeType): Promise<BuiltChunk> {
-    const { section, version } = await this.source.loadSection(node);
+    const { section, version } = await this.source.loadSection(node, this.chunkIndex(node));
     const object = new Group();
     return {
       entities: [new Entity3d({ object3D: new ThreeDisplayObjectComponent(object) })],
@@ -1551,7 +1714,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     const used = new Set<string>();
     for (const { objects } of this.sections.values()) {
       for (const o of objects) {
-        o.meshes.forEach(key => key && used.add(key));
+        o.meshes.forEach(name => name && used.add(name));
       }
     }
     for (const [key, entry] of this.meshes) {
@@ -1566,11 +1729,11 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     const [a, b, c, d, e, f, g, h, i] = o.matrix;
     const p = origin.clone().add(new Vector3(...o.position));
     const matrix = new Matrix4().set(a, d, g, p.x, b, e, h, p.y, c, f, i, p.z, 0, 0, 0, 1);
-    const slot0 = this.rules.slotMesh(o.meshes, 0);
+    const slot0 = this.rules.slotMesh(o.props, 0);
     return {
       id: o.id,
       storedFlags: o.flags,
-      meshes: o.meshes,
+      meshes: o.props,
       matrix,
       drawMatrix: matrix,
       position: p,
@@ -1584,7 +1747,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       radius: o.radius,
       flags: this.groupIds.has(o.id) ? o.flags & ~GROUP_HIDDEN : o.flags,
       pixels: o.pixels,
-      slot0: slot0 ? section.meshes[slot0] || null : null,
+      slot0: slot0 ? section.props[slot0] || null : null,
     };
   }
 
@@ -2101,15 +2264,16 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
    * loaded. True when every key is a mesh of the loaded sections' objects (false: nothing done)
    */
   reloadMeshes(keys: string[]): boolean {
-    const known = new Set<string>();
+    // the props of the meshes' keys
+    const props = new Map<string, string>();
     for (const { section } of this.sections.values()) {
-      Object.keys(section.meshes).forEach(key => known.add(key));
+      Object.entries(section.props).forEach(([name, prop]) => props.set(prop.key, name));
     }
-    if (!keys.length || keys.some(key => !known.has(key))) {
+    if (!keys.length || keys.some(key => !props.has(key))) {
       return false;
     }
     this.meshReloads++;
-    for (const key of keys) {
+    for (const key of keys.map(k => props.get(k)!)) {
       const entry = this.meshes.get(key);
       this.failures.delete(key);
       if (!entry) {
@@ -2156,7 +2320,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     let texture = this.textures.get(key);
     if (!texture) {
       // one that fails to load (black) is asked for again by the next mesh drawing it
-      texture = this.loader.load(`${this.source.baseUrl}textures/${name}.png`, undefined, err => {
+      texture = this.loader.load(this.source.textureUrl(name), undefined, err => {
         console.error(`Could not load the texture ${name}`, err);
         this.textures.delete(key);
       });
@@ -2176,7 +2340,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private frameTexture(name: string): Promise<Texture> {
     let frame = this.frameTextures.get(name);
     if (!frame) {
-      frame = this.loader.loadAsync(`${this.source.baseUrl}textures/${name}.png`);
+      frame = this.loader.loadAsync(this.source.textureUrl(name));
       frame.catch(() => this.frameTextures.delete(name));
       this.frameTextures.set(name, frame);
     }
@@ -2191,7 +2355,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       const part = parts.get(object)!;
       const source = new Mesh(
         geometry,
-        new MeshBasicMaterial({ map: part.texture ? this.texture(part.texture, true) : null }),
+        new MeshBasicMaterial({
+          map: part.texture && this.source.hasTexture(part.texture) ? this.texture(part.texture, true) : null,
+        }),
       );
       source.name = object;
       // drawn after the others (NFS HP2 PS2's textures drawn late, Solid_DrawGroups 0x10dd58)
@@ -2208,12 +2374,14 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         objects: Object.fromEntries(mesh.info.parts.map(p => [p.object, p])),
         flags: mesh.info.flags,
       },
-      this.source.baseUrl,
+      this.source.geometryUrl,
       {
         srgbVertexColors: false,
         sunDirection: this.sunDirection,
-        texture: name => this.texture(name, false),
-        frameTexture: name => this.frameTexture(name),
+        // a texture neither the layout nor the geometry has (an NFSU race's own of another race) is not asked for
+        texture: name => (this.source.hasTexture(name) ? this.texture(name, false) : null),
+        frameTexture: name =>
+          this.source.hasTexture(name) ? this.frameTexture(name) : Promise.reject(new Error(`No texture ${name}`)),
         // the scrolling and animated textures by the race time (the game's world clock)
         clock: () => this.raceTime,
         fog: this.fog,
@@ -2285,8 +2453,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     return null;
   }
 
-  // The index of a chunk node as the host numbers them: set by the host (TailsLab's viewer), the path's number by
-  // default ("section_<k>")
+  // The index of a chunk node as the host numbers them (the layout's chunks): set by the host (TailsLab's viewer), the
+  // path's number by default ("<...>_<k>")
   chunkIndex = (node: MapGraphNodeType): string | null => {
     const match = /(\d+)$/.exec(node.path);
     return match ? match[1] : null;
