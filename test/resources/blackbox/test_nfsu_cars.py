@@ -236,7 +236,7 @@ class TestNfsuCarTypes(unittest.TestCase):
         self.assertEqual([x['car_type_index'] for x in car_types], list(range(35)))
         self.assertEqual([x['kind'] for x in car_types], [0] * 20 + [2] * 15)
         z = next(x for x in car_types if x['name'] == '350Z')
-        self.assertEqual([w['right'] for w in z['wheels']], [0, 1, 2, 3])
+        self.assertEqual([w['index'] for w in z['wheels']], [0, 1, 2, 3])
         self.assertAlmostEqual(z['center_of_gravity'][2], 0.25)
         self.assertEqual(z['tires'][0]['max_slip_angle'], 12)
         self.assertAlmostEqual(z['tires'][0]['lateral_grip'], 1.8)

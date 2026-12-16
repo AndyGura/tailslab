@@ -118,7 +118,12 @@ class TestNfsuRace(unittest.TestCase):
             f.write(b'textures of race 1001')
         infos = b''.join(_track_info(n, name) for n, name in [(1001, 'CT1'), (1002, 'CT2'), (1101, 'SP1')])
         with open(os.path.join(global_dir, 'GLOBALB.BUN'), 'wb') as f:
-            f.write(_chunk(0x34201, infos))
+            # and the race messages 0x34a07: a drift message, one of every race type
+            messages = struct.pack('<I3BB5f4x', 1, 0, 0, 0, 4, 0, 0, 0, 0, 100) + struct.pack(
+                '<I3BB5f4x', 2, 1, 1, 0, 15, 0, 0, 0, 0, 500
+            )
+            infos_chunk = _chunk(0x34201, infos)
+            f.write(infos_chunk + _aligned(0x34A07, messages, len(infos_chunk)))
         self.file_id, _, _ = require_file(self.bundle_path)
         self.bundle_id = join_id(self.file_id, 'data')
         (_, self.block, self.data), _ = require_resource(self.bundle_id)
@@ -166,6 +171,10 @@ class TestNfsuRace(unittest.TestCase):
         self.assertEqual(
             [(t['number'], t['name']) for t in infos['chunks'][0]['data']['tracks']][:2], [(1001, 'CT1'), (1002, 'CT2')]
         )
+        self.assertEqual(infos['chunks'][0]['data']['tracks'][0]['folder'], 'Location1\\Track_1001')
+        race_types = [m['race_types'] for m in infos['chunks'][1]['data']['messages']]
+        self.assertEqual([x['drift'] for x in race_types], [True, True])
+        self.assertEqual([x['sprint'] for x in race_types], [False, True])
 
     def test_route_values_should_make_again_what_the_files_derive_from_the_route(self):
         points, closed = self.route()

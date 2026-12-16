@@ -105,7 +105,8 @@ export type NfsuCarWheel = {
   position: [number, number, number];
   radius: number;
   width: number;
-  right: number;
+  /** 0 front left, 1 front right, 2 rear right, 3 rear left */
+  index: number;
   outer_edge: number;
   wide_body_outer_edge: number;
 };

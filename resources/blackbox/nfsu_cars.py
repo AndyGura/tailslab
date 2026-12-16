@@ -636,14 +636,16 @@ class NfsuCarTypeWheel(DeclarativeCompoundBlock):
             DecimalBlock(length=4),
             {
                 'description': 'Radius, m (racers 0.288..0.338, the BUS 0.545): Wheel::GetDerivative 0x587170, '
-                'ExchangeZForces 0x586f10, GuessGroundForce 0x587330, FinalizeGroundForce 0x587830'
+                'ExchangeZForces 0x586f10, GuessGroundForce 0x587330 (slip = radius x angular velocity - speed), '
+                'CheckForBrakeLock 0x587220, FinalizeGroundForce 0x587830, Suspension::ComputeAuxiliaries 0x588580 '
+                '(height = ground + it); a reset wheel spins at speed / it (Car::ResetCore 0x427c50)'
             },
         )
         width = (
             DecimalBlock(length=4),
             {'description': 'Tyre width, m (0.165..0.305): the skid marks (Wheel::MaybeMakeSkids 0x587e90)'},
         )
-        right = (
+        index = (
             IntegerBlock(length=4),
             {
                 'description': 'Index of the wheel: 0 front left, 1 front right, 2 rear right, 3 rear left (> 1 a rear '
@@ -668,8 +670,9 @@ class NfsuCarTypeTire(DeclarativeCompoundBlock):
         max_slip_angle = (
             DecimalBlock(length=4),
             {
-                'description': '12 in every car type: picks the lateral force table by slip angle (GetLateralForce '
-                '0x587740) and is compared with the slip angle (GuessGroundForce 0x587330)'
+                'description': '12 in every car type, degrees: GetLateralForce 0x587740 picks the lateral force table '
+                '(one per 2 degrees) by slip angle in degrees / it x 12 x 0.5; GuessGroundForce 0x587330 compares the '
+                'slip angle in radians with it (at most pi: that test never fires)'
             },
         )
         load_scale = (
@@ -741,28 +744,38 @@ class NfsuCarTypeRigidBody(DeclarativeCompoundBlock):
 class NfsuCarTypeSuspension(DeclarativeCompoundBlock):
     block_description = (
         "Suspension of an axle of a car type (SuspensionInfo, 0x20 bytes, NFS Hot Pursuit 2's layout and roles; "
-        'Suspension::ComputeAuxiliaries Speed1.exe 0x588580 reads +0..+0x18). The force: static load + height x '
-        'stiffness x (1 + progression x max(height, 0)) + velocity x damping + sway bar stiffness x (height - the '
-        "other wheel's height)"
+        'Suspension::ComputeAuxiliaries Speed1.exe 0x588580 reads +0..+0x18). The force: ((damping x velocity + '
+        "(max(height, 0) x progression + 1) x stiffness x height) + static load) + ((height - the other wheel's "
+        'height) x sway bar stiffness + 0 x the excess over max_height), at least 0 (the excess, at most 0.15 '
+        '(0x6f0740), is scaled by a global without a writer, 0x734538)'
     )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         progression = (DecimalBlock(length=4), {'description': 'Spring progression (racers 4..6.2, traffic 1)'})
         stiffness = (DecimalBlock(length=4), {'description': 'Spring rate (racers 30..56, traffic 75..100)'})
-        bump_damping = (DecimalBlock(length=4), {'description': 'Damping while compressing'})
-        rebound_damping = (DecimalBlock(length=4), {'description': 'Damping while extending'})
+        bump_damping = (
+            DecimalBlock(length=4),
+            {'description': 'Damping while compressing (velocity = d height / dt > 0; ComputeAuxiliaries 0x588a21)'},
+        )
+        rebound_damping = (DecimalBlock(length=4), {'description': 'Damping while extending (velocity <= 0)'})
         sway_bar_stiffness = (
             DecimalBlock(length=4),
             {'description': "Force per metre of height difference to the axle's other wheel"},
         )
-        max_height = (DecimalBlock(length=4), {'description': 'Bump stop, m (0.11..0.175)'})
+        max_height = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Bump stop, m (0.11..0.175): at it PhysicsMover::BottomOut 0x477300 applies the ground '
+                'penalty impulse (0x588ab0)'
+            },
+        )
         min_height = (
             DecimalBlock(length=4),
             {'description': 'Full droop, m (-0.15..-0.115): below it the wheel is in the air'},
         )
         compression_hack = (
             DecimalBlock(length=4),
-            {'description': 'The drawn wheel compresses at most this far, m'},
+            {'description': 'The drawn wheel compresses at most this far, m (the car module; not read by the wheels)'},
         )
 
 
@@ -792,7 +805,8 @@ class NfsuCarTypeDriveTrain(DeclarativeCompoundBlock):
                 'description': 'Share of the clutch torque sent to the rear axle (0 front wheel drive, 0.5 ECLIPSE, '
                 'IMPREZA, SKYLINE and traffic, 1 rear wheel drive): rear wheels driven when >= 0.001, front ones when '
                 '< 0.999; the drive type table 0x6f0fc0 by < 0.2 / <= 0.8 / above (0x473fc0). The unique '
-                'transmission replaces it (`NfsuUniqueUpgrades`), so do drift races (0x57f2b0)'
+                'transmission replaces it (`NfsuUniqueUpgrades`), so do drift races (0x57f2b0). Car 0x42aa10 takes a '
+                'driven wheel on the ground by 0.1 / 0.9 thresholds of it'
             },
         )
         clutch_stiffness = (
@@ -907,7 +921,11 @@ class NfsuCarTypeControls(DeclarativeCompoundBlock):
         )
         brake_torque = (
             DecimalBlock(length=4),
-            {'description': "Wheel brake torque = 4 x the wheel's brake x it (0.3..1; CheckForBrakeLock 0x587220)"},
+            {
+                'description': "Wheel brake torque = 4 x the wheel's brake x it (0.3..1): the wheel locks when 1.2 x "
+                '(brake + hand brake torque) > |angular velocity| x 0.1 + radius x ground force and > 1 '
+                '(CheckForBrakeLock 0x587220)'
+            },
         )
         handbrake_torque = (
             DecimalBlock(length=4),
@@ -1150,7 +1168,8 @@ class NfsuCarTypeInfo(DeclarativeCompoundBlock):
             UTF8Block(length=32),
             {
                 'description': 'Name of the model; its collision hull is the `NfsuCollisionHull` "<it>_CV" of '
-                'GEOMETRY.BIN (CarCollisionBody 0x469b00, 0x57f020)'
+                'GEOMETRY.BIN (CarCollisionBody 0x469b00, 0x57f020); CarDamage::CarDamage 0x58d750 keeps its hash (h = '
+                "-1, h = h x 33 + byte) at the damage object's +4"
             },
         )
         geometry_path = (UTF8Block(length=32), {'description': 'Path of GEOMETRY.BIN'})
@@ -1175,7 +1194,9 @@ class NfsuCarTypeInfo(DeclarativeCompoundBlock):
             {
                 'description': "Centre of gravity in the model's coordinates (X forward, Y left, Z up), m (racers x "
                 '0.1..0.3, z 0.22..0.3): RigidBody + 0x1d0, copied from the ride every frame by '
-                'PhysicsMover::Calibrate 0x477100; the WEIGHT and SUSPENSION upgrades move it'
+                'PhysicsMover::Calibrate 0x477100 (x: the axle load split, with wheels 0 and 3); z: the height a car '
+                'is put on the road at (FindFlatOnTrackPosition 0x4273d0: (the mean of radius - wheel z + it) / up z '
+                '+ the mean ground height); the WEIGHT and SUSPENSION upgrades move it'
             },
         )
         center_of_gravity_w = (
@@ -1225,7 +1246,8 @@ class NfsuCarTypeInfo(DeclarativeCompoundBlock):
             IntegerBlock(length=4),
             {
                 'description': '2 for the traffic cars, 0 for the racers: no CARS\\<car>\\VINYLS.BIN loaded '
-                '(Speed1.exe 0x58bb50), no CarDamage (Car ctor 0x425350), performance rating 3 (0x57f2b0); 0: in the '
+                '(Speed1.exe 0x58bb50), no CarDamage made (Car ctor 0x425350), performance rating 3 and no rating '
+                'loop (0x57f2b0); 0: in the '
                 "menus' performance ranges (0x581d30)"
             },
         )

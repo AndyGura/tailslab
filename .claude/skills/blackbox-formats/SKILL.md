@@ -21,7 +21,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   their run-time slots (list links, pointers, counts) are the zero fields described "run time slot".
 - Files: a file starting with a geometry pack 0x80134000 is a car `GEOMETRY.BIN` (`NfsuBinGeometry`) when nothing but
   padding and 0x80034020 (`Chunk80034020`: collision hulls `<model>_CV`, per hull 0x39200 header, 0x39201 vertices,
-  0x39202 adjacency, all 16-byte aligned; also in INGAMEB and NFSU2) follows the pack, else a chunk bundle (`_is_nfsu_bundle_of_geometry` in the loader). A chunk
+  0x39202 adjacency, all 16-byte aligned, used in place by Speed1.exe CollisionHull_Loader 0x472b00, which takes
+  nothing but such triplets; the run time slots of the header and vertices named; CIVIC has two CIVIC_CV, the first
+  wins; kit hulls `<car>_W01_CV`.. named by the kit part's CV attribute; also in INGAMEB and NFSU2) follows the pack, else a chunk bundle (`_is_nfsu_bundle_of_geometry` in the loader). A chunk
   bundle (`NfsuChunkBundle`) with sceneries is a stream file (`NfsuStreamBundle`, `BlackBoxStreamSerializer`: the
   world's geometry, below), one with geometry packs and no scenery a bundle of models (`NfsuModelBundle`: INGAMEB.BUN,
   NFSU2 `InGameCommon.bun`, NFSMW `InGameA.bun`, GLOBALB, `FRONTEND/PLATFORMS/*.BIN`, `FrontB.lzc`;
@@ -347,11 +349,14 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - Race ids: 10xx circuits, 11xx sprints, 12xx drag, 13xx drift; 1099 is a test track (`STREAML1RX`, no roads).
   Every race bundle has the track paths chunk 0x80034147 (`NfsuTrackPath`: NFS HP2 PS2's 0x34148 records / 0x34149
   points, one path, the race route, 2D; its zones 0x3414a, `NfsuTrackPathZones`) and the roads chunk 0x34121
-  (`NfsuRoads`: roads of 0x27c-byte headers and 136-byte nodes with heights, `road_id` >= 100 = side streets; 0x34122 /
-  0x34124 not decoded), the position markers 0x34146 (`NfsuPositionMarkers`, also NFSU2's TrackPosMarkers*.bin and
+  (`NfsuRoads`: roads of 0x27c-byte headers and 136-byte nodes with heights, extents, slopes and 23 lane offsets
+  (Speed1.exe Roads_LinkChunk 0x442b70, Road_FindNearestNode 0x442690), `road_id` >= 100 = side streets; 0x34122 /
+  0x34123 / 0x34124, records of 0x20 / 0x170 / 0x108 the game stores and no ported code reads, not decoded), the position markers 0x34146 (`NfsuPositionMarkers`, also NFSU2's TrackPosMarkers*.bin and
   NFSMW's L2RA.BUN), the ground for the physics 0x34130..0x34134 (`NfsuTopologyTree*`: HP2 PS2's quad tree with
   16-byte squares holding their centres, the bounds 0x34134; polygon terrain = Speed1.exe's TerrainTypeInfoTable index;
-  the collisions extrude each polygon 1 m along its normal and take |normal z| < 0.1 for a wall). GLOBALB's race settings 0x34201 (`NfsuTrackInfos`: name, folder, number). `matches_chunk` (record
+  the collisions extrude each polygon 1 m along its normal and take |normal z| < 0.1 for a wall). GLOBALB's race settings 0x34201 (`NfsuTrackInfos`: name, folder, point to point, number, the AI racers' start
+  roads) and race HUD messages 0x34a07 (`NfsuRaceMessages`: the race types each is enabled in, PlayerMessages
+  0x4367e0). `matches_chunk` (record
   sizes) leaves other layouts of these ids raw. All 31 race bundles and GLOBALB write back byte-exact.
 - `nfsu_track_paths` (`BlackBoxRoad`s: a height None = from the world, `blackbox_road_heights`) gives path 0
   (`blackbox_route`) with heights of the nearest road segment (`nfsu_heights_from_roads`, the least distance + height
