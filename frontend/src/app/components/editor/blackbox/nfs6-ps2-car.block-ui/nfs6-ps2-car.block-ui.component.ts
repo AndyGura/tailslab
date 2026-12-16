@@ -69,6 +69,8 @@ export class Nfs6Ps2CarBlockUiComponent extends ModelBlockUiBase<Nfs6Ps2CarMeshC
       if (!meshController) {
         return;
       }
+      // the wheels spinning
+      this.shown.everyFrame(dt => meshController.update(dt));
       const controls: EditorControlGroup['controls'] = [];
       if (meshController.skin && skins.length > 1) {
         const label = (skin: Nfs6Ps2CarSkin) => `${skin.label} (${skin.name})`;

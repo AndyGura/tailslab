@@ -427,6 +427,9 @@ export const nfsuFlareLayer = (
 
 // the width of the wheel meshes the game scales to the car type's width (Speed1.exe 0x56dc30)
 const NFSU_WHEEL_MESH_WIDTH = 0.184;
+// interface index of CarMeshController.wheelPositions (front left, front right, rear left, rear right) -> the car
+// type's wheel (front left, front right, rear right, rear left)
+const NFSU_WHEEL_OF_INTERFACE = [0, 1, 3, 2];
 // the width of the game's screen, for the pixel sizes of the flares
 const NFSU_SCREEN_WIDTH = 640;
 
@@ -582,7 +585,8 @@ export type NfsuCarOptions = {
  *   (`isShown`; a wide body kit hides the body, bumpers and skirt, a part's EXCLUDEDECAL slot is hidden, an engine part
  *   hides the hood as the shop does, the decal slots are never drawn: their textures are invisible until a decal is
  *   chosen), the wheel at the car type's 4 wheels (`nfsuWheelMatrix`), the exhaust at every exhaust marker of the meshes
- *   drawn (`nfsuExhaustMatrix`); the wheels rolling by the car's `speed`, the front ones turned by `steeringAngle`;
+ *   drawn (`nfsuExhaustMatrix`); the wheels rolling by the car's `speed` (`update`), the front ones turned by
+ *   `steeringAngle`, each lifted by its own (`setWheelLift`);
  * - the car effect (fx\car.efx, technique car) per object with its light material (`NfsuLightMaterialParams`; CARSKIN:
  *   the paint's, `setPaint`): per vertex the diffuse = harmonic light(N) x (DiffuseMin + N.V x DiffuseRange) / 2, its
  *   alpha the diffuse scale's / 2, the specular = harmonic light(R) x lum^SpecularPower x (SpecularMin + (N.V)^SP x
@@ -597,8 +601,8 @@ export type NfsuCarOptions = {
  * the direction's height (grey 0.5 without a sky) and the scene's sky; the brakes, rims, exhaust tips and license
  * plates of the shared files (Cars/BRAKES, WHEELS, EXHAUST, PLATES), the paints of the rims, spoiler, brakes and exhaust,
  * window tints, neon, decals, broken lights. Depends only on three.js, so it can be reused outside the GUI.
- * CarMeshController: brake lights, NFSMW's reverse lights and sirens, nitrous, the damage; the headlights are always
- * lit (the games have no switch); lit by the scene's sky (the harmonics), not by a sun. Parts, paints, vinyls, window
+ * CarMeshController: brake lights, NFSMW's reverse lights and sirens, nitrous, the damage, the wheels' lifts; no wheel
+ * slip; the headlights are always lit (the games have no switch); lit by the scene's sky (the harmonics), not by a sun. Parts, paints, vinyls, window
  * tints and bulbs set the car up; NFSU2's hood open shows it off
  */
 export class NfsuCarMeshController implements CarMeshController {
@@ -646,13 +650,12 @@ export class NfsuCarMeshController implements CarMeshController {
   private flareGeometry: BufferGeometry | null = null;
   private skin: Texture | null = null;
   private _paint: NfsuCarPaint | null = null;
-  // the wheels: speed (m/s) and steering angle (radians, the front wheels), the angle they have rolled by
+  // the wheels: speed (m/s) and steering angle (radians, the front wheels), the angle they have rolled by, each one's
+  // lift (m; the car type's order: front left, front right, rear right, rear left)
   private _speed = 0;
   private _steeringAngle = 0;
   private spin = 0;
-  private lastTick = performance.now();
-  // the renderer's frame the wheels were rolled at
-  private wheelsFrame = -1;
+  private readonly wheelLifts = [0, 0, 0, 0];
   // the car effects: the nitrous on, the damage (0..1, the same for every zone) and the zones' levels, NFSU2's NOS
   // purge part, the particles, the time of their last frame
   private _nitrous = false;
@@ -901,10 +904,45 @@ export class NfsuCarMeshController implements CarMeshController {
     return this._speed;
   }
 
-  /** The car's speed (m/s, negative in reverse): the wheels roll by speed / radius per second */
+  /** The car's speed (m/s, negative in reverse): the wheels roll by speed / radius per second (`update`) */
   set speed(value: number) {
     this._speed = value;
-    this.lastTick = performance.now();
+  }
+
+  readonly hasWheelSlip = false;
+  frontWheelspin = false;
+  rearWheelspin = false;
+  frontWheelsLocked = false;
+  rearWheelsLocked = false;
+  groundSpeed = 0;
+
+  /**
+   * The tyres' centres at rest (X forward, Y left, Z up) with the parts chosen: NFSU the car type's wheels, NFSU2 and
+   * NFSMW across at their outer edge less half the rim's width, NFSMW's lowered by the camber; front left, front right,
+   * rear left, rear right
+   */
+  get wheelPositions(): readonly (readonly [number, number, number])[] {
+    if (!this.hasWheels) {
+      return [];
+    }
+    return NFSU_WHEEL_OF_INTERFACE.map(i => {
+      const [x, y, z] = this.info.wheels[i].position;
+      if (!this.nfsu2 && !this.nfsmw) {
+        return [x, y, z];
+      }
+      const { width, edge, shape } = this.nfsu2WheelPlace(i);
+      return [x, Math.sign(edge) * (Math.abs(edge) - width / 2), z - (shape.drop ?? 0)];
+    });
+  }
+
+  /** Wheel `index` (wheelPositions) and its brake `lift` m up */
+  setWheelLift(index: number, lift: number): void {
+    const i = NFSU_WHEEL_OF_INTERFACE[index];
+    if (i === undefined) {
+      return;
+    }
+    this.wheelLifts[i] = lift;
+    this.placeWheels();
   }
 
   get steeringAngle(): number {
@@ -1128,16 +1166,21 @@ export class NfsuCarMeshController implements CarMeshController {
     return { width: box.max.y - box.min.y || 0.225, radius: (box.max.x - box.min.x) / 2 || 0.32 };
   }
 
+  // a wheel's matrix lifted by its lift (setWheelLift), up the car's Z
+  private lifted(matrix: Matrix4, i: number): Matrix4 {
+    return this.wheelLifts[i] ? matrix.premultiply(new Matrix4().makeTranslation(0, 0, this.wheelLifts[i])) : matrix;
+  }
+
   private placeWheel(mesh: Mesh) {
     this.place(
       mesh,
       this.info.wheels.map((wheel, i) => {
         const steering = i < 2 ? this._steeringAngle : 0;
         if (!this.nfsu2 && !this.nfsmw) {
-          return nfsuWheelMatrix(wheel, i, this.spin, steering);
+          return this.lifted(nfsuWheelMatrix(wheel, i, this.spin, steering), i);
         }
         const { width, edge, shape } = this.nfsu2WheelPlace(i);
-        return nfsu2WheelMatrix(wheel, i, width, edge, this.spin, steering, shape);
+        return this.lifted(nfsu2WheelMatrix(wheel, i, width, edge, this.spin, steering, shape), i);
       }),
     );
   }
@@ -1158,7 +1201,7 @@ export class NfsuCarMeshController implements CarMeshController {
       mesh,
       wheels.map(({ wheel, i }) => {
         const { width, edge, shape } = this.nfsu2WheelPlace(i);
-        return nfsu2BrakeMatrix(wheel, i, width, edge, depth, i < 2 ? this._steeringAngle : 0, shape);
+        return this.lifted(nfsu2BrakeMatrix(wheel, i, width, edge, depth, i < 2 ? this._steeringAngle : 0, shape), i);
       }),
     );
   }
@@ -1181,15 +1224,12 @@ export class NfsuCarMeshController implements CarMeshController {
     }
   }
 
-  // the wheels rolled on by the time since the last frame (called before drawing a wheel mesh: once a frame)
-  private tickWheels(frame: number) {
-    if (frame === this.wheelsFrame) {
-      return;
-    }
-    this.wheelsFrame = frame;
-    const now = performance.now();
-    const seconds = Math.min((now - this.lastTick) / 1000, 0.1);
-    this.lastTick = now;
+  /**
+   * The wheels (the shown ones and their brakes) rolled on by `speed` for `deltaMs` (at most 0.1 s); the flares and
+   * particles change by their own clocks
+   */
+  update(deltaMs: number): void {
+    const seconds = Math.min(deltaMs / 1000, 0.1);
     const radius = this.info.wheels[0]?.radius || 0.3;
     if (this._speed !== 0 && seconds > 0) {
       this.spin = (this.spin + (this._speed * seconds) / radius) % (2 * Math.PI);
@@ -1351,13 +1391,9 @@ export class NfsuCarMeshController implements CarMeshController {
       `nfsu-car-${envmap}-${object.alpha_test ? `test${alphaReference}` : 'none'}-${object.blend === 'none' ? 'opaque' : 'blend'}-${specular}`;
     material.needsUpdate = true;
     const previous = mesh.onBeforeRender;
-    const wheel = [this.wheelSlot, 'FRONT_BRAKE', 'REAR_BRAKE'].includes(this.slotOfMesh(nfsuMeshName(mesh)) ?? '');
     mesh.onBeforeRender = (renderer, scene, camera, ...rest) => {
       previous.call(mesh, renderer, scene, camera, ...rest);
       this.updateScene(scene);
-      if (wheel) {
-        this.tickWheels(renderer.info.render.frame);
-      }
     };
   }
 
@@ -1466,13 +1502,9 @@ export class NfsuCarMeshController implements CarMeshController {
       `nfsmw-car-${object.alpha_test ? 'test' : 'none'}-${object.blend === 'none' ? 'opaque' : 'blend'}-${occlusion}`;
     material.needsUpdate = true;
     const previous = mesh.onBeforeRender;
-    const wheel = [this.wheelSlot, 'FRONT_BRAKE', 'REAR_BRAKE'].includes(this.slotOfMesh(nfsuMeshName(mesh)) ?? '');
     mesh.onBeforeRender = (renderer, scene, camera, ...rest) => {
       previous.call(mesh, renderer, scene, camera, ...rest);
       this.updateScene(scene);
-      if (wheel) {
-        this.tickWheels(renderer.info.render.frame);
-      }
     };
   }
 
@@ -1658,9 +1690,6 @@ export class NfsuCarMeshController implements CarMeshController {
 
   /** Lit by the scene's sky (the car effect's harmonics), not by a sun */
   sceneLighting: SceneSun | null = null;
-
-  /** The wheels, flares and particles change by their own clocks */
-  update(_deltaMs: number): void {}
 
   /** Damage zones (`info.damage_zones`) */
   get hasDamage(): boolean {

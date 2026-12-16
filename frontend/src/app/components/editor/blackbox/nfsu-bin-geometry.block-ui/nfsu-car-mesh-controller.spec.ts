@@ -446,7 +446,7 @@ describe('NfsuCarMeshController', () => {
     expect(point(1, -0.91, [0, 0.1375, 0], { drop: 0.03 })[2]).toBe(+(WHEEL.position[2] - 0.03).toFixed(4));
   });
 
-  it("rolls NFSMW's wheels once a frame, the shown wheels and brakes only, the rim measured once", () => {
+  it("rolls NFSMW's wheels by update, the shown wheels and brakes only, the rim measured once", () => {
     const names = ['W_BASE_A', 'W_RIM_A', 'W_RIM_B', 'W_FRONT_BRAKE_A', 'W_REAR_BRAKE_A'];
     const slot = (name: string, meshes: (string | null)[]) => ({
       slot: name,
@@ -479,37 +479,97 @@ describe('NfsuCarMeshController', () => {
     controller.setHiddenMeshes(new Set([hidden]));
     expect(hidden.visible).toBeFalse();
     const measured = spyOn(rim.geometry, 'computeBoundingBox').and.callThrough();
-    // each draw sees a new time
-    let now = 1000;
-    spyOn(performance, 'now').and.callFake(() => (now += 4));
+    const interval = spyOn(window, 'setInterval').and.callThrough();
+    const placed = rim.matrix.clone();
     controller.speed = 10;
+    // drawn without an update: not rolled
     const draws = ['W_RIM_A', 'W_FRONT_BRAKE_A', 'W_REAR_BRAKE_A'].map(name => meshes.get(name)!);
-    const frame = (n: number) => {
-      const renderer = { info: { render: { frame: n } } };
-      for (const m of draws) {
-        m.onBeforeRender(
-          renderer as any,
-          null as any,
-          new PerspectiveCamera(),
-          m.geometry,
-          m.material as any,
-          null as any,
-        );
-      }
-    };
+    for (const m of draws) {
+      const renderer = { info: { render: { frame: 1 } } };
+      m.onBeforeRender(
+        renderer as any,
+        null as any,
+        new PerspectiveCamera(),
+        m.geometry,
+        m.material as any,
+        null as any,
+      );
+    }
+    expect(rim.matrix.equals(placed)).toBeTrue();
     const hiddenMatrix = hidden.matrix.clone();
-    frame(1);
+    controller.update(16);
     const rolled = rim.matrix.clone();
-    frame(1);
-    // drawn again in the same frame: not rolled on
+    expect(rolled.equals(placed)).toBeFalse();
+    // no time passed: not rolled on
+    controller.update(0);
     expect(rim.matrix.equals(rolled)).toBeTrue();
-    frame(2);
+    controller.update(16);
     expect(rim.matrix.equals(rolled)).toBeFalse();
+    expect(interval).not.toHaveBeenCalled();
     // the hidden level of detail is placed when it is shown
     expect(hidden.matrix.equals(hiddenMatrix)).toBeTrue();
     expect(measured.calls.count()).toBeLessThanOrEqual(1);
     controller.dispose();
   });
+
+  for (const game of ['nfsu', 'nfsu2'] as const) {
+    it(`has ${game}'s wheels at their tyres' centres and lifts each with its copy of the rim`, () => {
+      const wheel = (x: number, y: number) => ({
+        ...WHEEL,
+        position: [x, y, 0.2] as [number, number, number],
+        outer_edge: Math.sign(y) * 0.9,
+      });
+      const slot = game === 'nfsu' ? 'WHEEL' : 'FRONT_WHEEL';
+      const root = new Group();
+      const rim = mesh('W_RIM_A__W_SKIN1__DEFAULT');
+      root.add(rim);
+      const controller = new NfsuCarMeshController(root, {
+        ...info(),
+        game,
+        car: 'W',
+        objects: { W_RIM_A__W_SKIN1__DEFAULT: object },
+        light_textures: [],
+        markers: [],
+        // the car type's order: front left, front right, rear right, rear left (Y left)
+        wheels: [wheel(1.3, 0.75), wheel(1.3, -0.75), wheel(-1.3, -0.75), wheel(-1.3, 0.75)],
+        slots: [{ slot, stock: 0, parts: [part('STOCK', 0, 'W_RIM_A')] }],
+      });
+      expect(controller.hasWheels).toBeTrue();
+      expect(controller.hasWheelSlip).toBeFalse();
+      // NFSU2: the stock rim's outer face on the outer edge, its centre half its 0.184 inside
+      const y = game === 'nfsu' ? 0.75 : 0.9 - 0.092;
+      expect(controller.wheelPositions.map(p => p.map(x => +x.toFixed(4)))).toEqual([
+        [1.3, y, 0.2],
+        [1.3, -y, 0.2],
+        [-1.3, y, 0.2],
+        [-1.3, -y, 0.2],
+      ]);
+      // the middle of the rim mesh (its outer face at y 0, 0.184 wide) at each of the car type's wheels
+      const centres = () => {
+        const middle = new Vector3(0, 0.092, 0);
+        const copies = rim.children as Mesh[];
+        return [rim.matrix, ...copies.map(c => rim.matrix.clone().multiply(c.matrix))].map(m =>
+          middle
+            .clone()
+            .applyMatrix4(m)
+            .toArray()
+            .map(x => +x.toFixed(4)),
+        );
+      };
+      const rest = centres();
+      controller.setWheelLift(0, 0.05);
+      controller.setWheelLift(2, -0.03);
+      const lifted = centres().map((c, i) => c.map((x, j) => +(x - rest[i][j]).toFixed(4) + 0));
+      // front left, front right, rear right, rear left
+      expect(lifted).toEqual([
+        [0, 0, 0.05],
+        [0, 0, 0],
+        [0, 0, 0],
+        [0, 0, -0.03],
+      ]);
+      controller.dispose();
+    });
+  }
 
   it("flashes NFSMW's sirens (speed.exe 0x742950)", () => {
     const markers = [

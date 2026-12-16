@@ -47,7 +47,7 @@ describe('OripGeometryBlockUiComponent', () => {
     await loading;
     expect(shownController()).toBeNull();
 
-    // the tyres' frames, drawn 30 times a second while a controller is shown
+    // the tyres' frames, updated 60 times a second while a controller is shown
     await new Promise(resolve => setTimeout(resolve, 100));
     expect(update).not.toHaveBeenCalled();
   });

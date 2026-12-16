@@ -109,6 +109,8 @@ export class EaglModelBlockUiComponent extends ModelBlockUiBase<Nfs6CarMeshContr
       if (!meshController) {
         return;
       }
+      // the wheels spinning
+      this.shown.everyFrame(dt => meshController.update(dt));
       this.disposeTextures();
       this.textureVersion = `?v=${Date.now()}.${++this.textureLoads}`;
       // relative to lighting.json

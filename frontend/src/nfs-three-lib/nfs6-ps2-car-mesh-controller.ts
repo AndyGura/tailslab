@@ -644,6 +644,8 @@ function ps2ShadingInShader(
 
 // object "<lod>_<part>__<material>": wheel parts at a wheel
 const WHEEL_PART_REGEX = /^(?:hp|mp|lp|vlp)_(tire|brake|wheel_blur)_(fl|fr|rr|rl)(?:__|$)/;
+// car.json's wheel names in CarMeshController.wheelPositions' order
+const WHEEL_NAMES = ['fl', 'fr', 'rl', 'rr'];
 
 /** Options of Nfs6Ps2CarMeshController */
 export type Nfs6Ps2CarMeshOptions = {
@@ -659,21 +661,21 @@ export type Nfs6Ps2CarMeshOptions = {
  * car.json "meshes" entry gets a material of its own), switches paints (materials "skin" and "skin_b", and the
  * lighting material "CARSKIN"), the lights (setLights: the materials of the light slots get their "on" textures,
  * the light flares of car.json "flares" are drawn as the game does, setupFlares), spins
- * and steers the wheels (tyres and blur discs spin, brakes steer only), shows the animated textures' frames by the
- * time (car.json "textures" `animation`: the props' neon barriers and bulbs). An export without "meshes" (older) shows
- * its vertex colours. Depends only on three.js, so it can be reused outside the GUI.
- * CarMeshController: the lights' state (`setLights`; the siren of a pursuit), no nitrous or damage (the scuffs are a
- * level of detail's meshes); lit by `sceneLighting`
+ * and steers the wheels (tyres and blur discs spin by `update`, brakes steer only), shows the animated textures'
+ * frames by the time (car.json "textures" `animation`: the props' neon barriers and bulbs). An export without "meshes"
+ * (older) shows its vertex colours. Depends only on three.js, so it can be reused outside the GUI.
+ * CarMeshController: the lights' state (`setLights`; the siren of a pursuit), the wheels' lifts; no wheel slip,
+ * nitrous or damage (the scuffs are a level of detail's meshes); lit by `sceneLighting`
  */
 export class Nfs6Ps2CarMeshController implements CarMeshController {
-  private wheels: { mesh: Mesh; isFront: boolean; spins: boolean }[] = [];
+  // the wheel parts: their wheel (WHEEL_NAMES index), whether a tyre, and position at rest
+  private wheels: { mesh: Mesh; isFront: boolean; spins: boolean; wheel: number; tyre: boolean; rest: Vector3 }[] = [];
   private spinAngle = 0;
   private readonly materials: { [name: string]: Material[] } = {};
   private readonly originalMaps = new Map<Material, Texture | null>();
   private readonly textureLoader = new AssetTextureLoader();
   private readonly textures: { [url: string]: Promise<Texture> } = {};
   private readonly animations: TextureAnimationFrames[] = [];
-  private animationTimer: any = null;
   // the clock of the animated textures: seconds since the controller was made
   private readonly start = performance.now();
   private readonly lightingUniforms = new LightingUniforms();
@@ -857,38 +859,48 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
   readonly hasDamage = false;
   damage = 0;
 
-  /** The wheels, flares and animated textures change by their own clocks */
-  update(_deltaMs: number): void {}
+  /** The wheels spun at `speed` for `deltaMs`; the flares and animated textures change by their own clocks */
+  update(deltaMs: number): void {
+    if (this.speed === 0) {
+      return;
+    }
+    // negative angle rolls wheels forward
+    this.spinAngle -= (this.speed / this.wheelRadius) * (deltaMs / 1000);
+    this.updateWheels();
+  }
+
+  readonly hasWheelSlip = false;
+  frontWheelspin = false;
+  rearWheelspin = false;
+  frontWheelsLocked = false;
+  rearWheelsLocked = false;
+  groundSpeed = 0;
+
+  /**
+   * The tyres' centres at rest (their pivots, car.json's wheel positions), front left, front right, rear left, rear
+   * right; empty without the four tyres
+   */
+  get wheelPositions(): readonly (readonly [number, number, number])[] {
+    const tyres = WHEEL_NAMES.map((_, i) => this.wheels.find(w => w.wheel === i && w.tyre));
+    return tyres.every(w => !!w) ? tyres.map(w => w!.rest.toArray()) : [];
+  }
+
+  /** The parts of wheel `index` (wheelPositions) `lift` m up */
+  setWheelLift(index: number, lift: number): void {
+    for (const { mesh, wheel, rest } of this.wheels) {
+      if (wheel === index) {
+        mesh.position.set(rest.x, rest.y, rest.z + lift);
+      }
+    }
+  }
 
   /** The lights of the car's flares (none without "flares" in car.json) */
   get flareLights(): Nfs6Ps2FlareLight[] {
     return [...new Set(this.flares.map(x => x.flare.light))];
   }
 
-  private _speed = 0;
-  /** Car speed in m/s, the wheels spin at it */
-  get speed(): number {
-    return this._speed;
-  }
-
-  set speed(value: number) {
-    const wasSpinning = this._speed !== 0;
-    this._speed = value;
-    if (wasSpinning === (value !== 0)) {
-      return;
-    }
-    if (this.animationTimer) {
-      clearInterval(this.animationTimer);
-      this.animationTimer = null;
-    }
-    if (value !== 0) {
-      this.animationTimer = setInterval(() => {
-        // negative angle rolls wheels forward
-        this.spinAngle -= this._speed / this.wheelRadius / 60;
-        this.updateWheels();
-      }, 1000 / 60);
-    }
-  }
+  /** Car speed in m/s, the wheels spin at it in `update` */
+  speed = 0;
 
   private _steeringAngle = 0;
   /** Front wheels' angle in radians, positive to the left */
@@ -955,7 +967,14 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
         geometry.translate(-pivot.x, -pivot.y, -pivot.z);
         o.position.add(pivot);
         o.rotation.order = 'ZXY';
-        this.wheels.push({ mesh: o, isFront: match[2].startsWith('f'), spins: match[1] !== 'brake' });
+        this.wheels.push({
+          mesh: o,
+          isFront: match[2].startsWith('f'),
+          spins: match[1] !== 'brake',
+          wheel: WHEEL_NAMES.indexOf(match[2]),
+          tyre: match[1] === 'tire',
+          rest: o.position.clone(),
+        });
       }
     });
     if (this.skins.length > 0 && this.materials['skin']) {
@@ -1245,10 +1264,6 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
   }
 
   dispose() {
-    if (this.animationTimer) {
-      clearInterval(this.animationTimer);
-      this.animationTimer = null;
-    }
     for (const { mesh } of this.flares) {
       mesh.removeFromParent();
       (mesh.material as Material).dispose();

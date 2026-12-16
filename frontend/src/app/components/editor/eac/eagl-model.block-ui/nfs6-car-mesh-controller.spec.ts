@@ -208,29 +208,58 @@ describe('Nfs6CarMeshController', () => {
     expect(hood.material).not.toBe(paint);
   });
 
-  it('spins the wheels while the speed is set every frame, backwards in reverse', () => {
-    jasmine.clock().install();
-    try {
-      const controller = new Nfs6CarMeshController(car, [], []);
-      const wheel = car.getObjectByName('hp_6_ALPHA_OPAQUE_RUBBER_Shape')!;
-      for (let i = 0; i < 10; i++) {
-        controller.speed = 10;
-        jasmine.clock().tick(1000 / 60);
-      }
-      // negative angle rolls forward
-      expect(wheel.rotation.x).toBeLessThan(0);
-      const forward = wheel.rotation.x;
-      controller.speed = -10;
-      jasmine.clock().tick(1000 / 60);
-      expect(wheel.rotation.x).toBeGreaterThan(forward);
-      controller.speed = 0;
-      const stopped = wheel.rotation.x;
-      jasmine.clock().tick(1000);
-      expect(wheel.rotation.x).toBe(stopped);
-      controller.dispose();
-    } finally {
-      jasmine.clock().uninstall();
+  it('spins the wheels by update while the speed is set every frame, backwards in reverse', () => {
+    const interval = spyOn(window, 'setInterval').and.callThrough();
+    const controller = new Nfs6CarMeshController(car, [], []);
+    const wheel = car.getObjectByName('hp_6_ALPHA_OPAQUE_RUBBER_Shape')!;
+    for (let i = 0; i < 10; i++) {
+      controller.speed = 10;
+      controller.update(1000 / 60);
     }
+    expect(interval).not.toHaveBeenCalled();
+    // negative angle rolls forward
+    expect(wheel.rotation.x).toBeCloseTo(-10 / 0.33 / 6, 6);
+    const forward = wheel.rotation.x;
+    controller.speed = -10;
+    controller.update(1000 / 60);
+    expect(wheel.rotation.x).toBeGreaterThan(forward);
+    controller.speed = 0;
+    const stopped = wheel.rotation.x;
+    controller.update(1000);
+    expect(wheel.rotation.x).toBe(stopped);
+    controller.dispose();
+  });
+
+  it('has the wheels at their tyres and lifts each with its brake caliper', () => {
+    car.add(
+      mesh('hp_7_ALPHA_OPAQUE_RUBBER_Shape1', -0.8, 1.1, 0.2),
+      mesh('hp_9_ALPHA_OPAQUE_RUBBER_Shape3', 0.8, -1.6, 0.2),
+      // the front right wheel's lower level of detail
+      mesh('mp_6_ALPHA_OPAQUE_RUBBER_LOD_WHEEL_Shape', 0.8, 1.1, 0.24),
+    );
+    const controller = new Nfs6CarMeshController(car, [], []);
+    expect(controller.hasWheelSlip).toBeFalse();
+    // front left, front right (the mean of its levels of detail), rear left, rear right (X right, Y forward)
+    expect(controller.wheelPositions.map(p => p.map(x => +x.toFixed(4)))).toEqual([
+      [-0.8, 1.1, 0.2],
+      [0.8, 1.1, 0.22],
+      [-0.8, -1.6, 0.2],
+      [0.8, -1.6, 0.2],
+    ]);
+    const names = [
+      'hp_6_ALPHA_OPAQUE_RUBBER_Shape',
+      'mp_6_ALPHA_OPAQUE_RUBBER_LOD_WHEEL_Shape',
+      'hp_18_ALPHA_OPAQUE_BRAKE_2Shape',
+      'hp_7_ALPHA_OPAQUE_RUBBER_Shape1',
+      'hp_8_ALPHA_OPAQUE_RUBBER_Shape2',
+    ];
+    const rest = names.map(name => car.getObjectByName(name)!.position.clone());
+    controller.setWheelLift(1, 0.05);
+    controller.steeringAngle = 0.2;
+    const lifted = names.map((name, i) => +(car.getObjectByName(name)!.position.z - rest[i].z).toFixed(6));
+    expect(lifted).toEqual([0.05, 0.05, 0.05, 0, 0]);
+    expect(car.getObjectByName('hp_6_ALPHA_OPAQUE_RUBBER_Shape')!.rotation.z).toBeCloseTo(0.2, 6);
+    controller.dispose();
   });
 
   it('loads skins from the given folder', () => {

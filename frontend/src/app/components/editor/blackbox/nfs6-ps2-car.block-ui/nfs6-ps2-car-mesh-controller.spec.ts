@@ -96,6 +96,44 @@ describe('Nfs6Ps2CarMeshController', () => {
     expect(car.getObjectByName('hp_body__skin')!.rotation.z).toBe(0);
   });
 
+  it('spins the tyres by update, has the tyres at their wheels and lifts each with its parts', () => {
+    const interval = spyOn(window, 'setInterval').and.callThrough();
+    car.add(
+      mesh('hp_tire_fr__skin', 0.8, 1.3, 0.3),
+      mesh('hp_tire_rl__skin', -0.8, -1.4, 0.3),
+      mesh('mp_tire_fl__skin', -0.8, 1.3, 0.3),
+    );
+    const controller = new Nfs6Ps2CarMeshController(car, INFO, [], '');
+    expect(controller.hasWheelSlip).toBeFalse();
+    // front left, front right, rear left, rear right
+    expect(controller.wheelPositions).toEqual([
+      [-0.8, 1.3, 0.3],
+      [0.8, 1.3, 0.3],
+      [-0.8, -1.4, 0.3],
+      [0.8, -1.4, 0.3],
+    ]);
+    const tyre = car.getObjectByName('hp_tire_fl__skin')!;
+    controller.speed = 9;
+    expect(tyre.rotation.x).toBe(0);
+    controller.update(100);
+    // radius 0.3: 3 radians in 100 ms, rolling forward
+    expect(tyre.rotation.x).toBeCloseTo(-3, 6);
+    expect(interval).not.toHaveBeenCalled();
+    const names = ['hp_tire_fl__skin', 'mp_tire_fl__skin', 'hp_brake_fr__BRAKESFRONT', 'hp_tire_fr__skin'];
+    const rest = names.map(name => car.getObjectByName(name)!.position.z);
+    controller.setWheelLift(0, 0.04);
+    controller.setWheelLift(1, -0.01);
+    expect(names.map((name, i) => +(car.getObjectByName(name)!.position.z - rest[i]).toFixed(6))).toEqual([
+      0.04, 0.04, -0.01, -0.01,
+    ]);
+    expect(tyre.rotation.x).toBeCloseTo(-3, 6);
+    controller.dispose();
+  });
+
+  it('has no wheel positions without the four tyres', () => {
+    expect(new Nfs6Ps2CarMeshController(car, INFO, [], '').wheelPositions).toEqual([]);
+  });
+
   it('knows the paint and the lights', () => {
     const controller = new Nfs6Ps2CarMeshController(
       car,

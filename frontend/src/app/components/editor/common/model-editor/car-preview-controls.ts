@@ -25,6 +25,18 @@ export const wheelSpeedControl = (change: (speed: number) => void): EditorContro
   change: t => change(sliderSpeed(t)),
 });
 
+/** Car preview's suspension slider, `change` gets the wheels' lift in m */
+export const wheelLiftControl = (change: (lift: number) => void): EditorControl => ({
+  label: 'Suspension lift',
+  type: 'slider',
+  minValue: -0.1,
+  maxValue: 0.1,
+  valueStep: 0.005,
+  value: 0,
+  format: v => `${(v * 100).toFixed(1)} cm`,
+  change,
+});
+
 /** Car preview's steering slider, `change` gets the front wheels' angle in radians */
 export const steeringControl = (change: (angle: number) => void): EditorControl => ({
   label: 'Steering angle',
@@ -40,13 +52,14 @@ export const steeringControl = (change: (angle: number) => void): EditorControl 
 export const CAR_FEATURES_TITLE = 'Car features';
 
 /** A feature of `carFeatureControls` a component shows its own way instead */
-export type CarFeature = 'wheels' | 'headlights' | 'brakeLights' | 'reverseLights' | 'siren' | 'nitrous' | 'damage';
+export type CarFeature =
+  'wheels' | 'wheelSlip' | 'headlights' | 'brakeLights' | 'reverseLights' | 'siren' | 'nitrous' | 'damage';
 
 /**
  * Every car's "Car features" (CarMeshController): what the game's car has of what a race drives, the same controls for
- * every game: the wheels' speed and steering, the headlights, braking, reverse gear, the siren, nitrous, the damage of
- * the whole car. `except`: the features the component shows its own way (TNFS's light bar modes, FCE's low and high
- * beams)
+ * every game: the wheels' speed (over the ground too), steering and suspension lift (all four wheels), the tyres'
+ * slip per axle, the headlights, braking, reverse gear, the siren, nitrous, the damage of the whole car. `except`: the
+ * features the component shows its own way (TNFS's light bar modes, FCE's low and high beams)
  */
 export function carFeatureControls(c: CarMeshController, except: CarFeature[] = []): EditorControl[] {
   const shown = (feature: CarFeature, has: boolean) => has && !except.includes(feature);
@@ -59,8 +72,20 @@ export function carFeatureControls(c: CarMeshController, except: CarFeature[] = 
   const controls: EditorControl[] = [];
   if (shown('wheels', c.hasWheels)) {
     controls.push(
-      wheelSpeedControl(v => (c.speed = v)),
+      wheelSpeedControl(v => {
+        c.speed = v;
+        c.groundSpeed = Math.abs(v);
+      }),
       steeringControl(v => (c.steeringAngle = v)),
+      wheelLiftControl(v => [0, 1, 2, 3].forEach(i => c.setWheelLift(i, v))),
+    );
+  }
+  if (shown('wheelSlip', c.hasWheelSlip)) {
+    controls.push(
+      checkbox('Front wheelspin', c.frontWheelspin, v => (c.frontWheelspin = v)),
+      checkbox('Rear wheelspin', c.rearWheelspin, v => (c.rearWheelspin = v)),
+      checkbox('Front wheels locked', c.frontWheelsLocked, v => (c.frontWheelsLocked = v)),
+      checkbox('Rear wheels locked', c.rearWheelsLocked, v => (c.rearWheelsLocked = v)),
     );
   }
   if (shown('headlights', c.hasHeadlights)) {

@@ -1,9 +1,9 @@
 /**
  * The controller a model component makes for the model the editor shows (a car mesh controller...): one at a time,
  * disposed when the next model loads (`start`) and when the component is destroyed (`dispose`), with the timers of
- * its controls (`debounce`: a paint picked, `every`: the tyres' frames). A load awaiting the export's files makes its
- * controller with `make`, which makes none for a load overtaken by the next one or by the destroy; `isCurrent` after
- * any other await
+ * its controls (`debounce`: a paint picked, `every`, `everyFrame`: a car's `update`). A load awaiting the export's
+ * files makes its controller with `make`, which makes none for a load overtaken by the next one or by the destroy;
+ * `isCurrent` after any other await
  */
 export class ShownModelController<T extends { dispose(): void }> {
   private load = 0;
@@ -45,6 +45,17 @@ export class ShownModelController<T extends { dispose(): void }> {
   // `func` every `ms` while the controller is shown
   every(func: () => void, ms: number) {
     this.intervals.push(setInterval(func, ms));
+  }
+
+  // `update` 60 times a second while the controller is shown, with the time since the last call (ms): a car mesh
+  // controller's frames (CarMeshController.update)
+  everyFrame(update: (deltaMs: number) => void) {
+    let last = performance.now();
+    this.every(() => {
+      const now = performance.now();
+      update(now - last);
+      last = now;
+    }, 1000 / 60);
   }
 
   // the component destroyed: no controller from then on

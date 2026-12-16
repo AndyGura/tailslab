@@ -2,6 +2,7 @@ import { Entity3d, MapGraph, MapGraphNodeType } from '@gg-web-engine/core';
 import { ThreeDisplayObjectComponent, ThreeGgWorld } from '@gg-web-engine/three';
 import {
   Camera,
+  ClampToEdgeWrapping,
   LinearFilter,
   Material,
   Mesh,
@@ -141,8 +142,10 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
   }
 
   // A texture of the track ("<textures>/<name>.png", else the export's own "textures/": the road lines' `lin<n>`),
-  // loaded once, filtered bilinearly without mipmaps and repeated as Glide draws it (grTexFilterMode bilinear,
-  // grTexClampMode wrap at the init 0x497318); the placeholder for one that can't be loaded
+  // loaded once, filtered bilinearly without mipmaps and clamped as Glide draws it (grTexFilterMode bilinear,
+  // grTexClampMode CLAMP on s and t at the init 0x497318, only the cars' reflection pass wraps: every polygon maps its
+  // whole image, a wrapped edge would take in the opposite one, e.g. a half tree's trunk); the placeholder for one
+  // that can't be loaded
   private texture(name: string): Promise<Texture> {
     let texture = this.textures.get(name);
     if (!texture) {
@@ -153,7 +156,7 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
         .then(t => {
           t.colorSpace = SRGBColorSpace;
           t.flipY = this.terrainTextureFlipY;
-          t.wrapS = t.wrapT = RepeatWrapping;
+          t.wrapS = t.wrapT = ClampToEdgeWrapping;
           t.magFilter = LinearFilter;
           t.minFilter = LinearFilter;
           t.generateMipmaps = false;

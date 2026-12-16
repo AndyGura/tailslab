@@ -195,6 +195,114 @@ describe('Nfs5CarMeshController', () => {
     controller.dispose();
   });
 
+  it('has the guessed wheels at their centres and lifts each, by the side the model has the left on', () => {
+    for (const turn of [false, true]) {
+      const root = new Group();
+      // the CRP's axes: x left, the front at -y; turned to Y forward: x right
+      for (const [x, y] of [
+        [0.7, -1.2],
+        [-0.7, -1.2],
+        [0.7, 1.3],
+        [-0.7, 1.3],
+      ]) {
+        root.add(mesh(y < 0 ? 'WheelFront_LOD1_ai0_page_3' : 'WheelRear_LOD1_ai0_page_3', x, y, 0.3));
+      }
+      // another level of detail's front left wheel
+      root.add(mesh('WheelFront_LOD2_ai0_page_3', 0.7, -1.2, 0.3));
+      const controller = new Nfs5CarMeshController(root, turn);
+      const s = turn ? -1 : 1;
+      expect(controller.wheelPositions.map(p => p.map(x => +x.toFixed(4) + 0))).toEqual([
+        [0.7 * s, -1.2 * s, 0.3],
+        [-0.7 * s, -1.2 * s, 0.3],
+        [0.7 * s, 1.3 * s, 0.3],
+        [-0.7 * s, 1.3 * s, 0.3],
+      ]);
+      controller.setWheelLift(0, 0.05);
+      const lifted = root.children.map(m => +(m.position.z - 0.3).toFixed(6));
+      expect(lifted).toEqual([0.05, 0, 0, 0, 0.05]);
+      controller.dispose();
+    }
+  });
+
+  it('has the wheels at their tyres and lifts each with its shadow, spinning by update', () => {
+    // the wheels at CRP (+-0.7, 0.3, -1.2) and (+-0.7, 0.3, 1.3): model (+-0.7, -1.2 / 1.3, 0.3), the left at +x
+    const wheel = (index: number, name: string, pivot: number, x: number, z: number) =>
+      article(index, name, {
+        slot: 13,
+        drawFlags: NFS5_DRAW_WHEELS,
+        wheel: (pivot - 1) & 3,
+        pivot,
+        transforms: { 1: at(x, 0.3, z) },
+      });
+    const data: Nfs5CarData = {
+      ...CAR,
+      articles: [
+        article(0, 'Body', { slot: 1 }),
+        wheel(1, 'WheelFront', 1, 0.7, -1.2),
+        wheel(2, 'WheelFront', 2, -0.7, -1.2),
+        wheel(3, 'WheelRear', 3, 0.7, 1.3),
+        wheel(4, 'WheelRear', 4, -0.7, 1.3),
+        wheel(5, 'WheelShadowFront', 0x12, 0.7, -1.2),
+      ],
+    };
+    const root = new Group();
+    const meshes = [
+      mesh('Body_a0_LOD1_ai0_page_0', 0, 0, 0.5, 1),
+      mesh('WheelFront_a1_LOD1_ai0_page_3_alpha', 0.7, -1.2, 0.3),
+      mesh('WheelFront_a2_LOD1_ai0_page_3_alpha', -0.7, -1.2, 0.3),
+      mesh('WheelRear_a3_LOD1_ai0_page_3_alpha', 0.7, 1.3, 0.3),
+      mesh('WheelRear_a4_LOD1_ai0_page_3_alpha', -0.7, 1.3, 0.3),
+      mesh('WheelShadowFront_a5_LOD1_ai0_page_3_alpha', 0.7, -1.2, 0.05, 0.1),
+    ];
+    root.add(...meshes);
+    const controller = new Nfs5CarMeshController(root, { car: data });
+    expect(controller.wheelPositions.map(p => p.map(x => +x.toFixed(4) + 0))).toEqual([
+      [0.7, -1.2, 0.3],
+      [-0.7, -1.2, 0.3],
+      [0.7, 1.3, 0.3],
+      [-0.7, 1.3, 0.3],
+    ]);
+    // the centre of each mesh where it is drawn
+    const centres = () => {
+      root.updateMatrixWorld(true);
+      return meshes.map(m => {
+        m.geometry.computeBoundingBox();
+        return m.geometry.boundingBox!.getCenter(new Vector3()).applyMatrix4(m.matrixWorld);
+      });
+    };
+    const rest = centres();
+    controller.steeringAngle = 0.3;
+    controller.setWheelLift(0, 0.05);
+    controller.setWheelLift(3, -0.02);
+    const lifted = centres().map((c, i) =>
+      c
+        .sub(rest[i])
+        .toArray()
+        .map(x => +x.toFixed(6) + 0),
+    );
+    expect(lifted).toEqual([
+      [0, 0, 0],
+      [0, 0, 0.05],
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, -0.02],
+      // the front left wheel's shadow (pivot 0x12), under its article's origin: turned in place, lifted
+      [0, 0, 0.05],
+    ]);
+    // spinning: a point on the tyre moves, its centre stays
+    const top = () => {
+      root.updateMatrixWorld(true);
+      return new Vector3(0.7, 1.3, 0.6).applyMatrix4(meshes[3].matrixWorld);
+    };
+    const before = top();
+    controller.speed = 10;
+    expect(top().distanceTo(before)).toBe(0);
+    controller.update(50);
+    expect(top().distanceTo(before)).toBeGreaterThan(0.01);
+    expect(centres()[3].distanceTo(rest[3])).toBeLessThan(1e-6);
+    controller.dispose();
+  });
+
   it('shows the articles of the race geometry configuration', () => {
     const { root } = car();
     const controller = new Nfs5CarMeshController(root, { car: CAR });

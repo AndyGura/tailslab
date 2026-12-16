@@ -660,6 +660,40 @@ describe('FceCarMeshController', () => {
     expect(fce3WheelSpinStep(80, true, true)).toBe(0.125);
   });
 
+  it('has the FCE3 wheels at their centres and lifts each, front left, front right, rear left, rear right', () => {
+    const car = new Object3D();
+    // the high level of detail's wheels 1..4 and the medium one's 7, 6, 9, 8 (the left side at -x)
+    const places: [string, number, number][] = [
+      ['hp_1_wheel', -0.8, 1.2],
+      ['hp_2_wheel', 0.8, 1.2],
+      ['hp_3_wheel', -0.8, -1.2],
+      ['hp_4_wheel', 0.8, -1.2],
+      ['mp_7_wheel', -0.8, 1.2],
+      ['mp_6_wheel', 0.8, 1.2],
+    ];
+    const wheels = places.map(([name, x, y]) => {
+      const wheel = new Mesh(new BoxGeometry(0.2, 0.6, 0.6).translate(x, y, 0.3));
+      wheel.name = name;
+      car.add(wheel);
+      return wheel;
+    });
+    const controller = new FceCarMeshController(car, 3, [], [], () => null);
+    expect(controller.wheelPositions.map(p => p.map(x => +x.toFixed(4)))).toEqual([
+      [-0.8, 1.2, 0.3],
+      [0.8, 1.2, 0.3],
+      [-0.8, -1.2, 0.3],
+      [0.8, -1.2, 0.3],
+    ]);
+    controller.setWheelLift(0, 0.06);
+    // both levels of detail's front left wheel
+    expect(wheels.map(w => +(w.position.z - 0.3).toFixed(6))).toEqual([0.06, 0, 0, 0, 0.06, 0]);
+    controller.speed = 20;
+    controller.update(100);
+    expect(wheels[0].rotation.x).not.toBe(0);
+    expect(wheels[0].position.z).toBeCloseTo(0.36, 6);
+    controller.dispose();
+  });
+
   it('spins the FCE3 wheels by the sim ticks passed', () => {
     const car = new Object3D();
     const wheels: Mesh[] = [];
@@ -669,13 +703,15 @@ describe('FceCarMeshController', () => {
       car.add(wheel);
       wheels.push(wheel);
     }
-    const now = spyOn(performance, 'now').and.returnValue(1000);
+    const interval = spyOn(window, 'setInterval').and.callThrough();
     const controller = new FceCarMeshController(car, 3, [], [], () => null);
     controller.speed = 6;
     controller.handbrake = true;
-    // 10 ticks of 1/64 s
-    now.and.returnValue(1000 + 10 * (1000 / 64));
-    (controller as any).spinWheels();
+    expect(interval).not.toHaveBeenCalled();
+    expect(wheels[0].rotation.x).toBe(0);
+    // 10 ticks of 1/64 s: 6 in 100 ms, 4 more in the next 56.25 ms
+    controller.update(100);
+    controller.update(56.25);
     // front 10 * 0.05 turns, rear (handbrake) 10 * 0.0125 turns; negative rolls forward
     expect(wheels[0].rotation.x).toBeCloseTo(-Math.PI, 6);
     expect(wheels[1].rotation.x).toBeCloseTo(-Math.PI / 4, 6);

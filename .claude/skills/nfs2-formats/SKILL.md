@@ -56,8 +56,13 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   corners where the export maps them (by `uv_flip`; `uv_flip` and `is_triangle` stay in the fields) and the
   frames' texture names (`frameTextureName` of `Nfs2CarMeshController`). The "Car features" and "NFS2 paint" controls
   are a car's only (racers and traffic: polygons outside the medium poly parts), a track object's model has none.
-  `Nfs2CarMeshController.applyDrawState(state, simTick)` draws the game's car state once per frame (nfs-web); its
-  `speed`, `steeringAngle` and `brakeLightsOn` drive a preview of their own clock (TailsLab).
+  `Nfs2CarMeshController` draws a car from the `CarMeshController` inputs: `update(deltaMs)` counts the 64 Hz sim
+  ticks and draws the inputs as the exe's fields (forward / horizontal speed 16.16, the steer of the angle at the full
+  factor, `NFS2_STEER_RADIANS_PER_UNIT`, brake 0xff, wheelspin / front wheelspin, locked wheels bits 1 / 2, race state
+  0, no crash vibration), a frame with a tick as the exe's frame in which the sim ticked (frame counter and wheel
+  bounce once); `applyDrawState(state, simTick)` draws the exe's raw fields instead. `wheelPositions`: the wheel
+  objects' boxes (a rear wheel's pivot is its inner part's position, near the car's middle); `setWheelLift` lifts a
+  wheel object, its bounce on top.
 - "Fixing Wheels" (nfs2sen.exe `R3DCar_LoadGeo` 0x45b860: the tyre quads of IDGO's front wheels and of every race
   car's rear wheels 5/256 m outward, rules in `GeoGeometry`'s description) is not applied by the export: the GEO's
   vertices are exported as stored, `Nfs2CarMeshController` (GUI viewer, nfs-web) moves those wheel parts at draw time
@@ -153,8 +158,9 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   animated texture (0x4483c7) and a special prop (FUN_004473e0 type 4); a road line has the shades of its road polygon
   `polygon_idx` (0x45c063). NFS2 TRKs have 0xffff (all 218). The export writes them as vertex colours.
 - Every polygon: texel x vertex colour (no 2x), blended SRC_ALPHA / ONE_MINUS_SRC_ALPHA, alpha test GREATER 0x10 (the
-  colour key 0x7c0 of the 0565 images, alpha 0 in the PNGs), bilinear without mipmaps, wrapped, no culling (types 8 / 9
-  both R3dfx_PolyQuad, which culls none of them). 32-bit QFS images have partial alpha: `translucent`
+  colour key 0x7c0 of the 0565 images, alpha 0 in the PNGs), bilinear without mipmaps, clamped (grTexClampMode CLAMP
+  on s and t; only the cars' reflection pass wraps), no culling (types 8 / 9 both R3dfx_PolyQuad, which culls none of
+  them). 32-bit QFS images have partial alpha: `translucent`
   (`nfs2_texture_kind`). The screen's gamma 1.5 (0x4086b7, grGammaCorrectionValue): the viewer draws x ^ (1 / 1.5).
 - Animated textures (`flags.animated` of the COL textures_map record): frame (g_sim_tick / `animation_delay`) %
   `animation_frames` of the QFS images from `texture_number` on, 64 ticks per second; only props use them (no terrain

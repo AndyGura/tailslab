@@ -128,6 +128,8 @@ export class FceGeometryBlockUiComponent extends ModelBlockUiBase<FceCarMeshCont
             },
           ),
       )!;
+      // the wheels spinning
+      this.shown.everyFrame(dt => meshController.update(dt));
       const controls: EditorControlGroup['controls'] = [];
       if (meshController.isPaintable) {
         paints.forEach(({ label, color }, i) =>

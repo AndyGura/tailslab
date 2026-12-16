@@ -195,6 +195,8 @@ export class CrpGeometryBlockUiComponent extends ModelBlockUiBase<Nfs5CarMeshCon
       if (!controller) {
         return;
       }
+      // the wheels spinning
+      this.shown.everyFrame(dt => controller.update(dt));
       this.materialTextures = extra.nfs5MaterialTextures ?? {};
       this.meshDrawRule = controller.hasModelData
         ? { drawn: mesh => controller.isShown(mesh), hide: hidden => controller.setHiddenMeshes(hidden) }

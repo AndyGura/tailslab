@@ -164,8 +164,9 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
   / 'texture', `sirenActive` + `updateLights`) replaces those colours in the fragment shader of the materials drawing
   these textures (not in a canvas copy: anti-fingerprinting browsers add noise to canvas reads), also in models without the wheel labels
   (COPMUST, low-poly: `hasWheels` false, no tyres / steering); its `CarMeshController` part (`brakeLightsOn` =
-  `tailLightsOn`, `speed` + `update(deltaMs)`: the tyre textures as if the car drove at that speed) is what the GUI's
-  "Car features" drive, the light bar modes are "TNFS light bar".
+  `tailLightsOn`; `update(deltaMs)`: the tyre textures by `speed`, the slip flags as the skid bits and `groundSpeed`
+  for the standing front tyres, then the siren; `wheelPositions` / `setWheelLift` the wheel labels' meshes) is what the
+  GUI's "Car features" drive, the light bar modes are "TNFS light bar".
   nfs-web reads these keys: keep them stable.
 - The game draws a partition's polygons sorted by the depth of their first two corners (Shell sort from list order),
   and its quad / triangle painters depend on the corner order. So the export writes a quad as one face (split along

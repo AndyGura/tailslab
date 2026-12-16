@@ -21,13 +21,15 @@ export const TYRE_SKID_LOCKED = 1;
 export const TYRE_SKID_SPIN = 2;
 
 // gfx_car_tyre_textures: one drawn frame per 30 Hz tick; speeds in physics m/s (16.16 0x1999, 0xa0000, 0x1e0000)
-const TYRE_FRAME_MS = 1000 / 30;
+export const TYRE_FRAME_MS = 1000 / 30;
 const MAX_TYRE_FRAMES_PER_UPDATE = 4;
 const TYRE_STILL_SPEED = 0x1999 / 0x10000;
 const TYRE_FLICKER_SPEED = 10;
 const TYRE_FAST_SPEED = 30;
-// position change in a frame under which the front tyres stand (0x1999, |dx| + |dy|)
+// movement in a frame under which the front tyres stand (0x1999, the original's |dx| + |dy|)
 const TYRE_STILL_MOVE = 0x1999 / 0x10000;
+// interface index of CarMeshController.wheelPositions (front left, front right, rear left, rear right) -> `wheels` index
+const WHEEL_OF_INTERFACE = [1, 0, 3, 2];
 
 /*
  * How the original draws a car (DOS gfx_draw_car_model 0x74766, gfx_ori_sort_polys 0xa1a00; PSX and SE the same): the
@@ -207,8 +209,9 @@ function biasTowardCamera(material: Material, gap: { value: number }) {
 
 /**
  * TNFS car (PC, PSX, Saturn): the tyre textures (`updateTyres`), steering, the tail lights the game lights while
- * braking (`tailLightsOn`), a cop's light bar (`lightBar`, `sirenActive`, `updateLights`). CarMeshController: no
- * headlights, reverse lights, nitrous, damage, dummies or lighting (the cars are drawn unlit)
+ * braking (`tailLightsOn`), a cop's light bar (`lightBar`, `sirenActive`, `updateLights`), both by `update`.
+ * CarMeshController: the wheel slip is the tyre skid bits; no headlights, reverse lights, nitrous, damage, dummies or
+ * lighting (the cars are drawn unlit)
  */
 export class TnfsCarMeshController implements CarMeshController {
   frontTyreMaterial: MeshBasicMaterial | null = null;
@@ -223,11 +226,10 @@ export class TnfsCarMeshController implements CarMeshController {
   tyreTextures: Texture[] = [];
   private frontTyreIndex = 0;
   private rearTyreIndex = 0;
-  // the original's frame phases (start values as there) and the position at the previous frame, see updateTyres
+  // the original's frame phases (start values as there), see updateTyres
   private tyreFrameTime = 0;
   private tyrePhase = 1;
   private tyrePhaseSlow = 1;
-  private tyrePrevPosition: Point3 | null = null;
   // the Diablo's front tyres turn whether the car moves or not, see updateTyres
   private readonly frontTyresIgnoreMotion: boolean;
 
@@ -282,10 +284,41 @@ export class TnfsCarMeshController implements CarMeshController {
 
   // CarMeshController
 
-  /** The car's speed (m/s) the tyre textures follow in `update`; the game passes it to `updateTyres` with the skids */
+  /** The car's speed along its length (m/s, speed_local_lon): the tyre textures follow its size (updateTyres) */
   speed = 0;
-  // where the car is in `update`'s motion along x (the front tyres stand on a car that does not move, see updateTyres)
-  private previewX = 0;
+  /** The car's movement over the ground (m/s): the front tyres stand below 0.1 m per frame (updateTyres) */
+  groundSpeed = 0;
+
+  /** The tyre skid bits (updateTyres), for a model with wheels */
+  get hasWheelSlip(): boolean {
+    return this.hasWheels;
+  }
+
+  /** TYRE_SKID_SPIN of the front axle */
+  frontWheelspin = false;
+  /** TYRE_SKID_SPIN of the rear axle */
+  rearWheelspin = false;
+  /** TYRE_SKID_LOCKED of the front axle (wins over the spin) */
+  frontWheelsLocked = false;
+  /** TYRE_SKID_LOCKED of the rear axle (wins over the spin) */
+  rearWheelsLocked = false;
+
+  private _wheelPositions: [number, number, number][] = [];
+  /** wheelIdlePositions in the interface's order: front left, front right, rear left, rear right */
+  get wheelPositions(): readonly (readonly [number, number, number])[] {
+    return this._wheelPositions;
+  }
+
+  /** The wheel's mesh at its idle position + (0, 0, lift) */
+  setWheelLift(index: number, lift: number): void {
+    const i = WHEEL_OF_INTERFACE[index];
+    const wheel = this.wheels[i];
+    if (!wheel) {
+      return;
+    }
+    const idle = this.wheelIdlePositions[i];
+    wheel.position.set(idle.x, idle.y, idle.z + lift);
+  }
 
   /** The tail lights are the brake lights: `tailLightsOn` */
   get hasBrakeLights(): boolean {
@@ -317,13 +350,9 @@ export class TnfsCarMeshController implements CarMeshController {
 
   moveDummy(_id: string, _position: [number, number, number]): void {}
 
-  /**
-   * The tyre textures as if the car drove along x at `speed` (x 1.25, as nfs-web's /car-tex-debug) without skids
-   * (`updateTyres`), and the siren (`updateLights`)
-   */
+  /** The tyre textures (`updateTyres`) and the siren (`updateLights`) */
   update(deltaMs: number): void {
-    this.previewX += (this.speed * 1.25 * deltaMs) / 1000;
-    this.updateTyres(deltaMs, this.speed, 0, 0, { x: this.previewX, y: 0, z: 0 });
+    this.updateTyres(deltaMs);
     this.updateLights(deltaMs);
   }
 
@@ -378,14 +407,15 @@ export class TnfsCarMeshController implements CarMeshController {
    * game time, whatever the render rate. Index 0..3 = tyr1..tyr4, on both axles.
    * - the speed (|speed_local_lon|, physics m/s): over 30 m/s tyr4, under 0.1 m/s tyr1, between them tyr3/tyr2 flipping
    *   every frame from 10 m/s, every second frame below;
-   * - per axle the tyre skid bits override it: TYRE_SKID_LOCKED tyr1, else TYRE_SKID_SPIN tyr4;
-   * - the front tyres also stand (tyr1) while the car moved less than 0.1 m in the frame, except on the Diablo (car model
-   *   id 1; id 10 too, a car not identified yet). The original measures that on x and the height (a bug: driving along
-   *   z it stops the front tyres), here on the ground plane.
+   * - per axle the tyre skid bits override it: TYRE_SKID_LOCKED tyr1 (`frontWheelsLocked`, `rearWheelsLocked`), else
+   *   TYRE_SKID_SPIN tyr4 (`frontWheelspin`, `rearWheelspin`);
+   * - the front tyres also stand (tyr1) while the car moves less than 0.1 m in the frame (`groundSpeed` x 1/30 s),
+   *   except on the Diablo (car model id 1; id 10 too, a car not identified yet). The original measures the position
+   *   change on x and the height (a bug: driving along z it stops the front tyres), here the speed over the ground.
    * The original keeps the frame phases and the previous position in globals, for the player's car only: each car has
    * its own here, every car is animated (AI racers keep tyr4 in the original).
    */
-  updateTyres(deltaMs: number, speed: number, skidFront: number, skidRear: number, position: Point3): void {
+  updateTyres(deltaMs: number): void {
     this.tyreFrameTime += deltaMs;
     let frames = Math.floor(this.tyreFrameTime / TYRE_FRAME_MS);
     if (frames < 1) {
@@ -397,7 +427,7 @@ export class TnfsCarMeshController implements CarMeshController {
       frames = MAX_TYRE_FRAMES_PER_UPDATE;
       this.tyreFrameTime = 0;
     }
-    const s = Math.abs(speed);
+    const s = Math.abs(this.speed);
     let index: number;
     if (s > TYRE_FAST_SPEED) {
       index = 3;
@@ -412,9 +442,9 @@ export class TnfsCarMeshController implements CarMeshController {
       }
       index = (s >= TYRE_FLICKER_SPEED ? this.tyrePhase : this.tyrePhaseSlow) + 1;
     }
-    const prev = this.tyrePrevPosition;
-    this.tyrePrevPosition = { ...position };
-    const moved = prev ? (Math.abs(position.x - prev.x) + Math.abs(position.y - prev.y)) / frames : 0;
+    const moved = (this.groundSpeed * TYRE_FRAME_MS) / 1000;
+    const skidFront = (this.frontWheelsLocked ? TYRE_SKID_LOCKED : 0) | (this.frontWheelspin ? TYRE_SKID_SPIN : 0);
+    const skidRear = (this.rearWheelsLocked ? TYRE_SKID_LOCKED : 0) | (this.rearWheelspin ? TYRE_SKID_SPIN : 0);
     const axle = (skid: number, i: number) => (skid & TYRE_SKID_LOCKED ? 0 : skid & TYRE_SKID_SPIN ? 3 : i);
     const rear = axle(skidRear, index);
     const front =
@@ -612,6 +642,11 @@ export class TnfsCarMeshController implements CarMeshController {
     if (!this.hasWheels) {
       this.wheels = [];
       this.frontWheels = [];
+    } else {
+      this._wheelPositions = WHEEL_OF_INTERFACE.map(i => {
+        const { x, y, z } = this.wheelIdlePositions[i];
+        return [x, y, z];
+      });
     }
     if (this.wheelIdlePositions[1]) {
       this.leftSideSign = Math.sign(this.wheelIdlePositions[1].x) || 1;

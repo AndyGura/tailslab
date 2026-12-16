@@ -34,20 +34,32 @@ describe('GeoGeometryBlockUiComponent', () => {
     expect(dispose).toHaveBeenCalledTimes(2);
   });
 
-  it('should stop the preview of the wheels and the paint picked once its model is loaded again', async () => {
-    const drawn = spyOn(Nfs2CarMeshController.prototype, 'applyDrawState').and.callThrough();
+  it("should update only the shown car's controller and drop the paint picked once its model is loaded again", async () => {
+    const updated: unknown[] = [];
+    spyOn(Nfs2CarMeshController.prototype, 'update').and.callFake(function (this: unknown) {
+      updated.push(this);
+    });
     const painted = spyOnProperty(Nfs2CarMeshController.prototype, 'color', 'set').and.callThrough();
     await component.onObjectLoaded(carMesh());
-    // the wheels turning: the controller's 64 Hz preview
+    const first = (component as any).meshController;
+    // the wheels turning: the controller's update every frame
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(updated).toContain(first);
     change('Wheel speed', 0.5);
     change('Car color', 0xff0000);
     await component.onObjectLoaded(carMesh());
+    const shown = (component as any).meshController;
 
-    drawn.calls.reset();
+    updated.length = 0;
     await new Promise(resolve => setTimeout(resolve, 100));
-    expect(drawn).not.toHaveBeenCalled();
+    expect(updated.length).toBeGreaterThan(0);
+    expect(updated.every(controller => controller === shown)).toBeTrue();
     expect(painted).not.toHaveBeenCalled();
+
     fixture.destroy();
+    updated.length = 0;
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(updated).toEqual([]);
   });
 
   it("should tell the part of an exported mesh as the handles' parts name it: its index in the parts", () => {

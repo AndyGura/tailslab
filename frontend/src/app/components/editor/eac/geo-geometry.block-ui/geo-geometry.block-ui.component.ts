@@ -44,6 +44,8 @@ export class GeoGeometryBlockUiComponent extends ModelBlockUiBase<Nfs2CarMeshCon
         load,
         () => new Nfs2CarMeshController(obj, this.preview.texturesPath!, { frames }),
       )!;
+      // the tyre and brake light frames, the wheel bounce: the controller's sim ticks
+      this.shown.everyFrame(dt => meshController.update(dt));
       if (!this.isCar) {
         this.customControls = [];
         this.cdr.markForCheck();

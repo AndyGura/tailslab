@@ -161,9 +161,8 @@ export class OripGeometryBlockUiComponent extends ModelBlockUiBase<TnfsCarMeshCo
         if (!meshController) {
           return;
         }
-        // the tyre textures and the siren by the controller's update (the tyres as if the car drove at the wheel speed)
-        const dt = 1000 / 30;
-        this.shown.every(() => meshController.update(dt), dt);
+        // the tyre textures and the siren by the controller's update
+        this.shown.everyFrame(dt => meshController.update(dt));
         // the light bar's modes are TNFS's own: not the shared siren switch
         const lightBar: EditorControl[] = isConsoleCar
           ? carColors?.light_bar

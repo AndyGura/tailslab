@@ -311,7 +311,6 @@ describe('Fce4CarParts', () => {
     ];
     const meshes = names.map(name => mesh(name, TRIANGLE));
     car.add(...meshes);
-    const now = spyOn(performance, 'now').and.returnValue(1000);
     const c = controller(car);
     c.setWheelDamage('frontLeft', 1);
     expect(meshes[0].rotation.y).toBeCloseTo(-0.025 * 2 * Math.PI, 6);
@@ -323,10 +322,49 @@ describe('Fce4CarParts', () => {
     expect(drawn(car, meshes[0])).toBeTrue();
     c.speed = 6;
     c.frontSliding = true;
-    now.and.returnValue(1000 + 10 * (1000 / 64));
-    (c as any).spinWheels();
+    // 10 ticks of 1/64 s
+    c.update(10 * (1000 / 64));
     expect(meshes[1].rotation.x).toBeCloseTo(0, 9);
     expect(meshes[3].rotation.x).toBeCloseTo(-Math.PI, 6);
+    c.dispose();
+  });
+
+  it('lifts each wheel with its brake (a middle wheel with the rear one of its side), over the damage tilt', () => {
+    const car = new Group();
+    // a box at x, y, z (the car's left at -x)
+    const at = (name: string, x: number, y: number, z: number) =>
+      mesh(name, [x - 0.1, y - 0.3, z - 0.3, x + 0.1, y + 0.3, z - 0.3, x, y, z + 0.3]);
+    const meshes = [
+      at('hp_10_HLFW__car00', -0.8, 1.3, 0.3),
+      at('hp_11_HRFW__car00', 0.8, 1.3, 0.3),
+      at('hp_12_HLRW__car00', -0.8, -1.3, 0.3),
+      at('hp_13_HRRW__car00', 0.8, -1.3, 0.3),
+      at('hp_14_HLMW__car00', -0.8, -0.2, 0.3),
+      at('hp_18_OLB__car00', -0.7, 1.3, 0.3),
+    ];
+    car.add(...meshes);
+    const c = controller(car);
+    expect(c.hasWheelSlip).toBeFalse();
+    // front left, front right, rear left, rear right: the wheels' boxes' centres
+    expect(c.wheelPositions.map(p => p.map(x => +x.toFixed(4)))).toEqual([
+      [-0.8, 1.3, 0.3],
+      [0.8, 1.3, 0.3],
+      [-0.8, -1.3, 0.3],
+      [0.8, -1.3, 0.3],
+    ]);
+    const rest = meshes.map(m => m.position.clone());
+    c.setWheelDamage('frontLeft', 1);
+    c.setWheelLift(0, 0.05);
+    c.setWheelLift(2, -0.04);
+    const lifted = meshes.map((m, i) => +(m.position.z - rest[i].z).toFixed(6));
+    // the front left wheel and its brake, the rear left wheel and the left middle one
+    expect(lifted).toEqual([0.05, 0, -0.04, 0, -0.04, 0.05]);
+    expect(meshes[0].position.x).toBe(rest[0].x);
+    // still tilted by its damage, steered with the front wheels
+    c.steeringAngle = 0.2;
+    expect(meshes[0].rotation.y).toBeCloseTo(-0.025 * 2 * Math.PI, 6);
+    expect(meshes[0].rotation.z).toBeCloseTo(0.2, 6);
+    expect(meshes[0].position.z - rest[0].z).toBeCloseTo(0.05, 9);
     c.dispose();
   });
 });

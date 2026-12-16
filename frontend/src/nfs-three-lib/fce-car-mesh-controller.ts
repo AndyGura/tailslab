@@ -242,12 +242,15 @@ const FCE4_BRAKE_REGEX = /^hp_\d+_O([LR])B(?=__|_|$)/i;
 
 // nfs3.exe, nfs4.exe: wheel spin steps per second (one per sim tick)
 const FCE_WHEEL_TICKS_PER_SECOND = 64;
+const FCE_WHEEL_TICK_MS = 1000 / FCE_WHEEL_TICKS_PER_SECOND;
 
 /** nfs4.exe 0x50bbb0 / 0x50bdd0: a damaged wheel (car+0x568.. 0..1) tilts 0.025 turn per unit about the forward axis */
 const FCE4_WHEEL_DAMAGE_TILT = 0.025 * 2 * Math.PI;
 
 /** Wheel places: FCE3 wheels 1..4 / 6..9, FCE4 ":H<L|R><F|R>W" (the middle wheels ":H<L|R>MW" follow the rear ones) */
 export type FceWheelPosition = 'frontLeft' | 'frontRight' | 'rearLeft' | 'rearRight';
+// the places in CarMeshController.wheelPositions' order
+const FCE_WHEEL_PLACES: FceWheelPosition[] = ['frontLeft', 'frontRight', 'rearLeft', 'rearRight'];
 
 /**
  * nfs3.exe 0x4b9140 (front wheels) / 0x4b9280 (rear wheels): the spin of a wheel in one sim tick (1/64 s), in turns,
@@ -709,10 +712,14 @@ type Wheel = {
   meshes: Mesh[];
   isFront: boolean;
   spins: boolean;
-  // FCE4: its place (middle wheels: the rear one of their side), the group that hides it
+  // FCE4: its place for hiding and damage (middle wheels: the rear one of the other side), the group that hides it
   position: FceWheelPosition | null;
   middle: boolean;
   group: Group | null;
+  // the wheel its lift is (FCE_WHEEL_PLACES index; middle wheels: the rear one of their side), -1 none
+  liftPlace: number;
+  // the centre its meshes turn about at rest
+  centre: Vector3;
 };
 
 /**
@@ -725,10 +732,12 @@ type Wheel = {
  * a material shared with another copy of the model gets this controller's paint.
  * FCE4 (NFS4): `parts` draws the car's parts as nfs4.exe (pop-up headlights, roof, driver, spoiler, body lean,
  * damage), the wheels tilt when damaged (setWheelDamage), hide (setWheelHidden), stop while sliding.
+ * The wheels spin by `speed` in `update`, at the sim's 64 Hz (fce3WheelSpinStep).
  * Chrome (hasChrome): the exe's environment mapped second pass (chromeInShader), FCE3 on the body, FCE4 on the
  * FCE4_CHROME_PARTS with nfs4.exe's colours (fce4ChromeColors: the track light, the sky top colour, the paint)
  * CarMeshController: the lights' state goes to `lights` (and `parts`); FCE4's damage of the whole car is a hit of every
- * vertex (Fce4CarParts.hit); no nitrous; lit by the scene's sky (chrome), not by a sun
+ * vertex (Fce4CarParts.hit); no wheel slip (FCE4's sliding wheels are `frontSliding` / `rearSliding`), no nitrous; lit
+ * by the scene's sky (chrome), not by a sun
  */
 export class FceCarMeshController implements CarMeshController {
   private wheels: Wheel[] = [];
@@ -802,12 +811,11 @@ export class FceCarMeshController implements CarMeshController {
   get isPaintable(): boolean {
     return this.paintTextures.size > 0;
   }
-  private animationTimer: any = null;
 
   private _speed = 0;
   /**
-   * Car speed in m/s, the wheels spin at it (backwards when negative). Can be set every frame. As nfs3.exe and
-   * nfs4.exe spin them (fce3WheelSpinStep)
+   * Car speed in m/s, the wheels spin at it in `update` (backwards when negative), as nfs3.exe and nfs4.exe spin them
+   * (fce3WheelSpinStep)
    */
   get speed(): number {
     return this._speed;
@@ -818,7 +826,6 @@ export class FceCarMeshController implements CarMeshController {
     if (this.lights) {
       this.lights.speed = value;
     }
-    this.updateAnimationTimer();
   }
 
   private _handbrake = false;
@@ -837,28 +844,18 @@ export class FceCarMeshController implements CarMeshController {
   /** FCE4: the rear wheels slide, they don't turn (nfs4.exe 0x50bdd0: car+0x4ec bit 1) */
   rearSliding = false;
 
-  // sim ticks of the spin done since the timer started, and that time (ms)
-  private spinTicks = 0;
-  private spinStart = 0;
+  // the time to the next sim tick of the spin (ms)
+  private spinTime = 0;
 
-  // the timer runs while the wheels spin
-  private updateAnimationTimer() {
-    if (!!this.animationTimer === (this._speed !== 0 && !this.disposed)) {
+  /** The wheels spun by the sim ticks of `deltaMs` (at most a second's), fce3WheelSpinStep per tick */
+  update(deltaMs: number): void {
+    this.spinTime += deltaMs;
+    const ticks = Math.floor(this.spinTime / FCE_WHEEL_TICK_MS);
+    this.spinTime -= ticks * FCE_WHEEL_TICK_MS;
+    if (ticks < 1 || this._speed === 0) {
       return;
     }
-    if (this.animationTimer) {
-      clearInterval(this.animationTimer);
-      this.animationTimer = null;
-      return;
-    }
-    this.spinTicks = 0;
-    this.spinStart = performance.now();
-    this.animationTimer = setInterval(() => this.spinWheels(), 1000 / 60);
-  }
-
-  private spinWheels() {
-    const ticks = Math.floor(((performance.now() - this.spinStart) * FCE_WHEEL_TICKS_PER_SECOND) / 1000);
-    for (; this.spinTicks < ticks; this.spinTicks++) {
+    for (let i = 0; i < Math.min(ticks, FCE_WHEEL_TICKS_PER_SECOND); i++) {
       for (const key of ['front', 'rear'] as const) {
         if (this.version === 4 && (key === 'front' ? this.frontSliding : this.rearSliding)) {
           continue;
@@ -1010,11 +1007,30 @@ export class FceCarMeshController implements CarMeshController {
   /** Lit by the scene's sky (the chrome), not by a sun */
   sceneLighting: SceneSun | null = null;
 
-  /** The wheels spin and the lights flash by their own clocks */
-  update(_deltaMs: number): void {}
-
   get hasWheels(): boolean {
     return this.wheels.length > 0;
+  }
+
+  readonly hasWheelSlip = false;
+  frontWheelspin = false;
+  rearWheelspin = false;
+  frontWheelsLocked = false;
+  rearWheelsLocked = false;
+  groundSpeed = 0;
+
+  private _wheelPositions: [number, number, number][] = [];
+  /** The spinning wheels' centres (the first level of detail's), front left, front right, rear left, rear right */
+  get wheelPositions(): readonly (readonly [number, number, number])[] {
+    return this._wheelPositions;
+  }
+
+  /** The wheels and brakes of a place lifted (a middle wheel with the rear wheel of its side) */
+  setWheelLift(index: number, lift: number): void {
+    for (const { meshes, liftPlace, centre } of this.wheels) {
+      if (liftPlace === index) {
+        meshes.forEach(m => m.position.set(centre.x, centre.y, centre.z + lift));
+      }
+    }
   }
 
   /**
@@ -1075,11 +1091,12 @@ export class FceCarMeshController implements CarMeshController {
         return;
       }
       const index = +match[2];
-      let wheel: Omit<Wheel, 'meshes' | 'group'> | null = null;
+      let wheel: Omit<Wheel, 'meshes' | 'group' | 'centre'> | null = null;
       if (version === 3) {
         for (const wheelIndices of [FCE3_HIGH_POLY_WHEELS, FCE3_MEDIUM_POLY_WHEELS]) {
-          if (wheelIndices.includes(index)) {
-            wheel = { isFront: wheelIndices.indexOf(index) < 2, spins: true, position: null, middle: false };
+          const place = wheelIndices.indexOf(index);
+          if (place >= 0) {
+            wheel = { isFront: place < 2, spins: true, position: null, middle: false, liftPlace: place };
           }
         }
       } else {
@@ -1095,13 +1112,20 @@ export class FceCarMeshController implements CarMeshController {
             position:
               axle === 'F' ? (left ? 'frontLeft' : 'frontRight') : left === (axle === 'R') ? 'rearLeft' : 'rearRight',
             middle: axle === 'M',
+            liftPlace: (axle === 'F' ? 0 : 2) + (left ? 0 : 1),
           };
         } else if (brakeMatch) {
-          wheel = { isFront: true, spins: false, position: left ? 'frontLeft' : 'frontRight', middle: false };
+          wheel = {
+            isFront: true,
+            spins: false,
+            position: left ? 'frontLeft' : 'frontRight',
+            middle: false,
+            liftPlace: left ? 0 : 1,
+          };
         }
       }
       if (wheel) {
-        (parts[index] = parts[index] || { meshes: [], group: null, ...wheel }).meshes.push(o);
+        (parts[index] = parts[index] || { meshes: [], group: null, centre: new Vector3(), ...wheel }).meshes.push(o);
       }
     });
     for (const [index, wheel] of Object.entries(parts)) {
@@ -1118,7 +1142,7 @@ export class FceCarMeshController implements CarMeshController {
         m.geometry.computeBoundingBox();
         box.union(m.geometry.boundingBox!);
       }
-      const center = box.getCenter(new Vector3());
+      const center = box.getCenter(wheel.centre);
       for (const m of wheel.meshes) {
         m.geometry.translate(-center.x, -center.y, -center.z);
         m.position.copy(center);
@@ -1129,6 +1153,12 @@ export class FceCarMeshController implements CarMeshController {
       if (version === 4 && wheel.spins && !wheel.middle && place >= 0 && !this.trackLightWheels[place]) {
         this.trackLightWheels[place] = wheel.meshes[0];
       }
+    }
+    const spinning = FCE_WHEEL_PLACES.map((_, place) =>
+      this.wheels.find(w => w.liftPlace === place && w.spins && !w.middle),
+    );
+    if (spinning.every(w => !!w)) {
+      this._wheelPositions = spinning.map(w => [w!.centre.x, w!.centre.y, w!.centre.z]);
     }
     // the lights are drawn with each level's body (CarDraw_Lights: nfs3 0x4b8740 from CarDraw_Race 0x4bb4c0, nfs4
     // 0x50a3b0 from Render_CarParts 0x50dd60)
@@ -1389,10 +1419,6 @@ export class FceCarMeshController implements CarMeshController {
     this.disposed = true;
     this.parts?.dispose();
     this.lights?.dispose();
-    if (this.animationTimer) {
-      clearInterval(this.animationTimer);
-      this.animationTimer = null;
-    }
     for (const paint of this.paintTextures.values()) {
       paint.enabled.value = 0;
       paint.mask.value?.dispose();

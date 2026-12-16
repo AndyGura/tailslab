@@ -563,8 +563,8 @@ function voodooEnvInShader(material: MeshBasicMaterial, reflection: number) {
 }
 
 /**
- * The exe's car fields the drawing reads (nfs2-physics.c `get_car_render`), raw values. Cars of other physics fill
- * them with nfs2DrawStateOf.
+ * The exe's car fields the drawing reads (nfs2-physics.c `get_car_render`), raw values: `applyDrawState`'s. The
+ * CarMeshController inputs make one per `update` (see Nfs2CarMeshController.update).
  */
 export interface Nfs2CarDrawState {
   /** car+0x2e4 ramped steering, -128..127, positive to the right */
@@ -584,8 +584,8 @@ export interface Nfs2CarDrawState {
   /** car+0x2d8 ramped brake 0..255: brake lights on when not 0 */
   brake: number;
   /**
-   * car+0x15c height above ground (16.16 m): with it, update moves the wheels (R3DCar_WheelBounce); without, the
-   * caller places them (`placeWheel`, `wheelIdlePositions`)
+   * car+0x15c height above ground (16.16 m): with it, a changed sim tick bounces the wheels (R3DCar_WheelBounce);
+   * without, they stay at their lifts (`setWheelLift`)
    */
   heightAboveGround?: number;
   /** car+0x67c, car+0x680: wheel vibration of the crash code (not ported: 0) */
@@ -593,20 +593,8 @@ export interface Nfs2CarDrawState {
   vibrationSpeed?: number;
 }
 
-/** A draw state for a car of other physics: speed m/s (negative reversing), steering -1..1 (positive right), braking */
-export const nfs2DrawStateOf = (speed: number, steering: number, braking: boolean): Nfs2CarDrawState => ({
-  steer: Math.round(Math.max(-1, Math.min(1, steering)) * 127),
-  forwardSpeed: Math.round(speed * 0x10000),
-  wheelspin: 0,
-  frontWheelspin: 0,
-  lockedWheels: 0,
-  raceState: 0,
-  horizontalSpeed: Math.round(Math.abs(speed) * 0x10000),
-  brake: braking ? 0xff : 0,
-});
-
-// the sim's tick rate: the frame counter and the wheel bounce change at most once per tick
-const SIM_TICK_MS = 1000 / 64;
+/** The sim's tick rate: the frame counter and the wheel bounce change at most once per tick */
+export const NFS2_SIM_TICK_MS = 1000 / 64;
 // the GLB root's render group order, + one per car: each car is drawn as a whole after the opaque scene
 const CAR_GROUP_ORDER = 1000;
 let nextCarGroupOrder = CAR_GROUP_ORDER;
@@ -617,6 +605,16 @@ const DEPTH_PASS_ORDER = 100 * LAYER_ORDER;
 const WHEEL_FIX_OFFSET = 5 / 256;
 // R3DCar_FrontWheelCallback 0x45baa0: steering angle factor limit
 const MAX_STEER_FACTOR = 0x2a;
+
+/**
+ * The front wheels' angle of one unit of the exe's steering (car+0x2e4, -128..127, positive to the right) at the full
+ * factor (R3DCar_FrontWheelCallback 0x45baa0: angle = 0x2a x steer x 2 pi / 0x10000): `steeringAngle` = -steer x this,
+ * which the controller turns back into the steer exactly (rounded, -128..127)
+ */
+export const NFS2_STEER_RADIANS_PER_UNIT = (MAX_STEER_FACTOR * 2 * Math.PI) / 0x10000;
+
+// interface index of CarMeshController.wheelPositions (front left, front right, rear left, rear right) -> wheel object
+const WHEEL_OF_INTERFACE = [1, 0, 3, 2];
 
 type AnimationGroup = 'front' | 'rear' | 'brake';
 
@@ -680,6 +678,8 @@ export const frameTextureName = (name: string, frame: number): string =>
  * view angle, wheel bounce, the game's wheel fix. Models converted before the extras: tyres animated (4 frames, every
  * NFS2 SE car has them), brake lights not, wheels turn about their quad's centre. With `voodooReflections`, the
  * reflections of nfs2sea.exe (see above; GLB attribute `_game_normal`, since 2026-11-23).
+ * Driven by the CarMeshController inputs and `update` (the 64 Hz sim ticks), or by the exe's raw fields
+ * (`applyDrawState`).
  * Not done (see nfs-web's src/nfs2/nfs2-physics/CLAUDE.md, "Car drawing"): body roll / pitch of the crash code, the
  * ground shadow, the track's light (tunnels), level of detail, traffic colors, the spoiler callbacks (MCF1's airbrake,
  * ISDE's and GT90's wings, CHEV's shaking hood part), the blinking after a wreck reset (Render_Cars, car+0x16c), body
@@ -710,23 +710,57 @@ export class Nfs2CarMeshController implements CarMeshController {
   private voodooReady = false;
   private _voodooReflections = false;
 
-  private state: Nfs2CarDrawState = nfs2DrawStateOf(0, 0, false);
-  // R3DCar_BodyCallback's frame counter (car+0x648) and the last sim tick seen
+  private state: Nfs2CarDrawState = {
+    steer: 0,
+    forwardSpeed: 0,
+    wheelspin: 0,
+    frontWheelspin: 0,
+    lockedWheels: 0,
+    raceState: 0,
+    horizontalSpeed: 0,
+    brake: 0,
+  };
+  // R3DCar_BodyCallback's frame counter (car+0x648), the last sim tick seen (applyDrawState) and the time of the next
+  // sim tick (update)
   private frameCounter = 0;
   private lastTick: number | null = null;
+  private tickTime = 0;
 
   // wheel pivots, order: front right, front left, rear right, rear left (parts 12, 14, 16, 18 with 13, 15, 17, 19)
-  public wheelIdlePositions: Point3[] = [];
+  private readonly wheelIdlePositions: Point3[] = [];
   private readonly wheelObjects: WheelObject[] = [];
+  // per wheel object: its lift (setWheelLift) and its bounce (R3DCar_WheelBounce), m
+  private readonly wheelLifts = [0, 0, 0, 0];
+  private readonly wheelBounces = [0, 0, 0, 0];
+  private _wheelPositions: [number, number, number][] = [];
 
   get hasWheels(): boolean {
     return this.wheelObjects.length > 0;
   }
 
-  /** Puts wheel `index` (see wheelIdlePositions) with its pivot at `position` (the model's frame) */
-  placeWheel(index: number, position: Point3) {
-    for (const m of this.wheelObjects[index]?.meshes ?? []) {
-      m.position.set(position.x, position.y, position.z);
+  /**
+   * The tyres' centres as drawn (the box of each wheel object's meshes at rest, not its pivot: a rear wheel's pivot is
+   * its inner part's position, near the car's middle), front left, front right, rear left, rear right
+   */
+  get wheelPositions(): readonly (readonly [number, number, number])[] {
+    return this._wheelPositions;
+  }
+
+  /** Wheel `index` (wheelPositions) `lift` m up, the bounce on top */
+  setWheelLift(index: number, lift: number): void {
+    const i = WHEEL_OF_INTERFACE[index];
+    if (i === undefined || !this.wheelObjects[i]) {
+      return;
+    }
+    this.wheelLifts[i] = lift;
+    this.placeWheel(i);
+  }
+
+  // a wheel object at its pivot, its lift and bounce on top
+  private placeWheel(i: number) {
+    const idle = this.wheelIdlePositions[i];
+    for (const m of this.wheelObjects[i].meshes) {
+      m.position.z = idle.z + this.wheelLifts[i] + this.wheelBounces[i];
     }
   }
 
@@ -1048,6 +1082,14 @@ export class Nfs2CarMeshController implements CarMeshController {
       this.wheelObjects.push({ meshes: wheelObjectMeshes, front: i < 2, viewKey: '' });
       this.wheelIdlePositions.push({ x: pivotPos.x, y: pivotPos.y, z: pivotPos.z });
     }
+    this._wheelPositions = WHEEL_OF_INTERFACE.map(i => {
+      const box = new Box3();
+      for (const m of this.wheelObjects[i].meshes) {
+        box.union(m.geometry.boundingBox!.clone().translate(m.position));
+      }
+      const { x, y, z } = box.getCenter(new Vector3());
+      return [x, y, z];
+    });
   }
 
   /**
@@ -1158,16 +1200,25 @@ export class Nfs2CarMeshController implements CarMeshController {
   }
 
   /**
-   * Once per drawn frame, with the car's state and the sim tick (cars of other physics: the time in 1/64 s ticks).
+   * Once per drawn frame instead of the CarMeshController inputs and `update`: the exe's car fields and its sim tick
+   * (a frame whose tick differs from the last one's is a frame in which the sim ticked), see `draw`
+   */
+  applyDrawState(state: Nfs2CarDrawState, simTick: number) {
+    const ticked = simTick !== this.lastTick;
+    this.lastTick = simTick;
+    this.draw(state, ticked);
+  }
+
+  /**
+   * A drawn frame, `ticked`: the sim ticked since the last one.
    * Tyres (R3DCar_BodyCallback 0x45bd50): a counter goes up once per drawn frame in which the sim ticked; forward
    * speed over 20 m/s frame 3, over 7 m/s 1 / 2 every frame, over 2.5 m/s every 2nd, over 0.2 m/s every 4th, else 0;
    * wheelspin blurs the rear (3), front wheelspin the front; locked wheels stand (0), both once the race is finished
-   * and the car below 2 m/s. Brake lights: frame 1 while the ramped brake is not 0.
+   * and the car below 2 m/s. Brake lights: frame 1 while the ramped brake is not 0. With the height above ground, the
+   * wheel bounce once per frame in which the sim ticked. The front wheels' steering when they are drawn (beforeRender)
    */
-  applyDrawState(state: Nfs2CarDrawState, simTick: number) {
+  private draw(state: Nfs2CarDrawState, ticked: boolean) {
     this.state = state;
-    const ticked = simTick !== this.lastTick;
-    this.lastTick = simTick;
     if (ticked) {
       this.frameCounter++;
     }
@@ -1209,12 +1260,12 @@ export class Nfs2CarMeshController implements CarMeshController {
   }
 
   /**
-   * R3DCar_WheelBounce 0x45bbc0, once per sim tick: the wheels drop by the height above ground (0.01..0.04 m) when
+   * R3DCar_WheelBounce 0x45bbc0, once per drawn frame in which the sim ticked: the wheels drop by the height above ground (0.01..0.04 m) when
    * the crash code vibrates them, and shake by a random part of the vibration (wheelspin: at least 0xb333, after the
    * drop: shaking only)
    */
   private updateWheelBounce(state: Nfs2CarDrawState) {
-    for (const [i, { meshes, front }] of this.wheelObjects.entries()) {
+    for (const [i, { front }] of this.wheelObjects.entries()) {
       let v = state.vibration ?? 0;
       if ((state.vibrationSpeed ?? 0) > 0x2c0000 && v <= 0x2666) {
         v = 0x2666;
@@ -1225,9 +1276,8 @@ export class Nfs2CarMeshController implements CarMeshController {
       }
       const shake = () => Math.trunc(fixmul(Math.floor(Math.random() * 0x1000000), v) / 0x1000);
       const offset = shake() > 0 ? -shake() - drop : shake() - drop;
-      for (const m of meshes) {
-        m.position.z = this.wheelIdlePositions[i].z + offset / 0x10000;
-      }
+      this.wheelBounces[i] = offset / 0x10000;
+      this.placeWheel(i);
     }
   }
 
@@ -1337,20 +1387,28 @@ export class Nfs2CarMeshController implements CarMeshController {
     }
   }
 
-  private previewTimer: any = null;
-  private previewSpeed = 0;
-  private previewSteering = 0;
-  private previewBrake = false;
-  private previewTick = 0;
+  // CarMeshController inputs: the setters only store them, `update` draws them
 
-  /** Preview without a game loop (TailsLab): brake lights on (the brake pedal) */
-  set brakeLightsOn(value: boolean) {
-    this.previewBrake = value;
-    this.startPreview();
-  }
+  /** Speed along the car's length (m/s, negative reversing): the exe's forward speed */
+  speed = 0;
+  /** The front wheels' angle (radians, positive to the left): the exe's steering, see NFS2_STEER_RADIANS_PER_UNIT */
+  steeringAngle = 0;
+  /** The brake pedal: the exe's ramped brake 0xff (not 0: the brake light frame) */
+  brakeLightsOn = false;
+  /** The exe's front wheelspin (car+0x2f8): the front tyres blurred */
+  frontWheelspin = false;
+  /** The exe's wheelspin (car+0x2f4): the rear tyres blurred */
+  rearWheelspin = false;
+  /** The exe's locked wheels bit 1 (car+0x2fc): the front tyres stand */
+  frontWheelsLocked = false;
+  /** The exe's locked wheels bit 2: the rear tyres stand */
+  rearWheelsLocked = false;
+  /** The exe's horizontal speed (car+0xbc, m/s) */
+  groundSpeed = 0;
 
-  get brakeLightsOn(): boolean {
-    return this.previewBrake;
+  /** The tyres' wheelspin and locked frames, for a model with wheels */
+  get hasWheelSlip(): boolean {
+    return this.hasWheels;
   }
 
   /** The model has brake lights (part 11 polygons with frames) */
@@ -1358,28 +1416,41 @@ export class Nfs2CarMeshController implements CarMeshController {
     return this.animations.has('brake');
   }
 
-  /** Preview without a game loop (TailsLab): speed in m/s, the tyres animate on their own */
-  set speed(value: number) {
-    this.previewSpeed = value;
-    this.startPreview();
+  /**
+   * The inputs as the exe's car fields: forward speed and horizontal speed 16.16, the steer of the angle at the full
+   * factor (NFS2_STEER_RADIANS_PER_UNIT), brake 0xff, the wheelspins 1, the locked wheels' bits; race state 0 (a
+   * finished race's locked wheels are the app's flags) and no vibration (not ported), the bounce on
+   */
+  private inputDrawState(): Nfs2CarDrawState {
+    const steer = Math.round(-this.steeringAngle / NFS2_STEER_RADIANS_PER_UNIT);
+    return {
+      steer: Math.max(-128, Math.min(127, steer)) + 0,
+      forwardSpeed: Math.round(this.speed * 0x10000),
+      wheelspin: this.rearWheelspin ? 1 : 0,
+      frontWheelspin: this.frontWheelspin ? 1 : 0,
+      lockedWheels: (this.frontWheelsLocked ? 1 : 0) | (this.rearWheelsLocked ? 2 : 0),
+      raceState: 0,
+      horizontalSpeed: Math.round(Math.max(0, this.groundSpeed) * 0x10000),
+      brake: this.brakeLightsOn ? 0xff : 0,
+      heightAboveGround: 0,
+      vibration: 0,
+      vibrationSpeed: 0,
+    };
   }
 
-  get speed(): number {
-    return this.previewSpeed;
-  }
-
-  /** Preview without a game loop (TailsLab): steering angle in radians, positive to the left, 0.5 is full */
-  set steeringAngle(value: number) {
-    this.previewSteering = value;
-    this.startPreview();
-  }
-
-  get steeringAngle(): number {
-    return this.previewSteering;
+  /**
+   * The 64 Hz sim ticks of `deltaMs` (NFS2_SIM_TICK_MS): the inputs drawn (`draw`), as a frame in which the sim ticked
+   * when one or more ticks passed (the frame counter once, the wheel bounce once)
+   */
+  update(deltaMs: number): void {
+    this.tickTime += deltaMs;
+    const ticks = Math.floor(this.tickTime / NFS2_SIM_TICK_MS);
+    this.tickTime -= ticks * NFS2_SIM_TICK_MS;
+    this.draw(this.inputDrawState(), ticks > 0);
   }
 
   // CarMeshController: the game draws no headlights, reverse lights, sirens, nitrous or damage and has no dummies; the
-  // preview (speed, steering, brake lights) runs on its own timer; the cars are drawn unlit
+  // cars are drawn unlit
   readonly hasHeadlights = false;
   headlightsOn = false;
   readonly hasReverseLights = false;
@@ -1394,26 +1465,7 @@ export class Nfs2CarMeshController implements CarMeshController {
 
   moveDummy(_id: string, _position: [number, number, number]): void {}
 
-  update(_deltaMs: number): void {}
-
-  private startPreview() {
-    if (!this.previewTimer) {
-      this.previewTimer = setInterval(
-        () =>
-          this.applyDrawState(
-            nfs2DrawStateOf(this.previewSpeed, -this.previewSteering / 0.5, this.previewBrake),
-            this.previewTick++,
-          ),
-        SIM_TICK_MS,
-      );
-    }
-  }
-
   dispose() {
-    if (this.previewTimer) {
-      clearInterval(this.previewTimer);
-      this.previewTimer = null;
-    }
     for (const { mesh: m, depthMesh, voodoo } of this.parts) {
       m.onBeforeRender = () => {};
       m.geometry.drawRange.count = Infinity;

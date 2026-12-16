@@ -47,8 +47,8 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
   `chromeTexture` (a track's `SKY.FSH` `CHRD`, the sphere map the game uses for nothing else), else the sky of the
   scene (`scene.background` when it is a cube texture, e.g. gg-web-engine's baked sky: the camera's direction
   reflected by the normal, dimmed by `fce3SkyChromeAlpha` to what the tracks' `CHRD` textures add on average), `chromeEnabled` off for none. The GUI uses the viewer's sky.
-  Wheels spin as nfs3.exe spins them (`fce3WheelSpinStep`: per 1/64 s tick, at most 8 turns per second; `handbrake`
-  slows the rear ones). nfs-web reads the mesh names, extras and the attribute: keep them stable.
+  Wheels spin as nfs3.exe spins them (`fce3WheelSpinStep`: per 1/64 s tick of `update`'s time, at most 8 turns per
+  second; `handbrake` slows the rear ones). nfs-web reads the mesh names, extras and the attribute: keep them stable.
 - `car00.tga`'s alpha is the paint mask (`assets/car00_paint_mask.png`, `fce3TexelColor`) but for 0: a texel without
   the 1555 alpha bit (Car_ConvertTexture 0x49cd00), drawn transparent (every car polygon is blended by texel alpha x
   vertex alpha, 0x4b59f0): the exported PNG has alpha 0 there, 255 elsewhere (`fce_alpha_key_mask`, as FCE4 and the

@@ -211,6 +211,8 @@ export class NfsuBinGeometryBlockUiComponent extends ModelBlockUiBase<NfsuCarMes
       if (!controller) {
         return;
       }
+      // the wheels rolling
+      this.shown.everyFrame(dt => controller.update(dt));
       // NFSMW's cars by day (its races), NFSU's and NFSU2's at night
       this.defaultSky = info.game === 'nfsmw' ? 'day' : 'night';
       this.meshChunks = info.mesh_chunks ?? null;

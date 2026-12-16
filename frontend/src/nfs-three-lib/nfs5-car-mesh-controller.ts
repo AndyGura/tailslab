@@ -179,6 +179,12 @@ type ReflectionMesh = {
   levels: BufferAttribute;
 };
 
+/**
+ * A wheel found without the model data: its meshes, its wheel (0 front left, 1 front right, 2 rear left, 3 rear right),
+ * level of detail, whether it is the first animation frame undamaged, and its centre (the meshes' position at rest)
+ */
+type GuessedWheel = { meshes: Mesh[]; isFront: boolean; wheel: number; lod: number; primary: boolean; centre: Vector3 };
+
 /** Specular pass sources: none, the game's textures (carcmn.fsh), the scene's sky (a cube texture) */
 const enum ReflectionMode {
   OFF = 0,
@@ -192,7 +198,7 @@ const enum ReflectionMode {
  * it turns (wheels, steering wheel, needles, doors, hood, trunk, pop-up headlights, spoiler), the animations
  * (driver, arms, convertible top, speed wing), the damage (dents by zone), the lights (glares) and the paint. Every
  * state is set by the app that draws the car (TailsLab's viewer: its controls; a game: its car's state); nothing
- * changes by itself but the wheels spinning at `speed`.
+ * changes by itself, `update` spins the wheels at `speed`.
  *
  * Meshes are found by TailsLab's names: "<article>_a<article index>_LOD<lod>_ai<animation frame>[_<texture>]
  * [_damaged]", X left, Y backward (the car front is at -Y), Z up (the CRP's x, z, y). The model data (`car`, the
@@ -206,8 +212,9 @@ const enum ReflectionMode {
  * - The animations blend the frames (GLB morph targets "frame<n>", the OBJ's frame meshes), the damage blends the
  *   damaged offsets (GLB morph target "damaged", the OBJ's copies) by the zone of each vertex.
  * Without the model data the controller only spins and steers the wheels, and `defaultExteriorFilter` guesses a look.
- * CarMeshController: the lights' inputs (`setLights`), the damage of every zone alike; no sirens (a cop's roof lights
- * are always on), no nitrous; lit by the scene's sky (the specular pass), not by a sun. The showroom's doors, hood,
+ * CarMeshController: the lights' inputs (`setLights`), the damage of every zone alike, the wheels' lifts (the game's
+ * never move: R3DCar+0x6d0 is never written); no wheel slip, no sirens (a cop's roof lights are always on), no
+ * nitrous; lit by the scene's sky (the specular pass), not by a sun. The showroom's doors, hood,
  * trunk, moving spoiler and convertible top are its own.
  */
 export class Nfs5CarMeshController implements CarMeshController {
@@ -230,7 +237,10 @@ export class Nfs5CarMeshController implements CarMeshController {
   private disposed = false;
 
   // guessed wheels without model data
-  private wheels: { meshes: Mesh[]; isFront: boolean }[] = [];
+  private wheels: GuessedWheel[] = [];
+  // per wheel (front left, front right, rear left, rear right): its lift (setWheelLift) and its centre at rest
+  private readonly wheelLifts = [0, 0, 0, 0];
+  private wheelCentres: [number, number, number][] = [];
 
   /** R3DCar+0x2d0: per pivot the angles about x, y, z in turns (R3DCar_UpdatePivots 0x438440 sets them) */
   private readonly pivots: number[][] = Array.from({ length: NFS5_PIVOT_COUNT }, () => [0, 0, 0]);
@@ -305,6 +315,7 @@ export class Nfs5CarMeshController implements CarMeshController {
       this.entryByMesh.set(entry.mesh, entry);
     }
     this.wheelRadius = this.measureWheelRadius() ?? WHEEL_RADIUS;
+    this.wheelCentres = this.measureWheelCentres();
     for (const entry of this.entries) {
       if (!entry.article || entry.info.isDamaged || entry.info.animationFrame !== 0) {
         continue;
@@ -407,6 +418,41 @@ export class Nfs5CarMeshController implements CarMeshController {
 
   get hasWheels(): boolean {
     return this.car ? this.entries.some(e => (e.article?.drawFlags ?? 0) & NFS5_DRAW_WHEELS) : this.wheels.length > 0;
+  }
+
+  readonly hasWheelSlip = false;
+  frontWheelspin = false;
+  rearWheelspin = false;
+  frontWheelsLocked = false;
+  rearWheelsLocked = false;
+  groundSpeed = 0;
+
+  /**
+   * The tyres' centres at rest (the box of the wheels' meshes: the articles of pivots 1..4 keep their origin at the
+   * model's), front left, front right, rear left, rear right; empty without the four
+   */
+  get wheelPositions(): readonly (readonly [number, number, number])[] {
+    return this.wheelCentres;
+  }
+
+  /**
+   * Wheel `index` (wheelPositions) `lift` m up the model's z: the articles of its pivots (1..4 the wheel, 0x12..0x15
+   * its shadow and tread, the glares at it), the guessed wheels' meshes
+   */
+  setWheelLift(index: number, lift: number): void {
+    if (index < 0 || index > 3) {
+      return;
+    }
+    this.wheelLifts[index] = lift;
+    if (!this.car) {
+      for (const { meshes, wheel, centre } of this.wheels) {
+        if (wheel === index) {
+          meshes.forEach(m => m.position.set(centre.x, centre.y, centre.z + lift));
+        }
+      }
+      return;
+    }
+    this.refresh();
   }
 
   // ---- the geometry configuration
@@ -647,34 +693,12 @@ export class Nfs5CarMeshController implements CarMeshController {
 
   // ---- wheels, steering, needles
 
-  private _speed = 0;
   private spin = 0;
-  private animationTimer: any = null;
   /**
-   * Car speed in m/s, the wheels spin at it (the game turns wheel+0x88 by the physics; pivots 1..4 x = -rotation).
-   * It can be set every frame: the timer restarts only when the wheels start or stop; negative spins backwards
+   * Car speed in m/s, the wheels spin at it in `update` (the game turns wheel+0x88 by the physics; pivots 1..4 x =
+   * -rotation); negative spins backwards
    */
-  get speed(): number {
-    return this._speed;
-  }
-
-  set speed(value: number) {
-    const wasSpinning = this._speed !== 0;
-    this._speed = value;
-    if (wasSpinning === (value !== 0)) {
-      return;
-    }
-    if (this.animationTimer) {
-      clearInterval(this.animationTimer);
-      this.animationTimer = null;
-    }
-    if (value !== 0) {
-      this.animationTimer = setInterval(() => {
-        this.spin += this._speed / this.wheelRadius / 60;
-        this.updateWheels();
-      }, 1000 / 60);
-    }
-  }
+  speed = 0;
 
   private _steeringAngle = 0;
   /**
@@ -1044,8 +1068,14 @@ export class Nfs5CarMeshController implements CarMeshController {
   /** Lit by the scene's sky (the specular pass), not by a sun */
   sceneLighting: SceneSun | null = null;
 
-  /** The wheels, animations and glares change by their own clocks */
-  update(_deltaMs: number): void {}
+  /** The wheels spun at `speed` for `deltaMs`; the animations and glares change only by their setters */
+  update(deltaMs: number): void {
+    if (this.speed === 0 || this.disposed) {
+      return;
+    }
+    this.spin += (this.speed / this.wheelRadius) * (deltaMs / 1000);
+    this.updateWheels();
+  }
 
   get hasPopUpHeadlights(): boolean {
     return (this.car?.header.headlightExtent ?? 0) !== 0;
@@ -1507,6 +1537,31 @@ export class Nfs5CarMeshController implements CarMeshController {
     return values && values.length === 16 ? new Matrix4().fromArray(values) : new Matrix4();
   }
 
+  /**
+   * Per wheel (pivots 1..4) the centre of its meshes' box at rest (the lowest level of detail, first animation frame,
+   * undamaged); none without the four
+   */
+  private measureWheelCentres(): [number, number, number][] {
+    const centres: [number, number, number][] = [];
+    for (let wheel = 0; wheel < 4; wheel++) {
+      const meshes = this.entries.filter(
+        e => e.article?.pivot === wheel + 1 && !e.info.isDamaged && e.info.animationFrame === 0,
+      );
+      const lod = Math.min(...meshes.map(e => e.info.lod));
+      const box = new Box3();
+      for (const e of meshes.filter(e => e.info.lod === lod)) {
+        e.mesh.geometry.computeBoundingBox();
+        box.union(e.mesh.geometry.boundingBox!.clone().applyMatrix4(e.base));
+      }
+      if (box.isEmpty()) {
+        return [];
+      }
+      const { x, y, z } = box.getCenter(new Vector3());
+      centres.push([x, y, z]);
+    }
+    return centres;
+  }
+
   private measureWheelRadius(): number | null {
     const entry = this.entries.find(
       e => e.info.lod === 1 && /^WheelFront/i.test(e.info.article) && !e.info.isDamaged && e.info.animationFrame === 0,
@@ -1520,8 +1575,8 @@ export class Nfs5CarMeshController implements CarMeshController {
   }
 
   private setupGuessedWheels(meshes: Mesh[]) {
-    // wheel meshes by article name, LOD and side
-    const wheels: { [key: string]: { meshes: Mesh[]; isFront: boolean } } = {};
+    // wheel meshes by article name, LOD and side (the model's x: left, turned to Y forward right)
+    const wheels: { [key: string]: GuessedWheel } = {};
     for (const o of meshes) {
       const info = Nfs5CarMeshController.parseMeshName(o.name);
       const match = info && NFS5_WHEEL_REGEX.exec(info.article);
@@ -1531,7 +1586,16 @@ export class Nfs5CarMeshController implements CarMeshController {
       o.geometry.computeBoundingBox();
       const center = o.geometry.boundingBox!.getCenter(new Vector3()).add(o.position);
       const key = `${info.article}_${info.lod}_${info.animationFrame}_${info.isDamaged}_${center.x > 0}`;
-      (wheels[key] = wheels[key] || { meshes: [], isFront: match[1].toLowerCase() === 'front' }).meshes.push(o);
+      const isFront = match[1].toLowerCase() === 'front';
+      const left = center.x > 0 === (this.spinSign === 1);
+      (wheels[key] = wheels[key] || {
+        meshes: [],
+        isFront,
+        wheel: (isFront ? 0 : 2) + (left ? 0 : 1),
+        lod: info.lod,
+        primary: info.animationFrame === 0 && !info.isDamaged,
+        centre: new Vector3(),
+      }).meshes.push(o);
     }
     for (const wheel of Object.values(wheels)) {
       // move pivot to the wheel center, so it rotates in place
@@ -1539,7 +1603,7 @@ export class Nfs5CarMeshController implements CarMeshController {
       for (const m of wheel.meshes) {
         box.union(m.geometry.boundingBox!.clone().translate(m.position));
       }
-      const center = box.getCenter(new Vector3());
+      const center = box.getCenter(wheel.centre);
       for (const m of wheel.meshes) {
         m.geometry = this.ownGeometry(m.geometry);
         m.geometry.translate(m.position.x - center.x, m.position.y - center.y, m.position.z - center.z);
@@ -1548,6 +1612,14 @@ export class Nfs5CarMeshController implements CarMeshController {
       }
       this.wheels.push(wheel);
     }
+    // the centres of the lowest level of detail's wheels
+    const centres = [0, 1, 2, 3].map(i =>
+      this.wheels
+        .filter(w => w.wheel === i && w.primary)
+        .sort((a, b) => a.lod - b.lod)[0]
+        ?.centre.toArray(),
+    );
+    this.wheelCentres = centres.every(c => !!c) ? (centres as [number, number, number][]) : [];
   }
 
   private setupAnimated(entry: MeshEntry, byName: Map<string, Mesh>) {
@@ -1859,19 +1931,28 @@ export class Nfs5CarMeshController implements CarMeshController {
     return out.multiply(this.tmp.makeRotationX(p[0] * TURN));
   }
 
-  /** The model matrix that turns an article's mesh about its origin: model <- CRP <- M R M^-1 <- CRP <- model */
+  /**
+   * The model matrix that turns an article's mesh about its origin: model <- CRP <- M R M^-1 <- CRP <- model, a
+   * wheel's (pivots 1..4, 0x12..0x15) lifted up the model's z by its lift (setWheelLift)
+   */
   private placed(pivot: number, transform: Matrix4, inverse: Matrix4, base: Matrix4, out: Matrix4): Matrix4 {
     if (!pivot) {
       return out.copy(base);
     }
     this.pivotRotation(pivot, this.pivotMatrix);
-    return out
+    out
       .copy(this.toModel)
       .multiply(transform)
       .multiply(this.pivotMatrix)
       .multiply(inverse)
       .multiply(this.fromModel)
       .multiply(base);
+    const wheel = pivot >= 1 && pivot <= 4 ? pivot - 1 : pivot >= 0x12 && pivot <= 0x15 ? pivot - 0x12 : -1;
+    const lift = wheel >= 0 ? this.wheelLifts[wheel] : 0;
+    if (lift) {
+      out.premultiply(this.tmp.makeTranslation(0, 0, lift));
+    }
+    return out;
   }
 
   private refresh() {
@@ -1916,10 +1997,6 @@ export class Nfs5CarMeshController implements CarMeshController {
 
   dispose() {
     this.disposed = true;
-    if (this.animationTimer) {
-      clearInterval(this.animationTimer);
-      this.animationTimer = null;
-    }
     for (const g of this.glares) {
       g.sprites.forEach(sprite => sprite.mesh.removeFromParent());
     }

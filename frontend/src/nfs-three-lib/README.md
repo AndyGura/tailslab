@@ -8,3 +8,7 @@ it is copied into nfs-web's `src/common/nfs-three-lib/` as it is. Change it in T
   nothing from the rest of TailsLab or of nfs-web, no Angular, no path aliases. A part they need from outside is
   brought here.
 - No specs here (nfs-web runs none): TailsLab tests these files next to the GUI components that use them.
+- Every car mesh controller implements `CarMeshController` (`car-mesh-controller.ts`), the one interface a race (and
+  TailsLab's "Car features") drives a car of any game through: each frame the app sets the inputs (speed, steering,
+  the tyres' slip, the speed over the ground, the wheels' lifts, the lights...), then calls `update(deltaMs)` once.
+  The controllers animate from those inputs in `update` or by render-time clocks; none runs a timer of its own.

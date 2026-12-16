@@ -1,5 +1,15 @@
 import { MapGraph } from '@gg-web-engine/core';
-import { DoubleSide, Mesh, MeshBasicMaterial, NormalBlending, CustomBlending, PerspectiveCamera, Texture } from 'three';
+import {
+  ClampToEdgeWrapping,
+  CustomBlending,
+  DoubleSide,
+  LinearFilter,
+  Mesh,
+  MeshBasicMaterial,
+  NormalBlending,
+  PerspectiveCamera,
+  Texture,
+} from 'three';
 import { Nfs2TrackMapEntity } from '../../../../../nfs-three-lib/nfs2-track-map-entity';
 import {
   Nfs2Fog,
@@ -277,6 +287,22 @@ describe('NFS2 track shading', () => {
       expect((await (entity as any).texture('ROAD')).flipY).toBe(flipY);
       entity.dispose();
     }
+  });
+
+  it('clamps its textures as Glide does, filtered bilinearly', async () => {
+    // a wrapped edge takes in the opposite one: TR04's half palms (0192 / 0193) drew their trunk column at the outer
+    // edge, a line the whole height of the prop
+    const node = { path: 'terrain_chunk_0', position: { x: 0, y: 0, z: 0 }, loadOptions: {} } as any;
+    const entity = new Nfs2TrackMapEntity(new MapGraph(node), { source: {} as any, texturesPath: 'textures' });
+    (entity.textureLoader as any).loadAsync = async () => new Texture();
+    const texture: Texture = await (entity as any).texture('0192');
+    expect([texture.wrapS, texture.wrapT]).toEqual([ClampToEdgeWrapping, ClampToEdgeWrapping]);
+    expect([texture.magFilter, texture.minFilter, texture.generateMipmaps]).toEqual([
+      LinearFilter,
+      LinearFilter,
+      false,
+    ]);
+    entity.dispose();
   });
 
   it("keeps the game's sky hidden when the viewer's was chosen before it was loaded", async () => {

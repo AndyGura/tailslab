@@ -21,11 +21,17 @@ viewer adapter for a new format), the game skills for what each export writes.
   it),
   and hold no specs (they are tested next to the GUI components using them). Every car mesh controller implements
   `CarMeshController` (`car-mesh-controller.ts`): what a race drives, the same for every game: `hasWheels`, `speed`,
-  `steeringAngle`, the head / brake / reverse lights and the siren (`has*` + `headlightsOn`, `brakeLightsOn`,
-  `reverseLightsOn`, `sirenActive`), `nitrous`, `damage` (the whole car alike 0..1, 0 repairs), `sceneLighting` (a
-  scene's sun), `moveDummy(id: string, position)`, `update(deltaMs)` once per frame (TNFS: its tyre textures by
-  `speed` and the siren; the others animate by their own clocks), `dispose`; a feature the game's car lacks is a no-op,
-  its `has*` false; set up (parts, paints, skins, levels of detail) and showcase features (NFS5's doors, hood, trunk,
+  `steeringAngle`, the tyres' slip per axle (`hasWheelSlip` + `frontWheelspin`, `rearWheelspin`, `frontWheelsLocked`,
+  `rearWheelsLocked`: TNFS's skid bits, NFS2's wheelspin and locked wheels), `groundSpeed` (TNFS's standing front
+  tyres, NFS2's horizontal speed), `wheelPositions` (the tyres' centres at rest in the model's coordinates: front left,
+  front right, rear left, rear right, the car's own sides) and `setWheelLift(index, lift)` (the suspension, composed
+  with steering, spin, NFS2's bounce, FCE4's damage tilt), the head / brake / reverse lights and the siren (`has*` +
+  `headlightsOn`, `brakeLightsOn`, `reverseLightsOn`, `sirenActive`), `nitrous`, `damage` (the whole car alike 0..1, 0
+  repairs), `sceneLighting` (a scene's sun), `moveDummy(id: string, position)`, `update(deltaMs)` once per frame after
+  the inputs (TNFS: the tyre textures and the siren; NFS2: the 64 Hz sim ticks' tyre and brake light frames and wheel
+  bounce, `applyDrawState` its lower-level path of the exe's raw fields; the others: the wheels rolling), `dispose`;
+  no controller runs a timer of its own for what the inputs drive (light flashes and animated textures go by
+  render-time clocks); a feature the game's car lacks is a no-op, its `has*` false; set up (parts, paints, skins, levels of detail) and showcase features (NFS5's doors, hood, trunk,
   spoiler, convertible top; NFSU2's hood open) are each controller's own (spec `car-mesh-controller.spec.ts` next to
   `car-preview-controls.ts`). It has `TnfsCarMeshController` (and
   `TnfsSkylineMemorialCarMeshController`, the Japanese PSX cars' Gouraud colours; `createTnfsCarMeshController` picks one),
@@ -125,7 +131,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   viewport, a resizable sidebar on the right (sections "Linked files" (folded at first), the tabs of the preview
   controls (`customControlTabs`: a pick asks the host for that tab's controls, e.g. NFS5 cars' Showroom / Race),
   "Scene" = the outliner, "Selection", the format's preview controls `customControls` (a car's first section "Car
-  features": `carFeatureControls` of `car-preview-controls.ts` from its `CarMeshController`, the features it has, but
+  features": `carFeatureControls` of `car-preview-controls.ts` from its `CarMeshController`, the features it has (the
+  wheel speed also sets `groundSpeed`, "Suspension lift" lifts all four wheels, the slip four checkboxes), but
   those the component shows its own way: TNFS's light bar modes, FCE's low / high beams, NFS6 PC's headlights, NFS HP2
   PS2's siren modes; the game's own controls in sections of their own): a change of one refreshes
   which handles show and what the outliner lists, as the controls show other meshes; the host builds them again for
@@ -146,8 +153,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   during the export and the OBJ's loading.
   The controller a model component makes for the model shown (a car mesh controller) is its `ShownModelController`
   (`shown-model-controller.ts`): disposed when the next model loads and when the component is destroyed, with the
-  timers of its controls (a paint picked, TNFS's tyre frames); a load overtaken by the next one or by the destroy
-  (awaiting the export's JSON files) makes none.
+  timers of its controls (a paint picked; `everyFrame`: every car component calls its controller's `update` 60 times a
+  second); a load overtaken by the next one or by the destroy (awaiting the export's JSON files) makes none.
   Shared look: `_editor-3d.scss` (dark panels, buttons, axis fields, sidebar sections).
 - Camera: `SelectionOrbit` always, around the model's centre or the selection (left drag too in the view mode, right
   / middle / Alt + left drag in edit modes, Shift pans, wheel / pinch zooms); Home frames all, F the selection.

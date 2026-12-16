@@ -66,6 +66,7 @@ export class Nfs6Ps2MeshBlockUiComponent extends ModelBlockUiBase<Nfs6Ps2CarMesh
       if (!controller) {
         return;
       }
+      this.shown.everyFrame(dt => controller.update(dt));
       this.names = info;
       this.customControls = controller.hasGameShading
         ? [{ title: 'NFS HP2 PS2 shading', controls: nfs6Ps2ShadingControls(controller, () => this.sky) }]

@@ -110,7 +110,7 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (`NFSU_CAR_VINYLS`). `serialize_preview_asset` "skin" (endpoint `serialize_preview_asset`) composites the skin of
   the GUI's paint, vinyls and colours, decoding only those textures (`nfsu_texture_pack_textures(name_hashes=)`).
 - GUI: `NfsuBinGeometryBlockUiComponent` with `NfsuCarMeshController` (`nfs-three-lib`): "Car features" (wheel speed
-  and steering: the wheels roll by speed / the car type's radius, the front ones turn; braking: the flares of 0x5447c0
+  and steering: the wheels roll by speed / the car type's radius in `update`, the front ones turn; braking: the flares of 0x5447c0
   at the head and brake light markers, the headlights always lit; NFSMW's reverse gear and sirens), "NFSU car parts" (a
   select per slot, by upgrade level), "NFSU paint and vinyls" (paint, 4 vinyl layers by group, their colours: the skin
   asked from the backend), "NFSU2 lights" (the headlight bulb); the car effect

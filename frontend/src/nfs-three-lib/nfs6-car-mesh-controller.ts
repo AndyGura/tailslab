@@ -547,7 +547,7 @@ function vehicleShaderInMaterial(material: Material, uniforms: Nfs6CarUniforms, 
 }
 
 /**
- * Animates NFS6 car model (car.o) in preview: steers and spins wheels (brake calipers steer only), switches skins,
+ * Animates NFS6 car model (car.o): steers and spins wheels (by `update`; brake calipers steer only), switches skins,
  * shows light bones, draws the light glows of vehicle.ini by the light groups switched on (setLightGroupOn, the
  * images glowTextures) and every mesh as NFSHP2.exe does (vehicleShaderInMaterial, by its "eaglShader" /
  * "eaglBlend" properties), lit by a track location's lighting.ini and environment map, or by the scene's sky
@@ -556,11 +556,13 @@ function vehicleShaderInMaterial(material: Material, uniforms: Nfs6CarUniforms, 
  * an OBJ, `_game_normal` of a GLB), glass vertex colors (`color`). The paint is the texture "textures/skin.png", every
  * skin has its own texture. Materials are cloned per microcode and blend (an OBJ's are shared per texture). Depends
  * only on three.js, so it can be reused outside the GUI.
- * CarMeshController: the lights are the light groups' glows (head, brake, reverse, cop: the siren); no nitrous or
- * damage (the PC game's car models have no damaged parts); lit by `sceneLighting`
+ * CarMeshController: the lights are the light groups' glows (head, brake, reverse, cop: the siren), the wheels' lifts;
+ * no wheel slip, nitrous or damage (the PC game's car models have no damaged parts); lit by `sceneLighting`
  */
 export class Nfs6CarMeshController implements CarMeshController {
-  private wheels: { meshes: Mesh[]; isFront: boolean; spins: boolean }[] = [];
+  // the wheel meshes (tyres of every level of detail, brake calipers): their wheel (0 front left, 1 front right, 2 rear
+  // left, 3 rear right, by their place: X right, Y forward) and position at rest
+  private wheels: { meshes: Mesh[]; isFront: boolean; spins: boolean; wheel: number; rest: Vector3 }[] = [];
   private lights: Group | null = null;
   // the light groups' glows (setupGlows) at their bones' positions, the groups switched on, the flashing of each drawn
   // glow (by its mesh: a glow of light_glows drawn by two groups flashes in each by itself)
@@ -578,7 +580,6 @@ export class Nfs6CarMeshController implements CarMeshController {
   // materials, which use the skin texture
   private skinMaterials: MeshBasicMaterial[] = [];
   private readonly textureLoader = new AssetTextureLoader();
-  private animationTimer: any = null;
   private baseUrl: string | null = null;
   private readonly uniforms = new Nfs6CarUniforms();
   private readonly root: Object3D;
@@ -672,31 +673,8 @@ export class Nfs6CarMeshController implements CarMeshController {
     this.updateLighting();
   }
 
-  private _speed = 0;
-  /** Car speed in m/s, the wheels spin at it */
-  get speed(): number {
-    return this._speed;
-  }
-
-  // can be set every frame, negative in reverse: the timer keeps running while the wheels spin
-  set speed(value: number) {
-    const wasSpinning = this._speed !== 0;
-    this._speed = value;
-    if (wasSpinning === (value !== 0)) {
-      return;
-    }
-    if (this.animationTimer) {
-      clearInterval(this.animationTimer);
-      this.animationTimer = null;
-    }
-    if (value !== 0) {
-      this.animationTimer = setInterval(() => {
-        // negative angle rolls wheels forward
-        this.spinAngle -= this._speed / WHEEL_RADIUS / 60;
-        this.updateWheels();
-      }, 1000 / 60);
-    }
-  }
+  /** Car speed in m/s (negative in reverse), the wheels spin at it in `update` */
+  speed = 0;
 
   private _steeringAngle: number = 0;
   get steeringAngle(): number {
@@ -815,8 +793,40 @@ export class Nfs6CarMeshController implements CarMeshController {
   readonly hasDamage = false;
   damage = 0;
 
-  /** The wheels and the glows' flashing change by their own clocks */
-  update(_deltaMs: number): void {}
+  /** The wheels spun at `speed` for `deltaMs`; the glows flash by their own clock */
+  update(deltaMs: number): void {
+    if (this.speed === 0 || this.disposed) {
+      return;
+    }
+    // negative angle rolls wheels forward
+    this.spinAngle -= (this.speed / WHEEL_RADIUS) * (deltaMs / 1000);
+    this.updateWheels();
+  }
+
+  readonly hasWheelSlip = false;
+  frontWheelspin = false;
+  rearWheelspin = false;
+  frontWheelsLocked = false;
+  rearWheelsLocked = false;
+  groundSpeed = 0;
+
+  private _wheelPositions: [number, number, number][] = [];
+  /**
+   * The tyres' centres at rest (the mean of each wheel's tyre meshes, one per level of detail), front left, front
+   * right, rear left, rear right; empty without a tyre at each
+   */
+  get wheelPositions(): readonly (readonly [number, number, number])[] {
+    return this._wheelPositions;
+  }
+
+  /** The tyres and brake calipers of wheel `index` (wheelPositions) `lift` m up */
+  setWheelLift(index: number, lift: number): void {
+    for (const { meshes, wheel, rest } of this.wheels) {
+      if (wheel === index) {
+        meshes.forEach(m => m.position.set(rest.x, rest.y, rest.z + lift));
+      }
+    }
+  }
 
   /**
    * A dummy (a skeleton bone, by name) shown at `position` (the model's axes) while the model editor drags it: its
@@ -921,12 +931,14 @@ export class Nfs6CarMeshController implements CarMeshController {
       m.position.copy(pivot);
       m.rotation.order = 'ZXY';
     };
+    // X right, Y forward
+    const wheelAt = (center: Vector3) => (center.y > 0 ? 0 : 2) + (center.x < 0 ? 0 : 1);
     for (const m of wheelMeshes) {
       // move pivot to the wheel center, so it rotates in place
       const center = centerOf(m);
       wheelCenters.push(center);
       setPivot(m, center);
-      this.wheels.push({ meshes: [m], isFront: center.y > 0, spins: true });
+      this.wheels.push({ meshes: [m], isFront: center.y > 0, spins: true, wheel: wheelAt(center), rest: center });
     }
     for (const m of brakeMeshes) {
       // brake caliper turns around the center of its wheel
@@ -935,9 +947,20 @@ export class Nfs6CarMeshController implements CarMeshController {
         (best, c) => (!best || c.distanceTo(center) < best.distanceTo(center) ? c : best),
         null,
       );
-      setPivot(m, pivot ? new Vector3(center.x, pivot.y, pivot.z) : center);
-      this.wheels.push({ meshes: [m], isFront: center.y > 0, spins: false });
+      const rest = pivot ? new Vector3(center.x, pivot.y, pivot.z) : center;
+      setPivot(m, rest);
+      this.wheels.push({ meshes: [m], isFront: center.y > 0, spins: false, wheel: wheelAt(center), rest });
     }
+    const centres = [0, 1, 2, 3].map(i => {
+      const tyres = this.wheels.filter(w => w.spins && w.wheel === i);
+      return tyres.length
+        ? tyres
+            .reduce((sum, w) => sum.add(w.rest), new Vector3())
+            .divideScalar(tyres.length)
+            .toArray()
+        : null;
+    });
+    this._wheelPositions = centres.every(c => !!c) ? (centres as [number, number, number][]) : [];
   }
 
   /**
@@ -1166,10 +1189,6 @@ export class Nfs6CarMeshController implements CarMeshController {
 
   dispose() {
     this.disposed = true;
-    if (this.animationTimer) {
-      clearInterval(this.animationTimer);
-      this.animationTimer = null;
-    }
     for (const { mesh } of this.glows) {
       mesh.removeFromParent();
       (mesh.material as Material).dispose();

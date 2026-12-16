@@ -42,6 +42,7 @@ const CONTROLLERS: [string, () => CarMeshController][] = [
 
 const HAS = [
   'hasWheels',
+  'hasWheelSlip',
   'hasHeadlights',
   'hasBrakeLights',
   'hasReverseLights',
@@ -57,9 +58,16 @@ describe('CarMeshController', () => {
       for (const has of HAS) {
         expect(c[has]).withContext(has).toBeFalse();
       }
+      expect(c.wheelPositions).toEqual([]);
       expect(() => {
         c.speed = 20;
         c.steeringAngle = 0.3;
+        c.groundSpeed = 20;
+        c.frontWheelspin = true;
+        c.rearWheelspin = true;
+        c.frontWheelsLocked = true;
+        c.rearWheelsLocked = true;
+        [0, 1, 2, 3].forEach(i => c.setWheelLift(i, 0.05));
         c.headlightsOn = true;
         c.brakeLightsOn = true;
         c.reverseLightsOn = true;
@@ -75,6 +83,21 @@ describe('CarMeshController', () => {
       expect(c.steeringAngle).toBe(0.3);
       expect(() => c.dispose()).not.toThrow();
     });
+
+    it(`${game}: runs no timer of its own for the inputs, only update animates them`, () => {
+      const interval = spyOn(window, 'setInterval').and.callThrough();
+      const c = create();
+      c.speed = 20;
+      c.groundSpeed = 20;
+      c.steeringAngle = 0.3;
+      c.brakeLightsOn = true;
+      c.rearWheelspin = true;
+      c.setWheelLift(0, 0.05);
+      c.update(16);
+      c.speed = 0;
+      expect(interval).not.toHaveBeenCalled();
+      c.dispose();
+    });
   }
 
   it('shows the features a car has in "Car features", but those the component shows its own way', () => {
@@ -85,6 +108,11 @@ describe('CarMeshController', () => {
     expect(carFeatureControls(all).map(x => x.label)).toEqual([
       'Wheel speed',
       'Steering angle',
+      'Suspension lift',
+      'Front wheelspin',
+      'Rear wheelspin',
+      'Front wheels locked',
+      'Rear wheels locked',
       'Headlights',
       'Braking',
       'Reverse gear',
@@ -101,5 +129,41 @@ describe('CarMeshController', () => {
       braking.change(true);
     }
     expect(car.brakeLightsOn).toBeTrue();
+  });
+
+  it('drives the speed over the ground, the slip per axle and every wheel\'s lift from "Car features"', () => {
+    const lifts: [number, number][] = [];
+    const car = {
+      hasWheels: true,
+      hasWheelSlip: true,
+      speed: 0,
+      groundSpeed: 0,
+      frontWheelspin: false,
+      rearWheelspin: false,
+      frontWheelsLocked: false,
+      rearWheelsLocked: false,
+      setWheelLift: (i: number, lift: number) => lifts.push([i, lift]),
+    } as unknown as CarMeshController;
+    const controls = carFeatureControls(car);
+    const control = (label: string) => controls.find(x => x.label === label)! as { change: (v: unknown) => void };
+    control('Wheel speed').change(0.5);
+    expect(car.speed).toBeGreaterThan(5);
+    expect(car.groundSpeed).toBe(car.speed);
+    control('Suspension lift').change(-0.04);
+    expect(lifts).toEqual([
+      [0, -0.04],
+      [1, -0.04],
+      [2, -0.04],
+      [3, -0.04],
+    ]);
+    control('Front wheelspin').change(true);
+    control('Rear wheels locked').change(true);
+    expect([car.frontWheelspin, car.rearWheelspin, car.frontWheelsLocked, car.rearWheelsLocked]).toEqual([
+      true,
+      false,
+      false,
+      true,
+    ]);
+    expect(carFeatureControls(car, ['wheelSlip']).map(x => x.label)).not.toContain('Front wheelspin');
   });
 });
