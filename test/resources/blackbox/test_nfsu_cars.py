@@ -776,13 +776,26 @@ class TestNfsuCarSkin(unittest.TestCase):
     def test_light_slots_should_show_the_on_or_off_textures(self):
         slots = nfsu_light_slots(['350Z_KIT00_HEADLIGHT_A', '350Z_STYLE01_BRAKELIGHT_B', '350Z_KIT00_BODY_A'])
         self.assertEqual(
-            slots[bin_hash('350Z_KIT00_HEADLIGHT_LEFT')][:2], ('350Z_KIT00_HEADLIGHT_ON', '350Z_KIT00_HEADLIGHT_OFF')
+            slots[bin_hash('350Z_KIT00_HEADLIGHT_LEFT')],
+            ('350Z_KIT00_HEADLIGHT_LEFT', '350Z_KIT00_HEADLIGHT_ON', None, 'headlight'),
         )
         self.assertEqual(
             slots[bin_hash('350Z_STYLE01_BRAKELIGHT_GLASS_RIGHT')],
-            ('350Z_STYLE01_BRAKELIGHT_GLASS_OFF', '350Z_STYLE01_BRAKELIGHT_GLASS_ON', 'brakelight'),
+            (
+                '350Z_STYLE01_BRAKELIGHT_GLASS_RIGHT',
+                '350Z_STYLE01_BRAKELIGHT_GLASS_OFF',
+                '350Z_STYLE01_BRAKELIGHT_GLASS_ON',
+                'brakelight',
+            ),
         )
         self.assertNotIn(bin_hash('350Z_KIT00_BODY_LEFT'), slots)
+
+    def test_centre_brake_light_should_stay_off(self):
+        # Speed1.exe 0x56cae0: the CENTRE slots show `_OFF` braking or not; no headlight CENTRE slot
+        slots = nfsu_light_slots(['350Z_KIT00_BRAKELIGHT_A', '350Z_KIT00_HEADLIGHT_A'])
+        self.assertEqual(slots[bin_hash('350Z_KIT00_BRAKELIGHT_CENTRE')][1:3], ('350Z_KIT00_BRAKELIGHT_OFF', None))
+        self.assertEqual(slots[bin_hash('350Z_KIT00_BRAKELIGHT_GLASS_CENTRE')][2], None)
+        self.assertNotIn(bin_hash('350Z_KIT00_HEADLIGHT_CENTRE'), slots)
 
 
 class TestNfsuCarExport(unittest.TestCase):

@@ -4,6 +4,7 @@ import {
   BufferGeometry,
   Camera,
   DoubleSide,
+  Group,
   LinearFilter,
   Material,
   Matrix4,
@@ -14,6 +15,7 @@ import {
   Scene,
   SRGBColorSpace,
   Texture,
+  Vector2,
   Vector3,
   Vector4,
 } from 'three';
@@ -25,6 +27,7 @@ import {
   NFSU_MAP_TEXEL_GLSL,
   NFSU_SKY_GLSL,
   nfsuGameRules,
+  NfsuEnvironmentMap,
   nfsuMapSrgbUniform,
   nfsuSkyUniforms,
   updateNfsuSky,
@@ -433,6 +436,8 @@ const NFSU_WHEEL_MESH_WIDTH = 0.184;
 const NFSU_WHEEL_OF_INTERFACE = [0, 1, 3, 2];
 // the width of the game's screen, for the pixel sizes of the flares
 const NFSU_SCREEN_WIDTH = 640;
+// the least sizes on the screen (pixels) of the car's levels of detail A..D (Speed1.exe 0x6b5dec)
+const NFSU_CAR_LOD_PIXELS = [120, 45, 20, 0];
 
 /**
  * The matrix of the wheel `wheel` of the car type for a wheel mesh (Speed1.exe 0x56dc30): scaled across by width / 0.184,
@@ -595,11 +600,14 @@ export type NfsuCarOptions = {
  *   (EnvmapMin + (N.V)^EnvmapPower x EnvmapRange)), alpha 2 d.a; the car skin (`setSkin`: the composite of the paint,
  *   vinyls and door lines, gloss in its alpha) on the painted meshes; the objects drawn in the game's buckets
  *   (`render_order`: the driver's silhouette, alpha blended, before the windows over it);
- * - the lights: the brake lights' `_ON` textures while braking (`braking`), the flares at the head and brake light
- *   markers of the light meshes of level A (`nfsuFlareLayer`, additive, facing the camera).
- * SKIPPED: the harmonic lighting coefficients and the environment cube map are run-time values (the lights near the
- * car, 0x5437f0; a render of the world at the car): here the mean of the scene's sky above and below the horizon by
- * the direction's height (grey 0.5 without a sky) and the scene's sky; the brakes, rims, exhaust tips and license
+ * - the lights: the brake lights' `_ON` textures while braking (`braking`: light_textures, the LEFT / RIGHT slots the
+ *   game swaps, 0x56cae0), the flares at the head and brake light markers of the light meshes of level A
+ *   (`nfsuFlareLayer`, additive, facing the camera);
+ * - the level of detail drawn (`lod`: every level, the game's by the car's size on the screen, or one), the environment
+ *   map (`setEnvironmentMap`: the cube the world renders at the camera, else the scene's sky), the car in the road
+ *   reflection (`createReflection`).
+ * SKIPPED: the harmonic lighting coefficients are run-time values (the lights near the car, 0x5437f0): here the mean
+ * of the scene's sky above and below the horizon by the direction's height (grey 0.5 without a sky); the brakes, rims, exhaust tips and license
  * plates of the shared files (Cars/BRAKES, WHEELS, EXHAUST, PLATES), the paints of the rims, spoiler, brakes and exhaust,
  * window tints, neon, decals, broken lights. Depends only on three.js, so it can be reused outside the GUI.
  * CarMeshController: brake lights, NFSMW's reverse lights and sirens, nitrous, the damage, the wheels' lifts; no wheel
@@ -613,8 +621,8 @@ export class NfsuCarMeshController implements CarMeshController {
 
   private readonly choice = new Map<string, number | null>();
   private readonly entries: { mesh: Mesh; name: string }[] = [];
-  // the parts drawing a mesh, the mesh group of it (NFSU2: 0, 1; NFSU: 0)
-  private readonly partsOfMesh = new Map<string, { slot: string; part: number; group: number }[]>();
+  // the parts drawing a mesh, the mesh group of it (NFSU2: 0, 1; NFSU: 0), its level of detail (0..3: A..D)
+  private readonly partsOfMesh = new Map<string, { slot: string; part: number; group: number; lod: number }[]>();
   private readonly nfsu2: boolean;
   private readonly nfsmw: boolean;
   // NFSMW: reversing (the reverse lights), the sirens of a cop car on, a random phase of the sirens
@@ -667,6 +675,23 @@ export class NfsuCarMeshController implements CarMeshController {
   private readonly particleDriver: Mesh;
   private lastParticleTick = performance.now();
   private readonly windowTextures = new Map<string, Texture>();
+  // the game's environment map (`setEnvironmentMap`) as the car effect's EnvMapTex, else the scene's sky
+  private environmentMap: NfsuEnvironmentMap | null = null;
+  private readonly environmentUniforms = {
+    nfsuEnvCube: { value: null as Texture | null },
+    nfsuHasEnvCube: { value: 0 },
+  };
+  // the level of detail of the meshes drawn (`lod`): every level, the game's by the size on the screen, or one; the
+  // game's of this frame (0..3, -1: not drawn)
+  private _lod: 'all' | 'game' | number = 'all';
+  private gameLod = 0;
+  // the road reflection's copy of the car (`createReflection`): its meshes and flares by their originals
+  private reflection: Group | null = null;
+  private readonly reflectedMeshes = new Map<Mesh, Mesh>();
+  private readonly reflectionMatrix = new Matrix4();
+  private reflectionFrame = -1;
+  // the flares drawn for a root matrix (the car's, its reflection's), by flare mesh
+  private readonly flareDraws = new Map<Mesh, (target: Mesh, view: Camera, rootMatrix: Matrix4) => void>();
 
   constructor(
     private readonly root: Object3D,
@@ -684,7 +709,7 @@ export class NfsuCarMeshController implements CarMeshController {
       slot.parts.forEach((part, index) =>
         part.meshes.forEach((name, i) => {
           if (name) {
-            const entry = { slot: slot.slot, part: index, group: i >> 2 };
+            const entry = { slot: slot.slot, part: index, group: i >> 2, lod: i & 3 };
             this.partsOfMesh.set(name, [...(this.partsOfMesh.get(name) ?? []), entry]);
           }
         }),
@@ -711,7 +736,7 @@ export class NfsuCarMeshController implements CarMeshController {
     this.materials.push(this.particleDriver.material as Material);
     this.particleDriver.name = 'nfsu_car_particle_driver';
     this.particleDriver.frustumCulled = false;
-    this.particleDriver.onBeforeRender = (renderer, scene, camera) => this.tickParticles(camera);
+    this.particleDriver.onBeforeRender = (renderer, scene, camera) => this.tickParticles(camera, renderer);
     this.particles.object.add(this.particleDriver);
     this.setPaint(info.paints.find(x => x.part === info.default_paint) ?? null);
     this.refresh();
@@ -1066,7 +1091,7 @@ export class NfsuCarMeshController implements CarMeshController {
       return of(lod).length ? of(lod) : of('A');
     };
     for (const { mesh, name } of this.entries) {
-      const shown = this.isMeshShown(name) && !this.hiddenMeshes.has(mesh);
+      const shown = this.isMeshShown(name) && !this.hiddenMeshes.has(mesh) && this.isLodShown(name, this.drawnLod);
       mesh.visible = shown;
       const slot = this.slotOfMesh(name);
       const lod = name.substring(name.length - 1);
@@ -1086,6 +1111,194 @@ export class NfsuCarMeshController implements CarMeshController {
         this.place(mesh, [this.nfsu2PartMatrix(slot, this.groupOfMesh(name))]);
       }
     }
+    this.syncReflection();
+  }
+
+  /**
+   * The level of detail of the meshes drawn: 'all' every level (the GUI's filters pick), 'game' as Speed1.exe's car
+   * drawing (0x56dc30) picks it by the car's size on the screen each frame, or one level (0..3: A..D; the wheels at most
+   * C, the game's clamp)
+   */
+  get lod(): 'all' | 'game' | number {
+    return this._lod;
+  }
+
+  set lod(value: 'all' | 'game' | number) {
+    this._lod = value;
+    this.refresh();
+  }
+
+  // the level drawn now: null every level, -1 none
+  private get drawnLod(): number | null {
+    return this._lod === 'all' ? null : this._lod === 'game' ? this.gameLod : this._lod;
+  }
+
+  // whether a mesh is drawn at a level (null: every level): a part's mesh of that level (the wheels' and brakes' of at
+  // most C: 0x56dc30 clamps their index to 2), any other mesh always
+  private isLodShown(name: string, level: number | null): boolean {
+    if (level === null) {
+      return true;
+    }
+    const lod = this.partsOfMesh.get(name)?.[0]?.lod;
+    if (lod === undefined) {
+      return level >= 0;
+    }
+    const slot = this.slotOfMesh(name);
+    const wheel = slot === this.wheelSlot || slot === 'FRONT_BRAKE' || slot === 'REAR_BRAKE';
+    return level >= 0 && lod === (wheel ? Math.min(level, 2) : level);
+  }
+
+  /**
+   * The game's level of detail of the car for a camera (Speed1.exe 0x56dc30): its size on the screen (0x545180: 0
+   * behind the camera plane by more than 3 m, else K x 3 / (d - 3), 2 K within 4.5 m; K the focal length in pixels),
+   * not drawn below 4 pixels, else the first of A..D whose least size (0x6b5dec: 120, 45, 20, 0 pixels) it reaches,
+   * from A (the CarLOD setting's highest, 0x40a580)
+   */
+  static gameLod(position: Vector3, camera: Camera, viewportHeight: number): number {
+    const cameraPosition = new Vector3().setFromMatrixPosition(camera.matrixWorld);
+    const forward = new Vector3(0, 0, -1).transformDirection(camera.matrixWorld);
+    const r = 3;
+    const delta = position.clone().sub(cameraPosition);
+    if (delta.dot(forward) < -r) {
+      return -1;
+    }
+    const fov = ((camera as { fov?: number }).fov ?? 60) * (Math.PI / 180);
+    const k = viewportHeight / 2 / Math.tan(fov / 2);
+    const d = delta.length() - r;
+    const size = Math.trunc(d > r * 0.5 ? (k / d) * r : 2 * k);
+    if (size < 4) {
+      return -1;
+    }
+    let level = 0;
+    while (level < 3 && size < NFSU_CAR_LOD_PIXELS[level]) {
+      level++;
+    }
+    return level;
+  }
+
+  /** The game's environment map (BlackBoxWorldMapEntity.environmentMap) as the car effect's EnvMapTex; null: the sky */
+  setEnvironmentMap(environment: NfsuEnvironmentMap | null) {
+    this.environmentMap = environment;
+  }
+
+  /**
+   * How many wheels touch the ground (the car's +0x3cc): with 3 or more the reflection is the car mirrored along its
+   * own up axis, else along the world's (0x570db0)
+   */
+  reflectionWheelsOnGround = 4;
+
+  /**
+   * The ground's height under a point of the world (TopologyCoordinate::GetElevation under the car, 0x56dc30): the
+   * reflection's mirror plane; null: under the wheels (the mean height of their lowest points)
+   */
+  reflectionGround: ((x: number, y: number) => number) | null = null;
+
+  /** The level of detail of the reflection (0x570db0: D for the player's car alone; the wheels at most C) */
+  reflectionLod = 3;
+
+  /**
+   * The car as Speed1.exe draws it in the road reflection view (Render_DrawWorld 0x409580 -> 0x570db0 -> 0x56dc30 with
+   * the reflection flag): its meshes of `reflectionLod` (D: the body's level D, the wheels' C), mirrored along its up
+   * axis (3 or more wheels on the ground; else along the world's up) about the ground under it (z = 2 ground - z), its
+   * light flares mirrored with it (0x570d00 -> 0x56d8d0); the same materials (lights, env map). Shared geometry and
+   * materials: add it to the world's reflection (BlackBoxWorldMapEntity.addReflectedObject); the game draws only the
+   * player's car there (the others only in replays and the like)
+   */
+  createReflection(): Object3D {
+    if (!this.reflection) {
+      this.reflection = new Group();
+      this.reflection.name = 'nfsu_car_reflection';
+      this.reflection.matrixAutoUpdate = false;
+      for (const flare of this.flares) {
+        const draw = this.flareDraws.get(flare);
+        if (!draw) {
+          continue;
+        }
+        const copy = new Mesh(flare.geometry, flare.material);
+        copy.name = `${flare.name}_reflection`;
+        copy.matrixAutoUpdate = false;
+        copy.frustumCulled = false;
+        copy.renderOrder = flare.renderOrder;
+        copy.onBeforeRender = (renderer, scene, view) => {
+          this.updateReflectionMatrix(renderer.info.render.frame);
+          draw(copy, view, this.reflectionMatrix);
+        };
+        this.reflection.add(copy);
+      }
+      this.syncReflection();
+    }
+    return this.reflection;
+  }
+
+  // the reflection's meshes: one per mesh and copy of the car (`place`), drawn as its level of detail's
+  private syncReflection() {
+    const group = this.reflection;
+    if (!group) {
+      return;
+    }
+    for (const { mesh, name } of this.entries) {
+      const shown = this.isMeshShown(name) && !this.hiddenMeshes.has(mesh) && this.isLodShown(name, this.reflectionLod);
+      const sources = [mesh, ...(this.copies.get(mesh) ?? [])];
+      sources.forEach((source, i) => {
+        let copy = this.reflectedMeshes.get(source);
+        if (!copy) {
+          const created = new Mesh(source.geometry, source.material);
+          created.name = `${source.name}_reflection`;
+          created.matrixAutoUpdate = false;
+          created.frustumCulled = false;
+          created.renderOrder = source.renderOrder;
+          created.onBeforeRender = renderer => {
+            this.updateReflectionMatrix(renderer.info.render.frame);
+            created.matrixWorld.multiplyMatrices(this.reflectionMatrix, this.rootInverse).multiply(source.matrixWorld);
+          };
+          group.add(created);
+          this.reflectedMeshes.set(source, created);
+          copy = created;
+        }
+        copy.material = source.material;
+        copy.visible = shown && (i === 0 || source.visible);
+      });
+    }
+  }
+
+  private readonly rootInverse = new Matrix4();
+
+  // the reflection's matrix of a frame: the car's root mirrored (0x570db0: its Z axis negated with 3 or more wheels on
+  // the ground, else the world's z of its axes), at z = 2 ground - z (0x56dc30); the root's inverse
+  private updateReflectionMatrix(frame: number) {
+    if (frame === this.reflectionFrame) {
+      return;
+    }
+    this.reflectionFrame = frame;
+    this.root.updateWorldMatrix(true, true);
+    const world = this.root.matrixWorld;
+    this.rootInverse.copy(world).invert();
+    const e = this.reflectionMatrix.copy(world).elements;
+    if (this.reflectionWheelsOnGround >= 3) {
+      e[8] = -e[8];
+      e[9] = -e[9];
+      e[10] = -e[10];
+    } else {
+      e[2] = -e[2];
+      e[6] = -e[6];
+      e[10] = -e[10];
+    }
+    const x = world.elements[12];
+    const y = world.elements[13];
+    let ground = world.elements[14];
+    if (this.reflectionGround) {
+      ground = this.reflectionGround(x, y);
+    } else if (this.info.wheels.length) {
+      const point = new Vector3();
+      ground =
+        this.info.wheels.reduce(
+          (sum, wheel) =>
+            sum +
+            point.set(wheel.position[0], wheel.position[1], wheel.position[2] - wheel.radius).applyMatrix4(world).z,
+          0,
+        ) / this.info.wheels.length;
+    }
+    e[14] = 2 * ground - world.elements[14];
   }
 
   // the matrix NFSU2 draws a spoiler, roof scoop or aftermarket mirror with (speed2.exe 0x620ae0): at the BASE mesh's
@@ -1213,7 +1426,7 @@ export class NfsuCarMeshController implements CarMeshController {
       return;
     }
     for (const { mesh, name } of this.entries) {
-      if (shownOnly && !mesh.visible) {
+      if (shownOnly && !mesh.visible && !this.reflectedMeshes.get(mesh)?.visible) {
         continue;
       }
       const slot = this.slotOfMesh(name);
@@ -1304,7 +1517,7 @@ export class NfsuCarMeshController implements CarMeshController {
     // effect's BLENDSTATE of speed2.exe 0x5bcc30)
     const alphaReference = nfsuGameRules(this.info.game).alphaReference.toFixed(1);
     material.onBeforeCompile = shader => {
-      Object.assign(shader.uniforms, uniforms, this.sky);
+      Object.assign(shader.uniforms, uniforms, this.sky, this.environmentUniforms);
       shader.uniforms['nfsuMapSrgb'] = nfsuMapSrgbUniform(material);
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -1357,6 +1570,8 @@ export class NfsuCarMeshController implements CarMeshController {
           ${NFSU_MAP_TEXEL_GLSL}
           uniform vec3 nfsuEnvmapMin;
           uniform vec3 nfsuEnvmapRange;
+          uniform samplerCube nfsuEnvCube;
+          uniform float nfsuHasEnvCube;
           varying vec4 vNfsuDiffuse;
           varying vec4 vNfsuSpecular;
           varying vec3 vNfsuReflect;`,
@@ -1372,9 +1587,12 @@ export class NfsuCarMeshController implements CarMeshController {
             #endif
             vec4 d = texel * vNfsuDiffuse;
             vec3 specular = vNfsuSpecular.rgb;
-            vec3 env = nfsuHasSky > 0.5
-              ? sRGBTransferOETF( vec4( textureCube( nfsuCube, nfsuCubeMatrix * normalize( vNfsuReflect ) ).rgb, 1.0 ) ).rgb
-              : vec3( 0.0 );
+            // the game's environment map (a cube rendered at the camera, looked up by world directions), else the sky
+            vec3 env = nfsuHasEnvCube > 0.5
+              ? sRGBTransferOETF( vec4( textureCube( nfsuEnvCube, normalize( vNfsuReflect ) ).rgb, 1.0 ) ).rgb
+              : nfsuHasSky > 0.5
+                ? sRGBTransferOETF( vec4( textureCube( nfsuCube, nfsuCubeMatrix * normalize( vNfsuReflect ) ).rgb, 1.0 ) ).rgb
+                : vec3( 0.0 );
             env *= 2.0 * ( nfsuEnvmapMin + vNfsuSpecular.w * nfsuEnvmapRange );
             ${envmap === 'none' ? 'env = vec3( 0.0 );' : envmap === 'only' ? 'd = vec4( 0.0 ); specular = vec3( 0.0 );' : ''}
             vec3 rgb = 2.0 * d.rgb + 2.0 * d.a * ( ${specular} * specular + 2.0 * env );
@@ -1542,6 +1760,9 @@ export class NfsuCarMeshController implements CarMeshController {
 
   private updateScene(scene: Scene) {
     updateNfsuSky(this.sky, scene);
+    const environment = this.environmentMap?.texture.value ?? null;
+    this.environmentUniforms.nfsuEnvCube.value = environment;
+    this.environmentUniforms.nfsuHasEnvCube.value = environment ? 1 : 0;
     if (this.nfsmw) {
       // the car's light rig turned with the car into the world
       this.root.updateWorldMatrix(true, false);
@@ -1600,15 +1821,14 @@ export class NfsuCarMeshController implements CarMeshController {
         mesh.frustumCulled = false;
         // after every bucket of the car
         mesh.renderOrder = 16;
-        mesh.onBeforeRender = (renderer, scene, view) => {
+        // drawn for a root matrix: the car's, or its reflection's (`createReflection`: Speed1.exe 0x56d8d0 with the
+        // reflection flag, the marker mirrored with the car)
+        const draw = (target: Mesh, view: Camera, rootMatrix: Matrix4) => {
           const intensity = this.isMeshShown(marker.mesh!) ? this.flareIntensity(marker.name, index) : 0;
-          this.root.updateWorldMatrix(true, false);
-          position.set(marker.matrix[12], marker.matrix[13], marker.matrix[14]).applyMatrix4(this.root.matrixWorld);
+          position.set(marker.matrix[12], marker.matrix[13], marker.matrix[14]).applyMatrix4(rootMatrix);
           camera.setFromMatrixPosition(view.matrixWorld);
           toCamera.subVectors(camera, position).normalize();
-          direction
-            .set(marker.matrix[8], marker.matrix[9], marker.matrix[10])
-            .transformDirection(this.root.matrixWorld);
+          direction.set(marker.matrix[8], marker.matrix[9], marker.matrix[10]).transformDirection(rootMatrix);
           const { size, color } = nfsuFlareLayer(
             layer,
             intensity,
@@ -1621,7 +1841,12 @@ export class NfsuCarMeshController implements CarMeshController {
           material.opacity = size > 0 ? color[3] : 0;
           // the game's colour as the screen shows it
           material.color.setRGB(color[0], color[1], color[2], SRGBColorSpace);
-          faceCamera(mesh.matrixWorld, view, size / 2, toCamera, position);
+          faceCamera(target.matrixWorld, view, size / 2, toCamera, position);
+        };
+        this.flareDraws.set(mesh, draw);
+        mesh.onBeforeRender = (renderer, scene, view) => {
+          this.root.updateWorldMatrix(true, false);
+          draw(mesh, view, this.root.matrixWorld);
         };
         this.root.add(mesh);
         this.flares.push(mesh);
@@ -1851,7 +2076,21 @@ export class NfsuCarMeshController implements CarMeshController {
   }
 
   // once per frame (the driver mesh's draw): fires the nitrous, moves the particles, builds their quads
-  private tickParticles(camera: Camera) {
+  private tickParticles(camera: Camera, renderer?: { getDrawingBufferSize(target: Vector2): Vector2 }) {
+    if (this._lod === 'game' && renderer) {
+      this.root.updateWorldMatrix(true, false);
+      const height = renderer.getDrawingBufferSize(new Vector2()).y;
+      const level = NfsuCarMeshController.gameLod(
+        new Vector3().setFromMatrixPosition(this.root.matrixWorld),
+        camera,
+        height,
+      );
+      // the meshes of the level drawn from the next frame (their visibility is decided before this one's draws)
+      if (level !== this.gameLod) {
+        this.gameLod = level;
+        this.refresh();
+      }
+    }
     const now = performance.now();
     const seconds = Math.min((now - this.lastParticleTick) / 1000, 0.1);
     if (seconds <= 0.0005) {
@@ -1865,6 +2104,7 @@ export class NfsuCarMeshController implements CarMeshController {
   }
 
   dispose() {
+    this.reflection?.removeFromParent();
     this.particles.dispose();
     this.particleDriver.geometry.dispose();
     this.flares.forEach(x => x.removeFromParent());
