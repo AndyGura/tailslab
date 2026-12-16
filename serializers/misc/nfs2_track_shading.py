@@ -266,7 +266,13 @@ def nfs2_animated_material(texture: str, frames: int, delay: int) -> str:
     return f'{texture}@a{frames}x{delay}'
 
 
-def nfs2_texture_kind(resource_id: str) -> Optional[str]:
+def nfs2_texture_kind(resource_id: str, bitmap=None) -> Optional[str]:
     """How nfs2sea.exe draws a QFS image: 'translucent' a 32-bit one (its alpha blended, SRC_ALPHA / ONE_MINUS_SRC_ALPHA
-    as every polygon, 0x497318), None the 16-bit 0565 ones (opaque, the colour key dropped by the alpha test)"""
-    return 'translucent' if '32Bit' in resource_id else None
+    as every polygon, 0x497318; its own colour key at the load, FUN_00435850), 'keyed' a 16-bit 0565 one with texels of
+    the colour key 0x7c0 (`bitmap`: its pixels as read, RGBA8888, the key transparent: FUN_00435700; bilinear edges of
+    partial alpha the viewer blends over what is behind them), None an opaque one"""
+    if '32Bit' in resource_id:
+        return 'translucent'
+    if '0565' in resource_id and bitmap is not None and any((v & 0xFF) == 0 for v in bitmap):
+        return 'keyed'
+    return None

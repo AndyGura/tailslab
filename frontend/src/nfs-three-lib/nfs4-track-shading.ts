@@ -11,6 +11,7 @@ import {
   Texture,
   Vector2,
   Vector3,
+  ZeroFactor,
 } from 'three';
 import { TextureAnimation } from './texture-animation';
 
@@ -133,17 +134,29 @@ export function nfs4NearestSlice(slices: [number, number, number][], x: number, 
 }
 
 /**
+ * The fog region holding a slice: the first one with a density (any one with `every_region`), null for none (the
+ * `[fog]` colour and density there)
+ */
+export function nfs4FogRegion(fog: Nfs4Fog, slice: number): Nfs4FogRegion | null {
+  return (
+    fog.regions.find(
+      r =>
+        (fog.every_region || r.start_density || r.center_density || r.end_density) &&
+        slice >= r.start &&
+        slice <= r.end,
+    ) ?? null
+  );
+}
+
+/**
  * The fog at a slice (FUN_004ca350, NFS3 Hrz_FogAtSlice 0x478e10): the first region with a density (any region with
  * `every_region`) holding the slice, its start values blended into the centre's before the centre (t = (centre -
  * slice) / (centre - start): trunc(c (1 - t) + s t)) and the centre's into the end's after it, else the `[fog]` colour
  * and density. Density 0..100, colour RGB 0..255
  */
 export function nfs4FogAt(fog: Nfs4Fog, slice: number): { density: number; color: [number, number, number] } {
-  for (const r of fog.regions) {
-    const counts = fog.every_region || r.start_density || r.center_density || r.end_density;
-    if (!counts || slice < r.start || slice > r.end) {
-      continue;
-    }
+  const r = nfs4FogRegion(fog, slice);
+  if (r) {
     let other: 'start' | 'end' | null = null;
     let t = 0;
     if (slice < r.center && r.center !== r.start) {
@@ -257,6 +270,9 @@ export function nfs4TrackMaterial(
   result.blendEquation = AddEquation;
   result.blendSrc = SrcAlphaFactor;
   result.blendDst = additive ? OneFactor : OneMinusSrcAlphaFactor;
+  // the canvas kept opaque (blended as the colour, an edge of partial alpha left it see-through there)
+  result.blendSrcAlpha = additive ? ZeroFactor : OneFactor;
+  result.blendDstAlpha = additive ? OneFactor : OneMinusSrcAlphaFactor;
   if (material.lane) {
     result.polygonOffset = true;
     result.polygonOffsetFactor = -1;

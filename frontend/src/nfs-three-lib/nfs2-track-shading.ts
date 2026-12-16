@@ -1,27 +1,18 @@
-import {
-  BackSide,
-  CustomBlending,
-  DoubleSide,
-  MeshBasicMaterial,
-  NormalBlending,
-  OneMinusSrcAlphaFactor,
-  SrcAlphaFactor,
-  Texture,
-  Vector2,
-  Vector3,
-} from 'three';
+import { BackSide, DoubleSide, MeshBasicMaterial, NormalBlending, Texture, Vector2, Vector3 } from 'three';
 import { TextureAnimation } from './texture-animation';
 
 // How nfs2sea.exe, the 3Dfx (Glide) build of NFS2 SE, draws a track, of the export's "track_shading.json" (the
 // converter's `TrkMapSerializer._write_track_shading`, serializers/misc/nfs2_track_shading.py; nfs-web
 // decomp/nfs2/port-work/track-look/NOTES.md): every polygon blended (SRC_ALPHA / ONE_MINUS_SRC_ALPHA) with an alpha
 // test (GREATER 0x10), the texel x the corner shade (grey 50..218, the vertex colours of the export), bilinear without
-// mipmaps, repeated, no culling; Glide's EXP table fog by the eye depth, the table and colour of the camera's slice;
+// mipmaps, clamped, no culling; Glide's EXP table fog by the eye depth, the table and colour of the camera's slice;
 // the screen's gamma 1.5
 
-// How a track texture is drawn: with the opaque polygons (none: 16-bit 0565 images, the colour key dropped by the
-// alpha test), 'translucent' (32-bit images: blended, sorted back to front)
-export type Nfs2TextureKind = 'translucent';
+// How a track texture is drawn: with the opaque meshes (none: a 16-bit 0565 image without the colour key), after them,
+// back to front: 'keyed' (a 16-bit image with texels of the colour key, transparent in the PNG: its bilinear edges of
+// partial alpha blend over what is behind them, not over the sky drawn before it), 'translucent' (a 32-bit image: its
+// texels as the game loads them, `nfs2LoadedTexel`)
+export type Nfs2TextureKind = 'translucent' | 'keyed';
 
 // The fog of the track (`nfs2_track_fog`): its colour (RGB 0..255), the densities of the 20 fog tables (per metre of
 // eye depth), the slices whose fog differs ([first, last, colour, table]: else the track's colour and table 0), the
@@ -95,17 +86,40 @@ export function nfs2NearestSlice(slices: [number, number, number][], x: number, 
   return best;
 }
 
+/** The zone holding a slice (FUN_00429170's run of slices with their own table and / or colour), null for none */
+export function nfs2FogZone(fog: Nfs2Fog, slice: number): Nfs2Fog['zones'][number] | null {
+  return fog.zones.find(([first, last]) => slice >= first && slice <= last) ?? null;
+}
+
 /**
  * The fog at the camera's slice (nfs2sea.exe FUN_00429170, every frame): the zone holding the slice (its colour and
  * table), else the track's colour and table 0; the density per metre of eye depth
  */
 export function nfs2FogAt(fog: Nfs2Fog, slice: number): { density: number; color: [number, number, number] } {
-  const zone = fog.zones.find(([first, last]) => slice >= first && slice <= last);
+  const zone = nfs2FogZone(fog, slice);
   const table = zone ? zone[3] : 0;
   return {
     density: fog.densities[Math.min(Math.max(table, 0), fog.densities.length - 1)] ?? 0,
     color: [...(zone ? zone[2] : fog.color)],
   };
+}
+
+/**
+ * A texel of a 32-bit track image (`translucent`) as nfs2sea.exe loads it (FUN_004355b0 -> FUN_00435850: to
+ * ARGB4444, its rounding left out), RGBA 0..255 as in the export's PNG: its colour key 0xff00f800 / 0xff00fb00 (green,
+ * opaque in the file: TR04's, TR05's, TR08's flames) transparent black, a texel 0 opaque black. `nfs2TrackMaterial`
+ * applies it to the four texels it filters of a texture marked `userData.nfs2Image32` (Glide filters the converted
+ * image; no canvas reads them back: browsers against fingerprinting add noise to it; an animation's frames may be of
+ * either kind). A 16-bit image's key 0x7c0 is transparent in the PNG already (FUN_00435700)
+ */
+export function nfs2LoadedTexel([r, g, b, a]: [number, number, number, number]): [number, number, number, number] {
+  if (r === 0 && b === 0 && a === 255 && (g === 0xf8 || g === 0xfb)) {
+    return [0, 0, 0, 0];
+  }
+  if (r === 0 && g === 0 && b === 0 && a === 0) {
+    return [0, 0, 0, 255];
+  }
+  return [r, g, b, a];
 }
 
 /** The share of a pixel kept at the eye depth `depth` (metres): Glide's EXP table fog, exp(-density x w) */
@@ -144,12 +158,37 @@ export interface Nfs2TrackUniforms {
   nfs2Gamma: { value: number };
 }
 
+// The texels of a 32-bit image as the game loads them (`nfs2LoadedTexel`, display values) and Glide's bilinear filter
+// of them, clamped to the image
+const NFS2_LOADED_TEXELS = `
+  vec4 nfs2LoadedTexel( ivec2 at ) {
+    vec4 t = texelFetch( nfs2Map, clamp( at, ivec2( 0 ), textureSize( nfs2Map, 0 ) - 1 ), 0 );
+    t.rgb = sRGBTransferOETF( t ).rgb;
+    vec4 b = floor( t * 255.0 + 0.5 );
+    if ( b.r == 0.0 && b.b == 0.0 && b.a == 255.0 && ( b.g == 248.0 || b.g == 251.0 ) ) return vec4( 0.0 );
+    if ( b == vec4( 0.0 ) ) return vec4( 0.0, 0.0, 0.0, 1.0 );
+    return t;
+  }
+  vec4 nfs2LoadedBilinear( vec2 uv ) {
+    vec2 p = uv * vec2( textureSize( nfs2Map, 0 ) ) - 0.5;
+    ivec2 i = ivec2( floor( p ) );
+    vec2 f = fract( p );
+    return mix(
+      mix( nfs2LoadedTexel( i ), nfs2LoadedTexel( i + ivec2( 1, 0 ) ), f.x ),
+      mix( nfs2LoadedTexel( i + ivec2( 0, 1 ) ), nfs2LoadedTexel( i + ivec2( 1, 1 ) ), f.x ),
+      f.y
+    );
+  }`;
+
 /**
  * A material drawing a track mesh as nfs2sea.exe does (`nfs2TrackPixel`) with the texture of `userData.nfs2Map.value`
  * (set when loaded, swapped for the frames of an animated one; `textured` false: white): the texel x the vertex colour
  * of the OBJ (decoded from sRGB by three's loader: turned back into the game's bytes), the alpha test, the per-pixel
- * EXP fog of the eye depth, the gamma. Both sides drawn (R3dfx_PolyQuad culls none of the track's polygons); every
- * one blended: the opaque ones with the opaque meshes, the translucent ones after them, back to front by mesh
+ * EXP fog of the eye depth, the gamma; a 32-bit image's texels (its texture's `userData.nfs2Image32`) as the game loads
+ * them (`nfs2LoadedTexel`), filtered by the shader. Both sides drawn (R3dfx_PolyQuad culls none of the track's polygons);
+ * blended and alpha tested as Glide draws every polygon: with the opaque meshes (`kind` null: no texel of partial alpha,
+ * the blending changes nothing), else after them, back to front by mesh (`Nfs2TextureKind`: a palm's, a fence's, a
+ * flame's edges over what is behind them)
  */
 export function nfs2TrackMaterial(
   kind: Nfs2TextureKind | null,
@@ -158,23 +197,28 @@ export function nfs2TrackMaterial(
   uniforms: Nfs2TrackUniforms,
   alphaReference: number,
 ): MeshBasicMaterial {
-  const translucent = kind === 'translucent';
   const result = new MeshBasicMaterial({
     side: DoubleSide,
-    transparent: translucent,
+    transparent: kind !== null,
     vertexColors: colors,
     toneMapped: false,
     fog: false,
   });
-  // blended, but drawn with the opaque meshes (three blends a material that is not transparent only with a custom
-  // blending)
-  result.blending = translucent ? NormalBlending : CustomBlending;
-  result.blendSrc = SrcAlphaFactor;
-  result.blendDst = OneMinusSrcAlphaFactor;
+  // grAlphaBlendFunction(SRC_ALPHA, ONE_MINUS_SRC_ALPHA), still writing depth: three's NormalBlending (none for an
+  // opaque one), which keeps the canvas opaque (its alpha ONE / ONE_MINUS_SRC_ALPHA)
+  result.blending = NormalBlending;
   const map: { value: Texture | null } = { value: null };
   result.userData['nfs2Map'] = map;
   result.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, uniforms, { nfs2Map: map });
+    Object.assign(shader.uniforms, uniforms, {
+      nfs2Map: map,
+      // the texture drawn now: an animation's frames may be 32-bit images or not
+      nfs2Image32: {
+        get value() {
+          return map.value?.userData['nfs2Image32'] ? 1 : 0;
+        },
+      },
+    });
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -196,15 +240,27 @@ export function nfs2TrackMaterial(
         uniform vec2 nfs2Fog;
         uniform vec3 nfs2FogColor;
         uniform float nfs2Gamma;
+        uniform float nfs2Image32;
         varying vec2 vNfs2Uv;
-        varying float vNfs2Depth;`,
+        varying float vNfs2Depth;
+        ${textured ? NFS2_LOADED_TEXELS : ''}`,
       )
       .replace(
         '#include <opaque_fragment>',
         `#include <opaque_fragment>
         {
           // the texel and the vertex colour in display values (sRGB textures are decoded by the GPU)
-          ${textured ? 'vec4 t = texture2D( nfs2Map, vNfs2Uv ); t.rgb = sRGBTransferOETF( t ).rgb;' : 'vec4 t = vec4( 1.0 );'}
+          vec4 t = vec4( 1.0 );
+          ${
+            textured
+              ? `if ( nfs2Image32 > 0.5 ) {
+                  t = nfs2LoadedBilinear( vNfs2Uv );
+                } else {
+                  t = texture2D( nfs2Map, vNfs2Uv );
+                  t.rgb = sRGBTransferOETF( t ).rgb;
+                }`
+              : ''
+          }
           #if defined( USE_COLOR )
           vec4 c = vec4( sRGBTransferOETF( vec4( vColor.rgb, 1.0 ) ).rgb, 1.0 );
           #else

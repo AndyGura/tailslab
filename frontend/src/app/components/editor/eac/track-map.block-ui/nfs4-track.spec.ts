@@ -26,6 +26,7 @@ import {
   Texture,
   Vector2,
   Vector3,
+  ZeroFactor,
 } from 'three';
 import { nfs4BillboardTurn, Nfs4TrackMapEntity } from '../../../../../nfs-three-lib/nfs4-track-map-entity';
 import { isTrackLightLit, trackLightGlow } from '../../../../../nfs-three-lib/track-light-glows';
@@ -34,6 +35,7 @@ import {
   nfs4CloudDistance,
   nfs4FogAt,
   nfs4FogDensity,
+  nfs4FogRegion,
   nfs4FogFactor,
   nfs4Material,
   nfs4NearestSlice,
@@ -421,6 +423,8 @@ describe('NFS4 track shading', () => {
       true,
     ]);
     expect([opaque.blending, opaque.blendDst]).toEqual([CustomBlending, OneMinusSrcAlphaFactor]);
+    // the canvas kept opaque under an edge of partial alpha
+    expect([opaque.blendSrcAlpha, opaque.blendDstAlpha]).toEqual([OneFactor, OneMinusSrcAlphaFactor]);
     const translucent = nfs4TrackMaterial('translucent', nfs4Material('RVR1'), true, true, uniforms);
     expect([translucent.transparent, translucent.depthWrite, translucent.blending]).toEqual([
       true,
@@ -435,6 +439,7 @@ describe('NFS4 track shading', () => {
       OneFactor,
     ]);
     expect(additive.blending).not.toBe(AdditiveBlending);
+    expect([additive.blendSrcAlpha, additive.blendDstAlpha]).toEqual([ZeroFactor, OneFactor]);
     const lane = nfs4TrackMaterial(null, nfs4Material('lin0@l'), true, true, uniforms);
     expect([lane.transparent, lane.depthWrite, lane.polygonOffset]).toEqual([true, false, true]);
   });
@@ -447,10 +452,8 @@ describe('NFS4 track shading', () => {
     water.name = 'block_0_objects__RVR1@s15x1024';
     const object = new Mesh();
     object.add(road, water);
-    const entity = new Nfs4TrackMapEntity(new MapGraph(node), {
-      source: { loadChunk: async () => ({ object, dummies: [], version: '' }) } as any,
-      texturesPath: null,
-    });
+    const source: any = { loadChunk: async () => ({ object, dummies: [], version: '' }) };
+    const entity = new Nfs4TrackMapEntity(new MapGraph(node), { source, texturesPath: null });
     const file: Nfs4TrackShadingFile = {
       format_version: 1,
       scale: 1.3,
@@ -478,7 +481,19 @@ describe('NFS4 track shading', () => {
     expect(uniforms.nfs4FogColor.value.toArray()).toEqual([200 / 255, 100 / 255, 50 / 255]);
     entity.setSceneOption('fog', 'off');
     expect(uniforms.nfs4Fog.value.y).toBe(0);
+    // the chunks drawn in the file units (nfs-web's NFS4 app: the export's metres / 1.3): per drawn unit
+    source.scale = 1 / 1.3;
+    entity.setSceneOption('fog', 'on');
+    expect(uniforms.nfs4Fog.value.x).toBeCloseTo(1 / 50, 9);
     expect(entity.sceneOptions().map(o => o.key)).toEqual(['sky', 'fog', 'glows']);
+    // its regions only (nfs-web's Classic World): where the game changes the fog, none away from its regions
+    entity.setSceneOption('fog', 'zones');
+    expect(uniforms.nfs4Fog.value.y).toBe(1);
+    camera.position.set(0, 20, 5);
+    entity.updateView(camera, 600);
+    expect(uniforms.nfs4Fog.value.y).toBe(0);
+    expect(nfs4FogRegion(fog(), 150)?.center).toBe(200);
+    expect(nfs4FogRegion(fog(), 20)).toBeNull();
     entity.dispose();
   });
 

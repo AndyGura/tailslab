@@ -61,7 +61,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   gives the values picked again to the entity made after a reload; every environment effect is one, On / Off by
   `onOffSceneOption`, on as the game: the worlds' fog, sky, road reflection, light flares, NFSMW's wind sway (a uniform
   shared by the world's materials), the NFS3 / NFS4 light glows (`trackGlowsOption`) and NFS5 flares, props of a dummy
-  type hidden by `TrackMapEntity.setPropTypeShown`), `dispose`; a feature a track lacks is a no-op,
+  type hidden by `TrackMapEntity.setPropTypeShown`; NFS2..NFS4's fog `fogSceneOption`: On / its zones only (where the
+  game changes it: NFS2's fog zones, the FRD fog regions; nfs-web's Classic World under its own sky) / Off), `dispose`;
+  a feature a track lacks is a no-op,
   `track-controller.spec.ts` checks every entity),
   `TrackMapEntity` (`track-map-entity.ts`: a track streamed in chunks along
   gg-web-engine's `MapGraph3dEntity`, terrain materials and textures (disposed with the entity, their animation

@@ -288,7 +288,11 @@ export class Nfs5TrackMapEntity extends TrackMapEntity {
   // The sky at the camera; the fog of the road slice nearest to it (FUN_0045d4f0: Spline_NearestSlice of the camera)
   override updateView(camera: Camera, viewportHeight: number) {
     const position = camera.getWorldPosition(new Vector3());
-    this.sky?.position.copy(position);
+    if (this.sky) {
+      this.sky.position.copy(position);
+      // its matrix now: three's may have been updated already (`updateView` from a scene's onBeforeRender)
+      this.sky.updateMatrixWorld();
+    }
     const file = this.shadingFile;
     if (!file) {
       return;

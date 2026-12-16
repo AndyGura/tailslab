@@ -25,6 +25,27 @@ export interface TrackSceneOption {
   value: string;
 }
 
+/**
+ * How a track's fog is drawn: 'on' as the game draws it, 'zones' only where the game changes it (its fog zones or
+ * regions: tunnels, TR04's orange cave; nfs-web's Classic World, under its own sky), 'off'
+ */
+export type TrackFogMode = 'on' | 'zones' | 'off';
+
+/** The fog option of a track whose fog has zones (`TrackFogMode`) */
+export function fogSceneOption(key: string, tooltip: string, mode: TrackFogMode): TrackSceneOption {
+  return {
+    key,
+    title: 'Fog',
+    tooltip: `${tooltip}; its zones only: where the game changes it (tunnels, caves)`,
+    choices: [
+      { value: 'on', label: 'On' },
+      { value: 'zones', label: 'Its zones only' },
+      { value: 'off', label: 'Off' },
+    ],
+    value: mode,
+  };
+}
+
 /** An environment effect drawn or not ("on" / "off"), on as the game draws it */
 export function onOffSceneOption(key: string, title: string, tooltip: string, shown: boolean): TrackSceneOption {
   return {
@@ -69,8 +90,10 @@ export interface TrackController {
   /** The sun of the scene: NFSMW's world is lit by it; the other tracks draw their own baked light and ignore it */
   sceneLighting: SceneSun | null;
   /**
-   * The camera the track is seen from, every frame: the Black Box worlds and NFS HP2 PS2 tracks draw their levels of
-   * detail, facades and sections for it; the others draw for any camera by themselves and ignore it
+   * The camera the track is seen from, every frame (before three updates the scene's matrices, or from the scene's
+   * onBeforeRender, after: the track updates those of what it moves): the Black Box worlds and NFS HP2 PS2 tracks draw
+   * their levels of detail, facades and sections for it; NFS2..NFS5 tracks put the game's sky around it and take the fog
+   * of its slice; the others draw for any camera by themselves and ignore it
    */
   updateView(camera: Camera, viewportHeight: number): void;
   /** The light sources of the loaded chunks (NFS3 / NFS4 light glows, NFS5 flares); none on the other tracks */

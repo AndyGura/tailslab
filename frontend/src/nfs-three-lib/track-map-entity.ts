@@ -56,6 +56,9 @@ export interface TrackChunkSource {
   // Where the UVs of its meshes start in an image: its bottom row, as OBJ (the default: the textures the map draws on
   // them flipped, three's `flipY`), or its top row, as glTF ('top': GLB blocks)
   readonly uvOrigin?: 'top' | 'bottom';
+  // How many times their export size its chunks are drawn (1, the default: as exported; nfs-web's NFS4 tracks in the
+  // game's units): NFS2..NFS4 tracks take their fog's density per drawn unit
+  readonly scale?: number;
 }
 
 // The objects a game draws in races of one direction only (NFS Hot Pursuit 2 PS2: barriers, start lines), a scene of
@@ -255,6 +258,11 @@ export class TrackMapEntity extends MapGraph3dEntity<ThreeTypeDoc> implements Tr
   // three's `flipY` of the textures drawn on the source's meshes, as their UVs start (`TrackChunkSource.uvOrigin`)
   protected get terrainTextureFlipY(): boolean {
     return this.track.source.uvOrigin !== 'top';
+  }
+
+  // How many times their export size the source's chunks are drawn (`TrackChunkSource.scale`)
+  protected get chunkScale(): number {
+    return this.track.source.scale || 1;
   }
 
   set sceneLighting(sun: SceneSun | null) {

@@ -1,22 +1,31 @@
 import { MapGraph } from '@gg-web-engine/core';
 import {
   ClampToEdgeWrapping,
-  CustomBlending,
   DoubleSide,
   LinearFilter,
   Mesh,
   MeshBasicMaterial,
   NormalBlending,
+  OrthographicCamera,
   PerspectiveCamera,
+  PlaneGeometry,
+  Scene,
+  SRGBColorSpace,
   Texture,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+  WebGLRenderTarget,
 } from 'three';
 import { Nfs2TrackMapEntity } from '../../../../../nfs-three-lib/nfs2-track-map-entity';
 import {
   Nfs2Fog,
   nfs2FogAt,
   nfs2FogFactor,
+  nfs2LoadedTexel,
   nfs2Material,
   nfs2NearestSlice,
+  nfs2TrackMaterial,
   nfs2TrackPixel,
   Nfs2TrackShadingFile,
 } from '../../../../../nfs-three-lib/nfs2-track-shading';
@@ -212,6 +221,71 @@ describe('NFS2 track shading', () => {
     ).toBe(1);
   });
 
+  it("loads a 32-bit image's texels as nfs2sea.exe: its colour key transparent, a texel 0 opaque black", () => {
+    // TR04's lava flames (0202..0207, 0318.., 0329..): the key green opaque in the file
+    expect(nfs2LoadedTexel([0, 251, 0, 255])).toEqual([0, 0, 0, 0]);
+    expect(nfs2LoadedTexel([0, 248, 0, 255])).toEqual([0, 0, 0, 0]);
+    expect(nfs2LoadedTexel([0, 0, 0, 0])).toEqual([0, 0, 0, 255]);
+    expect(nfs2LoadedTexel([200, 100, 50, 160])).toEqual([200, 100, 50, 160]);
+    // only the opaque key
+    expect(nfs2LoadedTexel([0, 251, 0, 224])).toEqual([0, 251, 0, 224]);
+  });
+
+  it("draws a 32-bit image's texels as the game loads them: its colour key cut out, filtered after", () => {
+    let renderer: WebGLRenderer;
+    try {
+      renderer = new WebGLRenderer({ canvas: document.createElement('canvas') });
+    } catch {
+      pending('no WebGL');
+      return;
+    }
+    const errors: string[] = [];
+    renderer.debug.onShaderError = (gl, program) => errors.push(gl.getProgramInfoLog(program) ?? 'shader error');
+    renderer.setClearColor(0xff00ff, 1);
+    const target = new WebGLRenderTarget(4, 1);
+    const uniforms = {
+      nfs2Fog: { value: new Vector2(0, 0) },
+      nfs2FogColor: { value: new Vector3() },
+      nfs2Gamma: { value: 1 },
+    };
+    const material = nfs2TrackMaterial('translucent', true, false, uniforms, 16);
+    const scene = new Scene();
+    scene.add(new Mesh(new PlaneGeometry(2, 2), material));
+    const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 2);
+    camera.position.z = 1;
+    // the first and last texel of a 2 x 1 image drawn on 4 x 1 pixels (RGBA, linear in the target)
+    const draw = (texels: number[], image32: boolean) => {
+      const texture = new Texture(new ImageData(new Uint8ClampedArray(texels), 2, 1));
+      texture.colorSpace = SRGBColorSpace;
+      texture.flipY = false;
+      texture.minFilter = texture.magFilter = LinearFilter;
+      texture.generateMipmaps = false;
+      texture.userData['nfs2Image32'] = image32;
+      texture.needsUpdate = true;
+      (material.userData['nfs2Map'] as { value: Texture }).value = texture;
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+      const pixels = new Uint8Array(16);
+      renderer.readRenderTargetPixels(target, 0, 0, 4, 1, pixels);
+      texture.dispose();
+      return [Array.from(pixels.slice(0, 4)), Array.from(pixels.slice(12, 16)).map(v => v / 255)];
+    };
+    const linear = (v: number) => Math.pow((v / 255 + 0.055) / 1.055, 2.4);
+    // a 32-bit image: the key green (opaque in the file) cut out, a flame texel drawn
+    const [key, flame] = draw([0, 251, 0, 255, 250, 200, 0, 255], true);
+    expect(key).toEqual([255, 0, 255, 255]);
+    expect(flame[0]).toBeCloseTo(linear(250), 1);
+    expect(flame[1]).toBeCloseTo(linear(200), 1);
+    expect(flame[2]).toBeCloseTo(0, 1);
+    // its texel 0 opaque black; a 16-bit frame of the same animation: its key (0 in the PNG) cut out
+    expect(draw([0, 0, 0, 0, 250, 200, 0, 255], true)[0]).toEqual([0, 0, 0, 255]);
+    expect(draw([0, 0, 0, 0, 250, 200, 0, 255], false)[0]).toEqual([255, 0, 255, 255]);
+    expect(errors).toEqual([]);
+    renderer.dispose();
+    target.dispose();
+    material.dispose();
+  });
+
   it('draws texel x corner shade, cut by the alpha test, fogged, through the gamma', () => {
     const shade = 218 / 255;
     expect(nfs2TrackPixel([1, 1, 1, 1], [shade, shade, shade])).toEqual([shade, shade, shade, 1]);
@@ -231,15 +305,13 @@ describe('NFS2 track shading', () => {
     flame.name = 'block_0_lod0__LFL1@a4x3';
     const object = new Mesh();
     object.add(road, flame);
-    const entity = new Nfs2TrackMapEntity(new MapGraph(node), {
-      source: { loadChunk: async () => ({ object, dummies: [], version: '' }) } as any,
-      texturesPath: null,
-    });
+    const source: any = { loadChunk: async () => ({ object, dummies: [], version: '' }) };
+    const entity = new Nfs2TrackMapEntity(new MapGraph(node), { source, texturesPath: null });
     const file: Nfs2TrackShadingFile = {
       format_version: 1,
       gamma: 1.5,
       alpha_reference: 16,
-      textures: { LFL1: 'translucent' },
+      textures: { LFL1: 'translucent', '0192': 'keyed' },
       animations: { 'LFL1@a4x3': { fps: 64 / 3, frames: ['LFL1', 'LFL2', 'LFL3', 'LFL4'] } },
       fog: fog(),
       slices: Array.from({ length: 800 }, (_, i) => [0, 0, i] as [number, number, number]),
@@ -252,12 +324,19 @@ describe('NFS2 track shading', () => {
     expect(built.terrain).toBe(object);
     const roadMaterial = road.material as MeshBasicMaterial;
     const flameMaterial = flame.material as MeshBasicMaterial;
+    // with the opaque meshes; the ones with texels of partial alpha after them, back to front: a palm's soft edge over
+    // what is behind it, not over the sky drawn before it (the terrain behind it then dropped by the depth test)
     expect([roadMaterial.transparent, roadMaterial.blending, roadMaterial.side]).toEqual([
       false,
-      CustomBlending,
+      NormalBlending,
       DoubleSide,
     ]);
-    expect([flameMaterial.transparent, flameMaterial.blending]).toEqual([true, NormalBlending]);
+    expect([flameMaterial.transparent, flameMaterial.blending, flameMaterial.depthWrite]).toEqual([
+      true,
+      NormalBlending,
+      true,
+    ]);
+    expect((entity.getTerrainMaterial('0192', true) as MeshBasicMaterial).transparent).toBeTrue();
     expect(entity.getTerrainMaterial('ROAD', false)).toBe(roadMaterial);
     const camera = new PerspectiveCamera();
     camera.position.set(0, 700, 5);
@@ -269,7 +348,18 @@ describe('NFS2 track shading', () => {
     expect(uniforms.nfs2FogColor.value.toArray()).toEqual([0x82 / 255, 0x84 / 255, 0x90 / 255]);
     entity.setSceneOption('fog', 'off');
     expect(uniforms.nfs2Fog.value.y).toBe(0);
+    // the chunks drawn twice their size: the density per drawn unit
+    source.scale = 2;
+    entity.setSceneOption('fog', 'on');
+    expect(uniforms.nfs2Fog.value.x).toBeCloseTo(0.008, 9);
     expect(entity.sceneOptions().map(o => o.key)).toEqual(['sky', 'fog']);
+    // its zones only (nfs-web's Classic World): where the game changes the fog, none away from its zones
+    entity.setSceneOption('fog', 'zones');
+    expect(uniforms.nfs2Fog.value.y).toBe(1);
+    camera.position.set(0, 10, 5);
+    entity.updateView(camera, 600);
+    expect(uniforms.nfs2Fog.value.y).toBe(0);
+    expect(entity.sceneOptions()[1].value).toBe('zones');
     entity.dispose();
   });
 
@@ -295,6 +385,7 @@ describe('NFS2 track shading', () => {
     const node = { path: 'terrain_chunk_0', position: { x: 0, y: 0, z: 0 }, loadOptions: {} } as any;
     const entity = new Nfs2TrackMapEntity(new MapGraph(node), { source: {} as any, texturesPath: 'textures' });
     (entity.textureLoader as any).loadAsync = async () => new Texture();
+    (entity as any).shadingFile = { textures: { '0318': 'translucent' }, animations: {} };
     const texture: Texture = await (entity as any).texture('0192');
     expect([texture.wrapS, texture.wrapT]).toEqual([ClampToEdgeWrapping, ClampToEdgeWrapping]);
     expect([texture.magFilter, texture.minFilter, texture.generateMipmaps]).toEqual([
@@ -302,6 +393,9 @@ describe('NFS2 track shading', () => {
       LinearFilter,
       false,
     ]);
+    // TR04's lava flames: 32-bit images (the game's load rules in the shader); some of their frames 16-bit (0325)
+    expect(((await (entity as any).texture('0318')) as Texture).userData['nfs2Image32']).toBeTrue();
+    expect(((await (entity as any).texture('0325')) as Texture).userData['nfs2Image32']).toBeFalse();
     entity.dispose();
   });
 
@@ -322,6 +416,12 @@ describe('NFS2 track shading', () => {
     expect(sky.visible).toBe(false);
     entity.setSceneOption('sky', 'game');
     expect(sky.visible).toBe(true);
+    // around the camera at once: `updateView` from a scene's onBeforeRender, after three updated the matrices
+    const camera = new PerspectiveCamera();
+    camera.position.set(10, 20, 3);
+    camera.updateMatrixWorld();
+    entity.updateView(camera, 600);
+    expect(new Vector3().setFromMatrixPosition(sky.matrixWorld).toArray()).toEqual([10, 20, 3]);
     (entity as any)._world = null;
     entity.dispose();
   });

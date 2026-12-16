@@ -46,9 +46,12 @@ class TestNfs2TrackShading(unittest.TestCase):
         self.assertEqual(nfs2_track_fog(3)['zones'], [])
         self.assertAlmostEqual(nfs2_track_fog(None)['densities'][0], 0.003)
 
-    def test_32_bit_images_are_blended(self):
+    def test_32_bit_images_are_blended_the_keyed_ones_marked(self):
         self.assertEqual(nfs2_texture_kind('32Bit color format bitmap'), 'translucent')
         self.assertIsNone(nfs2_texture_kind('16Bit_0565 color format bitmap'))
+        # a 16-bit image with texels of the colour key 0x7c0 (read as transparent RGBA: TR04's half palms, fences)
+        self.assertEqual(nfs2_texture_kind('16Bit_0565 color format bitmap', [0, 0x08180EFF]), 'keyed')
+        self.assertIsNone(nfs2_texture_kind('16Bit_0565 color format bitmap', [0x08180EFF, 0xFFFFFFFF]))
 
     def test_chunk_export_writes_the_shading_and_corner_colours(self):
         name, block, data = require_file(TRK)

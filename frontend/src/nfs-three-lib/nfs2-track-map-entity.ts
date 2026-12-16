@@ -21,6 +21,7 @@ import { TextureAnimationFrames } from './texture-animation';
 import {
   NFS2_SKY_RENDER_ORDER,
   nfs2FogAt,
+  nfs2FogZone,
   nfs2Material,
   nfs2NearestSlice,
   Nfs2Sky,
@@ -30,7 +31,7 @@ import {
   Nfs2TrackShadingFile,
   Nfs2TrackUniforms,
 } from './nfs2-track-shading';
-import { onOffSceneOption, TrackSceneOption } from './track-controller';
+import { fogSceneOption, TrackFogMode, TrackSceneOption } from './track-controller';
 
 // NFS2 draws the texels of a colour keyed texture (alpha 0 in the converter's PNGs) not at all: the alpha test of an
 // export without "track_shading.json"
@@ -67,7 +68,7 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
   private skyEntity: TrackEntity | null = null;
   private readonly skyTextures: Texture[] = [];
   private skyShown = true;
-  private fogShown = true;
+  private fogMode: TrackFogMode = 'on';
   private slice = -1;
 
   constructor(mapGraph: MapGraph, options: TrackMapEntityOptions) {
@@ -160,6 +161,8 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
           t.magFilter = LinearFilter;
           t.minFilter = LinearFilter;
           t.generateMipmaps = false;
+          // drawn with the game's 32-bit load rules (`nfs2LoadedTexel`; the frames copy it)
+          t.userData['nfs2Image32'] = this.shadingFile?.textures[name] === 'translucent';
           return t;
         })
         .catch(() => {
@@ -189,8 +192,11 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
     if (!material) {
       const parts = nfs2Material(matId);
       const textured = !!this.texturesPath;
+      const animation = parts.animation ? file.animations[matId] : undefined;
+      // sorted when a texture it shows has texels of partial alpha (an animation's frames may differ)
+      const kinds = [parts.texture, ...(animation?.frames ?? [])].map(name => (name && file.textures[name]) || null);
       const created = nfs2TrackMaterial(
-        file.textures[parts.texture] ?? null,
+        kinds.find(kind => kind === 'translucent') ?? kinds.find(kind => kind === 'keyed') ?? null,
         textured,
         vertexShading,
         this.uniforms,
@@ -203,7 +209,6 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
         this.texture(parts.texture).then(texture => {
           (created.userData['nfs2Map'] as { value: Texture | null }).value = texture;
           created.visible = true;
-          const animation = parts.animation ? file.animations[matId] : undefined;
           if (animation) {
             this.frames.set(created, new TextureAnimationFrames(texture, animation, name => this.texture(name)));
           }
@@ -216,7 +221,11 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
   // The sky at the camera; the fog of the slice nearest to it (the game: the camera's slice)
   override updateView(camera: Camera, viewportHeight: number) {
     const position = camera.getWorldPosition(new Vector3());
-    this.sky?.position.copy(position);
+    if (this.sky) {
+      this.sky.position.copy(position);
+      // its matrix now: three's may have been updated already (`updateView` from a scene's onBeforeRender)
+      this.sky.updateMatrixWorld();
+    }
     const file = this.shadingFile;
     if (!file) {
       return;
@@ -230,8 +239,11 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
   }
 
   private applyFog() {
-    const fog = this.shadingFile?.fog && this.slice >= 0 ? nfs2FogAt(this.shadingFile.fog, this.slice) : null;
-    this.uniforms.nfs2Fog.value.set(fog?.density ?? 0, this.fogShown && fog ? 1 : 0);
+    const file = this.shadingFile?.fog && this.slice >= 0 ? this.shadingFile.fog : null;
+    const fog = file ? nfs2FogAt(file, this.slice) : null;
+    const shown = !!fog && (this.fogMode === 'on' || (this.fogMode === 'zones' && !!nfs2FogZone(file!, this.slice)));
+    // per metre of the export: per drawn unit
+    this.uniforms.nfs2Fog.value.set((fog?.density ?? 0) / this.chunkScale, shown ? 1 : 0);
     if (fog) {
       this.uniforms.nfs2FogColor.value.set(fog.color[0] / 255, fog.color[1] / 255, fog.color[2] / 255);
     }
@@ -252,12 +264,11 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
         ],
         value: this.skyShown ? 'game' : 'viewer',
       },
-      onOffSceneOption(
+      fogSceneOption(
         FOG_OPTION,
-        'Fog',
         "Glide's EXP table fog of the game, exp(-density x the eye depth): the table and colour nfs2sea.exe picks by " +
           "the slice nearest to the camera (FUN_00429170), else the track's (Hrz_SetTrackFog 0x42cd64)",
-        this.fogShown,
+        this.fogMode,
       ),
     ];
   }
@@ -269,7 +280,7 @@ export class Nfs2TrackMapEntity extends EacTrackMapEntity {
         this.skyEntity.visible = this.skyShown;
       }
     } else if (key === FOG_OPTION) {
-      this.fogShown = value === 'on';
+      this.fogMode = value === 'zones' ? 'zones' : value === 'on' ? 'on' : 'off';
       this.applyFog();
     }
   }

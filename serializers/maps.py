@@ -2650,7 +2650,7 @@ class TrkMapSerializer(EacTrackSerializer):
 
     def _texture_kinds(self, inputs) -> Dict[str, str]:
         """The QFS textures nfs2sea.exe draws otherwise than the opaque ones by name (`nfs2_texture_kind`: the 32-bit
-        images, blended)"""
+        images, blended; the 16-bit ones with colour key texels)"""
         from serializers.misc.nfs2_track_shading import nfs2_texture_kind
 
         try:
@@ -2660,7 +2660,7 @@ class TrkMapSerializer(EacTrackSerializer):
         kinds = {}
         for name, child in zip(inputs.texture_names, qfs_data['children']):
             data = child['item']['data'] if isinstance(child.get('item'), dict) else None
-            kind = nfs2_texture_kind(data.get('resource_id', '')) if isinstance(data, dict) else None
+            kind = nfs2_texture_kind(data.get('resource_id', ''), data.get('bitmap')) if isinstance(data, dict) else None
             if name is not None and kind:
                 kinds[name] = kind
         return dict(sorted(kinds.items()))

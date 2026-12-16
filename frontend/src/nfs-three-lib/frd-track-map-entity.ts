@@ -22,6 +22,7 @@ import {
   NFS4_SKY_RENDER_ORDER,
   nfs4FogAt,
   nfs4FogDensity,
+  nfs4FogRegion,
   nfs4Material,
   nfs4NearestSlice,
   nfs4ScrollShift,
@@ -35,7 +36,7 @@ import {
   Nfs4TrackUniforms,
 } from './nfs4-track-shading';
 import { TRACK_GLOWS_OPTION, TRACK_GLOWS_PROP, trackGlowsOption } from './track-light-glows';
-import { onOffSceneOption, TrackSceneOption } from './track-controller';
+import { fogSceneOption, TrackFogMode, TrackSceneOption } from './track-controller';
 
 // What nfs3.exe and nfs4.exe draw otherwise, the rest of an FRD track's look being the same
 export interface FrdTrackLook {
@@ -81,7 +82,7 @@ export abstract class FrdTrackMapEntity extends EacTrackMapEntity {
   private skyEntity: TrackEntity | null = null;
   private readonly skyTextures: Texture[] = [];
   private skyShown = true;
-  private fogShown = true;
+  private fogMode: TrackFogMode = 'on';
   private slice = -1;
 
   protected constructor(
@@ -239,7 +240,11 @@ export abstract class FrdTrackMapEntity extends EacTrackMapEntity {
   // The sky at the camera; the fog of the slice nearest to it (the games: the camera's slice)
   override updateView(camera: Camera, viewportHeight: number) {
     const position = camera.getWorldPosition(new Vector3());
-    this.sky?.position.copy(position);
+    if (this.sky) {
+      this.sky.position.copy(position);
+      // its matrix now: three's may have been updated already (`updateView` from a scene's onBeforeRender)
+      this.sky.updateMatrixWorld();
+    }
     const file = this.shadingFile;
     if (!file) {
       return;
@@ -255,8 +260,11 @@ export abstract class FrdTrackMapEntity extends EacTrackMapEntity {
   private applyFog() {
     const file = this.shadingFile;
     const fog = file?.fog && this.slice >= 0 ? nfs4FogAt(file.fog, this.slice) : null;
-    const shown = this.fogShown && !!fog;
-    this.uniforms.nfs4Fog.value.set(fog ? nfs4FogDensity(fog.density) / (file!.scale || 1) : 0, shown ? 1 : 0);
+    const shown =
+      !!fog && (this.fogMode === 'on' || (this.fogMode === 'zones' && !!nfs4FogRegion(file!.fog!, this.slice)));
+    // per file unit: per metre of the export, per drawn unit
+    const density = fog ? nfs4FogDensity(fog.density) / (file!.scale || 1) / this.chunkScale : 0;
+    this.uniforms.nfs4Fog.value.set(density, shown ? 1 : 0);
     const sky = file?.sky;
     this.skyUniforms.nfs4SkyFog.value.set(
       fog && sky ? nfs4SkyFogDensity(fog.density, file!.fog!.horizon, sky.radius) : 0,
@@ -279,7 +287,7 @@ export abstract class FrdTrackMapEntity extends EacTrackMapEntity {
         ],
         value: this.skyShown ? 'game' : 'viewer',
       },
-      onOffSceneOption(FOG_OPTION, 'Fog', this.look.fogTooltip, this.fogShown),
+      fogSceneOption(FOG_OPTION, this.look.fogTooltip, this.fogMode),
       trackGlowsOption(this.isPropTypeShown(TRACK_GLOWS_PROP)),
     ];
   }
@@ -293,7 +301,7 @@ export abstract class FrdTrackMapEntity extends EacTrackMapEntity {
         this.skyEntity.visible = this.skyShown;
       }
     } else if (key === FOG_OPTION) {
-      this.fogShown = value === 'on';
+      this.fogMode = value === 'zones' ? 'zones' : value === 'on' ? 'on' : 'off';
       this.applyFog();
     }
   }

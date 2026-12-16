@@ -160,8 +160,17 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
 - Every polygon: texel x vertex colour (no 2x), blended SRC_ALPHA / ONE_MINUS_SRC_ALPHA, alpha test GREATER 0x10 (the
   colour key 0x7c0 of the 0565 images, alpha 0 in the PNGs), bilinear without mipmaps, clamped (grTexClampMode CLAMP
   on s and t; only the cars' reflection pass wraps), no culling (types 8 / 9 both R3dfx_PolyQuad, which culls none of
-  them). 32-bit QFS images have partial alpha: `translucent`
-  (`nfs2_texture_kind`). The screen's gamma 1.5 (0x4086b7, grGammaCorrectionValue): the viewer draws x ^ (1 / 1.5).
+  them). `track_shading.json` `textures` (`nfs2_texture_kind`): `translucent` the 32-bit QFS images (partial alpha),
+  `keyed` the 16-bit ones with colour key texels (read as transparent pixels). The screen's gamma 1.5 (0x4086b7,
+  grGammaCorrectionValue): the viewer draws x ^ (1 / 1.5).
+- Texture load (FUN_004355b0, `Texture.c`): every image resampled to a square power of two; a 16-bit 0565 one to
+  ARGB1555 (FUN_00435700: 0x7c0 -> 0, transparent), a 32-bit one to ARGB4444 (FUN_00435850): its colour key
+  0xff00f800 / 0xff00fb00 (green, opaque in the file and the PNG: TR04's, TR05's and TR08's flames) -> 0, a texel 0 ->
+  0xf000 (opaque black; no NFS2 track image has one). The viewer's shader applies the 32-bit rules to the four texels
+  it filters of a 32-bit image's texture (`nfs2LoadedTexel`, `userData.nfs2Image32`: an animation's frames may be of
+  either kind; no canvas readback: anti-fingerprinting noise) and draws the `keyed` and `translucent` materials after
+  the opaque meshes, back to front (a bilinear edge of partial alpha blends over what is behind it, not over the sky
+  drawn before it; every material sorted put big terrain meshes after small props, by their centres).
 - Animated textures (`flags.animated` of the COL textures_map record): frame (g_sim_tick / `animation_delay`) %
   `animation_frames` of the QFS images from `texture_number` on, 64 ticks per second; only props use them (no terrain
   polygon). Material `<first frame>@a<frames>x<delay>` (`nfs2_animated_material`), frames in `track_shading.json`
