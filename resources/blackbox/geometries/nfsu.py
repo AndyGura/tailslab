@@ -58,17 +58,22 @@ class NfsuVec3(DeclarativeCompoundBlock):
         pad = (DecimalBlock(length=4, value_validator=Eq(0.0)), {'description': 'Padding, always 0'})
 
 
-_HULL_RUNTIME = 'Run time slot (written by the game at load); leftovers of the tool in the files'
+_HULL_RUNTIME = 'Run time slot (written by the game); leftovers of the tool in the files'
 
 
 class NfsuCollisionHull(ChunkBlock):
     block_description = (
-        "A collision hull's header (CollisionHull, 0x58 bytes, used in place by Speed1.exe: the loader 0x472b00 links it "
-        'into the hull list 0x779bd8, the unloader 0x472c00 takes it out): a convex shape for the GJK collisions given '
-        'by its vertices (the next chunk, 0x39201) and their neighbours (0x39202), searched by hill climbing (support '
-        'function 0x472f30). A car\'s hull is "<model>_CV" (CarCollisionBody 0x469b00: `NfsuCarTypeInfo.'
-        'base_model_name`; a body kit may name another one: CIVIC, LANCER, PEUGOT have more); racers 37..55 vertices, '
-        'traffic boxes 8 (NFSU2: 16)'
+        "A collision hull's header (CollisionHull, the GJK shape of type 1, 0x58 bytes used in place by Speed1.exe: "
+        'CollisionHull_Loader 0x472b00 links it into the hull list 0x779bd8 and fills its run time slots, the unloader '
+        '0x472c00 takes it out; a run time copy is 0x60 bytes): a convex shape for the GJK collisions given by its '
+        'vertices (the next chunk, 0x39201) and their neighbours (0x39202), searched by hill climbing (Support '
+        '0x472f30). Looked up by `name_hash` (CollisionHull_Find): a car\'s hull is "<model>_CV" (CarCollisionBody '
+        '0x469b00, 0x57f020: `NfsuCarTypeInfo.base_model_name` + "_CV"; the first in the list when several have the '
+        'name: CIVIC holds two CIVIC_CV hulls, of 50 and 46 vertices, and the first one is used). A body kit part may '
+        "name another hull: its attribute CV holds the hull's name hash (CarPart_GetAttribute 0x57cc70; the kit "
+        'hulls LANCER_W01_CV .. _W04_CV, PEUGOT_W01_CV .. _W04_CV). A car without a hull is a box (-2.217, -0.971, '
+        '-0.2)..(2.165, 0.971, 0.624) (CollisionBox_ctor 0x473ca0). Racers 37..55 vertices, 168..282 adjacency '
+        'entries, 1..16 inner vertices; traffic boxes 8 (NFSU2: 16)'
     )
 
     CHUNK_ID = 0x00039200
@@ -77,36 +82,68 @@ class NfsuCollisionHull(ChunkBlock):
     class Fields(ChunkBlock.Fields):
         links = (
             ArrayBlock(child=IntegerBlock(length=4), length=2),
-            {'description': _HULL_RUNTIME + ': links of the hull list (3, 3 in the files)'},
+            {'description': _HULL_RUNTIME + ': links of the hull list (the loader appends it; 3, 3 in the files)'},
         )
         support_function = (
             IntegerBlock(length=4),
-            {'description': _HULL_RUNTIME + ": the shape's support function (CollisionShape + 8)"},
+            {'description': _HULL_RUNTIME + ": the shape's Support function (the loader writes 0x472f30)"},
         )
         vertex_function = (
             IntegerBlock(length=4),
-            {'description': _HULL_RUNTIME + ": the shape's vertex accessor (CollisionShape + 0xc)"},
+            {'description': _HULL_RUNTIME + ": the shape's GetVertex function (the loader writes 0x472ee0)"},
         )
         shape_type = (
             IntegerBlock(length=4),
             {
-                'description': 'Kind of collision shape: 1 a hull (the others, made by the game: 2 wafer, 3 box, 4 point)'
+                'description': 'Kind of collision shape: 1 a hull, in every file and written again by the loader (the '
+                'others are made by the game: 2 wafer, 3 box, 4 point)'
             },
         )
-        num_vertices = (IntegerBlock(length=4), {'description': 'Amount of vertices (0x39201 records)'})
+        num_vertices = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Amount of vertices: the loader writes it again from the size of the 0x39201 chunk '
+                '(its aligned data / 0x30, truncated to 16 bits); every file holds that value'
+            },
+        )
         name_hash = (
             IntegerBlock(length=4),
-            {'description': 'bStringHash of `name` (h = -1, h = h x 33 + byte): the hull is looked up by it'},
+            {'description': 'bStringHash of `name` (h = -1, h = h x 33 + byte): the key the hull is looked up by'},
         )
-        name = (UTF8Block(length=32), {'description': 'Name, e.g. "350Z_CV"'})
+        name = (
+            UTF8Block(length=32),
+            {
+                'description': 'Name, e.g. "350Z_CV", NUL padded; not read by the code (CollisionHull_Copy copies '
+                '+0x1c..+0x37)'
+            },
+        )
         num_adjacency = (
             IntegerBlock(length=2),
-            {'description': 'Amount of entries of the adjacency (0x39202)'},
+            {
+                'description': 'Amount of entries of the adjacency (0x39202): the loader writes it again from that '
+                "chunk's size (its aligned data / 2); every file holds that value"
+            },
         )
-        centred = (IntegerBlock(length=2), {'description': _HULL_RUNTIME + ': the hull is centred'})
-        centre = (BytesBlock(length=16), {'description': _HULL_RUNTIME + ': its centre'})
-        adjacency_pointer = (IntegerBlock(length=4), {'description': _HULL_RUNTIME + ': the adjacency (0x39202)'})
-        vertices_pointer = (IntegerBlock(length=4), {'description': _HULL_RUNTIME + ': the vertices (0x39201)'})
+        centred = (
+            IntegerBlock(length=1),
+            {
+                'description': 'Run time slot: 1 while the hull is centred (CollisionHull_Center 0x472e40, Uncenter '
+                '0x472ea0: the vertices of a non-traffic car are centred at load); 0 in every file'
+            },
+        )
+        unk = (BytesBlock(length=1), {'description': 'Leftover byte of the tool, not read'})
+        centre = (
+            BytesBlock(length=16),
+            {'description': _HULL_RUNTIME + ': the point CollisionHull_Center subtracts (vec3 + pad)'},
+        )
+        adjacency_pointer = (
+            IntegerBlock(length=4),
+            {'description': _HULL_RUNTIME + ': the loader points it at the adjacency (0x39202 aligned data)'},
+        )
+        vertices_pointer = (
+            IntegerBlock(length=4),
+            {'description': _HULL_RUNTIME + ': the loader points it at the vertices (0x39201 aligned data)'},
+        )
 
     def matches_chunk(self, ctx) -> bool:
         start = ctx.buffer.tell() + 8
@@ -114,42 +151,57 @@ class NfsuCollisionHull(ChunkBlock):
 
 
 class NfsuCollisionHullVertex(DeclarativeCompoundBlock):
-    block_description = 'A vertex of a collision hull (0x30 bytes)'
+    block_description = (
+        'A vertex of a collision hull (GJKVertex, 0x30 bytes; read by GetVertex 0x472ee0 and Support 0x472f30)'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         links = (
             ArrayBlock(child=IntegerBlock(length=4), length=2),
-            {'description': _HULL_RUNTIME + ': list links (3, 3 in the files)'},
+            {'description': _HULL_RUNTIME + ": links of the support function's work queue (3, 3 in the files)"},
         )
         num_neighbours = (
             IntegerBlock(length=2, is_signed=True),
             {
                 'description': 'Amount of its neighbours in the adjacency; 0: an inner vertex, never reached by the '
-                'support search'
+                'hill climbing'
             },
         )
         first_neighbour = (
             IntegerBlock(length=2, is_signed=True),
             {'description': 'First of its neighbours in the adjacency (0x39202)'},
         )
-        index = (IntegerBlock(length=2, is_signed=True), {'description': 'Its own index (0 on the inner vertices)'})
+        index = (
+            IntegerBlock(length=2, is_signed=True),
+            {
+                'description': "Its own index, copied into the GJK simplex as the support point's id (0 on the inner "
+                'vertices)'
+            },
+        )
         visit_stamp = (
             IntegerBlock(length=2, is_signed=True),
-            {'description': 'Run time slot: the search visit stamp, 0 in the files'},
+            {
+                'description': 'Run time slot: the visit stamp of a Support call ((QueryPerformanceCounter >> n) + '
+                'bRandom % 0xffff), 0 in the files'
+            },
         )
         position = (
             Point3D(child=DecimalBlock(length=4)),
-            {'description': "Position in the model's coordinates (X forward, Y left, Z up), m"},
+            {
+                'description': "Position in the car's coordinates (X forward, Y left, Z up), m, before the centring "
+                '(BuildBoundingVolumes 0x468a50)'
+            },
         )
         position_w = (DecimalBlock(length=4), {'description': '0 in every file'})
-        runtime = (
-            BytesBlock(length=16),
-            {'description': _HULL_RUNTIME + ' (+0x20: the cached support dot product)'},
+        cached_dot = (
+            BytesBlock(length=4),
+            {'description': _HULL_RUNTIME + ': the dot product of the current Support call (float)'},
         )
+        unused = (BytesBlock(length=12), {'description': 'Not read; leftovers of the tool in some files'})
 
 
 class NfsuCollisionHullVertices(ChunkBlock):
-    block_description = 'Vertices of the collision hull of the previous 0x39200 chunk'
+    block_description = 'Vertices of the collision hull of the previous 0x39200 chunk, from its 16-aligned data'
 
     CHUNK_ID = 0x00039201
     ALIGNMENT = 0x10
@@ -164,8 +216,9 @@ class NfsuCollisionHullVertices(ChunkBlock):
 
 class NfsuCollisionHullAdjacency(ChunkBlock):
     block_description = (
-        "Neighbours of the vertices of the collision hull of the previous 0x39200 chunk: vertex i's are the indexes "
-        'at its `first_neighbour` .. + `num_neighbours` (symmetric: every neighbour lists it back)'
+        "Neighbours of the vertices of the collision hull of the previous 0x39200 chunk (the convex hull's edge graph), "
+        "from its 16-aligned data: vertex i's are the indexes at its `first_neighbour` .. + `num_neighbours` "
+        '(symmetric: every neighbour lists it back)'
     )
 
     CHUNK_ID = 0x00039202
@@ -184,9 +237,11 @@ class NfsuCollisionHullAdjacency(ChunkBlock):
 
 class Chunk80034020(ChunkBlock):
     block_description = (
-        'Collision hulls stored after a geometry pack, loaded with it (car GEOMETRY.BIN, INGAMEB.BUN): per hull its '
-        'header 0x39200, vertices 0x39201 and adjacency 0x39202 (Speed1.exe loader 0x472b00, used in place: the hull '
-        'list 0x779bd8). NFSU2 has the same'
+        "Collision hulls stored after a geometry pack, loaded with it (car GEOMETRY.BIN; the smokeable props' hulls of "
+        'INGAMEB.BUN and the city bundles): per hull its header 0x39200, vertices 0x39201 and adjacency 0x39202, each '
+        'used from its first 16-aligned address ((chunk + 0x17) & ~0xf: the files keep them at offsets where that lands '
+        'on the data). Speed1.exe CollisionHull_Loader 0x472b00 (chunk loader table 0x7007e0) takes nothing but such '
+        'triplets: any other sub-chunk stops its walk for good (it loops for ever). NFSU2 has the same'
     )
 
     CHUNK_ID = 0x80_03_40_20

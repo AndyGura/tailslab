@@ -45,6 +45,8 @@ FORWARD_FINISH_LINE = 0xC96CD7FD
 BACKWARD_FINISH_LINE = 0xDBE66FA7
 SPLIT_TIME_BOUNDARY_1 = 0xE5FAE1CF
 SPLIT_TIME_BOUNDARY_2 = 0xE5FAE1D0
+# looked up by the game (0x434810) but in no race of the files: left as it is by the route editing
+SPLIT_TIME_BOUNDARY_3 = 0xE5FAE1D1
 ROUTE_MARKER_NAMES = frozenset(
     {
         FORWARD_STARTING_POSITION,
@@ -860,6 +862,7 @@ MARKER_NAMES = {
     BACKWARD_FINISH_LINE: 'BackwardFinishLine',
     SPLIT_TIME_BOUNDARY_1: 'SplitTimeBoundary1',
     SPLIT_TIME_BOUNDARY_2: 'SplitTimeBoundary2',
+    SPLIT_TIME_BOUNDARY_3: 'SplitTimeBoundary3',
 }
 
 

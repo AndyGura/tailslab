@@ -1284,6 +1284,8 @@ The race of a level (what the track viewer's route editing writes): `resources/e
                 blackbox_maps_nfsu.NfsuTopologyTreeBounds(),
                 blackbox_maps_nfsu.NfsuTrackInfos(),
                 blackbox_maps_nfsu.NfsuTrackInfo(),
+                blackbox_maps_nfsu.NfsuRaceMessages(),
+                blackbox_maps_nfsu.NfsuRaceMessage(),
             ],
             'Images': [
                 blackbox_bitmaps_nfsu.NfsuTexturePack(),

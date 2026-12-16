@@ -1838,7 +1838,10 @@ class NfsuRoadLane(DeclarativeCompoundBlock):
 
 
 class NfsuRoadNode(DeclarativeCompoundBlock):
-    block_description = 'Node of a road: a point of its centre line, 4..25 m apart'
+    block_description = (
+        'Node of a road: a point of its centre line, 4..25 m apart (0x88 bytes; Speed1.exe Road_FindNearestNode '
+        '0x442690, 0x4422b0, 0x4423b0, 0x442590, 0x456e90; offsets sure, the meanings from their use)'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         position = (Point3D(child=DecimalBlock(length=4)), {'description': 'Position in world coordinates (Z up)'})
@@ -1855,11 +1858,15 @@ class NfsuRoadNode(DeclarativeCompoundBlock):
             DecimalBlock(length=4),
             {'description': 'Distance from the previous node, 4 at the first node'},
         )
-        widths = (
+        extents = (
             ArrayBlock(child=DecimalBlock(length=4), length=2),
-            {'is_unknown': True, 'description': 'Probably the road width to the left and to the right'},
+            {'description': 'Extents of the road to either side of the centre line, m'},
         )
-        unk0 = (ArrayBlock(child=DecimalBlock(length=4), length=3), {'is_unknown': True})
+        slopes = (
+            ArrayBlock(child=DecimalBlock(length=4), length=2),
+            {'description': 'Height change per metre across the road and along it'},
+        )
+        unk0 = (DecimalBlock(length=4), {'is_unknown': True})
         route_distance = (
             DecimalBlock(length=4),
             {
@@ -1867,15 +1874,20 @@ class NfsuRoadNode(DeclarativeCompoundBlock):
                 'negative before the start)'
             },
         )
-        unk1 = (ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=11), {'is_unknown': True})
-        unk2 = (
-            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=12),
-            {'is_unknown': True, 'description': 'Two groups of 6 values, -1 for none: probably lane offsets'},
+        lane_offsets = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=23),
+            {
+                'description': 'Offsets of the lanes from the centre line, in 1/256 m (v << 8 / 65536), -1 none '
+                '(0x442590: a drag race car on its lane); lanes 11..16 one direction, 17..22 the other'
+            },
         )
         unk3 = (BytesBlock(length=23), {'is_unknown': True})
         unk4 = (BytesBlock(length=2), {'is_unknown': True})
         road_id = (IntegerBlock(length=1), {'description': 'Low byte of the road id'})
-        flags = (BytesBlock(length=4), {'is_unknown': True})
+        flags = (
+            IntegerBlock(length=4),
+            {'description': 'Flags: 0x40, 0x2000000, 0x8000000 tested by the code (meanings not traced)'},
+        )
 
 
 NFSU_ROAD_HEADER_SIZE = 0x27C
@@ -1890,13 +1902,20 @@ class NfsuRoad(DeclarativeCompoundBlock):
     )
 
     class Fields(DeclarativeCompoundBlock.Fields):
-        unk0 = (ArrayBlock(child=IntegerBlock(length=4), length=2), {'is_unknown': True, 'description': 'Always 11'})
+        links = (
+            ArrayBlock(child=IntegerBlock(length=4), length=2),
+            {'description': 'Run time slot: list links (Roads_LinkChunk 0x442b70), 11, 11 in the files'},
+        )
         unk1 = (IntegerBlock(length=2), {'is_unknown': True, 'description': 'Always 1'})
-        road_id = (IntegerBlock(length=2), {'description': 'Id of the road in the race (not in the city)'})
+        road_id = (
+            IntegerBlock(length=2),
+            {'description': 'Id of the road in the race (not in the city): its place in the table of 128 (max 114)'},
+        )
         is_side_road = (
             IntegerBlock(length=4),
             {
-                'description': '1 on roads with id 100 and above: side streets reaching or crossing the roads of the race'
+                'description': 'The list the road goes into (0 or 1, Roads_LinkChunk 0x442b70): 1 on roads with id 100 '
+                'and above, side streets reaching or crossing the roads of the race'
             },
         )
         num_nodes = (
@@ -1904,7 +1923,13 @@ class NfsuRoad(DeclarativeCompoundBlock):
             {'usage': 'io,doc', 'description': 'Amount of nodes'},
         )
         unk2 = (IntegerBlock(length=2), {'is_unknown': True, 'description': 'Always `num_nodes`'})
-        unk3 = (IntegerBlock(length=4), {'is_unknown': True, 'description': 'Always 1'})
+        from_file = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Low byte 1 in every road of the files: the unloader Roads_Unload 0x442bd0 frees the '
+                'roads with 0 (made at run time)'
+            },
+        )
         unk4 = (BytesBlock(length=8), {'is_unknown': True})
         bounding_box_min = (
             Point2D(child=DecimalBlock(length=4)),
@@ -1918,7 +1943,11 @@ class NfsuRoad(DeclarativeCompoundBlock):
             ArrayBlock(child=NfsuRoadLane(), length=11),
             {'is_unknown': True, 'description': 'Lane records: 4, a separator, 4, a separator, an end'},
         )
-        unk5 = (BytesBlock(length=16), {'is_unknown': True})
+        unk5 = (BytesBlock(length=4), {'is_unknown': True, 'description': '0 in every file'})
+        lanes_present = (
+            ArrayBlock(child=IntegerBlock(length=1), length=12),
+            {'description': '1: lane 11 + i is there (+0x265 + lane; lanes 11..16 one direction, 17..22 the other)'},
+        )
         nodes = (ArrayBlock(child=NfsuRoadNode(), length='num_nodes'), {'description': 'Nodes'})
 
 
@@ -1948,6 +1977,7 @@ NFSU_POSITION_MARKER_NAMES = {
     0xDBE66FA7: 'BackwardFinishLine',
     0xE5FAE1CF: 'SplitTimeBoundary1',
     0xE5FAE1D0: 'SplitTimeBoundary2',
+    0xE5FAE1D1: 'SplitTimeBoundary3',
 }
 
 
@@ -1966,22 +1996,30 @@ class NfsuPositionMarker(DeclarativeCompoundBlock):
             {
                 'description': 'Name hash (bStringHash: h = -1, h = h x 33 + byte): "ForwardStartingPosition" '
                 '(0x8e55c895) and "BackwardStartingPosition" (0x8f90f7bf) indexes 0..7, the grid of the race direction '
-                '(0x422580: car i starts at the marker of index i; with fewer markers than cars every car is put on '
-                'the route instead, 100 + 17 x (i / 2) m along it, 3 m to the left or right); the timing lines '
-                '(0x434640: a line is its route distance, the marker projected on the race route; a missing one is '
-                'put at a share of the lap: start 5 %, splits start + 33 % and + 66 %): "ForwardStartLine" '
-                '(0x6a56b90a), "BackwardStartLine" (0xeec70374), "SplitTimeBoundary1" (0xe5fae1cf), '
-                '"SplitTimeBoundary2" (0xe5fae1d0), the sprints\' "ForwardFinishLine" (0xc96cd7fd) and '
-                '"BackwardFinishLine" (0xdbe66fa7)'
+                '(0x422580: car i starts at the marker of index i, whatever the list order; with fewer than 4 markers '
+                'every car is put on the route instead, 100 + 17 x (i / 2) m along it, 3 m to the left (even i) or '
+                'right (odd i), 0x443c90); the timing lines (0x434640, 0x434810: a line is its route distance, the '
+                'marker projected on the race route, its lap share x 100; a missing one is put at a share of the lap: '
+                "start 5 %, splits start + 33 % and + 66 %, a sprint's finish start + 95 %; SplitTimeBoundary3 only "
+                'from a marker, none in the files): "ForwardStartLine" (0x6a56b90a), "BackwardStartLine" (0xeec70374), '
+                '"SplitTimeBoundary1" (0xe5fae1cf), "SplitTimeBoundary2" (0xe5fae1d0), "SplitTimeBoundary3" '
+                '(0xe5fae1d1), the sprints\' "ForwardFinishLine" (0xc96cd7fd) and "BackwardFinishLine" (0xdbe66fa7)'
             },
         )
         index = (
             IntegerBlock(length=4),
-            {'description': "Index of the marker of its name: a starting position's grid place; 1 on finish lines"},
+            {
+                'description': "Index of the marker of its name: a starting position's grid place (0-based); a line's "
+                'variant: the game takes the one the race options name (0x78a340, 0x434640); 1 on the finish lines (a '
+                'second ForwardFinishLine of index 5 in one race)'
+            },
         )
         position = (
             Point3D(child=DecimalBlock(length=4)),
-            {'description': 'Position, world coordinates (z up; the game puts a starting car on the ground under it)'},
+            {
+                'description': "Position, world coordinates (z up): a grid place's z is replaced by the ground height "
+                "under it (0x440a40); a timing line's x, y are projected on the route (0x443a10)"
+            },
         )
         unk = (DecimalBlock(length=4), {'description': '0 in every file', 'is_unknown': True})
         heading = (
@@ -2548,14 +2586,26 @@ class NfsmwSmackables(Nfsu2Smackables):
 
 
 class NfsuTrackInfo(DeclarativeCompoundBlock):
-    block_description = 'NFSU settings of a race (0xfc bytes, used in place; Speed1.exe 0x441fe0 finds one by number)'
+    block_description = (
+        'NFSU settings of a race (0xfc bytes, used in place; Speed1.exe GetTrackInfoByNumber 0x441fe0 finds one by '
+        'number, RaceCoordinator_InitForRace 0x421f00)'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         name = (UTF8Block(length=32), {'description': 'Name, e.g. "CT1 - Market St."'})
         folder = (
-            UTF8Block(length=76),
+            UTF8Block(length=32),
             {'description': 'Folder, e.g. "Location1\\Track_1001" (the race bundle is TRACKS\\TRACKB<number>.lzc)'},
         )
+        unk0 = (BytesBlock(length=0x29), {'is_unknown': True})
+        point_to_point = (
+            IntegerBlock(length=1),
+            {
+                'description': 'Copied to the race options (0x78a318) by the front end: 1 on the sprints and drag '
+                'races, 0 on the circuits and drift races'
+            },
+        )
+        unk1 = (BytesBlock(length=2), {'is_unknown': True})
         number = (
             IntegerBlock(length=2),
             {
@@ -2563,7 +2613,15 @@ class NfsuTrackInfo(DeclarativeCompoundBlock):
                 'track'
             },
         )
-        rest = (BytesBlock(length=0xFC - 0x6E), {'description': 'The rest of the settings, not decoded'})
+        unk2 = (BytesBlock(length=0x3A), {'is_unknown': True})
+        ai_start_roads = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=8),
+            {
+                'description': "The AI racers' start road (index into the race's roads, 0x77af30) by grid kind + race "
+                'direction x 4, -1 none (0x435d30)'
+            },
+        )
+        rest = (BytesBlock(length=0x44), {'description': 'The rest of the settings, not decoded'})
 
 
 class NfsuTrackInfos(ChunkBlock):
@@ -2578,6 +2636,49 @@ class NfsuTrackInfos(ChunkBlock):
         # NFSU2's and NFSMW's records are of other sizes
         payload = peek_chunk_payload(ctx, 0x30)
         return peek_chunk_length(ctx) % 0xFC == 0 and payload[0x20:0x28] == b'Location'
+
+
+class NfsuRaceMessage(DeclarativeCompoundBlock):
+    block_description = (
+        "A message of the races' HUD (0x20 bytes; PlayerMessages::PlayerMessages Speed1.exe 0x4367e0: message i uses "
+        'record i)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        unk0 = (IntegerBlock(length=4), {'is_unknown': True, 'description': 'A different value in every record'})
+        unk1 = (
+            ArrayBlock(child=IntegerBlock(length=1), length=3),
+            {'is_unknown': True, 'description': "The first two the record's index in most records"},
+        )
+        race_types = (
+            BitFlagsBlock(length=1, flag_names=[(0, 'circuit'), (1, 'drag'), (2, 'drift'), (3, 'sprint')]),
+            {'description': 'The race types the message is enabled in'},
+        )
+        values = (
+            ArrayBlock(child=DecimalBlock(length=4), length=5),
+            {
+                'is_unknown': True,
+                'description': 'Floats in every record (0.1, 0.3, 50, 120 ...); not read by the physics',
+            },
+        )
+        unk2 = (BytesBlock(length=4), {'is_unknown': True})
+
+
+class NfsuRaceMessages(ChunkBlock):
+    block_description = (
+        "The races' HUD messages (GLOBAL/GLOBALB chunk 0x34a07, 31 records from the 16-aligned data; loader 0x436000, "
+        'entry 21 of the chunk loader table, keeps it at 0x736198; unloader 0x436020)'
+    )
+
+    CHUNK_ID = 0x00034A07
+    ALIGNMENT = 0x10
+
+    class Fields(ChunkBlock.Fields):
+        messages = (records_to_chunk_end(NfsuRaceMessage(), 0x20), {'description': 'Messages'})
+
+    def matches_chunk(self, ctx) -> bool:
+        start = ctx.buffer.tell() + 8
+        return (peek_chunk_length(ctx) - (-start % 0x10)) % 0x20 == 0
 
 
 NFSU_BUNDLE_CHUNK_BLOCKS = [
@@ -2615,6 +2716,7 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     Nfsu2WorldLightSection(),
     NfsmwSmackables(),
     NfsuTrackInfos(),
+    NfsuRaceMessages(),
     Nfsu2Roads(),
     NfsmwRoadNetwork(),
     NfsuLightMaterial(),

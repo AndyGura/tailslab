@@ -49,7 +49,7 @@ const WHEEL = {
   position: [1.355, 0.755, 0.2] as [number, number, number],
   radius: 0.328,
   width: 0.225,
-  right: 0,
+  index: 0,
   outer_edge: 0.9,
   wide_body_outer_edge: 0.95,
 };

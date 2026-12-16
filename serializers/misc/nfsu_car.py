@@ -1562,7 +1562,7 @@ def nfsmw_body_vertices(meshes: list, slots: Optional[List[dict]]) -> List[tuple
 def nfsmw_wheels(attributes: Dict[str, Any], body: List[tuple]) -> Tuple[List[dict], Dict[str, Any]]:
     """car.json `wheels` and `wheel_rig` of an NFSMW car from its `ecar` attributes (`nfsmw_car_wheels`): per wheel
     (front left, front right, rear right, rear left) `position` (x, the outer edge y, the centre's height), `radius`
-    (TireOffsets.w), `width` (TireSkidWidth), `right` (the index), `outer_edge` / `wide_body_outer_edge` (TireOffsets.y);
+    (TireOffsets.w), `width` (TireSkidWidth), `index` (0..3), `outer_edge` / `wide_body_outer_edge` (TireOffsets.y);
     `wheel_rig`: the body kits' track offsets (mm) and width scales, the camber, the left wheels mirrored. The centre's
     height is the simulation's at rest (speed.exe 0x746750: TireOffsets.z + radius - the tyres' physics radius + the
     vehicle's suspension offset, not in the files): here the top of the stock body's arch over the wheel less the radius
@@ -1584,7 +1584,7 @@ def nfsmw_wheels(attributes: Dict[str, Any], body: List[tuple]) -> Tuple[List[di
                 'position': [x, y, round(centre, 4)],
                 'radius': radius,
                 'width': attributes['skid_widths'][k],
-                'right': k,
+                'index': k,
                 'outer_edge': y,
                 'wide_body_outer_edge': y,
             }
