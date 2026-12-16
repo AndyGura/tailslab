@@ -35,6 +35,8 @@ from resources.blackbox.maps import nfsmw as blackbox_maps_nfsmw
 from resources.blackbox.bitmaps import nfs6_ps2 as blackbox_bitmaps_nfs6_ps2
 from resources.blackbox.geometries import nfs6_ps2 as blackbox_geometries_nfs6_ps2
 from resources.blackbox.audios import nfs6_ps2 as blackbox_audios_nfs6_ps2
+from resources.blackbox.geometries import nfsu as blackbox_geometries_nfsu
+from resources.blackbox import nfsu_cars as blackbox_nfsu_cars
 from resources.blackbox import archives as blackbox_archives
 
 
@@ -1235,7 +1237,9 @@ The race of a level (what the track viewer's route editing writes): `resources/e
 
 **TRACKS/STREAM\\*.BUN** streamed city sections (scenery, geometry, textures), each 0x800-aligned. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
 
-**TRACKS/TEXnnnnTRACK.BIN**, **GLOBAL/\\*.BIN** texture packs and other chunk bundles. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}""",
+**TRACKS/TEXnnnnTRACK.BIN**, **GLOBAL/\\*.BIN** texture packs and other chunk bundles. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
+
+**GLOBAL/GLOBALB.BUN** chunk bundle: the car types (names, physics, performance upgrades), the car part database, light materials, the races. {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}""",
         'blocks': {
             'Maps': [
                 blackbox_maps_nfsu.NfsuTrackBundle(),
@@ -1277,6 +1281,7 @@ The race of a level (what the track viewer's route editing writes): `resources/e
                 blackbox_maps_nfsu.NfsuTopologyTreePolygons(),
                 blackbox_maps_nfsu.NfsuTopologyTreePolygon(),
                 blackbox_maps_nfsu.NfsuTopologyTreeIndexes(),
+                blackbox_maps_nfsu.NfsuTopologyTreeBounds(),
                 blackbox_maps_nfsu.NfsuTrackInfos(),
                 blackbox_maps_nfsu.NfsuTrackInfo(),
             ],
@@ -1299,6 +1304,10 @@ The race of a level (what the track viewer's route editing writes): `resources/e
                 blackbox.geometries.ZeroChunk(),
                 blackbox.geometries.UnknownChunk(),
                 blackbox.geometries.Chunk80034020(),
+                blackbox_geometries_nfsu.NfsuCollisionHull(),
+                blackbox_geometries_nfsu.NfsuCollisionHullVertices(),
+                blackbox_geometries_nfsu.NfsuCollisionHullVertex(),
+                blackbox_geometries_nfsu.NfsuCollisionHullAdjacency(),
                 blackbox.geometries.NfsuMeshChunk(),
                 blackbox.geometries.NfsuMeshFacesChunk(),
                 blackbox.geometries.MeshVerticesChunk(),
@@ -1320,8 +1329,27 @@ The race of a level (what the track viewer's route editing writes): `resources/e
                 blackbox.geometries.NfsuVertexNoNormal(),
                 blackbox.geometries.NfsuVertexSkinned(),
             ],
-            # 'Physics': [
-            # ],
+            'Cars': [
+                blackbox_nfsu_cars.NfsuCarTypeInfos(),
+                blackbox_nfsu_cars.NfsuCarTypeInfo(),
+                blackbox_nfsu_cars.NfsuCarTypeWheel(),
+                blackbox_nfsu_cars.NfsuCarTypeTire(),
+                blackbox_nfsu_cars.NfsuCarTypeRigidBody(),
+                blackbox_nfsu_cars.NfsuCarTypeSuspension(),
+                blackbox_nfsu_cars.NfsuCarTypeDriveTrain(),
+                blackbox_nfsu_cars.NfsuCarTypeEngine(),
+                blackbox_nfsu_cars.NfsuCarTypeAero(),
+                blackbox_nfsu_cars.NfsuCarTypeControls(),
+                blackbox_nfsu_cars.NfsuCarTypeNitrous(),
+                blackbox_nfsu_cars.NfsuWeightUpgrade(),
+                blackbox_nfsu_cars.NfsuEngineUpgrade(),
+                blackbox_nfsu_cars.NfsuTurboUpgrade(),
+                blackbox_nfsu_cars.NfsuTireUpgrade(),
+                blackbox_nfsu_cars.NfsuAeroUpgrade(),
+                blackbox_nfsu_cars.NfsuBrakeUpgrade(),
+                blackbox_nfsu_cars.NfsuSuspensionUpgrade(),
+                blackbox_nfsu_cars.NfsuUniqueUpgrades(),
+            ],
             # 'Fonts': [
             # ],
             # 'Audio': [

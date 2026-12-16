@@ -17,7 +17,7 @@ from library.read_blocks.strings import UTF8Block
 from resources.blackbox.bitmaps.nfsu import NfsuTexturePack
 from resources.blackbox.bitmaps.texture_anims import TextureAnimPack
 from library.lazy import unloaded_slot
-from resources.blackbox.geometries.nfsu import NfsuSolidPack
+from resources.blackbox.geometries.nfsu import Chunk80034020, NfsuSolidPack
 from resources.blackbox.effects import (
     Nfsu2EmitterDefinitions,
     Nfsu2EmitterInstances,
@@ -1731,17 +1731,25 @@ class NfsuTrackPathZone(DeclarativeCompoundBlock):
             IntegerBlock(length=4),
             {
                 'description': 'Kind (the records sorted by it, 0..10; the loader 0x4434d0 indexes the first record of '
-                'each): 10 the sections to stream ahead along the route (0x444870, before the boundaries), 2 / 3 '
-                'where a car put back on the road faces (0x430e00), 5 read by 0x52b2d0 and the cameras (0x538360), '
-                '9 one-shot triggers (0x43fb50); 4 and 8 not traced'
+                "each): 0..3 the wrong way detector's (Player::DetectWrongWay 0x430e00 at the car's position): 0 no "
+                "wrong way here, 1 the right heading is `direction` (not the route's), 2 a car in it is reset "
+                '(Car::ZoneReset 0x427ed0), 3 a car in it is put at `position` facing `direction` at 8 m/s; 10 the '
+                'sections to stream ahead along the route (0x444870, before the boundaries), 5 read by 0x52b2d0 and '
+                'the cameras (0x538360), 9 one-shot triggers (0x43fb50); 4 and 8 not traced'
             },
         )
         position = (Point2D(child=DecimalBlock(length=4)), {'description': 'A point of the zone, world x, y'})
         direction = (
             Point2D(child=DecimalBlock(length=4)),
-            {'description': 'Unit direction (kind 1 at 0x430e00: the heading a car is put back with)'},
+            {'description': 'Unit direction: kind 1 the right heading, kind 3 the heading a car is put back with'},
         )
-        value = (DecimalBlock(length=4), {'description': '40 on the kind 3 zones, else 0'})
+        value = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Height: kinds 2 and 3 apply to a car below it, or always when 0 (Car::ZoneReset '
+                '0x427ed0); 40 on the kind 3 zones, else 0'
+            },
+        )
         race_direction = (
             IntegerBlock(length=1, is_signed=True),
             {'description': 'The race direction it applies in: 0 forward, 1 backward, -1 both'},
@@ -1749,7 +1757,10 @@ class NfsuTrackPathZone(DeclarativeCompoundBlock):
         padding = (IntegerBlock(length=1), {'description': '0 in every file'})
         triggered = (
             IntegerBlock(length=2),
-            {'description': 'Run time slot: a kind 9 zone already triggered (0x43fb50), 0 in the files'},
+            {
+                'description': 'Run time slot: a kind 9 zone already triggered (0x43fb50; the World ctor 0x41f6e0 clears '
+                'it in every zone), 0 in the files'
+            },
         )
         route_distances = (
             ArrayBlock(child=DecimalBlock(length=4), length=3),
@@ -2017,7 +2028,10 @@ class NfsuTopologyTreeSquare(DeclarativeCompoundBlock):
     class Fields(DeclarativeCompoundBlock.Fields):
         centre = (
             Point2D(child=DecimalBlock(length=4)),
-            {'description': "The square's centre (its corner + 16 m). Square 0 is a dummy at (999999, 999999)"},
+            {
+                'description': "The square's centre (its corner + 16 m), not read by the physics (GetIntersectingPolygons "
+                '0x441660 reads the indexes only). Square 0 is a dummy at (999999, 999999)'
+            },
         )
         first_index = (
             IntegerBlock(length=4),
@@ -2047,9 +2061,13 @@ class NfsuTopologyTreeSquares(ChunkBlock):
 
 class NfsuTopologyTreePolygon(DeclarativeCompoundBlock):
     block_description = (
-        'A polygon of the ground or of a wall for the physics (TrackPolygon, 32 bytes, laid out as NFS Hot Pursuit 2 '
-        "PS2's `Nfs6Ps2TopologyTreePolygon`; Speed1.exe 0x441660 tests its box, the height query 0x440a40 its plane). "
-        'Vertex i = (x[i], y[i], z_base + z[i]), the height times 4 with `heights_x4`'
+        'A polygon of the ground or of a wall for the physics (TopologyTreePolygon, 32 bytes, laid out as NFS Hot '
+        "Pursuit 2 PS2's `Nfs6Ps2TopologyTreePolygon`; Speed1.exe 0x441660 tests its box, the height query 0x440a40 its "
+        'plane). The game makes a TrackPolygon of it (0x43ff30): vertex i = (x[i], y[i], z_base + z[i]), the whole '
+        'height times 4 with `heights_x4`, the unit normal (v1 - v0) x (v2 - v0). For the collisions it is a wafer: '
+        'the polygon extruded 1 m (0x6b7270) along its normal into the ground or the wall (TrackPolygonCollisionBody '
+        '0x46a440, made for the polygons near a car, 0x469810); the collisions take a polygon of |normal z| < 0.1 for a '
+        'wall (0x466500, the bounciness 0x46c620), whatever its flags'
     )
 
     class Fields(DeclarativeCompoundBlock.Fields):
@@ -2066,7 +2084,14 @@ class NfsuTopologyTreePolygon(DeclarativeCompoundBlock):
         )
         terrain = (
             IntegerBlock(length=1),
-            {'description': "Terrain type: index of the game's terrain types (not named)"},
+            {
+                'description': 'Terrain type: index of the TerrainTypeInfoTable (Speed1.exe 0x6ef2d0, its grips, noise '
+                'and effects; the wheel on it reads it): 0 NONE, 1 ROAD, 2 ROAD_WET, 3 ROAD_DRIFT, 4..6 '
+                'ROAD_SMOKE_1..3, 7 ROAD_BRIDGE, 8 DIRT, 9 GRAVEL, 10 ROUGH_ROAD, 11 COBBLESTONE, 12 STAIRS, 13 '
+                'PUDDLE, 14 DEEP_WATER, 15 GRASS, 16 SIDEWALK, 17 WOOD, 18 PLASTIC, 19 GLASS, 20 SOLID_WALL, 21 '
+                'SEE_THROUGH_WALL, 22 PLANT, 23 POST, 24 PILLAR, 25 METAL_GRATE, 26 METAL, 27 CHAINLINK, 28 CAR '
+                '(the walls mostly 20, 23, 26; the ground 1, 16)'
+            },
         )
         flags = (
             BitFlagsBlock(
@@ -2074,11 +2099,14 @@ class NfsuTopologyTreePolygon(DeclarativeCompoundBlock):
                 flag_names=[(0, 'not_last_ground'), (1, 'wall'), (2, 'heights_x4'), (3, 'ceiling'), (4, 'quad')],
             ),
             {
-                'description': "As NFS Hot Pursuit 2 PS2's: wall (a quad standing over every height), heights_x4, "
-                'ceiling (a tunnel or bridge deck over the ground), quad (4 vertices, else 3)'
+                'description': "As NFS Hot Pursuit 2 PS2's: not_last_ground (never kept as the last ground of a "
+                "car's topology coordinate), wall (a quad standing over every height; gathered with the walls by "
+                'the ground query, friction 0.3 with wall or ceiling, else 0.6), heights_x4 (only on walls: they '
+                'span -508..508 m), ceiling (a tunnel or bridge deck over the ground), quad (4 vertices, else 3). '
+                'Every wall has a normal of |z| < 0.1, so do about 500 polygons of the 31 races without the flag'
             },
         )
-        z_base = (IntegerBlock(length=2, is_signed=True), {'description': 'Height base, m'})
+        z_base = (IntegerBlock(length=2, is_signed=True), {'description': 'Height base, m (x 4 with heights_x4)'})
         slot = (
             IntegerBlock(length=2, is_signed=True),
             {'description': 'Written by the game: its TrackPolygon slot, -1 none (set to -1 by the loader 0x441380)'},
@@ -2093,7 +2121,7 @@ class NfsuTopologyTreePolygon(DeclarativeCompoundBlock):
         )
         z = (
             ArrayBlock(child=FixedPointBlock(length=2, fraction_bits=8, is_signed=True), length=4),
-            {'description': 'Heights of the vertices above z_base, m (stored in 1/256 m)'},
+            {'description': 'Heights of the vertices above z_base, m (stored in 1/256 m; x 4 with heights_x4)'},
         )
 
 
@@ -2114,6 +2142,32 @@ class NfsuTopologyTreePolygons(ChunkBlock):
 
 class NfsuTopologyTreeIndexes(Nfs6Ps2TopologyTreeIndexes):
     block_description = "NFSU polygon indexes of the squares of the race's ground (Speed1.exe 0x441660)"
+
+
+class NfsuTopologyTreeBounds(ChunkBlock):
+    block_description = (
+        "NFSU bounds of the race's ground and walls (Speed1.exe TopologyTree::Loader 0x441380 keeps it at the tree's "
+        '+0x30 / +0x40; no reader found in the physics)'
+    )
+
+    CHUNK_ID = 0x00034134
+    ALIGNMENT = 0x10
+
+    class Fields(ChunkBlock.Fields):
+        minimum = (
+            Point3D(child=DecimalBlock(length=4)),
+            {'description': "Minimum x, y of the polygons' vertices; z -127 in every race"},
+        )
+        minimum_w = (DecimalBlock(length=4), {'description': '0 in every race'})
+        maximum = (
+            Point3D(child=DecimalBlock(length=4)),
+            {'description': "Maximum x, y of the polygons' vertices; z 127 in every race (the walls' heights / 4)"},
+        )
+        maximum_w = (DecimalBlock(length=4), {'description': '0 in every race'})
+
+    def matches_chunk(self, ctx) -> bool:
+        start = ctx.buffer.tell() + 8
+        return peek_chunk_length(ctx) - (-start % 0x10) == 32
 
 
 class Nfsu2TopologyHeader(ChunkBlock):
@@ -2554,6 +2608,7 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     NfsuTopologyTreeSquares(),
     NfsuTopologyTreePolygons(),
     NfsuTopologyTreeIndexes(),
+    NfsuTopologyTreeBounds(),
     Nfsu2Topology(),
     Nfsu2Smackables(),
     Nfsu2LightFlareSection(),
@@ -2576,6 +2631,7 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     Nfsu2EmitterDefinitions(),
     NfsuEmitterInstances(),
     Nfsu2EmitterInstances(),
+    Chunk80034020(),
 ]
 
 

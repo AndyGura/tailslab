@@ -599,7 +599,7 @@ class RaceGround:
             scale = 4 if flags.get('heights_x4') else 1
             count = 4 if flags.get('quad') else 3
             corners = [
-                (polygon['x'][k], polygon['y'][k], polygon['z_base'] + polygon['z'][k] * scale) for k in range(count)
+                (polygon['x'][k], polygon['y'][k], (polygon['z_base'] + polygon['z'][k]) * scale) for k in range(count)
             ]
             k = len(self.polygons)
             self.polygons.append(corners)
