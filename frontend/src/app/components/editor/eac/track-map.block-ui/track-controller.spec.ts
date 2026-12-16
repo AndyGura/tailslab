@@ -76,7 +76,7 @@ describe('TrackController', () => {
         NFS2: ['sky', 'fog'],
         'NFSMW world': ['fog', 'wind', 'world_detail', 'shadow_detail'],
         'NFS HP2 PS2': ['ps2Specular', 'ps2Environment', 'view_mode'],
-        'NFSU world': ['reflection'],
+        'NFSU world': ['reflection', 'environment'],
         'NFSU2 world': ['reflection'],
         NFS3: ['sky', 'fog', 'glows'],
         NFS4: ['sky', 'fog', 'glows'],

@@ -954,15 +954,17 @@ def nfsu_car_skin_image(
     return Image.fromarray(skin, 'RGBA')
 
 
-# the light slots of the meshes' texture lists (Speed1.exe 0x580b00, 0x56cae0): `<base>[_GLASS]_<side>` drawn with
-# `<base>[_GLASS]_ON` (headlights: always) or `_OFF` (brake lights, `_ON` while braking); `<base>` the light part's
-# name (its TEXTURE_NAME)
+# the light slots of the meshes' texture lists (Speed1.exe 0x580b00 hashes them, 0x56a130 fills the car's texture
+# replacement table, 0x56cae0 sets it each frame, Model_ReplaceTextures 0x53f540 swaps them in by hash whether or not a
+# pack holds a texture of the slot's name): `<base>[_GLASS]_<side>` drawn with `<base>[_GLASS]_ON` (headlights, LEFT
+# and RIGHT: always) or `_OFF` (brake lights: LEFT and RIGHT `_ON` while the brake is above 0.05, CENTRE always
+# `_OFF`); `<base>` the light part's name (its TEXTURE_NAME); a mesh drawing `<base>_OFF` itself never changes
 NFSU_LIGHT_SIDES = ('LEFT', 'RIGHT', 'CENTRE')
 
 
-def nfsu_light_slots(mesh_names: List[str]) -> Dict[int, Tuple[str, str, str]]:
-    """Name hash of a light slot texture -> (the texture shown in it by default, the one of the other state, kind
-    "headlight" / "brakelight"), for the light meshes of `mesh_names`"""
+def nfsu_light_slots(mesh_names: List[str]) -> Dict[int, Tuple[str, str, Optional[str], str]]:
+    """Name hash of a light slot texture -> (the slot's name, the texture the game shows in it, the one shown while
+    braking (None: none), kind "headlight" / "brakelight"), for the light meshes of `mesh_names`"""
     from serializers.geometries import bin_hash
 
     slots = {}
@@ -974,7 +976,13 @@ def nfsu_light_slots(mesh_names: List[str]) -> Dict[int, Tuple[str, str, str]]:
         for glass in ('', '_GLASS'):
             on, off = f'{base}{glass}_ON', f'{base}{glass}_OFF'
             for side in NFSU_LIGHT_SIDES:
-                slots[bin_hash(f'{base}{glass}_{side}')] = (on, off, kind) if kind == 'headlight' else (off, on, kind)
+                slot = f'{base}{glass}_{side}'
+                if kind == 'headlight':
+                    # the replacement table has no headlight CENTRE
+                    if side != 'CENTRE':
+                        slots[bin_hash(slot)] = (slot, on, None, kind)
+                else:
+                    slots[bin_hash(slot)] = (slot, off, on if side != 'CENTRE' else None, kind)
     return slots
 
 
@@ -1841,6 +1849,14 @@ class NfsuCarRendering:
         # NFSU2: the light slots' textures by mesh (`nfsu2_light_textures` of the car's slots)
         self.nfsu2_lights = nfsu2_light_textures(car, slots or []) if self.game == 'nfsu2' else {}
         self.light_slots = nfsu_light_slots(mesh_names) if self.game == 'nfsu' else {}
+        # NFSU's light slots drawn with the texture the game shows in them under the slot's name (as the game, in place
+        # of any texture of the slot's name a pack holds): the brake lights' LEFT / RIGHT objects are the ones the
+        # viewer swaps while braking (car.json `light_textures`), CENTRE and `_OFF` drawn by a mesh itself never
+        self.light_slot_names = {}
+        for slot_id, (slot, shown, _, _) in self.light_slots.items():
+            if bin_hash(shown) in textures:
+                textures[slot_id] = textures[bin_hash(shown)]
+                self.light_slot_names[slot_id] = slot
         # the window slots drawn with their window's texture under their own names (`<mesh>__WINDOW_REAR...`: the
         # viewer shows their damage textures by slot, `nfsu_damage_zones`, `nfsmw_damage_zones`)
         self.windows = {}
@@ -1881,8 +1897,8 @@ class NfsuCarRendering:
         from serializers.geometries import bin_hash
 
         if texture_id in self.light_slots:
-            shown, other, _ = self.light_slots[texture_id]
-            return next((bin_hash(x) for x in (shown, other) if bin_hash(x) in self.textures), texture_id)
+            _, shown, braking, _ = self.light_slots[texture_id]
+            return next((bin_hash(x) for x in (shown, braking) if x and bin_hash(x) in self.textures), texture_id)
         if self.nfsu2_lights:
             lights = self.nfsu2_lights.get(mesh.name, self.nfsu2_lights[None])
             if texture_id in lights:
@@ -1893,7 +1909,11 @@ class NfsuCarRendering:
         """`nfsu_meshes_export` of the meshes (split by light material) with the run-time textures, normals"""
         from serializers.geometries import bin_hash, nfsu_meshes_export
 
-        others = [bin_hash(other) for _, other, _ in self.light_slots.values() if bin_hash(other) in self.textures]
+        others = [
+            bin_hash(braking)
+            for _, _, braking, _ in self.light_slots.values()
+            if braking and bin_hash(braking) in self.textures
+        ]
         paths, exporter = nfsu_meshes_export(
             meshes,
             self.textures,
@@ -1904,7 +1924,13 @@ class NfsuCarRendering:
             images=self.images,
             also=others + list(also),
             texture_names={
-                **{bin_hash(x): x for names in self.light_slots.values() for x in names[:2]},
+                # the full names of the lights' `_ON` / `_OFF` textures (a mesh may draw one itself)
+                **{
+                    bin_hash(f'{slot.rsplit("_", 1)[0]}{state}'): f'{slot.rsplit("_", 1)[0]}{state}'
+                    for slot, _, _, _ in self.light_slots.values()
+                    for state in ('_ON', '_OFF')
+                },
+                **self.light_slot_names,
                 **nfsu_texture_full_names(
                     self.textures, NFSU2_TEXTURE_ENDINGS if self.game in ('nfsu2', 'nfsmw') else []
                 ),
@@ -2117,8 +2143,9 @@ def nfsu_car_json(
       (`NFSU_VINYL_GROUPS`), `remap`, `colors` (NUMREMAPCOLOURS);
     - `wheels`: the car type's (`NfsuCarTypeWheel`); `markers`: every marker of the meshes (the dummies, in their
       order): `name`, `mesh`, `matrix`; `light_textures`: `kind`, `off` / `on` (exported texture names) of the brake
-      lights; `flares`: `NFSU_LIGHT_FLARES` with the exported texture names; `mesh_chunks`: exported mesh name -> the
-      index of its descriptor among the pack's chunks (the GUI asks for the edit handles of the meshes it draws);
+      lights the game swaps while braking (NFSU: `off` a LEFT / RIGHT slot's, `nfsu_light_slots`); `flares`:
+      `NFSU_LIGHT_FLARES` with the exported texture names; `mesh_chunks`: exported mesh name -> the index of its
+      descriptor among the pack's chunks (the GUI asks for the edit handles of the meshes it draws);
       `texture_names`: name hash -> exported texture name (the polygon properties)"""
     from resources.blackbox.chunks import find_chunk, find_chunk_indices
     from resources.blackbox.geometries.nfsu import nfsu_car_mesh_names, nfsu_car_markers
@@ -2209,12 +2236,15 @@ def nfsu_car_json(
         for _, mesh_id, marker in nfsu_car_markers(data)
     ]
     light_textures = []
-    pairs = sorted(set(light_slots.values()))
+    # NFSU: the brake lights' LEFT / RIGHT slots (exported under their names), the texture shown in them while braking
+    pairs = sorted({(slot_id, bin_hash(braking)) for slot_id, (_, _, braking, _) in light_slots.items() if braking})
     if game == 'nfsmw':
-        pairs = [(off.format(car=car), on.format(car=car), 'brakelight') for off, on in NFSMW_BRAKE_LIGHT_TEXTURES]
-    for shown, other, kind in pairs:
-        if kind == 'brakelight' and bin_hash(shown) in exported and bin_hash(other) in exported:
-            light_textures.append({'kind': kind, 'off': exported[bin_hash(shown)], 'on': exported[bin_hash(other)]})
+        pairs = [
+            (bin_hash(off.format(car=car)), bin_hash(on.format(car=car))) for off, on in NFSMW_BRAKE_LIGHT_TEXTURES
+        ]
+    for off, on in pairs:
+        if off in exported and on in exported:
+            light_textures.append({'kind': 'brakelight', 'off': exported[off], 'on': exported[on]})
     flares = {
         kind: [
             {**layer, 'texture': exported.get(bin_hash(layer['texture']))}

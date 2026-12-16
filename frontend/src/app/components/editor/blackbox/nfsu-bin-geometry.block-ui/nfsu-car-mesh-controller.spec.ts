@@ -147,6 +147,68 @@ function car(extra: Partial<NfsuCarInfo> = {}): { controller: NfsuCarMeshControl
 }
 
 describe('NfsuCarMeshController', () => {
+  it('draws one level of detail when asked, the wheels at most C (Speed1.exe 0x56dc30)', () => {
+    const lods = ['A', 'B', 'C', 'D'];
+    const body = { ...part('STOCK BODY', 0, ''), meshes: lods.map(l => `TEST_KIT00_BODY_${l}`) };
+    const wheel = { ...part('STOCK', 0, ''), meshes: [...lods.slice(0, 3).map(l => `TEST_KIT00_WHEEL_${l}`), null] };
+    const root = new Group();
+    const meshes = new Map<string, Mesh>();
+    const objects: NfsuCarInfo['objects'] = {};
+    for (const name of [...body.meshes, ...wheel.meshes].filter((x): x is string => !!x)) {
+      objects[`${name}__TEST_SKIN1__DEFAULT`] = object;
+      const m = mesh(`${name}__TEST_SKIN1__DEFAULT`);
+      root.add(m);
+      meshes.set(name, m);
+    }
+    const controller = new NfsuCarMeshController(root, {
+      ...info(),
+      objects,
+      slots: [
+        { slot: 'BODY', stock: 0, parts: [body] },
+        { slot: 'WHEEL', stock: 0, parts: [wheel] },
+      ],
+      markers: [],
+    });
+    const shown = () => [...meshes.keys()].filter(name => meshes.get(name)!.visible);
+    expect(shown().length).toBe(7);
+    controller.lod = 1;
+    expect(shown()).toEqual(['TEST_KIT00_BODY_B', 'TEST_KIT00_WHEEL_B']);
+    controller.lod = 3;
+    expect(shown()).toEqual(['TEST_KIT00_BODY_D', 'TEST_KIT00_WHEEL_C']);
+    controller.lod = 'all';
+    expect(shown().length).toBe(7);
+  });
+
+  it("picks the game's level of detail by the car's size on the screen (Speed1.exe 0x545180, 0x6b5dec)", () => {
+    const camera = new PerspectiveCamera(90, 4 / 3, 0.1, 1000);
+    camera.updateMatrixWorld();
+    // K = 240 pixels: 3 x 240 / (d - 3) reaches 120 to d = 9, 45 to 19, 20 to 39, 4 to 183
+    const at = (d: number) => NfsuCarMeshController.gameLod(new Vector3(0, 0, -d), camera, 480);
+    expect([at(8), at(15), at(30), at(100), at(200)]).toEqual([0, 1, 2, 3, -1]);
+    expect(NfsuCarMeshController.gameLod(new Vector3(0, 0, 10), camera, 480)).toBe(-1);
+  });
+
+  it('mirrors the car about the ground in its road reflection (Speed1.exe 0x570db0, 0x56dc30)', () => {
+    const { controller, meshes } = car({ wheels: [WHEEL] });
+    const reflection = controller.createReflection();
+    const body = meshes.get('TEST_KIT00_BODY_A')!;
+    const copy = reflection.children.find(x => x.name === `${body.name}_reflection`) as Mesh;
+    // the reflection draws level D only: no D mesh in this car
+    expect(copy.visible).toBeFalse();
+    controller.reflectionLod = 0;
+    controller.setPart('FRONT_BUMPER', 0);
+    expect(copy.visible).toBeTrue();
+    const root = body.parent!;
+    root.position.set(10, 20, 1);
+    root.updateMatrixWorld(true);
+    controller.reflectionGround = () => 0.5;
+    const renderer = { info: { render: { frame: 1 } } } as never;
+    copy.onBeforeRender(renderer, null as never, null as never, null as never, null as never, null as never);
+    const e = copy.matrixWorld.elements;
+    // the car's up axis negated, its height mirrored about the ground: 2 x 0.5 - 1
+    expect([e[10], e[12], e[13], +e[14].toFixed(3)]).toEqual([-1, 10, 20, 0]);
+  });
+
   it('shows the parts of the stock car, then the ones picked', () => {
     const { controller, meshes } = car();
     const shown = () => [...meshes.keys()].filter(name => meshes.get(name)!.visible);

@@ -33,6 +33,8 @@ import {
   nfsu2SlotMesh,
   nfsuObjectSlot,
   nfsuReflectionSlot,
+  nfsuEnvironmentRaise,
+  nfsuEnvironmentSlot,
   parseBlackBoxPropObj,
   nfsu2ReflectionSlot,
   reflectionMatrix,
@@ -286,6 +288,29 @@ describe('Black Box world', () => {
       }
       expect(nfsuObjectSlot(0x4 | 0x20 | 0x40 | 0x200, 5, at(50), camera, forward, focal, meshes, pixels)).toBe(0);
       expect(nfsuObjectSlot(0, 5, at(-100), camera, forward, focal, meshes, pixels)).toBeNull();
+    });
+  });
+
+  describe('the environment map views (Speed1.exe 0x445ec0, 0x53e290)', () => {
+    const camera = new Vector3(0, 0, 0);
+    const at = (y: number) => new Vector3(0, y, 0);
+
+    it('draws only the objects of flag 0x20 (not 0x10 or 0x8) with their slot 5, in every direction', () => {
+      const meshes = ['a', 'b', null, 'd', 'r', 'e'];
+      const pixels = [60, 20, 10, 2, 5, 3];
+      expect(nfsuEnvironmentSlot(0x20, 5, at(20), camera, 64, meshes, pixels)).toBe(5);
+      expect(nfsuEnvironmentSlot(0x20, 5, at(-20), camera, 64, meshes, pixels)).toBe(5);
+      for (const flags of [0, 0x40, 0x20 | 0x8, 0x20 | 0x10]) {
+        expect(nfsuEnvironmentSlot(flags, 5, at(20), camera, 64, meshes, pixels)).toBeNull();
+      }
+      expect(nfsuEnvironmentSlot(0x20, 5, at(20), camera, 64, ['a', 'b', 'c', 'd', 'r', null], pixels)).toBeNull();
+      // R = 9: trunc(64 x 9 / (d - 9)) = 3 pixels at 201 m, 2 at 297 m
+      expect(nfsuEnvironmentSlot(0x20, 5, at(201), camera, 64, meshes, pixels)).toBe(5);
+      expect(nfsuEnvironmentSlot(0x20, 5, at(250), camera, 64, meshes, pixels)).toBeNull();
+    });
+
+    it('raises the objects of flag 0x100 by 2 m, not one without a matrix', () => {
+      expect([nfsuEnvironmentRaise(0x20), nfsuEnvironmentRaise(0x120), nfsuEnvironmentRaise(0x320)]).toEqual([0, 2, 0]);
     });
   });
 
@@ -966,6 +991,7 @@ describe('BlackBoxWorldMapEntity meshes', () => {
       batches: [null, null],
       ids: [[], []],
       reflectionBatches: [null, null],
+      environmentBatches: [null, null],
     });
     // the controller disposes the part's own material; a part drawn from both sides draws its mirrored objects with it
     const culled = part(new MeshBasicMaterial(), new MeshBasicMaterial());
