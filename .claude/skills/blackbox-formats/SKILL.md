@@ -20,7 +20,8 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `Scenery_*`, `Effects_Load`...; probes and ops in `decomp/nfsu/port-work/`). The loaders use most chunks in place:
   their run-time slots (list links, pointers, counts) are the zero fields described "run time slot".
 - Files: a file starting with a geometry pack 0x80134000 is a car `GEOMETRY.BIN` (`NfsuBinGeometry`) when nothing but
-  padding and 0x80034020 follows the pack, else a chunk bundle (`_is_nfsu_bundle_of_geometry` in the loader). A chunk
+  padding and 0x80034020 (`Chunk80034020`: collision hulls `<model>_CV`, per hull 0x39200 header, 0x39201 vertices,
+  0x39202 adjacency, all 16-byte aligned; also in INGAMEB and NFSU2) follows the pack, else a chunk bundle (`_is_nfsu_bundle_of_geometry` in the loader). A chunk
   bundle (`NfsuChunkBundle`) with sceneries is a stream file (`NfsuStreamBundle`, `BlackBoxStreamSerializer`: the
   world's geometry, below), one with geometry packs and no scenery a bundle of models (`NfsuModelBundle`: INGAMEB.BUN,
   NFSU2 `InGameCommon.bun`, NFSMW `InGameA.bun`, GLOBALB, `FRONTEND/PLATFORMS/*.BIN`, `FrontB.lzc`;
@@ -70,7 +71,11 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 
 - Car data of GLOBALB (`resources/blackbox/nfsu_cars.py`, chunks of `NfsuChunkBundle`; nfs-web `decomp/nfsu`): light
   materials 0x135200 (`NfsuLightMaterial`, also NFSU2's: 160 bytes, version 3; the car effect's parameters by
-  0x40fae0, `nfsu_light_material_params`), car types 0x34600 (`NfsuCarTypeInfo`: names, the 4 wheels, default paint),
+  0x40fae0, `nfsu_light_material_params`), car types 0x34600 (`NfsuCarTypeInfo`: names, default paint, the physics block +0x110..+0x3c0 in NFS HP2's
+  layouts (wheels, tyres, rigid body, suspensions, drive train, engine with a turbo curve, aero, controls, nitrous) and the
+  upgrade levels 1..3 per category +0x3c0..+0x9bc with the unique parts, as Speed1.exe's RideInfo_ApplyUpgrades 0x57f2b0
+  copies them to a ride; probe values in nfs-web `decomp/nfsu/port-work/physics/map/upgrades.md`; sample
+  `test/samples/NFSU_GLOBALB_CAR_TYPES.BUN`),
   the part database 0x80034602 (`NfsuCarPartDatabase`, version 5; NFSU2's and NFSMW's version 6 below): parts
   (`NfsuCarPart`: shown name, car hash, part hash, slot `NFSU_CAR_PART_SLOTS` = the exe's table 0x6f0970, upgrade
   level, mesh ids of levels of detail A..D), attributes (`NFSU_CAR_PART_ATTRIBUTES`: TEXTURE_NAME, TEXTURE, REMAP,
@@ -344,8 +349,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   points, one path, the race route, 2D; its zones 0x3414a, `NfsuTrackPathZones`) and the roads chunk 0x34121
   (`NfsuRoads`: roads of 0x27c-byte headers and 136-byte nodes with heights, `road_id` >= 100 = side streets; 0x34122 /
   0x34124 not decoded), the position markers 0x34146 (`NfsuPositionMarkers`, also NFSU2's TrackPosMarkers*.bin and
-  NFSMW's L2RA.BUN), the ground for the physics 0x34130..0x34133 (`NfsuTopologyTree*`: HP2 PS2's quad tree with
-  16-byte squares). GLOBALB's race settings 0x34201 (`NfsuTrackInfos`: name, folder, number). `matches_chunk` (record
+  NFSMW's L2RA.BUN), the ground for the physics 0x34130..0x34134 (`NfsuTopologyTree*`: HP2 PS2's quad tree with
+  16-byte squares holding their centres, the bounds 0x34134; polygon terrain = Speed1.exe's TerrainTypeInfoTable index;
+  the collisions extrude each polygon 1 m along its normal and take |normal z| < 0.1 for a wall). GLOBALB's race settings 0x34201 (`NfsuTrackInfos`: name, folder, number). `matches_chunk` (record
   sizes) leaves other layouts of these ids raw. All 31 race bundles and GLOBALB write back byte-exact.
 - `nfsu_track_paths` (`BlackBoxRoad`s: a height None = from the world, `blackbox_road_heights`) gives path 0
   (`blackbox_route`) with heights of the nearest road segment (`nfsu_heights_from_roads`, the least distance + height

@@ -217,6 +217,62 @@ class TestNfsuCarData(unittest.TestCase):
         self.assertEqual([nfsu_envmap_mode(x) for x in (0x180, 0x80, 0x100)], ['both', 'none', 'only'])
 
 
+class TestNfsuCarTypes(unittest.TestCase):
+    # GLOBALB.BUN's car types chunk (0x34600: 35 records of 0xc90 bytes), as the game has it
+    SAMPLE = 'test/samples/NFSU_GLOBALB_CAR_TYPES.BUN'
+
+    def _car_types(self):
+        from resources.blackbox.chunks import find_chunk
+
+        clear_file_cache(self.SAMPLE)
+        (name, block, data) = require_file(self.SAMPLE, lazy=False)
+        with open(self.SAMPLE, 'rb') as f:
+            self.assertEqual(block.pack(data, name=name), f.read())
+        return find_chunk(data['chunks'], 0x34600)['car_types']
+
+    def test_physics_should_be_read_where_speed1_reads_it(self):
+        car_types = self._car_types()
+        self.assertEqual(len(car_types), 35)
+        self.assertEqual([x['car_type_index'] for x in car_types], list(range(35)))
+        self.assertEqual([x['kind'] for x in car_types], [0] * 20 + [2] * 15)
+        z = next(x for x in car_types if x['name'] == '350Z')
+        self.assertEqual([w['right'] for w in z['wheels']], [0, 1, 2, 3])
+        self.assertAlmostEqual(z['center_of_gravity'][2], 0.25)
+        self.assertEqual(z['tires'][0]['max_slip_angle'], 12)
+        self.assertAlmostEqual(z['tires'][0]['lateral_grip'], 1.8)
+        rigid_body = z['rigid_body']
+        self.assertAlmostEqual(rigid_body['mass'], 1.45)
+        mass, (length, width, height) = rigid_body['mass'], rigid_body['dimensions']
+        # the box's diagonal, not doubled for the yaw (NFS Hot Pursuit 2 doubles it)
+        self.assertAlmostEqual(rigid_body['inertia_tensor'][10], mass / 12 * (length**2 + width**2), places=5)
+        self.assertEqual(rigid_body['yaw_inertia_scale'], 2)
+        self.assertAlmostEqual(z['suspensions'][0]['stiffness'], 50)
+        self.assertEqual(z['drive_train']['num_gears'], 6)
+        self.assertEqual(z['drive_train']['rear_torque_split'], 1)
+        self.assertAlmostEqual(z['engine']['redline_rpm'], 7000)
+        self.assertEqual(z['engine']['turbo_torque_curve'], [0] * 9)
+        self.assertAlmostEqual(z['aero']['drag'], 0.00042)
+        self.assertAlmostEqual(z['controls']['brake_balance'], 0.5)
+        self.assertEqual(z['nitrous'], {'tank_seconds': 0, 'shots': 0, 'unused_8': 0, 'torque_factor': 0})
+        # the nitrous upgrade rows: 2, 4, 6 s
+        self.assertEqual([(x['tank_seconds'], x['shots']) for x in z['nitrous_upgrades']], [(2, 2), (4, 4), (6, 6)])
+        self.assertEqual([x['num_gears'] for x in z['transmission_upgrades']], [6, 6, 6])
+        self.assertAlmostEqual(z['weight_upgrades'][2]['mass_scale'], 0.85)
+        self.assertEqual([x['redline_rpm'] for x in z['ecu_upgrades']], [500, 500, 1000])
+        self.assertAlmostEqual(z['brake_upgrades'][2]['brake_torque'], 0.8)
+        self.assertAlmostEqual(z['suspension_upgrades'][2]['lowering'], 0.1)
+        self.assertAlmostEqual(z['tire_upgrades'][2]['rear']['lateral_grip'], 2.5)
+        self.assertAlmostEqual(z['unique_upgrades']['rear_torque_split'], 0.801)
+        self.assertAlmostEqual(z['unique_upgrades']['turbo_torque_curve'][8], 0.012)
+        # every racer's and traffic car's gears are the non-zero ratios from the first gear
+        for car_type in car_types:
+            ratios = car_type['drive_train']['gear_ratios'][2:]
+            self.assertEqual(car_type['drive_train']['num_gears'], (ratios + [0]).index(0), car_type['name'])
+        self.assertEqual(
+            [x['name'] for x in car_types if any(x['engine']['turbo_torque_curve'])], ['ECLIPSE', 'RX7', 'SKYLINE']
+        )
+
+
 def _names4(*texts: str) -> Tuple[bytes, List[int]]:
     """NFSU2's names chunk (texts 4-byte aligned) and the offsets / 4 of the texts"""
     data, offsets = b'', []

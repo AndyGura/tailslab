@@ -600,51 +600,641 @@ class NfsmwLightMaterial(NfsuLightMaterial):
         unk1 = (DecimalBlock(length=4), {'is_unknown': True})
 
 
+def _floats(n: int) -> ArrayBlock:
+    return ArrayBlock(child=DecimalBlock(length=4), length=n)
+
+
+# NFSU car types: the physics block (+0x110, 0x2b0 bytes) and the upgrade tables (+0x3c0..+0x9bc) as Speed1.exe reads
+# them (nfs-web decomp/nfsu/port-work/physics/map: data.md, upgrades.md, parts/*.notes.md). The layouts of the tyre,
+# suspension, drive train, engine, aero and control records are NFS Hot Pursuit 2's (`Nfs6Ps2CarTypeInfo`). The game
+# never uses the block in place: RideInfo_ApplyUpgrades 0x57f2b0 -> PhysicsInfo_ApplyUpgrades 0x575960 copies it to the
+# car's ride (RideInfo + 0x60, "the physics info"), applies the ride's upgrade levels (1..3 of each category, a level
+# outside 1..3 applies nothing) and unique parts to the copy, and the physics (PhysicsMover 0x476840..) reads the copy
+_RIDE = 'the ride (RideInfo + 0x60, PhysicsInfo_ApplyUpgrades 0x575960)'
+_NO_READER = 'no reader found in the physics'
+
+
 class NfsuCarTypeWheel(DeclarativeCompoundBlock):
     block_description = (
-        'A wheel of a car type (copied to the car configuration, Speed1.exe 0x57f2b0): X forward, Y left, Z up. The '
-        'wheel mesh is scaled across by width / 0.184, the left wheels turned around. NFSU2 (speed2.exe 0x620ae0) puts '
-        "the wheel mesh's outer face at the outer edge, an aftermarket rim scaled across by width / 0.184"
+        'A wheel of a car type (WheelInfo, 0x30 bytes; NFS Hot Pursuit 2: 0x20): X forward, Y left, Z up. The wheel '
+        'mesh is scaled across by width / 0.184, the left wheels turned around. Read by Speed1.exe Wheel 0x5868e0.., '
+        'Suspension::Calibrate 0x588520, TwoWheelAckermanSteering::SetSteering 0x588240 (wheelbase = wheels[0].x - '
+        "wheels[3].x, track = wheels[0].y - wheels[1].y). NFSU2 (speed2.exe 0x620ae0) puts the wheel mesh's outer face "
+        'at the outer edge, an aftermarket rim scaled across by width / 0.184'
     )
 
     class Fields(DeclarativeCompoundBlock.Fields):
-        position = (ArrayBlock(child=DecimalBlock(length=4), length=3), {'description': 'Centre (x, y, z)'})
-        unused_w = (IntegerBlock(length=4), {'description': '0'})
-        radius = (DecimalBlock(length=4), {'description': 'Radius'})
-        width = (DecimalBlock(length=4), {'description': 'Width'})
-        right = (IntegerBlock(length=4), {'description': "1 for the right wheels (NFSU2: the wheel's index 0..3)"})
+        position = (
+            ArrayBlock(child=DecimalBlock(length=4), length=3),
+            {
+                'description': 'Centre (x, y, z), m: the suspension rest position is it - the centre of gravity '
+                '(Suspension::Calibrate 0x588520); the SUSPENSION upgrade raises z (`NfsuSuspensionUpgrade`)'
+            },
+        )
+        unused_w = (IntegerBlock(length=4), {'description': 'W of `position`, 0 in every car type'})
+        radius = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Radius, m (racers 0.288..0.338, the BUS 0.545): Wheel::GetDerivative 0x587170, '
+                'ExchangeZForces 0x586f10, GuessGroundForce 0x587330, FinalizeGroundForce 0x587830'
+            },
+        )
+        width = (
+            DecimalBlock(length=4),
+            {'description': 'Tyre width, m (0.165..0.305): the skid marks (Wheel::MaybeMakeSkids 0x587e90)'},
+        )
+        right = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Index of the wheel: 0 front left, 1 front right, 2 rear right, 3 rear left (> 1 a rear '
+                'wheel: Wheel::GetPilotFactor 0x5872b0; bit 1 << it of the flat tyre mask car + 0x86c: '
+                'MaybeMakeSkids 0x587e90). The same in NFSU2'
+            },
+        )
         outer_edge = (DecimalBlock(length=4), {'description': 'Y of the outer edge (+ left, - right)'})
         wide_body_outer_edge = (DecimalBlock(length=4), {'description': 'Y of the outer edge with a wide body kit'})
         unused = (BytesBlock(length=12), {'description': 'Zeros'})
 
 
+class NfsuCarTypeTire(DeclarativeCompoundBlock):
+    block_description = (
+        "Tyres of an axle of a car type (TireInfo, 0x20 bytes, NFS Hot Pursuit 2's layout and roles): read by Speed1.exe "
+        'Wheel::GuessGroundForce 0x587330 (+0, +0x10), GetLateralForce 0x587740 (+0, +4, +8), FinalizeGroundForce '
+        "0x587830 (+0xc). The friction limits are also scaled by the wheel's traction boost, catch-up and third grip "
+        'factor (Wheel +0x178, +0x17c, +0x180)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        max_slip_angle = (
+            DecimalBlock(length=4),
+            {
+                'description': '12 in every car type: picks the lateral force table by slip angle (GetLateralForce '
+                '0x587740) and is compared with the slip angle (GuessGroundForce 0x587330)'
+            },
+        )
+        load_scale = (
+            DecimalBlock(length=4),
+            {'description': 'Load scale of the lateral force tables (x = load x 0.8 / it; 1, 4 on the BUS)'},
+        )
+        lateral_scale = (
+            DecimalBlock(length=4),
+            {'description': 'Lateral force = it x 2.5 x the table value (1, 2 on the BUS)'},
+        )
+        lateral_grip = (
+            DecimalBlock(length=4),
+            {
+                'description': "Lateral grip: friction circle radius = load x it x the terrain's lateral grip x .. "
+                '(FinalizeGroundForce 0x587830; racers 1.6..2.05, traffic 2..3)'
+            },
+        )
+        longitudinal_grip = (
+            DecimalBlock(length=4),
+            {
+                'description': "Sliding grip: sliding force = load x it x the terrain's longitudinal grip x .. "
+                '(GuessGroundForce 0x587330; racers 1.3..1.75, traffic 1.6..2.8)'
+            },
+        )
+        unused = (_floats(3), {'description': f'0 in every car type, {_NO_READER}'})
+
+
+class NfsuCarTypeRigidBody(DeclarativeCompoundBlock):
+    block_description = (
+        'Mass and inertia of a car type (RigidBodyInfo, 0x60 bytes; RigidBody ctor Speed1.exe 0x584800, '
+        'CalculateInertiaTensor 0x584b10)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        mass = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Mass, tonnes (racers 1.04 MIATA .. 1.55 SUPRA, traffic 1.8, the BUS 6.5); the WEIGHT '
+                'upgrade scales it (`NfsuWeightUpgrade`); the drift races re-scale from it (0x57f2b0)'
+            },
+        )
+        dimensions = (
+            ArrayBlock(child=DecimalBlock(length=4), length=3),
+            {
+                'description': 'Length, width and height of the body, m (350Z 4.3, 1.787, 1.29): the inertia tensor '
+                'of the ride is made of them (PhysicsInfo_ApplyWeightUpgrade 0x576250)'
+            },
+        )
+        inertia_tensor = (
+            _floats(16),
+            {
+                'description': 'Inertia tensor, 4x4 row by row, t m^2, car coordinates (X forward, Y left, Z up). '
+                'Diagonal in every car type: mass / 12 x (width^2 + height^2), mass / 12 x (length^2 + height^2), '
+                'mass / 12 x (length^2 + width^2), 1 (NFS Hot Pursuit 2 doubles the yaw term). Never used as stored: '
+                'PhysicsInfo_ApplyWeightUpgrade 0x576250 writes the same formula with the upgraded mass into the ride'
+            },
+        )
+        yaw_inertia_scale = (
+            DecimalBlock(length=4),
+            {
+                'description': 'The yaw term of the alternate inverse inertia tensor is scaled by it (RigidBody + '
+                '0x190, used while RigidBody + 0x138 is set by PhysicsMover::Move; 1.88..2). The WEIGHT upgrade '
+                'replaces it (`NfsuWeightUpgrade`)'
+            },
+        )
+        unused = (_floats(3), {'description': f'0 in every car type, {_NO_READER}'})
+
+
+class NfsuCarTypeSuspension(DeclarativeCompoundBlock):
+    block_description = (
+        "Suspension of an axle of a car type (SuspensionInfo, 0x20 bytes, NFS Hot Pursuit 2's layout and roles; "
+        'Suspension::ComputeAuxiliaries Speed1.exe 0x588580 reads +0..+0x18). The force: static load + height x '
+        'stiffness x (1 + progression x max(height, 0)) + velocity x damping + sway bar stiffness x (height - the '
+        "other wheel's height)"
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        progression = (DecimalBlock(length=4), {'description': 'Spring progression (racers 4..6.2, traffic 1)'})
+        stiffness = (DecimalBlock(length=4), {'description': 'Spring rate (racers 30..56, traffic 75..100)'})
+        bump_damping = (DecimalBlock(length=4), {'description': 'Damping while compressing'})
+        rebound_damping = (DecimalBlock(length=4), {'description': 'Damping while extending'})
+        sway_bar_stiffness = (
+            DecimalBlock(length=4),
+            {'description': "Force per metre of height difference to the axle's other wheel"},
+        )
+        max_height = (DecimalBlock(length=4), {'description': 'Bump stop, m (0.11..0.175)'})
+        min_height = (
+            DecimalBlock(length=4),
+            {'description': 'Full droop, m (-0.15..-0.115): below it the wheel is in the air'},
+        )
+        compression_hack = (
+            DecimalBlock(length=4),
+            {'description': 'The drawn wheel compresses at most this far, m'},
+        )
+
+
+class NfsuCarTypeDriveTrain(DeclarativeCompoundBlock):
+    block_description = (
+        "Clutch, differentials and gearbox of a car type (DriveTrainInfo, 0x40 bytes, NFS Hot Pursuit 2's layout; "
+        'DriveTrain ctor Speed1.exe 0x46d390, CalculateShiftPoints 0x46d1c0)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        shift_up_fraction = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Automatic shift up at idle + it x (redline - idle) rpm when the optimal shift points '
+                '(0x700030, 1) are off (CalculateShiftPoints 0x46d1c0). 0.8 in every car type'
+            },
+        )
+        unused_4 = (DecimalBlock(length=4), {'description': f'500 in every car type, {_NO_READER}'})
+        front_final_drive = (
+            DecimalBlock(length=4),
+            {'description': 'Front differential ratio (GetDifferentialAngularVelocity 0x46d680, ApplyClutchTorque)'},
+        )
+        rear_final_drive = (DecimalBlock(length=4), {'description': 'Rear differential ratio'})
+        rear_torque_split = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Share of the clutch torque sent to the rear axle (0 front wheel drive, 0.5 ECLIPSE, '
+                'IMPREZA, SKYLINE and traffic, 1 rear wheel drive): rear wheels driven when >= 0.001, front ones when '
+                '< 0.999; the drive type table 0x6f0fc0 by < 0.2 / <= 0.8 / above (0x473fc0). The unique '
+                'transmission replaces it (`NfsuUniqueUpgrades`), so do drift races (0x57f2b0)'
+            },
+        )
+        clutch_stiffness = (
+            DecimalBlock(length=4),
+            {'description': 'Clutch torque per rad/s of slip (0.037..0.05; GuessClutchTorque 0x46e270, Finalize)'},
+        )
+        num_gears = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Number of forward gears (5 or 6): the top gear is it + 1 (CalculateShiftPoints, '
+                'SetDesiredGear 0x46e5b0). In a TRANSMISSION upgrade row the game recounts it before copying it: the '
+                'non-zero ratios from gear_ratios[2] on, at most 6 (PhysicsInfo_ApplyTransmissionUpgrade 0x576360)'
+            },
+        )
+        clutch_rate = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Speed of the clutch (GetDerivative 0x46dfa0; 2..4 stock, the TRANSMISSION rows raise '
+                'it: 350Z 2, 4.04, 6.02, 8)'
+            },
+        )
+        gear_ratios = (
+            _floats(8),
+            {
+                'description': 'Gear ratios: [0] reverse (negative), [1] neutral (0), [2] first .. [num_gears + 1] top, 0 after'
+            },
+        )
+
+
+class NfsuCarTypeEngine(DeclarativeCompoundBlock):
+    block_description = (
+        'Engine of a car type (EngineInfo, 0x70 bytes; NFS Hot Pursuit 2 has no turbo curve: 0x40 bytes; Engine ctor '
+        'Speed1.exe 0x46c7c0, GetTotalEngineTorque 0x46cff0). The curves are tables over evenly spaced rpm from '
+        'idle_rpm to max_rpm, linear between the points (Table::GetValue 0x583ea0). Torques in kN m (0.09..0.3 on '
+        'the racers)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        idle_rpm = (DecimalBlock(length=4), {'description': 'Idle rpm (800..1000): the lower limit'})
+        redline_rpm = (
+            DecimalBlock(length=4),
+            {'description': 'Redline rpm (5000..9000): shift points, the end of the nitrous curve, the drag race heat'},
+        )
+        max_rpm = (
+            DecimalBlock(length=4),
+            {'description': 'Maximum rpm (6000..10000): the upper limit and the end of the curves; rev limiter'},
+        )
+        inertia = (
+            DecimalBlock(length=4),
+            {'description': 'Moment of inertia of the engine (0.00018..0.000345; GetDerivative 0x46cf80)'},
+        )
+        torque_curve = (
+            _floats(9),
+            {
+                'description': 'Full throttle torque at 9 rpm points, idle_rpm..max_rpm (GetTotalEngineTorque '
+                '0x46cff0). The ride adds turbo_torque_curve to it (PhysicsInfo_ApplyEngineUpgrades 0x575bc0)'
+            },
+        )
+        turbo_torque_curve = (
+            _floats(9),
+            {
+                'description': 'Turbo torque at the same points: added to torque_curve by 0x575bc0 (whatever the '
+                'TURBO level, which replaces it first: `NfsuTurboUpgrade`); the Engine builds a table of it only for '
+                'the turbo gauge (its maximum, 0x46c6d0). Non-zero stock on the ECLIPSE, RX7 and SKYLINE'
+            },
+        )
+        friction_curve = (
+            _floats(3),
+            {'description': 'Engine braking torque at 3 rpm points, idle_rpm..max_rpm (GetTotalEngineTorque 0x46cff0)'},
+        )
+        unused = (_floats(3), {'description': f'0 in every car type, {_NO_READER}'})
+
+
+class NfsuCarTypeAero(DeclarativeCompoundBlock):
+    block_description = (
+        "Aerodynamics of a car type (AeroInfo, 0x10 bytes, NFS Hot Pursuit 2's layout; Aerodynamics Speed1.exe "
+        '0x462f90, PhysicsMover::Calibrate 0x477100)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        drag = (
+            DecimalBlock(length=4),
+            {'description': 'Drag coefficient (0.0003..0.000455): drag = -v x |v| x it x (2 - throttle)'},
+        )
+        front_downforce = (
+            DecimalBlock(length=4),
+            {'description': 'Front downforce per m/s of speed (0.12..0.17), pushed at (1, 0, 0) of the car'},
+        )
+        rear_downforce = (
+            DecimalBlock(length=4),
+            {'description': 'Rear downforce per m/s of speed (0.135..0.19), pushed at (-1, 0, 0) of the car'},
+        )
+        downforce_factor = (
+            DecimalBlock(length=4),
+            {'description': "Share of the downforce in the suspensions' static load (0..0.03; Calibrate 0x477100)"},
+        )
+
+
+class NfsuCarTypeControls(DeclarativeCompoundBlock):
+    block_description = (
+        "Steering, brakes and limits of a car type (ControlInfo, 0x30 bytes, NFS Hot Pursuit 2's layout; "
+        'PhysicsMover::Move Speed1.exe 0x4774a0, Wheel::CheckForBrakeLock 0x587220)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        steering_scale = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Steering angle x it (1..1.25; PlayerSteering_ComputeAngle 0x460970, the AI '
+                'PsychoDriver::Drive 0x45e970)'
+            },
+        )
+        brake_torque = (
+            DecimalBlock(length=4),
+            {'description': "Wheel brake torque = 4 x the wheel's brake x it (0.3..1; CheckForBrakeLock 0x587220)"},
+        )
+        handbrake_torque = (
+            DecimalBlock(length=4),
+            {'description': "Hand brake torque of the rear wheels = 10 x the wheel's e-brake x it (0.3..0.6)"},
+        )
+        brake_balance = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Share of the brakes on the rear wheels (0.5..0.6): front wheel brake = 2 x pedal x '
+                '(1 - it), rear 2 x pedal x it (PhysicsMover::Move 0x47792a; NFS Hot Pursuit 2 the other way round)'
+            },
+        )
+        yaw_boost = (
+            DecimalBlock(length=4),
+            {'description': 'Argument of YawFrictionBoost 0x4773f0 (PhysicsMover::Move; 0 in every car type)'},
+        )
+        yaw_boost_ebrake = (
+            DecimalBlock(length=4),
+            {'description': 'E-brake argument of YawFrictionBoost 0x4773f0 (2.5 in every car type)'},
+        )
+        max_moment_z = (
+            DecimalBlock(length=4),
+            {'description': "The rigid body's maximum yaw moment in driving style 0 (PhysicsMover::Move; 17)"},
+        )
+        max_moment_z_sim = (
+            DecimalBlock(length=4),
+            {
+                'description': "The rigid body's maximum yaw moment in the other driving styles (0 in every car type: "
+                '20 while counter-steering with |yaw| > 0.1, else none)'
+            },
+        )
+        speed_limiter = (
+            DecimalBlock(length=4),
+            {
+                'description': "Top speed, mph: the rigid body's speed limiter (PhysicsMover ctor 0x476840, Move: x "
+                'the health, 60 with a flat tyre, none while the nitrous is on); 0 (none) in every car type'
+            },
+        )
+        unused = (_floats(3), {'description': f'0 in every car type, {_NO_READER}'})
+
+
+class NfsuCarTypeNitrous(DeclarativeCompoundBlock):
+    block_description = (
+        'Nitrous of a car type (NitrousInfo, 0x10 bytes, NFSU only): the tank is filled once, when the car state is made '
+        '(Speed1.exe 0x464c80: round(tank_seconds x 4000) world ticks), and used while the button is held (NitroHoldMode '
+        '0x7000e8 = 1; StartNitro 0x4654f0, EndNitro 0x465530): no refill in a race'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        tank_seconds = (DecimalBlock(length=4), {'description': 'Nitrous in the tank, seconds (0: none)'})
+        shots = (
+            IntegerBlock(length=4),
+            {'description': 'Number of shots: shot length = tank / it (0x464c80), unused in the hold mode'},
+        )
+        unused_8 = (DecimalBlock(length=4), {'description': f'0 in every car type and row, {_NO_READER}'})
+        torque_factor = (
+            DecimalBlock(length=4),
+            {
+                'description': "Extra engine torque while the nitrous is on = the exe's nitrous curve (0x6fff34: 0.3 .. "
+                '1, idle_rpm..redline_rpm) x it (GetTotalEngineTorque 0x46cff0)'
+            },
+        )
+
+
+class NfsuWeightUpgrade(DeclarativeCompoundBlock):
+    block_description = (
+        'A WEIGHT_REDUCTION level of a car type (PhysicsInfo_ApplyWeightUpgrade Speed1.exe 0x576250). The mass is '
+        'scaled by mass_scale (1 at level 0), minus the unique weight (`NfsuUniqueUpgrades.mass_scale`)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        mass_scale = (DecimalBlock(length=4), {'description': 'Mass x it (350Z 0.949, 0.8995, 0.85; 1 on traffic)'})
+        center_of_gravity_x = (
+            DecimalBlock(length=4),
+            {'description': 'Added to the centre of gravity x, m (350Z -0.034, -0.067, -0.1)'},
+        )
+        yaw_inertia_scale = (
+            DecimalBlock(length=4),
+            {'description': 'Replaces `NfsuCarTypeRigidBody.yaw_inertia_scale` (350Z 1.932, 1.866, 1.8)'},
+        )
+        unused = (DecimalBlock(length=4), {'description': f'0 in every car type, {_NO_READER}'})
+
+
+class NfsuEngineUpgrade(DeclarativeCompoundBlock):
+    block_description = (
+        'An ENGINE or ECU level of a car type: every value is added to the engine of the ride '
+        '(PhysicsInfo_ApplyEngineUpgrades Speed1.exe 0x575bc0)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        idle_rpm = (DecimalBlock(length=4), {'description': 'Added to the idle rpm'})
+        redline_rpm = (DecimalBlock(length=4), {'description': 'Added to the redline rpm (350Z ECU: 500, 500, 1000)'})
+        max_rpm = (DecimalBlock(length=4), {'description': 'Added to the maximum rpm (350Z ECU: 500, 500, 1000)'})
+        inertia = (DecimalBlock(length=4), {'description': 'Added to the engine inertia (0 but on the S2000)'})
+        torque_curve = (_floats(9), {'description': 'Added to the torque curve'})
+        friction_curve = (_floats(3), {'description': 'Added to the friction curve'})
+
+
+class NfsuTurboUpgrade(DeclarativeCompoundBlock):
+    block_description = (
+        'A TURBO level of a car type (PhysicsInfo_ApplyEngineUpgrades Speed1.exe 0x575bc0): replaces the turbo torque '
+        'curve of the ride, which is then added to its torque curve'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        turbo_torque_curve = (_floats(9), {'description': '`NfsuCarTypeEngine.turbo_torque_curve` of the level'})
+        unused = (_floats(3), {'description': f'0 in every car type, {_NO_READER}'})
+
+
+class NfsuTireUpgrade(DeclarativeCompoundBlock):
+    block_description = (
+        'A TIRES level of a car type: replaces both tyres of the ride (PhysicsInfo_ApplyTiresUpgrade Speed1.exe '
+        '0x575a90). Drift races scale the grips again (0x57f2b0)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        front = (NfsuCarTypeTire(), {'description': 'Front tyres'})
+        rear = (NfsuCarTypeTire(), {'description': 'Rear tyres'})
+
+
+class NfsuAeroUpgrade(DeclarativeCompoundBlock):
+    block_description = (
+        'A level of the aero categories 9 and 10 of a car type (no garage menu; PhysicsInfo_ApplyAeroUpgrades '
+        'Speed1.exe 0x575b30 adds a row to the aero of the ride, but RideInfo_ApplyUpgrades 0x57f2b0 sets those levels '
+        'to 0 first). What the game applies: the level 3 rows of both, x (the SUSPENSION + TIRES + WEIGHT_REDUCTION '
+        "levels) / 9, in drift races also x the drive type table's t[17] (0.35) (0x57f2b0)"
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        front_downforce = (DecimalBlock(length=4), {'description': 'Added to the front downforce (0 in category 9)'})
+        rear_downforce = (DecimalBlock(length=4), {'description': 'Added to the rear downforce'})
+        downforce_factor = (
+            DecimalBlock(length=4),
+            {'description': 'Added to the downforce factor (CIVIC, PEUGOT, INTEGRA, 240SX, SKYLINE; else 0)'},
+        )
+        unused = (DecimalBlock(length=4), {'description': f'0 in every car type, {_NO_READER}'})
+
+
+class NfsuBrakeUpgrade(DeclarativeCompoundBlock):
+    block_description = (
+        'A BRAKES level of a car type: replaces the brake values of the ride (PhysicsInfo_ApplyUpgrades Speed1.exe '
+        '0x575960)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        brake_torque = (DecimalBlock(length=4), {'description': '`NfsuCarTypeControls.brake_torque`'})
+        handbrake_torque = (DecimalBlock(length=4), {'description': '`NfsuCarTypeControls.handbrake_torque`'})
+        brake_balance = (DecimalBlock(length=4), {'description': '`NfsuCarTypeControls.brake_balance`'})
+        unused = (DecimalBlock(length=4), {'description': f'0 in every car type, {_NO_READER}'})
+
+
+class NfsuSuspensionUpgrade(DeclarativeCompoundBlock):
+    block_description = (
+        'A SUSPENSION level of a car type (PhysicsInfo_ApplySuspensionUpgrade Speed1.exe 0x575a10): replaces both '
+        'suspensions of the ride and lowers the body'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        front = (NfsuCarTypeSuspension(), {'description': 'Front suspension'})
+        rear = (NfsuCarTypeSuspension(), {'description': 'Rear suspension'})
+        lowering = (
+            DecimalBlock(length=4),
+            {'description': 'Subtracted from the centre of gravity z, m (350Z 0.034, 0.067, 0.1)'},
+        )
+        front_wheel_raise = (DecimalBlock(length=4), {'description': "Added to the front wheels' z, m"})
+        rear_wheel_raise = (DecimalBlock(length=4), {'description': "Added to the rear wheels' z, m"})
+        unused = (DecimalBlock(length=4), {'description': f'0 in every car type, {_NO_READER}'})
+
+
+class NfsuUniqueUpgrades(DeclarativeCompoundBlock):
+    block_description = (
+        "The unique parts of a car type: their deltas, applied by Speed1.exe 0x575960.. when the ride's unique flag of "
+        'the category is set (RideInfo + 0x34 + 4 x category), whatever its level. No SUSPENSION part (nor a reader of its '
+        'flag); the traffic cars have no ENGINE, ECU and TURBO deltas'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        mass_scale = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Subtracted from the mass scale (WEIGHT_REDUCTION; PhysicsInfo_ApplyWeightUpgrade '
+                '0x576250; 0.015 in every car type)'
+            },
+        )
+        rear_torque_split = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Replaces the rear torque split (TRANSMISSION; PhysicsInfo_ApplyTransmissionUpgrade '
+                '0x576360): 0.199 on the front wheel drive cars and traffic, 0.6 on the four wheel drive ones, 0.801 on '
+                'the rear wheel drive ones and the PEUGOT (front wheel drive stock: its part sends 80 % of the torque to the rear)'
+            },
+        )
+        nitrous_torque_factor = (
+            DecimalBlock(length=4),
+            {'description': 'Added to the nitrous torque factor (NITROUS; 0x575bc0)'},
+        )
+        brake_torque = (DecimalBlock(length=4), {'description': 'Added to the brake torque (BRAKES; 0x575960)'})
+        front_lateral_grip = (
+            DecimalBlock(length=4),
+            {'description': 'Added to the front lateral grip (TIRES; PhysicsInfo_ApplyTiresUpgrade 0x575a90)'},
+        )
+        rear_lateral_grip = (DecimalBlock(length=4), {'description': 'Added to the rear lateral grip (TIRES)'})
+        front_longitudinal_grip = (
+            DecimalBlock(length=4),
+            {'description': 'Added to the front longitudinal grip (TIRES)'},
+        )
+        rear_longitudinal_grip = (
+            DecimalBlock(length=4),
+            {'description': 'Added to the rear longitudinal grip (TIRES)'},
+        )
+        engine_torque_curve = (
+            _floats(9),
+            {'description': 'Added to the torque curve (ENGINE; PhysicsInfo_ApplyEngineUpgrades 0x575bc0)'},
+        )
+        ecu_torque_curve = (_floats(9), {'description': 'Added to the torque curve (ECU)'})
+        turbo_torque_curve = (
+            _floats(9),
+            {'description': 'Added to the torque curve and to the turbo torque curve (TURBO)'},
+        )
+
+
+def _levels(child, what: str):
+    return (
+        ArrayBlock(child=child, length=3),
+        {'description': f'{what}: levels 1, 2, 3 (Speed1.exe RideInfo_ApplyUpgrades 0x57f2b0)'},
+    )
+
+
 class NfsuCarTypeInfo(DeclarativeCompoundBlock):
-    block_description = 'A car type: its names, files, wheels, default paint (Speed1.exe 0x57c8b0, the table 0x734588)'
+    block_description = (
+        'A car type: its names, files, physics, upgrades, default paint (Speed1.exe 0x57c8b0, the table 0x734588). '
+        'The physics (+0x110..+0x3c0) and the upgrade levels (+0x3c0..+0x9bc) make the physics of a ride: copied to '
+        'it with the levels applied (RideInfo_ApplyUpgrades 0x57f2b0); the 20 racing cars have levels in every '
+        'category, the 15 traffic cars in WEIGHT_REDUCTION, SUSPENSION, NITROUS, TRANSMISSION, TIRES and BRAKES only'
+    )
 
     class Fields(DeclarativeCompoundBlock.Fields):
         name = (UTF8Block(length=32), {'description': 'Name, e.g. "350Z": the folder of its files'})
-        base_model_name = (UTF8Block(length=32), {'description': 'Name of the model'})
+        base_model_name = (
+            UTF8Block(length=32),
+            {
+                'description': 'Name of the model; its collision hull is the `NfsuCollisionHull` "<it>_CV" of '
+                'GEOMETRY.BIN (CarCollisionBody 0x469b00, 0x57f020)'
+            },
+        )
         geometry_path = (UTF8Block(length=32), {'description': 'Path of GEOMETRY.BIN'})
         compressed_geometry_path = (UTF8Block(length=32), {'description': 'Path of GEOMETRY.LZC'})
-        unk0 = (BytesBlock(length=0x40), {'is_unknown': True})
+        unk0 = (BytesBlock(length=0x40), {'is_unknown': True, 'description': '0 in every car type'})
         manufacturer = (UTF8Block(length=16), {'description': 'Manufacturer, e.g. "NISSAN"'})
-        name_hash = (IntegerBlock(length=4), {'description': 'Hash of `name`: the `car` of its parts'})
-        unk1 = (BytesBlock(length=0x4C), {'is_unknown': True})
+        name_hash = (
+            IntegerBlock(length=4),
+            {'description': 'Hash of `name`: the `car` of its parts; a saved garage car is matched by it (0x4ac5a0)'},
+        )
+        unk1 = (DecimalBlock(length=4), {'is_unknown': True, 'description': '1.92 in every car type'})
+        is_hp = (
+            IntegerBlock(length=1, is_signed=True),
+            {
+                'description': 'Not 0: the engine torque x 1.05 (Engine + 0x74) and the speed limit x 1.03 (RigidBody '
+                "+ 0x13c), NFS Hot Pursuit 2's HP versions (PhysicsMover ctor 0x476c26). 0 in every car type"
+            },
+        )
+        unk2 = (BytesBlock(length=0x37), {'is_unknown': True})
+        center_of_gravity = (
+            ArrayBlock(child=DecimalBlock(length=4), length=3),
+            {
+                'description': "Centre of gravity in the model's coordinates (X forward, Y left, Z up), m (racers x "
+                '0.1..0.3, z 0.22..0.3): RigidBody + 0x1d0, copied from the ride every frame by '
+                'PhysicsMover::Calibrate 0x477100; the WEIGHT and SUSPENSION upgrades move it'
+            },
+        )
+        center_of_gravity_w = (
+            DecimalBlock(length=4),
+            {'description': 'W of the centre of gravity, 0 in every car type'},
+        )
         wheels = (
             ArrayBlock(child=NfsuCarTypeWheel(), length=4),
             {'description': 'Wheels: front left, front right, rear right, rear left'},
         )
-        unk2 = (BytesBlock(length=0xA74), {'is_unknown': True})
-        vinyls = (
-            IntegerBlock(length=4),
-            {'description': '2: no CARS\\<car>\\VINYLS.BIN loaded (traffic cars; Speed1.exe 0x58bb50)'},
+        tires = (ArrayBlock(child=NfsuCarTypeTire(), length=2), {'description': 'Tyres: front, rear'})
+        rigid_body = (NfsuCarTypeRigidBody(), {'description': 'Mass and inertia'})
+        suspensions = (ArrayBlock(child=NfsuCarTypeSuspension(), length=2), {'description': 'Suspensions: front, rear'})
+        drive_train = (NfsuCarTypeDriveTrain(), {'description': 'Clutch, differentials and gears'})
+        engine = (NfsuCarTypeEngine(), {'description': 'Engine'})
+        aero = (NfsuCarTypeAero(), {'description': 'Aerodynamics'})
+        controls = (NfsuCarTypeControls(), {'description': 'Steering, brakes and speed limiter'})
+        nitrous = (
+            NfsuCarTypeNitrous(),
+            {'description': 'Nitrous: 0 in every car type (no nitrous without the upgrade)'},
         )
-        unk3 = (IntegerBlock(length=4), {'is_unknown': True})
+        weight_upgrades = _levels(NfsuWeightUpgrade(), 'WEIGHT_REDUCTION (category 0)')
+        transmission_upgrades = _levels(
+            NfsuCarTypeDriveTrain(),
+            'TRANSMISSION (category 6): replaces the drive train of the ride, `num_gears` recounted (0x576360)',
+        )
+        engine_upgrades = _levels(NfsuEngineUpgrade(), 'ENGINE (category 2)')
+        ecu_upgrades = _levels(NfsuEngineUpgrade(), 'ECU (category 5), after ENGINE')
+        turbo_upgrades = _levels(NfsuTurboUpgrade(), 'TURBO (category 3)')
+        tire_upgrades = _levels(NfsuTireUpgrade(), 'TIRES (category 7)')
+        nitrous_upgrades = _levels(
+            NfsuCarTypeNitrous(),
+            'NITROUS (category 4): replaces the nitrous of the ride (0x575bc0; 350Z 2 s / 2 shots, 4 / 4, 6 / 6, '
+            'torque factor 0.5)',
+        )
+        aero_upgrades_9 = _levels(NfsuAeroUpgrade(), 'Aero category 9 (rear downforce)')
+        aero_upgrades_10 = _levels(NfsuAeroUpgrade(), 'Aero category 10 (front and rear downforce)')
+        brake_upgrades = _levels(NfsuBrakeUpgrade(), 'BRAKES (category 8)')
+        suspension_upgrades = _levels(NfsuSuspensionUpgrade(), 'SUSPENSION (category 1)')
+        unique_upgrades = (NfsuUniqueUpgrades(), {'description': 'Unique parts'})
+        unk3 = (BytesBlock(length=0x294), {'is_unknown': True})
+        car_type_index = (
+            IntegerBlock(length=4),
+            {'description': 'Its own index in the table: a ride is made of the car type of this index (RideInfo + 0)'},
+        )
+        kind = (
+            IntegerBlock(length=4),
+            {
+                'description': '2 for the traffic cars, 0 for the racers: no CARS\\<car>\\VINYLS.BIN loaded '
+                '(Speed1.exe 0x58bb50), no CarDamage (Car ctor 0x425350), performance rating 3 (0x57f2b0); 0: in the '
+                "menus' performance ranges (0x581d30)"
+            },
+        )
+        unk4 = (IntegerBlock(length=4), {'is_unknown': True})
         default_paint = (
             IntegerBlock(length=4),
             {'description': 'Hash of the part (`NfsuCarPart.part`) of its default BASE_PAINT (0x4bca40)'},
         )
-        unk4 = (BytesBlock(length=0x30), {'is_unknown': True})
+        unk5 = (BytesBlock(length=0x30), {'is_unknown': True})
 
 
 class NfsuCarTypeInfos(ChunkBlock):

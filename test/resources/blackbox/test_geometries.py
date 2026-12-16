@@ -176,6 +176,35 @@ class TestNfsuGeometry(unittest.TestCase):
         self.assertEqual(block.spatial_handle(moved, 'dummy', mirror['id'])['position'], [0.25, 1.5, 0.75])
 
 
+class TestNfsuCollisionHull(unittest.TestCase):
+    # the 350Z's collision hull (chunk 0x80034020 of CARS/350Z/GEOMETRY.BIN)
+    SAMPLE = 'test/samples/NFSU_350Z_HULL.BUN'
+
+    def test_hull_should_be_read_and_written_back(self):
+        from library.loader import clear_file_cache
+
+        clear_file_cache(self.SAMPLE)
+        (name, block, data) = require_file(self.SAMPLE, lazy=False)
+        with open(self.SAMPLE, 'rb') as f:
+            self.assertEqual(block.pack(data, name=name), f.read())
+        header, vertices, adjacency = [x['data'] for x in data['chunks'][0]['data']['sub_chunks']]
+        self.assertEqual(header['name'], '350Z_CV')
+        self.assertEqual(header['name_hash'], bin_hash('350Z_CV'))
+        self.assertEqual(header['shape_type'], 1)
+        self.assertEqual(header['num_vertices'], len(vertices['vertices']))
+        self.assertEqual(header['num_adjacency'], len(adjacency['neighbours']))
+        neighbours = adjacency['neighbours']
+        for i, vertex in enumerate(vertices['vertices']):
+            if vertex['num_neighbours']:
+                self.assertEqual(vertex['index'], i)
+            for j in neighbours[vertex['first_neighbour'] : vertex['first_neighbour'] + vertex['num_neighbours']]:
+                other = vertices['vertices'][j]
+                self.assertIn(
+                    i, neighbours[other['first_neighbour'] : other['first_neighbour'] + other['num_neighbours']]
+                )
+        self.assertAlmostEqual(vertices['vertices'][0]['position']['x'], -2.097, places=3)
+
+
 NFSU2_CAR_DIR = 'test/samples/claude_tmp/nfsu2/CARS/SUPRA'
 
 

@@ -107,6 +107,8 @@ class TestNfsuRace(unittest.TestCase):
         bundle += _aligned(0x34131, struct.pack('<2f2i', 999999.0, 999999.0, 0, 1), len(bundle))
         bundle += _chunk(0x34132, _ground_polygon([-150, 0, 0, -150], [-1450, -1450, -1350, -1350], 10.0))
         bundle += _chunk(0x34133, struct.pack('<H', 0))
+        # the bounds of the ground: x, y of the polygons, z -127..127 as in every race
+        bundle += _aligned(0x34134, struct.pack('<8f', -150.0, -1450.0, -127.0, 0, 0.0, -1350.0, 127.0, 0), len(bundle))
         self.bundle_bytes = bundle
         self.bundle_path = os.path.join(tracks, 'TRACKB1001.lzc')
         with open(self.bundle_path, 'wb') as f:
@@ -154,6 +156,7 @@ class TestNfsuRace(unittest.TestCase):
         self.assertEqual(len(self.chunk(nfsu_race.POSITION_MARKERS_CHUNK)['markers']), 10)
         self.assertEqual(self.chunk(nfsu_race.GROUND_POLYGONS_CHUNK)['polygons'][0]['x'], [-150.0, 0.0, 0.0, -150.0])
         self.assertEqual(self.chunk(0x34131)['squares'][0]['centre']['x'], 999999.0)
+        self.assertEqual(self.chunk(0x34134)['maximum'], {'x': 0.0, 'y': -1350.0, 'z': 127.0})
         paths = self.chunk(nfsu_race.TRACK_PATHS_CHUNK)
         zones = paths['sub_chunks'][nfsu_race.sub_chunk(paths, nfsu_race.TRACK_PATH_ZONES_CHUNK)]['data']['zones']
         self.assertEqual(len(zones), 10)
