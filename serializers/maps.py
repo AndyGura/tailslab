@@ -2660,7 +2660,9 @@ class TrkMapSerializer(EacTrackSerializer):
         kinds = {}
         for name, child in zip(inputs.texture_names, qfs_data['children']):
             data = child['item']['data'] if isinstance(child.get('item'), dict) else None
-            kind = nfs2_texture_kind(data.get('resource_id', ''), data.get('bitmap')) if isinstance(data, dict) else None
+            kind = (
+                nfs2_texture_kind(data.get('resource_id', ''), data.get('bitmap')) if isinstance(data, dict) else None
+            )
             if name is not None and kind:
                 kinds[name] = kind
         return dict(sorted(kinds.items()))
