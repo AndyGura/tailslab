@@ -694,7 +694,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   once) as LightFlare_Draw (0x490920) draws them in the main view: `drawFlares`, a sprite per layer facing the camera,
   `nfsuFlareLayer`'s size (30 pixels x the metres per pixel clamped to 0.001..0.1, 2 x wide) and colour (RGB x t, alpha
   2 x t x A; weighted by the facing with flag 4 only), 4 m towards the camera, faded out between 32000 and 40000 m2
-  from it, additive, of the loaded sections. Not drawn: their road reflections (HEADLIGHTGLOW at the mirrored
+  from it, additive, of the loaded sections: a gg-web-engine sprite batch per layer (`flareBatch`, a
+  `SpriteBatch3dEntity` child of the world's entity, its buffers written by `drawFlares`; the move towards the camera
+  is the sprite's depth bias, its size scaled to keep the game's size at the moved place). Not drawn: their road reflections (HEADLIGHTGLOW at the mirrored
   height). "Scene" > "Scenery
   group" (NFSU2): the objects of FREE_ROAM (shown at first, as free roam), FREE_ROAM_STAGE0 / _STAGE0A, or none
   (`showGroup`: their flag 0x10 cleared). The area panel (`BlackBoxWorldAreaComponent`) shows

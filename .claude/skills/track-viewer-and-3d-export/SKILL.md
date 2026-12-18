@@ -118,6 +118,12 @@ viewer adapter for a new format), the game skills for what each export writes.
   A game's colour given to a material, an instance or a vertex colour written each frame (the RGB of a light flare or
   glow, an FCE headlight beam: bytes / 255, x its intensity or fade) is set as sRGB (`setRGB(r, g, b, SRGBColorSpace)`;
   a vertex colour takes the colour's linear r, g, b): the screen shows the game's value, as the textures' texels.
+  gg-web-engine's sprites (`ThreeSpriteComponent`, `ThreeSpriteBatchComponent`: a batch must be in the world as a
+  `SpriteBatch3dEntity`, it fills its buffers in the scene's hook) draw that way too (tint sRGB, texture decoded,
+  output encoded), with a tint of 0..1 (a single sprite's `0xRRGGBB`) and a draw hook given no camera axes or
+  projection: the NFSU2 / NFSMW world flares use them; the car flares and glows (FCE, NFS5, NFS HP2 PS2, NFSU), the
+  NFS3 / NFS4 track glows and NFS5's track flares stay hand-made (colours above 1 or the image's 8-bit values
+  multiplied as they are, turns by the screen position, NFS5's glare no billboard).
   Meshes of the GUI's OBJ models share a material per MTL material, nfs-web's GLB ones don't: code changing a
   material's shader must change each material once. nfs-web loads the converter's gg-web-engine export with "Add props
   to obj" off, so a track's props must reach it as dummies.
@@ -419,8 +425,9 @@ viewer adapter for a new format), the game skills for what each export writes.
   (props, tracks, worlds) is the procedural night `VIEWER_NIGHT_SKY`, stars and moon, also the sun and moon of the
   viewers lit by the sky's sun) and the ambient light of the plain materials (`VIEWER_AMBIENT_SHARE`,
   `ViewModeController.ambientShare`). A car's night panorama (`night_panorama.jpg`) is also projected onto a ground
-  under it (`ViewerGroundedSky`: three.js' `GroundedSkybox`, its ground at the model's lowest point, the panorama camera
-  1.7 m above it; to become gg-web-engine's ground projection, planned). Day at first; a model component's `defaultSky` input (NFSU and
+  under it (`ViewerGroundedSky`: gg-web-engine's `GroundProjectedSky3dEntity`, its ground at the model's lowest point,
+  the panorama camera 1.7 m above it, turned a quarter about Z to face as the cube; hidden by `visible`, its radius
+  following the model's size). Day at first; a model component's `defaultSky` input (NFSU and
   NFSU2 cars and meshes: night, as their races), a track adapter's `defaultSky(data)` (NFSU races and NFSU2
   worlds: night, NFSMW's: day). Components lighting a model by the sky's sun (NFS6 PC cars, NFS HP2 PS2 models,
   NFSMW meshes) take the sky from the editor's `skyChange`.

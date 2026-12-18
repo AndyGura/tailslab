@@ -1,7 +1,6 @@
-import { CubeTextureFaces, ProceduralSky3dOpts } from '@gg-web-engine/core';
-import { ThreeGgWorld } from '@gg-web-engine/three';
-import { Box3, Scene, SRGBColorSpace, Texture, TextureLoader, Vector3 } from 'three';
-import { GroundedSkybox } from 'three/examples/jsm/objects/GroundedSkybox.js';
+import { CubeTextureFaces, GroundProjectedSky3dEntity, Point3, ProceduralSky3dOpts, Qtrn } from '@gg-web-engine/core';
+import { ThreeGgWorld, ThreeVisualTypeDocRepo } from '@gg-web-engine/three';
+import { Box3, Texture, Vector3 } from 'three';
 import { VIEW_MODE_IGNORE } from './view-mode-toolbar/view-mode.controller';
 
 // Background and environment light of the 3D viewers: a still afternoon sky with a few clouds, drawn once into a
@@ -84,61 +83,71 @@ export const VIEWER_NIGHT_PANORAMA = 'assets/editor/sky/night_panorama.jpg';
 const NIGHT_PANORAMA_CAMERA_HEIGHT = 1.7;
 
 /**
- * The model editor's night sky of a car projected onto a ground under the model (three.js' GroundedSkybox: a sphere whose lower
- * half is flattened at the panorama camera's height), the model standing on the city's pavement instead of floating
- * over it; drawn over the scene's background (the cube, which still lights and is reflected by the models), left alone
- * by the view modes. TODO: gg-web-engine's ground projection once it has one (planned)
+ * The model editor's night sky of a car projected onto a ground under the model (gg-web-engine's ground-projected sky:
+ * a sphere whose lower half is flattened at the panorama camera's height), the model standing on the city's pavement
+ * instead of floating over it; drawn over the scene's background (the cube, which still lights and is reflected by the
+ * models), left alone by the view modes
  */
 export class ViewerGroundedSky {
-  private skybox: GroundedSkybox | null = null;
-  private texture: Texture | null = null;
-  private radius = 0;
+  private sky: GroundProjectedSky3dEntity<ThreeVisualTypeDocRepo> | null = null;
+  private texture: Promise<Texture> | null = null;
+  // the ground asked for last (null: hidden), taken by the sky once the panorama has loaded
+  private ground: { position: Point3; radius: number } | null = null;
+  private disposed = false;
 
-  constructor(private readonly scene: Scene) {}
+  constructor(private readonly world: ThreeGgWorld) {}
 
   /** Shown or not, on the ground of `box` (the model's lowest point, centred under it) */
   update(shown: boolean, box: Box3) {
     if (!shown || box.isEmpty()) {
-      this.skybox?.removeFromParent();
-      return;
+      this.ground = null;
+    } else {
+      const centre = box.getCenter(new Vector3());
+      // the camera stays inside: far beyond how far it frames the model
+      const radius = Math.max(200, box.getSize(new Vector3()).length() * 40);
+      this.ground = { position: { x: centre.x, y: centre.y, z: box.min.z }, radius };
     }
-    const size = box.getSize(new Vector3()).length();
-    // the camera stays inside: far beyond how far it frames the model
-    const radius = Math.max(200, size * 40);
-    if (!this.skybox || radius !== this.radius) {
-      this.removeSkybox();
-      if (!this.texture) {
-        this.texture = new TextureLoader().load(VIEWER_NIGHT_PANORAMA);
-        this.texture.colorSpace = SRGBColorSpace;
-      }
-      this.skybox = new GroundedSkybox(this.texture, NIGHT_PANORAMA_CAMERA_HEIGHT, radius);
-      this.skybox.name = 'viewer_grounded_sky';
-      this.skybox.userData[VIEW_MODE_IGNORE] = true;
-      this.skybox.frustumCulled = false;
-      this.skybox.renderOrder = -1;
-      // Y up to the viewers' Z up, the panorama's centre (+X of the sphere) towards +Y as the cube's
-      this.skybox.rotation.set(Math.PI / 2, 0, Math.PI / 2, 'ZYX');
-      this.radius = radius;
-    }
-    const centre = box.getCenter(new Vector3());
-    this.skybox.position.set(centre.x, centre.y, box.min.z + NIGHT_PANORAMA_CAMERA_HEIGHT);
-    if (!this.skybox.parent) {
-      this.scene.add(this.skybox);
+    if (this.sky) {
+      this.place(this.sky);
+    } else if (this.ground && !this.texture) {
+      this.texture = this.world.loader.loadTexture(VIEWER_NIGHT_PANORAMA, { mapping: 'equirectangular' });
+      this.texture
+        .then(texture => {
+          if (this.disposed) {
+            texture.dispose();
+            return;
+          }
+          const radius = this.ground?.radius ?? 200;
+          this.sky = this.world.addGroundProjectedSky({ texture, height: NIGHT_PANORAMA_CAMERA_HEIGHT, radius });
+          this.sky.name = 'viewer_grounded_sky';
+          this.sky.sky.nativeSky.userData[VIEW_MODE_IGNORE] = true;
+          // the panorama's centre (+X of the sky) towards +Y as the cube's
+          this.sky.rotation = Qtrn.fromEuler({ x: 0, y: 0, z: Math.PI / 2 });
+          this.place(this.sky);
+        })
+        .catch(err => {
+          // tried again by the next update showing it
+          this.texture = null;
+          console.error('Could not load the night panorama', err);
+        });
     }
   }
 
-  private removeSkybox() {
-    if (this.skybox) {
-      this.skybox.removeFromParent();
-      this.skybox.geometry.dispose();
-      (this.skybox.material as { dispose(): void }).dispose();
-      this.skybox = null;
+  private place(sky: GroundProjectedSky3dEntity<ThreeVisualTypeDocRepo>) {
+    sky.visible = !!this.ground;
+    if (this.ground) {
+      sky.position = this.ground.position;
+      sky.sky.radius = this.ground.radius;
     }
   }
 
   dispose() {
-    this.removeSkybox();
-    this.texture?.dispose();
-    this.texture = null;
+    this.disposed = true;
+    if (this.sky) {
+      this.world.removeEntity(this.sky, true);
+      this.sky = null;
+      // the panorama was loaded here: the sky disposes its sphere only
+      this.texture?.then(texture => texture.dispose());
+    }
   }
 }
