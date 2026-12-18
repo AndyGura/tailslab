@@ -4,15 +4,21 @@ import {
   MapGraph,
   MapGraphNodeType,
   Point3,
+  SpriteBatch3dEntity,
   TickOrder,
+  writeBatchSprite,
 } from '@gg-web-engine/core';
-import { ThreeDisplayObjectComponent, ThreeGgWorld } from '@gg-web-engine/three';
+import {
+  ThreeDisplayObjectComponent,
+  ThreeGgWorld,
+  ThreeSpriteBatchComponent,
+  ThreeVisualTypeDocRepo,
+} from '@gg-web-engine/three';
 import {
   BackSide,
   Box3,
   BufferAttribute,
   BufferGeometry,
-  AdditiveBlending,
   Camera,
   Color,
   CubeCamera,
@@ -31,7 +37,6 @@ import {
   MeshBasicMaterial,
   Object3D,
   PerspectiveCamera,
-  PlaneGeometry,
   Quaternion,
   RepeatWrapping,
   Scene,
@@ -1222,10 +1227,10 @@ interface WorldFlare {
   layers?: NfsuCarFlareLayer[];
 }
 
-// the flares of a flare layer drawn this frame: a sprite each, instanced
+// the flares of a flare layer drawn this frame: a sprite each, in one batch
 interface FlareBatch {
   layer: NfsuCarFlareLayer;
-  mesh: InstancedMesh;
+  entity: SpriteBatch3dEntity<ThreeVisualTypeDocRepo>;
 }
 
 // speed2.exe LightFlare_Draw 0x490920: the flares fade from 1 to 0 between these squared distances to the camera (m2)
@@ -1233,6 +1238,8 @@ const FLARE_FADE_START = 32000;
 const FLARE_FADE_END = 40000;
 // the game's screen width, for the flares' sizes in pixels
 const FLARE_SCREEN_WIDTH = 640;
+// most flares of a layer drawn at once
+const FLARE_BATCH_CAPACITY = 1024;
 
 // A part of a loaded mesh drawn instanced: its material, the one of mirrored objects (back faces when it culls), and
 // the instanced meshes filled each frame with the objects drawing it
@@ -1291,7 +1298,6 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   // NFSU2's light flares: the layers of each type (the layout's `flare_layers`), a batch per type and layer
   private flareLayers: { [type: string]: NfsuCarFlareLayer[] } = {};
   private readonly flareBatches = new Map<string, FlareBatch>();
-  private readonly flareGroup = new Group();
   // NFSU2's scenery groups of the layout (name -> instance ids), the one shown and the ids it lists
   private groups: { [name: string]: string[] } = {};
   // the names of the groups offered (those starting with one of them: the layout's `group_choices`)
@@ -1316,15 +1322,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private readonly scratch = {
     position: new Vector3(),
     forward: new Vector3(),
-    up: new Vector3(),
-    right: new Vector3(),
     toCamera: new Vector3(),
-    place: new Vector3(),
     view: new Vector3(),
-    sizedRight: new Vector3(),
-    sizedUp: new Vector3(),
-    matrix: new Matrix4(),
-    color: new Color(),
     counts: new Map<string, number>(),
   };
   private groupIds = new Set<string>();
@@ -1425,7 +1424,6 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     super.onSpawned(world);
     this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.group) }));
     this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.skyGroup) }));
-    this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.flareGroup) }));
     if (this.rules.reflection) {
       this.reflectionScene.add(this.reflectionGroup);
       // drawn first: the road reflection is drawn into its target before anything samples it
@@ -1677,7 +1675,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       this.dirty = true;
     } else if (key === FLARES_OPTION) {
       this.flaresShown = value === 'on';
-      this.flareGroup.visible = this.flaresShown;
+      this.flareBatches.forEach(batch => (batch.entity.visible = this.flaresShown));
       this.dirty = true;
     } else if (key === WIND_OPTION) {
       this.windSway.value = value === 'on' ? 1 : 0;
@@ -2294,11 +2292,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     if (!this.flaresShown) {
       return;
     }
-    const { right, up, toCamera, place, view, sizedRight, sizedUp, matrix, color, counts } = this.scratch;
+    const { toCamera, view, counts } = this.scratch;
     counts.clear();
     const tanHalf = Math.tan(((camera.fov ?? 60) * Math.PI) / 360) * (camera.aspect ?? 1);
-    right.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
-    up.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
     const draw = (flare: WorldFlare) => {
       const layers = flare.layers || this.flareLayers[flare.type];
       if (!layers) {
@@ -2309,6 +2305,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         return;
       }
       const fade = Math.min((FLARE_FADE_END - squared) / (FLARE_FADE_END - FLARE_FADE_START), 1);
+      const distance = Math.sqrt(squared);
       toCamera.subVectors(cameraPosition, flare.position).normalize();
       const depth = -view.copy(flare.position).applyMatrix4(camera.matrixWorldInverse).z;
       if (depth <= 0) {
@@ -2322,22 +2319,27 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
           toCamera.dot(flare.direction),
           (depth * 2 * tanHalf) / FLARE_SCREEN_WIDTH,
         );
-        if (size <= 0) {
+        const offset = layer.offset ?? 0;
+        // moved past the camera: not drawn
+        if (size <= 0 || offset >= distance) {
           continue;
         }
         const key = `${flare.type}/${k}`;
-        const batch = this.flareBatch(key, layer);
+        const sprites = this.flareBatch(key, layer).entity.batch.sprites;
         const n = counts.get(key) || 0;
-        if (n >= batch.mesh.instanceMatrix.count) {
+        if (n >= FLARE_BATCH_CAPACITY) {
           continue;
         }
-        place.copy(flare.position).addScaledVector(toCamera, layer.offset ?? 0);
-        matrix.makeBasis(sizedRight.copy(right).multiplyScalar(size), sizedUp.copy(up).multiplyScalar(size), toCamera);
-        matrix.setPosition(place);
-        batch.mesh.setMatrixAt(n, matrix);
+        sprites.position[n * 3] = flare.position.x;
+        sprites.position[n * 3 + 1] = flare.position.y;
+        sprites.position[n * 3 + 2] = flare.position.z;
+        // the offset along its ray drawn as a depth bias, which keeps the size on the screen: the size it has there
+        const share = (distance - offset) / distance;
+        sprites.size[n * 2] = sprites.size[n * 2 + 1] = size / share;
+        sprites.depthBias[n] = depth * (1 - share);
+        // the game's colour as the screen shows it, the alpha in it (the sprite opaque)
         const alpha = Math.min(rgba[3] * fade, 1);
-        // the game's colour as the screen shows it
-        batch.mesh.setColorAt(n, color.setRGB(rgba[0] * alpha, rgba[1] * alpha, rgba[2] * alpha, SRGBColorSpace));
+        sprites.color.set([rgba[0] * alpha, rgba[1] * alpha, rgba[2] * alpha, 1], n * 4);
         counts.set(key, n + 1);
       }
     };
@@ -2347,12 +2349,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     for (let i = 0; i < this.markerFlareCount; i++) {
       draw(this.markerFlares[i]);
     }
-    for (const [key, batch] of this.flareBatches) {
-      batch.mesh.count = counts.get(key) || 0;
-      batch.mesh.instanceMatrix.needsUpdate = true;
-      if (batch.mesh.instanceColor) {
-        batch.mesh.instanceColor.needsUpdate = true;
-      }
+    for (const [key, { entity }] of this.flareBatches) {
+      entity.batch.sprites.count = counts.get(key) || 0;
+      entity.batch.changed();
     }
   }
 
@@ -2369,27 +2368,26 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     return layers[facing ? 1 : 0];
   }
 
-  // the sprites of a flare layer: additive, without depth writes, after the world
+  // the sprites of a flare layer: additive, without depth writes, after the world, not tone mapped
   private flareBatch(key: string, layer: NfsuCarFlareLayer): FlareBatch {
     let batch = this.flareBatches.get(key);
     if (!batch) {
-      const material = new MeshBasicMaterial({
-        map: this.texture(layer.texture, true),
-        transparent: true,
-        blending: AdditiveBlending,
-        depthWrite: false,
-        side: DoubleSide,
-        toneMapped: false,
+      const sprites = new ThreeSpriteBatchComponent({
+        capacity: FLARE_BATCH_CAPACITY,
+        texture: this.texture(layer.texture, true),
+        blending: 'additive',
+        sort: false,
+        renderOrder: 100,
       });
-      // a unit quad: `nfsuFlareLayer`'s size is the full width
-      const mesh = new InstancedMesh(new PlaneGeometry(1, 1), material, 1024);
-      mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-      mesh.count = 0;
-      mesh.frustumCulled = false;
-      mesh.renderOrder = 100;
-      mesh.setColorAt(0, new Color(0, 0, 0));
-      this.flareGroup.add(mesh);
-      batch = { layer, mesh };
+      sprites.nativeMaterial.toneMapped = false;
+      // what drawFlares leaves as it is: the whole texture, centred on the flare, not turned
+      for (let i = 0; i < FLARE_BATCH_CAPACITY; i++) {
+        writeBatchSprite(sprites.sprites, i, { position: { x: 0, y: 0, z: 0 } });
+      }
+      const entity = new SpriteBatch3dEntity<ThreeVisualTypeDocRepo>(sprites);
+      entity.visible = this.flaresShown;
+      this.addChildren(entity);
+      batch = { layer, entity };
       this.flareBatches.set(key, batch);
     }
     return batch;
@@ -2768,10 +2766,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     this.skyParts.forEach(p => p.material.dispose());
     this.skyGroup.children.forEach(o => (o as Mesh).geometry?.dispose());
     this.skyController?.dispose();
-    for (const batch of this.flareBatches.values()) {
-      batch.mesh.geometry.dispose();
-      (batch.mesh.material as Material).dispose();
-    }
+    this.flareBatches.forEach(batch => batch.entity.batch.dispose());
     this.textures.forEach(t => t.dispose());
     this.frameTextures.forEach(frame => frame.then(t => t.dispose()).catch(() => {}));
     this.reflectionTarget?.dispose();

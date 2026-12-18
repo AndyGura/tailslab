@@ -444,7 +444,7 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     setViewerSky(this.world, this.skyTime, this.isCar);
     const scene = this.world.visualScene.nativeScene!;
-    this.groundedSky = new ViewerGroundedSky(scene);
+    this.groundedSky = new ViewerGroundedSky(this.world);
     this.viewModeController = new ViewModeController(scene, this.ambientLight);
     this.viewModeController.ambientShare = VIEWER_AMBIENT_SHARE[this.skyTime];
     this.viewModeController.onFrameAll = () => this.frameAll();

@@ -7,17 +7,7 @@ import {
   TickOrder,
 } from '@gg-web-engine/core';
 import { ThreeDisplayObjectComponent, ThreeSceneComponent } from '@gg-web-engine/three';
-import {
-  BufferGeometry,
-  Color,
-  Group,
-  Matrix4,
-  MeshBasicMaterial,
-  PerspectiveCamera,
-  Scene,
-  SRGBColorSpace,
-  Vector3,
-} from 'three';
+import { BufferGeometry, Group, Matrix4, MeshBasicMaterial, PerspectiveCamera, Scene, Vector3 } from 'three';
 import {
   blackBoxPropGeometries,
   BlackBoxWorldSource,
@@ -905,11 +895,43 @@ describe('BlackBoxWorldMapEntity meshes', () => {
     camera.lookAt(0, 0, 10);
     camera.updateMatrixWorld();
     t.drawFlares(camera, camera.position);
-    const color = new Color();
-    t.flareBatches.get('9/0').mesh.getColorAt(0, color);
-    // 102 / 255 = 0.4 at full alpha: #666666 on the screen
-    expect(color.getHexString(SRGBColorSpace)).toBe('666666');
+    const sprites = t.flareBatches.get('9/0').entity.batch.sprites;
+    expect(sprites.count).toBe(1);
+    // 102 / 255 = 0.4 at full alpha: #666666 on the screen, the sprite opaque
+    expect(Array.from(sprites.color.subarray(0, 4), (c: number) => Math.round(c * 255))).toEqual([102, 102, 102, 255]);
     track.dispose();
+  });
+
+  it('should draw a light flare moved to the camera by its offset as large on the screen as there', () => {
+    const [a] = nodes();
+    const draw = (offset: number) => {
+      const track = new BlackBoxWorldMapEntity(
+        new MapGraph(a),
+        { source: {} as any, texturesPath: null },
+        NFSU2_WORLD_RULES,
+      );
+      const t = track as any;
+      t.addChunk(a, built({ ...section('A', []), flares: [[0, 0, 0, 9, 2, 1, 0, 0]] }));
+      t.flareLayers = {
+        9: [{ texture: 'GLOW', size: [16, 16], color: [102, 102, 102, 255], exponent: 1, clamp: [0.01, 0.05], offset }],
+      };
+      const camera = new PerspectiveCamera();
+      camera.position.set(30, 0, 10);
+      camera.lookAt(0, 0, 10);
+      camera.updateMatrixWorld();
+      t.drawFlares(camera, camera.position);
+      const sprites = t.flareBatches.get('9/0').entity.batch.sprites;
+      const drawn = { size: sprites.size[0], depthBias: sprites.depthBias[0] };
+      track.dispose();
+      return drawn;
+    };
+    const flat = draw(0);
+    const moved = draw(0.8);
+    // depth 30, distance sqrt(1000): moved 0.8 m along its ray, 30 x 0.8 / sqrt(1000) nearer
+    expect(flat.depthBias).toBe(0);
+    expect(moved.depthBias).toBeCloseTo((30 * 0.8) / Math.sqrt(1000), 5);
+    // the game's size at the moved place, drawn there: the sprite's size at depth 30 shrunk to depth 30 - bias
+    expect(moved.size * (1 - moved.depthBias / 30)).toBeCloseTo(flat.size, 5);
   });
 
   it("should fill the objects' instances for the frame's camera before the frame is rendered", async () => {
