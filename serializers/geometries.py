@@ -3462,10 +3462,8 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
     (VINYLS.BIN, `NFSU_CAR_VINYLS`) for the GUI. The export imports back (`deserialize`,
     `serializers/misc/nfsu_car_import.py`)"""
 
-    # the export imports back: the GUI's export has the OBJ
-    ui = UiSerialization(
-        '3D files directory', is_directory=True, reversible=True, settings_patch={'geometry__save_obj': True}
-    )
+    # the export imports back: the GUI's export has only what the import reads (OBJ + MTL, car.json, assets/)
+    ui = UiSerialization('3D files directory', is_directory=True, reversible=True, settings_patch=OBJ_EXPORT_SETTINGS)
 
     linked_files = NFSU_CAR_TEXTURE_FILES + [
         NFSU2_CARS_FOLDER,
