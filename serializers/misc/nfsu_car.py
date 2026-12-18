@@ -1343,8 +1343,9 @@ def nfsu_car_effect_textures(effects: dict) -> List[str]:
     return sorted({x['texture'] for x in emitters} | set(windows))
 
 
-# the light flares (Speed1.exe 0x56d8d0, 0x5447c0 / 0x5443f0): per layer the texture of GLOBALB, the size from s0 to
-# s1 by the intensity t = facing ^ exponent x intensity (pixels, x metres per pixel clamped, x 1.5), RGBA x t
+# the light flares (Speed1.exe 0x56d8d0, 0x5447c0 / 0x5443f0, layers 0x6f3ef8 of the table 0x6f4150): per layer the
+# texture of GLOBALB, the size from s0 to s1 by the intensity t = facing ^ exponent x intensity (pixels, x metres per
+# pixel clamped, x 1.5), RGBA from 0 to the layer's by t, the metres it moves to the camera
 NFSU_LIGHT_FLARES = {
     'headlight': [
         {
@@ -1353,6 +1354,7 @@ NFSU_LIGHT_FLARES = {
             'color': [100, 120, 170, 80],
             'exponent': 1.45,
             'clamp': [0.01, 0.015],
+            'offset': 0.8,
         },
         {
             'texture': 'HEADLIGHTFLAREOUTER',
@@ -1360,6 +1362,7 @@ NFSU_LIGHT_FLARES = {
             'color': [100, 120, 140, 20],
             'exponent': 3.0,
             'clamp': [0.01, 0.015],
+            'offset': 0.8,
         },
     ],
     'brakelight': [
@@ -1369,6 +1372,7 @@ NFSU_LIGHT_FLARES = {
             'color': [128, 0, 0, 80],
             'exponent': 1.0,
             'clamp': [0.01, 0.02],
+            'offset': 0.2,
         },
     ],
 }

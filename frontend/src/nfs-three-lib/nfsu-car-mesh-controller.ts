@@ -118,7 +118,7 @@ export type NfsuCarWheel = {
 export type NfsuCarMarker = { name: string; mesh: string | null; matrix: number[] };
 
 /** A layer of a light flare (Speed1.exe 0x5447c0): texture, size in pixels by the intensity, RGBA, exponent of the
- * facing, the clamp of the metres per pixel; NFSU2 (speed2.exe 0x490920): the metres it moves to the camera, the
+ * facing, the clamp of the metres per pixel, the metres it moves to the camera; NFSU2 (speed2.exe 0x490920): the
  * sprite's width per size (NFSU 1.5), the alpha's factor (NFSU 1), the RGB of the headlight bulb */
 export type NfsuCarFlareLayer = {
   texture: string;
@@ -407,9 +407,10 @@ export const nfsmwSirenIntensities = (
 /**
  * A flare layer seen at `cosine` (of the direction to the camera and the light's) at an intensity, `metresPerPixel` at
  * its distance (Speed1.exe 0x5447c0 / 0x5443f0): its size (m, the sprite's width: the pixels lerped by t = cosine ^
- * exponent x intensity, x the clamped metres per pixel x 1.5) and colour (RGBA 0..1, x t). NFSU2 (speed2.exe 0x490920):
- * the width 2 x, the alpha 2 x t x the layer's (`span`, `alpha`), the headlights' RGB the bulb's (`bulb`), not x t;
- * NFSMW's cop lights not weighted by the facing (`facing` false)
+ * exponent x intensity, x the clamped metres per pixel x 1.5) and colour (RGBA 0..1, x t, x `effect`: the factor of the
+ * effect drawing it, NFSU's fx\world.efx 2 x the texel x the vertex colour, RGB and alpha). NFSU2 (speed2.exe
+ * 0x490920): the width 2 x, the alpha 2 x t x the layer's (`span`, `alpha`), the headlights' RGB the bulb's (`bulb`),
+ * not x t; NFSMW's cop lights not weighted by the facing (`facing` false)
  */
 export const nfsuFlareLayer = (
   layer: NfsuCarFlareLayer,
@@ -417,6 +418,7 @@ export const nfsuFlareLayer = (
   cosine: number,
   metresPerPixel: number,
   bulb: [number, number, number] | null = null,
+  effect = 1,
 ): { size: number; color: [number, number, number, number] } => {
   const t =
     layer.facing === false
@@ -424,8 +426,10 @@ export const nfsuFlareLayer = (
       : Math.min(Math.pow(Math.max(cosine, 0), layer.exponent) * intensity, 1);
   const pixels = layer.size[0] + (layer.size[1] - layer.size[0]) * t;
   const scale = Math.min(Math.max(metresPerPixel, layer.clamp[0]), layer.clamp[1]);
-  const rgb = layer.bulb && bulb ? bulb.map(c => c / 255) : layer.color.slice(0, 3).map(c => (c / 255) * t);
-  const alpha = Math.min((layer.alpha ?? 1) * t * (layer.color[3] / 255), 1);
+  const rgb = (layer.bulb && bulb ? bulb.map(c => c / 255) : layer.color.slice(0, 3).map(c => (c / 255) * t)).map(
+    c => c * effect,
+  );
+  const alpha = Math.min((layer.alpha ?? 1) * t * (layer.color[3] / 255), 1) * effect;
   return { size: pixels * scale * (layer.span ?? 1.5), color: [rgb[0], rgb[1], rgb[2], alpha] };
 };
 
@@ -436,6 +440,10 @@ const NFSU_WHEEL_MESH_WIDTH = 0.184;
 const NFSU_WHEEL_OF_INTERFACE = [0, 1, 3, 2];
 // the width of the game's screen, for the pixel sizes of the flares
 const NFSU_SCREEN_WIDTH = 640;
+// the factor of the effect drawing the car flares (`nfsuFlareLayer`'s `effect`): NFSU's fx\world.efx (effect 0, set by
+// Render_DrawWorld 0x409aa7 before Render_DrawCarFlares) 2 x the texel x the vertex colour; NFSU2's and NFSMW's not
+// looked at
+const NFSU_FLARE_EFFECT: { [game: string]: number } = { nfsu: 2 };
 // the least sizes on the screen (pixels) of the car's levels of detail A..D (Speed1.exe 0x6b5dec)
 const NFSU_CAR_LOD_PIXELS = [120, 45, 20, 0];
 
@@ -1841,8 +1849,9 @@ export class NfsuCarMeshController implements CarMeshController {
             toCamera.dot(direction),
             (viewDepth(view, position) * 2 * halfWidthTan(view)) / NFSU_SCREEN_WIDTH,
             this._bulb?.color ?? this.info.no_bulb_color ?? null,
+            NFSU_FLARE_EFFECT[this.info.game] ?? 1,
           );
-          // NFSU2: moved to the camera (speed2.exe 0x490920)
+          // moved to the camera (Speed1.exe 0x5443f0, speed2.exe 0x490920)
           position.addScaledVector(toCamera, layer.offset ?? 0);
           material.opacity = size > 0 ? color[3] : 0;
           // the game's colour as the screen shows it
