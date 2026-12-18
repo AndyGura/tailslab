@@ -2603,10 +2603,10 @@ class TestNfs5TrackChunkExport(unittest.TestCase):
 
     def _serialize(self, track_dir, out, **settings):
         from library import require_resource
-        from library.utils.id import join_id
+        from library.utils.id import join_id, path_to_name
         from serializers import get_serializer
 
-        resource_id = join_id(os.path.join(track_dir, 'skidpad.crp'), 'data')
+        resource_id = join_id(path_to_name(os.path.join(track_dir, 'skidpad.crp')), 'data')
         (_, block, data), _ = require_resource(resource_id)
         serializer = get_serializer(block, data)
         serializer.patch_settings(
