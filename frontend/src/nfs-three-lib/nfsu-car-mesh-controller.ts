@@ -909,6 +909,12 @@ export class NfsuCarMeshController implements CarMeshController {
       if (braking && !entry.material.userData['nfsuOn']) {
         const on = this.textureLoader.load(`${this.baseUrl}textures/${entry.on}.png`);
         on.colorSpace = SRGBColorSpace;
+        // laid on the UVs as the off texture is (a GLB's textures are not flipped, an OBJ's are)
+        if (entry.off) {
+          on.flipY = entry.off.flipY;
+          on.wrapS = entry.off.wrapS;
+          on.wrapT = entry.off.wrapT;
+        }
         this.textures.push(on);
         entry.material.userData['nfsuOn'] = on;
       }
