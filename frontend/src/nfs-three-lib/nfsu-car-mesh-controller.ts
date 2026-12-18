@@ -230,6 +230,8 @@ export type NfsuCarNosPurge = {
   wheel: NfsuCarEmitter[];
 };
 
+/** The folder of the export's textures, next to its car.json (`NFSU_CAR_ASSETS` of serializers/misc/nfsu_car.py) */
+export const NFSU_CAR_ASSETS = 'assets';
 /** The damage amounts of a damage zone's break effect by the level it reaches (Speed1.exe 0x6f0620) */
 const NFSU_BREAK_AMOUNTS = [0.1, 0.4, 1.0];
 // the speed from which NFSU2's nitrous draws flames, not the purge (5 mph, speed2.exe 0x5f5730)
@@ -915,7 +917,7 @@ export class NfsuCarMeshController implements CarMeshController {
     this._braking = braking;
     this.brakeMaterials.forEach(entry => {
       if (braking && !entry.material.userData['nfsuOn']) {
-        const on = this.textureLoader.load(`${this.baseUrl}textures/${entry.on}.png`);
+        const on = this.textureLoader.load(`${this.baseUrl}${NFSU_CAR_ASSETS}/${entry.on}.png`);
         on.colorSpace = SRGBColorSpace;
         // laid on the UVs as the off texture is (a GLB's textures are not flipped, an OBJ's are)
         if (entry.off) {
@@ -1787,7 +1789,7 @@ export class NfsuCarMeshController implements CarMeshController {
   }
 
   private texture(name: string): Texture {
-    const texture = this.textureLoader.load(`${this.baseUrl}textures/${name}.png`);
+    const texture = this.textureLoader.load(`${this.baseUrl}${NFSU_CAR_ASSETS}/${name}.png`);
     texture.colorSpace = SRGBColorSpace;
     this.textures.push(texture);
     return texture;

@@ -1772,6 +1772,7 @@ def nfsu_split_by_light_material(meshes: list, light_materials: Dict[int, dict])
             part.parts = [mesh.parts[k] for k in parts]
             part.part_flags = [mesh.part_flags[k] for k in parts]
             part.part_light_materials = [mesh.part_light_materials[k] for k in parts]
+            part.part_materials = [mesh.part_materials[k] for k in parts]
             part.object_suffix = suffix
             split.append(part)
     return split
@@ -1828,6 +1829,10 @@ def nfsu_texture_full_names(textures: dict, endings: List[str]) -> Dict[int, str
         if full:
             names[texture_id] = full
     return names
+
+
+# the folder of a car export's textures (the import reads them back from it)
+NFSU_CAR_ASSETS = 'assets'
 
 
 class NfsuCarRendering:
@@ -1909,8 +1914,11 @@ class NfsuCarRendering:
                 return lights[texture_id]
         return self.windows.get(texture_id, texture_id)
 
-    def export(self, meshes: list, path: str, settings, also: List[int] = ()) -> Tuple[List[str], Dict[int, str]]:
-        """`nfsu_meshes_export` of the meshes (split by light material) with the run-time textures, normals"""
+    def export(
+        self, meshes: list, path: str, settings, also: List[int] = (), objects: Optional[dict] = None
+    ) -> Tuple[List[str], Dict[int, str]]:
+        """`nfsu_meshes_export` of the meshes (split by light material) with the run-time textures, normals, the textures
+        in `NFSU_CAR_ASSETS`; `objects`: filled with the exported objects (`NfsuExportedObject`)"""
         from serializers.geometries import bin_hash, nfsu_meshes_export
 
         others = [
@@ -1940,14 +1948,28 @@ class NfsuCarRendering:
                 ),
                 **self.window_names,
             },
+            texture_folder=NFSU_CAR_ASSETS,
+            objects=objects,
         )
         return paths, exporter.names
 
 
-def nfsu_car_export(data: dict, path: str, id: str, settings, paths: Dict[str, Optional[str]]) -> List[str]:
+def nfsu_car_export(
+    data: dict,
+    path: str,
+    id: str,
+    settings,
+    paths: Dict[str, Optional[str]],
+    objects: Optional[dict] = None,
+    exported: Optional[dict] = None,
+) -> List[str]:
     """The export of an NFS Underground / NFSU2 car GEOMETRY.BIN (`data`) to `path`, reading the files of `paths` (keys
     `car_textures`, `shared_textures`, `global`, `vinyls`): geometry.obj (`NfsuCarRendering`, the meshes under their
-    full names `nfsu_car_mesh_names`, split by light material) and car.json (`nfsu_car_json`)"""
+    full names `nfsu_car_mesh_names`, split by light material), the textures in "assets/" and car.json
+    (`nfsu_car_json`). For the import (`serializers/misc/nfsu_car_import.py`): `objects` is filled with the exported
+    objects (`NfsuExportedObject`), `exported` with the textures (`textures`: name hash -> (texture info, ...) of the
+    packs read, with the slots' aliases; `names`: name hash -> exported name; `images`: the hashes of the images made
+    by the export, the car skin)"""
     import json
 
     from library.utils import path_join
@@ -1996,7 +2018,11 @@ def nfsu_car_export(data: dict, path: str, id: str, settings, paths: Dict[str, O
     flares += [bin_hash(on.format(car=car)) for _, on in NFSMW_BRAKE_LIGHT_TEXTURES] if game == 'nfsmw' else []
     # the textures of the nitrous, glass and damaged windows
     flares += [bin_hash(x) for x in nfsu_car_effect_textures(effects)]
-    written, exported = rendering.export(meshes, path, settings, also=[x for x in flares if x in textures])
+    written, exported_names = rendering.export(
+        meshes, path, settings, also=[x for x in flares if x in textures], objects=objects
+    )
+    if exported is not None:
+        exported.update({'textures': textures, 'names': exported_names, 'images': set(rendering.images)})
     vinyls = paths.get('vinyls')
     vinyl_hashes = set(nfsu_bundle_texture_index(vinyls)) if vinyls and os.path.isfile(vinyls) else set()
     info = nfsu_car_json(
@@ -2004,7 +2030,7 @@ def nfsu_car_export(data: dict, path: str, id: str, settings, paths: Dict[str, O
         data,
         meshes,
         textures,
-        exported,
+        exported_names,
         rendering.car_data,
         rendering.light_slots,
         vinyl_hashes,
