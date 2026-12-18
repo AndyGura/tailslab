@@ -977,10 +977,17 @@ def moved_bounding_boxes(read_data, before, records: List[int], position: List[f
     every record (an N x 3 numpy array), `boxes` (minimum corner path, maximum corner path, mask of the records the box
     bounds) per box, a corner an {x, y, z} item. A side moves by as much as the extent of the records on it (the stored
     values keep the file's margin and rounding, a side whose records did not move stays)"""
-    import numpy as np
-
     after = before.copy()
     after[records] = position
+    return extent_moved_boxes(read_data, before, after, boxes)
+
+
+def extent_moved_boxes(read_data, before, after, boxes) -> Dict[str, Any]:
+    """New values of bounding boxes of a mesh whose records moved from `before` to `after` (N x 3 numpy arrays of
+    every record's position), `boxes` as `moved_bounding_boxes`'s: a side moves by as much as the extent of the records
+    on it"""
+    import numpy as np
+
     values = {}
     for min_path, max_path, inside in boxes:
         for point_path, extent in ((min_path, np.min), (max_path, np.max)):

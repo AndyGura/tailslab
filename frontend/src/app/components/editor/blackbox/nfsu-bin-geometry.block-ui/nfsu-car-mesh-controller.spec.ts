@@ -333,13 +333,14 @@ describe('NfsuCarMeshController', () => {
     };
     const { meshes } = car({ flares: { brakelight: [layer] } });
     const flare = meshes.get('TEST_KIT00_BRAKELIGHT_A')!.parent!.children.find(o => o.name.startsWith('flare_LEFT'))!;
-    // seen head-on, not braking: t = 0.7, the colour 102 / 255 x 0.7 = 0.28, #474747 on the screen
+    // seen head-on, not braking: t = 0.7, the colour 102 / 255 x 0.7 = 0.28, doubled by NFSU's world effect (2 x the
+    // texel x the vertex colour): 0.56, #8f8f8f on the screen
     const view = new PerspectiveCamera();
     view.position.set(-1.9, 0.6, 5.6);
     view.lookAt(-1.9, 0.6, 0.6);
     view.updateMatrixWorld();
     flare.onBeforeRender(null!, null!, view, null!, null!, null!);
-    expect(((flare as Mesh).material as MeshBasicMaterial).color.getHexString(SRGBColorSpace)).toBe('474747');
+    expect(((flare as Mesh).material as MeshBasicMaterial).color.getHexString(SRGBColorSpace)).toBe('8f8f8f');
   });
 
   it("alpha tests NFSU's car textures above 0xaa, NFSU2's above 0x5f (Speed1.exe 0x408b20, speed2.exe 0x5bcc30)", () => {

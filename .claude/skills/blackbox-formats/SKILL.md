@@ -111,11 +111,24 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   dummies too. Polygon properties: `NfsuPolygonPropertiesComponent` (car.json `texture_names`).
 - Export (`NfsuBinGeometrySerializer`, `serializers/misc/nfsu_car.py` `nfsu_car_export`; a shared part file of NFSU2 /
   NFSMW, no car type: the plain mesh export): objects `<mesh>__<texture>__<light material>[__<envmap mode>]` (one per shading,
-  `nfsu_split_by_light_material`), game normals, `textures/<CAR>_SKIN1.png` (the default paint, no vinyls; traffic
-  cars their own) and "car.json" (`nfsu_car_json`: objects, light materials, slots and parts, paints, vinyls, wheels,
-  markers, brake light textures, flares). Linked files: the car's and the shared TEXTURES.BIN, GLOBALB, VINYLS.BIN
-  (`NFSU_CAR_VINYLS`). `serialize_preview_asset` "skin" (endpoint `serialize_preview_asset`) composites the skin of
-  the GUI's paint, vinyls and colours, decoding only those textures (`nfsu_texture_pack_textures(name_hashes=)`).
+  `nfsu_split_by_light_material`), game normals, the textures in "assets/" (`NFSU_CAR_ASSETS`, the viewer's too),
+  `assets/<CAR>_SKIN1.png` (the default paint, no vinyls; traffic cars their own) and "car.json" (`nfsu_car_json`:
+  objects, light materials, slots and parts, paints, vinyls, wheels, markers, brake light textures, flares). Linked
+  files: the car's and the shared TEXTURES.BIN, GLOBALB, VINYLS.BIN (`NFSU_CAR_VINYLS`). `serialize_preview_asset`
+  "skin" (endpoint `serialize_preview_asset`) composites the skin of the GUI's paint, vinyls and colours, decoding only
+  those textures (`nfsu_texture_pack_textures(name_hashes=)`).
+- Import of the export folder, edited (`NfsuBinGeometrySerializer.deserialize`, `serializers/misc/nfsu_car_import.py`,
+  NFSU, NFSU2, NFSMW cars and shared part files): the export made again in memory (`NfsuExportedObject`s: each OBJ
+  object's mesh, records and the part of each face) and compared, an unchanged folder changes nothing, nor does one
+  through Blender's OBJ import and export (checked on the 350Z: Blender drops a face on the vertex set of an earlier
+  face of its object, the back of a double-sided face, and moves custom normals; `editor_faces`, 1 degree). OBJ objects
+  found by name (`.001` aside; a new name `<mesh>__<texture>__<light material>[__<envmap>]` draws its faces so); a
+  mesh keeping its faces changes in place (positions, normals, UVs, RGB colours, the boxes by `nfsu_solid_box_values`),
+  one whose faces changed is made again (NFSU / NFSU2 only; records, materials, faces, boxes ± 0.01, counts, the seam
+  smoothing records 0x00134019 remapped, the 0x11 fillers, the zero chunk after it so the next mesh stays
+  0x80-aligned; the pack's write puts the mesh locations and `unk_4` / `unk_5` where the meshes are); a face's
+  `usemtl` of another texture takes a material of it. car.json `markers` matrices; edited "assets/" images into their
+  texture packs (`NfsuPackTexture.encode`, the other files' changes in their tabs), not the composited skin.
 - GUI: `NfsuBinGeometryBlockUiComponent` with `NfsuCarMeshController` (`nfs-three-lib`): "Car features" (wheel speed
   and steering: the wheels roll by speed / the car type's radius in `update`, the front ones turn; braking: the flares of 0x5447c0
   at the head and brake light markers, the headlights always lit; NFSMW's reverse gear and sirens), "NFSU car parts" (a

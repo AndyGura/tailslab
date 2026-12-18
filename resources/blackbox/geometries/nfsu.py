@@ -24,8 +24,8 @@ from library.spatial_edit import (
     VertexRecordLayout,
     VertexRecordSpatialEditable,
     data_at_path,
+    extent_moved_boxes,
     float32,
-    moved_bounding_boxes,
 )
 from library.read_blocks.strings import NullTerminatedUTF8Block, UTF8Block
 from resources.eac.fields.misc import Point3D
@@ -1559,20 +1559,39 @@ def nfsu_solid_position_values(data: dict, layout: _NfsuSolidLayout, records: Li
     NFSMW: `_volume_density_values`)"""
     value = {axis: float32(c) for axis, c in zip('xyz', position)}
     values = {f'{layout.record_paths[r]}/position': value for r in records}
-    before = layout.positions.copy()
-    for r in range(len(before)):
+    before = nfsu_solid_positions(data, layout)
+    after = before.copy()
+    after[records] = position
+    return {**values, **nfsu_solid_box_values(data, layout, before, after)}
+
+
+def nfsu_solid_positions(data: dict, layout: _NfsuSolidLayout):
+    """The positions of a mesh descriptor's records as `data` has them now (N x 3)"""
+    positions = layout.positions.copy()
+    for r in range(len(positions)):
         p = data_at_path(data, layout.record_paths[r])['position']
-        before[r] = [p['x'], p['y'], p['z']]
+        positions[r] = [p['x'], p['y'], p['z']]
+    return positions
+
+
+def nfsu_solid_box_values(data: dict, layout: _NfsuSolidLayout, before, after) -> Dict[str, Any]:
+    """New values of a mesh descriptor's `data` (paths relative to it) for its records moved from `before` to `after`
+    (N x 3 numpy arrays): the sides of the bounding boxes of the mesh header and of the materials of moved records
+    (their vertices' extent + 0.01, `extent_moved_boxes`), and the header's volume of its box and triangles per unit
+    of it (NFSU2, NFSMW: `_volume_density_values`)"""
+    import numpy as np
+
+    moved = np.any(before != after, axis=1)
     boxes = []
     if layout.header_path is not None:
         header = layout.header_path
         boxes.append((f'{header}/bounding_box_min/vector', f'{header}/bounding_box_max/vector', slice(None)))
     for k, inside in enumerate(layout.material_records):
-        if inside[records].any():
+        if inside[moved].any():
             path = f'{layout.materials_path}/{k}'
             boxes.append((f'{path}/bounding_box_min', f'{path}/bounding_box_max', inside))
-    box_values = moved_bounding_boxes(data, before, records, position, boxes)
-    return {**values, **box_values, **_volume_density_values(data, layout, box_values)}
+    box_values = extent_moved_boxes(data, before, after, boxes)
+    return {**box_values, **_volume_density_values(data, layout, box_values)}
 
 
 def _volume_density_values(data: dict, layout: _NfsuSolidLayout, box_values: Dict[str, float]) -> Dict[str, float]:
