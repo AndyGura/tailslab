@@ -5,7 +5,7 @@ import shutil
 import struct
 import tempfile
 import unittest
-from collections import Counter
+from collections import Counter, defaultdict
 from io import BytesIO
 from typing import List
 
@@ -22,6 +22,7 @@ from resources.blackbox.geometries.nfsu import NfsuBinGeometry, nfsu_car_markers
 from serializers import NfsuBinGeometrySerializer
 from serializers.common.three_d.obj_reader import read_obj
 from serializers.geometries import OBJ_EXPORT_SETTINGS
+from serializers.misc.nfsu_car_import import editor_faces, object_keys
 
 HOOD = 'MIATA_KIT00_HOOD_A'
 # a texture of the test's TEXTURES.BIN (the 240SX's of test/samples/NFSU_CAR_TEXTURES.BIN)
@@ -29,6 +30,9 @@ TEXTURE = '240SX_STYLE02_HEADLIGHT'
 # a mesh of the NFSU2 car sample and a texture of its test TEXTURES.BIN (test/samples/NFSU2_CAR_TEXTURES.BIN)
 NFSU2_BODY = '4DR_SEDAN02_BODY_A'
 NFSU2_TEXTURE = '240SX_BADGING'
+# a mesh of the NFSMW car sample (two materials, seam smoothing records) and its textures
+NFSMW_BODY = 'TRAFCAMPER_KIT00_BODY_A'
+NFSMW_TEXTURES = ('TRAFCAMPER_MISC', 'TRAFCAMPER_BADGING')
 
 
 def objects(obj_path: str) -> list:
@@ -70,27 +74,69 @@ def mesh_chunk(data: dict, name: str) -> int:
     )
 
 
+def nfsmw_mesh_problems(container: list) -> list:
+    """What NFSMW could not draw of a mesh's data of one vertex buffer: mesh info counts other than its chunks', the
+    materials' runs not filling the buffer one after another, a material's faces outside its run, a first index other
+    than the earlier materials' indices, a name chunk missing or more"""
+    info = find_chunk(container, 0x00134900)
+    materials = find_chunk(container, 0x00134B02)['materials']
+    faces = find_chunk(container, 0x00134B03)['faces']
+    buffers = [x['data']['vertices']['data'] for x in container if x['data'].get('chunk_id') == 0x00134B01]
+    names = [x for x in container if x['data'].get('chunk_id') == 0x00134C02]
+    problems = []
+    if (info['materials_amount'], info['vertex_buffers_amount'], info['indices_amount']) != (
+        len(materials),
+        len(buffers),
+        3 * len(faces),
+    ):
+        problems.append('mesh info counts')
+    if len(names) != len(materials):
+        problems.append('material names')
+    if sum(m['vertex_amount'] for m in materials) != sum(len(b) for b in buffers):
+        problems.append('material runs')
+    run = first = 0
+    for material in materials:
+        if (
+            struct.unpack_from('<I', material['unk2'])[0] != first
+            or material['indices_amount'] != 3 * material['faces_amount']
+        ):
+            problems.append('material ranges')
+        for face in faces[first // 3 : first // 3 + material['faces_amount']]:
+            if any(not run <= i < run + material['vertex_amount'] for i in face):
+                problems.append('faces outside their material')
+                break
+        run += material['vertex_amount']
+        first += material['indices_amount']
+    return problems
+
+
 def layout_problems(raw: bytes) -> list:
     """What the game could not load of a car GEOMETRY.BIN: mesh descriptors not 0x80-aligned, vertices not
-    0x80-aligned, mesh locations other than the descriptors' places (NFSU's records and NFSU2's stream entries), faces
-    past the vertices, seam records past them, a location of the collision hulls after the pack other than theirs"""
+    0x80-aligned, mesh locations other than the descriptors' places (NFSU's records and NFSU2's / NFSMW's stream
+    entries), faces past the vertices, seam records past them, a location of the collision hulls after the pack other
+    than theirs, NFSMW's mesh data (`nfsmw_mesh_problems`)"""
     block = NfsuBinGeometry()
     data = block.unpack(ReadContext(BytesIO(raw), read_bytes_amount=len(raw)), read_bytes_amount=len(raw))
     problems = []
     pack_end = 8 + int.from_bytes(raw[4:8], 'little')
     headers = walk_chunks(BytesIO(raw), 8, pack_end)
-    places = {}
+    # the places of the descriptors of each mesh id, in order: a car can hold a mesh twice, its n-th location the n-th
+    places = defaultdict(list)
     for header, chunk in zip(headers, data['chunks']):
         if header.id != 0x80134010:
             continue
         if (header.offset - 8) % 0x80:
             problems.append(f'descriptor at {header.offset - 8:#x}')
         sub_chunks = chunk['data']['sub_chunks']
-        places[find_chunk(sub_chunks, 0x00134011)['mesh_id']] = (header.offset - 8, header.length + 8)
+        places[find_chunk(sub_chunks, 0x00134011)['mesh_id']].append((header.offset - 8, header.length + 8))
         container = find_chunk(sub_chunks, 0x80134100)['sub_chunks']
         vertices = find_chunk(container, 0x00134B01)
-        count = len(vertices['vertices']['data'])
-        if find_chunk(container, 0x00134900)['vertex_amount'] != count:
+        # NFSMW: a mesh without materials has no vertex buffer
+        count = len(vertices['vertices']['data']) if vertices else 0
+        info = find_chunk(container, 0x00134900)
+        if 'vertex_buffers_amount' in info:
+            problems.extend(nfsmw_mesh_problems(container))
+        elif info['vertex_amount'] != count:
             problems.append('vertex amount')
         if any(i >= count for face in find_chunk(container, 0x00134B03)['faces'] for i in face):
             problems.append('faces past the vertices')
@@ -111,7 +157,8 @@ def layout_problems(raw: bytes) -> list:
     for location in find_chunk(info['sub_chunks'], 0x00134004)['locations']:
         mesh_id = location.get('mesh_id', location.get('name_hash'))
         size = location.get('compressed_size', location['size'])
-        if places.get(mesh_id) != (location['offset'], location['size']) or size != location['size']:
+        place = places[mesh_id].pop(0) if places[mesh_id] else None
+        if place != (location['offset'], location['size']) or size != location['size']:
             problems.append(f'location of {mesh_id:#x}')
     file_info = find_chunk(info['sub_chunks'], 0x00134002)
     hulls = next(
@@ -140,6 +187,31 @@ def nfsu2_car_folder(root: str) -> List[str]:
     shutil.copy('test/samples/NFSU2_4DR_SEDAN02_GEOMETRY.BIN', os.path.join(folder, 'GEOMETRY.BIN'))
     shutil.copy('test/samples/NFSU2_CAR_TEXTURES.BIN', os.path.join(folder, 'TEXTURES.BIN'))
     return [os.path.join(folder, name) for name in ('GEOMETRY.BIN', 'TEXTURES.BIN')]
+
+
+def nfsmw_car_folder(root: str) -> List[str]:
+    """The NFSMW car sample (the traffic car TRAFCAMPER) with its TEXTURES.BIN in `root`/CARS/TRAFCAMPER: its files'
+    paths"""
+    folder = os.path.join(root, 'CARS', 'TRAFCAMPER')
+    os.makedirs(folder)
+    shutil.copy('test/samples/NFSMW_TRAFCAMPER_GEOMETRY.BIN', os.path.join(folder, 'GEOMETRY.BIN'))
+    shutil.copy('test/samples/NFSMW_TRAFCAMPER_TEXTURES.BIN', os.path.join(folder, 'TEXTURES.BIN'))
+    return [os.path.join(folder, name) for name in ('GEOMETRY.BIN', 'TEXTURES.BIN')]
+
+
+def seam_records(data: dict, chunk: int) -> Counter:
+    """The seam smoothing records 0x00134019 of a mesh descriptor as (position hash, bit mask, the position of their
+    vertex)"""
+    sub_chunks = data['chunks'][chunk]['data']['sub_chunks']
+    container = find_chunk(sub_chunks, 0x80134100)['sub_chunks']
+    vertices = find_chunk(container, 0x00134B01)['vertices']['data']
+    payload = next(x['data']['payload'] for x in sub_chunks if x['data'].get('index') == 0x19)
+    result = Counter()
+    for offset in range(0, len(payload), 12):
+        name_hash, mask, vertex = struct.unpack_from('<III', payload, offset)
+        position = vertices[vertex]['position']
+        result[name_hash, mask, position['x'], position['y'], position['z']] += 1
+    return result
 
 
 class CarImportCase(unittest.TestCase):
@@ -532,6 +604,168 @@ class TestNfsu2CarImport(CarImportCase):
         self.assertEqual(len(self.block.pack(new)), len(self.original))
 
 
+class TestNfsmwCarImport(CarImportCase):
+    """The import of the NFSMW car sample's export, edited: NFSMW's mesh data (one vertex buffer, a run of records per
+    material, the materials' ranges, texture slots and names), mesh headers (volume and density) and texture packs"""
+
+    folder = staticmethod(nfsmw_car_folder)
+
+    def descriptor(self, data: dict) -> list:
+        """The sub-chunks of `NFSMW_BODY`'s descriptor in the data"""
+        return data['chunks'][mesh_chunk(self.data, NFSMW_BODY)]['data']['sub_chunks']
+
+    def materials(self, data: dict) -> list:
+        return find_chunk(find_chunk(self.descriptor(data), 0x80134100)['sub_chunks'], 0x00134B02)['materials']
+
+    def material_names(self, data: dict) -> List[str]:
+        container = find_chunk(self.descriptor(data), 0x80134100)['sub_chunks']
+        return [x['data']['name'] for x in container if x['data'].get('chunk_id') == 0x00134C02]
+
+    def assert_volume_and_density(self, header: dict):
+        """The header's volume and density as the game's files have them: the volume of its box, its triangles / it"""
+        low, high = header['bounding_box_min']['vector'], header['bounding_box_max']['vector']
+        volume = math.prod(high[c] - low[c] for c in 'xyz')
+        triangles = header['faces_amount']
+        self.assertAlmostEqual(header['volume_density'][0], volume, delta=volume * 1e-6)
+        self.assertAlmostEqual(header['volume_density'][1], triangles / volume, delta=1e-6 * triangles)
+
+    def test_unchanged_export_changes_nothing(self):
+        new = self.run_import()
+        self.assertEqual(self.serializer.deserialize_report, 'Nothing changed')
+        self.assertEqual(self.serializer.deserialize_related, {})
+        self.assertEqual(self.block.pack(new), self.original)
+
+    def test_blender_round_trip_changes_nothing(self):
+        self.blender_round_trip()
+        new = self.run_import()
+        self.assertEqual(self.serializer.deserialize_report, 'Nothing changed')
+        self.assertEqual(self.block.pack(new), self.original)
+
+    def test_moved_vertex_changes_its_mesh_in_place(self):
+        header = find_chunk(self.descriptor(self.data), 0x00134011)
+        self.assert_volume_and_density(header)
+        items = objects(self.obj)
+        lines = next(lines for name, lines in items if name == f'{NFSMW_BODY}__{NFSMW_TEXTURES[0]}__DEFAULT')
+        k = next(i for i, line in enumerate(lines) if line.startswith('v '))
+        x, y, z, *color = lines[k].split()[1:]
+        # above the car's roof
+        lines[k] = f'v {x} {y} {float(z) + 5} ' + ' '.join(color)
+        write_objects(self.obj, items)
+        new = self.run_import()
+        self.assertEqual(self.serializer.deserialize_report, f'{NFSMW_BODY}: 1 vertices changed in place')
+        self.assertEqual(len(self.block.pack(new)), len(self.original))
+        new_header = find_chunk(self.descriptor(new), 0x00134011)
+        self.assertAlmostEqual(new_header['bounding_box_max']['vector']['z'], float(z) + 5 + 0.01, 5)
+        self.assertGreater(new_header['volume_density'][0], header['volume_density'][0])
+        self.assert_volume_and_density(new_header)
+
+    def test_changed_faces_make_the_mesh_again(self):
+        # the first face of each object of the body deleted, the second one made a quad of its corners and a corner
+        # of the third one
+        items = objects(self.obj)
+        for name, lines in items:
+            if name and name.startswith(f'{NFSMW_BODY}__'):
+                faces = [i for i, line in enumerate(lines) if line.startswith('f ')]
+                corners = lines[faces[1]].split()[1:]
+                lines[faces[1]] = 'f ' + ' '.join(corners + lines[faces[2]].split()[1:2])
+                del lines[faces[0]]
+        write_objects(self.obj, items)
+        expected = triangles(o for o in read_obj(self.obj)[0] if o.name.startswith(f'{NFSMW_BODY}__'))
+        new = self.run_import()
+        self.assertTrue(self.serializer.deserialize_report.startswith(f'{NFSMW_BODY}: made again'))
+        raw = self.block.pack(new)
+        self.assertEqual(layout_problems(raw), [])
+        self.assert_volume_and_density(find_chunk(self.descriptor(new), 0x00134011))
+        # the materials keep their names; the seam smoothing records stay with their vertices (those of the deleted
+        # faces alone lose theirs, no other vertex at their places takes them)
+        names = self.material_names(new)
+        self.assertEqual(names, ['BODY_DULL_PLASTIC', 'BADGING'])
+        chunk = mesh_chunk(self.data, NFSMW_BODY)
+        self.assertLess(seam_records(new, chunk), seam_records(self.data, chunk))
+        self.apply(new)
+        self.export = self.export_again()
+        again = read_obj(os.path.join(self.export, 'geometry.obj'))[0]
+        self.assertEqual(triangles(o for o in again if o.name.startswith(f'{NFSMW_BODY}__')), expected)
+        # the edited car's export changes nothing
+        self.assertEqual(self.block.pack(self.run_import()), raw)
+        self.assertEqual(self.serializer.deserialize_report, 'Nothing changed')
+
+    def test_object_of_a_new_shading_takes_a_new_material(self):
+        # the badging drawn with the paint's light material: a material copying the first one (the only one of the
+        # light material's flags), its texture slots showing the badging
+        items = objects(self.obj)
+        name, lines = next(x for x in items if x[0] == f'{NFSMW_BODY}__{NFSMW_TEXTURES[1]}__DEFAULT')
+        new_name = f'{NFSMW_BODY}__{NFSMW_TEXTURES[1]}__CARSKIN'
+        lines[0] = f'o {new_name}'
+        write_objects(self.obj, items)
+        new = self.run_import()
+        self.assertTrue(self.serializer.deserialize_report.startswith(f'{NFSMW_BODY}: made again'))
+        self.assertNotIn('Not imported', self.serializer.deserialize_report)
+        self.assertEqual(layout_problems(self.block.pack(new)), [])
+        materials = self.materials(new)
+        self.assertEqual(len(materials), 2)
+        slots = ('texture_index', 'normal_texture_index', 'height_texture_index', 'specular_texture_index')
+        self.assertEqual({materials[1][slot] for slot in slots + ('opacity_texture_index',)}, {1})
+        names = self.material_names(new)
+        self.assertEqual(names, ['BODY_DULL_PLASTIC', 'BODY_DULL_PLASTIC'])
+        self.apply(new)
+        self.export = self.export_again()
+        counts = {o.name: len(o.faces) for o in read_obj(os.path.join(self.export, 'geometry.obj'))[0]}
+        self.assertEqual(counts[new_name], 106)
+        self.assertNotIn(name, counts)
+        self.run_import()
+        self.assertEqual(self.serializer.deserialize_report, 'Nothing changed')
+
+    def test_edited_texture_goes_into_its_pack(self):
+        png = os.path.join(self.export, 'assets', f'{NFSMW_TEXTURES[0]}.png')
+        pixels = np.array(Image.open(png).convert('RGBA'))
+        pixels[: pixels.shape[0] // 2, :, :] = [255, 0, 0, 255]
+        Image.fromarray(pixels).save(png)
+        new = self.run_import()
+        self.assertEqual(self.serializer.deserialize_report.split('. ')[0], f'1 textures changed ({NFSMW_TEXTURES[0]})')
+        self.assertEqual(list(self.serializer.deserialize_related), [f'{path_to_name(self.paths[1])}__chunks/0/data'])
+        self.apply(new)
+        path = os.path.join(self.export_again(), 'assets', f'{NFSMW_TEXTURES[0]}.png')
+        again = np.array(Image.open(path).convert('RGBA'))
+        top = again[: again.shape[0] // 2].reshape(-1, 4).mean(axis=0)
+        self.assertGreater(top[0], 200)
+        self.assertLess(top[1], 60)
+
+
+class TestEditorRules(unittest.TestCase):
+    """What a 3D editor keeps of the export (`editor_faces`) and the objects of a mesh a file holds twice"""
+
+    def test_a_face_on_the_vertices_of_an_earlier_one_is_dropped(self):
+        kept, unkept = editor_faces([(0, 1, 2), (2, 1, 0), (1, 2, 3)], [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)])
+        self.assertEqual(kept, [(0, 1, 2), (1, 2, 3)])
+        self.assertEqual(unkept, {0, 1, 2})
+
+    def test_a_back_face_sharing_vertices_with_its_front_keeps_their_normals(self):
+        # NFSMW's folds: the back of a face on its first two vertices and a vertex of its own at the third's place
+        kept, unkept = editor_faces([(0, 1, 2), (1, 0, 3)], [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 1, 0)])
+        self.assertEqual(kept, [(0, 1, 2), (1, 0, 3)])
+        self.assertEqual(unkept, {0, 1})
+
+    def test_flat_faces_keep_the_normals_of_their_corners(self):
+        # NFSMW A4's slivers: corners on a line, 3e-9 m2; a thin face of a real surface is no sliver
+        kept, unkept = editor_faces(
+            [(0, 1, 2), (3, 4, 5)],
+            [(0, 0, 0), (0, 0.0055, 0), (0, 1.76, 1e-8), (0, 0, 1), (1, 0, 1), (0.5, 0.001, 1)],
+        )
+        self.assertEqual(kept, [(0, 1, 2), (3, 4, 5)])
+        self.assertEqual(unkept, {0, 1, 2})
+
+    def test_objects_of_a_mesh_held_twice_go_to_its_copies_in_order(self):
+        exported = {'A__T': None, 'A__T#2': None, 'B__T': None}
+        self.assertEqual(object_keys(['A__T', 'B__T', 'A__T'], exported), ['A__T', 'B__T', 'A__T#2'])
+        # Blender's OBJ import names the second ".001", whatever order it writes them in; a name repeated once more
+        # goes to the last copy, another name's ".001" to its object
+        self.assertEqual(
+            object_keys(['A__T.001', 'B__T.001', 'A__T', 'A__T.002', 'B__T'], exported),
+            ['A__T#2', 'B__T', 'A__T', 'A__T#2', 'B__T'],
+        )
+
+
 class TestNfsmwSharedPartImport(unittest.TestCase):
     """An NFS Most Wanted shared part file (CARS/PLATES/GEOMETRY.BIN): its meshes change in place only"""
 
@@ -573,15 +807,28 @@ class TestNfsmwSharedPartImport(unittest.TestCase):
         self.assertEqual(len(self.block.pack(new)), len(self.original))
         self.assertNotEqual(self.block.pack(new), self.original)
 
-    def test_changed_faces_are_not_imported(self):
+    def test_changed_faces_make_the_mesh_again(self):
+        # no zero chunk after the plate's mesh: its last material name takes the padding up to the end of the pack
         items = objects(self.obj)
         lines = items[1][1]
         del lines[next(i for i, line in enumerate(lines) if line.startswith('f '))]
         write_objects(self.obj, items)
         new = self.serializer.deserialize([self.export], self.id, self.block)
+        self.assertTrue(self.serializer.deserialize_report.startswith('LICENSE_PLATE_STYLE01_A: made again'))
+        self.assertEqual(layout_problems(self.block.pack(new)), [])
+
+    def test_a_mesh_without_faces_is_kept(self):
+        # every face collapsed onto an edge (corners merged in a 3D editor): no triangle left to make the mesh of
+        items = objects(self.obj)
+        lines = items[1][1]
+        for i, line in enumerate(lines):
+            if line.startswith('f '):
+                corners = line.split()[1:]
+                lines[i] = 'f ' + ' '.join([corners[0], corners[0], corners[1]])
+        write_objects(self.obj, items)
+        new = self.serializer.deserialize([self.export], self.id, self.block)
         self.assertEqual(
-            self.serializer.deserialize_report,
-            'Not imported: LICENSE_PLATE_STYLE01_A: faces changed (an NFS Most Wanted mesh changes in place only)',
+            self.serializer.deserialize_report, 'Not imported: LICENSE_PLATE_STYLE01_A: no faces left (kept as it is)'
         )
         self.assertEqual(self.block.pack(new), self.original)
 

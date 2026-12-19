@@ -192,7 +192,8 @@ When you do:
   pieces: archive items `export_child` / `write_skipped` / `unique_name`; a model import's folder `export_folder`
   (`serializers/base.py`), edited OBJ objects as one mesh `ObjMesh` (`obj_reader.py`) and what a Blender OBJ round
   trip changes unedited (`editor_faces`, `mean_normals` of `serializers/misc/nfsu_car_import.py`: it drops a face on
-  the vertex set of an earlier face of its object, moves custom normals); numbers of compact JSON files
+  the vertex set of an earlier face of its object, moves custom normals, loses those of flat faces and of a back face
+  sharing vertices with its front; an OBJ without normals gets Blender's own); numbers of compact JSON files
   `compact_number` (`serializers/misc/json_utils.py`); WAVs `write_wav_with_meta` + `loop_meta`
   (`serializers/audios.py`); textures written on first use `TextureExporter` (`serializers/geometries.py`); track
   exports `track_map_scene`, `terrain_chunk_scene`, `road_path_curve`, `write_terrain_chunks_json`

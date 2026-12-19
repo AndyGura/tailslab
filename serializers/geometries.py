@@ -3361,7 +3361,9 @@ def nfsu_meshes_export(
     one `runtime_texture(texture id, mesh)` gives (default: NFSMW's run time slots, `nfsmw_car_runtime_texture`), or
     one of `images` (name hash -> name, PIL image, alpha mode: an NFSU car's skin); the textures of `also` are written
     too; `texture_names`: full names of textures (the stored ones are cut to 24 characters) by name hash. `objects`
-    (given): filled with what each object is made of (`NfsuExportedObject`, the import's). Returns the written paths
+    (given): filled with what each object is made of (`NfsuExportedObject`, the import's), by name; the objects of the
+    n-th copy of a mesh a file holds more than once (NFSMW COPSUVL's and RX8SPEEDT's KIT00_DRIVER_A: the OBJ names them
+    as the first's) under "<name>#<n>". Returns the written paths
     and the `TextureExporter` (`names`: the texture names by name hash; `name` writes another texture)"""
     from serializers.bitmaps import nfsu_texture_to_image
 
@@ -3419,7 +3421,11 @@ def nfsu_meshes_export(
             sub_mesh.name = f'{nfsu_mesh.name}__{sub_mesh.texture_id}{nfsu_mesh.object_suffix}'
             scene.sub_meshes.append(sub_mesh)
             if objects is not None:
-                objects[sub_mesh.name] = NfsuExportedObject(
+                key, n = sub_mesh.name, 1
+                while key in objects:
+                    n += 1
+                    key = f'{sub_mesh.name}#{n}'
+                objects[key] = NfsuExportedObject(
                     nfsu_mesh,
                     sub_mesh.texture_id,
                     [used[i] for i in vertex_indices],
@@ -3453,7 +3459,7 @@ class NfsuExportedObject:
 class NfsuBinGeometrySerializer(BaseFileSerializer):
     """NFS Underground / NFSU2 / NFSMW car geometry: every mesh (car part) is exported as one OBJ object per texture,
     named "<mesh name>__<texture name>" (the full mesh name, `nfsu_car_mesh_names`), with its vertex colours (RGBA /
-    255) (`nfsu_meshes_export`). Textures are taken from TEXTURES.BIN files of the car and of all cars (see
+    255) and the game's normals (`nfsu_meshes_export`). Textures are taken from TEXTURES.BIN files of the car and of all cars (see
     `find_nfsu_car_textures`, `NFSU_CAR_TEXTURE_FILES`) and saved to "assets/<texture name>.png"; "model.json" has
     the `game` ("nfsu2", "nfsmw"; NFSU2's shared part files). An NFSU / NFSU2 car (`serializers/misc/nfsu_car.py`,
     `nfsu_car_export`): the meshes under
@@ -3524,8 +3530,15 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
             if id and is_file_id(id)
             else {}
         )
+        # the game's normals: a 3D editor keeps them (it writes normals of its own for an OBJ without them)
         paths, exporter = nfsu_meshes_export(
-            meshes, textures, path, self.settings, texture_folder=NFSU_CAR_ASSETS, objects=kwargs.get('objects')
+            meshes,
+            textures,
+            path,
+            self.settings,
+            normals=True,
+            texture_folder=NFSU_CAR_ASSETS,
+            objects=kwargs.get('objects'),
         )
         if kwargs.get('exported') is not None:
             kwargs['exported'].update({'textures': textures, 'names': exporter.names, 'images': set()})
