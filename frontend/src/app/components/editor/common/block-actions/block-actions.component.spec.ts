@@ -63,6 +63,33 @@ describe('BlockActionsComponent import guide', () => {
   });
 });
 
+describe('BlockActionsComponent export', () => {
+  // the name the save dialog is opened with
+  async function suggestedName(id: string, serialization: any): Promise<string> {
+    const api = { saveFileDialog: jasmine.createSpy('saveFileDialog').and.resolveTo(null) };
+    const component = new BlockActionsComponent(
+      { api } as any,
+      { markForCheck: () => {} } as any,
+      {} as any,
+      { open: () => {} } as any,
+      {} as any,
+    );
+    component.resource = { id, schema: { serialization } } as unknown as Resource;
+    await component.serialize();
+    return api.saveFileDialog.calls.mostRecent().args[0];
+  }
+
+  it('suggests the name of a folder export without a slash after it', async () => {
+    expect(await suggestedName('/games/nfsu2/CARS/350Z/GEOMETRY.BIN', { is_directory: true })).toBe('GEOMETRY.BIN');
+  });
+
+  it('suggests the name of a file export with its suffix', async () => {
+    expect(
+      await suggestedName('/games/nfsu/FRONTEND/FONT.FFN', { is_directory: false, output_file_name_suffix: '.fnt' }),
+    ).toBe('FONT.FFN.fnt');
+  });
+});
+
 describe('BlockActionsComponent import of a block without one', () => {
   it('tells it is not implemented and offers a GitHub issue naming the format', () => {
     const dialog = { open: jasmine.createSpy('open') };

@@ -98,9 +98,9 @@ export class BlockActionsComponent {
       resId = resId.substring(0, resId.length - nameHint.length);
       nameHint = lastIdPart(resId);
     }
-    if (this.resource.schema.serialization.is_directory) {
-      nameHint += '/';
-    } else {
+    // a folder is named as the resource, as the converter names it: a slash after it would stay in the name the save
+    // dialog returns (macOS saves a folder "GEOMETRY.BIN/")
+    if (!this.resource.schema.serialization.is_directory) {
       nameHint += this.resource.schema.serialization.output_file_name_suffix || '';
     }
     let path = await this.mainService.api.saveFileDialog(nameHint);
