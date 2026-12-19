@@ -6,30 +6,37 @@ a 3D editor read and wrote again unchanged (checked with Blender's OBJ import an
 coordinates within 1e-5 (Blender writes 6 decimals), colours to 1 / 255, normals within 1 degree (Blender keeps them
 as custom normals, moving them by up to 0.25 degrees) count as unchanged, and the faces a 3D editor drops on import
 are no edit (`editor_faces`: Blender drops a face on the vertex set of an earlier face of its object, the back of a
-double-sided face, and cannot keep the normals of its vertices or of a face with two corners at one place).
+double-sided face, and cannot keep the normals of its vertices, of a flat face (corners at one place or on a line:
+NFSMW's slivers), nor of the vertices a back face on other vertices shares with its front: NFSMW's folds; checked on
+every NFSU2 and NFSMW car and shared part file).
 
 `geometry.obj`: an object is found by its exported name, `<mesh>__<texture>[__<light material>[__<envmap mode>]]` (a 3D
-editor's `.001` after it aside, several objects of one name merged); an object of another name by its mesh (the
-longest mesh name before `__`), its faces drawn with the texture, light material and environment map mode its name
-gives. A mesh without objects in the OBJ is kept as it is.
+editor's `.001` after it aside, several objects of one name merged; the objects of a mesh a file holds twice, NFSMW
+COPSUVL's and RX8SPEEDT's KIT00_DRIVER_A, are one name each copy: they go to the copies in order); an object of
+another name by its mesh (the longest mesh name before `__`), its faces drawn with the texture, light material and
+environment map mode its name gives. A mesh without objects in the OBJ is kept as it is.
 - A mesh whose objects keep their faces (the vertices of each object and the faces on them as the export wrote them,
   but those a 3D editor drops; every face on its object's texture, one texture coordinate and colour per vertex)
   changes in place: the positions, texture coordinates (OBJ's V is up), normals (the mean of a vertex's corners', not
   on the vertices whose normals a 3D editor cannot keep) and colours (the RGB of the `v` colours, the alpha kept) of
   the records that changed, the bounding boxes of the mesh header and of its materials by as much as their vertices'
-  extent (`nfsu_solid_box_values`), NFSU2's volume and density of the header's box.
-- A mesh whose faces changed is made again from its objects (NFSU, NFSU2; an NFSMW mesh changes in place only): a
-  corner at the place and texture coordinates of a record of the mesh as it was is that record (its normal kept, its
-  colour's RGB the OBJ's), another one a record of its position, texture coordinates, normal (none: the mean of the
-  normals of its object's triangles at its vertex) and colour (the alpha and what the OBJ lacks the nearest record's),
-  the faces grouped by material (n-gons as fans); the faces of the mesh a 3D editor drops are put back where the face
-  whose vertices they repeat is. A face's material is the one of the nearest face of its object as exported; a face
-  whose `usemtl` names another texture, or of an object of a new name, takes the mesh's material of that texture,
-  light material and flags, else a new one copying its object's material (the texture and light material added to
-  the mesh's lists). The bounding boxes (the vertices' extent + 0.01), counts, NFSU2's volume and density, the seam
-  smoothing records 0x00134019 (each record kept for the new record equal to its vertex, else for those at its place,
-  `_seam_records`), the 0x11 fillers and the padding chunk after the mesh (the next one 0x80-aligned, `_pad_after`)
-  follow.
+  extent (`nfsu_solid_box_values`), NFSU2's and NFSMW's volume and density of the header's box.
+- A mesh whose faces changed is made again from its objects (NFSU, NFSU2, NFSMW of one vertex buffer: every car mesh
+  of the game; one of several effects changes in place only): a corner at the place and texture coordinates of a
+  record of the mesh as it was is that record (its normal kept, its colour's RGB the OBJ's), another one a record of
+  its position, texture coordinates, normal (none: the mean of the normals of its object's triangles at its vertex)
+  and colour (the alpha and what the OBJ lacks the nearest record's), the faces grouped by material (n-gons as
+  fans); the faces of the mesh a 3D editor drops are put back where the face whose vertices they repeat is. A face's
+  material is the one of the nearest face of its object as exported; a face whose `usemtl` names another texture, or
+  of an object of a new name, takes the mesh's material of that texture, light material and flags, else a new one
+  copying its object's material (the texture and light material added to the mesh's lists; NFSMW: the texture slots
+  showing the diffuse texture show the new one, its name chunk the copied material's). The bounding boxes (the
+  vertices' extent + 0.01), counts, NFSU2's and NFSMW's volume and density, the seam smoothing records 0x00134019
+  (each record kept for the new record equal to its vertex, else for one of new values at its place, never for a
+  vertex keeping its own records, `_seam_records`), the 0x11 fillers and the padding chunk after the mesh (the next
+  one 0x80-aligned, `_pad_after`) follow. NFSMW (`_store_nfsmw`): each material a run of its own records in the
+  vertex buffer, its faces indexing the buffer, its first index, a name chunk per material, the mesh info's counts and
+  flags (the OR of the materials').
 `car.json` `markers`: a marker's `matrix` (the markers in the export's order). `assets/`: an image differing from the
 export made now goes into the texture of the packs it was made of (`pack_texture`: the car's TEXTURES.BIN, the shared
 one, GLOBALB..., a change of that file in its own tab); the car skin, which the game composites, is not imported."""
@@ -55,6 +62,8 @@ from serializers.common.three_d.obj_reader import ObjMesh, read_obj
 POSITION_TOLERANCE = 1e-5
 UV_TOLERANCE = 1e-5
 NORMAL_ANGLE = math.radians(1)
+# a triangle with corners on a line (twice its area below this share of its longest side squared): flat to a 3D editor
+FLAT_FACE = 1e-6
 
 # the faces of a mesh index its vertices with 16 bits
 MAX_RECORDS = 0x10000
@@ -62,6 +71,13 @@ MAX_RECORDS = 0x10000
 BOX_MARGIN = 0.01
 # the material flags of the environment map modes of the objects' names (`nfsu_envmap_mode`)
 _ENVMAP_FLAGS = {'both': 0x180, 'none': 0x80, 'only': 0x100}
+# an NFSMW material's texture slots besides the diffuse one (`NfsmwMeshMaterial`)
+_NFSMW_TEXTURE_SLOTS = (
+    'normal_texture_index',
+    'height_texture_index',
+    'specular_texture_index',
+    'opacity_texture_index',
+)
 
 
 def _close(a, b, tolerance: float) -> bool:
@@ -74,6 +90,13 @@ def _point(values) -> Dict[str, float]:
 
 def _xyz(point: dict) -> Tuple[float, float, float]:
     return point['x'], point['y'], point['z']
+
+
+def _material_box(material: dict, records: List[dict]):
+    """A material's bounding box: the extent of its records + `BOX_MARGIN`"""
+    positions = np.array([_xyz(r['position']) for r in records], dtype=np.float64).reshape(-1, 3)
+    material['bounding_box_min'] = _point(positions.min(axis=0) - BOX_MARGIN)
+    material['bounding_box_max'] = _point(positions.max(axis=0) + BOX_MARGIN)
 
 
 def _unit(vector) -> Optional[Tuple[float, float, float]]:
@@ -89,11 +112,25 @@ def _same_direction(a, b) -> bool:
     return math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(a, b))))) <= NORMAL_ANGLE
 
 
+def _flat(places: List[tuple]) -> bool:
+    """Whether a triangle's corners lie on a line (`FLAT_FACE`)"""
+    a, b, c = places[:3]
+    u = [y - x for x, y in zip(a, b)]
+    v = [y - x for x, y in zip(a, c)]
+    w = [y - x for x, y in zip(b, c)]
+    cross = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+    longest = max(sum(x * x for x in edge) for edge in (u, v, w))
+    return math.sqrt(sum(x * x for x in cross)) <= FLAT_FACE * longest
+
+
 def editor_faces(faces: List[tuple], positions) -> Tuple[List[tuple], set]:
     """The faces (vertex indexes) a 3D editor keeps of these, in order (Blender's OBJ import drops a face on the vertex
     set of an earlier one: the back of a double-sided face) and the vertices whose normals it cannot keep (of the faces
-    it drops, of the faces with two corners at one place: it writes them about the faces it keeps)"""
+    it drops, of the flat faces: two corners at one place or all on a line, `FLAT_FACE`; those a face on the corner
+    places of an earlier one shares with it: a back face on vertices of its own but some, folding the surface onto
+    itself; it writes them about the faces it keeps)"""
     seen = set()
+    at_places = defaultdict(list)
     kept, unkept = [], set()
     for face in faces:
         key = tuple(sorted(face))
@@ -102,8 +139,12 @@ def editor_faces(faces: List[tuple], positions) -> Tuple[List[tuple], set]:
             continue
         seen.add(key)
         kept.append(face)
-        if len({tuple(positions[i]) for i in face}) < len(face):
+        places = [tuple(positions[i]) for i in face]
+        if len(set(places)) < len(face) or _flat(places):
             unkept.update(face)
+        for earlier in at_places[tuple(sorted(places))]:
+            unkept.update(set(face) & set(earlier))
+        at_places[tuple(sorted(places))].append(face)
     return kept, unkept
 
 
@@ -146,6 +187,31 @@ def object_name(name: str) -> str:
     return re.sub(r'\.\d{3,}$', '', name)
 
 
+def object_keys(names: List[str], objects: Dict[str, Any]) -> List[str]:
+    """The key in `objects` (the export's, `NfsuExportedObject`s) of each OBJ object of these names: its name without a
+    3D editor's `.001`; the objects of a name the export wrote for each copy of a mesh the file holds more than once
+    (keys "<name>#<n>") go to the copies in order, by the 3D editor's number after the name (none first: Blender's OBJ
+    import numbers a repeated name), then as they come in the OBJ (the last copy takes any more)"""
+    keys = [object_name(name) for name in names]
+    by_name = defaultdict(list)
+    for k, key in enumerate(keys):
+        by_name[key].append(k)
+
+    def order(k: int) -> tuple:
+        # the number after a name repeated by a 3D editor ("<name>.001"), then the place in the OBJ
+        base = object_name(names[k])
+        return int(names[k][len(base) + 1 :]) if names[k] != base else 0, k
+
+    for key, indexes in by_name.items():
+        copies = [key]
+        while f'{key}#{len(copies) + 1}' in objects:
+            copies.append(f'{key}#{len(copies) + 1}')
+        if len(copies) > 1:
+            for rank, k in enumerate(sorted(indexes, key=order)):
+                keys[k] = copies[min(rank, len(copies) - 1)]
+    return keys
+
+
 def _lay_out(data: dict, block, offset: int) -> int:
     """Sets the 0x11 fillers of a chunk's data written at the file offset `offset` (what matters: the offset mod 0x80)
     and of its sub-chunks to the alignment of their payloads; the offset after the chunk"""
@@ -182,23 +248,41 @@ def _record_key(record: dict) -> str:
     return json.dumps(record, sort_keys=True)
 
 
-def _seam_records(payload: bytes, old_records: List[dict], new_records: List[dict]) -> bytes:
+def _seam_records(
+    payload: bytes,
+    old_records: List[dict],
+    new_records: List[dict],
+    old_groups: Optional[List[int]] = None,
+    new_groups: Optional[List[int]] = None,
+) -> bytes:
     """The seam smoothing records 0x00134019 (12 bytes: a position hash, a bit mask, a vertex) of a mesh made again,
-    in their order: a record's vertex the new record equal to it, else the new records at its place; a record of a
-    vertex no new record is at left out"""
+    in their order: a record's vertex the new record equal to it (with `old_groups` / `new_groups`, NFSMW's material
+    of each record: the one of its own material), else those equal to it of the groups which held no record equal to it
+    (its faces drawn with a new material), else the new records at its place of values no record had (the vertex
+    edited); a record of a vertex none of these is left out (never a vertex keeping its own records)"""
+    old_groups = old_groups or [None] * len(old_records)
+    new_groups = new_groups or [None] * len(new_records)
+    old_kept = {(_record_key(record), group) for record, group in zip(old_records, old_groups)}
+    old_keys = {key for key, _ in old_kept}
     same = {}
-    at_place = defaultdict(list)
-    for k, record in enumerate(new_records):
-        same.setdefault(_record_key(record), k)
-        at_place[_xyz(record['position'])].append(k)
+    elsewhere = defaultdict(list)
+    edited = defaultdict(list)
+    for k, (record, group) in enumerate(zip(new_records, new_groups)):
+        key = _record_key(record)
+        same.setdefault((key, group), k)
+        if key in old_keys and (key, group) not in old_kept:
+            elsewhere[key].append(k)
+        if key not in old_keys:
+            edited[_xyz(record['position'])].append(k)
     result = bytearray()
     for offset in range(0, len(payload) - 11, 12):
         name_hash, mask, vertex = struct.unpack_from('<III', payload, offset)
         if vertex >= len(old_records):
             continue
         old = old_records[vertex]
-        k = same.get(_record_key(old))
-        for new in [k] if k is not None else at_place.get(_xyz(old['position']), []):
+        key = _record_key(old)
+        k = same.get((key, old_groups[vertex]))
+        for new in [k] if k is not None else elsewhere.get(key) or edited.get(_xyz(old['position']), []):
             result += struct.pack('<III', name_hash, mask, new)
     return bytes(result)
 
@@ -266,8 +350,8 @@ class NfsuCarImport:
         by_length = sorted(self.mesh_names.items(), key=lambda x: -len(x[1]))
         meshes: Dict[int, Dict[str, list]] = defaultdict(lambda: defaultdict(list))
         unknown = []
-        for o in obj_objects:
-            name = object_name(o.name)
+        keys = object_keys([o.name for o in obj_objects], self.objects)
+        for o, name in zip(obj_objects, keys):
             fresh = self.objects.get(name)
             chunk = (
                 fresh.mesh.chunk_index
@@ -362,13 +446,16 @@ class NfsuCarImport:
 
     def make_again(self, chunk: int, meshes: Dict[str, ObjMesh]):
         """The mesh made again from its objects (module docstring)"""
-        from resources.blackbox.geometries.nfsu import _NfsuSolidLayout
+        from resources.blackbox.geometries.nfsu import _NfsuSolidLayout, nfsmw_vertex_buffer_materials
 
         label = self.label(chunk)
         original = self.data['chunks'][chunk]['data']
         layout = _NfsuSolidLayout(original)
-        if layout.nfsmw:
-            self.ignored.append(f'{label}: faces changed (an NFS Most Wanted mesh changes in place only)')
+        if layout.nfsmw and len(nfsmw_vertex_buffer_materials(layout.materials)) > 1:
+            self.ignored.append(
+                f'{label}: faces changed (an NFS Most Wanted mesh of several effects, several vertex buffers, changes '
+                'in place only)'
+            )
             return
         if not layout.record_paths or not layout.materials:
             self.ignored.append(f'{label}: faces changed (a mesh without vertices or materials)')
@@ -378,13 +465,16 @@ class NfsuCarImport:
         for name, mesh in meshes.items():
             if not builder.add_object(name, mesh):
                 self.ignored.append(f'{name}: no texture, light material or environment map mode of that name')
-        if len(builder.records) > MAX_RECORDS:
-            self.ignored.append(f'{label}: {len(builder.records)} vertices, the game takes {MAX_RECORDS} at most')
+        if not builder.num_faces:
+            self.ignored.append(f'{label}: no faces left (kept as it is)')
+            return
+        if builder.num_records > MAX_RECORDS:
+            self.ignored.append(f'{label}: {builder.num_records} vertices, the game takes {MAX_RECORDS} at most')
             return
         builder.store(self.descriptor(chunk))
         self.remade.add(chunk)
         self.report.append(
-            f'{label}: made again ({len(builder.records)} vertices, {builder.num_faces} triangles, '
+            f'{label}: made again ({builder.num_records} vertices, {builder.num_faces} triangles, '
             f'{len(builder.materials_used)} materials)'
         )
 
@@ -436,8 +526,9 @@ class NfsuCarImport:
 
     def _pad_after(self, chunk: int, size: int, delegate):
         """The padding after a mesh descriptor of `size` bytes made again (its start 0x80-aligned): the zero chunk after
-        it holds the bytes up to the next 0x80-aligned offset; without one the faces chunk's padding does (the zeros
-        after the faces, which the game does not read)"""
+        it holds the bytes up to the next 0x80-aligned offset; without one the padding of the last chunk of its mesh
+        data does (zeros the game does not read: NFSU's and NFSU2's faces, NFSMW's last material name, after the vertex
+        buffer)"""
         gap = -size % 0x80
         after = self.chunks[chunk + 1] if chunk + 1 < len(self.chunks) else None
         if after is not None and isinstance(delegate.possible_blocks[after['choice_index']], ZeroChunk):
@@ -448,8 +539,7 @@ class NfsuCarImport:
             self.copies.setdefault(chunk + 1, zero)
         elif gap:
             container = find_chunk(self.copies[chunk]['sub_chunks'], 0x80134100)
-            faces = find_chunk(container['sub_chunks'], 0x00134B03)
-            faces['padding'] += bytes(gap)
+            container['sub_chunks'][-1]['data']['padding'] += bytes(gap)
 
 
 class _MeshBuilder:
@@ -465,6 +555,8 @@ class _MeshBuilder:
         self.textures = list(layout.textures)
         self.light_materials = list(layout.light_materials)
         self.materials = [dict(m) for m in layout.materials]
+        # the material of the mesh as it was each material copies (NFSMW: its name chunk)
+        self.templates = list(range(len(self.materials)))
         self.records: List[dict] = []
         self.record_index: Dict[tuple, int] = {}
         self.faces: Dict[int, List[Tuple[int, int, int]]] = defaultdict(list)
@@ -476,6 +568,13 @@ class _MeshBuilder:
     @property
     def materials_used(self) -> List[int]:
         return [k for k in range(len(self.materials)) if self.faces[k]]
+
+    @property
+    def num_records(self) -> int:
+        """The records the mesh stores: NFSMW's materials each their own run of the vertex buffer"""
+        if not self.layout.nfsmw:
+            return len(self.records)
+        return sum(len({r for t in self.faces[k] for r in t}) for k in self.materials_used)
 
     def places(self, positions) -> Tuple[np.ndarray, List[List[int]]]:
         """The record of the mesh as it was nearest to each position, and the records at its place (within
@@ -514,10 +613,16 @@ class _MeshBuilder:
         if texture_id not in self.textures:
             self.textures.append(texture_id)
         material = deepcopy(template)
-        material['texture_index'] = self.textures.index(texture_id)
+        index = self.textures.index(texture_id)
+        # NFSMW: the slots showing the diffuse texture show the new one (the height and specular maps in every file)
+        for slot in _NFSMW_TEXTURE_SLOTS if self.layout.nfsmw else ():
+            if material[slot] == template['texture_index']:
+                material[slot] = index
+        material['texture_index'] = index
         material['light_material_index'] = light_index
         material['flags'] = flags
         self.materials.append(material)
+        self.templates.append(self.templates[base])
         return len(self.materials) - 1
 
     def light_index(self, name: str) -> Optional[int]:
@@ -679,46 +784,102 @@ class _MeshBuilder:
             if built[key] and seen[key] > built[key]:
                 self.faces[fresh.mesh.part_materials[part]].append(tuple(corners))
 
-    def store(self, descriptor: dict):
-        """The records, faces and materials into the descriptor's copy: its header (boxes, counts, lists), mesh info,
-        vertices, materials, faces and seam smoothing records"""
-        sub_chunks = descriptor['sub_chunks']
-        header = find_chunk(sub_chunks, 0x00134011)
-        container = find_chunk(sub_chunks, 0x80134100)['sub_chunks']
-        info = find_chunk(container, 0x00134900)
-        vertices = find_chunk(container, 0x00134B01)
-        materials_chunk = find_chunk(container, 0x00134B02)
-        faces_chunk = find_chunk(container, 0x00134B03)
-        positions = np.array([_xyz(r['position']) for r in self.records], dtype=np.float64).reshape(-1, 3)
+    def _store_nfsu(self, container: list) -> Tuple[List[dict], list]:
+        """NFSU's and NFSU2's mesh data: one vertices chunk, the materials' ranges of the faces; (records, faces)"""
         faces, materials = [], []
         for k in self.materials_used:
             material = dict(self.materials[k])
             material['indices_offset'] = 3 * len(faces)
             material['indices_amount'] = 3 * len(self.faces[k])
-            used = positions[sorted({r for t in self.faces[k] for r in t})]
-            material['bounding_box_min'] = _point(used.min(axis=0) - BOX_MARGIN)
-            material['bounding_box_max'] = _point(used.max(axis=0) + BOX_MARGIN)
+            _material_box(material, [self.records[r] for r in sorted({r for t in self.faces[k] for r in t})])
             materials.append(material)
             faces.extend(self.faces[k])
+        vertices = find_chunk(container, 0x00134B01)
         vertices['vertices'] = {**vertices['vertices'], 'data': self.records}
-        materials_chunk['materials'] = materials
-        faces_chunk['faces'] = [list(t) for t in faces]
-        # the faces end at a multiple of 4 bytes
-        faces_chunk['padding'] = bytes(len(faces) * 6 % 4)
-        info.update(
+        find_chunk(container, 0x00134B02)['materials'] = materials
+        find_chunk(container, 0x00134900).update(
             {'materials_amount': len(materials), 'faces_amount': len(faces), 'vertex_amount': len(self.records)}
         )
+        return self.records, faces
+
+    def _store_nfsmw(self, container: list) -> Tuple[List[dict], list, List[int]]:
+        """NFSMW's mesh data (one vertex buffer: `make_again`): each material a run of its own records (a record of two
+        materials twice), the faces of its range indexing the buffer, its first index in `unk2`, a name chunk per
+        material (a new one its template's), the mesh info's counts and flags (the OR of the materials'); (records,
+        faces, the material of each record)"""
+        records, groups, faces, materials = [], [], [], []
+        for k in self.materials_used:
+            used = sorted({r for t in self.faces[k] for r in t})
+            place = {r: len(records) + i for i, r in enumerate(used)}
+            records.extend(deepcopy(self.records[r]) for r in used)
+            groups.extend([k] * len(used))
+            material = dict(self.materials[k])
+            material['vertex_amount'] = len(used)
+            material['faces_amount'] = len(self.faces[k])
+            material['indices_amount'] = 3 * len(self.faces[k])
+            # the first index of its range, then run time slots
+            material['unk2'] = struct.pack('<I', 3 * len(faces)) + material['unk2'][4:]
+            _material_box(material, [self.records[r] for r in used])
+            materials.append(material)
+            faces.extend(tuple(place[r] for r in t) for t in self.faces[k])
+        vertices = find_chunk(container, 0x00134B01)
+        vertices['vertices'] = {**vertices['vertices'], 'data': records}
+        find_chunk(container, 0x00134B02)['materials'] = materials
+        flags = 0
+        for material in materials:
+            flags |= material['flags']
+        find_chunk(container, 0x00134900).update(
+            {
+                'materials_amount': len(materials),
+                'vertex_buffers_amount': 1,
+                'indices_amount': 3 * len(faces),
+                'flags': flags,
+            }
+        )
+        names = [k for k, x in enumerate(container) if x['data'].get('chunk_id') == 0x00134C02]
+        if len(names) == len(self.layout.materials):
+            chunks = []
+            for k in self.materials_used:
+                chunk = deepcopy(container[names[self.templates[k]]])
+                # zeros up to a multiple of 4 bytes
+                chunk['data']['padding'] = bytes(-(len(chunk['data']['name'].encode('utf-8')) + 1) % 4)
+                chunks.append(chunk)
+            container[:] = [x for k, x in enumerate(container) if k not in names[1:]]
+            container[names[0] : names[0] + 1] = chunks
+        return records, faces, groups
+
+    def store(self, descriptor: dict):
+        """The records, faces and materials into the descriptor's copy: its header (boxes, counts, lists, volume and
+        density), mesh info, vertices, materials, faces and seam smoothing records"""
+        sub_chunks = descriptor['sub_chunks']
+        header = find_chunk(sub_chunks, 0x00134011)
+        container = find_chunk(sub_chunks, 0x80134100)['sub_chunks']
+        old_groups, groups = None, None
+        if self.layout.nfsmw:
+            records, faces, groups = self._store_nfsmw(container)
+            old_groups = [k for k, m in enumerate(self.layout.materials) for _ in range(m['vertex_amount'])]
+            if len(old_groups) != len(self.old_records):
+                old_groups = None
+            header['faces_amount'] = len(faces)
+        else:
+            records, faces = self._store_nfsu(container)
+            header['unk7'] = len(faces)
+        find_chunk(container, 0x00134B03)['faces'] = [list(t) for t in faces]
+        # the faces end at a multiple of 4 bytes
+        find_chunk(container, 0x00134B03)['padding'] = bytes(len(faces) * 6 % 4)
+        positions = np.array([_xyz(r['position']) for r in records], dtype=np.float64).reshape(-1, 3)
         low = positions.min(axis=0) - BOX_MARGIN if len(positions) else np.zeros(3)
         high = positions.max(axis=0) + BOX_MARGIN if len(positions) else np.zeros(3)
         header['bounding_box_min'] = {**header['bounding_box_min'], 'vector': _point(low)}
         header['bounding_box_max'] = {**header['bounding_box_max'], 'vector': _point(high)}
-        header['unk7'] = len(faces)
         header['textures_amount'] = len(self.textures)
         header['light_materials_amount'] = len(self.light_materials)
-        if header.get('nfsu2_volume_density') and math.isfinite(header['nfsu2_volume_density'][0]):
+        # NFSU2's and NFSMW's volume of the box and triangles per unit of it
+        field = next((x for x in ('nfsu2_volume_density', 'volume_density') if header.get(x)), None)
+        if field and math.isfinite(header[field][0]):
             box = [float32(h) - float32(lo) for lo, h in zip(low, high)]
             volume = float32(math.prod(box))
-            header['nfsu2_volume_density'] = [volume, float32(len(faces) / volume) if volume else 0.0]
+            header[field] = [volume, float32(len(faces) / volume) if volume else 0.0]
         for chunk_id, values in ((0x00134012, self.textures), (0x00134013, self.light_materials)):
             index = find_chunk_index(sub_chunks, chunk_id)
             if index is not None:
@@ -726,7 +887,9 @@ class _MeshBuilder:
                 items.extend({'value': x, 'unk': 0} for x in values[len(items) :])
         for item in sub_chunks:
             if item['data'].get('index') == 0x19:
-                item['data']['payload'] = _seam_records(item['data']['payload'], self.old_records, self.records)
+                item['data']['payload'] = _seam_records(
+                    item['data']['payload'], self.old_records, records, old_groups, groups
+                )
 
 
 # textures

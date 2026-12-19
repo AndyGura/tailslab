@@ -120,18 +120,25 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - Import of the export folder, edited (`NfsuBinGeometrySerializer.deserialize`, `serializers/misc/nfsu_car_import.py`,
   NFSU, NFSU2, NFSMW cars and shared part files): the export made again in memory (`NfsuExportedObject`s: each OBJ
   object's mesh, records and the part of each face) and compared, an unchanged folder changes nothing, nor does one
-  through Blender's OBJ import and export (checked on NFSU's and NFSU2's 350Z: Blender drops a face on the vertex set
-  of an earlier face of its object, the back of a double-sided face, and moves custom normals; `editor_faces`, 1
-  degree; every NFSU2 car and shared part file writes back byte-exact through its export). Tests
+  through Blender's OBJ import and export (every NFSU2 and NFSMW car and shared part file writes back byte-exact
+  through its export, and through Blender: it drops a face on the vertex set of an earlier face of its object, the back
+  of a double-sided face, moves custom normals, and cannot keep the normals of flat faces nor of NFSMW's folds, a back
+  face sharing two vertices with its front; `editor_faces`, 1 degree; a shared part file's export writes the game's
+  normals). OBJ objects found by name (`.001` aside; a new name `<mesh>__<texture>__<light material>[__<envmap>]`
+  draws its faces so; a mesh the file holds twice, NFSMW COPSUVL's and RX8SPEEDT's KIT00_DRIVER_A, writes its objects
+  under one name per copy: `object_keys` gives them to the copies in order); a mesh keeping its faces changes in place
+  (positions, normals, UVs, RGB colours, the boxes by `nfsu_solid_box_values`), one whose faces changed is made again
+  (records, materials, faces, boxes ± 0.01, counts, NFSU2's and NFSMW's volume and density, the seam smoothing records
+  0x00134019 remapped (never onto a vertex keeping its own), the 0x11 fillers, the zero chunk after it so the next mesh
+  stays 0x80-aligned; the pack's write puts the mesh locations and `unk_4` / `unk_5` where the meshes are; NFSMW, a
+  mesh of one vertex buffer as every car mesh: a run of its own records per material, its first index, a name chunk
+  per material, the texture slots showing the diffuse texture following a new one); a face's `usemtl` of another
+  texture takes a material of it. car.json `markers` matrices; edited "assets/" images into their texture packs
+  (`NfsuPackTexture.encode`, the other files' changes in their tabs), not the composited skin. Tests
   (`test/serializers/test_nfsu_car_import.py`): NFSU's MIATA, NFSU2's traffic car `NFSU2_4DR_SEDAN02_GEOMETRY.BIN`
-  (the header's volume and density, the stream entry locations, the collision hulls moved by a grown pack), NFSMW's
-  plates. OBJ objects found by name (`.001` aside; a new name `<mesh>__<texture>__<light material>[__<envmap>]` draws
-  its faces so); a mesh keeping its faces changes in place (positions, normals, UVs, RGB colours, the boxes by `nfsu_solid_box_values`),
-  one whose faces changed is made again (NFSU / NFSU2 only; records, materials, faces, boxes ± 0.01, counts, the seam
-  smoothing records 0x00134019 remapped, the 0x11 fillers, the zero chunk after it so the next mesh stays
-  0x80-aligned; the pack's write puts the mesh locations and `unk_4` / `unk_5` where the meshes are); a face's
-  `usemtl` of another texture takes a material of it. car.json `markers` matrices; edited "assets/" images into their
-  texture packs (`NfsuPackTexture.encode`, the other files' changes in their tabs), not the composited skin.
+  (the stream entry locations, the collision hulls moved by a grown pack), NFSMW's traffic car
+  `NFSMW_TRAFCAMPER_GEOMETRY.BIN` (seam records, material names and texture slots) and plates; `layout_problems`
+  checks a written file as the loaders take it.
 - GUI: `NfsuBinGeometryBlockUiComponent` with `NfsuCarMeshController` (`nfs-three-lib`): "Car features" (wheel speed
   and steering: the wheels roll by speed / the car type's radius in `update`, the front ones turn; braking: the flares of 0x5447c0
   at the head and brake light markers, the headlights always lit; NFSMW's reverse gear and sirens), "NFSU car parts" (a
