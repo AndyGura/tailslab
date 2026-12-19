@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import shutil
 import struct
@@ -25,6 +26,9 @@ from serializers.geometries import OBJ_EXPORT_SETTINGS
 HOOD = 'MIATA_KIT00_HOOD_A'
 # a texture of the test's TEXTURES.BIN (the 240SX's of test/samples/NFSU_CAR_TEXTURES.BIN)
 TEXTURE = '240SX_STYLE02_HEADLIGHT'
+# a mesh of the NFSU2 car sample and a texture of its test TEXTURES.BIN (test/samples/NFSU2_CAR_TEXTURES.BIN)
+NFSU2_BODY = '4DR_SEDAN02_BODY_A'
+NFSU2_TEXTURE = '240SX_BADGING'
 
 
 def objects(obj_path: str) -> list:
@@ -68,11 +72,13 @@ def mesh_chunk(data: dict, name: str) -> int:
 
 def layout_problems(raw: bytes) -> list:
     """What the game could not load of a car GEOMETRY.BIN: mesh descriptors not 0x80-aligned, vertices not
-    0x80-aligned, mesh locations other than the descriptors' places, faces past the vertices, seam records past them"""
+    0x80-aligned, mesh locations other than the descriptors' places (NFSU's records and NFSU2's stream entries), faces
+    past the vertices, seam records past them, a location of the collision hulls after the pack other than theirs"""
     block = NfsuBinGeometry()
     data = block.unpack(ReadContext(BytesIO(raw), read_bytes_amount=len(raw)), read_bytes_amount=len(raw))
     problems = []
-    headers = walk_chunks(BytesIO(raw), 8, 8 + int.from_bytes(raw[4:8], 'little'))
+    pack_end = 8 + int.from_bytes(raw[4:8], 'little')
+    headers = walk_chunks(BytesIO(raw), 8, pack_end)
     places = {}
     for header, chunk in zip(headers, data['chunks']):
         if header.id != 0x80134010:
@@ -103,8 +109,17 @@ def layout_problems(raw: bytes) -> list:
                 problems.append(f'vertices at {start:#x}')
     info = find_chunk(data['chunks'], 0x80134001)
     for location in find_chunk(info['sub_chunks'], 0x00134004)['locations']:
-        if places.get(location['mesh_id']) != (location['offset'], location['size']):
-            problems.append(f'location of {location["mesh_id"]:#x}')
+        mesh_id = location.get('mesh_id', location.get('name_hash'))
+        size = location.get('compressed_size', location['size'])
+        if places.get(mesh_id) != (location['offset'], location['size']) or size != location['size']:
+            problems.append(f'location of {mesh_id:#x}')
+    file_info = find_chunk(info['sub_chunks'], 0x00134002)
+    hulls = next(
+        ((h.offset - 8, h.length + 8) for h in walk_chunks(BytesIO(raw), pack_end, len(raw)) if h.id == 0x80034020),
+        None,
+    )
+    if file_info['unk_5'] and (file_info['unk_4'], file_info['unk_5']) != hulls:
+        problems.append('location of the collision hulls')
     return problems
 
 
@@ -117,14 +132,26 @@ def car_folder(root: str) -> List[str]:
     return [os.path.join(folder, name) for name in ('GEOMETRY.BIN', 'TEXTURES.BIN')]
 
 
-class TestNfsuCarImport(unittest.TestCase):
-    """The import of the NFSU car sample's export, edited"""
+def nfsu2_car_folder(root: str) -> List[str]:
+    """The NFSU2 car sample (the traffic car 4DR_SEDAN02: its textures are in CARS/TEXTURES.BIN, not here) in
+    `root`/CARS/4DR_SEDAN02 with a TEXTURES.BIN of two NFSU2 240SX textures: its files' paths"""
+    folder = os.path.join(root, 'CARS', '4DR_SEDAN02')
+    os.makedirs(folder)
+    shutil.copy('test/samples/NFSU2_4DR_SEDAN02_GEOMETRY.BIN', os.path.join(folder, 'GEOMETRY.BIN'))
+    shutil.copy('test/samples/NFSU2_CAR_TEXTURES.BIN', os.path.join(folder, 'TEXTURES.BIN'))
+    return [os.path.join(folder, name) for name in ('GEOMETRY.BIN', 'TEXTURES.BIN')]
+
+
+class CarImportCase(unittest.TestCase):
+    """The import of a car sample's export (`folder`: the sample's files in a folder of the game's layout), edited: the
+    export made once, each test edits a copy of it"""
+
+    folder = staticmethod(car_folder)
 
     @classmethod
     def setUpClass(cls):
-        # the export, made once: each test edits a copy
         cls.exported = tempfile.TemporaryDirectory()
-        paths = car_folder(cls.exported.name)
+        paths = cls.folder(cls.exported.name)
         id, block, data = require_resource_as(path_to_name(paths[0]), NfsuBinGeometry)
         serializer = NfsuBinGeometrySerializer()
         settings = dict(serializer.settings)
@@ -141,7 +168,7 @@ class TestNfsuCarImport(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.paths = car_folder(self.tmp.name)
+        self.paths = self.folder(self.tmp.name)
         self.id, self.block, self.data = require_resource_as(path_to_name(self.paths[0]), NfsuBinGeometry)
         self.original = self.block.pack(self.data)
         self.serializer = NfsuBinGeometrySerializer()
@@ -175,6 +202,31 @@ class TestNfsuCarImport(unittest.TestCase):
         self.serializer.serialize(self.data, path, self.id, self.block)
         return path
 
+    def blender_round_trip(self):
+        """The OBJ as Blender's OBJ import and export write it again: 6 decimals, normals with 4, a face on the vertex
+        set of an earlier face of its object dropped (the back of a double-sided face)"""
+        items = objects(self.obj)
+        for name, lines in items[1:]:
+            seen = set()
+            kept = []
+            for line in lines:
+                parts = line.split()
+                if parts and parts[0] in ('v', 'vt', 'vn'):
+                    decimals = 4 if parts[0] == 'vn' else 6
+                    line = parts[0] + ' ' + ' '.join(f'{float(x):.{decimals}f}' for x in parts[1:])
+                elif parts and parts[0] == 'f':
+                    key = tuple(sorted(int(x.split('/')[0]) for x in parts[1:]))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                kept.append(line)
+            lines[:] = kept
+        write_objects(self.obj, items)
+
+
+class TestNfsuCarImport(CarImportCase):
+    """The import of the NFSU car sample's export, edited"""
+
     def test_unchanged_export_changes_nothing(self):
         new = self.run_import()
         self.assertEqual(self.serializer.deserialize_report, 'Nothing changed')
@@ -198,27 +250,6 @@ class TestNfsuCarImport(unittest.TestCase):
         new = self.run_import()
         self.assertEqual(self.serializer.deserialize_report, 'Nothing changed')
         self.assertEqual(self.block.pack(new), self.original)
-
-    def blender_round_trip(self):
-        """The OBJ as Blender's OBJ import and export write it again: 6 decimals, normals with 4, a face on the vertex
-        set of an earlier face of its object dropped (the back of a double-sided face)"""
-        items = objects(self.obj)
-        for name, lines in items[1:]:
-            seen = set()
-            kept = []
-            for line in lines:
-                parts = line.split()
-                if parts and parts[0] in ('v', 'vt', 'vn'):
-                    decimals = 4 if parts[0] == 'vn' else 6
-                    line = parts[0] + ' ' + ' '.join(f'{float(x):.{decimals}f}' for x in parts[1:])
-                elif parts and parts[0] == 'f':
-                    key = tuple(sorted(int(x.split('/')[0]) for x in parts[1:]))
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                kept.append(line)
-            lines[:] = kept
-        write_objects(self.obj, items)
 
     def test_blender_round_trip_changes_nothing(self):
         self.blender_round_trip()
@@ -362,6 +393,143 @@ class TestNfsuCarImport(unittest.TestCase):
         write_objects(self.obj, items)
         self.run_import()
         self.assertIn('Not imported: objects of no mesh (SOMETHING_ELSE)', self.serializer.deserialize_report)
+
+
+class TestNfsu2CarImport(CarImportCase):
+    """The import of the NFSU2 car sample's export, edited: NFSU2's mesh headers (the volume of their box and the
+    triangles per unit of it), mesh locations (stream entries) and texture packs"""
+
+    folder = staticmethod(nfsu2_car_folder)
+
+    def header(self, data: dict) -> dict:
+        """The mesh header of `NFSU2_BODY` in the data"""
+        chunk = mesh_chunk(self.data, NFSU2_BODY)
+        return find_chunk(data['chunks'][chunk]['data']['sub_chunks'], 0x00134011)
+
+    def assert_volume_and_density(self, header: dict):
+        """The header's volume and density as the game's files have them: the volume of its box, its triangles / it"""
+        low, high = header['bounding_box_min']['vector'], header['bounding_box_max']['vector']
+        volume = math.prod(high[c] - low[c] for c in 'xyz')
+        self.assertAlmostEqual(header['nfsu2_volume_density'][0], volume, delta=volume * 1e-6)
+        self.assertAlmostEqual(header['nfsu2_volume_density'][1], header['unk7'] / volume, delta=1e-6 * header['unk7'])
+
+    def body_object(self, items: list) -> list:
+        """The lines of the body's object of its main material"""
+        return next(lines for name, lines in items if name == f'{NFSU2_BODY}__untextured__DEFAULT')
+
+    def test_unchanged_export_changes_nothing(self):
+        new = self.run_import()
+        self.assertEqual(self.serializer.deserialize_report, 'Nothing changed')
+        self.assertEqual(self.serializer.deserialize_related, {})
+        self.assertEqual(self.block.pack(new), self.original)
+
+    def test_blender_round_trip_changes_nothing(self):
+        self.blender_round_trip()
+        new = self.run_import()
+        self.assertEqual(self.serializer.deserialize_report, 'Nothing changed')
+        self.assertEqual(self.block.pack(new), self.original)
+
+    def test_moved_vertex_changes_its_mesh_in_place(self):
+        self.assert_volume_and_density(self.header(self.data))
+        items = objects(self.obj)
+        lines = self.body_object(items)
+        k = next(i for i, line in enumerate(lines) if line.startswith('v '))
+        x, y, z, *color = lines[k].split()[1:]
+        # above the car's roof
+        lines[k] = f'v {x} {y} {float(z) + 2} ' + ' '.join(color)
+        write_objects(self.obj, items)
+        new = self.run_import()
+        self.assertEqual(self.serializer.deserialize_report, f'{NFSU2_BODY}: 1 vertices changed in place')
+        self.assertEqual(len(self.block.pack(new)), len(self.original))
+        chunk = mesh_chunk(self.data, NFSU2_BODY)
+        self.assertEqual([i for i, (a, b) in enumerate(zip(new['chunks'], self.data['chunks'])) if a != b], [chunk])
+        header = self.header(new)
+        self.assertAlmostEqual(header['bounding_box_max']['vector']['z'], float(z) + 2 + 0.01, 5)
+        self.assertGreater(header['nfsu2_volume_density'][0], self.header(self.data)['nfsu2_volume_density'][0])
+        self.assert_volume_and_density(header)
+
+    def test_changed_faces_make_the_mesh_again(self):
+        # the first face of each object of the body deleted, the second one made a quad of its corners and a corner
+        # of the third one
+        items = objects(self.obj)
+        for name, lines in items:
+            if name and name.startswith(f'{NFSU2_BODY}__'):
+                faces = [i for i, line in enumerate(lines) if line.startswith('f ')]
+                corners = lines[faces[1]].split()[1:]
+                lines[faces[1]] = 'f ' + ' '.join(corners + lines[faces[2]].split()[1:2])
+                del lines[faces[0]]
+        write_objects(self.obj, items)
+        expected = triangles(o for o in read_obj(self.obj)[0] if o.name.startswith(f'{NFSU2_BODY}__'))
+        new = self.run_import()
+        self.assertTrue(self.serializer.deserialize_report.startswith(f'{NFSU2_BODY}: made again'))
+        raw = self.block.pack(new)
+        self.assertEqual(layout_problems(raw), [])
+        self.assert_volume_and_density(self.header(new))
+        self.apply(new)
+        self.export = self.export_again()
+        again = read_obj(os.path.join(self.export, 'geometry.obj'))[0]
+        self.assertEqual(triangles(o for o in again if o.name.startswith(f'{NFSU2_BODY}__')), expected)
+        # the edited car's export changes nothing
+        self.assertEqual(self.block.pack(self.run_import()), raw)
+        self.assertEqual(self.serializer.deserialize_report, 'Nothing changed')
+
+    def test_new_object_of_another_texture_moves_the_collision_hulls(self):
+        # the body's faces drawn again with a texture of the car's TEXTURES.BIN, as an object of a new name: the pack
+        # grows past its padding, the collision hulls after it move
+        items = objects(self.obj)
+        faces = [line for line in self.body_object(items) if line.startswith('f ')]
+        name = f'{NFSU2_BODY}__{NFSU2_TEXTURE}__DEFAULT'
+        items.append((name, [f'o {name}', f'usemtl {NFSU2_TEXTURE}', *faces]))
+        write_objects(self.obj, items)
+        new = self.run_import()
+        self.assertTrue(self.serializer.deserialize_report.startswith(f'{NFSU2_BODY}: made again'))
+        self.assertNotIn('Not imported', self.serializer.deserialize_report)
+        raw = self.block.pack(new)
+        self.assertGreater(len(raw), len(self.original))
+        self.assertEqual(layout_problems(raw), [])
+        self.apply(new)
+        self.export = self.export_again()
+        counts = {o.name: len(o.faces) for o in read_obj(os.path.join(self.export, 'geometry.obj'))[0]}
+        self.assertEqual(counts[name], len(faces))
+        self.assertTrue(os.path.isfile(os.path.join(self.export, 'assets', f'{NFSU2_TEXTURE}.png')))
+        self.assertEqual(self.block.pack(self.run_import()), raw)
+        self.assertEqual(self.serializer.deserialize_report, 'Nothing changed')
+
+    def test_edited_texture_goes_into_its_pack(self):
+        # the body drawn with a texture of the car's TEXTURES.BIN, its image then painted half red
+        items = objects(self.obj)
+        lines = self.body_object(items)
+        lines.insert(next(i for i, line in enumerate(lines) if line.startswith('f ')), f'usemtl {NFSU2_TEXTURE}')
+        write_objects(self.obj, items)
+        self.apply(self.run_import())
+        self.export = self.export_again()
+        png = os.path.join(self.export, 'assets', f'{NFSU2_TEXTURE}.png')
+        pixels = np.array(Image.open(png).convert('RGBA'))
+        pixels[: pixels.shape[0] // 2, :, :] = [255, 0, 0, 255]
+        Image.fromarray(pixels).save(png)
+        new = self.run_import()
+        self.assertEqual(self.serializer.deserialize_report.split('. ')[0], f'1 textures changed ({NFSU2_TEXTURE})')
+        self.assertEqual(list(self.serializer.deserialize_related), [f'{path_to_name(self.paths[1])}__chunks/0/data'])
+        self.apply(new)
+        again = np.array(
+            Image.open(os.path.join(self.export_again(), 'assets', f'{NFSU2_TEXTURE}.png')).convert('RGBA')
+        )
+        top = again[: again.shape[0] // 2].reshape(-1, 4).mean(axis=0)
+        self.assertGreater(top[0], 200)
+        self.assertLess(top[1], 60)
+
+    def test_markers_of_car_json_are_imported(self):
+        path = os.path.join(self.export, 'car.json')
+        with open(path) as f:
+            info = json.load(f)
+        info['markers'][3]['matrix'][12] += 0.25
+        with open(path, 'w') as f:
+            json.dump(info, f)
+        new = self.run_import()
+        self.assertEqual(self.serializer.deserialize_report, '1 markers changed')
+        markers = nfsu_car_markers(new)
+        self.assertAlmostEqual(markers[3][2]['matrix'][12], info['markers'][3]['matrix'][12], 6)
+        self.assertEqual(len(self.block.pack(new)), len(self.original))
 
 
 class TestNfsmwSharedPartImport(unittest.TestCase):
