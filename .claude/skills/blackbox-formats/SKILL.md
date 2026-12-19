@@ -120,10 +120,13 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - Import of the export folder, edited (`NfsuBinGeometrySerializer.deserialize`, `serializers/misc/nfsu_car_import.py`,
   NFSU, NFSU2, NFSMW cars and shared part files): the export made again in memory (`NfsuExportedObject`s: each OBJ
   object's mesh, records and the part of each face) and compared, an unchanged folder changes nothing, nor does one
-  through Blender's OBJ import and export (checked on the 350Z: Blender drops a face on the vertex set of an earlier
-  face of its object, the back of a double-sided face, and moves custom normals; `editor_faces`, 1 degree). OBJ objects
-  found by name (`.001` aside; a new name `<mesh>__<texture>__<light material>[__<envmap>]` draws its faces so); a
-  mesh keeping its faces changes in place (positions, normals, UVs, RGB colours, the boxes by `nfsu_solid_box_values`),
+  through Blender's OBJ import and export (checked on NFSU's and NFSU2's 350Z: Blender drops a face on the vertex set
+  of an earlier face of its object, the back of a double-sided face, and moves custom normals; `editor_faces`, 1
+  degree; every NFSU2 car and shared part file writes back byte-exact through its export). Tests
+  (`test/serializers/test_nfsu_car_import.py`): NFSU's MIATA, NFSU2's traffic car `NFSU2_4DR_SEDAN02_GEOMETRY.BIN`
+  (the header's volume and density, the stream entry locations, the collision hulls moved by a grown pack), NFSMW's
+  plates. OBJ objects found by name (`.001` aside; a new name `<mesh>__<texture>__<light material>[__<envmap>]` draws
+  its faces so); a mesh keeping its faces changes in place (positions, normals, UVs, RGB colours, the boxes by `nfsu_solid_box_values`),
   one whose faces changed is made again (NFSU / NFSU2 only; records, materials, faces, boxes ± 0.01, counts, the seam
   smoothing records 0x00134019 remapped, the 0x11 fillers, the zero chunk after it so the next mesh stays
   0x80-aligned; the pack's write puts the mesh locations and `unk_4` / `unk_5` where the meshes are); a face's
