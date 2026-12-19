@@ -781,6 +781,12 @@ describe('Nfs5CarMeshController', () => {
     controller.setLights({ headlights: true });
     // without the game's textures the glows only, a round falloff
     expect(visible()).toEqual(['GlareHeadLight_a8__glare', 'GlareHeadLight_a8__glare_mirrored']);
+    // the first level's glares whatever the level of detail and view (0x4432b0): a race draws no lod 0
+    controller.lod = 4;
+    controller.view = 'cockpit';
+    expect(visible()).toEqual(['GlareHeadLight_a8__glare', 'GlareHeadLight_a8__glare_mirrored']);
+    controller.view = 'outside';
+    controller.lod = 0;
     controller.glareTextures = { SPIK: new Texture(), CARG: new Texture() };
     expect(visible().length).toBe(4);
     const glow = root.getObjectByName('GlareHeadLight_a8__glare') as Mesh;
