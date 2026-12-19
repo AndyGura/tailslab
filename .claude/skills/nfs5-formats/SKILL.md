@@ -97,7 +97,8 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   images, as a model loaded with them), every page alpha tested as R3DCarLOD_Draw 0x43c830 does (`NFS5_ALPHA_REF`:
   alpha above 10, `nfs5PageAlpha`: a 1555 page's alpha 0 texels cut out), the draw order (renderOrder, a later order
   pulled forward by its rank in polygon offset units, factor 0: a slope factor pulls faces seen edge on, the tyres
-  and wheel wells, through the body), the lights' glares as the game's sprites (0x43cdd0,
+  and wheel wells, through the body), the lights' glares, those of the first level (the glare articles' only one)
+  whatever the level of detail and view (R3DObject_DrawObject 0x4432b0 after the levels), as the game's sprites (0x43cdd0,
   `glareSpriteInShader`: facing the camera, strength = facing x intensity (`nfs5GlareStrength`, the facing types of
   `NFS5_GLARE_TYPES`), the glow and source textures (`glareTextures`), additive, depth biased about 0.61 m x strength
   towards the camera (`nfs5GlareDepth`)), the paint tinted in the fragment shader, the specular pass

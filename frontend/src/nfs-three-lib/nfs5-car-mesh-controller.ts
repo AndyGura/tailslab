@@ -1978,12 +1978,12 @@ export class Nfs5CarMeshController implements CarMeshController {
     }
     for (const g of this.glares) {
       // R3DCarLOD_DrawGlares 0x43d800: the glare articles of the level (their slot's value: R3DCarLOD_Build 0x43c1b0),
-      // the light on, its intensity (0x443690) scaling the sprite. The glare articles have level 1 only (their level
-      // record), the pass drawing them is not traced: shown outside at lod 0
+      // the light on, its intensity (0x443690) scaling the sprite. The car's draw (0x437ab0 -> 0x4432b0) draws its
+      // levels, then the glares of the first one (R3DCar+0xb0[0], the CRP's level 1, the glare articles' only level)
+      // whatever the level of detail and view
       const a = g.article;
-      const inLevel = this._view === 'outside' && this._lod === 0;
       const inConfiguration = a.slot === undefined || this.slotValues[a.slot] === (a.value ?? 0);
-      const on = this._showGlares && inLevel && inConfiguration && !!this.lights.on[g.light];
+      const on = this._showGlares && inConfiguration && !!this.lights.on[g.light];
       g.uniforms.nfs5GlareIntensity.value = this.lights.intensity[g.light] ?? 1;
       for (const sprite of g.sprites) {
         sprite.mesh.visible = on && !!(sprite.mesh.material as MeshBasicMaterial).map;
