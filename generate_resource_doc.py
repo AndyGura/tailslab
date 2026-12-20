@@ -1590,13 +1590,15 @@ Did not find what you need or some given data is wrong? Please submit an
             offset = '0'
 
             def render_field(offset, key, field, extras):
-                return (
-                    f'\n| {render_value_doc_str(offset)} | '
-                    f'**{key}** | '
-                    f'{render_value_doc_str(field.size_doc_str)} | '
-                    f'{render_type(field, possible_blocks_filter)} | '
-                    f'{render_description(extras)} |'
-                )
+                cells = [
+                    render_value_doc_str(offset),
+                    f'**{key}**',
+                    render_value_doc_str(field.size_doc_str),
+                    render_type(field, possible_blocks_filter),
+                    render_description(extras),
+                ]
+                # a `|` of a cell's text (`|speed|`) would end the cell
+                return '\n| ' + ' | '.join(cell.replace('|', '\\|') for cell in cells) + ' |'
 
             for key, field in resource.field_blocks:
                 extras = resource.field_extras_map[key]

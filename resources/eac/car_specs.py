@@ -2391,8 +2391,11 @@ _NFS3_CARP_FIELDS = (
     ('front_grip_bias', 25, 0x234, CarpTextFloat(), 0.5,
      'Front grip bias (0.45 to 0.496). The static wheel loads (9.81 x `lateral_grip` x the wheel\'s surface grip) '
      'times it give the front wheels\' grip; the rear wheels get load - (1 - bias) x load, which is also bias x load '
-     '(an exe quirk: both axles get the same share, 0x4ad7a3), before the load transfer and the downforce. Steering '
-     'tuning slider t: x (1 + (t - 1) x 0.625), clamped to 0.46..0.56'),
+     '(an exe quirk: both axles get the same share, 0x4ad7a3), before the load transfer and the downforce. Each '
+     'wheel\'s lateral force is sin(slip angle / 2) x its grip x 4, up to 2 x `min_steering_accel` (0x4aca4f): below '
+     'that cap a higher bias gives every wheel more cornering force, and the steered front wheels more of the forward '
+     'push of steering (see `min_steering_accel`). Steering tuning slider t: x (1 + (t - 1) x 0.625), clamped to '
+     '0.46..0.56'),
     ('power_steering', 26, 0x238, CarpTextInt(), 1,
      'Power steering, boolean (1 in every file). Read only by the force feedback (0x471860), not by the physics'),
     ('min_steering_accel', 27, 0x23c, CarpTextFloat(), 10.0,
@@ -2400,8 +2403,14 @@ _NFS3_CARP_FIELDS = (
      '(Diab 19: 28.5 degrees) x steering / 128, reduced: with the handbrake, steering against the slide, x max(0.85 - '
      '0.0056 x |speed|, 0.55); steering toward the slide (the sign of the slip ratio vx / vz) above 26.7 m/s with a '
      'slip ratio beyond 0.05, or above 13.4 m/s beyond 0.15, x 2 |slip ratio| while that is below 1; above 40 m/s '
-     'divided by clamp(|speed| x 0.015, 1, 1.5). Each wheel\'s lateral force is capped at 2 x this (m/s², 0x4aca4f). '
-     'Steering tuning slider t: x t'),
+     'divided by clamp(|speed| x 0.015, 1, 1.5). Each wheel\'s lateral force is capped at 2 x this (m/s², 0x4aca4f), '
+     'the front wheels\' then x 0.8. A front wheel\'s force is turned back out of the wheel frame by the wheel angle in '
+     'the same direction its velocity was turned into it (0x4aca4f, Math_Rotate2D 0x496bf0 with +angle both times): '
+     'pulling toward the side the wheels are steered to, as in a turn, it gets a part of |sin(angle)| x the force '
+     'along the car\'s motion, where a tyre\'s would slow the car. Steering so accelerates the car by |sin(angle)| x '
+     'the front wheels\' mean lateral force / `lateral_grip` m/s² (the car-frame forward force is divided by it, '
+     '0x4ae68e), at most 1.6 x this x |sin(angle)| / `lateral_grip`: this sets both the angle and the cap, '
+     '`front_grip_bias` the force below the cap. Steering tuning slider t: x t'),
     ('turn_in_ramp', 28, 0x240, CarpTextFloat(), 2.0,
      'Steering ramp toward the requested steering (-127..127): round(this) per physics step (8 to 24), with keyboard '
      'steering (the game setup\'s steering ramp flag, set when steering is bound to keys); analog steering is direct '
@@ -3001,7 +3010,10 @@ _NFS4_CARP_FIELDS = (
      'Front grip bias (0.42 to 0.56). The static wheel loads (gravity x `lateral_grip` x the wheel\'s surface grip) '
      'times it give the front wheels\' grip; the rear wheels get load - (1 - bias) x load, which is also bias x load '
      '(the exe quirk of NFS3: both axles get the same share, 0x501860), before the load transfer and the downforce. '
-     'Steering tuning slider t: x (1 + (t - 1) x 0.625), clamped to 0.46..0.56'),
+     'Each wheel\'s lateral force is sin(slip angle / 2) x its grip x 4, up to 2 x `min_steering_accel` (0x500f20): '
+     'below that cap a higher bias gives every wheel more cornering force, and the steered front wheels more of the '
+     'forward push of steering (see `min_steering_accel`). Steering tuning slider t: x (1 + (t - 1) x 0.625), clamped '
+     'to 0.46..0.56'),
     ('power_steering', 26, 0x1ec, CarpTextNfs4Int(), 1,
      'Power steering, boolean (0 or 1). Read only by the force feedback (0x4c0cb0), as NFS3, not by the physics'),
     ('min_steering_accel', 27, 0x1f0, CarpTextNfs4Float(), 10.0,
@@ -3009,8 +3021,14 @@ _NFS4_CARP_FIELDS = (
      'lock x steering / 128, reduced: by steering damage; with the handbrake, steering against the slide, x '
      'max(0.85 - 0.0056 x |speed|, 0.55); steering toward the slide above 26.7 m/s with a slip ratio beyond 0.05, or '
      'above 13.4 m/s beyond 0.15, x 2 |slip ratio| while that is below 1; above 40 m/s divided by clamp(|speed| x '
-     '0.015, 1, 1.5). Each wheel\'s lateral force is capped at 2 x this (m/s², 0x500f20). Steering tuning slider t: '
-     'x t'),
+     '0.015, 1, 1.5). Each wheel\'s lateral force is capped at 2 x this (m/s², 0x500f20), the front wheels\' then x '
+     '0.8 x `understeer_gradient`. A front wheel\'s force is turned back out of the wheel frame by the wheel angle in '
+     'the same direction its velocity was turned into it (0x500f20, +angle both times, as NFS3): pulling toward the '
+     'side the wheels are steered to, as in a turn, it gets a part of |sin(angle)| x the force along the car\'s '
+     'motion, where a tyre\'s would slow the car. Steering so accelerates the car by |sin(angle)| x the front wheels\' '
+     'mean lateral force / `lateral_grip` m/s² (the car-frame forward force is divided by it, 0x5026d0), at most 1.6 x '
+     'this x `understeer_gradient` x |sin(angle)| / `lateral_grip`: this sets both the angle and the cap, '
+     '`front_grip_bias` the force below the cap. Steering tuning slider t: x t'),
     ('turn_in_ramp', 28, 0x1f4, CarpTextNfs4Float(), 2.0,
      'Steering ramp toward the requested steering (-127..127): round(this) per physics step (8 to 18), with keyboard '
      'steering (the game setup car\'s steering ramp flag +0x2c); analog steering is direct (0x4feb60)'),
