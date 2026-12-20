@@ -432,9 +432,11 @@ def _tire_keys(which: str):
         _k(
             'TypeCode',
             IniInt(),
-            f'Tyre type, an index of the built-in tyre table 0x691890 (0xe8 bytes each: name, its index, two curves of '
-            f'25 floats): {_TIRE_TYPES}. {_TIRE} copies the type to the tyre record +0x110 and its curves (0x423ee0, '
-            '0x423f00). Shipped: 10.' + _REQ,
+            f'Tyre type, an index of the built-in tyre table 0x691890 of the executable (0xe8 bytes each: name, a base '
+            f'type 0 to 4, the lateral force and aligning moment curves of 25 floats): {_TIRE_TYPES}. {_TIRE} copies '
+            'the base type to the tyre record +0x110 and the curves after a 0 (+0x38, +0xa0; 0x423ee0, 0x423f00). The '
+            'lookups (0x423f30, 0x424080) read them at the slip angle in turns x SlipAngleScale x 180, capped at 25 '
+            '(entry i at (i + 1) x 2 degrees), between two entries linearly. Shipped: 10.' + _REQ,
         ),
         _k(
             'attach',
@@ -458,7 +460,9 @@ def _tire_keys(which: str):
         _k(
             'RollingResistanceFactor',
             IniFloat(default=1.0),
-            f'{_TIRE} -> record +0x14; missing: 1.0 (error logged).',
+            f'{_TIRE} -> record +0x14; missing: 1.0 (error logged). 0x426c20: each wheel of the axle is slowed by '
+            '(v^2 x 2.74e-6 + 0.011) x this x its load (from 2 m/s; times factors of the surface type and the '
+            'slip), signed: a negative value pushes the car. The automatic gearbox model (0x415780) does not read it.',
         ),
         _k(
             'PeakFriction',
@@ -469,11 +473,24 @@ def _tire_keys(which: str):
         _k(
             'ForceScale',
             IniFloat(default=1.0),
-            f"Scale of the type's force curve. {_TIRE} -> record +0x24; missing: 1.0.",
+            f"Scale of the type's lateral force curve. {_TIRE} -> record +0x24; missing: 1.0. 0x423f30: lateral force "
+            '= the curve x this x clamp((1.24533 - 0.242574 k) k + 0.00726, 0, 1.65), k = clamp(wheel load x '
+            "0.00025, 0, 2.5) (about x 1 at 4000 N), plus a term of the wheel's +0x18, x the wheel's +0x10c; against "
+            'the slip.',
         ),
-        _k('SlipAngleScale', IniFloat(default=1.0), f'{_TIRE} -> record +0x28; missing: 1.0.'),
+        _k(
+            'SlipAngleScale',
+            IniFloat(default=1.0),
+            f'{_TIRE} -> record +0x28; missing: 1.0. Stretches both curves along the slip angle: entry i at (i + 1) x '
+            '2 degrees / this (0x423f30, 0x424080).',
+        ),
         _not_read('SlipAngle', IniFloat(), 'the exe reads `SlipAngleScale`'),
-        _k('AligningMomentScale', IniFloat(default=1.0), f'{_TIRE} -> record +0x2c; missing: 1.0.'),
+        _k(
+            'AligningMomentScale',
+            IniFloat(default=1.0),
+            f"Scale of the type's aligning moment curve. {_TIRE} -> record +0x2c; missing: 1.0. 0x424080: moment = the "
+            'curve x this x k up to k = 1, above it x clamp(2.83 k - 2, 1, 5), k = wheel load x 0.00025.',
+        ),
         _k('SlipRatio', IniFloat(default=1.0), f'{_TIRE} -> record +0x108; missing: 1.0.'),
         _k(
             'MaxRenderTravelUp',

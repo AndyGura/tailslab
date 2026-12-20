@@ -150,6 +150,23 @@
     <mat-tab label="Tyres and brakes">
       <ng-template matTabContent>
         <div class="tab">
+          <app-curve-editor
+            title="Lateral grip by slip angle"
+            [hint]="sectionDescription('tire_front', 'TypeCode')"
+            [series]="gripSeries"
+            [markers]="gripMarkers"
+            [xAxis]="slipAxis"
+            [yAxis]="lateralAxis"
+            [y2Axis]="momentAxis"
+            [height]="340"
+            [describeX]="describeSlip"></app-curve-editor>
+          <p class="note">
+            A front and a rear wheel at their static loads (mass × 9.81 × FrontGripBias / 2, 0x419a40) on a level road.
+            The curves are the tyre table of NFSHP2.exe that TypeCode picks; ForceScale and AligningMomentScale scale
+            them, SlipAngleScale stretches them along the slip angle (entry i at (i + 1) × 2° / SlipAngleScale), and the
+            wheel load scales them (about × 1 at 4000 N, 0x423f30 / 0x424080). Not drawn: the wheel's grip factor
+            (+0x10c, 1 here), a term of its +0x18, the slip angle eased below 6 m/s (0x4277d0).
+          </p>
           <table class="gear-table">
             <thead>
               <tr>
@@ -174,8 +191,8 @@
                       [value]="t.typeCode ?? ''"
                       [disabled]="!!disabled"
                       (change)="onTireInput(t.section, 'TypeCode', $any($event.target).value)">
-                      @for (name of tireTypes; track name; let i = $index) {
-                        <option [value]="i" [selected]="i === t.typeCode">{{ i }} {{ name }}</option>
+                      @for (type of tireTypes; track $index; let i = $index) {
+                        <option [value]="i" [selected]="i === t.typeCode">{{ i }} {{ type.name }}</option>
                       }
                     </select>
                   </td>
@@ -231,8 +248,8 @@
       <ng-template matTabContent>
         <div class="tab">
           <app-curve-editor
-            title="Aerodynamic forces"
-            hint="Air drag 0.601 × Cd × area × v² (0x424660; tyres wider than 215 mm add to Cd), downforce per axle coefficient × |v| × 9.81 (0x424530), body lift on the four wheels (0x424660)"
+            title="Aerodynamic forces and rolling resistance"
+            hint="Air drag 0.601 × Cd × area × v² (0x424660; tyres wider than 215 mm add to Cd), downforce per axle coefficient × |v| × 9.81 (0x424530), body lift on the four wheels (0x424660), rolling resistance of the four wheels at their static loads: (v² × 2.74e-6 + 0.011) × RollingResistanceFactor × load, from 2 m/s (0x426c20; a negative factor pushes)"
             [series]="aeroSeries"
             [xAxis]="speedAxis"
             [yAxis]="forceAxis"

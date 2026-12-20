@@ -76,6 +76,8 @@ export type CurveMarker = {
 export type CurveAxis = {
   label: string;
   min?: number;
+  // y axis only: the axis starts here or lower, at a value below it (forces of 0 and up that a file can make negative)
+  softMin?: number;
   max?: number;
   format?: (v: number) => string;
   // x axis only: names of the integer positions 0, 1, 2... (bar charts)
@@ -481,6 +483,7 @@ export class CurveEditorComponent implements OnInit, AfterViewInit, OnDestroy {
       }
       ys = ys.filter(isFinite);
       let min = conf?.min ?? (ys.length ? Math.min(...ys) : 0);
+      if (conf?.min === undefined && conf?.softMin !== undefined) min = Math.min(min, conf.softMin);
       let max = conf?.max ?? (ys.length ? Math.max(...ys) : 1);
       // room to drag above the highest point
       if (editable && conf?.max === undefined) max += (max - min || Math.abs(max) || 1) * 0.08;

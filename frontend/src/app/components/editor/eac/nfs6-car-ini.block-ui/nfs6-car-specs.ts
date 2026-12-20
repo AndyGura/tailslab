@@ -17,21 +17,163 @@ export const BRAKES_AND_TYRES_KG = 2 * 8 + 2 * 12;
 export const ENGINE_INERTIA = 0.18076808750629425;
 export const MAX_RPM = 12000;
 
-// the built-in tyre table 0x691890, indexed by TypeCode
-export const TIRE_TYPES = [
-  'Bias Ply',
-  'Bias Belted',
-  'Radial',
-  'Performance',
-  'Stock Car',
-  'Bias Ply Rain',
-  'Bias Belted Rain',
-  'Radial Rain',
-  'Performance Rain',
-  'Eagle GTS',
-  'High Performance',
-  'T7000 Radial',
-  'MVD HP Radial Type II',
+// the built-in tyre table 0x691890 (13 records of 0xe8 bytes), indexed by TypeCode: the name, a base type (0 to 4,
+// which CarIni_ReadTire 0x422550 copies to the tyre record +0x110) and two curves of 25 entries by slip angle, the
+// lateral force (N) and the aligning moment (N·m); CarIni_ReadTire copies them after a 0 (+0x38, +0xa0)
+export type Nfs6TireType = { name: string; kind: number; force: number[]; moment: number[] };
+export const TIRE_TYPES: Nfs6TireType[] = [
+  {
+    name: 'Bias Ply',
+    kind: 0,
+    force: [
+      697, 1326, 1846, 2250, 2551, 2771, 2931, 3048, 3134, 3198, 3246, 3283, 3312, 3334, 3351, 3365, 3376, 3385, 3376,
+      3365, 3351, 3330, 3308, 3275, 3236,
+    ],
+    moment: [
+      13.7, 27.9, 40.8, 48.4, 48.1, 41.6, 32.9, 24.4, 17.2, 11.4, 6.8, 3.1, 0.2, -2.2, -4.1, -5.7, -7, -8.2, -9.1, -10,
+      -10.7, -11.3, -11.9, -12.4, -12.8,
+    ],
+  },
+  {
+    name: 'Bias Belted',
+    kind: 1,
+    force: [
+      1770, 3200, 4235, 4975, 5525, 5950, 6290, 6575, 6800, 7010, 7190, 7345, 7400, 7450, 7500, 7550, 7600, 7650, 7700,
+      7750, 7800, 7850, 7900, 7950, 8000,
+    ],
+    moment: [
+      0, 80, 120, 160, 200, 240, 240, 280, 300, 320, 340, 360, 380, 400, 420, 440, 400, 360, 300, 240, 200, 160, 120,
+      60, 0,
+    ],
+  },
+  {
+    name: 'Radial',
+    kind: 2,
+    force: [
+      1395, 2587, 3441, 3940, 4160, 4200, 4142, 4037, 3914, 3791, 3672, 3562, 3462, 3370, 3287, 3212, 3144, 3082, 3026,
+      2975, 2928, 2885, 2845, 2809, 2775,
+    ],
+    moment: [
+      0, 0, 0, 10, 20, 40, 80, 120, 160, 200, 240, 280, 320, 360, 400, 440, 480, 520, 560, 600, 640, 680, 720, 760, 800,
+    ],
+  },
+  {
+    name: 'Performance',
+    kind: 3,
+    force: [
+      1690, 2930, 3650, 4000, 4150, 4200, 4210, 4200, 4190, 4180, 4170, 4160, 4150, 4140, 4130, 4120, 4110, 4100, 4080,
+      4060, 4040, 4020, 4000, 3960, 3920,
+    ],
+    moment: [
+      62.5, 88.2, 92, 77.2, 62.5, 47.8, 36.4, 29.6, 24.4, 20.2, 16.9, 14.2, 11.9, 10, 8.4, 7, 5.8, 4.8, 3.9, 3, 2.3,
+      1.6, 1, 0.5, -0.1,
+    ],
+  },
+  {
+    name: 'Stock Car',
+    kind: 4,
+    force: [
+      2180, 4010, 5350, 6260, 6860, 7240, 7480, 7630, 7720, 7770, 7790, 7800, 7790, 7770, 7750, 7720, 7690, 7650, 7610,
+      7570, 7530, 7490, 7450, 7410, 7370,
+    ],
+    moment: [
+      65.1, 102, 110, 104, 92.6, 80.7, 70, 60.7, 52.7, 45.9, 40.1, 35.2, 30.9, 27.1, 23.8, 20.9, 18.3, 16, 14, 12.1,
+      10.4, 8.8, 7.4, 6.1, 4.9,
+    ],
+  },
+  {
+    name: 'Bias Ply Rain',
+    kind: 0,
+    force: [
+      767, 1459, 2031, 2475, 2806, 3048, 3224, 3353, 3447, 3518, 3571, 3611, 3643, 3667, 3686, 3702, 3714, 3724, 3714,
+      3702, 3686, 3663, 3639, 3603, 3560,
+    ],
+    moment: [
+      15.1, 30.7, 44.9, 53.2, 52.9, 45.8, 36.2, 26.8, 18.9, 12.5, 7.5, 3.4, 0.2, -2.4, -4.5, -6.3, -7.7, -9, -10, -11,
+      -11.8, -12.4, -13.1, -13.6, -14.1,
+    ],
+  },
+  {
+    name: 'Bias Belted Rain',
+    kind: 1,
+    force: [
+      975, 1760, 2329, 2736, 3038, 3273, 3460, 3615, 3744, 3857, 3953, 4039, 3994, 3949, 3905, 3861, 3817, 3773, 3729,
+      3685, 3641, 3597, 3553, 3509, 3465,
+    ],
+    moment: [
+      31.1, 59.3, 80.6, 91.9, 93, 86.6, 76.5, 65.2, 54.6, 44.9, 36.6, 29.5, 23.3, 18.2, 13.6, 9.8, 6.5, 3.5, 1, -1.3,
+      -3.3, -5.2, -6.7, -8.3, -9.6,
+    ],
+  },
+  {
+    name: 'Radial Rain',
+    kind: 2,
+    force: [
+      1395, 2587, 3441, 3940, 4160, 4200, 4142, 4037, 3914, 3791, 3672, 3562, 3462, 3370, 3287, 3212, 3144, 3082, 3026,
+      2975, 2928, 2885, 2845, 2809, 2775,
+    ],
+    moment: [
+      41.2, 77.5, 83.5, 63.2, 40.4, 23.3, 11.6, 3.5, -2.3, -6.6, -9.8, -12.3, -14.2, -15.8, -17.2, -18.3, -19.2, -20,
+      -20.7, -21.3, -21.8, -22.3, -22.7, -23.1, -23.4,
+    ],
+  },
+  {
+    name: 'Performance Rain',
+    kind: 3,
+    force: [
+      1690, 3606, 4492, 4923, 5180, 5169, 5182, 5135, 5089, 5042, 4996, 4949, 4903, 4856, 4810, 4763, 4717, 4670, 4624,
+      4577, 4531, 4484, 4438, 4391, 4345,
+    ],
+    moment: [
+      62.5, 88.2, 92, 77.2, 62.5, 47.8, 36.4, 29.6, 24.4, 20.2, 16.9, 14.2, 11.9, 10, 8.4, 7, 5.8, 4.8, 3.9, 3, 2.3,
+      1.6, 1, 0.5, -0.1,
+    ],
+  },
+  {
+    name: 'Eagle GTS',
+    kind: 4,
+    force: [
+      1459, 2680, 3542, 4058, 4315, 4408, 4408, 4359, 4286, 4204, 4121, 4041, 3965, 3894, 3828, 3768, 3712, 3661, 3613,
+      3570, 3530, 3492, 3458, 3426, 3396,
+    ],
+    moment: [
+      42.3, 65.2, 56.8, 38.7, 23.9, 13.7, 6.7, 1.7, -2, -4.7, -6.9, -8.6, -10, -11.1, -12.1, -12.9, -13.6, -14.2, -14.7,
+      -15.2, -15.6, -16, -16.3, -16.6, -16.9,
+    ],
+  },
+  {
+    name: 'High Performance',
+    kind: 3,
+    force: [
+      1240, 1860, 2915, 3970, 4940, 5415, 5620, 5690, 5700, 5650, 5600, 5550, 5500, 5440, 5390, 5340, 5290, 5240, 5190,
+      5140, 5090, 5030, 4980, 4930, 4880,
+    ],
+    moment: [60, 110, 115, 95, 80, 60, 50, 40, 30, 25, 20, 18, 15, 12, 10, 9, 7, 6, 0, 0, 0, 0, 0, 0, 0],
+  },
+  {
+    name: 'T7000 Radial',
+    kind: 2,
+    force: [
+      1395, 2587, 3441, 3940, 4160, 4200, 4142, 4037, 3914, 3791, 3672, 3562, 3462, 3370, 3287, 3212, 3144, 3082, 3026,
+      2975, 2928, 2885, 2845, 2809, 2775,
+    ],
+    moment: [
+      41.2, 77.5, 83.5, 63.2, 40.4, 23.3, 11.6, 3.5, -2.3, -6.6, -9.8, -12.3, -14.2, -15.8, -17.2, -18.3, -19.2, -20,
+      -20.7, -21.3, -21.8, -22.3, -22.7, -23.1, -23.4,
+    ],
+  },
+  {
+    name: 'MVD HP Radial Type II',
+    kind: 3,
+    force: [
+      2025, 5050, 8425, 7500, 6630, 5100, 4280, 3820, 3540, 3360, 3230, 3140, 3070, 3020, 2975, 2940, 2910, 2885, 2865,
+      2850, 2830, 2820, 2810, 2800, 2780,
+    ],
+    moment: [
+      91.4, 207.7, 271.4, 230.7, 162, 109, 73.6, 50.1, 34, 22.7, 14.3, 8.1, 3.2, -0.6, -3.7, -6.2, -8.3, -10.1, -11.6,
+      -12.9, -14, -15, -15.9, -16.6, -17.3,
+    ],
+  },
 ];
 
 // HCVehicle_SetupInertia 0x415570: (pitch, roll) factors of the inertia by BodyShape
@@ -119,9 +261,28 @@ export type Nfs6Car = {
   frontRadius: number;
   // tyre widths over 215 mm add to the drag coefficient (CarIni_ReadTire 0x4222c0)
   dragWithTires: number;
+  frontTire: Nfs6Tire;
+  rearTire: Nfs6Tire;
+};
+
+// a tyre section's keys the force lookups read (CarIni_ReadTire 0x422550; missing: TypeCode none, the others 1)
+export type Nfs6Tire = {
+  typeCode: number | null;
+  forceScale: number;
+  slipAngleScale: number;
+  momentScale: number;
+  rollingResistance: number;
 };
 
 const sectionOf = (data: any, name: string) => (data && data[name]) || {};
+
+const tireOf = (t: any): Nfs6Tire => ({
+  typeCode: typeof t.TypeCode === 'number' ? t.TypeCode : null,
+  forceScale: num(t.ForceScale, 1),
+  slipAngleScale: num(t.SlipAngleScale, 1),
+  momentScale: num(t.AligningMomentScale, 1),
+  rollingResistance: num(t.RollingResistanceFactor, 1),
+});
 
 // the values the game derives from car.ini data (missing keys take the readers' defaults)
 export const nfs6Car = (data: any, automatic = true): Nfs6Car => {
@@ -169,7 +330,62 @@ export const nfs6Car = (data: any, automatic = true): Nfs6Car => {
     automatic,
     frontRadius: tireRadius(front.SectionWidth, front.AspectRatio, front.WheelDiameter),
     rearRadius: tireRadius(back.SectionWidth, back.AspectRatio, back.WheelDiameter),
+    frontTire: tireOf(front),
+    rearTire: tireOf(back),
   };
+};
+
+// 0x419a40: a wheel's static load, N: mass x 9.81 x the axle's share (FrontGripBias) / 2
+export const staticWheelLoad = (car: Nfs6Car, front: boolean) =>
+  car.mass * G * (front ? car.frontGripBias : 1 - car.frontGripBias) * 0.5;
+
+// the lookups' position on a curve at a slip angle (degrees): the angle in turns x SlipAngleScale x 180 (0x423f30,
+// 0x424080), so entry i of the table lies at (i + 1) x 2° / SlipAngleScale
+export const tireCurvePosition = (tire: Nfs6Tire, slipDeg: number) => (slipDeg / 360) * tire.slipAngleScale * 180;
+export const TIRE_CURVE_ENTRIES = 25;
+
+// the curve between the entries around |position|, capped at the last one; the 0 put before the entries is position 0
+export const tireCurveAt = (curve: number[], position: number): number => {
+  const x = Math.min(Math.abs(position), TIRE_CURVE_ENTRIES);
+  const i = Math.floor(x);
+  const a = i === 0 ? 0 : curve[i - 1];
+  const b = curve[Math.min(i, TIRE_CURVE_ENTRIES - 1)];
+  return (b - a) * (x - i) + a;
+};
+
+const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max);
+
+// 0x423f30: the lateral force curve x clamp((1.24533 - 0.242574 k) k + 0.00726, 0, 1.65), k = clamp(load x 0.00025,
+// 0, 2.5): about 1 at 4000 N
+export const tireForceLoadFactor = (load: number) => {
+  const k = clamp(load * 0.00025, 0, 2.5);
+  return clamp((1.24533 - 0.242574 * k) * k + 0.00726, 0, 1.65);
+};
+
+// 0x424080: the aligning moment curve x k up to k = 1, above it clamp(2.83 k - 2, 1, 5), k = load x 0.00025
+export const tireMomentLoadFactor = (load: number) => {
+  const k = load * 0.00025;
+  return k <= 1 ? Math.max(k, 0) : clamp(2.83 * k - 2, 1, 5);
+};
+
+// 0x423f30: a wheel's lateral force, N, against the slip at a slip angle (degrees) and wheel load; the game also
+// multiplies it by the wheel's +0x10c (1 here) and adds a term of its +0x18 (left out). A negative ForceScale or
+// SlipAngleScale turns it round, as in the game. null: TypeCode out of the table
+export const tireLateralForce = (tire: Nfs6Tire, slipDeg: number, load: number): number | null => {
+  const type = tire.typeCode === null ? undefined : TIRE_TYPES[tire.typeCode];
+  if (!type) return null;
+  const position = tireCurvePosition(tire, slipDeg);
+  const f = tireForceLoadFactor(load) * tireCurveAt(type.force, position) * tire.forceScale;
+  return position < 0 ? -f : f;
+};
+
+// 0x424080: a wheel's aligning moment, N·m, as tireLateralForce
+export const tireAligningMoment = (tire: Nfs6Tire, slipDeg: number, load: number): number | null => {
+  const type = tire.typeCode === null ? undefined : TIRE_TYPES[tire.typeCode];
+  if (!type) return null;
+  const position = tireCurvePosition(tire, slipDeg);
+  const m = tireMomentLoadFactor(load) * tireCurveAt(type.moment, position) * tire.momentScale;
+  return position < 0 ? -m : m;
 };
 
 // HCVehicle_SetupGeometry 0x415a30
@@ -203,6 +419,20 @@ export const driveForce = (car: Nfs6Car, gear: number, speed: number): number =>
 export const rollingFactor = (speed: number) => (speed < 1 ? 0 : speed * speed * 2.74e-6 + 0.011);
 export const resistance = (car: Nfs6Car, speed: number) =>
   G * car.mass * rollingFactor(speed) * 1.1 + speed * speed * car.dragWithTires * frontalArea(car) * SHIFT_AIR_DRAG;
+
+// 0x426c20: the rolling resistance of the four wheels while driving, N: each wheel rollingFactor(speed) x its axle's
+// RollingResistanceFactor x its load, signed (a negative factor pushes the car), 0 below 2 m/s; here at the static
+// loads, without slip, on a level road of surface factor 1. The gearbox model's resistance does not read the factor
+export const rollingResistance = (car: Nfs6Car, speed: number) => {
+  if (Math.abs(speed) < 2) return 0;
+  const r = rollingFactor(Math.abs(speed));
+  return (
+    2 *
+    r *
+    (car.frontTire.rollingResistance * staticWheelLoad(car, true) +
+      car.rearTire.rollingResistance * staticWheelLoad(car, false))
+  );
+};
 
 // HCVehicle_AeroDrag 0x424660 / HCVehicle_Downforce 0x424530: forces at a speed, N
 export const aeroDrag = (car: Nfs6Car, speed: number) =>

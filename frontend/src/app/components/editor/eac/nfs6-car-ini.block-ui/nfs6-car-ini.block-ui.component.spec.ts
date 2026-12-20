@@ -8,11 +8,20 @@ import {
   driveForce,
   driveLayout,
   gameTorqueCurve,
+  G,
   nfs6Car,
+  rollingFactor,
+  rollingResistance,
   rpmPerMps,
   shiftSpeed,
+  staticWheelLoad,
   steeringLimit,
   steeringLockDeg,
+  TIRE_TYPES,
+  tireAligningMoment,
+  tireForceLoadFactor,
+  tireLateralForce,
+  tireMomentLoadFactor,
   tireRadius,
   topSpeed,
   torqueAt,
@@ -179,6 +188,56 @@ describe('nfs6-car-specs', () => {
     expect(driveLayout([0, 0, 0, 0], 0.4).name).toBe('RWD');
     expect(driveLayout([1, 1, 0, 0], 0).name).toBe('FWD');
   });
+
+  it("holds the exe's tyre table", () => {
+    expect(TIRE_TYPES.length).toBe(13);
+    expect(TIRE_TYPES[10].name).toBe('High Performance');
+    expect(TIRE_TYPES[10].kind).toBe(3);
+    expect(TIRE_TYPES[10].force[8]).toBe(5700);
+    expect(TIRE_TYPES[12].moment[2]).toBe(271.4);
+    for (const t of TIRE_TYPES) expect([t.force.length, t.moment.length]).toEqual([25, 25]);
+  });
+
+  it('scales the tyre curves by the wheel load as 0x423f30 / 0x424080', () => {
+    expect(tireForceLoadFactor(4000)).toBeCloseTo(1.24533 - 0.242574 + 0.00726, 6);
+    expect(tireForceLoadFactor(0)).toBeCloseTo(0.00726, 6);
+    expect(tireForceLoadFactor(1e6)).toBeCloseTo((1.24533 - 0.242574 * 2.5) * 2.5 + 0.00726, 6);
+    expect(tireMomentLoadFactor(2000)).toBeCloseTo(0.5, 6);
+    expect(tireMomentLoadFactor(4100)).toBe(1);
+    expect(tireMomentLoadFactor(8000)).toBeCloseTo(3.66, 6);
+    expect(tireMomentLoadFactor(1e6)).toBe(5);
+  });
+
+  it('reads the curves at the slip angle in half degrees x SlipAngleScale', () => {
+    const tire = nfs6Car(car911t()).frontTire;
+    const k = tireForceLoadFactor(4000);
+    expect(tireLateralForce(tire, 0, 4000)).toBe(0);
+    expect(tireLateralForce(tire, 1, 4000)).toBeCloseTo(620 * 1.15 * k, 3);
+    expect(tireLateralForce(tire, 2, 4000)).toBeCloseTo(1240 * 1.15 * k, 3);
+    expect(tireLateralForce(tire, 18, 4000)).toBeCloseTo(5700 * 1.15 * k, 3);
+    expect(tireLateralForce(tire, 80, 4000)).toBeCloseTo(4880 * 1.15 * k, 3);
+    expect(tireLateralForce({ ...tire, slipAngleScale: 2 }, 9, 4000)).toBeCloseTo(5700 * 1.15 * k, 3);
+    expect(tireAligningMoment(tire, 4, 4000)).toBeCloseTo(110, 3);
+    expect(tireLateralForce({ ...tire, typeCode: 13 }, 4, 4000)).toBeNull();
+  });
+
+  it('turns the tyre forces round for negative scales, as the game', () => {
+    const tire = nfs6Car(car911t()).frontTire;
+    expect(tireLateralForce({ ...tire, forceScale: -1 }, 18, 4000)!).toBeLessThan(0);
+    expect(tireLateralForce({ ...tire, slipAngleScale: -1 }, 18, 4000)!).toBeLessThan(0);
+    expect(tireAligningMoment({ ...tire, slipAngleScale: -1 }, 4, 4000)!).toBeLessThan(0);
+  });
+
+  it('computes the rolling resistance from RollingResistanceFactor, signed', () => {
+    const car = nfs6Car(car911t());
+    expect(staticWheelLoad(car, true) + staticWheelLoad(car, false)).toBeCloseTo((car.mass * G) / 2, 6);
+    expect(rollingResistance(car, 1.5)).toBe(0);
+    expect(rollingResistance(car, 30)).toBeCloseTo(rollingFactor(30) * 0.9 * car.mass * G, 6);
+    const data = car911t();
+    data.tire_front.RollingResistanceFactor = -0.9;
+    data.tire_rear.RollingResistanceFactor = -0.9;
+    expect(rollingResistance(nfs6Car(data), 30)).toBeCloseTo(-rollingResistance(car, 30), 6);
+  });
 });
 
 describe('Nfs6CarIniBlockUiComponent', () => {
@@ -220,6 +279,13 @@ describe('Nfs6CarIniBlockUiComponent', () => {
     expect(component.gears.length).toBe(8);
     expect(component.torqueSeries[0].points.length).toBe(25);
     expect(component.tires[1].size).toBe('295/30 R18');
+  });
+
+  it("draws both axles' grip by slip angle and the rolling resistance", () => {
+    expect(component.gripSeries.map(s => s.id)).toEqual(['force0', 'moment0', 'force1', 'moment1']);
+    expect(component.gripSeries[0].label).toContain('Front: High Performance');
+    expect(component.gripMarkers.map(m => m.value)).toEqual([18, 18]);
+    expect(component.aeroSeries.map(s => s.id)).toContain('rolling');
   });
 
   it('writes a dragged torque point as one change', () => {

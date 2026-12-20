@@ -281,7 +281,15 @@ vertex colours), `eac-images-and-audio`.
 - Conversion: `IniFileSerializer` writes `<file>.json` (the values, sections as objects, groups as lists; no layout)
   and imports it back over the loaded file (layout kept) or as a new file; `Nfs6EngineAudioTable` goes through
   `CompleteJsonSerializer` (every field, imported back byte-exact).
+- Tyres: the lateral force and aligning moment curves are not in any file: `TypeCode` picks a record of the exe's tyre
+  table 0x691890 (13 types, name, base type, two curves of 25 entries; copied into `TIRE_TYPES` of
+  `nfs6-car-specs.ts`), the section's ForceScale / SlipAngleScale / AligningMomentScale scale it (lookups 0x423f30,
+  0x424080: entry i at (i + 1) x 2 degrees / SlipAngleScale, load factors of the wheel load). Not traced: what sets
+  the wheel's +0x10c the forces are multiplied by (the vehicle set-up zeroes it), the term of its +0x18.
 - GUI: `Nfs6CarIniBlockUiComponent` (`frontend/.../editor/eac/nfs6-car-ini.block-ui/`; the exe's formulas in
-  `nfs6-car-specs.ts`: torque curve fill and lookup, gearing, drive force, shift speeds, aero, steering limit),
+  `nfs6-car-specs.ts`: torque curve fill and lookup, gearing, drive force, shift speeds, aero, the tyres' lateral
+  grip by slip angle at the static wheel loads, the rolling resistance of RollingResistanceFactor (0x426c20, signed;
+  the gearbox model's resistance ignores it), steering limit; force axes `softMin: 0`, so values a file makes negative
+  show below 0),
   `IniFileBlockUiComponent` (`editor/common/ini-file.block-ui/`, every `IniFile`: sections, keys with units, defaults
   and descriptions, groups and other keys), `Nfs6EngineAudioBlockUiComponent` (the CRDl tables on charts).
