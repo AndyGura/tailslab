@@ -1,1 +1,2 @@
 ruff==0.15.20
+markdown-it-py==4.3.0

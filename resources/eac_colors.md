@@ -1,4 +1,4 @@
-# EA Games Color Models
+# EA Games Color Models: FSH / SHPI Pixel Formats
 
 This document describes various color models used in EA games.
 

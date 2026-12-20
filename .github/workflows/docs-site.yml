@@ -1,0 +1,88 @@
+name: Docs site
+
+# Publishes the format docs website (generate_docs_site.py) to GitHub Pages. It runs after "Build extras", which
+# commits the regenerated resources/*.md with [skip ci] (a commit no push workflow sees), and publishes only from main,
+# only when the built site differs from the published one (site-hash.txt). Pull requests changing the site's sources
+# only build it.
+
+on:
+  workflow_run:
+    workflows: [Build extras]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'resources/*.md'
+      - 'generate_docs_site.py'
+      - 'docs_site/**'
+      - '.github/workflows/docs-site.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-site-${{ github.event_name == 'pull_request' && github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SITE_URL: https://andygura.github.io/tailslab/
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-22.04
+    outputs:
+      publish: ${{ steps.compare.outputs.publish }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Build the site
+        env:
+          GOOGLE_SITE_VERIFICATION: ${{ vars.GOOGLE_SITE_VERIFICATION }}
+        run: python generate_docs_site.py --out site --base-url "$SITE_URL" --google-site-verification "$GOOGLE_SITE_VERIFICATION"
+
+      - name: Compare with the published site
+        id: compare
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "Not main: the site is only built"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          elif [ "$(curl -fsSL "${SITE_URL}site-hash.txt?run=${{ github.run_id }}" || true)" = "$(cat site/site-hash.txt)" ]; then
+            echo "The published site is up to date"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload the site
+        if: steps.compare.outputs.publish == 'true'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-22.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

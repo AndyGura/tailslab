@@ -9,6 +9,10 @@
   <i>Formerly known as <b>NFS Resources Converter</b>.</i>
 </p>
 
+<p align="center">
+  📖 <a href="https://andygura.github.io/tailslab/"><b>Need for Speed file format specs</b></a>: every format, byte by byte
+</p>
+
 ---
 
 TailsLab is a library of file formats from old games, reverse-engineered one by one and described down to the
@@ -31,7 +35,8 @@ for Speed, written to get the original game's files into it. Its exports still f
 
 - 📖 **Every format is documented, and the documentation is the parser.** Each file format is described once, in
   Python. That one description reads the file, writes it back, drives the editor and generates the
-  [format specs](resources/README.md). The docs can't drift away from the code, because they are the code.
+  [format specs](https://andygura.github.io/tailslab/). The docs can't drift away from the code, because they are
+  the code.
 - 🛠️ **A modding tool.** Open a game file, change it, save it, play it. The game reads it back, byte-exact where you
   changed nothing.
 - 🔍 **A preview of your mod, the way the game draws it.** Cars and tracks show with the game's own lighting, skies,
@@ -210,7 +215,7 @@ after it the formats of each game.
 | Global data: part database, light materials, effects | `GLOBAL/GLOBALB.BUN`, `GLOBALB.LZC` | 🟠 | Item list | — | — |
 | Texture packs | `CARS/<car>/TEXTURES.BIN`, `GLOBAL/*.BIN`, `TRACKS/TEX*TRACK.BIN` | 🟡 | Image list | PNG, one texture at a time | PNG |
 
-The full list, with every field of every format, is in the [file specs](resources/README.md). Coverage differs
+The full list, with every field of every format, is in the [file specs](https://andygura.github.io/tailslab/). Coverage differs
 from file to file; if something you need is missing or wrong, [open an issue](https://github.com/AndyGura/nfs-resources-converter/issues).
 
 # Installation

@@ -85,6 +85,7 @@ docs and a working GUI editor for free.
 | `docs/screenshots/` | The README's screenshots of the GUI (JPEG, 1600 px wide), taken headlessly from `games/` files (`QA/TEST_ENVIRONMENT.md`, "Retaking the README screenshots"). |
 | `QA/` | QA knowledge base for testing the GUI application: application/UI maps, test strategy/plan, regression procedure, known issues, environment setup (incl. how to get a browser-automatable instance of the desktop GUI), and test history. Start at `QA/CLAUDE_QA_INSTRUCTIONS.md`. |
 | `generate_resource_doc.py` | Regenerates `resources/*.md` from block schemas. |
+| `generate_docs_site.py`, `docs_site/` | Builds the format docs website (https://andygura.github.io/tailslab/) from `resources/*.md` into `site/` (gitignored): a page per game, per block of a game (a file format's page titled by its file names, from the game's file list) and per other `resources/*.md`, a sitemap, `site-hash.txt`. Game names are the specs' titles (`EXPORT_RESOURCES` `title`, full names: search engines read "NFS" as Network File System). Preview: `python -m http.server -d site`. |
 | `generate_viewer_night_sky.py` | Writes the car viewers' night sky (`frontend/src/assets/editor/sky/night_*.jpg`) from a CC0 city panorama it downloads; run by hand. |
 
 ## Dev environment
@@ -103,6 +104,10 @@ docs and a working GUI editor for free.
 - `.github/workflows/build-extras.yml` runs on every PR and push to main: `ruff format`, prettier,
   `generate_resource_doc.py`, `generate_build_configs.py` and `npm run build`, then commits the result
   (incl. `frontend/dist`). Regenerating these by hand is only needed for a branch that gets no PR.
+- `.github/workflows/docs-site.yml` runs after it (`workflow_run`: its commits are `[skip ci]`) and publishes the
+  format docs website (`generate_docs_site.py`) to GitHub Pages from main only, when the built `site-hash.txt`
+  differs from the published one; a PR changing the site's sources only builds it. The repository variable
+  `GOOGLE_SITE_VERIFICATION` puts the Search Console verification meta tag on the home page.
 - Run the app: `python run.py [path/to/file]`; `python run.py --dev` for the hot-reload GUI
   (see `README.md` "Debugging the Angular frontend" for the full dev-server dance, incl. Linux
   differences).

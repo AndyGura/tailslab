@@ -476,7 +476,10 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
 5. **Docs**: add/extend an entry in `generate_resource_doc.py`'s `EXPORT_RESOURCES[<game>]`
    — a one-line `file_list` entry using `render_type(SomeBlock())`, and add relevant block instances
    to the right category under `['blocks']`. Then run `python generate_resource_doc.py` to
-   regenerate `resources/<GAME>.md`. **Never hand-edit the generated `.md` files.** A description's item list line
+   regenerate `resources/<GAME>.md`. **Never hand-edit the generated `.md` files.** The docs website
+   (`generate_docs_site.py`) titles a block's page by the `file_list` entry whose first block link is it: start the
+   entry with the file names in bold (`**\\*.FRD**`, `**GameData/.../SIMHTS.DAT**`), then a short label ended by
+   `.` or `,` (`main track file`): the page is "FRD main track file format". A description's item list line
    `<br/>- [SomeBlock](#someblock), a note` is left out, note included, from the docs that don't list `SomeBlock`
    (`render_description`): keep each note on the line of its block, without a `<` in it (the note ends at the next `<`: a `<car>` leaves its rest in the docs that drop the line).
 6. **Test it**: `test/resources/eac/test_<area>.py` — build minimal bytes with `BytesIO`,

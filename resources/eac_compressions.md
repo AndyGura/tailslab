@@ -1,4 +1,4 @@
-# EA Games Compression Algorithms
+# EA Games Compression Algorithms: RefPack (QFS), QFS2, QFS3, JDLZ, HUFF, COMP
 
 This document describes the compression algorithms used by EA games (NFS 1 - 5, plus JDLZ and HUFF of NFS Underground
 1, 2 and Most Wanted, and COMP of NFS Hot Pursuit 2 PS2). The implementations referenced here live in [resources/eac/compressions](eac/compressions):

@@ -101,7 +101,7 @@ def render_description(extras):
 EXPORT_RESOURCES = {
     'tnfsse': {
         'file_name': 'TNFS_SE.md',
-        'title': 'TNFSSE (PC) file specs',
+        'title': 'The Need for Speed: Special Edition (TNFS SE, PC) file specs',
         'file_list': f"""**\\*INFO** track settings with unknown purpose. That's a plain text file with some values, no problem to edit manually
 
 **\\*.AS4**, **\\*.ASF**, **\\*.EAS** audio + loop settings. {render_type(eac.audios.AsfAudio())}
@@ -206,7 +206,7 @@ EXPORT_RESOURCES = {
     },
     'tnfs_3do': {
         'file_name': 'TNFS_3DO.md',
-        'title': 'TNFS (3DO) file specs',
+        'title': 'The Need for Speed (TNFS, 3DO) file specs',
         'file_list': f"""**DriveData/CarData/\\*.BigSpecsFam** player car physics. {render_type(eac.car_specs.Tnfs3doCarPhysics())}""",
         'blocks': {
             'Physics': [
@@ -216,7 +216,7 @@ EXPORT_RESOURCES = {
     },
     'tnfs_psx': {
         'file_name': 'TNFS_PSX.md',
-        'title': 'TNFS (PlayStation) file specs',
+        'title': 'The Need for Speed (TNFS, PlayStation) file specs',
         'file_list': f"""File names on the disc (SLUS-00204) are upper case. Most files end with a CRC footer: {render_type(eac_psx.PsxCrcFooter())}
 
 **\\*.PSH** image archive. {render_type(eac.archives.ShppBlock())}. `Z<track><A|B|C>.PSH` are the textures of a track at a time of day (A morning, B midday, C evening), with the horizon images `hrz0`..`hrz7` and `rhrz`; `ZG*.PSH` are German versions of some files. The converter writes the sky sphere texture `spherical.png` next to the PNGs of a track's textures, from the horizon images and the `.INF` file of the same name
@@ -290,7 +290,7 @@ EXPORT_RESOURCES = {
     },
     'tnfs_saturn_gtr': {
         'file_name': 'TNFS_SATURN_GTR.md',
-        'title': "Over Drivin' GT-R (Sega Saturn TNFS) file specs",
+        'title': "Over Drivin' GT-R (TNFS, Sega Saturn) file specs",
         'file_list': f"""The Japanese Sega Saturn port of TNFS with 8 Nissans in place of the 8 cars, which keep the PC cars' file names (SUPRA = Skyline GT-R PGC10, DIABLO = Skyline GT-R BCNR33, PORSCHE = Fairlady Z 240ZG, VETTE = Skyline GT-R KPGC110, TESTA = Fairlady Z 300ZX, VIPER = Skyline GT-R BNR32, NSX = 180SX Type X, RX7 = Silvia K's). Everything is big-endian (SH-2). The folder `games/tnfs_saturn_gtr` holds the files of the disc (`CDDA/` its CD audio tracks) and the car models sliced from the executable
 
 **0** the executable (loaded at 0x06010000), with the car models, the in-car view records and the car AI records. {render_type(eac_tnfs_saturn.TnfsSaturnGtrExecutable())}. The converter writes the car AI records as PC PDN JSON, `<car>.PDN.json` (and `WARRIOR.PDN.json`)
@@ -365,7 +365,7 @@ EXPORT_RESOURCES = {
     },
     'nfs2': {
         'file_name': 'NFS2.md',
-        'title': 'NFS2 file specs',
+        'title': 'Need for Speed II (NFS2) file specs',
         'file_list': f"""**\\*.BNK** sound bank. {render_type(eac.archives.EaSoundBank())}
 
 **GAMEDATA/AUDIO/PC/\\*.ASF** song, **GAMEDATA/AUDIO/PC/\\*.MUS** interactive music. {render_type(eac.audios.EaAudioStreams())}
@@ -462,7 +462,7 @@ EXPORT_RESOURCES = {
     },
     'nfs2se': {
         'file_name': 'NFS2_SE.md',
-        'title': 'NFS2SE file specs',
+        'title': 'Need for Speed II: Special Edition (NFS2 SE) file specs',
         'file_list': f"""**\\*.BNK** sound bank. {render_type(eac.archives.EaSoundBank())}
 
 **GAMEDATA/AUDIO/PC/\\*.ASF** song, **GAMEDATA/AUDIO/PC/\\*.MUS** interactive music. {render_type(eac.audios.EaAudioStreams())}
@@ -599,7 +599,7 @@ EXPORT_RESOURCES = {
     },
     'nfs3': {
         'file_name': 'NFS3.md',
-        'title': 'NFS 3 Hot Pursuit file specs',
+        'title': 'Need for Speed III: Hot Pursuit (NFS3) file specs',
         'file_list': f"""**\\*.BNK** sound bank. {render_type(eac.archives.EaSoundBank())}
 
 **GameData/Audio/pc/\\*.mus** interactive music. {render_type(eac.audios.EaAudioStreams())}
@@ -720,7 +720,7 @@ EXPORT_RESOURCES = {
     },
     'nfs4': {
         'file_name': 'NFS4.md',
-        'title': 'NFS 4 High Stakes file specs',
+        'title': 'Need for Speed: High Stakes (NFS4) file specs',
         'file_list': f"""**Data/Audio/MUSIC/\\*.ASF** song: `GAME*` in race, `MENU*`, `GARAGE1`, `SHOW`, `CREDITS`. {render_type(eac.audios.EaAudioStreams())}
 
 **\\*.BNK** sound bank. {render_type(eac.archives.EaSoundBank())}
@@ -809,7 +809,7 @@ EXPORT_RESOURCES = {
     },
     'nfs5': {
         'file_name': 'NFS5.md',
-        'title': 'NFS 5 Porsche Unleashed file specs',
+        'title': 'Need for Speed: Porsche Unleashed (NFS5) file specs',
         'file_list': f"""**\\*.BNK** sound bank. {render_type(eac.archives.EaSoundBank())}
 
 **GameData/Music/zzzymus.viv** songs, archive of {render_type(eac.audios.EaAudioStreams())} items. {render_type(eac.archives.BigfBlock())}
@@ -1001,7 +1001,7 @@ Example, `coastal_fstart.scn`: `TRIGGER_ELEMENT 5`, `-73.077545 158.425705 -372.
     },
     'nfs6': {
         'file_name': 'NFS6.md',
-        'title': 'NFS 6 Hot Pursuit 2 file specs',
+        'title': 'Need for Speed: Hot Pursuit 2 (NFSHP2, PC) file specs',
         'file_list': f"""**compNN.o**, **trackg.o**, **skyg.o**, **levelNN\\levelG.o** track geometry. {render_type(eac.geometries.EaglModel())}
 
 **tracks\\<location\\>\\persist.viv** **skyg.o** + **sky.fsh** the location's sky (every levelNN of the location draws the same one): meshes around the camera (cloud cap, sky band, horizon ring, the sea below the horizon in Medit, Parkland and Tropics), drawn in render method order, alpha blended, 12.4 units below the eye (NFSHP2.exe, see `library/utils/nfs6_sky_to_spherical.py`). **Tr.ini** (`[strip]` horizon, `[clouds]`, `[sun]`...), **sun.ini** and **Fog.ini** are not read by NFSHP2.exe; **levelNN\\lighting.ini** sets the sun glow (`[SunGlow]`), ambient and sun light, **levelNN\\drvpath.ini** `[effectsN]` the fog of each compartment (the sky's fog density is FogSkyDensity * FogDensity * 0.04).
@@ -1114,7 +1114,7 @@ The race of a level (what the track viewer's route editing writes): `resources/e
     },
     'nfs6_ps2': {
         'file_name': 'NFS6_PS2.md',
-        'title': 'NFS Hot Pursuit 2 (PlayStation 2) file specs',
+        'title': 'Need for Speed: Hot Pursuit 2 (NFSHP2, PlayStation 2) file specs',
         'file_list': f"""The disc keeps every file in **NFSHP2/ZZDATA.BIN**, listed by **NFSHP2/ZDIR.BIN**: 12-byte entries (Black Box hash of the file path, 2048-byte sector, size). The paths are not stored: the executable SLUS_203.62 has them (e.g. "TRACKS\\TRACKB%d.LZC").
 
 **TRACKS/TRACKB\\<track\\>.LZC** track bundle (track = location * 10 + variant, locations 1, 2, 3, 4 and 6): sceneries, meshes, track paths, routes, the ground and wall polygons of the physics and other race data. Opened in the track viewer with its textures and sky. COMP-compressed: {render_type(blackbox_archives.Nfs6Ps2CompressedBlock())}. Next to the track's meshes the converter writes `textures.json` (the GS render settings of every exported texture), the objects drawn in races of one direction only (scenery instance flags 0x4 / 0x8: barriers, start lines) as `race_objects_forward` / `race_objects_backward` scenes with `race_objects.json` (their pivots and instances), and the topology polygons for other physics engines: `terrain_chunk_<n>.collision.json` per terrain chunk, or one `collision.json` for a track exported whole (format: `serializers/nfs6_ps2_collision.py`)
@@ -1230,7 +1230,7 @@ The race of a level (what the track viewer's route editing writes): `resources/e
     },
     'nfsu': {
         'file_name': 'NFSU.md',
-        'title': 'NFS Underground file specs',
+        'title': 'Need for Speed: Underground (NFSU) file specs',
         'file_list': f"""**CARS/\\*/GEOMETRY.BIN** car geometry. {render_type(blackbox.geometries.NfsuBinGeometry())}
 
 **TRACKS/TRACKBnnnn.lzc** race bundle (JDLZ-compressed): streaming sections table, the drivable sections' boundaries and visible lists, race data (route, start grids and timing lines, roads, the ground for the physics). Opened in the world editor together with the city sections from **TRACKS/STREAM\\*.BUN** next to it (every circuit and sprint race: all of Olympic City, **TRACKS/STREAML1RA.BUN**); its route edited there and saved as another race of its kind. {render_type(blackbox_maps_nfsu.NfsuTrackBundle())}
@@ -1362,7 +1362,7 @@ The race of a level (what the track viewer's route editing writes): `resources/e
     },
     'nfsu2': {
         'file_name': 'NFSU2.md',
-        'title': 'NFS Underground 2 file specs',
+        'title': 'Need for Speed: Underground 2 (NFSU2) file specs',
         'file_list': f"""**CARS/\\*/GEOMETRY.BIN** car geometry. {render_type(blackbox.geometries.NfsuBinGeometry())}
 
 **CARS/\\*/TEXTURES.BIN**, **CARS/TEXTURES.BIN** car texture packs, every texture compressed separately (JDLZ or HUFF). {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
@@ -1442,7 +1442,7 @@ The race of a level (what the track viewer's route editing writes): `resources/e
     },
     'nfsmw': {
         'file_name': 'NFSMW.md',
-        'title': 'NFS Most Wanted (2005) file specs',
+        'title': 'Need for Speed: Most Wanted (NFSMW, 2005) file specs',
         'file_list': f"""**CARS/\\*/GEOMETRY.BIN** car geometry. {render_type(blackbox.geometries.NfsuBinGeometry())}
 
 **CARS/\\*/TEXTURES.BIN**, **CARS/TEXTURES.BIN** car texture packs, every texture compressed separately (JDLZ or HUFF). {render_type(blackbox_maps_nfsu.NfsuChunkBundle())}
@@ -1554,7 +1554,7 @@ for game in EXPORT_RESOURCES.values():
 {game['file_list']}
 
 Did not find what you need or some given data is wrong? Please submit an
-[issue](https://github.com/AndyGura/nfs-resources-converter/issues/new)
+[issue](https://github.com/AndyGura/tailslab/issues/new)
 
 
 # **Block specs** #"""
@@ -1611,7 +1611,9 @@ Did not find what you need or some given data is wrong? Please submit an
                     offset = add_doc_numbers(offset, field.size_doc_str)
     new_contents += '\n'
 
-    if old_contents.split('\n')[3:] == new_contents.split('\n')[3:]:
+    # line 2 is the time of the update
+    old_lines, new_lines = old_contents.split('\n'), new_contents.split('\n')
+    if old_lines[:2] + old_lines[3:] == new_lines[:2] + new_lines[3:]:
         print('Skip writing ' + game['file_name'] + ': no changes')
     else:
         with open('resources/' + game['file_name'], 'w') as f:
