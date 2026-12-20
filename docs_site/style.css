@@ -79,8 +79,11 @@ a:hover {
 }
 
 .site-header nav {
+  display: flex;
+  gap: 16px;
   margin-left: auto;
   font-size: 14px;
+  white-space: nowrap;
 }
 
 main.wrap {

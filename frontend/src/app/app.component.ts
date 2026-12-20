@@ -14,7 +14,7 @@ import { GeneralConfig } from './services/api/api-types';
 import { Title } from '@angular/platform-browser';
 import { HotkeyAction, hotkeyAction, hotkeyLabels, isTextField } from './utils/hotkeys';
 import { splitId } from './utils/join-id';
-import { GITHUB_REPOSITORY_URL, newGithubIssueUrl } from './utils/github';
+import { DOCS_SITE_URL, GITHUB_REPOSITORY_URL, newGithubIssueUrl } from './utils/github';
 import { OpenFilesService } from './services/open-files.service';
 import { backendOpensDroppedFiles, dragHasFiles, FileDragTracker } from './utils/file-drop';
 
@@ -322,7 +322,7 @@ export class AppComponent implements OnInit {
   }
 
   openDocs() {
-    this.api.openUrl(`${GITHUB_REPOSITORY_URL}/blob/main/resources/README.md`).then();
+    this.api.openUrl(DOCS_SITE_URL).then();
   }
 
   openKofi() {

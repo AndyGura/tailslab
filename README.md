@@ -216,7 +216,7 @@ after it the formats of each game.
 | Texture packs | `CARS/<car>/TEXTURES.BIN`, `GLOBAL/*.BIN`, `TRACKS/TEX*TRACK.BIN` | 🟡 | Image list | PNG, one texture at a time | PNG |
 
 The full list, with every field of every format, is in the [file specs](https://andygura.github.io/tailslab/). Coverage differs
-from file to file; if something you need is missing or wrong, [open an issue](https://github.com/AndyGura/nfs-resources-converter/issues).
+from file to file; if something you need is missing or wrong, [open an issue](https://github.com/AndyGura/tailslab/issues).
 
 # Installation
 
@@ -226,7 +226,7 @@ app's System Configuration if they are not on your `PATH`.
 ### Windows and macOS
 
 Download the installer (`tailslab-windows-setup-<version>.exe` or `tailslab-macos-<version>.dmg`) from the
-[Releases page](https://github.com/AndyGura/nfs-resources-converter/releases). The Windows installer also sets up
+[Releases page](https://github.com/AndyGura/tailslab/releases). The Windows installer also sets up
 file associations (`*.fsh`, `*.qfs`, `*.ffn`, `*.pbs`, `*.pdn`...).
 
 Windows also has a portable build, `tailslab-windows-portable-<version>.exe`: one file that runs from anywhere without
@@ -345,6 +345,6 @@ backend on port `8000`: open `http://localhost:4200` in a normal browser tab and
 # Contributing and support
 
 - Feedback, bug reports, feature requests and anything you know about these formats:
-  [Issues](https://github.com/AndyGura/nfs-resources-converter/issues)
-- Fork and send a [Pull Request](https://github.com/AndyGura/nfs-resources-converter/pulls)
+  [Issues](https://github.com/AndyGura/tailslab/issues)
+- Fork and send a [Pull Request](https://github.com/AndyGura/tailslab/pulls)
 - [!["Support me on Ko-fi"](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/andygura)

@@ -22,6 +22,7 @@ from markdown_it import MarkdownIt
 
 SITE_URL = 'https://andygura.github.io/tailslab/'
 REPO_URL = 'https://github.com/AndyGura/tailslab'
+KOFI_URL = 'https://ko-fi.com/andygura'
 DOCS_DIR = 'resources'
 ASSETS = {
     'style.css': 'docs_site/style.css',
@@ -560,7 +561,7 @@ class Page:
 <header class="site-header"><div class="wrap">
 <a class="brand" href="{self.url('')}"><img src="{self.url('tailslab-256.png')}" alt="" width="28" height="28">TailsLab</a>
 <span class="tagline">Need for Speed file formats</span>
-<nav><a href="{REPO_URL}">GitHub</a></nav>
+<nav><a href="{KOFI_URL}">☕ Support on Ko-fi</a><a href="{REPO_URL}">GitHub</a></nav>
 </div></header>
 <main class="wrap">
 {breadcrumbs}

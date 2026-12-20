@@ -794,7 +794,7 @@ class TrianglePartData(DeclarativeCompoundBlock):
 
 
 class TrianglePart(DeclarativeCompoundBlock):
-    block_description = 'A part referencing to [TrianglePartData](#TrianglePartData) block, describes mesh faces'
+    block_description = 'A part referencing to [TrianglePartData](#trianglepartdata) block, describes mesh faces'
 
     class Fields(DeclarativeCompoundBlock.Fields):
         part_info = (
