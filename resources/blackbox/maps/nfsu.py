@@ -33,6 +33,7 @@ from resources.blackbox.nfsu_cars import (
     NfsmwCarTypeInfos,
     NfsmwLightMaterial,
     NfsuCarPartDatabase,
+    NfsuCarSkins,
     NfsuCarTypeInfos,
     NfsuLightMaterial,
 )
@@ -2724,6 +2725,7 @@ NFSU_BUNDLE_CHUNK_BLOCKS = [
     NfsuCarTypeInfos(),
     Nfsu2CarTypeInfos(),
     NfsmwCarTypeInfos(),
+    NfsuCarSkins(),
     Nfsu2CarSlotGroups(),
     NfsmwCarSlotGroups(),
     NfsuCarPartDatabase(),

@@ -1,0 +1,126 @@
+.tuning {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 4px;
+  font-size: 13px;
+
+  .small {
+    font-size: 12px;
+  }
+}
+
+.tuning-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+
+  .tuning-title {
+    font-weight: 500;
+    margin-right: 0.25rem;
+  }
+
+  .preset {
+    line-height: 28px;
+    min-height: 28px;
+    padding: 0 10px;
+  }
+
+  .drift {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+}
+
+.tuning-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.25rem 1.25rem;
+}
+
+.tuning-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 3px;
+
+  &.upgraded {
+    background: rgba(63, 81, 181, 0.1);
+  }
+
+  .tuning-name {
+    flex: 1;
+    white-space: nowrap;
+  }
+
+  select {
+    font: inherit;
+  }
+
+  label {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+}
+
+.note.source {
+  color: #3949ab;
+}
+
+.gear-table.tunings tr.picked {
+  background: rgba(63, 81, 181, 0.12);
+}
+
+.link {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: #3949ab;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.level-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+
+  > div {
+    padding: 0.25rem 0.5rem;
+    border-radius: 4px;
+    border: 1px solid transparent;
+  }
+
+  .picked-level {
+    border-color: rgba(63, 81, 181, 0.4);
+    background: rgba(63, 81, 181, 0.05);
+  }
+
+  .level-label {
+    font-size: 12px;
+    color: rgba(0, 0, 0, 0.55);
+  }
+}
+
+h3.picked-head {
+  color: #283593;
+}
+
+.block-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+
+  select {
+    font: inherit;
+  }
+}

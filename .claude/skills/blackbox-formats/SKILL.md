@@ -73,15 +73,35 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 
 - Car data of GLOBALB (`resources/blackbox/nfsu_cars.py`, chunks of `NfsuChunkBundle`; nfs-web `decomp/nfsu`): light
   materials 0x135200 (`NfsuLightMaterial`, also NFSU2's: 160 bytes, version 3; the car effect's parameters by
-  0x40fae0, `nfsu_light_material_params`), car types 0x34600 (`NfsuCarTypeInfo`: names, default paint, the physics block +0x110..+0x3c0 in NFS HP2's
+  0x40fae0, `nfsu_light_material_params`), car types 0x34600 (`NfsuCarTypeInfo`, every byte named: a field without a
+  reader in Speed1.exe is `unused_*`; names, default paint, the physics block +0x110..+0x3c0 in NFS HP2's
   layouts (wheels, tyres, rigid body, suspensions, drive train, engine with a turbo curve, aero, controls, nitrous) and the
   upgrade levels 1..3 per category +0x3c0..+0x9bc with the unique parts, as Speed1.exe's RideInfo_ApplyUpgrades 0x57f2b0
-  copies them to a ride; probe values in nfs-web `decomp/nfsu/port-work/physics/map/upgrades.md`; sample
-  `test/samples/NFSU_GLOBALB_CAR_TYPES.BUN`),
+  copies them to a ride; the engine sounds by upgrade level +0x9c0 (`NfsuCarTypeEngineSound`: block n of the ride's
+  ENGINE level n, the turbo sounds of its TURBO level; sound rpm 10000 at max rpm), the camera views +0xb50
+  (`NfsuCarTypeCamera`, HP2's field names in 0x10-byte views), the HUD gauges +0xc00 (`NfsuCarTypeGauges`: only the
+  drag race tachometer's needle angles are read), the career price, unlock status, tyre size (the WHEELS parts
+  offered), traffic weights and paint numbers; probe values in nfs-web `decomp/nfsu/port-work/physics/map/upgrades.md`
+  and `decomp/nfsu/port-work/car-specs/car-specs.md`; sample `test/samples/NFSU_GLOBALB_CAR_TYPES.BUN`), the paints
+  0x34601 (`NfsuCarSkins`: car type index and paint number are all the game reads, and it discards the record found),
   the part database 0x80034602 (`NfsuCarPartDatabase`, version 5; NFSU2's and NFSMW's version 6 below): parts
   (`NfsuCarPart`: shown name, car hash, part hash, slot `NFSU_CAR_PART_SLOTS` = the exe's table 0x6f0970, upgrade
   level, mesh ids of levels of detail A..D), attributes (`NFSU_CAR_PART_ATTRIBUTES`: TEXTURE_NAME, TEXTURE, REMAP,
   RED / GREEN / BLUE / GLOSS, EXCLUDEDECAL...), names. GLOBALB writes back byte-exact in all three games.
+- Car specs JSON (`serializers/nfsu_car_specs.py`): GLOBALB's conversion (`NfsuModelBundleSerializer`,
+  `write_nfsu_car_spec_json`) writes `car_types.json` ({"car_types": [...]}, every field of every car type; NFSU2's
+  and NFSMW's too) and NFSU's `car_skins.json` ({"skins": [...]}, chunk 0x34601), a car's export its car type next to
+  car.json (`write_nfsu_car_type_json`); the chunks' serializer `NfsuCarSpecsSerializer` is the GUI's JSON export and
+  import of a car spec chunk (an unchanged file imports back byte-exact).
+- GUI: `NfsuCarTypesBlockUiComponent` (`frontend/.../editor/blackbox/nfsu-car-types.block-ui/`, registered for
+  `NfsuCarTypeInfos`, the chunk in GLOBALB's chunk list): car type list, a tuning bar (the upgrade levels, unique parts
+  and drift race the figures and charts are computed with, as RideInfo_ApplyUpgrades; a category at a level edits that
+  level's row: gearbox, tyres, suspension, brakes, nitrous, turbo curve), the garage's figures (peak power, 0-60,
+  quarter mile: RideInfo_ComputeDisplayStats 0x580590; top speed 0x580240; the performance rating; price) and tabs
+  (engine, gearbox, chassis and tyres, aero / steering / brakes, upgrades, engine sound with the shift sequences,
+  camera, HUD, front end and traffic, all fields). The formulas are `nfsu-car-specs.ts`, ported from nfs-web's C port
+  (`src/nfsu/nfsu-physics`: upgrades.c, drivetrain.c, engine.c, playersteering.c; its spec's expected values are the
+  port's for 5 car types x 6 tunings) and the car type fields' descriptions: keep them in sync.
 - Car meshes: named `<CAR>_<KITnn|STYLEnn|BASE|DECAL...>_<slot>_<LOD>`, cut to 27 characters in the mesh header: the
   export names them in full (`nfsu_car_mesh_names`: the cut name completed by a slot name, NFSU2's endings
   `NFSU2_CAR_MESH_ENDINGS`, decal shape and size and LOD, checked against the mesh id = `bin_hash` of the full name;

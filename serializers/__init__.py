@@ -57,6 +57,7 @@ from .json import (
 from .complete_json import CompleteJsonSerializer
 from .horizons import EacHorizonSettingsSerializer
 from .nfs6_ps2_car_specs import Nfs6Ps2ChunkBundleSerializer
+from .nfsu_car_specs import NfsuCarSpecsSerializer
 from .ini import IniFileSerializer
 from .misc.ea_field_descriptions import EaFieldDescriptionsSerializer
 from .maps import (

@@ -1,0 +1,757 @@
+@if (resourceId && resourceName && !hideName) {
+  <h2 [matTooltip]="resourceDescription || ''" matTooltipPosition="above">{{ resourceName }}</h2>
+}
+@if (!hideBlockActions) {
+  <app-block-actions
+    [resource]="{
+      id: resourceId!,
+      name: resourceName!,
+      data: resourceData,
+      schema: resourceSchema,
+    }"></app-block-actions>
+}
+
+<!-- the generic editors of some fields of the sub-block at `path` of the car type ([]: the car type itself) -->
+<ng-template #fields let-path="path" let-names="names">
+  <app-compound-block-ui
+    [resourceId]="pathId(path)"
+    [resourceName]="pathName(path)"
+    [resourceSchema]="pathSchema(path)"
+    [resourceData]="pathData(path)"
+    [hideName]="true"
+    [hideBlockActions]="true"
+    [preferHorizontalLayout]="true"
+    [disabled]="disabled"
+    [fieldWhitelist]="names"></app-compound-block-ui>
+</ng-template>
+
+<ng-template #sliderFields let-path="path" let-group="group">
+  <div class="sliders">
+    @for (s of sliders[group]; track s[0]) {
+      <app-slider-field
+        [label]="s[0]"
+        [description]="describe(group === 'brakes' ? 'controls' : group, s[0])"
+        [value]="pathData(path)?.[s[0]]"
+        [spec]="s[1]"
+        [disabled]="disabled"
+        (valueChange)="setCarField(path, s[0], $event)"></app-slider-field>
+    }
+  </div>
+</ng-template>
+
+<!-- where the values a tab edits come from at the picked tuning -->
+<ng-template #sourceNote let-category="category">
+  @if (level(category)) {
+    <p class="note source">
+      Editing <b>{{ source(category) }}</b
+      >: the ride takes this row instead of the stock values (pick Stock in the tuning bar to edit those).
+    </p>
+  }
+</ng-template>
+
+@if (resourceData && resourceSchema && car && ride) {
+  <div class="layout">
+    <div class="car-list">
+      <input
+        class="filter"
+        placeholder="Filter car types"
+        [value]="filter"
+        (input)="filter = $any($event.target).value" />
+      @for (x of visibleCars; track x.index) {
+        <button
+          type="button"
+          class="car-item"
+          [class.selected]="x.index === selected"
+          [matTooltip]="x.car.manufacturer"
+          matTooltipPosition="right"
+          (click)="select(x.index)">
+          <span class="index">{{ x.index }}</span>
+          <span class="name">{{ x.car.name }}</span>
+          <span class="tag" [class.traffic]="x.car.kind !== 0">{{ x.car.kind !== 0 ? 'traffic' : 'racer' }}</span>
+        </button>
+      }
+    </div>
+
+    <div class="car-editor">
+      <h3 class="car-title">
+        {{ car.name }}
+        <span class="muted">· {{ car.manufacturer }} · model {{ car.base_model_name }} · car type {{ selected }}</span>
+      </h3>
+
+      <div class="tuning">
+        <div class="tuning-head">
+          <span
+            class="tuning-title"
+            matTooltip="The upgrade levels the figures and charts are computed with, as the garage applies them to a ride (RideInfo_ApplyUpgrades 0x57f2b0): a level 1..3 takes its row of the category, U adds the unique part. Not saved: a view setting"
+            >Tuning</span
+          >
+          @for (l of [0, 1, 2, 3]; track l) {
+            <button mat-stroked-button type="button" class="preset" (click)="setAllLevels(l, false)">
+              {{ l ? 'Level ' + l : 'Stock' }}
+            </button>
+          }
+          <button mat-stroked-button type="button" class="preset" (click)="setAllLevels(3, true)">
+            Level 3 + unique
+          </button>
+          <label
+            class="drift"
+            matTooltip="Drift races re-tune the weight and tyre upgrades' effects, the body aero bonus and the torque split by the drive type table (0x6f0fc0, RideInfo_ApplyUpgrades)">
+            <input type="checkbox" [checked]="!!levels.drift" (change)="setDrift($any($event.target).checked)" />
+            drift race
+          </label>
+        </div>
+        <div class="tuning-grid">
+          @for (name of categories; track name; let c = $index) {
+            <div class="tuning-cell" [class.upgraded]="level(c) || levels.unique[c]">
+              <span class="tuning-name">{{ name }}</span>
+              <select [value]="level(c)" (change)="setLevel(c, $any($event.target).value)">
+                <option value="0">Stock</option>
+                <option value="1">Level 1</option>
+                <option value="2">Level 2</option>
+                <option value="3">Level 3</option>
+              </select>
+              <label
+                [matTooltip]="c === 1 ? 'No unique suspension part: the physics reads no such flag' : 'Unique part'">
+                <input
+                  type="checkbox"
+                  [checked]="levels.unique[c]"
+                  [disabled]="c === 1"
+                  (change)="setUnique(c, $any($event.target).checked)" />
+                U
+              </label>
+            </div>
+          }
+        </div>
+        <span class="muted small"
+          >Body aero level (derived from the suspension, tyre and weight levels): {{ aeroLevel }}</span
+        >
+      </div>
+
+      <app-stat-tiles [tiles]="tiles" [disabled]="disabled" (tileChange)="onTileChange($event)"></app-stat-tiles>
+
+      <mat-tab-group [(selectedIndex)]="selectedTab" animationDuration="0ms" mat-stretch-tabs="false" class="tabs">
+        <mat-tab label="Engine">
+          <ng-template matTabContent>
+            <div class="tab">
+              <app-curve-editor
+                title="Torque, power and engine braking"
+                [hint]="describe('engine', 'torque_curve')"
+                [series]="engineSeries"
+                [markers]="engineMarkers"
+                [xAxis]="rpmAxis"
+                [yAxis]="torqueAxis"
+                [y2Axis]="powerAxis"
+                [height]="340"
+                [disabled]="disabled"
+                [describeX]="describeRpm"
+                (seriesPreview)="onEnginePreview($event)"
+                (seriesChange)="onEngineChange($event)"
+                (markerChange)="onEngineMarker($event)"></app-curve-editor>
+              <p class="note">
+                Drag the 9 points of the stock torque curve or of the turbo curve
+                {{ level(3) ? '(Turbo level ' + level(3) + "'s row: it replaces the stock one)" : '' }}, the 3 engine
+                braking points (idle to max rpm, linear between them: Table::GetValue 0x583ea0) or the stock idle /
+                redline / max markers. Shown in N·m: the file holds kN·m (0.3 = 300 N·m). The ride adds the turbo curve
+                to the torque curve whatever its level (0x575bc0), then the engine and ECU deltas of the levels picked
+                (Upgrades tab). Above max rpm - 50 the rev limiter cuts the throttle; engine braking at max rpm:
+                {{ fmt(frictionAt, 0) }} N·m.
+              </p>
+              <h3>Engine parameters (stock)</h3>
+              <ng-container
+                *ngTemplateOutlet="fields; context: { path: ['engine'], names: groups['engine'] }"></ng-container>
+              <h3>Nitrous</h3>
+              <ng-container *ngTemplateOutlet="sourceNote; context: { category: 4 }"></ng-container>
+              <ng-container
+                *ngTemplateOutlet="fields; context: { path: nitrousPath, names: groups['nitrous'] }"></ng-container>
+            </div>
+          </ng-template>
+        </mat-tab>
+
+        <mat-tab label="Gearbox">
+          <ng-template matTabContent>
+            <div class="tab">
+              <ng-container *ngTemplateOutlet="sourceNote; context: { category: 6 }"></ng-container>
+              <app-curve-editor
+                title="Gearing and automatic shifts"
+                hint="Engine rpm by road speed in each gear without slip, with the garage's radius and final drive (the front and rear ones weighted by the torque split, 0x581b30). Drag the end of a gear line to change its ratio. Dots: the automatic gearbox's shift points of CalculateShiftPoints 0x46d1c0 (the first rpm from the middle of idle..redline where the next gear gives more wheel torque, else redline - 100; down at the next gear's rpm of it); a race moves them by -100..0 rpm at random"
+                [series]="gearSeries"
+                [markers]="gearMarkers"
+                [xAxis]="speedAxis"
+                [yAxis]="rpmAxis"
+                [height]="340"
+                [disabled]="disabled"
+                [describeX]="describeSpeed"
+                (seriesPreview)="onGearPreview($event)"
+                (seriesChange)="onGearChange($event)"></app-curve-editor>
+
+              <table class="gear-table">
+                <thead>
+                  <tr>
+                    <th [matTooltip]="describe('drive_train', 'gear_ratios')">Gear</th>
+                    <th [matTooltip]="describe('drive_train', 'gear_ratios')">Ratio</th>
+                    <th matTooltip="Road speed at max rpm, no slip">At max rpm</th>
+                    <th matTooltip="Automatic gearbox (CalculateShiftPoints 0x46d1c0)">Shift up / down</th>
+                    <th matTooltip="Peak torque × ratio × final drive / radius / mass: drive acceleration, no losses">
+                      Peak drive
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (g of gears; track g.index) {
+                    <tr>
+                      <td class="gear-name"><span class="swatch" [style.background]="g.color"></span>{{ g.name }}</td>
+                      <td>
+                        <input
+                          type="number"
+                          step="0.01"
+                          [value]="round(g.ratio, 3)"
+                          [disabled]="!!disabled"
+                          (change)="onGearRatio(g.index, $any($event.target).value)" />
+                      </td>
+                      <td class="num">{{ g.ratio ? fmt(g.maxSpeed, 0) + ' km/h' : '–' }}</td>
+                      <td class="num">
+                        {{ g.shiftUp !== null ? fmt(g.shiftUp, 0) : '–' }} /
+                        {{ g.shiftDown !== null ? fmt(g.shiftDown, 0) : '–' }} rpm
+                      </td>
+                      <td class="num">{{ g.index === 1 ? '–' : fmt(g.peakAccel, 1) + ' m/s²' }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+              <p class="note">
+                {{ driveLayout }}. The gear count is the ratios from first on before the first 0
+                {{ level(6) ? "(the game recounts a transmission row's, 0x576360)" : '' }}; the top gear shifts at the
+                redline.
+              </p>
+
+              <app-curve-editor
+                title="Drive acceleration and air drag"
+                hint="Full throttle: drive force of each gear (torque × ratio × final drive / radius, no slip or losses) / mass, the air drag / mass (v² × drag), and the garage's table (RideInfo_BuildDerivedTable 0x581b30: gear by gear at the shift points, 3 mph steps) whose crossing with the drag is the top speed and whose area above it the rating"
+                [series]="accelSeries"
+                [markers]="accelMarkers"
+                [xAxis]="speedAxis"
+                [yAxis]="accelAxis"
+                [height]="280"
+                [describeX]="describeSpeed"></app-curve-editor>
+
+              <h3>Drive train parameters</h3>
+              <ng-container
+                *ngTemplateOutlet="
+                  sliderFields;
+                  context: { path: driveTrainPath, group: 'drive_train' }
+                "></ng-container>
+              <ng-container
+                *ngTemplateOutlet="
+                  fields;
+                  context: { path: driveTrainPath, names: groups['drive_train'] }
+                "></ng-container>
+              <ng-container
+                *ngTemplateOutlet="
+                  fields;
+                  context: { path: driveTrainPath, names: ['front_final_drive', 'rear_final_drive'] }
+                "></ng-container>
+            </div>
+          </ng-template>
+        </mat-tab>
+
+        <mat-tab label="Chassis & tyres">
+          <ng-template matTabContent>
+            <div class="tab">
+              <div class="chart-grid">
+                <app-curve-editor
+                  title="Top view"
+                  hint="Car coordinates (X forward, Y left), stock: drag the wheels or the centre of gravity. The dashed box is the body's dimensions around the centre of gravity (the ride's inertia tensor is made of them); the bars beside the wheels their outer edges"
+                  [series]="wheelSeries"
+                  [xAxis]="planXAxis"
+                  [yAxis]="planYAxis"
+                  [height]="340"
+                  [disabled]="disabled"
+                  (seriesChange)="onPlanChange($event)"></app-curve-editor>
+                <app-curve-editor
+                  title="Tyre grip"
+                  hint="Lateral: the friction circle radius per load (Wheel::FinalizeGroundForce 0x587830); sliding: the sliding force per load (Wheel::GuessGroundForce 0x587330); both x the terrain's grip. The bars show the tuning's tyres (a TIRES level's row, the unique deltas, a drift race's scaling); a drag writes the row or the stock tyres"
+                  [series]="gripSeries"
+                  [xAxis]="gripAxis"
+                  [yAxis]="gripYAxis"
+                  [height]="340"
+                  [disabled]="disabled"
+                  (seriesChange)="onGripChange($event)"></app-curve-editor>
+              </div>
+
+              <table class="gear-table">
+                <thead>
+                  <tr>
+                    <th>Wheel</th>
+                    <th [matTooltip]="describe('wheels', 'radius')">Radius (m)</th>
+                    <th [matTooltip]="describe('wheels', 'width')">Width (m)</th>
+                    <th [matTooltip]="describe('wheels', 'outer_edge')">Outer edge (m)</th>
+                    <th [matTooltip]="describe('wheels', 'wide_body_outer_edge')">Wide body edge (m)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (w of car.wheels; track $index) {
+                    <tr>
+                      <td class="gear-name">{{ ['Front left', 'Front right', 'Rear right', 'Rear left'][$index] }}</td>
+                      @for (f of ['radius', 'width', 'outer_edge', 'wide_body_outer_edge']; track f) {
+                        <td>
+                          <input
+                            type="number"
+                            step="0.001"
+                            [value]="round(w[f], 4)"
+                            [disabled]="!!disabled"
+                            (change)="onCarNumber(['wheels', $index, f], $any($event.target).value)" />
+                        </td>
+                      }
+                    </tr>
+                  }
+                </tbody>
+              </table>
+              <p class="note">
+                Wheelbase {{ fmt(wheelbase, 3) }} m, track {{ fmt(track, 3) }} m (wheels[0] - wheels[3] / wheels[1]:
+                TwoWheelAckermanSteering::SetSteering 0x588240).
+              </p>
+
+              <ng-container *ngTemplateOutlet="sourceNote; context: { category: 1 }"></ng-container>
+              <app-curve-editor
+                title="Spring force over the suspension travel"
+                hint="(max(height, 0) × progression + 1) × stiffness × height from full droop (min_height) to the bump stop (max_height), without damping, the static load and the sway bar (Suspension::ComputeAuxiliaries 0x588580)"
+                [series]="springSeries"
+                [xAxis]="heightAxis"
+                [yAxis]="forceAxis"
+                [height]="240"></app-curve-editor>
+              <div class="chart-grid">
+                @for (side of ['Front', 'Rear']; track side; let i = $index) {
+                  <div>
+                    <h3>{{ side }} suspension</h3>
+                    <ng-container
+                      *ngTemplateOutlet="fields; context: { path: suspensionPath(i), names: null }"></ng-container>
+                    <h3>{{ side }} tyres {{ level(7) ? '(Tires level ' + level(7) + ')' : '' }}</h3>
+                    <ng-container
+                      *ngTemplateOutlet="fields; context: { path: tirePath(i), names: null }"></ng-container>
+                  </div>
+                }
+              </div>
+
+              <h3>Body (stock)</h3>
+              <ng-container
+                *ngTemplateOutlet="
+                  fields;
+                  context: { path: ['rigid_body'], names: groups['rigid_body'] }
+                "></ng-container>
+              <ng-container *ngTemplateOutlet="fields; context: { path: [], names: groups['body'] }"></ng-container>
+              <div class="actions">
+                <button
+                  mat-stroked-button
+                  type="button"
+                  [disabled]="!!disabled || tensorMatchesBox"
+                  (click)="applyBoxTensor()">
+                  Inertia from dimensions
+                </button>
+                <span class="muted">
+                  {{
+                    tensorMatchesBox
+                      ? 'The stored inertia tensor is the box formula of the dimensions and mass, as in every car type of the game'
+                      : 'The stored inertia tensor differs from the box formula of the dimensions and mass: the button makes it again (the game never reads it: every ride gets the box formula, 0x576250)'
+                  }}
+                </span>
+              </div>
+            </div>
+          </ng-template>
+        </mat-tab>
+
+        <mat-tab label="Aero, steering & brakes">
+          <ng-template matTabContent>
+            <div class="tab">
+              <app-curve-editor
+                title="Air drag and downforce"
+                hint="Drag (kN) = v² × drag × (2 - throttle), here at full throttle; downforce (kN) = coefficient × v (straight ahead) at (±1, 0, 0) in car coordinates (Aerodynamics::ResolveForces 0x462f90). With the body aero bonus of the tuning: the level 3 rows of categories 9 and 10 × (suspension + tires + weight levels) / 9"
+                [series]="aeroSeries"
+                [markers]="aeroMarkers"
+                [xAxis]="speedAxis"
+                [yAxis]="kNAxis"
+                [height]="300"
+                [describeX]="describeSpeed"></app-curve-editor>
+              <h3>Aerodynamics (stock)</h3>
+              <ng-container *ngTemplateOutlet="sliderFields; context: { path: ['aero'], group: 'aero' }"></ng-container>
+              <ng-container
+                *ngTemplateOutlet="fields; context: { path: ['aero'], names: groups['aero'] }"></ng-container>
+
+              <div class="chart-grid">
+                <app-curve-editor
+                  title="Steering lock by speed"
+                  [hint]="describe('controls', 'steering_scale')"
+                  [series]="steerSeries"
+                  [xAxis]="speedAxis"
+                  [yAxis]="steerAxis"
+                  [height]="280"
+                  [describeX]="describeSpeed"></app-curve-editor>
+                <app-curve-editor
+                  title="Turning radius at full lock"
+                  hint="wheelbase / tan(front wheel angle): a guide, without slip. The lock: PlayerSteering::GetMaxAngle 0x460a80's analog table or keyboard table (widened 1.45 times by a held input; full throttle, no counter-steering), at most 45°, × steering_scale"
+                  [series]="radiusSeries"
+                  [xAxis]="speedAxis"
+                  [yAxis]="radiusAxis"
+                  [height]="280"
+                  [describeX]="describeSpeed"></app-curve-editor>
+              </div>
+              <h3>Steering and limits (stock)</h3>
+              <ng-container
+                *ngTemplateOutlet="sliderFields; context: { path: ['controls'], group: 'controls' }"></ng-container>
+              <ng-container
+                *ngTemplateOutlet="fields; context: { path: ['controls'], names: groups['controls'] }"></ng-container>
+              <h3>Brakes</h3>
+              <ng-container *ngTemplateOutlet="sourceNote; context: { category: 8 }"></ng-container>
+              <ng-container
+                *ngTemplateOutlet="sliderFields; context: { path: brakePath, group: 'brakes' }"></ng-container>
+              <ng-container
+                *ngTemplateOutlet="fields; context: { path: brakePath, names: groups['brakes'] }"></ng-container>
+            </div>
+          </ng-template>
+        </mat-tab>
+
+        <mat-tab label="Upgrades">
+          <ng-template matTabContent>
+            <div class="tab">
+              <table class="gear-table tunings">
+                <thead>
+                  <tr>
+                    <th>Every category at</th>
+                    <th matTooltip="The garage's peak power (0x580590)">Peak power</th>
+                    <th>Peak torque</th>
+                    <th matTooltip="The garage's 0-60 mph (× 1.2) and 400.5 m times">0-60 / ¼ mile</th>
+                    <th matTooltip="RideInfo_GetTopSpeed 0x580240">Top speed</th>
+                    <th>Mass</th>
+                    <th matTooltip="0 the strongest .. 3">Rating</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (t of tunings; track t.label) {
+                    <tr [class.picked]="isPicked(t)">
+                      <td class="gear-name">
+                        <button
+                          type="button"
+                          class="link"
+                          (click)="setAllLevels(t.levels.level[0], t.levels.unique[0])">
+                          {{ t.label }}
+                        </button>
+                      </td>
+                      <td class="num">{{ fmt(t.stats.peakHp, 0) }} hp</td>
+                      <td class="num">{{ fmt(t.peakTorque * 1000, 0) }} N·m</td>
+                      <td class="num">{{ fmt(t.stats.zeroToSixty, 2) }} s / {{ fmt(t.stats.quarterMile, 2) }} s</td>
+                      <td class="num">{{ fmt(t.topSpeed * 3.6, 0) }} km/h</td>
+                      <td class="num">{{ fmt(t.mass * 1000, 0) }} kg</td>
+                      <td class="num">{{ t.rating ?? '–' }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+              <app-curve-editor
+                title="Torque by level"
+                hint="The ride's torque curve with every category at each level (drift race as picked): the torque and turbo curves, the engine and ECU deltas, the turbo rows and the unique parts added as 0x575bc0 does"
+                [series]="tuningSeries"
+                [xAxis]="rpmAxis"
+                [yAxis]="torqueAxis"
+                [height]="280"
+                [describeX]="describeRpm"></app-curve-editor>
+
+              <div class="chart-grid">
+                <app-curve-editor
+                  title="Engine torque deltas"
+                  [hint]="describe('engine_upgrades', 'torque_curve')"
+                  [series]="deltaSeries['engine']"
+                  [xAxis]="pointAxis"
+                  [yAxis]="deltaAxis"
+                  [height]="240"
+                  [disabled]="disabled"
+                  (seriesChange)="onDeltaChange($event)"></app-curve-editor>
+                <app-curve-editor
+                  title="ECU torque deltas"
+                  [hint]="describe('ecu_upgrades', 'torque_curve')"
+                  [series]="deltaSeries['ecu']"
+                  [xAxis]="pointAxis"
+                  [yAxis]="deltaAxis"
+                  [height]="240"
+                  [disabled]="disabled"
+                  (seriesChange)="onDeltaChange($event)"></app-curve-editor>
+                <app-curve-editor
+                  title="Turbo curves"
+                  [hint]="describe('turbo_upgrades', 'turbo_torque_curve')"
+                  [series]="deltaSeries['turbo']"
+                  [xAxis]="pointAxis"
+                  [yAxis]="deltaAxis"
+                  [height]="240"
+                  [disabled]="disabled"
+                  (seriesChange)="onDeltaChange($event)"></app-curve-editor>
+                <app-curve-editor
+                  title="Unique parts' torque deltas"
+                  [hint]="describe('unique_upgrades', 'engine_torque_curve')"
+                  [series]="deltaSeries['unique']"
+                  [xAxis]="pointAxis"
+                  [yAxis]="deltaAxis"
+                  [height]="240"
+                  [disabled]="disabled"
+                  (seriesChange)="onDeltaChange($event)"></app-curve-editor>
+              </div>
+
+              @for (row of upgradeRows; track row.key) {
+                <h3 [class.picked-head]="row.category !== null && level(row.category)">
+                  {{ row.label }}
+                  @if (row.category !== null && level(row.category)) {
+                    <span class="muted">· level {{ level(row.category) }} picked</span>
+                  }
+                </h3>
+                <div class="level-grid">
+                  @for (i of [0, 1, 2]; track i) {
+                    <div [class.picked-level]="row.category !== null && level(row.category) === i + 1">
+                      <span class="level-label">Level {{ i + 1 }}</span>
+                      <ng-container
+                        *ngTemplateOutlet="
+                          fields;
+                          context: { path: [row.key, i], names: row.names ?? null }
+                        "></ng-container>
+                    </div>
+                  }
+                </div>
+              }
+              <h3>Tyres by level</h3>
+              <div class="level-grid">
+                @for (i of [0, 1, 2]; track i) {
+                  <div [class.picked-level]="level(7) === i + 1">
+                    <span class="level-label">Level {{ i + 1 }}</span>
+                    @for (axle of ['front', 'rear']; track axle) {
+                      <ng-container
+                        *ngTemplateOutlet="
+                          fields;
+                          context: { path: ['tire_upgrades', i, axle], names: ['lateral_grip', 'longitudinal_grip'] }
+                        "></ng-container>
+                    }
+                  </div>
+                }
+              </div>
+              <h3>Unique parts</h3>
+              <ng-container
+                *ngTemplateOutlet="
+                  fields;
+                  context: {
+                    path: ['unique_upgrades'],
+                    names: [
+                      'mass_scale',
+                      'rear_torque_split',
+                      'nitrous_torque_factor',
+                      'brake_torque',
+                      'front_lateral_grip',
+                      'rear_lateral_grip',
+                      'front_longitudinal_grip',
+                      'rear_longitudinal_grip',
+                    ],
+                  }
+                "></ng-container>
+            </div>
+          </ng-template>
+        </mat-tab>
+
+        <mat-tab label="Engine sound">
+          <ng-template matTabContent>
+            <div class="tab">
+              <p class="note">
+                Four blocks: the engine, gear change and nitrous sounds take block n of the ride's ENGINE level n, the
+                turbo sounds block n of its TURBO level (Speed1.exe 0x526420; this tuning: {{ level(2) }} /
+                {{ level(3) }}). Sound rpm = rpm / max rpm × 10000 (0x523c30); volumes 0..32767; times in ms.
+              </p>
+              <div class="chart-grid">
+                <app-curve-editor
+                  title="Volumes by block"
+                  hint="Full volumes of the turbo spool, turbo blow-off, nitrous and gear change sounds and of the engine voice's two layers, per block. Drag a dot"
+                  [series]="volumeSeries"
+                  [xAxis]="volumeKindAxis"
+                  [yAxis]="volumeAxis"
+                  [height]="260"
+                  [disabled]="disabled"
+                  (seriesChange)="onVolumeChange($event)"></app-curve-editor>
+                <app-curve-editor
+                  title="Gear change sound volume"
+                  [hint]="describe('engine_sounds', 'shift_volume')"
+                  [series]="shiftVolumeSeries"
+                  [xAxis]="soundRpmAxis"
+                  [yAxis]="volumeAxis"
+                  [height]="260"></app-curve-editor>
+              </div>
+              <div class="block-pick">
+                Block
+                <select [value]="soundBlock" (change)="pickSoundBlock($any($event.target).value)">
+                  <option value="0">0 (stock)</option>
+                  <option value="1">1 (level 1)</option>
+                  <option value="2">2 (level 2)</option>
+                  <option value="3">3 (level 3)</option>
+                </select>
+                <span class="muted">(by default the block of the ENGINE level picked in the tuning bar)</span>
+              </div>
+              <app-curve-editor
+                title="Layer volumes over the balance"
+                [hint]="describe('engine_sounds', 'layer_a_volume') + ' ' + describe('engine_sounds', 'layer_balance')"
+                [series]="balanceSeries"
+                [markers]="balanceMarkers"
+                [xAxis]="balanceAxis"
+                [yAxis]="volumeAxis"
+                [height]="240"
+                [disabled]="disabled"
+                (markerChange)="onBalanceMarker($event)"></app-curve-editor>
+              <app-curve-editor
+                title="Sound rpm over a gear change"
+                [hint]="
+                  'The player car\'s engine sound rpm through the automatic gearbox\'s shifts of this tuning (' +
+                  shiftSequenceNote +
+                  '), the engine rpm taken as the new gear\'s at once: 0x5292b0 / 0x5293e0 start the sequence, 0x529530 steps it (ramps 0x532670). Up from sound rpm 3000 only: a drop, then a jump above the new rpm settling down to it; down: a drop, a blip above the new rpm (curve 1 - (1 - t)²), a fall (t²), a settle'
+                "
+                [series]="shiftSequenceSeries"
+                [xAxis]="msAxis"
+                [yAxis]="soundRpmAxis"
+                [height]="240"></app-curve-editor>
+              <h3>Block {{ soundBlock }}</h3>
+              <ng-container
+                *ngTemplateOutlet="
+                  fields;
+                  context: { path: ['engine_sounds', soundBlock], names: groups['engine_sound'] }
+                "></ng-container>
+            </div>
+          </ng-template>
+        </mat-tab>
+
+        <mat-tab label="Camera">
+          <ng-template matTabContent>
+            <div class="tab">
+              <app-curve-editor
+                title="Camera views, side view"
+                hint="The eye of each view in car coordinates (X forward, Z up) and its line of sight (0x48b8c0): an outside view (far / near / high chase) looks at the car's centre line at height + distance × tan(pitch), an inside one (bumper, driver's seat) one metre ahead of its eye. Drag a view"
+                [series]="cameraSeries"
+                [xAxis]="distanceAxis"
+                [yAxis]="camHeightAxis"
+                [height]="300"
+                [disabled]="disabled"
+                (seriesChange)="onCameraChange($event)"></app-curve-editor>
+              @for (key of ['views', 'split_screen_views']; track key) {
+                <table class="gear-table">
+                  <thead>
+                    <tr>
+                      <th>{{ key === 'views' ? 'View' : 'Split screen view' }}</th>
+                      <th [matTooltip]="describe('camera', 'views', 'type')">Type</th>
+                      <th [matTooltip]="describe('camera', 'views', 'distance')">Distance (m)</th>
+                      <th [matTooltip]="describe('camera', 'views', 'height')">Height (m)</th>
+                      <th [matTooltip]="describe('camera', 'views', 'side')">Side (m)</th>
+                      <th [matTooltip]="describe('camera', 'views', 'pitch')">Pitch (°)</th>
+                      <th matTooltip="By type, the exe table 0x6fbdf4">Field of view</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (v of car.camera[key]; track $index) {
+                      <tr
+                        [class.inactive]="
+                          $index >= (key === 'views' ? car.camera.num_views : car.camera.num_split_screen_views)
+                        ">
+                        <td class="gear-name">{{ $index }}</td>
+                        <td>
+                          <select
+                            [disabled]="!!disabled"
+                            (change)="onCarNumber(['camera', key, $index, 'type'], $any($event.target).value, true)">
+                            @for (t of viewTypes; track t; let i = $index) {
+                              <option [value]="i" [selected]="i === v.type">{{ i }} {{ t }}</option>
+                            }
+                          </select>
+                        </td>
+                        @for (f of ['distance', 'height', 'side']; track f) {
+                          <td>
+                            <input
+                              type="number"
+                              step="0.01"
+                              [value]="round(v[f], 3)"
+                              [disabled]="!!disabled"
+                              (change)="onCarNumber(['camera', key, $index, f], $any($event.target).value)" />
+                          </td>
+                        }
+                        <td>
+                          <input
+                            type="number"
+                            step="0.1"
+                            [value]="pitchDeg(v.pitch)"
+                            [disabled]="!!disabled"
+                            (change)="setPitch(key, $index, $any($event.target).value)" />
+                        </td>
+                        <td class="num">{{ viewFov(v.type) }}°</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              }
+              <ng-container
+                *ngTemplateOutlet="fields; context: { path: ['camera'], names: groups['camera'] }"></ng-container>
+            </div>
+          </ng-template>
+        </mat-tab>
+
+        <mat-tab label="HUD">
+          <ng-template matTabContent>
+            <div class="tab">
+              <app-curve-editor
+                title="Drag race tachometer needle"
+                [hint]="describe('gauges', 'tach_min_angle') + '. ' + describe('gauges', 'tach_max_angle')"
+                [series]="gaugeSeries"
+                [xAxis]="rpmAxis"
+                [yAxis]="needleAxis"
+                [height]="240"
+                [describeX]="describeRpm"></app-curve-editor>
+              <p class="note">
+                Speed1.exe reads only these needle angles, for the drag race HUD; the other HUDs' gauges come from the
+                front end packages. The rest of the block is NFS Hot Pursuit 2's gauge layout, not read.
+              </p>
+              <ng-container *ngTemplateOutlet="fields; context: { path: ['gauges'], names: null }"></ng-container>
+            </div>
+          </ng-template>
+        </mat-tab>
+
+        <mat-tab label="Front end & traffic">
+          <ng-template matTabContent>
+            <div class="tab">
+              <h3>Career and front end</h3>
+              <ng-container
+                *ngTemplateOutlet="fields; context: { path: [], names: groups['front_end'] }"></ng-container>
+              <app-curve-editor
+                title="Weight in the random traffic pick"
+                [hint]="describe('traffic_weights')"
+                [series]="weightSeries"
+                [xAxis]="weightGroupAxis"
+                [yAxis]="weightAxis"
+                [height]="200"
+                [disabled]="disabled"
+                (seriesChange)="onWeightChange($event)"></app-curve-editor>
+              <h3>Paints</h3>
+              <p class="note">
+                Paint numbers {{ car.skins.slice(0, car.num_skins).join(', ') || 'none' }}: a traffic car picks one of
+                them at random, which the ride then ignores (RideInfo_Init 0x57d160 always takes paint 1). The paint
+                records are GLOBALB's chunk 0x34601 (`NfsuCarSkins`); the racers' paints are parts of the part database
+                (BASE_PAINT, `default_paint`).
+              </p>
+              <ng-container *ngTemplateOutlet="fields; context: { path: [], names: groups['paints'] }"></ng-container>
+              <h3>Names and files</h3>
+              <ng-container *ngTemplateOutlet="fields; context: { path: [], names: groups['identity'] }"></ng-container>
+            </div>
+          </ng-template>
+        </mat-tab>
+
+        <mat-tab label="All fields">
+          <ng-template matTabContent>
+            <div class="tab">
+              <app-compound-block-ui
+                [resourceId]="carId"
+                [resourceName]="car.name"
+                [resourceSchema]="carSchema"
+                [resourceData]="car"
+                [hideName]="true"
+                [hideBlockActions]="true"
+                [disabled]="disabled"></app-compound-block-ui>
+            </div>
+          </ng-template>
+        </mat-tab>
+      </mat-tab-group>
+    </div>
+  </div>
+}

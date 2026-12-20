@@ -1,11 +1,14 @@
 """NFS Underground car data of GLOBAL/GLOBALB.BUN, field meanings from Speed1.exe v1.4 (nfs-web `decomp/nfsu`): the
-light materials (chunk 0x135200, also NFSU2's), the car types (0x34600) and the car part database (0x80034602)"""
+light materials (chunk 0x135200, also NFSU2's), the car types (0x34600), their paints (0x34601) and the car part
+database (0x80034602)"""
 
+import struct
 from typing import Optional
 
 from library.read_blocks import ArrayBlock, BytesBlock, DeclarativeCompoundBlock, DecimalBlock, IntegerBlock
 from library.read_blocks.misc.value_validators import Eq
 from library.read_blocks.strings import UTF8Block
+from resources.eac.fields.numbers import IntegerAngleBlock
 from resources.blackbox.chunks import (
     ChunkBlock,
     chunk_rest,
@@ -1154,10 +1157,295 @@ def _levels(child, what: str):
     )
 
 
+# NFSU car types after the upgrade tables: engine sounds, camera views, HUD gauges, front end values, as Speed1.exe
+# reads them (nfs-web decomp/nfsu/port-work/car-specs: car-specs.md, fieldscan.py). The sound rpm of the engine sounds
+# is 10000 at the ride's max_rpm (Speed1.exe 0x523c30: engine rpm / max_rpm x 10000); volumes 0..32767 (full)
+_NOT_READ = 'not read by Speed1.exe'
+
+
+def _s16(description: str):
+    return IntegerBlock(length=2, is_signed=True), {'description': description}
+
+
+class NfsuCarTypeEngineSound(DeclarativeCompoundBlock):
+    block_description = (
+        'Engine sound of a car type at one upgrade level (0x64 bytes, 4 at +0x9c0; NFS Hot Pursuit 2 has another '
+        'layout). The car sound (the player car CarSound_CreatePlayer Speed1.exe 0x51d510, an AI car CarSound_CreateAI '
+        "0x51d6b0, both set up by 0x526420) keeps block n of the ride's ENGINE level n (RideInfo + 0x10; 3 while "
+        '0x734658 is set) at sound + 0x1f0c for the engine, shift and nitrous sounds, and gives the turbo sounds (made '
+        'only when the ride has turbo torque) block n of its TURBO level (RideInfo + 0x14). rpm values are sound rpm '
+        "(10000 at the ride's max_rpm: 0x523c30), volumes 0..32767, times in ms unless said otherwise. The shift "
+        'sequences run as ramps of the sound rpm (0x532670: linear, curve 2 squared, curve 3 1 - (1 - t)^2): up when '
+        'the new gear is higher (0x526b33), down otherwise; the up and down starts (0x5292b0, 0x5293e0) are the player '
+        "car's, an AI car's ramp over a fixed 300 ms (0x523990, 0x523a70); the steps after them are both's (player "
+        '0x529530, AI 0x523e30)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        turbo_spool_volume = _s16(
+            'Turbo spool sound volume at full spool ("SND:Turbo Spool" 0x528830: it x spool / turbo_spool_max); '
+            '8000..29500'
+        )
+        blow_off_volume_1 = _s16(
+            'Turbo blow-off volume when 0x528470 is called with 1 (x the spool fraction); both callers (0x528b60, '
+            '0x524143) pass 0: never used. 12000..32000'
+        )
+        blow_off_volume = _s16(
+            'Turbo blow-off sound volume ("SND: Turbo" 0x528470, started by 0x528b60 / 0x524143 when the throttle '
+            'drops): '
+            'it x the spool fraction; 12000..32500'
+        )
+        nitrous_volume = _s16('Nitrous sound volume ("SND: Nitrous" 0x527740, 0x527850); 26000..32767')
+        shift_volume = _s16(
+            'Gear change sound volume ("SND: Shift" 0x529100, after shift_up_clunk_delay / shift_down_clunk_delay): '
+            'it x sin((0.1 + 0.9 x clamp((sound rpm - 1500) / 6500, 0, 1)) x 90 degrees); 16000..32767'
+        )
+        layer_a_volume = _s16(
+            "Volume of the engine voice's first layer (voice + 0x24: 0x5236d0, 0x52bf70; set by 0x5235a0, 0x529cd0): "
+            'x sin(balance / 1024 x 90 degrees), the balance from layer_balance (exe table 0x6f7220: 32767 x cos(i / '
+            '512 '
+            'x 90 degrees)); it gets + load x load_volume, + it x the shift up boost and, at load, moves towards '
+            'layer_b_volume (load_crossfade); 14000..31500'
+        )
+        layer_b_volume = _s16(
+            "Volume of the engine voice's second layer (voice + 0x28): x cos(balance / 1024 x 90 degrees), with the "
+            'same '
+            'additions; 19000..32767'
+        )
+        unused_e = (IntegerBlock(length=2, is_signed=True), {'description': f'0 in every block, {_NOT_READ}'})
+        turbo_spool_max = (
+            DecimalBlock(length=4),
+            {
+                'description': "Maximum of the turbo's spool (0x528830): the spool grows by sound + 0x1278 (1.38 while "
+                'the throttle flag sound + 0x1f10 is on) per update and falls by 0.5 without it, up to it x (0.4 at '
+                'sound rpm 1000 .. 1 from 1100); the spool fraction (spool / it) scales the turbo volumes; 25..60'
+            },
+        )
+        shift_up_rpm_drop = _s16(
+            'Up-shift: the sound rpm first falls by it (0x5292b0, the player car, from sound rpm 3000 on); 600..1000'
+        )
+        shift_up_drop_time = _s16('Time of that fall (0x5292b0); 300..600')
+        shift_up_rpm_overshoot = _s16(
+            "Up-shift, next: from the new gear's sound rpm + it down to it (0x529530 / 0x523e30 state 1); 1500..2250"
+        )
+        shift_up_settle_time = _s16('Time of that ramp; 200..500')
+        shift_up_boost_time = _s16('Time the shift up boost decays over (to 0); 300..800')
+        unused_1e = (IntegerBlock(length=2, is_signed=True), {'description': f'0 in every block, {_NOT_READ}'})
+        shift_up_boost = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Up-shift: the layer volumes get + volume x it, decaying to 0 over shift_up_boost_time '
+                '(the ramp sound + 0x1c8c, added in 0x5235a0 / 0x529cd0); 0.01..1.4'
+            },
+        )
+        shift_up_clunk_delay = (
+            DecimalBlock(length=4),
+            {'description': 'Seconds from an up-shift to its gear change sound (0x5292b0: sound + 0x1d50); 0.1 or 0.2'},
+        )
+        shift_down_rpm_drop = _s16('Down-shift: the sound rpm first falls by it (0x5293e0, the player car); 600..800')
+        shift_down_drop_time = _s16('Time of that fall (0x5293e0); 250..252')
+        shift_down_blip = _s16(
+            "Down-shift, next: the sound rpm rises to the new gear's + it (curve 3) while the throttle sound blips to "
+            '100 '
+            '(0x529530 / 0x523e30 state 3); 600..1000'
+        )
+        shift_down_blip_time = _s16('Time of that rise; 400 in every block')
+        shift_down_blip_drop = _s16('Then the sound rpm falls by it (curve 2), the throttle back to 0 (state 4); 500')
+        shift_down_blip_drop_time = _s16('Time of that fall; 370 in every block')
+        shift_down_settle_rate = (
+            DecimalBlock(length=4),
+            {
+                'description': "Then the sound rpm goes to the new gear's over |difference| x it ms, at most 800 "
+                '(state '
+                '5); 0.85 in every block'
+            },
+        )
+        shift_down_clunk_delay = (
+            DecimalBlock(length=4),
+            {'description': 'Seconds from a down-shift to its gear change sound (0x5293e0); 0.1 or 0.2'},
+        )
+        layer_balance = _s16(
+            'Balance of the two layers, 0..1024 (0: layer_b_volume only, 1024: layer_a_volume only): an AI car takes '
+            'it '
+            '(0x523560); the player car takes it + a 16-bit angle of its sound (sound + 0x220 folded at 0x8000, / 32: '
+            '0..1023), clamped to 0..1024 (0x52c140, a vtable entry without a Ghidra function before this work); also '
+            "the turbo voice's +0x14; 50..200"
+        )
+        mode_2_layer_balance = _s16(
+            "The player car's layer balance while its sound + 0x2b0 is 2 (0x52c140; the volumes and voices treat that "
+            'mode apart too: 0x529cd0, 0x52bc50); 750..1000'
+        )
+        load_rise_time = (
+            DecimalBlock(length=4),
+            {
+                'description': 'The engine load (0..1, sound + 0x18dc: 0x529ea0) rises to 1 over it x 1000 / |ratio of '
+                "the current gear| ms (0x52a040: first gear's in neutral or below 0.01), while the sound rpm is at "
+                'least '
+                '5000 (6000 from 3rd gear: exe table 0x6b6644) and the throttle flag is on; 3..8'
+            },
+        )
+        load_rise_drop = (
+            DecimalBlock(length=4),
+            {'description': 'The rise starts from max(0, load - it) (0x52a0f0); 0.3..0.8'},
+        )
+        load_volume = (
+            DecimalBlock(length=4),
+            {'description': 'Added to both layer volumes x load (0x529ea0: sound + 0x18e4); 4000..12500'},
+        )
+        load_crossfade = (
+            DecimalBlock(length=4),
+            {
+                'description': 'At load the quieter layer moves towards the louder: + difference x it x load '
+                '(0x5235a0, '
+                '0x529cd0); 0.4..1.4'
+            },
+        )
+        load_fall_time = _s16(
+            'The load falls to 0 over it x load ms (0x52a190) when the sound rpm drops below the threshold or the '
+            'throttle '
+            'flag goes off; 3000..8000'
+        )
+        pitch_offset = _s16(
+            "Pitch of the engine voice (voice + 0x4c, -16383..16383): the player car's (0x52bf70) = (it + 16383) x (1 "
+            '+ '
+            "0.122 x sound + 0x126c, no writer found) - 16383; an AI car's (0x5236d0) = (it + 16383) x sound + 0xd8 + "
+            'its detune (0, 500, 1000 or 1500 by creation order: 0x5234c0) - 16383; the voice at sound + 0x1b8c '
+            "(0x52bc50) the player car's minus 300; -4000..4000 (0 or -1 on traffic)"
+        )
+        unused = (BytesBlock(length=16), {'description': f'Zeros in every block, {_NOT_READ}'})
+
+
+class NfsuCarTypeCameraView(DeclarativeCompoundBlock):
+    block_description = (
+        'A camera view of a car type (0x10 bytes; NFS Hot Pursuit 2: 0x20): its eye in car coordinates (X forward, Y '
+        'left, Z up). Set up by Speed1.exe 0x480750, placed every frame by 0x48b8c0: the eye is (distance, side, '
+        'height); an outside view (types 0, 1, 4) looks at (0, 0, height + distance x tan(pitch + p)), an inside one '
+        '(2, 3) at (distance + 1, 0, height - tan(pitch + p)), p a run-time pitch offset; the field of view by type '
+        'from the exe table 0x6fbdf4 (16-bit angles: 13020 = 71.5 degrees for 0, 1, 4, 16384 = 90 degrees for 2, 3)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        type = (
+            IntegerBlock(length=2, is_signed=True),
+            {
+                'description': 'View type, the key of the lookup (0x47d680: the first view of the wanted type): stock '
+                "0 far chase, 1 near chase, 2 bumper, 3 the driver's seat, 4 high chase. The player's view cycle "
+                '(0x42e020: a list of 4 types at Player + 0x2c) replaces 3 and values outside 0..5 by 0; a missing '
+                "type falls back to type 0's view (0x480750...)"
+            },
+        )
+        pitch = (
+            IntegerAngleBlock(full_turn=0x10000, length=2, is_signed=True),
+            {'description': 'Pitch, 16-bit angle (0x10000 a turn), > 0 looking down (bumper 500, high chase 3040)'},
+        )
+        distance = (
+            DecimalBlock(length=4),
+            {'description': 'X of the eye, m (< 0 behind the car: far chase -5.8 / -8.2; bumper 0.716 ahead)'},
+        )
+        height = (DecimalBlock(length=4), {'description': 'Z of the eye, m (0.64..3.45)'})
+        side = (DecimalBlock(length=4), {'description': "Y of the eye, m (the driver's seat views -0.44 / -0.315)"})
+
+
+class NfsuCarTypeCamera(DeclarativeCompoundBlock):
+    block_description = (
+        "Camera views of a car type (0xb0 bytes; NFS Hot Pursuit 2's CameraInfo with 5 views of 0x10 bytes): the same "
+        "in every car type but the chase views' height (1.9 on GOLF, FOCUS, PEUGOT, else 1.7). Looked up by type by "
+        'Speed1.exe 0x47d680 (camera in EAX, type in EDI; the drive cameras '
+        '0x480750, 0x489690, 0x48afd0, 0x48b3c0, 0x48bcb0, 0x48d6e0, 0x48df00, 0x4be6c0)'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        num_views = (
+            IntegerBlock(length=4),
+            {'description': 'Number of views searched (5; 0x47d680, a random one of them: 0x47e300)'},
+        )
+        num_split_screen_views = (
+            IntegerBlock(length=4),
+            {'description': 'Number of split_screen_views searched in view mode 3 (g_ViewMode 0x7364a0; 5)'},
+        )
+        unused = (BytesBlock(length=8), {'description': f'Zeros in every car type, {_NOT_READ}'})
+        views = (ArrayBlock(child=NfsuCarTypeCameraView(), length=5), {'description': 'Views'})
+        split_screen_views = (
+            ArrayBlock(child=NfsuCarTypeCameraView(), length=5),
+            {'description': 'Views in view mode 3 (lower and further back)'},
+        )
+
+
+class NfsuCarTypeGauges(DeclarativeCompoundBlock):
+    block_description = (
+        "HUD gauges of a car type (0x50 bytes). Speed1.exe reads the tachometer needle's angles only: the drag race "
+        'HUD '
+        '(made when RaceOptions + 0x54, 0x78a344, or 0x7361a8 is set, the flags of the drag engine heat too: '
+        'Engine::ComputeAuxiliaries 0x46ca90; update 0x4a4a50) turns its needle by 0x4a57d0: angle = min + (max - min, '
+        "+ 360 when max <= min) x clamp(rpm / the ride's max_rpm, 0, 1), wrapped into -360..360 degrees. The other "
+        "HUDs' needles (0x4a0f50 -> 0x4a0ea0) take exe constants by max_rpm; the gauge layout comes from the FEngine "
+        'packages'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        unused_0 = (
+            IntegerBlock(length=4),
+            {'description': f'0 on 18 racers, 1 on CIVIC, TIBURON and the traffic cars; {_NOT_READ}'},
+        )
+        split_screen_tach_min_angle = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Needle at 0 rpm with two players, degrees (0x4a57d0 with RaceOptions.num_players '
+                '0x78a320 != 1, which its only caller 0x4a4a50 never calls it with: never used); 85 or 7'
+            },
+        )
+        split_screen_tach_max_angle = (
+            DecimalBlock(length=4),
+            {'description': 'Needle at max_rpm with two players, degrees (never used, as the minimum); 270 or 275'},
+        )
+        tach_min_angle = (
+            DecimalBlock(length=4),
+            {'description': 'Drag race tachometer needle at 0 rpm, degrees (0x4a57d0, one player); -43 (S2000 -43.5)'},
+        )
+        tach_max_angle = (
+            DecimalBlock(length=4),
+            {
+                'description': "Drag race tachometer needle at the ride's max_rpm, degrees (0x4a57d0, one player); 43 "
+                '(S2000 43.75)'
+            },
+        )
+        unused_14 = (IntegerBlock(length=4), {'description': f'0 in every car type, {_NOT_READ}'})
+        unused_18 = (
+            DecimalBlock(length=4),
+            {
+                'description': f'8000 or 7000 (the groups of unused_0); {_NOT_READ}: NFS Hot Pursuit 2 has its '
+                f'tachometer '
+                "texture's rpm in this place of the block (`Nfs6Ps2CarGauges`, 8 bytes later in NFSU)"
+            },
+        )
+        unused_1c = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=2),
+            {'description': f'(173, 61) or (64, 64); {_NOT_READ}'},
+        )
+        unused_20 = (
+            _floats(8),
+            {
+                'description': '(48, 210, 48, 204, 0, 200, 0, 300) or (53, 300, 53, 299, 0, 220, 0, 360); '
+                f"{_NOT_READ}: NFS Hot Pursuit 2's speedometer angles and scales in this order"
+            },
+        )
+        unused_40 = (
+            ArrayBlock(child=IntegerBlock(length=2, is_signed=True), length=6),
+            {
+                'description': f'(82, 70, 101, 11, 50, 20) or (64, 64, 115, 0, 91, 0); {_NOT_READ}: NFS Hot Pursuit '
+                f"2's "
+                'speedometer centre, readout and overlay positions'
+            },
+        )
+        unused_4c = (IntegerBlock(length=4), {'description': f'0 in every car type, {_NOT_READ}'})
+
+
 class NfsuCarTypeInfo(DeclarativeCompoundBlock):
     block_description = (
-        'A car type: its names, files, physics, upgrades, default paint (Speed1.exe 0x57c8b0, the table 0x734588). '
-        'The physics (+0x110..+0x3c0) and the upgrade levels (+0x3c0..+0x9bc) make the physics of a ride: copied to '
+        'A car type: its names, files, physics, upgrades, engine sounds, camera views, HUD gauges, front end and '
+        'traffic values (CarTypeInfo, 0xc90 bytes; Speed1.exe 0x57c8b0, the table 0x734588: Car + 0xc, CarRenderInfo + '
+        '8). The physics (+0x110..+0x3c0) and the upgrade levels (+0x3c0..+0x9bc) make the physics of a ride: copied '
+        'to '
         'it with the levels applied (RideInfo_ApplyUpgrades 0x57f2b0); the 20 racing cars have levels in every '
         'category, the 15 traffic cars in WEIGHT_REDUCTION, SUSPENSION, NITROUS, TRANSMISSION, TIRES and BRAKES only'
     )
@@ -1174,13 +1462,20 @@ class NfsuCarTypeInfo(DeclarativeCompoundBlock):
         )
         geometry_path = (UTF8Block(length=32), {'description': 'Path of GEOMETRY.BIN'})
         compressed_geometry_path = (UTF8Block(length=32), {'description': 'Path of GEOMETRY.LZC'})
-        unk0 = (BytesBlock(length=0x40), {'is_unknown': True, 'description': '0 in every car type'})
+        unused_80 = (
+            BytesBlock(length=0x40),
+            {
+                'description': f'Zeros in every car type, {_NOT_READ} (NFS Hot Pursuit 2 has the paths of the '
+                f'dashboard '
+                'model here)'
+            },
+        )
         manufacturer = (UTF8Block(length=16), {'description': 'Manufacturer, e.g. "NISSAN"'})
         name_hash = (
             IntegerBlock(length=4),
             {'description': 'Hash of `name`: the `car` of its parts; a saved garage car is matched by it (0x4ac5a0)'},
         )
-        unk1 = (DecimalBlock(length=4), {'is_unknown': True, 'description': '1.92 in every car type'})
+        unused_d4 = (DecimalBlock(length=4), {'description': f'1.92 in every car type, {_NOT_READ}'})
         is_hp = (
             IntegerBlock(length=1, is_signed=True),
             {
@@ -1188,7 +1483,41 @@ class NfsuCarTypeInfo(DeclarativeCompoundBlock):
                 "+ 0x13c), NFS Hot Pursuit 2's HP versions (PhysicsMover ctor 0x476c26). 0 in every car type"
             },
         )
-        unk2 = (BytesBlock(length=0x37), {'is_unknown': True})
+        num_skins = (
+            IntegerBlock(length=1, is_signed=True),
+            {
+                'description': 'Number of paint numbers in `skins` (1; traffic 1..8, LANCER 0): a traffic car takes '
+                'skins[random % it] (0x4b3ac0, CarTypeInfo::GetPaint 0x57d120: kind 1 takes paint 1 or 2 instead), '
+                'which RideInfo_Init 0x57d160 ignores (RideInfo + 7, the paint number, is always 1); the car type '
+                'iterator 0x57cfa0 (the traffic pick 0x57d000) skips car types of a kind other than 1 with none'
+            },
+        )
+        unused_da = (BytesBlock(length=2), {'description': f'Zeros in every car type, {_NOT_READ}'})
+        tyre_size = (
+            IntegerBlock(length=1, is_signed=True),
+            {
+                'description': 'Tyre size, inches (23..26): the WHEELS parts offered and fitted are those whose '
+                "OUTER_RADIUS is it (0x50d420, 0x50e890, 0x4c7790). The same byte as NFSU2's `tyre_size`"
+            },
+        )
+        unused_dd = (
+            IntegerBlock(length=1),
+            {'description': f"14..18, {_NOT_READ} (NFSU2's smallest rim size, `Nfsu2CarTypeInfo.min_rim_size`)"},
+        )
+        unused_de = (
+            IntegerBlock(length=1),
+            {'description': f"17..20, {_NOT_READ} (NFSU2's largest rim size)"},
+        )
+        unused_df = (IntegerBlock(length=1), {'description': f'0 in every car type, {_NOT_READ}'})
+        unused_e0 = (_floats(4), {'description': f'(1.28, 0, 0.32, 0) in every car type, {_NOT_READ}'})
+        unused_f0 = (
+            _floats(4),
+            {
+                'description': f'(-0.242, 0.405, -0.04, 0) in every car type, {_NOT_READ} (NFS Hot Pursuit 2 has the '
+                "driver model's position here)"
+            },
+        )
+        unused_100 = (_floats(4), {'description': f'(0.503, 0, 0.605, 0) in every car type, {_NOT_READ}'})
         center_of_gravity = (
             ArrayBlock(child=DecimalBlock(length=4), length=3),
             {
@@ -1237,7 +1566,16 @@ class NfsuCarTypeInfo(DeclarativeCompoundBlock):
         brake_upgrades = _levels(NfsuBrakeUpgrade(), 'BRAKES (category 8)')
         suspension_upgrades = _levels(NfsuSuspensionUpgrade(), 'SUSPENSION (category 1)')
         unique_upgrades = (NfsuUniqueUpgrades(), {'description': 'Unique parts'})
-        unk3 = (BytesBlock(length=0x294), {'is_unknown': True})
+        unused_9bc = (IntegerBlock(length=4), {'description': f'0 in every car type, {_NOT_READ}'})
+        engine_sounds = (
+            ArrayBlock(child=NfsuCarTypeEngineSound(), length=4),
+            {
+                'description': 'Engine sounds by upgrade level: [n] for ENGINE level n (the engine, shift and nitrous '
+                'sounds) and TURBO level n (the turbo sounds) of the ride (Speed1.exe 0x526420)'
+            },
+        )
+        camera = (NfsuCarTypeCamera(), {'description': 'Camera views'})
+        gauges = (NfsuCarTypeGauges(), {'description': 'HUD gauges'})
         car_type_index = (
             IntegerBlock(length=4),
             {'description': 'Its own index in the table: a ride is made of the car type of this index (RideInfo + 0)'},
@@ -1251,16 +1589,66 @@ class NfsuCarTypeInfo(DeclarativeCompoundBlock):
                 "menus' performance ranges (0x581d30)"
             },
         )
-        unk4 = (IntegerBlock(length=4), {'is_unknown': True})
+        default_status = (
+            IntegerBlock(length=2, is_signed=True),
+            {
+                'description': "0: in the front end's car lists from the start; not 0 (4): only once unlocked (an "
+                'entry '
+                'of the unlock table 0x737668 with kind 0, this car type index and its +0x30 flag set, or 0x5a1630: '
+                'the '
+                'unlock-all flags 0x73494c / 0x735ec1, a career unlock of kind 2): the lists 0x4bc170, 0x4c66d0, '
+                '0x4e0d90. 0 on GOLF, MIATA, NEON, CIVIC, PEUGOT, CELICA, ECLIPSE, RX7'
+            },
+        )
+        unused_c5a = (
+            IntegerBlock(length=2, is_signed=True),
+            {'description': f'4 (0 on FOCUS, MIATA, NEON), {_NOT_READ}'},
+        )
         default_paint = (
             IntegerBlock(length=4),
             {'description': 'Hash of the part (`NfsuCarPart.part`) of its default BASE_PAINT (0x4bca40)'},
         )
-        unk5 = (BytesBlock(length=0x30), {'is_unknown': True})
+        traffic_weights = (
+            _floats(5),
+            {
+                'description': 'Weight of the car type when a traffic car type is picked at random (0x57d000, kind 2 '
+                'car types with a model and skins: 0x57cfa0), by track group: [race number / 10 - 1] for race numbers '
+                'below 1000 (group 6: [4]), [0] for the others; 1 on the racers (never picked: kind 0), 0 or 1 on '
+                'traffic'
+            },
+        )
+        default_skin = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Paint number of the ride 0x4b26f0 makes of the car type (passed to RideInfo_Init '
+                '0x57d160, which ignores it); 1 in every car type'
+            },
+        )
+        unused_c78 = (IntegerBlock(length=4), {'description': f'0 in every car type, {_NOT_READ}'})
+        price = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Price in the career, dollars: buying the car takes it from the cash (0x5a2540: '
+                'career + 0x1374, the spent total + 0x137c), the car lot shows it (0x4c44c0). Racers 8000 (GOLF) .. '
+                '35000 (350Z), traffic 1'
+            },
+        )
+        skins = (
+            ArrayBlock(child=IntegerBlock(length=1, is_signed=True), length=12),
+            {
+                'description': 'Paint numbers: the first num_skins are picked from for a traffic car (0x4b3ac0, '
+                '0x57d120: entry random % num_skins); 1 on the racers, 1.. num_skins on traffic'
+            },
+        )
+        unused_c8c = (
+            IntegerBlock(length=4),
+            {'description': f'1 on the racers, 0 on traffic, {_NOT_READ}'},
+        )
 
 
 class NfsuCarTypeInfos(ChunkBlock):
     block_description = 'Car types: 35 records of 0xc90 bytes, read in place (Speed1.exe 0x57c8b0)'
+    serializer = 'NfsuCarSpecsSerializer'
 
     CHUNK_ID = 0x00034600
     ALIGNMENT = 0x10
@@ -1271,6 +1659,65 @@ class NfsuCarTypeInfos(ChunkBlock):
 
     class Fields(ChunkBlock.Fields):
         car_types = (records_to_chunk_end(NfsuCarTypeInfo(), 0xC90), {'description': 'Car types'})
+
+
+class NfsuCarSkin(DeclarativeCompoundBlock):
+    block_description = (
+        "A paint of a car type (0x40 bytes, NFS Hot Pursuit 2's `Nfs6Ps2CarSkin` layout). Speed1.exe looks a paint up "
+        "by car type index and paint number (the ride's RideInfo + 7, always 1) in three places (0x4322a0, the "
+        'CarRenderInfo ctor 0x56a130, 0x56dc30) and discards the record found every time: only the first two fields '
+        'are '
+        'read'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        car_type_index = (IntegerBlock(length=4), {'description': 'Index of the car type (`NfsuCarTypeInfo`), 0..34'})
+        skin_number = (IntegerBlock(length=4), {'description': 'Paint number, 1..8 (`NfsuCarTypeInfo.skins`)'})
+        unused_name = (
+            UTF8Block(length=32),
+            {'description': f'Name of the paint, e.g. "Silver", "Metal" on traffic; {_NOT_READ}'},
+        )
+        unused_color_bit = (
+            IntegerBlock(length=4),
+            {
+                'description': f"Colour, one bit: 0x20 (silver) or 0x1 on the racers, 0x2000 on the traffic cars' "
+                f'"Metal" paints; {_NOT_READ} (NFS Hot Pursuit 2\'s color_bit)'
+            },
+        )
+        unused_lighting_material_hash = (
+            IntegerBlock(length=4),
+            {
+                'description': 'Name hash: of a light material of GLOBALB (`NfsuLightMaterial`, e.g. METPAINTSILVER) '
+                f'on the traffic cars and some racers, of "SILVER" (no such material) on the others; {_NOT_READ}'
+            },
+        )
+        unused_swatch_hash = (
+            IntegerBlock(length=4),
+            {'description': f'Name hash of a colour swatch texture, e.g. "COLORSWATCH_SILVER"; {_NOT_READ}'},
+        )
+        unused = (BytesBlock(length=12), {'description': f'Zeros in every paint, {_NOT_READ}'})
+
+
+class NfsuCarSkins(ChunkBlock):
+    block_description = (
+        'Paints of the car types (GLOBALB chunk 0x34601, 95 records of 0x40 bytes): LoaderCarTypeInfo Speed1.exe '
+        '0x57c8b0 keeps a pointer to the payload at 0x734590 and the count (length / 0x40) at 0x734594'
+    )
+    serializer = 'NfsuCarSpecsSerializer'
+
+    CHUNK_ID = 0x00034601
+
+    def matches_chunk(self, ctx) -> bool:
+        # NFSU2's chunk 0x34601 (the same records, colour bits 0) and NFS Hot Pursuit 2's (car types up to 63) differ
+        length = peek_chunk_length(ctx)
+        if length == 0 or length % 0x40:
+            return False
+        payload = peek_chunk_payload(ctx, length)
+        records = [struct.unpack_from('<2i32s3I', payload, i) for i in range(0, length, 0x40)]
+        return all(0 <= car < 35 and color != 0 for car, _, _, color, _, _ in records)
+
+    class Fields(ChunkBlock.Fields):
+        skins = (records_to_chunk_end(NfsuCarSkin(), 0x40), {'description': 'Paints'})
 
 
 class Nfsu2CarTypeInfo(DeclarativeCompoundBlock):
@@ -1312,6 +1759,7 @@ class Nfsu2CarTypeInfo(DeclarativeCompoundBlock):
 
 class Nfsu2CarTypeInfos(ChunkBlock):
     block_description = 'NFSU2 car types: records of 0x890 bytes'
+    serializer = 'NfsuCarSpecsSerializer'
 
     CHUNK_ID = 0x00034600
     ALIGNMENT = 0x10
@@ -1735,6 +2183,7 @@ class NfsmwCarTypeInfo(DeclarativeCompoundBlock):
 
 class NfsmwCarTypeInfos(ChunkBlock):
     block_description = 'NFSMW car types: records of 0xD0 bytes'
+    serializer = 'NfsuCarSpecsSerializer'
 
     CHUNK_ID = 0x00034600
     ALIGNMENT = 0x10

@@ -1965,8 +1965,8 @@ def nfsu_car_export(
 ) -> List[str]:
     """The export of an NFS Underground / NFSU2 car GEOMETRY.BIN (`data`) to `path`, reading the files of `paths` (keys
     `car_textures`, `shared_textures`, `global`, `vinyls`): geometry.obj (`NfsuCarRendering`, the meshes under their
-    full names `nfsu_car_mesh_names`, split by light material), the textures in "assets/" and car.json
-    (`nfsu_car_json`). For the import (`serializers/misc/nfsu_car_import.py`): `objects` is filled with the exported
+    full names `nfsu_car_mesh_names`, split by light material), the textures in "assets/", car.json
+    (`nfsu_car_json`) and car_types.json (the car's car type of GLOBALB, `write_nfsu_car_type_json`). For the import (`serializers/misc/nfsu_car_import.py`): `objects` is filled with the exported
     objects (`NfsuExportedObject`), `exported` with the textures (`textures`: name hash -> (texture info, ...) of the
     packs read, with the slots' aliases; `names`: name hash -> exported name; `images`: the hashes of the images made
     by the export, the car skin)"""
@@ -1975,6 +1975,7 @@ def nfsu_car_export(
     from library.utils import path_join
     from library.utils.id import id_to_path
     from resources.blackbox.geometries.nfsu import nfsu_car_markers, nfsu_car_mesh_names
+    from serializers.nfsu_car_specs import write_nfsu_car_type_json
     from serializers.geometries import (
         bin_hash,
         find_nfsu_car_textures,
@@ -2044,7 +2045,8 @@ def nfsu_car_export(
     info_path = path_join(path, 'car.json')
     with open(info_path, 'w') as f:
         json.dump(info, f)
-    return written + [info_path]
+    car_types_path = write_nfsu_car_type_json(car_data.car_types, car, path) if car_data else None
+    return written + [info_path] + ([car_types_path] if car_types_path else [])
 
 
 # a shared part file of NFSU2 (relative to the CARS folder: `SPOILER/GEOMETRY.BIN`, `WHEELS/GEOMETRY_BBS.BIN`)

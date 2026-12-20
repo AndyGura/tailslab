@@ -1254,8 +1254,10 @@ class NfsuModelBundleSerializer(BaseFileSerializer):
     GLOBAL/InGameA.bun, GLOBAL/GLOBALB, FRONTEND/PLATFORMS/*.BIN, their *.lzc): every mesh of its geometry packs as a
     prop ("props/<name>/", `write_nfsu_mesh_prop`; names `prop_names`, "model.json" `key` "<pack chunk>_<mesh chunk>"),
     the textures they draw as "textures/<name hash:08x>.png": the bundle's own texture packs, then the files of
-    `NFSU_MODEL_BUNDLE_TEXTURE_PACKS`. Only the geometry packs, texture packs and animated textures are parsed (the
-    chunks' blocks tell them), and unloaded again unless an edit was made meanwhile"""
+    `NFSU_MODEL_BUNDLE_TEXTURE_PACKS`; GLOBALB's car types and NFSU's paints (chunks 0x34600 / 0x34601) as
+    `car_types.json` / `car_skins.json` (`write_nfsu_car_spec_json`). Only the geometry packs, texture packs, animated
+    textures and car spec chunks are parsed (the chunks' blocks tell them), and unloaded again unless an edit was made
+    meanwhile"""
 
     ui = MODEL_UI
     linked_files = NFSU_MODEL_BUNDLE_TEXTURE_PACKS
@@ -1272,6 +1274,7 @@ class NfsuModelBundleSerializer(BaseFileSerializer):
         from serializers.bitmaps import nfsu_texture_pack_textures, texture_anim_pack_frames
         from serializers.geometries import find_nfsu_car_textures, nfsmw_material_maps, nfsu_geometry_meshes
         from serializers.misc.world_props import prop_names
+        from serializers.nfsu_car_specs import write_nfsu_car_spec_json
 
         super().serialize(data, path, id, block, **kwargs)
         # the blocks the bundle's chunks are read with (a geometry pack's data has no `chunk_id`: its header has it)
@@ -1322,4 +1325,4 @@ class NfsuModelBundleSerializer(BaseFileSerializer):
             info = {'name': mesh.name, 'key': key, 'game': mesh.game}
             files += write_nfsu_mesh_prop(path, names[key], info, mesh, textures, animations, texture_file)
         unload_unedited(unload, edits)
-        return files
+        return files + write_nfsu_car_spec_json(data, path)
