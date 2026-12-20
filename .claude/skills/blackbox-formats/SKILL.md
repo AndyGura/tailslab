@@ -20,7 +20,10 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   `Scenery_*`, `Effects_Load`...; probes and ops in `decomp/nfsu/port-work/`). The loaders use most chunks in place:
   their run-time slots (list links, pointers, counts) are the zero fields described "run time slot".
 - Files: a file starting with a geometry pack 0x80134000 is a car `GEOMETRY.BIN` (`NfsuBinGeometry`) when nothing but
-  padding and 0x80034020 follows the pack, else a chunk bundle (`_is_nfsu_bundle_of_geometry` in the loader). A chunk
+  padding and 0x80034020 (`Chunk80034020`: collision hulls `<model>_CV`, per hull 0x39200 header, 0x39201 vertices,
+  0x39202 adjacency, all 16-byte aligned, used in place by Speed1.exe CollisionHull_Loader 0x472b00, which takes
+  nothing but such triplets; the run time slots of the header and vertices named; CIVIC has two CIVIC_CV, the first
+  wins; kit hulls `<car>_W01_CV`.. named by the kit part's CV attribute; also in INGAMEB and NFSU2) follows the pack, else a chunk bundle (`_is_nfsu_bundle_of_geometry` in the loader). A chunk
   bundle (`NfsuChunkBundle`) with sceneries is a stream file (`NfsuStreamBundle`, `BlackBoxStreamSerializer`: the
   world's geometry, below), one with geometry packs and no scenery a bundle of models (`NfsuModelBundle`: INGAMEB.BUN,
   NFSU2 `InGameCommon.bun`, NFSMW `InGameA.bun`, GLOBALB, `FRONTEND/PLATFORMS/*.BIN`, `FrontB.lzc`;
@@ -70,11 +73,35 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 
 - Car data of GLOBALB (`resources/blackbox/nfsu_cars.py`, chunks of `NfsuChunkBundle`; nfs-web `decomp/nfsu`): light
   materials 0x135200 (`NfsuLightMaterial`, also NFSU2's: 160 bytes, version 3; the car effect's parameters by
-  0x40fae0, `nfsu_light_material_params`), car types 0x34600 (`NfsuCarTypeInfo`: names, the 4 wheels, default paint),
+  0x40fae0, `nfsu_light_material_params`), car types 0x34600 (`NfsuCarTypeInfo`, every byte named: a field without a
+  reader in Speed1.exe is `unused_*`; names, default paint, the physics block +0x110..+0x3c0 in NFS HP2's
+  layouts (wheels, tyres, rigid body, suspensions, drive train, engine with a turbo curve, aero, controls, nitrous) and the
+  upgrade levels 1..3 per category +0x3c0..+0x9bc with the unique parts, as Speed1.exe's RideInfo_ApplyUpgrades 0x57f2b0
+  copies them to a ride; the engine sounds by upgrade level +0x9c0 (`NfsuCarTypeEngineSound`: block n of the ride's
+  ENGINE level n, the turbo sounds of its TURBO level; sound rpm 10000 at max rpm), the camera views +0xb50
+  (`NfsuCarTypeCamera`, HP2's field names in 0x10-byte views), the HUD gauges +0xc00 (`NfsuCarTypeGauges`: only the
+  drag race tachometer's needle angles are read), the career price, unlock status, tyre size (the WHEELS parts
+  offered), traffic weights and paint numbers; probe values in nfs-web `decomp/nfsu/port-work/physics/map/upgrades.md`
+  and `decomp/nfsu/port-work/car-specs/car-specs.md`; sample `test/samples/NFSU_GLOBALB_CAR_TYPES.BUN`), the paints
+  0x34601 (`NfsuCarSkins`: car type index and paint number are all the game reads, and it discards the record found),
   the part database 0x80034602 (`NfsuCarPartDatabase`, version 5; NFSU2's and NFSMW's version 6 below): parts
   (`NfsuCarPart`: shown name, car hash, part hash, slot `NFSU_CAR_PART_SLOTS` = the exe's table 0x6f0970, upgrade
   level, mesh ids of levels of detail A..D), attributes (`NFSU_CAR_PART_ATTRIBUTES`: TEXTURE_NAME, TEXTURE, REMAP,
   RED / GREEN / BLUE / GLOSS, EXCLUDEDECAL...), names. GLOBALB writes back byte-exact in all three games.
+- Car specs JSON (`serializers/nfsu_car_specs.py`): GLOBALB's conversion (`NfsuModelBundleSerializer`,
+  `write_nfsu_car_spec_json`) writes `car_types.json` ({"car_types": [...]}, every field of every car type; NFSU2's
+  and NFSMW's too) and NFSU's `car_skins.json` ({"skins": [...]}, chunk 0x34601), a car's export its car type next to
+  car.json (`write_nfsu_car_type_json`); the chunks' serializer `NfsuCarSpecsSerializer` is the GUI's JSON export and
+  import of a car spec chunk (an unchanged file imports back byte-exact).
+- GUI: `NfsuCarTypesBlockUiComponent` (`frontend/.../editor/blackbox/nfsu-car-types.block-ui/`, registered for
+  `NfsuCarTypeInfos`, the chunk in GLOBALB's chunk list): car type list, a tuning bar (the upgrade levels, unique parts
+  and drift race the figures and charts are computed with, as RideInfo_ApplyUpgrades; a category at a level edits that
+  level's row: gearbox, tyres, suspension, brakes, nitrous, turbo curve), the garage's figures (peak power, 0-60,
+  quarter mile: RideInfo_ComputeDisplayStats 0x580590; top speed 0x580240; the performance rating; price) and tabs
+  (engine, gearbox, chassis and tyres, aero / steering / brakes, upgrades, engine sound with the shift sequences,
+  camera, HUD, front end and traffic, all fields). The formulas are `nfsu-car-specs.ts`, ported from nfs-web's C port
+  (`src/nfsu/nfsu-physics`: upgrades.c, drivetrain.c, engine.c, playersteering.c; its spec's expected values are the
+  port's for 5 car types x 6 tunings) and the car type fields' descriptions: keep them in sync.
 - Car meshes: named `<CAR>_<KITnn|STYLEnn|BASE|DECAL...>_<slot>_<LOD>`, cut to 27 characters in the mesh header: the
   export names them in full (`nfsu_car_mesh_names`: the cut name completed by a slot name, NFSU2's endings
   `NFSU2_CAR_MESH_ENDINGS`, decal shape and size and LOD, checked against the mesh id = `bin_hash` of the full name;
@@ -104,11 +131,34 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   dummies too. Polygon properties: `NfsuPolygonPropertiesComponent` (car.json `texture_names`).
 - Export (`NfsuBinGeometrySerializer`, `serializers/misc/nfsu_car.py` `nfsu_car_export`; a shared part file of NFSU2 /
   NFSMW, no car type: the plain mesh export): objects `<mesh>__<texture>__<light material>[__<envmap mode>]` (one per shading,
-  `nfsu_split_by_light_material`), game normals, `textures/<CAR>_SKIN1.png` (the default paint, no vinyls; traffic
-  cars their own) and "car.json" (`nfsu_car_json`: objects, light materials, slots and parts, paints, vinyls, wheels,
-  markers, brake light textures, flares). Linked files: the car's and the shared TEXTURES.BIN, GLOBALB, VINYLS.BIN
-  (`NFSU_CAR_VINYLS`). `serialize_preview_asset` "skin" (endpoint `serialize_preview_asset`) composites the skin of
-  the GUI's paint, vinyls and colours, decoding only those textures (`nfsu_texture_pack_textures(name_hashes=)`).
+  `nfsu_split_by_light_material`), game normals, the textures in "assets/" (`NFSU_CAR_ASSETS`, the viewer's too),
+  `assets/<CAR>_SKIN1.png` (the default paint, no vinyls; traffic cars their own) and "car.json" (`nfsu_car_json`:
+  objects, light materials, slots and parts, paints, vinyls, wheels, markers, brake light textures, flares). Linked
+  files: the car's and the shared TEXTURES.BIN, GLOBALB, VINYLS.BIN (`NFSU_CAR_VINYLS`). `serialize_preview_asset`
+  "skin" (endpoint `serialize_preview_asset`) composites the skin of the GUI's paint, vinyls and colours, decoding only
+  those textures (`nfsu_texture_pack_textures(name_hashes=)`).
+- Import of the export folder, edited (`NfsuBinGeometrySerializer.deserialize`, `serializers/misc/nfsu_car_import.py`,
+  NFSU, NFSU2, NFSMW cars and shared part files): the export made again in memory (`NfsuExportedObject`s: each OBJ
+  object's mesh, records and the part of each face) and compared, an unchanged folder changes nothing, nor does one
+  through Blender's OBJ import and export (every NFSU2 and NFSMW car and shared part file writes back byte-exact
+  through its export, and through Blender: it drops a face on the vertex set of an earlier face of its object, the back
+  of a double-sided face, moves custom normals, and cannot keep the normals of flat faces nor of NFSMW's folds, a back
+  face sharing two vertices with its front; `editor_faces`, 1 degree; a shared part file's export writes the game's
+  normals). OBJ objects found by name (`.001` aside; a new name `<mesh>__<texture>__<light material>[__<envmap>]`
+  draws its faces so; a mesh the file holds twice, NFSMW COPSUVL's and RX8SPEEDT's KIT00_DRIVER_A, writes its objects
+  under one name per copy: `object_keys` gives them to the copies in order); a mesh keeping its faces changes in place
+  (positions, normals, UVs, RGB colours, the boxes by `nfsu_solid_box_values`), one whose faces changed is made again
+  (records, materials, faces, boxes ± 0.01, counts, NFSU2's and NFSMW's volume and density, the seam smoothing records
+  0x00134019 remapped (never onto a vertex keeping its own), the 0x11 fillers, the zero chunk after it so the next mesh
+  stays 0x80-aligned; the pack's write puts the mesh locations and `unk_4` / `unk_5` where the meshes are; NFSMW, a
+  mesh of one vertex buffer as every car mesh: a run of its own records per material, its first index, a name chunk
+  per material, the texture slots showing the diffuse texture following a new one); a face's `usemtl` of another
+  texture takes a material of it. car.json `markers` matrices; edited "assets/" images into their texture packs
+  (`NfsuPackTexture.encode`, the other files' changes in their tabs), not the composited skin. Tests
+  (`test/serializers/test_nfsu_car_import.py`): NFSU's MIATA, NFSU2's traffic car `NFSU2_4DR_SEDAN02_GEOMETRY.BIN`
+  (the stream entry locations, the collision hulls moved by a grown pack), NFSMW's traffic car
+  `NFSMW_TRAFCAMPER_GEOMETRY.BIN` (seam records, material names and texture slots) and plates; `layout_problems`
+  checks a written file as the loaders take it.
 - GUI: `NfsuBinGeometryBlockUiComponent` with `NfsuCarMeshController` (`nfs-three-lib`): "Car features" (wheel speed
   and steering: the wheels roll by speed / the car type's radius in `update`, the front ones turn; braking: the flares of 0x5447c0
   at the head and brake light markers, the headlights always lit; NFSMW's reverse gear and sirens), "NFSU car parts" (a
@@ -342,10 +392,14 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
 - Race ids: 10xx circuits, 11xx sprints, 12xx drag, 13xx drift; 1099 is a test track (`STREAML1RX`, no roads).
   Every race bundle has the track paths chunk 0x80034147 (`NfsuTrackPath`: NFS HP2 PS2's 0x34148 records / 0x34149
   points, one path, the race route, 2D; its zones 0x3414a, `NfsuTrackPathZones`) and the roads chunk 0x34121
-  (`NfsuRoads`: roads of 0x27c-byte headers and 136-byte nodes with heights, `road_id` >= 100 = side streets; 0x34122 /
-  0x34124 not decoded), the position markers 0x34146 (`NfsuPositionMarkers`, also NFSU2's TrackPosMarkers*.bin and
-  NFSMW's L2RA.BUN), the ground for the physics 0x34130..0x34133 (`NfsuTopologyTree*`: HP2 PS2's quad tree with
-  16-byte squares). GLOBALB's race settings 0x34201 (`NfsuTrackInfos`: name, folder, number). `matches_chunk` (record
+  (`NfsuRoads`: roads of 0x27c-byte headers and 136-byte nodes with heights, extents, slopes and 23 lane offsets
+  (Speed1.exe Roads_LinkChunk 0x442b70, Road_FindNearestNode 0x442690), `road_id` >= 100 = side streets; 0x34122 /
+  0x34123 / 0x34124, records of 0x20 / 0x170 / 0x108 the game stores and no ported code reads, not decoded), the position markers 0x34146 (`NfsuPositionMarkers`, also NFSU2's TrackPosMarkers*.bin and
+  NFSMW's L2RA.BUN), the ground for the physics 0x34130..0x34134 (`NfsuTopologyTree*`: HP2 PS2's quad tree with
+  16-byte squares holding their centres, the bounds 0x34134; polygon terrain = Speed1.exe's TerrainTypeInfoTable index;
+  the collisions extrude each polygon 1 m along its normal and take |normal z| < 0.1 for a wall). GLOBALB's race settings 0x34201 (`NfsuTrackInfos`: name, folder, point to point, number, the AI racers' start
+  roads) and race HUD messages 0x34a07 (`NfsuRaceMessages`: the race types each is enabled in, PlayerMessages
+  0x4367e0). `matches_chunk` (record
   sizes) leaves other layouts of these ids raw. All 31 race bundles and GLOBALB write back byte-exact.
 - `nfsu_track_paths` (`BlackBoxRoad`s: a height None = from the world, `blackbox_road_heights`) gives path 0
   (`blackbox_route`) with heights of the nearest road segment (`nfsu_heights_from_roads`, the least distance + height
@@ -670,7 +724,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   once) as LightFlare_Draw (0x490920) draws them in the main view: `drawFlares`, a sprite per layer facing the camera,
   `nfsuFlareLayer`'s size (30 pixels x the metres per pixel clamped to 0.001..0.1, 2 x wide) and colour (RGB x t, alpha
   2 x t x A; weighted by the facing with flag 4 only), 4 m towards the camera, faded out between 32000 and 40000 m2
-  from it, additive, of the loaded sections. Not drawn: their road reflections (HEADLIGHTGLOW at the mirrored
+  from it, additive, of the loaded sections: a gg-web-engine sprite batch per layer (`flareBatch`, a
+  `SpriteBatch3dEntity` child of the world's entity, its buffers written by `drawFlares`; the move towards the camera
+  is the sprite's depth bias, its size scaled to keep the game's size at the moved place). Not drawn: their road reflections (HEADLIGHTGLOW at the mirrored
   height). "Scene" > "Scenery
   group" (NFSU2): the objects of FREE_ROAM (shown at first, as free roam), FREE_ROAM_STAGE0 / _STAGE0A, or none
   (`showGroup`: their flag 0x10 cleared). The area panel (`BlackBoxWorldAreaComponent`) shows

@@ -49,7 +49,7 @@ const WHEEL = {
   position: [1.355, 0.755, 0.2] as [number, number, number],
   radius: 0.328,
   width: 0.225,
-  right: 0,
+  index: 0,
   outer_edge: 0.9,
   wide_body_outer_edge: 0.95,
 };
@@ -147,6 +147,68 @@ function car(extra: Partial<NfsuCarInfo> = {}): { controller: NfsuCarMeshControl
 }
 
 describe('NfsuCarMeshController', () => {
+  it('draws one level of detail when asked, the wheels at most C (Speed1.exe 0x56dc30)', () => {
+    const lods = ['A', 'B', 'C', 'D'];
+    const body = { ...part('STOCK BODY', 0, ''), meshes: lods.map(l => `TEST_KIT00_BODY_${l}`) };
+    const wheel = { ...part('STOCK', 0, ''), meshes: [...lods.slice(0, 3).map(l => `TEST_KIT00_WHEEL_${l}`), null] };
+    const root = new Group();
+    const meshes = new Map<string, Mesh>();
+    const objects: NfsuCarInfo['objects'] = {};
+    for (const name of [...body.meshes, ...wheel.meshes].filter((x): x is string => !!x)) {
+      objects[`${name}__TEST_SKIN1__DEFAULT`] = object;
+      const m = mesh(`${name}__TEST_SKIN1__DEFAULT`);
+      root.add(m);
+      meshes.set(name, m);
+    }
+    const controller = new NfsuCarMeshController(root, {
+      ...info(),
+      objects,
+      slots: [
+        { slot: 'BODY', stock: 0, parts: [body] },
+        { slot: 'WHEEL', stock: 0, parts: [wheel] },
+      ],
+      markers: [],
+    });
+    const shown = () => [...meshes.keys()].filter(name => meshes.get(name)!.visible);
+    expect(shown().length).toBe(7);
+    controller.lod = 1;
+    expect(shown()).toEqual(['TEST_KIT00_BODY_B', 'TEST_KIT00_WHEEL_B']);
+    controller.lod = 3;
+    expect(shown()).toEqual(['TEST_KIT00_BODY_D', 'TEST_KIT00_WHEEL_C']);
+    controller.lod = 'all';
+    expect(shown().length).toBe(7);
+  });
+
+  it("picks the game's level of detail by the car's size on the screen (Speed1.exe 0x545180, 0x6b5dec)", () => {
+    const camera = new PerspectiveCamera(90, 4 / 3, 0.1, 1000);
+    camera.updateMatrixWorld();
+    // K = 240 pixels: 3 x 240 / (d - 3) reaches 120 to d = 9, 45 to 19, 20 to 39, 4 to 183
+    const at = (d: number) => NfsuCarMeshController.gameLod(new Vector3(0, 0, -d), camera, 480);
+    expect([at(8), at(15), at(30), at(100), at(200)]).toEqual([0, 1, 2, 3, -1]);
+    expect(NfsuCarMeshController.gameLod(new Vector3(0, 0, 10), camera, 480)).toBe(-1);
+  });
+
+  it('mirrors the car about the ground in its road reflection (Speed1.exe 0x570db0, 0x56dc30)', () => {
+    const { controller, meshes } = car({ wheels: [WHEEL] });
+    const reflection = controller.createReflection();
+    const body = meshes.get('TEST_KIT00_BODY_A')!;
+    const copy = reflection.children.find(x => x.name === `${body.name}_reflection`) as Mesh;
+    // the reflection draws level D only: no D mesh in this car
+    expect(copy.visible).toBeFalse();
+    controller.reflectionLod = 0;
+    controller.setPart('FRONT_BUMPER', 0);
+    expect(copy.visible).toBeTrue();
+    const root = body.parent!;
+    root.position.set(10, 20, 1);
+    root.updateMatrixWorld(true);
+    controller.reflectionGround = () => 0.5;
+    const renderer = { info: { render: { frame: 1 } } } as never;
+    copy.onBeforeRender(renderer, null as never, null as never, null as never, null as never, null as never);
+    const e = copy.matrixWorld.elements;
+    // the car's up axis negated, its height mirrored about the ground: 2 x 0.5 - 1
+    expect([e[10], e[12], e[13], +e[14].toFixed(3)]).toEqual([-1, 10, 20, 0]);
+  });
+
   it('shows the parts of the stock car, then the ones picked', () => {
     const { controller, meshes } = car();
     const shown = () => [...meshes.keys()].filter(name => meshes.get(name)!.visible);
@@ -271,13 +333,14 @@ describe('NfsuCarMeshController', () => {
     };
     const { meshes } = car({ flares: { brakelight: [layer] } });
     const flare = meshes.get('TEST_KIT00_BRAKELIGHT_A')!.parent!.children.find(o => o.name.startsWith('flare_LEFT'))!;
-    // seen head-on, not braking: t = 0.7, the colour 102 / 255 x 0.7 = 0.28, #474747 on the screen
+    // seen head-on, not braking: t = 0.7, the colour 102 / 255 x 0.7 = 0.28, doubled by NFSU's world effect (2 x the
+    // texel x the vertex colour): 0.56, #8f8f8f on the screen
     const view = new PerspectiveCamera();
     view.position.set(-1.9, 0.6, 5.6);
     view.lookAt(-1.9, 0.6, 0.6);
     view.updateMatrixWorld();
     flare.onBeforeRender(null!, null!, view, null!, null!, null!);
-    expect(((flare as Mesh).material as MeshBasicMaterial).color.getHexString(SRGBColorSpace)).toBe('474747');
+    expect(((flare as Mesh).material as MeshBasicMaterial).color.getHexString(SRGBColorSpace)).toBe('8f8f8f');
   });
 
   it("alpha tests NFSU's car textures above 0xaa, NFSU2's above 0x5f (Speed1.exe 0x408b20, speed2.exe 0x5bcc30)", () => {

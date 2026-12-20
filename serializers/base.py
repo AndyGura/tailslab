@@ -170,6 +170,16 @@ def current_resource(id: Optional[str], block=None) -> Optional[dict]:
     return current
 
 
+def export_folder(file_paths: List[str]) -> str:
+    """The folder of an export an import reads: the folder picked, or the folder of a file picked in it"""
+    from library.exceptions import SerializationException
+
+    if not file_paths:
+        raise SerializationException('Pick the folder of the export')
+    path = file_paths[0]
+    return path if os.path.isdir(path) else os.path.dirname(path)
+
+
 class BaseFileSerializer(ResourceSerializer):
     def __init__(self, is_dir=False):
         self.is_dir = is_dir

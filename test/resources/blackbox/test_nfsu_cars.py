@@ -217,6 +217,138 @@ class TestNfsuCarData(unittest.TestCase):
         self.assertEqual([nfsu_envmap_mode(x) for x in (0x180, 0x80, 0x100)], ['both', 'none', 'only'])
 
 
+class TestNfsuCarTypes(unittest.TestCase):
+    # GLOBALB.BUN's car types chunk (0x34600: 35 records of 0xc90 bytes), as the game has it
+    SAMPLE = 'test/samples/NFSU_GLOBALB_CAR_TYPES.BUN'
+
+    def _car_types(self):
+        from resources.blackbox.chunks import find_chunk
+
+        clear_file_cache(self.SAMPLE)
+        (name, block, data) = require_file(self.SAMPLE, lazy=False)
+        with open(self.SAMPLE, 'rb') as f:
+            self.assertEqual(block.pack(data, name=name), f.read())
+        return find_chunk(data['chunks'], 0x34600)['car_types']
+
+    def test_physics_should_be_read_where_speed1_reads_it(self):
+        car_types = self._car_types()
+        self.assertEqual(len(car_types), 35)
+        self.assertEqual([x['car_type_index'] for x in car_types], list(range(35)))
+        self.assertEqual([x['kind'] for x in car_types], [0] * 20 + [2] * 15)
+        z = next(x for x in car_types if x['name'] == '350Z')
+        self.assertEqual([w['index'] for w in z['wheels']], [0, 1, 2, 3])
+        self.assertAlmostEqual(z['center_of_gravity'][2], 0.25)
+        self.assertEqual(z['tires'][0]['max_slip_angle'], 12)
+        self.assertAlmostEqual(z['tires'][0]['lateral_grip'], 1.8)
+        rigid_body = z['rigid_body']
+        self.assertAlmostEqual(rigid_body['mass'], 1.45)
+        mass, (length, width, height) = rigid_body['mass'], rigid_body['dimensions']
+        # the box's diagonal, not doubled for the yaw (NFS Hot Pursuit 2 doubles it)
+        self.assertAlmostEqual(rigid_body['inertia_tensor'][10], mass / 12 * (length**2 + width**2), places=5)
+        self.assertEqual(rigid_body['yaw_inertia_scale'], 2)
+        self.assertAlmostEqual(z['suspensions'][0]['stiffness'], 50)
+        self.assertEqual(z['drive_train']['num_gears'], 6)
+        self.assertEqual(z['drive_train']['rear_torque_split'], 1)
+        self.assertAlmostEqual(z['engine']['redline_rpm'], 7000)
+        self.assertEqual(z['engine']['turbo_torque_curve'], [0] * 9)
+        self.assertAlmostEqual(z['aero']['drag'], 0.00042)
+        self.assertAlmostEqual(z['controls']['brake_balance'], 0.5)
+        self.assertEqual(z['nitrous'], {'tank_seconds': 0, 'shots': 0, 'unused_8': 0, 'torque_factor': 0})
+        # the nitrous upgrade rows: 2, 4, 6 s
+        self.assertEqual([(x['tank_seconds'], x['shots']) for x in z['nitrous_upgrades']], [(2, 2), (4, 4), (6, 6)])
+        self.assertEqual([x['num_gears'] for x in z['transmission_upgrades']], [6, 6, 6])
+        self.assertAlmostEqual(z['weight_upgrades'][2]['mass_scale'], 0.85)
+        self.assertEqual([x['redline_rpm'] for x in z['ecu_upgrades']], [500, 500, 1000])
+        self.assertAlmostEqual(z['brake_upgrades'][2]['brake_torque'], 0.8)
+        self.assertAlmostEqual(z['suspension_upgrades'][2]['lowering'], 0.1)
+        self.assertAlmostEqual(z['tire_upgrades'][2]['rear']['lateral_grip'], 2.5)
+        self.assertAlmostEqual(z['unique_upgrades']['rear_torque_split'], 0.801)
+        self.assertAlmostEqual(z['unique_upgrades']['turbo_torque_curve'][8], 0.012)
+        # every racer's and traffic car's gears are the non-zero ratios from the first gear
+        for car_type in car_types:
+            ratios = car_type['drive_train']['gear_ratios'][2:]
+            self.assertEqual(car_type['drive_train']['num_gears'], (ratios + [0]).index(0), car_type['name'])
+        self.assertEqual(
+            [x['name'] for x in car_types if any(x['engine']['turbo_torque_curve'])], ['ECLIPSE', 'RX7', 'SKYLINE']
+        )
+
+    def test_sounds_cameras_gauges_and_front_end_values_should_be_read_where_speed1_reads_them(self):
+        car_types = self._car_types()
+        z = next(x for x in car_types if x['name'] == '350Z')
+        # four engine sound blocks, one per ENGINE / TURBO upgrade level
+        self.assertEqual(len(z['engine_sounds']), 4)
+        stock = z['engine_sounds'][0]
+        self.assertEqual((stock['layer_a_volume'], stock['layer_b_volume']), (20000, 32000))
+        self.assertEqual((stock['layer_balance'], stock['mode_2_layer_balance']), (200, 850))
+        self.assertEqual((stock['shift_up_rpm_drop'], stock['shift_up_drop_time']), (600, 400))
+        self.assertAlmostEqual(stock['shift_down_settle_rate'], 0.85)
+        self.assertEqual(stock['turbo_spool_max'], 44)
+        self.assertEqual(stock['pitch_offset'], -1000)
+        self.assertEqual(stock['unused'], bytes(16))
+        # the views: types 0..4, the bumper's and the high chase view's pitch, the split screen ones further back
+        camera = z['camera']
+        self.assertEqual((camera['num_views'], camera['num_split_screen_views']), (5, 5))
+        self.assertEqual([v['type'] for v in camera['views']], [0, 1, 2, 3, 4])
+        self.assertEqual([v['pitch'] for v in camera['views']], [0, 0, 500, 0, 3040])
+        self.assertAlmostEqual(camera['views'][0]['distance'], -5.8, places=5)
+        self.assertAlmostEqual(camera['views'][3]['side'], -0.44, places=5)
+        self.assertAlmostEqual(camera['split_screen_views'][0]['distance'], -8.2, places=5)
+        # the drag race tachometer needle sweeps -43..43 degrees
+        self.assertEqual((z['gauges']['tach_min_angle'], z['gauges']['tach_max_angle']), (-43, 43))
+        self.assertEqual(z['tyre_size'], 26)
+        self.assertEqual((z['num_skins'], z['skins'][0]), (1, 1))
+        self.assertEqual(z['price'], 35000)
+        self.assertEqual(z['default_status'], 4)
+        self.assertEqual(z['traffic_weights'], [1] * 5)
+        # the starting cars are in the car lists from the start; the traffic cars pick from up to 8 paints
+        self.assertEqual(
+            [x['name'] for x in car_types if x['default_status'] == 0],
+            ['GOLF', 'MIATA', 'NEON', 'CIVIC', 'PEUGOT', 'CELICA', 'ECLIPSE', 'RX7'],
+        )
+        traffic = car_types[20:]
+        self.assertEqual([x['num_skins'] for x in traffic], [1, 8, 1, 1, 6, 8, 1, 2, 8, 8, 3, 8, 8, 5, 8])
+        for car_type in traffic:
+            self.assertEqual(car_type['skins'][: car_type['num_skins']], list(range(1, car_type['num_skins'] + 1)))
+            self.assertEqual(car_type['price'], 1)
+        # what Speed1.exe never reads keeps its values
+        self.assertEqual({x['unused_d4'] for x in car_types}, {1.9199999570846558})
+        self.assertEqual({x['unused_80'] for x in car_types}, {bytes(0x40)})
+
+    @staticmethod
+    def _skins_chunk(records) -> bytes:
+        payload = b''.join(
+            struct.pack('<ii32sIII12s', car, number, name.encode(), color, 0x93C0EAF6, 0xC2FA99BC, bytes(12))
+            for car, number, name, color in records
+        )
+        return _chunk(0x34601, payload)
+
+    def test_paints_should_be_read_from_nfsu_chunks_only_and_written_back(self):
+        from resources.blackbox.chunks import find_chunk
+        from resources.blackbox.nfsu_cars import NfsuCarSkins
+
+        nfsu = self._skins_chunk([(0, 1, 'Silver', 0x20), (21, 8, 'Metal', 0x2000)])
+        # NFSU2's chunk 0x34601 has the same records with no colour bits; NFS Hot Pursuit 2's has 64 car types
+        nfsu2 = self._skins_chunk([(0, 1, 'Silver', 0)])
+        hp2 = self._skins_chunk([(40, 1, 'Silver', 0x20)])
+        for chunk, expected in ((nfsu, True), (nfsu2, False), (hp2, False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, 'GLOBALB.BUN')
+                with open(path, 'wb') as f:
+                    f.write(chunk)
+                clear_file_cache(path)
+                (name, block, data) = require_file(path, lazy=False)
+                self.assertEqual(block.pack(data, name=name), chunk)
+                possible = block.field_blocks_map['chunks'].child.possible_blocks
+                self.assertEqual(isinstance(possible[data['chunks'][0]['choice_index']], NfsuCarSkins), expected)
+                if expected:
+                    skins = find_chunk(data['chunks'], 0x34601)['skins']
+                    self.assertEqual(
+                        [(x['car_type_index'], x['skin_number'], x['unused_name']) for x in skins],
+                        [(0, 1, 'Silver'), (21, 8, 'Metal')],
+                    )
+                clear_file_cache(path)
+
+
 def _names4(*texts: str) -> Tuple[bytes, List[int]]:
     """NFSU2's names chunk (texts 4-byte aligned) and the offsets / 4 of the texts"""
     data, offsets = b'', []
@@ -720,13 +852,26 @@ class TestNfsuCarSkin(unittest.TestCase):
     def test_light_slots_should_show_the_on_or_off_textures(self):
         slots = nfsu_light_slots(['350Z_KIT00_HEADLIGHT_A', '350Z_STYLE01_BRAKELIGHT_B', '350Z_KIT00_BODY_A'])
         self.assertEqual(
-            slots[bin_hash('350Z_KIT00_HEADLIGHT_LEFT')][:2], ('350Z_KIT00_HEADLIGHT_ON', '350Z_KIT00_HEADLIGHT_OFF')
+            slots[bin_hash('350Z_KIT00_HEADLIGHT_LEFT')],
+            ('350Z_KIT00_HEADLIGHT_LEFT', '350Z_KIT00_HEADLIGHT_ON', None, 'headlight'),
         )
         self.assertEqual(
             slots[bin_hash('350Z_STYLE01_BRAKELIGHT_GLASS_RIGHT')],
-            ('350Z_STYLE01_BRAKELIGHT_GLASS_OFF', '350Z_STYLE01_BRAKELIGHT_GLASS_ON', 'brakelight'),
+            (
+                '350Z_STYLE01_BRAKELIGHT_GLASS_RIGHT',
+                '350Z_STYLE01_BRAKELIGHT_GLASS_OFF',
+                '350Z_STYLE01_BRAKELIGHT_GLASS_ON',
+                'brakelight',
+            ),
         )
         self.assertNotIn(bin_hash('350Z_KIT00_BODY_LEFT'), slots)
+
+    def test_centre_brake_light_should_stay_off(self):
+        # Speed1.exe 0x56cae0: the CENTRE slots show `_OFF` braking or not; no headlight CENTRE slot
+        slots = nfsu_light_slots(['350Z_KIT00_BRAKELIGHT_A', '350Z_KIT00_HEADLIGHT_A'])
+        self.assertEqual(slots[bin_hash('350Z_KIT00_BRAKELIGHT_CENTRE')][1:3], ('350Z_KIT00_BRAKELIGHT_OFF', None))
+        self.assertEqual(slots[bin_hash('350Z_KIT00_BRAKELIGHT_GLASS_CENTRE')][2], None)
+        self.assertNotIn(bin_hash('350Z_KIT00_HEADLIGHT_CENTRE'), slots)
 
 
 class TestNfsuCarExport(unittest.TestCase):

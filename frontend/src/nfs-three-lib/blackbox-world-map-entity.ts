@@ -4,15 +4,21 @@ import {
   MapGraph,
   MapGraphNodeType,
   Point3,
+  SpriteBatch3dEntity,
   TickOrder,
+  writeBatchSprite,
 } from '@gg-web-engine/core';
-import { ThreeDisplayObjectComponent, ThreeGgWorld } from '@gg-web-engine/three';
+import {
+  ThreeDisplayObjectComponent,
+  ThreeGgWorld,
+  ThreeSpriteBatchComponent,
+  ThreeVisualTypeDocRepo,
+} from '@gg-web-engine/three';
 import {
   BackSide,
   Box3,
   BufferAttribute,
   BufferGeometry,
-  AdditiveBlending,
   Camera,
   Color,
   CubeCamera,
@@ -31,7 +37,6 @@ import {
   MeshBasicMaterial,
   Object3D,
   PerspectiveCamera,
-  PlaneGeometry,
   Quaternion,
   RepeatWrapping,
   Scene,
@@ -45,7 +50,14 @@ import {
 } from 'three';
 import { takeUntil } from 'rxjs';
 import { AssetTextureLoader } from './asset-texture-loader';
-import { Nfs6Ps2Passes, NfsuFog, NfsuMeshController, NfsuObjectShading, NfsuReflection } from './nfsu-mesh-controller';
+import {
+  Nfs6Ps2Passes,
+  NfsuEnvironmentMap,
+  NfsuFog,
+  NfsuMeshController,
+  NfsuObjectShading,
+  NfsuReflection,
+} from './nfsu-mesh-controller';
 import { NfsuCarFlareLayer, nfsuFlareLayer } from './nfsu-car-mesh-controller';
 import { SceneSun } from './scene-sky';
 import { BuiltChunk, TrackHandleRef, TrackMapEntity, TrackMapEntityOptions } from './track-map-entity';
@@ -652,6 +664,54 @@ export function reflectionMatrix(matrix: Matrix4, noMatrix: boolean, into: Matri
   return into;
 }
 
+// The environment map views of Speed1.exe (views 10..15, ENVMAP: the 6 faces of a 128 x 128 A8R8G8B8 cube, 0x40b340,
+// table 0x702a84): each face a camera at the player's camera (0x40ad60: view 1's camera matrix turned to the face, near
+// 0.5, far 64 m: 0x702aa4, 0x702aa8), every face every frame at the highest setting (EnvMap 3: the schedule 0x702ac0,
+// 0x702aac), cleared to black (0x40abd0), the sky dome SKYDOME_ENVMAP drawn without depth (0x571870), then the scenery
+// at the view mask 0x1000 | 0x100 | 0x20 | 0x10 | 0x8 (a forward race; View_SetupCull 0x53e290, the mask's low byte &
+// (flags ^ 0x60) hides: only objects of flag 0x20, never those of 0x10 or 0x8), each object's slot 5 (Scenery_CullInstance
+// 0x445ec0), an object of flag 0x100 raised 2 m (0x6b7810); no cars (Render_DrawWorld 0x409580 draws none there)
+const ENVIRONMENT_HIDDEN = 0x10 | 0x8;
+/** The size of a face of NFSU's environment map cube (Speed1.exe 0x702a84) */
+export const NFSU_ENVIRONMENT_FACE_SIZE = 128;
+/** The near and far planes of NFSU's environment map views (Speed1.exe 0x702aa4, 0x702aa8: the cameras' +0xbc, +0xc0) */
+export const NFSU_ENVIRONMENT_NEAR = 0.5;
+export const NFSU_ENVIRONMENT_FAR = 64;
+// how far an object of flag 0x100 is raised in the environment map views (Scenery_CullInstance 0x445ec0, 0x6b7810)
+const NFSU_ENVIRONMENT_RAISE = 2;
+
+/**
+ * The slot Speed1.exe (0x445ec0) draws an NFSU object with in the environment map views, null for none: slot 5 when the
+ * object has flag 0x20 (not 0x10 or 0x8), a mesh in slot 5 and its size (R = radius + 4, K the face's focal length in
+ * pixels) more than 1 pixel and at least its least size (`pixels[5]`). The size is taken without the camera plane test
+ * (each face has its own: an object behind one is in front of another)
+ */
+export function nfsuEnvironmentSlot(
+  flags: number,
+  radius: number,
+  center: Vector3,
+  camera: Vector3,
+  focalPixels: number,
+  meshes: (string | null)[],
+  pixels: number[],
+): 5 | null {
+  if (!(flags & 0x20) || flags & ENVIRONMENT_HIDDEN || !meshes[5]) {
+    return null;
+  }
+  const r = radius + 4;
+  const d = center.distanceTo(camera);
+  const size = Math.trunc((focalPixels * r) / Math.max(d - r, r));
+  return size >= 2 && (pixels[5] ?? 0) <= size ? 5 : null;
+}
+
+/**
+ * How far NFSU's environment map views raise an object of these flags (Speed1.exe 0x445ec0: flag 0x100, 2 m; an object
+ * without a matrix, flag 0x200, is drawn as stored)
+ */
+export function nfsuEnvironmentRaise(flags: number): number {
+  return flags & 0x200 || !(flags & 0x100) ? 0 : NFSU_ENVIRONMENT_RAISE;
+}
+
 /**
  * The slot of an object drawn by the least size of each slot (NFSU's Speed1.exe 0x445ec0, NFS HP2 PS2's
  * ScenerySectionHeader::DrawAScenery SLUS_203.62 0x14fe18), null for none: behind the camera plane, smaller than 2
@@ -763,6 +823,12 @@ export interface BlackBoxWorldRules {
     slot(o: BlackBoxWorldLodObject, camera: Vector3, forward: Vector3, focalPixels: number): number | null;
     noMatrixFlag: number;
   };
+  // the environment map views (NFSU, `nfsuEnvironmentSlot`): the slot an object draws there, how far it is raised;
+  // none: the game renders none the entity does (`environmentMap`)
+  environment?: {
+    slot(o: BlackBoxWorldLodObject, camera: Vector3, focalPixels: number): number | null;
+    raise(flags: number): number;
+  };
 }
 
 export const NFSU_WORLD_RULES: BlackBoxWorldRules = {
@@ -777,6 +843,11 @@ export const NFSU_WORLD_RULES: BlackBoxWorldRules = {
     slot: (o, camera, forward, focal) =>
       nfsuReflectionSlot(o.flags, o.radius, o.center, camera, forward, focal, o.meshes, o.pixels || []),
     noMatrixFlag: 0x200,
+  },
+  environment: {
+    slot: (o, camera, focal) =>
+      nfsuEnvironmentSlot(o.flags, o.radius, o.center, camera, focal, o.meshes, o.pixels || []),
+    raise: nfsuEnvironmentRaise,
   },
 };
 
@@ -1084,6 +1155,7 @@ const FLARES_OPTION = 'flares';
 const WIND_OPTION = 'wind';
 const PS2_SPECULAR_OPTION = 'ps2Specular';
 const PS2_ENVIRONMENT_OPTION = 'ps2Environment';
+const ENVIRONMENT_OPTION = 'environment';
 // NFS HP2 PS2's environment map: the size of a face of the cube rendered at the camera (the game's sphere map is 256 x
 // 256, View_UploadVuState SLUS_203.62 0x10ac50), one face drawn a frame (EnvMap_SetupViews 0x1175c8: one of the 6 views a
 // frame but in the view modes 1 and 2, the schedule 0x2d6fd0)
@@ -1134,6 +1206,8 @@ interface WorldObject extends BlackBoxWorldLodObject {
   reflectionMatrix?: Matrix4;
   // it as drawn in the road reflection (its `drawMatrix` the reflection's of this frame), made when first drawn there
   reflected?: WorldObject;
+  // it as drawn in the environment map (its `drawMatrix` raised by the rules' `environment`), made when first drawn there
+  environmental?: WorldObject;
 }
 
 interface LoadedSection {
@@ -1153,10 +1227,10 @@ interface WorldFlare {
   layers?: NfsuCarFlareLayer[];
 }
 
-// the flares of a flare layer drawn this frame: a sprite each, instanced
+// the flares of a flare layer drawn this frame: a sprite each, in one batch
 interface FlareBatch {
   layer: NfsuCarFlareLayer;
-  mesh: InstancedMesh;
+  entity: SpriteBatch3dEntity<ThreeVisualTypeDocRepo>;
 }
 
 // speed2.exe LightFlare_Draw 0x490920: the flares fade from 1 to 0 between these squared distances to the camera (m2)
@@ -1164,6 +1238,8 @@ const FLARE_FADE_START = 32000;
 const FLARE_FADE_END = 40000;
 // the game's screen width, for the flares' sizes in pixels
 const FLARE_SCREEN_WIDTH = 640;
+// most flares of a layer drawn at once
+const FLARE_BATCH_CAPACITY = 1024;
 
 // A part of a loaded mesh drawn instanced: its material, the one of mirrored objects (back faces when it culls), and
 // the instanced meshes filled each frame with the objects drawing it
@@ -1176,6 +1252,8 @@ interface MeshPart {
   ids: [string[], string[]];
   // the instanced meshes of the road reflection's objects (`BlackBoxWorldMapEntity.reflectionScene`)
   reflectionBatches: [InstancedMesh | null, InstancedMesh | null];
+  // the instanced meshes of the environment map's objects (`BlackBoxWorldMapEntity.environmentScene`)
+  environmentBatches: [InstancedMesh | null, InstancedMesh | null];
 }
 
 interface WorldMeshEntry {
@@ -1220,7 +1298,6 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   // NFSU2's light flares: the layers of each type (the layout's `flare_layers`), a batch per type and layer
   private flareLayers: { [type: string]: NfsuCarFlareLayer[] } = {};
   private readonly flareBatches = new Map<string, FlareBatch>();
-  private readonly flareGroup = new Group();
   // NFSU2's scenery groups of the layout (name -> instance ids), the one shown and the ids it lists
   private groups: { [name: string]: string[] } = {};
   // the names of the groups offered (those starting with one of them: the layout's `group_choices`)
@@ -1245,15 +1322,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   private readonly scratch = {
     position: new Vector3(),
     forward: new Vector3(),
-    up: new Vector3(),
-    right: new Vector3(),
     toCamera: new Vector3(),
-    place: new Vector3(),
     view: new Vector3(),
-    sizedRight: new Vector3(),
-    sizedUp: new Vector3(),
-    matrix: new Matrix4(),
-    color: new Color(),
     counts: new Map<string, number>(),
   };
   private groupIds = new Set<string>();
@@ -1297,6 +1367,20 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     viewport: { value: new Vector4(0, 0, 1, 1) },
   };
   private reflectionCount = 0;
+  // objects of the app drawn in the road reflection besides the scenery (NFSU: the cars' reflections,
+  // `addReflectedObject`), in the reflection scene
+  private readonly reflectedObjects = new Set<Object3D>();
+  // NFSU's environment map (the rules' `environment`): its objects' instanced meshes in a scene of their own, rendered
+  // at the camera into a cube before the world (`renderEnvironment`, from a mesh drawn first) once something asked for
+  // it (`environmentMap`: the cars' EnvMapTex), every face every frame
+  private readonly environmentScene = new Scene();
+  private readonly environmentGroup = new Group();
+  private readonly environmentBackground = new Scene();
+  private environmentShown = true;
+  private environmentWanted = false;
+  private environmentCount = 0;
+  private environmentCamera: CubeCamera | null = null;
+  private readonly environment: NfsuEnvironmentMap = { texture: { value: null } };
   // the light flares (NFSU2's, NFSMW's of the markers) and NFSMW's wind sway drawn or not (shared by the world's
   // controllers)
   private flaresShown = true;
@@ -1340,7 +1424,6 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     super.onSpawned(world);
     this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.group) }));
     this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.skyGroup) }));
-    this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.flareGroup) }));
     if (this.rules.reflection) {
       this.reflectionScene.add(this.reflectionGroup);
       // drawn first: the road reflection is drawn into its target before anything samples it
@@ -1353,6 +1436,22 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       trigger.onBeforeRender = (renderer, _scene, camera) => this.renderReflection(renderer, camera);
       this.reflectionTrigger.add(trigger);
       this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.reflectionTrigger) }));
+    }
+    if (this.rules.environment) {
+      this.environmentScene.add(this.environmentGroup);
+      // drawn first: the environment map is rendered before a car samples it
+      const trigger = new Mesh(
+        new BufferGeometry().setAttribute('position', new Float32BufferAttribute(new Array(9).fill(0), 3)),
+        new MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }),
+      );
+      trigger.frustumCulled = false;
+      // before the road reflection, whose cars sample it
+      trigger.renderOrder = -1e9 - 1;
+      trigger.onBeforeRender = (renderer, scene, camera) => this.renderEnvironment(renderer, scene, camera);
+      this.reflectionTrigger.add(trigger);
+      if (!this.rules.reflection) {
+        this.addChildren(new Entity3d({ object3D: new ThreeDisplayObjectComponent(this.reflectionTrigger) }));
+      }
     }
     if (this.rules.game === 'nfs6_ps2') {
       // drawn first: the world eye and the environment map's face of this frame before anything reads them
@@ -1458,6 +1557,16 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         value: this.reflectionShown ? 'on' : 'off',
       });
     }
+    if (this.rules.environment) {
+      options.push(
+        onOffSceneOption(
+          ENVIRONMENT_OPTION,
+          'Environment map',
+          "The cars' environment map as the game renders it at its highest setting (Speed1.exe 0x409580, views 10..15): a 128 x 128 cube at the camera, every face every frame, near 0.5 m, far 64 m, cleared black, the sky dome, the objects of flag 0x20 with their slot 5 (those of flag 0x100 raised 2 m), no cars; rendered while a car asks for it",
+          this.environmentShown,
+        ),
+      );
+    }
     if (Object.keys(this.flareLayers).length || Object.keys(this.markerFlareLayers).length) {
       options.push(
         onOffSceneOption(
@@ -1561,9 +1670,12 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     } else if (key === REFLECTION_OPTION) {
       this.reflectionShown = value === 'on';
       this.dirty = true;
+    } else if (key === ENVIRONMENT_OPTION) {
+      this.environmentShown = value === 'on';
+      this.dirty = true;
     } else if (key === FLARES_OPTION) {
       this.flaresShown = value === 'on';
-      this.flareGroup.visible = this.flaresShown;
+      this.flareBatches.forEach(batch => (batch.entity.visible = this.flaresShown));
       this.dirty = true;
     } else if (key === WIND_OPTION) {
       this.windSway.value = value === 'on' ? 1 : 0;
@@ -1790,6 +1902,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     const reflection = this.reflectionShown ? this.rules.reflection : undefined;
     const reflected = new Map<string, [WorldObject[], WorldObject[]]>();
     this.reflectionCount = 0;
+    // the environment map's objects while it is rendered (NFSU: asked for by `environmentMap`), around the camera
+    const environment = this.environmentShown && this.environmentWanted ? this.rules.environment : undefined;
+    const environmental = new Map<string, [WorldObject[], WorldObject[]]>();
+    this.environmentCount = 0;
     this.markerFlareCount = 0;
     this.viewPosition.copy(position);
     this.viewForward.copy(forward);
@@ -1797,6 +1913,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       for (const o of objects) {
         if (reflection) {
           this.addReflected(o, reflection, reflected, position, forward, focal, frustum);
+        }
+        if (environment) {
+          this.addEnvironmental(o, environment, environmental, position);
         }
         let slot: number | null;
         if (forced >= 0) {
@@ -1845,7 +1964,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
       if (entry.state === 'ready') {
         this.fill(entry, drawn.get(key) || [[], []]);
         if (this.rules.reflection) {
-          this.fill(entry, reflected.get(key) || [[], []], true);
+          this.fill(entry, reflected.get(key) || [[], []], 'reflection');
+        }
+        if (this.rules.environment) {
+          this.fill(entry, environmental.get(key) || [[], []], 'environment');
         }
       }
     }
@@ -1891,6 +2013,135 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     shown.drawMatrix = matrix;
     lists[matrix.determinant() < 0 ? 1 : 0].push(shown);
     this.reflectionCount++;
+  }
+
+  // an object drawn in the environment map views (its slot by the rules' `environment` with the focal length of a face,
+  // within the views' far plane), raised by the rules
+  private addEnvironmental(
+    o: WorldObject,
+    environment: NonNullable<BlackBoxWorldRules['environment']>,
+    environmental: Map<string, [WorldObject[], WorldObject[]]>,
+    position: Vector3,
+  ) {
+    if (o.center.distanceTo(position) > NFSU_ENVIRONMENT_FAR + o.radius) {
+      return;
+    }
+    // a face's focal length in pixels: half its size over tan(45 degrees)
+    const slot = environment.slot(o, position, NFSU_ENVIRONMENT_FACE_SIZE / 2);
+    const key = slot === null ? null : this.rules.slotMesh(o.meshes, slot);
+    if (!key) {
+      return;
+    }
+    const entry = this.meshes.get(key);
+    if (!entry) {
+      this.requestMesh(key);
+      return;
+    }
+    if (entry.state !== 'ready') {
+      return;
+    }
+    const base = this.overrides.get(o.id) || o.matrix;
+    const shown = (o.environmental ??= { ...o, drawMatrix: new Matrix4() });
+    shown.box = o.box;
+    shown.drawMatrix.copy(base);
+    shown.drawMatrix.elements[14] += environment.raise(o.storedFlags);
+    let lists = environmental.get(key);
+    if (!lists) {
+      environmental.set(key, (lists = [[], []]));
+    }
+    lists[o.mirrored ? 1 : 0].push(shown);
+    this.environmentCount++;
+  }
+
+  /**
+   * NFSU's environment map (the cars' EnvMapTex, `NfsuCarMeshController.setEnvironmentMap`): asking for it starts its
+   * rendering (`renderEnvironment`); null for a game without one
+   */
+  get environmentMap(): NfsuEnvironmentMap | null {
+    if (!this.rules.environment) {
+      return null;
+    }
+    if (!this.environmentWanted) {
+      this.environmentWanted = true;
+      this.dirty = true;
+    }
+    return this.environment;
+  }
+
+  /**
+   * An object drawn in the road reflection besides the scenery, with the camera of the world's view (NFSU: a car's
+   * reflection, `NfsuCarMeshController.createReflection`), until `removeReflectedObject`
+   */
+  addReflectedObject(object: Object3D) {
+    this.reflectedObjects.add(object);
+    this.reflectionScene.add(object);
+  }
+
+  removeReflectedObject(object: Object3D) {
+    this.reflectedObjects.delete(object);
+    this.reflectionScene.remove(object);
+  }
+
+  // NFSU's environment map at the camera (`mesh.onBeforeRender` of a mesh drawn first): the 6 faces of a 128 x 128
+  // cube every frame (Speed1.exe EnvMap 3), each cleared to black, the sky dome without depth (the game draws
+  // SKYDOME_ENVMAP, which the export lacks: here the world's sky dome SKYDOME), then the environment scene's objects;
+  // the road reflection is not sampled meanwhile (as the world effect without it)
+  private renderEnvironment(renderer: WebGLRenderer, _scene: Scene, camera: Camera) {
+    if (camera !== this.camera) {
+      return;
+    }
+    if (!this.environmentShown || !this.environmentWanted) {
+      this.environment.texture.value = null;
+      return;
+    }
+    if (!this.environmentCamera) {
+      const target = new WebGLCubeRenderTarget(NFSU_ENVIRONMENT_FACE_SIZE, {
+        colorSpace: SRGBColorSpace,
+        minFilter: LinearFilter,
+        magFilter: LinearFilter,
+        generateMipmaps: false,
+      });
+      this.environmentCamera = new CubeCamera(NFSU_ENVIRONMENT_NEAR, NFSU_ENVIRONMENT_FAR, target);
+    }
+    const cube = this.environmentCamera;
+    if (cube.coordinateSystem !== renderer.coordinateSystem) {
+      cube.coordinateSystem = renderer.coordinateSystem;
+      cube.updateCoordinateSystem();
+    }
+    cube.position.setFromMatrixPosition(camera.matrixWorld);
+    cube.updateMatrixWorld(true);
+    const previousTarget = renderer.getRenderTarget();
+    const previousFace = renderer.getActiveCubeFace();
+    const previousMipmap = renderer.getActiveMipmapLevel();
+    const previousAutoClear = renderer.autoClear;
+    const previousClear = renderer.getClearColor(new Color());
+    const previousAlpha = renderer.getClearAlpha();
+    const previousXr = renderer.xr.enabled;
+    const reflection = this.reflection.texture.value;
+    renderer.xr.enabled = false;
+    this.environment.texture.value = null;
+    this.reflection.texture.value = null;
+    this.environmentBackground.background = null;
+    renderer.setClearColor(0x000000, 1);
+    for (let face = 0; face < 6; face++) {
+      const view = cube.children[face] as Camera;
+      renderer.setRenderTarget(cube.renderTarget, face);
+      renderer.autoClear = true;
+      renderer.render(this.environmentBackground, view);
+      renderer.autoClear = false;
+      if (this.skyGroup.visible) {
+        renderer.render(this.skyGroup, view);
+      }
+      if (this.environmentCount) {
+        renderer.render(this.environmentScene, view);
+      }
+    }
+    renderer.setClearColor(previousClear, previousAlpha);
+    renderer.autoClear = previousAutoClear;
+    renderer.xr.enabled = previousXr;
+    renderer.setRenderTarget(previousTarget, previousFace, previousMipmap);
+    this.reflection.texture.value = reflection;
+    this.environment.texture.value = cube.renderTarget.texture;
   }
 
   // NFS HP2 PS2, from a mesh drawn first: the eye of the world's light context for the roads' specular pass, and a
@@ -1952,7 +2203,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   // reflection scene; the materials drawn into it sample nothing (no feedback), those drawn after sample it at their
   // pixel's place in the main view's viewport
   private renderReflection(renderer: WebGLRenderer, camera: Camera) {
-    if (camera !== this.camera || !this.reflectionShown || !this.reflectionCount) {
+    if (camera !== this.camera || !this.reflectionShown || !(this.reflectionCount || this.reflectedObjects.size)) {
       if (camera === this.camera) {
         this.reflection.texture.value = null;
       }
@@ -2041,11 +2292,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     if (!this.flaresShown) {
       return;
     }
-    const { right, up, toCamera, place, view, sizedRight, sizedUp, matrix, color, counts } = this.scratch;
+    const { toCamera, view, counts } = this.scratch;
     counts.clear();
     const tanHalf = Math.tan(((camera.fov ?? 60) * Math.PI) / 360) * (camera.aspect ?? 1);
-    right.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
-    up.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
     const draw = (flare: WorldFlare) => {
       const layers = flare.layers || this.flareLayers[flare.type];
       if (!layers) {
@@ -2056,6 +2305,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         return;
       }
       const fade = Math.min((FLARE_FADE_END - squared) / (FLARE_FADE_END - FLARE_FADE_START), 1);
+      const distance = Math.sqrt(squared);
       toCamera.subVectors(cameraPosition, flare.position).normalize();
       const depth = -view.copy(flare.position).applyMatrix4(camera.matrixWorldInverse).z;
       if (depth <= 0) {
@@ -2069,22 +2319,27 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
           toCamera.dot(flare.direction),
           (depth * 2 * tanHalf) / FLARE_SCREEN_WIDTH,
         );
-        if (size <= 0) {
+        const offset = layer.offset ?? 0;
+        // moved past the camera: not drawn
+        if (size <= 0 || offset >= distance) {
           continue;
         }
         const key = `${flare.type}/${k}`;
-        const batch = this.flareBatch(key, layer);
+        const sprites = this.flareBatch(key, layer).entity.batch.sprites;
         const n = counts.get(key) || 0;
-        if (n >= batch.mesh.instanceMatrix.count) {
+        if (n >= FLARE_BATCH_CAPACITY) {
           continue;
         }
-        place.copy(flare.position).addScaledVector(toCamera, layer.offset ?? 0);
-        matrix.makeBasis(sizedRight.copy(right).multiplyScalar(size), sizedUp.copy(up).multiplyScalar(size), toCamera);
-        matrix.setPosition(place);
-        batch.mesh.setMatrixAt(n, matrix);
+        sprites.position[n * 3] = flare.position.x;
+        sprites.position[n * 3 + 1] = flare.position.y;
+        sprites.position[n * 3 + 2] = flare.position.z;
+        // the offset along its ray drawn as a depth bias, which keeps the size on the screen: the size it has there
+        const share = (distance - offset) / distance;
+        sprites.size[n * 2] = sprites.size[n * 2 + 1] = size / share;
+        sprites.depthBias[n] = depth * (1 - share);
+        // the game's colour as the screen shows it, the alpha in it (the sprite opaque)
         const alpha = Math.min(rgba[3] * fade, 1);
-        // the game's colour as the screen shows it
-        batch.mesh.setColorAt(n, color.setRGB(rgba[0] * alpha, rgba[1] * alpha, rgba[2] * alpha, SRGBColorSpace));
+        sprites.color.set([rgba[0] * alpha, rgba[1] * alpha, rgba[2] * alpha, 1], n * 4);
         counts.set(key, n + 1);
       }
     };
@@ -2094,12 +2349,9 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     for (let i = 0; i < this.markerFlareCount; i++) {
       draw(this.markerFlares[i]);
     }
-    for (const [key, batch] of this.flareBatches) {
-      batch.mesh.count = counts.get(key) || 0;
-      batch.mesh.instanceMatrix.needsUpdate = true;
-      if (batch.mesh.instanceColor) {
-        batch.mesh.instanceColor.needsUpdate = true;
-      }
+    for (const [key, { entity }] of this.flareBatches) {
+      entity.batch.sprites.count = counts.get(key) || 0;
+      entity.batch.changed();
     }
   }
 
@@ -2116,36 +2368,43 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     return layers[facing ? 1 : 0];
   }
 
-  // the sprites of a flare layer: additive, without depth writes, after the world
+  // the sprites of a flare layer: additive, without depth writes, after the world, not tone mapped
   private flareBatch(key: string, layer: NfsuCarFlareLayer): FlareBatch {
     let batch = this.flareBatches.get(key);
     if (!batch) {
-      const material = new MeshBasicMaterial({
-        map: this.texture(layer.texture, true),
-        transparent: true,
-        blending: AdditiveBlending,
-        depthWrite: false,
-        side: DoubleSide,
-        toneMapped: false,
+      const sprites = new ThreeSpriteBatchComponent({
+        capacity: FLARE_BATCH_CAPACITY,
+        texture: this.texture(layer.texture, true),
+        blending: 'additive',
+        sort: false,
+        renderOrder: 100,
       });
-      // a unit quad: `nfsuFlareLayer`'s size is the full width
-      const mesh = new InstancedMesh(new PlaneGeometry(1, 1), material, 1024);
-      mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-      mesh.count = 0;
-      mesh.frustumCulled = false;
-      mesh.renderOrder = 100;
-      mesh.setColorAt(0, new Color(0, 0, 0));
-      this.flareGroup.add(mesh);
-      batch = { layer, mesh };
+      sprites.nativeMaterial.toneMapped = false;
+      // what drawFlares leaves as it is: the whole texture, centred on the flare, not turned
+      for (let i = 0; i < FLARE_BATCH_CAPACITY; i++) {
+        writeBatchSprite(sprites.sprites, i, { position: { x: 0, y: 0, z: 0 } });
+      }
+      const entity = new SpriteBatch3dEntity<ThreeVisualTypeDocRepo>(sprites);
+      entity.visible = this.flaresShown;
+      this.addChildren(entity);
+      batch = { layer, entity };
       this.flareBatches.set(key, batch);
     }
     return batch;
   }
 
-  // `reflected`: the road reflection's batches (in `reflectionGroup`, not picked), else the world's
-  private fill(entry: WorldMeshEntry, lists: [WorldObject[], WorldObject[]], reflected = false) {
-    const batches = (part: MeshPart) => (reflected ? part.reflectionBatches : part.batches);
-    const group = reflected ? this.reflectionGroup : this.group;
+  // `view`: the road reflection's batches (in `reflectionGroup`) or the environment map's (in `environmentGroup`), not
+  // picked, else the world's
+  private fill(
+    entry: WorldMeshEntry,
+    lists: [WorldObject[], WorldObject[]],
+    view: 'world' | 'reflection' | 'environment' = 'world',
+  ) {
+    const reflected = view !== 'world';
+    const batches = (part: MeshPart) =>
+      view === 'reflection' ? part.reflectionBatches : view === 'environment' ? part.environmentBatches : part.batches;
+    const group =
+      view === 'reflection' ? this.reflectionGroup : view === 'environment' ? this.environmentGroup : this.group;
     for (const part of entry.parts) {
       for (const side of [0, 1] as const) {
         // a part drawn from both sides draws its mirrored objects with the others
@@ -2306,6 +2565,12 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
           b.dispose();
         }
       });
+      part.environmentBatches.forEach(b => {
+        if (b) {
+          this.environmentGroup.remove(b);
+          b.dispose();
+        }
+      });
       part.geometry.dispose();
       // the controller disposes the part's own material, not the copy drawing its mirrored objects
       if (part.mirroredMaterial !== part.material) {
@@ -2415,6 +2680,7 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
           batches: [null, null],
           ids: [[], []],
           reflectionBatches: [null, null],
+          environmentBatches: [null, null],
         } as MeshPart;
       }),
     };
@@ -2500,14 +2766,12 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     this.skyParts.forEach(p => p.material.dispose());
     this.skyGroup.children.forEach(o => (o as Mesh).geometry?.dispose());
     this.skyController?.dispose();
-    for (const batch of this.flareBatches.values()) {
-      batch.mesh.geometry.dispose();
-      (batch.mesh.material as Material).dispose();
-    }
+    this.flareBatches.forEach(batch => batch.entity.batch.dispose());
     this.textures.forEach(t => t.dispose());
     this.frameTextures.forEach(frame => frame.then(t => t.dispose()).catch(() => {}));
     this.reflectionTarget?.dispose();
     this.ps2CubeCamera?.renderTarget.dispose();
+    this.environmentCamera?.renderTarget.dispose();
     this.reflectionTrigger.children.forEach(o => {
       (o as Mesh).geometry.dispose();
       ((o as Mesh).material as Material).dispose();

@@ -1194,14 +1194,16 @@ def texture_alpha_mode(image: Image.Image) -> str:
 
 
 class TextureExporter:
-    """The textures of an export, each written once to `textures/<name>.png` of `path` on its first use: `name(key)`
-    is the texture name of a key ("untextured" when `image_of(key)` gives None or fails), `name_of(key, taken)` names
-    an image (`taken`: the names given so far), `alpha_modes` holds the alpha mode of each (`texture_alpha_mode`)"""
+    """The textures of an export, each written once to `<folder>/<name>.png` of `path` on its first use (`folder`:
+    "textures", a reversible model export's "assets"): `name(key)` is the texture name of a key ("untextured" when
+    `image_of(key)` gives None or fails), `name_of(key, taken)` names an image (`taken`: the names given so far),
+    `alpha_modes` holds the alpha mode of each (`texture_alpha_mode`)"""
 
-    def __init__(self, path: str, image_of, name_of):
+    def __init__(self, path: str, image_of, name_of, folder: str = 'textures'):
         self.path = path
         self.image_of = image_of
         self.name_of = name_of
+        self.folder = folder
         self.names = {}
         self.alpha_modes = {}
 
@@ -1212,10 +1214,10 @@ class TextureExporter:
                 image = self.image_of(key)
                 if image is not None:
                     name = self.name_of(key, self.names.values())
-                    os.makedirs(path_join(self.path, 'textures'), exist_ok=True)
+                    os.makedirs(path_join(self.path, self.folder), exist_ok=True)
                     from serializers import ImageSerializer
 
-                    ImageSerializer.save_png(image, path_join(self.path, f'textures/{name}.png'))
+                    ImageSerializer.save_png(image, path_join(self.path, self.folder, f'{name}.png'))
                     self.names[key] = name
                     self.alpha_modes[name] = texture_alpha_mode(image)
             except Exception:
@@ -3349,15 +3351,20 @@ def nfsu_meshes_export(
     images: Optional[Dict[int, Tuple[str, Any, str]]] = None,
     also: List[int] = (),
     texture_names: Optional[Dict[int, str]] = None,
+    texture_folder: str = 'textures',
+    objects: Optional[Dict[str, 'NfsuExportedObject']] = None,
 ):
     """NFS Underground meshes (`nfsu_geometry_meshes`) as one scene: every mesh one object per texture, named
-    "<mesh name>__<texture name>", with the vertices its triangles use, their colours (RGBA / 255) and, with `normals`,
-    the normals of the meshes having them (OBJ `vn`); textures (name hash -> (texture info, Direct3D format, data)) saved to
-    "textures/<texture name>.png" (`NfsuMesh.object_suffix` after it). A texture of no pack is the one `runtime_texture(texture id, mesh)` gives (default:
-    NFSMW's run time slots, `nfsmw_car_runtime_texture`), or one of `images` (name hash -> name, PIL image, alpha mode:
-    an NFSU car's skin); the textures of `also` are written too; `texture_names`: full names of textures (the stored
-    ones are cut to 24 characters) by name hash. Returns the written paths and the `TextureExporter` (`names`: the
-    texture names by name hash; `name` writes another texture)"""
+    "<mesh name>__<texture name>" (`NfsuMesh.object_suffix` after it), with the vertices its triangles use, their
+    colours (RGBA / 255) and, with `normals`, the normals of the meshes having them (OBJ `vn`); textures (name hash ->
+    (texture info, Direct3D format, data)) saved to "<texture_folder>/<texture name>.png". A texture of no pack is the
+    one `runtime_texture(texture id, mesh)` gives (default: NFSMW's run time slots, `nfsmw_car_runtime_texture`), or
+    one of `images` (name hash -> name, PIL image, alpha mode: an NFSU car's skin); the textures of `also` are written
+    too; `texture_names`: full names of textures (the stored ones are cut to 24 characters) by name hash. `objects`
+    (given): filled with what each object is made of (`NfsuExportedObject`, the import's), by name; the objects of the
+    n-th copy of a mesh a file holds more than once (NFSMW COPSUVL's and RX8SPEEDT's KIT00_DRIVER_A: the OBJ names them
+    as the first's) under "<name>#<n>". Returns the written paths
+    and the `TextureExporter` (`names`: the texture names by name hash; `name` writes another texture)"""
     from serializers.bitmaps import nfsu_texture_to_image
 
     images = images or {}
@@ -3378,12 +3385,12 @@ def nfsu_meshes_export(
             return images[texture_id][1]
         return nfsu_texture_to_image(*textures[texture_id], indexed=True) if texture_id in textures else None
 
-    exporter = TextureExporter(path, image_of, texture_file_name)
+    exporter = TextureExporter(path, image_of, texture_file_name, texture_folder)
 
     scene = Scene()
     scene.name = name
     scene.obj_name = 'geometry'
-    scene.mtl_texture_path_func = lambda name: f'textures/{name}.png'
+    scene.mtl_texture_path_func = lambda name: f'{texture_folder}/{name}.png'
     scene.sub_meshes = []
 
     for nfsu_mesh in meshes:
@@ -3394,7 +3401,9 @@ def nfsu_meshes_export(
         mesh.vertex_colors = rgba_floats(nfsu_mesh.colors).tolist()
         if normals and nfsu_mesh.normals:
             mesh.vertex_normals = [list(n) for n in nfsu_mesh.normals]
-        for texture_id, triangles in nfsu_mesh.parts:
+        # the part of each polygon
+        polygon_parts = []
+        for k, (texture_id, triangles) in enumerate(nfsu_mesh.parts):
             if texture_id not in textures and texture_id not in images:
                 texture_id = runtime_texture(texture_id, nfsu_mesh)
             name = exporter.name(texture_id)
@@ -3402,13 +3411,27 @@ def nfsu_meshes_export(
                 if all(i < len(mesh.vertices) for i in t):
                     mesh.polygons.append(list(t))
                     mesh.texture_ids.append(name)
+                    polygon_parts.append(k)
         if not mesh.polygons:
             continue
         # a copy of `nfsu_split_by_light_material` draws some parts of the mesh: only the vertices they use
+        used = sorted({i for p in mesh.polygons for i in p})
         mesh.remove_orphaned_vertices()
-        for sub_mesh in mesh.sub_meshes():
+        for sub_mesh, vertex_indices, polygon_indices in mesh.split_by_texture_ids():
             sub_mesh.name = f'{nfsu_mesh.name}__{sub_mesh.texture_id}{nfsu_mesh.object_suffix}'
             scene.sub_meshes.append(sub_mesh)
+            if objects is not None:
+                key, n = sub_mesh.name, 1
+                while key in objects:
+                    n += 1
+                    key = f'{sub_mesh.name}#{n}'
+                objects[key] = NfsuExportedObject(
+                    nfsu_mesh,
+                    sub_mesh.texture_id,
+                    [used[i] for i in vertex_indices],
+                    [tuple(p) for p in sub_mesh.polygons],
+                    [polygon_parts[i] for i in polygon_indices],
+                )
 
     for texture_id in also:
         exporter.name(texture_id)
@@ -3420,18 +3443,33 @@ def nfsu_meshes_export(
     return export_scenes([scene], path, settings), exporter
 
 
+class NfsuExportedObject:
+    """An object of `nfsu_meshes_export`'s OBJ: the `mesh` (`NfsuMesh`, a copy of `nfsu_split_by_light_material`) and
+    `texture` (the exported texture name) it is of, the `records` of the mesh its vertices are (in the OBJ's order), its
+    `faces` (indexes of its vertices) and the part of the mesh (index of `mesh.parts`) each face is of"""
+
+    def __init__(self, mesh: 'NfsuMesh', texture: str, records: List[int], faces: List[tuple], face_parts: List[int]):
+        self.mesh = mesh
+        self.texture = texture
+        self.records = records
+        self.faces = faces
+        self.face_parts = face_parts
+
+
 class NfsuBinGeometrySerializer(BaseFileSerializer):
     """NFS Underground / NFSU2 / NFSMW car geometry: every mesh (car part) is exported as one OBJ object per texture,
     named "<mesh name>__<texture name>" (the full mesh name, `nfsu_car_mesh_names`), with its vertex colours (RGBA /
-    255) (`nfsu_meshes_export`). Textures are taken from TEXTURES.BIN files of the car and of all cars (see
-    `find_nfsu_car_textures`, `NFSU_CAR_TEXTURE_FILES`) and saved to "textures/<texture name>.png"; "model.json" has
+    255) and the game's normals (`nfsu_meshes_export`). Textures are taken from TEXTURES.BIN files of the car and of all cars (see
+    `find_nfsu_car_textures`, `NFSU_CAR_TEXTURE_FILES`) and saved to "assets/<texture name>.png"; "model.json" has
     the `game` ("nfsu2", "nfsmw"; NFSU2's shared part files). An NFSU / NFSU2 car (`serializers/misc/nfsu_car.py`,
     `nfsu_car_export`): the meshes under
     their full names, the car skin, the light textures, "car.json" (parts by slot, paints, vinyls, shading, wheels,
     markers) from GLOBALB; `serialize_preview_asset` "skin" composites the skin of other paints and vinyls
-    (VINYLS.BIN, `NFSU_CAR_VINYLS`) for the GUI"""
+    (VINYLS.BIN, `NFSU_CAR_VINYLS`) for the GUI. The export imports back (`deserialize`,
+    `serializers/misc/nfsu_car_import.py`)"""
 
-    ui = MODEL_UI
+    # the export imports back: the GUI's export has only what the import reads (OBJ + MTL, car.json, assets/)
+    ui = UiSerialization('3D files directory', is_directory=True, reversible=True, settings_patch=OBJ_EXPORT_SETTINGS)
 
     linked_files = NFSU_CAR_TEXTURE_FILES + [
         NFSU2_CARS_FOLDER,
@@ -3474,13 +3512,15 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
 
         from library.loader import id_to_path
         from resources.blackbox.geometries.nfsu import nfsu_car_mesh_names
-        from serializers.misc.nfsu_car import nfsu_car_export
+        from serializers.misc.nfsu_car import NFSU_CAR_ASSETS, nfsu_car_export
 
         super().serialize(data, path)
 
         meshes = nfsu_geometry_meshes(data)
         if id and is_file_id(id) and meshes and self._is_car(id, meshes[0].game):
-            return nfsu_car_export(data, path, id, self.settings, self._car_paths(id))
+            return nfsu_car_export(
+                data, path, id, self.settings, self._car_paths(id), kwargs.get('objects'), kwargs.get('exported')
+            )
         # the names of the car's dummies (their parts)
         names = nfsu_car_mesh_names(data)
         for mesh in meshes:
@@ -3490,19 +3530,44 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
             if id and is_file_id(id)
             else {}
         )
-        paths = nfsu_meshes_export(meshes, textures, path, self.settings)[0]
+        # the game's normals: a 3D editor keeps them (it writes normals of its own for an OBJ without them)
+        paths, exporter = nfsu_meshes_export(
+            meshes,
+            textures,
+            path,
+            self.settings,
+            normals=True,
+            texture_folder=NFSU_CAR_ASSETS,
+            objects=kwargs.get('objects'),
+        )
+        if kwargs.get('exported') is not None:
+            kwargs['exported'].update({'textures': textures, 'names': exporter.names, 'images': set()})
         model_path = path_join(path, 'model.json')
         with open(model_path, 'w') as f:
             json.dump({'format_version': 1, 'game': meshes[0].game if meshes else 'nfsu'}, f)
         return paths + [model_path]
 
+    def deserialize(self, file_paths: List[str], id=None, block=None, **kwargs) -> dict:
+        """The folder of an export, edited, into the GEOMETRY.BIN loaded under `id` (`serializers/misc/nfsu_car_import.py`):
+        only what differs from the export as made now changes. The texture packs it changes (the car's TEXTURES.BIN,
+        the shared ones) are left in `deserialize_related` ({id: data}), the summary in `deserialize_report`"""
+        from serializers.misc.nfsu_car_import import import_nfsu_car
+
+        data, self.deserialize_related, self.deserialize_report = import_nfsu_car(self, file_paths, id, block)
+        return data
+
     def serialize_preview_asset(self, data: dict, path: str, id: str, block, asset: str, options: dict) -> List[str]:
         """The GUI preview's asset `asset` of an NFSU / NFSU2 car: "skin", the car skin for the choices `options`
-        (`nfsu_car_skin_image`), written to "textures/<CAR>_SKIN1_preview.png" of `path`; "part", the meshes
+        (`nfsu_car_skin_image`), written to "assets/<CAR>_SKIN1_preview.png" of `path`; "part", the meshes
         `options['meshes']` of the NFSU2 shared part file `options['file']` (`nfsu2_shared_part_export`), written to
         "parts/<file>/" of `path`"""
         from library.loader import id_to_path
-        from serializers.misc.nfsu_car import nfsu2_shared_part_export, nfsu_car_data, nfsu_car_skin_image
+        from serializers.misc.nfsu_car import (
+            NFSU_CAR_ASSETS,
+            nfsu2_shared_part_export,
+            nfsu_car_data,
+            nfsu_car_skin_image,
+        )
 
         paths = self._car_paths(id)
         car = os.path.basename(os.path.dirname(id_to_path(id))).upper()
@@ -3531,8 +3596,8 @@ class NfsuBinGeometrySerializer(BaseFileSerializer):
         )
         if image is None:
             return []
-        os.makedirs(path_join(path, 'textures'), exist_ok=True)
-        file_path = path_join(path, 'textures', f'{car}_SKIN1_preview.png')
+        os.makedirs(path_join(path, NFSU_CAR_ASSETS), exist_ok=True)
+        file_path = path_join(path, NFSU_CAR_ASSETS, f'{car}_SKIN1_preview.png')
         image.save(file_path)
         return [file_path]
 
@@ -5288,6 +5353,10 @@ class NfsuMesh:
         # light material (None for none)
         self.part_flags: List[int] = []
         self.part_light_materials: List[Optional[int]] = []
+        # the material of each part (index in the materials chunk; None: a mesh without materials, one part)
+        self.part_materials: List[Optional[int]] = []
+        # the index of the mesh descriptor among the chunks of its pack (`nfsu_geometry_meshes`)
+        self.chunk_index: Optional[int] = None
         # added to the names of the exported objects ("<mesh name>__<texture name><suffix>")
         self.object_suffix = ''
         # NFSMW: the mesh header's flags (`NfsmwMeshHeaderChunk.flags`: 0x80 the trees' wind sway), the second texture
@@ -5312,7 +5381,7 @@ NFS6_PS2_VERTEX_COLOR_ONE = (255, 255, 255, 128)
 def nfsu_geometry_meshes(geometry_data: dict) -> List[NfsuMesh]:
     """Meshes of NFS Underground geometry pack (NfsuBinGeometry data), with their vertex colours"""
     meshes = []
-    for c in geometry_data['chunks']:
+    for chunk_index, c in enumerate(geometry_data['chunks']):
         if c['data'].get('chunk_id') != 0x80_13_40_10:
             continue
         sub_chunks = c['data']['sub_chunks']
@@ -5333,12 +5402,14 @@ def nfsu_geometry_meshes(geometry_data: dict) -> List[NfsuMesh]:
             )
             if mesh is not None:
                 mesh.markers = _nfsmw_mesh_markers(header, find_chunk(sub_chunks, 0x00_13_40_1A))
+                mesh.chunk_index = chunk_index
                 meshes.append(mesh)
             continue
         if vertices_chunk is None or faces_chunk is None or not isinstance(vertices_chunk['vertices']['data'], list):
             continue
         mesh = NfsuMesh(header['mesh_id'], header['mesh_name'])
         mesh.game = 'nfsu2' if header.get('version') == 0x16 else 'nfsu'
+        mesh.chunk_index = chunk_index
         mesh_info = find_chunk(container['sub_chunks'], 0x00_13_49_00)
         mesh.flags = mesh_info.get('flags', 0) if mesh_info else 0
         vertices = vertices_chunk['vertices']['data']
@@ -5355,7 +5426,8 @@ def nfsu_geometry_meshes(geometry_data: dict) -> List[NfsuMesh]:
             mesh.parts.append((texture_ids[0] if texture_ids else None, faces))
             mesh.part_flags.append(0)
             mesh.part_light_materials.append(None)
-        for material in materials:
+            mesh.part_materials.append(None)
+        for k, material in enumerate(materials):
             start = material['indices_offset'] // 3
             end = start + material['indices_amount'] // 3
             # NFSU reads the low byte (`NfsuMeshMaterial.texture_index`), as the polygon properties do
@@ -5368,6 +5440,7 @@ def nfsu_geometry_meshes(geometry_data: dict) -> List[NfsuMesh]:
             mesh.part_light_materials.append(
                 light_materials[light_index] if light_index < len(light_materials) else None
             )
+            mesh.part_materials.append(k)
         meshes.append(mesh)
     return meshes
 
@@ -6548,6 +6621,7 @@ def _nfsmw_mesh(
         light_index = material['light_material_index']
         mesh.part_flags.append(material['flags'])
         mesh.part_light_materials.append(light_materials[light_index] if light_index < len(light_materials) else None)
+        mesh.part_materials.append(i)
         start = end
     return mesh
 

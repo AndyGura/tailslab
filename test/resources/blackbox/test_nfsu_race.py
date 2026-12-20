@@ -107,6 +107,8 @@ class TestNfsuRace(unittest.TestCase):
         bundle += _aligned(0x34131, struct.pack('<2f2i', 999999.0, 999999.0, 0, 1), len(bundle))
         bundle += _chunk(0x34132, _ground_polygon([-150, 0, 0, -150], [-1450, -1450, -1350, -1350], 10.0))
         bundle += _chunk(0x34133, struct.pack('<H', 0))
+        # the bounds of the ground: x, y of the polygons, z -127..127 as in every race
+        bundle += _aligned(0x34134, struct.pack('<8f', -150.0, -1450.0, -127.0, 0, 0.0, -1350.0, 127.0, 0), len(bundle))
         self.bundle_bytes = bundle
         self.bundle_path = os.path.join(tracks, 'TRACKB1001.lzc')
         with open(self.bundle_path, 'wb') as f:
@@ -116,7 +118,12 @@ class TestNfsuRace(unittest.TestCase):
             f.write(b'textures of race 1001')
         infos = b''.join(_track_info(n, name) for n, name in [(1001, 'CT1'), (1002, 'CT2'), (1101, 'SP1')])
         with open(os.path.join(global_dir, 'GLOBALB.BUN'), 'wb') as f:
-            f.write(_chunk(0x34201, infos))
+            # and the race messages 0x34a07: a drift message, one of every race type
+            messages = struct.pack('<I3BB5f4x', 1, 0, 0, 0, 4, 0, 0, 0, 0, 100) + struct.pack(
+                '<I3BB5f4x', 2, 1, 1, 0, 15, 0, 0, 0, 0, 500
+            )
+            infos_chunk = _chunk(0x34201, infos)
+            f.write(infos_chunk + _aligned(0x34A07, messages, len(infos_chunk)))
         self.file_id, _, _ = require_file(self.bundle_path)
         self.bundle_id = join_id(self.file_id, 'data')
         (_, self.block, self.data), _ = require_resource(self.bundle_id)
@@ -154,6 +161,7 @@ class TestNfsuRace(unittest.TestCase):
         self.assertEqual(len(self.chunk(nfsu_race.POSITION_MARKERS_CHUNK)['markers']), 10)
         self.assertEqual(self.chunk(nfsu_race.GROUND_POLYGONS_CHUNK)['polygons'][0]['x'], [-150.0, 0.0, 0.0, -150.0])
         self.assertEqual(self.chunk(0x34131)['squares'][0]['centre']['x'], 999999.0)
+        self.assertEqual(self.chunk(0x34134)['maximum'], {'x': 0.0, 'y': -1350.0, 'z': 127.0})
         paths = self.chunk(nfsu_race.TRACK_PATHS_CHUNK)
         zones = paths['sub_chunks'][nfsu_race.sub_chunk(paths, nfsu_race.TRACK_PATH_ZONES_CHUNK)]['data']['zones']
         self.assertEqual(len(zones), 10)
@@ -163,6 +171,10 @@ class TestNfsuRace(unittest.TestCase):
         self.assertEqual(
             [(t['number'], t['name']) for t in infos['chunks'][0]['data']['tracks']][:2], [(1001, 'CT1'), (1002, 'CT2')]
         )
+        self.assertEqual(infos['chunks'][0]['data']['tracks'][0]['folder'], 'Location1\\Track_1001')
+        race_types = [m['race_types'] for m in infos['chunks'][1]['data']['messages']]
+        self.assertEqual([x['drift'] for x in race_types], [True, True])
+        self.assertEqual([x['sprint'] for x in race_types], [False, True])
 
     def test_route_values_should_make_again_what_the_files_derive_from_the_route(self):
         points, closed = self.route()

@@ -118,7 +118,6 @@ export class NfsuBinGeometryBlockUiComponent extends ModelBlockUiBase<NfsuCarMes
     this.changes,
     () => this.resourceId,
     () => this.cdr.markForCheck(),
-    'textures',
   );
 
   customControls: EditorControlGroup[] = [];

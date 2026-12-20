@@ -20,6 +20,9 @@ Right now the lab works on **EA's Need for Speed series 1 to 9**, from The Need 
 (2005). Many EA Canada formats (FSH images, FFN fonts, QFS compression...) are shared across other EA titles of that
 era too.
 
+TailsLab started as a part of [The Need For Speed Web](https://tnfsw.guraklgames.com/), a browser remake of The Need
+for Speed, written to get the original game's files into it. Its exports still feed it.
+
 <p align="center">
   <img src="docs/screenshots/nfsmw-car-nitrous.jpg" alt="NFS Most Wanted's BMW M3 GTR on nitrous in the TailsLab model editor" width="900" />
 </p>
@@ -61,54 +64,154 @@ to the spot.
 | ![Lamborghini Diablo with high beams, NFS High Stakes](docs/screenshots/nfs4-car-headlights.jpg) | ![Coastal, The Need for Speed](docs/screenshots/tnfs-coastal.jpg) |
 | **NFS High Stakes**: high beams, driver in the car | **The Need for Speed**: Coastal |
 
-## The editor
-
-Full featured editors, made for the format:
-
-| Format | What you get |
-|---|---|
-| **FSH / QFS** image archives | View, replace, add and export images, palettes, hot spots; import a PNG folder back; convert to 8-bit; DXT textures (NFS6) |
-| **FFN** bitmap fonts | Glyphs, kerning pairs and the font bitmap, with live glyph and text previews; export to fnt + png and back |
-| **PBS / PDN** TNFS car specs | Car physics and AI on charts: torque and power, gearing, grip, brakes, top speed, corner slowdown |
-| **3D models**: cars and props, TNFS to NFS Most Wanted | A Blender-like model editor: move vertices, polygons and normals in a viewport that shows the game's look; car paints, parts, lights, nitrous and damage to try out |
-| **Tracks and cities**: TNFS to NFS Most Wanted | A track editor: fly through the whole track or city; edit what each game's files hold: terrain, props, race routes, AI lines, lights, sound sources |
-
-And more is coming down the road. Rich viewers are already there for sound banks and audio.
-
-Every other supported file opens in the **generic editor**, built automatically from the format description: a tree
-of every field with its description, editable in place. It might or might not be enough for what you want to do, but
-you always see the whole file.
-
 ## Games and formats
 
-| Game | Highlights |
-|---|---|
-| **The Need for Speed** (SE PC, 3DO, PlayStation) | Cars (CFM), tracks (TRI, FAM), car specs (PBS, PDN, 3DO BigSpecsFam), PSX car archives (VSM, WSM: specs, models and textures; BIGF, C0FB on the Japanese disc Over Drivin' Skyline Memorial) and track props (POR.FAM), images (FSH, QFS, PSX PSH), PSX horizon settings (INF) and skies, fonts (FFN), audio (BNK, ASF, EAS, PSX sound banks VH + VB and VAG), videos (TGV), replays (RPL), saved config |
-| **Over Drivin' GT-R** (Sega Saturn TNFS port) | Car bundles (ALL: physics, textures, cockpit pictures), car models (ORIX, sliced from the executable), car AI records (in the executable), engine sound tone banks (BIN), car showcase pictures (DAT, PCX) |
-| **NFS II / II SE** | Cars (GEO), car physics and AI (`p<car>.DAT`, `simtune.dat`, `<car>.dat`, `TRAFCFG.DAT`, `PRSONAL.DAT`, their compressed `.QDA` copies, the developers' field descriptions `.DES`), tracks (TRK, COL), archives (VIV, MSK), images, fonts, sound banks, videos (UV) |
-| **NFS III Hot Pursuit** | Cars (FCE in VIV), car physics (`carp.txt` in the car VIV), showroom data (`fedata.<lang>`), tracks (FRD, COL, slice ceiling heights SIMHTS.DAT, animation paths CAN), images, fonts, sound banks |
-| **NFS High Stakes** | Cars (FCE4), car physics (`carp.txt` in the car VIV), showroom data (`fedata.<lang>`), tracks (FRD, slice ceiling heights heights.sim, AI line spdFA.bin / spdRA.bin, animation paths CAN), images, fonts, sound banks |
-| **NFS Porsche Unleashed** | Cars and tracks (CRP, with the road spline), car physics and AI (`.sim`, `.ais`), car parts and car database (`nfs5.prt`, `nfs5.car`), Factory Driver missions, tournaments and AI personalities (`nfs5.fac`, `nfs5.trn`, `nfs5.per`), track junctions and wall edges (`.jnc`, `.edg`), images (FSH, ENV), fonts, sound banks |
-| **NFS Hot Pursuit 2** | Cars with their skins, tracks and race routes, DXT images, fonts, sound banks |
-| **NFS Hot Pursuit 2** (PlayStation 2) | Tracks with their sky and race route (TRACKB LZC, COMP-compressed), cars with their paints and wheels (GEOMETRY LZC), texture packs (TEX BIN) |
-| **NFS Underground / Underground 2 / Most Wanted** | City maps (Olympic City, Bayview, Rockport), car models, texture packs |
+What TailsLab does with each game's files. The first table holds the EA formats many of the games share, the tables
+after it the formats of each game.
+
+- **Understood**: ✅ the meaning of every field is known; 🟡 every byte is read and written back, but some fields'
+  meaning is unknown; 🟠 parts of the file are kept as undecoded bytes (unknown chunks, untyped text)
+- **Editor**: every supported file opens in an editor: one made for the format, or the **generic** editor, a tree
+  of every field with its description, editable in place
+- **Export**: what the converter writes
+- **Import**: what the editor reads back into the game file
+
+### Shared EA formats
+
+| Resource | Files | Games | Understood | Editor | Export | Import |
+|---|---|---|---|---|---|---|
+| Images | FSH, QFS, ENV | TNFS to NFS Hot Pursuit 2 | 🟡 | Image editor | PNG | PNG |
+| Fonts | FFN | TNFS to NFS Hot Pursuit 2 | 🟡 | Font editor | fnt + png | fnt + png |
+| Sound banks | BNK | TNFS | 🟡 | Player | WAV | — |
+| Sound banks | BNK | NFS II to NFS Hot Pursuit 2 | 🟡 | Generic | WAV | — |
+| Music and speech | ASF, AS4, EAS, MUS | TNFS to NFS Hot Pursuit 2 | 🟡 | Player | WAV | — |
+| Interactive music maps | MAP, LIN | NFS II, NFS III | 🟡 | Generic | JSON | — |
+| Archives | VIV, MSK (BIGF), WWWW, C0FB | TNFS to NFS Hot Pursuit 2 | ✅ | Item list | Folder | — |
+| Videos | TGV, UV | TNFS, NFS II | — | — | MP4 | — |
+
+### The Need for Speed (PC, 3DO)
+
+| Resource | Files | Understood | Editor | Export | Import |
+|---|---|---|---|---|---|
+| Cars | CFM: ORIP models and their textures | 🟡 | Model editor | OBJ, blend, GLB | OBJ |
+| Tracks | TRI | 🟡 | Track editor | OBJ, blend, GLB | — |
+| Track textures, props, horizon | FAM | 🟡 | Model and image editors | OBJ, blend, GLB; PNG | OBJ |
+| Car physics | PBS | 🟡 | Specs editor (charts) | JSON | — |
+| Car AI and crash body | PDN | ✅ | Specs editor (charts) | JSON | — |
+| 3DO car physics | BigSpecsFam | ✅ | Specs editor (charts) | JSON | — |
+| Replays | RPL | 🟡 | Generic | JSON | — |
+| Saved config | `CONFIG.DAT` | 🟡 | Generic | JSON | — |
+
+### The Need for Speed (PlayStation), Over Drivin' Skyline Memorial
+
+| Resource | Files | Understood | Editor | Export | Import |
+|---|---|---|---|---|---|
+| Images | PSH | 🟡 | Image viewer | PNG | — |
+| Tracks | `Z<track>.TRI` | 🟡 | Track editor | OBJ, blend, GLB | — |
+| Track props and textures | `Z<track>_POR.FAM`, `Z<track>_PSH.FAM` | 🟡 | Model editor | OBJ, blend, GLB; PNG | — |
+| Horizon settings | INF | ✅ | Generic | JSON, sky texture | — |
+| Cars: physics, AI, ORIX models, textures | VSM, WSM (Skyline Memorial: C0FB, GRO) | 🟡 | Specs and model editors | JSON; OBJ, blend, GLB; PNG | — |
+| Sound banks | VH + VB, VAG | 🟡 | Generic | WAV; JSON | JSON (VH) |
+
+### Over Drivin' GT-R (Sega Saturn)
+
+| Resource | Files | Understood | Editor | Export | Import |
+|---|---|---|---|---|---|
+| Cars: physics, textures, cockpit pictures | `CARS/<car>.ALL`, `CAR2/<car>.ALL` | 🟡 | Generic | JSON, PNG | — |
+| Car models | `MODELS/<car>/high.orix`, `low.orix` | 🟡 | Model editor | OBJ, blend, GLB | — |
+| Car models, in-car views and car AI in the executable | `0` | 🟡 | Generic | JSON | — |
+| Engine sounds | `SOUNDS/*.BIN` | 🟡 | Generic | WAV | — |
+| Menu art, pictures | `FRONTEND.DAT`, `SHOWCASE.DAT`, IM, `ELOAD` / `ECREDITS` BIN, `GEN` / `MEC` / `PER.DAT`, PCX | 🟡 | Generic (PCX: image viewer) | PNG | PNG (PCX) |
+
+### NFS II / II SE
+
+| Resource | Files | Understood | Editor | Export | Import |
+|---|---|---|---|---|---|
+| Cars | GEO | 🟡 | Model editor | OBJ, blend, GLB | — |
+| Tracks | TRK, COL, AI speeds and lanes (QAS, QAL...) | 🟡 | Track editor | OBJ, blend, GLB; JSON | — |
+| Track skies | HRZ | ✅ | Generic | JSON, sky texture | — |
+| Car physics and AI (SE) | `p<car>.DAT`, `simtune.dat`, `<car>.dat`, QDA | ✅ | Specs editor (charts) | JSON | JSON |
+| AI and traffic setup (SE) | `TRAFCFG.DAT`, `PRSONAL.DAT` | ✅ | Generic | JSON | JSON |
+| Developers' field descriptions (SE) | DES | ✅ | Field descriptions viewer | JSON | JSON |
+| Replays (SE) | `replay.rpy` | 🟡 | Generic | JSON | — |
+
+### NFS III Hot Pursuit
+
+| Resource | Files | Understood | Editor | Export | Import |
+|---|---|---|---|---|---|
+| Cars and props | FCE (`car.fce` in `car.viv`), ART | 🟡 | Model editor | OBJ, blend, GLB; PNG | — |
+| Car physics | `carp.txt` | ✅ | Specs editor (charts) | JSON | JSON |
+| Showroom data | `fedata.<lang>` | ✅ | Showroom editor | JSON | JSON |
+| Tracks | FRD | 🟡 | Track editor | OBJ, blend, GLB; collision JSON | — |
+| Track additional data | COL | 🟡 | Generic | JSON | — |
+| Track skies | `3TR<nn>.HRZ` | ✅ | Generic | JSON, sky texture | — |
+| AI speeds and lanes, ceiling heights | `SPEEDSF.BIN`, `SPEEDSR.BIN`, `SIMHTS.DAT` | ✅ | Generic | JSON | — |
+| Animation paths | CAN | 🟡 | Generic | JSON | — |
+
+### NFS High Stakes
+
+| Resource | Files | Understood | Editor | Export | Import |
+|---|---|---|---|---|---|
+| Cars | FCE (`car.fce` in `car.viv`) | 🟡 | Model editor | OBJ, blend, GLB | — |
+| Car physics | `carp.txt` | ✅ | Specs editor (charts) | JSON | JSON |
+| Showroom data | `fedata.<lang>` | ✅ | Showroom editor | JSON | JSON |
+| Tracks | `Tr.frd` | 🟡 | Track editor | OBJ, blend, GLB; collision JSON | — |
+| Track settings and sky | `Tr.ini` | ✅ | Generic | JSON, sky texture | — |
+| AI line, ceiling heights | `spdFA.bin`, `spdRA.bin`, `heights.sim` | ✅ | Generic | JSON | — |
+| Animation paths | CAN | 🟡 | Generic | JSON | — |
+
+### NFS Porsche Unleashed
+
+| Resource | Files | Understood | Editor | Export | Import |
+|---|---|---|---|---|---|
+| Cars, front end models | CRP | 🟡 | Model editor | OBJ, blend, GLB | OBJ |
+| Tracks | CRP | 🟡 | Track editor | OBJ, blend, GLB; collision JSON | — |
+| Track scenes: sounds, objects, triggers, cameras | `<track>*.scn` | 🟠 | Generic; sound sources in the track editor | JSON | — |
+| AI racing lines | LSP | ✅ | Generic; in the track editor | JSON | JSON |
+| Junctions, wall edges | JNC, EDG | 🟡 | Generic | JSON | — |
+| Skies | `Sky/<track>.fsh`, `.txt`, `.bin` | 🟡 | Image editor, generic | PNG, JSON, sky texture | PNG |
+| Car physics and AI | SIM, AIS | ✅ | Specs editor (charts) | JSON | JSON |
+| Car parts, car database | `nfs5.prt`, `nfs5.car` | 🟡 | Parts and car editors | JSON | JSON |
+| Factory Driver missions, tournaments | `nfs5.fac`, `nfs5.trn` | 🟡 | Mission and tournament editors | JSON | JSON |
+| AI setup | `nfs5.per`, `prsonal.bin`, `SCRIPTS.BIN`, `GLUE.BIN`, `TRAFCFG.DAT` | ✅ | Generic | JSON | JSON |
+| Texture pages, stripe packages | TPG, `packages.ini` | ✅ | INI editor | JSON | JSON |
+| Light flares | `flare.dat` | 🟡 | Generic | JSON | JSON |
+
+### NFS Hot Pursuit 2 (PC)
+
+| Resource | Files | Understood | Editor | Export | Import |
+|---|---|---|---|---|---|
+| Cars | `car.viv` (EAGL `car.o` and its variants), `skin.viv` | ✅ | Model editor | OBJ, blend, GLB | — |
+| Car physics | `car.ini`, `car_hp.ini`, `car_cop.ini`, `carracer.ini` | ✅ | Specs editor (charts) | JSON | JSON |
+| Car and game settings | `vehicle.ini`, `bounds.ini`, `geomdata.ini`, `Cars.ini`, `Cameras.ini`... | ✅ | INI editor | JSON | JSON |
+| Engine sound tables | `cartable.viv` | 🟡 | Engine sound editor | JSON | JSON |
+| Tracks | `levelNN`: `aipaths.dat`, `level.dat`, `drvpath.ini`; EAGL geometry | 🟡 | Track editor | OBJ, blend, GLB | — |
+| Sky, actors | `persist.viv` (`skyg.o`, `sky.fsh`), `actors/<actor>/Model<m>/model.o` | ✅ | Model editor | OBJ, blend, GLB | — |
+
+### NFS Hot Pursuit 2 (PlayStation 2)
+
+| Resource | Files | Understood | Editor | Export | Import |
+|---|---|---|---|---|---|
+| Tracks | `TRACKS/TRACKB<track>.LZC` | 🟠 | Track editor | OBJ, blend, GLB; collision JSON | — |
+| Cars | `CARS/<car>/GEOMETRY.LZC` | 🟠 | Model editor | OBJ, blend, GLB | — |
+| Car types and paints | `GLOBAL/GLOBALB.LZC` | ✅ | Car types editor (charts) | JSON | JSON |
+| Props, drivers, front end models | `GLOBAL/INGAMEB.LZC`, `FRONTEND/FRONTB.LZC`, `DASHGEOM.BIN`, `GLOBAL/CHARACTERSA.BIN` | 🟠 | Model editor | OBJ, blend, GLB | — |
+| Texture packs | `TRACKS/TEX*.BIN`, `GLOBAL/*.BIN` | 🟡 | Image list | PNG, one texture at a time | PNG |
+| Music | `SOUND/JUKEBOXM.JBC` | 🟡 | Player | WAV | — |
+
+### NFS Underground, Underground 2, Most Wanted
+
+| Resource | Files | Understood | Editor | Export | Import |
+|---|---|---|---|---|---|
+| Cars | `CARS/<car>/GEOMETRY.BIN` | 🟡 | Model editor: parts, paints and vinyls, lights, nitrous, damage | OBJ, blend, GLB | OBJ |
+| Cities and races | NFSU `TRACKS/TRACKB<race>.lzc`, NFSU2 `TRACKS/L4RA.BUN` (roads: `ROUTESL4RA/Routes*.bin`), NFSMW `TRACKS/L2RA.BUN`, each with its `STREAM*.BUN` | 🟠 | World editor | OBJ, JSON | — |
+| Props | model packs of `GLOBAL/INGAMEB.BUN`, `InGameA.bun`... | 🟡 | Model editor | — | — |
+| Car types | in `GLOBAL/GLOBALB` | NFSU ✅, NFSU2 / NFSMW 🟡 | Car types editor (charts) for NFSU, generic for NFSU2 / NFSMW | JSON, from the editor | JSON |
+| Global data: part database, light materials, effects | `GLOBAL/GLOBALB.BUN`, `GLOBALB.LZC` | 🟠 | Item list | — | — |
+| Texture packs | `CARS/<car>/TEXTURES.BIN`, `GLOBAL/*.BIN`, `TRACKS/TEX*TRACK.BIN` | 🟡 | Image list | PNG, one texture at a time | PNG |
 
 The full list, with every field of every format, is in the [file specs](resources/README.md). Coverage differs
 from file to file; if something you need is missing or wrong, [open an issue](https://github.com/AndyGura/nfs-resources-converter/issues).
-
-## Conversion
-
-| Content | Output |
-|---|---|
-| 3D models, tracks | **obj**, **blend**, **glb** |
-| Images | **png** |
-| Fonts | **fnt + png** (edit them with e.g. [SnowB](https://snowb.org/)) |
-| Audio | **wav** |
-| Videos | **mp4** |
-| Archives | a **directory** of converted items |
-| Metadata, palettes, settings | **json**, **txt** |
-
-The output feeds [The Need For Speed Web](https://tnfsw.guraklgames.com/), a browser remake of TNFS.
 
 # Installation
 

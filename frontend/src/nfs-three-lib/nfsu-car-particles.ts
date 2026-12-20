@@ -17,7 +17,7 @@ import {
  * A particle emitter of a car effect (car.json `effects`, `nos_purges`): NFSU's / NFSU2's emitter definition (GLOBALB
  * chunk 0x35021) with its instance (0x35020), as Speed1.exe spawns (0x402d30), moves (0x403a60) and draws (0x404110)
  * them, speed2.exe alike (0x491e50, 0x492e10, 0x48bdf0); NFSMW's `emitterdata` of the attrib database (speed.exe
- * 0x509b30, 0x508c30, 0x503d00). `texture` (in `textures/`), `blend` (the texture's `alpha_blend_type`: none, alpha,
+ * 0x509b30, 0x508c30, 0x503d00). `texture` (in `NFSU_CAR_ASSETS`, `assets/`), `blend` (the texture's `alpha_blend_type`: none, alpha,
  * additive), `atlas` (columns, rows), `fps` (atlas frames per second, 0: the frame stays), `random_frame`, `rate` (a
  * fired effect makes 1 + rate x intensity particles per frame of 1/60 s; `per_second`: rate x intensity per second),
  * `life` / `speed` / `owner_velocity` ([min, max]: random between them; the share of the car's velocity a particle

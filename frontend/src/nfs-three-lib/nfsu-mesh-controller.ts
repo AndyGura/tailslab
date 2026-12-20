@@ -272,6 +272,13 @@ export type NfsuFog = { value: Vector4; color: Vector3 };
  */
 export type NfsuReflection = { texture: { value: Texture | null }; viewport: { value: Vector4 } };
 
+/**
+ * NFSU's environment map, the car effect's EnvMapTex (fx\car.efx, sampled with the reflected eye ray): the cube of the
+ * surroundings rendered at the player's camera (Speed1.exe Render_DrawWorld 0x409580, views 10..15; `texture` a cube
+ * render target looked up by world directions, null while none is rendered). BlackBoxWorldMapEntity.environmentMap
+ */
+export type NfsuEnvironmentMap = { texture: { value: Texture | null } };
+
 /** How an object is drawn by `nfsuEffectInShader` */
 type EffectSetup = {
   effect: NfsuEffect;

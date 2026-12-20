@@ -213,6 +213,10 @@ export class EditorComponent implements OnDestroy {
       import('./blackbox/chunk-bundle.block-ui/chunk-bundle.block-ui.component').then(
         m => m.ChunkBundleBlockUiComponent,
       ),
+    NfsuCarTypeInfos: () =>
+      import('./blackbox/nfsu-car-types.block-ui/nfsu-car-types.block-ui.component').then(
+        m => m.NfsuCarTypesBlockUiComponent,
+      ),
     // the texture packs of both, as image archives
     Nfs6Ps2TexturePack: () =>
       import('./blackbox/texture-pack.block-ui/texture-pack.block-ui.component').then(

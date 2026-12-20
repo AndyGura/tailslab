@@ -56,7 +56,8 @@ from resources.eac.geometries.nfs5 import (
     crp_triangle_cross,
     crp_triangle_plane,
 )
-from serializers.common.three_d.obj_reader import ObjObject, read_obj
+from serializers.base import export_folder
+from serializers.common.three_d.obj_reader import ObjMesh, ObjObject, read_obj
 from serializers.misc.nfs5_car_model import (
     NFS5_GLARE_TEXTURES,
     NFS5_LAYER_SKY_MAP,
@@ -134,51 +135,6 @@ def mesh_key(name: str) -> Optional[Tuple[int, int, int, Optional[str], bool]]:
     if match is None:
         return None
     return int(match.group(1)), int(match.group(2)), int(match.group(3)), match.group(4), bool(match.group(5))
-
-
-class ObjMesh:
-    """OBJ objects as one mesh: its vertices (the `v` its faces use, in file order), the faces on them, per corner the
-    texture coordinates (OBJ's, V up) and normal, per face its `usemtl`"""
-
-    def __init__(self, objects: List[ObjObject]):
-        used = sorted({i for o in objects for f in o.faces for i in f.position_indices})
-        local = {g: k for k, g in enumerate(used)}
-        self.positions: List[Optional[Tuple[float, float, float]]] = [None] * len(used)
-        self.faces: List[Tuple[int, ...]] = []
-        self.uvs: List[Optional[list]] = []
-        self.normals: List[Optional[list]] = []
-        self.materials: List[Optional[str]] = []
-        for o in objects:
-            for f in o.faces:
-                corners = tuple(local[g] for g in f.position_indices)
-                for k, position in zip(corners, f.vertices):
-                    self.positions[k] = position
-                self.faces.append(corners)
-                self.uvs.append(f.uvs)
-                self.normals.append(f.normals)
-                # a 3D editor's `.001` of a copied material
-                self.materials.append(re.sub(r'\.\d{3}$', '', f.material) if f.material else f.material)
-
-    @property
-    def num_corners(self) -> int:
-        return sum(len(f) for f in self.faces)
-
-    def vertex_values(self, values: List[Optional[list]], tolerance: float) -> Optional[List[Optional[tuple]]]:
-        """The value (texture coordinates or normal) of each vertex from its corners' (`values`: per face, None for
-        none); None when the corners of a vertex differ"""
-        result: List[Optional[tuple]] = [None] * len(self.positions)
-        seen = [False] * len(self.positions)
-        for face, face_values in zip(self.faces, values):
-            for k, vertex in enumerate(face):
-                value = face_values[k] if face_values is not None else None
-                if not seen[vertex]:
-                    seen[vertex] = True
-                    result[vertex] = value
-                elif (value is None) != (result[vertex] is None) or (
-                    value is not None and not _close(value, result[vertex], tolerance)
-                ):
-                    return None
-        return result
 
 
 class FreshMesh:
@@ -1704,14 +1660,6 @@ def import_packages(owner: Nfs5CarImport, user_car: dict, fresh_car: dict, id: s
         return {}
     owner.report.append(f"packages.ini (every car's): {_listed(changed, 8)}")
     return {packages_id: new}
-
-
-def export_folder(file_paths: List[str]) -> str:
-    """The export folder picked (or the folder of a file picked in it)"""
-    if not file_paths:
-        raise SerializationException('Pick the folder of the export')
-    path = file_paths[0]
-    return path if os.path.isdir(path) else os.path.dirname(path)
 
 
 def import_nfs5_model(serializer, file_paths: List[str], id: str, block) -> Tuple[dict, Dict[str, Any], str]:
