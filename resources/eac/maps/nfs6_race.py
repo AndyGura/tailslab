@@ -1192,9 +1192,8 @@ class Nfs6Race:
     def route_json(self) -> Optional[Dict[str, Any]]:
         """The race route as the track viewer draws it ("race_route.json"): `race` (the level), `closed`, `length`,
         `points` and `spline` (the route) [x, y, z] (export axes, z up), `markers` (the grid places and the line:
-        `name`, `index`, `position`, `heading` radians), `off_ground`, `roads` and `helicopter` (the other road
-        paths and the flight paths, [x, y, z] points), `compartments` (the chain of drvpath.ini); None without a
-        route"""
+        `name`, `index`, `position`, `heading` radians), `off_ground`, `roads` (the other road paths, [x, y, z]
+        points), `compartments` (the chain of drvpath.ini); None without a route"""
         route = self.route()
         if route is None or len(route.xy) < 2:
             return None
@@ -1242,7 +1241,6 @@ class Nfs6Race:
             'markers': markers,
             'off_ground': self.off_ground(route.xy),
             'roads': [as_line(p) for i, p in enumerate(self.data['road_paths']['paths']) if i not in on_route],
-            'helicopter': [as_line(p) for p in self.data['helicopter_paths']['paths']],
             'compartments': _chain_of(self.drvpath()[1]),
         }
 

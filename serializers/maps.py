@@ -4771,8 +4771,8 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
         object's index; resources/eac/maps/nfs6_level.py): a chunk's fingerprint covers its model (the file, its data
         in memory while edited in a tab), its fog and its props, so an edit of the race writes no chunk again but
         those whose node's fog changed; `files`: "terrain_chunks.json", the textures and the location's sky and
-        persistent model (written when the compartments changed, `_whole_track_files`), "race_route.json" and
-        "race_ground.json" (every call). Returns {'chunk_count', 'chunks': {k: {'fingerprint', 'files', 'position'}},
+        persistent model (written when the compartments changed, `_whole_track_files`), "race_route.json",
+        "race_ground.json" and "ai_paths.json" (every call). Returns {'chunk_count', 'chunks': {k: {'fingerprint', 'files', 'position'}},
         'files'}, positions in game coordinates (Y up)"""
         from resources.eac.maps import nfs6_level
         from resources.eac.maps.nfs6 import NFS6_LEVEL_PROPS
@@ -4947,10 +4947,16 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
 
     @staticmethod
     def _race_files(race, path: str) -> List[str]:
-        """ "race_route.json" (`Nfs6Race.route_json`) and "race_ground.json" (`Nfs6Race.ground_json`), written on
-        every call; none without them"""
+        """ "race_route.json" (`Nfs6Race.route_json`), "race_ground.json" (`Nfs6Race.ground_json`) and
+        "ai_paths.json" (`ai_paths_json`: every road path and flight path), written on every call; none without them"""
+        from resources.eac.maps.nfs6_paths import ai_paths_json
+
         written = []
-        for name, content in (('race_route.json', race.route_json()), ('race_ground.json', race.ground_json())):
+        for name, content in (
+            ('race_route.json', race.route_json()),
+            ('race_ground.json', race.ground_json()),
+            ('ai_paths.json', ai_paths_json(race.data)),
+        ):
             out_path = path_join(path, name)
             if content is None:
                 if os.path.isfile(out_path):

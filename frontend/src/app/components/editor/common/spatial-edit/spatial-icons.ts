@@ -1,4 +1,5 @@
 import { CanvasTexture, Color, Points, PointsMaterial, BufferGeometry, BufferAttribute } from 'three';
+import { OVERLAY_HANDLES_RENDER_ORDER } from './overlay-render-order';
 
 // The icons of the handles of a kind with an `icon` (a Material icon name: lights, sound sources, cameras... points
 // nothing else draws), in CSS pixels whatever their distance
@@ -63,7 +64,7 @@ export function iconPoints(icon: string, color: number, size = ICON_SIZE, depthT
     }),
   );
   points.frustumCulled = false;
-  points.renderOrder = depthTest ? 0 : 1000;
+  points.renderOrder = depthTest ? 0 : OVERLAY_HANDLES_RENDER_ORDER;
   return points;
 }
 

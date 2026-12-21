@@ -327,6 +327,68 @@ class TestNfs6RouteEdits(unittest.TestCase):
         shortcut = self.data['road_paths']['paths'][-1]
         self.assertEqual(shortcut['points'][0]['position'], {'x': 200.0, 'y': HEIGHT, 'z': -20.0})
 
+    def test_ai_path_handles_should_be_every_point_of_the_paths(self):
+        handles = self.block.spatial_handles(self.data, 'path_point')
+        self.assertEqual(len(handles), 17 + 17 + 3)
+        shortcut = next(h for h in handles if h['id'] == '2/1')
+        # export space: x, z, y
+        self.assertEqual(shortcut['position'], [200.0, 200.0, HEIGHT])
+        self.assertEqual(shortcut['data_path'], 'road_paths/paths/2/points/1')
+        self.assertEqual(shortcut['label'], 'AI_center2 point 1')
+        self.assertEqual(len(self.block.spatial_handles(self.data, 'flight_point')), 2)
+        # a moved end takes the ends joined to it, in any chunk: the viewer reads every chunk's handles again
+        kinds = {k['kind']: k for k in self.block.schema['spatial_edit']}
+        self.assertTrue(kinds['path_point']['moves_others'] and kinds['flight_point']['moves_others'])
+
+    def test_moved_path_end_should_take_the_joined_ends_along(self):
+        road = self.data['road_paths']
+        # the first path's last point (400, 400) is the second path's first one
+        changes, handles = apply_spatial_moves(
+            self.id,
+            self.block,
+            self.data,
+            'path_point',
+            [{'id': '0/16', 'position': [410.0, 395.0, HEIGHT + 1], 'rotation': None}],
+        )
+        # one change: the coordinates of both ends and of their nodes
+        self.assertEqual(len(changes), 12)
+        moved = {'x': 410.0, 'y': HEIGHT + 1, 'z': 395.0}
+        self.assertEqual(road['paths'][0]['points'][16]['position'], moved)
+        self.assertEqual(road['paths'][1]['points'][0]['position'], moved)
+        # the files' copies of the two ends, the other ends kept
+        self.assertEqual([road['nodes'][1], road['nodes'][2]], [moved, moved])
+        self.assertEqual(road['nodes'][0], {'x': 0.0, 'y': HEIGHT, 'z': 0.0})
+        self.assertEqual(handles[0]['position'], [410.0, 395.0, HEIGHT + 1])
+        # the route follows the paths
+        self.assertIn([410.0, 395.0], self._race().route().xy)
+
+    def test_moved_middle_point_should_move_alone(self):
+        road = self.data['road_paths']
+        apply_spatial_moves(
+            self.id,
+            self.block,
+            self.data,
+            'path_point',
+            [{'id': '2/1', 'position': [210.0, 190.0, 7.0], 'rotation': None}],
+        )
+        self.assertEqual(road['paths'][2]['points'][1]['position'], {'x': 210.0, 'y': 7.0, 'z': 190.0})
+        # its widths, third distance and speed kept
+        self.assertEqual(road['paths'][2]['points'][1]['left_width'], 5.0)
+        self.assertEqual(road['paths'][2]['points'][0]['position'], {'x': 200.0, 'y': HEIGHT, 'z': 0.0})
+
+    def test_moved_flight_path_point_should_change_the_helicopter_paths(self):
+        apply_spatial_moves(
+            self.id,
+            self.block,
+            self.data,
+            'flight_point',
+            [{'id': '0/1', 'position': [100.0, 20.0, 80.0], 'rotation': None}],
+        )
+        heli = self.data['helicopter_paths']
+        self.assertEqual(heli['paths'][0]['points'][1]['position'], {'x': 100.0, 'y': 80.0, 'z': 20.0})
+        self.assertEqual(heli['nodes'][1], {'x': 100.0, 'y': 80.0, 'z': 20.0})
+        self.assertEqual(self.data['road_paths']['paths'][0]['points'][2]['position']['z'], 0.0)
+
     def test_inserted_point_should_take_its_values_between_its_neighbours(self):
         _, result = apply_spatial_action(
             self.id, self.block, self.data, 'route_point', 'insert', {'after': 2, 'position': [125, 10, 0]}
@@ -502,7 +564,7 @@ class TestNfs6RouteEdits(unittest.TestCase):
         result = get_serializer(self.block, self.data).serialize_chunks(self.data, out, self.id, self.block, [])
         self.assertEqual(result['chunk_count'], 0)
         names = sorted(os.path.basename(f) for f in result['files'])
-        self.assertEqual(names, ['race_ground.json', 'race_route.json', 'terrain_chunks.json'])
+        self.assertEqual(names, ['ai_paths.json', 'race_ground.json', 'race_route.json', 'terrain_chunks.json'])
         with open(os.path.join(out, 'race_route.json')) as f:
             route = json.load(f)
         self.assertEqual((route['race'], route['closed'], route['length']), (0, True, 1600.0))
@@ -511,6 +573,23 @@ class TestNfs6RouteEdits(unittest.TestCase):
         self.assertEqual(len(route['roads']), 1)
         self.assertEqual(route['compartments'], [1, 2])
         self.assertEqual(route['off_ground'], [])
+        # the flight paths are in ai_paths.json
+        self.assertNotIn('helicopter', route)
+        with open(os.path.join(out, 'ai_paths.json')) as f:
+            paths = json.load(f)
+        # every road path, the route's too; the drivable area's edges across the direction to the next point
+        self.assertEqual([(p['name'], p['type']) for p in paths['roads']][2], ('AI_center2', 3))
+        self.assertEqual(paths['roads'][0]['points'][1], [50.0, 0.0, HEIGHT])
+        self.assertEqual([line[0] for line in paths['roads'][0]['edges']], [[0.0, -10.0, HEIGHT], [0.0, 10.0, HEIGHT]])
+        # (150, 0), 6 m wide on the left
+        self.assertEqual(
+            [line[3] for line in paths['roads'][0]['edges']], [[150.0, -6.0, HEIGHT], [150.0, 10.0, HEIGHT]]
+        )
+        # the last point's across the direction from the point before: (400, 400) going +z
+        self.assertEqual(
+            [line[16] for line in paths['roads'][0]['edges']], [[410.0, 400.0, HEIGHT], [390.0, 400.0, HEIGHT]]
+        )
+        self.assertEqual(paths['helicopter'][0]['points'], [[0.0, 0.0, HEIGHT], [100.0, 0.0, HEIGHT]])
 
 
 # an EAGL model ("temp3", one mesh of the texture "0000") and its FSH, standing in for the level's levelG.o and

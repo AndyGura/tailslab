@@ -24,13 +24,19 @@ import {
   powerKw,
   rearDownforce,
   resistance,
+  rollingResistance,
   rpmPerMps,
   shiftSpeed,
   steeringLimit,
+  staticWheelLoad,
   steeringLockDeg,
   stepsAcross,
   stepsToFullLock,
+  Nfs6Tire,
+  TIRE_CURVE_ENTRIES,
   TIRE_TYPES,
+  tireAligningMoment,
+  tireLateralForce,
   tireRadius,
   topSpeed,
   torqueAt,
@@ -121,8 +127,8 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
   torqueSeries: CurveSeries[] = [];
   torqueMarkers: CurveMarker[] = [];
   readonly rpmAxis: CurveAxis = { label: 'Engine speed (rpm)', min: 0, format: v => fmt(v, 0) };
-  readonly torqueAxis: CurveAxis = { label: 'Torque (N·m)', min: 0 };
-  readonly powerAxis: CurveAxis = { label: 'Power (hp)', min: 0 };
+  readonly torqueAxis: CurveAxis = { label: 'Torque (N·m)', softMin: 0 };
+  readonly powerAxis: CurveAxis = { label: 'Power (hp)', softMin: 0 };
   readonly describeRpm = (rpm: number) => `${fmt(rpm, 0)} rpm · entry ${fmt(rpm / TORQUE_STEP_RPM, 2)}`;
 
   gears: Nfs6GearRow[] = [];
@@ -131,10 +137,16 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
   forceMarkers: CurveMarker[] = [];
   readonly speedAxis: CurveAxis = { label: 'Speed (km/h)', min: 0, format: v => fmt(v, 0) };
   readonly gearRpmAxis: CurveAxis = { label: 'Engine speed (rpm)', min: 0, format: v => fmt(v, 0) };
-  readonly forceAxis: CurveAxis = { label: 'Force (N)', min: 0, format: v => fmt(v, 0) };
+  readonly forceAxis: CurveAxis = { label: 'Force (N)', softMin: 0, format: v => fmt(v, 0) };
   readonly describeSpeed = (kmh: number) => `${fmt(kmh, 1)} km/h · ${fmt(kmh / MPS_TO_KMH, 1)} m/s`;
 
   tires: Nfs6TireRow[] = [];
+  gripSeries: CurveSeries[] = [];
+  gripMarkers: CurveMarker[] = [];
+  readonly slipAxis: CurveAxis = { label: 'Slip angle (°)', min: 0, format: v => fmt(v, 0) + '°' };
+  readonly lateralAxis: CurveAxis = { label: 'Lateral force per wheel (N)', softMin: 0, format: v => fmt(v, 0) };
+  readonly momentAxis: CurveAxis = { label: 'Aligning moment (N·m)', softMin: 0 };
+  readonly describeSlip = (deg: number) => `${fmt(deg, 2)}° slip angle`;
   aeroSeries: CurveSeries[] = [];
   steeringSeries: CurveSeries[] = [];
   steeringMarkers: CurveMarker[] = [];
@@ -151,6 +163,7 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
     this.refreshEngine(car);
     this.refreshGears(car);
     this.refreshTires();
+    this.refreshGrip(car);
     this.refreshAero(car);
     this.refreshSteering(car);
   }
@@ -292,7 +305,13 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
     });
     const res = [];
     for (let v = 0; v <= 110; v += 1) res.push({ x: v * MPS_TO_KMH, y: resistance(car, v) });
-    this.forceSeries.push({ id: 'resistance', label: 'Drag + rolling', color: '#000', points: res, dashed: true });
+    this.forceSeries.push({
+      id: 'resistance',
+      label: 'Drag + rolling (gearbox model)',
+      color: '#000',
+      points: res,
+      dashed: true,
+    });
     this.forceMarkers = forward
       .filter(r => r.shiftKmh !== null)
       .map(r => ({
@@ -322,6 +341,50 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
     });
   }
 
+  // the lateral force and aligning moment of a front and a rear wheel at its static load by slip angle, from the
+  // exe's tyre table: to the end of the longer curve, its entries exact
+  private refreshGrip(car: Nfs6Car) {
+    const axles: [string, Nfs6Tire, number, string][] = [
+      ['Front', car.frontTire, staticWheelLoad(car, true), '#1e88e5'],
+      ['Rear', car.rearTire, staticWheelLoad(car, false), '#f4511e'],
+    ];
+    // the curves end at 25 x 2° / |SlipAngleScale|; a wheel's slip angle stays below 90°
+    const ends = axles.map(([, t]) => (t.slipAngleScale ? (TIRE_CURVE_ENTRIES * 2) / Math.abs(t.slipAngleScale) : 90));
+    const maxDeg = Math.min(Math.max(...ends) * 1.1, 90);
+    this.gripSeries = [];
+    this.gripMarkers = [];
+    for (const [i, [axle, tire, load, color]] of axles.entries()) {
+      const type = tire.typeCode === null ? undefined : TIRE_TYPES[tire.typeCode];
+      if (!type) continue;
+      const xs = new Set<number>([0, maxDeg]);
+      for (let k = 1; k <= TIRE_CURVE_ENTRIES; k++) {
+        const x = (k * 2) / Math.abs(tire.slipAngleScale || 1);
+        if (x < maxDeg) xs.add(x);
+      }
+      const sorted = [...xs].sort((a, b) => a - b);
+      const force = sorted.map(x => ({ x, y: tireLateralForce(tire, x, load) ?? 0 }));
+      const moment = sorted.map(x => ({ x, y: tireAligningMoment(tire, x, load) ?? 0 }));
+      const peak = force.reduce((a, b) => (Math.abs(b.y) > Math.abs(a.y) ? b : a), force[0]);
+      const mu = load > 0 ? peak.y / load : 0;
+      this.gripSeries.push(
+        {
+          id: `force${i}`,
+          label: `${axle}: ${type.name}, ${fmt(load, 0)} N load, peak ${fmt(peak.y, 0)} N (${fmt(mu, 2)} × load)`,
+          color,
+          points: force,
+        },
+        { id: `moment${i}`, label: `${axle} aligning moment`, color, points: moment, axis: 'right', dashed: true },
+      );
+      this.gripMarkers.push({
+        id: `peak${i}`,
+        value: peak.x,
+        label: `${axle} peak`,
+        color,
+        format: v => fmt(v, 1) + '°',
+      });
+    }
+  }
+
   private refreshAero(car: Nfs6Car) {
     const series = (id: string, label: string, color: string, f: (v: number) => number, dashed = false) => {
       const points = [];
@@ -333,6 +396,7 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
       series('front', 'Front downforce', '#009688', v => frontDownforce(car, v)),
       series('rear', 'Rear downforce', '#ff9800', v => rearDownforce(car, v)),
       series('lift', 'Body lift (+ unloads)', '#e91e63', v => bodyLift(car, v), true),
+      series('rolling', 'Rolling resistance', '#795548', v => rollingResistance(car, v)),
     ];
   }
 

@@ -4,6 +4,7 @@ import {
   clearTrackLines,
   polylinePositions,
   setTrackLineResolution,
+  TRACK_LINE_RENDER_ORDER,
   TRACK_LINE_WIDTH,
   trackLineSegments,
 } from './track-lines';
@@ -19,14 +20,16 @@ describe('track lines', () => {
     expect(polylinePositions(points.slice(0, 1))).toEqual([]);
   });
 
-  it('should draw segments of a pixel width for the canvas size, none without a segment', () => {
+  it('should draw segments of a pixel width for the canvas size over everything, none without a segment', () => {
     const size = new Vector2(800, 600);
     expect(trackLineSegments([0, 0, 0], { color: 0xff0000 }, size)).toBeNull();
-    const lines = trackLineSegments([0, 0, 0, 1, 1, 1], { color: 0xff0000, depthTest: false }, size)!;
+    const lines = trackLineSegments([0, 0, 0, 1, 1, 1], { color: 0xff0000 }, size)!;
     const material = lines.material as LineMaterial;
     expect(material.linewidth).toBe(TRACK_LINE_WIDTH);
     expect(material.worldUnits).toBeFalse();
     expect(material.depthTest).toBeFalse();
+    expect(material.depthWrite).toBeFalse();
+    expect(lines.renderOrder).toBe(TRACK_LINE_RENDER_ORDER);
     expect(material.color.getHex()).toBe(0xff0000);
     expect(material.resolution.toArray()).toEqual([800, 600]);
     const colored = trackLineSegments([0, 0, 0, 1, 1, 1], { colors: [1, 0, 0, 0, 1, 0] }, size)!;

@@ -133,6 +133,14 @@ vertex colours), `eac-images-and-audio`.
   Mediterranean level has none) turned by the transpose of its quaternion's matrix (0x5ffa30; signs face along their
   roads so: `probe_turn.py`), at its position: a kind 0 object (all of them) is put on the floor under it raised by its
   physics record's height (+0x3c), which the files hold already. Positions are the AI paths' (z not negated).
+- The editor's kinds `path_point` ("AI paths") and `flight_point` ("Helicopter paths"; `resources/eac/maps/nfs6_paths.py`):
+  every point of the road paths / the helicopter's flight paths, ids `<path>/<point>`, moved in x / y / z; a path's
+  end takes the ends joined to it (within 1 m on every axis, 0x4ba7b0) and the files' copies in `nodes` (2 i, 2 i + 1)
+  along; nothing else follows (the route, its distances from the paths as they are; level.dat and drvpath.ini kept).
+  `moves_others`: a move reloads no chunk, the viewer reads every loaded chunk's handles again. The selection shows the point's fields and its path's name and `path_type` (`nfs6HandlePanels`). The export's
+  "ai_paths.json" (`ai_paths_json`, every call) holds every road path with its drivable area's edges (each point's
+  widths across its level direction to the next point, the last one's from the point before: 0x4bf680, 0x4bf880) and
+  the flight paths: the viewer's overlays "AI paths", "AI path widths" and "Helicopter paths".
 - The editor's other kinds (`Nfs6AiPaths`): `prop` (`NFS6_PROP_SPATIAL_EDIT_KIND`: the game objects, in the chunk
   whose floor holds them; moved over the ground, put on the floor under them + their height as the game does, turned
   about the vertical; export rotation (x, z, y, w) of the file's (x, y, z, w); `ResourcePath`s of level.dat, which
@@ -189,9 +197,9 @@ vertex colours), `eac-images-and-audio`.
   polygon panel's choices) and every texture of the props (prefixed `l`), `terrain_chunks.json`
   and persist.viv's "sky" (skyg.o, sky.fsh's textures prefixed `s`) and "persistent" (trackg.o) mesh files
   (`nfs6_persist_models`) once per set of compartments (`track_state.json`), `race_route.json` (`Nfs6Race.route_json`:
-  route, grid and line markers, other road paths, helicopter paths, off-floor points, the chain) and
-  `race_ground.json` (the chain's floor outlines; `chain`: each node's chunk, `floors`: each one's outline edges)
-  every call; `asset_sources`: `track.fsh`, `level.fsh` and `sky.fsh` (the textures drawn again when one changes in
+  route, grid and line markers, other road paths, off-floor points, the chain), `race_ground.json` (the chain's floor
+  outlines; `chain`: each node's chunk, `floors`: each one's outline edges) and `ai_paths.json` (every road path and
+  flight path) every call; `asset_sources`: `track.fsh`, `level.fsh` and `sky.fsh` (the textures drawn again when one changes in
   its tab). The conversion (`serialize`) exports the chain's compartments only, OBJ / GLB with their main textures,
   without props. Not traced: what the AI places of
   `level.dat` (`places_1..3`) are, the physics records but their height, `boxes`, `spheres`, the moving objects'
@@ -281,7 +289,15 @@ vertex colours), `eac-images-and-audio`.
 - Conversion: `IniFileSerializer` writes `<file>.json` (the values, sections as objects, groups as lists; no layout)
   and imports it back over the loaded file (layout kept) or as a new file; `Nfs6EngineAudioTable` goes through
   `CompleteJsonSerializer` (every field, imported back byte-exact).
+- Tyres: the lateral force and aligning moment curves are not in any file: `TypeCode` picks a record of the exe's tyre
+  table 0x691890 (13 types, name, base type, two curves of 25 entries; copied into `TIRE_TYPES` of
+  `nfs6-car-specs.ts`), the section's ForceScale / SlipAngleScale / AligningMomentScale scale it (lookups 0x423f30,
+  0x424080: entry i at (i + 1) x 2 degrees / SlipAngleScale, load factors of the wheel load). Not traced: what sets
+  the wheel's +0x10c the forces are multiplied by (the vehicle set-up zeroes it), the term of its +0x18.
 - GUI: `Nfs6CarIniBlockUiComponent` (`frontend/.../editor/eac/nfs6-car-ini.block-ui/`; the exe's formulas in
-  `nfs6-car-specs.ts`: torque curve fill and lookup, gearing, drive force, shift speeds, aero, steering limit),
+  `nfs6-car-specs.ts`: torque curve fill and lookup, gearing, drive force, shift speeds, aero, the tyres' lateral
+  grip by slip angle at the static wheel loads, the rolling resistance of RollingResistanceFactor (0x426c20, signed;
+  the gearbox model's resistance ignores it), steering limit; force axes `softMin: 0`, so values a file makes negative
+  show below 0),
   `IniFileBlockUiComponent` (`editor/common/ini-file.block-ui/`, every `IniFile`: sections, keys with units, defaults
   and descriptions, groups and other keys), `Nfs6EngineAudioBlockUiComponent` (the CRDl tables on charts).

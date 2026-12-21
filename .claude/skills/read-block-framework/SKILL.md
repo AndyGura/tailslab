@@ -306,7 +306,8 @@ registry.
 - `library/spatial_edit.py`: a block whose positions the GUI shows in 3D declares kinds in its schema
   (`spatial_edit`: `kind`, `title`, `description`, `translate_axes` / `rotate_axes` like `'xyz'` / `'z'` / `''`,
   optional `deforms_mesh`, `pick_entities`, `polygons_of`, `see_through`: points inside a model, markers drawn and
-  picked through it, never hidden with meshes) and mixes in `SpatialEditable`: `spatial_handles(data, kind, chunks)`,
+  picked through it, never hidden with meshes; `moves_others`: a move changes other handles too, the track viewer
+  reads every chunk's handles again) and mixes in `SpatialEditable`: `spatial_handles(data, kind, chunks)`,
   `spatial_handle(data, kind, id)`, `spatial_move(data, kind, id, position, rotation)` returning
   `{relative data path: new value}` without changing the data; a key `ResourcePath(resource_id, path)` changes another
   resource (of another file) in the same change (an NFSU2 / NFSMW world's section: its objects in the stream file, its

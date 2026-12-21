@@ -281,8 +281,8 @@ export interface TrackMapAdapter {
     layout?: TrackLayout | null,
   ): TrackOverlay[] | Promise<TrackOverlay[]>;
   // The data shown for a selected handle (paths relative to the block; `fields`: those shown of it, all without).
-  // Defaults to the handle's `data_path`
-  handlePanels?(data: BlockData, kind: string, id: string): { title: string; path: string; fields?: string[] }[];
+  // Defaults to the handle's `data_path`, also for null
+  handlePanels?(data: BlockData, kind: string, id: string): { title: string; path: string; fields?: string[] }[] | null;
   // The race route of the track (from the layout applied last) for the route panel of an edit kind with `route`
   // (`SpatialEditKind.route`: its points added by a double-click, deleted, the route closed, reversed, saved as another
   // race); null for none
