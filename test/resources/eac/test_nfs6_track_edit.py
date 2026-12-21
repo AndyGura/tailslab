@@ -336,6 +336,9 @@ class TestNfs6RouteEdits(unittest.TestCase):
         self.assertEqual(shortcut['data_path'], 'road_paths/paths/2/points/1')
         self.assertEqual(shortcut['label'], 'AI_center2 point 1')
         self.assertEqual(len(self.block.spatial_handles(self.data, 'flight_point')), 2)
+        # a moved end takes the ends joined to it, in any chunk: the viewer reads every chunk's handles again
+        kinds = {k['kind']: k for k in self.block.schema['spatial_edit']}
+        self.assertTrue(kinds['path_point']['moves_others'] and kinds['flight_point']['moves_others'])
 
     def test_moved_path_end_should_take_the_joined_ends_along(self):
         road = self.data['road_paths']
@@ -570,6 +573,8 @@ class TestNfs6RouteEdits(unittest.TestCase):
         self.assertEqual(len(route['roads']), 1)
         self.assertEqual(route['compartments'], [1, 2])
         self.assertEqual(route['off_ground'], [])
+        # the flight paths are in ai_paths.json
+        self.assertNotIn('helicopter', route)
         with open(os.path.join(out, 'ai_paths.json')) as f:
             paths = json.load(f)
         # every road path, the route's too; the drivable area's edges across the direction to the next point

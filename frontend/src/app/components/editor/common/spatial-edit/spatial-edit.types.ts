@@ -31,6 +31,9 @@ export interface SpatialEditKind {
   // the handles are the points of a route (a world's race route): the track viewer adds (double-click), inserts and
   // deletes them and changes the route (`spatialAction`)
   route?: boolean;
+  // a move changes other handles of the kind too, in any chunk, and reloads no chunk (an NFS HP2 PC path's end takes the
+  // ends joined to it): the track viewer reads the handles of every loaded chunk again after a change
+  moves_others?: boolean;
 }
 
 export interface SpatialHandle {

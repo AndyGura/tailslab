@@ -1750,14 +1750,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     }
     // nodes are moved in place: a chunk is placed at its node when it loads
     this.chunkNodes.forEach((node, i) => (node.position = positions[i]));
-    // the selected handles hold what the last move stored, which an undo right after it changes back without changing
-    // the chunks loaded since; a route's points are numbered along it: all of them again
-    for (const handle of [...(this.spatialEdit?.selection$.value || []), ...this.polygonSelection]) {
-      this.staleHandleChunks.add(handle.chunk);
-    }
-    if (this.editKind$.value?.route) {
-      this.handlesByChunk.forEach((_, chunk) => this.staleHandleChunks.add(chunk));
-    }
+    this.markChangedHandleChunks();
     this.scheduleHandleSync();
     // chunks the export could not write before may be written now
     map.retryFailedChunks();
@@ -1991,6 +1984,20 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       'Wheel: zoom',
       free,
     ];
+  }
+
+  // The chunks whose handles a change makes out of date besides those it reloads: the selected handles' (they hold what
+  // the last move stored, which an undo right after it changes back without changing the chunks loaded since); every
+  // chunk for a route (its points are numbered along it) and for a kind with `moves_others` (the other handles it
+  // moved, the moved one too, may be in other chunks)
+  private markChangedHandleChunks() {
+    for (const handle of [...(this.spatialEdit?.selection$.value || []), ...this.polygonSelection]) {
+      this.staleHandleChunks.add(handle.chunk);
+    }
+    const kind = this.editKind$.value;
+    if (kind?.route || kind?.moves_others) {
+      this.handlesByChunk.forEach((_, chunk) => this.staleHandleChunks.add(chunk));
+    }
   }
 
   private scheduleHandleSync() {

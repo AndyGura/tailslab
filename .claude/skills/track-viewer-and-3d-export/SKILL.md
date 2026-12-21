@@ -382,7 +382,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   (`SpatialEditable.spatial_edit_resource`: a track's road or props in its COL file): that file opens in a tab of its
   own beside the track (marked unsaved, saved from there; skill `read-block-framework`), and the viewer reloads the
   chunks on a change of the track's file or of a file it links, a file in a linked folder too (`changesTrack`;
-  their fingerprints cover the linked data they are made of). A kind with `route`
+  their fingerprints cover the linked data they are made of). After a change the viewer reads again the handles of
+  the reloaded chunks and of the selection's (`markChangedHandleChunks`), of every loaded chunk for a kind with
+  `route` or `moves_others` (a move changing other handles, in any chunk, reloading none: NFS HP2 PC's path points).
+  A kind with `route`
   (a race route: an NFSU world's, an NFS HP2 PS2 track's) is edited as a route: a double-click on the ground adds a
   point after the selected one (the one the double-click's first click unselected), else where it lengthens the route
   least (`routeInsertAfter`), snapped to the nearest road within 12 m (`nearestRoadPoint`: the layout's `snapRoads`,

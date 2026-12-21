@@ -21,6 +21,7 @@ NFS6_AI_PATH_SPATIAL_EDIT_KIND: SpatialEditKind = {
     'translate_axes': 'xyz',
     'rotate_axes': '',
     'see_through': True,
+    'moves_others': True,
 }
 
 NFS6_HELICOPTER_PATH_SPATIAL_EDIT_KIND: SpatialEditKind = {
@@ -31,6 +32,7 @@ NFS6_HELICOPTER_PATH_SPATIAL_EDIT_KIND: SpatialEditKind = {
     'translate_axes': 'xyz',
     'rotate_axes': '',
     'see_through': True,
+    'moves_others': True,
 }
 
 # the graph of aipaths.dat each kind edits

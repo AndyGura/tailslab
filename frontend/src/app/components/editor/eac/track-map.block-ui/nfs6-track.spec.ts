@@ -53,12 +53,6 @@ const ROUTE: Nfs6RouteFile = {
       [0, 50, 5],
     ],
   ],
-  helicopter: [
-    [
-      [0, 0, 80],
-      [50, 0, 80],
-    ],
-  ],
   compartments: [1, 2, 3],
 };
 

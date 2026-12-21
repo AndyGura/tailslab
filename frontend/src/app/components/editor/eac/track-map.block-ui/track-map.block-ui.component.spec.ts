@@ -274,6 +274,59 @@ describe('TrackMapBlockUiComponent', () => {
     }
   });
 
+  it('should read the handles of every chunk again after a change of a kind moving other handles', async () => {
+    await waitFor(() => made.renderers.length === 1);
+    const component = fixture.componentInstance as any;
+    component.world.pauseWorld();
+    await waitFor(() => !!component.spatialEdit);
+    const api = TestBed.inject(MainService).api as any;
+    const point = (id: string, chunk: number, x: number) => ({
+      id,
+      chunk,
+      position: [x, 0, 0],
+      rotation: null,
+      label: id,
+    });
+    // a path's end in chunk 0 and the end of another path joined to it in chunk 1
+    let points = [point('0/16', 0, 99.5), point('1/0', 1, 100)];
+    api.spatialHandles = jasmine
+      .createSpy('spatialHandles')
+      .and.callFake((_: string, __: string, chunks: number[]) =>
+        Promise.resolve(points.filter(p => chunks.includes(p.chunk))),
+      );
+    const kind = { kind: 'path_point', title: 'AI paths', translate_axes: 'xyz', rotate_axes: '', moves_others: true };
+    try {
+      const nodes = [{}, {}];
+      Object.assign(component, {
+        resourceId: 'g/aipaths.dat',
+        resourceData: {},
+        spatialKinds: [kind],
+        adapter: { hasSkybox: false },
+        map: { loadedChunks: new Map(nodes.map(node => [node, 'fingerprint'])) },
+      });
+      nodes.forEach((node, i) => component.chunkIndices.set(node, i));
+      component.setEditKind(kind);
+      await component.syncHandles();
+      expect(api.spatialHandles.calls.allArgs()).toEqual([['g/aipaths.dat', 'path_point', [0, 1]]]);
+
+      // both ends moved into chunk 1 by a change that reloads no chunk, nothing selected
+      points = [point('0/16', 1, 110), point('1/0', 1, 110)];
+      component.markChangedHandleChunks();
+      await component.syncHandles();
+      expect(api.spatialHandles.calls.allArgs()).toEqual([
+        ['g/aipaths.dat', 'path_point', [0, 1]],
+        ['g/aipaths.dat', 'path_point', [0, 1]],
+      ]);
+      expect(component.spatialEdit.handles.map((h: any) => [h.id, h.position[0]])).toEqual([
+        ['0/16', 110],
+        ['1/0', 110],
+      ]);
+    } finally {
+      delete api.spatialHandles;
+      component.map = null;
+    }
+  });
+
   it("should load its texture archive's sky again after the archive's images changed", async () => {
     await waitFor(() => made.renderers.length === 1);
     const component = fixture.componentInstance as any;

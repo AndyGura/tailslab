@@ -28,11 +28,10 @@ import { BlockData } from '../../types';
 import { Nfs6PolygonPropertiesComponent } from './nfs6-polygon-properties/nfs6-polygon-properties.component';
 
 // The race route of an NFS Hot Pursuit 2 PC level as the serializer writes it ("race_route.json", `Nfs6Race.route_json`
-// of resources/eac/maps/nfs6_race.py): NFSU's route file with the other road paths (`roads`), the police helicopter's
-// flight paths (`helicopter`) and the compartment chain of drvpath.ini (`compartments`); [x, y, z] world axes (z up)
+// of resources/eac/maps/nfs6_race.py): NFSU's route file with the other road paths (`roads`) and the compartment chain
+// of drvpath.ini (`compartments`); [x, y, z] world axes (z up)
 export interface Nfs6RouteFile extends BlackBoxRouteFile {
   roads: number[][][];
-  helicopter: number[][][];
   compartments: number[];
 }
 

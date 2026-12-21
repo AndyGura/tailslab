@@ -56,6 +56,9 @@ if TYPE_CHECKING:
 #     'route': True,                  # (optional) the handles are the points of a route (a race route of a world,
 #                                     # `RouteSpatialEditable`): the GUI adds, inserts and deletes them and changes the
 #                                     # route (`SpatialEditable.spatial_action`)
+#     'moves_others': True,           # (optional) a move changes other handles of the kind too, in any chunk, and
+#                                     # reloads no chunk (an NFS HP2 PC path's end takes the ends joined to it): the
+#                                     # track viewer reads the handles of every loaded chunk again after a change
 # }
 SpatialEditKind = Dict[str, Any]
 

@@ -137,7 +137,7 @@ vertex colours), `eac-images-and-audio`.
   every point of the road paths / the helicopter's flight paths, ids `<path>/<point>`, moved in x / y / z; a path's
   end takes the ends joined to it (within 1 m on every axis, 0x4ba7b0) and the files' copies in `nodes` (2 i, 2 i + 1)
   along; nothing else follows (the route, its distances from the paths as they are; level.dat and drvpath.ini kept).
-  The selection shows the point's fields and its path's name and `path_type` (`nfs6HandlePanels`). The export's
+  `moves_others`: a move reloads no chunk, the viewer reads every loaded chunk's handles again. The selection shows the point's fields and its path's name and `path_type` (`nfs6HandlePanels`). The export's
   "ai_paths.json" (`ai_paths_json`, every call) holds every road path with its drivable area's edges (each point's
   widths across its level direction to the next point, the last one's from the point before: 0x4bf680, 0x4bf880) and
   the flight paths: the viewer's overlays "AI paths", "AI path widths" and "Helicopter paths".
@@ -197,9 +197,9 @@ vertex colours), `eac-images-and-audio`.
   polygon panel's choices) and every texture of the props (prefixed `l`), `terrain_chunks.json`
   and persist.viv's "sky" (skyg.o, sky.fsh's textures prefixed `s`) and "persistent" (trackg.o) mesh files
   (`nfs6_persist_models`) once per set of compartments (`track_state.json`), `race_route.json` (`Nfs6Race.route_json`:
-  route, grid and line markers, other road paths, helicopter paths, off-floor points, the chain) and
-  `race_ground.json` (the chain's floor outlines; `chain`: each node's chunk, `floors`: each one's outline edges)
-  every call; `asset_sources`: `track.fsh`, `level.fsh` and `sky.fsh` (the textures drawn again when one changes in
+  route, grid and line markers, other road paths, off-floor points, the chain), `race_ground.json` (the chain's floor
+  outlines; `chain`: each node's chunk, `floors`: each one's outline edges) and `ai_paths.json` (every road path and
+  flight path) every call; `asset_sources`: `track.fsh`, `level.fsh` and `sky.fsh` (the textures drawn again when one changes in
   its tab). The conversion (`serialize`) exports the chain's compartments only, OBJ / GLB with their main textures,
   without props. Not traced: what the AI places of
   `level.dat` (`places_1..3`) are, the physics records but their height, `boxes`, `spheres`, the moving objects'
