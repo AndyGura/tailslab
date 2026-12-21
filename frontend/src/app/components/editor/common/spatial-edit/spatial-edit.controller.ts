@@ -24,6 +24,7 @@ import {
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { handleNormals, SpatialEditKind, SpatialHandle } from './spatial-edit.types';
 import { ICON_SIZE, iconTexture } from './spatial-icons';
+import { OVERLAY_HANDLES_RENDER_ORDER, OVERLAY_OUTLINES_RENDER_ORDER } from './overlay-render-order';
 import { VIEW_MODE_IGNORE } from '../model-editor/view-mode-toolbar/view-mode.controller';
 
 export type GizmoMode = 'translate' | 'rotate';
@@ -191,7 +192,7 @@ function overlayLines(color: number, depthTest: boolean, opacity: number, camera
   };
   const lines = new LineSegments(new BufferGeometry(), material);
   lines.frustumCulled = false;
-  lines.renderOrder = depthTest ? 1 : 1001;
+  lines.renderOrder = depthTest ? 1 : OVERLAY_OUTLINES_RENDER_ORDER;
   return lines;
 }
 
@@ -384,7 +385,7 @@ export class SpatialEditController {
     const material = this.markers.material as PointsMaterial;
     material.depthTest = !value;
     material.transparent = value;
-    this.markers.renderOrder = value ? 1000 : 0;
+    this.markers.renderOrder = value ? OVERLAY_HANDLES_RENDER_ORDER : 0;
   }
 
   // Lines along the normals of the shown vertices (handles with `normal`, of a kind with `normals`), `normalLength`
@@ -780,7 +781,7 @@ export class SpatialEditController {
     );
     points.frustumCulled = false;
     // hover and selection markers are drawn over everything
-    points.renderOrder = depthTest ? 0 : 1000;
+    points.renderOrder = depthTest ? 0 : OVERLAY_HANDLES_RENDER_ORDER;
     return points;
   }
 

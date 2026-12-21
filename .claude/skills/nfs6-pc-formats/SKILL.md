@@ -133,6 +133,14 @@ vertex colours), `eac-images-and-audio`.
   Mediterranean level has none) turned by the transpose of its quaternion's matrix (0x5ffa30; signs face along their
   roads so: `probe_turn.py`), at its position: a kind 0 object (all of them) is put on the floor under it raised by its
   physics record's height (+0x3c), which the files hold already. Positions are the AI paths' (z not negated).
+- The editor's kinds `path_point` ("AI paths") and `flight_point` ("Helicopter paths"; `resources/eac/maps/nfs6_paths.py`):
+  every point of the road paths / the helicopter's flight paths, ids `<path>/<point>`, moved in x / y / z; a path's
+  end takes the ends joined to it (within 1 m on every axis, 0x4ba7b0) and the files' copies in `nodes` (2 i, 2 i + 1)
+  along; nothing else follows (the route, its distances from the paths as they are; level.dat and drvpath.ini kept).
+  The selection shows the point's fields and its path's name and `path_type` (`nfs6HandlePanels`). The export's
+  "ai_paths.json" (`ai_paths_json`, every call) holds every road path with its drivable area's edges (each point's
+  widths across its level direction to the next point, the last one's from the point before: 0x4bf680, 0x4bf880) and
+  the flight paths: the viewer's overlays "AI paths", "AI path widths" and "Helicopter paths".
 - The editor's other kinds (`Nfs6AiPaths`): `prop` (`NFS6_PROP_SPATIAL_EDIT_KIND`: the game objects, in the chunk
   whose floor holds them; moved over the ground, put on the floor under them + their height as the game does, turned
   about the vertical; export rotation (x, z, y, w) of the file's (x, y, z, w); `ResourcePath`s of level.dat, which

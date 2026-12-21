@@ -209,7 +209,8 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         'NFS6 race route (levelNN/aipaths.dat): the road graph for AI cars and the flight '
         'paths of the police helicopter. Opening it shows its track in 3D (every compartment "compNN.o" of the parent '
         'folder, one of overlapping variants) and edits the race route (resources/eac/maps/nfs6_race.py): saved with '
-        'level.dat and drvpath.ini, or as another level of the location'
+        'level.dat and drvpath.ini, or as another level of the location; and the points of every road path and '
+        'flight path (resources/eac/maps/nfs6_paths.py)'
     )
     serializer = 'Nfs6AiPathsSerializer'
     linked_files = [
@@ -233,10 +234,16 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
             NFS6_TERRAIN_POLYGON_SPATIAL_EDIT_KIND,
             NFS6_TERRAIN_SPATIAL_EDIT_KIND,
         )
+        from resources.eac.maps.nfs6_paths import (
+            NFS6_AI_PATH_SPATIAL_EDIT_KIND,
+            NFS6_HELICOPTER_PATH_SPATIAL_EDIT_KIND,
+        )
 
         schema = super().schema
         kinds = [
             NFS6_ROUTE_SPATIAL_EDIT_KIND,
+            NFS6_AI_PATH_SPATIAL_EDIT_KIND,
+            NFS6_HELICOPTER_PATH_SPATIAL_EDIT_KIND,
             NFS6_PROP_SPATIAL_EDIT_KIND,
             NFS6_TERRAIN_SPATIAL_EDIT_KIND,
             NFS6_TERRAIN_POLYGON_SPATIAL_EDIT_KIND,
@@ -280,8 +287,12 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         return self._race(read_data).chunks_of(points)
 
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
+        from resources.eac.maps.nfs6_paths import PATH_KIND_GRAPHS, path_point_handles
+
         if kind == 'route_point':
             return self.route_handles(read_data, chunks)
+        if kind in PATH_KIND_GRAPHS:
+            return path_point_handles(self._race(read_data), read_data, kind, chunks)
         if kind == 'prop':
             return self._prop_handles(read_data, chunks)
         if kind in ('terrain', 'terrain_polygon'):
@@ -310,9 +321,12 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
 
     def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict[Any, Any]:
         from resources.eac.maps import nfs6_level
+        from resources.eac.maps.nfs6_paths import PATH_KIND_GRAPHS, path_point_move_values
 
         if kind == 'route_point':
             return self.route_move_values(read_data, handle_id, position)
+        if kind in PATH_KIND_GRAPHS:
+            return path_point_move_values(read_data, kind, handle_id, position)
         if kind == 'prop':
             race = self._race(read_data)
             level_id, level_data = race.level_data()

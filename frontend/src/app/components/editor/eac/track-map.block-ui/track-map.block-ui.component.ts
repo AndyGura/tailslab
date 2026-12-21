@@ -1365,8 +1365,6 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     if (!shapes) {
       return;
     }
-    // the lines on the terrain hide behind what is in front of them (a chunk's outer edge may be far over the hills),
-    // the posts show through
     const lifted = (points: Point3[]) =>
       polylinePositions(points.map(p => ({ x: p.x, y: p.z, z: p.y + AREA_LINE_LIFT })));
     const posts = shapes.posts.flatMap(({ position: p }) => [p.x, p.z, p.y, p.x, p.z, p.y + AREA_POST_HEIGHT]);
@@ -1377,10 +1375,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     const objects = [
       trackLineSegments(lifted(shapes.outline), { color: AREA_OUTLINE_COLOR }, this.lineResolution),
       trackLineSegments(lifted(shapes.slice), { color: AREA_SLICE_COLOR }, this.lineResolution),
-      trackLineSegments(posts, { colors: postColors, depthTest: false }, this.lineResolution),
+      trackLineSegments(posts, { colors: postColors }, this.lineResolution),
     ].filter((x): x is LineSegments2 => !!x);
     for (const object of objects) {
-      object.renderOrder = 1000;
       object.userData[VIEW_MODE_IGNORE] = true;
       this.areaOverlay.add(object);
     }
@@ -2390,11 +2387,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
     const data = this.resourceData;
     let selectionPanels: DataPanel[] = [];
     if (kind && handle && this.resourceId && data) {
-      const panels = this.adapter?.handlePanels
-        ? this.adapter.handlePanels(data, kind.kind, handle.id)
-        : handle.data_path
-          ? [{ title: handle.label, path: handle.data_path }]
-          : [];
+      const panels =
+        this.adapter?.handlePanels?.(data, kind.kind, handle.id) ??
+        (handle.data_path ? [{ title: handle.label, path: handle.data_path }] : []);
       const resourceId = this.resourceId;
       try {
         await Promise.all(panels.map(panel => ensureDataPath(this.mainService, resourceId, data, panel.path)));

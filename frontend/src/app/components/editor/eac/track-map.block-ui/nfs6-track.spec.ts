@@ -14,7 +14,14 @@ import {
   nfs6DrawnChunks,
   nfs6FloorHolds,
 } from '../../../../../nfs-three-lib/nfs6-track-map-entity';
-import { NFS6_ROUTE_TEXTS, NFS6_TRACK_ADAPTER, Nfs6LayoutExtra, Nfs6RouteFile, nfs6LoadLayout } from './nfs6-track';
+import {
+  Nfs6AiPathsFile,
+  NFS6_ROUTE_TEXTS,
+  NFS6_TRACK_ADAPTER,
+  Nfs6LayoutExtra,
+  Nfs6RouteFile,
+  nfs6LoadLayout,
+} from './nfs6-track';
 import { layoutExtra } from './track-export-files';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { Nfs6PolygonPropertiesComponent } from './nfs6-polygon-properties/nfs6-polygon-properties.component';
@@ -55,9 +62,52 @@ const ROUTE: Nfs6RouteFile = {
   compartments: [1, 2, 3],
 };
 
+// every path of aipaths.dat: two road paths (the route's first, a shortcut) and a flight path
+const AI_PATHS: Nfs6AiPathsFile = {
+  roads: [
+    {
+      name: 'AI_route0',
+      type: 1,
+      points: [
+        [0, 0, 5],
+        [100, 0, 5],
+      ],
+      edges: [
+        [
+          [0, 10, 5],
+          [100, 10, 5],
+        ],
+        [
+          [0, -10, 5],
+          [100, -10, 5],
+        ],
+      ],
+    },
+    {
+      name: 'AI_short1',
+      type: 2,
+      points: [
+        [0, 0, 5],
+        [0, 50, 5],
+      ],
+      edges: [],
+    },
+  ],
+  helicopter: [
+    {
+      name: 'Heli0',
+      points: [
+        [0, 0, 80],
+        [50, 0, 80],
+      ],
+    },
+  ],
+};
+
 const FILES: { [name: string]: any } = {
   'terrain_chunks.json': [{ x: 50, y: 5, z: 0 }],
   'race_route.json': ROUTE,
+  'ai_paths.json': AI_PATHS,
   'race_ground.json': {
     edges: [[0, 0, 2, 10, 0, 2]],
     chain: [0, 0],
@@ -101,7 +151,8 @@ describe('NFS Hot Pursuit 2 PC level', () => {
     expect(layout.roads?.[0].points[1]).toEqual({ x: 0, y: 5, z: 50 });
     const overlays = await NFS6_TRACK_ADAPTER.overlays!({}, files, layout);
     expect(overlays.map(o => [o.key, !!o.hidden])).toEqual([
-      ['roads', false],
+      ['ai_paths', false],
+      ['ai_path_edges', true],
       ['helicopter', true],
       ['route', false],
       ['route_markers', false],
@@ -109,9 +160,14 @@ describe('NFS Hot Pursuit 2 PC level', () => {
       ['off_ground', false],
       ['ground', true],
     ]);
+    // every road path, the route's too, y up; the drivable areas' edges; the flight paths
+    expect(overlays[0].lines.map(l => l.points.length)).toEqual([2, 2]);
+    expect(overlays[0].lines[1].points[1]).toEqual({ x: 0, y: 5, z: 50 });
+    expect(overlays[1].lines.length).toBe(2);
+    expect(overlays[2].lines[0].points[1]).toEqual({ x: 50, y: 80, z: 0 });
     // a grid place and the line
-    expect(overlays[3].lines.length).toBe(2);
-    expect(overlays[6].lines[0].points[1]).toEqual({ x: 10, y: 2, z: 0 });
+    expect(overlays[4].lines.length).toBe(2);
+    expect(overlays[7].lines[0].points[1]).toEqual({ x: 10, y: 2, z: 0 });
     // the chain's floors: the game's compartments at the camera's node
     expect(layoutExtra<Nfs6LayoutExtra>(layout)?.chain?.chain).toEqual([0, 0]);
     expect(NFS6_TRACK_ADAPTER.chunkGraph!([], layout)).toBeInstanceOf(Nfs6ChainGraph);
@@ -119,6 +175,21 @@ describe('NFS Hot Pursuit 2 PC level', () => {
     const info = NFS6_TRACK_ADAPTER.route!(layout);
     expect([info?.race, info?.closed, info?.offGround]).toEqual([0, true, [2]]);
     expect(info?.texts).toBe(NFS6_ROUTE_TEXTS);
+  });
+
+  it("shows a selected path point's data and its path's", () => {
+    const data = { road_paths: { paths: [{ name: 'AI_center100' }] }, helicopter_paths: { paths: [{ name: 'H1' }] } };
+    expect(NFS6_TRACK_ADAPTER.handlePanels!(data, 'path_point', '0/7')).toEqual([
+      { title: 'AI_center100 point 7', path: 'road_paths/paths/0/points/7' },
+      { title: 'AI_center100', path: 'road_paths/paths/0', fields: ['name', 'path_type'] },
+    ]);
+    expect(NFS6_TRACK_ADAPTER.handlePanels!(data, 'flight_point', '0/2')![1]).toEqual({
+      title: 'H1',
+      path: 'helicopter_paths/paths/0',
+      fields: ['name'],
+    });
+    // the other kinds: their handles' data paths
+    expect(NFS6_TRACK_ADAPTER.handlePanels!(data, 'prop', '3')).toBeNull();
   });
 
   it('shows the chunk centres without a route', async () => {
@@ -136,6 +207,7 @@ describe('NFS Hot Pursuit 2 PC level', () => {
     expect(NFS6_TRACK_ADAPTER.handleArea!({}, 'terrain_polygon', '0/5', layout, handle([95, 3, 50]))).toBe(1);
     expect(NFS6_TRACK_ADAPTER.handleArea!({}, 'terrain', '0/5', layout, handle([90, 95, 0]))).toBe(2);
     expect(NFS6_TRACK_ADAPTER.handleArea!({}, 'prop', '3', layout, handle([90, 95, 0]))).toBeNull();
+    expect(NFS6_TRACK_ADAPTER.handleArea!({}, 'path_point', '1/0', layout, handle([95, 3, 5]))).toBe(1);
     expect(NFS6_TRACK_ADAPTER.polygonComponent!('terrain_polygon')).toBe(Nfs6PolygonPropertiesComponent);
     expect(NFS6_TRACK_ADAPTER.polygonComponent!('terrain')).toBeNull();
   });

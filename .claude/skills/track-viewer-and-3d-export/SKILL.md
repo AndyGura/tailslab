@@ -314,7 +314,10 @@ viewer adapter for a new format), the game skills for what each export writes.
   30 cm over the track, asked again after every change, each one a switch of "Scene" > "Shown". The overlays and the
   area's lines are `TRACK_LINE_WIDTH` (2.5) px wide (`track-lines.ts`: three.js' screen-space `LineSegments2` /
   `LineMaterial`, WebGL draws 1 px lines only; `trackLineSegments`, the materials told the canvas size by
-  `setTrackLineResolution` when it changes). The spatial edit's polygon outlines and normals stay 1 px lines. Kinds with an `icon` (a Material icon name: lights, sound sources)
+  `setTrackLineResolution` when it changes), drawn over everything (no depth test, `TRACK_LINE_RENDER_ORDER`: the editors'
+  overlay band `OVERLAY_RENDER_ORDER` of `common/spatial-edit/overlay-render-order.ts`, 1e9, after every game's own draw
+  orders, then the handles and outlines shown through, under three's gizmo at Infinity). gg-web-engine's render layers only pick which camera draws an
+  object, they order nothing. The spatial edit's polygon outlines and normals stay 1 px lines. Kinds with an `icon` (a Material icon name: lights, sound sources)
   are drawn as that icon at a fixed size on the screen, over everything (`spatial-icons.ts`): in their edit mode as
   the handles (hovered, selected: tinted), in every other mode the loaded chunks' handles of every such kind
   (`syncIconHandles`), a switch each in "Shown".
@@ -462,7 +465,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   Serializer-written layouts carry them as `roads` (`[{closed, points: [{x, y, z}]}]`, e.g. `track_route.json`).
   NFS6 (`aipaths.dat`, `nfs6-track.ts`): the race route is the road paths the game's race distances follow back from
   the start / finish line (the serializer's `race_route.json`, skill `nfs6-pc-formats`), every road path it leaves
-  out (any `path_type` = shortcut difficulty) is an other road; the helicopter paths an overlay.
+  out (any `path_type` = shortcut difficulty) is an other road; every road path, their widths and the helicopter paths
+  are overlays (`ai_paths.json`).
 
 ## Track and model exports
 

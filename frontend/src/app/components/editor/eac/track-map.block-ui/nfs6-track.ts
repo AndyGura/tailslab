@@ -24,6 +24,7 @@ import {
 } from './track-map-adapters';
 import { fetchExportJson, layoutExtra } from './track-export-files';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
+import { BlockData } from '../../types';
 import { Nfs6PolygonPropertiesComponent } from './nfs6-polygon-properties/nfs6-polygon-properties.component';
 
 // The race route of an NFS Hot Pursuit 2 PC level as the serializer writes it ("race_route.json", `Nfs6Race.route_json`
@@ -35,11 +36,22 @@ export interface Nfs6RouteFile extends BlackBoxRouteFile {
   compartments: number[];
 }
 
+// Every path of aipaths.dat as the serializer writes it ("ai_paths.json", `ai_paths_json` of
+// resources/eac/maps/nfs6_paths.py): the road paths (`type` the shortcut difficulty, `edges` the left and right edge of
+// the drivable area) and the helicopter's flight paths; [x, y, z] world axes (z up)
+export interface Nfs6AiPathsFile {
+  roads: { name: string; type: number; points: number[][]; edges: number[][][] }[];
+  helicopter: { name: string; points: number[][] }[];
+}
+
 // What `nfs6LoadLayout` read besides the layout: the race route (null for none), the edges of the floors of the race's
-// compartments, the helicopter's flight paths, the chain's floors by chunk (null without a chain)
+// compartments, the road paths, their drivable areas' edges and the helicopter's flight paths, the chain's floors by
+// chunk (null without a chain)
 export interface Nfs6LayoutExtra {
   route: Nfs6RouteFile | null;
   ground: TrackRoad[];
+  aiPaths: TrackRoad[];
+  aiPathEdges: TrackRoad[];
   helicopter: TrackRoad[];
   chain: Nfs6ChainFloors | null;
 }
@@ -80,23 +92,28 @@ const NFS6_OVERLAY_TEXTS: RaceOverlayTexts = {
 const roads = (lines: number[][][] | undefined): TrackRoad[] =>
   (lines || []).filter(points => points.length > 1).map(points => ({ points: points.map(yUp), closed: false }));
 
-// The layout of an NFS Hot Pursuit 2 PC level from the serializer's files: chunk positions of `terrain_chunks.json`
-// (game coordinates), the race route, the other road paths and the flight paths of `race_route.json` (written again
-// after each change) and the race's compartments' floors (`race_ground.json`: their edges, the chain's chunks and
-// each one's floor). Without a route, the chunk centers, shown as dots. A new route point snaps to the road paths
+// The layout of an NFS Hot Pursuit 2 PC level from the serializer's files (written again after each change): chunk
+// positions of `terrain_chunks.json` (game coordinates), the race route and the other road paths of
+// `race_route.json`, every road path and flight path of `ai_paths.json` and the race's compartments' floors
+// (`race_ground.json`: their edges, the chain's chunks and each one's floor). Without a route, the chunk centers, shown
+// as dots. A new route point snaps to the road paths
 export async function nfs6LoadLayout(serializedPaths: string[]): Promise<TrackLayout> {
   const load = (name: string) => fetchExportJson(serializedPaths, name);
-  const [chunks, route, ground]: [Point3[] | null, Nfs6RouteFile | null, any] = await Promise.all([
-    load('terrain_chunks.json'),
-    load('race_route.json'),
-    load('race_ground.json'),
-  ]);
+  const [chunks, route, ground, aiPaths]: [Point3[] | null, Nfs6RouteFile | null, any, Nfs6AiPathsFile | null] =
+    await Promise.all([
+      load('terrain_chunks.json'),
+      load('race_route.json'),
+      load('race_ground.json'),
+      load('ai_paths.json'),
+    ]);
   const positions = chunks || [];
   const otherRoads = roads(route?.roads);
   const extra: Nfs6LayoutExtra = {
     route,
     ground: raceGroundEdges(ground),
-    helicopter: roads(route?.helicopter),
+    aiPaths: roads(aiPaths?.roads.map(road => road.points)),
+    aiPathEdges: roads(aiPaths?.roads.flatMap(road => road.edges)),
+    helicopter: roads(aiPaths?.helicopter.map(path => path.points)),
     chain: ground?.chain?.length && ground.floors ? { chain: ground.chain, floors: ground.floors } : null,
   };
   const points = route?.points || [];
@@ -118,19 +135,29 @@ export async function nfs6LoadLayout(serializedPaths: string[]): Promise<TrackLa
   };
 }
 
-// The other road paths (shortcuts, other roads), the helicopter's flight paths, the race's route, grid, line and
-// compartments (`raceRouteOverlays`)
+// The road paths (the AI's roads, the route's too) and their drivable areas, the helicopter's flight paths, the race's
+// route, grid, line and compartments (`raceRouteOverlays`, drawn over the paths)
 export function nfs6Overlays(layout: TrackLayout | null): TrackOverlay[] {
   const extra = layoutExtra<Nfs6LayoutExtra>(layout);
   return [
     {
-      key: 'roads',
-      title: 'Other road paths',
+      key: 'ai_paths',
+      title: 'AI paths',
       description:
-        'The road paths (aipaths.dat) off the race route: shortcuts and other roads the AI drives, joined to the ' +
-        'route where their ends meet its points (within 1 m)',
+        'The road paths of aipaths.dat: the race route and the shortcuts and other roads the AI drives, joined where ' +
+        'their ends meet (within 1 m). Their points are moved in the mode "AI paths"',
       color: 0x4dd0e1,
-      lines: layout?.roads || [],
+      lines: extra?.aiPaths || [],
+    },
+    {
+      key: 'ai_path_edges',
+      title: 'AI path widths',
+      description:
+        "The left and right edges of the road paths' drivable areas: each point's left_width and right_width across " +
+        'the path (NFSHP2.exe 0x4bf880)',
+      color: 0x80cbc4,
+      lines: extra?.aiPathEdges || [],
+      hidden: true,
     },
     {
       key: 'helicopter',
@@ -144,10 +171,13 @@ export function nfs6Overlays(layout: TrackLayout | null): TrackOverlay[] {
   ];
 }
 
-// The road point (of the route, else a chunk's centre) nearest in plan to a selected terrain vertex or polygon (handle
-// positions in export axes, z up); null for the other kinds
+// the kinds whose selected handle the area follows: the road point nearest to it
+const NFS6_AREA_KINDS = new Set(['terrain', 'terrain_polygon', 'path_point', 'flight_point']);
+
+// The road point (of the route, else a chunk's centre) nearest in plan to a selected terrain vertex or polygon or path
+// point (handle positions in export axes, z up); null for the other kinds
 export function nfs6HandleArea(kind: string, splinePoints: TrackSplinePoint[], handle?: SpatialHandle): number | null {
-  if ((kind !== 'terrain' && kind !== 'terrain_polygon') || !handle) {
+  if (!NFS6_AREA_KINDS.has(kind) || !handle) {
     return null;
   }
   const [x, y] = handle.position;
@@ -163,13 +193,37 @@ export function nfs6HandleArea(kind: string, splinePoints: TrackSplinePoint[], h
   return best;
 }
 
+// The data of a selected path point: the point (its widths, third distance and speed) and its path (name, difficulty);
+// null for the other kinds (their handles' data_path)
+export function nfs6HandlePanels(
+  data: BlockData,
+  kind: string,
+  id: string,
+): { title: string; path: string; fields?: string[] }[] | null {
+  const graph = kind === 'path_point' ? 'road_paths' : kind === 'flight_point' ? 'helicopter_paths' : null;
+  if (!graph) {
+    return null;
+  }
+  const [path, point] = id.split('/');
+  const name = data?.[graph]?.paths?.[+path]?.name || `Path ${path}`;
+  return [
+    { title: `${name} point ${point}`, path: `${graph}/paths/${path}/points/${point}` },
+    {
+      title: name,
+      path: `${graph}/paths/${path}`,
+      fields: kind === 'path_point' ? ['name', 'path_type'] : ['name'],
+    },
+  ];
+}
+
 // NFS Hot Pursuit 2 PC level (tracks/<location>/levelNN/aipaths.dat): one chunk per compartment of the location (the
 // level's own where compartments overlap, `Nfs6AiPathsSerializer.serialize_chunks`), written when the map loads it
 // (an edit of the race writes none), textures come with the chunks; drawn as NFSHP2.exe draws it
 // (`Nfs6TrackMapEntity`: the microcodes, the fog of the camera's node, the sky and the persistent model of
 // persist.viv); the level's props (level.dat's game objects) are dummies of the chunks with their levelG.o models in
-// "props/". Its race route is edited in the mode "Route" and saved as another level of its location, the props in
-// "Props", the compartments' vertices in "Terrain", their triangles in "Polygons" (`Nfs6PolygonPropertiesComponent`)
+// "props/". Its race route is edited in the mode "Route" and saved as another level of its location, the points of the
+// road paths in "AI paths", of the flight paths in "Helicopter paths", the props in "Props", the compartments'
+// vertices in "Terrain", their triangles in "Polygons" (`Nfs6PolygonPropertiesComponent`)
 export const NFS6_TRACK_ADAPTER: TrackMapAdapter = {
   mapEntity: (mapGraph, options) => new Nfs6TrackMapEntity(mapGraph, options),
   loadLayout: nfs6LoadLayout,
@@ -200,5 +254,6 @@ export const NFS6_TRACK_ADAPTER: TrackMapAdapter = {
   overlays: (data, files, layout) => nfs6Overlays(layout || null),
   route: layout => raceRouteInfo(layoutExtra<Nfs6LayoutExtra>(layout)?.route, NFS6_ROUTE_TEXTS),
   handleArea: (data, kind, id, layout, handle) => nfs6HandleArea(kind, layout?.splinePoints || [], handle),
+  handlePanels: nfs6HandlePanels,
   polygonComponent: kind => (kind === 'terrain_polygon' ? Nfs6PolygonPropertiesComponent : null),
 };
