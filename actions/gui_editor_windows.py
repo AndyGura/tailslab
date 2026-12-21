@@ -88,6 +88,25 @@ def _check_web_engine():
     return False
 
 
+def _center_window(window):
+    """Centre the window of normal size on the screen under the mouse pointer, fitting its size into that screen.
+
+    pywebview asks WinForms to centre the window (``CenterScreen``) only after it has created the native window, too
+    late: the window would stay where Windows cascades new windows, another place every launch. Runs on the GUI thread
+    before the window shows (the ``before_show`` event), in WinForms' pixels (no DPI conversion); a maximized window
+    takes this size and place when it is restored.
+    """
+    from webview.platforms.winforms import Point, Size, WinForms
+
+    form = window.native
+    area = WinForms.Screen.FromPoint(WinForms.Cursor.Position).WorkingArea
+    form.StartPosition = WinForms.FormStartPosition.Manual
+    form.Size = Size(min(form.Width, area.Width), min(form.Height, area.Height))
+    form.Location = Point(
+        area.X + max(0, (area.Width - form.Width) // 2), area.Y + max(0, (area.Height - form.Height) // 2)
+    )
+
+
 def _fix_mime_types():
     """Serve the frontend files with their standard Content-Type.
 
@@ -278,8 +297,10 @@ def run_gui_editor(file_path=None, dev_server_url=None):
         width=1280,
         height=800,
         min_size=(800, 600),
+        maximized=True,
         localization={'global.quitConfirmation': 'Some open files have unsaved changes. Quit without saving them?'},
     )
+    window.events.before_show += _center_window
     # closing the window asks first while a file open in a tab has unsaved changes
     ChangesService.unsaved_listener = lambda unsaved: setattr(window, 'confirm_close', bool(unsaved))
 
@@ -298,7 +319,11 @@ def run_gui_editor(file_path=None, dev_server_url=None):
         # files later launches hand over open in new tabs, the window brought to the front
         api.open_paths(paths)
         try:
-            window.restore()
+            # a minimized window comes back as it was (maximized or not); pywebview's restore() would un-maximize it
+            hwnd = ctypes.c_void_p(window.native.Handle.ToInt64())
+            if ctypes.windll.user32.IsIconic(hwnd):
+                SW_RESTORE = 9
+                ctypes.windll.user32.ShowWindow(hwnd, SW_RESTORE)
             window.show()
             # the foreground lock lets a window come forward from another process only this way
             window.on_top = True
