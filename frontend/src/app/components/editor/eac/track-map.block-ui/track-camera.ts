@@ -2,7 +2,7 @@ import { Point3, Point4 } from '@gg-web-engine/core';
 import { Quaternion, Vector3 } from 'three';
 
 // The track viewer's cameras: the free camera flies (a click locks the pointer, the mouse looks around, WASD flies, Esc
-// releases it) and selects nothing; the orbit camera turns around the selection, or around the ground plane in the
+// or a right click releases it) and selects nothing; the orbit camera turns around the selection, or around the ground plane in the
 // middle of the view
 export type TrackCameraMode = 'free' | 'orbit';
 

@@ -321,11 +321,16 @@ vertex colours), `eac-images-and-audio`.
 - Tyres: the lateral force and aligning moment curves are not in any file: `TypeCode` picks a record of the exe's tyre
   table 0x691890 (13 types, name, base type, two curves of 25 entries; copied into `TIRE_TYPES` of
   `nfs6-car-specs.ts`), the section's ForceScale / SlipAngleScale / AligningMomentScale scale it (lookups 0x423f30,
-  0x424080: entry i at (i + 1) x 2 degrees / SlipAngleScale, load factors of the wheel load). Not traced: what sets
-  the wheel's +0x10c the forces are multiplied by (the vehicle set-up zeroes it), the term of its +0x18.
+  0x424080: entry i at (i + 1) x 2 degrees / SlipAngleScale, load factors of the wheel load). Both forces are
+  multiplied by the wheel's grip factor of SectionWidth (+0x10c = clamp(sqrt(width / 215), 0.9, 1.5),
+  HCVehicle_SetupWheels 0x414a50: wheels at HCVehicle +0x79c, 0x128 bytes each) and get a camber term of its +0x18
+  (0 at rest; the body's angle +0x170 x 1.05 front, 1.02 rear, HCVehicle_TyreForces 0x426600). The table repeats
+  curves (7 and 11 one record but for the name, 2 their lateral force: `TIRE_TYPE_LABELS`) and has no longitudinal
+  ones. PeakFriction goes to the wheels' +0x110, which nothing found reads (not the forces, not their grip limits
+  0x427c50 / 0x427dc0).
 - GUI: `Nfs6CarIniBlockUiComponent` (`frontend/.../editor/eac/nfs6-car-ini.block-ui/`; the exe's formulas in
   `nfs6-car-specs.ts`: torque curve fill and lookup, gearing, drive force, shift speeds, aero, the tyres' lateral
-  grip by slip angle at the static wheel loads, the rolling resistance of RollingResistanceFactor (0x426c20, signed;
+  grip by slip angle at the static wheel loads with the grip factor of their width, the rolling resistance of RollingResistanceFactor (0x426c20, signed;
   the gearbox model's resistance ignores it), steering limit; force axes `softMin: 0`, so values a file makes negative
   show below 0),
   `IniFileBlockUiComponent` (`editor/common/ini-file.block-ui/`, every `IniFile`: sections, keys with units, defaults

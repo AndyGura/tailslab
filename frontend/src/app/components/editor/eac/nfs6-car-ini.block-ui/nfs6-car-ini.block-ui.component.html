@@ -163,9 +163,12 @@
           <p class="note">
             A front and a rear wheel at their static loads (mass × 9.81 × FrontGripBias / 2, 0x419a40) on a level road.
             The curves are the tyre table of NFSHP2.exe that TypeCode picks; ForceScale and AligningMomentScale scale
-            them, SlipAngleScale stretches them along the slip angle (entry i at (i + 1) × 2° / SlipAngleScale), and the
-            wheel load scales them (about × 1 at 4000 N, 0x423f30 / 0x424080). Not drawn: the wheel's grip factor
-            (+0x10c, 1 here), a term of its +0x18, the slip angle eased below 6 m/s (0x4277d0).
+            them, SlipAngleScale stretches them along the slip angle (entry i at (i + 1) × 2° / SlipAngleScale), the
+            wheel load scales them (about × 1 at 4000 N, 0x423f30 / 0x424080) and so does the wheels' grip factor of
+            SectionWidth (Grip below, HCVehicle_SetupWheels 0x414a50). The table has no longitudinal curves, and it
+            repeats some: 7 and 11 are one tyre, 2 has their lateral force. PeakFriction is not drawn: nothing found in
+            the exe reads it. Not drawn either: a camber term of the body's lean (0 at rest), the slip angle eased below
+            6 m/s (0x4277d0).
           </p>
           <table class="gear-table">
             <thead>
@@ -179,6 +182,10 @@
                 <th matTooltip="width × aspect / 100000 + diameter × 0.0127 m (HCVehicle_SetupWheels 0x414a50)">
                   Radius
                 </th>
+                <th
+                  matTooltip="The wheels' grip factor: their lateral force and aligning moment × clamp(√(SectionWidth / 215), 0.9, 1.5) (HCVehicle_SetupWheels 0x414a50)">
+                  Grip
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -191,8 +198,8 @@
                       [value]="t.typeCode ?? ''"
                       [disabled]="!!disabled"
                       (change)="onTireInput(t.section, 'TypeCode', $any($event.target).value)">
-                      @for (type of tireTypes; track $index; let i = $index) {
-                        <option [value]="i" [selected]="i === t.typeCode">{{ i }} {{ type.name }}</option>
+                      @for (label of tireTypeLabels; track $index; let i = $index) {
+                        <option [value]="i" [selected]="i === t.typeCode">{{ label }}</option>
                       }
                     </select>
                   </td>
@@ -218,6 +225,7 @@
                       (change)="onTireInput(t.section, 'WheelDiameter', $any($event.target).value)" />
                   </td>
                   <td class="num">{{ fmt(t.radius, 3) }} m</td>
+                  <td class="num">× {{ fmt(t.grip, 3) }}</td>
                 </tr>
               }
             </tbody>

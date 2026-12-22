@@ -34,8 +34,10 @@ import {
   stepsToFullLock,
   Nfs6Tire,
   TIRE_CURVE_ENTRIES,
+  TIRE_TYPE_LABELS,
   TIRE_TYPES,
   tireAligningMoment,
+  tireGripFactor,
   tireLateralForce,
   tireRadius,
   topSpeed,
@@ -70,6 +72,8 @@ export type Nfs6TireRow = {
   aspect: number | null;
   diameter: number | null;
   radius: number;
+  // the wheels' grip factor of the width (tireGripFactor)
+  grip: number;
   size: string;
 };
 
@@ -98,7 +102,7 @@ const gearName = (i: number) => (i === 0 ? 'R' : i === 1 ? 'N' : String(i - 1));
   ],
 })
 export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
-  readonly tireTypes = TIRE_TYPES;
+  readonly tireTypeLabels = TIRE_TYPE_LABELS;
   readonly fmt = fmt;
   readonly steeringLockDeg = steeringLockDeg;
 
@@ -336,6 +340,7 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
         aspect: t.AspectRatio ?? null,
         diameter: t.WheelDiameter ?? null,
         radius: r,
+        grip: tireGripFactor(t.SectionWidth),
         size: `${t.SectionWidth ?? '?'}/${t.AspectRatio ?? '?'} R${t.WheelDiameter ?? '?'}`,
       };
     });

@@ -17,9 +17,11 @@ import {
   staticWheelLoad,
   steeringLimit,
   steeringLockDeg,
+  TIRE_TYPE_LABELS,
   TIRE_TYPES,
   tireAligningMoment,
   tireForceLoadFactor,
+  tireGripFactor,
   tireLateralForce,
   tireMomentLoadFactor,
   tireRadius,
@@ -198,6 +200,13 @@ describe('nfs6-car-specs', () => {
     for (const t of TIRE_TYPES) expect([t.force.length, t.moment.length]).toEqual([25, 25]);
   });
 
+  it('names the tyre types the table repeats', () => {
+    expect(TIRE_TYPE_LABELS[2]).toBe('2 Radial (lateral force as 7, 11)');
+    expect(TIRE_TYPE_LABELS[7]).toBe('7 Radial Rain (same as 11; lateral force as 2)');
+    expect(TIRE_TYPE_LABELS[11]).toBe('11 T7000 Radial (same as 7; lateral force as 2)');
+    expect(TIRE_TYPE_LABELS[10]).toBe('10 High Performance');
+  });
+
   it('scales the tyre curves by the wheel load as 0x423f30 / 0x424080', () => {
     expect(tireForceLoadFactor(4000)).toBeCloseTo(1.24533 - 0.242574 + 0.00726, 6);
     expect(tireForceLoadFactor(0)).toBeCloseTo(0.00726, 6);
@@ -210,15 +219,31 @@ describe('nfs6-car-specs', () => {
 
   it('reads the curves at the slip angle in half degrees x SlipAngleScale', () => {
     const tire = nfs6Car(car911t()).frontTire;
-    const k = tireForceLoadFactor(4000);
+    // with the grip factor of the 225 mm front tyres
+    const grip = Math.sqrt(225 / 215);
+    const k = tireForceLoadFactor(4000) * grip;
     expect(tireLateralForce(tire, 0, 4000)).toBe(0);
     expect(tireLateralForce(tire, 1, 4000)).toBeCloseTo(620 * 1.15 * k, 3);
     expect(tireLateralForce(tire, 2, 4000)).toBeCloseTo(1240 * 1.15 * k, 3);
     expect(tireLateralForce(tire, 18, 4000)).toBeCloseTo(5700 * 1.15 * k, 3);
     expect(tireLateralForce(tire, 80, 4000)).toBeCloseTo(4880 * 1.15 * k, 3);
     expect(tireLateralForce({ ...tire, slipAngleScale: 2 }, 9, 4000)).toBeCloseTo(5700 * 1.15 * k, 3);
-    expect(tireAligningMoment(tire, 4, 4000)).toBeCloseTo(110, 3);
+    expect(tireAligningMoment(tire, 4, 4000)).toBeCloseTo(110 * grip, 3);
     expect(tireLateralForce({ ...tire, typeCode: 13 }, 4, 4000)).toBeNull();
+  });
+
+  it('scales the tyre forces by the grip factor of SectionWidth, as HCVehicle_SetupWheels 0x414a50', () => {
+    expect(tireGripFactor(215)).toBeCloseTo(1, 6);
+    expect(tireGripFactor(245)).toBeCloseTo(Math.sqrt(245 / 215), 6);
+    expect(tireGripFactor(174)).toBe(0.9);
+    expect(tireGripFactor(500)).toBe(1.5);
+    expect(tireGripFactor(undefined as any)).toBe(0.9);
+    const data = car911t();
+    const force = tireLateralForce(nfs6Car(data).rearTire, 18, 4000)!;
+    const moment = tireAligningMoment(nfs6Car(data).rearTire, 4, 4000)!;
+    data.tire_rear.SectionWidth = 335;
+    expect(tireLateralForce(nfs6Car(data).rearTire, 18, 4000)! / force).toBeCloseTo(Math.sqrt(335 / 295), 6);
+    expect(tireAligningMoment(nfs6Car(data).rearTire, 4, 4000)! / moment).toBeCloseTo(Math.sqrt(335 / 295), 6);
   });
 
   it('turns the tyre forces round for negative scales, as the game', () => {
@@ -279,6 +304,7 @@ describe('Nfs6CarIniBlockUiComponent', () => {
     expect(component.gears.length).toBe(8);
     expect(component.torqueSeries[0].points.length).toBe(25);
     expect(component.tires[1].size).toBe('295/30 R18');
+    expect(component.tires[1].grip).toBeCloseTo(Math.sqrt(295 / 215), 6);
   });
 
   it("draws both axles' grip by slip angle and the rolling resistance", () => {

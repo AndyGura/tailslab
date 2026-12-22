@@ -176,6 +176,20 @@ export const TIRE_TYPES: Nfs6TireType[] = [
   },
 ];
 
+// the tyre types' names in a picker, with the types of the same curves: the table repeats some (7 and 11 are one
+// record but for the name, 2 has their lateral force curve)
+export const TIRE_TYPE_LABELS: string[] = TIRE_TYPES.map((type, i) => {
+  const same = (a: number[], b: number[]) => a.every((v, k) => v === b[k]);
+  const lateral = TIRE_TYPES.flatMap((other, j) => (j !== i && same(other.force, type.force) ? [j] : []));
+  const twins = lateral.filter(j => same(TIRE_TYPES[j].moment, type.moment) && TIRE_TYPES[j].kind === type.kind);
+  const partly = lateral.filter(j => !twins.includes(j));
+  const notes = [
+    ...(twins.length ? [`same as ${twins.join(', ')}`] : []),
+    ...(partly.length ? [`lateral force as ${partly.join(', ')}`] : []),
+  ];
+  return `${i} ${type.name}` + (notes.length ? ` (${notes.join('; ')})` : '');
+});
+
 // HCVehicle_SetupInertia 0x415570: (pitch, roll) factors of the inertia by BodyShape
 export const bodyShapeFactors = (shape: number): { pitch: number; roll: number } => {
   if (shape === 1 || shape === 3 || shape === 7) return { pitch: 0.6, roll: 0.7 };
@@ -265,13 +279,15 @@ export type Nfs6Car = {
   rearTire: Nfs6Tire;
 };
 
-// a tyre section's keys the force lookups read (CarIni_ReadTire 0x422550; missing: TypeCode none, the others 1)
+// a tyre section's keys the force lookups read (CarIni_ReadTire 0x422550; missing: TypeCode none, the others 1) and
+// the wheels' grip factor of its SectionWidth (`tireGripFactor`)
 export type Nfs6Tire = {
   typeCode: number | null;
   forceScale: number;
   slipAngleScale: number;
   momentScale: number;
   rollingResistance: number;
+  grip: number;
 };
 
 const sectionOf = (data: any, name: string) => (data && data[name]) || {};
@@ -282,6 +298,7 @@ const tireOf = (t: any): Nfs6Tire => ({
   slipAngleScale: num(t.SlipAngleScale, 1),
   momentScale: num(t.AligningMomentScale, 1),
   rollingResistance: num(t.RollingResistanceFactor, 1),
+  grip: tireGripFactor(t.SectionWidth),
 });
 
 // the values the game derives from car.ini data (missing keys take the readers' defaults)
@@ -368,14 +385,20 @@ export const tireMomentLoadFactor = (load: number) => {
   return k <= 1 ? Math.max(k, 0) : clamp(2.83 * k - 2, 1, 5);
 };
 
-// 0x423f30: a wheel's lateral force, N, against the slip at a slip angle (degrees) and wheel load; the game also
-// multiplies it by the wheel's +0x10c (1 here) and adds a term of its +0x18 (left out). A negative ForceScale or
-// SlipAngleScale turns it round, as in the game. null: TypeCode out of the table
+// HCVehicle_SetupWheels 0x414a50: the grip factor of the axle's wheels (+0x10c), clamp(√(SectionWidth / 215), 0.9,
+// 1.5), which the lateral force and the aligning moment are multiplied by (0x423f30, 0x424080): × 1 at 215 mm, 0.9 up
+// to 174 mm, 1.5 from 484 mm
+export const tireGripFactor = (sectionWidthMm: number) =>
+  clamp(Math.sqrt((Math.max(num(sectionWidthMm, 0), 0) * 0.001) / 0.215), 0.9, 1.5);
+
+// 0x423f30: a wheel's lateral force, N, against the slip at a slip angle (degrees) and wheel load, times its grip
+// factor; the game also adds a camber term of the wheel's +0x18 (0 on a car at rest: left out). A negative ForceScale
+// or SlipAngleScale turns it round, as in the game. null: TypeCode out of the table
 export const tireLateralForce = (tire: Nfs6Tire, slipDeg: number, load: number): number | null => {
   const type = tire.typeCode === null ? undefined : TIRE_TYPES[tire.typeCode];
   if (!type) return null;
   const position = tireCurvePosition(tire, slipDeg);
-  const f = tireForceLoadFactor(load) * tireCurveAt(type.force, position) * tire.forceScale;
+  const f = tireForceLoadFactor(load) * tireCurveAt(type.force, position) * tire.forceScale * tire.grip;
   return position < 0 ? -f : f;
 };
 
@@ -384,7 +407,7 @@ export const tireAligningMoment = (tire: Nfs6Tire, slipDeg: number, load: number
   const type = tire.typeCode === null ? undefined : TIRE_TYPES[tire.typeCode];
   if (!type) return null;
   const position = tireCurvePosition(tire, slipDeg);
-  const m = tireMomentLoadFactor(load) * tireCurveAt(type.moment, position) * tire.momentScale;
+  const m = tireMomentLoadFactor(load) * tireCurveAt(type.moment, position) * tire.momentScale * tire.grip;
   return position < 0 ? -m : m;
 };
 

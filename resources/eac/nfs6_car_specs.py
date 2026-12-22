@@ -436,7 +436,9 @@ def _tire_keys(which: str):
             f'type 0 to 4, the lateral force and aligning moment curves of 25 floats): {_TIRE_TYPES}. {_TIRE} copies '
             'the base type to the tyre record +0x110 and the curves after a 0 (+0x38, +0xa0; 0x423ee0, 0x423f00). The '
             'lookups (0x423f30, 0x424080) read them at the slip angle in turns x SlipAngleScale x 180, capped at 25 '
-            '(entry i at (i + 1) x 2 degrees), between two entries linearly. Shipped: 10.' + _REQ,
+            '(entry i at (i + 1) x 2 degrees), between two entries linearly. The table repeats curves: 7 and 11 are '
+            'one record but for the name, 2 has their lateral force curve; it has no longitudinal ones. Shipped: 10.'
+            + _REQ,
         ),
         _k(
             'attach',
@@ -451,7 +453,10 @@ def _tire_keys(which: str):
             'SectionWidth',
             IniInt(unit='mm'),
             f'Tyre width, mm. {_TIRE} -> tyre record +0; radius = width x AspectRatio / 100000 + WheelDiameter x 0.0127 '
-            'm (0x414a50); a width over 215 adds min((width - 215) x 0.00004, 0.005) to AeroDragCoefficient.' + _REQ,
+            'm (0x414a50); a width over 215 adds min((width - 215) x 0.00004, 0.005) to AeroDragCoefficient. '
+            'HCVehicle_SetupWheels 0x414a50 gives the wheels of the axle the grip factor clamp(sqrt(width / 215), 0.9, '
+            '1.5) (+0x10c), which their lateral force and aligning moment are multiplied by (0x423f30, 0x424080): x 1 '
+            'at 215, 0.9 up to 174, 1.5 from 484.' + _REQ,
         ),
         _k('AspectRatio', IniInt(unit='%'), f'Sidewall height, % of the width. {_TIRE} -> record +4.' + _REQ),
         _k('WheelDiameter', IniInt(unit='in'), f'Rim diameter, inches. {_TIRE} -> record +8.' + _REQ),
@@ -468,15 +473,18 @@ def _tire_keys(which: str):
             'PeakFriction',
             IniFloat(default=1.6),
             f"{_TIRE} -> record +0x18; missing: 1.6 (error logged); then raised to the largest of the type's first "
-            'curve x ForceScale x 0.00025.',
+            'curve x ForceScale x 0.00025. HCVehicle_SetupWheels 0x414a50 copies it to the wheels of the axle (+0x110); '
+            'nothing found reads either: not the tyre forces (0x423f30, 0x424080) nor their grip limits (0x427c50, '
+            "0x427dc0: the road's friction, TractionCoefft).",
         ),
         _k(
             'ForceScale',
             IniFloat(default=1.0),
             f"Scale of the type's lateral force curve. {_TIRE} -> record +0x24; missing: 1.0. 0x423f30: lateral force "
             '= the curve x this x clamp((1.24533 - 0.242574 k) k + 0.00726, 0, 1.65), k = clamp(wheel load x '
-            "0.00025, 0, 2.5) (about x 1 at 4000 N), plus a term of the wheel's +0x18, x the wheel's +0x10c; against "
-            'the slip.',
+            "0.00025, 0, 2.5) (about x 1 at 4000 N), plus a camber term (the wheel's +0x18 x 1.8 x the load; +0x18: "
+            "0 at rest, |the body's angle +0x170 (0x42a310) x 1.05 front, 1.02 rear| up to 1/12, HCVehicle_TyreForces "
+            "0x426600), x the wheel's grip factor of SectionWidth (+0x10c); against the slip.",
         ),
         _k(
             'SlipAngleScale',
@@ -489,7 +497,8 @@ def _tire_keys(which: str):
             'AligningMomentScale',
             IniFloat(default=1.0),
             f"Scale of the type's aligning moment curve. {_TIRE} -> record +0x2c; missing: 1.0. 0x424080: moment = the "
-            'curve x this x k up to k = 1, above it x clamp(2.83 k - 2, 1, 5), k = wheel load x 0.00025.',
+            'curve x this x k up to k = 1, above it x clamp(2.83 k - 2, 1, 5), k = wheel load x 0.00025, plus the '
+            "lateral force's camber term x 0.15, x the wheel's grip factor of SectionWidth (+0x10c).",
         ),
         _k('SlipRatio', IniFloat(default=1.0), f'{_TIRE} -> record +0x108; missing: 1.0.'),
         _k(
