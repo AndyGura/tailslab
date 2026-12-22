@@ -29,6 +29,9 @@ import {
   nfsu2ReflectionSlot,
   nfsu2EnvironmentSlot,
   NFSU2_ENVIRONMENT_FOCAL,
+  nfsmwEnvironmentRaise,
+  nfsmwEnvironmentSlot,
+  nfsmwReflectionViewShown,
   NFSU2_REFLECTION_BLUR,
   reflectionMatrix,
   NFSU_WORLD_RULES,
@@ -342,6 +345,57 @@ describe('Black Box world', () => {
       expect(NFSU_WORLD_RULES.reflection!.blur).toBeFalsy();
       expect(NFSU2_REFLECTION_BLUR.map(tap => tap.offset)).toEqual([1, 3, -1, -3]);
       expect(NFSU2_REFLECTION_BLUR.reduce((sum, tap) => sum + tap.weight, 0)).toBeCloseTo(1, 6);
+    });
+  });
+
+  describe("NFSMW's environment map faces (speed.exe 0x729120, 0x6da350, 0x6de300)", () => {
+    const centre = new Vector3(0, 0, 0);
+    const at = (y: number) => new Vector3(0, y, 0);
+    const focal = NFSMW_WORLD_RULES.environment!.focalPixels(1920);
+
+    it('draws the objects of flag 0x40 (not 0x10 or 0x2) from 32 pixels: slot 2 for 0x80, slot 0 for 0x1000100, else 3', () => {
+      // half the screen's width (eView +0xc, 0x6be9f0, FOV 90 degrees)
+      expect(focal).toBe(960);
+      expect(nfsmwEnvironmentSlot(0x40, 5, at(20), centre, focal, ['a', 'b', 'c', 'r'])).toBe(3);
+      expect(nfsmwEnvironmentSlot(0x40, 5, at(-20), centre, focal, ['a', 'b', 'c', 'r'])).toBe(3);
+      expect(nfsmwEnvironmentSlot(0xc0, 5, at(20), centre, focal, ['a', 'b', null, null])).toBe(2);
+      expect(nfsmwEnvironmentSlot(0x1000040, 5, at(20), centre, focal, ['a', 'b', 'c', null])).toBe(0);
+      // a slot 3 without a mesh draws nothing
+      expect(nfsmwEnvironmentSlot(0x40, 5, at(20), centre, focal, ['a', 'b', 'c', null])).toBeNull();
+      // 0x8000000 stands for 0x40
+      expect(nfsmwEnvironmentSlot(0x8000000, 5, at(20), centre, focal, ['a', 'b', 'c', 'r'])).toBe(3);
+      for (const flags of [0, 0x20, 0x40 | 0x10, 0x40 | 0x2]) {
+        expect(nfsmwEnvironmentSlot(flags, 5, at(20), centre, focal, ['a', 'b', 'c', 'r'])).toBeNull();
+      }
+      // reflection only objects (0x2) are the road reflection's
+      expect(nfsmwReflectionViewShown(0x42, false)).toBeTrue();
+      // R = 11: trunc(960 x 11 / (d - 11)) = 32 pixels at 341 m, 30 at 352 m
+      expect(nfsmwEnvironmentSlot(0x40, 5, at(341), centre, focal, ['a', 'b', 'c', 'r'])).toBe(3);
+      expect(nfsmwEnvironmentSlot(0x40, 5, at(352), centre, focal, ['a', 'b', 'c', 'r'])).toBeNull();
+      // + 10 pixels with flag 0x2000000
+      expect(nfsmwEnvironmentSlot(0x2000040, 5, at(352), centre, focal, ['a', 'b', 'c', 'r'])).toBe(3);
+    });
+
+    it('draws the baked shadows below shadow detail 2, raised 2 m; the world detail alternates as the main views', () => {
+      expect(nfsmwReflectionViewShown(0x1000140, true, 3, 0)).toBeTrue();
+      expect(nfsmwReflectionViewShown(0x1000140, true, 3, 2)).toBeFalse();
+      expect([nfsmwEnvironmentRaise(0x40), nfsmwEnvironmentRaise(0x140), nfsmwEnvironmentRaise(0x340)]).toEqual([
+        0, 2, 0,
+      ]);
+      expect(nfsmwReflectionViewShown(0x80040, true, 3, 0)).toBeTrue();
+      expect(nfsmwReflectionViewShown(0x80040, true, 2, 0)).toBeFalse();
+      expect(nfsmwReflectionViewShown(0x40040, true, 3, 0)).toBeFalse();
+      expect(nfsmwReflectionViewShown(0x40140, true, 3, 0)).toBeTrue();
+    });
+
+    it('renders a cube of 256 pixels 0.95 m above the car, far 100 m, the sky at 0.0065 of its size, with fog', () => {
+      const environment = NFSMW_WORLD_RULES.environment!;
+      expect([environment.faceSize, environment.near, environment.far]).toEqual([256, 0.5, 100]);
+      expect(environment.carRaise).toBeCloseTo(0.95);
+      expect(environment.sky).toBeTrue();
+      expect(environment.skyScale).toBeCloseTo(0.0065);
+      expect(environment.fog).toBeTrue();
+      expect(NFSU2_WORLD_RULES.environment!.fog).toBeFalsy();
     });
   });
 

@@ -1660,14 +1660,18 @@ export class NfsuCarMeshController implements CarMeshController {
    * NFSMW's car effect (IDI_CAR_FX technique car, speed.exe 0x6c76e0): 3 directional lights (the front end's rig,
    * `NFSMW_LIGHTS`), per vertex D = DiffuseMin + N.V x DiffuseRange, the diffuse light x D, S = SpecularMin + (N.V)^SP x
    * SpecularRange, E = EnvmapMin + (N.V)^EP x EnvmapRange (red); per pixel tex x diffuse + 2 (N.H)^8 x D.a x S + env x E
-   * x D.a (H to the first light), alpha tex.a x D.a; the vertex colour's red x 2 the occlusion of the three terms
+   * x D.a (H to the first light), alpha tex.a x D.a; the vertex colour's red x 2 the occlusion of the three terms; env
+   * the world's environment map (`setEnvironmentMap`: 0.95 m above the car), else the scene's sky
    */
   private shadeNfsmw(mesh: Mesh, material: MeshBasicMaterial, uniforms: LightUniforms, object: NfsuCarObject) {
     const occlusion = !!mesh.geometry.getAttribute('color');
     material.vertexColors = occlusion;
     const lights = this.nfsmwLights;
+    // the render flag 0x100 without 0x80 with the environment map on (EnableEnvMap, the game's highest): diffuse and
+    // specular 0 (speed.exe 0x6c76e0); no flag test for the environment term itself (every material gets it)
+    const envOnly = object.envmap === 'only';
     material.onBeforeCompile = shader => {
-      Object.assign(shader.uniforms, uniforms, this.sky, lights);
+      Object.assign(shader.uniforms, uniforms, this.sky, lights, this.environmentUniforms);
       shader.uniforms['nfsuMapSrgb'] = nfsuMapSrgbUniform(material);
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -1718,6 +1722,8 @@ export class NfsuCarMeshController implements CarMeshController {
           ${NFSU_MAP_TEXEL_GLSL}
           uniform vec3 nfsuEnvmapMin;
           uniform vec3 nfsuEnvmapRange;
+          uniform samplerCube nfsuEnvCube;
+          uniform float nfsuHasEnvCube;
           uniform vec3 nfsmwLightDirections[ 3 ];
           varying vec4 vNfsuDiffuse;
           varying vec4 vNfsuSpecular;
@@ -1742,11 +1748,17 @@ export class NfsuCarMeshController implements CarMeshController {
             vec3 h = normalize( normalize( vNfsmwView ) + nfsmwLightDirections[ 0 ] );
             float da = vNfsuDiffuse.a;
             vec3 specular = 2.0 * pow( max( dot( n, h ), 0.0 ), 8.0 ) * da * ao * vNfsuSpecular.rgb;
-            vec3 env = nfsuHasSky > 0.5
-              ? sRGBTransferOETF( vec4( textureCube( nfsuCube, nfsuCubeMatrix * normalize( vNfsuReflect ) ).rgb, 1.0 ) ).rgb
-              : vec3( 0.0 );
+            // the game's environment map (the world's cube 0.95 m above the car, looked up by world directions:
+            // speed.exe's cube in the camera's axes looked up by the ray x WorldView is the same), else the sky
+            vec3 env = nfsuHasEnvCube > 0.5
+              ? sRGBTransferOETF( vec4( textureCube( nfsuEnvCube, normalize( vNfsuReflect ) ).rgb, 1.0 ) ).rgb
+              : nfsuHasSky > 0.5
+                ? sRGBTransferOETF( vec4( textureCube( nfsuCube, nfsuCubeMatrix * normalize( vNfsuReflect ) ).rgb, 1.0 ) ).rgb
+                : vec3( 0.0 );
             env *= ao * ( nfsuEnvmapMin.x + vNfsuSpecular.w * nfsuEnvmapRange.x ) * da;
-            vec3 rgb = texel.rgb * ao * vNfsuDiffuse.rgb + specular + env;
+            vec3 diffuse = texel.rgb * ao * vNfsuDiffuse.rgb;
+            ${envOnly ? 'diffuse = vec3( 0.0 ); specular = vec3( 0.0 );' : ''}
+            vec3 rgb = diffuse + specular + env;
             float a = clamp( texel.a * da, 0.0, 1.0 );
             if ( ${object.alpha_test ? '1' : '0'} == 1 && floor( texel.a * 255.0 + 0.5 ) <= 95.0 ) {
               discard;
@@ -1758,7 +1770,7 @@ export class NfsuCarMeshController implements CarMeshController {
         );
     };
     material.customProgramCacheKey = () =>
-      `nfsmw-car-${object.alpha_test ? 'test' : 'none'}-${object.blend === 'none' ? 'opaque' : 'blend'}-${occlusion}`;
+      `nfsmw-car-${object.alpha_test ? 'test' : 'none'}-${object.blend === 'none' ? 'opaque' : 'blend'}-${occlusion}-${envOnly ? 'envonly' : 'all'}`;
     material.needsUpdate = true;
     const previous = mesh.onBeforeRender;
     mesh.onBeforeRender = (renderer, scene, camera, ...rest) => {
