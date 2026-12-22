@@ -25,6 +25,7 @@ import {
 import { fetchExportJson, layoutExtra } from './track-export-files';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
 import { BlockData } from '../../types';
+import { Nfs6AimPointComponent } from './nfs6-aim-point/nfs6-aim-point.component';
 import { Nfs6PolygonPropertiesComponent } from './nfs6-polygon-properties/nfs6-polygon-properties.component';
 
 // The race route of an NFS Hot Pursuit 2 PC level as the serializer writes it ("race_route.json", `Nfs6Race.route_json`
@@ -37,9 +38,10 @@ export interface Nfs6RouteFile extends BlackBoxRouteFile {
 
 // Every path of aipaths.dat as the serializer writes it ("ai_paths.json", `ai_paths_json` of
 // resources/eac/maps/nfs6_paths.py): the road paths (`type` the shortcut difficulty, `edges` the left and right edge of
-// the drivable area) and the helicopter's flight paths; [x, y, z] world axes (z up)
+// the drivable area, `aim` the racing line, `speeds` the wanted speed of each point, m/s) and the helicopter's flight
+// paths; [x, y, z] world axes (z up)
 export interface Nfs6AiPathsFile {
-  roads: { name: string; type: number; points: number[][]; edges: number[][][] }[];
+  roads: { name: string; type: number; points: number[][]; edges: number[][][]; aim: number[][]; speeds: number[] }[];
   helicopter: { name: string; points: number[][] }[];
 }
 
@@ -51,6 +53,9 @@ export interface Nfs6LayoutExtra {
   ground: TrackRoad[];
   aiPaths: TrackRoad[];
   aiPathEdges: TrackRoad[];
+  // the racing line of each road path, and the wanted speed of each point of the road paths
+  aimLines: TrackRoad[];
+  speeds: number[][];
   helicopter: TrackRoad[];
   chain: Nfs6ChainFloors | null;
 }
@@ -112,6 +117,8 @@ export async function nfs6LoadLayout(serializedPaths: string[]): Promise<TrackLa
     ground: raceGroundEdges(ground),
     aiPaths: roads(aiPaths?.roads.map(road => road.points)),
     aiPathEdges: roads(aiPaths?.roads.flatMap(road => road.edges)),
+    aimLines: roads(aiPaths?.roads.map(road => road.aim)),
+    speeds: (aiPaths?.roads || []).filter(road => road.points.length > 1).map(road => road.speeds),
     helicopter: roads(aiPaths?.helicopter.map(path => path.points)),
     chain: ground?.chain?.length && ground.floors ? { chain: ground.chain, floors: ground.floors } : null,
   };
@@ -159,6 +166,16 @@ export function nfs6Overlays(layout: TrackLayout | null): TrackOverlay[] {
       hidden: true,
     },
     {
+      key: 'ai_racing_line',
+      title: 'AI racing line',
+      description:
+        'The line the AI steers along: each road path point plus its aim_offset across the path (NFSHP2.exe 0x4be990, ' +
+        '0x4bf100). Its points are dragged in the mode "Racing line"',
+      color: 0xffb74d,
+      lines: extra?.aimLines || [],
+    },
+    nfs6SpeedOverlay(extra),
+    {
       key: 'helicopter',
       title: 'Helicopter paths',
       description: "The police helicopter's flight paths (aipaths.dat)",
@@ -170,8 +187,43 @@ export function nfs6Overlays(layout: TrackLayout | null): TrackOverlay[] {
   ];
 }
 
+// The colour of a wanted speed (m/s) between the slowest `min` and fastest `max` of a level: blue, through green and
+// yellow, to red
+export function nfs6SpeedColor(speed: number, min: number, max: number): number {
+  const t = max > min ? Math.min(1, Math.max(0, (speed - min) / (max - min))) : 0.5;
+  const hue = (1 - t) * 240;
+  // HSL (hue, full saturation, 55 % lightness) to RGB
+  const k = (n: number) => (n + hue / 30) % 12;
+  const a = Math.min(0.55, 1 - 0.55);
+  const channel = (n: number) => 0.55 - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+  const byte = (v: number) => Math.round(v * 255);
+  return (byte(channel(0)) << 16) | (byte(channel(8)) << 8) | byte(channel(4));
+}
+
+// The road paths coloured by the wanted speed of their points (`ai_paths.json` `speeds`), slow blue to fast red over
+// the level's range
+function nfs6SpeedOverlay(extra: Nfs6LayoutExtra | null | undefined): TrackOverlay {
+  const speeds = extra?.speeds || [];
+  const all = speeds.flat();
+  const min = all.length ? Math.min(...all) : 0;
+  const max = all.length ? Math.max(...all) : 0;
+  const kmh = (v: number) => `${Math.round(v * 3.6)} km/h`;
+  return {
+    key: 'ai_speed',
+    title: 'AI wanted speed',
+    description:
+      'The road paths coloured by the speed the AI wants at each point (target_speed): blue is the slowest of the ' +
+      `level (${min.toFixed(1)} m/s, ${kmh(min)}), red the fastest (${max.toFixed(1)} m/s, ${kmh(max)}). The game ` +
+      'never takes less than 10 m/s of it (0x4be990) and scales it by the racer (racetune.ini)',
+    color: 0xffffff,
+    lines: extra?.aiPaths || [],
+    pointColors: speeds.map(path => path.map(speed => nfs6SpeedColor(speed, min, max))),
+    hidden: true,
+  };
+}
+
 // the kinds whose selected handle the area follows: the road point nearest to it
-const NFS6_AREA_KINDS = new Set(['terrain', 'terrain_polygon', 'path_point', 'flight_point']);
+const NFS6_AREA_KINDS = new Set(['terrain', 'terrain_polygon', 'path_point', 'aim_point', 'flight_point']);
 
 // The road point (of the route, else a chunk's centre) nearest in plan to a selected terrain vertex or polygon or path
 // point (handle positions in export axes, z up); null for the other kinds
@@ -192,14 +244,15 @@ export function nfs6HandleArea(kind: string, splinePoints: TrackSplinePoint[], h
   return best;
 }
 
-// The data of a selected path point: the point (its widths, third distance and speed) and its path (name, difficulty);
+// The data of a selected path point: the point (its widths, racing line offset and wanted speed) and its path (name, difficulty);
 // null for the other kinds (their handles' data_path)
 export function nfs6HandlePanels(
   data: BlockData,
   kind: string,
   id: string,
 ): { title: string; path: string; fields?: string[] }[] | null {
-  const graph = kind === 'path_point' ? 'road_paths' : kind === 'flight_point' ? 'helicopter_paths' : null;
+  const road = kind === 'path_point' || kind === 'aim_point';
+  const graph = road ? 'road_paths' : kind === 'flight_point' ? 'helicopter_paths' : null;
   if (!graph) {
     return null;
   }
@@ -210,7 +263,7 @@ export function nfs6HandlePanels(
     {
       title: name,
       path: `${graph}/paths/${path}`,
-      fields: kind === 'path_point' ? ['name', 'path_type'] : ['name'],
+      fields: road ? ['name', 'path_type'] : ['name'],
     },
   ];
 }
@@ -221,7 +274,8 @@ export function nfs6HandlePanels(
 // (`Nfs6TrackMapEntity`: the microcodes, the fog of the camera's node, the sky and the persistent model of
 // persist.viv); the level's props (level.dat's game objects) are dummies of the chunks with their levelG.o models in
 // "props/". Its race route is edited in the mode "Route" and saved as another level of its location, the points of the
-// road paths in "AI paths", of the flight paths in "Helicopter paths", the props in "Props", the compartments'
+// road paths in "AI paths" (their racing line in "Racing line", `Nfs6AimPointComponent`), of the flight paths in
+// "Helicopter paths", the props in "Props", the compartments'
 // vertices in "Terrain", their triangles in "Polygons" (`Nfs6PolygonPropertiesComponent`)
 export const NFS6_TRACK_ADAPTER: TrackMapAdapter = {
   mapEntity: (mapGraph, options) => new Nfs6TrackMapEntity(mapGraph, options),
@@ -255,4 +309,6 @@ export const NFS6_TRACK_ADAPTER: TrackMapAdapter = {
   handleArea: (data, kind, id, layout, handle) => nfs6HandleArea(kind, layout?.splinePoints || [], handle),
   handlePanels: nfs6HandlePanels,
   polygonComponent: kind => (kind === 'terrain_polygon' ? Nfs6PolygonPropertiesComponent : null),
+  handleComponent: kind => (kind === 'aim_point' ? Nfs6AimPointComponent : null),
+  handleComponentSelection: kind => kind === 'aim_point',
 };

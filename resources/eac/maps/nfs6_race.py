@@ -486,14 +486,14 @@ def race_walk(paths: List[dict], line) -> Tuple[List[int], bool]:
 # the route of a level
 # ---------------------------------------------------------------------------------------------------------------------
 
-# a point's values besides its position: left_width, right_width, unk0, unk1
-_ATTRIBUTES = ('left_width', 'right_width', 'unk0', 'unk1')
+# a point's values besides its position: its widths, racing line offset and wanted speed
+_ATTRIBUTES = ('left_width', 'right_width', 'aim_offset', 'target_speed')
 
 
 @dataclass
 class Nfs6Route:
     """The race route of a level's road paths: its points (export space x, y = the paths' x, z; `heights` their y),
-    their other values (`attributes`), whether it is a loop, its paths (`paths`, driving order), the start / finish
+    their other values (`attributes`: widths, racing line offset, wanted speed), whether it is a loop, its paths (`paths`, driving order), the start / finish
     line's route distance (`line`, None without one) and the other paths' ends at its points (`junctions`: point ->
     [(path, 0 its first point / -1 its last)])"""
 
@@ -588,8 +588,8 @@ def _point(x: float, y: float, z: float, attributes: List[float]) -> dict:
 
 
 def turned_path(path: dict) -> dict:
-    """A road path driven the other way: its points reversed, left and right widths swapped, the third distance
-    across negated"""
+    """A road path driven the other way: its points reversed, left and right widths swapped, the racing line offset
+    negated"""
     points = []
     for p in reversed(path['points']):
         points.append(
@@ -598,7 +598,7 @@ def turned_path(path: dict) -> dict:
                 'position': dict(p['position']),
                 'left_width': -p['right_width'],
                 'right_width': -p['left_width'],
-                'unk0': -p['unk0'],
+                'aim_offset': -p['aim_offset'],
             }
         )
     return {**path, 'points': points}
@@ -664,7 +664,7 @@ def route_paths_value(
     cuts = sorted(splits)
     if not closed:
         cuts = [0] + [c for c in cuts if 0 < c < n - 1] + [n - 1]
-    template = paths[old.paths[0]] if old.paths else {'unk0': PATH_SPEED}
+    template = paths[old.paths[0]] if old.paths else {'speed_limit': PATH_SPEED}
     route = []
     pieces = len(cuts) if closed else len(cuts) - 1
     for p in range(pieces):
@@ -676,7 +676,7 @@ def route_paths_value(
                 'name': f'AI_route{p}',
                 'start_node': 0,
                 'end_node': 0,
-                'unk0': template.get('unk0', PATH_SPEED),
+                'speed_limit': template.get('speed_limit', PATH_SPEED),
                 'path_type': ROUTE_PATH_TYPE,
                 'points': [_point(points[k][0], heights[k], points[k][1], attributes[k]) for k in indices],
             }

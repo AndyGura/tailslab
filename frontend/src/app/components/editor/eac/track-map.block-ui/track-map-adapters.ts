@@ -65,6 +65,8 @@ export interface TrackHandleProperties {
   linkedFiles?: LinkedFile[];
   // the selected handle as loaded
   handle?: SpatialHandle;
+  // every selected handle (a kind the adapter's `handleComponentSelection` names: the section acts on all of them)
+  selection?: SpatialHandle[];
 }
 
 // The inputs of the adapter's properties of the selected terrain polygons (`polygonComponent`, a
@@ -99,6 +101,8 @@ export interface TrackOverlay {
   description?: string;
   color: number;
   lines: TrackRoad[];
+  // one colour (0xRRGGBB) per point of each line, drawn blended along its segments instead of `color`
+  pointColors?: number[][];
   // switched off at first
   hidden?: boolean;
 }
@@ -290,6 +294,9 @@ export interface TrackMapAdapter {
   // A section after those of a selected handle with more of it (NFS4: a light's glow, a sound source's sound), a
   // component with the inputs of `TrackHandleProperties`; null for a kind without one
   handleComponent?(kind: string): Type<TrackHandleProperties> | null;
+  // Whether the `handleComponent` of a kind is shown for any selection (a kind whose section acts on all the selected
+  // handles: the NFS HP2 PC racing line), not for one handle only
+  handleComponentSelection?(kind: string): boolean;
   // The properties of the selected polygons of a kind of polygons (`SpatialEditKind.polygons_of`: the terrain's, their
   // texture and flags), a component with the inputs of `TrackPolygonProperties`, shown instead of the selected
   // handle's data; null for a kind without one

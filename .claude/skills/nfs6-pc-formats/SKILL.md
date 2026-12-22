@@ -117,7 +117,7 @@ vertex colours), `eac-images-and-audio`.
   chain streams the route, else made from the compartments the route passes (`compartment_chain`: node 0 at the
   grid, the level's own compartments first, then the one the route stays on longest; each node's fog the level's node
   of the same compartment's, the cop players' start nodes from their positions). Reverse turns the other paths too
-  (points reversed, widths swapped, the third distance negated); the other paths ending at an open route's first
+  (points reversed, widths swapped, the racing line offset negated); the other paths ending at an open route's first
   point are turned to start there (else the walk would carry on along them). The values of `level.dat` and
   `drvpath.ini` are `ResourcePath`s of those files: an edit changing them opens them in tabs of their own, saved from
   there (Save of `aipaths.dat` writes it only). "Save as
@@ -137,7 +137,17 @@ vertex colours), `eac-images-and-audio`.
   every point of the road paths / the helicopter's flight paths, ids `<path>/<point>`, moved in x / y / z; a path's
   end takes the ends joined to it (within 1 m on every axis, 0x4ba7b0) and the files' copies in `nodes` (2 i, 2 i + 1)
   along; nothing else follows (the route, its distances from the paths as they are; level.dat and drvpath.ini kept).
-  `moves_others`: a move reloads no chunk, the viewer reads every loaded chunk's handles again. The selection shows the point's fields and its path's name and `path_type` (`nfs6HandlePanels`). The export's
+  `moves_others`: a move reloads no chunk, the viewer reads every loaded chunk's handles again.
+  The kind `aim_point` ("Racing line", `nfs6_paths.py`): a handle per road point at its position + `aim_offset` across
+  the path (`across_of`, 0x4bf880), ids as the road points'; a drag sets `aim_offset` to the way across the path of
+  the drag (snapped within 0.75 m to the edges and the centre; the way along counts nothing); the falloff (the
+  action `falloff`, kept per resource in `_AIM_FALLOFF`, not a change) makes the points next to a dragged one follow
+  it by a cosine falloff; the actions `smooth`, `centre`, `mirror`, `apex` (a run of selected points bent to the
+  inside of its corner, 80 % of the width at the middle) change the selected points' offsets as one change each.
+  `ai_paths.json` also holds each road's racing line `aim` and the points' `speeds`: the overlays "AI racing line"
+  and "AI wanted speed" (`nfs6SpeedColor`, blue slowest to red fastest of the level; `TrackOverlay.pointColors`);
+  `Nfs6AimPointComponent` (`handleComponent`, for any selection: `handleComponentSelection`) tells what the offset
+  means across the road, warns of one off the edges and holds the falloff and the action buttons. The selection shows the point's fields and its path's name and `path_type` (`nfs6HandlePanels`). The export's
   "ai_paths.json" (`ai_paths_json`, every call) holds every road path with its drivable area's edges (each point's
   widths across its level direction to the next point, the last one's from the point before: 0x4bf680, 0x4bf880) and
   the flight paths: the viewer's overlays "AI paths", "AI path widths" and "Helicopter paths".
@@ -201,9 +211,28 @@ vertex colours), `eac-images-and-audio`.
   outlines; `chain`: each node's chunk, `floors`: each one's outline edges) and `ai_paths.json` (every road path and
   flight path) every call; `asset_sources`: `track.fsh`, `level.fsh` and `sky.fsh` (the textures drawn again when one changes in
   its tab). The conversion (`serialize`) exports the chain's compartments only, OBJ / GLB with their main textures,
-  without props. Not traced: what the AI places of
-  `level.dat` (`places_1..3`) are, the physics records but their height, `boxes`, `spheres`, the moving objects'
-  `paths`; `lightglow.dat` of `compNN.viv` (not read); the AI's use of the paths' third distance and speed.
+  without props. Not traced: the physics records but their height; `lightglow.dat` of `compNN.viv` (not read); the
+  kinds of `level.dat`'s boxes and actors' unknown fields.
+- The AI's data of a level (decompiled in nfs-web's Ghidra project with `decomp/g nfs6 NFSHP2.exe`; AI code
+  0x4a8000..0x4d9000, LevelManager 0x4d90f0..0x4da000, held at `*(DAT_0083c024 + 0x18)`): a road path point is
+  position, `left_width` / `right_width` (the reader 0x4c6fe0 keeps 0 for a wrong-signed one), `aim_offset` (the
+  racing line: the AI steers at position + offset across the path, the same frame as the widths, 0x4bf880 / 0x4bf100)
+  and `target_speed` (m/s, at least 10: the look-ahead 0x4be990 blends the two points around the distance; the racer
+  scales it by its skill / class / race factors of `AI/racetune.ini`, 0x4c4bb0); the object makes the point's
+  distance along the path (0x4bf620: its +0x1c, the 3D length so far; the file has none). A path's `speed_limit`
+  (44.703) and `start_node` / `end_node` are kept and never read. `level.dat`'s tables: `gob_definitions.paths` kind 20 =
+  the drive path (the points of `gob_definitions.points`; the nearest point of it, 0x4d8aa0 / 0x4d8b30, is the index
+  every AI location and racer (`+0x1f30`) has: cops, roadblocks and car resets rank along it; kind 16 paths are read
+  by nothing found); `cop_places` (table 1: the cop manager's locations, 0x4af620 / 0x4af800 / 0x4afac0: the first
+  free one ahead of the chased racer, out of the human players' sight by `copSpawnDistanceThreshold`),
+  `bust_places` (table 2: where the busting scene's characters stand, 0x4ac370 / 0x4ac7d0 / 0x4068a0),
+  `roadblock_places` (table 3: the roadblock manager's locations, 0x4af450: free, ahead of the racer, further from the
+  players than `Roadblock.playerDistance`), `sky_places`, `spheres` (areas the cop radio names the chased racer's
+  position by, `id` the voice-over's area: 0x523320 / 0x524c40; `instances` are the level tool's copies of them,
+  read by nothing), `boxes` (walls in the world's coordinates, z negated against the AI paths: crossed by the
+  physics' moves, 0x43f990, and put on the AI's 40 danger directions, 0x4b71c0), `actors` (sea gulls, windmills and
+  the people of Mediterranean level 01: `ActorDef/<actor>.adf`, 0x4063f0 / 0x4012b0). The AI's tuning files are
+  `AI/AIChaseDefs.ini`, `AI/AIRacers.ini` and `AI/racetune.ini` (not parsed).
 - How NFSHP2.exe draws a level (decompiled functions, the microcodes' shader listings and `ett.py`, the reader of
   `EAGL/eaglrm.o`'s ETT objects, in nfs-web `decomp/nfs6/port-work/track-look/`): every render method by its microcode,
   technique 0 (vs.1.1 / ps.1.1, EaglEtt_ReadObject 0x5688f0): texels x the vertex colour, no doubling;

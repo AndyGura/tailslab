@@ -1805,15 +1805,26 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       }
       this.knownOverlays.add(overlay.key);
       const positions: number[] = [];
-      for (const line of overlay.lines) {
+      const colors: number[] = [];
+      overlay.lines.forEach((line, lineIndex) => {
         const points = line.closed && line.points.length > 2 ? [...line.points, line.points[0]] : line.points;
+        const pointColors = overlay.pointColors?.[lineIndex];
         for (let i = 1; i < points.length; i++) {
-          for (const p of [points[i - 1], points[i]]) {
+          for (const k of [i - 1, i]) {
+            const p = points[k];
             positions.push(p.x, p.z, p.y + OVERLAY_LINE_LIFT);
+            if (overlay.pointColors) {
+              const color = pointColors?.[k % (pointColors.length || 1)] ?? overlay.color;
+              colors.push(((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255);
+            }
           }
         }
-      }
-      const lines = trackLineSegments(positions, { color: overlay.color }, this.lineResolution);
+      });
+      const lines = trackLineSegments(
+        positions,
+        overlay.pointColors ? { colors } : { color: overlay.color },
+        this.lineResolution,
+      );
       if (!lines) {
         continue;
       }
@@ -2449,6 +2460,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
 
   // The adapter's section of the selected handle (`handleComponent`), with the inputs it declares
   private updateHandleSection(kind: string | null, handle: SpatialHandle | null) {
+    const forSelection = !!kind && !!this.adapter?.handleComponentSelection?.(kind);
+    // a kind acting on the selection shows its section for any number of handles, the first one the "handle"
+    handle = handle ?? (forSelection ? (this.selection[0] ?? null) : null);
     const handleId = handle?.id ?? null;
     const component = kind && handleId && this.resourceId ? this.adapter?.handleComponent?.(kind) : null;
     if (!component) {
@@ -2464,6 +2478,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       disabled: this.disabled,
       linkedFiles: this.linkedFiles,
       handle: handle!,
+      selection: this.selection,
     };
     const declared = reflectComponentType(component)?.inputs.map(x => x.templateName) || [];
     this.handleSection = {

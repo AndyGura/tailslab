@@ -8,7 +8,7 @@ from unittest import mock
 
 from library import require_file, require_resource
 from library.loader import clear_file_cache, path_to_name, pin_file, unpin_file
-from library.spatial_edit import apply_spatial_action, apply_spatial_moves
+from library.spatial_edit import apply_spatial_action, apply_spatial_moves, float32
 from resources.eac.maps import nfs6_race as race
 from resources.eac.maps.nfs6 import Nfs6AiPaths, Nfs6DrvPathIni, Nfs6LevelData
 
@@ -57,8 +57,8 @@ def _point(x, z, left=10.0, right=-10.0, offset=0.0, speed=44.7):
         'position': {'x': x, 'y': HEIGHT, 'z': z},
         'left_width': left,
         'right_width': right,
-        'unk0': offset,
-        'unk1': speed,
+        'aim_offset': offset,
+        'target_speed': speed,
     }
 
 
@@ -67,7 +67,7 @@ def _path(name, points, path_type=1):
         'name': name,
         'start_node': 0,
         'end_node': 0,
-        'unk0': race.PATH_SPEED,
+        'speed_limit': race.PATH_SPEED,
         'path_type': path_type,
         'points': points,
     }
@@ -340,6 +340,102 @@ class TestNfs6RouteEdits(unittest.TestCase):
         kinds = {k['kind']: k for k in self.block.schema['spatial_edit']}
         self.assertTrue(kinds['path_point']['moves_others'] and kinds['flight_point']['moves_others'])
 
+    def _straight_first_path(self):
+        """The first road path along +x (across it to the left is -z) with the default widths of 10"""
+        for j, p in enumerate(self.data['road_paths']['paths'][0]['points']):
+            p['position'].update({'x': float(j * 10), 'z': 0.0})
+            p['left_width'], p['right_width'], p['aim_offset'] = 10.0, -10.0, 0.0
+
+    def test_racing_line_handles_should_lie_across_the_paths_by_their_offsets(self):
+        self._straight_first_path()
+        self.data['road_paths']['paths'][0]['points'][3]['aim_offset'] = 4.0
+        handles = {h['id']: h for h in self.block.spatial_handles(self.data, 'aim_point')}
+        self.assertEqual(len(handles), 17 + 17 + 3)
+        # the first path runs along +x: across (to the left) is (dz, -dx) / length = (0, -1) in x, z
+        point = self.data['road_paths']['paths'][0]['points'][3]['position']
+        self.assertEqual(handles['0/3']['position'], [point['x'], point['z'] - 4.0, HEIGHT])
+        self.assertEqual(handles['0/3']['label'], 'AI_center0 racing line 3')
+
+    def test_dragged_racing_line_point_should_take_the_way_across_the_path_and_snap(self):
+        self._straight_first_path()
+        point = self.data['road_paths']['paths'][0]['points'][3]['position']
+        values = self.block.spatial_move(self.data, 'aim_point', '0/3', [point['x'] + 50, point['z'] - 6.3, 0], None)
+        # along the path counts nothing; 6.3 across to the left is away from the edges and the centre
+        self.assertEqual(values, {'road_paths/paths/0/points/3/aim_offset': float32(6.3)})
+        near_edge = self.block.spatial_move(self.data, 'aim_point', '0/3', [point['x'], point['z'] - 9.5, 0], None)
+        self.assertEqual(near_edge, {'road_paths/paths/0/points/3/aim_offset': 10.0})
+        near_centre = self.block.spatial_move(self.data, 'aim_point', '0/3', [point['x'], point['z'] + 0.4, 0], None)
+        self.assertEqual(near_centre, {'road_paths/paths/0/points/3/aim_offset': 0.0})
+
+    def test_racing_line_falloff_should_move_the_neighbours_by_their_distance(self):
+        from resources.eac.maps import nfs6_paths
+
+        self._straight_first_path()
+        point = self.data['road_paths']['paths'][0]['points'][3]['position']
+        nfs6_paths.set_aim_falloff('test', 2)
+        try:
+            values = nfs6_paths.aim_point_move_values(self.data, '0/3', [point['x'], point['z'] - 6.0, 0], 'test')
+        finally:
+            nfs6_paths.set_aim_falloff('test', 0)
+        prefix = 'road_paths/paths/0/points/'
+        self.assertEqual(values[f'{prefix}3/aim_offset'], 6.0)
+        self.assertAlmostEqual(values[f'{prefix}2/aim_offset'], 4.5, places=5)
+        self.assertEqual(values[f'{prefix}2/aim_offset'], values[f'{prefix}4/aim_offset'])
+        self.assertAlmostEqual(values[f'{prefix}1/aim_offset'], 1.5, places=5)
+        self.assertNotIn(f'{prefix}0/aim_offset', values)
+
+    def test_racing_line_actions_should_change_the_selected_offsets(self):
+        points = self.data['road_paths']['paths'][0]['points']
+        for j, offset in enumerate((0.0, 2.0, 6.0, 2.0, 0.0)):
+            points[j]['aim_offset'] = offset
+        ids = ['0/1', '0/2', '0/3']
+        key = lambda j: f'road_paths/paths/0/points/{j}/aim_offset'
+        self.assertEqual(
+            self.block.spatial_action(self.data, 'aim_point', 'centre', {'ids': ids})[0],
+            {key(1): 0.0, key(2): 0.0, key(3): 0.0},
+        )
+        self.assertEqual(
+            self.block.spatial_action(self.data, 'aim_point', 'mirror', {'ids': ['0/2']})[0], {key(2): -6.0}
+        )
+        smooth = self.block.spatial_action(self.data, 'aim_point', 'smooth', {'ids': ['0/2']})[0]
+        self.assertAlmostEqual(smooth[key(2)], 10.0 / 3, places=5)
+
+    def test_falloff_action_should_set_the_falloff_without_a_change(self):
+        from resources.eac.maps import nfs6_paths
+
+        try:
+            changes, result = apply_spatial_action(
+                self.id, self.block, self.data, 'aim_point', 'falloff', {'points': 4}
+            )
+            self.assertEqual((changes, result), ([], {'points': 4}))
+            self.assertEqual(nfs6_paths.aim_falloff(self.id), 4)
+        finally:
+            nfs6_paths.set_aim_falloff(self.id, 0)
+
+    def test_apex_should_bend_the_run_to_the_inside_of_the_corner(self):
+        # a made corner: a left turn (z decreasing is to the left of +x)
+        points = self.data['road_paths']['paths'][0]['points']
+        for j, p in enumerate(points):
+            p['position'].update({'x': float(j * 10), 'z': 0.0 if j < 8 else -float((j - 8) * 10)})
+            p['aim_offset'] = 0.0
+        ids = ['0/7', '0/8', '0/9']
+        values = self.block.spatial_action(self.data, 'aim_point', 'apex', {'ids': ids})[0]
+        # a turn toward z < 0 is toward across (0, -1): the left side, width 10 * 0.8 at the middle point
+        middle = values['road_paths/paths/0/points/8/aim_offset']
+        self.assertGreater(middle, 0)
+        self.assertGreaterEqual(middle, max(values.values()) - 1e-6)
+
+    def test_ai_paths_json_should_hold_the_racing_line_and_speeds(self):
+        from resources.eac.maps.nfs6_paths import ai_paths_json
+
+        self._straight_first_path()
+        self.data['road_paths']['paths'][0]['points'][3]['aim_offset'] = 4.0
+        road = ai_paths_json(self.data)['roads'][0]
+        self.assertEqual(len(road['aim']), 17)
+        self.assertEqual(road['speeds'], [round(44.7, 1)] * 17)
+        point = road['points'][3]
+        self.assertEqual(road['aim'][3], [point[0], round(point[1] - 4.0, 2), point[2]])
+
     def test_moved_path_end_should_take_the_joined_ends_along(self):
         road = self.data['road_paths']
         # the first path's last point (400, 400) is the second path's first one
@@ -372,7 +468,7 @@ class TestNfs6RouteEdits(unittest.TestCase):
             [{'id': '2/1', 'position': [210.0, 190.0, 7.0], 'rotation': None}],
         )
         self.assertEqual(road['paths'][2]['points'][1]['position'], {'x': 210.0, 'y': 7.0, 'z': 190.0})
-        # its widths, third distance and speed kept
+        # its widths, racing line offset and wanted speed kept
         self.assertEqual(road['paths'][2]['points'][1]['left_width'], 5.0)
         self.assertEqual(road['paths'][2]['points'][0]['position'], {'x': 200.0, 'y': HEIGHT, 'z': 0.0})
 
@@ -456,7 +552,7 @@ class TestNfs6RouteEdits(unittest.TestCase):
         shortcut = self.data['road_paths']['paths'][-1]
         self.assertEqual(shortcut['points'][0]['position']['z'], 400.0)
         self.assertEqual(shortcut['points'][1]['left_width'], 5)
-        self.assertEqual(shortcut['points'][1]['unk0'], -1.5)
+        self.assertEqual(shortcut['points'][1]['aim_offset'], -1.5)
 
     def test_reversed_open_route_should_start_where_the_old_one_ended(self):
         # a road leaving the open route's end (0, 50) to the west: turned with the others, it would lead into the new

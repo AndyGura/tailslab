@@ -21,9 +21,11 @@ import {
   Nfs6LayoutExtra,
   Nfs6RouteFile,
   nfs6LoadLayout,
+  nfs6SpeedColor,
 } from './nfs6-track';
 import { layoutExtra } from './track-export-files';
 import { SpatialHandle } from '../../common/spatial-edit/spatial-edit.types';
+import { Nfs6AimPointComponent } from './nfs6-aim-point/nfs6-aim-point.component';
 import { Nfs6PolygonPropertiesComponent } from './nfs6-polygon-properties/nfs6-polygon-properties.component';
 
 // The files of an NFS Hot Pursuit 2 PC level's chunked export (`Nfs6AiPathsSerializer.serialize_chunks`)
@@ -76,6 +78,11 @@ const AI_PATHS: Nfs6AiPathsFile = {
           [100, -10, 5],
         ],
       ],
+      aim: [
+        [0, 3, 5],
+        [100, -4, 5],
+      ],
+      speeds: [30, 60],
     },
     {
       name: 'AI_short1',
@@ -85,6 +92,11 @@ const AI_PATHS: Nfs6AiPathsFile = {
         [0, 50, 5],
       ],
       edges: [],
+      aim: [
+        [0, 0, 5],
+        [0, 50, 5],
+      ],
+      speeds: [45, 45],
     },
   ],
   helicopter: [
@@ -147,6 +159,8 @@ describe('NFS Hot Pursuit 2 PC level', () => {
     expect(overlays.map(o => [o.key, !!o.hidden])).toEqual([
       ['ai_paths', false],
       ['ai_path_edges', true],
+      ['ai_racing_line', false],
+      ['ai_speed', true],
       ['helicopter', true],
       ['route', false],
       ['route_markers', false],
@@ -158,10 +172,14 @@ describe('NFS Hot Pursuit 2 PC level', () => {
     expect(overlays[0].lines.map(l => l.points.length)).toEqual([2, 2]);
     expect(overlays[0].lines[1].points[1]).toEqual({ x: 0, y: 5, z: 50 });
     expect(overlays[1].lines.length).toBe(2);
-    expect(overlays[2].lines[0].points[1]).toEqual({ x: 50, y: 80, z: 0 });
+    // the racing line, and the road paths coloured by their wanted speeds: slowest blue, fastest red
+    expect(overlays[2].lines[0].points[0]).toEqual({ x: 0, y: 5, z: 3 });
+    expect(overlays[3].pointColors?.[0]).toEqual([nfs6SpeedColor(30, 30, 60), nfs6SpeedColor(60, 30, 60)]);
+    expect(overlays[3].pointColors?.[0][0]).toBe(0x1a1aff);
+    expect(overlays[4].lines[0].points[1]).toEqual({ x: 50, y: 80, z: 0 });
     // a grid place and the line
-    expect(overlays[4].lines.length).toBe(2);
-    expect(overlays[7].lines[0].points[1]).toEqual({ x: 10, y: 2, z: 0 });
+    expect(overlays[6].lines.length).toBe(2);
+    expect(overlays[9].lines[0].points[1]).toEqual({ x: 10, y: 2, z: 0 });
     // the chain's floors: the game's compartments at the camera's node
     expect(layoutExtra<Nfs6LayoutExtra>(layout)?.chain?.chain).toEqual([0, 0]);
     expect(NFS6_TRACK_ADAPTER.chunkGraph!([], layout)).toBeInstanceOf(Nfs6ChainGraph);
@@ -184,6 +202,24 @@ describe('NFS Hot Pursuit 2 PC level', () => {
     });
     // the other kinds: their handles' data paths
     expect(NFS6_TRACK_ADAPTER.handlePanels!(data, 'prop', '3')).toBeNull();
+  });
+
+  it('shows a selected racing line point as a road point', () => {
+    const data = { road_paths: { paths: [{ name: 'AI_center100' }] } };
+    expect(NFS6_TRACK_ADAPTER.handlePanels!(data, 'aim_point', '0/7')).toEqual(
+      NFS6_TRACK_ADAPTER.handlePanels!(data, 'path_point', '0/7'),
+    );
+    expect(NFS6_TRACK_ADAPTER.handleComponent!('aim_point')).toBe(Nfs6AimPointComponent);
+    expect(NFS6_TRACK_ADAPTER.handleComponentSelection!('aim_point')).toBeTrue();
+    expect(NFS6_TRACK_ADAPTER.handleComponentSelection!('path_point')).toBeFalse();
+  });
+
+  it('colours a speed from blue (slowest) through green to red (fastest)', () => {
+    expect(nfs6SpeedColor(20, 20, 60)).toBe(0x1a1aff);
+    expect(nfs6SpeedColor(60, 20, 60)).toBe(0xff1a1a);
+    expect(nfs6SpeedColor(40, 20, 60)).toBe(0x1aff1a);
+    // a level of one speed has one colour
+    expect(nfs6SpeedColor(44, 44, 44)).toBe(nfs6SpeedColor(10, 44, 44));
   });
 
   it('shows the chunk centres without a route', async () => {
