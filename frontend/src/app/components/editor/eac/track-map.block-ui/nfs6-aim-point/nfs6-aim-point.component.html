@@ -1,0 +1,73 @@
+<details class="section" open>
+  <summary>
+    <span class="title">Racing line</span>
+  </summary>
+  <div class="properties">
+    @if (one; as point) {
+      <div class="row">
+        <span class="key" matTooltip="Where the AI aims at this point: its position + aim_offset across the road"
+          >Aims</span
+        >
+        <span class="text">{{ meaning?.text }}</span>
+      </div>
+      <div class="row">
+        <span class="key" matTooltip="The speed the AI wants here (target_speed); the game takes at least 10 m/s"
+          >Speed</span
+        >
+        <span class="text">{{ point.speed.toFixed(1) }} m/s, {{ (point.speed * 3.6).toFixed(0) }} km/h</span>
+      </div>
+    } @else {
+      <div class="row">
+        <span class="key">Selected</span>
+        <span class="text">{{ selection.length }} points</span>
+      </div>
+    }
+    <div class="row">
+      <span
+        class="key"
+        matTooltip="The points on each side of a dragged one that follow it, by a smooth falloff with their distance (0: only the dragged one)"
+        >Falloff</span
+      >
+      <input
+        type="number"
+        min="0"
+        max="30"
+        step="1"
+        [value]="falloff"
+        [disabled]="disabled"
+        (change)="setFalloff($any($event.target).value)" />
+      <span class="text">points either side</span>
+    </div>
+  </div>
+  @if (meaning?.warning; as warning) {
+    <div class="warning">{{ warning }}</div>
+  } @else if (outside > 1) {
+    <div class="warning">{{ outside }} of the selected points aim off the road's edge</div>
+  }
+  <div class="buttons">
+    <button
+      (click)="act('smooth')"
+      [disabled]="disabled || busy"
+      matTooltip="Each selected offset becomes the mean of it and the points next to it">
+      <mat-icon>blur_on</mat-icon>Smooth
+    </button>
+    <button (click)="act('centre')" [disabled]="disabled || busy" matTooltip="Aim at the centre of the path: offset 0">
+      <mat-icon>vertical_align_center</mat-icon>Centre
+    </button>
+    <button
+      (click)="act('mirror')"
+      [disabled]="disabled || busy"
+      matTooltip="Change the side of the offsets (also what a reversed path needs)">
+      <mat-icon>flip</mat-icon>Mirror
+    </button>
+    <button
+      (click)="act('apex')"
+      [disabled]="disabled || busy"
+      matTooltip="Bend the selected neighbouring points to the inside of their corner: the middle one 80 % of the way to the edge, the ends of the run less (select the points of one corner)">
+      <mat-icon>turn_slight_left</mat-icon>Apex
+    </button>
+  </div>
+  <div class="hint">
+    Drag a point across the road: it snaps to the edges and the centre. Only the way across counts.
+  </div>
+</details>

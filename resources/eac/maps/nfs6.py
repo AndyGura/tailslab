@@ -62,17 +62,27 @@ class Nfs6AiPathPoint(DeclarativeCompoundBlock):
                 '-10); the AI path segment keeps 0 for a positive one'
             },
         )
-        unk0 = (
+        aim_offset = (
             DecimalBlock(length=4),
             {
-                'is_unknown': True,
-                'description': 'Values from -9 to 6: a third distance across the path, as the widths (the AI '
-                'path frame 0x4bf880 makes a point beside the path of each)',
+                'description': 'The racing line: the distance of the point the AI steers at from the path, across it '
+                'on the left side of the widths (a negative one on the right; -59..59 m, between `right_width` and '
+                '`left_width` at 98 % of the road points; 0 on the helicopter paths). The AI follows the path at a look-ahead distance (NFSHP2.exe '
+                '0x4be990: the frame of the point, interpolated between the two points around the distance) and '
+                "aims at its position + this offset across the path's direction (0x4bf880 makes it a place beside "
+                'the path, like the widths, 0x4bf100 adds it to the position)'
             },
         )
-        unk1 = (
+        target_speed = (
             DecimalBlock(length=4),
-            {'is_unknown': True, 'description': 'Values from 35 to 60, maybe recommended speed'},
+            {
+                'description': 'The speed the AI wants at the point, m/s (21.7..98.3; 44.7 = 100 mph, the value of every helicopter path point). '
+                'The look-ahead (0x4be990) returns the speed of the two points around the distance blended by '
+                'their distance, at least 10 m/s (0x69a254); the racer takes it times a factor of its skill, class '
+                'and the race (`Racer.OverallSpeedFactor`, `SkillSpeedRange`, `ClassFactor` of AI/racetune.ini, '
+                'AiSystem_ReadRaceTune 0x4c84f0; 0x4c4bb0) and steers the throttle and brakes to it (0x4c4330, '
+                '0x4c3990)'
+            },
         )
 
 
@@ -95,9 +105,13 @@ class Nfs6AiPath(DeclarativeCompoundBlock):
             IntegerBlock(length=4),
             {'description': "Index of the graph node where the path ends (the files': 2 i + 1). Not read by the game"},
         )
-        unk0 = (
+        speed_limit = (
             DecimalBlock(length=4),
-            {'is_unknown': True, 'description': 'Always 44.703 (100 mph in m/s); kept by the AI path object (+0x1c)'},
+            {
+                'is_unknown': True,
+                'description': 'Always 44.703 (100 mph in m/s); the AI path object keeps it (+0x1c, 0x4bf2d0) and '
+                'nothing reads it',
+            },
         )
         path_type = (
             IntegerBlock(length=4),
@@ -236,6 +250,7 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         )
         from resources.eac.maps.nfs6_paths import (
             NFS6_AI_PATH_SPATIAL_EDIT_KIND,
+            NFS6_AIM_POINT_SPATIAL_EDIT_KIND,
             NFS6_HELICOPTER_PATH_SPATIAL_EDIT_KIND,
         )
 
@@ -243,6 +258,7 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         kinds = [
             NFS6_ROUTE_SPATIAL_EDIT_KIND,
             NFS6_AI_PATH_SPATIAL_EDIT_KIND,
+            NFS6_AIM_POINT_SPATIAL_EDIT_KIND,
             NFS6_HELICOPTER_PATH_SPATIAL_EDIT_KIND,
             NFS6_PROP_SPATIAL_EDIT_KIND,
             NFS6_TERRAIN_SPATIAL_EDIT_KIND,
@@ -287,10 +303,12 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         return self._race(read_data).chunks_of(points)
 
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
-        from resources.eac.maps.nfs6_paths import PATH_KIND_GRAPHS, path_point_handles
+        from resources.eac.maps.nfs6_paths import PATH_KIND_GRAPHS, aim_point_handles, path_point_handles
 
         if kind == 'route_point':
             return self.route_handles(read_data, chunks)
+        if kind == 'aim_point':
+            return aim_point_handles(self._race(read_data), read_data, chunks)
         if kind in PATH_KIND_GRAPHS:
             return path_point_handles(self._race(read_data), read_data, kind, chunks)
         if kind == 'prop':
@@ -321,10 +339,12 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
 
     def spatial_move(self, read_data, kind: str, handle_id: str, position, rotation) -> Dict[Any, Any]:
         from resources.eac.maps import nfs6_level
-        from resources.eac.maps.nfs6_paths import PATH_KIND_GRAPHS, path_point_move_values
+        from resources.eac.maps.nfs6_paths import PATH_KIND_GRAPHS, aim_point_move_values, path_point_move_values
 
         if kind == 'route_point':
             return self.route_move_values(read_data, handle_id, position)
+        if kind == 'aim_point':
+            return aim_point_move_values(read_data, handle_id, position, self._resource_id or '')
         if kind in PATH_KIND_GRAPHS:
             return path_point_move_values(read_data, kind, handle_id, position)
         if kind == 'prop':
@@ -445,6 +465,15 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         return unique_textures(levelg_block.mesh_polygon_textures(levelg_data, polygons, levelg_id)) if polygons else []
 
     def spatial_action(self, read_data, kind: str, action: str, args: Dict[str, Any]):
+        if kind == 'aim_point':
+            from resources.eac.maps.nfs6_paths import aim_action_values, aim_falloff, set_aim_falloff
+
+            if action == 'falloff':
+                if 'points' in args:
+                    set_aim_falloff(self._resource_id or '', args['points'])
+                return {}, {'points': aim_falloff(self._resource_id or '')}
+            ids = [str(i) for i in args.get('ids', [])]
+            return aim_action_values(read_data, action, ids), {'ids': ids}
         if kind != 'route_point':
             return super().spatial_action(read_data, kind, action, args)
         return self.route_action(read_data, action, args)
@@ -546,6 +575,186 @@ class Nfs6LevelGobModel(DeclarativeCompoundBlock):
         )
 
 
+class Nfs6LevelPath(DeclarativeCompoundBlock):
+    block_description = (
+        'A path of the level (36 bytes; GOBManager 0x4d8240 and its path object 0x543af0). Its points are the next '
+        "`num_points` of the definitions' `points`"
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        unk_0 = (
+            ArrayBlock(child=IntegerBlock(length=4), length=3),
+            {'is_unknown': True, 'description': "0 in the game's files"},
+        )
+        kind = (
+            IntegerBlock(length=4),
+            {
+                'description': "The path's use: 20 is the drive path (GOBManager 0x4d8240 takes the first path of "
+                'it; one per level, 61..695 points along the track: its distances along are made (the "Drive Path '
+                'Dists"), the nearest point of it to a place or a car is its index: 0x4d8aa0, 0x4d8b30, the AI '
+                'races and spawns by it, a car reset puts a car back at it, 0x4160e0); 16 (two paths of Mediterranean '
+                'level 01, 62 and 94 points, with `unk_18` 3) is used by nothing found'
+            },
+        )
+        unk_10 = (
+            IntegerBlock(length=4),
+            {'is_unknown': True, 'description': "Kept by the path object (+0x3c); 1 in the game's files"},
+        )
+        num_points = (
+            IntegerBlock(length=4),
+            {'description': 'Amount of points of this path in `points`'},
+        )
+        unk_18 = (
+            IntegerBlock(length=4),
+            {'is_unknown': True, 'description': 'Kept by the path object (+0x40); 0 or 3 (the paths of kind 16)'},
+        )
+        closed = (
+            IntegerBlock(length=4),
+            {'description': "Nonzero: the path object takes it as a loop (+0x44); 0 in the game's files"},
+        )
+        points_pointer = (
+            IntegerBlock(length=4),
+            {'is_unknown': True, 'description': "Set to the path's points by the loader (0x4d8080); 0 in the files"},
+        )
+
+
+class Nfs6LevelBox(DeclarativeCompoundBlock):
+    block_description = (
+        'A box of the level (44 bytes): a quadrangle on the ground the cars cannot drive through (a wall, a fence, '
+        "a building). Its corners are read by the physics (0x43f990: a car's move crossing a side, at the car's "
+        'height) and by the AI (0x4b71c0: the boxes near a racer put danger on its 40 directions, scaled by their '
+        'distance; the observations "walls" of AI/AIChaseDefs.ini). The loader (0x445120) keeps them in a 64 x 64 '
+        'grid of cells'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        corners = (
+            ArrayBlock(child=DecimalBlock(length=4), length=8),
+            {
+                'description': "The four corners in order, x and z each, in the world's coordinates (the AI paths' "
+                'with z negated: the loader keeps them as they are); the sides run from each corner to the next and '
+                'from the last to the first'
+            },
+        )
+        heights = (
+            ArrayBlock(child=DecimalBlock(length=4), length=2),
+            {
+                'is_unknown': True,
+                'description': 'Two heights, within 0.1 m of each other, about the ground there (a median 0.4 m over '
+                'the nearest road path point); not read by the game',
+            },
+        )
+        kind = (
+            IntegerBlock(length=4),
+            {'is_unknown': True, 'description': '4, 5 or 0; not read by the game'},
+        )
+
+
+class Nfs6LevelSphere(DeclarativeCompoundBlock):
+    block_description = (
+        "A named area of the level (20 bytes): the AI cops' radio speaks of where the chased racer is by the first "
+        'sphere holding its position (0x523320: the distance from the centre under the radius; 0x526240, 0x526670, '
+        "0x4abed0, 0x4aac10, 0x4c25f0). The sphere's `id` is the area of the radio line (the last argument of the "
+        'voice-over request 0x524c40: the line "...near <area>")'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        position = (
+            Point3D(child=DecimalBlock(length=4)),
+            {'description': "Centre, Y up, in the AI paths' coordinates (the cars' z is negated to compare)"},
+        )
+        radius = (DecimalBlock(length=4), {'description': 'Radius, m (41.7..416.6; the first sphere in order wins)'})
+        id = (
+            IntegerBlock(length=4, is_signed=True),
+            {'description': 'The area (7..234; 234 means none for the radio; spheres of an area share it)'},
+        )
+
+
+class Nfs6LevelInstance(DeclarativeCompoundBlock):
+    block_description = (
+        'A placed object (140 bytes) of the tool that made the level: one for each `spheres` record, whose position, '
+        'radius and area it holds. The game only turns a quadrangle one (`kind` 2, 0x4d9560) and reads no other '
+        'instance (the lookups by name 0x4d9a70, 0x4d9a90 are called by nothing); most of the bytes are what was in the '
+        "tool's memory when it wrote them"
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        index = (IntegerBlock(length=4), {'description': 'The index of the instance (the sphere it is the copy of)'})
+        kind = (
+            IntegerBlock(length=4),
+            {'description': '1: a sphere (every instance of the files); 2: a quadrangle, its `corners`'},
+        )
+        unk_8 = (IntegerBlock(length=4), {'is_unknown': True, 'description': '0'})
+        position = (
+            Point3D(child=DecimalBlock(length=4)),
+            {'description': "Position, as the sphere's (the loader negates the z of the others, 0x4d90f0)"},
+        )
+        unk_18 = (
+            BytesBlock(length=20),
+            {'is_unknown': True, 'description': "Pointers of the tool's memory"},
+        )
+        unk_2c = (IntegerBlock(length=4, is_signed=True), {'is_unknown': True, 'description': '-1'})
+        radius = (DecimalBlock(length=4), {'description': "Radius, as the sphere's"})
+        corners = (
+            BytesBlock(length=0x30),
+            {
+                'is_unknown': True,
+                'description': "The four corners (x, y, z floats) of a quadrangle instance; the tool's memory in a "
+                'sphere one',
+            },
+        )
+        name = (UTF8Block(length=40), {'description': 'Name of the object (the lookup 0x4d9a90), empty in the files'})
+
+
+class Nfs6LevelActor(DeclarativeCompoundBlock):
+    block_description = (
+        'A character or animated figure of the level (124 bytes; Actors_Init 0x4063f0 creates one actor of each, '
+        '0x4012b0 reads its actor definition "actors/ActorDef/<actor>.adf"): the sea gulls and windmills of the '
+        'Mediterranean level 01 and the people walking its streets'
+    )
+
+    class Fields(DeclarativeCompoundBlock.Fields):
+        id = (
+            IntegerBlock(length=4),
+            {'description': 'The actor\'s id: its name "actor_<id>" (0x401ed0); 0 in the files'},
+        )
+        unk_4 = (IntegerBlock(length=4), {'is_unknown': True, 'description': '0'})
+        unk_8 = (DecimalBlock(length=4), {'is_unknown': True, 'description': '1.0'})
+        unk_c = (
+            IntegerBlock(length=4),
+            {'is_unknown': True, 'description': '11 (sea gulls, windmills) or 1000 (people)'},
+        )
+        unk_10 = (IntegerBlock(length=4), {'is_unknown': True, 'description': '0'})
+        view_distance = (
+            DecimalBlock(length=4),
+            {
+                'description': 'Distance an actor is drawn / animated from, m (500 sea gulls and windmills, 200 '
+                'people; at least 50, 0x4063f0 keeps it in the actor +0xb0)'
+            },
+        )
+        unk_18 = (IntegerBlock(length=4), {'is_unknown': True, 'description': '0'})
+        actor = (
+            UTF8Block(length=32),
+            {'description': 'The actor definition: "ActorDef/<actor>.adf" gives its model, texture and animation'},
+        )
+        unk_3c = (BytesBlock(length=8), {'is_unknown': True, 'description': 'Zeros'})
+        path_name = (
+            UTF8Block(length=32),
+            {
+                'description': 'The name of the path the figure walks ("actorpath_ped_0", "actorpath_ped_1"); empty for the others'
+            },
+        )
+        unk_64 = (BytesBlock(length=8), {'is_unknown': True, 'description': 'Zeros'})
+        position = (
+            Point3D(child=DecimalBlock(length=4)),
+            {'description': "Position, Y up, in the AI paths' coordinates; the actor's own +0x7c..0x84"},
+        )
+        heading = (
+            DecimalBlock(length=4),
+            {'description': 'Turn about the vertical axis, degrees (0x402b60 makes its rotation)'},
+        )
+
+
 class Nfs6LevelGobDefinitions(DeclarativeCompoundBlock):
     block_description = (
         'The game objects of the level (signs, cones, barriers: GOBDefs, read by GobDefs_Parse 0x4d8080), each table '
@@ -586,16 +795,19 @@ class Nfs6LevelGobDefinitions(DeclarativeCompoundBlock):
             {'is_unknown': True, 'description': "Records of 0x10 bytes, none in the game's files"},
         )
         paths = (
-            LengthPrefixedArrayBlock(length_block=IntegerBlock(length=4), child=BytesBlock(length=36)),
+            LengthPrefixedArrayBlock(length_block=IntegerBlock(length=4), child=Nfs6LevelPath()),
             {
-                'is_unknown': True,
-                'description': 'Paths of moving objects (36 bytes): +0xc a kind (16, 20), +0x14 the amount of '
-                'their points, which follow one path after another in `points`',
+                'description': 'Paths of the level (GOBManager 0x4d8240): every path of `points`, one after another, '
+                'smoothed into a curve of 3 n - 2 points (0x543af0). The drive path (kind 20) is what the AI ranks '
+                'its places and racers along'
             },
         )
         points = (
             LengthPrefixedArrayBlock(length_block=IntegerBlock(length=4), child=Point3D(child=DecimalBlock(length=4))),
-            {'description': 'Points of the paths'},
+            {
+                'description': "Points of the paths, one path's after another's, in the AI paths' coordinates (the "
+                'loader keeps them, GOBManager 0x4d8240 negates z where it uses them)'
+            },
         )
 
 
@@ -660,16 +872,16 @@ class Nfs6LevelObjects(DeclarativeCompoundBlock):
 
     class Fields(DeclarativeCompoundBlock.Fields):
         num_grid = _count('grid')
-        num_places_1 = _count('places_1')
-        num_places_2 = _count('places_2')
-        num_places_3 = _count('places_3')
-        num_places_4 = _count('places_4')
+        num_cop_places = _count('cop_places')
+        num_bust_places = _count('bust_places')
+        num_roadblock_places = _count('roadblock_places')
+        num_sky_places = _count('sky_places')
         num_lines = _count('lines')
         grid_offset = _offset('grid')
-        places_1_offset = _offset('places_1')
-        places_2_offset = _offset('places_2')
-        places_3_offset = _offset('places_3')
-        places_4_offset = _offset('places_4')
+        cop_places_offset = _offset('cop_places')
+        bust_places_offset = _offset('bust_places')
+        roadblock_places_offset = _offset('roadblock_places')
+        sky_places_offset = _offset('sky_places')
         lines_offset = _offset('lines')
         num_spheres = _count('spheres')
         spheres_offset = _offset('spheres')
@@ -687,8 +899,8 @@ class Nfs6LevelObjects(DeclarativeCompoundBlock):
         unk_13 = (IntegerBlock(length=4), {'is_unknown': True, 'description': 'Not read, 0'})
         num_boxes = _count('boxes')
         boxes_offset = _offset('boxes')
-        num_records_124 = _count('records_124')
-        records_124_offset = _offset('records_124')
+        num_actors = _count('actors')
+        actors_offset = _offset('actors')
         num_table_18 = (
             IntegerBlock(length=4, value_validator=Eq(0)),
             {'description': "Amount of records of an unknown table, none in the game's files; not read"},
@@ -712,8 +924,8 @@ class Nfs6LevelObjects(DeclarativeCompoundBlock):
             IntegerBlock(length=4, value_validator=Eq(0)),
             {'description': "Amount of records of an unknown table (+0x8c), none in the game's files"},
         )
-        table_1f_offset = _empty_table_offset('records_124')
-        table_1e_offset = _empty_table_offset('records_124')
+        table_1f_offset = _empty_table_offset('actors')
+        table_1e_offset = _empty_table_offset('actors')
         points_offset = (
             IntegerBlock(length=4, programmatic_value=OffsetOf('padding')),
             {'usage': 'io,doc', 'description': 'Start of the point lists of a table the loader empties (+0x9c)'},
@@ -723,19 +935,12 @@ class Nfs6LevelObjects(DeclarativeCompoundBlock):
             {'usage': 'io,doc', 'description': 'Offset of the end of the tables'},
         )
         boxes = (
-            ArrayBlock(child=BytesBlock(length=44), length='num_boxes'),
-            {
-                'is_unknown': True,
-                'description': 'Boxes (44 bytes): four corners x, z, a bottom and a top height, an integer kind',
-            },
+            ArrayBlock(child=Nfs6LevelBox(), length='num_boxes'),
+            {'description': 'Walls: the boxes the cars cannot drive through, the AI steers around'},
         )
         instances = (
-            ArrayBlock(child=BytesBlock(length=140), length='num_instances'),
-            {
-                'is_unknown': True,
-                'description': 'Placed objects (140 bytes): an index, a kind, a position (+0xc), a radius (+0x30, '
-                'scaled by the loader) ...',
-            },
+            ArrayBlock(child=Nfs6LevelInstance(), length='num_instances'),
+            {'description': "The tool's copies of the spheres, not read by the game"},
         )
         grid = _placements(
             'num_grid',
@@ -744,11 +949,29 @@ class Nfs6LevelObjects(DeclarativeCompoundBlock):
             '8.5 + 16.7 i m behind the start line, 3.3 m to its sides by turns; point to point races: 40..700 m '
             "after the route's start",
         )
-        places_1 = _placements('num_places_1', 'Places read by the AI (marked red by its debug view 0x4bceb0)')
-        places_2 = _placements('num_places_2', 'Places read by the AI (marked magenta by its debug view)')
-        places_3 = _placements('num_places_3', 'Places read by the AI (marked orange by its debug view)')
-        places_4 = _placements(
-            'num_places_4', 'One place high over the track, read with the sky (Nfs6Persist_Load 0x4382a0)'
+        cop_places = _placements(
+            'num_cop_places',
+            "The AI cops' places (marked red by the debug view 0x4bceb0; 0x4af620, 0x4afb60 make the cop manager's "
+            'locations of them): the manager (0x4af800, 0x4afac0) gives a cop the first free one ahead of the '
+            "racer it chases along the drive path (the place's index on it, 0x4d8aa0, against the racer's), those "
+            'out of the sight of the human players first (none within `copSpawnDistanceThreshold` of '
+            "AI/AIChaseDefs.ini, 350 m: 0x4ca610); 21..77 in the game's levels",
+        )
+        bust_places = _placements(
+            'num_bust_places',
+            'The places of the busting scene (marked magenta by the debug view; 0x4ac370 when the chase of a human '
+            'player ends): the one nearest to the player with a floor under it (0x4ac7d0) is where the characters of '
+            "the scene (the cop, the driver; 0x4068a0) are put, turned by its rotation; 28..97 in the game's levels",
+        )
+        roadblock_places = _placements(
+            'num_roadblock_places',
+            'The places of the roadblocks (marked orange by the debug view; 0x4af330, 0x4af620 make the roadblock '
+            "manager's locations of them): the manager (0x4af450) gives the first free one ahead of the racer along "
+            'the drive path that no human player is within `Roadblock.playerDistance` of (AI/racetune.ini: 0x4ca610); '
+            "the roadblock's cop cars stand there (0x4abed0, 0x4aede0); 10..52 in the game's levels",
+        )
+        sky_places = _placements(
+            'num_sky_places', 'One place high over the track, read with the sky (Nfs6Persist_Load 0x4382a0)'
         )
         lines = _placements(
             'num_lines',
@@ -757,15 +980,12 @@ class Nfs6LevelObjects(DeclarativeCompoundBlock):
             "race's finish is there",
         )
         spheres = (
-            ArrayBlock(child=BytesBlock(length=20), length='num_spheres'),
-            {
-                'is_unknown': True,
-                'description': 'Spheres (20 bytes): a position, a radius and an integer, at the placed objects',
-            },
+            ArrayBlock(child=Nfs6LevelSphere(), length='num_spheres'),
+            {'description': 'Named areas of the level, the places the cop radio calls'},
         )
-        records_124 = (
-            ArrayBlock(child=BytesBlock(length=124), length='num_records_124'),
-            {'is_unknown': True, 'description': 'Records of 124 bytes (+0x94), in one level of the game'},
+        actors = (
+            ArrayBlock(child=Nfs6LevelActor(), length='num_actors'),
+            {'description': 'Actors of the level: in one level of the game (Mediterranean level 01), 41 of them'},
         )
         padding = (BytesBlock(length=8), {'description': 'Zeros'})
 

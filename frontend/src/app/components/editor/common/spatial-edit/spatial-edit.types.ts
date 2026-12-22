@@ -103,6 +103,8 @@ export interface SpatialMoveResult {
 export interface SpatialActionResult {
   changed: boolean;
   ids?: string[];
+  // the NFS HP2 PC racing line's falloff (the action 'falloff')
+  points?: number;
 }
 
 // A texture or model a selected thing draws (`spatialTextures`, `spatialModels`, library/texture_refs.py): its resource
