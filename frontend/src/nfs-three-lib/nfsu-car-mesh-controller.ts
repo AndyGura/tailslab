@@ -1,5 +1,6 @@
 import {
   AdditiveBlending,
+  Box3,
   BufferAttribute,
   BufferGeometry,
   Camera,
@@ -1407,15 +1408,19 @@ export class NfsuCarMeshController implements CarMeshController {
   // the size of the wheel mesh drawn (level of detail A of the rims chosen; NFSMW's defaults 0.225 x 0.32)
   private wheelMeshSize(): { width: number; radius: number } {
     const name = this.chosenPart(this.wheelSlot)?.meshes[0];
-    const mesh = this.entries.find(x => x.name === name)?.mesh;
-    if (!mesh) {
+    // the GLB splits a mesh by material (rim, tyre, tread, a valve...): the mesh's size is all its pieces' together
+    const pieces = this.entries.filter(x => x.name === name).map(x => x.mesh);
+    if (!pieces.length) {
       return { width: 0.225, radius: 0.32 };
     }
-    // measured once per geometry (an edit of the model loads it again)
-    if (!mesh.geometry.boundingBox) {
-      mesh.geometry.computeBoundingBox();
+    const box = new Box3();
+    for (const mesh of pieces) {
+      // measured once per geometry (an edit of the model loads it again)
+      if (!mesh.geometry.boundingBox) {
+        mesh.geometry.computeBoundingBox();
+      }
+      box.union(mesh.geometry.boundingBox!);
     }
-    const box = mesh.geometry.boundingBox!;
     return { width: box.max.y - box.min.y || 0.225, radius: (box.max.x - box.min.x) / 2 || 0.32 };
   }
 
