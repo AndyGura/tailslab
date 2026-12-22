@@ -278,7 +278,9 @@ class Nfsu2SceneryInfo(DeclarativeCompoundBlock):
         'the main views slot 0 when the projected size of the object (K x R / max(d - R, R), R = `radius` + 6) is at '
         'least 17 pixels and its mesh has fewer than 40 triangles or size / its triangle density (the mesh header) is '
         'at least 4, else slot 1 (none below 17 pixels; split screen: slot 1 from 23); in the road reflection, the '
-        'rear-view mirror and the environment map slot 2 (slot 1 for instances with flag 0x400) from 32 pixels'
+        'rear-view mirror and the environment map slot 2 (slot 1 for instances with flag 0x400) from 32 pixels (the '
+        "environment map's faces size them from the cube's centre, 0.95 m above the car, with a focal length of 256 "
+        'pixels; the road reflection culls but never draws those of flag 0x400: Scenery_DrawView 0x5d6ad0 with 8)'
     )
 
     class Fields(DeclarativeCompoundBlock.Fields):

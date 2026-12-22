@@ -27,6 +27,9 @@ import {
   nfsuEnvironmentSlot,
   parseBlackBoxPropObj,
   nfsu2ReflectionSlot,
+  nfsu2EnvironmentSlot,
+  NFSU2_ENVIRONMENT_FOCAL,
+  NFSU2_REFLECTION_BLUR,
   reflectionMatrix,
   NFSU_WORLD_RULES,
   NFSU2_WORLD_RULES,
@@ -304,6 +307,44 @@ describe('Black Box world', () => {
     });
   });
 
+  describe("NFSU2's environment map faces (speed2.exe 0x5d6570, 0x5c3450)", () => {
+    const centre = new Vector3(0, 0, 0);
+    const at = (y: number) => new Vector3(0, y, 0);
+
+    it('draws the objects of flag 0x40 with slot 2, slot 1 with flag 0x400 (the terrain), from 32 pixels, in every direction', () => {
+      const focal = NFSU2_ENVIRONMENT_FOCAL;
+      expect(focal).toBe(256);
+      expect(nfsu2EnvironmentSlot(0x60, 5, at(20), centre, focal, ['a', 'b', 'r'])).toBe(2);
+      expect(nfsu2EnvironmentSlot(0x60, 5, at(-20), centre, focal, ['a', 'b', 'r'])).toBe(2);
+      expect(nfsu2EnvironmentSlot(0x560, 3800, at(20), centre, focal, ['t', 't', null])).toBe(1);
+      for (const flags of [0, 0x20, 0x40 | 0x8, 0x40 | 0x10]) {
+        expect(nfsu2EnvironmentSlot(flags, 5, at(20), centre, focal, ['a', 'b', 'r'])).toBeNull();
+      }
+      // R = 11: trunc(256 x 11 / (d - 11)) = 32 pixels at 99 m, 31 at 101 m
+      expect(nfsu2EnvironmentSlot(0x40, 5, at(99), centre, focal, ['a', 'b', 'r'])).toBe(2);
+      expect(nfsu2EnvironmentSlot(0x40, 5, at(101), centre, focal, ['a', 'b', 'r'])).toBeNull();
+      expect(nfsu2EnvironmentSlot(0x40, 5, at(20), centre, focal, ['a', 'b', null])).toBeNull();
+    });
+
+    it('renders a cube of 128 pixels 0.95 m above the car, no sky, after the road reflection', () => {
+      const environment = NFSU2_WORLD_RULES.environment!;
+      expect([environment.faceSize, environment.near, environment.far]).toEqual([128, 0.5, 64]);
+      expect(environment.carRaise).toBeCloseTo(0.95);
+      expect(environment.sky).toBeFalse();
+      expect(environment.afterReflection).toBeTrue();
+      expect(environment.raise(0x160)).toBe(0);
+      expect(NFSU_WORLD_RULES.environment!.carRaise).toBeUndefined();
+      expect(NFSU_WORLD_RULES.environment!.sky).toBeTrue();
+    });
+
+    it("blurs NFSU2's road reflection by the texels 1 and 3 away, 1/3 and 1/6 each", () => {
+      expect(NFSU2_WORLD_RULES.reflection!.blur).toBeTrue();
+      expect(NFSU_WORLD_RULES.reflection!.blur).toBeFalsy();
+      expect(NFSU2_REFLECTION_BLUR.map(tap => tap.offset)).toEqual([1, 3, -1, -3]);
+      expect(NFSU2_REFLECTION_BLUR.reduce((sum, tap) => sum + tap.weight, 0)).toBeCloseTo(1, 6);
+    });
+  });
+
   describe('the road reflection view (Speed1.exe 0x445ec0, speed2.exe 0x5d6570)', () => {
     const camera = new Vector3(0, 0, 0);
     const forward = new Vector3(0, 1, 0);
@@ -332,11 +373,13 @@ describe('Black Box world', () => {
       expect(nfsuReflectionSlot(0x40, 5, at(50), camera, forward, focal, ['a', 'b', 'c', 'd', null], [])).toBeNull();
     });
 
-    it("draws NFSU2's slot 2, slot 1 with flag 0x400, from 32 pixels", () => {
+    it("draws NFSU2's slot 2 from 32 pixels, never an object of flag 0x400 (culled, not drawn)", () => {
       // R = 11: trunc(500 x 11 / max(d - 11, 11)) = 32 pixels at 182 m, 31 at 188 m
       expect(nfsu2ReflectionSlot(0x40, 5, at(182), camera, forward, focal, ['a', 'b', 'r'])).toBe(2);
       expect(nfsu2ReflectionSlot(0x40, 5, at(188), camera, forward, focal, ['a', 'b', 'r'])).toBeNull();
-      expect(nfsu2ReflectionSlot(0x440, 5, at(50), camera, forward, focal, ['a', 'b', 'r'])).toBe(1);
+      // the terrain (flags 0x560): slot 1 by the cull, skipped by Scenery_DrawView 0x5d6ad0 with 8
+      expect(nfsu2ReflectionSlot(0x440, 5, at(50), camera, forward, focal, ['a', 'b', 'r'])).toBeNull();
+      expect(nfsu2ReflectionSlot(0x560, 5, at(50), camera, forward, focal, ['a', 'a', null])).toBeNull();
       expect(nfsu2ReflectionSlot(0x40, 5, at(50), camera, forward, focal, ['a', 'b', null])).toBeNull();
       expect(nfsu2ReflectionSlot(0x40, 5, at(-100), camera, forward, focal, ['a', 'b', 'r'])).toBeNull();
     });

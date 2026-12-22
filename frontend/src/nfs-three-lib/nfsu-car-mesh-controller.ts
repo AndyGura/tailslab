@@ -446,6 +446,9 @@ const NFSU_SCREEN_WIDTH = 640;
 // Render_DrawWorld 0x409aa7 before Render_DrawCarFlares) 2 x the texel x the vertex colour; NFSU2's and NFSMW's not
 // looked at
 const NFSU_FLARE_EFFECT: { [game: string]: number } = { nfsu: 2 };
+// how far NFSU2's brake light glow is moved to the camera in the road reflection (speed2.exe 0x61ae90: 0x3eae147b into
+// the layer's offset 0x7f3aa4 for the views 4 and 5)
+const NFSU2_REFLECTED_BRAKE_GLOW_OFFSET = 0.34;
 // the least sizes on the screen (pixels) of the car's levels of detail A..D (Speed1.exe 0x6b5dec)
 const NFSU_CAR_LOD_PIXELS = [120, 45, 20, 0];
 
@@ -614,8 +617,8 @@ export type NfsuCarOptions = {
  *   game swaps, 0x56cae0), the flares at the head and brake light markers of the light meshes of level A
  *   (`nfsuFlareLayer`, additive, facing the camera);
  * - the level of detail drawn (`lod`: every level, the game's by the car's size on the screen, or one), the environment
- *   map (`setEnvironmentMap`: the cube the world renders at the camera, else the scene's sky), the car in the road
- *   reflection (`createReflection`).
+ *   map (`setEnvironmentMap`: the cube the world renders, NFSU at the camera, NFSU2 above the car; else the scene's
+ *   sky), the car in the road reflection (`createReflection`, its flares `createReflectionFlares`).
  * SKIPPED: the harmonic lighting coefficients are run-time values (the lights near the car, 0x5437f0): here the mean
  * of the scene's sky above and below the horizon by the direction's height (grey 0.5 without a sky); the brakes, rims, exhaust tips and license
  * plates of the shared files (Cars/BRAKES, WHEELS, EXHAUST, PLATES), the paints of the rims, spoiler, brakes and exhaust,
@@ -695,13 +698,18 @@ export class NfsuCarMeshController implements CarMeshController {
   // game's of this frame (0..3, -1: not drawn)
   private _lod: 'all' | 'game' | number = 'all';
   private gameLod = 0;
-  // the road reflection's copy of the car (`createReflection`): its meshes and flares by their originals
+  // the road reflection's copy of the car (`createReflection`): its meshes by their originals; its flares
+  // (`createReflectionFlares`)
   private reflection: Group | null = null;
+  private reflectionFlares: Group | null = null;
   private readonly reflectedMeshes = new Map<Mesh, Mesh>();
   private readonly reflectionMatrix = new Matrix4();
   private reflectionFrame = -1;
-  // the flares drawn for a root matrix (the car's, its reflection's), by flare mesh
-  private readonly flareDraws = new Map<Mesh, (target: Mesh, view: Camera, rootMatrix: Matrix4) => void>();
+  // the flares drawn for a root matrix (the car's, its reflection's: `reflected`), by flare mesh
+  private readonly flareDraws = new Map<
+    Mesh,
+    (target: Mesh, view: Camera, rootMatrix: Matrix4, reflected?: boolean) => void
+  >();
 
   constructor(
     private readonly root: Object3D,
@@ -1213,18 +1221,34 @@ export class NfsuCarMeshController implements CarMeshController {
   reflectionLod = 3;
 
   /**
-   * The car as Speed1.exe draws it in the road reflection view (Render_DrawWorld 0x409580 -> 0x570db0 -> 0x56dc30 with
-   * the reflection flag): its meshes of `reflectionLod` (D: the body's level D, the wheels' C), mirrored along its up
-   * axis (3 or more wheels on the ground; else along the world's up) about the ground under it (z = 2 ground - z), its
-   * light flares mirrored with it (0x570d00 -> 0x56d8d0); the same materials (lights, env map). Shared geometry and
+   * The car as Speed1.exe and speed2.exe draw it in the road reflection view (Render_DrawWorld 0x409580 -> 0x570db0 ->
+   * 0x56dc30, speed2.exe 0x5caad0 -> 0x631250 -> 0x620ae0, with the reflection flag): its meshes of `reflectionLod` (D:
+   * the body's level D, the wheels' C), mirrored along its up axis (3 or more wheels on the ground; else along the
+   * world's up) about the ground under it (z = 2 ground - z); the same materials (lights, env map). Shared geometry and
    * materials: add it to the world's reflection (BlackBoxWorldMapEntity.addReflectedObject); the game draws only the
-   * player's car there (the others only in replays and the like)
+   * player's car there (the others only in replays and the like). Its light flares: `createReflectionFlares`
    */
   createReflection(): Object3D {
     if (!this.reflection) {
       this.reflection = new Group();
       this.reflection.name = 'nfsu_car_reflection';
       this.reflection.matrixAutoUpdate = false;
+      this.syncReflection();
+    }
+    return this.reflection;
+  }
+
+  /**
+   * The car's light flares in the road reflection view, mirrored with it (Speed1.exe 0x570d00 -> 0x56d8d0, speed2.exe
+   * 0x61ae90 with the reflection flag; NFSU2's brake light glow moved 0.34 m to the camera there, not 0.2:
+   * `NFSU2_REFLECTED_BRAKE_GLOW_OFFSET`): add them to the world's reflection after the rest
+   * (BlackBoxWorldMapEntity.addReflectedGlow: speed2.exe draws them after the blur)
+   */
+  createReflectionFlares(): Object3D {
+    if (!this.reflectionFlares) {
+      this.reflectionFlares = new Group();
+      this.reflectionFlares.name = 'nfsu_car_reflection_flares';
+      this.reflectionFlares.matrixAutoUpdate = false;
       for (const flare of this.flares) {
         const draw = this.flareDraws.get(flare);
         if (!draw) {
@@ -1237,13 +1261,12 @@ export class NfsuCarMeshController implements CarMeshController {
         copy.renderOrder = flare.renderOrder;
         copy.onBeforeRender = (renderer, scene, view) => {
           this.updateReflectionMatrix(renderer.info.render.frame);
-          draw(copy, view, this.reflectionMatrix);
+          draw(copy, view, this.reflectionMatrix, true);
         };
-        this.reflection.add(copy);
+        this.reflectionFlares.add(copy);
       }
-      this.syncReflection();
     }
-    return this.reflection;
+    return this.reflectionFlares;
   }
 
   // the reflection's meshes: one per mesh and copy of the car (`place`), drawn as its level of detail's
@@ -1603,7 +1626,8 @@ export class NfsuCarMeshController implements CarMeshController {
             #endif
             vec4 d = texel * vNfsuDiffuse;
             vec3 specular = vNfsuSpecular.rgb;
-            // the game's environment map (a cube rendered at the camera, looked up by world directions), else the sky
+            // the game's environment map (a cube rendered at the camera or above the car, looked up by world directions:
+            // speed2.exe's cube in the camera's axes looked up by the ray x WorldView is the same), else the sky
             vec3 env = nfsuHasEnvCube > 0.5
               ? sRGBTransferOETF( vec4( textureCube( nfsuEnvCube, normalize( vNfsuReflect ) ).rgb, 1.0 ) ).rgb
               : nfsuHasSky > 0.5
@@ -1837,9 +1861,13 @@ export class NfsuCarMeshController implements CarMeshController {
         mesh.frustumCulled = false;
         // after every bucket of the car
         mesh.renderOrder = 16;
-        // drawn for a root matrix: the car's, or its reflection's (`createReflection`: Speed1.exe 0x56d8d0 with the
-        // reflection flag, the marker mirrored with the car)
-        const draw = (target: Mesh, view: Camera, rootMatrix: Matrix4) => {
+        // NFSU2's brake light glow (the layer 0x7f3a88) in the road reflection: 0x61ae90 sets its offset to 0.34 m for
+        // the views 4 and 5, 0.2 (0x7f3a20) for the others
+        const reflectedOffset =
+          this.nfsu2 && kind === 'brakelight' && k === 0 ? NFSU2_REFLECTED_BRAKE_GLOW_OFFSET : (layer.offset ?? 0);
+        // drawn for a root matrix: the car's, or its reflection's (`createReflectionFlares`: Speed1.exe 0x56d8d0,
+        // speed2.exe 0x61ae90 with the reflection flag, the marker mirrored with the car)
+        const draw = (target: Mesh, view: Camera, rootMatrix: Matrix4, reflected = false) => {
           const intensity = this.isMeshShown(marker.mesh!) ? this.flareIntensity(marker.name, index) : 0;
           position.set(marker.matrix[12], marker.matrix[13], marker.matrix[14]).applyMatrix4(rootMatrix);
           camera.setFromMatrixPosition(view.matrixWorld);
@@ -1854,7 +1882,7 @@ export class NfsuCarMeshController implements CarMeshController {
             NFSU_FLARE_EFFECT[this.info.game] ?? 1,
           );
           // moved to the camera (Speed1.exe 0x5443f0, speed2.exe 0x490920)
-          position.addScaledVector(toCamera, layer.offset ?? 0);
+          position.addScaledVector(toCamera, reflected ? reflectedOffset : (layer.offset ?? 0));
           material.opacity = size > 0 ? color[3] : 0;
           // the game's colour as the screen shows it
           material.color.setRGB(color[0], color[1], color[2], SRGBColorSpace);
@@ -2122,6 +2150,7 @@ export class NfsuCarMeshController implements CarMeshController {
 
   dispose() {
     this.reflection?.removeFromParent();
+    this.reflectionFlares?.removeFromParent();
     this.particles.dispose();
     this.particleDriver.geometry.dispose();
     this.flares.forEach(x => x.removeFromParent());
