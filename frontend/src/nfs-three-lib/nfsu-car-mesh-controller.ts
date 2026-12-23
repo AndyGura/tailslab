@@ -13,6 +13,7 @@ import {
   MeshBasicMaterial,
   NormalBlending,
   Object3D,
+  Quaternion,
   Scene,
   SRGBColorSpace,
   Texture,
@@ -452,6 +453,18 @@ const NFSU_FLARE_EFFECT: { [game: string]: number } = { nfsu: 2 };
 const NFSU2_REFLECTED_BRAKE_GLOW_OFFSET = 0.34;
 // the least sizes on the screen (pixels) of the car's levels of detail A..D (Speed1.exe 0x6b5dec)
 const NFSU_CAR_LOD_PIXELS = [120, 45, 20, 0];
+// NFSMW's nitrous light trail (speed.exe 0x744e20): the frames of the car's matrix history (3 entries: this frame's
+// and the two before, the game's frames taken as 60 per second), the points per segment between two of them (FlareDiv
+// 0x903694), the segments as the game walks them (oldest -> middle, newest -> oldest, middle -> newest; indexes of
+// newest, middle, oldest), the least speed (m/s, 0x895074)
+const NFSMW_TRAIL_FRAME_MS = 1000 / 60;
+const NFSMW_TRAIL_POINTS = 8;
+const NFSMW_TRAIL_SEGMENTS: [number, number][] = [
+  [2, 1],
+  [0, 2],
+  [1, 0],
+];
+const NFSMW_TRAIL_SPEED = 0.2;
 
 /**
  * The matrix of the wheel `wheel` of the car type for a wheel mesh (Speed1.exe 0x56dc30): scaled across by width / 0.184,
@@ -688,6 +701,11 @@ export class NfsuCarMeshController implements CarMeshController {
   private readonly particles: NfsuCarParticles;
   private readonly particleDriver: Mesh;
   private lastParticleTick = performance.now();
+  // NFSMW's nitrous light trail: the car's world matrices of the last frames (time in ms), the three of this frame
+  // while it is drawn (newest, middle, oldest), its flares (copies of the brake light flares)
+  private readonly trailSamples: { time: number; matrix: Matrix4 }[] = [];
+  private trailMatrices: Matrix4[] | null = null;
+  private readonly trailFlares: Mesh[] = [];
   private readonly windowTextures = new Map<string, Texture>();
   // the game's environment map (`setEnvironmentMap`) as the car effect's EnvMapTex, else the scene's sky
   private environmentMap: NfsuEnvironmentMap | null = null;
@@ -745,7 +763,7 @@ export class NfsuCarMeshController implements CarMeshController {
       }
     });
     this.setupFlares();
-    this.particles = new NfsuCarParticles(name => this.texture(name));
+    this.particles = new NfsuCarParticles(name => this.texture(name), this.nfsmw);
     root.add(this.particles.object);
     // a mesh drawing nothing, its draw call each frame moving the particles
     const driverGeometry = new BufferGeometry();
@@ -1662,11 +1680,16 @@ export class NfsuCarMeshController implements CarMeshController {
   }
 
   /**
-   * NFSMW's car effect (IDI_CAR_FX technique car, speed.exe 0x6c76e0): 3 directional lights (the front end's rig,
-   * `NFSMW_LIGHTS`), per vertex D = DiffuseMin + N.V x DiffuseRange, the diffuse light x D, S = SpecularMin + (N.V)^SP x
-   * SpecularRange, E = EnvmapMin + (N.V)^EP x EnvmapRange (red); per pixel tex x diffuse + 2 (N.H)^8 x D.a x S + env x E
-   * x D.a (H to the first light), alpha tex.a x D.a; the vertex colour's red x 2 the occlusion of the three terms; env
-   * the world's environment map (`setEnvironmentMap`: 0.95 m above the car), else the scene's sky
+   * NFSMW's car effect (IDI_CAR_FX, speed.exe 0x6c76e0) as the player's view draws the car at the highest settings: a
+   * shader technique of a shadow level (shader 3, ps_2_x; 0x6e0ab0 gives the car's draw entries in the player view a
+   * level >= 1 within 400 m when shadows are on, 0x6e0200 sets the effect's technique of that level; technique 0, the
+   * ps_1_1 one with 2 (N.H)^8 and the env term x 1, only in the other views and with shadows off). 3 directional lights
+   * (the front end's rig, `NFSMW_LIGHTS`); per vertex (vs_1_1, its colour outputs saturated) ao = clamp(2 x the vertex
+   * colour's red), D = DiffuseMin + N.V x DiffuseRange, oD0 = (ao x light x D.rgb, D.a), S = ao x (SpecularMin +
+   * (N.V)^SP x SpecularRange), E = ao x (EnvmapMin + (N.V)^EP x EnvmapRange) (red), oD1 = (S, E); per pixel
+   * (tex x oD0 + 2 (R_L.V)^16 x D.a x S) x shadow + 0.5 x env x E x D.a (R_L the first light reflected about N; shadow
+   * 1: no car shadow map here), alpha tex.a x D.a; env the world's environment map (`setEnvironmentMap`: 0.95 m above
+   * the car), else the scene's sky
    */
   private shadeNfsmw(mesh: Mesh, material: MeshBasicMaterial, uniforms: LightUniforms, object: NfsuCarObject) {
     const occlusion = !!mesh.geometry.getAttribute('color');
@@ -1690,11 +1713,17 @@ export class NfsuCarMeshController implements CarMeshController {
           uniform float nfsuEnvmapPower;
           uniform vec3 nfsmwLightDirections[ 3 ];
           uniform vec3 nfsmwLightColors[ 3 ];
+          uniform vec3 nfsuEnvmapMin;
+          uniform vec3 nfsuEnvmapRange;
           varying vec4 vNfsuDiffuse;
           varying vec4 vNfsuSpecular;
           varying vec3 vNfsuReflect;
           varying vec3 vNfsmwNormal;
-          varying vec3 vNfsmwView;`,
+          varying vec3 vNfsmwView;
+          // the sRGB encoding of a linear value (the vertex colour's byte)
+          float nfsmwSrgb( float c ) {
+            return c <= 0.0031308 ? 12.92 * c : 1.055 * pow( c, 1.0 / 2.4 ) - 0.055;
+          }`,
         )
         .replace(
           '#include <fog_vertex>',
@@ -1704,15 +1733,24 @@ export class NfsuCarMeshController implements CarMeshController {
             vec3 n = normalize( transpose( inverse( mat3( modelMatrix ) ) ) * objectNormal );
             vec3 v = normalize( cameraPosition - world );
             float vdotn = max( 0.01, dot( v, n ) );
+            float ao = 1.0;
+            #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
+            ao = clamp( 2.0 * nfsmwSrgb( vColor.r ), 0.0, 1.0 );
+            #endif
             vec3 light = vec3( 0.0 );
             for ( int k = 0; k < 3; k++ ) {
               light += clamp( dot( n, nfsmwLightDirections[ k ] ) + 0.1, 0.0, 1.0 ) * nfsmwLightColors[ k ];
             }
             vec4 diffuse = nfsuDiffuseMin + vdotn * nfsuDiffuseRange;
-            vNfsuDiffuse = vec4( light * diffuse.rgb, diffuse.a );
-            vNfsuSpecular = vec4(
-              nfsuSpecularMin + pow( vdotn, nfsuSpecularPower ) * nfsuSpecularRange,
-              pow( vdotn, nfsuEnvmapPower )
+            // oD0 and oD1, saturated as vs_1_1's colour outputs are
+            vNfsuDiffuse = clamp( vec4( ao * light * diffuse.rgb, diffuse.a ), 0.0, 1.0 );
+            vNfsuSpecular = clamp(
+              vec4(
+                ao * ( nfsuSpecularMin + pow( vdotn, nfsuSpecularPower ) * nfsuSpecularRange ),
+                ao * ( nfsuEnvmapMin.x + pow( vdotn, nfsuEnvmapPower ) * nfsuEnvmapRange.x )
+              ),
+              0.0,
+              1.0
             );
             vNfsuReflect = 2.0 * vdotn * n - v;
             vNfsmwNormal = n;
@@ -1725,8 +1763,6 @@ export class NfsuCarMeshController implements CarMeshController {
           `#include <fog_pars_fragment>
           ${NFSU_SKY_GLSL}
           ${NFSU_MAP_TEXEL_GLSL}
-          uniform vec3 nfsuEnvmapMin;
-          uniform vec3 nfsuEnvmapRange;
           uniform samplerCube nfsuEnvCube;
           uniform float nfsuHasEnvCube;
           uniform vec3 nfsmwLightDirections[ 3 ];
@@ -1745,14 +1781,12 @@ export class NfsuCarMeshController implements CarMeshController {
             #else
             vec4 texel = vec4( 1.0 );
             #endif
-            float ao = 1.0;
-            #ifdef USE_COLOR
-            ao = clamp( 2.0 * sRGBTransferOETF( vec4( vColor.rgb, 1.0 ) ).r, 0.0, 1.0 );
-            #endif
-            vec3 n = normalize( vNfsmwNormal );
-            vec3 h = normalize( normalize( vNfsmwView ) + nfsmwLightDirections[ 0 ] );
+            // the interpolated normal and view vector as they come (ps_2_x: not normalized again)
+            vec3 n = vNfsmwNormal;
+            vec3 l = nfsmwLightDirections[ 0 ];
+            float rv = clamp( dot( 2.0 * dot( n, l ) * n - l, vNfsmwView ), 0.0, 1.0 );
             float da = vNfsuDiffuse.a;
-            vec3 specular = 2.0 * pow( max( dot( n, h ), 0.0 ), 8.0 ) * da * ao * vNfsuSpecular.rgb;
+            vec3 specular = 2.0 * pow( rv, 16.0 ) * da * vNfsuSpecular.rgb;
             // the game's environment map (the world's cube 0.95 m above the car, looked up by world directions:
             // speed.exe's cube in the camera's axes looked up by the ray x WorldView is the same), else the sky
             vec3 env = nfsuHasEnvCube > 0.5
@@ -1760,8 +1794,8 @@ export class NfsuCarMeshController implements CarMeshController {
               : nfsuHasSky > 0.5
                 ? sRGBTransferOETF( vec4( textureCube( nfsuCube, nfsuCubeMatrix * normalize( vNfsuReflect ) ).rgb, 1.0 ) ).rgb
                 : vec3( 0.0 );
-            env *= ao * ( nfsuEnvmapMin.x + vNfsuSpecular.w * nfsuEnvmapRange.x ) * da;
-            vec3 diffuse = texel.rgb * ao * vNfsuDiffuse.rgb;
+            env *= 0.5 * vNfsuSpecular.w * da;
+            vec3 diffuse = texel.rgb * vNfsuDiffuse.rgb;
             ${envOnly ? 'diffuse = vec3( 0.0 ); specular = vec3( 0.0 );' : ''}
             vec3 rgb = diffuse + specular + env;
             float a = clamp( texel.a * da, 0.0, 1.0 );
@@ -1900,9 +1934,10 @@ export class NfsuCarMeshController implements CarMeshController {
           );
           // moved to the camera (Speed1.exe 0x5443f0, speed2.exe 0x490920)
           position.addScaledVector(toCamera, reflected ? reflectedOffset : (layer.offset ?? 0));
-          material.opacity = size > 0 ? color[3] : 0;
+          const targetMaterial = target.material as MeshBasicMaterial;
+          targetMaterial.opacity = size > 0 ? color[3] : 0;
           // the game's colour as the screen shows it
-          material.color.setRGB(color[0], color[1], color[2], SRGBColorSpace);
+          targetMaterial.color.setRGB(color[0], color[1], color[2], SRGBColorSpace);
           faceCamera(target.matrixWorld, view, size / 2, toCamera, position);
         };
         this.flareDraws.set(mesh, draw);
@@ -1912,8 +1947,91 @@ export class NfsuCarMeshController implements CarMeshController {
         };
         this.root.add(mesh);
         this.flares.push(mesh);
+        if (this.nfsmw && kind === 'brakelight') {
+          this.addTrailFlares(mesh, draw);
+        }
       });
     });
+  }
+
+  /**
+   * NFSMW's nitrous light trail of a brake light flare (speed.exe 0x744e20, the player views, not the reflection): while
+   * the nitrous is on (render info +0x117c) and the car moves faster than 0.2 m/s, CarRenderInfo::RenderFlaresOnCar
+   * 0x742950 again with the headlights off (flags 8) for the type 1 flares only (mode 2: the brake lights, their own
+   * intensities) at 8 points along each of 3 segments between the car's matrices of this frame and the two before
+   * (`NFSMW_TRAIL_SEGMENTS`), each point i / 8 of the way with the matrix of its segment's start: a streak of tail
+   * light glows behind the car
+   */
+  private addTrailFlares(
+    flare: Mesh,
+    draw: (target: Mesh, view: Camera, rootMatrix: Matrix4, reflected?: boolean) => void,
+  ) {
+    const rootMatrix = new Matrix4();
+    const from = new Vector3();
+    const to = new Vector3();
+    NFSMW_TRAIL_SEGMENTS.forEach(([start, end]) => {
+      for (let i = 1; i <= NFSMW_TRAIL_POINTS; i++) {
+        const material = (flare.material as MeshBasicMaterial).clone();
+        this.materials.push(material);
+        const mesh = new Mesh(flare.geometry, material);
+        mesh.name = `${flare.name}_trail`;
+        mesh.matrixAutoUpdate = false;
+        mesh.frustumCulled = false;
+        mesh.renderOrder = flare.renderOrder;
+        mesh.visible = false;
+        mesh.onBeforeRender = (renderer, scene, view) => {
+          const matrices = this.trailMatrices;
+          if (!matrices) {
+            material.opacity = 0;
+            return;
+          }
+          from.setFromMatrixPosition(matrices[start]);
+          to.setFromMatrixPosition(matrices[end]);
+          rootMatrix.copy(matrices[start]).setPosition(from.lerp(to, i / NFSMW_TRAIL_POINTS));
+          draw(mesh, view, rootMatrix);
+        };
+        this.root.add(mesh);
+        this.trailFlares.push(mesh);
+      }
+    });
+  }
+
+  // NFSMW: this frame's car matrix into the trail's history (0x744e20 keeps the last 3 frames'), the trail's matrices
+  // while the nitrous is on and the car moves; its flares shown from the next frame
+  private updateTrail(now: number) {
+    if (!this.trailFlares.length) {
+      return;
+    }
+    const samples = this.trailSamples;
+    samples.push({ time: now, matrix: this.root.matrixWorld.clone() });
+    const oldest = now - 2 * NFSMW_TRAIL_FRAME_MS;
+    while (samples.length > 2 && samples[1].time <= oldest) {
+      samples.shift();
+    }
+    const shown = this._nitrous && Math.abs(this._speed) > NFSMW_TRAIL_SPEED;
+    this.trailMatrices = shown ? [0, 1, 2].map(k => this.trailMatrixAt(now - k * NFSMW_TRAIL_FRAME_MS)) : null;
+    this.trailFlares.forEach(mesh => (mesh.visible = shown));
+  }
+
+  // the car's world matrix at `time` (ms) of the history: its positions interpolated, its rotations slerped; the
+  // oldest before the history
+  private trailMatrixAt(time: number): Matrix4 {
+    const samples = this.trailSamples;
+    let i = samples.length - 1;
+    while (i > 0 && samples[i].time > time) {
+      i--;
+    }
+    const a = samples[i];
+    const b = samples[i + 1];
+    if (!b || a.time >= time || b.time <= a.time) {
+      return a.matrix.clone();
+    }
+    const f = (time - a.time) / (b.time - a.time);
+    const [pa, qa, sa] = [new Vector3(), new Quaternion(), new Vector3()];
+    const [pb, qb, sb] = [new Vector3(), new Quaternion(), new Vector3()];
+    a.matrix.decompose(pa, qa, sa);
+    b.matrix.decompose(pb, qb, sb);
+    return new Matrix4().compose(pa.lerp(pb, f), qa.slerp(qb, f), sa.lerp(sb, f));
   }
 
   // a flare's intensity (`nfsuFlareIntensity`); NFSU2: no centre brake light with an aftermarket spoiler on some cars
@@ -2162,6 +2280,7 @@ export class NfsuCarMeshController implements CarMeshController {
     this.lastParticleTick = now;
     this.particles.tick(seconds, this.velocity, this.nitrousSources());
     this.root.updateWorldMatrix(true, false);
+    this.updateTrail(now);
     this.particles.draw(camera, this.root);
   }
 
@@ -2171,6 +2290,7 @@ export class NfsuCarMeshController implements CarMeshController {
     this.particles.dispose();
     this.particleDriver.geometry.dispose();
     this.flares.forEach(x => x.removeFromParent());
+    this.trailFlares.forEach(x => x.removeFromParent());
     this.copies.forEach(copies => copies.forEach(x => x.removeFromParent()));
     this.flareGeometry?.dispose();
     this.materials.forEach(x => x.dispose());
