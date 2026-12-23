@@ -334,8 +334,10 @@ vertex colours), `eac-images-and-audio`.
   HCVehicle_SetupWheels 0x414a50: wheels at HCVehicle +0x79c, 0x128 bytes each) and get a camber term of its +0x18
   (0 at rest; the body's angle +0x170 x 1.05 front, 1.02 rear, HCVehicle_TyreForces 0x426600). The table repeats
   curves (7 and 11 one record but for the name, 2 their lateral force: `TIRE_TYPE_LABELS`) and has no longitudinal
-  ones. PeakFriction goes to the wheels' +0x110, which nothing found reads (not the forces, not their grip limits
-  0x427c50 / 0x427dc0).
+  ones. PeakFriction goes to the wheels' +0x110; in game it changes the grip (rear 1.0 / 3.0 / 5.0 on the F50: traction,
+  slides, wheelspin), but no reader is found (not the force lookups, not their grip limits 0x427c50 / 0x427dc0, no
+  instruction addressing a wheel's +0x110 in the physics): a debugger's "find what accesses" on a car's +0x8ac would
+  show it. `car_hp.ini` is the NFS Edition's file (role 1).
 - GUI: `Nfs6CarIniBlockUiComponent` (`frontend/.../editor/eac/nfs6-car-ini.block-ui/`; the exe's formulas in
   `nfs6-car-specs.ts`: torque curve fill and lookup, gearing, drive force, shift speeds, aero, the tyres' lateral
   grip by slip angle at the static wheel loads with the grip factor of their width, the rolling resistance of RollingResistanceFactor (0x426c20, signed;

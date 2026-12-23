@@ -473,9 +473,10 @@ def _tire_keys(which: str):
             'PeakFriction',
             IniFloat(default=1.6),
             f"{_TIRE} -> record +0x18; missing: 1.6 (error logged); then raised to the largest of the type's first "
-            'curve x ForceScale x 0.00025. HCVehicle_SetupWheels 0x414a50 copies it to the wheels of the axle (+0x110); '
-            'nothing found reads either: not the tyre forces (0x423f30, 0x424080) nor their grip limits (0x427c50, '
-            "0x427dc0: the road's friction, TractionCoefft).",
+            'curve x ForceScale x 0.00025. HCVehicle_SetupWheels 0x414a50 copies it to the wheels of the axle (+0x110). '
+            'In game it changes the grip (rear 1.0 / 3.0 / 5.0 on the F50: less or more traction, easier or harder '
+            'slides; 5.0 about no wheelspin); the code using it is not traced: not the tyre force lookups (0x423f30, '
+            "0x424080) nor their grip limits (0x427c50, 0x427dc0: the road's friction, TractionCoefft).",
         ),
         _k(
             'ForceScale',
@@ -608,7 +609,7 @@ class Nfs6CarIni(IniFile):
             **super().schema,
             'block_description': f'NFS Hot Pursuit 2 PC car physics, {self.ini_role}. HCVehicle_Load 0x415030 copies '
             'the values of a car of the same type already loaded (0x4de9f0), else CarIni_Load 0x422bd0 picks the file '
-            "by the car's role: car_hp.ini for role 1 or while 0x83a5f4 is set (hot pursuit), car_cop.ini for role 3 "
+            "by the car's role: car_hp.ini for role 1 or while 0x83a5f4 is set (NFS Edition), car_cop.ini for role 3 "
             'or while 0x83a5f8 is set, carracer.ini for role 2 (AI racers), car.ini otherwise; the four files have '
             'the same keys. Sections read in order: [basic] (0x420020), [engineblock] (0x4218b0), [transmission] '
             '(0x421120), [rearend], [brake_front] / [brake_rear] (0x422060), [tire_front] / [tire_rear] (0x4222c0), '
@@ -620,7 +621,7 @@ class Nfs6CarIni(IniFile):
 
 
 class Nfs6CarHpIni(Nfs6CarIni):
-    ini_role = '`car_hp.ini`: the car in hot pursuit races (role 1, or the global flag 0x83a5f4)'
+    ini_role = '`car_hp.ini`: the NFS Edition of the car (role 1, or the global flag 0x83a5f4)'
     Fields = ini_fields_class(_CAR_INI_SECTIONS)
 
 

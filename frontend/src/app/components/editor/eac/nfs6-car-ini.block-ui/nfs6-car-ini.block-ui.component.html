@@ -166,9 +166,9 @@
             them, SlipAngleScale stretches them along the slip angle (entry i at (i + 1) × 2° / SlipAngleScale), the
             wheel load scales them (about × 1 at 4000 N, 0x423f30 / 0x424080) and so does the wheels' grip factor of
             SectionWidth (Grip below, HCVehicle_SetupWheels 0x414a50). The table has no longitudinal curves, and it
-            repeats some: 7 and 11 are one tyre, 2 has their lateral force. PeakFriction is not drawn: nothing found in
-            the exe reads it. Not drawn either: a camber term of the body's lean (0 at rest), the slip angle eased below
-            6 m/s (0x4277d0).
+            repeats some: 7 and 11 are one tyre, 2 has their lateral force. Not drawn: PeakFriction (in game it changes
+            traction, sliding and wheelspin; how the exe uses it is not traced), a camber term of the body's lean (0 at
+            rest), the slip angle eased below 6 m/s (0x4277d0).
           </p>
           <table class="gear-table">
             <thead>
