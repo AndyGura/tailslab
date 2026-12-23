@@ -60,7 +60,7 @@ from serializers.misc.nfs5_track_chunks import (
     nfs5_transform_point,
 )
 from resources.eac.geometries.nfs5 import crp_primitive_triangles, crp_stream_indices, crp_transform_normals
-from resources.eac.geometries.nfs6 import eagl_texture_file_name, is_eagl_car_model
+from resources.eac.geometries.nfs6 import eagl_texture_file_name, eagl_to_export, is_eagl_car_model
 from serializers.misc.path_utils import escape_chars
 
 
@@ -4877,6 +4877,13 @@ def eagl_sub_meshes(
     return sub_meshes
 
 
+def eagl_mesh_to_export(mesh: SubMesh):
+    """An EAGL model's mesh (game axes: `eagl_sub_meshes`, `nfs6_car_scene`) in the export's axes (`eagl_to_export`:
+    X right, Y forward, Z up), its triangles in the export's corner order"""
+    mesh.change_axes(new_y='-z', new_z='y')
+    mesh.polygons = [p[::-1] for p in mesh.polygons]
+
+
 class EaglModelSerializer(BaseFileSerializer):
     ui = MODEL_UI
     linked_files = [NFS6_MODEL_TEXTURES, NFS6_CAR_SKINS, NFS6_CAR_INI, NFS6_CAR_ENVIRONMENT_MAP, NFS6_TRACKS_FOLDER]
@@ -4906,8 +4913,7 @@ class EaglModelSerializer(BaseFileSerializer):
             mtl_texture_alpha_modes=alpha_modes,
         )
         for mesh in scene.sub_meshes:
-            # game Y up -> Z up
-            mesh.change_axes(new_z='y', new_y='z')
+            eagl_mesh_to_export(mesh)
         return export_scenes([scene], path, self.settings)
 
     def _serialize_car(self, data: dict, meshes, path: str, id) -> List[str]:
@@ -4916,11 +4922,9 @@ class EaglModelSerializer(BaseFileSerializer):
         scene, skins = nfs6_car_scene(data, meshes, path, id)
         # game axes: X right, Y up, car front at -Z. Exported: X right, Y forward, Z up
         for mesh in scene.sub_meshes:
-            mesh.change_axes(new_y='-z', new_z='y')
-            mesh.polygons = [p[::-1] for p in mesh.polygons]
+            eagl_mesh_to_export(mesh)
         for dummy in scene.dummies:
-            x, y, z = dummy['position']
-            dummy['position'] = [x, -z, y]
+            dummy['position'] = eagl_to_export(dummy['position'])
         paths = export_scenes([scene], path, self.settings)
         skins_path = path_join(path, 'skins.json')
         with open(skins_path, 'w') as f:

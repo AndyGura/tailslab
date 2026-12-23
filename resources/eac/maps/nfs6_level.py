@@ -17,9 +17,9 @@ What NFSHP2.exe does (decompiled functions in nfs-web `decomp/nfs6/port-work/tra
   floors (`compNN.viv` mesh.sim), separate geometry whose corners lie on drawn vertices: a moved vertex takes the
   corners at it along (resources/eac/maps/nfs6_floor.py).
 
-Coordinates: the export space of the viewer is game x, z, y (Z up). A prop's drawn rotation in it is the quaternion
-(x, z, y, w) of the file's (x, y, z, w): swapping y and z mirrors the axis and negates the angle, which the transpose
-negates back.
+Coordinates: the export space of the viewer is game x, -z, y (Z up, `eagl_to_export`: a turn, the game's models are
+right-handed). A prop's drawn rotation in it is the quaternion (-x, z, -y, w) of the file's (x, y, z, w): the transpose
+(the inverse turn) with its axis in the export's axes.
 """
 
 import hashlib
@@ -104,16 +104,17 @@ def level_props(level_data: Optional[dict]) -> List[Nfs6LevelProp]:
 
 
 def export_rotation(rotation) -> List[float]:
-    """The drawn rotation of a prop in the viewer's export space, quaternion [x, y, z, w], of the file's (x, y, z, w)"""
+    """The drawn rotation of a prop in the viewer's export space, quaternion [x, y, z, w], of the file's (x, y, z, w):
+    its inverse (the game draws the transpose of its matrix) with the axis in the export's axes (`eagl_to_export`)"""
     x, y, z, w = rotation
-    return [x, z, y, w]
+    return [-x, z, -y, w]
 
 
 def file_rotation(rotation: List[float]) -> List[float]:
     """The file's quaternion (x, y, z, w) of a drawn rotation in export space ([x, y, z, w]), a unit one"""
     x, y, z, w = rotation
     norm = (x * x + y * y + z * z + w * w) ** 0.5 or 1.0
-    return [x / norm, z / norm, y / norm, w / norm]
+    return [-x / norm, -z / norm, y / norm, w / norm]
 
 
 def dummy_quaternion(rotation) -> List[float]:
@@ -155,11 +156,12 @@ def model_digest(levelg_data: Optional[dict]) -> str:
 
 
 def prop_handle(race, prop: Nfs6LevelProp, chunk: int, level_id: str) -> Dict[str, Any]:
-    x, y, z = prop.position
+    from resources.eac.geometries.nfs6 import eagl_to_export
+
     return {
         'id': str(prop.index),
         'chunk': chunk,
-        'position': [x, z, y],
+        'position': eagl_to_export(prop.position),
         'rotation': export_rotation(prop.rotation),
         'label': f'Prop {prop.index}' + (f' (model {prop.model})' if prop.model else ''),
         'match': {'gob': prop.index},
@@ -172,9 +174,10 @@ def prop_move_values(race, prop: Nfs6LevelProp, level_id: str, position, rotatio
     under it raised by its height, as the game puts it (none there: the height it had)"""
     from library.spatial_edit import ResourcePath
     from library.spatial_edit import float32
+    from resources.eac.geometries.nfs6 import eagl_from_export
 
     path = f'gob_definitions/objects/{prop.index}'
-    x, z = position[0], position[1]
+    x, _, z = eagl_from_export([position[0], position[1], 0.0])
     y = prop.position[1]
     floors = race.floors()
     if floors is not None:

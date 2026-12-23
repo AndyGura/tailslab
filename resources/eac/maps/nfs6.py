@@ -218,6 +218,12 @@ NFS6_ROUTE_SPATIAL_EDIT_KIND = route_spatial_edit_kind(
 )
 
 
+def _route_plane(points: List[List[float]]) -> List[List[float]]:
+    """Route points of the viewer (export x, y) on the game's ground plane (the paths' x, z, `Nfs6Race`), and back: the
+    export's y is the game's -z (`eagl_to_export`)"""
+    return [[p[0], -p[1]] for p in points]
+
+
 class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
     block_description = (
         'NFS6 race route (levelNN/aipaths.dat): the road graph for AI cars and the flight '
@@ -282,17 +288,17 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
 
     def race_route(self, read_data):
         route = self._race(read_data).route()
-        return (route.xy, route.closed) if route is not None and len(route.xy) > 1 else None
+        return (_route_plane(route.xy), route.closed) if route is not None and len(route.xy) > 1 else None
 
     def race_route_values(self, read_data, points, closed, start=None):
-        return self._race(read_data).route_values(points, closed, start)
+        return self._race(read_data).route_values(_route_plane(points), closed, start)
 
     def race_route_reversed_values(self, read_data, points, closed):
         reversed_points = [points[0], *points[:0:-1]] if closed else points[::-1]
-        return self._race(read_data).route_values(reversed_points, closed, turned=True)
+        return self._race(read_data).route_values(_route_plane(reversed_points), closed, turned=True)
 
     def race_route_heights(self, read_data, points):
-        return self._race(read_data).heights(points)
+        return self._race(read_data).heights(_route_plane(points))
 
     def race_route_distances(self, read_data, points, closed):
         from resources.eac.maps.nfs6_race import polyline_distances
@@ -300,7 +306,7 @@ class Nfs6AiPaths(RouteSpatialEditable, DeclarativeCompoundBlock):
         return polyline_distances(points, self.race_route_heights(read_data, points))
 
     def race_route_chunks(self, read_data, points):
-        return self._race(read_data).chunks_of(points)
+        return self._race(read_data).chunks_of(_route_plane(points))
 
     def spatial_handles(self, read_data, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
         from resources.eac.maps.nfs6_paths import PATH_KIND_GRAPHS, aim_point_handles, path_point_handles

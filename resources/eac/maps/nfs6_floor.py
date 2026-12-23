@@ -141,9 +141,9 @@ def mesh_sim_grid(corners, boundary: List[bool]) -> bytes:
 
 
 def floor_file_point(export_position: Point) -> Tuple[float, float, float]:
-    """A point of a compartment model's export space (x, z, y of the AI paths) in the floor file's coordinates
-    (x, y, -z)"""
-    return float(export_position[0]), float(export_position[2]), -float(export_position[1])
+    """A point of a compartment model's export space (`eagl_to_export`: x, -z, y of the AI paths) in the floor file's
+    coordinates (x, y, -z of the AI paths)"""
+    return float(export_position[0]), float(export_position[2]), float(export_position[1])
 
 
 def compartment_viv(compartment_path: str) -> Optional[str]:

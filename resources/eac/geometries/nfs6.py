@@ -407,31 +407,36 @@ def is_eagl_car_model(meshes: List[EaglMesh]) -> bool:
     return any(m.shader.startswith('EASVehicle') for m in meshes)
 
 
-def _to_export(v, car: bool) -> List[float]:
-    """Game axes (Y up) to the exports' ones: a car X right, Y forward, Z up (front at game -Z), the other models Y and
-    Z swapped"""
-    return [v[0], -v[2], v[1]] if car else [v[0], v[2], v[1]]
+def eagl_to_export(v) -> List[float]:
+    """EAGL axes to the exports' (X right, Y forward, Z up): (x, -z, y), a turn about X. NFSHP2.exe's models are
+    right-handed with Y up (a car's front at -Z, its left wheels and driver at -X; the lettering of the textures reads
+    from outside), every one of them: cars, actors, the track's compartments, props and sky. The game's world (physics,
+    camera, mesh.sim) is the models' with z negated (`Nfs6Persist_DrawSky` 0x4387d0). The game's triangles wind the
+    other way round than the exports': they are reversed (`eagl_export_triangle`)"""
+    return [v[0], -v[2], v[1]]
 
 
-def _from_export(v, car: bool) -> Tuple[float, float, float]:
-    return (v[0], v[2], -v[1]) if car else (v[0], v[2], v[1])
+def eagl_from_export(v) -> Tuple[float, float, float]:
+    """The EAGL position of an export one (`eagl_to_export`)"""
+    return (v[0], v[2], -v[1])
+
+
+def eagl_export_triangle(triangle) -> tuple:
+    """A triangle of an EAGL model with its corners in the exports' order (`eagl_to_export`)"""
+    return tuple(triangle[::-1])
 
 
 class _EaglMeshLayout(VertexRecordLayout):
     """The vertices and triangles of an EAGL model as the model editor edits them (`EaglMeshSpatialEditable`): the
-    records of each mesh's vertex buffer (`VertexRecordLayout`), a car's triangles in the export's corner order"""
+    records of each mesh's vertex buffer (`VertexRecordLayout`), the triangles in the export's corner order"""
 
     def __init__(self, data: dict):
         elf = _EaglElf(data)
         self.meshes = read_eagl_meshes(data)
-        self.car = is_eagl_car_model(self.meshes)
         # offset of ".data" in `sections_data`
         self.base = data['section_headers'][elf.data_index]['offset'] - ELF_HEADER_SIZE
         super().__init__(
-            [
-                (mesh.vertices, mesh.normals, [t[::-1] for t in mesh.triangles] if self.car else mesh.triangles)
-                for mesh in self.meshes
-            ]
+            [(mesh.vertices, mesh.normals, [eagl_export_triangle(t) for t in mesh.triangles]) for mesh in self.meshes]
         )
 
     def offset(self, mesh: int, record: int) -> int:
@@ -444,8 +449,8 @@ class EaglMeshSpatialEditable(VertexRecordSpatialEditable):
     """Vertex, triangle and normal edits of an EAGL model (`EaglModel`, the model editor): a vertex is a place of a mesh
     (`_EaglMeshLayout`, `VertexRecordSpatialEditable`); a triangle has the texture coordinates of its corners' records
     (the main texture's UV set, two floats). Every change is a `BytesAt` of `sections_data`. Export space: the axes of
-    the export, `_to_export`; the handles' parts are the mesh indices of the exported mesh names ("mesh_<i>_<texture>",
-    a car's "<lod>_<i>_<geometry>")"""
+    the export, `eagl_to_export`; the handles' parts are the mesh indices of the exported mesh names
+    ("mesh_<i>_<texture>", a car's "<lod>_<i>_<geometry>")"""
 
     # the model's resource, given before every spatial call (`spatial_edit_resource`): a track compartment's floor
     # follows its vertices (resources/eac/maps/nfs6_floor.py)
@@ -476,18 +481,18 @@ class EaglMeshSpatialEditable(VertexRecordSpatialEditable):
 
     def record_position(self, read_data, mesh: int, record: int) -> List[float]:
         layout = self._layout(read_data)
-        return _to_export(self._floats(read_data, layout.offset(mesh, record)), layout.car)
+        return eagl_to_export(self._floats(read_data, layout.offset(mesh, record)))
 
     def record_normal(self, read_data, mesh: int, record: int) -> Optional[List[float]]:
         layout = self._layout(read_data)
         normal = layout.meshes[mesh].normal_offset
         if normal is None:
             return None
-        return _to_export(self._floats(read_data, layout.offset(mesh, record) + normal), layout.car)
+        return eagl_to_export(self._floats(read_data, layout.offset(mesh, record) + normal))
 
     def record_position_values(self, read_data, mesh: int, records: List[int], position: List[float]) -> Dict[str, Any]:
         layout = self._layout(read_data)
-        stored = struct.pack('<3f', *_from_export(position, layout.car))
+        stored = struct.pack('<3f', *eagl_from_export(position))
         return {'sections_data': [BytesAt(layout.offset(mesh, r), stored) for r in records]}
 
     def record_normal_values(self, read_data, mesh: int, records: List[int], normal: List[float]) -> Dict[str, Any]:
@@ -495,7 +500,7 @@ class EaglMeshSpatialEditable(VertexRecordSpatialEditable):
         normal_offset = layout.meshes[mesh].normal_offset
         if normal_offset is None:
             return {}
-        stored = struct.pack('<3f', *_from_export(normal, layout.car))
+        stored = struct.pack('<3f', *eagl_from_export(normal))
         return {'sections_data': [BytesAt(layout.offset(mesh, r) + normal_offset, stored) for r in records]}
 
     def _label(self, layout: _EaglMeshLayout, mesh: int) -> str:
@@ -678,7 +683,7 @@ class EaglSkeletonSpatialEditable(DummySpatialEditable):
             {
                 'id': bone.name,
                 'chunk': 0,
-                'position': _to_export(bone.position, True),
+                'position': eagl_to_export(bone.position),
                 'rotation': None,
                 'label': bone.name,
             }
@@ -691,7 +696,7 @@ class EaglSkeletonSpatialEditable(DummySpatialEditable):
         _, records = _eagl_skeleton_records(elf)
         bones = read_eagl_skeleton(read_data)
         index = next(i for i, b in enumerate(bones) if b.name.lower() == handle_id.lower())
-        delta = [a - b for a, b in zip(_from_export(position, True), bones[index].position)]
+        delta = [a - b for a, b in zip(eagl_from_export(position), bones[index].position)]
         base = read_data['section_headers'][elf.data_index]['offset'] - ELF_HEADER_SIZE
 
         def rotation(i: int) -> Tuple[float, ...]:

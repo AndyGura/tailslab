@@ -1753,17 +1753,23 @@ NFS3_TRACK_SKY = LinkedFile(
 )
 
 
-def export_prop_models(path: str, models: Dict[str, List[SubMesh]], texture_path, settings) -> List[str]:
+def export_prop_models(
+    path: str, models: Dict[str, List[SubMesh]], texture_path, settings, to_export_axes=None
+) -> List[str]:
     """Every prop model `models` (model id -> its meshes, game axes) in its own folder "props/<model id>/", like any
     other single model exported by the converter: "geometry.obj" + "material.mtl" (`texture_path(texture)`: the
-    path of a texture from the model's folder, the track's "textures/"), as `settings` ask"""
+    path of a texture from the model's folder, the track's "textures/"), as `settings` ask; `to_export_axes(mesh)` puts
+    a mesh in the export's axes (default: Y and Z swapped)"""
     if not models:
         return []
     scenes = []
     for model_id in sorted(models):
         meshes = models[model_id]
         for mesh in meshes:
-            mesh.change_axes(new_z='y', new_y='z')
+            if to_export_axes is None:
+                mesh.change_axes(new_z='y', new_y='z')
+            else:
+                to_export_axes(mesh)
         scenes.append(
             Scene(
                 name='body',
@@ -4629,7 +4635,7 @@ def nfs6_route_model_files(drvpath: Optional[str], track_dir: Optional[str]) -> 
 
 
 # a change of what the track viewer's export writes of an NFS6 level makes every file of it again
-NFS6_TRACK_EXPORT_VERSION = 3
+NFS6_TRACK_EXPORT_VERSION = 4
 # one export of a level at a time: the GUI asks for chunks and handles from several threads at once
 _NFS6_TRACK_LOCK = threading.RLock()
 
@@ -4648,14 +4654,21 @@ def _nfs6_pivot(meshes) -> Tuple[float, float, float]:
     return tuple((min(v[k] for v in vertices) + max(v[k] for v in vertices)) / 2 for k in range(3))
 
 
+def _nfs6_layout_point(p) -> dict:
+    """A point of an NFS HP2 PC track (game axes) as the track layouts keep them ("terrain_chunks.json"): the export's
+    axes (`eagl_to_export`) with Y up, game x, y, -z"""
+    return {'x': p[0], 'y': p[1], 'z': -p[2]}
+
+
 def _nfs6_prop_dummy(prop, model_id: str, pivot) -> dict:
     """The dummy of an NFS HP2 PC level's prop (`Nfs6LevelProp`) in the chunk at `pivot` (game axes): position
     relative to it and its drawn rotation in export axes, `gob` the game object's index (its handles' `match`)"""
+    from resources.eac.geometries.nfs6 import eagl_to_export
     from resources.eac.maps.nfs6_level import dummy_quaternion
 
     return {
         'name': f'prop_{prop.index}',
-        'position': _to_export_axes([prop.position[k] - pivot[k] for k in range(3)]),
+        'position': eagl_to_export([prop.position[k] - pivot[k] for k in range(3)]),
         'quaternion': dummy_quaternion(prop.rotation),
         'properties': {'is_prop': True, 'type': 'model', 'model_ref_id': model_id, 'gob': prop.index},
     }
@@ -4665,18 +4678,21 @@ def _nfs6_export_prop_models(path: str, models: Dict[str, list], texture_names: 
     """The levelG.o models `models` (model id -> EAGL meshes, in the model's coordinates) as "props/<model id>/"
     geometry.obj + material.mtl: meshes named "<model>_<i>_<texture>" (the track's textures of "textures/": the props
     controller gives them the terrain's materials)"""
-    from serializers.geometries import eagl_sub_meshes
+    from serializers.geometries import eagl_mesh_to_export, eagl_sub_meshes
 
     meshes = {
         model_id: eagl_sub_meshes(model, texture_names, f'{model_id.rsplit("-", 1)[0]}_')
         for model_id, model in models.items()
     }
-    return export_prop_models(path, meshes, lambda x: f'../../textures/{x}.png', _GUI_CHUNK_EXPORT_SETTINGS)
+    return export_prop_models(
+        path, meshes, lambda x: f'../../textures/{x}.png', _GUI_CHUNK_EXPORT_SETTINGS, eagl_mesh_to_export
+    )
 
 
 class Nfs6AiPathsSerializer(BaseFileSerializer):
-    """NFS6 race route: geometry of route compartments, one terrain chunk per compartment. Chunk
-    positions (centers of model bounding boxes, in game coordinates) are saved to "terrain_chunks.json". The GUI's
+    """NFS6 race route: geometry of route compartments, one terrain chunk per compartment, in the export's axes
+    (`eagl_to_export`). Chunk positions (centers of model bounding boxes, `_nfs6_layout_point`) are saved to
+    "terrain_chunks.json". The GUI's
     track viewer exports every compartment of the location instead, one of overlapping variants
     (`serialize_chunks`), with the race route's files"""
 
@@ -4692,7 +4708,9 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
         from library import require_resource
         from library.loader import path_to_name
         from resources.eac.geometries.nfs6 import read_eagl_meshes
+        from resources.eac.geometries.nfs6 import eagl_to_export
         from serializers.geometries import (
+            eagl_mesh_to_export,
             eagl_sub_meshes,
             export_fsh_textures,
             find_eagl_texture_archive,
@@ -4733,9 +4751,7 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
                     {
                         'name': ai_path['name'],
                         'closed': False,
-                        'points': [
-                            [p['position']['x'], p['position']['z'], p['position']['y']] for p in ai_path['points']
-                        ],
+                        'points': [eagl_to_export([p['position'][k] for k in 'xyz']) for p in ai_path['points']],
                     }
                 )
         scenes = [map_scene]
@@ -4748,13 +4764,13 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
             names = texture_names[eagl_texture_archive_name(file_name)]
             sub_meshes = eagl_sub_meshes(meshes, names, f'{file_name.split(".")[0]}_', pivot)
             for mesh in sub_meshes:
-                mesh.change_axes(new_z='y', new_y='z')
+                eagl_mesh_to_export(mesh)
             if self.settings.maps__save_as_chunked:
-                chunk_positions.append({'x': pivot[0], 'y': pivot[1], 'z': pivot[2]})
+                chunk_positions.append(_nfs6_layout_point(pivot))
                 scenes.append(terrain_chunk_scene(f'terrain_chunk_{i}', sub_meshes))
             else:
                 for mesh in sub_meshes:
-                    mesh.pivot_offset = (-pivot[0], -pivot[2], -pivot[1])
+                    mesh.pivot_offset = tuple(eagl_to_export([-v for v in pivot]))
                 map_scene.sub_meshes.extend(sub_meshes)
         exported = export_scenes(scenes, path, self.settings)
         if self.settings.maps__save_as_chunked:
@@ -4773,7 +4789,7 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
         those whose node's fog changed; `files`: "terrain_chunks.json", the textures and the location's sky and
         persistent model (written when the compartments changed, `_whole_track_files`), "race_route.json",
         "race_ground.json" and "ai_paths.json" (every call). Returns {'chunk_count', 'chunks': {k: {'fingerprint', 'files', 'position'}},
-        'files'}, positions in game coordinates (Y up)"""
+        'files'}, positions as the layouts keep them (`_nfs6_layout_point`: the export's axes with Y up)"""
         from resources.eac.maps import nfs6_level
         from resources.eac.maps.nfs6 import NFS6_LEVEL_PROPS
         from resources.eac.maps.nfs6_race import Nfs6Race, _file_data
@@ -4837,7 +4853,7 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
             return {
                 'chunk_count': len(files_of),
                 'chunks': {
-                    k: {**chunk_state, 'position': [float(v) for v in state['pivots'][k]]}
+                    k: {**chunk_state, 'position': [float(v) for v in _nfs6_layout_point(state['pivots'][k]).values()]}
                     for k, chunk_state in states.items()
                 },
                 'files': files,
@@ -4937,7 +4953,7 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
             names, modes = export_fsh_textures(archive, aliases, path, archive_name[0])
             textures[archive_name] = names
             alpha_modes.update(modes)
-        files = [write_terrain_chunks_json(path, [{'x': p[0], 'y': p[1], 'z': p[2]} for p in pivots])]
+        files = [write_terrain_chunks_json(path, [_nfs6_layout_point(p) for p in pivots])]
         files += [path_join(path, f'textures/{name}.png') for name in alpha_modes]
         files += nfs6_model_files(path, nfs6_persist_models(persist))
         state = {'key': key, 'files': files, 'pivots': pivots, 'textures': textures, 'alpha_modes': alpha_modes}

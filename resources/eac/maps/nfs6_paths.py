@@ -8,6 +8,7 @@ import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from library.spatial_edit import SpatialEditKind, SpatialHandle, float32
+from resources.eac.geometries.nfs6 import eagl_from_export, eagl_to_export
 from resources.eac.maps.nfs6_race import NODE_TOLERANCE, _xyz
 
 NFS6_AI_PATH_SPATIAL_EDIT_KIND: SpatialEditKind = {
@@ -62,9 +63,8 @@ _AIM_FALLOFF: Dict[str, int] = {}
 
 
 def _export(point: dict) -> List[float]:
-    """A path point's position in the viewer's export space (x, z, y of the file's)"""
-    x, y, z = _xyz(point)
-    return [x, z, y]
+    """A path point's position in the viewer's export space (`eagl_to_export`: x, -z, y of the file's)"""
+    return eagl_to_export(_xyz(point))
 
 
 def path_point_handles(race, data: dict, kind: str, chunks: Optional[List[int]] = None) -> List[SpatialHandle]:
@@ -101,7 +101,7 @@ def path_point_move_values(data: dict, kind: str, handle_id: str, position) -> D
     i, j = (int(x) for x in handle_id.split('/'))
     points = paths[i]['points']
     old = _xyz(points[j])
-    new = (float32(position[0]), float32(position[2]), float32(position[1]))
+    new = tuple(float32(v) for v in eagl_from_export(position))
     moved = [(i, j)]
     if j in (0, len(points) - 1):
         for k, path in enumerate(paths):
@@ -142,7 +142,7 @@ def racing_line_point(points: List[dict], j: int) -> List[float]:
     x, y, z = _xyz(points[j])
     ax, az = across_of(points, j)
     offset = points[j]['aim_offset']
-    return [x + ax * offset, z + az * offset, y]
+    return eagl_to_export((x + ax * offset, y, z + az * offset))
 
 
 def aim_offset_at(points: List[dict], j: int, position) -> float:
@@ -150,7 +150,8 @@ def aim_offset_at(points: List[dict], j: int, position) -> float:
     distance from the path point, snapped to the road's edges and the centre"""
     x, _, z = _xyz(points[j])
     ax, az = across_of(points, j)
-    offset = (position[0] - x) * ax + (position[1] - z) * az
+    px, _, pz = eagl_from_export([position[0], position[1], 0.0])
+    offset = (px - x) * ax + (pz - z) * az
     for edge in (max(points[j]['left_width'], 0.0), min(points[j]['right_width'], 0.0), 0.0):
         if abs(offset - edge) < AIM_SNAP:
             return float32(edge)
@@ -274,7 +275,7 @@ def path_point_edges(points: List[dict]) -> List[List[List[float]]]:
         x, y, z = _xyz(point)
         across = across_of(points, j)
         for line, width in ((left, point['left_width']), (right, point['right_width'])):
-            line.append([x + across[0] * width, z + across[1] * width, y])
+            line.append(eagl_to_export((x + across[0] * width, y, z + across[1] * width)))
     return [left, right]
 
 
@@ -285,7 +286,7 @@ def racing_line(points: List[dict]) -> List[List[float]]:
         x, y, z = _xyz(point)
         across = across_of(points, j)
         offset = point['aim_offset']
-        line.append([x + across[0] * offset, z + across[1] * offset, y])
+        line.append(eagl_to_export((x + across[0] * offset, y, z + across[1] * offset)))
     return line
 
 

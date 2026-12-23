@@ -97,7 +97,8 @@ const roads = (lines: number[][][] | undefined): TrackRoad[] =>
   (lines || []).filter(points => points.length > 1).map(points => ({ points: points.map(yUp), closed: false }));
 
 // The layout of an NFS Hot Pursuit 2 PC level from the serializer's files (written again after each change): chunk
-// positions of `terrain_chunks.json` (game coordinates), the race route and the other road paths of
+// positions of `terrain_chunks.json` (the export's axes with Y up: the game's x, y, -z), the race route and the other
+// road paths of
 // `race_route.json`, every road path and flight path of `ai_paths.json` and the race's compartments' floors
 // (`race_ground.json`: their edges, the chain's chunks and each one's floor). Without a route, the chunk centers, shown
 // as dots. A new route point snaps to the road paths

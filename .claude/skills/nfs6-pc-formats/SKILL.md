@@ -16,7 +16,8 @@ vertex colours), `eac-images-and-audio`.
 ## NFS6 sky (`tracks/<location>/persist.viv`: `skyg.o` + `sky.fsh`)
 
 - `serialize_sky` writes `persist.viv/sky.fsh/spherical.png` (same layout as TNFS; `library/utils/sky_spherical.py`
-  has the shared layout: centre column = +Z, a quarter right = +X, axes of the track data; +X until 2026-11-16, a quarter turn off in nfs-web) with
+  has the shared layout: centre column = the export's +Y, a quarter right = its +X; the models being right-handed, the
+  centre column looks along their -Z, a quarter right along +X, `test_right_of_the_centre_is_plus_x`) with
   `library/utils/nfs6_sky_to_spherical.py`: every pixel casts a ray from the eye against the triangles of the
   `skyg.o` meshes (`read_eagl_meshes`), perspective-correct UVs, texture repeated, times the vertex colour, meshes
   alpha blended in render method order. Verified in NFSHP2.exe (nfs-web `decomp/nfs6/NFSHP2.exe.gzf`, names there):
@@ -71,7 +72,7 @@ vertex colours), `eac-images-and-audio`.
   (0x430eb0: the pose's bone matrix, 0x42f010, through the car's matrix).
 - `Nfs6CarMeshController` (`nfs-three-lib`) replaces the materials' lighting with these shaders (helpers
   `nfs6Lit`, `nfs6PixelColor`... tested in `eagl-model.block-ui/nfs6-car-mesh-controller.spec.ts`, also by rendering),
-  world up = +z, sun position in the track export's axes (`nfs6TrackToWorld`). `sceneLighting` (a `SceneSun`) lights
+  world up = +z, sun position in the export's axes (`nfs6TrackToWorld`: (x, -z, y), as the car's). `sceneLighting` (a `SceneSun`) lights
   it by the scene instead: the sky / ground colors are means of `scene.background` (`SCENE_SKY_MEAN_GLSL`), the sun
   that one; `sceneReflection` reflects `scene.background` instead of the sphere map. The GUI lights the car with
   Parkland's lighting.ini by default (lighting radio: the locations or the viewer's sky; reflection: track / showroom
@@ -92,7 +93,13 @@ vertex colours), `eac-images-and-audio`.
   0x4d90f0: grid, AI places, start / finish line, objects, boxes), `drvpath.ini` (`Nfs6DrvPathIni`: the compartment
   chain and each node's fog), `levelG.o` + `level.fsh` (props), `lighting.ini`; `level.rob` is not read. Every
   `level.dat` and `drvpath.ini` of the game writes back byte-exact. Coordinates: the AI paths, `level.dat` and the
-  EAGL models share them; the physics' world and `mesh.sim` have z negated (so do `drvpath.ini`'s cop positions).
+  EAGL models share them; the physics' world and `mesh.sim` have z negated (so do `drvpath.ini`'s cop positions). The
+  models are right-handed with Y up (a car's front at -Z, its bones `*_LEFT`, `PLAYER` and `door_driver` at -X; the
+  lettering of the school bus `tschlbus` reads from outside only so): every export of them (cars, actors,
+  compartments, props, the sky, the track viewer's files, the model editor) takes (x, -z, y) of them, a turn
+  (`eagl_to_export`), triangles reversed (`eagl_export_triangle`); the layouts' Y-up points (`terrain_chunks.json`)
+  are x, y, -z. The game's "Mirrored" and "Backward Mirrored" races (game option 6 = 2, 3) mirror levels 0..2 and
+  3..5 as they draw them.
 - The race (NFSHP2.exe, decompiled functions and probes in nfs-web `decomp/nfs6/port-work/track-editor/`, the rules in
   `nfs6_race.py`'s docstring): the road paths make a graph (ends within 1 m on every axis meet); every node gets a race
   distance from the first line of `level.dat` kept (0x4ca680, 0x4bb7c0), walking back along the path of the lowest
@@ -153,7 +160,8 @@ vertex colours), `eac-images-and-audio`.
   the flight paths: the viewer's overlays "AI paths", "AI path widths" and "Helicopter paths".
 - The editor's other kinds (`Nfs6AiPaths`): `prop` (`NFS6_PROP_SPATIAL_EDIT_KIND`: the game objects, in the chunk
   whose floor holds them; moved over the ground, put on the floor under them + their height as the game does, turned
-  about the vertical; export rotation (x, z, y, w) of the file's (x, y, z, w); `ResourcePath`s of level.dat, which
+  about the vertical; export rotation (-x, z, -y, w) of the file's (x, y, z, w): the inverse turn, as the game draws
+  it, `test_prop_rotation_should_turn_the_exported_model_as_the_game_draws_it`; `ResourcePath`s of level.dat, which
   opens in its tab; `match` `gob`), `terrain` (`NFS6_TERRAIN_SPATIAL_EDIT_KIND`: the vertices of the chunk's
   compartment, its `EaglModel` kind `vertex` through `ResourcePath`s of `compNN.o`, which opens in its tab; ids
   `<chunk>/<vertex>`; several turn around their centre; the floor follows, below), `terrain_polygon`
@@ -279,9 +287,9 @@ vertex colours), `eac-images-and-audio`.
   are grouped by the normal they have when read (split normals: a group per flat face and side, a smooth surface's
   records one group); "Auto normals" per group, each triangle's side the one its corners' normals face (the Dog
   actor's strips wind both ways: 36 of its 216 triangles). Triangles: the strips' ones, corners in the export's order
-  (a car's reversed); parts: the mesh index of the exported names (`mesh_<i>_<texture>`, a car's
-  `<lod>_<i>_<geometry>`); texture coordinates: the main texture's UV set. Export space: a car (x, -z, y), the other
-  models (x, z, y) of the game's axes. Every change is a `BytesAt` of `sections_data` (the `.data` section).
+  (reversed); parts: the mesh index of the exported names (`mesh_<i>_<texture>`, a car's
+  `<lod>_<i>_<geometry>`); texture coordinates: the main texture's UV set. Export space: (x, -z, y) of the game's
+  axes, every model (`eagl_to_export`). Every change is a `BytesAt` of `sections_data` (the `.data` section).
   `EaglPolygonPropertiesComponent` (`eagl-polygon-properties/`): the meshes of the selected triangles (one shader and
   texture each), the UVs of one triangle in texels (a byte change of its records' floats, `float32Bytes`).
   Dummies (`EaglSkeletonSpatialEditable`, the edit kind `dummy`): a car model's are the bones of the skeleton.o of its
