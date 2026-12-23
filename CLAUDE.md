@@ -244,6 +244,9 @@ When you do:
   recognises the file in only. `create_new_file` refuses a path the loader would not
   read the new file at as the format, before writing. `test/library/test_new_files.py` creates every format and reads
   it back (same block, same bytes): a format whose empty file the loader does not recognise or read back stays out.
+- The GUI's menu bar (`app.component.html`, 30px) and its menus are CDK menus with the global `ui-menu` /
+  `ui-menu-item` / `ui-menu-separator` classes of `frontend/src/styles.scss` (colours as `--ui-*` tokens on `:root`),
+  not Material menus or toolbars.
 - GUI preferences that must survive a restart go in the general settings (`config.py` `_get_defaults()` +
   `general_config()`, `GeneralConfig` in `api-types.ts`, `patchGeneralConfig`), not `localStorage`: macOS / Windows
   run pywebview with its default `private_mode=True`, which forgets web storage when the app closes.

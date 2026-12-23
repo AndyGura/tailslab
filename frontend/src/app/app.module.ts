@@ -4,13 +4,11 @@ import { BrowserModule } from '@angular/platform-browser';
 import { AppRoutingModule } from './app-routing.module';
 import { AppComponent } from './app.component';
 import { ApiDelegateService } from './services/api/api-delegate.service';
-import { MatToolbarModule } from '@angular/material/toolbar';
-import { MatDividerModule } from '@angular/material/divider';
+import { CdkMenuModule } from '@angular/cdk/menu';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBarModule } from '@angular/material/snack-bar';
-import { MatMenuModule } from '@angular/material/menu';
 import { MatSelectModule } from '@angular/material/select';
 import { MatListModule } from '@angular/material/list';
 import { MatCheckboxModule } from '@angular/material/checkbox';
@@ -23,7 +21,6 @@ import { ReactiveFormsModule } from '@angular/forms';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { LandingPageComponent } from './components/landing-page/landing-page.component';
 import { ConverterComponent } from './components/converter/converter.component';
 import { ConfigComponent } from './components/config/config.component';
@@ -44,21 +41,18 @@ import { FileTabComponent } from './components/file-tab/file-tab.component';
     CommonModule,
     BrowserModule,
     AppRoutingModule,
-    MatToolbarModule,
+    CdkMenuModule,
     MatSnackBarModule,
-    MatDividerModule,
     MatTooltipModule,
     MatButtonModule,
     MatIconModule,
     MatDialogModule,
-    MatMenuModule,
     MatSelectModule,
     MatListModule,
     MatCheckboxModule,
     MatFormFieldModule,
     MatInputModule,
     MatProgressBarModule,
-    MatProgressSpinnerModule,
     ReactiveFormsModule,
     EditorModule,
     ConverterComponent,

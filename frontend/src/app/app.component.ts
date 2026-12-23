@@ -55,7 +55,7 @@ export class AppComponent implements OnInit {
     });
     // the tab bar under the toolbar with several files open: the editors' height leaves room for it
     this.files.tabs$.subscribe(tabs => {
-      document.documentElement.style.setProperty('--app-header-height', tabs.length > 1 ? '96px' : '64px');
+      document.documentElement.style.setProperty('--app-header-height', tabs.length > 1 ? '62px' : '30px');
     });
     this.mainService.openedForChange$.subscribe(tabs => {
       const names = tabs.map(t => this.getFileName(t.path)).join(', ');
