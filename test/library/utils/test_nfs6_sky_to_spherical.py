@@ -58,9 +58,10 @@ class TestNfs6Sky(unittest.TestCase):
         out = nfs6_sky_to_spherical(
             [(vertices, triangles, uvs, [], solid((255, 0, 0)))], clear_color=(0, 0, 0), width=W, height=H
         )
-        self.assertEqual(out[H // 2, 10, 0], 255)
-        self.assertEqual(out[H // 2 - 3, 10, 0], 0)
-        self.assertEqual(out[H // 2 + 3, 10, 0], 0)
+        # a float image: rounded when saved
+        self.assertAlmostEqual(out[H // 2, 10, 0], 255)
+        self.assertAlmostEqual(out[H // 2 - 3, 10, 0], 0)
+        self.assertAlmostEqual(out[H // 2 + 3, 10, 0], 0)
 
     def test_texture_coordinates_and_draw_order(self):
         # first mesh: left half of the texture red, right half green, once around; second: half transparent blue
