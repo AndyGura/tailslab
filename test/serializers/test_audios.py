@@ -28,7 +28,7 @@ class TestEaAudioStreamsSerializer(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
-    def _serialize(self, file_name: str, content: bytes):
+    def _serialize(self, file_name: str, content: bytes, ffmpeg=_fake_ffmpeg):
         path = os.path.join(self.tmp.name, file_name).replace('\\', '/')
         with open(path, 'wb') as f:
             f.write(content)
@@ -36,7 +36,7 @@ class TestEaAudioStreamsSerializer(unittest.TestCase):
         name, block, data = require_file(path)
         serializer = get_serializer(block, data)
         out = os.path.join(self.tmp.name, 'out', file_name)
-        with mock.patch('serializers.audios.subprocess.run', side_effect=_fake_ffmpeg) as run:
+        with mock.patch('serializers.audios.subprocess.run', side_effect=ffmpeg) as run:
             paths = serializer.serialize(data, out, id=name, block=block)
         return serializer.is_dir(block, data), out, paths, run
 
@@ -50,6 +50,20 @@ class TestEaAudioStreamsSerializer(unittest.TestCase):
             meta = json.load(f)
         self.assertFalse(meta['loop'])
         self.assertAlmostEqual(meta['loop_end_time_ms'], 1000 * 5 / 22050)
+
+    def test_an_ffmpeg_error_names_no_memory_address(self):
+        # ffmpeg's log lines name the address of their context, another one in every run: the skipped.txt of every
+        # conversion would differ
+        def failing(args, **kwargs):
+            stderr = b'[in#0 @ 0x799940c000] Error opening input: Invalid data found when processing input\n'
+            return subprocess.CompletedProcess(args, 1, stdout=b'', stderr=stderr)
+
+        with self.assertRaises(Exception) as raised:
+            self._serialize('TRACK0.ASF', ea_audio_stream(3, num_samples=6), ffmpeg=failing)
+        self.assertEqual(
+            str(raised.exception),
+            'FFmpeg could not decode the stream: [in#0] Error opening input: Invalid data found when processing input\n',
+        )
 
     def test_stream_without_codec_is_16_bit_pcm_decoded_without_ffmpeg(self):
         # NFS3 show1.mus: v0 header without codec tag, each SCDl chunk = amount of samples + interleaved stereo samples

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import traceback
 import wave
@@ -12,6 +13,16 @@ from library.linked_files import LinkedFile
 from library.utils.id import id_to_path, is_file_id
 from serializers import BaseFileSerializer
 from serializers.base import DIRECTORY_UI, UiSerialization, write_skipped
+
+
+# the address of the context ffmpeg's log lines name ("[in#0 @ 0x799940c000]"), another one in every run
+_FFMPEG_CONTEXT_ADDRESS = re.compile(r' @ 0x[0-9a-fA-F]+')
+
+
+def ffmpeg_error_text(stderr: bytes) -> str:
+    """The end of an ffmpeg error output, without the addresses of its log lines' contexts: the same in every run (the
+    error lines of a conversion's skipped.txt)"""
+    return _FFMPEG_CONTEXT_ADDRESS.sub('', stderr.decode(errors='replace'))[-500:]
 
 
 def eacs_loop_meta(header: Dict) -> Dict:
@@ -373,7 +384,7 @@ class EaAudioStreamsSerializer(BaseFileSerializer):
             capture_output=True,
         )
         if result.returncode != 0 or not result.stdout:
-            raise Exception(f'FFmpeg could not decode the stream: {result.stderr.decode(errors="replace")[-500:]}')
+            raise Exception(f'FFmpeg could not decode the stream: {ffmpeg_error_text(result.stderr)}')
         pcm = result.stdout[: len(result.stdout) - len(result.stdout) % (2 * channels)]
         num_samples = layer.get('num_samples', len(pcm) // (2 * channels))
         return pcm, channels, sampling_rate, ea_sound_patch_loop_meta(layer, num_samples, sampling_rate)
