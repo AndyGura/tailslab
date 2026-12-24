@@ -4762,7 +4762,8 @@ NFS6_MODEL_TEXTURES = LinkedFile(
     _eagl_texture_files,
     applies=lambda id: _eagl_own_archive_textures(id) is None,
     offer=lambda id: _find_files_next_to(id_to_path(id), '*.fsh'),
-    formats=SHPI_IMAGES,
+    # an FSH, or the "persist.viv" holding it
+    formats=SHPI_IMAGES + ('BigfBlock',),
 )
 
 

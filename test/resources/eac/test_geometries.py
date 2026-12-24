@@ -879,6 +879,35 @@ class TestEaglModel(unittest.TestCase):
         # the triangles (1, 0, 2), (1, 2, 3) in the export's corner order
         self.assertEqual(struct.unpack_from(f'<{count}I', buffer, offset), (2, 0, 1, 3, 2, 1))
 
+    def test_a_track_compartment_should_be_exported_with_the_textures_of_its_location_s_persist_viv(self):
+        import tempfile
+
+        from library import require_file
+        from serializers import get_serializer
+        from serializers.base import ResourceSerializer
+
+        # Mediterranean's comp11.o next to its location's "persist.viv", which holds "track.fsh" (only the six textures
+        # comp11.o draws: the game's archive is 3.7 MB)
+        name, block, data = require_file('test/samples/nfs6_tracks/Medit/comp11.o')
+        settings = dict(ResourceSerializer.settings)
+        try:
+            serializer = get_serializer(block, data)
+            serializer.patch_settings(
+                {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+            )
+            with tempfile.TemporaryDirectory() as folder:
+                serializer.serialize(data, folder, id=name, block=block)
+                with open(os.path.join(folder, 'material.mtl')) as f:
+                    textures = sorted(re.findall(r'map_Kd (\S+)', f.read()))
+                texture_folder = os.path.join(folder, 'textures')
+                written = sorted(os.listdir(texture_folder)) if os.path.isdir(texture_folder) else []
+        finally:
+            ResourceSerializer.settings.clear()
+            ResourceSerializer.settings.update(settings)
+        names = [f'{x}.png' for x in ('0019', '0079', '0128', '0129', '0130', '0131')]
+        self.assertEqual(textures, [f'textures/{x}' for x in names])
+        self.assertEqual(written, names)
+
     def test_nfs6_node_fog_should_take_the_game_s_defaults(self):
         from serializers.misc.nfs6_track import nfs6_compartment_fogs, nfs6_node_fog
 
