@@ -1,4 +1,6 @@
+import importlib
 import os
+import pkgutil
 import shutil
 import tempfile
 import unittest
@@ -6,7 +8,8 @@ import unittest
 from api.endpoints.resource_api import ResourceAPI
 from api.endpoints.serialization_api import SerializationAPI
 from library.exceptions import DataIntegrityException
-from library.linked_files import LINKED_FILES, LinkedFile, forget_picked_files, linked_file
+from library.linked_files import LINKED_FILES, LinkedFile, file_format, forget_picked_files, linked_file
+from library.read_blocks import DataBlock
 from library.utils.id import join_id, path_to_name
 from serializers.base import ResourceSerializer
 from serializers.geometries import OBJ_EXPORT_SETTINGS, OrixGeometrySerializer
@@ -86,6 +89,74 @@ class TestLinkedFile(unittest.TestCase):
             self.assertFalse(self.linked.info(self.model_id)['optional'])
         finally:
             del LINKED_FILES['test_optional_file']
+
+
+class TestLinkedFileFormats(unittest.TestCase):
+    def setUp(self):
+        self.tmp_dir = tempfile.mkdtemp()
+        # NFS2's COL where NFS3's is looked for, NFS3's offered
+        shutil.copy('test/golden_corpus/TR00.COL', os.path.join(self.tmp_dir, 'TR00.COL'))
+        shutil.copy('test/samples/NFS3_TR00.COL', os.path.join(self.tmp_dir, 'NFS3.COL'))
+        self.track_id = path_to_name(os.path.join(self.tmp_dir, 'TR00.FRD'))
+        self.linked = LinkedFile(
+            'test_formats_file',
+            'Props and road',
+            'test',
+            lambda id: os.path.join(self.tmp_dir, 'TR00.COL'),
+            offer=lambda id: [os.path.join(self.tmp_dir, x) for x in ['TR00.COL', 'NFS3.COL']],
+            formats=('Nfs3MapColFile',),
+        )
+
+    def tearDown(self):
+        forget_picked_files()
+        del LINKED_FILES['test_formats_file']
+        shutil.rmtree(self.tmp_dir)
+
+    def _path(self, name: str) -> str:
+        return os.path.join(self.tmp_dir, name).replace('\\', '/')
+
+    def test_a_file_of_another_format_is_not_read(self):
+        self.assertEqual(file_format(self._path('TR00.COL')), 'MapColFile')
+        self.assertEqual(self.linked.candidates(self.track_id), [])
+        self.assertIsNone(self.linked.path(self.track_id))
+        # offered: the file of the format only; the other one named as rejected in the panel
+        info = self.linked.info(self.track_id)
+        self.assertEqual((info['found'], info['options']), (None, [self._path('NFS3.COL')]))
+        self.assertEqual(
+            info['rejected'], [{'path': self._path('TR00.COL'), 'format': 'MapColFile, not Nfs3MapColFile'}]
+        )
+        with self.assertRaises(ValueError):
+            self.linked.pick(self.track_id, self._path('TR00.COL'))
+        self.linked.pick(self.track_id, self._path('NFS3.COL'))
+        self.assertEqual(self.linked.path(self.track_id), self._path('NFS3.COL'))
+
+    def test_the_golden_corpus_frd_reads_no_col(self):
+        from serializers.maps import NFS3_TRACK_COL
+
+        frd_id = path_to_name(os.path.abspath('test/golden_corpus/TR00.FRD'))
+        self.assertIsNone(NFS3_TRACK_COL.path(frd_id))
+        self.assertEqual([os.path.basename(x['path']) for x in NFS3_TRACK_COL.info(frd_id)['rejected']], ['TR00.COL'])
+
+    def test_every_linked_file_names_the_formats_it_reads(self):
+        # a linked file without them would take another game's file of the same name: each one declares the block
+        # classes of the loader it may be (or its reader's check), every name a block class
+        for name in ('library', 'resources', 'serializers'):
+            package = importlib.import_module(name)
+            for module in pkgutil.walk_packages(package.__path__, name + '.'):
+                importlib.import_module(module.name)
+
+        def subclasses(cls):
+            for sub in cls.__subclasses__():
+                yield sub
+                yield from subclasses(sub)
+
+        classes = {cls.__name__ for cls in subclasses(DataBlock)}
+        for key, linked in LINKED_FILES.items():
+            if linked.folder or key.startswith('test_'):
+                continue
+            with self.subTest(key):
+                self.assertTrue(linked.formats or linked.accepts, 'no formats')
+                self.assertEqual([x for x in linked.formats if x not in classes], [])
 
 
 class TestLinkedFilesApi(unittest.TestCase):

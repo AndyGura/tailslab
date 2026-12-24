@@ -21,6 +21,8 @@ SAMPLES = os.path.join(os.path.dirname(__file__), '..', '..', 'samples')
 SECTION_SAMPLE = os.path.join(SAMPLES, 'NFSU_B36.BUN')
 # the track paths (0x80034147: the route of 11 points, a loop, and 10 zones) and the roads (0x34121) of TRACKB1301.lzc
 PATHS_SAMPLE = os.path.join(SAMPLES, 'NFSU_TRACKB1301_PATHS.BUN')
+# a race's textures file: a chunk bundle (a texture pack chunk), saved with the race as it is
+RACE_TEXTURES = struct.pack('<II', 0xB3300000, 21) + b'textures of race 1001'
 
 B1 = 201
 
@@ -115,7 +117,7 @@ class TestNfsuRace(unittest.TestCase):
             f.write(JdlzCompression().compress(BytesIO(bundle), len(bundle)))
         self.textures_path = os.path.join(tracks, 'TEX1001TRACK.BIN')
         with open(self.textures_path, 'wb') as f:
-            f.write(b'textures of race 1001')
+            f.write(RACE_TEXTURES)
         infos = b''.join(_track_info(n, name) for n, name in [(1001, 'CT1'), (1002, 'CT2'), (1101, 'SP1')])
         with open(os.path.join(global_dir, 'GLOBALB.BUN'), 'wb') as f:
             # and the race messages 0x34a07: a drift message, one of every race type
@@ -317,7 +319,7 @@ class TestNfsuRace(unittest.TestCase):
         tracks = os.path.join(self.temp_dir.name, 'TRACKS')
         self.assertEqual(files, [os.path.join(tracks, 'TRACKB1002.lzc'), os.path.join(tracks, 'TEX1002TRACK.BIN')])
         with open(files[1], 'rb') as f:
-            self.assertEqual(f.read(), b'textures of race 1001')
+            self.assertEqual(f.read(), RACE_TEXTURES)
         with open(files[0], 'rb') as f:
             raw = f.read()
         self.assertEqual(raw[:4], b'JDLZ')
@@ -343,7 +345,7 @@ class TestNfsuRace(unittest.TestCase):
             saved = NfsuChunkBundle().unpack_from_bytes(f.read())
         self.assertEqual(nfsu_race.race_number(saved), 1002)
         with open(files[1], 'rb') as f:
-            self.assertEqual(f.read(), b'textures of race 1001')
+            self.assertEqual(f.read(), RACE_TEXTURES)
 
     def test_race_with_its_textures_open_in_a_tab_should_be_written_none(self):
         tracks = os.path.join(self.temp_dir.name, 'TRACKS')

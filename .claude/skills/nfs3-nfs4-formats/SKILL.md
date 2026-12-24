@@ -301,9 +301,10 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
 - `FrdMapSerializer` writes `track_route.json` (`nfs3_track_route`, game axes, Y up): `chunks` the block positions
   (chunk pivots), `points` the slice centres with headings (and the slice's `right`, `left_border`, `right_border`,
   `lanes`, `left_lane_width`, `right_lane_width`: the GUI's area), `roads` one straight line per shortcut (middle pair
-  of its run); the block positions without a fitting COL (golden corpus `TR00.COL` is NFS2's: NFS3's is
+  of its run); without a fitting COL a point per slice spread from each block position towards the next (the areas
+  keep 8 slices per block; golden corpus `TR00.COL` is NFS2's, not taken: `NFS3_TRACK_COL.formats`; NFS3's is
   `test/samples/NFS3_TR00.COL`). `NFS3_TRACK_ADAPTER.loadLayout` reads it. The map's `road_path` curve stays the
-  block positions.
+  block positions. The viewer lists no overlay without lines (`track_ai.json` without slices).
 - `FrdMapSerializer` writes `track_ai.json` (`nfs3_track_ai`, `format_version` 1, game axes) from the COL slices and
   `SPEEDSF.BIN` (the linked file `NFS3_TRACK_SPEEDS`): `lanes` the middles of the slices' road lanes (lane t of
   7 - left lanes .. right lanes + 6, a line per run of slices having it), `line` the lane SPEEDSF.BIN gives the AI on

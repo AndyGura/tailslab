@@ -3781,12 +3781,14 @@ NFS5_CARS_FILE = LinkedFile(
     'Car database',
     '`nfs5.car` next to the file: the names of the cars the records name by id',
     _nfs5_data_sibling('nfs5.car'),
+    formats=('Nfs5Cars',),
 )
 NFS5_PARTS_FILE = LinkedFile(
     'nfs5_parts_file',
     'Car parts',
     '`nfs5.prt` next to the file: the names, types and prices of the parts the records name by id',
     _nfs5_data_sibling('nfs5.prt'),
+    formats=('Nfs5CarParts',),
 )
 
 

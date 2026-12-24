@@ -76,7 +76,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, List, NamedTuple, Optional, Sequence, Tuple
 
-from library.linked_files import LinkedFile
+from library.linked_files import LinkedFile, SHPI_IMAGES, file_format
 from library.utils.nfs1_panorama_to_spherical import OUT_HEIGHT, OUT_WIDTH
 
 SECTORS = 16
@@ -213,11 +213,69 @@ def _directions(headings, elevations):
     return np.stack(np.broadcast_arrays(np.sin(psi) * np.cos(e), np.sin(e) + 0 * psi, np.cos(psi) * np.cos(e)), axis=-1)
 
 
+def _dome_hits(xs, zs, heights, d):
+    """Distance along each view ray (`d`: rays x 3, unit directions from the eye) to the first point of the dome's
+    surface (the bilinear height field `heights` over the grid `xs` x `zs`) at or under it, inside the grid; NaN for
+    none. Along a ray the height of a grid cell is a quadratic in the distance: the cells the ray crosses are walked in
+    order, the first root in each solved exactly"""
+    import numpy as np
+
+    n = len(xs)
+    step_x, step_z = xs[1] - xs[0], zs[1] - zs[0]
+    # cell (i, j): h = a + b u + c v + e u v, u and v 0..1 across it
+    a = heights[:-1, :-1]
+    b = heights[1:, :-1] - a
+    c = heights[:-1, 1:] - a
+    e = heights[1:, 1:] - heights[1:, :-1] - heights[:-1, 1:] + a
+    hits = np.full(len(d), np.nan)
+    rays = np.arange(len(d))
+    dx, dy, dz = d[:, 0], d[:, 1], d[:, 2]
+    # grid coordinates of the eye, their change per unit of distance
+    gi0, gj0 = -xs[0] / step_x, -zs[0] / step_z
+    du, dv = dx / step_x, dz / step_z
+    i = np.full(len(d), math.floor(gi0), dtype=np.int64)
+    j = np.full(len(d), math.floor(gj0), dtype=np.int64)
+    t = np.zeros(len(d))
+    with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
+        while len(rays):
+            inside = (i >= 0) & (i <= n - 2) & (j >= 0) & (j <= n - 2)
+            if not inside.all():
+                rays, i, j, t, dx, dy, dz, du, dv = (x[inside] for x in (rays, i, j, t, dx, dy, dz, du, dv))
+            # the distance where the ray leaves the cell
+            t_x = np.where(dx > 0, xs[np.minimum(i + 1, n - 1)] / dx, np.where(dx < 0, xs[i] / dx, np.inf))
+            t_z = np.where(dz > 0, zs[np.minimum(j + 1, n - 1)] / dz, np.where(dz < 0, zs[j] / dz, np.inf))
+            t_end = np.minimum(t_x, t_z)
+            # ray height - surface height = q2 t^2 + q1 t + q0, with u = u0 + du t, v = v0 + dv t
+            u0, v0 = gi0 - i, gj0 - j
+            ca, cb, cc, ce = a[i, j], b[i, j], c[i, j], e[i, j]
+            q2 = -ce * du * dv
+            q1 = dy - (cb * du + cc * dv + ce * (u0 * dv + v0 * du))
+            q0 = -(ca + cb * u0 + cc * v0 + ce * u0 * v0)
+            discriminant = q1 * q1 - 4 * q2 * q0
+            q = -0.5 * (q1 + np.copysign(np.sqrt(np.maximum(discriminant, 0)), q1))
+            root = np.full(len(rays), np.inf)
+            for r in (q / q2, q0 / q):
+                root = np.where((discriminant >= 0) & (r >= t) & (r <= t_end), np.minimum(root, r), root)
+            hit = np.where(
+                (q2 * t + q1) * t + q0 >= 0,
+                t,
+                # the root lost to rounding next to the cell's edge
+                np.where(np.isfinite(root), root, np.where((q2 * t_end + q1) * t_end + q0 >= 0, t_end, np.nan)),
+            )
+            found = ~np.isnan(hit)
+            hits[rays[found]] = hit[found]
+            on = ~found & np.isfinite(t_end)
+            i = np.where(t_x <= t_end, i + np.sign(dx).astype(np.int64), i)
+            j = np.where(t_z <= t_end, j + np.sign(dz).astype(np.int64), j)
+            rays, i, j, t, dx, dy, dz, du, dv = (x[on] for x in (rays, i, j, t_end, dx, dy, dz, du, dv))
+    return hits
+
+
 def _draw_clouds(out, dome: CloudDome, headings, elevations, layer=None):
     """Adds the cloud dome to `out` (rows x columns x 3, 0..255): the first point of the dome's surface along each
-    view ray (bilinear height field over the grid, found by marching and bisection). With `layer` (rows x columns x 4)
-    the dome goes there instead, premultiplied: the source colour x its alpha and the alpha (0..1), which an `add` dome
-    adds and a `blend` one blends over what is under it"""
+    view ray (bilinear height field over the grid, `_dome_hits`). With `layer` (rows x columns x 4) the dome goes there
+    instead, premultiplied: the source colour x its alpha and the alpha (0..1), which an `add` dome adds and a `blend`
+    one blends over what is under it"""
     import numpy as np
 
     xs = np.asarray(dome.xs, dtype=np.float64)
@@ -227,9 +285,6 @@ def _draw_clouds(out, dome: CloudDome, headings, elevations, layer=None):
     step_x = xs[1] - xs[0]
     step_z = zs[1] - zs[0]
     texture = np.asarray(dome.texture, dtype=np.float64)
-
-    def grid_coords(px, pz):
-        return (px - xs[0]) / step_x, (pz - zs[0]) / step_z
 
     def interpolate(values, gi, gj):
         i0 = np.clip(np.floor(gi).astype(np.int64), 0, n - 2)
@@ -248,38 +303,19 @@ def _draw_clouds(out, dome: CloudDome, headings, elevations, layer=None):
     if heights[n // 2, n // 2] <= 0:
         # the dome does not arch over the eye: not modelled
         return
-    steps = 160
-    for row in range(len(elevations)):
-        if elevations[row] < -0.5:
+    elevations = np.asarray(elevations)
+    rows = np.nonzero(elevations >= -0.5)[0]
+    # 64 rows at a time: the rays' arrays stay small
+    for first in range(0, len(rows), 64):
+        block = rows[first : first + 64]
+        d = _directions(headings, elevations[block]).reshape(-1, 3)
+        t = _dome_hits(xs, zs, heights, d)
+        hit = np.nonzero(~np.isnan(t))[0]
+        if not len(hit):
             continue
-        d = _directions(headings, elevations[row : row + 1])[0]
-        # ray length until it leaves the grid square
-        with np.errstate(divide='ignore', invalid='ignore'):
-            limits = np.stack(
-                [
-                    np.where(d[:, 0] > 0, xs[-1] / d[:, 0], np.where(d[:, 0] < 0, xs[0] / d[:, 0], np.inf)),
-                    np.where(d[:, 2] > 0, zs[-1] / d[:, 2], np.where(d[:, 2] < 0, zs[0] / d[:, 2], np.inf)),
-                ]
-            ).min(axis=0)
-        t = np.linspace(0, 1, steps + 1)[None, 1:] * limits[:, None]
-        px, py, pz = t * d[:, 0:1], t * d[:, 1:2], t * d[:, 2:3]
-        gi, gj = grid_coords(px, pz)
-        above = py - interpolate(heights, gi, gj) >= 0
-        hit = above.any(axis=1)
-        if not hit.any():
-            continue
-        first = np.argmax(above, axis=1)
-        columns = np.nonzero(hit)[0]
-        t_hi = t[columns, first[columns]]
-        t_lo = np.where(first[columns] > 0, t[columns, np.maximum(first[columns] - 1, 0)], 0.0)
-        dc = d[columns]
-        for _ in range(16):
-            t_mid = (t_lo + t_hi) / 2
-            gi, gj = grid_coords(t_mid * dc[:, 0], t_mid * dc[:, 2])
-            is_above = t_mid * dc[:, 1] - interpolate(heights, gi, gj) >= 0
-            t_hi = np.where(is_above, t_mid, t_hi)
-            t_lo = np.where(is_above, t_lo, t_mid)
-        gi, gj = grid_coords(t_hi * dc[:, 0], t_hi * dc[:, 2])
+        row, columns = block[hit // len(headings)], hit % len(headings)
+        t, dc = t[hit], d[hit]
+        gi, gj = (t * dc[:, 0] - xs[0]) / step_x, (t * dc[:, 2] - zs[0]) / step_z
         u = interpolate(np.asarray(dome.us, dtype=np.float64), gi, gj)
         v = interpolate(np.asarray(dome.vs, dtype=np.float64), gi, gj)
         color = interpolate(np.asarray(dome.colors, dtype=np.float64), gi, gj)
@@ -792,13 +828,30 @@ def _archive_sibling(name_of: Callable[[Tuple[str, str, str]], Optional[str]]):
     return find
 
 
+# the format of the sky settings of each kind of texture archive (`file_format`)
+SKY_SETTINGS_FORMATS = {
+    'nfs2': 'Nfs2HorizonInfo',
+    'nfs2se': 'Nfs2SeHorizonInfo',
+    'nfs3': 'Nfs3HorizonInfo',
+    'nfs4': 'Nfs4TrackIni',
+}
+
+
+def _sky_settings(id: str) -> Optional[str]:
+    """The sky settings next to a texture archive, of its game's format: NFS2 SE and NFS3 both name theirs
+    `3TR<nn>.HRZ`"""
+    path = _archive_sibling(lambda kind: kind[2])(id)
+    return path if path and file_format(path) == SKY_SETTINGS_FORMATS[_archive_kind(id)[0]] else None
+
+
 EAC_SKY_SETTINGS = LinkedFile(
     'eac_sky_settings',
     'Sky settings',
     "The track's sky settings next to its texture archive: NFS2 `TR<nn>.HRZ` (the software renderer's), NFS2 SE / "
     "NFS3 `3TR<nn>.HRZ`, NFS4 `Tr.ini`: the colours, the strips' heights, the clouds and the sun of `spherical.png`",
-    _archive_sibling(lambda kind: kind[2]),
+    _sky_settings,
     applies=lambda id: _archive_kind(id) is not None,
+    formats=tuple(SKY_SETTINGS_FORMATS.values()),
 )
 EAC_SKY_TEXTURES = LinkedFile(
     'eac_sky_textures',
@@ -807,6 +860,7 @@ EAC_SKY_TEXTURES = LinkedFile(
     '`spherical.png`',
     _archive_sibling(lambda kind: 'SKY.FSH'),
     applies=lambda id: (_archive_kind(id) or ('',))[0] in ('nfs2se', 'nfs3'),
+    formats=SHPI_IMAGES,
 )
 
 

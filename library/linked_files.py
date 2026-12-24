@@ -8,6 +8,10 @@ CFM) is no linked file.
 The GUI's linked files panel (`ResourceAPI.linked_files` / `pick_linked_file`) shows those of the resource on screen and
 can pick another file, or none, for one (`pick`): the exports of every resource of the same file then read that one, in
 this process, until it is set back to automatic.
+
+A file is taken only in one of the linked file's `formats` (the block class the loader reads it as, `file_format`), so
+another game's file of the same name next to the resource (a sample folder holding NFS2's `TR00.COL` beside NFS3's
+`TR00.FRD`) counts as missing, the panel naming it (`rejected`), and cannot be picked.
 """
 
 import os
@@ -23,9 +27,47 @@ LINKED_FILES: Dict[str, 'LinkedFile'] = {}
 # (file id, linked file key) -> the path picked in the GUI, '' for none
 _picked: Dict[Tuple[str, str], str] = {}
 
+# path -> ((modification time, size), `file_format`)
+_formats: Dict[str, Tuple[Tuple[int, int], Optional[str]]] = {}
+
+# `LinkedFile.formats` of the formats shared by many linked files: SHPI images (an FSH, a compressed QFS), the Black Box
+# chunk bundles holding texture packs (NFSU's GLOBALB.LZC compressed) and NFS HP2 PS2's
+SHPI_IMAGES = ('ShpiBlock', 'EacCompressedBlock')
+BLACKBOX_BUNDLES = ('NfsuChunkBundle', 'NfsuModelBundle', 'NfsuStreamBundle', 'NfsuJdlzCompressedBlock')
+NFS6_PS2_BUNDLES = ('Nfs6Ps2ChunkBundle', 'Nfs6Ps2ModelBundle', 'Nfs6Ps2CompressedBlock')
+
 
 def _normalized(path: str) -> str:
     return os.path.normpath(path).replace('\\', '/')
+
+
+def file_format(path: Optional[str]) -> Optional[str]:
+    """The name of the block class the loader reads the file `path` as (`probe_block_class`), None when it reads none
+    or there is no file; cached until the file changes"""
+    from library.loader import probe_block_class
+
+    try:
+        stat = os.stat(path)
+    except OSError, TypeError:
+        return None
+    key = (stat.st_mtime_ns, stat.st_size)
+    cached = _formats.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    try:
+        with open(path, 'rb') as f:
+            name = probe_block_class(f, path, stat.st_size).__name__
+    except Exception:
+        name = None
+    _formats[path] = (key, name)
+    return name
+
+
+def is_text_file(path: str) -> bool:
+    """`LinkedFile.accepts` of a text file the loader does not read (an INI file the export parses itself): no zero
+    byte in its first 4 KB"""
+    with open(path, 'rb') as f:
+        return b'\0' not in f.read(4096)
 
 
 @dataclass(frozen=True, eq=False)
@@ -34,8 +76,11 @@ class LinkedFile:
     `id`: a path, None, or the paths found, the one to read first. `offer(id)`: more files the GUI offers to pick (the
     other texture archives of the folder), never read unless picked. `applies(id)`: whether the resource reads it at
     all (default: always), e.g. a model whose textures are in its own archive does not. `optional`: a file the export
-    reads when one is picked, with no automatic choice (the GUI does not count it as missing). `key` is unique, `label`
-    and `description` (what the export takes from the file) are shown in the GUI"""
+    reads when one is picked, with no automatic choice (the GUI does not count it as missing). `formats`: the names of
+    the block classes the loader may read the file as (`file_format`); `accepts(path)` in their place for a file the
+    loader does not read, its reader's check. Every file must declare one of them (`test_linked_files.py`): a file of
+    another format is never found, offered or picked. `key` is unique, `label` and `description` (what the export
+    takes from the file) are shown in the GUI"""
 
     key: str
     label: str
@@ -45,10 +90,25 @@ class LinkedFile:
     applies: Optional[Callable[[str], bool]] = None
     offer: Optional[Callable[[str], List[str]]] = None
     optional: bool = False
+    formats: Tuple[str, ...] = ()
+    accepts: Optional[Callable[[str], bool]] = None
 
     def __post_init__(self):
         assert self.key not in LINKED_FILES, f'Linked file {self.key} declared twice'
         LINKED_FILES[self.key] = self
+
+    def accepted(self, path: str) -> bool:
+        """Whether the file `path` is in one of the formats (a folder always is; any file without `formats` or
+        `accepts`)"""
+        if self.folder:
+            return True
+        if self.accepts is not None:
+            try:
+                return bool(self.accepts(path))
+            except Exception:
+                traceback.print_exc()
+                return False
+        return not self.formats or file_format(path) in self.formats
 
     def is_used_by(self, id: Optional[str]) -> bool:
         if not id:
@@ -78,13 +138,19 @@ class LinkedFile:
         return result
 
     def candidates(self, id: Optional[str]) -> List[str]:
-        """The existing files found for the resource `id`, the one read first; [] without an id"""
-        return self._existing(self.find, id)
+        """The existing files of the formats found for the resource `id`, the one read first; [] without an id"""
+        return [x for x in self._existing(self.find, id) if self.accepted(x)]
+
+    def rejected(self, id: Optional[str]) -> List[str]:
+        """The existing files found or offered for the resource `id` that are of another format"""
+        found = self._existing(self.find, id)
+        found += [x for x in self._existing(self.offer, id) if x not in found]
+        return [x for x in found if not self.accepted(x)]
 
     def options(self, id: Optional[str]) -> List[str]:
-        """The files the GUI offers: `candidates`, then the other files of `offer`"""
+        """The files the GUI offers: `candidates`, then the other files of `offer` of the formats"""
         candidates = self.candidates(id)
-        return candidates + [x for x in self._existing(self.offer, id) if x not in candidates]
+        return candidates + [x for x in self._existing(self.offer, id) if x not in candidates and self.accepted(x)]
 
     def picked(self, id: Optional[str]) -> Optional[str]:
         """The path picked in the GUI for the file of `id`, '' for none, None when it is found automatically"""
@@ -100,12 +166,22 @@ class LinkedFile:
         return candidates[0] if candidates else None
 
     def pick(self, id: str, path: Optional[str]):
-        """Makes the exports of every resource of the file of `id` read `path` ('': none, None: the one found)"""
+        """Makes the exports of every resource of the file of `id` read `path` ('': none, None: the one found).
+        ValueError for a file of another format"""
         key = (split_id(id)[0], self.key)
+        if path and os.path.exists(path) and not self.accepted(path):
+            raise ValueError(f'{os.path.basename(path)} is no {self.label.lower()} file: {self.format_name(path)}')
         if path is None:
             _picked.pop(key, None)
         else:
             _picked[key] = _normalized(path) if path else ''
+
+    def format_name(self, path: str) -> str:
+        """The format of a file of another format (`rejected`), as the GUI names it"""
+        found = file_format(path)
+        if self.accepts is not None or not self.formats:
+            return found or 'not readable'
+        return f'{found or "not readable"}, not {" / ".join(self.formats)}'
 
     def info(self, id: str) -> dict:
         """What the GUI's linked files panel shows"""
@@ -118,6 +194,7 @@ class LinkedFile:
             'optional': self.optional,
             'found': candidates[0] if candidates else None,
             'options': self.options(id),
+            'rejected': [{'path': x, 'format': self.format_name(x)} for x in self.rejected(id)],
             'picked': self.picked(id),
             'path': self.path(id),
         }

@@ -13,7 +13,7 @@ from library.read_blocks import (
     CountOf,
 )
 from library.read_blocks.strings import UTF8Block
-from library.linked_files import LinkedFile
+from library.linked_files import LinkedFile, NFS6_PS2_BUNDLES
 from library.spatial_edit import (
     DummySpatialEditable,
     RouteSpatialEditable,
@@ -2182,6 +2182,7 @@ NFS6_PS2_TRACK_SETTINGS = LinkedFile(
     'edited track can be saved as ("Save as track…": those of its location and kind, by name) and the copy of its '
     'settings the saved bundle gets',
     _nfs6_ps2_track_settings,
+    formats=NFS6_PS2_BUNDLES,
 )
 
 NFS6_PS2_ROUTE_SPATIAL_EDIT_KIND = route_spatial_edit_kind(

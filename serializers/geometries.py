@@ -22,7 +22,13 @@ from library.utils.file_utils import (
     find_files_case_insensitive,
     find_folder_case_insensitive,
 )
-from library.linked_files import LinkedFile, linked_texture_pack_applies
+from library.linked_files import (
+    LinkedFile,
+    BLACKBOX_BUNDLES,
+    NFS6_PS2_BUNDLES,
+    SHPI_IMAGES,
+    linked_texture_pack_applies,
+)
 from library.utils.id import id_to_path, is_file_id, join_id, parse_item_id, path_to_name, split_id
 from resources.blackbox.chunks import find_chunk, find_chunks
 from resources.eac.archives import ShpiBlock, ShppBlock
@@ -724,6 +730,7 @@ TNFS_PSX_PROP_TEXTURES = LinkedFile(
     "`Z<track>_PSH.FAM` next to the props: the PSH of the same item index holds the prop's images",
     _tnfs_psx_prop_textures_path,
     applies=_is_tnfs_psx_prop,
+    formats=('WwwwBlock',),
 )
 
 
@@ -913,6 +920,7 @@ NFS2_GEO_TEXTURES = LinkedFile(
     'The QFS named as the model: `<model>.QFS` next to an NFS2 `.GEO`, `CARMODEL/PC/<model>.QFS` for a model of NFS2 '
     "SE's `CARDATA.VIV`",
     _nfs2_geo_textures_path,
+    formats=SHPI_IMAGES,
 )
 
 
@@ -1337,6 +1345,7 @@ NFS5_CAR_TEXTURE_PAGES = LinkedFile(
     'each texture page of a race gets, the body styles (without it: the layout every NFS5 car shares, every image)',
     lambda id: _find_sibling_file(id_to_path(id), os.path.splitext(os.path.basename(id_to_path(id)))[0] + '.tpg'),
     applies=_is_nfs5_model,
+    formats=('Nfs5TexturePages',),
 )
 NFS5_CAR_STRIPE_PACKAGES = LinkedFile(
     'nfs5_car_stripe_packages',
@@ -1344,6 +1353,7 @@ NFS5_CAR_STRIPE_PACKAGES = LinkedFile(
     '`packages.ini` next to the CRP: the paint bands of each stripe package (`nfs5Car` of the export)',
     _crp_sibling('packages.ini'),
     applies=_is_nfs5_car,
+    formats=('Nfs5StripePackages',),
 )
 # by `NFS5_CAR_GLOBAL_FILES` index
 NFS5_CAR_GLOBAL_TEXTURES = [
@@ -1354,6 +1364,7 @@ NFS5_CAR_GLOBAL_TEXTURES = [
         f'pages naming it',
         _crp_sibling(name),
         applies=_is_nfs5_car,
+        formats=SHPI_IMAGES,
     )
     for i, name in enumerate(NFS5_CAR_GLOBAL_FILES)
 ]
@@ -1363,6 +1374,7 @@ NFS5_CAR_SPECULAR_TEXTURES = LinkedFile(
     '`carcmn.fsh` next to the CRP: the specular textures of the race and front end (`assets/specular/`)',
     _crp_sibling('carcmn.fsh'),
     applies=_is_nfs5_car,
+    formats=SHPI_IMAGES,
 )
 NFS5_GLARE_TEXTURES_FILE = LinkedFile(
     'nfs5_glare_textures',
@@ -1371,6 +1383,7 @@ NFS5_GLARE_TEXTURES_FILE = LinkedFile(
     '(`CARG`, `SPIK`, `GLNT`, `FEGL`, exported as `assets/glare/<name>.png`) and the flares of the track lights '
     'with (`GLAR`, `SPIK`, `BLUR`, the images `flare.dat` names, as `flares/<name>.png`)',
     _game_file_above('GameData', 'Render', 'common.fsh'),
+    formats=SHPI_IMAGES,
 )
 
 
@@ -1391,6 +1404,7 @@ NFS5_TRACK_TEXTURES = LinkedFile(
     _nfs5_track_texture_files,
     applies=_is_nfs5_track,
     offer=lambda id: _find_files_next_to(id_to_path(id), '*.fsh'),
+    formats=SHPI_IMAGES,
 )
 
 
@@ -1429,6 +1443,7 @@ NFS5_TRACK_WALL_EDGES = LinkedFile(
         path_join(NFS5_TRACK_COLLISION_FOLDER.path(id) or '.', _nfs5_track_name(id) + '.edg')
     ),
     applies=_is_nfs5_track,
+    formats=('Nfs5WallEdges',),
 )
 
 
@@ -1442,6 +1457,7 @@ NFS5_TRACK_JUNCTIONS = LinkedFile(
         path_join(os.path.dirname(id_to_path(id)) or '.', _nfs5_track_name(id) + '.jnc')
     ),
     applies=_is_nfs5_track,
+    formats=('Nfs5Junctions',),
 )
 
 
@@ -1460,6 +1476,7 @@ NFS5_TRACK_RACING_LINE = LinkedFile(
     'line", `ai_line.json`)',
     _nfs5_racing_line_file(0),
     applies=_is_nfs5_track,
+    formats=('Nfs5AiRacingLine',),
 )
 NFS5_TRACK_RACING_LINE_REVERSE = LinkedFile(
     'nfs5_track_racing_line_reverse',
@@ -1468,6 +1485,7 @@ NFS5_TRACK_RACING_LINE_REVERSE = LinkedFile(
     'line (reversed)", `ai_line_reverse.json`)',
     _nfs5_racing_line_file(1),
     applies=_is_nfs5_track,
+    formats=('Nfs5AiRacingLine',),
 )
 NFS5_TRACK_AUDIO_SCENE = LinkedFile(
     'nfs5_track_audio_scene',
@@ -1479,6 +1497,7 @@ NFS5_TRACK_AUDIO_SCENE = LinkedFile(
     ],
     applies=_is_nfs5_track,
     offer=lambda id: _find_files_next_to(id_to_path(id), f'{_nfs5_track_name(id)}*.scn'),
+    formats=('Nfs5TrackScene',),
 )
 
 
@@ -1491,6 +1510,7 @@ NFS5_TRACK_START_SCENE = LinkedFile(
     applies=_is_nfs5_track,
     optional=True,
     offer=lambda id: _find_files_next_to(id_to_path(id), f'{_nfs5_track_name(id)}*.scn'),
+    formats=('Nfs5TrackScene',),
 )
 
 NFS5_TRACK_CAMERAS_SCENE = LinkedFile(
@@ -1501,6 +1521,7 @@ NFS5_TRACK_CAMERAS_SCENE = LinkedFile(
     applies=_is_nfs5_track,
     optional=True,
     offer=lambda id: _find_files_next_to(id_to_path(id), f'{_nfs5_track_name(id)}*.scn'),
+    formats=('Nfs5TrackScene',),
 )
 
 NFS5_TRACK_FLARES = LinkedFile(
@@ -1510,6 +1531,7 @@ NFS5_TRACK_FLARES = LinkedFile(
     '(0x451940), by the tag of each light; exported as `flares.json`',
     _game_file_above('GameData', 'Render', 'flare.dat'),
     applies=_is_nfs5_track,
+    formats=('Nfs5Flares',),
 )
 
 NFS5_TRACK_SKY = LinkedFile(
@@ -1523,6 +1545,7 @@ NFS5_TRACK_SKY = LinkedFile(
     ),
     applies=_is_nfs5_track,
     offer=lambda id: find_files_case_insensitive([path_join(os.path.dirname(id_to_path(id)) or '.', 'Sky', '*.bin')]),
+    formats=('Nfs5SkyBin',),
 )
 
 
@@ -1564,6 +1587,7 @@ NFS5_TRACK_SOUNDS = LinkedFile(
     ),
     applies=_is_nfs5_track,
     optional=True,
+    formats=('BigfBlock',),
 )
 
 
@@ -3137,6 +3161,7 @@ NFSU_CAR_TEXTURE_FILES = [
         '"TEXTURES.BIN" next to the car\'s "GEOMETRY.BIN": the textures of the car',
         lambda id: nfsu_car_texture_files(id_to_path(id))[0],
         applies=_is_nfsu_car_geometry,
+        formats=BLACKBOX_BUNDLES,
     ),
     LinkedFile(
         'nfsu_shared_car_textures',
@@ -3144,6 +3169,7 @@ NFSU_CAR_TEXTURE_FILES = [
         '"CARS/TEXTURES.BIN": the textures every car uses',
         lambda id: nfsu_car_texture_files(id_to_path(id))[1],
         applies=_is_nfsu_car_geometry,
+        formats=BLACKBOX_BUNDLES,
     ),
     LinkedFile(
         'nfsu_global_textures',
@@ -3152,6 +3178,7 @@ NFSU_CAR_TEXTURE_FILES = [
         'parts, paints and vinyls, the light materials, the wheels of the car type',
         lambda id: nfsu_car_texture_files(id_to_path(id))[2],
         applies=_is_nfsu_car_geometry,
+        formats=BLACKBOX_BUNDLES,
     ),
 ]
 NFSU2_CARS_FOLDER = LinkedFile(
@@ -3173,7 +3200,17 @@ NFSU2_RIM_TEXTURES = LinkedFile(
         path_join(os.path.dirname(os.path.dirname(id_to_path(id))), 'WHEELS', 'TEXTURES.BIN')
     ),
     applies=lambda id: _is_nfsu_car_geometry(id) and _nfsu_car_game(id) in ('nfsu2', 'nfsmw'),
+    formats=BLACKBOX_BUNDLES,
 )
+
+
+def _is_nfsmw_attributes(path: str) -> bool:
+    """`NFSMW_CAR_ATTRIBUTES.accepts`: an attrib database its reader reads (the loader reads none)"""
+    from serializers.misc.nfsmw_attributes import nfsmw_vault
+
+    return nfsmw_vault(path) is not None
+
+
 NFSMW_CAR_ATTRIBUTES = LinkedFile(
     'nfsmw_car_attributes',
     'Car attributes',
@@ -3184,6 +3221,7 @@ NFSMW_CAR_ATTRIBUTES = LinkedFile(
     ),
     # an NFSMW car's (a CARS/<car>/GEOMETRY.BIN of a game whose GLOBAL holds it)
     applies=lambda id: _is_nfsu_car_geometry(id) and _nfsu_car_game(id) == 'nfsmw',
+    accepts=_is_nfsmw_attributes,
 )
 NFSU_CAR_EFFECT_TEXTURES = LinkedFile(
     'nfsu_car_effect_textures',
@@ -3197,6 +3235,7 @@ NFSU_CAR_EFFECT_TEXTURES = LinkedFile(
         ]
     ),
     applies=_is_nfsu_car_geometry,
+    formats=BLACKBOX_BUNDLES,
 )
 NFSU_CAR_VINYLS = LinkedFile(
     'nfsu_car_vinyls',
@@ -3204,6 +3243,7 @@ NFSU_CAR_VINYLS = LinkedFile(
     '"VINYLS.BIN" next to the car\'s "GEOMETRY.BIN": the vinyls painted on the car skin',
     lambda id: find_files_case_insensitive([path_join(os.path.dirname(id_to_path(id)), 'VINYLS.BIN')]),
     applies=_is_nfsu_car_geometry,
+    formats=BLACKBOX_BUNDLES,
 )
 
 
@@ -3868,6 +3908,7 @@ NFSU_PROP_TEXTURE_PACKS = [
             path_join(_nfsu_game_dir(id), 'GLOBAL', NFSU_INGAME_BUNDLES[_nfsu_game(id)])
         ),
         applies=_nfsu_prop_pack_applies('nfsu_ingame_textures'),
+        formats=BLACKBOX_BUNDLES,
     ),
     LinkedFile(
         'nfsu_global_textures_props',
@@ -3885,6 +3926,7 @@ NFSU_PROP_TEXTURE_PACKS = [
             None,
         ),
         applies=_nfsu_prop_pack_applies('nfsu_global_textures_props'),
+        formats=BLACKBOX_BUNDLES,
     ),
     LinkedFile(
         'nfsu2_location_textures',
@@ -3892,6 +3934,7 @@ NFSU_PROP_TEXTURE_PACKS = [
         'NFSU2 "TRACKS/LOC<n>DYNTEX.BIN": the dynamic textures of the location (the race map, signs)',
         _nfsu2_location_textures,
         applies=_nfsu_prop_pack_applies('nfsu2_location_textures'),
+        formats=BLACKBOX_BUNDLES,
     ),
     LinkedFile(
         'nfsu_race_textures',
@@ -3900,6 +3943,7 @@ NFSU_PROP_TEXTURE_PACKS = [
         lambda id: None,
         applies=lambda id: _nfsu_game(id) == 'nfsu' and _nfsu_prop_pack_applies('nfsu_race_textures')(id),
         optional=True,
+        formats=BLACKBOX_BUNDLES,
     ),
 ]
 
@@ -4108,6 +4152,7 @@ FCE_ART_TEXTURES = LinkedFile(
     '(`FceArtTextures`)',
     _fce_art_path,
     applies=is_file_id,
+    formats=('FceArtTextures',),
 )
 
 
@@ -4135,6 +4180,7 @@ FCE3_LIGHT_TEXTURES = LinkedFile(
     'every light) and `glw1` (the headlight beams in fog), exported as `assets/glw3.png` and `assets/glw1.png`',
     _game_file_above('Render', 'Pc', 'SFX.FSH'),
     applies=lambda id: is_fce_car_file(_fce_file_name(id)),
+    formats=SHPI_IMAGES,
 )
 FCE4_LIGHT_TEXTURES = LinkedFile(
     'fce4_light_textures',
@@ -4143,6 +4189,7 @@ FCE4_LIGHT_TEXTURES = LinkedFile(
     'light) and `glw1` (the headlight beams in fog), exported as `assets/glw3.png` and `assets/glw1.png`',
     _game_file_above('GameArt', 'SFX.FSH'),
     applies=lambda id: is_fce_car_file(_fce_file_name(id)),
+    formats=SHPI_IMAGES,
 )
 
 
@@ -4715,6 +4762,7 @@ NFS6_MODEL_TEXTURES = LinkedFile(
     _eagl_texture_files,
     applies=lambda id: _eagl_own_archive_textures(id) is None,
     offer=lambda id: _find_files_next_to(id_to_path(id), '*.fsh'),
+    formats=SHPI_IMAGES,
 )
 
 
@@ -4737,6 +4785,7 @@ NFS6_CAR_SKINS = LinkedFile(
     '"skin.viv" next to the car\'s "car.viv": the paint jobs, an FSH each with the "skin" image (`skins.json`)',
     _nfs6_car_sibling('skin.viv'),
     applies=_is_nfs6_car,
+    formats=('BigfBlock',),
 )
 NFS6_CAR_INI = LinkedFile(
     'nfs6_car_ini',
@@ -4745,6 +4794,7 @@ NFS6_CAR_INI = LinkedFile(
     'vehicle type, the specular hot spot, the light glows (`skins.json`, `lighting.json`)',
     _nfs6_car_sibling('vehicle.ini'),
     applies=_is_nfs6_car,
+    formats=('Nfs6VehicleIni',),
 )
 NFS6_CAR_ENVIRONMENT_MAP = LinkedFile(
     'nfs6_car_environment_map',
@@ -4755,6 +4805,7 @@ NFS6_CAR_ENVIRONMENT_MAP = LinkedFile(
         path_join(os.path.dirname(os.path.dirname(_eagl_model_location(id)[2])), 'common.fsh')
     ),
     applies=_is_nfs6_car,
+    formats=SHPI_IMAGES,
 )
 NFS6_TRACKS_FOLDER = LinkedFile(
     'nfs6_tracks_folder',
@@ -4952,7 +5003,8 @@ def _eagl_model_location(id: str) -> Tuple[Optional[str], Optional[str], str]:
 def nfs6_car_part_lod_prefix(geometry_name: str) -> str:
     """Level of detail of NFS6 car geometry, by its name: "hp" (high-poly) for full-detail parts, "mp" (medium-poly)
     for "MIDLOD_Shape" and "*_LOD_WHEEL_*" wheels, "lp" (low-poly) for other "*LOD*" geometries
-    ("ALPHA_OPAQUE_LODShape"). Game's geomdata.ini has the same as distances: hp is drawn from 100 to 65, mp from 65
+    ("ALPHA_OPAQUE_LODShape"). The game's geomdata.ini gives them as levels of detail (drawn while lodoff < L <= lodon,
+    L = 100 x (1 - camera distance / D), D = 100 m, 50 m at the lowest graphics detail): hp from 100 to 65, mp from 65
     to 50 (wheels to 10), lp below 50"""
     name = (geometry_name or '').upper()
     if 'MIDLOD' in name or 'LOD_WHEEL' in name:
@@ -5728,6 +5780,7 @@ NFS6_PS2_CAR_TEXTURES = LinkedFile(
     '"CARS/TEXTURES.BIN": the textures of every car (also of the dashboards)',
     lambda id: find_file_case_insensitive(path_join(_nfs6_ps2_data_dir(id), 'CARS', 'TEXTURES.BIN')),
     applies=_nfs6_ps2_model_pack_applies('nfs6_ps2_car_textures'),
+    formats=NFS6_PS2_BUNDLES,
 )
 NFS6_PS2_GLOBALB = LinkedFile(
     'nfs6_ps2_globalb',
@@ -5736,6 +5789,7 @@ NFS6_PS2_GLOBALB = LinkedFile(
     'every car shares (windows, tyres, brakes, license plates)',
     _nfs6_ps2_globalb_files,
     applies=_nfs6_ps2_model_pack_applies('nfs6_ps2_globalb'),
+    formats=NFS6_PS2_BUNDLES,
 )
 NFS6_PS2_DRIVER_TEXTURES = LinkedFile(
     'nfs6_ps2_driver_textures',
@@ -5743,6 +5797,7 @@ NFS6_PS2_DRIVER_TEXTURES = LinkedFile(
     '"GLOBAL/DRIVTEX.BIN": the textures of the drivers (bodies, faces), signs and props several locations share',
     lambda id: find_file_case_insensitive(path_join(_nfs6_ps2_data_dir(id), 'GLOBAL', 'DRIVTEX.BIN')),
     applies=_nfs6_ps2_model_pack_applies('nfs6_ps2_driver_textures'),
+    formats=NFS6_PS2_BUNDLES,
 )
 
 
@@ -5763,6 +5818,7 @@ NFS6_PS2_LOCATION_TEXTURES = LinkedFile(
     applies=_nfs6_ps2_model_pack_applies('nfs6_ps2_race_location_textures'),
     offer=lambda id: _find_files_next_to(path_join(_nfs6_ps2_data_dir(id), 'TRACKS', 'x'), 'TEX*LOCATION.BIN'),
     optional=True,
+    formats=NFS6_PS2_BUNDLES,
 )
 # the texture packs of a bundle of models besides its own, in the order they are searched
 NFS6_PS2_MODEL_TEXTURE_PACKS = [
@@ -6760,6 +6816,7 @@ TNFS_SATURN_CAR_BUNDLE = LinkedFile(
     'Car bundle',
     '`CARS/<car>.ALL` of the model `MODELS/<car>/*.orix`: its texture banks (high-poly, low-poly)',
     _tnfs_saturn_car_bundle_path,
+    formats=('TnfsSaturnCarBundle',),
 )
 
 

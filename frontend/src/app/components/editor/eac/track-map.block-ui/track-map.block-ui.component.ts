@@ -1799,6 +1799,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       return;
     }
     clearTrackLines(this.overlayGroup);
+    // an overlay without lines (its file missing) is not listed
+    const drawn: TrackOverlay[] = [];
     for (const overlay of overlays) {
       if (overlay.hidden && !this.knownOverlays.has(overlay.key)) {
         this.hiddenOverlays.add(overlay.key);
@@ -1832,8 +1834,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       lines.visible = !this.hiddenOverlays.has(overlay.key);
       lines.userData[VIEW_MODE_IGNORE] = true;
       this.overlayGroup.add(lines);
+      drawn.push(overlay);
     }
-    this.overlays = overlays.map(o => ({
+    this.overlays = drawn.map(o => ({
       key: o.key,
       title: o.title,
       description: o.description || '',

@@ -507,7 +507,9 @@ class TestNfs4TrackEdits(unittest.TestCase):
         sfx = os.path.join(self.temp_dir.name, 'Data', 'Audio', 'SFX')
         os.makedirs(sfx)
         for name in ('TRAM17.BNK', 'tram17N.bnk', 'tram17W.bnk', 'tram01.bnk'):
-            open(os.path.join(sfx, name), 'wb').close()
+            with open(os.path.join(sfx, name), 'wb') as f:
+                # a BNKl sound bank (a file of another format is not read)
+                f.write(b'BNKl' + bytes(12))
         self.assertEqual(os.path.basename(NFS4_TRACK_SOUNDS.path(self.name)), 'TRAM17.BNK')
         self.assertEqual(
             [os.path.basename(x) for x in NFS4_TRACK_SOUNDS.offer(self.name)], ['tram17N.bnk', 'tram17W.bnk']

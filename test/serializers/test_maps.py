@@ -3,6 +3,9 @@ from unittest.mock import patch
 
 from serializers.maps import NFS4_TRACK_TEXTURES, _require_nfs4_texture_archive
 
+# an SHPI archive without images: a texture archive found by its name (`SHPI_IMAGES`)
+EMPTY_SHPI = b'SHPI' + (16).to_bytes(4, 'little') + (0).to_bytes(4, 'little') + b'GIMX'
+
 
 class TestNfs4TrackTextures(unittest.TestCase):
     """The texture archive of an NFS4 track file (`NFS4_TRACK_TEXTURES`): the one named as the track file, for a night
@@ -18,7 +21,8 @@ class TestNfs4TrackTextures(unittest.TestCase):
         import os
 
         for name in names:
-            open(os.path.join(self.tmp.name, name), 'wb').close()
+            with open(os.path.join(self.tmp.name, name), 'wb') as f:
+                f.write(EMPTY_SHPI)
 
     def _found(self, track_file):
         import os
@@ -67,7 +71,9 @@ class TestNfs2TrackTextures(unittest.TestCase):
         for name in names:
             path = os.path.join(self.tmp.name, name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            open(path, 'wb').close()
+            with open(path, 'wb') as f:
+                # a track file or an image archive (a linked file of another format is not read)
+                f.write(b'' if path.endswith('.TRK') else EMPTY_SHPI)
 
     def _info(self, track_file):
         import os
@@ -200,8 +206,9 @@ class TestEacTrackSerializers(unittest.TestCase):
         (_, _, frd) = require_file('test/golden_corpus/TR00.FRD')
         # chunk files are placed at the block positions
         self.assertEqual(route['chunks'], [b['position'] for b in frd['blocks']])
-        # the golden corpus TR00.COL is NFS2's, its slices don't fit the track: the block positions
-        self.assertEqual([p['position'] for p in route['points']], route['chunks'])
+        # the golden corpus TR00.COL is NFS2's, no linked file: a point per slice, a block's first at its position
+        self.assertEqual(len(route['points']), sum(len(b['positions']) for b in frd['blocks']))
+        self.assertEqual([p['position'] for p in route['points'][::8]], route['chunks'])
 
         from serializers.maps import nfs3_track_route
 
@@ -254,9 +261,11 @@ class TestEacTrackSerializers(unittest.TestCase):
             [[3, 11], [7, 14]],
         )
         self.assertFalse(any(road['closed'] for road in route['roads']))
-        # without COL slices: the block positions
+        # without COL slices: a point per slice from each block's position towards the next one's
         route = nfs3_track_route(frd, None)
-        self.assertEqual([p['position'] for p in route['points']], route['chunks'])
+        self.assertEqual(len(route['points']), 16)
+        self.assertEqual([p['position'] for p in route['points'][::8]], route['chunks'])
+        self.assertEqual(route['points'][4]['position'], {'x': 0, 'y': 0, 'z': 24})
         self.assertEqual(route['roads'], [])
 
     def test_trk_props_should_be_baked_into_map(self):
@@ -1125,7 +1134,10 @@ class TestEacTrackSerializers(unittest.TestCase):
             with open(os.path.join(tmp, '3TR02.HRZ'), 'wb') as f:
                 f.write(hrz.rstrip().rstrip(b'0123456789,') + b'50,60,70\r\n')
             self.assertEqual(nfs3_ambient_percent(path_to_name(f'{tmp}/TR02.FRD')), (50, 60, 70))
-            # NFS4: Tr.ini for the day track, TrN.ini for the night one
+            # NFS4: Tr.ini for the day track, TrN.ini for the night one (in a track folder of Data/Tracks, where the
+            # loader reads them)
+            tmp = f'{tmp}/Data/Tracks/Snowy'
+            os.makedirs(tmp)
             self.assertEqual(nfs4_track_ini_name(path_to_name(f'{tmp}/Tr.frd')), 'Tr.ini')
             self.assertEqual(nfs4_track_ini_name(path_to_name(f'{tmp}/Trn.frd')), 'TrN.ini')
             self.assertEqual(nfs4_ambient_percent(path_to_name(f'{tmp}/Tr.frd')), (100, 100, 100))

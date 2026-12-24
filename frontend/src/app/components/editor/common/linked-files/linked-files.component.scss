@@ -78,6 +78,13 @@
   &.missing .label {
     color: #e69500;
   }
+
+  // a file found of another format, not read
+  .rejected {
+    font-size: 11px;
+    opacity: 0.7;
+    overflow-wrap: anywhere;
+  }
 }
 
 .label {

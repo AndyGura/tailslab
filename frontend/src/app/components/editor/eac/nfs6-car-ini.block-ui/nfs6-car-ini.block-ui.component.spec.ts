@@ -9,6 +9,7 @@ import {
   driveLayout,
   gameTorqueCurve,
   G,
+  modelTopSpeed,
   nfs6Car,
   rollingFactor,
   rollingResistance,
@@ -17,6 +18,8 @@ import {
   staticWheelLoad,
   steeringLimit,
   steeringLockDeg,
+  stepsAcross,
+  stepsToFullLock,
   TIRE_TYPE_LABELS,
   TIRE_TYPES,
   tireAligningMoment,
@@ -25,6 +28,7 @@ import {
   tireLateralForce,
   tireMomentLoadFactor,
   tireRadius,
+  tireRecords,
   topSpeed,
   torqueAt,
 } from './nfs6-car-specs';
@@ -170,6 +174,8 @@ describe('nfs6-car-specs', () => {
     expect(rpmPerMps(car, 2)).toBeCloseTo(395.7281506, 4);
     expect(rpmPerMps(car, 0)).toBeLessThan(0);
     expect(rpmPerMps(car, 1)).toBe(0);
+    // a forward gear keeps the sign of ratio x final (0x419550)
+    expect(rpmPerMps({ ...car, ratios: car.ratios.map((r, i) => (i === 2 ? -r : r)) }, 2)).toBeCloseTo(-395.7281506, 4);
     // 20 m/s in 1st: 7914 rpm, past the red line: no drive
     expect(driveForce(car, 2, 20)).toBe(0);
     expect(driveForce(car, 2, 10)).toBeGreaterThan(0);
@@ -181,14 +187,54 @@ describe('nfs6-car-specs', () => {
     const s2 = shiftSpeed(car, 2);
     expect(s2).toBeGreaterThan(0);
     expect(s2 * rpmPerMps(car, 2)).toBeLessThanOrEqual(car.redLine * 1.2);
-    const top = topSpeed(car);
-    expect(top * 3.6).toBeGreaterThan(250);
-    expect(top * 3.6).toBeLessThan(340);
+    // 0x419d70: top gear (6th forward) drive falls to the resistance between 93 and 94 m/s
+    expect(modelTopSpeed(car)).toBe(94);
+    expect(topSpeed(car)).toBe(94);
+    expect(topSpeed({ ...car, speedGovernor: 80 })).toBe(80);
+    // no drive in the top two gears: 20
+    expect(modelTopSpeed({ ...car, torque: car.torque.map(() => 0) })).toBe(20);
     expect(steeringLimit(car, 0)).toBe(1);
     expect(steeringLimit(car, 100)).toBeCloseTo(car.dampingLimit, 6);
     expect(driveLayout([1, 1, 1, 1], 0.4)).toEqual({ name: 'AWD', front: 0.4 });
     expect(driveLayout([0, 0, 0, 0], 0.4).name).toBe('RWD');
     expect(driveLayout([1, 1, 0, 0], 0).name).toBe('FWD');
+  });
+
+  it('counts the steering steps as HCVehicle_Steering 0x4286f0', () => {
+    const car = nfs6Car(car911t());
+    // TurninRamp 12: 128 / 12 steps from the centre
+    expect(stepsToFullLock(car)).toBe(11);
+    // TurnoutRamp 24 for 6 steps (to -0.125), then TurninRamp 12 for the 0.875 left
+    expect(stepsAcross(car)).toBe(16);
+    expect(stepsAcross({ ...car, turnIn: 0 })).toBe(Infinity);
+  });
+
+  it('fills the tyre records by attach, [tire_rear] last, as CarIni_ReadTire 0x4222c0', () => {
+    const f = { attach: 10, TypeCode: 1 };
+    const r = { attach: 11, TypeCode: 2 };
+    expect(tireRecords(f, r)).toEqual({ front: f, rear: r });
+    expect(tireRecords({ ...f, attach: 11 }, { ...r, attach: 10 })).toEqual({
+      front: { ...r, attach: 10 },
+      rear: { ...f, attach: 11 },
+    });
+    // the same value twice: [tire_rear] fills that record, the other one stays as constructed
+    expect(tireRecords(f, { ...r, attach: 10 })).toEqual({ front: { ...r, attach: 10 }, rear: {} });
+    expect(tireRecords({ ...f, attach: 11 }, r)).toEqual({ front: {}, rear: r });
+    const data = car911t();
+    data.tire_front.attach = 11;
+    const car = nfs6Car(data);
+    expect(car.frontRadius).toBe(0);
+    expect(car.frontTire.typeCode).toBeNull();
+    expect(car.rearRadius).toBeCloseTo(0.3171, 6);
+  });
+
+  it('shares the MinRPM / RedLine variable as CarIni_ReadEngine 0x4218b0', () => {
+    const data = car911t();
+    delete data.engineblock.RedLine;
+    expect(nfs6Car(data).redLine).toBe(1500);
+    data.engineblock.RedLine = 7500;
+    delete data.engineblock.MinRPM;
+    expect(nfs6Car(data).redLine).toBe(0);
   });
 
   it("holds the exe's tyre table", () => {
@@ -204,6 +250,8 @@ describe('nfs6-car-specs', () => {
     expect(TIRE_TYPE_LABELS[2]).toBe('2 Radial (lateral force as 7, 11)');
     expect(TIRE_TYPE_LABELS[7]).toBe('7 Radial Rain (same as 11; lateral force as 2)');
     expect(TIRE_TYPE_LABELS[11]).toBe('11 T7000 Radial (same as 7; lateral force as 2)');
+    expect(TIRE_TYPE_LABELS[3]).toBe('3 Performance (aligning moment as 8)');
+    expect(TIRE_TYPE_LABELS[8]).toBe('8 Performance Rain (aligning moment as 3)');
     expect(TIRE_TYPE_LABELS[10]).toBe('10 High Performance');
   });
 

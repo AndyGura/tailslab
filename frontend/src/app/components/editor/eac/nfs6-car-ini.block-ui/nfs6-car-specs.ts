@@ -177,15 +177,19 @@ export const TIRE_TYPES: Nfs6TireType[] = [
 ];
 
 // the tyre types' names in a picker, with the types of the same curves: the table repeats some (7 and 11 are one
-// record but for the name, 2 has their lateral force curve)
+// record but for the name, 2 has their lateral force curve, 3 and 8 one aligning moment curve)
 export const TIRE_TYPE_LABELS: string[] = TIRE_TYPES.map((type, i) => {
   const same = (a: number[], b: number[]) => a.every((v, k) => v === b[k]);
   const lateral = TIRE_TYPES.flatMap((other, j) => (j !== i && same(other.force, type.force) ? [j] : []));
   const twins = lateral.filter(j => same(TIRE_TYPES[j].moment, type.moment) && TIRE_TYPES[j].kind === type.kind);
   const partly = lateral.filter(j => !twins.includes(j));
+  const moment = TIRE_TYPES.flatMap((other, j) =>
+    j !== i && !lateral.includes(j) && same(other.moment, type.moment) ? [j] : [],
+  );
   const notes = [
     ...(twins.length ? [`same as ${twins.join(', ')}`] : []),
     ...(partly.length ? [`lateral force as ${partly.join(', ')}`] : []),
+    ...(moment.length ? [`aligning moment as ${moment.join(', ')}`] : []),
   ];
   return `${i} ${type.name}` + (notes.length ? ` (${notes.join('; ')})` : '');
 });
@@ -301,7 +305,24 @@ const tireOf = (t: any): Nfs6Tire => ({
   grip: tireGripFactor(t.SectionWidth),
 });
 
-// the values the game derives from car.ini data (missing keys take the readers' defaults)
+// the tyre records CarIni_ReadTire 0x4222c0 fills: [tire_front] then [tire_rear], each into the record of its
+// `attach` (10 front, any other value rear), so with the same value in both [tire_rear] wins and the other record
+// keeps its constructed values (0x423e20: zeros, scales 1: here an empty section). A missing attach fails the car's
+// load: here the section's own axle
+export const tireRecords = (tireFront: any, tireRear: any): { front: any; rear: any } => {
+  const records: { front: any; rear: any } = { front: {}, rear: {} };
+  for (const [section, axle] of [
+    [tireFront, 10],
+    [tireRear, 11],
+  ]) {
+    if (num(section.attach, axle) === 10) records.front = section;
+    else records.rear = section;
+  }
+  return records;
+};
+
+// the values the game derives from car.ini data (missing keys take the readers' defaults; a missing required key,
+// which fails the game's load, a display value)
 export const nfs6Car = (data: any, automatic = true): Nfs6Car => {
   const basic = sectionOf(data, 'basic');
   const engine = sectionOf(data, 'engineblock');
@@ -309,8 +330,11 @@ export const nfs6Car = (data: any, automatic = true): Nfs6Car => {
   const rear = sectionOf(data, 'rearend');
   const tireFront = sectionOf(data, 'tire_front');
   const tireRear = sectionOf(data, 'tire_rear');
-  // the tyre records go by `attach` (10 front), not by the section
-  const [front, back] = num(tireRear.attach, 11) === 10 ? [tireRear, tireFront] : [tireFront, tireRear];
+  const { front, rear: back } = tireRecords(tireFront, tireRear);
+  // CarIni_ReadEngine 0x4218b0: MinRPM and RedLine share a variable; a missing MinRPM skips the RedLine read (0), a
+  // missing RedLine takes MinRPM's value
+  const minRpm = num(engine.MinRPM, 0);
+  const redLine = typeof engine.MinRPM !== 'number' ? 0 : num(engine.RedLine, minRpm);
   const extraDrag = (w: any) => {
     const width = num(w, 0);
     return width > 215 ? Math.min(Math.max((width - 215) * 0.00004, 0), 0.005) : 0;
@@ -334,8 +358,8 @@ export const nfs6Car = (data: any, automatic = true): Nfs6Car => {
     baseDampingVelocity: num(basic.BaseDampingVelocity, 8.9406),
     rangeDampingVelocity: num(basic.RangeDampingVelocity, 22.3515),
     dampingLimit: num(basic.DampingLimit, 1),
-    minRpm: num(engine.MinRPM, 0),
-    redLine: num(engine.RedLine, 0),
+    minRpm,
+    redLine,
     torque: gameTorqueCurve(engine.torqueCurve || []),
     gears: num(trans.NumberOfGears, 0),
     ratios: (trans.GearRatios || []).map((v: any) => num(v, 0)),
@@ -352,7 +376,8 @@ export const nfs6Car = (data: any, automatic = true): Nfs6Car => {
   };
 };
 
-// 0x419a40: a wheel's static load, N: mass x 9.81 x the axle's share (FrontGripBias) / 2
+// a wheel's static load, N: mass x 9.81 x the axle's share (FrontGripBias) / 2, the load 0x425c30 starts each physics
+// step from, on a level road at rest (0x419a40 computes the same)
 export const staticWheelLoad = (car: Nfs6Car, front: boolean) =>
   car.mass * G * (front ? car.frontGripBias : 1 - car.frontGripBias) * 0.5;
 
@@ -391,9 +416,9 @@ export const tireMomentLoadFactor = (load: number) => {
 export const tireGripFactor = (sectionWidthMm: number) =>
   clamp(Math.sqrt((Math.max(num(sectionWidthMm, 0), 0) * 0.001) / 0.215), 0.9, 1.5);
 
-// 0x423f30: a wheel's lateral force, N, against the slip at a slip angle (degrees) and wheel load, times its grip
-// factor; the game also adds a camber term of the wheel's +0x18 (0 on a car at rest: left out). A negative ForceScale
-// or SlipAngleScale turns it round, as in the game. null: TypeCode out of the table
+// 0x423f30: a wheel's lateral force, N, at a slip angle (degrees) and wheel load, times its grip factor, signed as the
+// slip (the game's is against it); the game also adds a camber term of the wheel's +0x18 (the body's angle +0x170:
+// left out). A negative ForceScale or SlipAngleScale turns it round, as in the game. null: TypeCode out of the table
 export const tireLateralForce = (tire: Nfs6Tire, slipDeg: number, load: number): number | null => {
   const type = tire.typeCode === null ? undefined : TIRE_TYPES[tire.typeCode];
   if (!type) return null;
@@ -416,14 +441,15 @@ export const frontalArea = (car: Nfs6Car) => car.height * car.frontTrack * 0.8;
 export const steeringLockDeg = (car: Nfs6Car) =>
   car.turningCircle > 0 ? (Math.atan2(car.wheelBase, car.turningCircle) * 180) / Math.PI : 0;
 
-// Gearbox_ComputeRpmPerMps 0x419550: rpm per m/s of gear i (0 reverse, 1 neutral, 2.. forward)
+// Gearbox_ComputeRpmPerMps 0x419550: rpm per m/s of gear i (0 reverse, 1 neutral, 2.. forward): RedLine / its speed
+// at the red line, so the sign of ratio x final in a forward gear; reverse always negative, neutral 0
 export const rpmPerMps = (car: Nfs6Car, gear: number): number => {
   if (gear >= car.gears) return 0;
   const ratio = car.ratios[gear] ?? 0;
   if (!car.rearRadius || car.finalGear * ratio === 0) return 0;
   const v = (car.redLine / 60 / (car.finalGear * ratio)) * (2 * Math.PI * car.rearRadius);
-  const r = v ? Math.abs(car.redLine / v) : 0;
-  return gear === 0 ? -r : gear === 1 ? 0 : r;
+  const r = v ? car.redLine / v : 0;
+  return gear === 0 ? -Math.abs(r) : gear === 1 ? 0 : r;
 };
 
 // Gearbox_ThrustBySpeed 0x419700: drive force, N, at a speed in a gear
@@ -486,16 +512,34 @@ export const shiftSpeed = (car: Nfs6Car, gear: number): number => {
   return gear === 2 ? Math.trunc((car.redLine * 7) / 10) / per : Math.trunc((car.redLine * 3) / 4) / per;
 };
 
-// highest speed (m/s, whole) at which some forward gear's drive beats the resistance of the gearbox model; capped by
-// SpeedGovernor
+// 0x419d70 (from HCVehicle_SetupGeometry 0x415a30): the gearbox model's top speed HCVehicle +0x104, m/s. For the top
+// two gears (NumberOfGears - 1, - 2) the first whole speed v from 135 down where the drive force (0x419700) falls to
+// the resistance (drive(v) <= C(v) and drive(v - 1) >= C(v - 1)) or ends above it (drive(v) = 0 and drive(v - 1) >
+// C(v - 1)), 20 when none above 20; the larger of the two. Its tables hold v = 0..134: at v = 135 the exe reads the
+// words after them, its local copy of the drag coefficient as drive(135) and drive(0) as C(135). No SpeedGovernor;
+// readers of +0x104 not traced
+export const modelTopSpeed = (car: Nfs6Car): number => {
+  const c: number[] = [];
+  for (let v = 0; v < 135; v++) c.push(resistance(car, v));
+  const top = (gear: number) => {
+    const d: number[] = [];
+    for (let v = 0; v < 135; v++) d.push(driveForce(car, gear, v));
+    const drive = [...d, car.dragWithTires];
+    const res = [...c, d[0]];
+    for (let v = 135; v > 20; v--) {
+      if (drive[v] === 0 && drive[v - 1] !== 0 && drive[v - 1] > res[v - 1]) return v;
+      if (drive[v] <= res[v] && drive[v - 1] >= res[v - 1]) return v;
+    }
+    return 20;
+  };
+  return Math.max(top(car.gears - 1), top(car.gears - 2));
+};
+
+// an estimate of the car's top speed, m/s: the gearbox model's (modelTopSpeed), capped by SpeedGovernor, at which
+// Engine_Update 0x429210 drops the engine's drive torque
 export const topSpeed = (car: Nfs6Car): number => {
-  let best = 0;
-  for (let v = 1; v < 200; v++) {
-    let drive = 0;
-    for (let g = 2; g < car.gears; g++) drive = Math.max(drive, driveForce(car, g, v));
-    if (drive > resistance(car, v)) best = v;
-  }
-  return car.speedGovernor > 0 ? Math.min(best, car.speedGovernor) : best;
+  const model = modelTopSpeed(car);
+  return car.speedGovernor > 0 ? Math.min(model, car.speedGovernor) : model;
 };
 
 // HCVehicle_SteeringLimit 0x4289a0: share of full lock available at a speed
@@ -506,9 +550,16 @@ export const steeringLimit = (car: Nfs6Car, speed: number) => {
   return car.dampingLimit * f + 1 - f;
 };
 
-// HCVehicle_Steering 0x4286f0: physics steps from the centre to full lock, and back across
+// HCVehicle_Steering 0x4286f0: physics steps from the centre to full lock (TurninRamp)
 export const stepsToFullLock = (car: Nfs6Car) => (car.turnIn > 0 ? Math.ceil(1 / (car.turnIn * RAMP_SCALE)) : Infinity);
-export const stepsAcross = (car: Nfs6Car) => (car.turnOut > 0 ? Math.ceil(2 / (car.turnOut * RAMP_SCALE)) : Infinity);
+// lock to lock: TurnoutRamp until the wheel reaches the centre (it may step past it), then TurninRamp
+export const stepsAcross = (car: Nfs6Car) => {
+  if (car.turnOut <= 0 || car.turnIn <= 0) return Infinity;
+  const out = car.turnOut * RAMP_SCALE;
+  const n = Math.ceil(1 / out);
+  const rest = 1 + Math.max(1 - n * out, -1);
+  return n + (rest > 0 ? Math.ceil(rest / (car.turnIn * RAMP_SCALE)) : 0);
+};
 
 export const driveLayout = (wheels: (number | null | undefined)[], frontDriveRatio: number) => {
   const w = [0, 1, 2, 3].map(i => num(wheels?.[i], 0) !== 0);

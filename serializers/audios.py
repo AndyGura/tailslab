@@ -208,6 +208,7 @@ EA_MUSIC_MAP = LinkedFile(
     'the play-through',
     _music_map_files,
     applies=_is_interactive_music,
+    formats=('EaMusicMap',),
 )
 
 

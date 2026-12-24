@@ -1,7 +1,7 @@
 import os
 from typing import Any, Dict, List, Optional
 
-from library.linked_files import LinkedFile
+from library.linked_files import LinkedFile, is_text_file
 from library.read_blocks import (
     ArrayBlock,
     BytesBlock,
@@ -174,6 +174,7 @@ NFS6_LEVEL_DRVPATH = LinkedFile(
     '"drvpath.ini" next to "aipaths.dat": the compartments the race streams along its route (`[nodeN]`), the fog of '
     "each: the route editing writes it. Where compartments overlap (variants of a place) the level's own are shown",
     _level_file('drvpath.ini'),
+    formats=('Nfs6DrvPathIni',),
 )
 NFS6_LEVEL_DATA = LinkedFile(
     'nfs6_level_data',
@@ -181,6 +182,7 @@ NFS6_LEVEL_DATA = LinkedFile(
     '"level.dat" next to "aipaths.dat": the start / finish line the race distances start from and the start grid; '
     'the route editing writes them',
     _level_file('level.dat'),
+    formats=('Nfs6LevelData',),
 )
 NFS6_LEVEL_PROPS = LinkedFile(
     'nfs6_level_props',
@@ -188,6 +190,7 @@ NFS6_LEVEL_PROPS = LinkedFile(
     '"levelG.o" next to "aipaths.dat": the models of the level\'s props (EAGL, textures of "level.fsh"), placed by the '
     'game objects of level.dat',
     _level_file('levelG.o'),
+    formats=('EaglModel',),
 )
 NFS6_ROUTE_TRACK_FOLDER = LinkedFile(
     'nfs6_route_track_folder',
@@ -203,12 +206,14 @@ NFS6_TRACK_PERSIST = LinkedFile(
     '"persist.viv" of the track folder: the sky (skyg.o) and the persistent model (trackg.o) of the location with '
     'their textures, drawn around the track',
     lambda id: _track_folder_file(id, 'persist.viv'),
+    formats=('BigfBlock',),
 )
 NFS6_TRACKS_INI = LinkedFile(
     'nfs6_tracks_ini',
     'Track list',
     '"tracks/Tracks.ini": the names and kinds (loop) of the tracks, the levels "Save as track…" offers',
     _tracks_ini,
+    accepts=is_text_file,
 )
 
 NFS6_ROUTE_SPATIAL_EDIT_KIND = route_spatial_edit_kind(

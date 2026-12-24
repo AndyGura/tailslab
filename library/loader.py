@@ -563,7 +563,7 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
 
             return DashDeclarationFile
         elif header_str == 'CRDl':
-            # NFS HP2 PC engine sound tables, items of Cars/cartable.viv
+            # NFS HP2 PC engine sound tables, items of audio/sfx/cartable.viv (Cars/cartable.viv: an unread copy)
             from resources.eac.nfs6_car_specs import Nfs6EngineAudioTable
 
             return Nfs6EngineAudioTable

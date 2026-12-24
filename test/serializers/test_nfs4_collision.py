@@ -84,6 +84,7 @@ class TestNfs4Collision(unittest.TestCase):
         self.assertIsNone(nfs4_collision_json(data, 2.0, heights, spd)['ai'])
 
     def test_sibling_files_that_do_not_load_should_be_reported(self):
+        import io
         import struct
         from unittest import mock
 
@@ -100,15 +101,16 @@ class TestNfs4Collision(unittest.TestCase):
                     f.write(heights)
             return path_to_name(os.path.join(track_dir, 'Tr.frd'))
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch('traceback.print_exc') as print_exc:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch('sys.stderr', new_callable=io.StringIO) as stderr:
             # no files: nothing to report
             self.assertEqual(_nfs4_collision_siblings(track(tmp, 'None')), (None, None))
             heights, _ = _nfs4_collision_siblings(track(tmp, 'Good', struct.pack('<4f', 7.5, 7.5, 8, 8)))
             self.assertEqual(heights, {'heights': [7.5, 7.5, 8, 8]})
-            print_exc.assert_not_called()
+            self.assertEqual(stderr.getvalue(), '')
             # a file that is there and cannot be read
             self.assertEqual(_nfs4_collision_siblings(track(tmp, 'Broken', b'\x01\x02\x03')), (None, None))
-            print_exc.assert_called_once()
+            self.assertIn('HEIGHTS.SIM', stderr.getvalue())
+            self.assertIn('not read', stderr.getvalue())
 
     def test_frd_export_should_write_collision_json(self):
         from library import require_file

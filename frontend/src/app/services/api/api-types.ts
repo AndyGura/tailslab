@@ -98,6 +98,9 @@ export type LinkedFile = {
   found: string | null;
   // the files offered to pick: the found one first
   options: string[];
+  // files found of another format (another game's file of the same name), never read: the format the loader reads
+  // each one as
+  rejected?: { path: string; format: string }[];
   // the path picked in the GUI, '' for none, null: automatic
   picked: string | null;
   // the file read, null: none

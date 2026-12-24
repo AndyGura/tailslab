@@ -236,7 +236,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   files besides its own one its export or editor reads, endpoints `linked_files` / `pick_linked_file`): per file its
   label (tooltip: what is read from it, the path, automatic or picked), a select ("Auto: <found>", "Auto: none" for an
   optional one, the other files of `options`, a picked one, "None"; a file read and not found counts as missing, an
-  optional one not) and a file / folder dialog opening in the folder of the file read. Nothing is
+  optional one not; under a missing one the files found of another format, `rejected`) and a file / folder dialog
+  opening in the folder of the file read (a file of another format refused: the API error dialog). Nothing is
   shown for a resource without linked files. A pick holds for every resource of the same file, in the backend
   process: preview and GUI export read it. `variant="sidebar"` is a section of a 3D editor's sidebar (folded at first,
   unfolding it holds for the next editor; the model editor puts it first and emits `linkedFilesChange`: each model

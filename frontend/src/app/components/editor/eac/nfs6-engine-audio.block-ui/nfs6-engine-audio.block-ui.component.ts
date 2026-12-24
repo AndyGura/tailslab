@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 import {
   CurveAxis,
+  CurveMarker,
   CurveSeries,
   CurveSeriesChange,
   CurveEditorComponent,
@@ -14,8 +15,11 @@ import { CompoundBlockUiComponent } from '../../library/compound.block-ui/compou
 // own entry, the tables start at 0x168, 512 bytes each
 export const CRDL_TABLES_OFFSET = 0x168;
 export const CRDL_TABLE_SIZE = 0x200;
-// the engine sound index the game reads the tables at (EngineAudio_RpmIndex 0x435430)
-export const CRDL_USED_ENTRIES = 128;
+// the volume-table entries the game reads: 32 + soundIndex x 408 / 128 for soundIndex 0..127 (0x51d224; the sound
+// index of EngineAudio_RpmIndex 0x435430: 0 at MinRPM, 127 at RedLine), so 32 at MinRPM .. 436 at RedLine
+export const crdlVolumeEntry = (soundIndex: number) => 32 + ((soundIndex * 0x198) >> 7);
+export const CRDL_FIRST_READ_ENTRY = crdlVolumeEntry(0);
+export const CRDL_LAST_READ_ENTRY = crdlVolumeEntry(127);
 
 export const crdlTableIndex = (kind: 'volume' | 'pitch', slot: number, offset: number): number | null => {
   if (!offset) return null;
@@ -25,8 +29,9 @@ export const crdlTableIndex = (kind: 'volume' | 'pitch', slot: number, offset: n
 
 export type CrdlSlot = { slot: number; patch: number; volumeTable: number | null; pitchTable: number | null };
 
-// Engine sound tables of NFS HP2 PC (`Cars/cartable.viv` items engine.ctb / engine.ltb / engine.rpm...): per slot its
-// engine sample, the volume and the pitch by engine sound index (0 = MinRPM .. 127 = RedLine), editable charts
+// Engine sound tables of NFS HP2 PC (audio/sfx/cartable.viv items engine.ctb / engine.ltb / engine.rpm...): per slot
+// its engine sample, its volume by table entry (32 = MinRPM .. 436 = RedLine) and its pitch table (not read by the
+// game), editable charts
 @Component({
   selector: 'app-nfs6-engine-audio-block-ui',
   templateUrl: './nfs6-engine-audio.block-ui.component.html',
@@ -38,9 +43,14 @@ export class Nfs6EngineAudioBlockUiComponent extends CarSpecEditorBase {
   slots: CrdlSlot[] = [];
   volumeSeries: CurveSeries[] = [];
   pitchSeries: CurveSeries[] = [];
-  readonly indexAxis: CurveAxis = { label: 'Engine sound index (0 = MinRPM, 127 = RedLine)', min: 0, max: 127 };
+  readonly entryAxis: CurveAxis = { label: 'Volume table entry (32 = MinRPM, 436 = RedLine)', min: 0, max: 511 };
+  readonly pitchEntryAxis: CurveAxis = { label: 'Table entry', min: 0, max: 511 };
   readonly volumeAxis: CurveAxis = { label: 'Volume (0..127)', min: 0, max: 127 };
-  readonly pitchAxis: CurveAxis = { label: "Pitch (64 = the sample's)", min: 0, max: 127 };
+  readonly pitchAxis: CurveAxis = { label: 'Value', min: 0, max: 127 };
+  readonly readMarkers: CurveMarker[] = [
+    { id: 'MinRPM', value: CRDL_FIRST_READ_ENTRY, label: 'MinRPM', color: '#009688' },
+    { id: 'RedLine', value: CRDL_LAST_READ_ENTRY, label: 'RedLine', color: '#f44336' },
+  ];
 
   protected refresh() {
     const d: any = this.resourceData || {};
@@ -64,7 +74,7 @@ export class Nfs6EngineAudioBlockUiComponent extends CarSpecEditorBase {
           id: `${table}`,
           label: `Slot ${s.slot} (patch ${s.patch})`,
           color: GEAR_COLORS[s.slot % GEAR_COLORS.length],
-          points: (d.tables[table!] as number[]).slice(0, CRDL_USED_ENTRIES).map((y, x) => ({ x, y })),
+          points: (d.tables[table!] as number[]).map((y, x) => ({ x, y })),
           editable: 'y',
           y: { min: -128, max: 127, step: 1 },
         }));

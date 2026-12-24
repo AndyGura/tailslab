@@ -862,6 +862,7 @@ NFS3_TRACK_SOUNDS = LinkedFile(
     '`W`, `NW` at night, in the rain, both',
     lambda id: _nfs3_track_sound_banks(id, ['TR3D{nn}.BNK', 'TRAMB{nn}.BNK', 'TRAM{nn}.BNK']),
     offer=lambda id: _nfs3_track_sound_banks(id, ['TR3D{nn}*.BNK', 'TRAM{nn}*.BNK', 'TRAMB{nn}*.BNK']),
+    formats=('EaSoundBank',),
 )
 
 
