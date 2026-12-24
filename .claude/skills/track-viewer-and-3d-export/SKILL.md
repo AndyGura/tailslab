@@ -236,7 +236,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   files besides its own one its export or editor reads, endpoints `linked_files` / `pick_linked_file`): per file its
   label (tooltip: what is read from it, the path, automatic or picked), a select ("Auto: <found>", "Auto: none" for an
   optional one, the other files of `options`, a picked one, "None"; a file read and not found counts as missing, an
-  optional one not) and a file / folder dialog opening in the folder of the file read. Nothing is
+  optional one not; under a missing one the files found of another format, `rejected`) and a file / folder dialog
+  opening in the folder of the file read (a file of another format refused: the API error dialog). Nothing is
   shown for a resource without linked files. A pick holds for every resource of the same file, in the backend
   process: preview and GUI export read it. `variant="sidebar"` is a section of a 3D editor's sidebar (folded at first,
   unfolding it holds for the next editor; the model editor puts it first and emits `linkedFilesChange`: each model
@@ -401,8 +402,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   deselect; F without a selection flies to the area, N toggles the sidebar, Home goes to the start. Camera: two
   modes (`TrackCameraModes`, `track-camera.ts`), switched by the view header's buttons or C (also while flying), the
   camera staying where it is. The free camera (gg-web-engine's `FreeCameraController` with pointer lock, as designed:
-  a click on the view locks the pointer, the mouse looks around, WASD flies, E / Q up / down, Shift faster, Esc
-  releases it; keys only while locked) is the view mode's and selects nothing: switched to in an edit mode it leaves
+  a click on the view locks the pointer, the mouse looks around, WASD flies, E / Q up / down, Shift faster, Esc or a
+  right click releases it; keys only while locked) is the view mode's and selects nothing: switched to in an edit mode it leaves
   it; the area is picked on the minimap. The orbit camera (`SelectionOrbit` as in Blender: right drag, middle drag,
   Alt + left drag or a two finger touchpad swipe turns from where the camera is, with Shift pans; the mouse wheel or a
   pinch for the distance; `isTouchpadScroll` tells a swipe from a wheel notch; held still while the gizmo or the box
@@ -464,7 +465,8 @@ viewer adapter for a new format), the game skills for what each export writes.
 - Track viewer minimap (`common/minimap`, dark, the track's shape kept: one scale for both axes): the adapter's road
   spline (the race route; a click or drag on the map picks the nearest point, `splinePick`), the camera with its look
   direction (drag it to move the camera), the area (its chunk highlighted, its point marked) and its other roads (`TrackLayout.roads` / `TrackMapAdapter.roads`: alternative routes, shortcuts, branches,
-  roads of junctions; `TrackRoad`, game coordinates, Y up), drawn thinner; Shift drags the pointer along any of them.
+  roads of junctions; `TrackRoad`, game coordinates, Y up), drawn thinner; the road toggle in the map's corner
+  (`snapToRoads`, the last state kept for the maps opened after it) or Shift drags the camera along any of them.
   Serializer-written layouts carry them as `roads` (`[{closed, points: [{x, y, z}]}]`, e.g. `track_route.json`).
   NFS6 (`aipaths.dat`, `nfs6-track.ts`): the race route is the road paths the game's race distances follow back from
   the start / finish line (the serializer's `race_route.json`, skill `nfs6-pc-formats`), every road path it leaves

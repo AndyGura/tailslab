@@ -31,6 +31,11 @@ RADIUS = 300.0
 POINTS = 36
 
 
+def textures_bundle(name: str) -> bytes:
+    """A track's textures file: a chunk bundle of one texture pack chunk, holding its name"""
+    return struct.pack('<II', 0xB0300001, len(name)) + name.encode()
+
+
 def _chunk(chunk_id: int, payload: bytes) -> bytes:
     return struct.pack('<II', chunk_id, len(payload)) + payload
 
@@ -390,7 +395,7 @@ class TestNfs6Ps2Race(unittest.TestCase):
     def test_track_should_be_saved_as_another_track_of_its_location(self):
         for name in ('TEX11TRACK.BIN', 'TEX11LOCATION.BIN'):
             with open(os.path.join(os.path.dirname(self.path), name), 'wb') as f:
-                f.write(name.encode())
+                f.write(textures_bundle(name))
         slots = self.block.track_slots(self.data, self.bundle_id)
         # the circuits of location 1 (GLOBALB: 13 and 16 are point to point)
         self.assertEqual([s['race'] for s in slots], [11, 12, 14, 15])
@@ -422,14 +427,14 @@ class TestNfs6Ps2Race(unittest.TestCase):
         self.assertEqual(info['name'], 'National Forest T12')
         # the opened track's textures as the track's
         with open(os.path.join(os.path.dirname(self.path), 'TEX12TRACK.BIN'), 'rb') as f:
-            self.assertEqual(f.read(), b'TEX11TRACK.BIN')
+            self.assertEqual(f.read(), textures_bundle('TEX11TRACK.BIN'))
         clear_file_cache(saved_path)
 
     def test_track_with_its_textures_open_in_a_tab_should_be_written_none(self):
         folder = os.path.dirname(self.path)
         for name in ('TEX11TRACK.BIN', 'TEX11LOCATION.BIN', 'TEX12LOCATION.BIN'):
             with open(os.path.join(folder, name), 'wb') as f:
-                f.write(name.encode())
+                f.write(textures_bundle(name))
         textures = os.path.join(folder, 'TEX12LOCATION.BIN')
         pin_file(textures)
         try:

@@ -58,9 +58,10 @@ class TestNfs6Sky(unittest.TestCase):
         out = nfs6_sky_to_spherical(
             [(vertices, triangles, uvs, [], solid((255, 0, 0)))], clear_color=(0, 0, 0), width=W, height=H
         )
-        self.assertEqual(out[H // 2, 10, 0], 255)
-        self.assertEqual(out[H // 2 - 3, 10, 0], 0)
-        self.assertEqual(out[H // 2 + 3, 10, 0], 0)
+        # a float image: rounded when saved
+        self.assertAlmostEqual(out[H // 2, 10, 0], 255)
+        self.assertAlmostEqual(out[H // 2 - 3, 10, 0], 0)
+        self.assertAlmostEqual(out[H // 2 + 3, 10, 0], 0)
 
     def test_texture_coordinates_and_draw_order(self):
         # first mesh: left half of the texture red, right half green, once around; second: half transparent blue
@@ -77,12 +78,26 @@ class TestNfs6Sky(unittest.TestCase):
             width=W,
             height=H,
         )
-        # u grows with the angle from +X towards +Z: +Z (the centre) is red, -Z (the edges) is green
-        self.assertEqual(out[H // 2 - 10, W // 2, 0], 255)
-        self.assertEqual(out[H // 2 - 10, 10, 1], 255)
+        # u grows with the angle from +X towards +Z; the centre column looks along -Z (the models are right-handed,
+        # `eagl_to_export`): -Z (the centre) is green, +Z (the edges) is red
+        self.assertAlmostEqual(out[H // 2 - 10, W // 2, 1], 255)
+        self.assertAlmostEqual(out[H // 2 - 10, 10, 0], 255)
         blended = out[H // 2, W // 2]
         self.assertAlmostEqual(blended[2], 255 * 128 / 255, delta=1)
-        self.assertAlmostEqual(blended[0], 255 * 127 / 255, delta=1)
+        self.assertAlmostEqual(blended[1], 255 * 127 / 255, delta=1)
+
+    def test_right_of_the_centre_is_plus_x(self):
+        # a quarter turn per colour: +X..+Z red, +Z..-X green, -X..-Z blue, -Z..+X white
+        texture = np.zeros((4, 8, 4))
+        texture[..., 3] = 255
+        texture[:, 0:2, 0] = 255
+        texture[:, 2:4, 1] = 255
+        texture[:, 4:6, 2] = 255
+        texture[:, 6:8, :3] = 255
+        out = nfs6_sky_to_spherical([(*ring(1000, -500, 500), [], texture)], eye_height=0, width=W, height=H)
+        # facing -Z (the centre), +X is on the right: the picture is not mirrored
+        np.testing.assert_allclose(out[H // 2, W // 2 + W // 8], [255, 255, 255, 255])
+        np.testing.assert_allclose(out[H // 2, W // 2 - W // 8], [0, 0, 255, 255], atol=1e-9)
 
     def test_vertex_colour_modulates(self):
         vertices, triangles, uvs = ring(1000, -500, 500)

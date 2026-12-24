@@ -67,6 +67,11 @@
             </button>
           }
         </div>
+        @if (!file.path) {
+          @for (hint of rejectedHints(file); track hint) {
+            <span class="rejected">{{ hint }}</span>
+          }
+        }
       </div>
     }
   </div>

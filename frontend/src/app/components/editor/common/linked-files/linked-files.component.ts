@@ -202,7 +202,13 @@ export class LinkedFilesComponent implements OnChanges {
   tooltip(file: LinkedFile): string {
     const read = file.path ? `Reads ${file.path}` : 'Reads none';
     const how = file.picked === null ? (file.path ? 'found automatically' : 'none found') : 'picked';
-    return `${file.description}\n\n${read} (${how})`;
+    const rejected = this.rejectedHints(file).map(x => `\n${x}`);
+    return `${file.description}\n\n${read} (${how})${rejected.join('')}`;
+  }
+
+  // the files found of another format, never read (another game's file of the same name)
+  rejectedHints(file: LinkedFile): string[] {
+    return (file.rejected || []).map(x => `Not ${this.label(x.path)}: ${x.format}`);
   }
 
   async onSelect(file: LinkedFile, select: HTMLSelectElement) {

@@ -288,6 +288,7 @@ NFS2_AI_SPEEDS = LinkedFile(
     "`SPEEDS/<track>.QAS` (arcade; .QPS simulation, B: backward): the AI racers' target speed of every two slices",
     lambda id: _nfs2_speeds_files(id, lambda t: [f'{t}.QAS', f'{t}.ASP']),
     offer=lambda id: _nfs2_speeds_files(id, lambda t: [f'{t}*.Q?S', f'{t}*.?SP']),
+    formats=('Nfs2AiSpeeds', 'EacCompressedBlock'),
 )
 NFS2_AI_LANES = LinkedFile(
     'nfs2_ai_lanes',
@@ -295,6 +296,7 @@ NFS2_AI_LANES = LinkedFile(
     '`SPEEDS/<track>.QAL` (arcade; .QPL simulation, B: backward): the lane the AI racers prefer at every slice',
     lambda id: _nfs2_speeds_files(id, lambda t: [f'{t}.QAL', f'{t}.ALN']),
     offer=lambda id: _nfs2_speeds_files(id, lambda t: [f'{t}*.Q?L', f'{t}*.?LN']),
+    formats=('Nfs2AiLanes', 'EacCompressedBlock'),
 )
 
 

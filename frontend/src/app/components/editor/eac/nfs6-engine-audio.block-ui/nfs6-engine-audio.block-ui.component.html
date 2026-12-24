@@ -18,7 +18,7 @@
         <th>Slot</th>
         <th matTooltip="Patch of the car's engine sound bank">Sample</th>
         <th>Volume table</th>
-        <th>Pitch table</th>
+        <th matTooltip="Relocated but not read by the game (EngineAudio_RelocateTables 0x4354c0)">Pitch table</th>
       </tr>
     </thead>
     <tbody>
@@ -35,18 +35,19 @@
   <div class="chart-grid">
     <app-curve-editor
       title="Volume by engine speed"
-      hint="Volume of each slot's sample by the engine sound index (EngineAudio_Update 0x4349e0); the game reads entries 0..127 of each 512-byte table"
+      hint="Volume of each slot's sample by table entry: EngineAudio_Update 0x4349e0 reads entry 32 + sound index × 408 / 128 (32 at MinRPM .. 436 at RedLine); 127 = full"
       [series]="volumeSeries"
-      [xAxis]="indexAxis"
+      [markers]="readMarkers"
+      [xAxis]="entryAxis"
       [yAxis]="volumeAxis"
       [height]="300"
       [disabled]="disabled"
       (seriesChange)="onTableChange($event)"></app-curve-editor>
     <app-curve-editor
-      title="Pitch by engine speed"
-      hint="Pitch bend of each slot's sample: 64 plays it at its own pitch"
+      title="Pitch tables (not read by NFSHP2.exe)"
+      hint="Not read: the pitch follows the volume-table entry, cents = (entry × 127 / 440 − 64) × the car's audio value / 64 + the patch's base + … (0x434a94)"
       [series]="pitchSeries"
-      [xAxis]="indexAxis"
+      [xAxis]="pitchEntryAxis"
       [yAxis]="pitchAxis"
       [height]="300"
       [disabled]="disabled"

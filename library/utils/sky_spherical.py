@@ -6,7 +6,9 @@ a quarter width left of it along -X (game axes X right, Y up, Z forward, the axe
 at the heading 360 u - 180 degrees clockwise from +Z seen from above (`atan2(x, z)`). Columns run left to right as a
 viewer standing in the game world sees the panorama. nfs-web shows column u at its azimuth 270 - 360 u
 (counterclockwise from +X, Z up) and puts the game's (x, y, z) at its (x, z, y): the picture lands where the game
-draws it (verified 2026-11-16; the centre column was +X before, a quarter turn off).
+draws it (verified 2026-11-16; the centre column was +X before, a quarter turn off). NFS6's data is right-handed
+(`eagl_to_export`, exported as x, -z, y): its centre column looks along -Z, a quarter right along +X
+(`nfs6_sky_to_spherical`), the same directions of the export's axes.
 """
 
 import math

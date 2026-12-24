@@ -495,7 +495,7 @@ NEW_FILE_FORMATS: List[NewFileFormat] = [
                 'Car levels of detail',
                 'Nfs6LodIni',
                 'Cars/<car>',
-                'Empty in every car (the game does not read it).',
+                'Not read by the game (15 cars have one, all empty).',
             ),
             ('Cars.ini', 'Car list', 'Nfs6CarsIni', 'Cars', 'The cars of the game.'),
             ('Cameras.ini', 'Race cameras', 'Nfs6CamerasIni', 'Cars', 'The race cameras, the same for every car.'),
@@ -506,7 +506,13 @@ NEW_FILE_FORMATS: List[NewFileFormat] = [
                 'Cars',
                 'Rear view mirror settings (the game does not read it).',
             ),
-            ('reflection.ini', 'Car reflections', 'Nfs6ReflectionIni', 'Cars', 'The dynamic car reflections.'),
+            (
+                'reflection.ini',
+                'Car reflections',
+                'Nfs6ReflectionIni',
+                'Cars',
+                "The environment map brightness (most likely of the cars' reflections).",
+            ),
         ]
     ],
     _format(

@@ -72,6 +72,8 @@ class ConfigManager:
                 'show_orip_import_guide': True,
                 # the game the New file dialog opened at last
                 'new_file_game': '',
+                # View -> More Decimals: the editors' calculated values with more digits
+                'more_decimals': False,
             },
             SECTION_CONVERSION: {
                 'multiprocess_processes_count': 0,
@@ -308,6 +310,7 @@ def general_config(patch: Dict = None) -> ClassDict:
         'file_cache_size': get_config(SECTION_GENERAL, 'file_cache_size'),
         'show_orip_import_guide': get_config(SECTION_GENERAL, 'show_orip_import_guide'),
         'new_file_game': get_config(SECTION_GENERAL, 'new_file_game'),
+        'more_decimals': get_config(SECTION_GENERAL, 'more_decimals'),
     }
     if patch:
         config = {**config, **patch}

@@ -103,11 +103,13 @@ class NfsmwVault:
         return list(struct.unpack_from(f'<{count}f', self.data, at))
 
 
-_VAULTS: Dict[str, Tuple[tuple, NfsmwVault]] = {}
+_VAULTS: Dict[str, Tuple[tuple, Optional[NfsmwVault]]] = {}
 
 
 def nfsmw_vault(path: Optional[str]) -> Optional[NfsmwVault]:
-    """The attrib database of a file, cached until it changes; None for none"""
+    """The attrib database of a file, cached until it changes; None for none, or a file it does not read (cached too:
+    `NFSMW_CAR_ATTRIBUTES` checks the file on every look at the linked files panel; one that cannot be opened is read
+    again next time)"""
     if not path or not os.path.isfile(path):
         return None
     stat = os.stat(path)
@@ -115,12 +117,15 @@ def nfsmw_vault(path: Optional[str]) -> Optional[NfsmwVault]:
     cached = _VAULTS.get(path)
     if cached and cached[0] == key:
         return cached[1]
-    with open(path, 'rb') as f:
-        data = f.read()
+    try:
+        with open(path, 'rb') as f:
+            data = f.read()
+    except OSError:
+        return None
     try:
         vault = NfsmwVault(data)
-    except KeyError, struct.error, UnicodeDecodeError:
-        return None
+    except Exception:
+        vault = None
     _VAULTS[path] = (key, vault)
     return vault
 

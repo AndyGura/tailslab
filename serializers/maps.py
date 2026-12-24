@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import sys
 import threading
 import traceback
 from copy import deepcopy
@@ -8,7 +9,7 @@ from types import SimpleNamespace
 from typing import List, Dict, NamedTuple, Optional, Sequence, Tuple
 
 import config
-from library.linked_files import LinkedFile
+from library.linked_files import LinkedFile, NFS6_PS2_BUNDLES, SHPI_IMAGES
 from library.utils import path_join
 from library.utils.class_dict import ClassDict
 from library.utils.file_utils import find_file_case_insensitive, find_files_case_insensitive
@@ -80,6 +81,7 @@ TNFS_TRACK_FAM = LinkedFile(
     "The FAM of the track (`SIMDATA/ETRACKFM/<track>_001.FAM`): its textures (the fence's too), props and horizon",
     _tnfs_track_fam_files,
     offer=lambda id: _tnfs_track_fam_files(id, all_files=True),
+    formats=('WwwwBlock',),
 )
 
 
@@ -951,6 +953,7 @@ TNFS_PSX_TRACK_TEXTURES = LinkedFile(
     'next to it)',
     _tnfs_psx_time_of_day_files,
     offer=_tnfs_psx_other_texture_files,
+    formats=('ShppBlock',),
 )
 TNFS_PSX_TRACK_RALLY_TEXTURES = LinkedFile(
     'tnfs_psx_track_rally_textures',
@@ -960,6 +963,7 @@ TNFS_PSX_TRACK_RALLY_TEXTURES = LinkedFile(
     lambda id: None,
     offer=lambda id: _tnfs_psx_track_file(id, 'R.PSH'),
     optional=True,
+    formats=('ShppBlock',),
 )
 TNFS_PSX_TRACK_PROPS = LinkedFile(
     'tnfs_psx_track_props',
@@ -967,6 +971,7 @@ TNFS_PSX_TRACK_PROPS = LinkedFile(
     "`Z<track>_POR.FAM`: the models of the props (item `resource_id` of a model's description), their textures in "
     'the item of the same index of `Z<track>_PSH.FAM` next to it',
     lambda id: _tnfs_psx_track_file(id, '_POR.FAM'),
+    formats=('WwwwBlock',),
 )
 
 
@@ -1664,12 +1669,14 @@ NFS2_TRACK_TEXTURES = LinkedFile(
     "`TRACKS/SE/`, the 3D build's; the software renderer's `TRACKS/PC/<track>0.QFS` offered)",
     _track_siblings(lambda track: [f'{track}0.QFS']),
     offer=_nfs2_track_textures_offer,
+    formats=SHPI_IMAGES,
 )
 NFS2_TRACK_COL = LinkedFile(
     'nfs2_track_col',
     'Props and texture map',
     '`<track>.COL` next to the track: the texture map of the polygons, the track-wide props',
     _track_siblings(lambda track: [f'{track}.COL']),
+    formats=('MapColFile',),
 )
 
 
@@ -1689,18 +1696,21 @@ NFS2_TRACK_HORIZON = LinkedFile(
     "`SKY.FSH`), else `TR<nn>.HRZ` (the software renderer's), drawn with the strips of the track's QFS as the "
     "layers of `sky/` that the GUI's track viewer draws",
     _track_siblings(lambda track: [f'3{track}.HRZ', f'{track}.HRZ']),
+    formats=('Nfs2HorizonInfo', 'Nfs2SeHorizonInfo'),
 )
 NFS2_TRACK_SKY = LinkedFile(
     'nfs2_track_sky',
     'Sky textures (SKY.FSH)',
     "`SKY.FSH` next to the track: the clouds `CLD<nn>` of NFS2 SE's 3D build (tracks 2..7, nfs2sea.exe 0x42da20)",
     _track_siblings(lambda track: ['SKY.FSH']),
+    formats=SHPI_IMAGES,
 )
 NFS2_ROAD_LINE_FSH = LinkedFile(
     'nfs2_road_line_textures',
     'Road line textures',
     "The game's `RENDER/PC/DTEXTURE.FSH` (two folders up from the track): the `lin` images of the road lines",
     _nfs2_road_line_textures_path,
+    formats=SHPI_IMAGES,
 )
 NFS3_TRACK_TEXTURES = LinkedFile(
     'nfs3_track_textures',
@@ -1708,24 +1718,28 @@ NFS3_TRACK_TEXTURES = LinkedFile(
     '`<track>0.QFS` next to the track: the images of the texture blocks, the horizon',
     _track_siblings(lambda track: [f'{track}0.QFS']),
     offer=_track_folder_files('*.QFS'),
+    formats=SHPI_IMAGES,
 )
 NFS3_TRACK_COL = LinkedFile(
     'nfs3_track_col',
     'Props and road',
     '`<track>.COL` next to the track: the track-wide props, the road centre line and shortcuts (`track_route.json`)',
     _track_siblings(lambda track: [f'{track}.COL']),
+    formats=('Nfs3MapColFile',),
 )
 NFS3_TRACK_HORIZON = LinkedFile(
     'nfs3_track_horizon',
     'Horizon settings',
     '`3<track>.HRZ` next to the track (the day one): the ambient light tinting the vertex shading',
     _track_siblings(lambda track: [f'3{track}.HRZ']),
+    formats=('Nfs3HorizonInfo',),
 )
 NFS3_TRACK_SPEEDS = LinkedFile(
     'nfs3_track_speeds',
     'AI speeds and lanes',
     '`SPEEDSF.BIN` next to the track: the lane the AI drives on each slice (`track_ai.json`)',
     _track_siblings(lambda track: ['SPEEDSF.BIN']),
+    formats=('Nfs3SpeedsFile',),
 )
 
 
@@ -1742,6 +1756,7 @@ NFS3_TRACK_GLOW = LinkedFile(
     "with (0x491190), exported as `glw0.png` and `glw3.png`, and `lin0`..`lin9`, the lane markings' textures "
     '(Sfx_LoadTextures 0x4d5370), exported as `textures/lin<n>.png`',
     _nfs3_sfx_file,
+    formats=SHPI_IMAGES,
 )
 NFS3_TRACK_SKY = LinkedFile(
     'nfs3_track_sky',
@@ -1750,20 +1765,27 @@ NFS3_TRACK_SKY = LinkedFile(
     "settings and the strips, the first 8 images of the track's QFS), exported as the layers of `sky/` that the GUI's "
     'track viewer draws',
     _track_siblings(lambda track: ['SKY.FSH']),
+    formats=SHPI_IMAGES,
 )
 
 
-def export_prop_models(path: str, models: Dict[str, List[SubMesh]], texture_path, settings) -> List[str]:
+def export_prop_models(
+    path: str, models: Dict[str, List[SubMesh]], texture_path, settings, to_export_axes=None
+) -> List[str]:
     """Every prop model `models` (model id -> its meshes, game axes) in its own folder "props/<model id>/", like any
     other single model exported by the converter: "geometry.obj" + "material.mtl" (`texture_path(texture)`: the
-    path of a texture from the model's folder, the track's "textures/"), as `settings` ask"""
+    path of a texture from the model's folder, the track's "textures/"), as `settings` ask; `to_export_axes(mesh)` puts
+    a mesh in the export's axes (default: Y and Z swapped)"""
     if not models:
         return []
     scenes = []
     for model_id in sorted(models):
         meshes = models[model_id]
         for mesh in meshes:
-            mesh.change_axes(new_z='y', new_y='z')
+            if to_export_axes is None:
+                mesh.change_axes(new_z='y', new_y='z')
+            else:
+                to_export_axes(mesh)
         scenes.append(
             Scene(
                 name='body',
@@ -2861,8 +2883,9 @@ def nfs3_track_route(data: dict, col_data: Optional[dict]) -> dict:
     no slices of its own: the FRD position records of the slices at its two ends name each other (`alt_slice_1` /
     `alt_slice_2`, a run of neighbouring slice pairs per shortcut), nfs3.exe looks for a car that left the road there
     at the other end (0x41f330). Each run gives one straight road between the centres of its middle slice pair.
-    Without COL slices (or with another number of them than the FRD position records: another game's COL), `points`
-    are the block positions and there are no roads"""
+    Without COL slices (or with another number of them than the FRD position records), `points` are a point per slice
+    spread from each block's position towards the next one's (slice s stays in block s >> 3 for the viewer's areas)
+    and there are no roads"""
     blocks = data['blocks']
     chunks = [{'x': b['position']['x'], 'y': b['position']['y'], 'z': b['position']['z']} for b in blocks]
     slices = []
@@ -2871,12 +2894,16 @@ def nfs3_track_route(data: dict, col_data: Optional[dict]) -> dict:
             r for x in col_data['extrablocks'] if x['type'] == 'collision_data' for r in x['data_records']['data']
         ]
     if not slices or len(slices) != sum(len(b['positions']) for b in blocks):
-        return {
-            'closed': True,
-            'chunks': chunks,
-            'points': [{'position': p, 'orientation': 0} for p in chunks],
-            'roads': [],
-        }
+        points = []
+        for i, block in enumerate(blocks):
+            a, b = chunks[i], chunks[(i + 1) % len(chunks)]
+            heading = math.atan2(b['x'] - a['x'], b['z'] - a['z'])
+            count = len(block['positions'])
+            points += [
+                {'position': {k: a[k] + (b[k] - a[k]) * j / count for k in 'xyz'}, 'orientation': heading}
+                for j in range(count)
+            ]
+        return {'closed': True, 'chunks': chunks, 'points': points, 'roads': []}
     centres = [{'x': r['position']['x'], 'y': r['position']['y'], 'z': r['position']['z']} for r in slices]
     points = [
         {
@@ -3142,12 +3169,9 @@ def nfs3_track_fog(id: Optional[str]) -> Optional[dict]:
 
 def nfs3_fog_slices(data: dict, col_data: Optional[dict]) -> List[List[float]]:
     """The slice centres of a NFS3 track (game axes, metres) the viewer finds the fog's slice by (the one nearest to
-    the camera, nfs3.exe: the camera's slice): of the COL slices (`nfs3_track_route`), without them every slice at
-    its block's position"""
-    slice_count = sum(len(b['positions']) for b in data['blocks'])
+    the camera, nfs3.exe: the camera's slice): the points of `nfs3_track_route`, the COL slices, without fitting ones a
+    point per slice spread from its block's position towards the next one's"""
     points = [p['position'] for p in nfs3_track_route(data, col_data)['points']]
-    if len(points) != slice_count:
-        points = [b['position'] for b in data['blocks'] for _ in b['positions']]
     return [[round(p[c], 2) for c in 'xyz'] for p in points]
 
 
@@ -3474,6 +3498,9 @@ class FrdMapSerializer(EacTrackSerializer):
         try:
             (_, _, col_data), _ = _require_linked(id, NFS3_TRACK_COL)
             return col_data
+        except FileNotFoundError:
+            # none next to the track (the linked files panel shows it missing)
+            return None
         except Exception:
             traceback.print_exc()
             return None
@@ -3726,6 +3753,7 @@ NFS4_TRACK_TEXTURES = LinkedFile(
     "own archive (GT1, GT2, Park ship only the day's `Tr0.QFS`, which the night FRD's polygons index) the day one",
     _track_siblings(lambda track: [f'{track}0.QFS'] + ([f'{track[:-1]}0.QFS'] if track[-1:].lower() == 'n' else [])),
     offer=_track_folder_files('*.QFS'),
+    formats=SHPI_IMAGES,
 )
 
 
@@ -3757,6 +3785,7 @@ NFS4_TRACK_INI = LinkedFile(
     'Track settings',
     "`Tr.ini` next to the track (the night track's `TrN.ini`): the ambient light tinting the vertex shading",
     lambda id: _track_siblings(lambda _: [nfs4_track_ini_name(id)])(id),
+    formats=('Nfs4TrackIni',),
 )
 
 
@@ -3775,12 +3804,14 @@ NFS4_TRACK_HEIGHTS = LinkedFile(
     "`heights.sim` next to the track: the slices' ceiling heights (`collision.json`; the track editor's slice panel "
     'edits them)',
     _track_siblings(lambda track: ['heights.sim']),
+    formats=('Nfs4HeightsSim',),
 )
 NFS4_TRACK_SPEEDS = LinkedFile(
     'nfs4_track_speeds',
     'AI speeds',
     '`spdFA.bin` next to the track: the AI line, speeds and lanes of `collision.json` and of the track editor',
     _track_siblings(lambda track: ['spdFA.bin']),
+    formats=('Nfs4SpeedFile',),
 )
 NFS4_TRACK_SPEEDS_REVERSE = LinkedFile(
     'nfs4_track_speeds_reverse',
@@ -3788,6 +3819,7 @@ NFS4_TRACK_SPEEDS_REVERSE = LinkedFile(
     "`spdRA.bin` next to the track: the AI line, speeds and lanes of the reversed race (the track editor's "
     '`ai_line_reverse.json`)',
     _track_siblings(lambda track: ['spdRA.bin']),
+    formats=('Nfs4SpeedFile',),
 )
 
 # the track sound bank `Data/Audio/SFX/tram<nn>.bnk` of each track folder: nfs4.exe's track index (the folder names
@@ -3840,6 +3872,7 @@ NFS4_TRACK_SOUNDS = LinkedFile(
     "weather's): the sounds of the sound sources, picked and played in the track editor's sound panel",
     lambda id: _nfs4_track_sound_banks(id)[:1],
     offer=lambda id: _nfs4_track_sound_banks(id)[1:],
+    formats=('EaSoundBank',),
 )
 
 
@@ -3856,6 +3889,7 @@ NFS4_TRACK_GLOW = LinkedFile(
     "with (0x4e1f10), exported as `glw0.png` and `glw3.png`, and `lin0`..`lin9`, the lane markings' textures "
     '(Sfx_LoadTextures 0x533a80), exported as `textures/lin<n>.png`',
     _nfs4_sfx_file,
+    formats=SHPI_IMAGES,
 )
 NFS4_TRACK_SKY = LinkedFile(
     'nfs4_track_sky',
@@ -3863,6 +3897,7 @@ NFS4_TRACK_SKY = LinkedFile(
     "`sky.qfs` next to the track: the strips, clouds and sun of the race's sky, with the `.ini`'s settings (the night "
     "track's sky by `TrN.ini`), exported as the layers of `sky/` that the GUI's track viewer draws",
     _track_siblings(lambda track: ['sky.qfs']),
+    formats=SHPI_IMAGES,
 )
 
 # Polygon texture slots from this on are the images `lin<slot - 0x800>` of `Data/GameArt/SFX.FSH` (Sfx_LoadTextures
@@ -4533,8 +4568,12 @@ def nfs4_ai_line_json(data: dict, speeds: Optional[dict]) -> dict:
 
 def _nfs4_sibling_data(id, linked: LinkedFile) -> Optional[dict]:
     """The parsed linked file of the NFS4 track file `id`, None when it is missing or unreadable (its error is
-    printed)"""
-    if not id or not linked.path(id):
+    printed, as a file there of another format is)"""
+    if not id:
+        return None
+    if not linked.path(id):
+        for path in linked.rejected(id):
+            print(f'{linked.label} {path} of {id} not read: {linked.format_name(path, id)}', file=sys.stderr)
         return None
     try:
         (_, _, sibling_data), _ = _require_linked(id, linked)
@@ -4629,7 +4668,7 @@ def nfs6_route_model_files(drvpath: Optional[str], track_dir: Optional[str]) -> 
 
 
 # a change of what the track viewer's export writes of an NFS6 level makes every file of it again
-NFS6_TRACK_EXPORT_VERSION = 3
+NFS6_TRACK_EXPORT_VERSION = 4
 # one export of a level at a time: the GUI asks for chunks and handles from several threads at once
 _NFS6_TRACK_LOCK = threading.RLock()
 
@@ -4648,14 +4687,24 @@ def _nfs6_pivot(meshes) -> Tuple[float, float, float]:
     return tuple((min(v[k] for v in vertices) + max(v[k] for v in vertices)) / 2 for k in range(3))
 
 
+def _nfs6_layout_point(p) -> dict:
+    """A point of an NFS HP2 PC track (game axes) as the track layouts keep them ("terrain_chunks.json"): the export's
+    axes (`eagl_to_export`) with Y up, game x, y, -z"""
+    from resources.eac.geometries.nfs6 import eagl_to_export
+
+    x, y, z = eagl_to_export(p)
+    return {'x': x, 'y': z, 'z': y}
+
+
 def _nfs6_prop_dummy(prop, model_id: str, pivot) -> dict:
     """The dummy of an NFS HP2 PC level's prop (`Nfs6LevelProp`) in the chunk at `pivot` (game axes): position
     relative to it and its drawn rotation in export axes, `gob` the game object's index (its handles' `match`)"""
+    from resources.eac.geometries.nfs6 import eagl_to_export
     from resources.eac.maps.nfs6_level import dummy_quaternion
 
     return {
         'name': f'prop_{prop.index}',
-        'position': _to_export_axes([prop.position[k] - pivot[k] for k in range(3)]),
+        'position': eagl_to_export([prop.position[k] - pivot[k] for k in range(3)]),
         'quaternion': dummy_quaternion(prop.rotation),
         'properties': {'is_prop': True, 'type': 'model', 'model_ref_id': model_id, 'gob': prop.index},
     }
@@ -4665,18 +4714,21 @@ def _nfs6_export_prop_models(path: str, models: Dict[str, list], texture_names: 
     """The levelG.o models `models` (model id -> EAGL meshes, in the model's coordinates) as "props/<model id>/"
     geometry.obj + material.mtl: meshes named "<model>_<i>_<texture>" (the track's textures of "textures/": the props
     controller gives them the terrain's materials)"""
-    from serializers.geometries import eagl_sub_meshes
+    from serializers.geometries import eagl_mesh_to_export, eagl_sub_meshes
 
     meshes = {
         model_id: eagl_sub_meshes(model, texture_names, f'{model_id.rsplit("-", 1)[0]}_')
         for model_id, model in models.items()
     }
-    return export_prop_models(path, meshes, lambda x: f'../../textures/{x}.png', _GUI_CHUNK_EXPORT_SETTINGS)
+    return export_prop_models(
+        path, meshes, lambda x: f'../../textures/{x}.png', _GUI_CHUNK_EXPORT_SETTINGS, eagl_mesh_to_export
+    )
 
 
 class Nfs6AiPathsSerializer(BaseFileSerializer):
-    """NFS6 race route: geometry of route compartments, one terrain chunk per compartment. Chunk
-    positions (centers of model bounding boxes, in game coordinates) are saved to "terrain_chunks.json". The GUI's
+    """NFS6 race route: geometry of route compartments, one terrain chunk per compartment, in the export's axes
+    (`eagl_to_export`). Chunk positions (centers of model bounding boxes, `_nfs6_layout_point`) are saved to
+    "terrain_chunks.json". The GUI's
     track viewer exports every compartment of the location instead, one of overlapping variants
     (`serialize_chunks`), with the race route's files"""
 
@@ -4692,7 +4744,9 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
         from library import require_resource
         from library.loader import path_to_name
         from resources.eac.geometries.nfs6 import read_eagl_meshes
+        from resources.eac.geometries.nfs6 import eagl_to_export
         from serializers.geometries import (
+            eagl_mesh_to_export,
             eagl_sub_meshes,
             export_fsh_textures,
             find_eagl_texture_archive,
@@ -4733,9 +4787,7 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
                     {
                         'name': ai_path['name'],
                         'closed': False,
-                        'points': [
-                            [p['position']['x'], p['position']['z'], p['position']['y']] for p in ai_path['points']
-                        ],
+                        'points': [eagl_to_export([p['position'][k] for k in 'xyz']) for p in ai_path['points']],
                     }
                 )
         scenes = [map_scene]
@@ -4748,13 +4800,13 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
             names = texture_names[eagl_texture_archive_name(file_name)]
             sub_meshes = eagl_sub_meshes(meshes, names, f'{file_name.split(".")[0]}_', pivot)
             for mesh in sub_meshes:
-                mesh.change_axes(new_z='y', new_y='z')
+                eagl_mesh_to_export(mesh)
             if self.settings.maps__save_as_chunked:
-                chunk_positions.append({'x': pivot[0], 'y': pivot[1], 'z': pivot[2]})
+                chunk_positions.append(_nfs6_layout_point(pivot))
                 scenes.append(terrain_chunk_scene(f'terrain_chunk_{i}', sub_meshes))
             else:
                 for mesh in sub_meshes:
-                    mesh.pivot_offset = (-pivot[0], -pivot[2], -pivot[1])
+                    mesh.pivot_offset = tuple(eagl_to_export([-v for v in pivot]))
                 map_scene.sub_meshes.extend(sub_meshes)
         exported = export_scenes(scenes, path, self.settings)
         if self.settings.maps__save_as_chunked:
@@ -4773,7 +4825,7 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
         those whose node's fog changed; `files`: "terrain_chunks.json", the textures and the location's sky and
         persistent model (written when the compartments changed, `_whole_track_files`), "race_route.json",
         "race_ground.json" and "ai_paths.json" (every call). Returns {'chunk_count', 'chunks': {k: {'fingerprint', 'files', 'position'}},
-        'files'}, positions in game coordinates (Y up)"""
+        'files'}, positions as the layouts keep them (`_nfs6_layout_point`: the export's axes with Y up)"""
         from resources.eac.maps import nfs6_level
         from resources.eac.maps.nfs6 import NFS6_LEVEL_PROPS
         from resources.eac.maps.nfs6_race import Nfs6Race, _file_data
@@ -4837,7 +4889,7 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
             return {
                 'chunk_count': len(files_of),
                 'chunks': {
-                    k: {**chunk_state, 'position': [float(v) for v in state['pivots'][k]]}
+                    k: {**chunk_state, 'position': [float(v) for v in _nfs6_layout_point(state['pivots'][k]).values()]}
                     for k, chunk_state in states.items()
                 },
                 'files': files,
@@ -4937,7 +4989,7 @@ class Nfs6AiPathsSerializer(BaseFileSerializer):
             names, modes = export_fsh_textures(archive, aliases, path, archive_name[0])
             textures[archive_name] = names
             alpha_modes.update(modes)
-        files = [write_terrain_chunks_json(path, [{'x': p[0], 'y': p[1], 'z': p[2]} for p in pivots])]
+        files = [write_terrain_chunks_json(path, [_nfs6_layout_point(p) for p in pivots])]
         files += [path_join(path, f'textures/{name}.png') for name in alpha_modes]
         files += nfs6_model_files(path, nfs6_persist_models(persist))
         state = {'key': key, 'files': files, 'pivots': pivots, 'textures': textures, 'alpha_modes': alpha_modes}
@@ -5429,6 +5481,7 @@ NFSU_TRACK_STREAM = LinkedFile(
     '`LxRy.BUN`: `STREAMLxRy.BUN`): the scenery and textures of every section',
     _nfsu_track_stream_path,
     offer=_nfsu_folder_stream_files,
+    formats=('NfsuStreamBundle',),
 )
 NFSU2_LOCATION_ROADS = LinkedFile(
     'nfsu2_location_roads',
@@ -5437,6 +5490,7 @@ NFSU2_LOCATION_ROADS = LinkedFile(
     'world and on the minimap',
     lambda id: nfsu2_routes_path(id_to_path(id)),
     applies=lambda id: nfsu2_routes_path(id_to_path(id)) is not None,
+    formats=('NfsuChunkBundle',),
 )
 
 
@@ -5524,24 +5578,28 @@ NFS6_PS2_TRACK_TEXTURE_PACKS = [
         'Track textures',
         "`TRACKS/TEX<track>TRACK.BIN`: the sky, the map, the roads' specular texture SPECULARFALLOFF",
         _nfs6_ps2_track_pack(lambda track: [f'TEX{track}TRACK.BIN']),
+        formats=NFS6_PS2_BUNDLES,
     ),
     LinkedFile(
         'nfs6_ps2_location_textures',
         'Location textures',
         '`TRACKS/TEX<track>LOCATION.BIN`: the textures of the world',
         _nfs6_ps2_track_pack(lambda track: [f'TEX{track}LOCATION.BIN']),
+        formats=NFS6_PS2_BUNDLES,
     ),
     LinkedFile(
         'nfs6_ps2_ingame_textures',
         'Global textures',
         '`GLOBAL/INGAMEB.BUN` (or `.LZC`): signs and props several locations share',
         _nfs6_ps2_track_pack(lambda track: ['INGAMEB.BUN', 'INGAMEB.LZC'], global_folder=True),
+        formats=NFS6_PS2_BUNDLES,
     ),
     LinkedFile(
         'nfs6_ps2_driving_textures',
         'Driving textures',
         '`GLOBAL/DRIVTEX.BIN`: signs and props several locations share',
         _nfs6_ps2_track_pack(lambda track: ['DRIVTEX.BIN'], global_folder=True),
+        formats=NFS6_PS2_BUNDLES,
     ),
 ]
 
@@ -5554,6 +5612,7 @@ NFS6_PS2_TRACK_LIGHTING = LinkedFile(
     "`GLOBAL/GLOBALB.BUN` (or `.LZC`): the lighting materials of the roads' specular pass and of the objects' "
     'environment map pass',
     _nfs6_ps2_track_pack(lambda track: ['GLOBALB.BUN', 'GLOBALB.LZC'], global_folder=True),
+    formats=NFS6_PS2_BUNDLES,
 )
 
 

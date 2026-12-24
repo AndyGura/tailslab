@@ -92,11 +92,13 @@ _FOG_DEFAULTS = {
 
 
 def _to_viewer(vertices) -> 'np.ndarray':
-    """Positions in the export's axes: the game's (x, y up, z) to (x, z, y), Z up"""
+    """Positions in the export's axes: `eagl_to_export` of the columns"""
     import numpy as np
 
+    from resources.eac.geometries.nfs6 import eagl_to_export
+
     v = np.asarray(vertices, dtype='<f4').reshape(-1, 3)
-    return np.ascontiguousarray(v[:, [0, 2, 1]])
+    return np.ascontiguousarray(np.stack(eagl_to_export(v.T), axis=1))
 
 
 def nfs6_node_fog(drvpath: Optional[dict], node: int) -> dict:
@@ -143,14 +145,16 @@ def write_nfs6_meshes(
     name_prefix: str = '',
 ) -> List[str]:
     """ "<key>.bin" + "<key>.json" of EAGL meshes (`EaglMesh`), positions in the model's coordinates (a compartment's:
-    the world's) in the export's axes (`_to_viewer`). Each render method with triangles is a part: `name`, `shader`
-    (the microcode), `group` and `order` (its state group and place in the model's draw list), `vertices`, `buffers`
-    (attribute -> [byte offset, components] of the ".bin": `position` float32, `color` uint8 RGBA as stored, `uv<i>`
-    float32 the coordinates of texture i, V from the bottom as an OBJ's), `indices` ([byte offset, count] of uint32
-    triangles), `textures` (the file name of each texture in "textures/", null for one not exported), `scroll` (a
-    ScrollTexture's coordinates per second, V from the bottom). The JSON has `format_version`, `box` (the least and
-    most x, y, z of the positions) and `info`'s keys"""
+    the world's) in the export's axes (`_to_viewer`), triangles in the export's corner order (`eagl_export_triangle`).
+    Each render method with triangles is a part: `name`, `shader` (the microcode), `group` and `order` (its state group
+    and place in the model's draw list), `vertices`, `buffers` (attribute -> [byte offset, components] of the ".bin":
+    `position` float32, `color` uint8 RGBA as stored, `uv<i>` float32 the coordinates of texture i, V from the bottom
+    as an OBJ's), `indices` ([byte offset, count] of uint32 triangles), `textures` (the file name of each texture in
+    "textures/", null for one not exported), `scroll` (a ScrollTexture's coordinates per second, V from the bottom).
+    The JSON has `format_version`, `box` (the least and most x, y, z of the positions) and `info`'s keys"""
     import numpy as np
+
+    from resources.eac.geometries.nfs6 import eagl_export_triangle
 
     buffers = MeshBuffers()
     parts = []
@@ -172,7 +176,7 @@ def write_nfs6_meshes(
             uv_set = max(0, min(len(mesh.uv_sets) - 1, len(textures) - 1 - t))
             uvs = mesh.uv_sets[uv_set] if mesh.uv_sets else [(0.0, 0.0)] * count
             part_buffers[f'uv{t}'] = [buffers.add_uvs(None, uvs), 2]
-        indices = buffers.add_triangles(mesh.triangles, count)
+        indices = buffers.add_triangles([eagl_export_triangle(t) for t in mesh.triangles], count)
         if indices is None:
             continue
         part = {

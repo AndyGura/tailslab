@@ -12,6 +12,8 @@ import { BehaviorSubject, combineLatest, fromEvent, Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { Pnt2, Pnt3, Point2, Point3 } from '@gg-web-engine/core';
 import { AsyncPipe } from '@angular/common';
+import { MatIcon } from '@angular/material/icon';
+import { MatTooltip } from '@angular/material/tooltip';
 
 type Projection = 'x' | 'nx' | 'y' | 'ny' | 'z' | 'nz';
 
@@ -24,18 +26,22 @@ export interface MinimapRoad {
 // length of the camera's look direction line, px
 const DIRECTION_LENGTH = 16;
 
+// the road toggle as it was last switched, for the maps opened after it (this session)
+let snapToRoadsDefault = false;
+
 /**
  * The map of a track seen from above, in a 3D editor's sidebar: the road spline, the other roads, the selected area
  * (`highlight`, `marker`) and the camera (`pointer`, looking along `pointerDirection`). The track keeps its shape (one
  * scale for both axes). A click on the map picks the nearest spline point (`splinePick`, also while dragging along);
- * dragging the camera moves it (`pointerChange`), with Shift along the nearest road
+ * dragging the camera moves it (`pointerChange`), along the nearest road while the road toggle (in the map's corner) is
+ * on or Shift is held
  */
 @Component({
   selector: 'app-minimap',
   templateUrl: './minimap.component.html',
   styleUrls: ['./minimap.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AsyncPipe],
+  imports: [AsyncPipe, MatIcon, MatTooltip],
 })
 export class MinimapComponent implements AfterViewInit, OnDestroy {
   _roadSpline$: BehaviorSubject<Point3[]> = new BehaviorSubject<Point3[]>([]);
@@ -54,7 +60,7 @@ export class MinimapComponent implements AfterViewInit, OnDestroy {
     this._roadSpline$.next(value);
   }
 
-  // Other roads of the track, drawn thinner under the main spline. The pointer snaps (Shift) to them too
+  // Other roads of the track, drawn thinner under the main spline. The camera snaps (road toggle, Shift) to them too
   @Input('roads') set roads(value: MinimapRoad[] | null) {
     this._roads$.next(value || []);
   }
@@ -118,6 +124,10 @@ export class MinimapComponent implements AfterViewInit, OnDestroy {
   mapPointerLook$: BehaviorSubject<Point2 | null> = new BehaviorSubject<Point2 | null>(null);
 
   private isShiftPressed = false;
+  // the road toggle: the camera dragged along the nearest road
+  snapToRoads = snapToRoadsDefault;
+  // whether there is a road to drag the camera along (the toggle shown)
+  canSnap$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(false);
 
   private readonly destroyed$: Subject<void> = new Subject<void>();
   // dragging the camera, or picking spline points along the track
@@ -211,6 +221,7 @@ export class MinimapComponent implements AfterViewInit, OnDestroy {
           ...(pointsOnly ? [] : [closedPoints(roadSpline, splineClosed)]),
           ...roads.map(road => closedPoints(road.points, road.closed)),
         ].map(points => ({ points, projected: points.map(p => this.project(p)) }));
+        this.canSnap$.next(this.lines.some(line => line.points.length > 1));
         this.splineProjected = roadSpline.map(p => this.project(p));
         const points = [...this.splineProjected, ...this.lines.flatMap(line => line.projected)];
         let minPoint: Point2 = { x: Number.MAX_SAFE_INTEGER, y: Number.MAX_SAFE_INTEGER };
@@ -269,6 +280,11 @@ export class MinimapComponent implements AfterViewInit, OnDestroy {
   ngOnDestroy(): void {
     this.destroyed$.next();
     this.destroyed$.complete();
+  }
+
+  toggleSnapToRoads() {
+    this.snapToRoads = !this.snapToRoads;
+    snapToRoadsDefault = this.snapToRoads;
   }
 
   startDrag(event: MouseEvent) {
@@ -364,7 +380,7 @@ export class MinimapComponent implements AfterViewInit, OnDestroy {
     }
     const pointer = this._pointer$.getValue() || Pnt3.O;
     const oldPtr = this.project(pointer);
-    if (this.isShiftPressed) {
+    if (this.snapToRoads || this.isShiftPressed) {
       const oldClosest = this.closestProjectedPoint(oldPtr);
       const newClosest = this.closestProjectedPoint(newPtr);
       if (oldClosest && newClosest) {

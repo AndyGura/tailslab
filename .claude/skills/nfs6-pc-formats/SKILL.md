@@ -16,10 +16,13 @@ vertex colours), `eac-images-and-audio`.
 ## NFS6 sky (`tracks/<location>/persist.viv`: `skyg.o` + `sky.fsh`)
 
 - `serialize_sky` writes `persist.viv/sky.fsh/spherical.png` (same layout as TNFS; `library/utils/sky_spherical.py`
-  has the shared layout: centre column = +Z, a quarter right = +X, axes of the track data; +X until 2026-11-16, a quarter turn off in nfs-web) with
+  has the shared layout: centre column = the export's +Y, a quarter right = its +X; the models being right-handed, the
+  centre column looks along their -Z, a quarter right along +X, `test_right_of_the_centre_is_plus_x`) with
   `library/utils/nfs6_sky_to_spherical.py`: every pixel casts a ray from the eye against the triangles of the
   `skyg.o` meshes (`read_eagl_meshes`), perspective-correct UVs, texture repeated, times the vertex colour, meshes
-  alpha blended in render method order. Verified in NFSHP2.exe (nfs-web `decomp/nfs6/NFSHP2.exe.gzf`, names there):
+  alpha blended in render method order. Verified in NFSHP2.exe (nfs-web `decomp/nfs6/NFSHP2.exe.gzf`, names there; a
+  second opinion: reNFSHP2, github.com/Romalu86/reNFSHP2, a reversed C++ source of the PC game v242, no license grant:
+  read it, never copy it, never build or run it without asking, confirm what it shows in NFSHP2.exe's instructions):
   the model follows the camera 12.4 below the eye (`Nfs6Persist_DrawSky` 0x4387d0), alpha BLEND
   (`Eagl_SetTrackBlendStates`), one sky per location (all `levelNN` the same), `Tr.ini` / `sun.ini` / `Fog.ini` not
   read. Left out: the sky fog (FogSkyDensity * FogDensity * 0.04 of the compartment's `drvpath.ini` effects, 0 in
@@ -52,26 +55,31 @@ vertex colours), `eac-images-and-audio`.
   `nfs6_skin_specular`); `lighting.json` (`nfs6_car_lighting`: vehicle type, hot spot exponent, the common.fsh
   environment map, per `tracks/<location>` its lighting.ini values and environment map, textures in
   `textures/environment/`; the light glows `light_glows` / `light_groups`, below).
-- Light glows (vehicle.ini, VehicleLightGlow_Load 0x4307c0): `[lightglows]` glow_num sections `[lightglow<n>]` (size,
-  colour, alpha, flash frequency, shape = an image of `Cars/common.fsh` `0001`..`0003`, the pack the vehicle renderer
-  keeps at +0x13308, 0x4313c0) and four groups `[brakelights]`, `[coplights]`, `[headlights]`, `[reverselights]`
-  (0x430cf0: `attach_bone<n>` a skeleton bone, `attach_glow<n>` a glow index; directions 0x693380). The game switches
-  the groups per frame (0x42c040): brake while braking, cop with the siren, reverse in reverse gear, head never (the
-  headlight glows of `f50`, `vanq`, `vx220` are not drawn; the PC game has no other headlights). Drawing (0x430fa0,
-  0x540ac0): blend source alpha / one, no depth writes; the brake, head and reverse glows a quad across the car at the
+- Light glows (vehicle.ini, VehicleLightGlow_Load 0x4307c0, for every vehicle set up): `[lightglows]` glow_num sections
+  `[lightglow<n>]` (size, colour, alpha, flash time `glow_flashfreq`, shape = an image of `Cars/common.fsh`
+  `0001`..`0003`, the pack the vehicle manager *(0x83c024 + 0x34) keeps at +0x13308, 0x4313c0 / 0x432790) and four
+  groups `[brakelights]`, `[coplights]`, `[headlights]`, `[reverselights]` (0x430cf0: `attach_bone<n>` a bone of the
+  table 0x692c20, `attach_glow<n>` a glow index, at most 7 a group; directions 0x693380). The game switches the groups
+  per frame (0x42c040): brake while the car's +0x648 > 0 (most likely braking), cop while its +0x62b byte is set (most
+  likely the siren), reverse while its +0x630 byte is 0 (most likely reverse gear), head never; in the front end none
+  (the headlight glows of `f50`, `vanq`, `vx220` are not drawn). Drawing (0x430fa0, 0x540ac0): blend source alpha / one
+  (GifState_SetAlphaBlendMode 2, 0x4307c0), z LESSEQUAL, the draw between 0x5575c0(0) and (1) (most likely depth writes
+  off: not traced); the mode is the group's, not `glow_fadeonangle`'s (0x430fa0 copies the group's flag +0xa4, set by
+  0x430eb0, into every glow's +0xe4 before drawing it): the brake, head and reverse glows a quad across the car at the
   bone, fixed to the car (0x42c010 passes the vehicle's orientation +0xf40, turned 90 degrees about x by 0x54d870; no
   camera term: seen from the side it is edge-on), alpha x the cosine of the view angle to the group's direction
-  (truncated); the cop glows an upright quad turned about the up axis to the camera (0x54c420); a flashing glow hidden and shown in turn every `glow_flashfreq` s (the
-  frame counter / 60), from when its group was switched on (0x431090). The export: `lighting.json` `light_glows`
-  (`shape`, `texture`: `textures/glows/<shape>.png` or null, `size`, `color` RGBA, `flash_frequency`) and
-  `light_groups` (`brake`, `cop`, `head`, `reverse`: `bone`, `glow`), `nfs6_car_light_glows`. `Nfs6CarMeshController`
-  draws them (`setLightGroupOn`, `glowTextures`; a bone missing from the dummies: the origin; its `CarMeshController`
-  lights are the groups); the GUI's "Car features" (braking, reverse gear, siren) and "NFS6 lights" (the headlights,
-  noted as never on). The glows sit at the bones' bind pose positions
-  (0x430eb0: the pose's bone matrix, 0x42f010, through the car's matrix).
+  (truncated); the cop glows an upright quad turned about the up axis to the camera (0x54c420); a flashing glow hidden
+  and shown in turn every `glow_flashfreq` s (the frame counter / 60), from when its group was switched on (0x431090).
+  The export: `lighting.json` `light_glows` (`shape`, `texture`: `textures/glows/<shape>.png` or null, `size`, `color`
+  RGBA, `flash_frequency`) and `light_groups` (`brake`, `cop`, `head`, `reverse`: `bone`, `glow`),
+  `nfs6_car_light_glows`. `Nfs6CarMeshController` draws them (`setLightGroupOn`, `glowTextures`; a bone missing from the
+  dummies: the origin; its `CarMeshController` lights are the groups); the GUI's "Car features" (braking, reverse gear,
+  siren) and "NFS6 lights" (the headlights, noted as never on). The glows sit at the bones' bind pose positions
+  (0x430eb0: the pose's bone matrix, 0x42f010, x negated when 0x536270(6) is 2 or 3 (most likely the mirrored track
+  modes: not traced), through the car's matrix).
 - `Nfs6CarMeshController` (`nfs-three-lib`) replaces the materials' lighting with these shaders (helpers
   `nfs6Lit`, `nfs6PixelColor`... tested in `eagl-model.block-ui/nfs6-car-mesh-controller.spec.ts`, also by rendering),
-  world up = +z, sun position in the track export's axes (`nfs6TrackToWorld`). `sceneLighting` (a `SceneSun`) lights
+  world up = +z, sun position in the export's axes (`nfs6TrackToWorld`: (x, -z, y), as the car's). `sceneLighting` (a `SceneSun`) lights
   it by the scene instead: the sky / ground colors are means of `scene.background` (`SCENE_SKY_MEAN_GLSL`), the sun
   that one; `sceneReflection` reflects `scene.background` instead of the sphere map. The GUI lights the car with
   Parkland's lighting.ini by default (lighting radio: the locations or the viewer's sky; reflection: track / showroom
@@ -92,7 +100,13 @@ vertex colours), `eac-images-and-audio`.
   0x4d90f0: grid, AI places, start / finish line, objects, boxes), `drvpath.ini` (`Nfs6DrvPathIni`: the compartment
   chain and each node's fog), `levelG.o` + `level.fsh` (props), `lighting.ini`; `level.rob` is not read. Every
   `level.dat` and `drvpath.ini` of the game writes back byte-exact. Coordinates: the AI paths, `level.dat` and the
-  EAGL models share them; the physics' world and `mesh.sim` have z negated (so do `drvpath.ini`'s cop positions).
+  EAGL models share them; the physics' world and `mesh.sim` have z negated (so do `drvpath.ini`'s cop positions). The
+  models are right-handed with Y up (a car's front at -Z, its bones `*_LEFT`, `PLAYER` and `door_driver` at -X; the
+  lettering of the school bus `tschlbus` reads from outside only so): every export of them (cars, actors,
+  compartments, props, the sky, the track viewer's files, the model editor) takes (x, -z, y) of them, a turn
+  (`eagl_to_export`), triangles reversed (`eagl_export_triangle`); the layouts' Y-up points (`terrain_chunks.json`)
+  are x, y, -z. The game's "Mirrored" and "Backward Mirrored" races (game option 6 = 2, 3) mirror levels 0..2 and
+  3..5 as they draw them.
 - The race (NFSHP2.exe, decompiled functions and probes in nfs-web `decomp/nfs6/port-work/track-editor/`, the rules in
   `nfs6_race.py`'s docstring): the road paths make a graph (ends within 1 m on every axis meet); every node gets a race
   distance from the first line of `level.dat` kept (0x4ca680, 0x4bb7c0), walking back along the path of the lowest
@@ -153,7 +167,8 @@ vertex colours), `eac-images-and-audio`.
   the flight paths: the viewer's overlays "AI paths", "AI path widths" and "Helicopter paths".
 - The editor's other kinds (`Nfs6AiPaths`): `prop` (`NFS6_PROP_SPATIAL_EDIT_KIND`: the game objects, in the chunk
   whose floor holds them; moved over the ground, put on the floor under them + their height as the game does, turned
-  about the vertical; export rotation (x, z, y, w) of the file's (x, y, z, w); `ResourcePath`s of level.dat, which
+  about the vertical; export rotation (-x, z, -y, w) of the file's (x, y, z, w): the inverse turn, as the game draws
+  it, `test_prop_rotation_should_turn_the_exported_model_as_the_game_draws_it`; `ResourcePath`s of level.dat, which
   opens in its tab; `match` `gob`), `terrain` (`NFS6_TERRAIN_SPATIAL_EDIT_KIND`: the vertices of the chunk's
   compartment, its `EaglModel` kind `vertex` through `ResourcePath`s of `compNN.o`, which opens in its tab; ids
   `<chunk>/<vertex>`; several turn around their centre; the floor follows, below), `terrain_polygon`
@@ -279,9 +294,9 @@ vertex colours), `eac-images-and-audio`.
   are grouped by the normal they have when read (split normals: a group per flat face and side, a smooth surface's
   records one group); "Auto normals" per group, each triangle's side the one its corners' normals face (the Dog
   actor's strips wind both ways: 36 of its 216 triangles). Triangles: the strips' ones, corners in the export's order
-  (a car's reversed); parts: the mesh index of the exported names (`mesh_<i>_<texture>`, a car's
-  `<lod>_<i>_<geometry>`); texture coordinates: the main texture's UV set. Export space: a car (x, -z, y), the other
-  models (x, z, y) of the game's axes. Every change is a `BytesAt` of `sections_data` (the `.data` section).
+  (reversed); parts: the mesh index of the exported names (`mesh_<i>_<texture>`, a car's
+  `<lod>_<i>_<geometry>`); texture coordinates: the main texture's UV set. Export space: (x, -z, y) of the game's
+  axes, every model (`eagl_to_export`). Every change is a `BytesAt` of `sections_data` (the `.data` section).
   `EaglPolygonPropertiesComponent` (`eagl-polygon-properties/`): the meshes of the selected triangles (one shader and
   texture each), the UVs of one triangle in texels (a byte change of its records' floats, `float32Bytes`).
   Dummies (`EaglSkeletonSpatialEditable`, the edit kind `dummy`): a car model's are the bones of the skeleton.o of its
@@ -296,7 +311,7 @@ vertex colours), `eac-images-and-audio`.
   their mesh in the model's FSH (`find_eagl_texture_archive`); a car's `skin`: the image `skin` of each skin's FSH
   (`find_nfs6_car_skins`). The track viewer of a level selects no props: it offers none.
 
-## NFS Hot Pursuit 2 PC car specs (`Cars/<car>/*.ini`, `Cars/*.ini`, `Cars/cartable.viv`)
+## NFS Hot Pursuit 2 PC car specs (`Cars/<car>/*.ini`, `Cars/*.ini`, `audio/sfx/cartable.viv`)
 
 - Typed INI files (`resources/eac/ini.py`): an `IniFile` subclass declares `IniSection`s and `IniSectionGroup`s
   (numbered sections: `[skin00]`.., by a name regex) of typed keys (`IniInt`, `IniFloat`, `IniString`, `IniArray` of
@@ -309,24 +324,68 @@ vertex colours), `eac-images-and-audio`.
   find the first section / key. All 296 car `.ini` files write back byte-exact.
 - `resources/eac/nfs6_car_specs.py`: `Nfs6CarIni` (`car.ini`; `Nfs6CarHpIni`, `Nfs6CarCopIni`, `Nfs6CarRacerIni`
   subclass it), `Nfs6VehicleIni`, `Nfs6CarsIni`, `Nfs6BoundsIni`, `Nfs6GeomDataIni`, `Nfs6DamageIni`, `Nfs6LodIni`,
-  `Nfs6CamerasIni`, `Nfs6RearViewIni`, `Nfs6ReflectionIni` (picked by name in a `Cars` folder,
-  `nfs6_car_ini_class`), every key described from NFSHP2.exe (nfs-web `decomp/nfs6/NFSHP2.exe.gzf`: `CarIni_*`,
-  `HCVehicle_*`, `Ini_*`, `Cameras_*`...: reader, default, where it goes, users; keys the game never reads say so).
-  Each section block gets a class of its own (`Nfs6CarIniBasic`..., `NFS6_CAR_SPEC_SECTIONS`) so the docs list its
-  keys. `Nfs6EngineAudioTable` ("CRDl", the items of `cartable.viv`, also a `BigfBlock` item block): engine sound
-  slots, self-relative table offsets, 512-byte volume / pitch tables.
+  `Nfs6CamerasIni`, `Nfs6RearViewIni`, `Nfs6ReflectionIni` (picked by name in a `Cars` folder, `nfs6_car_ini_class`),
+  every key described from NFSHP2.exe (nfs-web `decomp/nfs6/NFSHP2.exe.gzf`: `CarIni_*`, `HCVehicle_*`, `Ini_*`,
+  `Cameras_*`...: reader, default, where it goes, users; keys the game never reads say so). Each section block gets a
+  class of its own (`Nfs6CarIniBasic`..., `NFS6_CAR_SPEC_SECTIONS`) so the docs list its keys. CarIni_Load 0x422bd0
+  picks the physics file by the car's role: `car_hp.ini` for role 1 (a local player's car whose race record +0x40 is
+  0x10, labelled "NFS" + text 0x2dd on the grid: most likely the NFS Edition) and for every car with the launch option
+  `-hp`, `car_cop.ini` for role 3 (most likely the AI police) and with `-cop`, `carracer.ini` for role 2 (most likely
+  the AI racers), `car.ini` otherwise; [audio] always from `car.ini`. `Nfs6EngineAudioTable` ("CRDl", the items of
+  `audio/sfx/cartable.viv`, `Cars/cartable.viv` an unread copy; also a `BigfBlock` item block): engine sound slots,
+  self-relative table offsets, 512-byte volume / pitch tables; the game reads volume entries 32 (MinRPM) .. 436
+  (RedLine), 32 + sound index x 408 / 128 (0x51d224), and never the pitch tables.
 - Conversion: `IniFileSerializer` writes `<file>.json` (the values, sections as objects, groups as lists; no layout)
   and imports it back over the loaded file (layout kept) or as a new file; `Nfs6EngineAudioTable` goes through
   `CompleteJsonSerializer` (every field, imported back byte-exact).
 - Tyres: the lateral force and aligning moment curves are not in any file: `TypeCode` picks a record of the exe's tyre
-  table 0x691890 (13 types, name, base type, two curves of 25 entries; copied into `TIRE_TYPES` of
-  `nfs6-car-specs.ts`), the section's ForceScale / SlipAngleScale / AligningMomentScale scale it (lookups 0x423f30,
-  0x424080: entry i at (i + 1) x 2 degrees / SlipAngleScale, load factors of the wheel load). Not traced: what sets
-  the wheel's +0x10c the forces are multiplied by (the vehicle set-up zeroes it), the term of its +0x18.
+  table 0x691890 (13 types, name, base type (no reader found), two curves of 25 entries; not bounds-checked; copied into
+  `TIRE_TYPES` of `nfs6-car-specs.ts`), the section's ForceScale / SlipAngleScale / AligningMomentScale scale it
+  (lookups 0x423f30, 0x424080: entry i at (i + 1) x 2 degrees / SlipAngleScale, load factors of the wheel load). Both
+  forces are multiplied by the wheel's grip factor of SectionWidth (+0x10c = clamp(sqrt(width / 215), 0.9, 1.5),
+  HCVehicle_SetupWheels 0x414a50: wheels at HCVehicle +0x79c, 0x128 bytes each; +4 the tyre record, +8 the brake record)
+  and get a camber term of its +0x18 (|the body's angle +0x170 x 1.05| front, x 1.02 rear, at most 1/12, 0 off the
+  ground, HCVehicle_TyreForces 0x426600; +0x170 from 0x42a850 / 0x42a310, not traced further). The table repeats curves
+  (7 and 11 one record but for the name, 2 their lateral force, 3 and 8 one aligning moment: `TIRE_TYPE_LABELS`) and has
+  no longitudinal ones. The tyre code runs in HCVehicle_Update 0x424f70 only with two or more wheels on the ground
+  (0x4251b9). The road friction (the loop at 0x4252a0: EDI walks the wheels from their +0x7e, so their +0x110 is `[EDI +
+  0x92]`): the wheel's static friction +0x88 = the surface's static grip x clamp(its grip factor +0x10c, 0.95, 1.05) x
+  PeakFriction (the wheel's copy +0x110), its sliding friction +0x8c = the surface's sliding grip x the same; the
+  surface the wheel's +0x84 (byte +0x7e & 0x1f while its +0x48 is set, else 0) in the table 0x6943a8 (0x43e400: 23
+  records of 0x30 bytes, static grip +4, sliding +8, named by the force feedback keys of 0x43e000: 1 kPAVED_SURFACE 1.0
+  / 0.95, 2 GRAVEL 0.8 / 0.65, 3 GRASS 0.7 / 0.5, 6 WATER 0.5 / 0.3, 8 ICE 0.1 / 0.08, 22 kSurface_Tar 0.1 / 0.06),
+  entry 1 for every surface when 0x414160 is true (no car +0x1f34 controller, or its vtable +0x2c call returns 0 and its
+  kind (0x4afdb0) is not 2; it also gates RearSlideFactor, 0x42558e; reNFSHP2: `car_is_racer`). The wheel reset 0x4258e0
+  sets 1.0 / 0.8 until then. That friction x the load caps the brake torque (0x424950, the wheel's brake record) at
+  sqrt(it^2 - lateral force^2) x the rolling radius below 0.25 m/s and for the foot brake with ABS. PeakFriction's floor
+  (the curve's peak x ForceScale / 4000: 1.425 x ForceScale for TypeCode 10, above most shipped values) makes the
+  friction on paved road match the curve's peak at a 4000 N load; a wider tyre's force (x up to 1.5) outgrows its
+  friction (x up to 1.05), so the friction circle scales the force down from a smaller slip angle (derived from the
+  formulas, not observed). TractionCoefft acts on the wheel spin only (0x427dc0): the rotation is pulled back to the
+  rolling speed in full while the combined tyre force stays at most TractionCoefft x the static friction x the load,
+  less above it (x the sliding friction x the slip ratio curve 0x427ab0 / the force), x 0.3 on a punctured wheel:
+  wheelspin and locking. The friction circle 0x427c50 (after the spin): a combined force above static friction x load is
+  scaled by sqrt(0.99 x sliding friction x load / force) (the aligning moment by sliding friction x load / force); below
+  18 m/s, with a slip ratio (the wheel's +0x20, (rotation x radius - speed) / speed), the lateral force is then x
+  curve^SlipRatio (the car.ini key, record +0x108), the longitudinal x curve^0.25, the moment x curve (0x427ab0's slip
+  ratio curve, braking side included; skipped when 0x414160 is true): wheelspin costs drive force, which is how
+  TractionCoefft changes the acceleration. The aligning moments' magnitudes damp the yaw (0x4280d0) and the front two
+  most likely drive the steering force feedback (0x416c90). The car's per-wheel mask +0x1f10 (0x4c2fc0, most likely
+  spike strip punctures) halves a wheel's lateral force, cuts its spin pull to 0.3 and limits the drive force by speed
+  (0x4295e0).
+- Car geometry INI files: geomdata.ini draws a geometry while lodoff < L <= lodon (0x432450), L = 100 x (1 - camera
+  distance / D), D = 100 m (50 m at graphics detail 0), at most 65 at graphics details 0 and 1, 100 in the front end
+  (0x432500): levels, not distances; ADDON_ geometries only with the skin's vehicle.ini `addons_enable` and among the
+  first `geomnum` (0x42eb60). bounds.ini `[boundsnormal]` max_x / max_y / max_z are the rigid body's half sizes (inertia
+  with BodyShape, corners; min unused), the whole box places the 10 damage zones and sizes the splat shadow and the view
+  test; `[boundsaddon]` has no reader. Cars.ini holds at most 64 cars, names of at most 11 characters (record +4,
+  mfrname's id at +0x10).
 - GUI: `Nfs6CarIniBlockUiComponent` (`frontend/.../editor/eac/nfs6-car-ini.block-ui/`; the exe's formulas in
-  `nfs6-car-specs.ts`: torque curve fill and lookup, gearing, drive force, shift speeds, aero, the tyres' lateral
-  grip by slip angle at the static wheel loads, the rolling resistance of RollingResistanceFactor (0x426c20, signed;
-  the gearbox model's resistance ignores it), steering limit; force axes `softMin: 0`, so values a file makes negative
-  show below 0),
+  `nfs6-car-specs.ts`: torque curve fill and lookup, gearing, drive force, shift speeds, the gearbox model's top speed
+  (`modelTopSpeed`, 0x419d70; the "Top speed" tile caps it by SpeedGovernor as an estimate), aero, the tyres' lateral
+  grip by slip angle at the static wheel loads with the grip factor of their width, the tyre records by `attach`
+  (`tireRecords`), the rolling resistance of RollingResistanceFactor (0x426c20, signed; the gearbox model's resistance
+  ignores it), steering limit and steps; force axes `softMin: 0`, so values a file makes negative show below 0),
   `IniFileBlockUiComponent` (`editor/common/ini-file.block-ui/`, every `IniFile`: sections, keys with units, defaults
-  and descriptions, groups and other keys), `Nfs6EngineAudioBlockUiComponent` (the CRDl tables on charts).
+  and descriptions, groups and other keys), `Nfs6EngineAudioBlockUiComponent` (the CRDl tables on charts: volume by
+  table entry, the read entries 32..436 marked; the pitch tables, not read by the game).

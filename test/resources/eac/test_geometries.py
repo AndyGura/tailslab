@@ -849,8 +849,8 @@ class TestEaglModel(unittest.TestCase):
             with open(files[0], 'rb') as f:
                 buffer = f.read()
         self.assertEqual((info['format_version'], info['compartment']), (1, 3))
-        # the game's (x, y up, z) as (x, z, y)
-        self.assertEqual(info['box'], [0, 0, 5, 1, 1, 5])
+        # the game's (x, y up, z) as (x, -z, y)
+        self.assertEqual(info['box'], [0, -1, 5, 1, 0, 5])
         part = info['parts'][0]
         self.assertEqual(
             {k: part[k] for k in ('name', 'shader', 'group', 'order', 'vertices', 'textures')},
@@ -876,7 +876,37 @@ class TestEaglModel(unittest.TestCase):
         offset, _ = part['buffers']['color']
         self.assertEqual(list(buffer[offset : offset + 4]), [0x10, 0x20, 0x30, 0xFF])
         offset, count = part['indices']
-        self.assertEqual(struct.unpack_from(f'<{count}I', buffer, offset), (1, 0, 2, 1, 2, 3))
+        # the triangles (1, 0, 2), (1, 2, 3) in the export's corner order
+        self.assertEqual(struct.unpack_from(f'<{count}I', buffer, offset), (2, 0, 1, 3, 2, 1))
+
+    def test_a_track_compartment_should_be_exported_with_the_textures_of_its_location_s_persist_viv(self):
+        import tempfile
+
+        from library import require_file
+        from serializers import get_serializer
+        from serializers.base import ResourceSerializer
+
+        # Mediterranean's comp11.o next to its location's "persist.viv", which holds "track.fsh" (only the six textures
+        # comp11.o draws: the game's archive is 3.7 MB)
+        name, block, data = require_file('test/samples/nfs6_tracks/Medit/comp11.o')
+        settings = dict(ResourceSerializer.settings)
+        try:
+            serializer = get_serializer(block, data)
+            serializer.patch_settings(
+                {'geometry__save_obj': True, 'geometry__save_blend': False, 'geometry__export_to_gg_web_engine': False}
+            )
+            with tempfile.TemporaryDirectory() as folder:
+                serializer.serialize(data, folder, id=name, block=block)
+                with open(os.path.join(folder, 'material.mtl')) as f:
+                    textures = sorted(re.findall(r'map_Kd (\S+)', f.read()))
+                texture_folder = os.path.join(folder, 'textures')
+                written = sorted(os.listdir(texture_folder)) if os.path.isdir(texture_folder) else []
+        finally:
+            ResourceSerializer.settings.clear()
+            ResourceSerializer.settings.update(settings)
+        names = [f'{x}.png' for x in ('0019', '0079', '0128', '0129', '0130', '0131')]
+        self.assertEqual(textures, [f'textures/{x}' for x in names])
+        self.assertEqual(written, names)
 
     def test_nfs6_node_fog_should_take_the_game_s_defaults(self):
         from serializers.misc.nfs6_track import nfs6_compartment_fogs, nfs6_node_fog
@@ -952,17 +982,19 @@ class TestEaglSpatialEdits(unittest.TestCase):
         self.assertEqual(len(mesh.vertices), 184)
         self.assertEqual(len(handles), 64)
         self.assertEqual({h['part'] for h in handles}, {'0'})
-        # the export's axes: Y and Z swapped
+        # the export's axes: x, -z, y (`eagl_to_export`)
         self.assertEqual(
-            sorted(tuple(h['position']) for h in handles), sorted({(x, z, y) for x, y, z in mesh.vertices})
+            sorted(tuple(h['position']) for h in handles), sorted({(x, -z, y) for x, y, z in mesh.vertices})
         )
         self.assertEqual(handles[0]['label'], 'Vertex 0 of mesh 0 (CameraMeshShape), 2 records')
 
     def test_split_normals_are_those_of_the_records(self):
         mesh = self._mesh()
+        from resources.eac.geometries.nfs6 import eagl_from_export, eagl_to_export
+
         for handle in self.block.spatial_handles(self.data, 'vertex'):
-            x, z, y = handle['position']
-            records = {(nx, nz, ny) for (p, (nx, ny, nz)) in zip(mesh.vertices, mesh.normals) if p == (x, y, z)}
+            place = eagl_from_export(handle['position'])
+            records = {tuple(eagl_to_export(n)) for (p, n) in zip(mesh.vertices, mesh.normals) if p == place}
             normals = handle.get('normals') or [handle['normal']]
             self.assertEqual(handle['normal'], normals[0])
             self.assertEqual(sorted(tuple(n) for n in normals), sorted(records))
@@ -970,11 +1002,11 @@ class TestEaglSpatialEdits(unittest.TestCase):
     def test_move_writes_every_record(self):
         from library.changes_service import BytesEdits
         from library.spatial_edit import apply_spatial_moves
-        from resources.eac.geometries.nfs6 import EaglModel, read_eagl_meshes
+        from resources.eac.geometries.nfs6 import EaglModel, eagl_from_export, read_eagl_meshes
 
         old = self.block.spatial_handle(self.data, 'vertex', '0')
         x, y, z = old['position']
-        records = [i for i, p in enumerate(self._mesh().vertices) if p == (x, z, y)]
+        records = [i for i, p in enumerate(self._mesh().vertices) if p == eagl_from_export(old['position'])]
         self.assertEqual(len(records), 2)
         changes, handles = apply_spatial_moves(
             'actor', self.block, self.data, 'vertex', [{'id': '0', 'position': [x + 1, y, z + 0.5], 'rotation': None}]
@@ -987,7 +1019,7 @@ class TestEaglSpatialEdits(unittest.TestCase):
         # written to the file, nothing else changed
         moved = read_eagl_meshes(EaglModel().unpack_from_bytes(self.block.pack(self.data)))[0]
         for i, (position, before) in enumerate(zip(moved.vertices, self._mesh_before().vertices)):
-            self.assertEqual(position, (stored[0], stored[2], stored[1]) if i in records else before)
+            self.assertEqual(position, eagl_from_export(stored) if i in records else before)
         self.assertIs(type(self.data['sections_data']), bytes)
         # undone
         with BytesEdits() as edits:
@@ -1036,8 +1068,10 @@ class TestEaglSpatialEdits(unittest.TestCase):
                 'texture_file': '0000',
             },
         )
-        # the corners in the stored order, the export's mirror (Y and Z swapped) turns the side
-        self.assertEqual([(uv['u'], uv['v']) for uv in polygon['uvs']], [mesh.main_uvs[r] for r in mesh.triangles[0]])
+        # the corners in the export's order: the stored one reversed (`eagl_export_triangle`)
+        self.assertEqual(
+            [(uv['u'], uv['v']) for uv in polygon['uvs']], [mesh.main_uvs[r] for r in mesh.triangles[0][::-1]]
+        )
         for uv in polygon['uvs']:
             self.assertEqual(struct.unpack_from('<2f', self.data['sections_data'], uv['offset']), (uv['u'], uv['v']))
 

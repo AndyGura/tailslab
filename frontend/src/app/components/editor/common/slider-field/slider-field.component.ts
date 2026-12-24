@@ -12,8 +12,9 @@ export type SliderSpec = {
   unit?: string;
 };
 
-// A number with a slider over its usual range, for bounded values (factors, fractions). The number input still
-// takes any value; the slider shows it clamped. Emits once per finished change (slider release or typed value)
+// A number with a slider over its usual range, for bounded values (factors, fractions). The number input shows the
+// value as stored and takes any value; the slider shows it clamped. Emits once per finished change (slider release or
+// typed value)
 @Component({
   selector: 'app-slider-field',
   templateUrl: './slider-field.component.html',
@@ -47,8 +48,10 @@ export class SliderFieldComponent {
     return decimalsForStep(this.spec.step * this.scale);
   }
 
+  // the value as stored (scaled, without the float noise of the scaling); at the slider's step while dragged
   get displayValue(): string {
-    return formatValue(this.shown, this.decimals);
+    if (this.dragging !== null) return formatValue(this.dragging, this.decimals);
+    return String(parseFloat(this.shown.toPrecision(12)));
   }
 
   get sliderValue(): number {

@@ -122,7 +122,7 @@ def _project(points: List[List[float]], closed: bool, x: float, y: float) -> Tup
 
 @dataclass
 class RouteLine:
-    """A route of points [x, y] (export space: the paths' x, z) with heights, closed or not, by distance"""
+    """A route of points [x, y] (the paths' x, z: the game's ground plane) with heights, closed or not, by distance"""
 
     xy: List[List[float]]
     heights: List[float]
@@ -492,7 +492,7 @@ _ATTRIBUTES = ('left_width', 'right_width', 'aim_offset', 'target_speed')
 
 @dataclass
 class Nfs6Route:
-    """The race route of a level's road paths: its points (export space x, y = the paths' x, z; `heights` their y),
+    """The race route of a level's road paths: its points (the paths' x, z; `heights` their y),
     their other values (`attributes`: widths, racing line offset, wanted speed), whether it is a loop, its paths (`paths`, driving order), the start / finish
     line's route distance (`line`, None without one) and the other paths' ends at its points (`junctions`: point ->
     [(path, 0 its first point / -1 its last)])"""
@@ -621,7 +621,7 @@ def route_paths_value(
     turned: bool = False,
     finish: Optional[float] = None,
 ) -> dict:
-    """The road paths with the race route made the points (export x, y; `heights`): the route's paths replaced by
+    """The road paths with the race route made the points (the paths' x, z; `heights`): the route's paths replaced by
     paths of type 1 written first, split where the other paths' ends are at its points (those ends moved with their
     points; an open route not from its `finish` on: the race is over there, the walk back from the finish takes its
     last path whole) and, on a loop, at the first point; with `turned` the other paths turned around too; on an open
@@ -1089,8 +1089,8 @@ class Nfs6Race:
         return read_route(self.data['road_paths'], level_line_position(self.level_data()[1]))
 
     def heights(self, points: List[List[float]]) -> List[float]:
-        """Heights of points (export x, y): a route point's own, else the shown floor's nearest to the route's height
-        there"""
+        """Heights of points (the paths' x, z): a route point's own, else the shown floor's nearest to the route's
+        height there"""
         route = self.route()
         floors = self.floors()
         shown = set(self.shown_compartments())
@@ -1150,7 +1150,7 @@ class Nfs6Race:
     def route_values(
         self, points: List[List[float]], closed: bool, start: Optional[float] = None, turned: bool = False
     ) -> Dict[Any, Any]:
-        """New values of the level's files for the race route `points` (export x, y), see the module docstring"""
+        """New values of the level's files for the race route `points` (the paths' x, z), see the module docstring"""
         old = self.route()
         if old is None:
             raise ValueError('No race route here: the level needs its level.dat (the start / finish line)')
@@ -1194,12 +1194,14 @@ class Nfs6Race:
         `points` and `spline` (the route) [x, y, z] (export axes, z up), `markers` (the grid places and the line:
         `name`, `index`, `position`, `heading` radians), `off_ground`, `roads` (the other road paths, [x, y, z]
         points), `compartments` (the chain of drvpath.ini); None without a route"""
+        from resources.eac.geometries.nfs6 import eagl_to_export
+
         route = self.route()
         if route is None or len(route.xy) < 2:
             return None
         rounded = lambda values: [round(float(v), 2) for v in values]
         line = route.line_of()
-        points = [rounded([x, y, h]) for (x, y), h in zip(route.xy, route.heights)]
+        points = [rounded(eagl_to_export((x, h, z))) for (x, z), h in zip(route.xy, route.heights)]
         _, level_data = self.level_data()
         markers = []
         if level_data:
@@ -1207,31 +1209,29 @@ class Nfs6Race:
                 if place['tree'] == EVERY_RACE:
                     p = place['position']
                     name = 'ForwardStartLine' if route.closed else 'ForwardFinishLine'
+                    # across the road; the export's angles go the other way round than the game's (its y is -z)
                     heading = _heading_of(place['rotation']) - math.pi / 2
                     markers.append(
                         {
                             'name': name,
                             'index': i,
-                            'position': rounded([p['x'], p['z'], p['y']]),
-                            'heading': round(heading, 4),
+                            'position': rounded(eagl_to_export(_xyz(place))),
+                            'heading': round(-heading, 4),
                         }
                     )
                     break
             grid = [g for g in level_data['level']['grid'] if g['tree'] == EVERY_RACE]
             for i, place in enumerate(grid):
-                p = place['position']
                 markers.append(
                     {
                         'name': 'ForwardStartingPosition',
                         'index': i,
-                        'position': rounded([p['x'], p['z'], p['y']]),
-                        'heading': round(_heading_of(place['rotation']), 4),
+                        'position': rounded(eagl_to_export(_xyz(place))),
+                        'heading': round(-_heading_of(place['rotation']), 4),
                     }
                 )
         on_route = set(route.paths)
-        as_line = lambda path: [
-            rounded([q['position']['x'], q['position']['z'], q['position']['y']]) for q in path['points']
-        ]
+        as_line = lambda path: [rounded(eagl_to_export(_xyz(q))) for q in path['points']]
         return {
             'race': level_number(self.path) if self.path else None,
             'closed': route.closed,
@@ -1246,21 +1246,26 @@ class Nfs6Race:
 
     def ground_json(self) -> Optional[Dict[str, Any]]:
         """The floors of the race's compartments (drvpath.ini's chain): `edges` [x0, y0, z0, x1, y1, z1] of all of them
-        (export axes); `chain` the chunk of each node's compartment (`chunk_numbers`, null: none) and `floors` the
-        edges [x0, y0, x1, y1] of each one's own floor by chunk, which the viewer's streaming tests the camera
-        against as the game tests a car (Nfs6Compartment_HoldsPoint 0x43b4f0, x and z)"""
+        (export axes, `eagl_to_export`); `chain` the chunk of each node's compartment (`chunk_numbers`, null: none) and
+        `floors` the edges [x0, y0, x1, y1] of each one's own floor by chunk, which the viewer's streaming tests the
+        camera against as the game tests a car (Nfs6Compartment_HoldsPoint 0x43b4f0, x and z)"""
         floors = self.floors()
         chain = _chain_of(self.drvpath()[1])
         if floors is None or not chain:
             return None
+        from resources.eac.geometries.nfs6 import eagl_to_export
+
         edges = floors.outline(sorted(set(chain)))
         numbers = self.chunk_numbers()
         chunks = [numbers.index(n) if n in numbers else None for n in chain]
+        ends = lambda e: (eagl_to_export(e[:3]), eagl_to_export(e[3:]))
         return {
-            'edges': [[round(float(v), 2) for v in (e[0], e[2], e[1], e[3], e[5], e[4])] for e in edges],
+            'edges': [[round(float(v), 2) for v in (*a, *b)] for a, b in map(ends, edges)],
             'chain': chunks,
             'floors': {
-                str(k): [[round(float(v), 1) for v in (e[0], e[2], e[3], e[5])] for e in floors.outline([numbers[k]])]
+                str(k): [
+                    [round(float(v), 1) for v in (*a[:2], *b[:2])] for a, b in map(ends, floors.outline([numbers[k]]))
+                ]
                 for k in sorted({k for k in chunks if k is not None})
             },
         }

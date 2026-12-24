@@ -1,14 +1,16 @@
 import { NO_ERRORS_SCHEMA } from '@angular/core';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { MainService } from '../../../../services/main.service';
 import { ChangesService } from '../../../../services/changes.service';
+import { moreDecimals$ } from '../../../../utils/decimals';
 import { Nfs6CarIniBlockUiComponent } from './nfs6-car-ini.block-ui.component';
 import {
   driveForce,
   driveLayout,
   gameTorqueCurve,
   G,
+  modelTopSpeed,
   nfs6Car,
   rollingFactor,
   rollingResistance,
@@ -17,12 +19,17 @@ import {
   staticWheelLoad,
   steeringLimit,
   steeringLockDeg,
+  stepsAcross,
+  stepsToFullLock,
+  TIRE_TYPE_LABELS,
   TIRE_TYPES,
   tireAligningMoment,
   tireForceLoadFactor,
+  tireGripFactor,
   tireLateralForce,
   tireMomentLoadFactor,
   tireRadius,
+  tireRecords,
   topSpeed,
   torqueAt,
 } from './nfs6-car-specs';
@@ -168,6 +175,8 @@ describe('nfs6-car-specs', () => {
     expect(rpmPerMps(car, 2)).toBeCloseTo(395.7281506, 4);
     expect(rpmPerMps(car, 0)).toBeLessThan(0);
     expect(rpmPerMps(car, 1)).toBe(0);
+    // a forward gear keeps the sign of ratio x final (0x419550)
+    expect(rpmPerMps({ ...car, ratios: car.ratios.map((r, i) => (i === 2 ? -r : r)) }, 2)).toBeCloseTo(-395.7281506, 4);
     // 20 m/s in 1st: 7914 rpm, past the red line: no drive
     expect(driveForce(car, 2, 20)).toBe(0);
     expect(driveForce(car, 2, 10)).toBeGreaterThan(0);
@@ -179,14 +188,54 @@ describe('nfs6-car-specs', () => {
     const s2 = shiftSpeed(car, 2);
     expect(s2).toBeGreaterThan(0);
     expect(s2 * rpmPerMps(car, 2)).toBeLessThanOrEqual(car.redLine * 1.2);
-    const top = topSpeed(car);
-    expect(top * 3.6).toBeGreaterThan(250);
-    expect(top * 3.6).toBeLessThan(340);
+    // 0x419d70: top gear (6th forward) drive falls to the resistance between 93 and 94 m/s
+    expect(modelTopSpeed(car)).toBe(94);
+    expect(topSpeed(car)).toBe(94);
+    expect(topSpeed({ ...car, speedGovernor: 80 })).toBe(80);
+    // no drive in the top two gears: 20
+    expect(modelTopSpeed({ ...car, torque: car.torque.map(() => 0) })).toBe(20);
     expect(steeringLimit(car, 0)).toBe(1);
     expect(steeringLimit(car, 100)).toBeCloseTo(car.dampingLimit, 6);
     expect(driveLayout([1, 1, 1, 1], 0.4)).toEqual({ name: 'AWD', front: 0.4 });
     expect(driveLayout([0, 0, 0, 0], 0.4).name).toBe('RWD');
     expect(driveLayout([1, 1, 0, 0], 0).name).toBe('FWD');
+  });
+
+  it('counts the steering steps as HCVehicle_Steering 0x4286f0', () => {
+    const car = nfs6Car(car911t());
+    // TurninRamp 12: 128 / 12 steps from the centre
+    expect(stepsToFullLock(car)).toBe(11);
+    // TurnoutRamp 24 for 6 steps (to -0.125), then TurninRamp 12 for the 0.875 left
+    expect(stepsAcross(car)).toBe(16);
+    expect(stepsAcross({ ...car, turnIn: 0 })).toBe(Infinity);
+  });
+
+  it('fills the tyre records by attach, [tire_rear] last, as CarIni_ReadTire 0x4222c0', () => {
+    const f = { attach: 10, TypeCode: 1 };
+    const r = { attach: 11, TypeCode: 2 };
+    expect(tireRecords(f, r)).toEqual({ front: f, rear: r });
+    expect(tireRecords({ ...f, attach: 11 }, { ...r, attach: 10 })).toEqual({
+      front: { ...r, attach: 10 },
+      rear: { ...f, attach: 11 },
+    });
+    // the same value twice: [tire_rear] fills that record, the other one stays as constructed
+    expect(tireRecords(f, { ...r, attach: 10 })).toEqual({ front: { ...r, attach: 10 }, rear: {} });
+    expect(tireRecords({ ...f, attach: 11 }, r)).toEqual({ front: {}, rear: r });
+    const data = car911t();
+    data.tire_front.attach = 11;
+    const car = nfs6Car(data);
+    expect(car.frontRadius).toBe(0);
+    expect(car.frontTire.typeCode).toBeNull();
+    expect(car.rearRadius).toBeCloseTo(0.3171, 6);
+  });
+
+  it('shares the MinRPM / RedLine variable as CarIni_ReadEngine 0x4218b0', () => {
+    const data = car911t();
+    delete data.engineblock.RedLine;
+    expect(nfs6Car(data).redLine).toBe(1500);
+    data.engineblock.RedLine = 7500;
+    delete data.engineblock.MinRPM;
+    expect(nfs6Car(data).redLine).toBe(0);
   });
 
   it("holds the exe's tyre table", () => {
@@ -196,6 +245,15 @@ describe('nfs6-car-specs', () => {
     expect(TIRE_TYPES[10].force[8]).toBe(5700);
     expect(TIRE_TYPES[12].moment[2]).toBe(271.4);
     for (const t of TIRE_TYPES) expect([t.force.length, t.moment.length]).toEqual([25, 25]);
+  });
+
+  it('names the tyre types the table repeats', () => {
+    expect(TIRE_TYPE_LABELS[2]).toBe('2 Radial (lateral force as 7, 11)');
+    expect(TIRE_TYPE_LABELS[7]).toBe('7 Radial Rain (same as 11; lateral force as 2)');
+    expect(TIRE_TYPE_LABELS[11]).toBe('11 T7000 Radial (same as 7; lateral force as 2)');
+    expect(TIRE_TYPE_LABELS[3]).toBe('3 Performance (aligning moment as 8)');
+    expect(TIRE_TYPE_LABELS[8]).toBe('8 Performance Rain (aligning moment as 3)');
+    expect(TIRE_TYPE_LABELS[10]).toBe('10 High Performance');
   });
 
   it('scales the tyre curves by the wheel load as 0x423f30 / 0x424080', () => {
@@ -210,15 +268,31 @@ describe('nfs6-car-specs', () => {
 
   it('reads the curves at the slip angle in half degrees x SlipAngleScale', () => {
     const tire = nfs6Car(car911t()).frontTire;
-    const k = tireForceLoadFactor(4000);
+    // with the grip factor of the 225 mm front tyres
+    const grip = Math.sqrt(225 / 215);
+    const k = tireForceLoadFactor(4000) * grip;
     expect(tireLateralForce(tire, 0, 4000)).toBe(0);
     expect(tireLateralForce(tire, 1, 4000)).toBeCloseTo(620 * 1.15 * k, 3);
     expect(tireLateralForce(tire, 2, 4000)).toBeCloseTo(1240 * 1.15 * k, 3);
     expect(tireLateralForce(tire, 18, 4000)).toBeCloseTo(5700 * 1.15 * k, 3);
     expect(tireLateralForce(tire, 80, 4000)).toBeCloseTo(4880 * 1.15 * k, 3);
     expect(tireLateralForce({ ...tire, slipAngleScale: 2 }, 9, 4000)).toBeCloseTo(5700 * 1.15 * k, 3);
-    expect(tireAligningMoment(tire, 4, 4000)).toBeCloseTo(110, 3);
+    expect(tireAligningMoment(tire, 4, 4000)).toBeCloseTo(110 * grip, 3);
     expect(tireLateralForce({ ...tire, typeCode: 13 }, 4, 4000)).toBeNull();
+  });
+
+  it('scales the tyre forces by the grip factor of SectionWidth, as HCVehicle_SetupWheels 0x414a50', () => {
+    expect(tireGripFactor(215)).toBeCloseTo(1, 6);
+    expect(tireGripFactor(245)).toBeCloseTo(Math.sqrt(245 / 215), 6);
+    expect(tireGripFactor(174)).toBe(0.9);
+    expect(tireGripFactor(500)).toBe(1.5);
+    expect(tireGripFactor(undefined as any)).toBe(0.9);
+    const data = car911t();
+    const force = tireLateralForce(nfs6Car(data).rearTire, 18, 4000)!;
+    const moment = tireAligningMoment(nfs6Car(data).rearTire, 4, 4000)!;
+    data.tire_rear.SectionWidth = 335;
+    expect(tireLateralForce(nfs6Car(data).rearTire, 18, 4000)! / force).toBeCloseTo(Math.sqrt(335 / 295), 6);
+    expect(tireAligningMoment(nfs6Car(data).rearTire, 4, 4000)! / moment).toBeCloseTo(Math.sqrt(335 / 295), 6);
   });
 
   it('turns the tyre forces round for negative scales, as the game', () => {
@@ -271,6 +345,8 @@ describe('Nfs6CarIniBlockUiComponent', () => {
     fixture.detectChanges();
   });
 
+  afterEach(() => moreDecimals$.next(false));
+
   it('summarizes the car', () => {
     const labels = component.tiles.map(t => t.label);
     expect(labels).toContain('Peak power');
@@ -279,6 +355,7 @@ describe('Nfs6CarIniBlockUiComponent', () => {
     expect(component.gears.length).toBe(8);
     expect(component.torqueSeries[0].points.length).toBe(25);
     expect(component.tires[1].size).toBe('295/30 R18');
+    expect(component.tires[1].grip).toBeCloseTo(Math.sqrt(295 / 215), 6);
   });
 
   it("draws both axles' grip by slip angle and the rolling resistance", () => {
@@ -306,4 +383,16 @@ describe('Nfs6CarIniBlockUiComponent', () => {
     const change = appendChanges.calls.mostRecent().args[0];
     expect(change.newValue[7]).toBeNull();
   });
+
+  it('shows the derived values with two more decimals on View → More Decimals', fakeAsync(() => {
+    const lock = () => component.tiles.find(t => t.label === 'Steering lock')!.value;
+    // atan2(2.35, 5) = 25.1735°
+    expect(lock()).toBe('25.2°');
+    moreDecimals$.next(true);
+    tick(20);
+    expect(lock()).toBe('25.174°');
+    moreDecimals$.next(false);
+    tick(20);
+    expect(lock()).toBe('25.2°');
+  }));
 });

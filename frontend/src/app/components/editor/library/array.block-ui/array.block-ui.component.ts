@@ -108,7 +108,8 @@ export class ArrayBlockUiComponent extends SubscribableGuiComponent {
   public pagedData: any[] = [];
 
   protected readonly joinId = joinId;
-  public readonly tableMaxHeight = 'calc((100vh - 64px) * 0.9)';
+  // the app's header: the toolbar, with several files open the tab bar too (variables.scss `$header-height`)
+  public readonly tableMaxHeight = 'calc((100vh - var(--app-header-height, 30px)) * 0.9)';
   @ViewChild(DataTableComponent) dataTable?: DataTableComponent;
 
   // `fixed_items`: the items are the file's own (an NFS5 scene's elements, their values written over the text's in file

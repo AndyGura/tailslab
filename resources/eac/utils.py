@@ -1,6 +1,6 @@
 import os
 
-from library.linked_files import LinkedFile
+from library.linked_files import LinkedFile, SHPI_IMAGES
 from library.utils.id import id_to_path, parse_item_id, path_to_name
 from resources.eac.archives import ShpiBlock, WwwwBlock
 from resources.eac.bitmaps import EacPalette
@@ -82,6 +82,7 @@ TNFS_CONTROL_ART_PALETTE = LinkedFile(
     'images',
     _tnfs_control_art_palette_path,
     applies=_uses_tnfs_control_art_palette,
+    formats=SHPI_IMAGES,
 )
 
 

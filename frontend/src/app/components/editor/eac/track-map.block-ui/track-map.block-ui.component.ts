@@ -1799,6 +1799,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       return;
     }
     clearTrackLines(this.overlayGroup);
+    // an overlay without lines (its file missing) is not listed
+    const drawn: TrackOverlay[] = [];
     for (const overlay of overlays) {
       if (overlay.hidden && !this.knownOverlays.has(overlay.key)) {
         this.hiddenOverlays.add(overlay.key);
@@ -1832,8 +1834,9 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       lines.visible = !this.hiddenOverlays.has(overlay.key);
       lines.userData[VIEW_MODE_IGNORE] = true;
       this.overlayGroup.add(lines);
+      drawn.push(overlay);
     }
-    this.overlays = overlays.map(o => ({
+    this.overlays = drawn.map(o => ({
       key: o.key,
       title: o.title,
       description: o.description || '',
@@ -1966,7 +1969,7 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       const view =
         this.cameraMode === 'free'
           ? [
-              'Click: look around (Esc: stop)',
+              'Click: look around (Esc / right click: stop)',
               'WASD: fly',
               'E / Q: up / down',
               'Shift: faster',
@@ -2123,10 +2126,11 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
   }
 
   // Mouse and keyboard. The free camera (the view mode only): a click locks the pointer (gg-web-engine's
-  // `FreeCameraController`), the mouse looks around and WASD flies until Esc releases it; the area is picked on the
-  // minimap. The orbit camera: the left button selects (the area in the view mode, where a left drag orbits too, handles
-  // in an edit mode), the right or middle button drag and the wheel orbit (`SelectionOrbit`). The editor's keys act
-  // while the pointer is over the editor and no input has the focus; C switches the camera, also while flying
+  // `FreeCameraController`), the mouse looks around and WASD flies until Esc or a right click releases it; the area is
+  // picked on the minimap. The orbit camera: the left button selects (the area in the view mode, where a left drag
+  // orbits too, handles in an edit mode), the right or middle button drag and the wheel orbit (`SelectionOrbit`). The
+  // editor's keys act while the pointer is over the editor and no input has the focus; C switches the camera, also
+  // while flying
   private setupInput() {
     const canvas = this.previewCanvas.nativeElement;
     const container = this.previewCanvasContainer.nativeElement;
@@ -2144,6 +2148,8 @@ export class TrackMapBlockUiComponent extends GuiComponent implements AfterViewI
       }
     });
     container.addEventListener('contextmenu', e => e.target === canvas && e.preventDefault());
+    // a right click releases the free camera's pointer, as Esc does (the lock comes back on a left click only)
+    canvas.addEventListener('mousedown', e => e.button === 2 && this.exitLook());
     host.addEventListener('pointerenter', () => (this.pointerOver = true));
     host.addEventListener('pointerleave', () => (this.pointerOver = false));
     // with nothing selected each orbit gesture turns around the ground in the middle of the view (before the orbit's

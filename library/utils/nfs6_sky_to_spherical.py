@@ -25,6 +25,10 @@ What the executable does (Ghidra database `decomp/nfs6/NFSHP2.exe.gzf` of nfs-we
 - The sun glow (`sun.fsh`, `lighting.ini` `[SunGlow]`, drawn by 0x43e940 after the sky) is a screen-space flare
   with an occlusion test, left out; the sun painted in the sky texture is there.
 
+The models are right-handed (`eagl_to_export`): a column's ray goes along the layout's direction with z negated (the
+centre column along the models' -Z, a quarter right along +X), the directions the layout's are in the export's axes
+(`sky_spherical.py`), and the picture is not mirrored.
+
 Every output pixel casts the ray from the eye against the triangles of every mesh (texture coordinates from the
 barycentric coordinates of the hit: exact perspective-correct interpolation, as the GPU does it, texture repeated
 outside 0..1 like the Direct3D default WRAP addressing; not traced in the executable) and the meshes are composed in
@@ -125,7 +129,8 @@ def nfs6_sky_to_spherical(
     keeps `clear_color`. Returns the RGBA float image"""
     import numpy as np
 
-    directions = output_directions(width, height).reshape(-1, 3)
+    # right-handed models: the layout's direction with z negated (see the module docstring)
+    directions = output_directions(width, height).reshape(-1, 3) * np.array([1.0, 1.0, -1.0])
     out = np.zeros((directions.shape[0], 4))
     out[:, :3] = clear_color
     out[:, 3] = 255

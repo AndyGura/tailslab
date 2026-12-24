@@ -59,3 +59,18 @@ polyline {
   stroke-width: 2;
   cursor: move;
 }
+
+// the road toggle, in the map's corner
+.snapToRoads {
+  @include editor-3d.button;
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 2px;
+
+  mat-icon {
+    font-size: 16px;
+    width: 16px;
+    height: 16px;
+  }
+}

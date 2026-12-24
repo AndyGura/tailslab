@@ -31,6 +31,7 @@ A top `mat-toolbar` is always present. Its content depends on whether a resource
 | Edit | Undo | Steps the change list back one revision | an undo step is available |
 | Edit | Redo | Steps forward one revision | a redo step is available |
 | View | Toggle Hidden Fields | Shows/hides fields marked `is_unknown` in the schema | always |
+| View | More Decimals | Checkbox item: the calculated values of the car spec editors (tiles, tables, notes) and the charts' readouts with 2 more decimals (`utils/decimals.ts`, general setting `more_decimals`, persists) | always |
 | Tools | Converter to common formats | Opens **Converter dialog** | always |
 | Tools | System Configuration | Opens **Config dialog** | always |
 | About | Home Page / File specs / Support me | Opens external URL in system browser | always |

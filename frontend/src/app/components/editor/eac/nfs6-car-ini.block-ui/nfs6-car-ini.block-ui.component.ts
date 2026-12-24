@@ -19,6 +19,7 @@ import {
   frontalArea,
   frontDownforce,
   KW_TO_HP,
+  modelTopSpeed,
   Nfs6Car,
   nfs6Car,
   powerKw,
@@ -34,8 +35,10 @@ import {
   stepsToFullLock,
   Nfs6Tire,
   TIRE_CURVE_ENTRIES,
+  TIRE_TYPE_LABELS,
   TIRE_TYPES,
   tireAligningMoment,
+  tireGripFactor,
   tireLateralForce,
   tireRadius,
   topSpeed,
@@ -70,6 +73,8 @@ export type Nfs6TireRow = {
   aspect: number | null;
   diameter: number | null;
   radius: number;
+  // the wheels' grip factor of the width (tireGripFactor)
+  grip: number;
   size: string;
 };
 
@@ -98,7 +103,7 @@ const gearName = (i: number) => (i === 0 ? 'R' : i === 1 ? 'N' : String(i - 1));
   ],
 })
 export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
-  readonly tireTypes = TIRE_TYPES;
+  readonly tireTypeLabels = TIRE_TYPE_LABELS;
   readonly fmt = fmt;
   readonly steeringLockDeg = steeringLockDeg;
 
@@ -180,6 +185,7 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
       if (p > peakP) [peakP, peakPRpm] = [p, rpm];
     }
     const top = topSpeed(car);
+    const modelTop = modelTopSpeed(car);
     const layout = driveLayout(this.d.basic?.driveWheels, this.d.basic?.FrontDriveRatio ?? 0);
     const gearsForward = Math.max(car.gears - 2, 0);
     this.tiles = [
@@ -197,9 +203,12 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
       { label: 'Peak torque', value: `${fmt(peakT, 0)} N·m`, sub: `at ${fmt(peakTRpm, 0)} rpm` },
       {
         label: 'Top speed',
-        value: `${fmt(top * MPS_TO_KMH, 0)} km/h`,
-        sub: car.speedGovernor > 0 ? `governor ${fmt(car.speedGovernor * MPS_TO_KMH, 0)} km/h` : 'drive = drag',
-        hint: 'Highest speed where a forward gear drives harder than the air drag and rolling resistance of the gearbox model (0x415780), capped by SpeedGovernor',
+        value: `≈ ${fmt(top * MPS_TO_KMH, 0)} km/h`,
+        sub:
+          car.speedGovernor > 0 && car.speedGovernor < modelTop
+            ? `governor; gearbox model ${fmt(modelTop * MPS_TO_KMH, 0)} km/h`
+            : 'gearbox model',
+        hint: "An estimate: the gearbox model's top speed (HCVehicle +0x104, 0x419d70: the larger of the top two gears' speeds where the drive force of 0x419700 falls to its air drag and rolling resistance; its readers not traced), capped by SpeedGovernor (at which Engine_Update 0x429210 drops the engine's drive torque)",
       },
       {
         label: 'Weight',
@@ -320,7 +329,7 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
         label: `${r.name}→${gearName(r.index + 1)}`,
         color: r.color,
       }));
-    const top = topSpeed(car);
+    const top = modelTopSpeed(car);
     if (top) this.forceMarkers.push({ id: 'top', value: top * MPS_TO_KMH, label: 'top speed', color: '#000' });
   }
 
@@ -336,6 +345,7 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
         aspect: t.AspectRatio ?? null,
         diameter: t.WheelDiameter ?? null,
         radius: r,
+        grip: tireGripFactor(t.SectionWidth),
         size: `${t.SectionWidth ?? '?'}/${t.AspectRatio ?? '?'} R${t.WheelDiameter ?? '?'}`,
       };
     });

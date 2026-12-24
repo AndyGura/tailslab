@@ -197,6 +197,44 @@ class TestNfs3Sky(unittest.TestCase):
         self.assertEqual(list(out[row(math.radians(45)), column(0.75), :3]), [120, 182, 239])
 
 
+class TestCloudDome(unittest.TestCase):
+    def test_the_first_point_of_the_dome_along_each_ray(self):
+        # a bumpy dome (the cosine lowered at random points, as the brightness lowers it): the walk over the cells meets
+        # the surface where a fine march along the ray first gets to it, also rays going in and out of it
+        rng = np.random.default_rng(3)
+        xs = np.array([i * 450.0 - 3000 for i in range(13)])
+        x, z = np.meshgrid(xs, xs, indexing='ij')
+        heights = np.cos(np.hypot(x, z) / 12000 * 2 * math.pi) * 600 + 100 - rng.uniform(0, 400, (13, 13))
+        heading = rng.uniform(0, 2 * math.pi, 2000)
+        elevation = rng.uniform(-0.5, math.pi / 2, 2000)
+        d = np.stack([np.sin(heading) * np.cos(elevation), np.sin(elevation), np.cos(heading) * np.cos(elevation)], -1)
+        hits = eac_horizon_to_spherical._dome_hits(xs, xs, heights, d)
+
+        def surface(px, pz):
+            gi, gj = (px - xs[0]) / 450, (pz - xs[0]) / 450
+            i, j = np.clip(np.floor(gi).astype(int), 0, 11), np.clip(np.floor(gj).astype(int), 0, 11)
+            u, v = gi - i, gj - j
+            return (
+                heights[i, j] * (1 - u) * (1 - v)
+                + heights[i + 1, j] * u * (1 - v)
+                + heights[i, j + 1] * (1 - u) * v
+                + heights[i + 1, j + 1] * u * v
+            )
+
+        with np.errstate(divide='ignore'):
+            limit = np.minimum(
+                np.where(d[:, 0] > 0, xs[-1], xs[0]) / d[:, 0], np.where(d[:, 2] > 0, xs[-1], xs[0]) / d[:, 2]
+            )
+        t = np.linspace(0, 1, 20001)[None, :] * limit[:, None]
+        above = t * d[:, 1:2] - surface(t * d[:, 0:1], t * d[:, 2:3]) >= 0
+        marched = np.where(above.any(axis=1), t[np.arange(2000), np.argmax(above, axis=1)], np.nan)
+        np.testing.assert_array_equal(np.isnan(hits), np.isnan(marched))
+        self.assertGreater((~np.isnan(hits)).sum(), 1000)
+        # at the march's first point above the surface or the step before it
+        found = ~np.isnan(hits)
+        self.assertTrue(np.all(np.abs(hits[found] - marched[found]) <= limit[found] / 20000 + 1e-6))
+
+
 class TestNfs4Sky(unittest.TestCase):
     def test_sector_k_from_heading_k_sixteenths_minus_angle(self):
         settings = parse_nfs4_sky_settings(read_sample('NFS4_Tr.ini'))._replace(cloudType=0, hrzAngle=0.22)
@@ -270,15 +308,21 @@ class TestArchiveKind(unittest.TestCase):
     def test_kinds(self):
         with _temporary_directory_for_ids() as tmp:
             for directory, files in [
-                ('GAMEDATA/TRACKS/SE', ['TR020.QFS', '3TR02.HRZ']),
-                ('GAMEDATA/TRACKS/PC', ['TR020.QFS', 'TR02.HRZ']),
-                ('GameData/Tracks/TRK001', ['TR010.QFS', 'TR011.QFS', '3TR01.HRZ']),
-                ('Data/Tracks/Hometown', ['sky.qfs', 'Tr.ini']),
+                ('GAMEDATA/TRACKS/SE', {'TR020.QFS': None, '3TR02.HRZ': 'NFS2SE_3TR02.HRZ'}),
+                # NFS3's settings next to an NFS2 SE archive (the same name): not its sky
+                ('GAMEDATA/TRACKS/SE', {'TR030.QFS': None, '3TR03.HRZ': 'NFS3_3TR00.HRZ'}),
+                ('GAMEDATA/TRACKS/PC', {'TR020.QFS': None, 'TR02.HRZ': 'NFS2_TR02.HRZ'}),
+                ('GameData/Tracks/TRK001', {'TR010.QFS': None, 'TR011.QFS': None, '3TR01.HRZ': 'NFS3_3TR00.HRZ'}),
+                ('Data/Tracks/Hometown', {'sky.qfs': None, 'Tr.ini': 'NFS4_Tr.ini'}),
             ]:
-                os.makedirs(os.path.join(tmp, directory))
-                for name in files:
-                    open(os.path.join(tmp, directory, name), 'w').close()
+                os.makedirs(os.path.join(tmp, directory), exist_ok=True)
+                for name, sample in files.items():
+                    if sample:
+                        shutil.copy(os.path.join(SAMPLES, sample), os.path.join(tmp, directory, name))
+                    else:
+                        open(os.path.join(tmp, directory, name), 'w').close()
             self.assertEqual(horizon_archive_kind(f'{tmp}/GAMEDATA/TRACKS/SE/TR020.QFS__data'), 'nfs2se')
+            self.assertIsNone(horizon_archive_kind(f'{tmp}/GAMEDATA/TRACKS/SE/TR030.QFS'))
             self.assertEqual(horizon_archive_kind(f'{tmp}/GAMEDATA/TRACKS/PC/TR020.QFS'), 'nfs2')
             self.assertEqual(horizon_archive_kind(f'{tmp}/GameData/Tracks/TRK001/TR010.QFS'), 'nfs3')
             self.assertIsNone(horizon_archive_kind(f'{tmp}/GameData/Tracks/TRK001/TR011.QFS'))

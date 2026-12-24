@@ -22,7 +22,7 @@
       <line class="look" [attr.x1]="pointer.x" [attr.y1]="pointer.y" [attr.x2]="look.x" [attr.y2]="look.y"></line>
     }
     <circle class="camera" [attr.cx]="pointer.x" [attr.cy]="pointer.y" r="7" (mousedown)="startDrag($event)">
-      <title>The camera: drag to move it, with Shift along the roads</title>
+      <title>The camera: drag to move it, along the roads with the road toggle on or Shift held</title>
     </circle>
   }
   <!-- the selected spline point, over the camera -->
@@ -30,3 +30,12 @@
     <circle class="marker" [attr.cx]="marker.x" [attr.cy]="marker.y" r="4"></circle>
   }
 </svg>
+@if ((canSnap$ | async) && (mapPointer$ | async)) {
+  <button
+    class="snapToRoads"
+    [class.selected]="snapToRoads"
+    (click)="toggleSnapToRoads()"
+    matTooltip="Along the roads: the camera dragged on the map follows the nearest road (also while Shift is held)">
+    <mat-icon>timeline</mat-icon>
+  </button>
+}

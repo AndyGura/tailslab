@@ -8,32 +8,90 @@
 
 app-landing-page {
   flex-grow: 1;
-  padding-top: 64px;
+  padding-top: variables.$toolbar-height;
 }
 
 .flex-spacer {
   flex: 1 1 auto;
 }
 
-.toolbar-logo {
-  height: 32px;
-  width: 32px;
-  border-radius: 6px;
-  margin-right: 8px;
-}
-
-.app-version {
-  font-size: 0.75rem;
-  opacity: 0.7;
-  margin-left: 16px;
-}
-mat-toolbar {
+// the menu bar at the top: menus, undo / redo / save
+.app-bar {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
   z-index: 1000;
-  height: variables.$toolbar-height !important;
+  height: variables.$toolbar-height;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  column-gap: 2px;
+  padding: 0 6px;
+  background: var(--ui-bar-background);
+  color: var(--ui-bar-text);
+  border-bottom: 1px solid var(--ui-bar-border);
+  font-size: 13px;
+  user-select: none;
+}
+
+.menu-bar {
+  display: flex;
+  align-items: center;
+  column-gap: 2px;
+}
+
+.bar-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+
+  &.icon {
+    width: 28px;
+    padding: 0;
+  }
+
+  mat-icon {
+    font-size: 18px;
+    width: 18px;
+    height: 18px;
+  }
+
+  &:hover:not(:disabled),
+  &[aria-expanded='true'] {
+    background: var(--ui-bar-hover);
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+}
+
+.bar-logo {
+  height: 20px;
+  width: 20px;
+  border-radius: 4px;
+  margin-right: 6px;
+}
+
+.bar-title {
+  margin-right: 4px;
+}
+
+.app-version {
+  display: block;
+  font-size: 11px;
+  opacity: 0.6;
+  padding: 4px 10px 2px 34px;
 }
 
 #content-wrapper {

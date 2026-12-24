@@ -1,58 +1,63 @@
 @if (files.tabs$ | async; as tabs) {
-  @if (tabs.length) {
-    <mat-toolbar color="primary">
-      <ng-container *ngTemplateOutlet="appMenu"></ng-container>
-      <span class="flex-spacer"></span>
-      <mat-divider vertical></mat-divider>
+  <header class="app-bar">
+    <ng-container *ngTemplateOutlet="appMenu"></ng-container>
+    <span class="flex-spacer"></span>
+    @if (tabs.length) {
       @if (!isProduction) {
-        <button mat-button [matMenuTriggerFor]="stagedChangesMenu">Changes ({{ changes.localRevision }})</button>
-        <mat-menu #stagedChangesMenu="matMenu">
-          @for (change of changes.changes; track change; let i = $index) {
-            <button mat-menu-item [disabled]="true" style="opacity: 1; cursor: default">
-              <span [style]="{ opacity: i >= changes.localRevision ? 0.5 : 1 }">
+        <button class="bar-button" [cdkMenuTriggerFor]="stagedChangesMenu">
+          Changes ({{ changes.localRevision }})
+        </button>
+        <ng-template #stagedChangesMenu>
+          <div class="ui-menu" cdkMenu>
+            @for (change of changes.changes; track change; let i = $index) {
+              <div class="ui-menu-item" [style.opacity]="i >= changes.localRevision ? 0.5 : 1">
                 {{ formatChange(change) }}
-              </span>
-            </button>
-          }
-        </mat-menu>
+              </div>
+            }
+          </div>
+        </ng-template>
       }
       <button
-        mat-icon-button
+        class="bar-button icon"
         (click)="undo()"
         [disabled]="!(changes.isUndoAvailable$ | async) || isUndoing"
-        [matTooltip]="'Undo (' + hotkeys.undo + ')'">
+        [title]="'Undo (' + hotkeys.undo + ')'">
         @if (!isUndoing) {
           <mat-icon fontIcon="undo"></mat-icon>
         } @else {
-          <mat-spinner mode="indeterminate" [diameter]="24" color="accent"></mat-spinner>
+          <span class="ui-spinner"></span>
         }
       </button>
       <button
-        mat-icon-button
+        class="bar-button icon"
         (click)="redo()"
         [disabled]="!(changes.isRedoAvailable$ | async) || isRedoing"
-        [matTooltip]="'Redo (' + hotkeys.redo + ')'">
+        [title]="'Redo (' + hotkeys.redo + ')'">
         @if (!isRedoing) {
           <mat-icon fontIcon="redo"></mat-icon>
         } @else {
-          <mat-spinner mode="indeterminate" [diameter]="24" color="accent"></mat-spinner>
+          <span class="ui-spinner"></span>
         }
       </button>
       <button
-        mat-icon-button
+        class="bar-button icon"
         (click)="saveResource()"
         [disabled]="
           !(mainService.resource$ | async) || !(changes.hasUnsavedChanges$ | async) || (mainService.isSaving$ | async)
         "
-        [matTooltip]="'Save changes to ' + activeFileName() + ' (' + hotkeys.save + ')'">
+        [title]="'Save changes to ' + activeFileName() + ' (' + hotkeys.save + ')'">
         @if (!(mainService.isSaving$ | async)) {
           <mat-icon fontIcon="save"></mat-icon>
-        }
-        @if (mainService.isSaving$ | async) {
-          <mat-spinner mode="indeterminate" [diameter]="24" color="accent"></mat-spinner>
+        } @else {
+          <span class="ui-spinner"></span>
         }
       </button>
-    </mat-toolbar>
+    } @else {
+      <img class="bar-logo" src="assets/logo.png" alt="" />
+      <span class="bar-title">TailsLab</span>
+    }
+  </header>
+  @if (tabs.length) {
     @if (tabs.length > 1) {
       <nav class="file-tabs" role="tablist">
         @for (tab of tabs; track tab.id) {
@@ -90,150 +95,157 @@
       </div>
     </div>
   } @else {
-    <div class="top-bar-container">
-      <mat-toolbar color="primary">
-        <ng-container *ngTemplateOutlet="appMenu"></ng-container>
-        <span class="flex-spacer"></span>
-        <img class="toolbar-logo" src="assets/logo.png" alt="" />
-        <span>TailsLab</span>
-      </mat-toolbar>
-    </div>
     <app-landing-page></app-landing-page>
   }
 }
 
+<!-- the menu bar: a click opens a menu, the pointer then moves between the menus as in a desktop application -->
 <ng-template #appMenu>
-  <button mat-button [matMenuTriggerFor]="fileMenu">File</button>
-  <mat-menu #fileMenu="matMenu">
-    <button mat-menu-item (click)="createNewFile()">
-      <mat-icon>note_add</mat-icon>
-      <span>New...</span>
-      <span class="menu-hotkey">{{ hotkeys.new }}</span>
-    </button>
-    <button mat-menu-item (click)="openFile()">
-      <mat-icon>folder_open</mat-icon>
-      <span>Open</span>
-      <span class="menu-hotkey">{{ hotkeys.open }}</span>
-    </button>
-    <button
-      mat-menu-item
-      [matMenuTriggerFor]="recentFilesMenu"
-      [disabled]="(mainService.api.recentFiles$ | async)?.length === 0">
-      <mat-icon>history</mat-icon>
-      <span>Recent Files</span>
-    </button>
-    <mat-menu #recentFilesMenu="matMenu">
+  <nav class="menu-bar" cdkMenuBar>
+    <button class="bar-button" cdkMenuItem [cdkMenuTriggerFor]="fileMenu">File</button>
+    <button class="bar-button" cdkMenuItem [cdkMenuTriggerFor]="editMenu">Edit</button>
+    <button class="bar-button" cdkMenuItem [cdkMenuTriggerFor]="viewMenu">View</button>
+    <button class="bar-button" cdkMenuItem [cdkMenuTriggerFor]="toolsMenu">Tools</button>
+    <button class="bar-button" cdkMenuItem [cdkMenuTriggerFor]="aboutMenu">About</button>
+  </nav>
+  <ng-template #fileMenu>
+    <div class="ui-menu" cdkMenu>
+      <button class="ui-menu-item" cdkMenuItem (cdkMenuItemTriggered)="createNewFile()">
+        <mat-icon>note_add</mat-icon>
+        <span>New...</span>
+        <span class="menu-hotkey">{{ hotkeys.new }}</span>
+      </button>
+      <button class="ui-menu-item" cdkMenuItem (cdkMenuItemTriggered)="openFile()">
+        <mat-icon>folder_open</mat-icon>
+        <span>Open</span>
+        <span class="menu-hotkey">{{ hotkeys.open }}</span>
+      </button>
+      <button
+        class="ui-menu-item"
+        cdkMenuItem
+        [cdkMenuTriggerFor]="recentFilesMenu"
+        [cdkMenuItemDisabled]="(mainService.api.recentFiles$ | async)?.length === 0">
+        <mat-icon>history</mat-icon>
+        <span>Recent Files</span>
+        <span class="menu-hotkey">▸</span>
+      </button>
+      <button
+        class="ui-menu-item"
+        cdkMenuItem
+        (cdkMenuItemTriggered)="closeFile()"
+        [cdkMenuItemDisabled]="!(mainService.activePath$ | async)">
+        <mat-icon>close</mat-icon>
+        <span>Close</span>
+      </button>
+      <hr class="ui-menu-separator" />
+      <button
+        class="ui-menu-item"
+        cdkMenuItem
+        (cdkMenuItemTriggered)="saveResource()"
+        [cdkMenuItemDisabled]="
+          !(mainService.resource$ | async) || !(changes.hasUnsavedChanges$ | async) || !!(mainService.isSaving$ | async)
+        ">
+        <mat-icon>save</mat-icon>
+        <span>Save</span>
+        <span class="menu-hotkey">{{ hotkeys.save }}</span>
+      </button>
+      <button
+        class="ui-menu-item"
+        cdkMenuItem
+        (cdkMenuItemTriggered)="reloadResource()"
+        [cdkMenuItemDisabled]="!(mainService.activePath$ | async)">
+        <mat-icon>refresh</mat-icon>
+        <span>Reload from disk</span>
+      </button>
+    </div>
+  </ng-template>
+  <ng-template #recentFilesMenu>
+    <div class="ui-menu" cdkMenu>
       @for (file of mainService.api.recentFiles$ | async; track file) {
-        <button mat-menu-item (click)="openRecentFile(file)">
+        <button class="ui-menu-item" cdkMenuItem (cdkMenuItemTriggered)="openRecentFile(file)" [title]="file">
           <span>{{ getFileName(file) }}</span>
         </button>
       }
-    </mat-menu>
-    <button mat-menu-item (click)="closeFile()" [disabled]="!(mainService.activePath$ | async)">
-      <mat-icon>close</mat-icon>
-      <span>Close</span>
-    </button>
-    <mat-divider></mat-divider>
-    <button
-      mat-menu-item
-      (click)="saveResource()"
-      [disabled]="
-        !(mainService.resource$ | async) || !(changes.hasUnsavedChanges$ | async) || (mainService.isSaving$ | async)
-      ">
-      @if (!(mainService.isSaving$ | async)) {
-        <mat-icon>save</mat-icon>
-      }
-      @if (mainService.isSaving$ | async) {
-        <mat-progress-spinner
-          [diameter]="24"
-          mode="indeterminate"
-          style="margin-right: 16px; display: inline-block; vertical-align: middle"></mat-progress-spinner>
-      }
-      <span>Save</span>
-      <span class="menu-hotkey">{{ hotkeys.save }}</span>
-    </button>
-    <button mat-menu-item (click)="reloadResource()" [disabled]="!(mainService.activePath$ | async)">
-      <mat-icon>refresh</mat-icon>
-      <span>Reload from disk</span>
-    </button>
-  </mat-menu>
-  <button mat-button [matMenuTriggerFor]="editMenu">Edit</button>
-  <mat-menu #editMenu="matMenu">
-    <button mat-menu-item (click)="undo()" [disabled]="!(changes.isUndoAvailable$ | async) || isUndoing">
-      @if (!isUndoing) {
+    </div>
+  </ng-template>
+  <ng-template #editMenu>
+    <div class="ui-menu" cdkMenu>
+      <button
+        class="ui-menu-item"
+        cdkMenuItem
+        (cdkMenuItemTriggered)="undo()"
+        [cdkMenuItemDisabled]="!(changes.isUndoAvailable$ | async) || isUndoing">
         <mat-icon>undo</mat-icon>
-      } @else {
-        <mat-progress-spinner
-          [diameter]="24"
-          mode="indeterminate"
-          style="margin-right: 16px; display: inline-block; vertical-align: middle"></mat-progress-spinner>
-      }
-      <span>Undo</span>
-      <span class="menu-hotkey">{{ hotkeys.undo }}</span>
-    </button>
-    <button mat-menu-item (click)="redo()" [disabled]="!(changes.isRedoAvailable$ | async) || isRedoing">
-      @if (!isRedoing) {
+        <span>Undo</span>
+        <span class="menu-hotkey">{{ hotkeys.undo }}</span>
+      </button>
+      <button
+        class="ui-menu-item"
+        cdkMenuItem
+        (cdkMenuItemTriggered)="redo()"
+        [cdkMenuItemDisabled]="!(changes.isRedoAvailable$ | async) || isRedoing">
         <mat-icon>redo</mat-icon>
-      } @else {
-        <mat-progress-spinner
-          [diameter]="24"
-          mode="indeterminate"
-          style="margin-right: 16px; display: inline-block; vertical-align: middle"></mat-progress-spinner>
+        <span>Redo</span>
+        <span class="menu-hotkey">{{ hotkeys.redo }}</span>
+      </button>
+    </div>
+  </ng-template>
+  <ng-template #viewMenu>
+    <div class="ui-menu" cdkMenu>
+      <button class="ui-menu-item" cdkMenuItem (cdkMenuItemTriggered)="toggleUnknownsVisibility()">
+        <mat-icon>{{ (mainService.hideHiddenFields$ | async) ? 'visibility_off' : 'visibility' }}</mat-icon>
+        <span>Toggle Hidden Fields</span>
+      </button>
+      <button
+        class="ui-menu-item"
+        cdkMenuItem
+        (cdkMenuItemTriggered)="toggleMoreDecimals()"
+        title="Calculated values (car spec editors, chart readouts) with more digits">
+        <mat-icon>{{ (mainService.moreDecimals$ | async) ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+        <span>More Decimals</span>
+      </button>
+    </div>
+  </ng-template>
+  <ng-template #toolsMenu>
+    <div class="ui-menu" cdkMenu>
+      <button class="ui-menu-item" cdkMenuItem (cdkMenuItemTriggered)="openConverter()">
+        <mat-icon>transform</mat-icon>
+        <span>Converter to common formats</span>
+      </button>
+      <button class="ui-menu-item" cdkMenuItem (cdkMenuItemTriggered)="openConfig()">
+        <mat-icon>settings</mat-icon>
+        <span>System Configuration</span>
+      </button>
+    </div>
+  </ng-template>
+  <ng-template #aboutMenu>
+    <div class="ui-menu" cdkMenu>
+      <button class="ui-menu-item" cdkMenuItem (cdkMenuItemTriggered)="openHomePage()">
+        <mat-icon>home</mat-icon>
+        <span>Home Page</span>
+      </button>
+      <button class="ui-menu-item" cdkMenuItem (cdkMenuItemTriggered)="openDocs()">
+        <mat-icon>build</mat-icon>
+        <span>File specs</span>
+      </button>
+      <button class="ui-menu-item" cdkMenuItem (cdkMenuItemTriggered)="openKofi()">
+        <mat-icon>support</mat-icon>
+        <span>Support me</span>
+      </button>
+      <hr class="ui-menu-separator" />
+      <button class="ui-menu-item" cdkMenuItem (cdkMenuItemTriggered)="reportBug()">
+        <mat-icon>bug_report</mat-icon>
+        <span>Report a bug</span>
+      </button>
+      <button class="ui-menu-item" cdkMenuItem (cdkMenuItemTriggered)="requestFeature()">
+        <mat-icon>lightbulb</mat-icon>
+        <span>Request a feature</span>
+      </button>
+      @if (mainService.api.version$ | async; as version) {
+        <span class="app-version">v{{ version }}</span>
       }
-      <span>Redo</span>
-      <span class="menu-hotkey">{{ hotkeys.redo }}</span>
-    </button>
-  </mat-menu>
-  <button mat-button [matMenuTriggerFor]="viewMenu">View</button>
-  <mat-menu #viewMenu="matMenu">
-    <button mat-menu-item (click)="toggleUnknownsVisibility()">
-      @if (mainService.hideHiddenFields$ | async) {
-        <mat-icon>visibility_off</mat-icon>
-      }
-      @if (!(mainService.hideHiddenFields$ | async)) {
-        <mat-icon>visibility</mat-icon>
-      }
-      <span>Toggle Hidden Fields</span>
-    </button>
-  </mat-menu>
-  <button mat-button [matMenuTriggerFor]="toolsMenu">Tools</button>
-  <mat-menu #toolsMenu="matMenu">
-    <button mat-menu-item (click)="openConverter()">
-      <mat-icon>transform</mat-icon>
-      <span>Converter to common formats</span>
-    </button>
-    <button mat-menu-item (click)="openConfig()">
-      <mat-icon>settings</mat-icon>
-      <span>System Configuration</span>
-    </button>
-  </mat-menu>
-  <button mat-button [matMenuTriggerFor]="aboutMenu">About</button>
-  <mat-menu #aboutMenu="matMenu">
-    <button mat-menu-item (click)="openHomePage()">
-      <mat-icon>home</mat-icon>
-      <span>Home Page</span>
-    </button>
-    <button mat-menu-item (click)="openDocs()">
-      <mat-icon>build</mat-icon>
-      <span>File specs</span>
-    </button>
-    <button mat-menu-item (click)="openKofi()">
-      <mat-icon>support</mat-icon>
-      <span>Support me</span>
-    </button>
-    <mat-divider></mat-divider>
-    <button mat-menu-item (click)="reportBug()">
-      <mat-icon>bug_report</mat-icon>
-      <span>Report a bug</span>
-    </button>
-    <button mat-menu-item (click)="requestFeature()">
-      <mat-icon>lightbulb</mat-icon>
-      <span>Request a feature</span>
-    </button>
-    @if (mainService.api.version$ | async; as version) {
-      <span class="app-version">v{{ version }}</span>
-    }
-  </mat-menu>
+    </div>
+  </ng-template>
 </ng-template>
 @if (fileDrag.over) {
   <div class="file-drop-overlay">

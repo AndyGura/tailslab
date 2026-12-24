@@ -309,7 +309,7 @@ describe('Nfs6CarMeshController', () => {
     expect(nfs6SphereMapUv([0, 0, 1])).toEqual([0.5, 0.5]);
     nfs6SphereMapUv([1, 0, 0]).forEach((c, i) => expect(c).toBeCloseTo([0.075, 0.5][i]));
     nfs6SphereMapUv([0, 1, 0]).forEach((c, i) => expect(c).toBeCloseTo([0.5, 0.075][i]));
-    expect(nfs6TrackToWorld([1, 2, 3])).toEqual([1, 3, 2]);
+    expect(nfs6TrackToWorld([1, 2, 3])).toEqual([1, -3, 2]);
     expect(nfs6CarBlend('glass', 'hp_7_ALPHA_ADD_LENSLShape')).toBe('add');
     expect(nfs6CarBlend('glass', 'hp_9_ALPHA_TRANS_WINShape')).toBe('trans');
     expect(nfs6CarBlend('paint', 'hp_9_ALPHA_TRANS_WINShape')).toBe('opaque');

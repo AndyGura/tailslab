@@ -55,7 +55,7 @@
               "aot": true,
               "sourceMap": false,
               "namedChunks": false,
-              "extractLicenses": true
+              "extractLicenses": false
             },
             "development": {
               "optimization": false,

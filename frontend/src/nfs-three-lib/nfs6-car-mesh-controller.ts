@@ -319,8 +319,8 @@ export const nfs6CarBlend = (shader: Nfs6CarShader, name: string): Nfs6CarBlend 
 /** World up: TailsLab's export axes (x, y = game -z, z up), the GLB / OBJ axes, nfs-web's world and the GUI viewers */
 const WORLD_UP_GLSL = 'z';
 
-/** Track axes (x, y up, z) to the world: the track export's (x, z, y) */
-export const nfs6TrackToWorld = (p: [number, number, number]): [number, number, number] => [p[0], p[2], p[1]];
+/** Track axes (x, y up, z: the models', right-handed) to the world: the export's (x, -z, y), as the car's */
+export const nfs6TrackToWorld = (p: [number, number, number]): [number, number, number] => [p[0], -p[2], p[1]];
 
 /** Uniforms of one car, shared by its materials */
 class Nfs6CarUniforms {

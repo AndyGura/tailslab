@@ -77,8 +77,8 @@
               >Automatic gearbox</mat-checkbox
             >
             <span class="muted">
-              The player's choice, not a key: automatic multiplies the efficiencies by 0.97, manual adds 12 steps to the
-              shift delay.
+              Not a key: automatic for every AI, police and traffic car, the players' own setting for theirs. Automatic
+              multiplies the efficiencies by 0.97, manual adds 12 steps to the shift delay.
             </span>
           </div>
           <div class="chart-grid">
@@ -92,7 +92,7 @@
               [describeX]="describeSpeed"></app-curve-editor>
             <app-curve-editor
               title="Drive force"
-              hint="Drive force at the wheels in each gear at full throttle (0x419700) against the air drag and rolling resistance of the automatic gearbox's model (0x415780); markers: its up-shift speeds"
+              hint="Drive force of the automatic gearbox's model in each gear at full throttle (0x419700: the larger final ratio and the rear tyre radius for every wheel) against its air drag and rolling resistance (0x415780); markers: its up-shift speeds and the top speed (0x419d70)"
               [series]="forceSeries"
               [markers]="forceMarkers"
               [xAxis]="speedAxis"
@@ -161,11 +161,17 @@
             [height]="340"
             [describeX]="describeSlip"></app-curve-editor>
           <p class="note">
-            A front and a rear wheel at their static loads (mass × 9.81 × FrontGripBias / 2, 0x419a40) on a level road.
-            The curves are the tyre table of NFSHP2.exe that TypeCode picks; ForceScale and AligningMomentScale scale
-            them, SlipAngleScale stretches them along the slip angle (entry i at (i + 1) × 2° / SlipAngleScale), and the
-            wheel load scales them (about × 1 at 4000 N, 0x423f30 / 0x424080). Not drawn: the wheel's grip factor
-            (+0x10c, 1 here), a term of its +0x18, the slip angle eased below 6 m/s (0x4277d0).
+            A front and a rear wheel at their static loads (mass × 9.81 × the axle's share (FrontGripBias, rear 1 −
+            FrontGripBias) / 2, 0x425c30) on a level road. The curves are the tyre table of NFSHP2.exe that TypeCode
+            picks; ForceScale and AligningMomentScale scale them, SlipAngleScale stretches them along the slip angle
+            (entry i at (i + 1) × 2° / SlipAngleScale), the wheel load scales them (about × 1 at 4000 N, 0x423f30 /
+            0x424080) and so does the wheels' grip factor of SectionWidth (Grip below, HCVehicle_SetupWheels 0x414a50).
+            The table has no longitudinal curves, and it repeats some: 7 and 11 are one tyre, 2 has their lateral force,
+            3 and 8 one aligning moment. Not drawn: the road friction (the surface's grip × the grip factor clamped to
+            0.95–1.05 × PeakFriction, 0x4252a0) × the load, above which the friction circle (0x427c50) scales the forces
+            down, a camber term of the body's angle +0x170 (0 while that angle is 0), the slow-speed handling (0x4277d0:
+            no curve below 0.25 m/s, the slip angle eased up to 6 m/s while the wheel does not spin) and the halved
+            lateral force of a punctured tyre.
           </p>
           <table class="gear-table">
             <thead>
@@ -179,6 +185,10 @@
                 <th matTooltip="width × aspect / 100000 + diameter × 0.0127 m (HCVehicle_SetupWheels 0x414a50)">
                   Radius
                 </th>
+                <th
+                  matTooltip="The wheels' grip factor: their lateral force and aligning moment × clamp(√(SectionWidth / 215), 0.9, 1.5) (HCVehicle_SetupWheels 0x414a50)">
+                  Grip
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -191,8 +201,8 @@
                       [value]="t.typeCode ?? ''"
                       [disabled]="!!disabled"
                       (change)="onTireInput(t.section, 'TypeCode', $any($event.target).value)">
-                      @for (type of tireTypes; track $index; let i = $index) {
-                        <option [value]="i" [selected]="i === t.typeCode">{{ i }} {{ type.name }}</option>
+                      @for (label of tireTypeLabels; track $index; let i = $index) {
+                        <option [value]="i" [selected]="i === t.typeCode">{{ label }}</option>
                       }
                     </select>
                   </td>
@@ -218,6 +228,7 @@
                       (change)="onTireInput(t.section, 'WheelDiameter', $any($event.target).value)" />
                   </td>
                   <td class="num">{{ fmt(t.radius, 3) }} m</td>
+                  <td class="num">× {{ fmt(t.grip, 3) }}</td>
                 </tr>
               }
             </tbody>
@@ -275,8 +286,8 @@
             (markerChange)="onSteeringMarker($event)"></app-curve-editor>
           <p class="note">
             Full lock {{ car ? fmt(steeringLockDeg(car), 1) : '–' }}° (atan(WheelBase / TurningCircleRadius)); centre to
-            full lock in {{ stepsToLock() }} physics steps (TurninRamp / 128 per step), lock to lock back across the
-            centre in {{ stepsAcross() }} (TurnoutRamp).
+            full lock in {{ stepsToLock() }} physics steps (TurninRamp / 128 per step), lock to lock in
+            {{ stepsAcross() }} (TurnoutRamp / 128 per step to the centre, TurninRamp / 128 on).
           </p>
           <ng-container *ngTemplateOutlet="sliders; context: { $implicit: steeringSliders }"></ng-container>
         </div>

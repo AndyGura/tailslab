@@ -3,9 +3,15 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { MainService } from '../../../../services/main.service';
 import { ChangesService } from '../../../../services/changes.service';
-import { crdlTableIndex, Nfs6EngineAudioBlockUiComponent } from './nfs6-engine-audio.block-ui.component';
+import {
+  CRDL_FIRST_READ_ENTRY,
+  CRDL_LAST_READ_ENTRY,
+  crdlTableIndex,
+  crdlVolumeEntry,
+  Nfs6EngineAudioBlockUiComponent,
+} from './nfs6-engine-audio.block-ui.component';
 
-// engine.htb's slots and offsets (Cars/cartable.viv)
+// engine.htb's slots and offsets (audio/sfx/cartable.viv)
 const table = () => ({
   slots: [15, 16, 17, -1, -1, -1, -1, -1],
   volume_table_offsets: [0x40, 0x43c, 0x838, 0, 0, 0, 0, 0],
@@ -57,7 +63,14 @@ describe('Nfs6EngineAudioBlockUiComponent', () => {
       [17, 4, 5],
     ]);
     expect(component.volumeSeries.length).toBe(3);
-    expect(component.volumeSeries[0].points.length).toBe(128);
+    expect(component.volumeSeries[0].points.length).toBe(512);
+  });
+
+  it('marks the volume-table entries the game reads, 32 + sound index x 408 / 128 (0x51d224)', () => {
+    expect([CRDL_FIRST_READ_ENTRY, CRDL_LAST_READ_ENTRY]).toEqual([32, 436]);
+    expect(crdlVolumeEntry(1)).toBe(35);
+    expect(crdlVolumeEntry(64)).toBe(236);
+    expect(component.readMarkers.map(m => m.value)).toEqual([32, 436]);
   });
 
   it('writes an edited table entry, clamped to a signed byte', () => {

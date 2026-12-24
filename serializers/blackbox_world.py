@@ -14,7 +14,7 @@ import time
 import traceback
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from library.linked_files import LinkedFile
+from library.linked_files import LinkedFile, BLACKBOX_BUNDLES
 from library.utils.file_utils import find_file_case_insensitive, find_files_case_insensitive
 from library.utils import path_join
 from library.utils.id import id_to_path, path_to_name
@@ -114,12 +114,14 @@ NFSU_WORLD_TEXTURE_PACKS = [
         'In-game textures',
         '`GLOBAL/INGAMEB.BUN`: textures the world shares with the race props',
         lambda id: find_file_case_insensitive(path_join(_game_dir(id), 'GLOBAL', 'INGAMEB.BUN')),
+        formats=BLACKBOX_BUNDLES,
     ),
     LinkedFile(
         'nfsu_world_global_textures',
         'Global textures',
         '`GLOBAL/GLOBALB.LZC` (or `.BUN`): textures every race loads',
         _global_textures,
+        formats=BLACKBOX_BUNDLES,
     ),
     LinkedFile(
         'nfsu_world_race_stream',
@@ -128,12 +130,14 @@ NFSU_WORLD_TEXTURE_PACKS = [
         'races; the city races keep none)',
         _nfsu_race_stream,
         applies=lambda id: _nfsu_race_stream(id) is not None,
+        formats=BLACKBOX_BUNDLES,
     ),
     LinkedFile(
         'nfsu_world_race_textures',
         'Race textures',
         "`TRACKS/TEX<race>TRACK.BIN`: the race's own textures (signs, banners, the map)",
         _nfsu_race_textures,
+        formats=BLACKBOX_BUNDLES,
     ),
 ]
 
@@ -143,18 +147,21 @@ NFSU2_WORLD_TEXTURE_PACKS = [
         'In-game textures',
         '`GLOBAL/InGameCommon.bun`: textures the world shares with the race props',
         lambda id: find_file_case_insensitive(path_join(_game_dir(id), 'GLOBAL', 'InGameCommon.bun')),
+        formats=BLACKBOX_BUNDLES,
     ),
     LinkedFile(
         'nfsu2_world_global_textures',
         'Global textures',
         '`GLOBAL/GLOBALB.BUN`: textures every race loads',
         _global_textures,
+        formats=BLACKBOX_BUNDLES,
     ),
     LinkedFile(
         'nfsu2_world_location_textures',
         'Location textures',
         '`TRACKS/LOC<n>DYNTEX.BIN` of the location `TRACKS/L<n>R<x>.BUN`: its dynamic textures (signs, the race map)',
         _nfsu2_location_textures,
+        formats=BLACKBOX_BUNDLES,
     ),
 ]
 
@@ -164,12 +171,14 @@ NFSMW_WORLD_TEXTURE_PACKS = [
         'In-game textures',
         '`GLOBAL/InGameA.bun`: textures the world shares with the race props',
         lambda id: find_file_case_insensitive(path_join(_game_dir(id), 'GLOBAL', 'InGameA.bun')),
+        formats=BLACKBOX_BUNDLES,
     ),
     LinkedFile(
         'nfsmw_world_global_textures',
         'Global textures',
         '`GLOBAL/GLOBALB.BUN` (or `.LZC`): textures every race loads',
         _global_textures,
+        formats=BLACKBOX_BUNDLES,
     ),
 ]
 
@@ -332,6 +341,7 @@ BLACKBOX_STREAM_LOCATION = LinkedFile(
     "The location bundle of a stream file: NFSU2's / NFSMW's `<location>.BUN` of `STREAM<location>.BUN`, NFSU's first "
     'race bundle `TRACKB<race>.lzc` streaming from it: its streaming sections table cuts the stream file into sections',
     _stream_location_path,
+    formats=('NfsuTrackBundle', 'NfsuJdlzCompressedBlock', 'Nfsu2LocationBundle', 'NfsmwLocationBundle'),
 )
 
 
@@ -1238,6 +1248,7 @@ NFSU_MODEL_BUNDLE_TEXTURE_PACKS = [
         'the textures of the world they share',
         _model_bundle_pack_find(0),
         applies=_model_bundle_pack_applies(0),
+        formats=BLACKBOX_BUNDLES,
     ),
     LinkedFile(
         'nfsu_model_bundle_global_textures',
@@ -1245,6 +1256,7 @@ NFSU_MODEL_BUNDLE_TEXTURE_PACKS = [
         '`GLOBAL/GLOBALB.LZC` (or `.BUN`): textures every race loads',
         _model_bundle_pack_find(1),
         applies=_model_bundle_pack_applies(1),
+        formats=BLACKBOX_BUNDLES,
     ),
 ]
 

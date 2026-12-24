@@ -9,6 +9,8 @@ export type GeneralConfig = {
   show_orip_import_guide: boolean;
   // the game the New file dialog opened at last
   new_file_game: string;
+  // View → More Decimals
+  more_decimals: boolean;
 };
 
 // a format of the New file dialog (`library/new_files.py`)
@@ -98,6 +100,9 @@ export type LinkedFile = {
   found: string | null;
   // the files offered to pick: the found one first
   options: string[];
+  // files found of another format (another game's file of the same name), never read: the format the loader reads
+  // each one as
+  rejected?: { path: string; format: string }[];
   // the path picked in the GUI, '' for none, null: automatic
   picked: string | null;
   // the file read, null: none

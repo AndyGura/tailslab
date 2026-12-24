@@ -9,6 +9,7 @@ from unittest import mock
 from library import require_file, require_resource
 from library.loader import clear_file_cache, path_to_name, pin_file, unpin_file
 from library.spatial_edit import apply_spatial_action, apply_spatial_moves, float32
+from resources.eac.geometries.nfs6 import eagl_to_export
 from resources.eac.maps import nfs6_race as race
 from resources.eac.maps.nfs6 import Nfs6AiPaths, Nfs6DrvPathIni, Nfs6LevelData
 
@@ -19,6 +20,12 @@ LEVEL_SAMPLE = os.path.join(SAMPLES, 'nfs6_tracks', 'Parkland', 'level00')
 # the synthetic location: a square circuit of 400 m sides at the height 5 over two compartments (x < 200: 1, else 2)
 SIDE = 400.0
 HEIGHT = 5.0
+
+
+def at(x: float, z: float, height: float = 0.0) -> list:
+    """The viewer's export position of a point of the game's ground plane (the paths' x, z) at `height`: x, -z, height
+    (`eagl_to_export`)"""
+    return eagl_to_export((x, height, z))
 
 
 def _bigf(entries) -> bytes:
@@ -318,8 +325,9 @@ class TestNfs6RouteEdits(unittest.TestCase):
     def test_moved_point_should_take_the_shortcut_end_along(self):
         handle = self.block.spatial_handles(self.data, 'route_point')[4]
         x, y, z = handle['position']
+        # 20 m towards the game's -z: the export's y is its -z
         changes, _ = apply_spatial_moves(
-            self.id, self.block, self.data, 'route_point', [{'id': '4', 'position': [x, y - 20, z], 'rotation': None}]
+            self.id, self.block, self.data, 'route_point', [{'id': '4', 'position': [x, y + 20, z], 'rotation': None}]
         )
         self.assertEqual(len(changes), 1)
         route = self._race().route()
@@ -331,8 +339,8 @@ class TestNfs6RouteEdits(unittest.TestCase):
         handles = self.block.spatial_handles(self.data, 'path_point')
         self.assertEqual(len(handles), 17 + 17 + 3)
         shortcut = next(h for h in handles if h['id'] == '2/1')
-        # export space: x, z, y
-        self.assertEqual(shortcut['position'], [200.0, 200.0, HEIGHT])
+        # export space: x, -z, y
+        self.assertEqual(shortcut['position'], [200.0, -200.0, HEIGHT])
         self.assertEqual(shortcut['data_path'], 'road_paths/paths/2/points/1')
         self.assertEqual(shortcut['label'], 'AI_center2 point 1')
         self.assertEqual(len(self.block.spatial_handles(self.data, 'flight_point')), 2)
@@ -351,20 +359,21 @@ class TestNfs6RouteEdits(unittest.TestCase):
         self.data['road_paths']['paths'][0]['points'][3]['aim_offset'] = 4.0
         handles = {h['id']: h for h in self.block.spatial_handles(self.data, 'aim_point')}
         self.assertEqual(len(handles), 17 + 17 + 3)
-        # the first path runs along +x: across (to the left) is (dz, -dx) / length = (0, -1) in x, z
+        # the first path runs along +x: across (to the left) is (dz, -dx) / length = (0, -1) in x, z, the export's +y
         point = self.data['road_paths']['paths'][0]['points'][3]['position']
-        self.assertEqual(handles['0/3']['position'], [point['x'], point['z'] - 4.0, HEIGHT])
+        self.assertEqual(handles['0/3']['position'], at(point['x'], point['z'] - 4.0, HEIGHT))
+        self.assertEqual(handles['0/3']['position'][1], 4.0)
         self.assertEqual(handles['0/3']['label'], 'AI_center0 racing line 3')
 
     def test_dragged_racing_line_point_should_take_the_way_across_the_path_and_snap(self):
         self._straight_first_path()
         point = self.data['road_paths']['paths'][0]['points'][3]['position']
-        values = self.block.spatial_move(self.data, 'aim_point', '0/3', [point['x'] + 50, point['z'] - 6.3, 0], None)
+        values = self.block.spatial_move(self.data, 'aim_point', '0/3', at(point['x'] + 50, point['z'] - 6.3), None)
         # along the path counts nothing; 6.3 across to the left is away from the edges and the centre
         self.assertEqual(values, {'road_paths/paths/0/points/3/aim_offset': float32(6.3)})
-        near_edge = self.block.spatial_move(self.data, 'aim_point', '0/3', [point['x'], point['z'] - 9.5, 0], None)
+        near_edge = self.block.spatial_move(self.data, 'aim_point', '0/3', at(point['x'], point['z'] - 9.5), None)
         self.assertEqual(near_edge, {'road_paths/paths/0/points/3/aim_offset': 10.0})
-        near_centre = self.block.spatial_move(self.data, 'aim_point', '0/3', [point['x'], point['z'] + 0.4, 0], None)
+        near_centre = self.block.spatial_move(self.data, 'aim_point', '0/3', at(point['x'], point['z'] + 0.4), None)
         self.assertEqual(near_centre, {'road_paths/paths/0/points/3/aim_offset': 0.0})
 
     def test_racing_line_falloff_should_move_the_neighbours_by_their_distance(self):
@@ -374,7 +383,7 @@ class TestNfs6RouteEdits(unittest.TestCase):
         point = self.data['road_paths']['paths'][0]['points'][3]['position']
         nfs6_paths.set_aim_falloff('test', 2)
         try:
-            values = nfs6_paths.aim_point_move_values(self.data, '0/3', [point['x'], point['z'] - 6.0, 0], 'test')
+            values = nfs6_paths.aim_point_move_values(self.data, '0/3', at(point['x'], point['z'] - 6.0), 'test')
         finally:
             nfs6_paths.set_aim_falloff('test', 0)
         prefix = 'road_paths/paths/0/points/'
@@ -434,7 +443,8 @@ class TestNfs6RouteEdits(unittest.TestCase):
         self.assertEqual(len(road['aim']), 17)
         self.assertEqual(road['speeds'], [round(44.7, 1)] * 17)
         point = road['points'][3]
-        self.assertEqual(road['aim'][3], [point[0], round(point[1] - 4.0, 2), point[2]])
+        # 4 m to the left of +x: the export's +y
+        self.assertEqual(road['aim'][3], [point[0], round(point[1] + 4.0, 2), point[2]])
 
     def test_moved_path_end_should_take_the_joined_ends_along(self):
         road = self.data['road_paths']
@@ -444,7 +454,7 @@ class TestNfs6RouteEdits(unittest.TestCase):
             self.block,
             self.data,
             'path_point',
-            [{'id': '0/16', 'position': [410.0, 395.0, HEIGHT + 1], 'rotation': None}],
+            [{'id': '0/16', 'position': at(410.0, 395.0, HEIGHT + 1), 'rotation': None}],
         )
         # one change: the coordinates of both ends and of their nodes
         self.assertEqual(len(changes), 12)
@@ -454,7 +464,7 @@ class TestNfs6RouteEdits(unittest.TestCase):
         # the files' copies of the two ends, the other ends kept
         self.assertEqual([road['nodes'][1], road['nodes'][2]], [moved, moved])
         self.assertEqual(road['nodes'][0], {'x': 0.0, 'y': HEIGHT, 'z': 0.0})
-        self.assertEqual(handles[0]['position'], [410.0, 395.0, HEIGHT + 1])
+        self.assertEqual(handles[0]['position'], at(410.0, 395.0, HEIGHT + 1))
         # the route follows the paths
         self.assertIn([410.0, 395.0], self._race().route().xy)
 
@@ -465,7 +475,7 @@ class TestNfs6RouteEdits(unittest.TestCase):
             self.block,
             self.data,
             'path_point',
-            [{'id': '2/1', 'position': [210.0, 190.0, 7.0], 'rotation': None}],
+            [{'id': '2/1', 'position': at(210.0, 190.0, 7.0), 'rotation': None}],
         )
         self.assertEqual(road['paths'][2]['points'][1]['position'], {'x': 210.0, 'y': 7.0, 'z': 190.0})
         # its widths, racing line offset and wanted speed kept
@@ -478,7 +488,7 @@ class TestNfs6RouteEdits(unittest.TestCase):
             self.block,
             self.data,
             'flight_point',
-            [{'id': '0/1', 'position': [100.0, 20.0, 80.0], 'rotation': None}],
+            [{'id': '0/1', 'position': at(100.0, 20.0, 80.0), 'rotation': None}],
         )
         heli = self.data['helicopter_paths']
         self.assertEqual(heli['paths'][0]['points'][1]['position'], {'x': 100.0, 'y': 80.0, 'z': 20.0})
@@ -487,7 +497,7 @@ class TestNfs6RouteEdits(unittest.TestCase):
 
     def test_inserted_point_should_take_its_values_between_its_neighbours(self):
         _, result = apply_spatial_action(
-            self.id, self.block, self.data, 'route_point', 'insert', {'after': 2, 'position': [125, 10, 0]}
+            self.id, self.block, self.data, 'route_point', 'insert', {'after': 2, 'position': at(125, 10)}
         )
         self.assertEqual(result['ids'], ['3'])
         route = self._race().route()
@@ -676,14 +686,16 @@ class TestNfs6RouteEdits(unittest.TestCase):
         # every road path, the route's too; the drivable area's edges across the direction to the next point
         self.assertEqual([(p['name'], p['type']) for p in paths['roads']][2], ('AI_center2', 3))
         self.assertEqual(paths['roads'][0]['points'][1], [50.0, 0.0, HEIGHT])
-        self.assertEqual([line[0] for line in paths['roads'][0]['edges']], [[0.0, -10.0, HEIGHT], [0.0, 10.0, HEIGHT]])
+        # left, right: the left of +x is the export's +y (game -z)
+        self.assertEqual([line[0] for line in paths['roads'][0]['edges']], [[0.0, 10.0, HEIGHT], [0.0, -10.0, HEIGHT]])
         # (150, 0), 6 m wide on the left
         self.assertEqual(
-            [line[3] for line in paths['roads'][0]['edges']], [[150.0, -6.0, HEIGHT], [150.0, 10.0, HEIGHT]]
+            [line[3] for line in paths['roads'][0]['edges']], [[150.0, 6.0, HEIGHT], [150.0, -10.0, HEIGHT]]
         )
-        # the last point's across the direction from the point before: (400, 400) going +z
+        # the last point's across the direction from the point before: (400, 400) going +z (the export's -y), its left
+        # the export's +x
         self.assertEqual(
-            [line[16] for line in paths['roads'][0]['edges']], [[410.0, 400.0, HEIGHT], [390.0, 400.0, HEIGHT]]
+            [line[16] for line in paths['roads'][0]['edges']], [[410.0, -400.0, HEIGHT], [390.0, -400.0, HEIGHT]]
         )
         self.assertEqual(paths['helicopter'][0]['points'], [[0.0, 0.0, HEIGHT], [100.0, 0.0, HEIGHT]])
 
@@ -721,6 +733,40 @@ def _props_level_data() -> dict:
     struct.pack_into('<f', physics, 0x3C, PROP_HEIGHT)
     gobs['table_78'] = [bytes(physics)]
     return data
+
+
+class TestNfs6ExportAxes(unittest.TestCase):
+    """The export's axes of the game's right-handed models (`eagl_to_export`) and the props' drawn rotations in them"""
+
+    def test_export_axes_should_turn_not_mirror(self):
+        x, y, z = (eagl_to_export(axis) for axis in ((1, 0, 0), (0, 1, 0), (0, 0, 1)))
+        # the image of x cross y is the image of z: a turn
+        cross = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]]
+        self.assertEqual(cross, z)
+
+    def test_prop_rotation_should_turn_the_exported_model_as_the_game_draws_it(self):
+        from resources.eac.maps.nfs6_level import export_rotation, file_rotation
+
+        def rotate(q, v):
+            # v' = q v q^-1 of a unit quaternion (x, y, z, w)
+            qx, qy, qz, w = q
+            tx, ty, tz = 2 * (qy * v[2] - qz * v[1]), 2 * (qz * v[0] - qx * v[2]), 2 * (qx * v[1] - qy * v[0])
+            return [
+                v[0] + w * tx + qy * tz - qz * ty,
+                v[1] + w * ty + qz * tx - qx * tz,
+                v[2] + w * tz + qx * ty - qy * tx,
+            ]
+
+        norm = math.sqrt(0.3**2 + 0.5**2 + 0.2**2 + 0.78**2)
+        q = [0.3 / norm, -0.5 / norm, 0.2 / norm, 0.78 / norm]
+        vertex = (1.0, 2.0, 3.0)
+        # the game draws a model turned by the transpose of its quaternion's matrix: the inverse turn
+        drawn = rotate([-q[0], -q[1], -q[2], q[3]], vertex)
+        exported = rotate(export_rotation(q), eagl_to_export(vertex))
+        for a, b in zip(exported, eagl_to_export(drawn)):
+            self.assertAlmostEqual(a, b, places=6)
+        for a, b in zip(file_rotation(export_rotation(q)), q):
+            self.assertAlmostEqual(a, b, places=6)
 
 
 class TestNfs6LevelPropsAndTerrain(unittest.TestCase):
@@ -783,10 +829,11 @@ class TestNfs6LevelPropsAndTerrain(unittest.TestCase):
         self.assertEqual([h['chunk'] for h in handles], [0, 1])
         self.assertEqual(handles[0]['position'][:2], [50.0, 0.0])
         self.assertAlmostEqual(handles[0]['position'][2], HEIGHT + PROP_HEIGHT, places=5)
-        # the file's (x, y, z, w) turn about y, drawn by its transpose: the export's turn about z, (x, z, y, w)
+        # the file's (x, y, z, w) turn of 90 degrees about y, drawn by its transpose: the export's turn of -90 degrees
+        # about z, (-x, z, -y, w)
         s = math.sin(math.pi / 4)
         self.assertEqual(handles[0]['rotation'][:2], [0.0, 0.0])
-        self.assertEqual([round(v, 6) for v in handles[0]['rotation'][2:]], [round(s, 6)] * 2)
+        self.assertEqual([round(v, 6) for v in handles[0]['rotation'][2:]], [round(-s, 6), round(s, 6)])
         self.assertEqual(handles[0]['label'], 'Prop 0 (model temp3)')
         self.assertEqual(handles[0]['match'], {'gob': 0})
         self.assertEqual(self._handles('prop', [1])[0]['id'], '1')
@@ -799,15 +846,17 @@ class TestNfs6LevelPropsAndTerrain(unittest.TestCase):
             self.block,
             self.data,
             'prop',
-            [{'id': '0', 'position': [120.0, 30.0, 99.0], 'rotation': [0.0, 0.0, s, math.cos(math.pi / 8)]}],
+            [{'id': '0', 'position': at(120.0, 30.0, 99.0), 'rotation': [0.0, 0.0, s, math.cos(math.pi / 8)]}],
         )
         level_id = path_to_name(os.path.join(self.level, 'level.dat'))
         self.assertTrue(all(c['id'].startswith(level_id + '__gob_definitions/objects/0/') for c in changes))
         gob = self._file('level.dat')['gob_definitions']['objects'][0]
         self.assertEqual((gob['position']['x'], gob['position']['z']), (120.0, 30.0))
         self.assertAlmostEqual(gob['position']['y'], HEIGHT + PROP_HEIGHT, places=4)
+        # the export's turn of 45 degrees about z: the file's quaternion of -45 degrees about y (the game draws the
+        # transpose)
         self.assertEqual(gob['rotation'][0], 0.0)
-        self.assertAlmostEqual(gob['rotation'][1], s, places=6)
+        self.assertAlmostEqual(gob['rotation'][1], -s, places=6)
         self.assertNotEqual(handles[0]['position'], handle['position'])
 
     def test_prop_should_open_its_model_and_textures(self):

@@ -76,6 +76,45 @@ with `run.py convert`, the same preset: the two are separate code (each its own 
 outputs the same (`diff -rq`). A few seconds each; `test/api/test_conversion_api.py` runs the GUI
 converter's endpoint on one sample only.
 
+### 5b. Full export of `games/` (before every release, on main)
+The check that catches every conversion bug the unit tests miss: all of `games/` converted, compared with the last
+release's export. `out/` is a git repository of its own (local only, no remote; 13 GB) holding the last committed
+export and `rev.md`, the revision of the code that wrote it. It takes long, so it runs before a release only, on main.
+A loop:
+
+1. Empty `out/`, keeping `.git` and its other dot-entries (`.gitignore`, `.idea`): a conversion never deletes, so an
+   old file left there would hide a file the code no longer writes.
+   ```bash
+   find out -mindepth 1 -maxdepth 1 \( ! -name '.*' -o -name .DS_Store \) -exec rm -rf {} +
+   ```
+2. Convert with the preset "self check" (`games/` to `out/`, every image option on, OBJ without `.blend`; it lives
+   in the settings file, `~/nfs-resources-converter-settings.ini`), then write `out/rev.md`:
+   ```bash
+   ./.venv/bin/python run.py convert --preset "self check"
+   ./.venv/bin/python - > out/rev.md <<'EOF'
+   import subprocess, config, version
+   git = lambda *a: subprocess.run(['git', *a], capture_output=True, text=True).stdout.strip()
+   ffmpeg = subprocess.run(['ffmpeg', '-version'], capture_output=True, text=True).stdout.splitlines()[0]
+   print(f"# Revision of out/\n\n- Commit: {git('log', '-1', '--format=%H %ci %s')}\n- Branch: {git('branch', '--show-current')}")
+   print(f"- Version: {version.__version__}\n- Uncommitted: {', '.join(git('status', '--porcelain').splitlines()) or 'none'}")
+   print(f'- Command: run.py convert --preset "self check"\n- {ffmpeg}\n- Preset:')
+   for k, v in config.conversion_config(preset='self check').to_dict().items():
+       print(f'  - {k}: {v}')
+   EOF
+   ```
+3. Review `git -C out status` against the last commit there (its `rev.md` names the code that wrote it): group the
+   changes by game and kind of file, and give each group its commit of the release (`git log <old rev>..HEAD`).
+   Deleted files first (a lost texture folder is a bug, a renamed output folder is not); then MTL `map_Kd` references
+   to missing files, images by their pixel difference (rounding: at most a level or two), JSON structurally, OBJ by
+   their vertices (an axis change is a sign flip of every vertex). The log's tracebacks: the usual unsupported files
+   (EA MicroTalk audio, files with no parser).
+4. An unexpected change is a bug. Fix it test first: a unit test reproducing it, with the file it needs in
+   `test/samples` (of a big archive only the part that fails: the archive rewritten with the library holding just the
+   items the test needs, e.g. `test/samples/nfs6_tracks/Medit/persist.viv` with the six textures of `comp11.o`); it
+   fails without the fix and passes with it. Then back to 1.
+5. Every change expected: commit everything in `out/` (`git add -A`), never pushed. The next release then shows only
+   its own changes.
+
 ### 6. Run the broader exploratory pass around changed areas
 Bring up the environment from `TEST_ENVIRONMENT.md` and manually/agent-drive the affected screens
 per `UI_MAP.md`, going a bit wider than the exact scenario list — e.g. if a map-viewer change is
