@@ -397,8 +397,11 @@ files: `extrablocks`), are read with `read_items_at_offsets` and written back fr
    `find_file_case_insensitive`; `formats`: the block classes the loader reads the file as, `file_format`, e.g.
    `('Nfs3MapColFile',)`, the shared `SHPI_IMAGES` / `BLACKBOX_BUNDLES` / `NFS6_PS2_BUNDLES`, or `accepts=` its
    reader's check for a file the loader does not read: a file of another format, another game's of the same name, is
-   never found, offered or picked, the panel names it; every file declares one, `test_linked_files.py`; a lookup
-   telling games apart by more than the class narrows it in `find` with `file_format`, `EAC_SKY_SETTINGS`;
+   never found, offered or picked, the panel names it; every file declares one, `test_linked_files.py`; a format the
+   loader recognises in its game's folder only (NFS4 `Tr.ini`, NFS HP2 PC `drvpath.ini`) is probed there too for a
+   file outside it, `game_folder_path` of `library/loader.py`, a new such format goes into its `_GAME_FOLDERS`; an
+   empty file, a game's placeholder, is taken; `resource_formats(id)`: the formats of `formats` one resource reads,
+   a linked file of several games, `EAC_SKY_SETTINGS`;
    `applies(id)`: whether this resource reads it at all; `offer(id)`: more files the GUI offers, never read unless
    picked; `optional`: a file read when one is picked, with no automatic choice, which the GUI does not count as
    missing: the race location of the NFS HP2 PS2 props; texture packs listed only while they hold textures the

@@ -1253,14 +1253,19 @@ class Nfs6Race:
         chain = _chain_of(self.drvpath()[1])
         if floors is None or not chain:
             return None
+        from resources.eac.geometries.nfs6 import eagl_to_export
+
         edges = floors.outline(sorted(set(chain)))
         numbers = self.chunk_numbers()
         chunks = [numbers.index(n) if n in numbers else None for n in chain]
+        ends = lambda e: (eagl_to_export(e[:3]), eagl_to_export(e[3:]))
         return {
-            'edges': [[round(float(v), 2) for v in (e[0], -e[2], e[1], e[3], -e[5], e[4])] for e in edges],
+            'edges': [[round(float(v), 2) for v in (*a, *b)] for a, b in map(ends, edges)],
             'chain': chunks,
             'floors': {
-                str(k): [[round(float(v), 1) for v in (e[0], -e[2], e[3], -e[5])] for e in floors.outline([numbers[k]])]
+                str(k): [
+                    [round(float(v), 1) for v in (*a[:2], *b[:2])] for a, b in map(ends, floors.outline([numbers[k]]))
+                ]
                 for k in sorted({k for k in chunks if k is not None})
             },
         }

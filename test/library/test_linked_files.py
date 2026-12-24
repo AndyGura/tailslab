@@ -4,6 +4,7 @@ import pkgutil
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from api.endpoints.resource_api import ResourceAPI
 from api.endpoints.serialization_api import SerializationAPI
@@ -157,6 +158,131 @@ class TestLinkedFileFormats(unittest.TestCase):
             with self.subTest(key):
                 self.assertTrue(linked.formats or linked.accepts, 'no formats')
                 self.assertEqual([x for x in linked.formats if x not in classes], [])
+
+
+class TestLinkedFileFormatsOutOfTheGameFolders(unittest.TestCase):
+    """Files the loader recognises in their game's folders only, copied elsewhere with their track or car"""
+
+    def setUp(self):
+        self.tmp_dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        forget_picked_files()
+        for key in [k for k in LINKED_FILES if k.startswith('test_')]:
+            del LINKED_FILES[key]
+        shutil.rmtree(self.tmp_dir)
+
+    def _path_of(self, name: str) -> str:
+        return os.path.join(self.tmp_dir, name).replace('\\', '/')
+
+    def _write(self, name: str, data: bytes) -> str:
+        path = self._path_of(name)
+        with open(path, 'wb') as f:
+            f.write(data)
+        return path
+
+    def test_read_as_in_the_game_folder(self):
+        files = {
+            'Tr.ini': (b'[sky]\r\n', 'Nfs4TrackIni'),
+            'heights.sim': (bytes(8), 'Nfs4HeightsSim'),
+            # 4 slices; its first byte an image's id: read as an EacImage at its path
+            'spdFA.bin': (b'\x7b' + bytes(21), 'Nfs4SpeedFile'),
+            'Monaco.bin': (b'\x07\0\0\0' + bytes(28), 'Nfs5SkyBin'),
+            'Boxster.sim': (bytes(328), 'Nfs5CarPhysics'),
+            'drvpath.ini': (b'[general]\r\n', 'Nfs6DrvPathIni'),
+            'level.dat': (bytes(16), 'Nfs6LevelData'),
+            'vehicle.ini': (b'[skins]\r\n', 'Nfs6VehicleIni'),
+        }
+        for name, (data, block_name) in files.items():
+            with self.subTest(name):
+                path = self._write(name, data)
+                self.assertNotEqual(file_format(path), block_name)
+                self.assertEqual(file_format(path, (block_name,)), block_name)
+        self.assertEqual(file_format(self._path_of('spdFA.bin')), 'EacImage')
+
+    def test_an_nfs4_track_copied_out_of_data_tracks_reads_its_files(self):
+        from serializers.maps import NFS4_TRACK_HEIGHTS, NFS4_TRACK_INI, NFS4_TRACK_SPEEDS
+
+        self._write('Tr.ini', b'[sky]\r\n')
+        self._write('heights.sim', bytes(8))
+        self._write('spdFA.bin', b'\x7b' + bytes(21))
+        track_id = path_to_name(self._path_of('Tr.frd'))
+        for linked, name in (
+            (NFS4_TRACK_INI, 'Tr.ini'),
+            (NFS4_TRACK_HEIGHTS, 'heights.sim'),
+            (NFS4_TRACK_SPEEDS, 'spdFA.bin'),
+        ):
+            with self.subTest(linked.key):
+                self.assertEqual(linked.path(track_id), self._path_of(name))
+                self.assertEqual(linked.rejected(track_id), [])
+
+    def test_an_empty_file_is_taken(self):
+        # the placeholders of NFSU2's and NFSMW's cars without textures of their own
+        self._write('TEXTURES.BIN', b'')
+        linked = LinkedFile(
+            'test_empty_file',
+            'Textures',
+            'test',
+            lambda id: self._path_of('TEXTURES.BIN'),
+            formats=('NfsuChunkBundle',),
+        )
+        info = linked.info(path_to_name(self._path_of('GEOMETRY.BIN')))
+        self.assertEqual((info['found'], info['path'], info['rejected']), (self._path_of('TEXTURES.BIN'),) * 2 + ([],))
+
+    def test_a_file_that_cannot_be_opened_is_probed_again(self):
+        path = self._path_of('TR00.COL')
+        shutil.copy('test/golden_corpus/TR00.COL', path)
+        with mock.patch('library.loader.probe_block_class', side_effect=PermissionError):
+            self.assertIsNone(file_format(path))
+        self.assertEqual(file_format(path), 'MapColFile')
+
+    def test_a_file_that_is_no_attrib_database_is_parsed_once(self):
+        from serializers.geometries import NFSMW_CAR_ATTRIBUTES
+        from serializers.misc import nfsmw_attributes
+
+        path = self._write('attributes.bin', bytes(64))
+        with mock.patch.object(nfsmw_attributes, 'NfsmwVault', side_effect=IndexError) as vault:
+            for _ in range(3):
+                self.assertFalse(NFSMW_CAR_ATTRIBUTES.accepted(path))
+        self.assertEqual(vault.call_count, 1)
+
+    def test_a_resource_reads_its_own_game_format(self):
+        # NFS2 SE and NFS3 both name their sky settings 3TR<nn>.HRZ: an NFS3 one next to an NFS2 SE archive is no
+        # sky settings of it, named in the panel, not picked
+        from library.utils.eac_horizon_to_spherical import EAC_SKY_SETTINGS
+
+        os.makedirs(os.path.join(self.tmp_dir, 'GAMEDATA', 'TRACKS', 'SE'))
+        archive_id = path_to_name(self._path_of('GAMEDATA/TRACKS/SE/TR030.QFS'))
+        hrz = self._write('GAMEDATA/TRACKS/SE/3TR03.HRZ', b'/* fog colour */\r\n')
+        self.assertIsNone(EAC_SKY_SETTINGS.path(archive_id))
+        info = EAC_SKY_SETTINGS.info(archive_id)
+        self.assertEqual(info['rejected'], [{'path': hrz, 'format': 'Nfs3HorizonInfo, not Nfs2SeHorizonInfo'}])
+        with self.assertRaises(ValueError):
+            EAC_SKY_SETTINGS.pick(archive_id, hrz)
+        self._write('GAMEDATA/TRACKS/SE/3TR03.HRZ', b'/* cloud dome */\r\n\r\n')
+        self.assertEqual(EAC_SKY_SETTINGS.path(archive_id), hrz)
+
+    def test_the_panel_looks_each_file_up_once(self):
+        calls = {'find': 0, 'offer': 0}
+
+        def counted(key, result):
+            def lookup(id):
+                calls[key] += 1
+                return result
+
+            return lookup
+
+        self._write('A.FSH', b'SHPI' + bytes(12))
+        linked = LinkedFile(
+            'test_lookups',
+            'Textures',
+            'test',
+            counted('find', self._path_of('A.FSH')),
+            offer=counted('offer', [self._path_of('A.FSH')]),
+            formats=('ShpiBlock',),
+        )
+        linked.info(path_to_name(self._path_of('MODEL.DAT')))
+        self.assertEqual(calls, {'find': 1, 'offer': 1})
 
 
 class TestLinkedFilesApi(unittest.TestCase):

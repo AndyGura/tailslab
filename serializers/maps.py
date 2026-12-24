@@ -3169,12 +3169,9 @@ def nfs3_track_fog(id: Optional[str]) -> Optional[dict]:
 
 def nfs3_fog_slices(data: dict, col_data: Optional[dict]) -> List[List[float]]:
     """The slice centres of a NFS3 track (game axes, metres) the viewer finds the fog's slice by (the one nearest to
-    the camera, nfs3.exe: the camera's slice): of the COL slices (`nfs3_track_route`), without them every slice at
-    its block's position"""
-    slice_count = sum(len(b['positions']) for b in data['blocks'])
+    the camera, nfs3.exe: the camera's slice): the points of `nfs3_track_route`, the COL slices, without fitting ones a
+    point per slice spread from its block's position towards the next one's"""
     points = [p['position'] for p in nfs3_track_route(data, col_data)['points']]
-    if len(points) != slice_count:
-        points = [b['position'] for b in data['blocks'] for _ in b['positions']]
     return [[round(p[c], 2) for c in 'xyz'] for p in points]
 
 
@@ -4576,7 +4573,7 @@ def _nfs4_sibling_data(id, linked: LinkedFile) -> Optional[dict]:
         return None
     if not linked.path(id):
         for path in linked.rejected(id):
-            print(f'{linked.label} {path} of {id} not read: {linked.format_name(path)}', file=sys.stderr)
+            print(f'{linked.label} {path} of {id} not read: {linked.format_name(path, id)}', file=sys.stderr)
         return None
     try:
         (_, _, sibling_data), _ = _require_linked(id, linked)
@@ -4693,7 +4690,10 @@ def _nfs6_pivot(meshes) -> Tuple[float, float, float]:
 def _nfs6_layout_point(p) -> dict:
     """A point of an NFS HP2 PC track (game axes) as the track layouts keep them ("terrain_chunks.json"): the export's
     axes (`eagl_to_export`) with Y up, game x, y, -z"""
-    return {'x': p[0], 'y': p[1], 'z': -p[2]}
+    from resources.eac.geometries.nfs6 import eagl_to_export
+
+    x, y, z = eagl_to_export(p)
+    return {'x': x, 'y': z, 'z': y}
 
 
 def _nfs6_prop_dummy(prop, model_id: str, pivot) -> dict:

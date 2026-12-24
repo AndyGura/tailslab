@@ -76,7 +76,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, List, NamedTuple, Optional, Sequence, Tuple
 
-from library.linked_files import LinkedFile, SHPI_IMAGES, file_format
+from library.linked_files import LinkedFile, SHPI_IMAGES
 from library.utils.nfs1_panorama_to_spherical import OUT_HEIGHT, OUT_WIDTH
 
 SECTORS = 16
@@ -837,11 +837,11 @@ SKY_SETTINGS_FORMATS = {
 }
 
 
-def _sky_settings(id: str) -> Optional[str]:
-    """The sky settings next to a texture archive, of its game's format: NFS2 SE and NFS3 both name theirs
-    `3TR<nn>.HRZ`"""
-    path = _archive_sibling(lambda kind: kind[2])(id)
-    return path if path and file_format(path) == SKY_SETTINGS_FORMATS[_archive_kind(id)[0]] else None
+def _sky_settings_formats(id: str) -> Tuple[str, ...]:
+    """`EAC_SKY_SETTINGS.resource_formats`: the format of the archive's game (NFS2 SE and NFS3 both name theirs
+    `3TR<nn>.HRZ`)"""
+    kind = _archive_kind(id)
+    return (SKY_SETTINGS_FORMATS[kind[0]],) if kind else ()
 
 
 EAC_SKY_SETTINGS = LinkedFile(
@@ -849,9 +849,10 @@ EAC_SKY_SETTINGS = LinkedFile(
     'Sky settings',
     "The track's sky settings next to its texture archive: NFS2 `TR<nn>.HRZ` (the software renderer's), NFS2 SE / "
     "NFS3 `3TR<nn>.HRZ`, NFS4 `Tr.ini`: the colours, the strips' heights, the clouds and the sun of `spherical.png`",
-    _sky_settings,
+    _archive_sibling(lambda kind: kind[2] if kind else None),
     applies=lambda id: _archive_kind(id) is not None,
     formats=tuple(SKY_SETTINGS_FORMATS.values()),
+    resource_formats=_sky_settings_formats,
 )
 EAC_SKY_TEXTURES = LinkedFile(
     'eac_sky_textures',

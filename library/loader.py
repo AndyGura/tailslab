@@ -817,6 +817,44 @@ def _find_block_class(buffer: [BufferedReader, BytesIO], file_path: str, length=
     return None
 
 
+# the folders the games keep the files of the formats `_find_block_class` recognises there only, by block class name
+# (the NFS HP2 PC car INI files: `nfs6_car_ini_class`)
+_GAME_FOLDERS = {
+    'Nfs4TrackIni': 'Data/Tracks/Track',
+    'Nfs4HeightsSim': 'Data/Tracks/Track',
+    'Nfs4SpeedFile': 'Data/Tracks/Track',
+    'Nfs5SkyBin': 'GameData/Track/Sky',
+    'Nfs5CarPhysics': 'GameData/Simulation/CarData',
+    'Nfs6DrvPathIni': 'tracks/Location/level00',
+    'Nfs6LevelData': 'tracks/Location/level00',
+}
+
+
+def game_folder_path(file_path: str, block_class_name: str) -> Optional[str]:
+    """`file_path` moved into the folder its game keeps the files of the format `block_class_name` in, for a format the
+    loader recognises there only: a made-up path for `probe_block_class`, which reads the folder from it and the bytes
+    from the file (a linked file copied out of the game's folders with its track or car, `library/linked_files.py`);
+    None for a format the loader recognises in any folder"""
+    name = file_path.replace('\\', '/').rsplit('/', 1)[-1]
+    folder = _GAME_FOLDERS.get(block_class_name)
+    if folder is None and block_class_name.startswith('Nfs6') and name.lower().endswith('.ini'):
+        for cars_folder in ('Cars/Car', 'Cars'):
+            block = _nfs6_car_ini_class(f'/{cars_folder}/{name}')
+            if block is not None and block.__name__ == block_class_name:
+                return f'/{cars_folder}/{name}'
+    return f'/{folder}/{name}' if folder else None
+
+
+# files outside their game's folders read as a format the loader recognises there only: absolute path -> the path in
+# the game's folders probed as (`game_folder_path`), the linked files taken so (`library/linked_files.py`)
+_game_folder_paths: dict = {}
+
+
+def read_as_in_game_folder(file_path: str, probed_as: str):
+    """Makes `require_file` read the file `file_path` as if it were at `probed_as` (`game_folder_path`)"""
+    _game_folder_paths[os.path.abspath(file_path)] = probed_as
+
+
 def probe_block_class(
     binary_file: [BufferedReader, BytesIO], file_path: str = None, length=None, resources_to_pick=None
 ):
@@ -988,7 +1026,7 @@ def require_file(path: str, lazy: bool = None) -> Tuple[str, 'DataBlock', dict]:
         else:
             with open(path, 'rb', buffering=100 * 1024 * 1024) as bdata:
                 file_size = getsize(path)
-                block_class = probe_block_class(bdata, path, file_size)
+                block_class = probe_block_class(bdata, _game_folder_paths.get(os.path.abspath(path), path), file_size)
                 block = block_class()
                 if lazy:
                     open_file_source(path)

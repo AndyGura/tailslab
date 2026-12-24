@@ -92,11 +92,13 @@ _FOG_DEFAULTS = {
 
 
 def _to_viewer(vertices) -> 'np.ndarray':
-    """Positions in the export's axes (`eagl_to_export`): the game's (x, y up, z) to (x, -z, y), Z up"""
+    """Positions in the export's axes: `eagl_to_export` of the columns"""
     import numpy as np
 
+    from resources.eac.geometries.nfs6 import eagl_to_export
+
     v = np.asarray(vertices, dtype='<f4').reshape(-1, 3)
-    return np.ascontiguousarray(np.stack([v[:, 0], -v[:, 2], v[:, 1]], axis=1))
+    return np.ascontiguousarray(np.stack(eagl_to_export(v.T), axis=1))
 
 
 def nfs6_node_fog(drvpath: Optional[dict], node: int) -> dict:
