@@ -302,6 +302,10 @@ export class AppComponent implements OnInit {
     this.mainService.hideHiddenFields$.next(!this.mainService.hideHiddenFields$.getValue());
   }
 
+  toggleMoreDecimals() {
+    this.mainService.moreDecimals$.next(!this.mainService.moreDecimals$.getValue());
+  }
+
   async reloadResource() {
     if (this.changes.hasUnsavedChanges$.value) {
       let dialogRef = this.dialog.open(ConfirmDialogComponent, {

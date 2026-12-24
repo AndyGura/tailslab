@@ -9,6 +9,8 @@ export type GeneralConfig = {
   show_orip_import_guide: boolean;
   // the game the New file dialog opened at last
   new_file_game: string;
+  // View → More Decimals
+  more_decimals: boolean;
 };
 
 // a format of the New file dialog (`library/new_files.py`)

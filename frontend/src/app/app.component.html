@@ -196,6 +196,14 @@
         <mat-icon>{{ (mainService.hideHiddenFields$ | async) ? 'visibility_off' : 'visibility' }}</mat-icon>
         <span>Toggle Hidden Fields</span>
       </button>
+      <button
+        class="ui-menu-item"
+        cdkMenuItem
+        (cdkMenuItemTriggered)="toggleMoreDecimals()"
+        title="Calculated values (car spec editors, chart readouts) with more digits">
+        <mat-icon>{{ (mainService.moreDecimals$ | async) ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+        <span>More Decimals</span>
+      </button>
     </div>
   </ng-template>
   <ng-template #toolsMenu>

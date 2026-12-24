@@ -1,9 +1,10 @@
 import { Directive, inject, Input, NgZone, OnDestroy, OnInit } from '@angular/core';
-import { auditTime, filter, Subscription } from 'rxjs';
+import { auditTime, distinctUntilChanged, filter, merge, skip, Subscription } from 'rxjs';
 import { SubscribableGuiComponent } from '../../gui.component';
 import { BlockData, BlockSchema } from '../../types';
 import { isIdWithin, joinId } from '../../../../utils/join-id';
 import { ChangeEntry } from '../../../../services/changes.service';
+import { extraDecimals, moreDecimals$ } from '../../../../utils/decimals';
 
 // TNFS 24-bit angles: 0x1000000 = full turn
 export const ANGLE_FULL = 0x1000000;
@@ -30,11 +31,15 @@ export const ordinal = (n: number) => {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 };
 
+// `digits` decimals at most, more with View → More Decimals
 export const fmt = (v: number, digits: number = 1) =>
-  isFinite(v) ? v.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: 0 }) : '–';
+  isFinite(v)
+    ? v.toLocaleString('en-US', { maximumFractionDigits: digits + extraDecimals(), minimumFractionDigits: 0 })
+    : '–';
 
 // Base of the car spec editors (TNFS PBS / PDN, NFS2 SE physics): tracks every change under the resource (charts,
-// embedded field editors, undo / redo) to rebuild the derived view, and writes edits as single undoable changes
+// embedded field editors, undo / redo) and View → More Decimals to rebuild the derived view, and writes edits as single
+// undoable changes
 @Directive()
 export abstract class CarSpecEditorBase
   extends SubscribableGuiComponent<{ [key: string]: any }>
@@ -67,11 +72,12 @@ export abstract class CarSpecEditorBase
   descriptions: { [field: string]: string } = {};
 
   ngOnInit(): void {
-    this.changesSub = this.changes.change$
-      .pipe(
-        filter(id => !!this.resourceId && isIdWithin(id, this.resourceId)),
-        auditTime(20),
-      )
+    this.changesSub = merge(
+      this.changes.change$.pipe(filter(id => !!this.resourceId && isIdWithin(id, this.resourceId))),
+      // View → More Decimals: the derived texts made again
+      moreDecimals$.pipe(distinctUntilChanged(), skip(1)),
+    )
+      .pipe(auditTime(20))
       .subscribe(() =>
         this.zone.run(() => {
           if (this.resourceData) this.refresh();

@@ -256,6 +256,10 @@ When you do:
   by instruction (x87 compares, operand order), each input traced to its field and what writes it. "No reader found"
   is never "not read" or "no effect"; a meaning from a name, a value's look or one caller is marked ("most likely",
   "not traced"); an in-game observation is labelled as one.
+- An editor's calculated numbers (derived values, not a field's own) are formatted with `fmt` (`car-specs.ts`) or the
+  curve editor's readouts, which add the digits of View → More Decimals (`frontend/src/app/utils/decimals.ts`, general
+  setting `more_decimals`; `CarSpecEditorBase` makes its texts again when it changes); a field's own value is shown as
+  stored, never rounded (`SliderFieldComponent`).
 - GUI preferences that must survive a restart go in the general settings (`config.py` `_get_defaults()` +
   `general_config()`, `GeneralConfig` in `api-types.ts`, `patchGeneralConfig`), not `localStorage`: macOS / Windows
   run pywebview with its default `private_mode=True`, which forgets web storage when the app closes.

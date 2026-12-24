@@ -53,6 +53,26 @@ class TestConfigManagerListDefaults(unittest.TestCase):
         self.assertEqual(manager.get(config.SECTION_GENERAL, 'recent_files'), ['a.txt'])
 
 
+class TestGeneralConfig(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.ini_path = os.path.join(self.temp_dir.name, 'nfs-resources-converter-settings.ini')
+        for patcher in (
+            mock.patch.object(config, 'CONFIG_FILE_PATH', self.ini_path),
+            mock.patch.object(config, '_config_manager', None),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        config._config_manager = config.ConfigManager()
+
+    def test_more_decimals_is_off_by_default_and_read_back_as_a_bool(self):
+        self.assertIs(config.general_config().more_decimals, False)
+        config.set_config(config.SECTION_GENERAL, 'more_decimals', True)
+        config._config_manager = config.ConfigManager()
+        self.assertIs(config.general_config().more_decimals, True)
+
+
 class TestConversionPresets(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()

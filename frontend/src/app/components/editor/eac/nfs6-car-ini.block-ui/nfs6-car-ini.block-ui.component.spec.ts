@@ -1,8 +1,9 @@
 import { NO_ERRORS_SCHEMA } from '@angular/core';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { MainService } from '../../../../services/main.service';
 import { ChangesService } from '../../../../services/changes.service';
+import { moreDecimals$ } from '../../../../utils/decimals';
 import { Nfs6CarIniBlockUiComponent } from './nfs6-car-ini.block-ui.component';
 import {
   driveForce,
@@ -344,6 +345,8 @@ describe('Nfs6CarIniBlockUiComponent', () => {
     fixture.detectChanges();
   });
 
+  afterEach(() => moreDecimals$.next(false));
+
   it('summarizes the car', () => {
     const labels = component.tiles.map(t => t.label);
     expect(labels).toContain('Peak power');
@@ -380,4 +383,16 @@ describe('Nfs6CarIniBlockUiComponent', () => {
     const change = appendChanges.calls.mostRecent().args[0];
     expect(change.newValue[7]).toBeNull();
   });
+
+  it('shows the derived values with two more decimals on View → More Decimals', fakeAsync(() => {
+    const lock = () => component.tiles.find(t => t.label === 'Steering lock')!.value;
+    // atan2(2.35, 5) = 25.1735°
+    expect(lock()).toBe('25.2°');
+    moreDecimals$.next(true);
+    tick(20);
+    expect(lock()).toBe('25.174°');
+    moreDecimals$.next(false);
+    tick(20);
+    expect(lock()).toBe('25.2°');
+  }));
 });

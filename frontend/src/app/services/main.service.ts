@@ -7,6 +7,7 @@ import { isLazyStub, keepLazyLabel, LAZY_MARKER } from '../utils/lazy';
 import { getChildResource } from '../utils/get-child-resource';
 import { FileTab, OpenFilesService } from './open-files.service';
 import { idToPath, pathToId, splitId } from '../utils/join-id';
+import { moreDecimals$ } from '../utils/decimals';
 
 export type OpenFileOptions = {
   // read it from the disk again: its changes are dropped
@@ -31,6 +32,8 @@ export class MainService {
   isSaving$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(false);
 
   public hideHiddenFields$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(true);
+  // View → More Decimals (utils/decimals.ts)
+  public readonly moreDecimals$: BehaviorSubject<boolean> = moreDecimals$;
   public focusedResourceId$: BehaviorSubject<string | null> = new BehaviorSubject<string | null>(null);
   // a resource to show (`revealResource`): the editors on its way select it (an archive its entry)
   public reveal$: BehaviorSubject<string | null> = new BehaviorSubject<string | null>(null);
@@ -53,6 +56,13 @@ export class MainService {
         const currentConfig = await this.api.getGeneralConfig();
         if (currentConfig.show_hidden_fields !== !hide) {
           await this.api.patchGeneralConfig({ show_hidden_fields: !hide });
+        }
+      });
+      this.moreDecimals$.next(!!config.more_decimals);
+      this.moreDecimals$.subscribe(async more => {
+        const currentConfig = await this.api.getGeneralConfig();
+        if (!!currentConfig.more_decimals !== more) {
+          await this.api.patchGeneralConfig({ more_decimals: more });
         }
       });
     });

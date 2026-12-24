@@ -26,6 +26,7 @@ import {
   snapValue,
   ValueConstraints,
 } from './curve-editor.utils';
+import { extraDecimals } from '../../../../utils/decimals';
 import { MatIcon } from '@angular/material/icon';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatSlider, MatSliderThumb } from '@angular/material/slider';
@@ -537,7 +538,7 @@ export class CurveEditorComponent implements OnInit, AfterViewInit, OnDestroy {
   formatX(x: number): string {
     if (this.xAxis.categories) return this.xAxis.categories[Math.round(x)] ?? '' + x;
     if (this.xAxis.format) return this.xAxis.format(x);
-    return formatValue(x, decimalsForStep(this.xScale ? this.xScale.step / 10 : undefined));
+    return formatValue(x, decimalsForStep(this.xScale ? this.xScale.step / 10 : undefined) + extraDecimals());
   }
 
   formatY(s: CurveSeries, y: number): string {
@@ -545,7 +546,7 @@ export class CurveEditorComponent implements OnInit, AfterViewInit, OnDestroy {
     const axis = (s.axis ?? 'left') === 'right' ? this.y2Axis : this.yAxis;
     if (axis?.format) return axis.format(y);
     const scale = this.yScaleOf(s);
-    return formatValue(y, decimalsForStep(s.y?.step ?? (scale ? scale.step / 100 : undefined)));
+    return formatValue(y, decimalsForStep(s.y?.step ?? (scale ? scale.step / 100 : undefined)) + extraDecimals());
   }
 
   // ---------- rendering ----------
@@ -624,7 +625,10 @@ export class CurveEditorComponent implements OnInit, AfterViewInit, OnDestroy {
         return {
           id: m.id,
           color: m.color,
-          label: m.label + ': ' + (m.format ? m.format(v) : formatValue(v, decimalsForStep(m.constraints?.step))),
+          label:
+            m.label +
+            ': ' +
+            (m.format ? m.format(v) : formatValue(v, decimalsForStep(m.constraints?.step) + extraDecimals())),
           editable: !!m.editable && !this.disabled,
           vertical,
           pos,
