@@ -137,8 +137,10 @@ docs and a working GUI editor for free.
   bump (`chore: bump version to <n> [skip ci]`). `build-extras.yml` skips `[release]` commits.
 - Before a release (`QA/REGRESSION.md` derives the full scope from the diff): both test suites; the games round-trip
   (`NFS_GAMES_ROUNDTRIP=1`, "Conventions worth knowing"), its `game_files_stats.txt` / `game_files_failures.txt`
-  committed with no regressions; `test/test_gui_golden_corpus.sh` (every sample opens); `run.py convert` of `games/`
-  at the previous tag and at HEAD, the outputs differing only by what the release changes; the GUI converter (Tools →
+  committed with no regressions; `test/test_gui_golden_corpus.sh` (every sample opens); the full export of `games/`
+  on main (`QA/REGRESSION.md` "Full export": `out/` emptied, converted with the preset "self check", its diff to the
+  last export committed in the `out/` git repository only what the release changes, an unexpected change fixed test
+  first with a reduced sample, then exported again, `out/` committed with `rev.md`); the GUI converter (Tools →
   Converter to common formats, `ConversionAPI.convert_files`: a process pool of its own, not `actions/convert_all.py`'s)
   on `test/samples`, its output the same as `run.py convert`'s of it (QA `TEST_PLAN.md` C-3, seconds). The binaries
   (installing, starting, the version in the menu, opening files from the file manager) are checked by hand on each
@@ -276,4 +278,5 @@ When you do:
   overwriting the files).
 - Unit tests never read `games/`: it is gitignored and empty in CI, so such a test is skipped there or breaks.
   `test_games_directory.py` is the only exception. A test that needs a real file uses a copy committed to
-  `test/samples/` (keep it small); `games/` is for probe scripts and the opt-in round-trip only.
+  `test/samples/` (keep it small: of a big archive only the items the test needs, the archive rewritten with the
+  library); `games/` is for probe scripts and the opt-in round-trip only.
