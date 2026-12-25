@@ -5,13 +5,21 @@ import { MainService } from '../../../../services/main.service';
 import { ChangesService } from '../../../../services/changes.service';
 import { moreDecimals$ } from '../../../../utils/decimals';
 import { Nfs6CarIniBlockUiComponent } from './nfs6-car-ini.block-ui.component';
+import { fmt } from '../player-car-physics.block-ui/car-specs';
 import {
+  aeroDrag,
   driveForce,
   driveLayout,
+  frictionCircle,
+  frontDownforce,
   gameTorqueCurve,
   G,
   modelTopSpeed,
+  NFS6_PAVED_SURFACE,
+  NFS6_SURFACES,
   nfs6Car,
+  peakFrictionOf,
+  rearDownforce,
   rollingFactor,
   rollingResistance,
   rpmPerMps,
@@ -25,6 +33,7 @@ import {
   TIRE_TYPES,
   tireAligningMoment,
   tireForceLoadFactor,
+  tireFriction,
   tireGripFactor,
   tireLateralForce,
   tireMomentLoadFactor,
@@ -32,6 +41,7 @@ import {
   tireRecords,
   topSpeed,
   torqueAt,
+  wheelLoadAtSpeed,
 } from './nfs6-car-specs';
 
 // Cars/911t/car.ini as TailsLab reads it (keys the file has)
@@ -192,13 +202,28 @@ describe('nfs6-car-specs', () => {
     expect(modelTopSpeed(car)).toBe(94);
     expect(topSpeed(car)).toBe(94);
     expect(topSpeed({ ...car, speedGovernor: 80 })).toBe(80);
+    // the exe tests SpeedGovernor != 0: a negative one leaves no drive
+    expect(topSpeed({ ...car, speedGovernor: -1 })).toBe(0);
     // no drive in the top two gears: 20
     expect(modelTopSpeed({ ...car, torque: car.torque.map(() => 0) })).toBe(20);
     expect(steeringLimit(car, 0)).toBe(1);
     expect(steeringLimit(car, 100)).toBeCloseTo(car.dampingLimit, 6);
+    // 0x4289a0: never above full lock, never below 0, RangeDampingVelocity 0 a step at the base speed
+    expect(steeringLimit({ ...car, dampingLimit: 1.5 }, 100)).toBe(1);
+    expect(steeringLimit({ ...car, dampingLimit: -0.5 }, 100)).toBe(0);
+    expect(steeringLimit({ ...car, rangeDampingVelocity: 0 }, car.baseDampingVelocity - 1)).toBe(1);
+    expect(steeringLimit({ ...car, rangeDampingVelocity: 0 }, car.baseDampingVelocity + 1)).toBeCloseTo(
+      car.dampingLimit,
+      6,
+    );
+    expect(steeringLockDeg({ ...car, turningCircle: 0 })).toBeCloseTo(90, 6);
     expect(driveLayout([1, 1, 1, 1], 0.4)).toEqual({ name: 'AWD', front: 0.4 });
     expect(driveLayout([0, 0, 0, 0], 0.4).name).toBe('RWD');
     expect(driveLayout([1, 1, 0, 0], 0).name).toBe('FWD');
+    // named by the front share HCVehicle_SetupWheels 0x414a50 keeps; each value a byte
+    expect(driveLayout([1, 1, 1, 1], 0).name).toBe('RWD');
+    expect(driveLayout([1, 1, 1, 1], 1).name).toBe('FWD');
+    expect(driveLayout([256, 1, 1, 1], 0.4)).toEqual({ name: 'RWD', front: 0 });
   });
 
   it('counts the steering steps as HCVehicle_Steering 0x4286f0', () => {
@@ -302,11 +327,68 @@ describe('nfs6-car-specs', () => {
     expect(tireAligningMoment({ ...tire, slipAngleScale: -1 }, 4, 4000)!).toBeLessThan(0);
   });
 
+  it("raises PeakFriction to the curve's peak at 4000 N, as CarIni_ReadTire 0x422550", () => {
+    const peak = Math.max(...TIRE_TYPES[10].force);
+    expect(peakFrictionOf(1.6, 10, 1.15)).toBeCloseTo(peak * 1.15 * 0.00025, 6);
+    expect(peakFrictionOf(2, 10, 1.15)).toBe(2);
+    expect(peakFrictionOf(1.6, 10, -1)).toBe(1.6);
+    expect(peakFrictionOf(1.6, null, 1.15)).toBe(1.6);
+    expect(nfs6Car(car911t()).frontTire.peakFriction).toBeCloseTo(peak * 1.15 * 0.00025, 6);
+  });
+
+  it("takes the road's friction from the surface table, the width factor clamped, as 0x4252a0", () => {
+    expect(NFS6_SURFACES.length).toBe(23);
+    expect(NFS6_SURFACES[NFS6_PAVED_SURFACE]).toEqual({ name: 'kPAVED_SURFACE', staticGrip: 1, slidingGrip: 0.95 });
+    const car = nfs6Car(car911t());
+    const paved = tireFriction(car.frontTire, NFS6_SURFACES[NFS6_PAVED_SURFACE]);
+    expect(paved.static).toBeCloseTo(Math.sqrt(225 / 215) * car.frontTire.peakFriction, 6);
+    expect(paved.sliding).toBeCloseTo(paved.static * 0.95, 6);
+    // 295 mm: grip factor 1.17, the friction's clamped to 1.05
+    const gravel = tireFriction(car.rearTire, NFS6_SURFACES[2]);
+    expect(gravel.static).toBeCloseTo(0.8 * 1.05 * car.rearTire.peakFriction, 6);
+    expect(gravel.sliding).toBeCloseTo(0.65 * 1.05 * car.rearTire.peakFriction, 6);
+  });
+
+  it('scales the forces above the static friction as the friction circle 0x427c50', () => {
+    const friction = { static: 1.6, sliding: 1.52 };
+    expect(frictionCircle(6000, 0, 100, 4000, friction)).toEqual({ lateral: 6000, longitudinal: 0, moment: 100 });
+    expect(frictionCircle(6400, 0, 100, 4000, friction).lateral).toBe(6400);
+    const over = frictionCircle(8000, 0, 100, 4000, friction);
+    expect(over.lateral).toBeCloseTo(Math.sqrt(0.99 * 1.52 * 4000 * 8000), 3);
+    expect(over.moment).toBeCloseTo((100 * 1.52 * 4000) / 8000, 6);
+    // the combined force counts: a drive force takes its share
+    const combined = frictionCircle(6000, 3000, 100, 4000, friction);
+    const f = Math.hypot(6000, 3000);
+    expect(combined.lateral).toBeCloseTo(6000 * Math.sqrt((0.99 * 1.52 * 4000) / f), 3);
+    expect(combined.longitudinal).toBeCloseTo(3000 * Math.sqrt((0.99 * 1.52 * 4000) / f), 3);
+  });
+
+  it('adds the aerodynamic loads to the static wheel loads as 0x424660 / 0x424530', () => {
+    const car = nfs6Car(car911t());
+    expect(wheelLoadAtSpeed(car, true, 0)).toBe(staticWheelLoad(car, true));
+    expect(wheelLoadAtSpeed(car, false, 0)).toBe(staticWheelLoad(car, false));
+    const v = 50;
+    const moment = 0.3517 * 0.9090909 * aeroDrag(car, v);
+    expect(wheelLoadAtSpeed(car, true, -v)).toBeCloseTo(
+      staticWheelLoad(car, true) - moment / (0.52 * 2.35) / 2 + frontDownforce(car, v) / 2,
+      3,
+    );
+    expect(wheelLoadAtSpeed(car, false, v)).toBeCloseTo(
+      staticWheelLoad(car, false) + moment / (0.48 * 2.35) / 2 + rearDownforce(car, v) / 2,
+      3,
+    );
+    const lifting = nfs6Car({ ...car911t(), basic: { ...car911t().basic, BodyLiftCoefficient: 100 } });
+    expect(wheelLoadAtSpeed(lifting, true, v)).toBeCloseTo(frontDownforce(lifting, v) / 2, 3);
+  });
+
   it('computes the rolling resistance from RollingResistanceFactor, signed', () => {
     const car = nfs6Car(car911t());
     expect(staticWheelLoad(car, true) + staticWheelLoad(car, false)).toBeCloseTo((car.mass * G) / 2, 6);
     expect(rollingResistance(car, 1.5)).toBe(0);
-    expect(rollingResistance(car, 30)).toBeCloseTo(rollingFactor(30) * 0.9 * car.mass * G, 6);
+    // the loads 0x426c20 reads include the aerodynamic ones
+    const loads = wheelLoadAtSpeed(car, true, 30) + wheelLoadAtSpeed(car, false, 30);
+    expect(rollingResistance(car, 30)).toBeCloseTo(rollingFactor(30) * 0.9 * 2 * loads, 6);
+    expect(loads).toBeGreaterThan((car.mass * G) / 2);
     const data = car911t();
     data.tire_front.RollingResistanceFactor = -0.9;
     data.tire_rear.RollingResistanceFactor = -0.9;
@@ -358,11 +440,41 @@ describe('Nfs6CarIniBlockUiComponent', () => {
     expect(component.tires[1].grip).toBeCloseTo(Math.sqrt(295 / 215), 6);
   });
 
-  it("draws both axles' grip by slip angle and the rolling resistance", () => {
-    expect(component.gripSeries.map(s => s.id)).toEqual(['force0', 'moment0', 'force1', 'moment1']);
+  it("draws both axles' grip by slip angle through the friction circle and the rolling resistance", () => {
+    // the 911's curves reach above the friction on paved road at its static loads
+    expect(component.gripSeries.map(s => s.id)).toEqual(['force0', 'curve0', 'moment0', 'force1', 'curve1', 'moment1']);
     expect(component.gripSeries[0].label).toContain('Front: High Performance');
-    expect(component.gripMarkers.map(m => m.value)).toEqual([18, 18]);
+    const car = nfs6Car(car911t());
+    const load = staticWheelLoad(car, true);
+    const friction = tireFriction(car.frontTire, NFS6_SURFACES[NFS6_PAVED_SURFACE]);
+    // at the curve's peak (18°) the circle lets less through than at the friction line, where the force peaks
+    const at18 = component.gripSeries[0].points.find(p => p.x === 18)!;
+    expect(at18.y).toBeCloseTo(
+      frictionCircle(tireLateralForce(car.frontTire, 18, load)!, 0, 0, load, friction).lateral,
+      6,
+    );
+    expect(at18.y).toBeLessThan(friction.static * load);
+    const peak = component.gripMarkers.find(m => m.id === 'peak0')!.value;
+    expect(peak).toBeGreaterThan(12);
+    expect(peak).toBeLessThan(13);
+    expect(tireLateralForce(car.frontTire, peak, load)!).toBeCloseTo(friction.static * load, 3);
+    expect(Math.max(...component.gripSeries[0].points.map(p => p.y))).toBeCloseTo(friction.static * load, 3);
+    expect(component.gripMarkers.find(m => m.id === 'friction0')!.value).toBeCloseTo(friction.static * load, 6);
     expect(component.aeroSeries.map(s => s.id)).toContain('rolling');
+  });
+
+  it('draws the grip on another road and at a speed', () => {
+    const peak = () => Math.max(...component.gripSeries[0].points.map(p => p.y));
+    const paved = peak();
+    component.onGripSurface('2');
+    expect(peak()).toBeLessThan(paved);
+    component.onGripSurface(String(NFS6_PAVED_SURFACE));
+    component.onGripSpeed('200');
+    const car = nfs6Car(car911t());
+    expect(component.gripSeries[0].label).toContain(`${fmt(wheelLoadAtSpeed(car, true, 200 / 3.6), 0)} N load`);
+    expect(peak()).toBeGreaterThan(paved);
+    component.onGripSpeed('');
+    expect(component.gripSpeedKmh).toBe(0);
   });
 
   it('writes a dragged torque point as one change', () => {

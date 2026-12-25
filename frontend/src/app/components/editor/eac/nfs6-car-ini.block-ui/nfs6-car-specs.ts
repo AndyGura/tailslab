@@ -255,6 +255,7 @@ export type Nfs6Car = {
   frontTrack: number;
   height: number;
   frontGripBias: number;
+  heightOfGravity: number;
   drag: number;
   frontDownforce: number;
   rearDownforce: number;
@@ -283,27 +284,40 @@ export type Nfs6Car = {
   rearTire: Nfs6Tire;
 };
 
-// a tyre section's keys the force lookups read (CarIni_ReadTire 0x422550; missing: TypeCode none, the others 1) and
-// the wheels' grip factor of its SectionWidth (`tireGripFactor`)
+// a tyre section's keys the force lookups read (CarIni_ReadTire 0x422550; missing: TypeCode none, PeakFriction 1.6,
+// the others 1), PeakFriction raised to its floor and the wheels' grip factor of its SectionWidth (`tireGripFactor`)
 export type Nfs6Tire = {
   typeCode: number | null;
   forceScale: number;
   slipAngleScale: number;
   momentScale: number;
   rollingResistance: number;
+  peakFriction: number;
   grip: number;
 };
 
 const sectionOf = (data: any, name: string) => (data && data[name]) || {};
 
-const tireOf = (t: any): Nfs6Tire => ({
-  typeCode: typeof t.TypeCode === 'number' ? t.TypeCode : null,
-  forceScale: num(t.ForceScale, 1),
-  slipAngleScale: num(t.SlipAngleScale, 1),
-  momentScale: num(t.AligningMomentScale, 1),
-  rollingResistance: num(t.RollingResistanceFactor, 1),
-  grip: tireGripFactor(t.SectionWidth),
-});
+// CarIni_ReadTire 0x422a63: PeakFriction raised to the largest entry of the type's lateral force curve x ForceScale x
+// 0.00025 (the friction of the curve's peak at a 4000 N load)
+export const peakFrictionOf = (peakFriction: number, typeCode: number | null, forceScale: number) => {
+  const type = typeCode === null ? undefined : TIRE_TYPES[typeCode];
+  return (type?.force ?? []).reduce((max, entry) => Math.max(max, forceScale * entry * 0.00025), peakFriction);
+};
+
+const tireOf = (t: any): Nfs6Tire => {
+  const typeCode = typeof t.TypeCode === 'number' ? t.TypeCode : null;
+  const forceScale = num(t.ForceScale, 1);
+  return {
+    typeCode,
+    forceScale,
+    slipAngleScale: num(t.SlipAngleScale, 1),
+    momentScale: num(t.AligningMomentScale, 1),
+    rollingResistance: num(t.RollingResistanceFactor, 1),
+    peakFriction: peakFrictionOf(num(t.PeakFriction, 1.6), typeCode, forceScale),
+    grip: tireGripFactor(t.SectionWidth),
+  };
+};
 
 // the tyre records CarIni_ReadTire 0x4222c0 fills: [tire_front] then [tire_rear], each into the record of its
 // `attach` (10 front, any other value rear), so with the same value in both [tire_rear] wins and the other record
@@ -346,6 +360,7 @@ export const nfs6Car = (data: any, automatic = true): Nfs6Car => {
     frontTrack: num(basic.FrontTrackWidth, 0),
     height: num(basic.VehicleHeight, 0),
     frontGripBias: num(basic.FrontGripBias, 0.5),
+    heightOfGravity: num(basic.HeightOfGravity, 0),
     drag,
     dragWithTires: drag + extraDrag(tireFront.SectionWidth) + extraDrag(tireRear.SectionWidth),
     frontDownforce: num(basic.AeroFrontDownforceCoefficient, 0),
@@ -436,10 +451,69 @@ export const tireAligningMoment = (tire: Nfs6Tire, slipDeg: number, load: number
   return position < 0 ? -m : m;
 };
 
+// the road surfaces, 0x43e400: the table 0x6943a8 (23 records of 0x30 bytes, static grip +4, sliding grip +8; an index
+// outside 0..22 reads entry 0), named by the force feedback keys 0x43e000 reads into them. Every surface counts as
+// kPAVED_SURFACE for a car whose 0x414160 is true (no controller at its +0x1f34, or one whose virtual +0x2c and 0x4afdb0
+// answer 0: which cars, not traced)
+export type Nfs6Surface = { name: string; staticGrip: number; slidingGrip: number };
+export const NFS6_SURFACES: Nfs6Surface[] = (
+  [
+    ['kNODRIVE_SURFACE', 1, 0.95],
+    ['kPAVED_SURFACE', 1, 0.95],
+    ['kGRAVEL_SURFACE', 0.8, 0.65],
+    ['kGRASS_SURFACE', 0.7, 0.5],
+    ['kLEAVES_SURFACE', 1, 0.95],
+    ['kDIRT_SURFACE', 0.8, 0.55],
+    ['kWATER_SURFACE', 0.5, 0.3],
+    ['kWOOD_SURFACE', 0.95, 0.85],
+    ['kICE_SURFACE', 0.1, 0.08],
+    ['kSNOW_SURFACE', 0.1, 0.08],
+    ['kSurface_Cobble', 1, 0.95],
+    ['kSurface_Stairs', 1, 0.95],
+    ['kSurface_Slabs', 1, 0.95],
+    ['kSurface_RRTrack', 1, 0.95],
+    ['kSurface_WetPaved', 0.5, 0.3],
+    ['kSurface_Garbage', 0.8, 0.55],
+    ['kSurface_MetalGrating', 0.9, 0.8],
+    ['kSurface_GroovedPavement', 0.9, 0.6],
+    ['kSurface_Concrete', 1, 0.95],
+    ['kSurface_MetalPlate', 1, 0.95],
+    ['kSurface_OilSlick', 1, 0.95],
+    ['kSurface_CombedDirt', 0.8, 0.5],
+    ['kSurface_Tar', 0.1, 0.06],
+  ] as [string, number, number][]
+).map(([name, staticGrip, slidingGrip]) => ({ name, staticGrip, slidingGrip }));
+export const NFS6_PAVED_SURFACE = 1;
+
+// HCVehicle_Update 0x4252a0: a wheel's static (+0x88) and sliding (+0x8c) friction, the surface's grips x
+// clamp(the grip factor, 0.95, 1.05) x PeakFriction
+export const tireFriction = (tire: Nfs6Tire, surface: Nfs6Surface) => {
+  const k = clamp(tire.grip, 0.95, 1.05) * tire.peakFriction;
+  return { static: surface.staticGrip * k, sliding: surface.slidingGrip * k };
+};
+
+// 0x427c50, the friction circle: when a wheel's combined force √(lateral² + longitudinal²) is above its static friction x
+// the load, both forces × √(0.99 × sliding friction × load / force) and the aligning moment × sliding friction × load /
+// force. (Below 18 m/s a spinning or locked wheel's are then scaled by the slip ratio curve too, 0x427ab0: not here)
+export const frictionCircle = (
+  lateral: number,
+  longitudinal: number,
+  moment: number,
+  load: number,
+  friction: { static: number; sliding: number },
+) => {
+  const force = Math.sqrt(lateral * lateral + longitudinal * longitudinal);
+  if (!(friction.static * load < force) || !(force > 0)) return { lateral, longitudinal, moment };
+  const r = (friction.sliding * load) / force;
+  const s = Math.sqrt(r * 0.99);
+  return { lateral: lateral * s, longitudinal: longitudinal * s, moment: moment * r };
+};
+
 // HCVehicle_SetupGeometry 0x415a30
 export const frontalArea = (car: Nfs6Car) => car.height * car.frontTrack * 0.8;
-export const steeringLockDeg = (car: Nfs6Car) =>
-  car.turningCircle > 0 ? (Math.atan2(car.wheelBase, car.turningCircle) * 180) / Math.PI : 0;
+// HCVehicle_SetupGeometry 0x415a30: the lock +0x7c = atan2(WheelBase, TurningCircleRadius), the outer front wheel's
+// angle at a full steering output (0x427460)
+export const steeringLockDeg = (car: Nfs6Car) => (Math.atan2(car.wheelBase, car.turningCircle) * 180) / Math.PI;
 
 // Gearbox_ComputeRpmPerMps 0x419550: rpm per m/s of gear i (0 reverse, 1 neutral, 2.. forward): RedLine / its speed
 // at the red line, so the sign of ratio x final in a forward gear; reverse always negative, neutral 0
@@ -470,16 +544,17 @@ export const resistance = (car: Nfs6Car, speed: number) =>
   G * car.mass * rollingFactor(speed) * 1.1 + speed * speed * car.dragWithTires * frontalArea(car) * SHIFT_AIR_DRAG;
 
 // 0x426c20: the rolling resistance of the four wheels while driving, N: each wheel rollingFactor(speed) x its axle's
-// RollingResistanceFactor x its load, signed (a negative factor pushes the car), 0 below 2 m/s; here at the static
-// loads, without slip, on a level road of surface factor 1. The gearbox model's resistance does not read the factor
+// RollingResistanceFactor x its load, signed (a negative factor pushes the car), 0 below 2 m/s (the horizontal speed
+// |+0xc3c|); the loads as 0x426600 has them when it calls 0x426c20, after the aerodynamic ones (wheelLoadAtSpeed); here
+// without slip, on a level road of surface factor 1. The gearbox model's resistance does not read the factor
 export const rollingResistance = (car: Nfs6Car, speed: number) => {
   if (Math.abs(speed) < 2) return 0;
   const r = rollingFactor(Math.abs(speed));
   return (
     2 *
     r *
-    (car.frontTire.rollingResistance * staticWheelLoad(car, true) +
-      car.rearTire.rollingResistance * staticWheelLoad(car, false))
+    (car.frontTire.rollingResistance * wheelLoadAtSpeed(car, true, speed) +
+      car.rearTire.rollingResistance * wheelLoadAtSpeed(car, false, speed))
   );
 };
 
@@ -489,6 +564,21 @@ export const aeroDrag = (car: Nfs6Car, speed: number) =>
 export const frontDownforce = (car: Nfs6Car, speed: number) => car.frontDownforce * Math.abs(speed) * G;
 export const rearDownforce = (car: Nfs6Car, speed: number) => car.rearDownforce * Math.abs(speed) * G;
 export const bodyLift = (car: Nfs6Car, speed: number) => HALF_AIR_DENSITY * car.lift * frontalArea(car) * speed * speed;
+
+// a wheel's load at a forward speed on a level road, N, in 0x426600's order: the static load (0x425c30); the air drag's
+// pitch moment, front wheels - / rear wheels + HeightOfGravity x 0.909 x drag / the axle's distance to the centre of
+// gravity / 2, and the body lift, -bodyLift / 4 each (0x424660; both while the rigid body's word +0x254 is 0, as while
+// driving: a non-zero one also disengages the clutch, 0x4290c0; the lift with the four wheels on the ground; the body's
+// pitch taken as 0); the axle's downforce / 2 (0x424530); each clamped at 0. Without the load shifts of acceleration,
+// cornering and the body's lean (0x426e60, 0x4271a0)
+export const wheelLoadAtSpeed = (car: Nfs6Car, front: boolean, speed: number) => {
+  const v = Math.abs(speed);
+  const distance = (front ? 1 - car.frontGripBias : car.frontGripBias) * car.wheelBase;
+  const shift = distance ? (car.heightOfGravity * 0.9090909 * aeroDrag(car, v)) / distance / 2 : 0;
+  let load = Math.max(staticWheelLoad(car, front) + (front ? -shift : shift), 0);
+  load = Math.max(load - bodyLift(car, v) / 4, 0);
+  return Math.max(load + (front ? frontDownforce(car, v) : rearDownforce(car, v)) / 2, 0);
+};
 
 // Gearbox_ShiftSpeed 0x415780: automatic up-shift speed out of gear (2.. top - 1), m/s; -1 for no up-shift
 export const shiftSpeed = (car: Nfs6Car, gear: number): number => {
@@ -535,19 +625,22 @@ export const modelTopSpeed = (car: Nfs6Car): number => {
   return Math.max(top(car.gears - 1), top(car.gears - 2));
 };
 
-// an estimate of the car's top speed, m/s: the gearbox model's (modelTopSpeed), capped by SpeedGovernor, at which
-// Engine_Update 0x429210 drops the engine's drive torque
+// an estimate of the car's top speed, m/s: the gearbox model's (modelTopSpeed), capped by SpeedGovernor: at or above it
+// (forward speed +0xc60) Engine_Update 0x429210 drops the engine's positive torque and 0x4294a0 the drive torque. The exe
+// tests SpeedGovernor != 0 (0x429357, 0x4294fa): a negative one leaves no drive from standstill
 export const topSpeed = (car: Nfs6Car): number => {
   const model = modelTopSpeed(car);
-  return car.speedGovernor > 0 ? Math.min(model, car.speedGovernor) : model;
+  return car.speedGovernor !== 0 ? Math.min(model, Math.max(car.speedGovernor, 0)) : model;
 };
 
-// HCVehicle_SteeringLimit 0x4289a0: share of full lock available at a speed
+// HCVehicle_SteeringLimit 0x4289a0: the share of full lock a full steering position gives at a speed without a slide:
+// clamp(DampingLimit x f + 1 - f, 0, 1), f = clamp((|speed| - BaseDampingVelocity) / RangeDampingVelocity, 0, 1),
+// speed the forward velocity +0xc60. RangeDampingVelocity 0: f = 0 below the base speed, 1 above (division by 0), at
+// it the slide bound alone (0 here). The output never exceeds the shaped position (at most 1), and with
+// DampingLimit x f + 1 - f below 0 the bounds leave only the slide bound
 export const steeringLimit = (car: Nfs6Car, speed: number) => {
-  const f = car.rangeDampingVelocity
-    ? Math.min(Math.max((Math.abs(speed) - car.baseDampingVelocity) / car.rangeDampingVelocity, 0), 1)
-    : 0;
-  return car.dampingLimit * f + 1 - f;
+  const f = Math.min(Math.max((Math.abs(speed) - car.baseDampingVelocity) / car.rangeDampingVelocity, 0), 1);
+  return isNaN(f) ? 0 : Math.min(Math.max(car.dampingLimit * f + 1 - f, 0), 1);
 };
 
 // HCVehicle_Steering 0x4286f0: physics steps from the centre to full lock (TurninRamp)
@@ -561,12 +654,12 @@ export const stepsAcross = (car: Nfs6Car) => {
   return n + (rest > 0 ? Math.ceil(rest / (car.turnIn * RAMP_SCALE)) : 0);
 };
 
+// HCVehicle_SetupWheels 0x414a50: the front axle's share of the drive torque (+0x230): FrontDriveRatio with four driven
+// wheels, 1 with the front two only, otherwise 0 (all four 0 drive 2 and 3, 0x420af8; each value kept as a byte,
+// 0x42094e); HCVehicle_SetupDrivetrain 0x415d30 gives each front wheel share / 2, each rear one (1 - share) / 2. Named
+// by the share
 export const driveLayout = (wheels: (number | null | undefined)[], frontDriveRatio: number) => {
-  const w = [0, 1, 2, 3].map(i => num(wheels?.[i], 0) !== 0);
-  const front = w[0] && w[1];
-  const rear = w[2] && w[3];
-  if (!w.some(x => x)) return { name: 'RWD', front: 0 };
-  if (front && rear) return { name: 'AWD', front: frontDriveRatio };
-  if (front && !w[2] && !w[3]) return { name: 'FWD', front: 1 };
-  return { name: 'RWD', front: 0 };
+  const w = [0, 1, 2, 3].map(i => (Math.trunc(num(wheels?.[i], 0)) & 0xff) !== 0);
+  const front = w.every(x => x) ? num(frontDriveRatio, 0) : w[0] && w[1] && !w[2] && !w[3] ? 1 : 0;
+  return { name: front >= 1 ? 'FWD' : front <= 0 ? 'RWD' : 'AWD', front };
 };
