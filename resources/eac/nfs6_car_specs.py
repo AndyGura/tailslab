@@ -182,9 +182,10 @@ _CAR_BASIC_KEYS = [
     _k(
         'BodyLiftCoefficient',
         IniFloat(),
-        f'Lift coefficient. {_BASIC} -> +0x200: with the four wheels on the ground each wheel load changes by -0.601 x '
-        'value x frontal area x speed^2 / 4 (0x424660): positive values lift the car (less grip), negative ones press '
-        'it.' + _REQ,
+        f"Lift coefficient. {_BASIC} -> +0x200: while all four wheels touch the ground and the rigid body's word "
+        '+0x254 is 0, each wheel load changes by -0.601 x value x frontal area x speed^2 / 4, speed the forward '
+        'velocity +0xc60, each load clamped to 0 (0x424660): positive values take load off the wheels (less grip), '
+        'negative ones add it; no force on the body itself. Shipped: -3..0.' + _REQ,
     ),
     _k(
         'UnderBodyDragCoefficient',
@@ -198,9 +199,10 @@ _CAR_BASIC_KEYS = [
     _k(
         'SpeedGovernor',
         IniFloat(default=0.0, unit='m/s'),
-        f'Top speed limit, m/s, 0 = none. {_BASIC} -> +0x23c; missing: 0 (error logged). At or above it (forward '
-        "velocity +0xc60): Engine_Update 0x429210 drops the engine's positive torque (engine braking stays) and caps "
-        "its rpm at the gear's rpm of that speed; 0x4294a0 gives the wheels no drive torque. A car placed with a speed "
+        f'Top speed limit, m/s, 0 = none. {_BASIC} -> +0x23c; missing: 0 (error logged). The exe tests value != 0 '
+        "(0x429357, 0x4294fa): at or above it (forward velocity +0xc60) Engine_Update 0x429210 drops the engine's "
+        "positive torque (engine braking stays) and caps its rpm at the gear's rpm of that speed; 0x4294a0 gives the "
+        'wheels no drive torque (a negative value: no drive from standstill). A car placed with a speed '
         '(0x4164d0) gets at most this. The AI drivers (0x4c4bb0) cap their target speed at it and scale it by '
         'clamp((value - 55.88) / (92.54 - 55.88), 0, 1) (with a race setting); AISpeedFactor acts only when it is not '
         "0. Shipped: 0 in car.ini but elise 55.88 and m5 69.30, the racers' top speeds in carracer.ini "
@@ -209,9 +211,11 @@ _CAR_BASIC_KEYS = [
     _k(
         'TurningCircleRadius',
         IniFloat(unit='m'),
-        f'Turning radius, m. {_BASIC} -> +0x24c: full steering lock = atan(WheelBase / radius) (+0x7c, 0x415a30): the '
-        "front wheels' angle is the steering output x the lock (0x427460); the lock also divides the counter-steer "
-        'bound of the steering limit (0x4289a0).' + _REQ,
+        f'Turning radius, m. {_BASIC} -> +0x24c: full steering lock = atan2(WheelBase, radius) (+0x7c, 0x415a30): the '
+        "outer front wheel's angle is the steering output x the lock, the inner one's atan2(WheelBase, WheelBase / "
+        'tan(that angle) - FrontTrackWidth), at full lock atan2(WheelBase, radius - FrontTrackWidth) (0x427460; both '
+        'the output x the lock below 0.001 turns); the lock also divides the counter-steer bound of the steering '
+        'limit (0x4289a0).' + _REQ,
     ),
     _k(
         'TurninRamp',
@@ -232,9 +236,12 @@ _CAR_BASIC_KEYS = [
         'BaseDampingVelocity',
         IniFloat(default=8.9406, unit='m/s'),
         f'Speed where the steering limit starts, m/s. {_BASIC} -> +0x258; missing: 8.9406 (20 mph, error logged). '
-        'HCVehicle_SteeringLimit 0x4289a0: f = clamp((|speed| - base) / range, 0, 1); the wheel position is f x '
-        'input^2 + (1 - f) x |input| and at most DampingLimit x f + 1 - f of full lock (counter-steering into a slide '
-        'may go further).',
+        'HCVehicle_SteeringLimit 0x4289a0, each physics step after HCVehicle_Steering: f = clamp((|forward velocity '
+        '+0xc60| - base) / range, 0, 1); the steering output +0x1f38 = sign(p) x min(f x p^2 + (1 - f) x |p|, 1), p '
+        'the wheel position +0x644 (TurninRamp), clamped to min(-M, c)..max(M, c), M = DampingLimit x f + 1 - f, c = '
+        "clamp(a rear wheel's slip angle / the steering lock, -1, 1) (wheel 3's while +0xc80, most likely the yaw "
+        "rate, is above 0, else wheel 2's): at speed a part of the position gives less lock, a full one M of full "
+        "lock, more towards c in a slide. The front wheels' angle is the output x the lock (0x427460).",
     ),
     _k(
         'RangeDampingVelocity',
@@ -397,7 +404,9 @@ _CAR_ENGINE_KEYS = [
         "that would turn the engine past it is refused (0x42a100). The torque curve is interpolated up to RedLine's "
         'entry (0x41fde0). Gearbox model: no drive above it (0x419700), fallback up-shift speeds at 70 % / 75 % of it '
         "(0x415780). Engine sound index 127 at RedLine (0x435430). The gears' rpm per m/s do not depend on it "
-        '(0x419550; all 0 when RedLine is 0).' + _REQ,
+        '(0x419550; all 0 when RedLine is 0). RedLine equal to MinRPM (also a missing RedLine) makes the engine sound '
+        'index divide by 0 (0x435430: IDIV by RedLine - MinRPM at 0x435452; called by 0x51d060, most likely the local '
+        "players' engine sound; whether the fault is caught: not traced)." + _REQ,
     ),
     _k(
         'WarningLine',
@@ -438,9 +447,10 @@ _CAR_TRANSMISSION_KEYS = [
     _k(
         'NumberOfGears',
         IniInt(),
-        f'Gears with reverse and neutral (8 = R, N, 6 forward). {_TRANS} -> +0x30c: gear 0 reverse, 1 neutral (no '
-        'drive, 0x4294a0), top gear NumberOfGears - 1 (0x429bc0, 0x42a100). Missing: no later [transmission] key is '
-        'read.' + _REQ,
+        f'Gears with reverse and neutral (8 = R, N, 6 forward), at most 8. {_TRANS} -> +0x30c: gear 0 reverse, 1 '
+        'neutral (no drive, 0x4294a0), top gear NumberOfGears - 1 (0x429bc0, 0x42a100). More than 8 overruns the '
+        "8-entry gear tables (0x419550 writes past its locals and +0xd4; gear 8's ratio is +0x334 = GearEfficiency_0, "
+        'its efficiency the up-shift table +0x354). Missing: no later [transmission] key is read.' + _REQ,
     ),
     _k(
         'GearShiftDelay',
@@ -601,8 +611,9 @@ def _tire_keys(which: str):
             '0.1 / 0.08, 22 kSurface_Tar 0.1 / 0.06; every surface counts as entry 1 when 0x414160 is true). The '
             'static friction x the wheel load caps the brake torque (0x424950) at sqrt(it^2 - the lateral force^2) x '
             'the rolling radius while the wheel rolls slower than 0.25 m/s, and for the foot brake of a car with ABS '
-            '(0x424db0); it starts the friction circle (0x427c50: above it the forces are scaled down towards the '
-            "sliding friction) and scales the wheelspin threshold (TractionCoefft, 0x427dc0). In game (the F50's rear "
+            '(0x424db0); it starts the friction circle (0x427c50: above it the forces are scaled by sqrt(0.99 x the '
+            'sliding friction x load / the force)) and scales the wheelspin threshold (TractionCoefft, 0x427dc0). The '
+            "GUI's lateral grip chart draws the force through the friction circle. In game (the F50's rear "
             'at 1.0 / 3.0 / 5.0; 1.0 is below its floor 1.639): more traction, harder slides, about no wheelspin at '
             '5.0.',
         ),
@@ -613,8 +624,10 @@ def _tire_keys(which: str):
             'lateral force = the curve x this x clamp((1.24533 - 0.242574 k) k + 0.00726, 0, 1.65), k = clamp(wheel '
             "load x 0.00025, 0, 2.5) (about x 1 at 4000 N), plus a camber term (the wheel's +0x18 x 1.8 x the load; "
             "+0x18 = |the body's angle +0x170 x 1.05| front, x 1.02 rear, at most 1/12, 0 for a wheel off the ground, "
-            "HCVehicle_TyreForces 0x426600; +0x170 an angle of the body against the wheels' contact plane, 0x42a850 / "
-            "0x42a310: not traced further), x the wheel's grip factor of SectionWidth (+0x10c); against the slip. Used "
+            "HCVehicle_TyreForces 0x426600; +0x170 an angle of the body against the wheels' contact plane in turns, "
+            "at most atan2(max(TravelFront, TravelRear), 2 x the rigid body's +0x78) either way, 0x415a30 / 0x42a850 "
+            "/ 0x42a310, not traced further: a 3 degree lean adds 1.6 % of the load at the front), x the wheel's grip "
+            'factor of SectionWidth (+0x10c); against the slip. Used '
             "from a speed of 0.25 m/s (0x4277d0); x 0.5 for a wheel whose bit of the car's mask +0x1f10 is set (most "
             "likely a punctured tyre, see TractionCoefft). Also raises PeakFriction's floor.",
         ),
@@ -667,23 +680,33 @@ def _tire_keys(which: str):
             'TractionCoefft',
             IniFloat(default=0.4),
             f'{_TIRE} -> record +0x10c; missing: 0.4 (error logged). The wheel spin, every step of the tyre forces for '
-            "a wheel on the ground with a load (0x427dc0): the wheel's rotation is pulled back to its rolling speed in "
-            "full while the tyre's combined force (lateral and longitudinal) is at most this x the road's static "
-            "friction (the wheel's +0x88: the surface's static grip x the width factor clamped to 0.95..1.05 x "
-            'PeakFriction, HCVehicle_Update 0x4252a0) x the wheel load; above it the pull is this x the sliding '
+            'a wheel on the ground with a load (0x427dc0): a driven wheel in gear is first turned towards the '
+            "engine's speed (its angular acceleration +0xa8 = (engine speed / (the axle's final ratio x gear ratio) - "
+            'its rotation) x 30, 0x4295e0), then pulled back towards its rolling speed by k of the difference: k = 1 '
+            "(it rolls with the road) while the tyre's combined force (lateral and longitudinal) is at most this x "
+            "the road's static friction (the wheel's +0x88: the surface's static grip x the width factor clamped to "
+            '0.95..1.05 x PeakFriction, HCVehicle_Update 0x4252a0) x the wheel load; above it k = this x the sliding '
             "friction (+0x8c, the same of the surface's sliding grip) x the load x the slip ratio curve (0x427ab0, see "
-            "SlipRatio) / the force; either pull x 0.3 for a wheel whose bit of the car's mask +0x1f10 is set (set by "
-            "0x4c2fc0 on a hit of the wheel; most likely a spike strip's puncture). Higher keeps the wheels rolling "
-            'with the road (less wheelspin and locking), lower lets them spin up or lock sooner (derived from the '
-            'formula). The force is the one the lateral curve and the drive, brake and rolling resistance forces ask '
-            'for, before the friction circle (0x427c50) trims it: in a corner the lateral force counts too, so a '
-            'grippier lateral curve (ForceScale, TypeCode, the width) makes the driven wheels spin up sooner under '
-            'power; in a straight line only the longitudinal force does. Through the spin it changes the acceleration: '
-            "a spinning wheel's slip ratio (its +0x20, (rotation x rolling radius - speed) / speed, 0 while the "
-            'difference is at most 0.25 m/s, HCVehicle_TyreForces 0x426600) and the engine speed (the fastest wheel '
-            'with a drive share, 0x4290c0) rise, and while the tyre slides below 18 m/s the friction circle scales its '
-            'forces by the slip ratio curve (the longitudinal force by curve^0.25, the lateral by curve^SlipRatio). '
-            'Shipped in one file (tsuv/car.ini, 2.0); the others take 0.4.',
+            "SlipRatio) / the force; k x 0.3 for a wheel whose bit of the car's mask +0x1f10 is set (set by 0x4c2fc0 "
+            "on a hit of the wheel; most likely a spike strip's puncture). Higher keeps the wheels rolling with the "
+            "road (less wheelspin and locking), lower lets them spin up or lock sooner. The force is the tyre's own "
+            'before the friction circle (0x427c50): its lateral force (the curve at its slip angle) and its drive, '
+            'brake and rolling resistance forces. In a corner the lateral force counts too, so the same throttle '
+            'spins the driven wheels sooner than in a straight line. A grippier lateral curve (ForceScale, TypeCode, '
+            'the width) gives the same lateral force in the same corner at the same speed (at a smaller slip angle), '
+            "so it spins them no sooner there: only when the car corners harder with it, or past the road's friction, "
+            'where the curve asks for more than the friction circle lets through (a wide tyre: x up to 1.5 against the '
+            "friction's x 1.05). A higher static friction raises the threshold: PeakFriction above its floor, and "
+            'ForceScale on a tyre at the floor (it raises the floor) (all derived from the formulas, not observed). '
+            'The drive force is the torque through the gears / the rolling radius whatever the spin (0x4295e0; 0 '
+            "while the wheel turns faster than the engine's speed through the gears); the spin changes the "
+            'acceleration through the engine speed (the fastest wheel with a drive share, 0x4290c0: the torque curve, '
+            'the rev limit) and, while the tyre slides below 18 m/s, the slip ratio curve of the friction circle (the '
+            "longitudinal force x curve^0.25, the lateral x curve^SlipRatio; the wheel's slip ratio +0x20 = (rotation "
+            'x rolling radius - speed) / speed, 0 while the difference is at most 0.25 m/s, HCVehicle_TyreForces '
+            '0x426600). The spin and the friction circle run while the global byte 0x7221ed is set (most likely the '
+            "race running: while it is clear the cars' velocities are zeroed, 0x42534f). Shipped in one file "
+            '(tsuv/car.ini, 2.0); the others take 0.4.',
         ),
         _not_read('NominalPressure', IniFloat()),
     ]

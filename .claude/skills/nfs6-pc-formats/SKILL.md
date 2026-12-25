@@ -361,15 +361,22 @@ vertex colours), `eac-images-and-audio`.
   (the curve's peak x ForceScale / 4000: 1.425 x ForceScale for TypeCode 10, above most shipped values) makes the
   friction on paved road match the curve's peak at a 4000 N load; a wider tyre's force (x up to 1.5) outgrows its
   friction (x up to 1.05), so the friction circle scales the force down from a smaller slip angle (derived from the
-  formulas, not observed). TractionCoefft acts on the wheel spin only (0x427dc0): the rotation is pulled back to the
-  rolling speed in full while the combined tyre force stays at most TractionCoefft x the static friction x the load,
-  less above it (x the sliding friction x the slip ratio curve 0x427ab0 / the force), x 0.3 on a punctured wheel:
-  wheelspin and locking. The friction circle 0x427c50 (after the spin): a combined force above static friction x load is
+  formulas, not observed); on paved road at the static loads it cuts the peak of 198 of the 226 shipped tyre sections,
+  by up to 17 % (median 6 %), the peak then at the slip angle where the curve reaches the friction. TractionCoefft acts
+  on the wheel spin only (0x427dc0): a driven wheel in gear is first turned towards the engine's speed through the
+  gears (its +0xa8, 0x4295e0), then pulled back to the rolling speed in full while the combined tyre force (before the
+  friction circle) stays at most TractionCoefft x the static friction x the load, less above it (x the sliding
+  friction x the slip ratio curve 0x427ab0 / the force), x 0.3 on a punctured wheel: wheelspin and locking. The
+  cornering force counts, so a corner spins the wheels sooner than a straight; a grippier curve gives the same force in
+  the same corner (at a smaller slip angle) and spins them no sooner there, a higher static friction (PeakFriction,
+  ForceScale through the floor) later (derived, not observed). The drive force is torque / radius whatever the spin.
+  The spin and the friction circle run while the global byte 0x7221ed is set (most likely the race running: the cars'
+  velocities are zeroed while it is clear, 0x42534f). The friction circle 0x427c50 (after the spin): a combined force above static friction x load is
   scaled by sqrt(0.99 x sliding friction x load / force) (the aligning moment by sliding friction x load / force); below
   18 m/s, with a slip ratio (the wheel's +0x20, (rotation x radius - speed) / speed), the lateral force is then x
   curve^SlipRatio (the car.ini key, record +0x108), the longitudinal x curve^0.25, the moment x curve (0x427ab0's slip
-  ratio curve, braking side included; skipped when 0x414160 is true): wheelspin costs drive force, which is how
-  TractionCoefft changes the acceleration. The aligning moments' magnitudes damp the yaw (0x4280d0) and the front two
+  ratio curve, braking side included; skipped when 0x414160 is true): with the engine speed (the fastest driven
+  wheel, 0x4290c0) this is how TractionCoefft changes the acceleration. The aligning moments' magnitudes damp the yaw (0x4280d0) and the front two
   most likely drive the steering force feedback (0x416c90). The car's per-wheel mask +0x1f10 (0x4c2fc0, most likely
   spike strip punctures) halves a wheel's lateral force, cuts its spin pull to 0.3 and limits the drive force by speed
   (0x4295e0).
@@ -383,9 +390,12 @@ vertex colours), `eac-images-and-audio`.
 - GUI: `Nfs6CarIniBlockUiComponent` (`frontend/.../editor/eac/nfs6-car-ini.block-ui/`; the exe's formulas in
   `nfs6-car-specs.ts`: torque curve fill and lookup, gearing, drive force, shift speeds, the gearbox model's top speed
   (`modelTopSpeed`, 0x419d70; the "Top speed" tile caps it by SpeedGovernor as an estimate), aero, the tyres' lateral
-  grip by slip angle at the static wheel loads with the grip factor of their width, the tyre records by `attach`
-  (`tireRecords`), the rolling resistance of RollingResistanceFactor (0x426c20, signed; the gearbox model's resistance
-  ignores it), steering limit and steps; force axes `softMin: 0`, so values a file makes negative show below 0),
+  grip by slip angle with the grip factor of their width through the friction circle (`frictionCircle`,
+  `tireFriction`: a picked road of `NFS6_SURFACES`, PeakFriction with its floor `peakFrictionOf`) at the wheel loads of a
+  picked speed (`wheelLoadAtSpeed`: static, the drag's load shift, body lift, downforce), the tyre records by `attach`
+  (`tireRecords`), the rolling resistance of RollingResistanceFactor (0x426c20, signed, at the loads after the aerodynamic ones; the
+  gearbox model's resistance ignores it), steering limit (clamped 0..1 as 0x4289a0) and steps, the drive layout named
+  by the front share the exe keeps; force axes `softMin: 0`, so values a file makes negative show below 0),
   `IniFileBlockUiComponent` (`editor/common/ini-file.block-ui/`, every `IniFile`: sections, keys with units, defaults
   and descriptions, groups and other keys), `Nfs6EngineAudioBlockUiComponent` (the CRDl tables on charts: volume by
   table entry, the read entries 32..436 marked; the pitch tables, not read by the game).

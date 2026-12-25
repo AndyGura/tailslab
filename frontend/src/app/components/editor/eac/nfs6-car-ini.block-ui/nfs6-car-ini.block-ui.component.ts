@@ -17,11 +17,15 @@ import {
   driveLayout,
   ENGINE_INERTIA,
   frontalArea,
+  frictionCircle,
   frontDownforce,
   KW_TO_HP,
   modelTopSpeed,
+  NFS6_PAVED_SURFACE,
+  NFS6_SURFACES,
   Nfs6Car,
   nfs6Car,
+  peakFrictionOf,
   powerKw,
   rearDownforce,
   resistance,
@@ -29,7 +33,6 @@ import {
   rpmPerMps,
   shiftSpeed,
   steeringLimit,
-  staticWheelLoad,
   steeringLockDeg,
   stepsAcross,
   stepsToFullLock,
@@ -38,6 +41,7 @@ import {
   TIRE_TYPE_LABELS,
   TIRE_TYPES,
   tireAligningMoment,
+  tireFriction,
   tireGripFactor,
   tireLateralForce,
   tireRadius,
@@ -45,6 +49,7 @@ import {
   torqueAt,
   TORQUE_ENTRIES,
   TORQUE_STEP_RPM,
+  wheelLoadAtSpeed,
 } from './nfs6-car-specs';
 import { MatTooltip } from '@angular/material/tooltip';
 import { BlockActionsComponent } from '../../common/block-actions/block-actions.component';
@@ -75,6 +80,9 @@ export type Nfs6TireRow = {
   radius: number;
   // the wheels' grip factor of the width (tireGripFactor)
   grip: number;
+  // PeakFriction as the game keeps it (its floor applied) and whether the floor raised it
+  peakFriction: number | null;
+  raised: boolean;
   size: string;
 };
 
@@ -146,6 +154,10 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
   readonly describeSpeed = (kmh: number) => `${fmt(kmh, 1)} km/h · ${fmt(kmh / MPS_TO_KMH, 1)} m/s`;
 
   tires: Nfs6TireRow[] = [];
+  readonly surfaces = NFS6_SURFACES;
+  // the road and the speed the grip chart shows (not keys)
+  gripSurface = NFS6_PAVED_SURFACE;
+  gripSpeedKmh = 0;
   gripSeries: CurveSeries[] = [];
   gripMarkers: CurveMarker[] = [];
   readonly slipAxis: CurveAxis = { label: 'Slip angle (°)', min: 0, format: v => fmt(v, 0) + '°' };
@@ -167,7 +179,7 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
     this.refreshTiles(car);
     this.refreshEngine(car);
     this.refreshGears(car);
-    this.refreshTires();
+    this.refreshTires(car);
     this.refreshGrip(car);
     this.refreshAero(car);
     this.refreshSteering(car);
@@ -205,7 +217,7 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
         label: 'Top speed',
         value: `≈ ${fmt(top * MPS_TO_KMH, 0)} km/h`,
         sub:
-          car.speedGovernor > 0 && car.speedGovernor < modelTop
+          car.speedGovernor !== 0 && car.speedGovernor < modelTop
             ? `governor; gearbox model ${fmt(modelTop * MPS_TO_KMH, 0)} km/h`
             : 'gearbox model',
         hint: "An estimate: the gearbox model's top speed (HCVehicle +0x104, 0x419d70: the larger of the top two gears' speeds where the drive force of 0x419700 falls to its air drag and rolling resistance; its readers not traced), capped by SpeedGovernor (at which Engine_Update 0x429210 drops the engine's drive torque)",
@@ -215,11 +227,17 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
         value: `${fmt(car.frontGripBias * 100, 1)} % front`,
         sub: `CG ${fmt((1 - car.frontGripBias) * car.wheelBase, 2)} m behind the front axle`,
       },
-      { label: 'Drive', value: layout.name, sub: `${gearsForward} gears · ${car.automatic ? 'automatic' : 'manual'}` },
+      {
+        label: 'Drive',
+        value: layout.name,
+        sub:
+          `${fmt(layout.front * 100, 0)} % front · ${gearsForward} gears` +
+          `${car.gears > 8 ? ' (NumberOfGears > 8: the exe has 8)' : ''} · ${car.automatic ? 'automatic' : 'manual'}`,
+      },
       {
         label: 'Steering lock',
         value: `${fmt(steeringLockDeg(car), 1)}°`,
-        sub: `${stepsToFullLock(car)} steps to full lock`,
+        sub: isFinite(stepsToFullLock(car)) ? `${stepsToFullLock(car)} steps to full lock` : 'never at full lock',
       },
       {
         label: 'Drag area',
@@ -270,7 +288,12 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
     markers.push({
       id: 'WarningLine',
       value: warning ?? Math.trunc((car.redLine * 7) / 8),
-      label: warning === null || warning === undefined ? 'WarningLine (default)' : 'WarningLine',
+      label:
+        warning === null || warning === undefined
+          ? 'WarningLine (default)'
+          : warning > car.redLine
+            ? 'WarningLine (kept as RedLine)'
+            : 'WarningLine',
       color: '#ff9800',
       editable: true,
       constraints: { min: 0 },
@@ -309,11 +332,12 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
     }));
     this.forceSeries = forward.map(r => {
       const points = [];
-      for (let v = 0; v <= 110; v += 1) points.push({ x: v * MPS_TO_KMH, y: driveForce(car, r.index, v) });
+      // whole speeds 0..134 m/s, the tables of 0x419700 / 0x415780 / 0x419d70
+      for (let v = 0; v < 135; v += 1) points.push({ x: v * MPS_TO_KMH, y: driveForce(car, r.index, v) });
       return { id: `force${r.index}`, label: `Gear ${r.name}`, color: r.color, points };
     });
     const res = [];
-    for (let v = 0; v <= 110; v += 1) res.push({ x: v * MPS_TO_KMH, y: resistance(car, v) });
+    for (let v = 0; v < 135; v += 1) res.push({ x: v * MPS_TO_KMH, y: resistance(car, v) });
     this.forceSeries.push({
       id: 'resistance',
       label: 'Drag + rolling (gearbox model)',
@@ -328,15 +352,36 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
         value: r.shiftKmh!,
         label: `${r.name}→${gearName(r.index + 1)}`,
         color: r.color,
+        format: v => `${fmt(v, 0)} km/h`,
       }));
     const top = modelTopSpeed(car);
-    if (top) this.forceMarkers.push({ id: 'top', value: top * MPS_TO_KMH, label: 'top speed', color: '#000' });
+    if (top) {
+      this.forceMarkers.push({
+        id: 'top',
+        value: top * MPS_TO_KMH,
+        label: 'model top speed',
+        color: '#000',
+        format: v => `${fmt(v, 0)} km/h`,
+      });
+    }
+    if (car.speedGovernor > 0) {
+      this.forceMarkers.push({
+        id: 'governor',
+        value: car.speedGovernor * MPS_TO_KMH,
+        label: 'SpeedGovernor',
+        color: '#795548',
+        format: v => `${fmt(v, 0)} km/h`,
+      });
+    }
   }
 
-  private refreshTires() {
+  private refreshTires(car: Nfs6Car) {
     this.tires = ['tire_front', 'tire_rear'].map(section => {
       const t = this.d[section] || {};
       const r = tireRadius(t.SectionWidth, t.AspectRatio, t.WheelDiameter);
+      const typeCode = typeof t.TypeCode === 'number' ? t.TypeCode : null;
+      const own = typeof t.PeakFriction === 'number' ? t.PeakFriction : 1.6;
+      const peakFriction = typeCode === null ? null : peakFrictionOf(own, typeCode, t.ForceScale ?? 1);
       return {
         section,
         axle: t.attach === 10 ? 'front record' : 'rear record',
@@ -346,17 +391,22 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
         diameter: t.WheelDiameter ?? null,
         radius: r,
         grip: tireGripFactor(t.SectionWidth),
+        peakFriction,
+        raised: peakFriction !== null && peakFriction > own,
         size: `${t.SectionWidth ?? '?'}/${t.AspectRatio ?? '?'} R${t.WheelDiameter ?? '?'}`,
       };
     });
   }
 
-  // the lateral force and aligning moment of a front and a rear wheel at its static load by slip angle, from the
-  // exe's tyre table: to the end of the longer curve, its entries exact
+  // the lateral force a front and a rear wheel give by slip angle, through the friction circle of the picked road
+  // (no longitudinal force, no wheel spin), at their loads at the picked speed; the tyre curve before the circle where it
+  // differs, the aligning moment and the friction limit (static friction x load) of each
   private refreshGrip(car: Nfs6Car) {
+    const surface = NFS6_SURFACES[this.gripSurface] ?? NFS6_SURFACES[NFS6_PAVED_SURFACE];
+    const speed = this.gripSpeedKmh / MPS_TO_KMH;
     const axles: [string, Nfs6Tire, number, string][] = [
-      ['Front', car.frontTire, staticWheelLoad(car, true), '#1e88e5'],
-      ['Rear', car.rearTire, staticWheelLoad(car, false), '#f4511e'],
+      ['Front', car.frontTire, wheelLoadAtSpeed(car, true, speed), '#1e88e5'],
+      ['Rear', car.rearTire, wheelLoadAtSpeed(car, false, speed), '#f4511e'],
     ];
     // the curves end at 25 x 2° / |SlipAngleScale|; a wheel's slip angle stays below 90°
     const ends = axles.map(([, t]) => (t.slipAngleScale ? (TIRE_CURVE_ENTRIES * 2) / Math.abs(t.slipAngleScale) : 90));
@@ -366,39 +416,88 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
     for (const [i, [axle, tire, load, color]] of axles.entries()) {
       const type = tire.typeCode === null ? undefined : TIRE_TYPES[tire.typeCode];
       if (!type) continue;
+      const friction = tireFriction(tire, surface);
+      // the curves are straight between their entries, the friction circle bends them: 8 points an entry
+      const entry = 2 / Math.abs(tire.slipAngleScale || 1);
+      const step = Math.max(entry / 8, maxDeg / 2000);
       const xs = new Set<number>([0, maxDeg]);
-      for (let k = 1; k <= TIRE_CURVE_ENTRIES; k++) {
-        const x = (k * 2) / Math.abs(tire.slipAngleScale || 1);
-        if (x < maxDeg) xs.add(x);
+      for (let k = 1; k * step < maxDeg; k++) xs.add(k * step);
+      const entries = [0];
+      for (let k = 1; k * entry < maxDeg; k++) entries.push(k * entry);
+      entries.forEach(x => xs.add(x));
+      // where the curve reaches the friction line (the force's peak when it does), a hair before it
+      const limit = friction.static * load;
+      for (let k = 1; k < entries.length; k++) {
+        const [a, b] = [entries[k - 1], entries[k]];
+        const [fa, fb] = [
+          Math.abs(tireLateralForce(tire, a, load) ?? 0),
+          Math.abs(tireLateralForce(tire, b, load) ?? 0),
+        ];
+        if (fa < limit && fb > limit) xs.add(a + ((limit - fa) / (fb - fa)) * (b - a) * (1 - 1e-9));
       }
-      const sorted = [...xs].sort((a, b) => a - b);
-      const force = sorted.map(x => ({ x, y: tireLateralForce(tire, x, load) ?? 0 }));
-      const moment = sorted.map(x => ({ x, y: tireAligningMoment(tire, x, load) ?? 0 }));
-      const peak = force.reduce((a, b) => (Math.abs(b.y) > Math.abs(a.y) ? b : a), force[0]);
-      const mu = load > 0 ? peak.y / load : 0;
-      this.gripSeries.push(
-        {
-          id: `force${i}`,
-          label: `${axle}: ${type.name}, ${fmt(load, 0)} N load, peak ${fmt(peak.y, 0)} N (${fmt(mu, 2)} × load)`,
-          color,
-          points: force,
-        },
-        { id: `moment${i}`, label: `${axle} aligning moment`, color, points: moment, axis: 'right', dashed: true },
-      );
-      this.gripMarkers.push({
-        id: `peak${i}`,
-        value: peak.x,
-        label: `${axle} peak`,
+      const points = [...xs]
+        .sort((a, b) => a - b)
+        .map(x => {
+          const curve = tireLateralForce(tire, x, load) ?? 0;
+          const { lateral, moment } = frictionCircle(curve, 0, tireAligningMoment(tire, x, load) ?? 0, load, friction);
+          return { x, curve, lateral, moment };
+        });
+      const peak = points.reduce((a, b) => (Math.abs(b.lateral) > Math.abs(a.lateral) ? b : a), points[0]);
+      const mu = load > 0 ? peak.lateral / load : 0;
+      this.gripSeries.push({
+        id: `force${i}`,
+        label: `${axle}: ${type.name}, ${fmt(load, 0)} N load, peak ${fmt(peak.lateral, 0)} N (${fmt(mu, 2)} × load)`,
         color,
-        format: v => fmt(v, 1) + '°',
+        points: points.map(p => ({ x: p.x, y: p.lateral })),
       });
+      if (points.some(p => Math.abs(p.curve - p.lateral) > 0.5)) {
+        this.gripSeries.push({
+          id: `curve${i}`,
+          label: `${axle} curve before the friction circle`,
+          color,
+          points: points.map(p => ({ x: p.x, y: p.curve })),
+          dashed: true,
+          strokeWidth: 1,
+        });
+      }
+      this.gripSeries.push({
+        id: `moment${i}`,
+        label: `${axle} aligning moment`,
+        color,
+        points: points.map(p => ({ x: p.x, y: p.moment })),
+        axis: 'right',
+        dashed: true,
+      });
+      this.gripMarkers.push(
+        { id: `peak${i}`, value: peak.x, label: `${axle} peak`, color, format: v => fmt(v, 1) + '°' },
+        {
+          id: `friction${i}`,
+          value: friction.static * load,
+          orientation: 'horizontal',
+          label: `${axle} friction`,
+          color,
+          format: v => fmt(v, 0) + ' N',
+        },
+      );
     }
+  }
+
+  onGripSurface(index: string) {
+    this.gripSurface = parseInt(index, 10);
+    this.refresh();
+  }
+
+  onGripSpeed(raw: string) {
+    const v = parseFloat(raw);
+    this.gripSpeedKmh = isFinite(v) ? Math.min(Math.max(v, 0), 500) : 0;
+    this.refresh();
   }
 
   private refreshAero(car: Nfs6Car) {
     const series = (id: string, label: string, color: string, f: (v: number) => number, dashed = false) => {
-      const points = [];
-      for (let v = 0; v <= 100; v += 2) points.push({ x: v * MPS_TO_KMH, y: f(v) });
+      // a point just below 2 m/s: the rolling resistance starts there with a step
+      const points = [0, 1.999].map(v => ({ x: v * MPS_TO_KMH, y: f(v) }));
+      for (let v = 2; v <= 100; v += 2) points.push({ x: v * MPS_TO_KMH, y: f(v) });
       return { id, label, color, points, dashed } as CurveSeries;
     };
     this.aeroSeries = [
@@ -422,6 +521,7 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
         color: '#009688',
         editable: true,
         constraints: { min: 0 },
+        format: v => `${fmt(v, 0)} km/h (${fmt(v / MPS_TO_KMH, 2)} m/s)`,
       },
       {
         id: 'RangeEnd',
@@ -430,6 +530,7 @@ export class Nfs6CarIniBlockUiComponent extends CarSpecEditorBase {
         color: '#f44336',
         editable: true,
         constraints: { min: 0 },
+        format: v => `${fmt(v, 0)} km/h (range ${fmt(v / MPS_TO_KMH - car.baseDampingVelocity, 2)} m/s)`,
       },
     ];
   }
