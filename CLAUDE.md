@@ -145,6 +145,11 @@ docs and a working GUI editor for free.
   on `test/samples`, its output the same as `run.py convert`'s of it (QA `TEST_PLAN.md` C-3, seconds). The binaries
   (installing, starting, the version in the menu, opening files from the file manager) are checked by hand on each
   platform.
+- A release asked for includes its release notes: once `release.yml` has published `v<version>`, write them on the
+  GitHub release (`gh release edit v<version> --notes-file <file>`) without being asked again. "## What's changed
+  since v<previous>", then a section per game or area, one bullet per change with a bold lead-in, written for players
+  and modders (what changed for them, no addresses), from the commits since the previous tag (`git log
+  v<previous>..v<version>`); a last line when the conversion output is unchanged. No mention of Claude or AI.
 - A problem found in a release is fixed on a hotfix branch: a failing test for it first where possible, then that fix
   only, no other changes; merged to main and released.
 
@@ -165,6 +170,7 @@ When you do:
 - Keep entries dry and reference-like (what exists, where, what it's for), matching the style
   already used here — not narration of how it got that way.
 - Prefer editing the smallest section that's actually stale over rewriting the whole file.
+- A change of only this file and the skills may be committed and pushed straight to main, without a branch or PR.
 
 ## Conventions worth knowing
 
