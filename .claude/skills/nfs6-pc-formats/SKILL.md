@@ -414,7 +414,8 @@ vertex colours), `eac-images-and-audio`.
   it differs (no legend entry otherwise), the aligning moment as its size, friction and wheelspin lines
   (`spinThreshold`); the tyre table's Friction column is PeakFriction (floor applied, in brackets) x the grip factor
   clamped to 0.95..1.05. The key descriptions (`nfs6_car_specs.py`) and the editor's notes, hints and tooltips are
-  short plain text for players and modders, without addresses; the evidence stays in the code comments of
-  `nfs6-car-specs.ts` and nfs-web's `decomp/nfs6/port-work/car-specs/verify/` reports. `IniFileBlockUiComponent` (`editor/common/ini-file.block-ui/`, every `IniFile`: sections, keys with units, defaults
+  short plain text for players and modders, without addresses, each rewritten whole when a fact changes (skill
+  `nfs-resource-formats`, "Descriptions"); the evidence stays in the code comments of `nfs6-car-specs.ts` and
+  nfs-web's `decomp/nfs6/port-work/car-specs/verify/` reports. `IniFileBlockUiComponent` (`editor/common/ini-file.block-ui/`, every `IniFile`: sections, keys with units, defaults
   and descriptions, groups and other keys), `Nfs6EngineAudioBlockUiComponent` (the CRDl tables on charts: volume by
   table entry, the read entries 32..436 marked; the pitch tables, not read by the game).

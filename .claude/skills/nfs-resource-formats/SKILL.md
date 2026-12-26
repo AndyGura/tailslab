@@ -226,6 +226,12 @@ class SomeThing(DeclarativeCompoundBlock):
 - `Fields` takes the fields of its own class body only (`CompoundBlockFields.fields` reads `cls.__dict__`), not
   inherited ones: a variant of a block redeclares every field (it can reuse the parent's tuples,
   `ShppBlock.Fields`), except an archive's `children` array, which `ArchiveBlock.__init__` mutates: always a new one.
+- Descriptions (`description`, `block_description`, section texts, and the GUI editors' notes, hints and
+  tooltips) are for people (players, modders): short plain sentences saying what the value does, its unit, its
+  default and a real caveat; no executable addresses, offsets or instruction detail (those go into code comments,
+  the game's skill and nfs-web's verification reports). When a fact changes, rewrite the whole description from
+  scratch as if it were new, never patch it: appending a correction, a caveat or a "but" to the old text is what
+  turns descriptions into long unreadable walls.
 - Extras dict keys: `description`, `is_unknown` (mark purpose not understood — still shows up in
   docs, flagged), `custom_offset` (docs only, for non-sequential layouts), `usage` — comma-separated
   subset of `ui`/`io`/`doc` (default = everywhere; e.g. `'io,doc'` hides a redundant length field
