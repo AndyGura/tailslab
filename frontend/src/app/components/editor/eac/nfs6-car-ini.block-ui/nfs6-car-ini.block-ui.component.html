@@ -59,9 +59,8 @@
             (seriesChange)="onTorqueChange($event)"
             (markerChange)="onRpmMarker($event)"></app-curve-editor>
           <p class="note">
-            Entry i is the torque at i × 500 rpm (Engine_TorqueAtRpm 0x41fde0). The game reads 25 entries; past the last
-            non-zero one it fills the curve falling (dashed). Drag the points, or the MinRPM / RedLine / WarningLine
-            markers.
+            Entry i is the torque at i × 500 rpm. The game reads 25 entries and continues the curve downwards after the
+            last non-zero one (dashed). Drag the points or the MinRPM / RedLine / WarningLine markers.
           </p>
           <ng-container *ngTemplateOutlet="sliders; context: { $implicit: [driveSliders[1]] }"></ng-container>
           <ng-container *ngTemplateOutlet="keys; context: { $implicit: ['engineblock'] }"></ng-container>
@@ -77,14 +76,14 @@
               >Automatic gearbox</mat-checkbox
             >
             <span class="muted">
-              Not a key: automatic for every AI, police and traffic car, the players' own setting for theirs. Automatic
-              multiplies the efficiencies by 0.97, manual adds 12 steps to the shift delay.
+              Not a key: the player's gearbox setting. Automatic multiplies the gear efficiencies by 0.97; manual adds
+              12 steps to the shift delay.
             </span>
           </div>
           <div class="chart-grid">
             <app-curve-editor
               title="Gearing"
-              hint="Rpm of each forward gear by road speed: speed × rpm per m/s (Gearbox_ComputeRpmPerMps 0x419550: the larger final ratio and the rear tyre), up to the red line; the engine itself never turns slower than MinRPM (Engine_Update 0x429210)"
+              hint="Engine speed in each forward gear by road speed, up to the red line, with the larger final ratio and the rear tyre. The engine never turns slower than MinRPM."
               [series]="gearSeries"
               [xAxis]="speedAxis"
               [yAxis]="gearRpmAxis"
@@ -92,7 +91,7 @@
               [describeX]="describeSpeed"></app-curve-editor>
             <app-curve-editor
               title="Drive force"
-              hint="Drive force of the automatic gearbox's model in each gear at full throttle (0x419700: the larger final ratio and the rear tyre radius for every wheel) against its air drag and rolling resistance (0x415780); markers: its up-shift speeds and the top speed (0x419d70)"
+              hint="Full-throttle drive force in each gear, from the automatic gearbox's own model (the larger final ratio, the rear tyre for every wheel), against its air drag and rolling resistance. Markers: its up-shift speeds and top speed."
               [series]="forceSeries"
               [markers]="forceMarkers"
               [xAxis]="speedAxis"
@@ -106,11 +105,11 @@
                 <th>Gear</th>
                 <th [matTooltip]="sectionDescription('transmission', 'GearRatios')">GearRatios</th>
                 <th [matTooltip]="sectionDescription('transmission', 'GearEfficiency')">GearEfficiency</th>
-                <th matTooltip="ratio × max(FinalGearRatio, FrontFinalGearRatio) × 60 / rear tyre circumference">
+                <th matTooltip="Gear ratio × the larger final ratio × 60 / the rear tyre's circumference">
                   Rpm per m/s
                 </th>
                 <th matTooltip="Road speed at the red line">At red line</th>
-                <th matTooltip="Automatic up-shift speed (Gearbox_ShiftSpeed 0x415780)">Up-shift</th>
+                <th matTooltip="Speed the automatic gearbox shifts up at">Up-shift</th>
               </tr>
             </thead>
             <tbody>
@@ -172,40 +171,71 @@
                 (change)="onGripSpeed($any($event.target).value)" />
               km/h</label
             >
-            <span class="muted">Not keys: the road (static / sliding grip) and the speed the chart is drawn at.</span>
+            <label
+              >Cornering
+              <input
+                type="number"
+                min="0"
+                max="5"
+                step="0.1"
+                [value]="gripLateralG"
+                (change)="onGripLateralG($any($event.target).value)" />
+              g</label
+            >
+            <label
+              >Body roll
+              <input
+                type="number"
+                min="-30"
+                max="30"
+                step="0.5"
+                [value]="gripRollDeg"
+                (change)="onGripRoll($any($event.target).value)" />
+              °</label
+            >
+            <label
+              >Wheel
+              <select (change)="onGripWheel($any($event.target).value)">
+                <option value="outer" [selected]="gripOuter">outer</option>
+                <option value="inner" [selected]="!gripOuter">inner</option>
+              </select>
+            </label>
+            <span class="muted">Not keys: the road, speed and turn the chart shows.</span>
           </div>
-          <app-curve-editor
-            title="Lateral grip by slip angle"
-            [hint]="sectionDescription('tire_front', 'TypeCode')"
-            [series]="gripSeries"
-            [markers]="gripMarkers"
-            [xAxis]="slipAxis"
-            [yAxis]="lateralAxis"
-            [y2Axis]="momentAxis"
-            [height]="340"
-            [describeX]="describeSlip"></app-curve-editor>
+          @if (gripNotice) {
+            <p class="note">{{ gripNotice }}</p>
+          }
+          @if (gripSeries.length) {
+            <app-curve-editor
+              title="Lateral grip by slip angle"
+              [hint]="sectionDescription('tire_front', 'TypeCode')"
+              [series]="gripSeries"
+              [markers]="gripMarkers"
+              [xAxis]="slipAxis"
+              [yAxis]="lateralAxis"
+              [y2Axis]="momentAxis"
+              [height]="340"
+              [describeX]="describeSlip"></app-curve-editor>
+          }
           <p class="note">
-            The lateral force of a front and a rear wheel, cornering without drive or brake force, through the friction
-            circle (0x427c50): the tyre curve up to the wheel's static friction × its load (the horizontal lines), above
-            it √(0.99 × sliding friction × load × the curve): a drop at the line (3 % on paved road), then rising slower
-            than the curve (dashed thin). The friction is the road's static / sliding grip × the grip factor clamped to
-            0.95–1.05 × PeakFriction (HCVehicle_Update 0x4252a0, the surface table 0x6943a8), PeakFriction raised to the
-            curve's peak at a 4000 N load (CarIni_ReadTire 0x422550: Friction below). The curves are the tyre table of
-            NFSHP2.exe that TypeCode picks; ForceScale and AligningMomentScale scale them, SlipAngleScale stretches them
-            along the slip angle (entry i at (i + 1) × 2° / SlipAngleScale), the wheel load scales them (about × 1 at
-            4000 N, 0x423f30 / 0x424080: grip grows slower than the load, the friction in step with it) and so does the
-            wheels' grip factor of SectionWidth (Grip below, HCVehicle_SetupWheels 0x414a50). The loads: mass × 9.81 ×
-            the axle's share / 2 (FrontGripBias, rear 1 − FrontGripBias, 0x425c30), at a speed with the air drag's load
-            shift to the rear and the body lift (0x424660) and the axle's downforce (0x424530) on a level road. Not
-            drawn: the load shifts of cornering, acceleration and the body's lean (0x426e60, 0x4271a0), a camber term of
-            the body's lean (0x426600: a 3° lean adds 1.6 % of the load at the front), a drive or brake force (the
-            circle takes the combined force), the slip ratio curve of a spinning or locked wheel below 18 m/s
-            (SlipRatio), the slow-speed handling (0x4277d0: no curve below 0.25 m/s, the slip angle eased up to 6 m/s
-            while the wheel does not spin) and the halved lateral force of a punctured tyre. The table has no
-            longitudinal curves, and it repeats some: 7 and 11 are one tyre, 2 has their lateral force, 3 and 8 one
-            aligning moment.
+            The sideways force of one front and one rear wheel by slip angle, as the game computes it, without drive or
+            brake force. The tyre curve comes from the game's tyre table (TypeCode), scaled by ForceScale, the wheel
+            load (grip grows slower than the load) and the width's grip factor; SlipAngleScale stretches it. Above the
+            friction line (static friction × load) the game gives less than the curve (dashed): √(0.99 × sliding
+            friction × load × the curve's force), a small drop at the line and slower growth after it. The friction is
+            the road's grip × PeakFriction × the width factor limited to 0.95–1.05. Above the wheelspin line
+            (TractionCoefft × static friction × load) a driven wheel starts to spin up and a braked one to lock.
           </p>
-          <table class="gear-table">
+          <p class="note">
+            Speed changes the loads (downforce, lift, drag) and, below 21.6 km/h, the slip angle the game reads the
+            curve at. Cornering moves load from the inner to the outer wheel. Body roll also moves load outwards (the
+            front wheels get the rear roll stiffness's share, the reverse of a real car) and adds grip at every slip
+            angle: a 3° roll adds about 1.6 % of the load. The aligning moment is drawn as its size, all the handling
+            uses (it damps the car's rotation). Not drawn: drive and brake forces, which share the friction circle (with
+            front drive, a rear wheel's excess drive force moves to the front wheel), the slip ratio curve of a spinning
+            or locked wheel, punctures. Computer-driven cars most likely treat every road as paved.
+          </p>
+          <table class="gear-table tire-table">
             <thead>
               <tr>
                 <th>Section</th>
@@ -214,15 +244,15 @@
                 <th>SectionWidth (mm)</th>
                 <th>AspectRatio (%)</th>
                 <th>WheelDiameter (in)</th>
-                <th matTooltip="width × aspect / 100000 + diameter × 0.0127 m (HCVehicle_SetupWheels 0x414a50)">
+                <th matTooltip="Tyre radius: the sidewall (width × aspect ratio) plus half the wheel diameter">
                   Radius
                 </th>
                 <th
-                  matTooltip="The wheels' grip factor: their lateral force and aligning moment × clamp(√(SectionWidth / 215), 0.9, 1.5) (HCVehicle_SetupWheels 0x414a50)">
+                  matTooltip="The width's grip factor, √(SectionWidth / 215 mm) limited to 0.9–1.5: scales the tyre curve">
                   Grip
                 </th>
                 <th
-                  matTooltip="PeakFriction as the game keeps it: raised to the largest entry of the type's lateral force curve × ForceScale × 0.00025 (CarIni_ReadTire 0x422550); missing: 1.6">
+                  matTooltip="Static friction on a grip 1 road: PeakFriction × the grip factor limited to 0.95–1.05. In brackets PeakFriction as the game uses it: raised to the curve's peak at a 4000 N load when lower (floor); missing: 1.6">
                   Friction
                 </th>
               </tr>
@@ -266,7 +296,11 @@
                   <td class="num">{{ fmt(t.radius, 3) }} m</td>
                   <td class="num">× {{ fmt(t.grip, 3) }}</td>
                   <td class="num">
-                    {{ t.peakFriction === null ? '–' : fmt(t.peakFriction, 3) }}{{ t.raised ? ' (floor)' : '' }}
+                    @if (t.friction === null || t.peakFriction === null) {
+                      –
+                    } @else {
+                      {{ fmt(t.friction, 3) }} ({{ fmt(t.peakFriction, 3) }}{{ t.raised ? ' floor' : '' }})
+                    }
                   </td>
                 </tr>
               }
@@ -285,8 +319,8 @@
       <ng-template matTabContent>
         <div class="tab">
           <p class="note">
-            AntiDive and AntiSquat are read and then overwritten by FrontAntiRoll and RearAntiRoll (CarIni_ReadBasic
-            0x420020): only their presence counts. The AntiRoll values act as anti-dive / anti-squat (0x42a310).
+            AntiDive and AntiSquat are read, then replaced by FrontAntiRoll and RearAntiRoll: only their presence
+            counts. The AntiRoll values work as anti-dive and anti-squat.
           </p>
           <ng-container *ngTemplateOutlet="sliders; context: { $implicit: bodySliders }"></ng-container>
           <ng-container *ngTemplateOutlet="keys; context: { $implicit: ['basic'] }"></ng-container>
@@ -299,7 +333,7 @@
         <div class="tab">
           <app-curve-editor
             title="Aerodynamic forces and rolling resistance"
-            hint="Air drag 0.601 × Cd × area × v² (0x424660; area = VehicleHeight × FrontTrackWidth × 0.8, tyres wider than 215 mm add to Cd), downforce per axle coefficient × |v| × 9.81 (0x424530) and body lift 0.601 × BodyLiftCoefficient × area × v² (0x424660, only with the four wheels on the ground), v the forward velocity; the downforce and the lift act on the wheel loads. Rolling resistance of the four wheels: (v² × 2.74e-6 + 0.011) × RollingResistanceFactor × load, from 2 m/s (0x426c20; a negative factor pushes), each load the static one changed as 0x426600 does first: the drag's pitch moment (drag × HeightOfGravity × 0.909 off each front wheel / ((1 − FrontGripBias) × WheelBase) / 2, onto each rear one / (FrontGripBias × WheelBase) / 2), the lift and the downforce. Not drawn: the rolling resistance's surface, slip and slope factors, the load transfers of acceleration and lean"
+            hint="Air drag, downforce per axle and body lift by speed (frontal area = VehicleHeight × FrontTrackWidth × 0.8; tyres wider than 215 mm add drag). Downforce and lift change the wheel loads, which the rolling resistance of the four wheels uses; it starts at 2 m/s. Not drawn: the rolling resistance's road, slip-angle and slope factors (in a hard corner up to × 8)."
             [series]="aeroSeries"
             [xAxis]="speedAxis"
             [yAxis]="forceAxis"
@@ -324,13 +358,11 @@
             [describeX]="describeSpeed"
             (markerChange)="onSteeringMarker($event)"></app-curve-editor>
           <p class="note">
-            Full lock {{ car ? fmt(steeringLockDeg(car), 1) : '–' }}° (atan(WheelBase / TurningCircleRadius): the outer
-            front wheel; the inner one atan(WheelBase / (TurningCircleRadius − FrontTrackWidth)), 0x427460); centre to
-            full lock in {{ stepsToLock() }} physics steps (TurninRamp / 128 per step), lock to lock in
-            {{ stepsAcross() }} (TurnoutRamp / 128 per step to the centre, TurninRamp / 128 on). The chart: the share of
-            full lock a full steering position gives without a slide (0x4289a0); a position p (0..1) gives f × p² + (1 −
-            f) × p of it, f = clamp((speed − BaseDampingVelocity) / RangeDampingVelocity, 0, 1), and in a slide the
-            bound widens to the rear wheel's slip angle / the lock.
+            Full lock {{ car ? fmt(steeringLockDeg(car), 1) : '–' }}° at the outer front wheel (the inner one turns
+            more). Centre to full lock takes {{ stepsToLock() }} physics steps, lock to lock {{ stepsAcross() }}. The
+            chart: the share of full lock a full steering input gives by speed, outside a slide. It falls from
+            BaseDampingVelocity over RangeDampingVelocity to DampingLimit; a partial input turns less than in proportion
+            at speed. In a slide the limit opens up.
           </p>
           <ng-container *ngTemplateOutlet="sliders; context: { $implicit: steeringSliders }"></ng-container>
         </div>

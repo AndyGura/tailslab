@@ -253,9 +253,12 @@ export type Nfs6Car = {
   mass: number;
   wheelBase: number;
   frontTrack: number;
+  rearTrack: number;
   height: number;
   frontGripBias: number;
   heightOfGravity: number;
+  frontRollStiffness: number;
+  rearRollStiffness: number;
   drag: number;
   frontDownforce: number;
   rearDownforce: number;
@@ -285,7 +288,8 @@ export type Nfs6Car = {
 };
 
 // a tyre section's keys the force lookups read (CarIni_ReadTire 0x422550; missing: TypeCode none, PeakFriction 1.6,
-// the others 1), PeakFriction raised to its floor and the wheels' grip factor of its SectionWidth (`tireGripFactor`)
+// TractionCoefft 0.4, the others 1), PeakFriction raised to its floor and the wheels' grip factor of its SectionWidth
+// (`tireGripFactor`)
 export type Nfs6Tire = {
   typeCode: number | null;
   forceScale: number;
@@ -293,6 +297,7 @@ export type Nfs6Tire = {
   momentScale: number;
   rollingResistance: number;
   peakFriction: number;
+  tractionCoefft: number;
   grip: number;
 };
 
@@ -315,6 +320,7 @@ const tireOf = (t: any): Nfs6Tire => {
     momentScale: num(t.AligningMomentScale, 1),
     rollingResistance: num(t.RollingResistanceFactor, 1),
     peakFriction: peakFrictionOf(num(t.PeakFriction, 1.6), typeCode, forceScale),
+    tractionCoefft: num(t.TractionCoefft, 0.4),
     grip: tireGripFactor(t.SectionWidth),
   };
 };
@@ -358,9 +364,12 @@ export const nfs6Car = (data: any, automatic = true): Nfs6Car => {
     mass: num(basic.Mass, 0) + BRAKES_AND_TYRES_KG,
     wheelBase: num(basic.WheelBase, 0),
     frontTrack: num(basic.FrontTrackWidth, 0),
+    rearTrack: num(basic.RearTrackWidth, 0),
     height: num(basic.VehicleHeight, 0),
     frontGripBias: num(basic.FrontGripBias, 0.5),
     heightOfGravity: num(basic.HeightOfGravity, 0),
+    frontRollStiffness: num(basic.FrontRollStiffness, 0),
+    rearRollStiffness: num(basic.RearRollStiffness, 0),
     drag,
     dragWithTires: drag + extraDrag(tireFront.SectionWidth) + extraDrag(tireRear.SectionWidth),
     frontDownforce: num(basic.AeroFrontDownforceCoefficient, 0),
@@ -431,25 +440,50 @@ export const tireMomentLoadFactor = (load: number) => {
 export const tireGripFactor = (sectionWidthMm: number) =>
   clamp(Math.sqrt((Math.max(num(sectionWidthMm, 0), 0) * 0.001) / 0.215), 0.9, 1.5);
 
-// 0x423f30: a wheel's lateral force, N, at a slip angle (degrees) and wheel load, times its grip factor, signed as the
-// slip (the game's is against it); the game also adds a camber term of the wheel's +0x18 (the body's angle +0x170:
-// left out). A negative ForceScale or SlipAngleScale turns it round, as in the game. null: TypeCode out of the table
-export const tireLateralForce = (tire: Nfs6Tire, slipDeg: number, load: number): number | null => {
+// 0x423f30: a wheel's lateral force, N, at a slip angle (degrees) and wheel load, times its grip factor, plus the
+// camber term (the wheel's +0x18, turns: `camberOf`) × 180 × 0.01 × load added to the size before the sign, so it adds
+// grip at every slip angle. Signed as the slip (the game's is against it; at 0 the game's sign is kept, so the camber
+// term points against a positive slip). A negative ForceScale or SlipAngleScale turns it round, as in the game. null:
+// TypeCode out of the table. Checked against the exe's code run in an emulator (100k inputs)
+export const tireLateralForce = (tire: Nfs6Tire, slipDeg: number, load: number, camber = 0): number | null => {
   const type = tire.typeCode === null ? undefined : TIRE_TYPES[tire.typeCode];
   if (!type) return null;
   const position = tireCurvePosition(tire, slipDeg);
-  const f = tireForceLoadFactor(load) * tireCurveAt(type.force, position) * tire.forceScale * tire.grip;
-  return position < 0 ? -f : f;
+  const curve = tireForceLoadFactor(load) * tireCurveAt(type.force, position) * tire.forceScale;
+  const f = (curve + camber * 1.8 * load) * tire.grip;
+  return position > 0 ? f : -f;
 };
 
-// 0x424080: a wheel's aligning moment, N·m, as tireLateralForce
-export const tireAligningMoment = (tire: Nfs6Tire, slipDeg: number, load: number): number | null => {
+// 0x424080: a wheel's aligning moment, N·m, as tireLateralForce, the camber term × 0.15; signed as the slip, as the
+// game's. The handling uses only the size of the four wheels' moments (0x4280d0: against the yaw rate)
+export const tireAligningMoment = (tire: Nfs6Tire, slipDeg: number, load: number, camber = 0): number | null => {
   const type = tire.typeCode === null ? undefined : TIRE_TYPES[tire.typeCode];
   if (!type) return null;
   const position = tireCurvePosition(tire, slipDeg);
-  const m = tireMomentLoadFactor(load) * tireCurveAt(type.moment, position) * tire.momentScale * tire.grip;
+  const curve = tireMomentLoadFactor(load) * tireCurveAt(type.moment, position) * tire.momentScale;
+  const m = (curve + camber * 1.8 * load * 0.15) * tire.grip;
   return position < 0 ? -m : m;
 };
+
+// 0x426600: a wheel's camber term +0x18, turns: |the body's roll +0x170 × 1.05| front, × 1.02 rear, at most 1/12 turn
+// (0x428630; plus the tyre record's +0x10 / 180, always 0)
+export const camberOf = (rollDeg: number, front: boolean) =>
+  Math.min(Math.abs((rollDeg / 360) * (front ? 1.05 : 1.02)), 1 / 12);
+
+// 0x4277d0: the slip angle (degrees) the curves read at a speed S, m/s (|forward speed| + |the larger CG-to-axle
+// distance × yaw rate|; here the speed alone): below 0.25 m/s none (null: each wheel gets mass / 4 × −30 × the
+// sideways speed instead, no moment); below 6 m/s, for a wheel whose slip ratio is under 0.15 (as a rolling one's),
+// slip × f + (1 − f) × sin(slip) / 120 turn, f = (S − 0.25) / 5.75, clamped to ±1 turn
+export const slowSpeedSlip = (slipDeg: number, speed: number): number | null => {
+  const s = Math.abs(speed);
+  if (s < 0.25) return null;
+  if (s >= 6) return slipDeg;
+  const f = (s - 0.25) * 0.173913;
+  const turns = slipDeg / 360;
+  return clamp(turns * f + (1 - f) * Math.sin(2 * Math.PI * turns) * (1 / 120), -1, 1) * 360;
+};
+// 0x4279ab: above S = 6 m/s a lateral force of 10 N or less is 0
+export const LATERAL_FORCE_CUT = 10;
 
 // the road surfaces, 0x43e400: the table 0x6943a8 (23 records of 0x30 bytes, static grip +4, sliding grip +8; an index
 // outside 0..22 reads entry 0), named by the force feedback keys 0x43e000 reads into them. Every surface counts as
@@ -565,20 +599,52 @@ export const frontDownforce = (car: Nfs6Car, speed: number) => car.frontDownforc
 export const rearDownforce = (car: Nfs6Car, speed: number) => car.rearDownforce * Math.abs(speed) * G;
 export const bodyLift = (car: Nfs6Car, speed: number) => HALF_AIR_DENSITY * car.lift * frontalArea(car) * speed * speed;
 
-// a wheel's load at a forward speed on a level road, N, in 0x426600's order: the static load (0x425c30); the air drag's
-// pitch moment, front wheels - / rear wheels + HeightOfGravity x 0.909 x drag / the axle's distance to the centre of
-// gravity / 2, and the body lift, -bodyLift / 4 each (0x424660; both while the rigid body's word +0x254 is 0, as while
-// driving: a non-zero one also disengages the clutch, 0x4290c0; the lift with the four wheels on the ground; the body's
-// pitch taken as 0); the axle's downforce / 2 (0x424530); each clamped at 0. Without the load shifts of acceleration,
-// cornering and the body's lean (0x426e60, 0x4271a0)
-export const wheelLoadAtSpeed = (car: Nfs6Car, front: boolean, speed: number) => {
+// a steady turn for `wheelLoadAtSpeed`: the sideways acceleration, g, the body's roll towards the outer wheels,
+// degrees, and which wheel of the axle
+export type Nfs6Cornering = { lateralG: number; rollDeg: number; outer: boolean };
+export const NO_CORNERING: Nfs6Cornering = { lateralG: 0, rollDeg: 0, outer: true };
+
+// a wheel's load at a forward speed on a level road, N, in 0x426600's order (the loads checked against the exe's code
+// run in an emulator):
+// - the static load (0x425c30)
+// - in a turn (0x426e60, above 6 m/s and 0.02 g): ± the acceleration / the axle's track × max(HeightOfGravity × 0.909
+//   − 0.8 × the axle's tyre radius, 0) × the axle's load / 9.81, clamped at 0
+// - the body's roll (0x4271a0, above 0.25 m/s): ± sin(roll) × the sprung weight (Mass × 0.9 × 9.81) × the OTHER axle's
+//   roll stiffness / the sum, clamped at 0
+// - the air drag's pitch moment, front wheels − / rear wheels + HeightOfGravity × 0.909 × drag / the axle's distance to
+//   the centre of gravity / 2, and the body lift, −bodyLift / 4 each (0x424660; both while the rigid body's word +0x254
+//   is 0, as while driving; the lift with the four wheels on the ground; the body's pitch taken as 0)
+// - the axle's downforce / 2 (0x424530)
+// each clamped at 0. Without the longitudinal transfer and pitch of acceleration and braking
+export const wheelLoadAtSpeed = (car: Nfs6Car, front: boolean, speed: number, cornering = NO_CORNERING) => {
   const v = Math.abs(speed);
+  const side = cornering.outer ? 1 : -1;
+  const axleLoad = staticWheelLoad(car, front) * 2;
+  let load = axleLoad / 2;
+  const accel = cornering.lateralG * G;
+  if (v > 6 && Math.abs(accel) > G * 0.02) {
+    const track = front ? car.frontTrack : car.rearTrack;
+    const radius = front ? car.frontRadius : car.rearRadius;
+    const height = Math.max(car.heightOfGravity * 0.9090909 - 0.8 * radius, 0);
+    if (track) load = Math.max(load + (side * accel * height * axleLoad) / G / track, 0);
+  }
+  const stiffness = car.frontRollStiffness + car.rearRollStiffness;
+  if (v > 0.25 && cornering.rollDeg && stiffness) {
+    const share = (front ? car.rearRollStiffness : car.frontRollStiffness) / stiffness;
+    const sprungWeight = (car.mass - BRAKES_AND_TYRES_KG) * 0.9 * G;
+    load = Math.max(load + side * Math.sin((cornering.rollDeg * Math.PI) / 180) * share * sprungWeight, 0);
+  }
   const distance = (front ? 1 - car.frontGripBias : car.frontGripBias) * car.wheelBase;
   const shift = distance ? (car.heightOfGravity * 0.9090909 * aeroDrag(car, v)) / distance / 2 : 0;
-  let load = Math.max(staticWheelLoad(car, front) + (front ? -shift : shift), 0);
+  load = Math.max(load + (front ? -shift : shift), 0);
   load = Math.max(load - bodyLift(car, v) / 4, 0);
   return Math.max(load + (front ? frontDownforce(car, v) : rearDownforce(car, v)) / 2, 0);
 };
+
+// 0x427dc0: a wheel starts to spin up or lock once its combined force (before the friction circle) is above
+// TractionCoefft × static friction × load
+export const spinThreshold = (tire: Nfs6Tire, friction: { static: number }, load: number) =>
+  tire.tractionCoefft * friction.static * load;
 
 // Gearbox_ShiftSpeed 0x415780: automatic up-shift speed out of gear (2.. top - 1), m/s; -1 for no up-shift
 export const shiftSpeed = (car: Nfs6Car, gear: number): number => {

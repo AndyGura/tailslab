@@ -8,6 +8,7 @@ import { Nfs6CarIniBlockUiComponent } from './nfs6-car-ini.block-ui.component';
 import { fmt } from '../player-car-physics.block-ui/car-specs';
 import {
   aeroDrag,
+  camberOf,
   driveForce,
   driveLayout,
   frictionCircle,
@@ -24,6 +25,8 @@ import {
   rollingResistance,
   rpmPerMps,
   shiftSpeed,
+  slowSpeedSlip,
+  spinThreshold,
   staticWheelLoad,
   steeringLimit,
   steeringLockDeg,
@@ -296,7 +299,7 @@ describe('nfs6-car-specs', () => {
     // with the grip factor of the 225 mm front tyres
     const grip = Math.sqrt(225 / 215);
     const k = tireForceLoadFactor(4000) * grip;
-    expect(tireLateralForce(tire, 0, 4000)).toBe(0);
+    expect(Math.abs(tireLateralForce(tire, 0, 4000)!)).toBe(0);
     expect(tireLateralForce(tire, 1, 4000)).toBeCloseTo(620 * 1.15 * k, 3);
     expect(tireLateralForce(tire, 2, 4000)).toBeCloseTo(1240 * 1.15 * k, 3);
     expect(tireLateralForce(tire, 18, 4000)).toBeCloseTo(5700 * 1.15 * k, 3);
@@ -318,6 +321,33 @@ describe('nfs6-car-specs', () => {
     data.tire_rear.SectionWidth = 335;
     expect(tireLateralForce(nfs6Car(data).rearTire, 18, 4000)! / force).toBeCloseTo(Math.sqrt(335 / 295), 6);
     expect(tireAligningMoment(nfs6Car(data).rearTire, 4, 4000)! / moment).toBeCloseTo(Math.sqrt(335 / 295), 6);
+  });
+
+  // the values NFSHP2.exe's 0x423f30 / 0x424080 / 0x4277d0 gave, run in an emulator on the same inputs
+  it('adds the camber term to the size of the force at every slip angle, as the exe', () => {
+    const tire = { ...nfs6Car(car911t()).frontTire, momentScale: 0.9, grip: 1.171 };
+    expect(tireLateralForce(tire, 0, 3482, 0.03)).toBeCloseTo(-220.18078, 2);
+    expect(tireAligningMoment(tire, 0, 3482, 0.03)).toBeCloseTo(33.02712, 3);
+    expect(tireLateralForce(tire, 5, 3482)).toBeCloseTo(2917.74178, 2);
+    expect(tireLateralForce(tire, 5, 3482, 0.03)).toBeCloseTo(3137.92255, 2);
+    expect(tireAligningMoment(tire, 5, 3482, 0.03)).toBeCloseTo(136.23687, 3);
+    expect(tireLateralForce(tire, -5, 3482, 0.03)).toBeCloseTo(-3137.92255, 2);
+    // a 3° roll: 1.05 x 3 / 360 turn at the front, 1.02 x at the rear; at most 1/12 turn
+    expect(camberOf(3, true)).toBeCloseTo((1.05 * 3) / 360, 9);
+    expect(camberOf(-3, false)).toBeCloseTo((1.02 * 3) / 360, 9);
+    expect(camberOf(60, true)).toBe(1 / 12);
+    expect(camberOf(3, true) * 1.8).toBeCloseTo(0.01575, 6);
+  });
+
+  it('reads the curves at a smaller slip angle below 6 m/s and none below 0.25 m/s, as the exe', () => {
+    expect(slowSpeedSlip(10, 0.1)).toBeNull();
+    expect(slowSpeedSlip(10, 0.25)).toBeCloseTo(0.520945, 5);
+    expect(slowSpeedSlip(10, 1)).toBeCloseTo(1.757343, 5);
+    expect(slowSpeedSlip(10, 3)).toBeCloseTo(5.054406, 5);
+    expect(slowSpeedSlip(10, -5)).toBeCloseTo(8.351469, 5);
+    expect(slowSpeedSlip(10, 6)).toBe(10);
+    const tire = nfs6Car(car911t()).frontTire;
+    expect(tireLateralForce(tire, slowSpeedSlip(10, 3)!, 3482)).toBeCloseTo(2579.6155, 1);
   });
 
   it('turns the tyre forces round for negative scales, as the game', () => {
@@ -381,6 +411,44 @@ describe('nfs6-car-specs', () => {
     expect(wheelLoadAtSpeed(lifting, true, v)).toBeCloseTo(frontDownforce(lifting, v) / 2, 3);
   });
 
+  // the loads NFSHP2.exe's 0x426e60 / 0x4271a0 gave in an emulator (static loads 3482 / 3772 N, no aero)
+  it('moves load to the outer wheels in a turn and with the body roll, as 0x426e60 / 0x4271a0', () => {
+    const data = car911t();
+    Object.assign(data.basic, {
+      AeroDragCoefficient: 0,
+      AeroFrontDownforceCoefficient: 0,
+      AeroRearDownforceCoefficient: 0,
+    });
+    data.tire_front.SectionWidth = data.tire_rear.SectionWidth = 215;
+    const car = nfs6Car(data);
+    const turn = (front: boolean, outer: boolean, lateralG: number, rollDeg: number, speed = 30) =>
+      wheelLoadAtSpeed(car, front, speed, { lateralG, rollDeg, outer }) - staticWheelLoad(car, front);
+    // 1 g: the radius the exe took was the 225 / 295 mm tyres', here both 215 mm, so compare the formula's parts
+    const h = (r: number) => Math.max(0.3517 * 0.9090909 - 0.8 * r, 0);
+    expect(turn(true, true, 1, 0)).toBeCloseTo(
+      (G / 1.465) * h(car.frontRadius) * ((2 * staticWheelLoad(car, true)) / G),
+      6,
+    );
+    expect(turn(false, false, 1, 0)).toBeCloseTo(
+      -(G / 1.522) * h(car.rearRadius) * ((2 * staticWheelLoad(car, false)) / G),
+      6,
+    );
+    // 3° of roll: the front wheels take the rear stiffness's share (338.5 N), the rear ones the front's (326.4 N)
+    expect(turn(true, true, 0, 3)).toBeCloseTo(338.5, 0);
+    expect(turn(true, false, 0, 3)).toBeCloseTo(-338.5, 0);
+    expect(turn(false, true, 0, 3)).toBeCloseTo(326.4, 0);
+    // no transfer at or below 6 m/s or 0.02 g, no roll shift below 0.25 m/s
+    expect(turn(true, true, 1, 0, 5)).toBe(0);
+    expect(turn(true, true, 0.01, 0)).toBe(0);
+    expect(turn(true, true, 0, 3, 0.2)).toBe(0);
+  });
+
+  it('starts a wheel spinning above TractionCoefft x static friction x load, as 0x427dc0', () => {
+    const tire = nfs6Car(car911t()).frontTire;
+    expect(tire.tractionCoefft).toBe(0.4);
+    expect(spinThreshold(tire, { static: 1.7 }, 3000)).toBeCloseTo(0.4 * 1.7 * 3000, 6);
+  });
+
   it('computes the rolling resistance from RollingResistanceFactor, signed', () => {
     const car = nfs6Car(car911t());
     expect(staticWheelLoad(car, true) + staticWheelLoad(car, false)).toBeCloseTo((car.mass * G) / 2, 6);
@@ -441,30 +509,32 @@ describe('Nfs6CarIniBlockUiComponent', () => {
   });
 
   it("draws both axles' grip by slip angle through the friction circle and the rolling resistance", () => {
-    // the 911's curves reach above the friction on paved road at its static loads
-    expect(component.gripSeries.map(s => s.id)).toEqual(['force0', 'curve0', 'moment0', 'force1', 'curve1', 'moment1']);
+    // at 60 km/h the downforce keeps the 911's front curve below its friction on paved road, the rear one not
+    expect(component.gripSpeedKmh).toBe(60);
+    expect(component.gripSeries.map(s => s.id)).toEqual(['force0', 'moment0', 'force1', 'curve1', 'moment1']);
     expect(component.gripSeries[0].label).toContain('Front: High Performance');
     const car = nfs6Car(car911t());
-    const load = staticWheelLoad(car, true);
+    const load = wheelLoadAtSpeed(car, true, 60 / 3.6);
     const friction = tireFriction(car.frontTire, NFS6_SURFACES[NFS6_PAVED_SURFACE]);
-    // at the curve's peak (18°) the circle lets less through than at the friction line, where the force peaks
+    // at the curve's peak (18°) the circle lets less through than the curve
     const at18 = component.gripSeries[0].points.find(p => p.x === 18)!;
     expect(at18.y).toBeCloseTo(
       frictionCircle(tireLateralForce(car.frontTire, 18, load)!, 0, 0, load, friction).lateral,
       6,
     );
-    expect(at18.y).toBeLessThan(friction.static * load);
+    const top = Math.max(...component.gripSeries[0].points.map(p => p.y));
     const peak = component.gripMarkers.find(m => m.id === 'peak0')!.value;
-    expect(peak).toBeGreaterThan(12);
-    expect(peak).toBeLessThan(13);
-    expect(tireLateralForce(car.frontTire, peak, load)!).toBeCloseTo(friction.static * load, 3);
-    expect(Math.max(...component.gripSeries[0].points.map(p => p.y))).toBeCloseTo(friction.static * load, 3);
+    expect(component.gripSeries[0].points.find(p => p.x === peak)!.y).toBe(top);
     expect(component.gripMarkers.find(m => m.id === 'friction0')!.value).toBeCloseTo(friction.static * load, 6);
+    expect(component.gripMarkers.find(m => m.id === 'spin0')!.value).toBeCloseTo(0.4 * friction.static * load, 6);
+    // the aligning moment as its size
+    expect(Math.min(...component.gripSeries[1].points.map(p => p.y))).toBeGreaterThanOrEqual(0);
     expect(component.aeroSeries.map(s => s.id)).toContain('rolling');
   });
 
-  it('draws the grip on another road and at a speed', () => {
+  it('draws the grip on another road, at a speed and in a turn', () => {
     const peak = () => Math.max(...component.gripSeries[0].points.map(p => p.y));
+    const peakAngle = () => component.gripMarkers.find(m => m.id === 'peak0')!.value;
     const paved = peak();
     component.onGripSurface('2');
     expect(peak()).toBeLessThan(paved);
@@ -473,8 +543,30 @@ describe('Nfs6CarIniBlockUiComponent', () => {
     const car = nfs6Car(car911t());
     expect(component.gripSeries[0].label).toContain(`${fmt(wheelLoadAtSpeed(car, true, 200 / 3.6), 0)} N load`);
     expect(peak()).toBeGreaterThan(paved);
+    // below 21.6 km/h the curve stretches out, below 0.9 km/h there's none
+    component.onGripSpeed('60');
+    const fast = peakAngle();
+    component.onGripSpeed('10');
+    expect(peakAngle()).toBeGreaterThan(fast);
+    expect(component.gripNotice).toContain('21.6 km/h');
     component.onGripSpeed('');
     expect(component.gripSpeedKmh).toBe(0);
+    expect(component.gripSeries).toEqual([]);
+    expect(component.gripNotice).toContain('0.9 km/h');
+    // a turn: the outer wheel more loaded than the inner one
+    component.onGripSpeed('100');
+    component.onGripLateralG('1.5');
+    component.onGripRoll('4');
+    expect(component.gripSeries[0].label).toContain('Front outer');
+    const cornering = { lateralG: 1.5, rollDeg: 4, outer: true };
+    expect(component.gripSeries[0].label).toContain(
+      `${fmt(wheelLoadAtSpeed(car, true, 100 / 3.6, cornering), 0)} N load`,
+    );
+    component.onGripWheel('inner');
+    expect(component.gripSeries[0].label).toContain('Front inner');
+    expect(component.gripSeries[0].label).toContain(
+      `${fmt(wheelLoadAtSpeed(car, true, 100 / 3.6, { ...cornering, outer: false }), 0)} N load`,
+    );
   });
 
   it('writes a dragged torque point as one change', () => {

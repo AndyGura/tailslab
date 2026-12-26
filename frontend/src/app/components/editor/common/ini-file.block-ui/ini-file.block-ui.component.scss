@@ -34,9 +34,11 @@ h2 {
     border-bottom: 1px solid rgba(0, 0, 0, 0.06);
   }
 
+  // every cell's first line centred on the 24px value row (the input and its 24px button)
   .key {
     font-family: monospace;
     white-space: nowrap;
+    line-height: 24px;
   }
 
   .value {
@@ -47,13 +49,23 @@ h2 {
     }
   }
 
+  .value-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 24px;
+  }
+
   .unit {
     white-space: nowrap;
     color: rgba(0, 0, 0, 0.6);
+    line-height: 24px;
   }
 
   .description {
     min-width: 260px;
+    line-height: 18px;
+    padding-top: 6px; // the 18px line's middle at the 24px row's, 3px below the other cells' padding
   }
 
   tr.not-read .key,
@@ -73,6 +85,7 @@ h2 {
     display: inline-flex;
     align-items: center;
     gap: 2px;
+    min-height: 24px;
 
     .index {
       font-size: 10px;
@@ -93,10 +106,6 @@ h2 {
   .key-input {
     font-family: monospace;
   }
-}
-
-.small {
-  transform: scale(0.75);
 }
 
 .group-item {
