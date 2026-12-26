@@ -118,6 +118,17 @@ h3 {
   }
 }
 
+// the NFS6 tyre table: one line a cell, the TypeCode select no wider than its usual names
+.tire-table {
+  td {
+    white-space: nowrap;
+  }
+
+  select {
+    max-width: 13em;
+  }
+}
+
 // parameter fields in an even grid, arrays (tables) on a row of their own
 :host ::ng-deep app-compound-block-ui .container.horizontal {
   display: grid;

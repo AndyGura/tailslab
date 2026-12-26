@@ -38,22 +38,24 @@
                 }
               </div>
             } @else {
-              <input
-                [type]="row.kind === 'string' ? 'text' : 'number'"
-                [value]="display(values?.[row.field])"
-                [placeholder]="placeholder(row)"
-                [disabled]="!!disabled"
-                (change)="onKeyInput(base.concat([row.field]), $any($event.target).value, row.kind)" />
-              @if (values?.[row.field] !== null && values?.[row.field] !== undefined) {
-                <button
-                  mat-icon-button
-                  class="small"
-                  matTooltip="Remove the key from the file (the game then takes its default)"
+              <div class="value-row">
+                <input
+                  [type]="row.kind === 'string' ? 'text' : 'number'"
+                  [value]="display(values?.[row.field])"
+                  [placeholder]="placeholder(row)"
                   [disabled]="!!disabled"
-                  (click)="removeKey(base.concat([row.field]))">
-                  <mat-icon>close</mat-icon>
-                </button>
-              }
+                  (change)="onKeyInput(base.concat([row.field]), $any($event.target).value, row.kind)" />
+                @if (values?.[row.field] !== null && values?.[row.field] !== undefined) {
+                  <button
+                    mat-icon-button
+                    class="mat-icon-button-sm-24"
+                    matTooltip="Remove the key from the file (the game then takes its default)"
+                    [disabled]="!!disabled"
+                    (click)="removeKey(base.concat([row.field]))">
+                    <mat-icon>close</mat-icon>
+                  </button>
+                }
+              </div>
             }
           </td>
           <td class="unit">{{ row.unit }}</td>
@@ -87,7 +89,7 @@
         [value]="kv.value"
         [disabled]="!!disabled"
         (change)="setValue(path.concat([i, 'value']), $any($event.target).value)" />
-      <button mat-icon-button class="small" [disabled]="!!disabled" (click)="removeOtherKey(path, i)">
+      <button mat-icon-button class="mat-icon-button-sm-24" [disabled]="!!disabled" (click)="removeOtherKey(path, i)">
         <mat-icon>delete</mat-icon>
       </button>
     </div>
@@ -179,7 +181,11 @@
                 (change)="setValue(['other_sections', i, 'section'], $any($event.target).value)" />
               ]
             </label>
-            <button mat-icon-button class="small" [disabled]="!!disabled" (click)="removeOtherSection(i)">
+            <button
+              mat-icon-button
+              class="mat-icon-button-sm-24"
+              [disabled]="!!disabled"
+              (click)="removeOtherSection(i)">
               <mat-icon>delete</mat-icon>
             </button>
           </div>
