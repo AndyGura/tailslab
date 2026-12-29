@@ -1,1 +1,0 @@
-import{x as It}from"./chunk-CToFGk2_.js";var s=o=>{o.colorSpace=`srgb`,o.anisotropy=8,o.magFilter=It,o.minFilter=It};export{s as t};
