@@ -89,7 +89,9 @@ def prop_mtl(materials: List[str], texture_path: Callable[[str], str], exists: C
                 'Ks 0.000000 0.000000 0.000000\nillum 1\nNs 0.000000'
             )
         else:
-            text += MTL_ENTRY_TEMPLATE.substitute({'texture_name': material, 'texture_path': texture_path(material)})
+            text += MTL_ENTRY_TEMPLATE.substitute(
+                {'texture_name': material, 'texture_path': texture_path(material), 'illum': 1}
+            )
     return text.lstrip('\n') + '\n'
 
 

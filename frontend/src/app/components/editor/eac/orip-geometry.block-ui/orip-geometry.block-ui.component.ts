@@ -1,11 +1,10 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
-import { BufferAttribute, Mesh, MeshBasicMaterial, Object3D, Texture } from 'three';
+import { BufferAttribute, Mesh, Object3D } from 'three';
 import {
   EditorControl,
   EditorControlGroup,
   ModelEditorComponent,
 } from '../../common/model-editor/model-editor.component';
-import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
 import { splitId } from '../../../../utils/join-id';
 import { CAR_FEATURES_TITLE, carFeatureControls } from '../../common/model-editor/car-preview-controls';
 import {
@@ -125,19 +124,6 @@ export class OripGeometryBlockUiComponent extends ModelBlockUiBase<TnfsCarMeshCo
     const load = this.shown.start();
     // nothing of the previous model stays: its controls would drive a disposed controller
     this.customControls = [];
-    // TNFS draws texels unfiltered (PC and PSX), and the car colors are replaced by exact texel color
-    obj.traverse(o => {
-      if (o instanceof Mesh) {
-        for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
-          const map: Texture | null = (material as MeshBasicMaterial).map;
-          if (map) {
-            setupNfs1Texture(map);
-            map.generateMipmaps = false;
-            map.needsUpdate = true;
-          }
-        }
-      }
-    });
     const isConsoleCar = this.isPsxCar || this.isSaturnCar;
     if (this.isCar) {
       try {

@@ -946,7 +946,8 @@ export class Nfs6Ps2CarMeshController implements CarMeshController {
         this.shade(o, lighting, !!options.srgbVertexColors);
       }
       for (const material of o.material instanceof Array ? o.material : [o.material]) {
-        // the game's shading in the vertex colours (exports without lighting)
+        // the game's shading in the vertex colours (exports without lighting). A shaded object's material reads them
+        // in its shader (`shade`), with `vertexColors` on too: a GLB's COLOR_0 turns it on already (GLTFLoader)
         if (!lighting && geometry.getAttribute('color') && !material.vertexColors) {
           material.vertexColors = true;
           material.needsUpdate = true;

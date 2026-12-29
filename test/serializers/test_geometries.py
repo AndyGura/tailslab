@@ -27,8 +27,9 @@ from serializers.geometries import (
     orip_material_names,
     orip_material_texture,
     texture_alpha_mode,
+    tnfs_material_look,
 )
-from serializers.common.three_d import SubMesh
+from serializers.common.three_d import Scene, SubMesh
 from serializers.misc.nfs5_car_model import (
     nfs5_car_packages,
     nfs5_car_tpg_info,
@@ -1128,9 +1129,10 @@ class TestCrpGeometrySerializer(unittest.TestCase):
                     self.assertEqual(img.size, (size, size))
             with open(os.path.join(out, 'material.mtl')) as f:
                 mtl = f.read()
+            # and the meshes without a texture white (unlit: a car)
             self.assertEqual(
                 re.findall(r'newmtl (\S+)', mtl),
-                ['page_0', 'page_1', 'page_2', 'page_3', 'page_3_alpha', 'page_4_alpha'],
+                ['page_0', 'page_1', 'page_2', 'page_3', 'page_3_alpha', 'page_4_alpha', 'untextured'],
             )
             # only glass is translucent; the other pages' alpha is the paint band (data for a shader)
             self.assertEqual(
@@ -1305,7 +1307,7 @@ class TestCrpGeometrySerializer(unittest.TestCase):
             with open(os.path.join(out, 'material.mtl')) as f:
                 self.assertEqual(
                     re.findall(r'newmtl (\S+)', f.read()),
-                    ['page_0', 'page_1', 'page_2', 'page_3', 'page_3_alpha', 'page_4_alpha'],
+                    ['page_0', 'page_1', 'page_2', 'page_3', 'page_3_alpha', 'page_4_alpha', 'untextured'],
                 )
 
     @unittest.skipUnless(os.path.exists('test/samples/alps.crp'), 'needs NFS5 track sample test/samples/alps.crp')
@@ -2880,3 +2882,28 @@ class TestNfs5TrackOptionalFiles(unittest.TestCase):
             finally:
                 for path in (track_path, flares_path):
                     clear_file_cache(path)
+
+
+class TestTnfsMaterialLook(unittest.TestCase):
+    def _scene(self, is_car):
+        meshes = []
+        for name, texture in [('shad', 'shad'), ('rsid', 'rsid'), ('lbl__lt_frnt__circ', 'circ')]:
+            mesh = SubMesh()
+            mesh.name = name
+            mesh.texture_id = texture
+            meshes.append(mesh)
+        scene = Scene(sub_meshes=meshes, mtl_texture_names=['shad', 'rsid', 'circ'])
+        tnfs_material_look(scene, meshes, is_car)
+        return scene
+
+    def test_car_is_cut_out_at_full_alpha_but_its_shadow(self):
+        scene = self._scene(is_car=True)
+        self.assertTrue(scene.unlit)
+        self.assertEqual((scene.texture_filter, scene.texture_wraps), ('nearest', ('clamp', 'clamp')))
+        self.assertEqual(scene.mtl_texture_alpha_modes, {'shad': 'blend', 'rsid': 'cutout', 'circ': 'cutout'})
+        self.assertEqual(scene.mtl_alpha_cutoffs, {'rsid': 1.0, 'circ': 1.0})
+
+    def test_prop_is_cut_out_at_half_alpha(self):
+        scene = self._scene(is_car=False)
+        self.assertEqual(scene.mtl_texture_alpha_modes, dict.fromkeys(['shad', 'rsid', 'circ'], 'cutout'))
+        self.assertEqual(scene.mtl_alpha_cutoffs, dict.fromkeys(['shad', 'rsid', 'circ'], 0.5))

@@ -35,7 +35,8 @@ Related skills: `track-viewer-and-3d-export` (TRK levels of detail, road lines, 
   writes node extras on each sub-mesh (`geo_sub_mesh_properties`, `Scene.object_properties`): `geo_part` (part index
   0..31), `geo_part_pos` (the part's `pos`, its pivot, on the GLB axes: `[x, z, y]` of the GEO), `frames` (texture
   animation frames, >= 1: tyres 4, brake lights 2) and `color_keyed` (polygon flag bit 3). A key whose value differs
-  between the polygons of a sub-mesh is left out with a warning (none in the game files). nfs-web reads these keys:
+  between the polygons of a sub-mesh is left out with a warning (none in the game files). Materials as nfs-web draws
+  the cars, those of TNFS (`tnfs_material_look`): unlit, nearest, clamped, cut out at alpha 1.0. nfs-web reads these keys:
   keep them stable. Flags and part meanings: `resources/eac/geometries/nfs2.py` (verified in nfs2sen.exe).
 - Vertex normals (GEO files have none): `geo_vertex_normals` computes them as nfs2sea.exe (the 3Dfx build) does at
   load for its car reflections (`R3DCar_ComputeVoodooNormals` 0x46ed80, nfs-web `decomp/nfs2/nfs2sea.exe.gzf`; the
