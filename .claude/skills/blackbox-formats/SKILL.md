@@ -273,19 +273,27 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   the driver's DRIVER_PLAYER (DRIVER_A meshes) DRIVER_CUTOUT;
   the window slots `WINDOW_<side>` show WINDOW_FRONT (`NFSMW_WINDOW_SLOTS`, aliased under their own names as NFSU's).
 - Lights and effect: flares (`nfsu_car_flares`) NFSU2's head / brake layers without a bulb colour, tail lights 0.5,
-  reverse lights (LEFT_ / RIGHT_REVERSE), cop lights COPLIGHTRED / BLUE / WHITE / BRIGHTRED / BRIGHTBLUE / ORANGE flashing
-  as the exe (`nfsmwSirenIntensities`, headlights wig-wag), not weighted by facing (`facing` false). Light material
-  parameters `nfsmw_light_material_params` (envmap x 1, specular power x 1, alpha range x 0.25, every material's
-  environment term); the car effect (`shadeNfsmw`): the front end's 3 directional lights (`NFSMW_LIGHTS`), diffuse x
-  light, 2 (N.H)^8 specular, the environment's red scale, the vertex colour's red x 2 as occlusion. Markers: every NFSMW
-  marker named (`NFSU_CAR_MARKER_NAMES`: reverse, cop lights, SPOILER2, brakes, doors / hood / trunk of COPMIDSIZEINT).
+  reverse lights (LEFT_ / RIGHT_REVERSE), cop lights COPLIGHTRED / BLUE / WHITE / BRIGHTRED / BRIGHTBLUE / ORANGE
+  flashing as the exe (`nfsmwSirenIntensities`, headlights wig-wag), not weighted by facing (`facing` false). Light
+  material parameters `nfsmw_light_material_params` (envmap x 1, specular power x 1, alpha range x 0.25, every
+  material's environment term). Markers: every NFSMW marker named (`NFSU_CAR_MARKER_NAMES`: reverse, cop lights,
+  SPOILER2, brakes, doors / hood / trunk of COPMIDSIZEINT).
+- The car effect (`shadeNfsmw`; nfs-web `decomp/nfsmw/port-work/rendering/reflections.md`): IDI_CAR_FX's technique of a
+  shadow level (shader 3, ps_2_x), the one speed.exe draws the car with in the player's view within 400 m with shadow
+  detail on (0x6e0ab0, 0x6e0200; technique 0, ps_1_1, in the other views). The front end's 3 directional lights
+  (`NFSMW_LIGHTS`); per vertex, saturated as vs_1_1's colour outputs: ao = 2 x the vertex colour's red, D = DiffuseMin +
+  N.V x DiffuseRange, S = SpecularMin + (N.V)^SpecularPower x SpecularRange, E = EnvmapMin + (N.V)^EnvmapPower x
+  EnvmapRange (red; the light material's, Effect_SetLightMaterial 0x6c76e0), oD0 = (ao x light x D.rgb, D.a), oD1 = (ao
+  x S, ao x E); per pixel tex x oD0 + 2 (R_L.V)^16 x D.a x S + 0.5 x env x E x D.a (R_L the first light reflected about
+  the normal), alpha tex.a x D.a. env is the world's environment map (`setEnvironmentMap`, "NFSMW's car environment map"
+  below), else the scene's sky. A material of render flag 0x100 without 0x80 (`envmap` 'only') has no diffuse or
+  specular. Not drawn: the car shadow map's factor, the environment term's 18 pixel limit, technique 0 beyond 400 m.
 - Editing: as NFSU2's; the tyres and brakes (drawn at the wheels) out of the car's handles (`_NFSMW_CAR_PLACED_MESHES`).
   GUI: "NFSMW car parts", "NFSMW paint and vinyls" (paint, a vinyl, its colours, window tint), "NFSMW lights" (braking,
   reversing, sirens), shown by day. Headlights: always lit, `_ON` textures and flares (speed.exe 0x737e30 / 0x742950:
   the `_OFF` textures are in no car pack; off only in an NIS or broken): no toggle. Nitrous and damage: "Car effects"
   below. Not done: carbon hoods (a texture swap), rim paints (DUMMY_WHEEL composite), decals, the driver in game, the
-  nitrous light trails (brake light flares along the last 3 frames' positions of a moving car, 0x744e20), the cops'
-  hood and trunk swinging open, broken lights.
+  cops' hood and trunk swinging open, broken lights.
 
 ## Car effects: nitrous and damage (NFSU, NFSU2, NFSMW)
 
@@ -311,12 +319,18 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   aliases its window's texture, `NfsuCarRendering.window_names`) so each cracks by its zone.
 - Viewer (`nfs-three-lib/nfsu-car-particles.ts` `NfsuCarParticles`, driven by `NfsuCarMeshController`): particles in
   car space, camera-facing quads per blend and texture, NFSU / NFSU2 fired per frame of 1/60 s (1 + rate x intensity),
-  NFSMW per second; the car's wheel speed moves the world by them (not carried particles stream behind). Places
+  NFSMW per second; the car's wheel speed moves the world by them (not carried particles stream behind). NFSU and
+  NFSU2 move every particle by the car's travel after the frame's spawn; NFSMW moves the older ones by it before the
+  spawn, so a new one shows at the pipe (`moveFirst`: speed.exe fires the car effects after the car's move,
+  RenderConn::UpdateServices 0x6e7a00, then EmitterSystem::Update 0x50d320 ages and moves them all), and compares a
+  particle's alpha with its kill alpha as the vertex colour's byte (0x508c30: truncated). Places
   (`emitterPlaces`): position kind 1 the front axle's centre, 10 the exhaust markers of the meshes drawn (NFSMW with the
   marker's axes: out of the pipe), 12..17 / 20..23 the window / light markers, 28 the BASE's NOS_PURGE_LEFT / _RIGHT
   (mirrored), 29 the front tyres' front edges. "Nitrous": NFSU CARFX_NITRO at the exhausts + CARFX_NOS_BLOWOFF at the
   front axle (Speed1.exe 0x4286a0); NFSU2 CARFX_NITRO from 5 mph, below it the "NOS purge" part's hood then wheel
-  emitters (speed2.exe 0x5f5730); NFSMW `fxcar_nos` (0x7561c0). "Damage" (0..1, the same for every zone; `damage`):
+  emitters (speed2.exe 0x5f5730); NFSMW `fxcar_nos` (0x7561c0) and the nitrous light trail (0x744e20, the player
+  views: above 0.2 m/s the brake light flares again at 8 points along each of 3 segments between the car's matrices of
+  this frame and the two before, `addTrailFlares`, `NFSMW_TRAIL_*`). "Damage" (0..1, the same for every zone; `damage`):
   a zone's level counts its thresholds reached (zones whose marker the car lacks stay 0), a new level fires its CARFX
   break group once (glass, amounts 0.1 / 0.4 / 1.0); NFSU / NFSU2 windows WINDOW_DAMAGE0..2 (NFSU2's REAR_DEFROSTER with
   the rear window; NFSU's WINDOW2 damage textures equal WINDOW2), NFSU's side mirrors and license plate gone from level
@@ -576,14 +590,16 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   The dark freeway decks (TRN_CN_ROADA_CHOP_G6 / G12 of G26, G32: vertex colours about 11 / 255) are world effect
   meshes: no light reaches them (above), the fog lifts them towards its colour with the distance from the fog's start
   (the least factor 0.4..0.6 from 250 m), near the camera they stay as dark as their stored colours draw them.
-- NFSMW levels of detail (Scenery_CullInstance 0x729120, View_GetPixelSize 0x729060): size as NFSU2's, slot 0 at
-  world detail 2 / 3 unless the mesh has 40 triangles or more, d >= 25 m and size / max(density, 6) < 8.7, else slot
-  2; none below 18 pixels; slots 0 and 2 take slot 1's mesh when they have none; SKYDOME and SKY_SPECULAR (0xBE43EDBB,
-  0x90F70174) get no model (0x7311f0); SKYDOME_XENON (flag 0x80000: world detail 3) is drawn, 15 km from the centre (the
-  viewer's far plane 50 km, the adapter's `cameraFar`). Every baked shadow mesh SHD_* has flag 0x40000: none is drawn
-  at world detail 3; flag 0x100 meshes are skipped from g_ShadowDetail 2 (the shadow maps, not drawn). "Scene" > "World
-  detail" 0..3 (3 the PC game's highest, at first) and "Shadow detail" 0..2 (0 at first) pick them
-  (`NFSMW_WORLD_RULES.detail`, `BlackBoxWorldDetail`).
+- NFSMW levels of detail (Scenery_CullInstance 0x729120, View_GetPixelSize 0x729060): size as NFSU2's, none below 18
+  pixels; slot 0 at world detail 2 / 3 unless the mesh has 40 triangles or more, d >= 25 m and size / max(density, 6) <
+  8.7, else slot 2; slots 0 and 2 take slot 1's mesh when they have none; SKYDOME and SKY_SPECULAR (0xBE43EDBB,
+  0x90F70174) get no model (0x7311f0). The detail settings, the same in every view (`nfsmwDetailShown`): an instance of
+  flag 0x100 (the baked shadow meshes) is drawn below g_ShadowDetail 2 only (0x729120 -> 0x6c29a0; from 2 the game draws
+  shadow maps, not drawn here); one of flag 0x80000 at world detail 3 only (SKYDOME_XENON, 15 km from the centre: the
+  viewer's far plane is 50 km, the adapter's `cameraFar`), one of 0x40000 below it only unless it has 0x100
+  (Scenery_DrawView 0x723fa0, g_WorldLodLevel 0x9017f4 through 0x982b9c; 4310 of the 4329 SHD_* instances of L2RA have
+  0x40000 | 0x100: drawn at every world detail). "Scene" > "World detail" 0..3 (3 the PC game's highest, at first) and
+  "Shadow detail" 0..2 (0 at first) pick them (`NFSMW_WORLD_RULES.detail`, `BlackBoxWorldDetail`).
 - NFSMW's sky (speed.exe 0x6d1cf0, 0x6db310, 0x6de210): with the sky effect's shader technique (IDI_SKYBOX_FX; the
   effect object's +0x40, set on every PC with shaders) the sky code draws SKYDOME_XENON centred on the camera at scale
   1 in the players' views (`NFSMW_SKY`), SKYDOME and the SKY_MIDDAY_A_* layers only without shaders (not drawn here);
@@ -606,35 +622,58 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   (vertex colour x AmbientColour) x exp(-s (Br + Bm)), the light the sky scatters into the view over s ((Const_1 (1 +
   cos^2) + Const_2 HG) / (Br + Bm) x (1 - exp(-s (Br + Bm))) x FogInLightScatter) added after the doubling
   (`NfsuMeshController`, "Scene" > "Fog", on at first). NFSU's world effects (fx\world.fx...) have no fog.
-- The road reflection of NFSU and NFSU2 (Speed1.exe Render_DrawWorld 0x409580 / Render_AddCullViews 0x408f00, speed2.exe 0x5b9c20; the view 4,
-  ROADREFLECTION, drawn when the road reflection option is on: the highest setting, NFSU's level 2 also draws the
-  scenery): the player's camera (the view shares its camera, NFSU 0x78d270), the cull mask 0x800 | 0x10 | 0x8 (a
-  forward race) | 0x40 (View_SetupCull Speed1.exe 0x53e290, speed2.exe 0x4888a0; the mask's low byte & (flags ^ 0x60)
-  hides): only objects of flag 0x40, never of 0x10 or 0x8 (0x2, reflection only, is drawn); the slot NFSU 4 from its
-  least size (0x445ec0), NFSU2 2 from 32 pixels (0x5d6570 culls the objects of flag 0x400 with slot 1, but
-  Scenery_DrawView 0x5d6ad0 with 8, the view's only drawing, skips them: the terrain is never in it; drawn in the
-  environment map); the matrix's m[2][2] negated (the
-  object flipped about its origin: a prop below the road it stands on, a world-space mesh placed at the origin about
-  z = 0), an object without a matrix (NFSU 0x200, NFSU2 0x100) as stored (none has a reflection mesh); drawn into a
-  320 x 240 target (0x40a890 / 0x5ba060) cleared black (0x40abd0 / 0x5ba3c0), no sky, the cars (0x570950 / 0x570db0:
-  not in the viewer). worldreflect adds its texel at the pixel's place on the screen x vertex alpha x texel alpha. In
-  the viewer (`BlackBoxWorldRules.reflection`, `nfsuReflectionSlot`, `nfsu2ReflectionSlot`, `reflectionMatrix`): the
-  objects in instanced meshes of a scene of their own (`BlackBoxWorldMapEntity.reflectionScene`), drawn with the
-  camera into a 320 x 240 sRGB target from the `onBeforeRender` of a mesh drawn first (`renderReflection`; the
-  materials sample nothing meanwhile), sampled through `NfsuReflection` (the main view's viewport); "Scene" > "Road
-  reflection", on at first. Cost (headless Chrome on the GPU, the home views): NFSU2 L4RA 123 objects, 384 -> 192 fps;
-  NFSU TRACKB1001 105 objects, 196 -> 175 fps. NFSU2 at its highest setting (g_RoadReflectionEnable 3) draws the view
-  without fog (every effect but the car's with fx\worldnofog.efx in a target, 0x5c5930), blurs it after the scenery
-  and cars (0x5c7e40: fx\filter.efx, the texels 1 and 3 away weighed 1/3 and 1/6, across into a second target, then
-  down; `NFSU2_REFLECTION_BLUR`), then adds the light flares (the cars' with the brake glow 0.34 m to the camera,
-  `addReflectedGlow`; the world's at the ground-mirrored height: not drawn). NFSU2's car environment map
-  (EnvMap_SetupViews 0x5c3450, `NFSU2_WORLD_RULES.environment`): a 128 x 128 cube 0.95 m above the car the camera
-  follows (0x61ab50, `setEnvironmentCar`), not at the camera; faces in the camera's axes, looked up by the reflected ray x
-  WorldView (= world axes and directions, checked under Unicorn); no sky (SKYDOME_ENVMAP is in no file); the objects of
-  flag 0x40, slot 1 with 0x400 (the terrain) else 2, from 32 pixels at K 256, without fog; drawn after the road
-  reflection. nfs-web's `decomp/nfsu2/port-work/rendering/reflections.md`. NFSMW draws its road reflection only in the rain (0x6bfdd0: the view's
-  rain amount +0x36a0 above 0.01, set by 0x758100), and its worldreflect multiplies it by the wetness: none in the viewer's
-  dry sunny weather. Not compared with a game screenshot.
+- The road reflection of NFSU and NFSU2 (Render_DrawWorld Speed1.exe 0x409580 / speed2.exe 0x5caad0, Render_AddCullViews
+  0x408f00 / 0x5b9c20; nfs-web `decomp/nfsu/port-work/rendering/FINDINGS.md`,
+  `decomp/nfsu2/port-work/rendering/reflections.md`): the view 4, ROADREFLECTION, drawn when the road reflection option
+  is on (the highest setting; NFSU's level 2 also draws the scenery), with the player's camera (the view shares its
+  camera, NFSU 0x78d270). Its cull mask 0x800 | 0x10 | 0x8 (a forward race) | 0x40 (View_SetupCull Speed1.exe 0x53e290,
+  speed2.exe 0x4888a0; the mask's low byte & (flags ^ 0x60) hides): only objects of flag 0x40, never of 0x10 or 0x8
+  (0x2, reflection only, is drawn). Their slot: NFSU 4 from its least size (0x445ec0), NFSU2 2 from 32 pixels; NFSU2's
+  objects of flag 0x400 (the terrain) are culled into it with slot 1 (0x5d6570) but never drawn (Scenery_DrawView
+  0x5d6ad0 with 8, the view's only drawing, skips them). The matrix's m[2][2] negated (the object flipped about its
+  origin: a prop below the road it stands on, a world-space mesh placed at the origin about z = 0), an object without a
+  matrix (NFSU 0x200, NFSU2 0x100) as stored (none has a reflection mesh). Drawn into a 320 x 240 target (0x40a890 /
+  0x5ba060) cleared black (0x40abd0 / 0x5ba3c0): no sky, the objects, the player's car mirrored about the ground under
+  it (Speed1.exe 0x570db0, speed2.exe Render_DrawCarReflections 0x631250), its light flares (Speed1.exe 0x570950,
+  speed2.exe 0x630de0; NFSU2's brake glow 0.34 m to the camera there, not 0.2: 0x61ae90). NFSU2 at its highest setting
+  (g_RoadReflectionEnable 3) draws the view without fog (every effect but the car's with fx\worldnofog.efx in a target,
+  0x5c5930) and blurs it after the scenery and cars, before the flares (0x5c7e40: fx\filter.efx, the texels 1 and 3 away
+  weighed 1/3 and 1/6, across into a second target, then down). worldreflect adds the target's texel at the pixel's
+  place on the screen x vertex alpha x texel alpha.
+- The viewer's road reflection (`BlackBoxWorldRules.reflection`, `nfsuReflectionSlot`, `nfsu2ReflectionSlot`,
+  `reflectionMatrix`): the objects in instanced meshes of a scene of their own
+  (`BlackBoxWorldMapEntity.reflectionScene`) with the cars' reflections (`addReflectedObject`,
+  `NfsuCarMeshController.createReflection`), drawn without fog with the camera into a 320 x 240 sRGB target from the
+  `onBeforeRender` of a mesh drawn first (`renderReflection`; the materials sample nothing meanwhile), NFSU2's blurred
+  (`NFSU2_REFLECTION_BLUR`), then the cars' flares (`addReflectedGlow`, `createReflectionFlares`; the world's flares at
+  the ground-mirrored height not drawn); sampled through `NfsuReflection` (the main view's viewport). "Scene" > "Road
+  reflection", on at first. Cost (headless Chrome on the GPU, the home views, before NFSU2's blur): NFSU2 L4RA 123
+  objects, 384 -> 192 fps; NFSU TRACKB1001 105 objects, 196 -> 175 fps. Not compared with a game screenshot.
+- NFSMW's road reflection: drawn only in the rain (___eDisplayFrame 0x6de300, Render_AddCullViews 0x6bfdd0: the player
+  view's rain amount +0x36a0 above 0.01, set by 0x758100), and worldreflect adds it x the rain amount (0x6d71f0): none
+  in the viewer's dry sunny weather (`NFSMW_WORLD_RULES` has no `reflection`).
+- The cars' environment map (`BlackBoxWorldRules.environment`; `BlackBoxWorldMapEntity.environmentMap` renders it while
+  a car samples it, `NfsuCarMeshController.setEnvironmentMap`; "Scene" > "Environment map"): every face every frame (the
+  games' highest setting), each cleared black, then the sky dome without depth where the game draws one, then the
+  scenery; no cars. NFSU (Speed1.exe 0x409580, views 10..15): a 128 x 128 cube at the camera, near 0.5, far 64 m, the
+  world's SKYDOME for the game's SKYDOME_ENVMAP (which the export lacks), the objects of flag 0x20 with their slot 5,
+  those of flag 0x100 raised 2 m (`nfsuEnvironmentSlot`, `nfsuEnvironmentRaise`). NFSU2 (EnvMap_SetupViews 0x5c3450,
+  views 0x10..0x15): a 128 x 128 cube 0.95 m above the car the camera follows (0x61ab50, `setEnvironmentCar`), not at
+  the camera; faces in the camera's axes, looked up by the reflected ray x WorldView (= world axes and directions,
+  checked under Unicorn); near 0.5, far 64 m; no sky (SKYDOME_ENVMAP is in no file); the objects of flag 0x40, slot 1
+  with 0x400 (the terrain) else 2, from 32 pixels at K 256 (`nfsu2EnvironmentSlot`), without fog; drawn after the road
+  reflection. Not drawn: the world's light flares in the faces (NFSU2, NFSMW), the cars' (NFSMW), each face's own camera
+  plane test (every face gets the cube's objects, three.js clips the rest). Not compared with a game screenshot.
+- NFSMW's car environment map (___eDisplayFrame 0x6de300, views 0x12..0x17, after the road reflection; nfs-web
+  `decomp/nfsmw/port-work/rendering/reflections.md`): a 256 x 256 cube 0.95 m above the car the camera follows
+  (UpdateEnvironmentMapCameras 0x756060, EnvMapEyeOffset 0x9053b0; here above the car model's origin, the game's at its
+  geometry position), the faces turned as NFSU2's (eEnvMap::UpdateCameras 0x6da350), near 0.5, far 100 m; the sky dome
+  at 0.0065 of its size at the cube's centre (StuffSkyLayer 0x6db310, layer 3: about 63 m, inside the far plane;
+  `skyScale`); the objects of flag 0x40 (or 0x8000000), not 0x10 or 0x2, at the detail settings
+  (`nfsmwReflectionViewShown`), from 32 pixels at K = half the screen's width (0x6be9f0): slot 2 for flag 0x80, slot 0
+  for 0x1000100, else slot 3, none without that slot's mesh (`nfsmwEnvironmentSlot`); those of flag 0x100 with a matrix
+  raised 2 m (0x902148, `nfsmwEnvironmentRaise`); with the world's fog (no swap to a fog-less effect found for render
+  targets). The car effect samples it (`shadeNfsmw`, above).
 - NFSMW's wind sway (Scenery_CullInstance 0x729120 / 0x73cad0, the players' views): a mesh whose header has flag 0x80
   (31 in L2RA: trees, bushes, boats) turns by a = 1.5 sin(phase + w) degrees, phase = int(60 x) % 360 of the
   instance's x, w the wind clock (45 degrees a second, back to 0 past 360): about the wind's direction in its own axes

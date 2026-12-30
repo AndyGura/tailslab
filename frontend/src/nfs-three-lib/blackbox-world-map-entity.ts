@@ -419,40 +419,47 @@ export class BlackBoxWorldSource {
   }
 }
 
-// What speed.exe draws of the scenery (Scenery_CullInstance 0x729120) in the players' main views at the PC game's
-// highest settings: world detail 3 (g_WorldLodLevel, 0x9017f4), shadow detail 0 (the baked shadow meshes drawn)
+// The game's detail settings NFSMW's scenery is drawn at by default: world detail 3 (g_WorldLodLevel 0x9017f4, the PC
+// game's highest: 0x6d2100) and shadow detail 0 (g_ShadowDetail 0x901830: the baked shadow meshes drawn; from 2 the
+// game draws shadow maps instead, not drawn here)
 export const NFSMW_WORLD_DETAIL = 3;
 export const NFSMW_SHADOW_DETAIL = 0;
-// objects the main views hide: 0x2 drawn in the road reflection only, 0x10 shown at run time by the scenery overrides
-// (race barriers, smackables)
+// objects the players' main views hide (their cull mask 0x10 | 0x2, View_SetupCull 0x4fae40): 0x2 drawn in the road
+// reflection only, 0x10 shown at run time by the scenery overrides (race barriers, smackables)
 const HIDDEN_IN_MAIN_VIEWS = 0x2 | 0x10;
 
 /**
- * Whether the players' main views draw an object of these flags at all (Scenery_CullInstance 0x729120): not one of
- * the hidden ones (0x2, 0x10), not one of another world detail (0x40000 hidden at world detail 3, 0x80000 drawn at 3 only:
- * alternates of each other), not a baked shadow mesh (0x100) from shadow detail 2
+ * Whether speed.exe draws an object of these flags at these detail settings, in every view: a baked shadow mesh (flag
+ * 0x100) below shadow detail 2 only (Scenery_CullInstance 0x729120, 0x6c29a0); one of flag 0x80000 at world detail 3
+ * only, one of 0x40000 below it only unless it has 0x100 (Scenery_DrawView 0x723fa0; most baked shadow meshes SHD_*
+ * have 0x40000 | 0x100: drawn at every world detail)
+ */
+function nfsmwDetailShown(flags: number, worldDetail: number, shadowDetail: number): boolean {
+  if (flags & 0x100 && shadowDetail >= 2) {
+    return false;
+  }
+  return worldDetail === 3 ? !(flags & 0x40000) || !!(flags & 0x100) : !(flags & 0x80000);
+}
+
+/**
+ * Whether the players' main views draw an object of these flags at all: not one of `HIDDEN_IN_MAIN_VIEWS`
+ * (Scenery_CullInstance 0x729120), drawn at the detail settings (`nfsmwDetailShown`)
  */
 export function nfsmwObjectShown(
   flags: number,
   worldDetail: number = NFSMW_WORLD_DETAIL,
   shadowDetail: number = NFSMW_SHADOW_DETAIL,
 ): boolean {
-  if (flags & HIDDEN_IN_MAIN_VIEWS) {
-    return false;
-  }
-  if (worldDetail === 3 ? flags & 0x40000 : flags & 0x80000) {
-    return false;
-  }
-  return !(flags & 0x100 && shadowDetail >= 2);
+  return !(flags & HIDDEN_IN_MAIN_VIEWS) && nfsmwDetailShown(flags, worldDetail, shadowDetail);
 }
 
 /**
  * The level of detail slot speed.exe's Scenery_CullInstance (0x729120) draws an object with in a player's main view,
- * null for none: hidden by its flags (`HIDDEN_IN_MAIN_VIEWS`; 0x40000 at world detail 3, 0x80000 below it; a baked
- * shadow mesh 0x100 from shadow detail 2), behind the camera plane, or smaller than 18 pixels. Its size is K x R /
- * max(d - R, R) pixels (View_GetPixelSize 0x729060: R = radius + 6, d its centre's distance from the camera, K the focal
- * length in pixels), + 10 with flag 0x2000000; slot 0 at world detail 2 and 3 unless its mesh has 40 triangles or
- * more, is 25 m away or more and size / max(its triangle density, 6) < 8.7, else slot 2 (slot 1 is never chosen)
+ * null for none: not shown (`nfsmwObjectShown`), behind the camera plane, or smaller than 18 pixels. Its size is K x R
+ * / max(d - R, R) pixels (View_GetPixelSize 0x729060: R = radius + 6, d its centre's distance from the camera, K the
+ * focal length in pixels), + 10 with flag 0x2000000. Slot 0 at world detail 2 and 3, but slot 2 when its slot 0 mesh
+ * has 40 triangles or more, it is 25 m away or more and size / max(that mesh's triangle density, 6) < 8.7; slot 2 below
+ * world detail 2 (slot 1 is never chosen)
  */
 export function nfsmwObjectSlot(
   flags: number,
@@ -501,16 +508,16 @@ export function nfsmwSlotMesh(meshes: (string | null)[], slot: number): string |
 }
 
 // The views of the cull mask 0x1800 of speed.exe (View_SetupCull 0x4fae40): the road reflection (view 4, mask 0x800 |
-// 0x10, its scenery drawn only while it rains: port-work/rendering/reflections.md) and the environment map faces (views
-// 0x12..0x17, mask 0x1000 | 0x100 | 0x10 | 0x2), both with 0x8000040. ScenerySectionHeader::DrawAScenery 0x729120 hides
-// an object when (its flags, 0x8000040 added to one of 0x40 or 0x8000000) ^ 0xffffff60 & the mask & 0x80000ff: only
-// objects of flag 0x40 (or 0x8000000), never those of 0x10, in the faces never those of 0x2 (the road reflection's own)
+// 0x10, its scenery drawn only while it rains: nfs-web decomp/nfsmw/port-work/rendering/reflections.md) and the
+// environment map faces (views 0x12..0x17, mask 0x1000 | 0x100 | 0x10 | 0x2), both with 0x8000040.
+// Scenery_CullInstance 0x729120 hides an object when (its flags, 0x8000040 added to one of 0x40 or 0x8000000) ^
+// 0xffffff60 & the mask & 0x80000ff: only objects of flag 0x40 (or 0x8000000), never those of 0x10, in the faces never
+// those of 0x2 (the road reflection's own)
 
 /**
  * Whether speed.exe draws an object of these flags in the road reflection (`environment` false) or the environment map
- * faces (`environment` true) at all: one of flag 0x40 or 0x8000000, not 0x10, in the faces not 0x2 (DrawAScenery
- * 0x729120), a baked shadow mesh (0x100) below shadow detail 2 only (0x6c29a0), the alternates of the world detail as in
- * the main views (StuffScenery 0x723fa0: 0x80000 drawn at world detail 3 only, 0x40000 hidden there unless it has 0x100)
+ * faces (`environment` true) at all: one of flag 0x40 or 0x8000000, not 0x10, in the faces not 0x2
+ * (Scenery_CullInstance 0x729120), drawn at the detail settings (`nfsmwDetailShown`)
  */
 export function nfsmwReflectionViewShown(
   flags: number,
@@ -521,17 +528,14 @@ export function nfsmwReflectionViewShown(
   if (!(flags & (0x40 | 0x8000000)) || flags & 0x10 || (environment && flags & 0x2)) {
     return false;
   }
-  if (flags & 0x100 && shadowDetail >= 2) {
-    return false;
-  }
-  return worldDetail === 3 ? !(flags & 0x40000 && !(flags & 0x100)) : !(flags & 0x80000);
+  return nfsmwDetailShown(flags, worldDetail, shadowDetail);
 }
 
 /**
- * The slot speed.exe's DrawAScenery (0x729120) draws an NFSMW object with in a view of the mask 0x1800 at a size of
- * `size` pixels (null: behind the camera plane), null for none: smaller than 2 pixels, else + 10 with flag 0x2000000,
- * from 32 pixels: slot 2 for flag 0x80, slot 0 for 0x1000100 (the terrain, the baked shadows), else slot 3; none without
- * that slot's mesh (`nfsmwSlotMesh`: slots 0 and 2 fall back to slot 1, slot 3 to none)
+ * The slot speed.exe's Scenery_CullInstance (0x729120) draws an NFSMW object with in a view of the mask 0x1800 at a
+ * size of `size` pixels (null: behind the camera plane), null for none: none below 2 pixels, the size + 10 with flag
+ * 0x2000000, then from 32 pixels slot 2 for flag 0x80, slot 0 for 0x1000100 (the terrain, the baked shadows), else
+ * slot 3; none without that slot's mesh (`nfsmwSlotMesh`: slots 0 and 2 fall back to slot 1, slot 3 to none)
  */
 export function nfsmwReflectionViewSlot(
   flags: number,
@@ -551,16 +555,17 @@ export function nfsmwReflectionViewSlot(
   return nfsmwSlotMesh(meshes, slot) ? slot : null;
 }
 
-// The environment map faces of speed.exe (views 0x12..0x17, render target records 5..10 = the cube's faces +X, -X, +Y,
-// -Y, +Z, -Z: 0x6bd0d0, 0x6bd4b0): a 256 x 256 cube (0x8f8ff4) rendered at the car the player's camera follows
-// (UpdateEnvironmentMapCameras 0x756060: its geometry position + EnvMapEyeOffset (0, 0, 0.95), 0x9053b0) with view 1's
-// camera turned to each face (eEnvMap::UpdateCameras 0x6da350: speed2.exe's face rotations, a cube in the world's axes
-// looked up by world directions), FOV 90 degrees (0x987db8), near 0.5, far 100 m (0x8f9010, 0x8f9014), every face every
-// frame at the highest setting (EnableEnvMap 3: the schedule 0x8f9028, 0x8f9018), each cleared to black (0x6bd3b0), the
-// sky dome without depth at 0.0065 of its size at the face's camera (StuffSkyLayer 0x6db310, layer 3), the scenery (Car
-// Reflection Detail 0x9017bc on: StuffScenery 0x723fa0 with 0) of the mask above (`nfsmwReflectionViewShown`,
-// `nfsmwEnvironmentSlot`), the objects of flag 0x100 raised 2 m (0x902148), then the world's and the cars' light flares;
-// no cars (___eDisplayFrame 0x6de300)
+// The environment map of speed.exe at its highest setting (___eDisplayFrame 0x6de300, after the road reflection; views
+// 0x12..0x17 = render target records 5..10, the cube's faces +X, -X, +Y, -Y, +Z, -Z: 0x6bd0d0, 0x6bd4b0):
+// - a 256 x 256 cube (0x8f8ff4), every face every frame (EnableEnvMap 3: the schedule 0x8f9028, 0x8f9018), at the car
+//   the player's camera follows, EnvMapEyeOffset (0, 0, 0.95) above its geometry position (UpdateEnvironmentMapCameras
+//   0x756060, 0x9053b0);
+// - each face view 1's camera turned to it (eEnvMap::UpdateCameras 0x6da350: speed2.exe's turns, a cube in the world's
+//   axes looked up by world directions), FOV 90 degrees (0x987db8), near 0.5, far 100 m (0x8f9010, 0x8f9014);
+// - each face cleared to black (0x6bd3b0), the sky dome without depth at 0.0065 of its size at the face's camera
+//   (StuffSkyLayer 0x6db310, layer 3), the scenery of the mask above with Car Reflection Detail 0x9017bc on
+//   (Scenery_DrawView 0x723fa0 with 0: `nfsmwReflectionViewShown`, `nfsmwEnvironmentSlot`), its objects of flag 0x100
+//   raised 2 m (0x902148), then the world's and the cars' light flares; no cars
 /** The size of a face of NFSMW's environment map cube (speed.exe 0x8f8ff4) */
 export const NFSMW_ENVIRONMENT_FACE_SIZE = 256;
 /** The near and far planes of NFSMW's environment map faces (speed.exe 0x8f9010, 0x8f9014) */
@@ -570,13 +575,14 @@ export const NFSMW_ENVIRONMENT_FAR = 100;
 export const NFSMW_ENVIRONMENT_RAISE = 0.95;
 /** The scale of the sky dome in NFSMW's environment map faces (StuffSkyLayer speed.exe 0x6db310, views 0x12..0x17) */
 export const NFSMW_ENVIRONMENT_SKY_SCALE = 0.0065;
-// how far the faces raise an object of flag 0x100 (a baked shadow) with a matrix (DrawAScenery 0x729120, 0x902148)
+// how far the faces raise an object of flag 0x100 (a baked shadow) with a matrix (Scenery_CullInstance 0x729120,
+// 0x902148)
 const NFSMW_ENVIRONMENT_SHADOW_RAISE = 2;
 
 /**
  * The slot speed.exe draws an NFSMW object with in the environment map faces, null for none: shown there
  * (`nfsmwReflectionViewShown`), its slot by its size (`nfsmwReflectionViewSlot`), R = radius + 6 from the cube's centre
- * with the faces' focal length in pixels (eView +0xc: half the screen's width / tan(45 degrees), 0x6be9f0), taken without
+ * with the faces' focal length in pixels (eView +0xc: half the screen's width / tan(45 degrees), 0x6be9f0), without
  * the camera plane test (each face has its own: an object behind one is in front of another)
  */
 export function nfsmwEnvironmentSlot(
@@ -598,8 +604,8 @@ export function nfsmwEnvironmentSlot(
 }
 
 /**
- * How far NFSMW's environment map faces raise an object of these flags (DrawAScenery 0x729120: one of flag 0x100, the
- * baked shadows, 2 m; one without a matrix, flag 0x200, is drawn as stored)
+ * How far NFSMW's environment map faces raise an object of these flags (Scenery_CullInstance 0x729120: one of flag
+ * 0x100, the baked shadows, 2 m; one without a matrix, flag 0x200, is drawn as stored)
  */
 export function nfsmwEnvironmentRaise(flags: number): number {
   return flags & 0x200 || !(flags & 0x100) ? 0 : NFSMW_ENVIRONMENT_SHADOW_RAISE;
@@ -979,34 +985,37 @@ export interface BlackBoxWorldRules {
   ): number | null;
   // the mesh a slot draws
   slotMesh(meshes: (string | null)[], slot: number): string | null;
-  // the road reflection view (NFSU, NFSU2; none: the game draws none in the viewer's weather): the slot an object
-  // draws there (`nfsuReflectionSlot`, `nfsu2ReflectionSlot`), the flag of the objects without a matrix (drawn as
-  // stored, not flipped) and whether the scene drawn is blurred before the light flares (NFSU2's
-  // g_RoadReflectionEnable 3: `NFSU2_REFLECTION_BLUR`)
+  // the road reflection view (NFSU, NFSU2); none: the game draws none in the viewer's weather
   reflection?: {
+    // the slot an object draws there (`nfsuReflectionSlot`, `nfsu2ReflectionSlot`)
     slot(o: BlackBoxWorldLodObject, camera: Vector3, forward: Vector3, focalPixels: number): number | null;
+    // the flag of the objects without a matrix: drawn as stored, not flipped
     noMatrixFlag: number;
+    // the scene drawn blurred before the light flares (NFSU2's g_RoadReflectionEnable 3: `NFSU2_REFLECTION_BLUR`)
     blur?: boolean;
   };
-  // the environment map views (NFSU `nfsuEnvironmentSlot`, NFSU2 `nfsu2EnvironmentSlot`, NFSMW
-  // `nfsmwEnvironmentSlot`): the slot an object draws there by its size from the cube's centre at the faces' focal
-  // length in pixels (`focalPixels` of the main view's viewport width: NFSMW's views take half the screen's width), at
-  // the detail settings, how far it is raised; the cube's face size, near and far planes, whether the faces draw the
-  // world's sky dome (`skyScale`: scaled about the cube's centre, as NFSMW draws it within the faces' far plane), where
-  // the cube stands (at the camera, or `carRaise` above the car given, `setEnvironmentCar`), whether it is rendered after
-  // the road reflection (the game's order) and with the world's fog (NFSMW: no effect without fog in render targets);
-  // none: the game renders none the entity does (`environmentMap`)
+  // the cars' environment map (NFSU, NFSU2, NFSMW; `environmentMap`); none: the game renders none the entity does
   environment?: {
+    // the slot an object draws in the faces by its size from the cube's centre at the faces' focal length in pixels
+    // and the detail settings (`nfsuEnvironmentSlot`, `nfsu2EnvironmentSlot`, `nfsmwEnvironmentSlot`)
     slot(o: BlackBoxWorldLodObject, centre: Vector3, focalPixels: number, detail?: BlackBoxWorldDetail): number | null;
+    // how far an object is raised in the faces
     raise(flags: number): number;
+    // the faces' focal length in pixels by the main view's viewport width (NFSMW's: half the screen's width)
     focalPixels(viewportWidth: number): number;
+    // the cube's face size in pixels, the faces' near and far planes
     faceSize: number;
     near: number;
     far: number;
+    // whether the faces draw the world's sky dome, `skyScale` times its size about the cube's centre (NFSMW's, within
+    // the faces' far plane)
     sky: boolean;
     skyScale?: number;
+    // the cube `carRaise` above the car given (`setEnvironmentCar`), else at the camera
     carRaise?: number;
+    // rendered after the road reflection (the game's order), else before it
     afterReflection?: boolean;
+    // whether the faces keep the world's fog (NFSMW: no swap to a fog-less effect found for render targets)
     fog?: boolean;
   };
 }
@@ -1028,7 +1037,7 @@ export const NFSU_WORLD_RULES: BlackBoxWorldRules = {
     slot: (o, camera, focal) =>
       nfsuEnvironmentSlot(o.flags, o.radius, o.center, camera, focal, o.meshes, o.pixels || []),
     raise: nfsuEnvironmentRaise,
-    // taken as a face's half size over tan(45 degrees) (Speed1.exe's View_GetFocalLengthPixels not traced for the faces)
+    // taken as a face's half size / tan(45 degrees) (Speed1.exe's View_GetFocalLengthPixels not traced for the faces)
     focalPixels: () => NFSU_ENVIRONMENT_FACE_SIZE / 2,
     faceSize: NFSU_ENVIRONMENT_FACE_SIZE,
     near: NFSU_ENVIRONMENT_NEAR,
@@ -1073,7 +1082,7 @@ export const NFSMW_WORLD_RULES: BlackBoxWorldRules = {
     world: [0, 1, 2, 3],
     shadow: [0, 1, 2],
     worldTooltip:
-      "g_WorldLodLevel (Scenery_CullInstance speed.exe 0x729120): 3 the PC game's highest (objects of flag 0x40000 hidden, those of 0x80000 drawn: SKYDOME_XENON, the alternates of each other), below 3 the other way round; 2 and 3 draw slot 0 near the camera, 0 and 1 slot 2 everywhere",
+      "g_WorldLodLevel (speed.exe 0x9017f4): 3 the PC game's highest, drawing the objects of flag 0x80000 (SKYDOME_XENON) and hiding those of 0x40000 unless they have 0x100 (the baked shadows SHD_*), below 3 the other way round (Scenery_DrawView 0x723fa0); 2 and 3 draw slot 0 near the camera, 0 and 1 slot 2 everywhere (Scenery_CullInstance 0x729120)",
     shadowTooltip:
       'g_ShadowDetail: below 2 the baked shadow meshes (flag 0x100) are drawn, from 2 the game draws shadow maps instead (not drawn here)',
   },
@@ -1082,8 +1091,9 @@ export const NFSMW_WORLD_RULES: BlackBoxWorldRules = {
     nfsmwObjectSlot(o.flags, o.radius, o.center, camera, forward, focal, o.slot0, detail?.world, detail?.shadow),
   slotMesh: nfsmwSlotMesh,
   // no road reflection: speed.exe draws its scenery and cars only while it rains (the view's rain amount above 0.01,
-  // ___eDisplayFrame 0x6de300) and the roads add it x the rain amount (worldreflect, SpecularColour.w: 0x6d71f0), the
-  // viewer's world is dry (`NFSMW_SUNNY_LIGHTING`): nothing of it shows (port-work/rendering/reflections.md)
+  // ___eDisplayFrame 0x6de300), and the roads add it x the rain amount (worldreflect, SpecularColour.w: 0x6d71f0); the
+  // viewer's world is dry (`NFSMW_SUNNY_LIGHTING`): nothing of it would show (nfs-web
+  // decomp/nfsmw/port-work/rendering/reflections.md)
   environment: {
     slot: (o, centre, focal, detail) =>
       nfsmwEnvironmentSlot(o.flags, o.radius, o.center, centre, focal, o.meshes, detail?.world, detail?.shadow),
@@ -1647,10 +1657,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   // NFSU2's blur of the road reflection (the rules' `reflection.blur`): the second target, its quad and pass
   private reflectionBlurTarget: WebGLRenderTarget | null = null;
   private reflectionBlur: { scene: Scene; camera: OrthographicCamera; material: ShaderMaterial } | null = null;
-  // NFSU's and NFSU2's environment map (the rules' `environment`): its objects' instanced meshes in a scene of their
-  // own, rendered into a cube before the world (`renderEnvironment`, from a mesh drawn first) once something asked for
-  // it (`environmentMap`: the cars' EnvMapTex), every face every frame; NFSU at the camera, NFSU2 above the car given
-  // (`setEnvironmentCar`), its centre of the objects drawn last
+  // the cars' environment map (the rules' `environment`): its objects' instanced meshes in a scene of their own,
+  // rendered into a cube before the world (`renderEnvironment`, from a mesh drawn first) once something asked for it
+  // (`environmentMap`: the cars' EnvMapTex), every face every frame; at the camera (NFSU) or above the car given (NFSU2,
+  // NFSMW: `setEnvironmentCar`); `lastEnvironmentCentre` the centre its objects were last chosen around
   private readonly environmentScene = new Scene();
   private readonly environmentGroup = new Group();
   private readonly environmentBackground = new Scene();
@@ -1726,8 +1736,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
         new MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }),
       );
       trigger.frustumCulled = false;
-      // NFSU: before the road reflection, whose cars sample it; NFSU2: after it, as speed2.exe draws its views (0x5caad0:
-      // the reflection's car samples the cube of the frame before)
+      // before the road reflection, whose cars sample it (NFSU), or after it where the game draws the faces after it
+      // (`afterReflection`, NFSU2 0x5caad0, NFSMW 0x6de300: the reflection's car samples the cube of the frame before)
       trigger.renderOrder = this.rules.environment.afterReflection ? -1e9 + 1 : -1e9 - 1;
       trigger.onBeforeRender = (renderer, scene, camera) => this.renderEnvironment(renderer, scene, camera);
       this.reflectionTrigger.add(trigger);
@@ -2354,8 +2364,8 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   }
 
   /**
-   * NFSU's and NFSU2's environment map (the cars' EnvMapTex, `NfsuCarMeshController.setEnvironmentMap`): asking for it
-   * starts its rendering (`renderEnvironment`); null for a game without one
+   * The cars' environment map (their EnvMapTex, `NfsuCarMeshController.setEnvironmentMap`): asking for it starts its
+   * rendering (`renderEnvironment`); null for a game without one (the rules' `environment`)
    */
   get environmentMap(): NfsuEnvironmentMap | null {
     if (!this.rules.environment) {
@@ -2369,16 +2379,16 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   }
 
   /**
-   * The car the environment map is rendered at where the game renders it at a car (NFSU2, speed2.exe 0x61ab50: the car
-   * the player's camera follows, `carRaise` above its position: the object's world position, its model's origin); null,
-   * or a game rendering it at the camera (NFSU): at the camera
+   * The car the environment map is rendered above in a game rendering it at a car (the rules' `carRaise`: NFSU2
+   * speed2.exe 0x61ab50, NFSMW speed.exe 0x756060, the car the player's camera follows), `carRaise` above the object's
+   * world position (its model's origin); at the camera without one, and in a game rendering it there (NFSU)
    */
   setEnvironmentCar(object: Object3D | null) {
     this.environmentCar = object;
     this.dirty = true;
   }
 
-  // the environment map's centre this frame: `carRaise` above the car given (NFSU2), else the camera (NFSU)
+  // the environment map's centre this frame: `carRaise` above the car given (NFSU2, NFSMW), else the camera
   private placeEnvironment(camera: Camera, into: Vector3): Vector3 {
     const raise = this.rules.environment?.carRaise;
     if (raise !== undefined && this.environmentCar) {
@@ -2418,9 +2428,10 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
   // The environment map (`mesh.onBeforeRender` of a mesh drawn first): the 6 faces of the rules' cube every frame
   // (Speed1.exe EnvMap 3, speed2.exe g_CarEnvironmentMapEnable 3, speed.exe EnableEnvMap 3) at its centre
   // (`placeEnvironment`: NFSU the camera, NFSU2 and NFSMW above the car), each cleared to black, the sky dome without
-  // depth where the rules draw one (NFSU: the game draws SKYDOME_ENVMAP, which the export lacks: here the world's sky
-  // dome SKYDOME; NFSU2 none; NFSMW its dome, scaled about the centre), then the environment scene's objects; without
-  // the road reflection (as the world effect without it) and the fog unless the rules keep it (NFSU2's worldnofog)
+  // depth where the rules draw one (NFSU: the world's SKYDOME for the game's SKYDOME_ENVMAP, which the export lacks;
+  // NFSU2 none; NFSMW its dome, scaled about the centre), then the environment scene's objects. The road reflection is
+  // not sampled meanwhile (as the world effect without it); the fog is off unless the rules keep it (NFSU2's
+  // worldnofog; NFSMW keeps it)
   private renderEnvironment(renderer: WebGLRenderer, _scene: Scene, camera: Camera) {
     const rules = this.rules.environment;
     if (camera !== this.camera || !rules) {

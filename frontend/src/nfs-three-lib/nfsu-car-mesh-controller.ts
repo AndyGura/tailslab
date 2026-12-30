@@ -453,17 +453,19 @@ const NFSU_FLARE_EFFECT: { [game: string]: number } = { nfsu: 2 };
 const NFSU2_REFLECTED_BRAKE_GLOW_OFFSET = 0.34;
 // the least sizes on the screen (pixels) of the car's levels of detail A..D (Speed1.exe 0x6b5dec)
 const NFSU_CAR_LOD_PIXELS = [120, 45, 20, 0];
-// NFSMW's nitrous light trail (speed.exe 0x744e20): the frames of the car's matrix history (3 entries: this frame's
-// and the two before, the game's frames taken as 60 per second), the points per segment between two of them (FlareDiv
-// 0x903694), the segments as the game walks them (oldest -> middle, newest -> oldest, middle -> newest; indexes of
-// newest, middle, oldest), the least speed (m/s, 0x895074)
+// NFSMW's nitrous light trail (speed.exe 0x744e20) keeps the car's matrices of this frame and the two before: a
+// frame's length (the game's frames taken as 60 per second)
 const NFSMW_TRAIL_FRAME_MS = 1000 / 60;
+// the trail's points per segment between two of those matrices (FlareDiv 0x903694)
 const NFSMW_TRAIL_POINTS = 8;
+// its segments as the game walks them, by index (0 this frame's, 1 the one before, 2 the oldest): oldest -> middle,
+// newest -> oldest, middle -> newest
 const NFSMW_TRAIL_SEGMENTS: [number, number][] = [
   [2, 1],
   [0, 2],
   [1, 0],
 ];
+// the least speed the trail is drawn at (m/s, 0x895074)
 const NFSMW_TRAIL_SPEED = 0.2;
 
 /**
@@ -631,8 +633,8 @@ export type NfsuCarOptions = {
  *   game swaps, 0x56cae0), the flares at the head and brake light markers of the light meshes of level A
  *   (`nfsuFlareLayer`, additive, facing the camera);
  * - the level of detail drawn (`lod`: every level, the game's by the car's size on the screen, or one), the environment
- *   map (`setEnvironmentMap`: the cube the world renders, NFSU at the camera, NFSU2 above the car; else the scene's
- *   sky), the car in the road reflection (`createReflection`, its flares `createReflectionFlares`).
+ *   map (`setEnvironmentMap`: the cube the world renders, NFSU's at the camera, NFSU2's and NFSMW's above the car;
+ *   else the scene's sky), the car in the road reflection (`createReflection`, its flares `createReflectionFlares`).
  * SKIPPED: the harmonic lighting coefficients are run-time values (the lights near the car, 0x5437f0): here the mean
  * of the scene's sky above and below the horizon by the direction's height (grey 0.5 without a sky); the brakes, rims, exhaust tips and license
  * plates of the shared files (Cars/BRAKES, WHEELS, EXHAUST, PLATES), the paints of the rims, spoiler, brakes and exhaust,

@@ -730,6 +730,13 @@ describe('NFSMW detail settings', () => {
     expect(rules.detail?.world).toEqual([0, 1, 2, 3]);
   });
 
+  it('should draw the baked shadow meshes of flag 0x40000 at world detail 3 too (Scenery_DrawView 0x723fa0)', () => {
+    expect(rules.shown(0x40100, 'forward', { world: 3, shadow: 0 })).toBeTrue();
+    expect(rules.shown(0x40100, 'forward', { world: 2, shadow: 0 })).toBeTrue();
+    expect(rules.shown(0x40100, 'forward', { world: 3, shadow: 2 })).toBeFalse();
+    expect(rules.shown(0x80100, 'forward', { world: 2, shadow: 0 })).toBeFalse();
+  });
+
   it('should draw slot 2 everywhere below world detail 2', () => {
     const o = {
       flags: 0,
