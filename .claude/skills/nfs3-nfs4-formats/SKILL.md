@@ -35,6 +35,9 @@ Related skills: `track-viewer-and-3d-export` (FRD levels of detail, vertex colou
 
 ## NFS3 car models (`GameData/CarModel/<car>/car.viv`: `car.fce`)
 
+- A car's materials (`is_fce_car_file`; props stay lit) are unlit with nearest texels, as nfs-web draws them
+  (`Scene.unlit`, skill `track-viewer-and-3d-export` "Track and model exports"); `_translucent` blended, the others
+  cut out at 0.5.
 - `Fce3GeometrySerializer` mesh names `<lod>_<part>_<name>[__<texture>[_translucent]][_matte|_high_chrome]`: triangles
   split by their chrome flags, node extras `{"fceChrome": "normal" | "high" | "none"}` (`Scene.object_properties`);
   the FCE vertex normals go to the OBJ as `vn` and to the GLB as the vertex attribute `_GAME_NORMAL`

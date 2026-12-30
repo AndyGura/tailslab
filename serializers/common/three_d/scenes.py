@@ -36,6 +36,10 @@ class Scene:
         skip_mtl_export: bool = False,
         directory: str = '',
         export_normals: bool = True,
+        unlit: bool = False,
+        texture_filter: str = None,
+        texture_wraps: Tuple[str, str] = None,
+        mtl_alpha_cutoffs: Dict[str, float] = None,
     ):
         self.name = name
         self.sub_meshes = sub_meshes or []
@@ -66,6 +70,71 @@ class Scene:
         # False: the gg-web-engine GLB has no NORMAL / TANGENT attributes, for consumers that draw it unlit. Blender
         # then splits no vertex per face normal either, only along texture coordinate seams
         self.export_normals = export_normals
+        # How the game draws the materials, with the alpha modes and flat colours above: `unlit` (no lighting: MTL
+        # "illum 0", GLB KHR_materials_unlit), the textures' `texture_filter` ("nearest" or "linear" without mipmaps,
+        # "linear_mipmap") and `texture_wraps` ((s, t): "clamp", "repeat" or "mirror"), and the cut-off of a "cutout"
+        # material by name (default 0.5). The GLB of an unlit scene gets all of them as the gg-web-engine exporter's
+        # material settings (`_gg_scene_export_options`, `glb_material_properties`); a lit scene's GLB materials stay
+        # as Blender writes them, for consumers lighting them their own way. What MTL can't hold goes to
+        # "<mtl_name>_mtl.json" next to it (`mtl_sidecar`)
+        self.unlit = unlit
+        self.texture_filter = texture_filter
+        self.texture_wraps = texture_wraps
+        self.mtl_alpha_cutoffs = mtl_alpha_cutoffs or {}
+
+    def glb_material_properties(self) -> Dict[str, dict]:
+        """Material name (as the readers of the OBJ take it, `_read_name`) -> its `gg_<setting>` custom properties of
+        the gg-web-engine exporter: the alpha mode and cut-off of a textured material, the colour ("rrggbb", sRGB) of a
+        flat one. Unlit scenes with materials in the GLB (`bake_textures`) only"""
+        if not self.unlit or not self.bake_textures:
+            return {}
+        properties = {}
+        for name in self.mtl_texture_names:
+            settings = {}
+            if name in self.mtl_texture_alpha_modes:
+                settings['alpha_mode'] = self.mtl_texture_alpha_modes[name]
+            if name in self.mtl_alpha_cutoffs:
+                settings['alpha_cutoff'] = self.mtl_alpha_cutoffs[name]
+            if settings:
+                properties[_read_name(name)] = settings
+        for name, color in self.flat_colors().items():
+            properties[_read_name(name)] = {'color': ''.join(f'{c:02x}' for c in color)}
+        return properties
+
+    def flat_colors(self) -> Dict[str, Tuple[int, int, int]]:
+        """The materials without a texture and their colours: `mtl_flat_colors` and, in an unlit scene, white for any
+        other material of its meshes ("untextured"), which would get Blender's grey base colour in the GLB (three's
+        MTLLoader takes a material missing from the MTL as white)"""
+        colors = dict(self.mtl_flat_colors)
+        if self.unlit:
+            textured = set(self.mtl_texture_names)
+            for sub_mesh in self.sub_meshes:
+                if sub_mesh.texture_id and sub_mesh.texture_id not in textured:
+                    colors.setdefault(sub_mesh.texture_id, (255, 255, 255))
+        return colors
+
+    def mtl_sidecar(self) -> Dict[str, dict]:
+        """Material name (as the readers of the OBJ take it, `_read_name`) -> what its MTL entry can't hold:
+        `alpha_cutoff`, `texture_filter`, `wrap_s`, `wrap_t` (the exporter's setting names), the textured materials
+        having any"""
+        sidecar = {}
+        for name in sorted(set(self.mtl_texture_names)):
+            settings = {}
+            if name in self.mtl_alpha_cutoffs:
+                settings['alpha_cutoff'] = self.mtl_alpha_cutoffs[name]
+            if self.texture_filter:
+                settings['texture_filter'] = self.texture_filter
+            if self.texture_wraps:
+                settings['wrap_s'], settings['wrap_t'] = self.texture_wraps
+            if settings:
+                sidecar[_read_name(name)] = settings
+        return sidecar
+
+
+def _read_name(material_name: str) -> str:
+    """A material name as Blender's OBJ import and three's OBJ / MTL loaders take it: without the blanks around it (TNFS
+    bitmap names such as "BAR ")"""
+    return material_name.strip()
 
 
 def track_map_scene(chunked: bool, **overrides) -> Scene:
@@ -124,32 +193,57 @@ def _gg_export_options(**options):
         print('WARNING: gg-web-engine export_glb_meta does not accept', sorted(ignored), '- exported without them')
         _gg_ignored_options.update(ignored)
     return {key: value for key, value in options.items() if key in _gg_accepted_options}
+
+def _gg_set_material_properties(properties):
+    # the imported materials' `gg_<setting>` custom properties, read by an exporter that has the material settings
+    # (its `material_<setting>` options): an older one would copy them into the GLB's material extras
+    if _gg_accepted_options is not None and 'material_unlit' not in _gg_accepted_options:
+        if 'material_unlit' not in _gg_ignored_options:
+            print('WARNING: gg-web-engine export_glb_meta has no material settings - exported without them')
+            _gg_ignored_options.add('material_unlit')
+        return
+    for name, settings in properties.items():
+        material = bpy.data.materials.get(name)
+        if material is not None:
+            for key, value in settings.items():
+                material['gg_' + key] = value
 """
-_warned_missing_export_options = False
+# the exporter options of `_gg_scene_export_options` already logged as not accepted
+_warned_missing_export_options = set()
 
 
 def _gg_scene_export_options(scene: Scene) -> Dict[str, object]:
     """Options of the gg-web-engine export of the scene besides the defaults: no NORMAL / TANGENT for a scene without
     normals; no COLOR_0 of Blender's (the OBJ's colours, decoded from sRGB) for a scene with vertex colours, which
-    `add_glb_vertex_attributes` writes as they are: Blender's copy would stay in the file, unused"""
+    `add_glb_vertex_attributes` writes as they are: Blender's copy would stay in the file, unused; the material
+    settings of an unlit scene's materials (`Scene.unlit`, with `glb_material_properties` per material)"""
     options = {}
     if not scene.export_normals:
         options.update(export_normals=False, export_tangents=False)
     if any(len(sm.vertices) and len(sm.vertex_colors) == len(sm.vertices) for sm in scene.sub_meshes):
         options['export_vertex_color'] = 'NONE'
+    if scene.unlit and scene.bake_textures:
+        options['material_unlit'] = True
+        if scene.texture_filter:
+            options['material_texture_filter'] = scene.texture_filter
+        if scene.texture_wraps:
+            options['material_wrap_s'], options['material_wrap_t'] = scene.texture_wraps
     return options
 
 
-def _warn_if_exporter_lacks_normals_options(gg_exporter_dir: str):
-    """Logs once per process that the exporter writes normals anyway: the Blender log is hidden by default"""
-    global _warned_missing_export_options
+def _warn_if_exporter_lacks_options(gg_exporter_dir: str, options):
+    """Logs once per process the `options` the exporter doesn't accept, written without them: the Blender log is hidden
+    by default"""
     accepted = export_option_names(gg_exporter_dir)
-    if _warned_missing_export_options or accepted is None or {'export_normals', 'export_tangents'} <= accepted:
+    if accepted is None:
         return
-    _warned_missing_export_options = True
+    missing = set(options) - accepted - _warned_missing_export_options
+    if not missing:
+        return
+    _warned_missing_export_options.update(missing)
     logging.warning(
-        'The gg-web-engine Blender exporter has no export_normals / export_tangents options yet: GLB files are '
-        'exported with normals and tangents'
+        f'The gg-web-engine Blender exporter does not accept {", ".join(sorted(missing))}: GLB files are exported '
+        'without them (its default)'
     )
 
 
@@ -210,16 +304,21 @@ def _add_meta_top_level_keys(meta_path: str, keys: Dict[str, object]):
         json.dump(meta, f)
 
 
-# a textured material of an MTL file
+# a textured material of an MTL file; `illum` 0 for an unlit one (colour on, ambient off: a constant colour), else 1
 MTL_ENTRY_TEMPLATE = Template("""
 
 newmtl $texture_name
 Ka 1.000000 1.000000 1.000000
 Kd 1.000000 1.000000 1.000000
 Ks 0.000000 0.000000 0.000000
-illum 1
+illum $illum
 Ns 0.000000
 map_Kd $texture_path""")
+
+
+def mtl_sidecar_name(mtl_name: str) -> str:
+    """File name of the JSON next to "<mtl_name>.mtl" with what MTL can't hold (`Scene.mtl_sidecar`)"""
+    return f'{mtl_name}_mtl.json'
 
 
 def export_scenes(scenes: List[Scene], output_path: str, settings) -> List[str]:
@@ -311,6 +410,7 @@ $extra_script
             exported_files.append(file_path)
         if scene.mtl_name and not scene.skip_mtl_export:
             file_path = path_join(scene_path, f'{scene.mtl_name}.mtl')
+            illum = 0 if scene.unlit else 1
             with open(file_path, 'w') as f:
                 for texture_name in sorted(list({x for x in scene.mtl_texture_names})):
                     f.write(
@@ -318,17 +418,24 @@ $extra_script
                             {
                                 'texture_name': texture_name,
                                 'texture_path': scene.mtl_texture_path_func(texture_name),
+                                'illum': illum,
                             }
                         )
                     )
                     if texture_name in scene.mtl_texture_alpha_modes:
                         f.write(f'\nalpha_mode {scene.mtl_texture_alpha_modes[texture_name]}')
-                for material_name, color in sorted(scene.mtl_flat_colors.items()):
+                for material_name, color in sorted(scene.flat_colors().items()):
                     kd = ' '.join(f'{c / 255:.6f}' for c in color)
                     f.write(
-                        f'\n\nnewmtl {material_name}\nKa 1.000000 1.000000 1.000000\nKd {kd}\nKs 0.000000 0.000000 0.000000\nillum 1\nNs 0.000000'
+                        f'\n\nnewmtl {material_name}\nKa 1.000000 1.000000 1.000000\nKd {kd}\nKs 0.000000 0.000000 0.000000\nillum {illum}\nNs 0.000000'
                     )
             exported_files.append(file_path)
+            sidecar = scene.mtl_sidecar()
+            if sidecar:
+                file_path = path_join(scene_path, mtl_sidecar_name(scene.mtl_name))
+                with open(file_path, 'w') as f:
+                    json.dump(sidecar, f, indent=4, sort_keys=True)
+                exported_files.append(file_path)
 
     if settings.geometry__export_to_gg_web_engine or settings.geometry__save_blend:
         script = script_base
@@ -340,10 +447,13 @@ $extra_script
             script += (
                 f'\n\nimport sys\nsys.path.insert(0, "{gg_exporter_dir}")\nimport exporter as gg_web_engine_exporter\n'
             )
-            if any(_gg_scene_export_options(scene) for scene in scenes):
+            options_of_scenes = [_gg_scene_export_options(scene) for scene in scenes]
+            if any(options_of_scenes) or any(scene.glb_material_properties() for scene in scenes):
                 script += _GG_EXPORT_OPTIONS_SCRIPT
-            if any(not scene.export_normals for scene in scenes):
-                _warn_if_exporter_lacks_normals_options(gg_exporter_dir)
+            # the options that change what a consumer draws (vertex colours: Blender's copy stays, unused)
+            _warn_if_exporter_lacks_options(
+                gg_exporter_dir, {k for options in options_of_scenes for k in options if k != 'export_vertex_color'}
+            )
         for scene in scenes:
             script += '\n\n' + import_template.substitute(
                 {
@@ -356,6 +466,9 @@ $extra_script
             )
             file_path = path_join(os.getcwd(), output_path, scene.directory, scene.name)
             if settings.geometry__export_to_gg_web_engine:
+                material_properties = scene.glb_material_properties()
+                if material_properties:
+                    script += f'\n_gg_set_material_properties({material_properties!r})\n'
                 gg_export_target = file_path.replace('\\', '/')
                 scene_options = _gg_scene_export_options(scene)
                 options = (
@@ -385,7 +498,9 @@ $extra_script
 
     if not settings.geometry__save_obj:
         exported_files = [
-            x for x in exported_files if not (x.endswith('.obj') or x.endswith('_extra.json') or x.endswith('.mtl'))
+            x
+            for x in exported_files
+            if not (x.endswith('.obj') or x.endswith('_extra.json') or x.endswith('.mtl') or x.endswith('_mtl.json'))
         ]
         for scene in scenes:
             scene_path = path_join(output_path, scene.directory)
@@ -397,4 +512,6 @@ $extra_script
                 pass
             if scene.mtl_name and not scene.skip_mtl_export:
                 os.unlink(path_join(scene_path, scene.mtl_name + '.mtl'))
+                if scene.mtl_sidecar():
+                    os.unlink(path_join(scene_path, mtl_sidecar_name(scene.mtl_name)))
     return exported_files

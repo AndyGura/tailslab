@@ -190,6 +190,30 @@ describe('Nfs6Ps2CarMeshController', () => {
     ).toBeFalse();
   });
 
+  it('keeps the vertex colours of unlit materials loaded with them, shaded or not', () => {
+    // as three's GLTFLoader loads a GLB of unlit materials: MeshBasicMaterials, `vertexColors` on with COLOR_0
+    const shadedMesh = car.getObjectByName('hp_body__skin') as Mesh;
+    const plainMesh = car.getObjectByName('hp_tire_fl__skin') as Mesh;
+    for (const m of [shadedMesh, plainMesh]) {
+      const count = m.geometry.getAttribute('position').count;
+      m.geometry.setAttribute('color', new BufferAttribute(new Float32Array(count * 4).fill(0.5), 4));
+      (m.material as MeshBasicMaterial).vertexColors = true;
+    }
+    const loaded = shadedMesh.material;
+    const info: Nfs6Ps2CarInfo = {
+      ...INFO,
+      meshes: { hp_body__skin: { lighting_material: 'Default', vu_flags: 0x80 } },
+      lighting_materials: { Default: { frontend: new Array(16).fill(1), race: new Array(16).fill(1) } },
+    };
+    const controller = new Nfs6Ps2CarMeshController(car, info, [], '');
+    // the shaded copy reads the colours in its shader (USE_COLOR), the plain one draws them
+    const shaded = shadedMesh.material as MeshBasicMaterial;
+    expect(controller.hasGameShading).toBeTrue();
+    expect(shaded).not.toBe(loaded as MeshBasicMaterial);
+    expect(shaded.vertexColors).toBeTrue();
+    expect((plainMesh.material as MeshBasicMaterial).vertexColors).toBeTrue();
+  });
+
   it('gives shaded objects materials of their own, the paint lighting for CARSKIN', () => {
     const body = car.getObjectByName('hp_body__skin') as Mesh;
     // no texture to change with the paint

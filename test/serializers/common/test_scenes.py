@@ -67,7 +67,7 @@ class TestExportScenesGlbOptions(unittest.TestCase):
             with (
                 patch.object(scenes_module, 'ensure_gg_web_engine_exporter_installed', return_value=exporter_dir),
                 patch.object(scenes_module, 'run_blender') as run_blender,
-                patch.object(scenes_module, '_warned_missing_export_options', False),
+                patch.object(scenes_module, '_warned_missing_export_options', set()),
                 # no GLB without Blender
                 patch.object(scenes_module, 'add_glb_vertex_attributes'),
             ):
@@ -114,6 +114,163 @@ class TestExportScenesGlbOptions(unittest.TestCase):
     def test_no_warning_when_the_exporter_has_the_options(self):
         with self.assertNoLogs(level='WARNING'):
             self._export([Scene(name='a', directory='a/', export_normals=False)], _NEW_EXPORTER)
+
+    def test_unlit_scene_passes_the_material_settings(self):
+        script = self._export([_unlit_scene('a/')], _MATERIALS_EXPORTER)
+        self.assertIn(
+            "**_gg_export_options(material_unlit=True, material_texture_filter='nearest', material_wrap_s='clamp', "
+            "material_wrap_t='mirror'))",
+            script,
+        )
+        properties = (
+            "_gg_set_material_properties({'tex': {'alpha_mode': 'cutout', 'alpha_cutoff': 1.0}, "
+            "'glass': {'alpha_mode': 'blend'}, 'flat_c86400': {'color': 'c86400'}})"
+        )
+        # after the scene's import, before its export
+        self.assertLess(script.index('obj_import'), script.index(properties))
+        self.assertLess(script.index(properties), script.index('export_glb_meta("'))
+
+    def test_lit_scene_gets_no_material_settings(self):
+        scene = _unlit_scene('a/')
+        scene.unlit = False
+        script = self._export([scene], _MATERIALS_EXPORTER)
+        self.assertNotIn('_gg_export_options', script)
+        self.assertNotIn('_gg_set_material_properties(', script)
+
+    def test_scene_without_materials_gets_no_material_settings(self):
+        scene = _unlit_scene('a/')
+        scene.bake_textures = False
+        script = self._export([scene], _MATERIALS_EXPORTER)
+        self.assertNotIn('_gg_export_options', script)
+        self.assertNotIn('_gg_set_material_properties(', script)
+
+    def test_warns_when_the_exporter_has_no_material_settings(self):
+        with self.assertLogs(level='WARNING') as logs:
+            self._export([_unlit_scene('a/')], _NEW_EXPORTER)
+        self.assertIn('material_unlit', '\n'.join(logs.output))
+        with self.assertNoLogs(level='WARNING'):
+            self._export([_unlit_scene('a/')], _MATERIALS_EXPORTER)
+
+
+_MATERIALS_EXPORTER = (
+    'def export_glb_meta(filepath, export_materials=True, copyright="", export_normals=True, export_tangents=True, '
+    'material_unlit=None, material_alpha_mode=None, material_alpha_cutoff=None, material_texture_filter=None, '
+    'material_wrap_s=None, material_wrap_t=None, material_double_sided=None):\n    pass\n'
+)
+
+
+def _unlit_scene(directory: str = '') -> Scene:
+    """An unlit scene of a cut-out texture, a translucent one and a flat colour"""
+    meshes = []
+    for name in ['tex', 'glass', 'flat_c86400']:
+        mesh = SubMesh()
+        mesh.name = f'mesh__{name}'
+        mesh.vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+        mesh.vertex_uvs = [[0, 0], [1, 0], [0, 1]]
+        mesh.polygons = [[0, 1, 2]]
+        mesh.texture_id = name
+        meshes.append(mesh)
+    return Scene(
+        name='body',
+        sub_meshes=meshes,
+        obj_name='geometry',
+        mtl_name='material',
+        mtl_texture_names=['tex', 'glass'],
+        mtl_texture_path_func=lambda x: f'assets/{x}.png',
+        mtl_texture_alpha_modes={'tex': 'cutout', 'glass': 'blend'},
+        mtl_flat_colors={'flat_c86400': (200, 100, 0)},
+        directory=directory,
+        unlit=True,
+        texture_filter='nearest',
+        texture_wraps=('clamp', 'mirror'),
+        mtl_alpha_cutoffs={'tex': 1.0},
+    )
+
+
+class TestExportScenesMaterials(unittest.TestCase):
+    """The material facts of a scene in the MTL and the JSON next to it"""
+
+    def _mtl_entries(self, path: str) -> dict:
+        """Material name -> its MTL statements (key -> value)"""
+        entries = {}
+        with open(path) as f:
+            for line in f:
+                key, _, value = line.strip().partition(' ')
+                if key == 'newmtl':
+                    entries[value] = current = {}
+                elif key:
+                    current[key] = value
+        return entries
+
+    def test_unlit_materials_are_illum_0_with_a_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = export_scenes([_unlit_scene()], tmp + '/', _Settings())
+            mtl = self._mtl_entries(os.path.join(tmp, 'material.mtl'))
+            sidecar_path = os.path.join(tmp, 'material_mtl.json')
+            self.assertIn(sidecar_path, files)
+            with open(sidecar_path) as f:
+                sidecar = json.load(f)
+        self.assertEqual({name: entry['illum'] for name, entry in mtl.items()}, dict.fromkeys(mtl, '0'))
+        self.assertEqual(mtl['tex']['alpha_mode'], 'cutout')
+        self.assertEqual(mtl['glass']['alpha_mode'], 'blend')
+        self.assertEqual(mtl['flat_c86400']['Kd'], '0.784314 0.392157 0.000000')
+        self.assertEqual(
+            sidecar,
+            {
+                'glass': {'texture_filter': 'nearest', 'wrap_s': 'clamp', 'wrap_t': 'mirror'},
+                'tex': {'alpha_cutoff': 1.0, 'texture_filter': 'nearest', 'wrap_s': 'clamp', 'wrap_t': 'mirror'},
+            },
+        )
+
+    def test_material_missing_from_an_unlit_mtl_is_white(self):
+        scene = _unlit_scene()
+        scene.sub_meshes[0].texture_id = 'untextured'
+        self.assertEqual(scene.glb_material_properties()['untextured'], {'color': 'ffffff'})
+        with tempfile.TemporaryDirectory() as tmp:
+            export_scenes([scene], tmp + '/', _Settings())
+            mtl = self._mtl_entries(os.path.join(tmp, 'material.mtl'))
+        self.assertEqual(mtl['untextured']['Kd'], '1.000000 1.000000 1.000000')
+        self.assertEqual(mtl['untextured']['illum'], '0')
+        scene.unlit = False
+        self.assertEqual(scene.flat_colors(), {'flat_c86400': (200, 100, 0)})
+
+    def test_settings_go_by_the_names_obj_readers_take(self):
+        # a TNFS bitmap name: Blender's OBJ import and three's loaders trim it
+        scene = _unlit_scene()
+        scene.sub_meshes[0].texture_id = 'BAR '
+        scene.mtl_texture_names = ['BAR ', 'glass']
+        scene.mtl_texture_alpha_modes = {'BAR ': 'cutout', 'glass': 'blend'}
+        scene.mtl_alpha_cutoffs = {'BAR ': 0.5}
+        self.assertEqual(scene.glb_material_properties()['BAR'], {'alpha_mode': 'cutout', 'alpha_cutoff': 0.5})
+        self.assertEqual(scene.mtl_sidecar()['BAR']['alpha_cutoff'], 0.5)
+        self.assertNotIn('BAR ', scene.glb_material_properties())
+
+    def test_lit_materials_are_illum_1_without_a_sidecar(self):
+        scene = _unlit_scene()
+        scene.unlit = False
+        scene.texture_filter = scene.texture_wraps = None
+        scene.mtl_alpha_cutoffs = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            files = export_scenes([scene], tmp + '/', _Settings())
+            mtl = self._mtl_entries(os.path.join(tmp, 'material.mtl'))
+            self.assertFalse(os.path.exists(os.path.join(tmp, 'material_mtl.json')))
+        self.assertEqual({name: entry['illum'] for name, entry in mtl.items()}, dict.fromkeys(mtl, '1'))
+        self.assertFalse(any(f.endswith('_mtl.json') for f in files))
+
+    def test_sidecar_goes_with_the_obj(self):
+        settings = _GgSettings()
+        settings.geometry__save_obj = False
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                patch.object(scenes_module, 'ensure_gg_web_engine_exporter_installed', return_value=tmp),
+                patch.object(scenes_module, 'run_blender'),
+                patch.object(scenes_module, 'add_glb_morph_targets'),
+                patch.object(scenes_module, 'add_glb_vertex_attributes'),
+                patch.object(scenes_module, '_add_meta_curve_properties'),
+            ):
+                files = export_scenes([_unlit_scene()], tmp + '/', settings)
+            self.assertEqual(sorted(os.listdir(tmp)), [])
+        self.assertEqual(sorted(os.path.basename(f) for f in files), ['body.glb', 'body.meta'])
 
 
 class TestMetaOnlyCurveProperties(unittest.TestCase):
@@ -242,6 +399,31 @@ class TestGgExportOptionsScript(unittest.TestCase):
 
         self.assertEqual(self._options(partial, export_normals=False, export_tangents=False), {'export_normals': False})
         self.assertEqual(self._options(any_kwargs, export_tangents=False), {'export_tangents': False})
+
+    def _material_properties(self, export_glb_meta, properties) -> dict:
+        """The custom properties `_gg_set_material_properties` gives the materials "tex" and "glass" of a fake `bpy`"""
+        materials = {'tex': {}, 'glass': {}}
+        bpy = type('bpy', (), {'data': type('data', (), {'materials': materials})})
+        exporter = type('Exporter', (), {'export_glb_meta': staticmethod(export_glb_meta)})
+        namespace = {'gg_web_engine_exporter': exporter, 'bpy': bpy}
+        exec(scenes_module._GG_EXPORT_OPTIONS_SCRIPT, namespace)
+        with redirect_stdout(io.StringIO()):
+            namespace['_gg_set_material_properties'](properties)
+        return materials
+
+    def test_material_properties_only_for_an_exporter_with_material_settings(self):
+        def old(filepath, export_normals=True):
+            pass
+
+        def new(filepath, material_unlit=None, material_alpha_mode=None):
+            pass
+
+        properties = {'tex': {'alpha_mode': 'cutout', 'alpha_cutoff': 1.0}, 'missing': {'color': 'ffffff'}}
+        self.assertEqual(self._material_properties(old, properties), {'tex': {}, 'glass': {}})
+        self.assertEqual(
+            self._material_properties(new, properties),
+            {'tex': {'gg_alpha_mode': 'cutout', 'gg_alpha_cutoff': 1.0}, 'glass': {}},
+        )
 
 
 def _colored_scene(directory: str = '') -> Scene:

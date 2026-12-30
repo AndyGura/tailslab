@@ -938,6 +938,9 @@ Related skills: `nfs-resource-formats` (the chunk kit), `track-viewer-and-3d-exp
   of the car skins chunk 0x34601 of GLOBALB, `Nfs6Ps2CarSkins`) and `car.json` (wheels, light textures, GS settings of
   the textures, lighting of every object, lighting materials). Textures are written as stored (half brightness), with
   the vertex colours (OBJ `v` colours, GLB COLOR_0, / 0xFF) and the game normals (/ 127: OBJ `vn`, GLB `_GAME_NORMAL`).
+  Its materials are unlit and linear mipmapped, as nfs-web draws them (`Scene.unlit`): GLTFLoader turns `vertexColors`
+  on for the COLOR_0 meshes, which `Nfs6Ps2CarMeshController` wants on in both its modes (`shade` reads them in its
+  shader).
   An object is one part, texture slot, lighting material and VU1 flag set (`__2`, `__3`.. for more on one texture).
 - Car lights: the position markers chunk 0x34013 (`Nfs6Ps2PositionMarkers`, LoaderPositionMarkers 0x1a7e90; 32-byte
   records: name hash, the model's name hash, position, kind, direction index into 0x2e01f8) are the lights, exhausts,

@@ -86,7 +86,8 @@ Related skills: `track-viewer-and-3d-export` (CRP track levels of detail, vertex
   number; each image by its `nfs5_image_rule` (`[file<N>.<alias>]`: slots, `frontend`, `night`, `testdrive`;
   R3DCar_IsImageUsed 0x439c60, `nfs5_image_rule_passes`), file order with a later image replacing the texels under
   it, `mirror` copies, the `global=` files of CarModel/); their alpha stays the paint band code (`nfs5_paint_band`),
-  `alpha_mode opaque` but on wheels and windows. `nfs5Car.pageLayers` (format 3, with the `.tpg`:
+  `alpha_mode opaque` but on wheels and windows (a car's materials unlit, linear mipmapped, as nfs-web draws them:
+  `Scene.unlit`; the front-end rooms and tracks stay lit; `Nfs5CarMeshController` alpha tests the pages itself). `nfs5Car.pageLayers` (format 3, with the `.tpg`:
   `_write_page_layers`) lists every image of each page with its rule; `assets/page_layers.bin.gz` holds their
   texels (RGBA, gzip: about 450 KB a car, most of it the driver's suit and head pages).
   `Nfs5CarMeshController` (nfs-three-lib) draws a car by the race's rules, or the front end's (`frontEnd`, 0x65b928:

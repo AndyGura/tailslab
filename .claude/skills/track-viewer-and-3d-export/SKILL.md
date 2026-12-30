@@ -48,8 +48,12 @@ viewer adapter for a new format), the game skills for what each export writes.
   track viewer's world use it; a Black Box world's meshes load each frame once, `NfsuMeshOptions.frameTexture`),
   `asset-texture-loader.ts` (`AssetTextureLoader`: the export's images by gg-web-engine's `ThreeLoader.loadTexture`, given
   as three's `TextureLoader` gives them, flipped and with no colour space, `query` added to their URLs; `load` returns
-  the texture at once, its image set when loaded: every controller and map entity loads its images with it) and
-  `setupNfs1Texture`; the tracks: `TrackController` (`track-controller.ts`: what a race drives on any track's entity,
+  the texture at once, its image set when loaded: every controller and map entity loads its images with it),
+  `obj-materials.ts` (`setupMtlMaterials`: an MTL's materials as the converter writes them, in place of the
+  MeshPhongMaterials three's MTLLoader makes for every entry: `illum 0` a MeshBasicMaterial of the same map, `Kd`
+  (sRGB), opacity and side; the `alpha_mode` statement, and the cut-off, texture filter and wraps of
+  "<mtl>_mtl.json" next to the MTL (`loadMtlSidecar`); the model editor's `loadObj` and `ObjTrackChunkSource`'s prop
+  models use it) and `setupNfs1Texture`; the tracks: `TrackController` (`track-controller.ts`: what a race drives on any track's entity,
   as `CarMeshController` for the cars: `raceTime` (seconds since the race start: every animation of the track is drawn
   at it, the props' keyframes (`TrackPropsAssets.animationTime`), animated textures, the light glows' blinking, the
   Black Box world clock (`NfsuMeshController`'s `clock` option); advanced at the entity's world tick by `timeScale`, 0
@@ -431,7 +435,8 @@ viewer adapter for a new format), the game skills for what each export writes.
   are reflected by the game shaders, which read the scene's sky cube; every other model's and the track viewer's
   (props, tracks, worlds) is the procedural night `VIEWER_NIGHT_SKY`, stars and moon, also the sun and moon of the
   viewers lit by the sky's sun) and the ambient light of the plain materials (`VIEWER_AMBIENT_SHARE`,
-  `ViewModeController.ambientShare`). A car's night panorama (`night_panorama.jpg`) is also projected onto a ground
+  `ViewModeController.ambientShare`; the unlit ones, MTL `illum 0`, keep their colours at night, as their games draw
+  them). A car's night panorama (`night_panorama.jpg`) is also projected onto a ground
   under it (`ViewerGroundedSky`: gg-web-engine's `GroundProjectedSky3dEntity`, its ground at the model's lowest point,
   the panorama camera 1.7 m above it, turned a quarter about Z to face as the cube; hidden by `visible`, its radius
   following the model's size). Day at first; a model component's `defaultSky` input (NFSU and
@@ -505,6 +510,22 @@ viewer adapter for a new format), the game skills for what each export writes.
   a mesh has them); in the `material` mode the NFS3 / NFS4 track viewer draws them (texel x colour, by
   `FrdTrackMapEntity`'s materials), the NFS2 one by `Nfs2TrackMapEntity`'s, the NFS HP2 PC one by its microcodes (`Nfs6TrackMapEntity`), the Black Box worlds and NFS HP2 PS2 tracks by
   their effects (`NfsuMeshController`); the model viewer's MTL materials draw none.
+- Materials (`Scene` in `serializers/common/three_d/scenes.py`): the alpha mode of a textured material
+  (`mtl_texture_alpha_modes`: blend, cutout, opaque; MTL statement `alpha_mode`) and the colour of an untextured one
+  (`mtl_flat_colors`, sRGB 0..255, MTL `Kd`); a scene its game draws unlit (`unlit`: TNFS cars of every port and its
+  track props, NFS2 cars, FCE3 / FCE4 cars, NFS5 cars, NFS HP2 PS2 cars; the values nfs-web draws them with) also
+  has its textures' filter and wraps (`texture_filter`: nearest / linear without mipmaps, linear_mipmap;
+  `texture_wraps` (s, t): clamp / repeat / mirror) and the cut-off of its cutout materials (`mtl_alpha_cutoffs`, 0.5
+  if not given). The MTL's entries of an unlit scene are `illum 0` (else `illum 1`); what MTL can't hold goes to
+  "<mtl>_mtl.json" next to it (`mtl_sidecar`: material -> `alpha_cutoff`, `texture_filter`, `wrap_s`, `wrap_t`),
+  which the GUI reads (`setupMtlMaterials`). The GLB of an unlit scene gets them all through the gg-web-engine
+  exporter's material settings (exporter 1.2.0: export-wide `material_unlit` / `material_texture_filter` /
+  `material_wrap_s` / `material_wrap_t`, per material the custom properties `gg_alpha_mode`, `gg_alpha_cutoff`,
+  `gg_color` set in the Blender script, `glb_material_properties`; passed only when the downloaded exporter accepts
+  them): KHR_materials_unlit, `alphaMode` / `alphaCutoff`, a sampler per filter and wrap pair, flat colours linear,
+  a material missing from the MTL ("untextured") white (`flat_colors`; Blender would make it grey). three's GLTFLoader
+  loads them as MeshBasicMaterials. A lit scene's GLB materials stay Blender's (PBR, OPAQUE, double-sided, one linear
+  mipmapped repeat sampler): their consumers light them their own way.
 - Track textures (NFS2 TRK, NFS3 / NFS4 FRD): polygons pick the image of the track QFS by SHPI index, and the names
   repeat (NFS2 SE TR060.QFS has 16 `CLIF` images): mesh names `<block>__<texture>` carry the file name the image gets
   in `textures/` (`shpi_texture_names` = `ShpiArchiveSerializer.export_file_names`: `CLIF`, `CLIF0` .. `CLIF14`),

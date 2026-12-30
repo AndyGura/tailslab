@@ -125,7 +125,9 @@ docs and a working GUI editor for free.
   for 24 h (`serializers/common/three_d/gg_web_engine_exporter.py`; delete `.meta.json` there to force a download).
   What the exporter can't write is added to its `.meta` afterwards, keeping the exporter's part byte-identical:
   `Scene.meta_extras` (top level keys, e.g. the FCE3/FCE4 `half_size` as `collisionHalfSize` in the game's axes) and
-  curve properties Blender can't carry (`_add_meta_curve_properties`).
+  curve properties Blender can't carry (`_add_meta_curve_properties`). An exporter option (normals, vertex colours,
+  the material settings of unlit scenes) is passed only when the downloaded `export_glb_meta` accepts it
+  (`export_option_names`, `_GG_EXPORT_OPTIONS_SCRIPT`): a cached older exporter lacks the newer ones.
 - CI (`.github/workflows/pull_request_build.yml`) runs exactly the two test commands above —
   keep both green before considering a change done.
 
@@ -211,7 +213,10 @@ When you do:
   (`serializers/audios.py`); textures written on first use `TextureExporter` (`serializers/geometries.py`); track
   exports `track_map_scene`, `terrain_chunk_scene`, `road_path_curve`, `write_terrain_chunks_json`
   (`serializers/common/three_d/scenes.py`); worlds of placed props (Black Box) `write_prop`, `prop_names`,
-  `write_placed_props_obj` (`serializers/misc/world_props.py`: a prop per mesh, OBJ + MTL + model.json); `Mesh.sub_meshes()`, `change_axes(..., pivot=True)`; vertex colours
+  `write_placed_props_obj` (`serializers/misc/world_props.py`: a prop per mesh, OBJ + MTL + model.json); `Mesh.sub_meshes()`, `change_axes(..., pivot=True)`; materials as
+  the game draws them `Scene.unlit`, `texture_filter`, `texture_wraps`, `mtl_alpha_cutoffs` with the alpha modes and
+  flat colours (MTL `illum 0`, `<mtl>_mtl.json`, the GLB's material settings: skill `track-viewer-and-3d-export`,
+  "Track and model exports"; TNFS models and NFS2 cars `tnfs_material_look`); vertex colours
   `vertex_colors` (OBJ `v` colours with 4 decimals, which three.js OBJLoader and Blender's OBJ import (the `.blend`'s
   colour attribute "Color", no alpha) decode from sRGB; GLB COLOR_0 float VEC3 / VEC4 as given, not linearized, by
   `add_glb_vertex_attributes`, corners at one place told apart by their triangles (`_match_corner_values`), Blender

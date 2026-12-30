@@ -32,17 +32,7 @@ import {
   ThreeSceneComponent,
   ThreeVisualTypeDocRepo,
 } from '@gg-web-engine/three';
-import {
-  AmbientLight,
-  Box3,
-  Camera,
-  ClampToEdgeWrapping,
-  Material,
-  Mesh,
-  MeshBasicMaterial,
-  Object3D,
-  Vector3,
-} from 'three';
+import { AmbientLight, Box3, Camera, Mesh, Object3D, Vector3 } from 'three';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
@@ -51,7 +41,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { ViewMode, ViewModeController } from './view-mode-toolbar/view-mode.controller';
 import { ViewModeToolbarComponent } from './view-mode-toolbar/view-mode-toolbar.component';
 import { setViewerSky, VIEWER_AMBIENT_SHARE, viewerSky, ViewerGroundedSky, ViewerSkyTime } from './viewer-sky';
-import { setupNfs1Texture } from '../../../../../nfs-three-lib/nfs1-model-utils';
+import { loadMtlSidecar, setupMtlMaterials } from '../../../../../nfs-three-lib/obj-materials';
 import { parseColorInputValue } from '../../../../utils/parse-color-input-value';
 import { isSameFile } from '../../../../utils/join-id';
 import { Editor3dShellComponent, Editor3dView } from './editor-3d-shell/editor-3d-shell.component';
@@ -123,27 +113,6 @@ function isObjectShown(object: Object3D): boolean {
   }
   return true;
 }
-
-/**
- * Alpha mode comes from "alpha_mode" statement of the material in MTL file. "blend" materials are translucent: they
- * go to three.js transparent pass, without writing depth. "cutout" ones stay opaque and use alpha test, so they are
- * depth-sorted correctly and don't disappear behind glass. "opaque" ones ignore the alpha (data for a shader, e.g. a
- * reflection mask). Without the statement, textured materials are blended with alpha test and untextured ones stay as
- * loaded (opaque, unless MTL sets opacity)
- */
-const setupMaterialAlphaMode = (m: Material, alphaMode: string | undefined) => {
-  m.alphaTest = alphaMode === 'opaque' ? 0 : 0.5;
-  if (alphaMode === 'opaque') {
-    m.transparent = false;
-  } else if (alphaMode === 'blend') {
-    m.transparent = true;
-    m.depthWrite = false;
-  } else if (alphaMode === 'cutout') {
-    m.transparent = false;
-  } else if ((m as any).map) {
-    m.transparent = true;
-  }
-};
 
 /**
  * The 3D editor of a model (OBJ + MTL the block's serializer writes), in an `Editor3dShellComponent`: the viewport
@@ -566,27 +535,17 @@ export class ModelEditorComponent implements AfterViewInit, OnChanges, OnDestroy
     this.cdr.markForCheck();
   }
 
-  // An OBJ file with its MTL, its textures set up as the model's
+  // An OBJ file with its MTL, its materials as the MTL and the JSON next to it say (`setupMtlMaterials`)
   private async loadObj(objPath: string, mtlPath: string): Promise<Object3D> {
     // written again after an edit: the browser must not take its cached copy
     const version = `?v=${Date.now()}`;
-    const mtl = await new MTLLoader().loadAsync(mtlPath + version);
+    const [mtl, sidecar] = await Promise.all([
+      new MTLLoader().loadAsync(mtlPath + version),
+      loadMtlSidecar(mtlPath + version),
+    ]);
     mtl.preload();
-    const object = await new OBJLoader().setMaterials(mtl).loadAsync(objPath + version);
-    object.traverse((x: any) => {
-      if (x instanceof Mesh) {
-        for (const m of x.material instanceof Array ? x.material : [x.material]) {
-          if (m instanceof MeshBasicMaterial && m.map) {
-            m.map.wrapS = ClampToEdgeWrapping;
-            m.map.wrapT = ClampToEdgeWrapping;
-            setupNfs1Texture(m.map);
-            m.map.needsUpdate = true;
-          }
-          setupMaterialAlphaMode(m, (mtl.materialsInfo as any)[m.name]?.alpha_mode);
-        }
-      }
-    });
-    return object;
+    setupMtlMaterials(mtl, sidecar);
+    return new OBJLoader().setMaterials(mtl).loadAsync(objPath + version);
   }
 
   /**

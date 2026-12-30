@@ -623,7 +623,7 @@ export class TnfsCarMeshController implements CarMeshController {
       }
       if (wheelIndex < 0) {
         for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
-          // any material with a texture (the GUI's OBJ ones are MeshPhongMaterial)
+          // any material with a texture (the GUI's OBJ ones and the GLB's are MeshBasicMaterial, as written)
           const map = (material as MeshBasicMaterial).map;
           // "<texture>__cutout" / "<texture>__opaque": a texture used with and without the colour key
           const name = map && (map.name || material.name).replace(/__(cutout|opaque)$/, '');

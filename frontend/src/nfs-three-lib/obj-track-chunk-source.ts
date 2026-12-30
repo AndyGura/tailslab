@@ -3,6 +3,7 @@ import { Euler, Object3D, Quaternion } from 'three';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
 import { textureQueryManager, TrackChunk, TrackChunkSource } from './track-map-entity';
+import { loadMtlSidecar, setupMtlMaterials } from './obj-materials';
 
 // Files of a terrain chunk: "<name>.obj" and its "_extra.json" (props), null when it has none; `files`: every file
 // written for it (a chunk of other files than an OBJ: an NFSMW world's section). `version` changes when the files are
@@ -35,8 +36,9 @@ export function extraJsonDummyToGgDummy(dummy: any): GgDummy {
 /**
  * Chunks of the converter's OBJ export (`maps__save_as_chunked`, or its partial export for TailsLab's track editor,
  * serializers/common/chunk_export.py): "<chunk>.obj" with its dummies in "<chunk>_extra.json"; prop models
- * "<dir>/geometry.obj" + "material.mtl"; scenes "<path>.obj". `files` gives a chunk's files (written as the map asks
- * for them), else they are "<node path>.obj" and its "_extra.json" when `files` lists it
+ * "<dir>/geometry.obj" + "material.mtl" (its materials as written, `setupMtlMaterials`); scenes "<path>.obj". `files`
+ * gives a chunk's files (written as the map asks for them), else they are "<node path>.obj" and its "_extra.json" when
+ * `files` lists it
  */
 export class ObjTrackChunkSource implements TrackChunkSource {
   private readonly objLoader = new OBJLoader();
@@ -84,10 +86,13 @@ export class ObjTrackChunkSource implements TrackChunkSource {
           const loader = new OBJLoader();
           if (withMaterials) {
             try {
-              const materials = await new MTLLoader(
-                this.assetQuery ? textureQueryManager(this.assetQuery) : undefined,
-              ).loadAsync(`${dir}/material.mtl${this.assetQuery}`);
+              const mtl = `${dir}/material.mtl${this.assetQuery}`;
+              const [materials, sidecar] = await Promise.all([
+                new MTLLoader(this.assetQuery ? textureQueryManager(this.assetQuery) : undefined).loadAsync(mtl),
+                loadMtlSidecar(mtl),
+              ]);
               materials.preload();
+              setupMtlMaterials(materials, sidecar);
               loader.setMaterials(materials);
             } catch (err) {
               // a model without materials
