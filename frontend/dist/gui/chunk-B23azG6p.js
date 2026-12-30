@@ -1,1 +1,0 @@
-import{F as Pt}from"./chunk-QlH3hedt.js";var s=o=>{o.colorSpace=`srgb`,o.anisotropy=8,o.magFilter=Pt,o.minFilter=Pt};export{s as t};
