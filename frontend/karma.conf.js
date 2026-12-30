@@ -19,6 +19,9 @@ module.exports = function (config) {
         // or set a specific seed with `seed: 4321`
       },
       clearContext: false, // leave Jasmine Spec Runner output visible in browser
+      // KARMA_REQUIRE_WEBGL=1 (CI): no WebGL context fails the run (src/app/webgl.spec.ts) instead of skipping the
+      // WebGL specs
+      requireWebgl: process.env.KARMA_REQUIRE_WEBGL === '1',
     },
     jasmineHtmlReporter: {
       suppressAll: true, // removes the duplicated traces
@@ -34,6 +37,14 @@ module.exports = function (config) {
     logLevel: config.LOG_INFO,
     autoWatch: true,
     browsers: ['Chrome'],
+    customLaunchers: {
+      // headless Chrome drawing WebGL in software (SwiftShader), which it no longer falls back to by itself: the WebGL
+      // specs run there instead of being skipped (CI)
+      ChromeHeadlessGL: {
+        base: 'ChromeHeadless',
+        flags: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--ignore-gpu-blocklist'],
+      },
+    },
     singleRun: false,
     restartOnFileChange: true,
   });

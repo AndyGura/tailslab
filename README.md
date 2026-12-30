@@ -323,7 +323,7 @@ python run.py custom_command --custom-command scale_track --custom-command-args=
 # Development
 
 Python tests: `python -m unittest`. Frontend (Angular, in `frontend/`): `npm install`, then
-`npm run test -- --watch=false --browsers=ChromeHeadless`.
+`npm run test -- --watch=false --browsers=ChromeHeadlessGL` (headless Chrome with WebGL in software, as CI runs it).
 
 ### Debugging the Angular frontend
 
