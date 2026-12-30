@@ -303,7 +303,7 @@ class OripGeometrySerializer(BaseFileSerializer):
                 scene.mtl_texture_names.append(sub_model.texture_id)
         # nfs-web draws TNFS models unlit. The vertices of an ORIP read from a CFM (a car) are the first choice
         scene.export_normals = False
-        tnfs_material_look(scene, sub_models.values(), is_car=data['vertices']['choice_index'] == 0)
+        tnfs_material_look(scene, is_car=data['vertices']['choice_index'] == 0)
 
         from serializers import ShpiArchiveSerializer
 
@@ -486,20 +486,16 @@ def orip_material_texture(material_name: str) -> Optional[str]:
     return material_name
 
 
-def tnfs_material_look(scene: Scene, sub_meshes, is_car: bool):
+def tnfs_material_look(scene: Scene, is_car: bool):
     """The materials of a TNFS model (PC, 3DO, PSX, Saturn, Skyline Memorial) or an NFS2 car as nfs-web draws them
     (`Scene.unlit`): unlit, texels unfiltered and clamped on both axes, textured materials cut out, a car's at alpha 1.0
-    (opaque texels only) but its shadow (mesh "shad") blended, a track prop's at 0.5"""
+    (opaque texels only), a track prop's at 0.5"""
     scene.unlit = True
     scene.texture_filter = 'nearest'
     scene.texture_wraps = ('clamp', 'clamp')
-    shadow = {sm.texture_id for sm in sub_meshes if sm.name == 'shad' and sm.texture_id} if is_car else set()
     for name in scene.mtl_texture_names:
-        if name in shadow:
-            scene.mtl_texture_alpha_modes[name] = 'blend'
-        else:
-            scene.mtl_texture_alpha_modes[name] = 'cutout'
-            scene.mtl_alpha_cutoffs[name] = 1.0 if is_car else 0.5
+        scene.mtl_texture_alpha_modes[name] = 'cutout'
+        scene.mtl_alpha_cutoffs[name] = 1.0 if is_car else 0.5
 
 
 def orip_polygon_partitions(data: dict) -> List[Optional[str]]:
@@ -907,7 +903,7 @@ class OrixGeometrySerializer(OripGeometrySerializer):
                 scene.mtl_flat_colors[sub_model.texture_id] = ((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF)
         # as the PC models: nfs-web draws TNFS models unlit
         scene.export_normals = False
-        tnfs_material_look(scene, sub_models.values(), is_car=not _is_tnfs_psx_prop(id or ''))
+        tnfs_material_look(scene, is_car=not _is_tnfs_psx_prop(id or ''))
 
         from serializers import ShppArchiveSerializer
 
@@ -1030,7 +1026,7 @@ class GeoGeometrySerializer(BaseFileSerializer):
             scene.mtl_texture_names.append(c['alias'])
         scene.mtl_texture_path_func = lambda name: f'assets/{name}.png'
         # as nfs-web draws NFS2 cars: as TNFS ones
-        tnfs_material_look(scene, meshes, is_car=True)
+        tnfs_material_look(scene, is_car=True)
 
         from serializers import ShpiArchiveSerializer
 
@@ -6929,6 +6925,6 @@ class TnfsSaturnOrixGeometrySerializer(OrixGeometrySerializer):
                 scene.mtl_flat_colors[sub_model.texture_id] = (0, 0, 0)
         # as the PC models: nfs-web draws TNFS models unlit
         scene.export_normals = False
-        tnfs_material_look(scene, sub_models.values(), is_car=True)
+        tnfs_material_look(scene, is_car=True)
         export_tnfs_saturn_texture_bank(self.texture_bank, path_join(path, 'assets'), self.texture_bank_high_poly)
         return export_scenes([scene], path, self.settings)

@@ -56,8 +56,8 @@ Related skills: `tnfs-pc-formats` (the PC files these ports derive from: ORIP, P
   (`<car>.psh`, any case, `_archive_sibling_id`; else the item after the model), or the item of the same index of
   `Z<track>_PSH.FAM` for a prop (the linked file `TNFS_PSX_PROP_TEXTURES`), writes its PNGs to `assets/` and every texture as
   `alpha_mode cutout`. No import (`reversible` False). Its materials, and the Saturn ones, as the PC models'
-  (`tnfs_material_look`, skill `tnfs-pc-formats`): unlit, nearest, clamped, a car's cut out at alpha 1.0 (`shad`
-  blended), a `_POR.FAM` prop's at 0.5.
+  (`tnfs_material_look`, skill `tnfs-pc-formats`): unlit, nearest, clamped, a car's cut out at alpha 1.0, a
+  `_POR.FAM` prop's at 0.5.
 - `car_colors.json` of a car PSH (`ShppArchiveSerializer` for a PSH inside a `.VSM` / `.WSM`,
   `serializers/misc/tnfs_psx_car_colors.py`), keys of the PC one: the PSX game (texture upload 0x8004e72c) takes the
   CLUT entries (first 16 of each image) of pure green (5-bit r < 2, g > 29, b < 2) of a racer's high-poly textures as
