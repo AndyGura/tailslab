@@ -7,7 +7,19 @@ import {
   TickOrder,
 } from '@gg-web-engine/core';
 import { ThreeDisplayObjectComponent, ThreeSceneComponent } from '@gg-web-engine/three';
-import { BufferGeometry, Group, Matrix4, MeshBasicMaterial, PerspectiveCamera, Scene, Vector3 } from 'three';
+import {
+  BufferGeometry,
+  Group,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  OrthographicCamera,
+  PerspectiveCamera,
+  PlaneGeometry,
+  Scene,
+  Vector3,
+  WebGLRenderer,
+} from 'three';
 import {
   blackBoxPropGeometries,
   BlackBoxWorldSource,
@@ -1129,6 +1141,53 @@ describe('BlackBoxWorldMapEntity meshes', () => {
     expect(culled.material.dispose).not.toHaveBeenCalled();
     expect(twoSided.dispose).not.toHaveBeenCalled();
     track.dispose();
+  });
+});
+
+describe('the road reflection target', () => {
+  it('should be cleared each frame, also after a draw leaving the colour unwritable (NFSU: the env map trigger)', () => {
+    let renderer: WebGLRenderer;
+    try {
+      renderer = new WebGLRenderer({ canvas: document.createElement('canvas') });
+    } catch {
+      pending('no WebGL');
+      return;
+    }
+    const [a] = nodes();
+    const track = new BlackBoxWorldMapEntity(
+      new MapGraph(a),
+      { source: {} as any, texturesPath: null },
+      NFSU_WORLD_RULES,
+    );
+    const t = track as any;
+    const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+    camera.position.set(0, 0, 5);
+    camera.updateMatrixWorld();
+    t.camera = camera;
+    // a red quad over the left half of the 320 x 240 target
+    const geometry = new PlaneGeometry(1, 2);
+    const material = new MeshBasicMaterial({ color: 0xff0000 });
+    const quad = new Mesh(geometry, material);
+    quad.position.set(-0.5, 0, 0);
+    track.addReflectedObject(quad);
+    const pixel = (x: number) => {
+      const out = new Uint8Array(4);
+      renderer.readRenderTargetPixels(t.reflectionTarget, x, 120, 1, 1, out);
+      return Array.from(out);
+    };
+    t.renderReflection(renderer, camera);
+    expect(pixel(80)).toEqual([255, 0, 0, 255]);
+    // moved to the right half, the colour left unwritable as NFSU's environment map trigger (colorWrite false, drawn
+    // just before the reflection's) leaves it: the left half is black again
+    quad.position.set(0.5, 0, 0);
+    renderer.state.buffers.color.setMask(false);
+    t.renderReflection(renderer, camera);
+    expect(pixel(80)).toEqual([0, 0, 0, 255]);
+    expect(pixel(240)).toEqual([255, 0, 0, 255]);
+    track.dispose();
+    geometry.dispose();
+    material.dispose();
+    renderer.dispose();
   });
 });
 

@@ -2594,9 +2594,11 @@ export class BlackBoxWorldMapEntity extends TrackMapEntity {
     this.fog.value.w = 0;
     renderer.setRenderTarget(target);
     renderer.setClearColor(0x000000, 1);
-    renderer.clear(true, true, true);
-    renderer.autoClear = false;
+    // cleared by the render: three.js makes the colour and depth writable first, which `renderer.clear` alone does not
+    // (a mesh drawn just before can leave them masked: NFSU's environment map trigger, colorWrite false)
+    renderer.autoClear = true;
     renderer.render(this.reflectionScene, camera);
+    renderer.autoClear = false;
     this.fog.value.w = fog;
     if (this.rules.reflection?.blur) {
       this.blurReflection(renderer, target);

@@ -12,3 +12,7 @@ it is copied into nfs-web's `src/common/nfs-three-lib/` as it is. Change it in T
   TailsLab's "Car features") drives a car of any game through: each frame the app sets the inputs (speed, steering,
   the tyres' slip, the speed over the ground, the wheels' lifts, the lights...), then calls `update(deltaMs)` once.
   The controllers animate from those inputs in `update` or by render-time clocks; none runs a timer of its own.
+- A pass rendered into a target from a mesh's `onBeforeRender` (the Black Box world's road reflection and environment
+  map: trigger meshes drawn first, `colorWrite` false) clears the target by rendering with `renderer.autoClear` on:
+  three.js makes the colour and depth writable for that clear, while `renderer.clear()` alone keeps the colour mask the
+  mesh drawn before left off.
