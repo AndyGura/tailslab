@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Opens a sample prop / car / track / world of a game from the gitignored games/ folder in the GUI, in dev mode: the window
 # loads the Angular dev server, so frontend edits show without a build. Starts the dev server when it isn't running
-# and leaves it running after the window closes, so the next file opens at once.
+# and stops it again when the script ends (the window closed, Ctrl+C); a dev server already running (`npm run start` of
+# your own) keeps running.
 #
 #   ./test.sh <game> <prop|car|track|world>   open the sample, e.g. ./test.sh nfsu car
 #   ./test.sh                           list the samples
-#   ./test.sh stop                      stop the dev server
+#   ./test.sh stop                      stop a dev server left running
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -68,6 +69,17 @@ dev_server_up() {
   curl -s -o /dev/null "$DEV_SERVER"
 }
 
+# the npm process of the dev server this script started; killing it stops ng serve too
+dev_server_pid=
+
+stop_started_dev_server() {
+  if [ -n "$dev_server_pid" ] && kill "$dev_server_pid" 2>/dev/null; then
+    # until it has exited: a test.sh started right after must not take the dying one for a running dev server
+    wait "$dev_server_pid" 2>/dev/null || true
+    echo "Dev server stopped"
+  fi
+}
+
 if [ $# -eq 1 ] && [ "$1" = stop ]; then
   pids=$(lsof -ti "tcp:$DEV_SERVER_PORT" -sTCP:LISTEN || true)
   if [ -n "$pids" ]; then
@@ -102,7 +114,12 @@ if ! dev_server_up; then
     exit 1
   fi
   echo "Starting the Angular dev server, log: $DEV_SERVER_LOG"
-  (cd frontend && nohup npm run start >"$DEV_SERVER_LOG" 2>&1 &)
+  (cd frontend && exec nohup npm run start >"$DEV_SERVER_LOG" 2>&1) &
+  dev_server_pid=$!
+  trap stop_started_dev_server EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   for _ in $(seq 1 300); do
     dev_server_up && break
     sleep 1
@@ -113,5 +130,9 @@ if ! dev_server_up; then
   fi
 fi
 
-echo "Opening $path (the dev server keeps running, '$0 stop' stops it)"
-exec ./.venv/bin/python run.py --dev "$path"
+if [ -n "$dev_server_pid" ]; then
+  echo "Opening $path (the dev server stops when the window closes)"
+else
+  echo "Opening $path (the dev server was already running: it keeps running)"
+fi
+./.venv/bin/python run.py --dev "$path"
