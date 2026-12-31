@@ -69,15 +69,16 @@ describe('TrackController', () => {
       expect(track.lights()).toEqual([]);
       expect(track.sounds()).toEqual([]);
       // the drawing choices known before a world's layout is read (a Black Box world's sky, flares and scenery groups
-      // come with it): NFSMW's fog, wind sway and detail settings, NFSU's and NFSU2's road reflection, NFS HP2 PS2's
-      // road specular and environment map, the NFS2 sky and fog, the NFS3 and NFS4 sky, fog and glows, the NFS5 sky,
-      // fog and flares, NFS HP2 PC's sky, fog and track detail, each environment effect switchable off
+      // come with it): NFSMW's fog, environment map, wind sway and detail settings, NFSU's and NFSU2's road reflection and
+      // environment map, NFS HP2 PS2's road specular and environment map, the NFS2 sky and fog, the NFS3 and NFS4 sky,
+      // fog and glows, the NFS5 sky, fog and flares, NFS HP2 PC's sky, fog and track detail, each environment effect
+      // switchable off
       const keys: { [game: string]: string[] } = {
         NFS2: ['sky', 'fog'],
-        'NFSMW world': ['fog', 'wind', 'world_detail', 'shadow_detail'],
+        'NFSMW world': ['fog', 'environment', 'wind', 'world_detail', 'shadow_detail'],
         'NFS HP2 PS2': ['ps2Specular', 'ps2Environment', 'view_mode'],
         'NFSU world': ['reflection', 'environment'],
-        'NFSU2 world': ['reflection'],
+        'NFSU2 world': ['reflection', 'environment'],
         NFS3: ['sky', 'fog', 'glows'],
         NFS4: ['sky', 'fog', 'glows'],
         NFS5: ['sky', 'fog', 'flares'],

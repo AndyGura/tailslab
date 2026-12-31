@@ -120,10 +120,10 @@ Related skills: `tnfs-console-formats` (PlayStation, Saturn), `eac-images-and-au
   its normals.
 - Every ORIP / ORIX model's materials are written as nfs-web draws them (`tnfs_material_look`, skill
   `track-viewer-and-3d-export` "Track and model exports"): unlit, nearest texels clamped on both axes, the textured
-  materials cut out, a car's at alpha 1.0 (its shadow mesh `shad`: blended), a FAM prop's at 0.5; flat colours
-  exact in sRGB. A material of a bitmap used without the colour key (`<bitmap>__opaque`, and plain names of bitmaps
-  only drawn without it: 124 of 437 materials of TNFS SE's cars and three FAMs) is cut out like the others: the
-  game draws such polygons' key-coloured texels opaque (not traced further), nfs-web cuts them.
+  materials cut out, a car's at alpha 1.0, a FAM prop's at 0.5; flat colours exact in sRGB. A material of a bitmap used
+  without the colour key (`<bitmap>__opaque`, and plain names of bitmaps only drawn without it: 124 of 437 materials of
+  TNFS SE's cars and three FAMs) is cut out like the others: the game draws such polygons' key-coloured texels opaque
+  (not traced further), nfs-web cuts them.
 
 ## TNFS car models (SIMDATA/CARFAMS/*.CFM)
 

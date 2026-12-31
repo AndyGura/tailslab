@@ -97,7 +97,9 @@ docs and a working GUI editor for free.
   `requirements-dev.txt`). Like prettier for the frontend, `.github/workflows/build-extras.yml` runs it
   on every PR/push to main and commits the result, so it's never a blocking check.
 - Frontend: `cd frontend && npm install` once; `npm run start` for the dev server;
-  CI-equivalent test run: `npm run test -- --watch=false --no-progress --browsers=ChromeHeadless`.
+  CI-equivalent test run: `KARMA_REQUIRE_WEBGL=1 npm run test -- --watch=false --no-progress
+  --browsers=ChromeHeadlessGL` (the launcher of `karma.conf.js` drawing WebGL in software, SwiftShader; the WebGL specs
+  skip themselves without a context, `KARMA_REQUIRE_WEBGL=1` fails the run instead: `src/app/webgl.spec.ts`).
   Needs Node `^22.22.3 || ^24.15.0 || >=26` (`engines` in `frontend/package.json`); as root or in a
   sandbox, Karma's Chrome needs `--no-sandbox` (point `CHROME_BIN` at a wrapper script). Cloud-container
   setup and headless GUI screenshots: `QA/TEST_ENVIRONMENT.md`.

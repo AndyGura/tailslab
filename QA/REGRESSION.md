@@ -59,7 +59,7 @@ components" and "Smoke" sections regardless of which specific format triggered t
 Minimum bar, every time:
 ```bash
 ./.venv/bin/python -m unittest                 # backend + API tests
-cd frontend && npm run test -- --watch=false --no-progress --browsers=ChromeHeadless
+cd frontend && KARMA_REQUIRE_WEBGL=1 npm run test -- --watch=false --no-progress --browsers=ChromeHeadlessGL
 ```
 Plus the golden-corpus round-trip snippet (`TEST_ENVIRONMENT.md`) — not part of the committed
 suite, but cheap enough to run every time regardless of scope.

@@ -274,11 +274,14 @@ def _nfsu2_scenery_info_names_ok(infos_payload: bytes) -> bool:
 
 class Nfsu2SceneryInfo(DeclarativeCompoundBlock):
     block_description = (
-        'NFSU2 scenery object definition: which mesh to draw, by level of detail and view (speed2.exe 0x5d6570): in '
+        'NFSU2 scenery object definition: which mesh to draw, by level of detail and view (speed2.exe 0x5d6570). In '
         'the main views slot 0 when the projected size of the object (K x R / max(d - R, R), R = `radius` + 6) is at '
         'least 17 pixels and its mesh has fewer than 40 triangles or size / its triangle density (the mesh header) is '
-        'at least 4, else slot 1 (none below 17 pixels; split screen: slot 1 from 23); in the road reflection, the '
-        'rear-view mirror and the environment map slot 2 (slot 1 for instances with flag 0x400) from 32 pixels'
+        'at least 4, else slot 1 (none below 17 pixels; split screen: slot 1 from 23). In the road reflection, the '
+        'rear-view mirror and the environment map slot 2, slot 1 for instances with flag 0x400, from 32 pixels; the '
+        "environment map's faces size the objects from the cube's centre (0.95 m above the car) with a focal length of "
+        '256 pixels, and the road reflection never draws those of flag 0x400 (Scenery_DrawView 0x5d6ad0 with 8 skips '
+        'them)'
     )
 
     class Fields(DeclarativeCompoundBlock.Fields):

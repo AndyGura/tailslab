@@ -130,7 +130,17 @@ export class NfsuCarParticles {
   private readonly fractions = new Map<string, number>();
   private pending = 0;
 
-  constructor(private readonly loadTexture: (name: string) => Texture) {
+  /**
+   * `moveFirst` (NFSMW): the frame's particles spawned where the car is after its move, the older ones moved by it
+   * first (speed.exe: the sim moves the car, then RenderConn::UpdateServices 0x6e7a00 fires the car effects
+   * (CarRender_Service 0x75c4b0 -> 0x7561c0 -> EmitterGroup::Update 0x50af90) and only then ages and moves every
+   * particle (EmitterSystem::Update 0x50d320 -> 0x508c30), the new ones included: a new one is drawn at the pipe, not
+   * a frame's travel behind it); NFSU / NFSU2 move every particle by the car's travel after the spawn
+   */
+  constructor(
+    private readonly loadTexture: (name: string) => Texture,
+    private readonly moveFirst = false,
+  ) {
     this.object.name = 'nfsu_car_particles';
   }
 
@@ -199,6 +209,9 @@ export class NfsuCarParticles {
 
   /** Fires the continuous effects for `dt` s, then moves every particle (0x403a60, 0x508c30) */
   tick(dt: number, velocity: Vector3, sources: NfsuParticleSource[]) {
+    if (this.moveFirst) {
+      this.travel(dt, velocity);
+    }
     this.pending = Math.min(this.pending + dt, 0.25);
     const frames = Math.floor(this.pending / FRAME);
     this.pending -= frames * FRAME;
@@ -222,11 +235,21 @@ export class NfsuCarParticles {
       }
     }
     [...this.fractions.keys()].filter(key => !used.has(key)).forEach(key => this.fractions.delete(key));
-    this.update(dt, velocity);
+    this.update(dt, velocity, !this.moveFirst);
   }
 
-  /** Ages and moves the particles by `dt` s, in car space: the car goes at `velocity` */
-  update(dt: number, velocity: Vector3) {
+  // the particles left behind by the car going at `velocity` for `dt` s (a carried one goes along by its share)
+  private travel(dt: number, velocity: Vector3) {
+    for (const p of this.particles) {
+      p.position.addScaledVector(velocity, (p.emitter.carried ? p.share : 0) * dt - dt);
+    }
+  }
+
+  /**
+   * Ages and moves the particles by `dt` s, in car space: the car goes at `velocity` (`travel` false: its move already
+   * applied, `moveFirst`)
+   */
+  update(dt: number, velocity: Vector3, travel = true) {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       const e = p.emitter;
@@ -249,10 +272,13 @@ export class NfsuCarParticles {
       v.z -= e.gravity * dt;
       p.position.addScaledVector(v, dt);
       // the world moving by the car's velocity; a carried particle goes along by its share
-      p.position.addScaledVector(velocity, (e.carried ? p.share : 0) * dt - dt);
+      if (travel) {
+        p.position.addScaledVector(velocity, (e.carried ? p.share : 0) * dt - dt);
+      }
       if (e.kill_alpha !== undefined && e.kill_alpha !== null) {
         const t = 1 - (p.life - p.age) / e.life[1];
-        if (nfsuParticleLook(e, t).color[3] <= e.kill_alpha) {
+        // NFSMW: the alpha as the vertex colour's byte (0x508c30: truncated, clamped to 0..255)
+        if (Math.trunc(nfsuParticleLook(e, t).color[3]) <= e.kill_alpha) {
           this.particles.splice(i, 1);
         }
       }

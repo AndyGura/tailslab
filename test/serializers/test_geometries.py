@@ -2893,15 +2893,15 @@ class TestTnfsMaterialLook(unittest.TestCase):
             mesh.texture_id = texture
             meshes.append(mesh)
         scene = Scene(sub_meshes=meshes, mtl_texture_names=['shad', 'rsid', 'circ'])
-        tnfs_material_look(scene, meshes, is_car)
+        tnfs_material_look(scene, is_car)
         return scene
 
-    def test_car_is_cut_out_at_full_alpha_but_its_shadow(self):
+    def test_car_is_cut_out_at_full_alpha(self):
         scene = self._scene(is_car=True)
         self.assertTrue(scene.unlit)
         self.assertEqual((scene.texture_filter, scene.texture_wraps), ('nearest', ('clamp', 'clamp')))
-        self.assertEqual(scene.mtl_texture_alpha_modes, {'shad': 'blend', 'rsid': 'cutout', 'circ': 'cutout'})
-        self.assertEqual(scene.mtl_alpha_cutoffs, {'rsid': 1.0, 'circ': 1.0})
+        self.assertEqual(scene.mtl_texture_alpha_modes, dict.fromkeys(['shad', 'rsid', 'circ'], 'cutout'))
+        self.assertEqual(scene.mtl_alpha_cutoffs, dict.fromkeys(['shad', 'rsid', 'circ'], 1.0))
 
     def test_prop_is_cut_out_at_half_alpha(self):
         scene = self._scene(is_car=False)

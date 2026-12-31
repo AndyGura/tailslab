@@ -420,7 +420,8 @@ both API delegates and `<app-edit-warnings>` with its import in the track viewer
 
 - Backend: `./.venv/bin/python -m unittest` (whole suite) or target a module, e.g.
   `./.venv/bin/python -m unittest test.library.read_blocks.test_array`.
-- Frontend: `cd frontend && npm run test -- --watch=false --no-progress --browsers=ChromeHeadless`.
+- Frontend: `cd frontend && KARMA_REQUIRE_WEBGL=1 npm run test -- --watch=false --no-progress
+  --browsers=ChromeHeadlessGL`.
 - CI (`.github/workflows/pull_request_build.yml`) runs exactly those two — keep both green.
 - For UI changes, `python run.py --dev` + Angular dev server (see root `CLAUDE.md`/`README.md`)
   is the fastest way to eyeball a new/changed component against a real file.
